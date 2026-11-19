@@ -373,6 +373,44 @@ int hos_site_song_cue_other(Ctx *A64_NOESC c) {
     return 0;
 }
 
+extern volatile int hos_oc_wait, hos_oc_last_kind;   /* (host/nn_hid.c: the ocarina's note controls) */
+extern volatile unsigned hos_oc_beat;
+/* (the input kinds the note buttons are for: 1 and 3 the field ocarina, 2 a song lesson, 7 the Lost Woods skull kids' songs, 10
+   the scarecrow's recording, 11 its recall; 13, a dialogue's, stays the game's) */
+#define HOS_OC_BUTTONS(k) ((k) == 1 || (k) == 2 || (k) == 3 || (k) == 7 || (k) == 10 || (k) == 11)
+
+/* ocarina.waitStart (after ldr w1, [x19, #0x20]): the wait began, for the note buttons or not by its kind */
+int hos_site_oc_wait_start(Ctx *A64_NOESC c) {
+    hos_oc_last_kind = (int)c->x[1], hos_oc_wait = HOS_OC_BUTTONS(c->x[1]) ? 1 : 2, hos_oc_beat++;
+    return 0;
+}
+
+/* ocarina.waitTick (before tbz w8, #1 past the tick): not running, no wait; running, re-armed and the beat stamped */
+int hos_site_oc_wait_tick(Ctx *A64_NOESC c) {
+    if (!((c->x[8] >> 1) & 1)) hos_oc_wait = 0;
+    else hos_oc_wait = HOS_OC_BUTTONS(hos_oc_last_kind) ? 1 : 2, hos_oc_beat++;
+    return 0;
+}
+
+/* ocarina.waitMode (before the mode check's b.ne away): the mode refused (z clear), no wait */
+int hos_site_oc_wait_mode(Ctx *A64_NOESC c) {
+    if (!c->z) hos_oc_wait = 0;
+    return 0;
+}
+
+/* ocarina.waitContext and ocarina.waitOwner (before the cbnz / cbz on the answer): none, no wait */
+int hos_site_oc_wait_none(Ctx *A64_NOESC c) {
+    if (!c->x[0]) hos_oc_wait = 0;
+    return 0;
+}
+
+/* ocarina.waitDone (after the done store) and ocarina.waitReset (after the input reset's call): no wait */
+int hos_site_oc_wait_end(Ctx *A64_NOESC c) {
+    (void)c;
+    hos_oc_wait = 0;
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
