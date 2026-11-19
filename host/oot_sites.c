@@ -264,6 +264,17 @@ int hos_site_drive_target_other(Ctx *A64_NOESC c) {
     return 0;
 }
 
+uint32_t hos_oot_cloth_seconds(uint32_t seconds_bits, uint32_t step_bits);   /* (host/oot_high_fps.c) */
+
+/* cloth.time (after ldr d0, [x22, #8]): its low half the host's time, by the game's frame step (the float at 0x84d61fc8); the
+   high half as loaded */
+int hos_site_cloth_time(Ctx *A64_NOESC c) {
+    const uint64_t v = c->vreg[0][0];
+    c->vreg[0][0] = (v & 0xffffffff00000000ULL) |
+                    hos_oot_cloth_seconds((uint32_t)v, (uint32_t)recomp_load32(c, g_module_base + 0x84d61fc8ULL));
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

@@ -97,6 +97,9 @@ HOS_SITE_ENGINE(music_changeFlags6, "music.changeFlags6", hos_site_music_change_
 HOS_SITE_ENGINE(physics_driveTarget, "physics.driveTarget", hos_site_drive_target)
 HOS_SITE_ENGINE(physics_driveTargetOther, "physics.driveTargetOther", hos_site_drive_target_other)
 
+/* The cloth's time below 60 fps: host/oot_sites.c over host/oot_high_fps.c */
+HOS_SITE_ENGINE(cloth_time, "cloth.time", hos_site_cloth_time)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)

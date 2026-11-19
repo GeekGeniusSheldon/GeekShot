@@ -7,7 +7,7 @@ size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
 player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
-music.*), Link's driven body's target above 60 fps (physics.driveTarget*) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -351,18 +351,6 @@ TAKEOFF_VELOCITY_CALL = ("    hos_oot_takeoff_velocity(c->x[19], c->x[2], " + SO
                          "   /* (nx2/oot_patches.py: a jump's takeoff above 60 fps) */\n")
 TAKEOFF_VELOCITY_DECL = "extern void hos_oot_takeoff_velocity(uint64_t object, uint64_t velocity, uint64_t slot);\n"
 
-# Below 60 fps, Havok cloth (Link's cap, romfs Phive/Cloth): the simulate operator's per-frame setup, f_81b3aa48, loads its step
-# context's time (x22 + 8) and stores it with a substep's (+44, +48 of its frame data). The time is a 60th whatever the frame, so the
-# cloth runs slow (0.3 of the clock at 18 fps: Link's cap swings out and settles slowly). hos_oot_cloth_seconds multiplies it by the
-# game's frame step while that is over 1: the float f_83b6ea90 writes at 0x84d61fc8 (host/oot_high_fps.h).
-CLOTH_HEAD = "void f_81b3aa48(Ctx *__restrict A64_NOESC c) {\n"
-CLOTH_OLD = "    { { uint64_t _v=recomp_load64(c,(c->x[22]+8ULL)); a64_vset64(c->vreg[0],_v); } }\n"
-CLOTH_NEW = ("    { { uint64_t _v=recomp_load64(c,(c->x[22]+8ULL)); _v=(_v&0xffffffff00000000ULL)|hos_oot_cloth_seconds((uint32_t)_v, "
-             "(uint32_t)recomp_load32(c,g_module_base + 0x84d61fc8ULL)); a64_vset64(c->vreg[0],_v); } }"
-             "   /* (nx2/oot_patches.py: the cloth's time below 60 fps) */\n")
-CLOTH_DECL = "extern uint32_t hos_oot_cloth_seconds(uint32_t seconds_bits, uint32_t step_bits);\n"
-
-
 def _function(s, head_text):
     """(start, end) of the function whose head is head_text, or None"""
     head = s.find(head_text)
@@ -645,24 +633,6 @@ def patch_floor_carry(s):
     if done and FLOOR_DECL not in s:
         s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + FLOOR_DECL, 1)
     return s, done
-
-
-def patch_cloth_time(s):
-    """The cloth setup's time through the host: (s, 1) when f_81b3aa48 is in s with it (made now or before), (s, 0) when it is
-    not here or its code differs (another game version: left as it is)"""
-    at = _function(s, CLOTH_HEAD)
-    if at is None:
-        return s, 0
-    head, end = at
-    body = s[head:end]
-    if body.count(CLOTH_NEW) == 1:
-        return s, 1
-    if body.count(CLOTH_OLD) != 1:
-        return s, 0
-    s = s[:head] + body.replace(CLOTH_OLD, CLOTH_NEW, 1) + s[end:]
-    if CLOTH_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + CLOTH_DECL, 1)
-    return s, 1
 
 
 # f_8263e8e0, the steering update: after applying a turn it clamps the saved rate (+36) to the turn's magnitude times
@@ -989,11 +959,6 @@ def patch_file(s, name, protect_hearts=False):
     if barrier != out:
         lines.append("oot_patches: the job barriers' sleeps and mask ORs through the host in " + name)
     out = barrier
-    cloth, found = patch_cloth_time(out)
-    counts["cloth time"] += found
-    if cloth != out:
-        lines.append("oot_patches: the cloth's time below 60 fps in " + name)
-    out = cloth
     turn, found = patch_turn_rate(out)
     counts["saved turn rate"] += found
     if turn != out:
@@ -1051,8 +1016,6 @@ def report(paths, counts, protect_hearts=False):
         print("oot_patches: WARNING: a jump's takeoff speed was found %d times, not once" % total["jump takeoff"])
     if total["takeoff velocity"] != 1:   # (without it the takeoff speed is kept and not used: the hop is the game's)
         print("oot_patches: WARNING: the set-velocity call for a jump's takeoff was found %d times, not once" % total["takeoff velocity"])
-    if total["cloth time"] != 1:   # (without it, below 60 fps Link's cap and the other cloth run slow: they swing out and settle slowly)
-        print("oot_patches: WARNING: the cloth's time was found %d times, not once" % total["cloth time"])
     if total["song note flag"] != len(SONG_CUE_SITES):   # (without them, above 60 fps a song's notes come in twos and threes)
         print("oot_patches: WARNING: the song playbacks' note flag was found at %d of %d places" % (total["song note flag"],
                                                                                                  len(SONG_CUE_SITES)))
