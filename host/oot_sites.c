@@ -40,3 +40,26 @@ int hos_site_camera_turn_speed(Ctx *A64_NOESC c) {
     }
     return 0;
 }
+
+extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
+extern volatile uint32_t hos_fixed_scale_bits;
+
+/* dynres.fixedPath (branch, before tbz w8, #0 to the fixed path): taken while the host holds the fixed path */
+int hos_site_dynres_fixed_path(Ctx *A64_NOESC c) {
+    (void)c;
+    return hos_fixed_resolution;
+}
+
+/* dynres.dynamicFrame (before the instruction after the test: the dynamic path's frames) */
+int hos_site_dynres_dynamic_frame(Ctx *A64_NOESC c) {
+    (void)c;
+    hos_dynres_runs++;
+    return 0;
+}
+
+/* dynres.fixedScale (replace mov w9, #0x3f800000): w9 = the fixed path's scale, 1.0 as shipped */
+int hos_site_dynres_fixed_scale(Ctx *A64_NOESC c) {
+    c->x[9] = hos_fixed_scale_bits;
+    c->x[9] &= 0xFFFFFFFFULL;
+    return 0;
+}

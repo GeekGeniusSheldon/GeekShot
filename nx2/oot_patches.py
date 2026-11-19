@@ -2,12 +2,10 @@
 
 Each is a runtime switch where it can be, so the game's own path stays reachable.
 
-- Dynamic resolution (Lichii's built-in "Max Resolution" patch, main+0x805BD0): the engine's config flag at +0x94 picks the path that
-  follows the GPU-time controller; with hos_fixed_resolution set it takes the other path, the 3D at full scale. The controller made
-  a new set of render targets at each size, ~11 images a frame at times, and held the GPU near its budget.
-(Text speed and Text size are no longer text patches: they are the hook site text.letterStep, game/<build id>/sites.toml and
-nx2/hooks.py, with host/oot_text_size.c's hos_text_letter_step as its callback. The other features here move the same way,
-one at a time: docs/hooks.md.)
+(Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
+size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
+speed (camera.*Speed) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks. The rest move the same way, one at
+a time: docs/hooks.md.)
 
 - The fixed path's scale (hos_fixed_scale_bits: the Insert menu's Resolution) reaching the 3D, in the caller f_831f3200
   (main+0x31d3200). It recomputes the 3D's scale (+0xe5c = scale * +0xe58 / +0xe50) only while +0xe2c bit 3 is set. The dynamic
@@ -48,12 +46,6 @@ import re
 import sys
 import whole_write   # (rewrites written beside and moved over)
 
-DECL = "extern volatile int hos_fixed_resolution;\nextern volatile int hos_dynres_runs;\nextern volatile uint32_t hos_fixed_scale_bits;\n"
-OLD = "if (!((c->x[8] >> 0) & 1)) { goto L_8082640c; }"
-NEW = "if (hos_fixed_resolution || !((c->x[8] >> 0) & 1)) { goto L_8082640c; }\n    hos_dynres_runs++;"
-LABEL = "L_8082640c:;"
-SCALE_OLD = "c->x[9] = 0x3f800000ULL;"
-SCALE_NEW = "c->x[9] = hos_fixed_scale_bits;"   # (the fixed path's scale, 1.0 as shipped)
 DECL2 = "extern volatile int hos_fixed_resolution;\nextern volatile uint64_t hos_res_module;\nextern volatile uint32_t hos_fixed_scale_bits;\n"
 APPLY_OLD = "L_831f3efc:;\n    c->x[9]=recomp_load32(c,c->x[20] + 3628);"
 APPLY_NEW = "L_831f3efc:;\n    if (hos_fixed_resolution) {   /* (only while +0xe5c is not the chosen scale: a recompute every frame remade the targets) */\n        union { uint32_t u; float f; } now = {(uint32_t)recomp_load32(c,c->x[20] + 3676)}, want = {hos_fixed_scale_bits},\n            e50 = {(uint32_t)recomp_load32(c,c->x[20] + 3664)}, e58 = {(uint32_t)recomp_load32(c,c->x[20] + 3672)};\n        const float d = now.f - (e50.f != 0 ? want.f * e58.f / e50.f : want.f);\n        if (d > 1e-4f || d < -1e-4f) c->x[8] |= 8;\n    }\n    c->x[9]=recomp_load32(c,c->x[20] + 3628);"
@@ -372,16 +364,6 @@ def patch_zstd_frames(source):
                                                                   '#include "a64.h"\nextern int hos_zstd_frames(Ctx *c);\n', 1)
 
 
-
-
-def patch_dynres(s):
-    if OLD not in s:
-        return None
-    s = s.replace(OLD, NEW, 1)
-    at = s.index(LABEL)
-    scale = s.index(SCALE_OLD, at)
-    s = s[:scale] + SCALE_NEW + s[scale + len(SCALE_OLD):]
-    return s.replace('#include "a64.h"\n', '#include "a64.h"\n' + DECL, 1)
 
 
 # The frame's real time in place of the nominal rate, for a Frame rate cap above 60 (host/nn_vi.c hos_frame_seconds_bits; 0, as
@@ -1556,11 +1538,6 @@ def patch_file(s, name, protect_hearts=False):
     counts = collections.Counter()
     lines = []
     out = s
-    d = patch_dynres(out)
-    if d is not None:
-        out = d
-        counts["dynamic resolution branch"] += 1
-        lines.append("oot_patches: dynamic resolution switch in " + name)
     focus = patch_menu_focus(out) if protect_hearts else None
     if focus is not None:
         out = focus
@@ -1782,7 +1759,7 @@ def patch_file(s, name, protect_hearts=False):
 def report(paths, counts, protect_hearts=False):
     """The warnings from the files' counts (each file's patch_file counts, in the order of paths), and the step divides' rule:
     both or neither, so a file of paths that has the hook is put back"""
-    done = {"dynamic resolution branch": 0, "fixed path's scale": 0, "movie's frame count": 0,
+    done = {"fixed path's scale": 0, "movie's frame count": 0,
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["menu focus hook"] = 0
