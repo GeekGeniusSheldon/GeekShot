@@ -1,6 +1,6 @@
 """Learned songs in the debug inventory use saved IsGet flags, not pouch quantities.
 
-Compile the real host helpers with fake GameData and pouch calls. A learned song
+Compile the real host helpers with a fake flags service (host/game/flags.h) and pouch calls. A learned song
 with no pouch entry must show Unlocked; toggling it changes only its own flag.
 No game, save or GPU is needed.
 """
@@ -41,15 +41,18 @@ static bool reject_flag_write;
 static void hos_log(const char *, ...) {}
 static int oot_pouch_count(Ctx *, const char *name) { ++pouch_reads; return pouch[name]; }
 static int oot_pouch_change(Ctx *, const char *name, int delta) { ++pouch_writes; pouch[name] += delta; return 2; }
-static int oot_gamedata_bool(Ctx *, uint32_t hash, int *value) {
+/* (the flags service, host/game/flags.h: GameDataMgr, a Bool flag read and written) */
+static constexpr uint64_t MGR = 0x1000;
+static uint64_t game_flags_mgr() { return MGR; }
+static int game_flag_bool(uint64_t mgr, uint32_t hash, int *value) {
     const auto i = flags.find(hash);
-    if (i == flags.end()) return 0;
+    if (mgr != MGR || i == flags.end()) return 0;
     *value = i->second;
     return 1;
 }
-static int oot_gamedata_set_bool(Ctx *, uint32_t hash, int value) {
+static int game_flag_set_bool(uint64_t mgr, uint32_t hash, int value) {
     const auto i = flags.find(hash);
-    if (i == flags.end() || reject_flag_write) return 0;
+    if (mgr != MGR || i == flags.end() || reject_flag_write) return 0;
     i->second = value;
     ++flag_writes;
     return 1;

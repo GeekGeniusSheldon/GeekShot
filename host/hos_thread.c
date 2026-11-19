@@ -2203,6 +2203,13 @@ void hos_vcore_back(void) {
    mkw_glue.c: the poll hands over no context, so the compiler need not spill them). It, and everything it calls, must never
    read or write the thread's guest context (Ctx) or run guest code: what it would see there may be older than the loop. A
    stall dump of a thread spinning in a polled loop shows such older registers for the same reason. */
+/* (host/game/game.c game_call) 1 when the calling thread may run guest code as it stands: virtual cores off, not a guest
+   thread, it holds a core, or it runs without one since an escape (until its next block); 0 when it gave its core up
+   (from hos_vcore_away to hos_vcore_back) and is to take one back before any guest code */
+int hos_vcore_held(void) {
+    HosThread *t = cur;
+    return !hos_vcores_on() || !t || t->vc_held || t->vc_escaped;
+}
 void hos_vcore_checkpoint(void) {
     HosThread *t = cur;
     const int kick = t ? __atomic_load_n(&t->vc_kick, __ATOMIC_RELAXED) : 0;
@@ -2235,6 +2242,7 @@ int hos_cv_sleep(void *cv, void *lk, unsigned ms) {
 int hos_vcores_on(void) { return 0; }
 int hos_vcore_away(void) { return 0; }
 void hos_vcore_back(void) {}
+int hos_vcore_held(void) { return 1; }
 void hos_vcore_checkpoint(void) {}
 void hos_vcore_yield(void) {}
 int hos_cv_sleep(void *cv, void *lk, unsigned ms) {

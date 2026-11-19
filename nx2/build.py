@@ -1826,6 +1826,8 @@ def main():
                            and (f != "hos_tracy_game.c" or TRACY)   # (LONGSHOT_TRACY's alone: no other build compiles it)
                            and not (LINUX and f in ("display.c", "mf_av1.c", "rx_nowgpu.c"))
                            and (f != "dav1d_av1.c" or dav1d_windows()))
+        # (host/game/: the game services and frame phases, the Modding API's core; their objects are host_game_<name>.o)
+        host_srcs += sorted(os.path.join(HOST, "game", f) for f in os.listdir(os.path.join(HOST, "game")) if f.endswith(".c"))
         if LINUX:   # (the window on SDL2, the Win32 calls on POSIX, no Media Foundation)
             host_srcs += [os.path.join(POSIX, f) for f in ("win32_posix.c", "display_sdl.c", "linux_stubs.c", "prof.c")]
     else:
@@ -1926,7 +1928,8 @@ def main():
         print("AV1 movies: dav1d (%s)" % dav1d, flush=True)
     zstd_api = b"".join(open(os.path.join(ZSTD, f), "rb").read() for f in sorted(os.listdir(ZSTD)) if f.endswith(".h"))   # (ZSTD_HOST's)
     for s in host_srcs:
-        obj = os.path.join(obj_dir, "host_" + os.path.basename(s)[:-2] + ".o")
+        obj = os.path.join(obj_dir, ("host_game_" if os.path.dirname(s) == os.path.join(HOST, "game") else "host_") +
+                           os.path.basename(s)[:-2] + ".o")
         extras = host_extras + (zstd_api if os.path.basename(s) in ZSTD_HOST else b"")
         DEPFILE_JOBS[obj] = (host_blob, host_roots, extras)
         jobs.append((cc, s, obj,

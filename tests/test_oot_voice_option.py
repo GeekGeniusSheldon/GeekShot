@@ -6,7 +6,7 @@ read after that first update and replaces the option's value without listing it,
 showed on the game's Options screen and was never applied: Japanese chosen, English voices.
 
 The update's check, in text shaped as the lift writes it, goes through nx2/oot_patches.py patch_file as a lift does and is
-compiled with host/oot_voice.c as it is, over a guest memory of its own with a made-up GameDataMgr (the enum table and its
+compiled with host/oot_voice.c and host/game/flags.c as they are, over a guest memory of its own with a made-up GameDataMgr (the enum table and its
 entries) and stand-ins for the game's "was it written" and for the branch that reads the option and applies it. Then:
 
 - the start: the default is applied once, when its write is listed; updates with nothing new apply nothing;
@@ -51,6 +51,11 @@ static inline uint64_t recomp_load64(Ctx *c, uint64_t a) { uint64_t v; (void)c; 
 HOS_H = r'''#pragma once
 #include "a64.h"
 void hos_log(const char *fmt, ...);
+/* (host/hos.h's, over this guest memory: the flags service reads through them) */
+static inline void *hos_guest_range(uint64_t a, uint64_t n) {
+    return a >= GUEST && n <= sizeof mem && a - GUEST <= sizeof mem - n ? mem + (a - GUEST) : (void *)0;
+}
+#define HOS_WRITTEN(p, n) ((void)0)
 '''
 
 # The voice resource's update (f_80a9ca30) from its question to its two ways on, as the lift writes them; voice_apply
@@ -227,7 +232,10 @@ def main():
             sources = [str(tmp / "fixture.c"), str(tmp / "code_009.c")]
             if hooked:   # (without the edit the update is the game's own: the check below then fails for the bug's reason)
                 (tmp / "oot_voice.c").write_text((ROOT / "host" / "oot_voice.c").read_text(encoding="utf-8"), encoding="utf-8")
-                sources += [str(tmp / "oot_voice.c"), "-DHOOKED"]
+                (tmp / "game").mkdir()   # (the flags service the option is read through: its "../hos.h" is the one above)
+                for name in ("flags.c", "flags.h"):
+                    (tmp / "game" / name).write_text((ROOT / "host" / "game" / name).read_text(encoding="utf-8"), encoding="utf-8")
+                sources += [str(tmp / "oot_voice.c"), str(tmp / "game" / "flags.c"), "-DHOOKED"]
             exe = tmp / ("fixture.exe" if os.name == "nt" else "fixture")
             subprocess.run([cc, "-std=gnu11", "-O1", "-include", ENV_ON_H, "-Wall", "-Wextra", "-Werror", "-I", str(tmp)] + sources + ["-o", str(exe)],
                            check=True)

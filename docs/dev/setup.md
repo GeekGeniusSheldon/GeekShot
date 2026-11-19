@@ -195,6 +195,7 @@ versions.
 |---|---|
 | `nx2/` | The lift pipeline and `make_game.py`, which the launcher and the builders run ([build](reference/build.md)) |
 | `host/` | The Horizon OS runtime and the native NVN2 layer (`nvn_native.c`); `host/posix/` has the Win32 calls on Linux |
+| `host/game/` | The game services (the Modding API's core): `game_call` (`game.h`), the one way host code calls the game's functions, taking a virtual core back for a thread that gave its own up; and the game's flags (`flags.h`), the one reader of GameDataMgr |
 | `gpu/vk/` | The Vulkan renderer, with Eden's shader recompiler and sirit ([architecture](reference/architecture.md)) |
 | `gpu/render/`, `gpu/third_party/` | The op stream the host records and the renderer replays; suyu's texture decoders |
 | `builder/` | The command-line Builder: the Windows `--cli` program and its setup, the Linux AppImage's `AppRun` |

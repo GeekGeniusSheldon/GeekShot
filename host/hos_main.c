@@ -17,6 +17,8 @@
 #endif
 #include "hos_paths.h"
 #include "oot_heart_containers.h"   /* (the Discord status's pieces of heart) */
+#include "game/game.h"    /* (game_call: the Debug tab's calls into the game) */
+#include "game/flags.h"   /* (the game's flags: Link's age, the map, the songs, the Discord status's numbers) */
 #include "game_layout.h"
 #include "options_path.h"
 #include "hos_wide_size.h"   /* (the widescreen picture's size, shared with the Insert menu) */
@@ -707,13 +709,11 @@ static int oot_pouch_change(Ctx *c, const char *name, int delta) {
     const uint64_t state_singleton = recomp_load64(c, 0x84c9e2a8ULL);
     const uint64_t actor_db = recomp_load64(c, 0x84eb6888ULL);
     const uint64_t actor_info = recomp_load64(c, 0x84e8c060ULL);
-    A64Fn edit = a64_lookup(0x828d4a70ULL);
-    if (!edit || !pouch_singleton || !recomp_load64(c, pouch_singleton) ||
+    if (!game_has(0x828d4a70ULL) || !pouch_singleton || !recomp_load64(c, pouch_singleton) ||
         !state_singleton || !recomp_load64(c, state_singleton) || !actor_db || !actor_info || !delta ||
         strlen(name) >= 0x60) return -1;
 
     // OneShotAddOrRemovePouchContent reads the event parameters through pointers.
-    const Ctx saved = *c;
     const uint64_t event = (c->x[31] - 0xe0) & ~0xfULL;
     memset(A64_PTR(event), 0, 0xe0);
     memcpy(A64_PTR(event + 0x80), name, strlen(name) + 1);
@@ -725,29 +725,20 @@ static int oot_pouch_change(Ctx *c, const char *name, int delta) {
     recomp_store64_sp(c, event + 0x60, event + 0x80);
     recomp_store64_sp(c, event + 0x68, 0x83f0a6d8ULL); // Script
     recomp_store32_sp(c, event + 0x70, (uint32_t)delta);
-    c->x[31] = event;
-    c->x[0] = event;
-    edit(c);
-    const int result = (int)(recomp_load32(c, event + 0x18) >> 30);
-    *c = saved;
-    return result;
+    if (!game_call(c, 0x828d4a70ULL, event, 1, (const uint64_t[]){event}, NULL)) return -1;
+    return (int)(recomp_load32(c, event + 0x18) >> 30);
 }
 
 /* QueryGetPouchContentNumByActorName (f_82a3c260): f_805b63e0(pouch manager, &name, 0, 0) counts one content. */
 static int oot_pouch_count(Ctx *c, const char *name) {
     const uint64_t manager = recomp_load64(c, 0x84e98e28ULL);
-    A64Fn count = a64_lookup(0x805b63e0ULL);
-    if (!manager || !count || strlen(name) >= 0x60) return -1;
-    const Ctx saved = *c;
+    if (!manager || !game_has(0x805b63e0ULL) || strlen(name) >= 0x60) return -1;
     const uint64_t frame = (c->x[31] - 0x80) & ~0xfULL;
     memcpy(A64_PTR(frame + 0x10), name, strlen(name) + 1);
     recomp_store64_sp(c, frame, frame + 0x10);
-    c->x[31] = frame;
-    c->x[0] = manager, c->x[1] = frame, c->x[2] = 0, c->x[3] = 0;
-    count(c);
-    const int n = (int)(int32_t)c->x[0];
-    *c = saved;
-    return n;
+    uint64_t n;
+    if (!game_call(c, 0x805b63e0ULL, frame, 4, (const uint64_t[]){manager, frame, 0, 0}, &n)) return -1;
+    return (int)(int32_t)n;
 }
 
 static void oot_edit_pouch(Ctx *c, int action) {
@@ -770,9 +761,6 @@ static const unsigned char oot_item_kinds[] = {OOT_CHEAT_ITEMS(OOT_NO_SECTION, O
 #define OOT_ITEM_COUNT (sizeof oot_item_names / sizeof oot_item_names[0])
 
 static int oot_item_count(Ctx *c, const char *name);
-static int oot_gamedata_bool(Ctx *c, uint32_t hash, int *value);
-static int oot_gamedata_set_bool(Ctx *c, uint32_t hash, int value);
-static int oot_gamedata_string(Ctx *c, uint32_t hash, char *buf, size_t size);
 
 static void oot_inventory_refresh(Ctx *c, int64_t now) {
     void rx_option_set(int id, int value);
@@ -788,7 +776,7 @@ static void oot_inventory_refresh(Ctx *c, int64_t now) {
     }
     {   /* Link's age for the Debug tab's Switch age row: 0 child, 1 adult, -1 no save loaded (Sequence_IsChildhood) */
         int child = 1;
-        rx_option_set(OOT_CHEAT_AGE_ID, loaded && oot_gamedata_bool(c, 0xcea220d3u, &child) ? (child ? 0 : 1) : -1);
+        rx_option_set(OOT_CHEAT_AGE_ID, loaded && game_flag_bool(game_flags_mgr(), 0xcea220d3u, &child) ? (child ? 0 : 1) : -1);
     }
     static char logged[100];
     if (!loaded && logged[0]) {   /* back to the title or the file select: the summary's time there is not the last map's */
@@ -802,9 +790,9 @@ static void oot_inventory_refresh(Ctx *c, int64_t now) {
                        the game" of the Insert menu's Bug report (gpu/vk/vk_bug_report.cpp reads the last of these lines) */
         char map[80], line[100];
         int child = 1;
-        if (oot_gamedata_string(c, 0x1d6189dau, map, sizeof map) && map[0]) {   /* Sequence_CurrentBanc */
+        if (game_flag_text(game_flags_mgr(), 0x1d6189dau, map, sizeof map) && map[0]) {   /* Sequence_CurrentBanc */
             snprintf(line, sizeof line, "%s (%s)", map,
-                     oot_gamedata_bool(c, 0xcea220d3u, &child) ? (child ? "child" : "adult") : "age not known");
+                     game_flag_bool(game_flags_mgr(), 0xcea220d3u, &child) ? (child ? "child" : "adult") : "age not known");
             if (strcmp(line, logged)) {
                 hos_log("map: %s", line), snprintf(logged, sizeof logged, "%s", line);
                 AcquireSRWLockExclusive(&map_lock);   /* (the performance summary's map: hos_perf_info) */
@@ -862,7 +850,7 @@ static int oot_item_count(Ctx *c, const char *name) {
     const uint32_t song = oot_song_flag(name);
     if (song) {
         int learned = 0;
-        return oot_gamedata_bool(c, song, &learned) ? learned : -1;
+        return game_flag_bool(game_flags_mgr(), song, &learned) ? learned : -1;
     }
     char alias[64];
     const int n = oot_pouch_count(c, name);
@@ -879,7 +867,7 @@ static void oot_inventory_edit(Ctx *c, int action) {
     const uint32_t song = oot_song_flag(name);
     if (song) {
         if (op != 200 || have < 0) return;   /* songs have no editable quantity */
-        if (!oot_gamedata_set_bool(c, song, !have)) {
+        if (!game_flag_set_bool(game_flags_mgr(), song, !have)) {
             hos_log("cheats: song %s: learned flag unavailable", name);
             return;
         }
@@ -921,16 +909,11 @@ static void oot_set_time(Ctx *c, unsigned hour) {
     // ExecuteWmSetTime passes seconds since midnight to the world manager.
     const uint64_t singleton = recomp_load64(c, 0x84c9e898ULL);
     const uint64_t world = singleton ? recomp_load64(c, singleton) : 0;
-    A64Fn set_time = a64_lookup(0x834722d0ULL);
-    if (!set_time || !world || !recomp_load64(c, world + 0x510)) {
+    if (!game_has(0x834722d0ULL) || !world || !recomp_load64(c, world + 0x510)) {
         hos_log("cheats: world clock unavailable");
         return;
     }
-    const Ctx saved = *c;
-    c->x[0] = world;
-    c->x[1] = hour * 3600;
-    set_time(c);
-    *c = saved;
+    game_call(c, 0x834722d0ULL, 0, 2, (const uint64_t[]){world, hour * 3600ULL}, NULL);
     hos_log("cheats: requested %02u:00", hour);
 }
 
@@ -1009,53 +992,12 @@ static const OotDestination oot_destinations[] = {   /* (generated: work/oot-tel
 };
 #define OOT_AGE_ACTION 999   /* (the Cheats page's Age row) */
 #define OOT_TELEPORT_ACTION 1000   /* (pouch edits use 200 to 348) */
-#define OOT_GAMEDATA_SLOT 0x84c9e180ULL   /* GameDataMgr, as ReserveBancChange's readers load it */
 #define OOT_EVENTMGR_SLOT 0x84c9e090ULL   /* EventMgr, as SeqOneShotRequestEvent loads it */
 #define OOT_EVENT_ARG_SIZE 0x1b20ULL      /* EventRequestArg: SeqOneShotRequestEvent reserves this much stack */
 
 static uint64_t oot_singleton(Ctx *c, uint64_t slot) {
     const uint64_t holder = recomp_load64(c, slot);
     return holder ? recomp_load64(c, holder) : 0;
-}
-
-/* GameDataMgr getters by MurMur3 name hash: f_8022d9c0 (bool) and f_80cd0ea0 (String64). 1 when found. */
-static int oot_gamedata_bool(Ctx *c, uint32_t hash, int *value) {
-    const uint64_t mgr = oot_singleton(c, OOT_GAMEDATA_SLOT);
-    A64Fn get = a64_lookup(0x8022d9c0ULL);
-    if (!mgr || !get) return 0;
-    const Ctx saved = *c;
-    const uint64_t out = (c->x[31] - 0x40) & ~0xfULL;
-    recomp_store64_sp(c, out, 0);
-    c->x[31] = out;
-    c->x[0] = mgr, c->x[1] = out, c->x[2] = hash;
-    get(c);
-    const int found = (int)(c->x[0] & 1);
-    *value = recomp_load8(c, out) & 1;
-    *c = saved;
-    return found;
-}
-
-static int oot_gamedata_string(Ctx *c, uint32_t hash, char *buf, size_t size) {
-    const uint64_t mgr = oot_singleton(c, OOT_GAMEDATA_SLOT);
-    A64Fn get = a64_lookup(0x80cd0ea0ULL);
-    buf[0] = 0;
-    if (!mgr || !get) return 0;
-    const Ctx saved = *c;
-    const uint64_t out = (c->x[31] - 0x40) & ~0xfULL;
-    recomp_store64_sp(c, out, 0);
-    c->x[31] = out;
-    c->x[0] = mgr, c->x[1] = out, c->x[2] = hash;
-    get(c);
-    const int found = (int)(c->x[0] & 1);
-    const uint64_t text = recomp_load64(c, out);
-    *c = saved;
-    if (!found || !text) return 0;
-    for (size_t i = 0; i + 1 < size; i++) {
-        buf[i] = (char)recomp_load8(c, text + i);
-        buf[i + 1] = 0;
-        if (!buf[i]) break;
-    }
-    return 1;
 }
 
 /* One argument of an EventRequestArg: the array of 200-byte entries at arg+8, capacity arg+0, count arg+16.
@@ -1104,9 +1046,9 @@ static int oot_teleport(Ctx *c, uint64_t actor, unsigned index) {
         return 0;
     }
     const uint64_t events = oot_singleton(c, OOT_EVENTMGR_SLOT);
-    A64Fn make_arg = a64_lookup(0x80d99f10ULL), request = a64_lookup(0x80d9a820ULL);
-    A64Fn set_link = a64_lookup(0x802dc440ULL), release_link = a64_lookup(0x8022b6f0ULL);
-    if (!events || !make_arg || !request || !set_link || !release_link) {
+    /* (the game's functions it calls: the request's arg made, its starter actor linked, the request, the links released) */
+    enum { MAKE_ARG = 0x80d99f10, REQUEST = 0x80d9a820, SET_LINK = 0x802dc440, RELEASE_LINK = 0x8022b6f0 };
+    if (!events || !game_has(MAKE_ARG) || !game_has(REQUEST) || !game_has(SET_LINK) || !game_has(RELEASE_LINK)) {
         hos_log("cheats: teleport unavailable (event manager %#llx)", (unsigned long long)events);
         teleport.why = "the game's event manager is not there yet";
         return 0;
@@ -1117,12 +1059,13 @@ static int oot_teleport(Ctx *c, uint64_t actor, unsigned index) {
         return 0;
     }
     int loading = 0, child = 1;
-    if (oot_gamedata_bool(c, 0xef2b60c2u, &loading) && loading) {   /* Sequence_IsLoadingBanc */
+    const uint64_t mgr = game_flags_mgr();
+    if (game_flag_bool(mgr, 0xef2b60c2u, &loading) && loading) {   /* Sequence_IsLoadingBanc */
         hos_log("cheats: teleport ignored while a map loads");
         teleport.why = "a map is loading";
         return 0;
     }
-    if (!oot_gamedata_bool(c, 0xcea220d3u, &child)) hos_log("cheats: Sequence_IsChildhood not found, using child maps");
+    if (!game_flag_bool(mgr, 0xcea220d3u, &child)) hos_log("cheats: Sequence_IsChildhood not found, using child maps");
     const OotDestination *d = &oot_destinations[index];
     const char *banc = child ? d->child_banc : d->adult_banc;
     const char *start = child ? d->child_start : d->adult_start;
@@ -1147,56 +1090,38 @@ static int oot_teleport(Ctx *c, uint64_t actor, unsigned index) {
     const char *starter_env = getenv("HOS_OOT_TELEPORT_STARTER");
     const int with_starter = !(starter_env && !strcmp(starter_env, "0"));
 
-    const Ctx saved = *c;
     const uint64_t arg = (c->x[31] - OOT_EVENT_ARG_SIZE - 0x100) & ~0xfULL;
-    c->x[31] = arg;
-    c->x[0] = arg;
-    make_arg(c);
-    int ok = 1;
+    int ok = game_call(c, MAKE_ARG, arg, 1, (const uint64_t[]){arg}, NULL);
     {   /* the event's name: arg+6800 points at its buffer, arg+6808 the capacity */
         const uint64_t buf = recomp_load64(c, arg + 6800);
         const uint32_t cap = recomp_load32(c, arg + 6808);
         void *to = buf && strlen(event) + 1 <= cap ? hos_guest_range(buf, strlen(event) + 1) : NULL;   /* (longshot) */
         if (!to) ok = 0;
-        else memcpy(to, event, strlen(event) + 1);
+        else if (ok) memcpy(to, event, strlen(event) + 1);
     }
     ok = ok && oot_event_arg(c, arg, "NextBanc", 1, strings);
     ok = ok && oot_event_arg(c, arg, "NextStartPos", 1, strings + 128);
     ok = ok && oot_event_arg(c, arg, "BootEventName", 1, strings + 256);
     ok = ok && oot_event_arg(c, arg, "IsCheckAir", 4, 0);
-    if (ok && with_starter) {   /* the starter actor (arg+0x1950), as OneShotEventMemberRequestEventByEventName sets it */
-        c->x[31] = arg;
-        c->x[0] = arg + 0x1950, c->x[1] = actor, c->x[2] = 0;
-        set_link(c);
-    }
+    if (ok && with_starter)   /* the starter actor (arg+0x1950), as OneShotEventMemberRequestEventByEventName sets it */
+        game_call(c, SET_LINK, arg, 3, (const uint64_t[]){arg + 0x1950, actor, 0}, NULL);
     uint64_t result = 0;
-    if (ok) {
-        c->x[31] = arg;
-        c->x[0] = events, c->x[1] = arg;
-        request(c);
-        result = c->x[0];
-    }
+    if (ok) game_call(c, REQUEST, arg, 2, (const uint64_t[]){events, arg}, &result);
     /* SeqOneShotRequestEvent's cleanup of the arg's two actor links */
     for (unsigned i = 0; i < 2; i++) {
         const uint64_t link = arg + (i ? 0x1950 : 0x1968);
         recomp_store64(c, link, 0x84994b20ULL);
-        c->x[31] = arg;
-        c->x[0] = link;
-        release_link(c);
+        game_call(c, RELEASE_LINK, arg, 1, (const uint64_t[]){link}, NULL);
     }
-    *c = saved;
     /* A map-hiding area can leave this saved flag set when a debug teleport skips its exit.
        Only clear it once the event manager takes the request; the destination may hide its own minimap.
        Use the game's Bool setter (mgr, value, hash): it queues the change for the live value AND the save's copy.
        Writing only the live byte restores the HUD until the next load, but saves keep the old hidden value. */
     int hidden = 0;
-    if (ok && result && oot_gamedata_bool(c, 0x9a4dd779u, &hidden) && hidden) {
-        A64Fn set_bool = a64_lookup(0x806a2b20ULL);
-        const uint64_t mgr = oot_singleton(c, OOT_GAMEDATA_SLOT);
+    if (ok && result && game_flag_bool(mgr, 0x9a4dd779u, &hidden) && hidden) {
+        const int set_bool = game_has(0x806a2b20ULL);
         if (set_bool && mgr) {
-            c->x[0] = mgr, c->x[1] = 0, c->x[2] = 0x9a4dd779u;   /* MapIconDeactivateByAreaActor */
-            set_bool(c);
-            *c = saved;
+            game_call(c, 0x806a2b20ULL, 0, 3, (const uint64_t[]){mgr, 0, 0x9a4dd779u}, NULL);   /* MapIconDeactivateByAreaActor */
             hos_log("cheats: teleport: the area left had hidden the minimap (MapIconDeactivateByAreaActor): restore queued");
         } else {   /* (another game build: say so, a report's log then shows why the minimap stayed away) */
             hos_log("cheats: teleport: the area left had hidden the minimap (MapIconDeactivateByAreaActor): %s not found, left hidden",
@@ -1217,38 +1142,18 @@ static int oot_teleport(Ctx *c, uint64_t actor, unsigned index) {
     return ok;   /* (sent; the request's own result is only logged) */
 }
 
-/* Writes a GameData bool directly: GameDataMgr+32 is the (hash, index) table (+44 its size), the bools are 24-byte
-   entries at GameDataMgr+24 (+16 their count) with the value at +22, as f_8022d9c0 reads them. 1 when found. */
-static int oot_gamedata_set_bool(Ctx *c, uint32_t hash, int value) {
-    const uint64_t mgr = oot_singleton(c, OOT_GAMEDATA_SLOT);
-    if (!mgr) return 0;
-    const uint64_t table = recomp_load64(c, mgr + 32);
-    const uint32_t size = recomp_load32(c, mgr + 44);
-    if (!table || !size) return 0;
-    for (uint32_t probe = 0, slot = hash % size; probe < size; probe++, slot = (slot + 1) % size) {
-        const uint32_t key = recomp_load32(c, table + slot * 8ULL);
-        if (!key) return 0;
-        if (key != hash) continue;
-        const uint32_t index = recomp_load32(c, table + slot * 8ULL + 4), count = recomp_load32(c, mgr + 16);
-        if (index >= count) return 0;
-        recomp_store8(c, recomp_load64(c, mgr + 24) + index * 24ULL + 22, value ? 1 : 0);
-        return 1;
-    }
-    return 0;
-}
-
 /* Age toggle: flips Sequence_IsChildhood (what the Temple of Time event sets) and reloads the current map, or the
    Market when this map is not in oot_destinations, through the teleport so the other age's map and Link load. 1: the map
    change was sent (teleport.banc its map); 0: not, teleport.why says why (the control bridge's reply) */
 static int oot_toggle_age(Ctx *c, uint64_t actor) {
     int child = 1;
-    if (!oot_gamedata_bool(c, 0xcea220d3u, &child)) {
+    if (!game_flag_bool(game_flags_mgr(), 0xcea220d3u, &child)) {
         hos_log("cheats: age toggle: Sequence_IsChildhood not found");
         teleport.why = "Link's age is not in the game's data (Sequence_IsChildhood not found)", teleport.banc = NULL;
         return 0;
     }
     char current[80];
-    oot_gamedata_string(c, 0x1d6189dau, current, sizeof current);   /* Sequence_CurrentBanc */
+    game_flag_text(game_flags_mgr(), 0x1d6189dau, current, sizeof current);   /* Sequence_CurrentBanc */
     unsigned target = 3;   /* Market (the Temple of Time is in it) */
     for (unsigned i = 0; i < sizeof oot_destinations / sizeof oot_destinations[0]; i++) {
         const OotDestination *d = &oot_destinations[i];
@@ -1258,7 +1163,7 @@ static int oot_toggle_age(Ctx *c, uint64_t actor) {
             break;
         }
     }
-    if (!oot_gamedata_set_bool(c, 0xcea220d3u, !child)) {
+    if (!game_flag_set_bool(game_flags_mgr(), 0xcea220d3u, !child)) {
         hos_log("cheats: age toggle: could not write Sequence_IsChildhood");
         teleport.why = "Link's age could not be written (Sequence_IsChildhood)", teleport.banc = NULL;
         return 0;
@@ -1266,7 +1171,7 @@ static int oot_toggle_age(Ctx *c, uint64_t actor) {
     hos_log("cheats: age toggle: %s -> %s, reloading via destination %u (current map \"%s\")",
             child ? "child" : "adult", child ? "adult" : "child", target, current);
     if (!oot_teleport(c, actor, target)) {
-        oot_gamedata_set_bool(c, 0xcea220d3u, child);
+        game_flag_set_bool(game_flags_mgr(), 0xcea220d3u, child);
         hos_log("cheats: age toggle undone, the map change was not requested");
         return 0;
     }
@@ -1277,8 +1182,8 @@ static void oot_teleport_followup(Ctx *c, uint64_t actor) {
     if (!teleport.check_at || hos_now_ns() < teleport.check_at) return;
     teleport.check_at = 0;
     char next[80] = "", current[80] = "";
-    oot_gamedata_string(c, 0xee27bf71u, next, sizeof next);     /* Sequence_ReservedNextBanc */
-    oot_gamedata_string(c, 0x1d6189dau, current, sizeof current);   /* Sequence_CurrentBanc */
+    game_flag_text(game_flags_mgr(), 0xee27bf71u, next, sizeof next);     /* Sequence_ReservedNextBanc */
+    game_flag_text(game_flags_mgr(), 0x1d6189dau, current, sizeof current);   /* Sequence_CurrentBanc */
     const uint64_t events = oot_singleton(c, OOT_EVENTMGR_SLOT);
     const int playing = events && recomp_load64(c, events + 104) ? 1 : 0;
     int loading = 0;
@@ -1306,23 +1211,23 @@ static int oot_flags = -1;   /* (1 an event playing, 2 a map loading, 4 the chil
 /* (with the map, for the Discord status: Link's life and its most in quarter hearts, his rupees, his Gold Skulltula
    tokens, his pieces of heart; -1 not known) */
 static int oot_stats[5] = {-1, -1, -1, -1, -1};
-int hos_oot_gamedata_int(uint32_t hash, int64_t *v);   /* (host/oot_state_tap.c) */
 static void oot_map_refresh(Ctx *c, int64_t now) {
     static int64_t next;
     if (now < next) return;
     next = now + 250000000LL;
     char map[80];
-    if (!oot_gamedata_string(c, 0x1d6189dau, map, sizeof map) || !map[0]) return;   /* Sequence_CurrentBanc */
+    const uint64_t mgr = game_flags_mgr();
+    if (!game_flag_text(mgr, 0x1d6189dau, map, sizeof map) || !map[0]) return;   /* Sequence_CurrentBanc */
     int loading = 0, child = 1;
-    oot_gamedata_bool(c, 0xef2b60c2u, &loading);   /* Sequence_IsLoadingBanc */
-    oot_gamedata_bool(c, 0xcea220d3u, &child);     /* Sequence_IsChildhood */
+    game_flag_bool(mgr, 0xef2b60c2u, &loading);   /* Sequence_IsLoadingBanc */
+    game_flag_bool(mgr, 0xcea220d3u, &child);     /* Sequence_IsChildhood */
     const uint64_t events = oot_singleton(c, OOT_EVENTMGR_SLOT);
     const int flags = (events && recomp_load64(c, events + 104) ? 1 : 0) | (loading ? 2 : 0) | (child ? 4 : 0);
     int stats[5] = {-1, -1, -1, -1, -1};
     static const uint32_t hashes[3] = {0x31ab5580u, 0xfbe01da1u, 0xa77921d7u};   /* PlayerStatus.Life, .MaxLife, .CurrentRupee */
     for (int i = 0; i < 3; i++) {
         int64_t v;
-        if (hos_oot_gamedata_int(hashes[i], &v) && v >= 0 && v < 100000) stats[i] = (int)v;
+        if (game_flag_number(mgr, GAME_FLAG_INT, hashes[i], &v) && v >= 0 && v < 100000) stats[i] = (int)v;
     }
     /* (the Gold Skulltula tokens, as the Cheats page counts them, -1 none: a call into the game, so every 2 s, not 250 ms; the
        Discord status changes at most every 15 s) */
@@ -1612,7 +1517,7 @@ static void oot_update_player_cheats(Ctx *c, uint64_t actor, uint64_t components
         oot_inventory_edit(c, action);
     } else if (action == OOT_AGE_ACTION) {
         int child = 1;   /* (the bridge's: Link's age now, not its sample's; already the age wanted, nothing to flip) */
-        if (bridge_adult >= 0 && oot_gamedata_bool(c, 0xcea220d3u, &child) && !child == bridge_adult) {
+        if (bridge_adult >= 0 && game_flag_bool(game_flags_mgr(), 0xcea220d3u, &child) && !child == bridge_adult) {
             hos_log("cheats: age toggle: Link is the %s already", child ? "child" : "adult");
             oot_bridge_teleport_done(bridge_ticket, 2);
             taken = 0;
@@ -1901,6 +1806,8 @@ void hos_oot_lift_player(Ctx *c, uint64_t actor) {
     hos_oot_note_link(components);
 
     // Link can be updated by different guest workers on successive frames.
+    // (Kept with the frame phases: the Debug tab's tools and the state tap still run here, on whichever job worker updates
+    // Link, and the lock keeps two workers out of them at once. The acquire phase, host/game/phases.h, is the main thread's.)
     static SRWLOCK cheats_lock = SRWLOCK_INIT;
     if (!TryAcquireSRWLockExclusive(&cheats_lock)) return;
     oot_update_player_cheats(c, actor, components);
