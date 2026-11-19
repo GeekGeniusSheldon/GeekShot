@@ -157,7 +157,8 @@ MAX_NOISY_SAVE_BYTES = 64     # (a save file's bytes that differed between two r
 #   - the log says the mods loader looked and found none: host/mods.c hos_mods_init's "mods: none in <HOS_MODS>" (the run's
 #     HOS_MODS is an empty folder of its own) is REQUIRED, and its lines for mods found are MODS_LOADED;
 #   - every later piece of the mod system says in the log when it starts, with a line that begins with one of RESERVED_LOG's
-#     names ("script runtime: started ...", host/modapi/loader.c; "modcache: wrote ...", "broker: started ..."), and none
+#     names ("script runtime: started ...", host/modapi/loader.c; "modcache: wrote ...", "broker: started ...", "texture packs: ..."
+#     of host/texture_packs.c and the renderer's "vk: texture packs: ..."), and none
 #     may appear;
 #   - the mod system's folder is modcache in the game folder (CACHE_NAMES: host/mods.c's size table and list note, the
 #     unpacked packages of host/modapi/loader.c, the merged-file cache): none in the game folder, the run's user folder or
@@ -167,7 +168,7 @@ MAX_NOISY_SAVE_BYTES = 64     # (a save file's bytes that differed between two r
 #     which must both be read.
 REQUIRED_LOG = (("the mods loader found no mods", re.compile(r"\bmods: none in ")),)
 MODS_LOADED = re.compile(r"\bmods: (\d+ mods from |.+ <- |.+: \d+ RomFS files)")
-RESERVED_LOG = re.compile(r"(?:^|\] |: )(script runtime|mod runtime|modcache|merged files|broker): ", re.I)
+RESERVED_LOG = re.compile(r"(?:^|\] |: )(script runtime|mod runtime|modcache|merged files|broker|texture packs): ", re.I)
 CACHE_NAMES = ("modcache",)
 RESERVED_THREADS = ("lsmod",)
 RESERVED_PROCESSES = ("longshot-broker", "lsmod")
