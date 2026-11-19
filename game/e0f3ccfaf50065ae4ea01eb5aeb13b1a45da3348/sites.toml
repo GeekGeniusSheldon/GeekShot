@@ -558,6 +558,36 @@ shape = "data"
 thread = "worker"
 args = ["x26:ptr:battle", "w8:u8:flags"]
 
+# Link's driven body's target above 60 fps (issue 1494; host/oot_high_fps.c hos_oot_drive_target, through host/oot_sites.c).
+# A rigid body's update before the physics step, f_804f5030, on its path for a body driven to a target (x20 the controller): the
+# game sets the target (+0x3c) to the body's position plus this frame's move and asks for (target - position) / dt. Above
+# 60 fps Havok's solve delivers only part of it, the next target starts from where the body ended up, and Link's pull-up onto a
+# ledge fell short. After the body's load, before the target is read, the host adds last update's shortfall to Link's. The
+# path is in the function twice, the body loaded into x23 or x24.
+[[site]]
+name = "physics.driveTarget"
+doc = "A body driven to a target has been loaded (x23; x20 the controller), before its target (+0x3c) is read"
+function = "f_804f5030"
+at = "after"
+offset = 0x1b4
+signature_offset = 0x1b4
+signature = "f9407a97 2d478682 bd404680"   # (ldr x23, [x20, #0xf0]; ldp s2, s1, [x20, #0x3c]; ldr s0, [x20, #0x44])
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:controller", "x23:ptr:body"]
+
+[[site]]
+name = "physics.driveTargetOther"
+doc = "The same on the path's other copy (x24 the body; x20 the controller), before the target is read"
+function = "f_804f5030"
+at = "after"
+offset = 0xe6c
+signature_offset = 0xe6c
+signature = "f9407a98 2d478682 bd404680"   # (ldr x24, [x20, #0xf0]; ldp s2, s1, [x20, #0x3c]; ldr s0, [x20, #0x44])
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:controller", "x24:ptr:body"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

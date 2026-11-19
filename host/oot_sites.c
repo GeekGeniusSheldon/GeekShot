@@ -249,6 +249,21 @@ int hos_site_music_change_flags(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_oot_drive_target(uint64_t controller, uint64_t body, uint64_t slot);   /* (host/oot_high_fps.c) */
+
+/* physics.driveTarget (after ldr x23, [x20, #0xf0]): the controller and its body, before the target is read; the slot is the
+   guest address of the pointer to the game's time object */
+int hos_site_drive_target(Ctx *A64_NOESC c) {
+    hos_oot_drive_target(c->x[20], c->x[23], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+    return 0;
+}
+
+/* physics.driveTargetOther (after ldr x24, [x20, #0xf0]): the same on the path's other copy */
+int hos_site_drive_target_other(Ctx *A64_NOESC c) {
+    hos_oot_drive_target(c->x[20], c->x[24], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
