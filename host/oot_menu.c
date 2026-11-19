@@ -1,8 +1,8 @@
 /* The mouse in the game's own menus: the title and its lists, the pause menu, the panel of
    Key Items, Threads of Time and the Map, the options, the save files' dialogs. The mouse frees itself over them
    (display.c), points at their buttons (the focus as the pad moves it), clicks them (A), backs out (the right button:
-   B) and scrolls their lists. nx2/oot_patches.py has two of the game's functions call here first (the supported build
-   only):
+   B) and scrolls their lists. two of the game's functions call here first: their entries are the hook sites menu.focus and menu.update
+   (game/<build id>/sites.toml, the supported build's):
    - f_802ed660 (in the pause menu's vtable at 0x84c0bc18), the pause menu's handler of a pane getting the focus: it
      matches the pane's name against the pages (PaItemMenu_00, PaEquipmentMenu_00, PaCollectMenu_00, PaSystemMenu_00)
      and hands the pane to the page (f_802ebd20 on the Items page: the info panel). The pause menu's page, for its tabs.

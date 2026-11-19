@@ -128,6 +128,29 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:camera"]
 
+# The game's menus' mouse (host/oot_menu.c hos_oot_menu_focus and hos_oot_menu_tick, through host/oot_sites.c): a menu
+# screen's handler of a pane getting the focus (f_802ed660, the pause menu's vtable's), and every menu screen's update
+# (f_802f1380, each frame before its UI controller at +56 runs the buttons' requests).
+[[site]]
+name = "menu.focus"
+doc = "A menu screen's pane is getting the focus (x0 the screen, x1 the pane, x30 the caller's return address)"
+function = "f_802ed660"
+signature_offset = 0xb8
+signature = "39012fff aa1503ea"   # (strb wzr, [sp, #0x4b]; mov x10, x21)
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:screen", "x1:ptr:pane", "x30:u64:lr"]
+
+[[site]]
+name = "menu.update"
+doc = "A menu screen's update is about to run (x0 the screen)"
+function = "f_802f1380"
+signature_offset = 0x24
+signature = "a9074ff4 d121c3ff"   # (stp x20, x19, [sp, #0x70]; sub sp, sp, #0x870)
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

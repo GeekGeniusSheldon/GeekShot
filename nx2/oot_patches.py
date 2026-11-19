@@ -4,7 +4,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 
 (Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
-speed (camera.*Speed), native mouse look (camera.update) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -220,38 +220,7 @@ def patch_camera_centering(source):
         '#include "a64.h"\n', '#include "a64.h"\nextern int hos_disable_camera_centering(void);\n', 1)
 
 
-MENU_FOCUS_HEAD = "void f_802ed660(Ctx *__restrict A64_NOESC c) {\n"
-
-
-def patch_menu_focus(source):
-    """f_802ed660, a menu screen's handler of a pane getting the focus (host/oot_menu.c), calls
-    hos_oot_menu_focus first, with the screen, the pane and its caller's return address"""
-    start = source.find(MENU_FOCUS_HEAD)
-    if start < 0:
-        return None
-    if "hos_oot_menu_focus(c," in source:   # (made before: a lift patched again)
-        return source
-    at = start + len(MENU_FOCUS_HEAD)
-    hook = "    hos_oot_menu_focus(c, c->x[0], c->x[1], c->x[30]);   /* (nx2/oot_patches.py: the menus' focus) */\n"
-    return (source[:at] + hook + source[at:]).replace(
-        '#include "a64.h"\n', '#include "a64.h"\nextern void hos_oot_menu_focus(Ctx *c, uint64_t screen, uint64_t pane, uint64_t lr);\n', 1)
-
-
-MENU_TICK_HEAD = "void f_802f1380(Ctx *__restrict A64_NOESC c) {\n"
-
-
-def patch_menu_tick(source):
-    """f_802f1380, a menu screen's update (each frame, before the screen's UI controller: +56, its vtable's
-    +16), calls hos_oot_menu_tick first with the screen: the game's menus' mouse (host/oot_menu.c)"""
-    start = source.find(MENU_TICK_HEAD)
-    if start < 0:
-        return None
-    if "hos_oot_menu_tick(c," in source:   # (made before: a lift patched again)
-        return source
-    at = start + len(MENU_TICK_HEAD)
-    hook = "    hos_oot_menu_tick(c, c->x[0]);   /* (nx2/oot_patches.py: the menus' mouse) */\n"
-    return (source[:at] + hook + source[at:]).replace(
-        '#include "a64.h"\n', '#include "a64.h"\nextern void hos_oot_menu_tick(Ctx *c, uint64_t screen);\n', 1)
+MENU_TICK_HEAD = "void f_802f1380(Ctx *__restrict A64_NOESC c) {\n"   # (a menu screen's update; its mouse is the menu.update site)
 
 
 def patch_gameplay_hud_screen(source):
@@ -1477,16 +1446,6 @@ def patch_file(s, name, protect_hearts=False):
     counts = collections.Counter()
     lines = []
     out = s
-    focus = patch_menu_focus(out) if protect_hearts else None
-    if focus is not None:
-        out = focus
-        counts["menu focus hook"] += 1
-        lines.append("oot_patches: the menus' focus hook in " + name)
-    tick = patch_menu_tick(out) if protect_hearts else None
-    if tick is not None:
-        out = tick
-        counts["menu tick hook"] += 1
-        lines.append("oot_patches: the menus' update hook in " + name)
     hud = patch_gameplay_hud_screen(out) if protect_hearts else None
     if hud is not None:
         out = hud
@@ -1691,8 +1650,6 @@ def report(paths, counts, protect_hearts=False):
     done = {"fixed path's scale": 0, "movie's frame count": 0,
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
-        done["menu focus hook"] = 0
-        done["menu tick hook"] = 0
         done["gameplay HUD map hook"] = 0
         done["text draw hook"] = 0
         done["glyph hook"] = 0

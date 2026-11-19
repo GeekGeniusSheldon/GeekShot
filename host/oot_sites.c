@@ -49,6 +49,21 @@ int hos_site_mouse_camera(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_oot_menu_focus(Ctx *c, uint64_t screen, uint64_t pane, uint64_t lr);   /* (host/oot_menu.c: the menus' mouse) */
+void hos_oot_menu_tick(Ctx *c, uint64_t screen);
+
+/* menu.focus (entry): the screen, the pane and the caller's return address, before the handler runs */
+int hos_site_menu_focus(Ctx *A64_NOESC c) {
+    hos_oot_menu_focus(c, c->x[0], c->x[1], c->x[30]);
+    return 0;
+}
+
+/* menu.update (entry): the screen, before its update runs */
+int hos_site_menu_update(Ctx *A64_NOESC c) {
+    hos_oot_menu_tick(c, c->x[0]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
