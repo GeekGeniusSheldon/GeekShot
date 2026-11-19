@@ -6,3 +6,18 @@
 # the site exactly once. No other byte of the game (docs/hooks.md, "What a table may hold").
 format = 1
 build = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
+
+# The Insert menu's Text speed and Text size (host/oot_text_size.c hos_text_letter_step). f_80b1e140 steps a text pane's
+# letter animation (a LetterAnimControl, x19); after it loads the pane's letter count (ldrh w9, [x19, #0x6e]) it goes on to
+# the letters' block only when there are letters, with the step's time in s0.
+[[site]]
+name = "text.letterStep"
+doc = "A text pane's letter animation is about to step: its letter count loaded, the letters' time in s0"
+function = "f_80b1e140"
+at = "after"
+offset = 0x74                      # (ldrh w9, [x19, #0x6e]; then cbz w9 to the return)
+signature_offset = 0x74
+signature = "7940de69 34000009/ff00001f 37200008/fff8001f"   # (ldrh w9, [x19, #0x6e]; cbz w9, *; tbnz w8, #4, *)
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:anim", "w9:u32:letters", "s0:f32:time"]

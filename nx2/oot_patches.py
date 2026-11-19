@@ -5,11 +5,10 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 - Dynamic resolution (Lichii's built-in "Max Resolution" patch, main+0x805BD0): the engine's config flag at +0x94 picks the path that
   follows the GPU-time controller; with hos_fixed_resolution set it takes the other path, the 3D at full scale. The controller made
   a new set of render targets at each size, ~11 images a frame at times, and held the GPU near its budget.
-- Text speed (the Insert menu's "Text speed"): f_80b1e140 (main+0xafe140) steps a text pane's letter animation, the
-  LetterAnimControl of the panes with "LetterAnimOn" user data (dialogue, Navi, signs). Its time argument (s0) moves the
-  letters' clock (+0x60 += rate +0x4c * time, the rate from the message's speed tag) and the pauses' timer (+0x58 -= time);
-  hos_text_scale multiplies it, 1.0 as shipped. The auto-advance timer (+0x5c, before) keeps the game's time. A huge
-  scale shows a page at once (one frame per pause), as the game's own skip on A (+0x72 = 2, f_80794b00) without its flags.
+(Text speed and Text size are no longer text patches: they are the hook site text.letterStep, game/<build id>/sites.toml and
+nx2/hooks.py, with host/oot_text_size.c's hos_text_letter_step as its callback. The other features here move the same way,
+one at a time: docs/hooks.md.)
+
 - The fixed path's scale (hos_fixed_scale_bits: the Insert menu's Resolution) reaching the 3D, in the caller f_831f3200
   (main+0x31d3200). It recomputes the 3D's scale (+0xe5c = scale * +0xe58 / +0xe50) only while +0xe2c bit 3 is set. The dynamic
   path sets it on a level change; the fixed path's flag 1 calls f_831f41d0, whose bit 3 the apply block clears in the same frame,
@@ -72,7 +71,6 @@ def fixed_scale(t):
     t = t.replace(APPLY_OLD, APPLY_NEW, 1).replace(FLAGS_OLD, FLAGS_NEW, 1)
     return t.replace('#include "a64.h"\n', '#include "a64.h"\n' + DECL2, 1), 1
 
-TEXT_DECL = "extern volatile float hos_text_scale;\nextern void hos_oot_text_pane(Ctx *c, uint64_t anim);\n"
 LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
 LIFE_HEAD = "void f_804bd8c0(Ctx *__restrict A64_NOESC c) {\n"
 MOVE_HEAD = "void f_82c415e0(Ctx *__restrict A64_NOESC c) {\n"
@@ -407,17 +405,6 @@ def patch_zstd_frames(source):
                                                                   '#include "a64.h"\nextern int hos_zstd_frames(Ctx *c);\n', 1)
 
 
-TEXT_HEAD = "void f_80b1e140(Ctx *__restrict A64_NOESC c) {"
-# (the letters' block: past the early returns, the auto-advance timer and the hidden / no-text checks; reached once a call)
-TEXT_OLD = ("L_80b1e1b4:;\n"
-            "    c->x[9]=recomp_load16(c,c->x[19] + 110);\n"
-            "if ((uint32_t)c->x[9] == 0) { goto L_80b1e18c; }\n")
-# (the same block in a build with interrupt polls: nx2/poll.py puts the poll before each backward goto, as a block)
-TEXT_OLD_POLLED = TEXT_OLD.replace("{ goto L_80b1e18c; }", "{ { A64_POLL(c); goto L_80b1e18c; } }")
-TEXT_ADD = ("    if (hos_text_scale != 1.0f) { float _t; uint32_t _u; memcpy(&_t,c->vreg[0],4); _t *= hos_text_scale; "
-            "memcpy(&_u,&_t,4); a64_vset64(c->vreg[0],_u); }   /* (nx2/oot_patches.py: text speed) */\n"
-            "    hos_oot_text_pane(c, c->x[19]);   /* (nx2/oot_patches.py: text size; x19 the LetterAnimControl) */\n")
-TEXT_NEW = TEXT_OLD + TEXT_ADD
 
 
 def patch_dynres(s):
@@ -1377,29 +1364,6 @@ def patch_song_cue(s):
     return s, done
 
 
-def patch_text_speed(s):
-    """The scale at the head of the letters' block of f_80b1e140 (Text speed), and the call to hos_oot_text_pane after it
-    (Text size: host/oot_text_size.c); None when the file has no such function, s unchanged when the
-    function is there but its code differs (another game version)."""
-    head = s.find(TEXT_HEAD)
-    if head < 0:
-        return None
-    end = s.find("\nvoid f_", head + len(TEXT_HEAD))
-    body = s[head:end if end >= 0 else len(s)]
-    for old in (TEXT_OLD_POLLED, TEXT_OLD):   # (with the interrupt poll before the block's backward goto, or without: a lift run by hand with nx2/lift.py --no-polls)
-        if old + TEXT_ADD in body:   # (applied already: a second run)
-            return s
-        if body.count(old) == 1:
-            break
-    else:
-        return s
-    if body.count("goto L_80b1e1b4;") != 1:
-        return s
-    at = head + body.index(old)
-    s = s[:at] + old + TEXT_ADD + s[at + len(old):]
-    return s.replace('#include "a64.h"\n', '#include "a64.h"\n' + TEXT_DECL, 1)
-
-
 # Camera speed (host/nn_vi.c hos_camera_scale: the Insert menu's Camera speed, 1.0 as shipped). The player camera's update
 # (f_80644c80) multiplies the right stick into the turn of each frame by a speed each of these returns in s0:
 # - f_80643f10: the yaw's, the entry of the game's own camera speed option (options +0x254) in its speed table, times a factor;
@@ -1664,11 +1628,6 @@ def patch_file(s, name, protect_hearts=False):
         out = d
         counts["dynamic resolution branch"] += 1
         lines.append("oot_patches: dynamic resolution switch in " + name)
-    t = patch_text_speed(out)
-    if t is not None and t != out:
-        out = t
-        counts["text speed block"] += 1
-        lines.append("oot_patches: text speed scale and text size in " + name)
     focus = patch_menu_focus(out) if protect_hearts else None
     if focus is not None:
         out = focus
@@ -1909,7 +1868,7 @@ def patch_file(s, name, protect_hearts=False):
 def report(paths, counts, protect_hearts=False):
     """The warnings from the files' counts (each file's patch_file counts, in the order of paths), and the step divides' rule:
     both or neither, so a file of paths that has the hook is put back"""
-    done = {"dynamic resolution branch": 0, "text speed block": 0, "fixed path's scale": 0, "movie's frame count": 0,
+    done = {"dynamic resolution branch": 0, "fixed path's scale": 0, "movie's frame count": 0,
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["menu focus hook"] = 0
