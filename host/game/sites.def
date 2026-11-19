@@ -42,6 +42,10 @@ HOS_SITE_ENGINE(text_boxDraw, "text.boxDraw", hos_site_text_box_draw)
 HOS_SITE_ENGINE(text_boxLayout, "text.boxLayout", hos_site_text_box_layout)
 HOS_SITE_ENGINE(font_glyphRender, "font.glyphRender", hos_site_glyph_render)
 
+/* The zstd decodes on the host's libzstd: host/oot_sites.c over host/hos_zstd.c */
+HOS_SITE_ENGINE(zstd_stream, "zstd.stream", hos_site_zstd_stream)
+HOS_SITE_ENGINE(zstd_frames, "zstd.frames", hos_site_zstd_frames)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)

@@ -185,6 +185,33 @@ shape = "event"
 thread = "worker"
 args = ["x1:ptr:slot"]
 
+# The game's zstd decodes on the host's libzstd (host/hos_zstd.c, HOS_NATIVE_ZSTD and HOS_NATIVE_ZSTD_FRAMES, through
+# host/oot_sites.c): the stream decode of one chunk (f_80115c80, the game's wrapper of zstd's buffer-less streaming API: x0 the
+# stream object, x1 and x2 the chunk, x3 the DDict or 0) and the resource loaders' whole-buffer decode (f_8010b380, zstd's
+# decompressMultiFrame inlined: x0 the context, x1 and x2 the output and its room, x3 and x4 the frames, x5 and x6 a raw
+# dictionary, x7 the DDict or 0). A callback that did the call answers 1, x0 the result, and the function returns.
+[[site]]
+name = "zstd.stream"
+doc = "The game's zstd stream decode of one chunk is about to run; a callback that answers non-zero has done it (x0 the result)"
+function = "f_80115c80"
+can_return = true
+signature_offset = 0x24
+signature = "39400008 2a0203f7"   # (ldrb w8, [x0]; mov w23, w2)
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:stream", "x1:ptr:src", "w2:i32:size", "x3:ptr:ddict"]
+
+[[site]]
+name = "zstd.frames"
+doc = "The game's whole-buffer zstd decode is about to run; a callback that answers non-zero has done it (x0 the result)"
+function = "f_8010b380"
+can_return = true
+signature_offset = 0x20
+signature = "d11a43ff f9005be2"   # (sub sp, sp, #0x690; str x2, [sp, #0xb0])
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dctx", "x1:ptr:dst", "x2:u64:room", "x3:ptr:src", "x4:u64:size", "x7:ptr:ddict"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

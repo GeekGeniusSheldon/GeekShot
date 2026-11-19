@@ -86,6 +86,15 @@ int hos_site_glyph_render(Ctx *A64_NOESC c) {
     return 0;
 }
 
+int hos_zstd_stream(Ctx *c);   /* (host/hos_zstd.c: 1 when it did the call, x0 its result) */
+int hos_zstd_frames(Ctx *c);
+
+/* zstd.stream (entry, can_return): non-zero, the chunk was decoded by libzstd and the function returns with x0 */
+int hos_site_zstd_stream(Ctx *A64_NOESC c) { return hos_zstd_stream(c); }
+
+/* zstd.frames (entry, can_return): the same for the whole-buffer decode */
+int hos_site_zstd_frames(Ctx *A64_NOESC c) { return hos_zstd_frames(c); }
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

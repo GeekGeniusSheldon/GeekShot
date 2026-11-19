@@ -5,7 +5,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 (Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
-text.boxLayout, font.glyphRender) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -242,44 +242,6 @@ def patch_gameplay_hud_screen(source):
                "    hos_gameplay_hud_screen(c, gameplay_hud_update_game);\n}\n\n")
     return (source[:start] + wrapper + body + source[end:]).replace(
         '#include "a64.h"\n', '#include "a64.h"\nextern void hos_gameplay_hud_screen(Ctx *c, A64Fn update);\n', 1)
-
-
-ZSTD_HEAD = "void f_80115c80(Ctx *__restrict A64_NOESC c) {\n"
-ZSTD_CALL = "    if (hos_zstd_stream(c)) return;   /* (nx2/oot_patches.py: HOS_NATIVE_ZSTD, the host's libzstd) */\n"
-
-
-def patch_zstd_stream(source):
-    """f_80115c80, the game's zstd stream decode of one compressed chunk (x0 the stream object, x1 and x2 the chunk, x3 the
-    DDict or 0; its job loop f_80115bf0 calls it for each chunk read), returns at once when hos_zstd_stream did the call:
-    with HOS_NATIVE_ZSTD on, the host's libzstd decodes the stream (host/hos_zstd.c); off, the function runs as lifted"""
-    start = source.find(ZSTD_HEAD)
-    if start < 0:
-        return None
-    if ZSTD_CALL in source:   # (made before: a lift patched again)
-        return source
-    at = start + len(ZSTD_HEAD)
-    return (source[:at] + ZSTD_CALL + source[at:]).replace('#include "a64.h"\n', '#include "a64.h"\nint hos_zstd_stream(Ctx *c);\n', 1)
-
-
-ZSTD_FRAMES_HEAD = "void f_8010b380(Ctx *__restrict A64_NOESC c) {\n"
-ZSTD_FRAMES_CALL = ("    if (hos_zstd_frames(c)) return;   /* (nx2/oot_patches.py: HOS_NATIVE_ZSTD_FRAMES, the host's libzstd) */\n")
-
-
-def patch_zstd_frames(source):
-    """f_8010b380, zstd's decompressMultiFrame in the game (x0 the context, x1 and x2 the output and its room, x3 and x4 the
-    frames, x5 and x6 a raw dictionary, x7 the DDict or 0; the resource loaders' whole-buffer decode), returns at once when
-    hos_zstd_frames did the call: with HOS_NATIVE_ZSTD_FRAMES on, the host's libzstd decodes the frames (host/hos_zstd.c);
-    off, the function runs as lifted"""
-    start = source.find(ZSTD_FRAMES_HEAD)
-    if start < 0:
-        return None
-    if ZSTD_FRAMES_CALL in source:   # (made before: a lift patched again)
-        return source
-    at = start + len(ZSTD_FRAMES_HEAD)
-    return (source[:at] + ZSTD_FRAMES_CALL + source[at:]).replace('#include "a64.h"\n',
-                                                                  '#include "a64.h"\nextern int hos_zstd_frames(Ctx *c);\n', 1)
-
-
 
 
 # A movie's frame count above a 60 cap. The game's movie player counts its updates while a movie plays (f_83b7c710: one more
@@ -1410,18 +1372,6 @@ def patch_file(s, name, protect_hearts=False):
         out = hud
         counts["gameplay HUD map hook"] += 1
         lines.append("oot_patches: the shared map's scoped gameplay HUD placement in " + name)
-    zs = patch_zstd_stream(out) if protect_hearts else None
-    if zs is not None:
-        if zs != out:
-            lines.append("oot_patches: the zstd stream decode's host hook in " + name)
-        out = zs
-        counts["zstd stream hook"] += 1
-    zf = patch_zstd_frames(out) if protect_hearts else None
-    if zf is not None:
-        if zf != out:
-            lines.append("oot_patches: the zstd whole-buffer decode's host hook in " + name)
-        out = zf
-        counts["zstd frames hook"] += 1
     movie = patch_movie_frames(out)
     if movie is not None:
         if MOVIE_NEW in movie:   # (made now, or by an earlier run over this file)
@@ -1601,8 +1551,6 @@ def report(paths, counts, protect_hearts=False):
         done["free camera"] = 0
         done["disable camera centering"] = 0
         done["scene format"] = 0
-        done["zstd stream hook"] = 0
-        done["zstd frames hook"] = 0
         done["voice option check"] = 0
     total = collections.Counter()
     for c in counts:
