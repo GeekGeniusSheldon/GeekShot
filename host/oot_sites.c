@@ -95,6 +95,16 @@ int hos_site_zstd_stream(Ctx *A64_NOESC c) { return hos_zstd_stream(c); }
 /* zstd.frames (entry, can_return): the same for the whole-buffer decode */
 int hos_site_zstd_frames(Ctx *A64_NOESC c) { return hos_zstd_frames(c); }
 
+int hos_oot_cloth_solve(uint32_t step_bits);   /* (host/oot_high_fps.c: HOS_FPS_CLOTH_60) */
+
+/* cloth.solve (entry, can_return): the game's frame step (the float f_83b6ea90 writes at 0x84d61fc8) to the gate; a frame it
+   holds returns at once with the job's own result, 0 */
+int hos_site_cloth_solve(Ctx *A64_NOESC c) {
+    if (hos_oot_cloth_solve((uint32_t)recomp_load32(c, g_module_base + 0x84d61fc8ULL))) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

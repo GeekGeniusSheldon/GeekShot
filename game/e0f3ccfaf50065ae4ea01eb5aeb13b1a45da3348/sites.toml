@@ -212,6 +212,19 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:dctx", "x1:ptr:dst", "x2:u64:room", "x3:ptr:src", "x4:u64:size", "x7:ptr:ddict"]
 
+# Above 60 fps with HOS_FPS_CLOTH_60=1, Havok cloth solved at most 60 times a second (host/oot_high_fps.c
+# hos_oot_cloth_solve, through host/oot_sites.c): the cloth's solve job, f_81b47080 (run by the job runner f_8016b620 once a
+# frame for each cloth near the camera). A held frame returns at once with the job's own result, 0, before it saves anything.
+[[site]]
+name = "cloth.solve"
+doc = "A cloth's solve job is about to run; a callback that answers non-zero holds it (x0 = 0, the job's result)"
+function = "f_81b47080"
+can_return = true
+signature_offset = 0x28
+signature = "d107c3ff aa0103fb"   # (sub sp, sp, #0x1f0; mov x27, x1)
+shape = "data"
+thread = "worker"
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.
