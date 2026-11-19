@@ -2,6 +2,7 @@
    layer, and the display's vsync event, signaled at 60 Hz by a host thread. HDR and VRR are reported unsupported,
    so the game takes its SDR path. Frames are paced at the native NVN layer's window acquire (the end of this file). */
 #include "hos.h"
+#include "game/phases.h"   /* (GAME_PHASE_ACQUIRE: run at the window acquire, hos_vi_native_acquire) */
 #include "../gpu/vk/vk_api.h"   /* (HOS_OPT_HDR_*, HOS_OPT_CAMERA_SPEED: the Insert menu's HDR and Camera speed, answered by the renderer) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -236,7 +237,22 @@ int hos_vi_native_interval(Ctx *c, int requested) {
    that behaviour */
 static int64_t shown_at[16];
 static volatile LONG64 shown_count;
+/* (longshot) The frame phase GAME_PHASE_ACQUIRE (host/game/phases.h) runs first, on the game's main thread, once a game frame
+   in every state, with the frame's number (the acquisitions before it). Here because:
+   - the main thread acquires a window texture once a frame in play, menus, pause, loading and movies alike (spike S1), and
+     this host code is the first the acquire runs;
+   - it is outside the game's locks, as far as is known: the console blocks right here until a texture is free, which is
+     why the pacing below sleeps here and not in the present (nvn_native.c's nvnWindowAcquireTexture: the game presents
+     with locks held), and the pacing has slept here for up to a frame on every frame since. Not proven for every lock: a
+     Tracy capture of play, pause, a load and a movie would show a worker waiting on the main thread across it;
+   - before the HOS_NO_PACING and first-frame returns, so it runs paced or not, and before the sleep, whose end it does not
+     move: the time callbacks take comes out of the frame's wait (`until` is fixed before, `now` read after them);
+   - nvnWindowAcquireTexture has given the thread's virtual core up around this function, so a callback leaves the core to
+     the game's workers meanwhile; one that calls into the game goes through game_call, which takes a core back first.
+   With nothing added it costs one relaxed load. */
 void hos_vi_native_acquire(int active) {
+    static uint64_t acquired;   /* (the main thread's alone) */
+    game_phase_run(GAME_PHASE_ACQUIRE, acquired++);
     static int no_pacing = -1, double_buffered = -1;
     if (no_pacing < 0) no_pacing = env_on("HOS_NO_PACING");
     if (double_buffered < 0) double_buffered = env_on("HOS_VI_DOUBLE");

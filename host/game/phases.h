@@ -1,0 +1,29 @@
+/* Frame phases: points in the game's frame where host code runs on one known thread.
+   Today there is one: GAME_PHASE_ACQUIRE, on the game's main thread (sead::MainThread), at nvnWindowAcquireTexture
+   (host/nn_vi.c hos_vi_native_acquire), once per game frame in every state (play, menus, pause, loading, movies).
+   Spike S1 (wiki Modding-API-Plan): whether the job workers have joined there is not yet proven; background threads
+   (actor create/delete, loading, placement) run through it.
+
+   Order numbers reserved: 0..99 engine (the control bridge's memory service uses 10), 100.. script runtime (frame 100,
+   update 110). host/game/phases.c says how a run and a removal meet. */
+#ifndef LONGSHOT_GAME_PHASES_H
+#define LONGSHOT_GAME_PHASES_H
+#include <stdint.h>
+
+typedef enum { GAME_PHASE_ACQUIRE = 0, GAME_PHASE_COUNT } GamePhase;
+
+typedef void (*GamePhaseFn)(void *user, uint64_t frame);   /* frame: the game frame counter at this phase */
+
+/* Add/remove a callback. Callbacks of one phase run in the order of their `order` (lower first; ties by add order).
+   Thread-safe; may be called from any thread; takes effect from the next time the phase runs.
+   Returns a handle > 0, or 0 when the table is full. With nothing added, game_phase_run costs one relaxed atomic load. */
+int  game_phase_add(GamePhase phase, int order, GamePhaseFn fn, void *user);
+void game_phase_remove(int handle);   /* after it returns, fn is not running and will not run again for this handle */
+
+/* Called by the host at the phase's point, on the phase's thread. */
+void game_phase_run(GamePhase phase, uint64_t frame);
+
+/* The phase's thread, for asserts: true when the caller is on it. */
+int  game_phase_on_thread(GamePhase phase);
+
+#endif
