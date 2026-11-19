@@ -36,13 +36,19 @@ The forms (`at`), and where each is emitted:
 - after: after the plain instruction at offset (the kit's own Lifter.after, as nx2/oot_wide.py uses).
 - before: before the instruction at offset, of any kind, after its label: on every way into it. Lifter.site_before.
 - replace: in place of the plain instruction at offset while the site is on; the instruction itself while it is off.
-  Lifter.site_replace.
+  A call (bl, blr) may be replaced too: the hook sets x30 to the call's return address, and the callback makes the call
+  itself when it wants it (a64_lookup, a64_icall), as a wrapper of the callee. Lifter.site_replace.
 - branch: before the conditional branch at offset, a non-zero answer takes the branch (the branch's own test runs
   otherwise). Lifter.site_branch.
+- allow: the conditional branch at offset is taken only when its own test holds and then the callback answers non-zero
+  (asked only then: the branch's test first, as C's &&). Lifter.site_allow.
+- jump: before the instruction at offset, of any kind (as before), a non-zero answer jumps to the instruction at `to` in
+  the same function, which is made a label. The lift's flow analysis does not know that edge, so the function keeps every
+  flag store (Lifter.site_keep_flags). Lifter.site_jump.
 
-after, before, replace and branch read and write the context, so their function keeps its registers there (no_local, as
-for every other C spliced into a function); before, replace and branch are emitted by lines of nx2/fastfp.py's copy of the
-kit's emit_function tagged "# (hooks)". A point inside a loop is reported in the lift's output: a hook there runs each
+after, before, replace, branch, allow and jump read and write the context, so their function keeps its registers there
+(no_local, as for every other C spliced into a function); before, replace, branch, allow and jump are emitted by lines of
+nx2/fastfp.py's copy of the kit's emit_function tagged "# (hooks)". A point inside a loop is reported in the lift's output: a hook there runs each
 time round and needs a measurement (docs/hooks.md).
 
 A data rule (rule = <template>) is inlined at the site instead of a call: the compiler's own C (RULES below) reading a
@@ -93,8 +99,8 @@ ARG = re.compile(r"^(?P<reg>[xwsd])(?P<n>\d+):(?P<type>[a-z0-9]+)(?::(?P<name>[a
 WORD = re.compile(r"^(?:(?P<nibbles>[0-9a-f?]{8})|(?P<value>[0-9a-f]{8})/(?P<mask>[0-9a-f]{8}))$")
 MAX_WORDS = 16   # (a signature names as few words as make it unique: docs/hooks.md, what the repository may hold)
 
-FORMS = ("entry", "return", "after", "before", "replace", "branch")
-AT_OFFSET = ("after", "before", "replace", "branch")   # (the forms at an instruction inside the function)
+FORMS = ("entry", "return", "after", "before", "replace", "branch", "allow", "jump")
+AT_OFFSET = ("after", "before", "replace", "branch", "allow", "jump")   # (the forms at an instruction inside the function)
 # The data rules' templates: (the host value's C type, {argument name: register letter}, the C, with %(sym)s the value's
 # symbol and %(<argument>)s each register's number). Each is the compiler's own C: a table names a template, never C
 RULES = {
@@ -115,7 +121,7 @@ RULES = {
 RULE_FORMS = ("entry", "return", "after", "before")
 
 CODE_KEYS = {"name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread", "args",
-             "returns", "module", "can_return", "rule", "value"}
+             "returns", "module", "can_return", "rule", "value", "to"}
 VSLOT_KEYS = {"name", "kind", "doc", "vtable", "slot", "function", "shape", "thread", "args", "returns", "module"}
 TOP_KEYS = {"format", "build", "site"}
 
@@ -131,7 +137,7 @@ class ResolveError(SystemExit):
 class Site:
     """One checked site of a table"""
     __slots__ = ("name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread",
-                 "args", "returns", "module", "vtable", "slot", "can_return", "rule", "value")
+                 "args", "returns", "module", "vtable", "slot", "can_return", "rule", "value", "to")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -266,11 +272,16 @@ def check_site(raw):
         offset = 0
     else:
         offset = _int(raw.get("offset"), "offset (from the function's entry to the instruction of the site)", 4)
+    to = raw.get("to")
+    if at == "jump":
+        to = _int(to, "to (from the function's entry to the instruction the jump goes to)", 4)
+    elif to is not None:
+        raise ValueError('to is for at = "jump"')
     can_return = raw.get("can_return", False)
     if not isinstance(can_return, bool):
         raise ValueError("can_return is true or false")
     if can_return and at != "entry":
-        raise ValueError("can_return is for at = \"entry\" (a branch site takes its branch; the others go on)")
+        raise ValueError("can_return is for at = \"entry\" (a branch site takes its branch, a jump site jumps; the others go on)")
     rule, value = raw.get("rule"), raw.get("value")
     if rule is not None:
         if rule not in RULES:
@@ -301,7 +312,7 @@ def check_site(raw):
                          "of 4, not %r" % (sig_at,))
     return Site(name=name, kind=kind, doc=doc, function=function, at=at, offset=offset, signature=signature,
                 signature_offset=sig_at, shape=shape, thread=thread, args=args, returns=returns, module=module,
-                can_return=can_return, rule=rule, value=value)
+                can_return=can_return, rule=rule, value=value, to=to)
 
 
 def parse_table(text, where="sites.toml", build_id=None):
@@ -454,7 +465,9 @@ def code_of(img, module="main"):
 
 # ---- placement and emission -------------------------------------------------------------------------------------------
 CALLBACK = ("extern volatile uint8_t hos_site_on_%(i)s; extern int (*volatile hos_site_fn_%(i)s)(Ctx *A64_NOESC);")
-GOTO = "{goto}"   # (site_branch's texts: where the emit puts the branch's own transfer to its target)
+GOTO = "{goto}"   # (site_branch's and site_jump's texts: where the emit puts the transfer to the target)
+COND = "{cond}"   # (site_allow's texts: where the emit puts the branch's own test)
+THEN = "{then}"   # (site_allow's texts: the branch's own block, its transfer to its target)
 
 
 def line(s, values=None):
@@ -468,8 +481,10 @@ def line(s, values=None):
         return text % dict(named, sym=sym, name=s.name)
     d = CALLBACK % {"i": s.ident}
     i, note = s.ident, "   /* (nx2/hooks.py: site %s) */" % s.name
-    if s.at == "branch":
+    if s.at in ("branch", "jump"):
         return "    { %s if (hos_site_on_%s && hos_site_fn_%s(c)) { %s } }%s" % (d, i, i, GOTO, note)
+    if s.at == "allow":
+        return "{ %s if (%s && hos_site_on_%s && hos_site_fn_%s(c)) %s }%s" % (d, COND, i, i, THEN, note)
     if s.at == "replace":
         return "    { %s if (hos_site_on_%s) hos_site_fn_%s(c); else {%s" % (d, i, i, note)
     if s.can_return:
@@ -522,8 +537,15 @@ def _add(table, key, text):
     table[key] = (table[key] + "\n" if key in table else "") + text
 
 
-NEEDS = {"after": (("op",), "a plain instruction"), "replace": (("op",), "a plain instruction"),
-         "branch": (("bcond", "cbz", "tbz"), "a conditional branch"), "before": ((), "any instruction")}
+NEEDS = {"after": (("op",), "a plain instruction"), "replace": (("op", "bl", "blr"), "a plain instruction or a call"),
+         "branch": (("bcond", "cbz", "tbz"), "a conditional branch"), "allow": (("bcond", "cbz", "tbz"), "a conditional branch"),
+         "before": ((), "any instruction"), "jump": ((), "any instruction")}
+
+
+def call_replaced(text, pc):
+    """a replace site's C for a call at pc: x30 set to the return address before the callback, as the call would set it"""
+    return text.replace(") hos_site_fn_", ") { c->x[30] = 0x%xULL; hos_site_fn_" % (pc + 4), 1).replace(
+        "(c); else {", "(c); } else {", 1)
 
 
 def place(sites, lifter, found, log=print, values=None):
@@ -558,20 +580,47 @@ def place(sites, lifter, found, log=print, values=None):
             bad.append("  %s: %s+%#x is a %s, not %s: at = \"%s\" goes at one (docs/hooks.md)" % (
                 s.name, name, s.offset, kind, what, s.at))
             continue
-        if s.at == "after":
+        holders = [e for e, (b, _) in lifter.funcs.items() if pc in b]   # (code the lift writes in each function it is in)
+        if s.at == "jump":
+            target = entry + s.to
+            if target not in body:
+                bad.append("  %s: %s+%#x, where it jumps, is not an instruction of the function" % (s.name, name, s.to))
+                continue
+            jumps = _table(lifter, "site_jump")
+            if pc in jumps or pc in getattr(lifter, "site_before", {}):
+                bad.append("  %s: %s+%#x has a jump or a before site already: one site before an instruction"
+                           % (s.name, name, s.offset))
+                continue
+            jumps[pc] = (target, text)
+            for e in holders:
+                if target in lifter.funcs[e][0]:
+                    lifter.funcs[e][1].add(target)   # (the target a label of each function the code is lifted in)
+            keep = getattr(lifter, "site_keep_flags", None)
+            if keep is None:
+                keep = lifter.site_keep_flags = set()
+            keep.update(holders)
+        elif s.at == "after":
             _add(lifter.after, pc, text)
         elif s.at == "before":
+            if pc in getattr(lifter, "site_jump", {}):
+                bad.append("  %s: %s+%#x has a jump site already: one site before an instruction" % (s.name, name, s.offset))
+                continue
             _add(_table(lifter, "site_before"), pc, text)
         elif s.at == "branch":
             _add(_table(lifter, "site_branch"), pc, text)
+        elif s.at == "allow":
+            allows = _table(lifter, "site_allow")
+            if pc in allows or pc in getattr(lifter, "site_branch", {}):
+                bad.append("  %s: %s+%#x has an allow or a branch site already: one or the other" % (s.name, name, s.offset))
+                continue
+            allows[pc] = text
         else:
             replaced = _table(lifter, "site_replace")
             if pc in replaced or pc in lifter.after:
                 bad.append("  %s: %s+%#x is replaced by another site, or has C after it (Lifter.after): one or the other"
                            % (s.name, name, s.offset))
                 continue
-            replaced[pc] = text
-        holders = [e for e, (b, _) in lifter.funcs.items() if pc in b]   # (code the lift writes in each function it is in)
+            replaced[pc] = call_replaced(text, pc) if kind in ("bl", "blr") else text
         lifter.no_local.update(holders)
         loop = in_loop(body, getattr(lifter, "jt", {}), pc)
         lines.append("hooks: %s %s %s+%#x%s%s%s" % (
@@ -641,7 +690,10 @@ def guarded(s, at):
     """The word indexes a site needs as they are, its signature found at word index at: the signature's words and the
     instruction its hook goes at (the function's first for entry and return)"""
     point = at - s.signature_offset // 4 + (s.offset // 4 if s.at in AT_OFFSET else 0)
-    return set(range(at, at + len(s.signature))) | {point}
+    out = set(range(at, at + len(s.signature))) | {point}
+    if s.at == "jump":
+        out.add(at - s.signature_offset // 4 + s.to // 4)   # (where it jumps to)
+    return out
 
 
 def patch_clashes(build_id, code, base, files, game=GAME):

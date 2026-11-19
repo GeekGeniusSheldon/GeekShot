@@ -43,8 +43,9 @@ That is the supported build's first site: the Insert menu's Text speed and Text 
 | `doc` | one line: what has happened, or is about to, when the site is reached | required |
 | `kind` | `code` (found by signature), or `vslot` (below) | `code` |
 | `function` | the function's name in this build, `f_` and its address | required |
-| `at` | the form: `entry`, `return`, `after`, `before`, `replace` or `branch` ([below](#forms)) | `entry` |
-| `offset` | bytes from the function's entry to the instruction of the site, a multiple of 4; `after`, `before`, `replace` and `branch` only | |
+| `at` | the form: `entry`, `return`, `after`, `before`, `replace`, `branch`, `allow` or `jump` ([below](#forms)) | `entry` |
+| `offset` | bytes from the function's entry to the instruction of the site, a multiple of 4; the forms inside a function only | |
+| `to` | `jump` only: bytes from the function's entry to the instruction the jump goes to, in the same function | |
 | `can_return` | `entry` only: the callback's non-zero answer returns from the function at once | `false` |
 | `rule` | an inline data rule's template ([below](#inline-data-rules)) in place of a callback; `shape = "data"` | |
 | `value` | a rule's host value, by name (`host/game/sites.def`'s `HOS_VALUE` lines) | |
@@ -93,14 +94,27 @@ any other bytes from your dump.
 | `return` | after the function returns, by any way out (each `ret`, a tail call, an indirect jump): the function is lifted as `f_1<address>` under a wrapper `f_<address>` that calls it, then the hook | `Lifter.site_return`, the same wrapper | its locals |
 | `after` | after the plain instruction at `offset` | the kit's `Lifter.after` | its registers in the context |
 | `before` | before the instruction at `offset`, of any kind, after its label: on every way into it | `Lifter.site_before`, `# (hooks)` lines of `nx2/fastfp.py`'s copy of the kit's emit | its registers in the context |
-| `replace` | in place of the plain instruction at `offset` while the site is on, the instruction itself while it is off: `if (on) fn(c); else { <the instruction> }` | `Lifter.site_replace`, the same lines | its registers in the context |
+| `replace` | in place of the plain instruction at `offset` while the site is on, the instruction itself while it is off: `if (on) fn(c); else { <the instruction> }`. A call (`bl`, `blr`) too: the hook sets x30 to the call's return address first, and the callback makes the call itself when it wants it (below) | `Lifter.site_replace`, the same lines | its registers in the context |
 | `branch` | before the conditional branch at `offset`: a non-zero answer takes the branch, else its own test runs | `Lifter.site_branch`, the same lines | its registers in the context |
+| `allow` | the conditional branch at `offset` taken only when its own test holds and the callback, asked only then, answers non-zero: `if (<its test> && on && fn(c)) <its goto>` | `Lifter.site_allow`, the same lines | its registers in the context |
+| `jump` | before the instruction at `offset` (as `before`), a non-zero answer jumps to the instruction at `to`, which is made a label | `Lifter.site_jump`, the same lines | its registers in the context, and every flag store (below) |
 
-The callback is `int fn(Ctx *A64_NOESC c)` for every form; only `can_return` and `branch` read the answer. A text patch's
-usual shapes map onto these: a call first in a function is `entry`, `if (host(c)) return;` first is `entry` with
-`can_return`, C at each `return;` is `return`, a branch's condition widened (`if (host || cond) goto`) is `branch`, a
-constant or an instruction's result swapped is `replace` (or `after`, overwriting the result), C on the fall-through of a
-branch is `before` the next instruction when nothing else jumps there.
+The callback is `int fn(Ctx *A64_NOESC c)` for every form; only `can_return`, `branch`, `allow` and `jump` read the answer.
+A text patch's usual shapes map onto these: a call first in a function is `entry`, `if (host(c)) return;` first is `entry`
+with `can_return`, C at each `return;` is `return`, a branch's condition widened (`if (host || cond) goto`) is `branch`,
+narrowed (`if (cond && host) goto`) is `allow`, `if (host) goto elsewhere;` is `jump`, a constant or an instruction's result
+swapped is `replace` (or `after`, overwriting the result), C on the fall-through of a branch or after a call is `before` the
+next instruction when nothing else jumps there (check the lifted C: no label on it), and a call wrapped by the host
+(`host(c, the callee)` in its place) is `replace` on the call.
+
+A replaced call: the callback is the call's wrapper. It finds the callee as the guest would, `a64_lookup(<its address>)` for
+a `bl` (the address the table's function names, as host code names others), `a64_icall(c, c->x[<n>])` for a `blr`, and calls
+it with the context; x30 is already the return address. It may also not call it (the call held), or call it and then change
+what it returned.
+
+A jump's edge is not in the lift's flow analysis (which drops flag stores nothing reads), so a function with a `jump` site
+keeps every flag store (`Lifter.site_keep_flags`): the target may read flags set before the site. Its target gets a label in
+every function the code is lifted in. One `before` or `jump` site per instruction; one `branch` or `allow` per branch.
 
 ### Inline data rules
 
@@ -266,6 +280,6 @@ game ships it; files that stop a site only together still stop the lift, whose m
   API's hook namespaces. The script runtime (`host/modapi/`) is in, but API 0.1 has no namespace that subscribes to a
   site: its events are the acquire phase's `frame` and `update`.
 - The unsafe tier (a mod's own sites, `builds` addresses, "Rebuild for mods").
-- Templates that read a table, and a way to change the control flow beyond `can_return` and `branch` (a branch not
-  taken; a jump elsewhere): added with their first users.
+- Templates that read a table: added with their first users.
+- C after a call as a form of its own (today `before` the instruction after the call, when nothing else jumps there).
 - `vslot` sites.

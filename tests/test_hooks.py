@@ -559,7 +559,7 @@ class Forms(unittest.TestCase):
         f = 0x80001000
         body = straight(f, 8)
         for text, what in ((site(at='"branch"'), "is a op, not a conditional branch"),
-                           (site(at='"replace"', offset="0x1c"), "is a ret, not a plain instruction")):
+                           (site(at='"replace"', offset="0x1c"), "is a ret, not a plain instruction or a call")):
             with self.subTest(what=what), self.assertRaises(hooks.ResolveError) as e:
                 hooks.place(self.sites(text), FakeLifter({f: dict(body)}), {"test.step": f}, log=lambda *_: None)
             self.assertIn(what, str(e.exception))
@@ -572,6 +572,49 @@ class Forms(unittest.TestCase):
         L = FakeLifter({f: dict(body)})
         hooks.place([s], L, {"test.step": f}, log=lambda *_: None)
         self.assertIn(f + 0x1c, L.site_before)
+
+    def test_allow_jump_and_a_replaced_call(self):
+        """allow narrows a branch, jump goes elsewhere in the function, replace takes a call: read, placed, their C"""
+        (s,) = self.sites(site(at='"jump"', to="0x14"))
+        self.assertEqual((s.at, s.offset, s.to), ("jump", 8, 0x14))
+        (s,) = self.sites(site(at='"allow"'))
+        self.assertEqual((s.at, s.offset, s.to), ("allow", 8, None))
+        self.bad(site(at='"jump"'), "to (from the function's entry")
+        self.bad(site(at='"jump"', to="0x13"), "a multiple of 4")
+        self.bad(site(to="0x14"), 'to is for at = "jump"')
+        self.bad(site(at='"jump"', to="0x14", can_return="true"), "can_return is for")
+        f = 0x80001000
+        body = straight(f, 8)
+        body[f + 0xc] = (("cbz", f + 0x18, 9, 0, 0), 0)
+        body[f + 0x10] = (("bl", 0x80002000), 0)
+        sites = self.sites(site(name='"t.allow"', at='"allow"', offset="0xc"),
+                           site(name='"t.jump"', at='"jump"', offset="0x8", to="0x14"),
+                           site(name='"t.call"', at='"replace"', offset="0x10"))
+        by = {s.name: s for s in sites}
+        L = FakeLifter({f: body, 0x80001100: {f + 0x8: (OP, 0), f + 0x14: (OP, 0), f + 0x18: (RET, 0)}})
+        self.assertEqual(hooks.place(sites, L, {s.name: f for s in sites}, log=lambda *_: None), 3)
+        self.assertEqual(L.site_allow, {f + 0xc: hooks.line(by["t.allow"])})
+        self.assertEqual(L.site_jump, {f + 0x8: (f + 0x14, hooks.line(by["t.jump"]))})
+        self.assertIn(f + 0x14, L.funcs[f][1], "the jump's target is not a label of the function")
+        self.assertIn(f + 0x14, L.funcs[0x80001100][1], "nor of the other function the code is lifted in")
+        self.assertEqual(L.site_keep_flags, {f, 0x80001100}, "a function with a jump keeps its flag stores")
+        call = L.site_replace[f + 0x10]
+        self.assertIn("if (hos_site_on_t_call) { c->x[30] = 0x80001014ULL; hos_site_fn_t_call(c); } else {", call)
+        self.assertEqual(L.no_local, {f, 0x80001100})
+        allow, jump = hooks.line(by["t.allow"]), hooks.line(by["t.jump"])
+        self.assertIn("if (%s && hos_site_on_t_allow && hos_site_fn_t_allow(c)) %s }" % (hooks.COND, hooks.THEN), allow)
+        self.assertIn("if (hos_site_on_t_jump && hos_site_fn_t_jump(c)) { %s } }" % hooks.GOTO, jump)
+        for text, what in ((site(at='"allow"', offset="0x8"), "is a op, not a conditional branch"),
+                           (site(at='"jump"', offset="0x8", to="0x40"), "where it jumps, is not an instruction"),
+                           (site(at='"replace"', offset="0x1c"), "is a ret, not a plain instruction or a call")):
+            with self.subTest(what=what), self.assertRaises(hooks.ResolveError) as e:
+                hooks.place(self.sites(text), FakeLifter({f: dict(body)}), {"test.step": f}, log=lambda *_: None)
+            self.assertIn(what, str(e.exception))
+        L = FakeLifter({f: dict(body)})
+        both = self.sites(site(name='"t.a"', at='"jump"', to="0x14"), site(name='"t.b"', at='"before"'))
+        with self.assertRaises(hooks.ResolveError) as e:
+            hooks.place(both, L, {"t.a": f, "t.b": f}, log=lambda *_: None)
+        self.assertIn("one site before an instruction", str(e.exception))
 
     def test_a_rule_needs_its_value_on_the_host(self):
         f = 0x80001000

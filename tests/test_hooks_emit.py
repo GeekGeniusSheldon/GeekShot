@@ -219,6 +219,46 @@ class HooksEmitTests(unittest.TestCase):
             if e != f:
                 self.assertEqual(function_text(hooked, e), function_text(plain, e), "f_%08x changed" % e)
 
+    def test_allow_jump_and_a_replaced_call(self):
+        """allow around a branch's test, a jump to another instruction (made a label), a call replaced"""
+        import fastfp
+        with mock.patch.dict(os.environ, {"A64_LOCAL_REGS": "4"}), \
+                mock.patch.object(a64_lift.Lifter, "emit_function", fastfp.emit_function), \
+                mock.patch.object(hooks, "_installed", False):
+            hooks.install()
+            plain, L0 = write(self.folder("more-plain"))
+            starts = sorted(L0.funcs)
+            fa, fc, fj = starts[7], starts[10], starts[13]   # (each: add, ldr, str, fadd, subs, b.ne back, bl, ret)
+            sites = hooks.parse_table(
+                'format = 1\nbuild = "%s"\n' % BUILD + "".join(
+                    '[[site]]\nname = "test.%s"\ndoc = "d"\nfunction = "f_%08x"\nat = "%s"\noffset = %d\n%s'
+                    'signature = "d503201f"\nshape = "event"\nthread = "worker"\n' % (n, f, at, off, extra)
+                    for n, f, at, off, extra in (("allow", fa, "allow", 20, ""), ("call", fc, "replace", 24, ""),
+                                                 ("jump", fj, "jump", 8, "to = 16\n"))),
+                "t", BUILD)
+            by = {s.name: s for s in sites}
+            found = {"test.allow": fa, "test.call": fc, "test.jump": fj}
+            hooked, L1 = write(self.folder("more-hooked"), lambda L: hooks.place(sites, L, found, log=lambda *_: None))
+        self.assertTrue({fa, fc, fj} <= L1.no_local)
+        allow = function_text(hooked, fa)
+        self.assertIn(hooks.line(by["test.allow"]).replace(hooks.COND, "(!c->z)").replace(
+            hooks.THEN, "{ goto L_%08x; }" % (fa + 16)), allow, "the b.ne's test and goto are not inside the allow site's if")
+        self.assertNotIn("if (!c->z) { goto", allow, "the b.ne's own if is still there")
+        call = function_text(hooked, fc)
+        replaced = hooks.call_replaced(hooks.line(by["test.call"]), fc + 24)
+        i = call.index(replaced)
+        tail = call[i + len(replaced):]
+        self.assertTrue(tail.startswith("\nc->x[30] = 0x%xULL; " % (fc + 28)), "the bl is not the else of the replaced call's if")
+        self.assertLess(tail.index("f_%08x(c);" % starts[11]), tail.index("\n    } }\n"), "the else is not closed after the bl")
+        jump = function_text(hooked, fj)
+        self.assertIn(hooks.line(by["test.jump"]).replace(hooks.GOTO, "goto L_%08x;" % (fj + 16)), jump)
+        self.assertIn("L_%08x:;" % (fj + 16), jump, "the jump's target is not a label")
+        self.assertLess(jump.index(hooks.line(by["test.jump"])[:40]), jump.index("recomp_store64("),
+                        "the jump site is not before the str at +8")
+        for e in starts:
+            if e not in (fa, fc, fj):
+                self.assertEqual(function_text(hooked, e), function_text(plain, e), "f_%08x changed" % e)
+
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
