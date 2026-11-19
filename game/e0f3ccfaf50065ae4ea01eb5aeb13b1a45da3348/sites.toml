@@ -1068,6 +1068,163 @@ shape = "data"
 thread = "worker"
 args = ["s0:f32:turn", "s8:f32:step"]
 
+# The game's job barriers waiting for their work (host/oot_barrier.h has the protocol and why; host/oot_barrier.c, through
+# host/oot_sites.c; HOS_OOT_BARRIER_WAIT, on by default). Three parallel-for jobs (f_800998a0, f_800738e0, f_8007e200) are run
+# by several threads over one job block P: every pass over the job's items takes an item by an atomic OR (ldset) into a claim
+# mask in P and, the item done, ORs it into a done mask; a thread with nothing to take sleeps (bl to SleepThread's stub, which
+# the lift calls as f_85106220, of the tick frequency / 50000: 20 us) and goes back to its loop until the masks it polls are
+# full. Each sleep is a replace site: hos_oot_barrier_wait(P, the polled words' offsets, the values the loop's pass saw, the
+# full mask), and the game's sleep when the switch is off or the wait says so. Each OR into a polled word is followed by an
+# after site, hos_oot_barrier_wake(P), P the register the OR's address was made from. What the waits are told (read from the
+# supported build's code with every path followed back from each sleep):
+#   f_800998a0 (P in x24 at each sleep; the full mask stored at x29-100 once): sleep at +0xbd4 polls the claim masks P+0x1f4
+#     and P+0x1fc against w22, read at the call; +0x1990 polls P+0x200 through its value at that loop's head (w25) against
+#     w22; +0x174c polls P+0x208 through its value at that loop's head (w19) against the full mask read again from x29-100.
+#     The ORs into P+0x1f4, P+0x1fc, P+0x200 and P+0x208 are the only writes of those words in the function.
+#   f_800738e0 (P in x19, the entry's x0): sleep at +0xec8 polls P+0x210 and P+0x218 through their values at that loop's head
+#     (w25, w28) against the full mask at sp+16; the ORs into them are in the two passes before the loop.
+#   f_8007e200 (P in x26): sleep at +0x708 polls P+0x220 through its value at that loop's head (w21) against ~w28; the OR into
+#     it is in the pass before the loop.
+# Every site resolves exactly once or the build stops: a sleep never waits for a wake that is not there.
+[[site]]
+name = "barrier.sleepClaim"
+doc = "A job's thread with nothing to claim sleeps 20 us (bl SleepThread's stub; x24 the job block P; it polls P+0x1f4 and P+0x1fc against w22)"
+function = "f_800998a0"
+at = "replace"
+offset = 0xbd4
+signature_offset = 0xbd4
+signature = "94000000/fc000000 14000000/fc000000 90000008/9f00001f f9446908"   # (bl *; b *; adrp x8, *; ldr x8, [x8, #0x8d0])
+shape = "event"
+thread = "worker"
+
+[[site]]
+name = "barrier.sleepGather"
+doc = "The job's second loop sleeps 20 us (it polls P+0x200, its loop head's value in w25, against w22)"
+function = "f_800998a0"
+at = "replace"
+offset = 0x1990
+signature_offset = 0x198c
+signature = "94000000/fc000000 94000000/fc000000 5280002b"   # (bl *; bl *; mov w11, #1)
+shape = "event"
+thread = "worker"
+
+[[site]]
+name = "barrier.sleepDone"
+doc = "The job's last loop sleeps 20 us (it polls P+0x208, its loop head's value in w19, against the full mask at x29-100)"
+function = "f_800998a0"
+at = "replace"
+offset = 0x174c
+signature_offset = 0x174c
+signature = "94000000/fc000000 14000000/fc000000 d5033bbf 14000000/fc000000"   # (bl *; b *; dmb ish; b *)
+shape = "event"
+thread = "worker"
+
+[[site]]
+name = "barrier.sleepOther"
+doc = "The second job's loop sleeps 20 us (x19 P; it polls P+0x210 and P+0x218, in w25 and w28, against the full mask at sp+16)"
+function = "f_800738e0"
+at = "replace"
+offset = 0xec8
+signature_offset = 0xec4
+signature = "94000000/fc000000 94000000/fc000000 14000000/fc000000 a9474ff4"   # (bl *; bl *; b *; ldp x20, x19, [sp, #0x70])
+shape = "event"
+thread = "worker"
+
+[[site]]
+name = "barrier.sleepThird"
+doc = "The third job's loop sleeps 20 us (x26 P; it polls P+0x220, in w21, against ~w28)"
+function = "f_8007e200"
+at = "replace"
+offset = 0x708
+signature_offset = 0x708
+signature = "94000000/fc000000 14000000/fc000000 5285e01b"   # (bl *; b *; mov w27, #0x2f00)
+shape = "event"
+thread = "worker"
+
+[[site]]
+name = "barrier.orClaim"
+doc = "An item's bit has been ORed into the polled word P+0x1f4 (ldset; x24 P): the waiters woken"
+function = "f_800998a0"
+at = "after"
+offset = 0xe10
+signature_offset = 0xe0c
+signature = "9107d308 b8373108"   # (add x8, x24, #0x1f4; ldset w23, w8, [x8])
+shape = "event"
+thread = "worker"
+args = ["x24:ptr:block"]
+
+[[site]]
+name = "barrier.orClaimOther"
+doc = "An item's bit has been ORed into the polled word P+0x1fc (ldset; x24 P): the waiters woken"
+function = "f_800998a0"
+at = "after"
+offset = 0xe24
+signature_offset = 0xe20
+signature = "9107f308 b8373108"   # (add x8, x24, #0x1fc; ldset w23, w8, [x8])
+shape = "event"
+thread = "worker"
+args = ["x24:ptr:block"]
+
+[[site]]
+name = "barrier.orGather"
+doc = "An item's bit has been ORed into the polled word P+0x200 (ldset; x24 P): the waiters woken"
+function = "f_800998a0"
+at = "after"
+offset = 0xe48
+signature_offset = 0xe44
+signature = "91080308 b8373108"   # (add x8, x24, #0x200; ldset w23, w8, [x8])
+shape = "event"
+thread = "worker"
+args = ["x24:ptr:block"]
+
+[[site]]
+name = "barrier.orDone"
+doc = "An item's bit has been ORed into the polled word P+0x208 (ldset; x24 P): the waiters woken"
+function = "f_800998a0"
+at = "after"
+offset = 0x114c
+signature_offset = 0x1140
+signature = "91082308 5280002b b94073e9 b8293108"   # (add x8, x24, #0x208; mov w11, #1; ldr w9, [sp, #0x70]; ldset w9, w8, [x8])
+shape = "event"
+thread = "worker"
+args = ["x24:ptr:block"]
+
+[[site]]
+name = "barrier.orOther"
+doc = "An item's bit has been ORed into the polled word P+0x210 (ldset; x19 P): the waiters woken"
+function = "f_800738e0"
+at = "after"
+offset = 0x7c
+signature_offset = 0x70
+signature = "9108427b 94000000/fc000000 d5033bbf b83a3368"   # (add x27, x19, #0x210; bl *; dmb ish; ldset w26, w8, [x27])
+shape = "event"
+thread = "worker"
+args = ["x19:ptr:block"]
+
+[[site]]
+name = "barrier.orOtherSecond"
+doc = "An item's bit has been ORed into the polled word P+0x218 (ldset; x19 P): the waiters woken"
+function = "f_800738e0"
+at = "after"
+offset = 0x52c
+signature_offset = 0x520
+signature = "91086268 1ad52069 d5033bbf b8293108"   # (add x8, x19, #0x218; lsl w9, w3, w21; dmb ish; ldset w9, w8, [x8])
+shape = "event"
+thread = "worker"
+args = ["x19:ptr:block"]
+
+[[site]]
+name = "barrier.orThird"
+doc = "An item's bit has been ORed into the polled word P+0x220 (ldset; x26 P): the waiters woken"
+function = "f_8007e200"
+at = "after"
+offset = 0x30c
+signature_offset = 0x300
+signature = "91088348 1ad522e9 d5033bbf b8293108"   # (add x8, x26, #0x220; lsl w9, w23, w21; dmb ish; ldset w9, w8, [x8])
+shape = "event"
+thread = "worker"
+args = ["x26:ptr:block"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

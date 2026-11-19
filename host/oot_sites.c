@@ -474,6 +474,59 @@ int hos_site_turn_rate_upper(Ctx *A64_NOESC c) {
     return 0;
 }
 
+int hos_oot_barrier_on(void);   /* (host/oot_barrier.c) */
+int hos_oot_barrier_wait(uint64_t p, uint32_t off1, uint32_t seen1, uint32_t off2, uint32_t seen2, uint32_t full);
+void hos_oot_barrier_wake(uint64_t p);
+#define HOS_BARRIER_SLEEP 0x85106220ULL   /* (SleepThread, as the lift calls it from the jobs' sleeps) */
+
+/* barrier.sleep* (replace bl SleepThread's stub, x30 set): the wait, its words read only when the switch is on, as the
+   game's sleep when it is off or the wait answers 0 */
+int hos_site_barrier_sleep_claim(Ctx *A64_NOESC c) {   /* (barrier.sleepClaim) */
+    if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[24], 500, (uint32_t)recomp_load32(c, c->x[24] + 500), 508, (uint32_t)recomp_load32(c, c->x[24] + 508), (uint32_t)c->x[22]))
+        a64_lookup(HOS_BARRIER_SLEEP)(c);
+    return 0;
+}
+
+int hos_site_barrier_sleep_gather(Ctx *A64_NOESC c) {   /* (barrier.sleepGather) */
+    if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[24], 512, (uint32_t)c->x[25], 512, (uint32_t)c->x[25], (uint32_t)c->x[22]))
+        a64_lookup(HOS_BARRIER_SLEEP)(c);
+    return 0;
+}
+
+int hos_site_barrier_sleep_done(Ctx *A64_NOESC c) {   /* (barrier.sleepDone) */
+    if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[24], 520, (uint32_t)c->x[19], 520, (uint32_t)c->x[19], (uint32_t)recomp_load32(c, c->x[29] - 100)))
+        a64_lookup(HOS_BARRIER_SLEEP)(c);
+    return 0;
+}
+
+int hos_site_barrier_sleep_other(Ctx *A64_NOESC c) {   /* (barrier.sleepOther) */
+    if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[19], 528, (uint32_t)c->x[25], 536, (uint32_t)c->x[28], (uint32_t)recomp_load32(c, c->x[31] + 16)))
+        a64_lookup(HOS_BARRIER_SLEEP)(c);
+    return 0;
+}
+
+int hos_site_barrier_sleep_third(Ctx *A64_NOESC c) {   /* (barrier.sleepThird) */
+    if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[26], 544, (uint32_t)c->x[21], 544, (uint32_t)c->x[21], ~(uint32_t)c->x[28]))
+        a64_lookup(HOS_BARRIER_SLEEP)(c);
+    return 0;
+}
+
+/* barrier.or* (after the ldset into a polled word): the waiters on the job block woken, P the OR's base register */
+int hos_site_barrier_wake_x24(Ctx *A64_NOESC c) {
+    if (hos_oot_barrier_on()) hos_oot_barrier_wake(c->x[24]);
+    return 0;
+}
+
+int hos_site_barrier_wake_x19(Ctx *A64_NOESC c) {
+    if (hos_oot_barrier_on()) hos_oot_barrier_wake(c->x[19]);
+    return 0;
+}
+
+int hos_site_barrier_wake_x26(Ctx *A64_NOESC c) {
+    if (hos_oot_barrier_on()) hos_oot_barrier_wake(c->x[26]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

@@ -10,10 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
-    patches = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
-    names = sorted(set(re.findall(r"extern\s+[\w\s\*]+?\b(hos_\w+)\s*\(", patches)))
+    # (the declarations are C in Python strings: their "\\n"s made line ends, so each starts a line)
+    patches = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8").replace("\\n", "\n")
+    # (an extern declaration, or one without the word as the output size's: a type, the name, its parameter list)
+    names = sorted(set(re.findall(r"(?:extern\s+[\w\s\*]+?|\b(?:u?int(?:8|16|32|64)_t|int|void)\s+\*?)\b(hos_\w+)\s*\(", patches)))
     if not names:
-        raise SystemExit("FAIL: no extern hos_ declarations found in nx2/oot_patches.py")
+        raise SystemExit("FAIL: no hos_ declarations found in nx2/oot_patches.py")
     sources = []
     for d in ("host", "gpu/vk"):
         for p in (ROOT / d).rglob("*"):
