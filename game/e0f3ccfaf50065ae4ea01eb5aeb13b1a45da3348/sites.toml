@@ -1038,6 +1038,36 @@ shape = "data"
 thread = "worker"
 args = ["s0:f32:time"]
 
+# The saved steering rate above 60 fps (issue 312; host/oot_sites.c). f_8263e8e0, the steering update: after applying a turn
+# it clamps the saved rate (+36) to the turn's magnitude times the step (s8). The turn was already scaled by the step, so a
+# rate-limited update keeps rate * step squared: above 60 fps Gohma can keep circling the ceiling without reaching her next
+# point. For 0 < step < 1 both bounds are divided by the step instead (the turn back to a rate); at a step of 1 or more, and
+# for a step that is not a number, the game's multiply. Each bound's fmul is replaced, its work done through the runtime's
+# exact float helpers (recomp_fpe_*: the value and the FPSR bits the lift's own fast helpers give).
+[[site]]
+name = "steer.rateLower"
+doc = "The saved rate's first bound is about to be made (fmul s1, s0, s1): the callback makes it (s8 the step)"
+function = "f_8263e8e0"
+at = "replace"
+offset = 0x238
+signature_offset = 0x230
+signature = "1e2abc00 6d432beb 1e210801 1e280800 6d4423e9"   # (fcsel s0, s0, s10, lt; ldp d11, d10, [sp, #0x30]; fmul s1, s0, s1; fmul s0, s0, s8; ldp d9, d8, [sp, #0x40])
+shape = "data"
+thread = "worker"
+args = ["s0:f32:turn", "s1:f32:bound", "s8:f32:step"]
+
+[[site]]
+name = "steer.rateUpper"
+doc = "The saved rate's other bound is about to be made (fmul s0, s0, s8): the callback makes it"
+function = "f_8263e8e0"
+at = "replace"
+offset = 0x23c
+signature_offset = 0x230
+signature = "1e2abc00 6d432beb 1e210801 1e280800 6d4423e9"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:turn", "s8:f32:step"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

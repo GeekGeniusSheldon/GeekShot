@@ -446,6 +446,34 @@ int hos_site_loop_pose_done(Ctx *A64_NOESC c) {
     return 0;
 }
 
+uint64_t recomp_fpe_div32(Ctx *A64_NOESC c, uint64_t a, uint64_t b);   /* (the runtime's exact float helpers: a64_suyu) */
+uint64_t recomp_fpe_fma32(Ctx *A64_NOESC c, uint64_t a, uint64_t b, uint64_t z);
+
+/* steer.rate* (replace fmul s<d>, s0, s<m>): s<d> = s0 / s<m> while 0 < s8 (the step) < 1, its bits tested as the patch did
+   (no host float compare, no guest flag changed); else the game's multiply, s0 * s<m> (its zero's sign from the operands'),
+   both through the exact helpers the lift's own fall back to, so the value and FPSR are the Arm ones */
+static void turn_bound(Ctx *A64_NOESC c, int d, int m) {
+    uint64_t a = 0, b = 0;
+    memcpy(&a, c->vreg[0], 4);
+    memcpy(&b, c->vreg[m], 4);
+    const uint64_t z = (a ^ b) & 0x80000000ULL;
+    const uint32_t step = (uint32_t)c->vreg[8][0];
+    const uint64_t v = step > 0 && step < 0x3f800000u ? recomp_fpe_div32(c, a, b) : recomp_fpe_fma32(c, a, b, z);
+    c->vreg[d][0] = v, c->vreg[d][1] = 0;
+}
+
+/* steer.rateLower (replace fmul s1, s0, s1) */
+int hos_site_turn_rate_lower(Ctx *A64_NOESC c) {
+    turn_bound(c, 1, 1);
+    return 0;
+}
+
+/* steer.rateUpper (replace fmul s0, s0, s8) */
+int hos_site_turn_rate_upper(Ctx *A64_NOESC c) {
+    turn_bound(c, 0, 8);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
