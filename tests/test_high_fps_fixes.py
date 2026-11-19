@@ -1,5 +1,5 @@
 """Above a 60 fps cap the sound job runs at 60 Hz and the physics solver keeps whole-frame steps (host/oot_high_fps.h,
-nx2/oot_patches.py patch_sound_job and patch_solver_steps).
+nx2/oot_patches.py patch_sound_job, the hook sites physics.solverSteps and physics.solverStepsOther).
 
 Sound: under a Frame rate cap above 60 the frame step is the frame's own time (0.5 at 120 fps). The sound manager's job (f_80435300)
 fed steps under 1 left sounds unreleased at area changes until the game's voice budget was full and sounds, then the music,
@@ -11,7 +11,9 @@ the first phase 0 too and after a phase 0 that held the job.
 
 Solver: the game cuts frame step * n + 0.001 to its solver steps (n a 60 fps frame: 8 at 60 fps, 3 or 4 at 120 as the step
 wanders; with n = 4, 0 above 240). With the frames' own time and a step under 1 it is rounded up (10% leeway for the frame time's
-jitter) and at least 1, never under the game's; a step of 1 or more, or no frame time (a cap of 60), keeps the game's count.
+jitter) and at least 1, never under the game's; a step of 1 or more, or no frame time (a cap of 60), keeps the game's count. The
+two places are after sites on the cut (fcvtzs w1, s0); each is built as nx2/hooks.py emits it and, side by side, with the text
+patch's line it replaced (OLD_SOLVER): the same registers for every input.
 
 Music manager: its update (f_83373400, game::Bgm) runs inside the gated job but reads the step (+16) and the seconds (+24) from the
 game's time object itself. Lifted as the game has it, run through patch_file, and called on the frames the gate runs it, its clock
@@ -43,6 +45,7 @@ sys.path.insert(0, str(ROOT / "nx2"))
 import oot_patches  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
 from srccut import block  # noqa: E402
+from sitecheck import site, callback, gone, hooks  # noqa: E402
 
 FIXTURE = r"""
 #include "oot_high_fps.h"
@@ -327,8 +330,54 @@ def hos_sound_functions(source):
     return "\n".join(block(source, "uint32_t %s(" % name) for name in names)
 
 
-LIFTED_SOLVER = '#include "a64.h"\n' + "".join(head + "    c->x[8]=1;\n" + oot_patches.SOLVER_OLD + "}\n"
-                                               for head in oot_patches.SOLVER_HEADS)
+# (the solver's cut and its store as the lift writes them; OLD_SOLVER the text patch's line between them on main)
+CUT = "    c->x[1]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,1,3,c->fpcr,&c->fpsr);\n"
+STORE = "    recomp_store32(c,c->x[0] + 712,c->x[1]);\n"
+OLD_SOLVER = ("    c->x[1]=hos_oot_solver_steps((uint32_t)c->x[1], (uint32_t)c->vreg[0][0], (uint32_t)c->vreg[1][0]);"
+              "   /* (nx2/oot_patches.py: solver steps rounded up above 60 fps) */\n")
+SOLVER_SIDE = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define A64_NOESC
+typedef struct { uint64_t x[32]; uint64_t vreg[32][2]; uint64_t fpcr, fpsr; } Ctx;
+static uint64_t stored;
+static uint64_t recomp_fp_to_int(uint64_t v, int a, int b, int s, int r, uint64_t fpcr, uint64_t *fpsr) {
+    (void)a, (void)b, (void)s, (void)r, (void)fpcr, (void)fpsr;
+    float f; uint32_t u = (uint32_t)v; memcpy(&f, &u, 4); return (uint64_t)(uint32_t)(int32_t)f;
+}
+static void recomp_store32(Ctx *c, uint64_t a, uint64_t v) { (void)c, (void)a; stored = (uint32_t)v; }
+/* (a stand-in for the host's rule: any function of the three, so a register mixed up shows) */
+uint32_t hos_oot_solver_steps(uint32_t game, uint32_t scaled_bits, uint32_t per_frame_bits) {
+    return game * 7u + (scaled_bits >> 3) + per_frame_bits * 3u;
+}
+@CALLBACK@
+static volatile uint8_t hos_site_on_physics_solverSteps = 1;
+static int (*volatile hos_site_fn_physics_solverSteps)(Ctx *) = hos_site_solver_steps;
+static void hooked(Ctx *c) {
+@HOOKED@}
+static void patched(Ctx *c) {
+@PATCHED@}
+int main(void) {
+    static const float scaled[] = {0.0f, 0.5f, 3.99f, 4.001f, 8.001f, -1.0f};
+    static const float per_frame[] = {1.0f, 4.0f, 8.0f};
+    int fails = 0;
+    for (unsigned i = 0; i < 6; i++)
+        for (unsigned k = 0; k < 3; k++) {
+            Ctx a, b;
+            memset(&a, 0, sizeof a);
+            for (int r = 0; r < 32; r++) a.x[r] = 0x9e3779b97f4a7c15ull * (r + 1);
+            memcpy(&a.vreg[0][0], &scaled[i], 4), memcpy(&a.vreg[1][0], &per_frame[k], 4);
+            b = a;
+            hooked(&a);
+            const uint64_t sa = stored;
+            patched(&b);
+            if (memcmp(&a, &b, sizeof a) || sa != stored) { printf("FAIL %u %u\n", i, k); fails++; }
+        }
+    if (!fails) printf("same\n");
+    return fails != 0;
+}
+"""
 
 
 class HighFpsTests(unittest.TestCase):
@@ -414,17 +463,25 @@ class HighFpsTests(unittest.TestCase):
                     bit, frame, step, "" if timed == "1" else " (a cap of 60)", handled))
         self.assertEqual(lost, [], "%d of %d one-frame flags not handled once:\n%s" % (len(lost), len(lines), "\n".join(lost)))
 
-    def test_solver_patch(self):
-        out, n = oot_patches.patch_solver_steps(LIFTED_SOLVER)
-        self.assertEqual(n, 2)
-        self.assertEqual(out.count(oot_patches.SOLVER_NEW), 2)
-        self.assertIn(oot_patches.SOLVER_DECL, out)
-        hook = out.index("hos_oot_solver_steps((uint32_t)c->x[1]")
-        self.assertLess(out.index("recomp_fp_to_int"), hook)
-        self.assertLess(hook, out.index("recomp_store32(c,c->x[0] + 712"))
-        self.assertEqual(oot_patches.patch_solver_steps(out), (out, 2))
-        other = LIFTED_SOLVER.replace("+ 712", "+ 716")
-        self.assertEqual(oot_patches.patch_solver_steps(other), (other, 0))
+    def test_solver_sites(self):
+        sites = [site("physics.solverSteps", "f_838ceb80", "after", 0x74),
+                 site("physics.solverStepsOther", "f_838cfc10", "after", 0x110)]
+        gone("838ceb80", "838cfc10", "hos_oot_solver_steps")
+        compiler = shutil.which("gcc") or shutil.which("clang")
+        if not compiler:
+            self.skipTest("no C compiler")
+        for x in sites:   # (the second site's flag and slot under the first's names: the same callback)
+            line = hooks.line(x).replace(x.ident, "physics_solverSteps")
+            code = (SOLVER_SIDE.replace("@CALLBACK@", callback("int hos_site_solver_steps("))
+                    .replace("@HOOKED@", CUT + line + "\n" + STORE).replace("@PATCHED@", CUT + OLD_SOLVER + STORE))
+            with tempfile.TemporaryDirectory(prefix="longshot-solver-") as tmp:
+                tmp = Path(tmp)
+                (tmp / "s.c").write_text(code, encoding="utf-8")
+                build = subprocess.run([compiler, "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(tmp / "s.c"), "-o",
+                                        str(tmp / "s.exe")], text=True, capture_output=True)
+                self.assertEqual(build.returncode, 0, build.stderr)
+                run = subprocess.run([str(tmp / "s.exe")], text=True, capture_output=True, timeout=30)
+                self.assertEqual(run.returncode, 0, x.name + ": " + run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

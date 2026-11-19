@@ -203,6 +203,14 @@ int hos_oot_tex_compact_due(void);   /* (host/oot_tex_compact.c) */
    with the flag clear the tbz's own test takes it, and the host is not asked, as the patch's || had it */
 int hos_site_tex_compact_ask(Ctx *A64_NOESC c) { return ((c->x[8] >> 1) & 1) && !hos_oot_tex_compact_due(); }
 
+uint32_t hos_oot_solver_steps(uint32_t game, uint32_t scaled_bits, uint32_t per_frame_bits);   /* (host/oot_high_fps.c) */
+
+/* physics.solverSteps and physics.solverStepsOther (after fcvtzs w1, s0): w1 the host's count, the game's at a cap of 60 */
+int hos_site_solver_steps(Ctx *A64_NOESC c) {
+    c->x[1] = hos_oot_solver_steps((uint32_t)c->x[1], (uint32_t)c->vreg[0][0], (uint32_t)c->vreg[1][0]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

@@ -6,7 +6,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
-player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -306,7 +306,7 @@ def patch_whole_frames(s):
     return s, done
 
 
-# Above a Frame rate cap of 60, three places that need whole 60 fps frames (host/oot_high_fps.h has why and the logic; at a cap of
+# Above a Frame rate cap of 60, two places that need whole 60 fps frames (host/oot_high_fps.h has why and the logic; at a cap of
 # 60 the host hands back what the game computed):
 # - the sound manager's job, f_80435300 (phase in w2; phase 0 loads the game step, [[slot]]+0x10, and hands it to the sound
 #   engine): its head asks hos_oot_sound_gate whether to run now (60 Hz above 60 fps, the other phases following phase 0), and
@@ -317,8 +317,7 @@ def patch_whole_frames(s):
 #   whole step, not the frame's part of one (handed the part, its clock ran at 60 / fps of the real one). Its head takes the
 #   change flags the gate held back (hos_oot_bgm_begin) and its four reads of the battle manager's change flags ([x26]+2200)
 #   get them with the byte (hos_oot_bgm_flags): flags set for one frame the gate held are not lost (the battle music after a fight).
-# - the physics solver's step count, set each update from the frame step in f_838ceb80 and f_838cfc10 (the same code in both):
-#   hos_oot_solver_steps rounds it up instead of down, at least 1, so Link stays on moving platforms.
+# (The physics solver's step count, rounded up above 60 fps, is the hook sites physics.solverSteps*: game/<build id>/sites.toml.)
 SOUND_HEAD = "void f_80435300(Ctx *__restrict A64_NOESC c) {\n"
 SOUND_SLOT = "g_module_base + 0x80435000ULL + (int64_t)75927552"   # (the page of the step's pointer, whose +2192 holds it)
 SOUND_OLD = ("    c->x[8]=" + SOUND_SLOT + ";\n"
@@ -344,14 +343,6 @@ BGM_FLAGS_NEW = ("    c->x[8]=hos_oot_bgm_flags(c->x[26] + 2200, recomp_load8(c,
                  "   /* (nx2/oot_patches.py: with the flags of frames the gate held) */\n")
 BGM_FLAGS_HEAD = "    hos_oot_bgm_begin();   /* (nx2/oot_patches.py: the change flags held back since the last run) */\n"
 BGM_FLAGS_DECL = "extern void hos_oot_bgm_begin(void);\nextern uint64_t hos_oot_bgm_flags(uint64_t at, uint64_t flags);\n"
-SOLVER_HEADS = ("void f_838ceb80(Ctx *__restrict A64_NOESC c) {\n", "void f_838cfc10(Ctx *__restrict A64_NOESC c) {\n")
-# (the cut of frame step * steps a frame + 0.001, then its store into the solver: vreg 0 the float cut, vreg 1 the steps a frame)
-SOLVER_OLD = ("    c->x[1]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,1,3,c->fpcr,&c->fpsr);\n"
-              "    recomp_store32(c,c->x[0] + 712,c->x[1]);\n")
-SOLVER_NEW = SOLVER_OLD.replace(
-    "    recomp_store32(", "    c->x[1]=hos_oot_solver_steps((uint32_t)c->x[1], (uint32_t)c->vreg[0][0], (uint32_t)c->vreg[1][0]);"
-    "   /* (nx2/oot_patches.py: solver steps rounded up above 60 fps) */\n    recomp_store32(", 1)
-SOLVER_DECL = "extern uint32_t hos_oot_solver_steps(uint32_t game, uint32_t scaled_bits, uint32_t per_frame_bits);\n"
 # Three characters' update modules (f_80159dc0, f_8015d490, f_838baa40) carry a character that stands on a moving floor by the
 # floor's velocity, but first test the physics time object's 1/dt (its +40) against 100, and above it (a frame under 10 ms: at
 # 60 fps, time slowed below 0.6) carry it by a tenth of it. Above 100 fps every frame is under 10 ms, so Link and the enemies
@@ -687,25 +678,6 @@ def patch_barrier_wait(s):
         done += 1
     if done and BARRIER_DECL not in s:
         s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + BARRIER_DECL, 1)
-    return s, done
-
-
-def patch_solver_steps(s):
-    """The solver step count's two places: (s, how many of them are in s with the hook, made now or before)"""
-    done = 0
-    for head_text in SOLVER_HEADS:
-        at = _function(s, head_text)
-        if at is None:
-            continue
-        head, end = at
-        body = s[head:end]
-        if body.count(SOLVER_NEW) == 1:
-            done += 1
-        elif body.count(SOLVER_OLD) == 1:
-            s = s[:head] + body.replace(SOLVER_OLD, SOLVER_NEW, 1) + s[end:]
-            done += 1
-    if done and SOLVER_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + SOLVER_DECL, 1)
     return s, done
 
 
@@ -1160,11 +1132,6 @@ def patch_file(s, name, protect_hearts=False):
     if barrier != out:
         lines.append("oot_patches: the job barriers' sleeps and mask ORs through the host in " + name)
     out = barrier
-    solver, found = patch_solver_steps(out)
-    counts["solver sites"] += found
-    if solver != out:
-        lines.append("oot_patches: the solver steps rounded up above 60 fps in " + name)
-    out = solver
     cloth, found = patch_cloth_time(out)
     counts["cloth time"] += found
     if cloth != out:
@@ -1232,8 +1199,6 @@ def report(paths, counts, protect_hearts=False):
     if total["job barrier waits"] != len(BARRIER_SITES):   # (without them the job barriers sleep 20 us there, as before)
         print("oot_patches: WARNING: the job barriers were found in %d of %d functions"
               % (total["job barrier waits"], len(BARRIER_SITES)))
-    if total["solver sites"] != len(SOLVER_HEADS):   # (without them, above 60 fps moving platforms can drop Link)
-        print("oot_patches: WARNING: the solver step count was found at %d of %d places" % (total["solver sites"], len(SOLVER_HEADS)))
     if total["floor carry"] != len(FLOOR_SITES):   # (without them, above 100 fps a moving floor leaves Link and enemies behind)
         print("oot_patches: WARNING: a moving floor's carry was found at %d of %d places" % (total["floor carry"], len(FLOOR_SITES)))
     if total["driven target"] != len(DRIVE_REGS):   # (without them, above 60 fps Link's pull-up onto a ledge falls short)

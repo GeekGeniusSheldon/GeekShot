@@ -427,6 +427,34 @@ shape = "data"
 thread = "worker"
 args = ["w8:u32:flags"]
 
+# The physics solver's step count above 60 fps (issue 1798; host/oot_high_fps.c hos_oot_solver_steps, through
+# host/oot_sites.c): f_838ceb80 and f_838cfc10 (the same code in both) cut frame step * steps a frame + 0.001 (s0; s1 the steps
+# a frame) to the solver's step count (fcvtzs w1, s0) and store it at +712 of the solver (x0). With the frames' own time the
+# host rounds it up instead, at least 1, so Link stays on moving platforms.
+[[site]]
+name = "physics.solverSteps"
+doc = "The solver's step count has been cut from the frame step (w1; s0 the scaled step, s1 the steps a frame), before its store"
+function = "f_838ceb80"
+at = "after"
+offset = 0x74
+signature_offset = 0x60
+signature = "bd403b20 bd440d02 f9400008 5e21d821 1f010800 1e380001 b902c801"   # (ldr s0, [x25, #0x38]; ...; fmadd s0, s0, s1, s2; fcvtzs w1, s0; str w1, [x0, #0x2c8])
+shape = "data"
+thread = "worker"
+args = ["w1:u32:steps", "s0:f32:scaled", "s1:f32:perFrame"]
+
+[[site]]
+name = "physics.solverStepsOther"
+doc = "The same in the solver's other update (w1; s0 the scaled step, s1 the steps a frame), before its store"
+function = "f_838cfc10"
+at = "after"
+offset = 0x110
+signature_offset = 0xfc
+signature = "bd403a60 bd440d02 f9400008 5e21d821 1f010800 1e380001 b902c801"   # (ldr s0, [x19, #0x38]; ...; fcvtzs w1, s0; str w1, [x0, #0x2c8])
+shape = "data"
+thread = "worker"
+args = ["w1:u32:steps", "s0:f32:scaled", "s1:f32:perFrame"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.
