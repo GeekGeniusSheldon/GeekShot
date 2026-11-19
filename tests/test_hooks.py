@@ -615,5 +615,54 @@ class Forms(unittest.TestCase):
         self.assertIn("f_180001000(Ctx *__restrict A64_NOESC c) {\n    ENTER;\n", text, "the entry hook is the body's first line")
 
 
+class ExefsPatches(unittest.TestCase):
+    """M2 piece 5: a mod's patch file that stops a site resolving is refused, named with the site; the others apply"""
+    TABLE = table(site(signature_offset="0x4"))   # (the signature at +0x4: d10043ff, 9100?3fd, f9400000/ffc003e0)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.makedirs(os.path.join(self.tmp.name, BUILD))
+        Path(self.tmp.name, BUILD, "sites.toml").write_text(self.TABLE, encoding="utf-8")
+        # (main's image: the function at 0x100, the signature at 0x104 (its words 65-67), the hook after 0x108, free words after)
+        self.code = blob([0] * 64 + [0xd503201f, 0xd10043ff, 0x910043fd, 0xf9400c08, 0xd65f03c0] + [0] * 8)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def clashes(self, *files):
+        return hooks.patch_clashes(BUILD, self.code, 0, list(files), game=self.tmp.name)
+
+    def test_each_file_on_its_own(self):
+        word = lambda off, w: [[off + i, (w >> (8 * i)) & 0xff] for i in range(4)]
+        self.assertEqual(self.clashes(word(0x100, 0x12345678), word(0x110, 0x14000000), []), [],
+                         "the function's first word (not hooked by an after site) and the code after the signature are free")
+        (c,) = self.clashes(word(0x104, 0xd10083ff))
+        self.assertEqual(c[:2], (0, "test.step"))
+        self.assertIn("f_80001000+0x4", c[2])
+        (c,) = self.clashes([], word(0x10c, 0xf9400c09))   # (the signature's last word, a bit its mask keeps)
+        self.assertEqual(c[:2], (1, "test.step"))
+        self.assertEqual(self.clashes(word(0x104, 0xd10043ff)), [], "bytes written as they were change nothing")
+        second = word(0x118, 0xd10043ff) + word(0x11c, 0x910013fd) + word(0x120, 0xf9400000)
+        (c,) = self.clashes(second)
+        self.assertIn("second place", c[2])
+        self.assertEqual(self.clashes(word(0x118, 0xd10043ff)), [], "half a signature elsewhere is no second place")
+        self.assertEqual(hooks.patch_clashes(BUILD, self.code, 0, [word(0x104, 0)], game=os.path.join(self.tmp.name, "none")), [],
+                         "no table: nothing to clash with")
+
+    def test_collect_refuses_the_file_and_names_the_site(self):
+        import exefs_patches
+        main = type("Main", (), {})()
+        main.image, main.build_id, main.text_end = bytearray(self.code), BUILD + "0" * 24, len(self.code)
+        files = [{"mod": "a", "file": "x.ips", "kind": "code", "note": "", "writes": [[0x104, 0]]},
+                 {"mod": "b", "file": "y.ips", "kind": "code", "note": "", "writes": [[0x118, 1]]},
+                 {"mod": "c", "file": "z.ips", "kind": "other", "note": "", "writes": [[0x104, 0]]}]
+        with mock.patch.object(hooks, "GAME", self.tmp.name), \
+                mock.patch.object(hooks, "load", lambda b, game=None: hooks.parse_table(self.TABLE, "t", BUILD)):
+            self.assertEqual(exefs_patches.refuse_site_clashes(main, files), [0])
+        self.assertEqual([f["kind"] for f in files], ["refused", "code", "other"])
+        self.assertIn("test.step", files[0]["note"])
+        self.assertIn("refuse_site_clashes(main, out)", (ROOT / "nx2" / "exefs_patches.py").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

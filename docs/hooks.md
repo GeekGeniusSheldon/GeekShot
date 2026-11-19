@@ -177,7 +177,7 @@ The hook itself:
 
 | The lift says | Why | What to do |
 |---|---|---|
-| `<site>: not found` | this game's code differs at the site: another game version, or a mod's ExeFS patch over that code | turn the mod off; for a new game version, find the site again (below) |
+| `<site>: not found` | this game's code differs at the site: another game version, or several mods' ExeFS patches together (one alone is refused before the lift, below) | turn the code mods off; for a new game version, find the site again (below) |
 | `<site>: found N times` | the signature is not specific enough in this build | add a word, or unmask a field |
 | `its signature finds f_..., the table names f_...` | the signature found a unique place, but in another function | the signature is wrong for this build |
 | `... is a cbz, not a plain instruction` | the form needs another kind of instruction there | another form (`before`, `branch`), or the instruction before |
@@ -217,12 +217,21 @@ The hook itself:
 - **The lift key** holds every table's hash (`nx2/make_game.py` `lift_key`): a table changed translates the game again,
   the same tables do not, and a change to `host/game/` alone only compiles the host again.
 
+## The mods' ExeFS patches
+
+A mod's patch file that writes the code a site is found by (its signature's words) or hooked at (the instruction of its
+point; a function's first for `entry` and `return`), or that makes its signature match a second place, would stop the
+build. It is refused instead, when the build collects the patch files (`nx2/exefs_patches.py` `refuse_site_clashes`, over
+`nx2/hooks.py` `patch_clashes`): its kind is `refused`, its note names the site, `exefs_patches.txt` and the Mods tab say
+so ("cannot be applied", with the note), and the other files apply. Each file is checked on its own against the code as the
+game ships it; files that stop a site only together still stop the lift, whose message says to turn the code mods off.
+`patch_clashes(build_id, code, base, [writes, ...])` is the whole check, for any code that collects patch files.
+
 ## Not yet
 
 - One callback per site: several subscribers (the mods') and the event queue for worker-thread sites come with the
   script runtime.
-- The unsafe tier (a mod's own sites, `builds` addresses, "Rebuild for mods") and the check that refuses a mod's ExeFS
-  patch which stops a site resolving (M2 piece 5): today such a patch stops the build, naming the site.
+- The unsafe tier (a mod's own sites, `builds` addresses, "Rebuild for mods").
 - Templates that read a table, and a way to change the control flow beyond `can_return` and `branch` (a branch not
   taken; a jump elsewhere): added with their first users.
 - `vslot` sites.

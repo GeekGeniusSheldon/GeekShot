@@ -294,9 +294,11 @@ def build_entry(built, tmp):
     g.run("--user", str(user), ops=["edit", 2, 2, "edit", 1, 2, "edit", 1, 0])   # (c first; a off)
     fakes = {"kit": types.ModuleType("kit"), "nso2": types.ModuleType("nso2"), "nso": types.ModuleType("nso")}
     fakes["nso"].Nso = lambda path: None   # (no game code here: every file counts as one that changes code)
-    kept = {name: sys.modules.get(name) for name in fakes}, ep.Main, ep.classify_file, os.environ.pop("HOS_OPTIONS_FILE", None)
+    kept = {name: sys.modules.get(name) for name in fakes}, ep.Main, ep.classify_file, os.environ.pop("HOS_OPTIONS_FILE", None), \
+        ep.refuse_site_clashes
     sys.modules.update(fakes)
     ep.Main, ep.classify_file = (lambda nso_main: None), (lambda main, name, raw: ("code", "", {}))
+    ep.refuse_site_clashes = lambda main, files: []   # (no game code here: no hook site for a file to stop)
     try:
         said = []
         want = [("c", True), ("a", False), ("b", True)]
@@ -319,7 +321,7 @@ def build_entry(built, tmp):
                 del sys.modules[name]
             else:
                 sys.modules[name] = module
-        ep.Main, ep.classify_file = kept[1], kept[2]
+        ep.Main, ep.classify_file, ep.refuse_site_clashes = kept[1], kept[2], kept[4]
         if kept[3] is not None:
             os.environ["HOS_OPTIONS_FILE"] = kept[3]
     make = (ROOT / "nx2" / "make_game.py").read_text(encoding="utf-8")

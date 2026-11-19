@@ -50,6 +50,8 @@ host value named by `value` (host/game/sites.def's HOS_VALUE lines), one load an
 call. The host fills a value with one atomic store and a table by swapping a pointer to a table nobody writes again
 (host/game/sites.h): nothing on the game's side takes a lock.
 
+patch_clashes() is M2's check of the mods' ExeFS patches (nx2/exefs_patches.py collect): a patch file that writes the
+code a site is found by, or makes its signature match a second place, is refused, named with the site.
 
 A second kind of site, "vslot" (a virtual method's slot in a vtable, resolved as data per build: the Modding API plan's S3),
 is part of the format and checked by the reader, and stops the lift with a note that it is not implemented yet.
@@ -434,8 +436,10 @@ def resolve(sites, code, base):
     if bad:
         raise ResolveError("hooks: %d site(s) of the table do not resolve exactly once, so the build stops (a hook is never "
                            "placed by guess):\n%s\nThe signature is the code the hook expects; this game's code differs there. "
-                           "A mod's ExeFS patch over that code does this too: turn it off and build again. Otherwise the "
-                           "table needs the site found again (docs/hooks.md)" % (len(bad), "\n".join(bad)))
+                           "The mods' ExeFS patches are written into the code first: one that stops a site on its own is refused "
+                           "before the lift (nx2/exefs_patches.py, its kind \"refused\"), so here it is several together, or "
+                           "none: turn the code mods off and build again to tell. Otherwise the table needs the site found "
+                           "again (docs/hooks.md)" % (len(bad), "\n".join(bad)))
     return out
 
 
@@ -630,6 +634,58 @@ def apply(lifter, img, build_id, game=GAME, host_def=SITES_DEF, log=print):
         code, base = code_of(img, module)
         found.update(resolve(group, code, base))
     return place(sites, lifter, found, log, values)
+
+
+# ---- the mods' ExeFS patches (M2 piece 5) -----------------------------------------------------------------------------
+def guarded(s, at):
+    """The word indexes a site needs as they are, its signature found at word index at: the signature's words and the
+    instruction its hook goes at (the function's first for entry and return)"""
+    point = at - s.signature_offset // 4 + (s.offset // 4 if s.at in AT_OFFSET else 0)
+    return set(range(at, at + len(s.signature))) | {point}
+
+
+def patch_clashes(build_id, code, base, files, game=GAME):
+    """The mods' patch files that would stop a site of the build's table resolving, or change the code its hook goes at:
+    [(the file's index in files, the site's name, why)]. code: main's code as the game ships it (bytes from offset base, in
+    the offsets the writes use: nx2/exefs_patches.py's, main's image); files: each file's writes, [[offset, byte], ...].
+    Each file is checked on its own against the shipped code: a write into a word the site needs, or one that makes its
+    signature match a second place. A site the shipped code does not resolve is the lift's to report, not a mod's.
+    (nx2/exefs_patches.py collect refuses such a file, naming the site; files that only clash together stop the lift)"""
+    sites = [s for s in (load(build_id, game) or []) if s.kind == "code"]
+    if not sites or not any(files):
+        return []
+    words = words_of(code)
+    n = len(code) // 4
+    placed = []
+    for s in sites:
+        hits = find(s.signature, words, 0)
+        if len(hits) == 1:
+            at = hits[0] // 4
+            placed.append((s, at, guarded(s, at)))
+    out = []
+    for i, writes in enumerate(files):
+        new = {}
+        for off, byte in writes or ():
+            k = off - base
+            if 0 <= k < 4 * n:
+                w = new.get(k // 4, int(words[k // 4]))
+                shift = 8 * (k % 4)
+                new[k // 4] = (w & ~(0xff << shift)) | ((byte & 0xff) << shift)
+        new = {k: w for k, w in new.items() if w != int(words[k])}   # (bytes written as they were change nothing)
+        if not new:
+            continue
+        for s, at, need in placed:
+            hit = sorted(need & set(new))
+            if hit:
+                out.append((i, s.name, "it changes %s+%#x, the code the site is found by or hooked at" % (
+                    s.function, 4 * (hit[0] - (at - s.signature_offset // 4)))))
+                continue
+            starts = {k - j for k in new for j in range(len(s.signature))}
+            if any(0 <= t and t + len(s.signature) <= n and all(
+                    new.get(t + j, int(words[t + j])) & mask == value for j, (value, mask) in enumerate(s.signature))
+                   for t in starts if t != at):
+                out.append((i, s.name, "it makes the site's signature match a second place, so the site cannot be found"))
+    return out
 
 
 _installed = False
