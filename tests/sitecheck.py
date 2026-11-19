@@ -1,0 +1,51 @@
+"""The checks a feature converted from a text patch (nx2/oot_patches.py) to hook sites (game/<build id>/sites.toml,
+nx2/hooks.py, docs/hooks.md) makes of its sites, game-free. Standard library and nx2/hooks.py only.
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
+    from sitecheck import site, callback, gone
+
+site(name, function, at, offset=None, can_return=False): the supported build's site of that name, at that place and of that
+form, with its host slot (host/game/sites.def); the Site. callback(marker): the C of a callback of host/oot_sites.c, from its
+marker to its closing brace. gone(*addresses): nx2/oot_patches.py names none of them (the text patch was deleted with its
+addresses, so nx2/guest_locals.py no longer keeps those functions in the context for it).
+
+A failed check stops with SystemExit("FAIL: ...").
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "nx2"))
+import hooks  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from srccut import block  # noqa: E402
+
+BUILD = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"   # (the supported dump's build: the one table)
+
+__all__ = ["BUILD", "ROOT", "hooks", "check", "site", "callback", "gone"]
+
+
+def check(cond, what):
+    if not cond:
+        raise SystemExit("FAIL: " + what)
+
+
+def site(name, function, at="entry", offset=None, can_return=False):
+    x = {s.name: s for s in hooks.load(BUILD)}.get(name)
+    check(x is not None, "the table has no site %s" % name)
+    check((x.function, x.at) == (function, at), "%s is not at %s's %s (%s, %s)" % (name, function, at, x.function, x.at))
+    check(offset is None or x.offset == offset, "%s is not at %s+%#x" % (name, function, offset or 0))
+    check(bool(x.can_return) == bool(can_return), "%s %s return from the function" % (name, "cannot" if can_return else "can"))
+    if not x.rule:
+        check(hooks.host_sites().get(x.ident) == name, "host/game/sites.def has no HOS_SITE line for %s" % name)
+    return x
+
+
+def callback(marker):
+    return block((ROOT / "host" / "oot_sites.c").read_text(encoding="utf-8"), marker)
+
+
+def gone(*addresses):
+    text = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
+    left = [a for a in addresses if a in text]
+    check(not left, "nx2/oot_patches.py still names %s: the text patch is not deleted" % ", ".join(left))

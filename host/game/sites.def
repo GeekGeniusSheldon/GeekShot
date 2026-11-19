@@ -30,6 +30,9 @@ HOS_SITE_ENGINE(camera_pitchSpeed, "camera.pitchSpeed", hos_site_camera_turn_spe
 HOS_SITE_ENGINE(camera_yawSpeedLevel2, "camera.yawSpeedLevel2", hos_site_camera_turn_speed)
 HOS_SITE_ENGINE(camera_pitchSpeedLevel2, "camera.pitchSpeedLevel2", hos_site_camera_turn_speed)
 
+/* Native mouse look: host/oot_sites.c over host/mouse_native.c's hos_mouse_camera */
+HOS_SITE_ENGINE(camera_update, "camera.update", hos_site_mouse_camera)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)

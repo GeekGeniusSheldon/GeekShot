@@ -41,6 +41,14 @@ int hos_site_camera_turn_speed(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_mouse_camera(uint64_t cam);   /* (host/mouse_native.c: native mouse look) */
+
+/* camera.update (entry): the player camera, before its update reads anything */
+int hos_site_mouse_camera(Ctx *A64_NOESC c) {
+    hos_mouse_camera(c->x[0]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

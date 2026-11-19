@@ -4,7 +4,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 
 (Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
-speed (camera.*Speed) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+speed (camera.*Speed), native mouse look (camera.update) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -189,21 +189,8 @@ def patch_cct_speed(source):
     return source, n
 
 
-# Native mouse look (host/mouse_native.c): the player camera's update, f_80644c80 (a virtual method, the camera in x0), hands
-# its camera to the host before anything else, on the game's thread, once a frame; with the menu's Mouse camera on the mouse's
-# motion turns the camera's yaw (+0x1a4) and pitch (+0x18c) there, before the camera reads its input.
+# The player camera's update, f_80644c80 (a virtual method, the camera in x0).
 CAM_HEAD = "void f_80644c80(Ctx *__restrict A64_NOESC c) {\n"
-
-
-def patch_mouse_camera(source):
-    start = source.find(CAM_HEAD)
-    if start < 0:
-        return None
-    if "hos_mouse_camera(c->x[0]);" in source:   # (made before: a lift patched again)
-        return source
-    at = start + len(CAM_HEAD)
-    source = source[:at] + "    hos_mouse_camera(c->x[0]);   /* (nx2/oot_patches.py: native mouse look) */\n" + source[at:]
-    return source.replace('#include "a64.h"\n', '#include "a64.h"\nextern void hos_mouse_camera(uint64_t camera);\n', 1)
 
 
 # The camera's state-3 yaw follow: after f_80642c80's authored heading override (the branch to 0x806492c4), the block at
@@ -1578,11 +1565,6 @@ def patch_file(s, name, protect_hearts=False):
         out = rotation
         counts["player flight rotation"] += 1
         lines.append("oot_patches: player flight rotation in " + name)
-    mouse = patch_mouse_camera(out) if protect_hearts else None
-    if mouse is not None:
-        out = mouse
-        counts["mouse camera"] += 1
-        lines.append("oot_patches: native mouse camera in " + name)
     center = patch_camera_centering(out) if protect_hearts else None
     if center is not None:
         out = center
@@ -1719,7 +1701,6 @@ def report(paths, counts, protect_hearts=False):
         done["player flight"] = 0
         done["player flight rotation"] = 0
         done["free camera"] = 0
-        done["mouse camera"] = 0
         done["disable camera centering"] = 0
         done["scene format"] = 0
         done["zstd stream hook"] = 0

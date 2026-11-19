@@ -2,7 +2,7 @@
 
 The file is compiled on its own against a fake guest memory that holds a player camera: its pitch limits at +0x178, its
 pitch at +0x18c, its yaw at +0x1a4 and its state at +0x204. hos_mouse_camera is what the camera's update (f_80644c80,
-nx2/oot_patches.py) calls each frame. Until it has run the mouse's motion is the right stick's (hos_mouse_native gives
+its entry: the hook site camera.update) calls each frame. Until it has run the mouse's motion is the right stick's (hos_mouse_native gives
 -1); then it turns yaw and pitch by 0.1 degrees a count at sensitivity 1, pitch kept within the limits and yaw wrapped at
 180, up and down swapped with the menu's Invert mouse vertical (option 8) and left and right with its Invert mouse
 horizontal (option 61, or HOS_MOUSE_INVERT_X=1: the game's own camera inversion turns the right stick around, which the
@@ -214,6 +214,17 @@ int main(int argc, char **argv) {
 
 
 class MouseNativeTests(unittest.TestCase):
+    def test_the_camera_update_calls_it_first(self):
+        """the camera's update hands the camera to hos_mouse_camera at its entry: the hook site camera.update (the text
+        patch it replaced put the same call first in f_80644c80)"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+        from sitecheck import site, callback, gone, hooks
+        x = site("camera.update", "f_80644c80")
+        self.assertIn("x0:ptr:camera", x.args)
+        self.assertIn("hos_mouse_camera(c->x[0]);\n    return 0;", callback("int hos_site_mouse_camera("))
+        self.assertNotIn("return;", hooks.line(x))   # (the update runs on: the hook only looks)
+        gone("hos_mouse_camera")
+
     def test_turns_the_player_camera(self):
         if sys.platform == "win32":
             self.skipTest("host/posix's windows.h stands in for Windows here")

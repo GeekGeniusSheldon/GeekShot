@@ -115,6 +115,19 @@ shape = "data"
 thread = "worker"
 args = ["s0:f32:speed"]
 
+# Native mouse look (host/mouse_native.c hos_mouse_camera, through host/oot_sites.c): the player camera's update, f_80644c80
+# (a virtual method, the camera in x0), hands its camera to the host before anything else, once a frame; with the menu's
+# Mouse camera on, the mouse's motion turns the camera's yaw (+0x1a4) and pitch (+0x18c) there, before it reads its input.
+[[site]]
+name = "camera.update"
+doc = "The player camera's update is about to run (x0 the camera)"
+function = "f_80644c80"
+signature_offset = 0x30
+signature = "9102c3fd f9400408 aa0103f4 aa0003f3 f9400508"   # (add x29, sp, #0xb0; ldr x8, [x0, #8]; mov x20, x1; mov x19, x0; ...)
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:camera"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.
