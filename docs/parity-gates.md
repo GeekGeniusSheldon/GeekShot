@@ -1,0 +1,220 @@
+# The parity gates
+
+The Modding API rebuilds how Longshot's own features hook the game (the hook compiler, game services and frame phases,
+the file layers, save profiles). Each of those pieces lands as a refactor first: the game must play exactly as before.
+The parity gates are how a pull request proves it. They are section 16 of the
+[Modding API Spec](https://git.magicbean.dev/MagicBeanDev/Longshot/wiki/Modding-API-Spec#16-parity-gates-vanilla-runs-like-vanilla),
+milestone M1 of the [plan](https://git.magicbean.dev/MagicBeanDev/Longshot/wiki/Modding-API-Plan#m1-the-gates-track-b-section-16).
+
+| Gate | What | How |
+|---|---|---|
+| 1, code | the lifted fixture functions identical with a site table present and empty | `nx2/test_leaf.py`, once the hook compiler's site table exists (M2) |
+| 2, speed | a no-mods build within the 2% neutral band of `main` | the [measure skill](../.claude/skills/measure/SKILL.md) |
+| 3, behaviour | a scripted run on a fixed save plays the same: map, position, changed flags | `scripts/parity_gates.py` |
+| 4, saves | that run's save files are the same | `scripts/parity_gates.py` |
+| 5, nothing started | with no mods: no script runtime, no merged-file cache, no broker | `scripts/parity_gates.py` |
+
+This page is gates 3 to 5. They need your own game, and they run the game: they are local checks like the in-game
+runs in [CONTRIBUTING.md](../CONTRIBUTING.md#checks-that-need-your-dump-or-a-run), not game-free ones. The game-free
+checks of the script itself are `tests/test_parity_gates.py`.
+
+## When they are required
+
+- **Every pull request that changes the core's path for a game with no mods**: the hook compiler and every feature
+  moved onto it (M2), game services and frame phases, and the Debug tab, the control bridge and the state tap moved
+  onto them (M3), the virtual file system and the merged-file cache (M5), save profiles (M6), and any piece of the
+  script runtime, the loader or the broker that is reached with no mods on (M4, M8). Gates 2 to 5, and gate 1 from M2.
+- **A refactor that claims "no change in behaviour"** in `host/` code that runs in play (`oot_*.c`, `hos_main.c`'s
+  game hooks, `nn_fs.c`, `nn_hid.c`) should run gates 3 and 4 too; it is the cheapest way to back the claim.
+- Not for a renderer-only change: the gates compare what the game does, and a renderer change cannot move Link.
+
+The pull request's Testing section gives the command, the two commits, the verdict lines and the noise (below), and
+its Measurements gives gate 2's.
+
+## Running them
+
+Build `main` and the branch as two game folders from one base, then run `ab`:
+
+```
+python -I scripts/dev_build.py rt --empty            # main's game folder: build-linux/rt-base
+python -I scripts/dev_build.py rt                    # this checkout's: build-linux/rt-<checkout>
+python -I scripts/parity_gates.py ab --a main=build-linux/rt-base --b branch=build-linux/rt-<checkout>
+```
+
+`ab` plays the scenario three times, one game after the other: A (main), B (the branch), then A again. **Each run is
+a job of the PC's queue in `--mode shared`** (`scripts/job_queue.py`, [Sharing a PC](development.md#sharing-a-pc-the-job-queue)),
+so it waits its turn beside other agents' builds and runs; `parity_gates.py run` refuses to start a game outside a
+job. The runs and their output go in `work/parity/<a>-<b>-<time>/` (`--out` for another folder); a folder on a RAM
+file system (tmpfs) is refused, for the game folders too. Each run plays in a test profile of its own
+(`longshot_ctl.py`'s `--profile test`: a user folder in the run folder), so your saves and options are never read or
+written, from the repository's save `kokiri-start` (`--save` for another in `assets/saves`).
+
+It prints a verdict for each gate, with every difference, and writes them to `verdict.txt` and `verdict.json`:
+
+```
+A: main-1 (3.1.0-...), B: branch (3.1.0-...); noise from 2 runs of A
+gate 3, behaviour: PASS
+  7 checkpoints in A, 7 in B; 61 flag values compared, 4 left out as noise
+gate 4, saves: PASS
+  account.sav: identical (... bytes)
+  slot_01/caption.sav: the same but for its date and picture
+  slot_01/progress.sav: identical (... bytes)
+gate 5, nothing started (B: branch): PASS
+gate 5, nothing started (A: main-1): PASS
+parity: PASS
+```
+
+The exit status is 0 when every gate passed, 1 when one failed, 3 when one could not tell (A's run did not finish,
+or the bridge could not report every changed flag), 2 for bad usage or a run that left no result. The parts work on
+their own too: `run` (one game), `compare RUN_A RUN_B [--noise noise.json]`, `noise RUN RUN ... --out noise.json`,
+`nothing-started RUN`, and `plan` (the scenario and the checks, no game). `--dry-run` on `ab` or `run` prints the
+queue commands and the switches, and starts nothing.
+
+**The gates' own check.** The plan's M1 is done when the gates pass on `main` against itself and fail on a build made
+different on purpose. `--b-env` gives B alone a switch, which needs no build:
+
+```
+python -I scripts/parity_gates.py ab --a main=build-linux/rt-base --b same=build-linux/rt-base          # must pass
+python -I scripts/parity_gates.py ab --a main=build-linux/rt-base --b broken=build-linux/rt-base \
+    --b-env HOS_FPS_STEP=1                                                                            # must fail
+```
+
+`HOS_FPS_STEP=1` lets each uncapped frame step by its own time instead of a 60th of a second, so the same presses
+move Link a different distance: gate 3 must name the walks' positions.
+
+## The run
+
+Every run plays the same scenario (`SCENARIO` in the script, `plan` prints it), each step ending in a checkpoint:
+
+| Checkpoint | What happened |
+|---|---|
+| `start` | the title pressed through to the save's spawn (A until Link stands in play), settled |
+| `still` | 180 frames with no input |
+| `walk` | a walk in Link's house: forward, right, back |
+| `field` | the debug teleport to Hyrule Field (the bridge's `teleport`) |
+| `field-walk` | a walk forward, then the camera turned with the right stick |
+| `forest` | the debug teleport back to Kokiri Forest |
+| `end` | 120 frames with no input; then the save folder once the game has stopped writing it |
+
+What makes two runs comparable:
+
+- **Game time, not wall time.** Every frame is a 60th of a second of game time (`HOS_FPS_STEP=0`, `HOS_REALTIME_STEP=0`,
+  the cap Uncapped), as the [pipeline tour](development.md#the-pipeline-tour) runs, and every press and wait is counted
+  in the game's frames through the [control bridge](control.md) (`sequence`, `wait present`). The same presses then
+  move Link the same way on any PC at any frame rate.
+- **Checkpoints at a calm game, not at a frame number.** A checkpoint is taken once Link is in a map with no event
+  playing, nothing loading and a fresh sample (`game.frame` close to the reply's). A load takes as many frames as the
+  disk and the CPU make it, so frame numbers are recorded but never compared.
+- **The same settings.** A fresh options file (the test profile's), no mods (`HOS_MODS` names an empty folder of the
+  run's), no window, sound or controller, the smallest output, text at once, no frame generation. These change how
+  fast and how big frames are, not what the game does in one.
+- **The flags of both sides.** The bridge's `oot` subscription with `changes` reports each changed flag by hash; at each
+  checkpoint the run also reads the current value of every flag it saw change, and of every flag the other build's run
+  saw change (`run --watch-from`, which `ab` passes), so both sides have a value for each.
+
+## Gate 3: behaviour
+
+Compared at each checkpoint, in order:
+
+| What | How | Why |
+|---|---|---|
+| the map, Link's age, life, maximum life, rupees | exactly | the game's own values: the same presses on the same save give the same ones |
+| Link's position | within 0.05 m at a spawn or standing, 0.30 m after a walk | a spawn is a fixed point; a walk can start a frame apart (below), about 0.1 m at a run |
+| Link's facing | within 1 degree, 5 after a walk | as the position |
+| the camera's yaw | within 10 degrees, 15 after a walk | the camera follows Link on its own, and eases |
+| the changed flags | each value exactly | progress, items, events: a refactor must not change one |
+| frame numbers | not compared | loads and the first shaders take as many frames as the PC makes them |
+
+**The noise.** `ab` plays A twice and writes what the two runs of one build differed by to `noise.json`: per
+checkpoint the largest position, facing and camera distance, and the flags whose values differed. A tolerance is
+widened to three times that distance (never narrowed), and a flag that differed between the runs of A is left out
+(and counted in the verdict's first line). Where the nondeterminism comes from, so far as the source tells:
+
+- **When a press starts.** The bridge starts an input at the first controller read after its request; the game reads
+  the controller from a job worker at times (the plan's spike S1), so a walk can start a frame earlier or later
+  relative to the game's own clocks. The presses of one step are frame-exact relative to each other.
+- **The title.** Getting from the title into the save takes A presses, about one every 45 frames, which race the
+  game's start ([#659](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/659)): one can land in the first frames of control. With `HOS_OOT_BOOT_SAVE` ([#1577](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/1577),
+  unmerged) the game loads the save itself with no presses: `--boot-save` uses it, and should become the default once
+  it lands.
+- **Threads.** Actor creation, loading and placement run on background threads that never stop; a load ends in a
+  different frame each run, and with it the time of day and what has spawned.
+- **Flags that change by themselves**: time, play time, counters. The noise finds them.
+- **Flags the scan missed.** The bridge's change scan compares slices of the flag tables with a baseline, a full pass
+  every few presents; a value that changes and changes back between two scans of its slice is not reported, and a
+  table the game moves or resizes (a load) starts a fresh baseline. The values read at a checkpoint are exact; what
+  changed in between may be seen in one run and not the other, and then the noise leaves it out. When more than 32
+  changes wait between two samples the bridge reports how many it left out (`more`): the checkpoint's flags are not
+  compared, and the gate says inconclusive.
+
+## Gate 4: saves
+
+The runs' save folders (`user/save/<user id>/` in each run's test profile), compared file by file: `account.sav` and
+`option.sav` (made by the game when it loads a slot found alone), and each slot's `progress.sav` and `caption.sav`. A
+file on one side only fails.
+
+- **Byte for byte**, but for the bytes the game writes from outside the game's state. The host writes none of its own:
+  `host/nn_fs.c` passes the game's writes straight into the files (`Commit` does nothing), so every varying byte is the
+  game's.
+- **`caption.sav`'s date and picture** are left out: the six date entries of its header (found by key, as
+  `longshot_saves.py scrub` finds them: the wall clock when the game saved) and the Load screen's picture after the
+  header (a rendering, which a renderer change or a different frame changes, length included). The rest of the header
+  (the place, the hearts) is compared, and the picture's size must match. A `caption.sav` not in the layout
+  `longshot_saves.py` knows is compared whole.
+- **`progress.sav`'s varying bytes are not known from the source.** If the game keeps a play time or a save count in
+  it, two runs of one build differ there: the noise records those byte ranges per file, and gate 4 leaves out a
+  difference that lies wholly inside one of them. Once a first run has found them (below), the ones that are stable
+  belong in the script as named fields, as `CAPTION_DATE_KEYS` is for the caption.
+- The saves the run waits for are the game's own autosaves (with `HOS_OOT_TRACE_SAVES` logging each request); the
+  bridge's `quit` does not wait for a save in progress, so the run waits until the folder's listing is the same three
+  times a second apart before it ends the game.
+
+The spec's gate 4 also asks that the default profile's save loads in the emulators the docs name. That is a check by
+hand, with `scripts/longshot_saves.py export` ([docs/saves.md](saves.md)), when a change touches what is saved; the
+script does not do it.
+
+## Gate 5: nothing started
+
+With no mods, the game starts nothing of the mod system. Gate 5 reads one run's log, its folders and, at its end, the
+game's threads and child processes (`/proc`). It is a contract for the pieces still to come: each of them says when
+it starts, in these words, and the gate holds them to it.
+
+| What | Rule |
+|---|---|
+| the mods loader | the log has `mods: none in <folder>` (`host/mods.c` `hos_mods_init`; the run's `HOS_MODS` is an empty folder). A line for a mod found (`mods: N mods from`, `mods: <path> <- <file>`, `mods: <mod>: N RomFS files`) makes the run not one with no mods: inconclusive |
+| the script runtime (M4) | logs `script runtime: started ...` when one starts; no such line |
+| the merged-file cache (M5) | logs `modcache: ...` when it writes, and lives in a folder named `modcache`; no such line, and no such folder in the game folder, the run's user folder or its working folder |
+| the broker (M8) | logs `broker: started ...`, and is a process named `longshot-broker`; no such line or child process |
+| the mod system's threads | are named `lsmod-<what>` (15 characters at most, Linux's limit for a thread's name); none among the game's threads |
+
+`mod runtime:` and `merged files:` are reserved too. A child process of another name is listed and does not fail
+the gate. When a piece lands, its pull request uses these names (or changes them here and in the script's
+`RESERVED_LOG`, `CACHE_NAMES`, `RESERVED_THREADS` and `RESERVED_PROCESSES` together), and adds a positive line to
+`REQUIRED_LOG` if it has one to give with no mods ("script runtime: none to start"), so the gate sees the check was
+made rather than only that nothing was said.
+
+## Calibrating: the first runs
+
+The tolerances above are reasoned, not measured: no run of the gates has been made yet. The first runs settle them,
+on one PC, with nothing else changed:
+
+1. `ab --a main=<rt-base> --b same=<rt-base>`: main against itself, three runs. It must pass. Read `noise.json`: the
+   positions' spread at each checkpoint, the flags that differed, and any byte ranges of `progress.sav`, `account.sav`
+   or `option.sav` that differed. Check in the runs' `steps.txt` and `log.txt` that every step did what it says
+   (the walks moved Link, both teleports arrived, a `save trace:` line came after a teleport, so gate 4 compares a save
+   this run wrote and not only the copied one).
+2. The same with `--b-env HOS_FPS_STEP=1`: it must fail, on the walks' positions.
+3. Run 1 twice more (`noise` takes any number of runs of one build): a flag or a byte range that differs in only some
+   pairs is real noise; one that never differs did by chance. Put the stable findings into the script: a
+   tolerance that needs widening in `TOLERANCE`, a flag that is a clock into the noise as a named constant, a save
+   field as a named range. Never widen a tolerance past what a refactor could hide.
+
+## Known limits
+
+- Linux only, as the pipeline tour: the bridge's Unix socket, and `/proc` for gate 5's threads and children.
+- The scenario covers the start of the game: two maps, walks, two teleports. It cannot see a change in a place the
+  run does not go; a core change that touches one system (an item, a cutscene) is better proven with a scenario that
+  reaches it, added as another step (`SCENARIO_VERSION` goes up, and runs of different versions are not compared).
+- The control bridge's guest memory commands run at the controller read, which logs show on job workers mid-frame
+  (the plan's spike S1). The gates never use them (`HOS_CONTROL_MEM` stays unset): they read the game only through
+  the state tap's samples, taken in Link's update.
