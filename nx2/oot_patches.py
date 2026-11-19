@@ -4,7 +4,8 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 
 (Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
-speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
+text.boxLayout, font.glyphRender) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -241,48 +242,6 @@ def patch_gameplay_hud_screen(source):
                "    hos_gameplay_hud_screen(c, gameplay_hud_update_game);\n}\n\n")
     return (source[:start] + wrapper + body + source[end:]).replace(
         '#include "a64.h"\n', '#include "a64.h"\nextern void hos_gameplay_hud_screen(Ctx *c, A64Fn update);\n', 1)
-
-
-TEXT_DRAW_HEAD = "void f_8152b670(Ctx *__restrict A64_NOESC c) {\n"
-TEXT_LAYOUT_HEAD = "void f_8152aec0(Ctx *__restrict A64_NOESC c) {\n"
-GLYPH_HEAD = "void f_81680c60(Ctx *__restrict A64_NOESC c) {\n"
-
-
-def _hook_head(source, head, call, decl):
-    """call put first in the function that starts with head, once, and decl declared; None without the function"""
-    start = source.find(head)
-    if start < 0:
-        return None
-    if call.split("(")[0] + "(" in source:   # (made before: a lift patched again)
-        return source
-    at = start + len(head)
-    return (source[:at] + call + source[at:]).replace('#include "a64.h"\n', '#include "a64.h"\n' + decl, 1)
-
-
-def patch_text_draw(source):
-    """f_8152b670, a text box's draw (x0 the box: each time the game shows it), calls hos_prompts_text_draw first with the box: the
-    button prompts changed while the game runs, the box's codes for them rewritten and the box marked to be laid out again
-    (host/prompts.c)"""
-    return _hook_head(source, TEXT_DRAW_HEAD,
-                      "    hos_prompts_text_draw(c->x[0]);   /* (nx2/oot_patches.py: the button prompts changed) */\n",
-                      "extern void hos_prompts_text_draw(uint64_t box);\n")
-
-
-def patch_text_layout(source):
-    """f_8152aec0, a text box's layout (x0 the box: it lays its text out again when its status says so, at +8: bit 0x20000),
-    calls hos_prompts_text_layout first with the box: the button prompts changed while the game runs, the box's codes for them
-    rewritten and the box laid out again (host/prompts.c)"""
-    return _hook_head(source, TEXT_LAYOUT_HEAD,
-                      "    hos_prompts_text_layout(c->x[0]);   /* (nx2/oot_patches.py: the button prompts changed) */\n",
-                      "extern void hos_prompts_text_layout(uint64_t box);\n")
-
-
-def patch_glyph(source):
-    """f_81680c60, FreeType's ft_smooth_render (x1 the glyph slot), calls hos_prompts_glyph first with the slot: where the game
-    keeps the button prompts' font, for a change while it runs (host/prompts.c)"""
-    return _hook_head(source, GLYPH_HEAD,
-                      "    hos_prompts_glyph(c->x[1]);   /* (nx2/oot_patches.py: where the button prompts' font is) */\n",
-                      "extern void hos_prompts_glyph(uint64_t slot);\n")
 
 
 ZSTD_HEAD = "void f_80115c80(Ctx *__restrict A64_NOESC c) {\n"
@@ -1451,16 +1410,6 @@ def patch_file(s, name, protect_hearts=False):
         out = hud
         counts["gameplay HUD map hook"] += 1
         lines.append("oot_patches: the shared map's scoped gameplay HUD placement in " + name)
-    draw = patch_text_draw(out) if protect_hearts else None
-    if draw is not None:
-        out = draw
-        counts["text draw hook"] += 1
-        lines.append("oot_patches: the text boxes' draw hook in " + name)
-    glyph = patch_glyph(out) if protect_hearts else None
-    if glyph is not None:
-        out = glyph
-        counts["glyph hook"] += 1
-        lines.append("oot_patches: the glyphs' hook in " + name)
     zs = patch_zstd_stream(out) if protect_hearts else None
     if zs is not None:
         if zs != out:
@@ -1473,11 +1422,6 @@ def patch_file(s, name, protect_hearts=False):
             lines.append("oot_patches: the zstd whole-buffer decode's host hook in " + name)
         out = zf
         counts["zstd frames hook"] += 1
-    layout = patch_text_layout(out) if protect_hearts else None
-    if layout is not None:
-        out = layout
-        counts["text layout hook"] += 1
-        lines.append("oot_patches: the text boxes' layout hook in " + name)
     movie = patch_movie_frames(out)
     if movie is not None:
         if MOVIE_NEW in movie:   # (made now, or by an earlier run over this file)
@@ -1651,9 +1595,6 @@ def report(paths, counts, protect_hearts=False):
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0
-        done["text draw hook"] = 0
-        done["glyph hook"] = 0
-        done["text layout hook"] = 0
         done["player heart protection"] = 0
         done["player flight"] = 0
         done["player flight rotation"] = 0

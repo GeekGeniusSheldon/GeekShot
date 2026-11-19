@@ -792,8 +792,8 @@ static int build_textures(char *out, size_t cap) {
      bytes no run writes). The renderer uploads what is written again (HOS_WRITTEN).
    - The layouts (Common.blarc): where the game keeps them, found by their first bytes near the start of an address region
      (find_layouts); written only where the game's bytes are still the file's.
-   - The font (External.bfotf, every face's icons): where FreeType reads it (hos_prompts_glyph, from nx2/oot_patches.py's
-     hook in its glyph render); only its cmap changes (for the texts set after), and the texts' button codes are rewritten
+   - The font (External.bfotf, every face's icons): where FreeType reads it (hos_prompts_glyph, from the hook site
+     font.glyphRender at its glyph render's entry); only its cmap changes (for the texts set after), and the texts' button codes are rewritten
      to the face's own (hos_prompts_text_layout).
    A change puts the game's own bytes back where the runs written before fall, then writes the runs the new face and controls
    choose (as the start: texture_runs, layout_runs). Only within what was found: the rest waits for the next start. */
@@ -1139,7 +1139,7 @@ static uint8_t *font_bound(const char *dir, int face, long *n, uint32_t *key, in
 /* the texts' icons after a change while the game runs. The game keeps each code's glyph drawn (by the code, whatever the font
    says now), so a text's Switch button codes are rewritten to codes of their own for the face and the pad input
    (nx2/prompt_assets.py BIND_BASE: never drawn before with another icon; in UTF-8 three bytes, as the game's), as the game
-   lays the box out or updates it to draw it (nx2/oot_patches.py; box: the text box pane, its text at +0xf0 in UTF-8, often
+   lays the box out or updates it to draw it (the hook sites text.boxLayout and text.boxDraw; box: the text box pane, its text at +0xf0 in UTF-8, often
    the layout's own, its length in bytes at +0x124), and the box laid out and drawn anew (its status, at +8: 0x20000 laid
    out, 0x100000 drawn, as the word after it allows). Until a change, the texts as the game has them: the font served for
    this start's face and controls */
@@ -1269,18 +1269,18 @@ static void mark_box(uint64_t box, uint32_t bits) {
     if (word) *word |= bits & word[1];
 }
 
-/* nx2/oot_patches.py, as the game lays a text box out (f_8152aec0, before it looks at the box's status: laid out now) */
+/* The site text.boxLayout, as the game lays a text box out (f_8152aec0, before it looks at the box's status: laid out now) */
 void hos_prompts_text_layout(uint64_t box) {
     if (text_rewrite(box)) mark_box(box, 0x20000);
 }
 
-/* nx2/oot_patches.py, as the game draws a text box (f_8152b670, each time it shows it): a box rewritten is laid out again at
+/* The site text.boxDraw, as the game draws a text box (f_8152b670, each time it shows it): a box rewritten is laid out again at
    the next update (its status) */
 void hos_prompts_text_draw(uint64_t box) {
     if (text_rewrite(box)) mark_box(box, 0x20000 | 0x100000);
 }
 
-/* nx2/oot_patches.py, as FreeType draws a glyph (ft_smooth_render, f_81680c60; slot: its FT_GlyphSlot): the font the glyph
+/* The site font.glyphRender, as FreeType draws a glyph (ft_smooth_render, f_81680c60; slot: its FT_GlyphSlot): the font the glyph
    is of (slot->face at +8, the face's stream at +192: its base and size), the one served? Then where the game keeps it,
    decrypted (FreeType and the text shaping read it there) */
 void hos_prompts_glyph(uint64_t slot) {

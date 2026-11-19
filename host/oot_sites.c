@@ -64,6 +64,28 @@ int hos_site_menu_update(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_prompts_text_draw(uint64_t box);   /* (host/prompts.c: the button prompts changed while the game runs) */
+void hos_prompts_text_layout(uint64_t box);
+void hos_prompts_glyph(uint64_t slot);
+
+/* text.boxDraw (entry): the text box, before the game draws it */
+int hos_site_text_box_draw(Ctx *A64_NOESC c) {
+    hos_prompts_text_draw(c->x[0]);
+    return 0;
+}
+
+/* text.boxLayout (entry): the text box, before its layout looks at its status */
+int hos_site_text_box_layout(Ctx *A64_NOESC c) {
+    hos_prompts_text_layout(c->x[0]);
+    return 0;
+}
+
+/* font.glyphRender (entry): FreeType's glyph slot, before ft_smooth_render reads it */
+int hos_site_glyph_render(Ctx *A64_NOESC c) {
+    hos_prompts_glyph(c->x[1]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

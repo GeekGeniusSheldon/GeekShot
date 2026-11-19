@@ -37,6 +37,11 @@ HOS_SITE_ENGINE(camera_update, "camera.update", hos_site_mouse_camera)
 HOS_SITE_ENGINE(menu_focus, "menu.focus", hos_site_menu_focus)
 HOS_SITE_ENGINE(menu_update, "menu.update", hos_site_menu_update)
 
+/* The button prompts changed while the game runs: host/oot_sites.c over host/prompts.c */
+HOS_SITE_ENGINE(text_boxDraw, "text.boxDraw", hos_site_text_box_draw)
+HOS_SITE_ENGINE(text_boxLayout, "text.boxLayout", hos_site_text_box_layout)
+HOS_SITE_ENGINE(font_glyphRender, "font.glyphRender", hos_site_glyph_render)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
