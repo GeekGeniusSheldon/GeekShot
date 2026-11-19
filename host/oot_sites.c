@@ -174,6 +174,21 @@ int hos_site_camera_view(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_oot_cct_speed(Ctx *c, uint64_t controller, int per_second);   /* (host/hos_main.c: Movement speed) */
+
+/* player.speedMove and player.speedMoveOther (after Link's move takes the controller): s0 in metres a frame */
+int hos_site_speed_per_frame(Ctx *A64_NOESC c) {
+    hos_oot_cct_speed(c, c->x[0], 0);
+    return 0;
+}
+
+/* player.speedSet (the setter's entry) and player.speedSetComponent (after the component's controller is taken): s0 in metres
+   a second */
+int hos_site_speed_per_second(Ctx *A64_NOESC c) {
+    hos_oot_cct_speed(c, c->x[0], 1);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

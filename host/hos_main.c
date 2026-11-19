@@ -685,7 +685,7 @@ int hos_oot_is_player(Ctx *c, uint64_t actor) {
 static uint64_t oot_speed_controller;
 static int oot_speed_percent = 100;
 
-/* A character controller's forward speed being set (nx2/oot_patches.py patch_cct_speed: s0, in metres a second, or a frame when
+/* A character controller's forward speed being set (the hook sites player.speed*, host/oot_sites.c: s0, in metres a second, or a frame when
    per_second is 0): Link's scaled by the row while it is above 1x and the player steers him (a scene's walk, as the one into a
    map, keeps its pace), the physics step moving him by it with its collisions. Only speeds up to 15 m/s (his run is 4.5): a ledge
    climb sets some 55 for a frame, and scaled it threw him past the ledge. Every other controller as it is. */
