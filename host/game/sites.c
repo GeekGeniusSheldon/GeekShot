@@ -1,6 +1,7 @@
 /* (longshot) The hook sites' flags and callback slots, and the data rules' values and tables (host/game/sites.h has what
    they are; docs/hooks.md the whole). */
 #include "sites.h"
+#include "phases.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -103,44 +104,77 @@ int hos_value_set(const char *name, uint64_t v) {
 typedef struct {
     const char *name;
     const void *volatile *at;
+    volatile uint32_t *readers;
 } Table;
 
-static const Table tables[] = {
+/* (each table's readers: the hooks in it now, hos_table_enter / hos_table_leave) */
 #define HOS_SITE(id, name)
 #define HOS_SITE_ENGINE(id, name, fn)
 #define HOS_VALUE(id, name, type, symbol)
-#define HOS_TABLE(id, name, symbol) {name, &symbol},
+#define HOS_TABLE(id, name, symbol) volatile uint32_t hos_table_readers_##id;
 #include "sites.def"
 #undef HOS_SITE
 #undef HOS_SITE_ENGINE
 #undef HOS_VALUE
 #undef HOS_TABLE
-    {NULL, NULL}
+
+static const Table tables[] = {
+#define HOS_SITE(id, name)
+#define HOS_SITE_ENGINE(id, name, fn)
+#define HOS_VALUE(id, name, type, symbol)
+#define HOS_TABLE(id, name, symbol) {name, &symbol, &hos_table_readers_##id},
+#include "sites.def"
+#undef HOS_SITE
+#undef HOS_SITE_ENGINE
+#undef HOS_VALUE
+#undef HOS_TABLE
+    {NULL, NULL, NULL}
 };
 
-/* (the tables replaced, kept until a quiescent point: a hook may still be reading one) */
-static void *retired[256];
+/* (the tables replaced, each with its table's readers: freed once those have been seen at 0 after the replacement) */
+typedef struct {
+    void *table;
+    volatile uint32_t *readers;
+} Retired;
+static Retired retired[256];
 static int nretired;
-static volatile long retire_lock;   /* (the publishers' alone: the hooks never take it) */
+static volatile long retire_lock;   /* (the publishers' and the reclaim's: the hooks never take it) */
+static int reclaim_phase;           /* (the acquire phase's handle, added at the first retirement: under retire_lock) */
+
+static void reclaim_at_phase(void *user, uint64_t frame) {
+    (void)user, (void)frame;
+    hos_tables_reclaim();
+}
+
+void hos_tables_reclaim(void) {
+    while (__sync_lock_test_and_set(&retire_lock, 1)) {}
+    int kept = 0;
+    for (int i = 0; i < nretired; i++) {
+        /* (seq_cst, as the readers' enter and the publisher's exchange, which this thread's lock orders before it) */
+        if (__atomic_load_n(retired[i].readers, __ATOMIC_SEQ_CST)) retired[kept++] = retired[i];
+        else free(retired[i].table);
+    }
+    nretired = kept;
+    __sync_lock_release(&retire_lock);
+}
 
 int hos_table_publish(const char *name, const void *table) {
     for (const Table *t = tables; name && t->name; t++) {
         if (strcmp(t->name, name)) continue;
-        const void *old = __atomic_exchange_n(t->at, table, __ATOMIC_ACQ_REL);
+        const void *old = __atomic_exchange_n(t->at, table, __ATOMIC_SEQ_CST);
         if (old) {
+            int add = 0;
             while (__sync_lock_test_and_set(&retire_lock, 1)) {}
-            if (nretired < (int)(sizeof retired / sizeof retired[0])) retired[nretired++] = (void *)old;
-            /* (past 256 replacements between two quiescent points the old table stays allocated: never freed early) */
+            if (nretired < (int)(sizeof retired / sizeof retired[0])) retired[nretired++] = (Retired){(void *)old, t->readers};
+            /* (past 256 waiting for their readers the old table stays allocated: never freed early) */
+            if (!__atomic_load_n(&reclaim_phase, __ATOMIC_RELAXED)) __atomic_store_n(&reclaim_phase, -1, __ATOMIC_RELAXED), add = 1;
             __sync_lock_release(&retire_lock);
+            /* (the phase table's own lock is not taken under ours. Order 20: the engine's range, host/game/phases.h) */
+            if (add)   /* (0 when the phase's table is full: the next retirement tries again) */
+                __atomic_store_n(&reclaim_phase, game_phase_add(GAME_PHASE_ACQUIRE, 20, reclaim_at_phase, NULL), __ATOMIC_RELAXED);
+            hos_tables_reclaim();
         }
         return 1;
     }
     return 0;
-}
-
-void hos_tables_quiesce(void) {
-    while (__sync_lock_test_and_set(&retire_lock, 1)) {}
-    for (int i = 0; i < nretired; i++) free(retired[i]);
-    nretired = 0;
-    __sync_lock_release(&retire_lock);
 }

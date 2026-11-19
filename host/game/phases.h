@@ -4,8 +4,8 @@
    Spike S1 (wiki Modding-API-Plan): whether the job workers have joined there is not yet proven; background threads
    (actor create/delete, loading, placement) run through it.
 
-   Order numbers reserved: 0..99 engine (the control bridge's memory service uses 10), 100.. script runtime (frame 100,
-   update 110). host/game/phases.c says how a run and a removal meet. */
+   Order numbers reserved: 0..99 engine (the control bridge's memory service uses 10, the hook tables' reclaim 20:
+   host/game/sites.c), 100.. script runtime (frame 100, update 110). host/game/phases.c says how a run and a removal meet. */
 #ifndef LONGSHOT_GAME_PHASES_H
 #define LONGSHOT_GAME_PHASES_H
 #include <stdint.h>

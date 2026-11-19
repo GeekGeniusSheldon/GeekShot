@@ -124,9 +124,42 @@ How the host fills a rule, with no lock on the game's side (`host/game/sites.h`)
   whole value, old or new;
 - a **table** (`HOS_TABLE(<ident>, "<name>", <symbol>)`, for rules over many keys: rewards, damage by source) is built
   whole by the host or a mod, never written again, and published with one atomic exchange of the pointer
-  (`hos_table_publish`); a hook that loaded the old pointer finishes with the old table, which is kept until
-  `hos_tables_quiesce` frees it at a point where no game thread can be inside a hook (M3's frame phases). No template reads
-  a table yet: the first is added with its first user.
+  (`hos_table_publish`); a hook that loaded the old pointer finishes with the old table, so the old one is retired and
+  freed only once no hook can still hold it (below). No template reads a table yet: the first is added with its first
+  user, and reads it through `hos_table_enter` / `hos_table_leave`.
+
+#### When a replaced table is freed
+
+There is no point in the game's frame where no game thread can be inside a hook, so a table is not freed at one. The
+frame phase `GAME_PHASE_ACQUIRE` (`host/game/phases.h`) is the main thread's alone: the game's background threads (actor
+create/delete, loading, placement) run through it, and that the job workers have joined there is not proven (spike S1).
+A hook on any of those threads may be between its load of the pointer and its last read of the table at that moment.
+
+Each table counts its readers instead (`hos_table_readers_<ident>`, beside the table's symbol). A rule that reads a table
+does, in its inlined C:
+
+```c
+const T *t = (const T *)hos_table_enter(&hos_table_readers_<ident>, &<symbol>);   /* count + 1, then the pointer */
+/* ... read t; NULL: the rule is off ... */
+hos_table_leave(&hos_table_readers_<ident>);                                     /* count - 1 */
+```
+
+`hos_table_publish` exchanges the pointer and retires the old table with its table's counter; `hos_tables_reclaim` frees
+each retired table whose counter it sees at 0, and keeps the others for its next call. Why that is safe: the enter's add
+and load, the publisher's exchange and the reclaim's load of the counter are all sequentially consistent, and the
+publisher's exchange comes before the reclaim (the same thread, or ordered by the retirement's lock). When the reclaim
+reads 0, either it came before a reader's add in that order, so the exchange did too and the reader's load gets the new
+table, or it read the 0 that reader's leave (a release) wrote, after the reader's last read of the old one. A reader can
+never be left holding a freed table, and no reader waits for anything.
+
+When it runs: `hos_table_publish` calls it, and the first table ever retired adds it to the acquire phase at order 20 (the
+engine's range, 0 to 99), so a retired table goes within a frame of its last reader leaving. With no table replaced,
+nothing is added to the phase (parity gate 5). Past 256 tables waiting for their readers, a further old table stays
+allocated: a leak, never a free too early.
+
+The cost is on the readers: two atomic adds on a counter all of the table's readers share. A template that reads a table
+on a path many threads run at once is measured before it lands, and moves to a per-thread scheme if the shared counter
+shows.
 
 ### `vslot` sites (planned)
 
