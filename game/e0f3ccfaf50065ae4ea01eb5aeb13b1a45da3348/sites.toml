@@ -21,3 +21,37 @@ signature = "7940de69 34000009/ff00001f 37200008/fff8001f"   # (ldrh w9, [x19, #
 shape = "data"
 thread = "worker"
 args = ["x19:ptr:anim", "w9:u32:letters", "s0:f32:time"]
+
+# Skip opening (host/hos_main.c hos_oot_opening, through host/oot_sites.c): the request of a sequence's one-shot event, the
+# start of an event's timeline and the skip query of the latest event.
+[[site]]
+name = "opening.request"
+doc = "A sequence asks for a one-shot event (x0 the request; the event's name at its arg + 6800)"
+function = "f_80d9a820"
+signature_offset = 0x1c
+signature = "910043fd b9596028"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:request"]
+
+[[site]]
+name = "opening.timeline"
+doc = "An event's timeline is about to start; a callback that answers non-zero leaves it unstarted"
+function = "f_83b5bfb0"
+can_return = true
+signature_offset = 0x28
+signature = "f9400028 d100a3a1"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:player"]
+
+[[site]]
+name = "opening.skipQuery"
+doc = "Was the latest event skipped? A callback that answers non-zero has set x0 (the answer) itself"
+function = "f_80de6cb0"
+can_return = true
+signature_offset = 0x14
+signature = "9108d908 910023e1"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:query"]

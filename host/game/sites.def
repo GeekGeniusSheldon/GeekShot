@@ -15,3 +15,8 @@
 
 /* The Insert menu's Text speed and Text size: host/oot_text_size.c */
 HOS_SITE_ENGINE(text_letterStep, "text.letterStep", hos_text_letter_step)
+
+/* Skip opening: host/oot_sites.c over host/hos_main.c's hos_oot_opening */
+HOS_SITE_ENGINE(opening_request, "opening.request", hos_site_opening_request)
+HOS_SITE_ENGINE(opening_timeline, "opening.timeline", hos_site_opening_timeline)
+HOS_SITE_ENGINE(opening_skipQuery, "opening.skipQuery", hos_site_opening_skip_query)
