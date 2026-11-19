@@ -743,6 +743,36 @@ shape = "data"
 thread = "worker"
 args = ["w9:u32:scaleBits"]
 
+# The fixed path's scale (hos_fixed_scale_bits: the Insert menu's Resolution) reaching the 3D, in the caller f_831f3200 (x20 its
+# object; host/oot_sites.c over host/nn_vi.c). It recomputes the 3D's scale (+0xe5c = scale * +0xe58 / +0xe50) only while +0xe2c
+# bit 3 is set (w8 ORed into it at +0xd00). The dynamic path sets it on a level change; the fixed path's flag 1 calls
+# f_831f41d0, whose bit 3 the apply block clears in the same frame, before any recompute. So the fixed path kept the dynamic
+# path's last scale (0.75 docked: 1536x864 at every setting). On the fixed path the recompute is also asked for while the 3D's
+# scale is not the chosen one, and the flags +0xe20 bits 3/4 (a hardcoded 0.75 / 0.5 in place of the scale) are not looked at.
+[[site]]
+name = "render.fixedScaleApply"
+doc = "The 3D's scale flags are about to be updated (w8 ORed into +0xe2c; x20 the object), on every way into the update"
+function = "f_831f3200"
+at = "before"
+offset = 0xcfc
+signature_offset = 0xcf8
+signature = "52800108 b94e2e89 2a080128 b90e2e88 f9471288 f27d051f"   # (mov w8, #8; ldr w9, [x20, #0xe2c]; orr w8, w9, w8; str w8, [x20, #0xe2c]; ldr x8, [x20, #0xe20]; tst x8, #0x18)
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:object", "w8:u32:recompute"]
+
+[[site]]
+name = "render.fixedScaleFlags"
+doc = "The 3D's scale override flags have been loaded (x8 from +0xe20; x20 the object)"
+function = "f_831f3200"
+at = "after"
+offset = 0xd08
+signature_offset = 0xcf8
+signature = "52800108 b94e2e89 2a080128 b90e2e88 f9471288 f27d051f"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:object", "x8:u64:flags"]
+
 # The frame's real time in place of the nominal rate, for a Frame rate cap above 60 (host/nn_vi.c realtime_step writes
 # hos_frame_seconds_bits, 0 at a cap of 60). The engine's two step divides, base / nominal rate: f_80706be0's, the frame's
 # step added to the game clock (x19 its object), and f_83b6ea90's, the global step the rest of the engine reads. Data

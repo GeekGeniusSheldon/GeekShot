@@ -335,3 +335,25 @@ int hos_site_dynres_fixed_scale(Ctx *A64_NOESC c) {
     c->x[9] &= 0xFFFFFFFFULL;
     return 0;
 }
+
+extern volatile uint64_t hos_res_module;   /* (host/nn_vi.c: f_831f3200's object, whose +0xe5c is the 3D's scale) */
+
+/* render.fixedScaleApply (before the update of +0xe2c): on the fixed path, a recompute asked for (w8 bit 3) while the 3D's
+   scale (+0xe5c) is not the chosen one (scale * +0xe58 / +0xe50): a recompute every frame remade the targets */
+int hos_site_fixed_scale_apply(Ctx *A64_NOESC c) {
+    if (hos_fixed_resolution) {
+        union { uint32_t u; float f; } now = {(uint32_t)recomp_load32(c, c->x[20] + 3676)}, want = {hos_fixed_scale_bits},
+            e50 = {(uint32_t)recomp_load32(c, c->x[20] + 3664)}, e58 = {(uint32_t)recomp_load32(c, c->x[20] + 3672)};
+        const float d = now.f - (e50.f != 0 ? want.f * e58.f / e50.f : want.f);
+        if (d > 1e-4f || d < -1e-4f) c->x[8] |= 8;
+    }
+    return 0;
+}
+
+/* render.fixedScaleFlags (after ldr x8, [x20, #0xe20]): the object for the host; on the fixed path the flags' bits 3/4 (a
+   hardcoded 0.75 / 0.5) not looked at */
+int hos_site_fixed_scale_flags(Ctx *A64_NOESC c) {
+    hos_res_module = c->x[20];
+    if (hos_fixed_resolution) c->x[8] &= ~0x18ULL;
+    return 0;
+}

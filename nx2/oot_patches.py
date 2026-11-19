@@ -7,16 +7,11 @@ size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
 player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
-music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
+render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
-- The fixed path's scale (hos_fixed_scale_bits: the Insert menu's Resolution) reaching the 3D, in the caller f_831f3200
-  (main+0x31d3200). It recomputes the 3D's scale (+0xe5c = scale * +0xe58 / +0xe50) only while +0xe2c bit 3 is set. The dynamic
-  path sets it on a level change; the fixed path's flag 1 calls f_831f41d0, whose bit 3 the apply block clears in the same frame,
-  before any recompute. So the fixed path kept the dynamic path's last scale (0.75 docked: 1536x864 at every setting). Flag 1 now
-  also asks for the recompute, and on the fixed path the flags +0xe20 bits 3/4 (a hardcoded 0.75 / 0.5 in place of the scale)
-  are not looked at.
 - The OptimizeChangeBank thread's allocations tried again when their heap is full (host/oot_heap_retry.c): f_804566e0's two
   calls of f_80522050, its GPU memory (GPU_ALLOC_SITES), and its two tryAllocs of CPU buffers (HEAP_ALLOC_SITES). Otherwise
   they go on with a null pointer and crash writing through it. The supported build only.
@@ -45,20 +40,6 @@ import os
 import re
 import sys
 import whole_write   # (rewrites written beside and moved over)
-
-DECL2 = "extern volatile int hos_fixed_resolution;\nextern volatile uint64_t hos_res_module;\nextern volatile uint32_t hos_fixed_scale_bits;\n"
-APPLY_OLD = "L_831f3efc:;\n    c->x[9]=recomp_load32(c,c->x[20] + 3628);"
-APPLY_NEW = "L_831f3efc:;\n    if (hos_fixed_resolution) {   /* (only while +0xe5c is not the chosen scale: a recompute every frame remade the targets) */\n        union { uint32_t u; float f; } now = {(uint32_t)recomp_load32(c,c->x[20] + 3676)}, want = {hos_fixed_scale_bits},\n            e50 = {(uint32_t)recomp_load32(c,c->x[20] + 3664)}, e58 = {(uint32_t)recomp_load32(c,c->x[20] + 3672)};\n        const float d = now.f - (e50.f != 0 ? want.f * e58.f / e50.f : want.f);\n        if (d > 1e-4f || d < -1e-4f) c->x[8] |= 8;\n    }\n    c->x[9]=recomp_load32(c,c->x[20] + 3628);"
-FLAGS_OLD = "L_831f3f08:;\n    c->x[8]=recomp_load64(c,c->x[20] + 3616);\n"
-FLAGS_NEW = FLAGS_OLD + "    hos_res_module = c->x[20];\n    if (hos_fixed_resolution) c->x[8] &= ~0x18ULL;\n"
-
-
-def fixed_scale(t):
-    """The fixed path's scale reaching the 3D (the Resolution row). (t, 1) when applied here"""
-    if APPLY_OLD not in t or FLAGS_OLD not in t:
-        return t, 0
-    t = t.replace(APPLY_OLD, APPLY_NEW, 1).replace(FLAGS_OLD, FLAGS_NEW, 1)
-    return t.replace('#include "a64.h"\n', '#include "a64.h"\n' + DECL2, 1), 1
 
 LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
 
@@ -809,10 +790,6 @@ def patch_file(s, name, protect_hearts=False):
             if sprint != out:
                 lines.append("oot_patches: Sprint's %s site in %s" % (what.split()[1], name))
             out = sprint
-    out, n = fixed_scale(out)
-    if n:
-        counts["fixed path's scale"] += 1
-        lines.append("oot_patches: the fixed path's scale in " + name)
     center = patch_camera_centering(out) if protect_hearts else None
     if center is not None:
         out = center
@@ -870,8 +847,7 @@ def patch_file(s, name, protect_hearts=False):
 
 def report(paths, counts, protect_hearts=False):
     """The warnings from the files' counts (each file's patch_file counts, in the order of paths)"""
-    done = {"fixed path's scale": 0,
-            "ocarina note wait": 0, "saved turn rate": 0}
+    done = {"ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0
         done["disable camera centering"] = 0

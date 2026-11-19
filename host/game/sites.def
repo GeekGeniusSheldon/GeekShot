@@ -113,6 +113,8 @@ HOS_SITE_ENGINE(frame_wholeFloorWeb, "frame.wholeFloorWeb", hos_site_whole_floor
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
 HOS_SITE_ENGINE(dynres_fixedScale, "dynres.fixedScale", hos_site_dynres_fixed_scale)
+HOS_SITE_ENGINE(render_fixedScaleApply, "render.fixedScaleApply", hos_site_fixed_scale_apply)
+HOS_SITE_ENGINE(render_fixedScaleFlags, "render.fixedScaleFlags", hos_site_fixed_scale_flags)
 
 /* The frame's real time at the step divides (inline rules: host/nn_vi.c owns both values) */
 HOS_VALUE(frame_seconds, "frame.seconds", uint32_t, hos_frame_seconds_bits)
