@@ -197,6 +197,12 @@ int hos_site_horse_jump_step(Ctx *A64_NOESC c) {
     return hos_oot_horse_whole_step((uint32_t)c->vreg[10][0], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
 }
 
+int hos_oot_tex_compact_due(void);   /* (host/oot_tex_compact.c) */
+
+/* texture.compactAsk (branch, before tbz w8, #1 past the ask): taken (no ask) when the flag is set but the host says not now;
+   with the flag clear the tbz's own test takes it, and the host is not asked, as the patch's || had it */
+int hos_site_tex_compact_ask(Ctx *A64_NOESC c) { return ((c->x[8] >> 1) & 1) && !hos_oot_tex_compact_due(); }
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

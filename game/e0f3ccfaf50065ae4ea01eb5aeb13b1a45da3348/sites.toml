@@ -411,6 +411,22 @@ shape = "data"
 thread = "worker"
 args = ["s10:f32:step"]
 
+# The texture data heap's compaction asked for once in a while (host/oot_tex_compact.h, HOS_TEX_COMPACT_MS, through
+# host/oot_sites.c). The texture data manager's per-frame step, f_80797240: with no round asked for (+776) and its flag bit 1
+# set (+960, set once at its setup) it asks the Compaction thread for one (+776 = 1). The test of bit 1 (tbz w8, #1 past the
+# ask) also asks the host whether it may ask now.
+[[site]]
+name = "texture.compactAsk"
+doc = "The texture manager tests whether it may ask for a compaction round (w8 its flags): an answer of non-zero does not ask"
+function = "f_80797240"
+at = "branch"
+offset = 0x38
+signature_offset = 0x34
+signature = "394f0268 36080008/fff8001f 910c2268"   # (ldrb w8, [x19, #0x3c0]; tbz w8, #1, *; add x8, x19, #0x308)
+shape = "data"
+thread = "worker"
+args = ["w8:u32:flags"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

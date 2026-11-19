@@ -6,7 +6,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
-player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -23,10 +23,6 @@ a time: docs/hooks.md.)
   GameDataMgr whether the option was written (f_80a9d1c0) and applies it only then; option.sav's value replaces the
   option without a write, so a saved choice would never be applied. The call goes through hos_oot_voice_option,
   which also says yes when the option's value is not the one of the update before. The supported build only.
-- The texture data heap's compaction asked for once in a while (host/oot_tex_compact.h): the manager's per-frame step
-  (f_80797240) asks the Compaction thread for a round whenever none runs (its flag bit 1, always set), and each texture a
-  round moved is made again; hos_oot_tex_compact_due says whether it may ask now (HOS_TEX_COMPACT_MS: once a second as
-  shipped, 0 at every frame, the game's own). The round itself is untouched.
 - Sprint (host/oot_sprint.c): two places load Link's input flags, whose bit 4 is the dash input, the game's own run after a
   roll: his movement update (f_804caa80, at 0x804ce798, for the sprint's start and keep tests) and his stance and camera
   update (f_80c225d0, at 0x80c27f3c). A call right after each load (hos_sprint_link, hos_sprint_stance) ORs the bit in
@@ -464,36 +460,6 @@ def patch_bgm_time(s):
     s = s[:head] + body.replace(BGM_OLD, BGM_NEW, 1) + s[end:]
     if BGM_DECL not in s:
         s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + BGM_DECL, 1)
-    return s, 1
-
-
-# The texture data heap's compaction, asked for once in a while (host/oot_tex_compact.h has why). f_80797240 is the texture data
-# manager's per-frame step: with no round asked for (+776) and its flag bit 1 set (+960, set once at its setup) it asks for one
-# (+776 = 1), and with one asked for it sends the Compaction thread its message. The second test also asks the host.
-TEXC_HEAD = "void f_80797240(Ctx *__restrict A64_NOESC c) {\n"
-TEXC_OLD = ("    c->x[8]=recomp_load8(c,c->x[19] + 960);\n"
-            "if (!((c->x[8] >> 1) & 1)) { goto L_80797288; }\n")
-TEXC_NEW = ("    c->x[8]=recomp_load8(c,c->x[19] + 960);\n"
-            "if (!((c->x[8] >> 1) & 1) || !hos_oot_tex_compact_due()) { goto L_80797288; }"
-            "   /* (nx2/oot_patches.py: the texture heap's compaction once in a while) */\n")
-TEXC_DECL = "extern int hos_oot_tex_compact_due(void);\n"
-
-
-def patch_tex_compact(s):
-    """The texture data manager's request for a compaction round through the host: (s, 1) when its step is in s with it (made
-    now or before), (s, 0) when it is not here or its code differs (another game version: left as it is)"""
-    at = _function(s, TEXC_HEAD)
-    if at is None:
-        return s, 0
-    head, end = at
-    body = s[head:end]
-    if body.count(TEXC_NEW) == 1:
-        return s, 1
-    if body.count(TEXC_OLD) != 1:
-        return s, 0
-    s = s[:head] + body.replace(TEXC_OLD, TEXC_NEW, 1) + s[end:]
-    if TEXC_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + TEXC_DECL, 1)
     return s, 1
 
 
@@ -1178,11 +1144,6 @@ def patch_file(s, name, protect_hearts=False):
     if bgm != out:
         lines.append("oot_patches: the music manager's whole step above 60 fps in " + name)
     out = bgm
-    texc, found = patch_tex_compact(out)
-    counts["texture compaction"] += found
-    if texc != out:
-        lines.append("oot_patches: the texture heap's compaction asked for through the host in " + name)
-    out = texc
     # (the supported build's only: the host reads the manager as that build lays it out, host/oot_ocb_hold.h)
     ocbh, found = patch_ocb_hold(out) if protect_hearts else (out, 0)
     counts["preload choice"] += found
@@ -1264,8 +1225,6 @@ def report(paths, counts, protect_hearts=False):
         print("oot_patches: WARNING: the sound job was found %d times, not once" % total["sound jobs"])
     if total["music manager time"] != 1:   # (without it, above 60 fps the music manager's timers run at 60 / fps of real time)
         print("oot_patches: WARNING: the music manager's time was found %d times, not once" % total["music manager time"])
-    if total["texture compaction"] != 1:   # (without it HOS_TEX_COMPACT_MS does nothing: the game compacts at every frame)
-        print("oot_patches: WARNING: the texture heap's compaction request was found %d times, not once" % total["texture compaction"])
     if protect_hearts and total["preload choice"] != 1:   # (without it HOS_OCB_HOLD_MS does nothing: the neighbours reload)
         print("oot_patches: WARNING: the preload manager's choice was found %d times, not once" % total["preload choice"])
     if total["music manager flags"] != 1:   # (without it, above 60 fps the battle music can play on after a fight)
