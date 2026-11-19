@@ -55,3 +55,16 @@ signature = "9108d908 910023e1"
 shape = "data"
 thread = "worker"
 args = ["x0:ptr:query"]
+
+# The save requests' trace and the Insert menu's Transition autosave (host/hos_main.c hos_oot_trace_save): the save
+# manager's request, before it queues it (x1 the reason, x2 the mode, x30 the caller).
+[[site]]
+name = "save.request"
+doc = "The save manager is asked to save; a callback that answers non-zero drops the request (x0 its result)"
+function = "f_80bc72d0"
+can_return = true
+signature_offset = 0x4
+signature = "37100008/fff8001f b9415808"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:reason", "w2:u32:mode"]

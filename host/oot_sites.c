@@ -17,3 +17,8 @@ int hos_site_opening_timeline(Ctx *A64_NOESC c) { return hos_oot_opening(c, 1); 
 
 /* opening.skipQuery (entry, can_return): non-zero answers the query (x0 set by hos_oot_opening) */
 int hos_site_opening_skip_query(Ctx *A64_NOESC c) { return hos_oot_opening(c, 2); }
+
+int hos_oot_trace_save(Ctx *c);   /* (host/hos_main.c) */
+
+/* save.request (entry, can_return): non-zero drops the request, x0 = 0 set by hos_oot_trace_save */
+int hos_site_save_request(Ctx *A64_NOESC c) { return hos_oot_trace_save(c); }

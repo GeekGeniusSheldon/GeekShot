@@ -20,3 +20,6 @@ HOS_SITE_ENGINE(text_letterStep, "text.letterStep", hos_text_letter_step)
 HOS_SITE_ENGINE(opening_request, "opening.request", hos_site_opening_request)
 HOS_SITE_ENGINE(opening_timeline, "opening.timeline", hos_site_opening_timeline)
 HOS_SITE_ENGINE(opening_skipQuery, "opening.skipQuery", hos_site_opening_skip_query)
+
+/* The save requests' trace and Transition autosave: host/oot_sites.c over host/hos_main.c's hos_oot_trace_save */
+HOS_SITE_ENGINE(save_request, "save.request", hos_site_save_request)
