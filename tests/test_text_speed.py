@@ -93,7 +93,7 @@ static int panes;
 static void hos_oot_text_pane(Ctx *c, uint64_t anim) { (void)c; if (panes < 8) pane_seen[panes] = anim; panes++; }
 static inline void a64_vset64(uint64_t *d, uint64_t v) { d[0] = v; d[1] = 0; }
 volatile float hos_text_scale = 1.0f;
-''' + block(vi, "static float text_scale(") + "\n" + block(step, "void hos_text_letter_step(") + r'''
+''' + block(vi, "static float text_scale(") + "\n" + block(step, "int hos_text_letter_step(") + r'''
 /* the site's flag and slot as host/game/sites.c gives them (HOS_SITE_ENGINE: on from the start) */
 volatile uint8_t hos_site_on_text_letterStep = 1;
 int (*volatile hos_site_fn_text_letterStep)(Ctx *A64_NOESC) = hos_text_letter_step;

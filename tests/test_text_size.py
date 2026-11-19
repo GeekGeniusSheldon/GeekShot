@@ -133,7 +133,7 @@ def main():
 
     # (the hook site text.letterStep's callback: host/oot_text_step.c; game/<build id>/sites.toml, tests/test_text_speed.py)
     step = (ROOT / "host" / "oot_text_step.c").read_text(encoding="utf-8")
-    check(block(step, "void hos_text_letter_step(").count("hos_oot_text_pane(c, c->x[19]);") == 1,
+    check(block(step, "int hos_text_letter_step(").count("hos_oot_text_pane(c, c->x[19]);") == 1,
           "the letters' step does not call the text size hook with x19")
     check("void hos_oot_text_pane(Ctx *c, uint64_t anim);" in step, "the site's callback does not declare the hook")
     check("void hos_oot_text_pane(Ctx *c, uint64_t anim)" in host, "the host's hook has another signature")

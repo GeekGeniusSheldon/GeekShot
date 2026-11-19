@@ -263,7 +263,8 @@ game ships it; files that stop a site only together still stop the lift, whose m
 ## Not yet
 
 - One callback per site: several subscribers (the mods') and the event queue for worker-thread sites come with the
-  script runtime.
+  API's hook namespaces. The script runtime (`host/modapi/`) is in, but API 0.1 has no namespace that subscribes to a
+  site: its events are the acquire phase's `frame` and `update`.
 - The unsafe tier (a mod's own sites, `builds` addresses, "Rebuild for mods").
 - Templates that read a table, and a way to change the control flow beyond `can_return` and `branch` (a branch not
   taken; a jump elsewhere): added with their first users.
