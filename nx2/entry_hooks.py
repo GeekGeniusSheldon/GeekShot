@@ -37,14 +37,23 @@ HOOK_RE = re.compile(r"^ENTRY_HOOK_SYM(?:\((\w+)\)|_FROM\((\w+),\s*(\d+)\))", re
 _installed = False
 
 
+def host_sources(host=HOST):
+    """The host's C files every game build compiles: host/*.c and host/game/*.c (nx2/build.py; host/posix is Linux's
+    stand-ins for Win32, with no hooks or HLE functions)"""
+    for d in (host, os.path.join(host, "game")):
+        if os.path.isdir(d):
+            for f in sorted(os.listdir(d)):
+                if f.endswith(".c"):
+                    yield os.path.join(d, f)
+
+
 def hooks(host=HOST):
-    """{symbol: the smallest size (x2) the hook is called for, 0 for any} of the hooks host/*.c defines"""
+    """{symbol: the smallest size (x2) the hook is called for, 0 for any} of the hooks host/*.c and host/game/*.c define"""
     out = {}
-    for f in sorted(os.listdir(host)):
-        if f.endswith(".c"):
-            with open(os.path.join(host, f), encoding="utf-8", errors="replace") as fh:
-                for plain, sym, least in HOOK_RE.findall(fh.read()):
-                    out[plain or sym] = int(least) if sym else 0
+    for path in host_sources(host):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for plain, sym, least in HOOK_RE.findall(fh.read()):
+                out[plain or sym] = int(least) if sym else 0
     return out
 
 
