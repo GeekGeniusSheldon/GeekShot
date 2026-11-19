@@ -414,35 +414,37 @@ int hos_site_oc_wait_end(Ctx *A64_NOESC c) {
 uint32_t hos_loop_step(uint64_t at, uint32_t step_bits, uint32_t start_bits, uint32_t end_bits);   /* (host/nn_vi.c) */
 uint32_t hos_loop_pose(uint32_t time_bits, uint32_t start_bits, uint32_t end_bits);
 
-/* (anim.loop*: the register a before site swapped, put back by the after site at the same instruction; the two run one right
-   after the other on the thread, with only that instruction between) */
-static _Thread_local struct { uint64_t v[2]; int swapped; } loop_saved;
+uint64_t recomp_fpe_fma32(Ctx *A64_NOESC c, uint64_t a, uint64_t b, uint64_t z);   /* (the runtime's exact float helper) */
 
-/* anim.loopStep and anim.loopStepOther (before the fmul of the step, s8): the host's step for the entry at x20 in its place */
+/* anim.loopStep and anim.loopStepOther (replace fmul s<d>, s8, s<m>): s<d> = the host's step for the entry at x20 times s<m>,
+   its zero's sign from the operands', through the exact helper the lift's own falls back to; s8 keeps the game's step */
+static void loop_step_mul(Ctx *A64_NOESC c, int d, int m) {
+    uint64_t a = 0, b = 0;
+    memcpy(&a, c->vreg[8], 4);
+    a = hos_loop_step(c->x[20], (uint32_t)a, (uint32_t)recomp_load32(c, c->x[20] + 16), (uint32_t)recomp_load32(c, c->x[20] + 20));
+    memcpy(&b, c->vreg[m], 4);
+    const uint64_t v = recomp_fpe_fma32(c, a, b, (a ^ b) & 0x80000000ULL);
+    c->vreg[d][0] = v, c->vreg[d][1] = 0;
+}
+
+/* anim.loopStep (replace fmul s2, s8, s1) */
 int hos_site_loop_step(Ctx *A64_NOESC c) {
-    loop_saved.v[0] = c->vreg[8][0], loop_saved.v[1] = c->vreg[8][1], loop_saved.swapped = 1;
-    c->vreg[8][0] = hos_loop_step(c->x[20], (uint32_t)c->vreg[8][0], (uint32_t)recomp_load32(c, c->x[20] + 16),
-                                  (uint32_t)recomp_load32(c, c->x[20] + 20));
+    loop_step_mul(c, 2, 1);
     return 0;
 }
 
-/* anim.loopStepDone and anim.loopStepOtherDone (after the fmul): the game's step back */
-int hos_site_loop_step_done(Ctx *A64_NOESC c) {
-    if (loop_saved.swapped) c->vreg[8][0] = loop_saved.v[0], c->vreg[8][1] = loop_saved.v[1], loop_saved.swapped = 0;
+/* anim.loopStepOther (replace fmul s1, s8, s0) */
+int hos_site_loop_step_other(Ctx *A64_NOESC c) {
+    loop_step_mul(c, 1, 0);
     return 0;
 }
 
-/* anim.loopPose (before str s0, [x22]): the host's time for drawing in s0 (the range at +4, +8 of x22) */
+/* anim.loopPose (replace str s0, [x22]): the host's time for drawing stored (the range at +4, +8 of x22); s0 kept */
 int hos_site_loop_pose(Ctx *A64_NOESC c) {
-    loop_saved.v[0] = c->vreg[0][0], loop_saved.v[1] = c->vreg[0][1], loop_saved.swapped = 1;
-    c->vreg[0][0] = hos_loop_pose((uint32_t)c->vreg[0][0], (uint32_t)recomp_load32(c, c->x[22] + 4),
-                                  (uint32_t)recomp_load32(c, c->x[22] + 8));
-    return 0;
-}
-
-/* anim.loopPoseDone (after the store): the game's s0 back */
-int hos_site_loop_pose_done(Ctx *A64_NOESC c) {
-    if (loop_saved.swapped) c->vreg[0][0] = loop_saved.v[0], c->vreg[0][1] = loop_saved.v[1], loop_saved.swapped = 0;
+    uint64_t v = 0;
+    memcpy(&v, &c->vreg[0][0], 4);
+    v = hos_loop_pose((uint32_t)v, (uint32_t)recomp_load32(c, c->x[22] + 4), (uint32_t)recomp_load32(c, c->x[22] + 8));
+    recomp_store32(c, c->x[22] + 0ULL, v);
     return 0;
 }
 

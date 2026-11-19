@@ -6,11 +6,13 @@ fps), the phase moved by it each frame and the pose twitched. The game makes the
 f_802cfca0 advances the clock of each animation entry (time +4, start +16, end +20, in two places that multiply the step), and
 f_80944aa0 writes the time into the list the skeletons read, wrapped into the range kept beside it (+4, +8).
 
-This compiles the production hook sites (anim.loop*: a before site that swaps the step or the time in, and an after site at the
-same instruction that puts the game's back, as nx2/hooks.py emits them with host/oot_sites.c's callbacks) in authored updates cut
-the way the lifted ones are, with host/loop_step.h's functions the callbacks reach; and, side by side, the text patch's lines
-they replaced (OLD_*, as main had them). The same checks run on the updates without the hooks (and with them off): they must
-fail there, or the test checks nothing. No game files or lifted function body are used.
+This compiles the production hook sites (anim.loop*: replace sites on the two multiplies and the store, whose callbacks do the
+instruction's work with the host's step or time, as nx2/hooks.py emits them with host/oot_sites.c's callbacks) in authored
+updates cut the way the lifted ones are, with host/loop_step.h's functions the callbacks reach; and, side by side, the text
+patch's lines they replaced (OLD_*, as main had them). The same checks run on the updates without the hooks (and with them
+off): they must fail there, or the test checks nothing. And each of the three places is run alone, hooked and as the patch
+had it, from contexts of random registers and memory: the same context (every register, s8 and s0 among them) and the same
+memory after. No game files or lifted function body are used.
 
 python -I -B tests/test_loop_step.py [--cc gcc]
 """
@@ -65,9 +67,8 @@ OLD_STEP = (LOAD8 + " _a=hos_loop_step(c->x[20], (uint32_t)_a, (uint32_t)recomp_
 OLD_STORE = ("    { { uint64_t _v=0; memcpy(&_v,&c->vreg[0][0],4); _v=hos_loop_pose((uint32_t)_v, (uint32_t)recomp_load32(c,c->x[22] + 4), "
              "(uint32_t)recomp_load32(c,c->x[22] + 8));   /* (nx2/oot_patches.py: a loop of one frame by its start) */ "
              "recomp_store32(c,(c->x[22]+0ULL),_v); } }\n")
-SITES = (("anim.loopStep", "f_802cfca0", 0x164), ("anim.loopStepDone", "f_802cfca0", 0x164),
-         ("anim.loopStepOther", "f_802cfca0", 0x530), ("anim.loopStepOtherDone", "f_802cfca0", 0x530),
-         ("anim.loopPose", "f_80944aa0", 0x3b0), ("anim.loopPoseDone", "f_80944aa0", 0x3b0))
+SITES = (("anim.loopStep", "f_802cfca0", 0x164), ("anim.loopStepOther", "f_802cfca0", 0x530), ("anim.loopPose", "f_80944aa0", 0x3b0))
+CALLBACKS = ("static void loop_step_mul(", "int hos_site_loop_step(", "int hos_site_loop_step_other(", "int hos_site_loop_pose(")
 CONTEXT = """#pragma once
 #include <stdint.h>
 #include <string.h>
@@ -101,6 +102,7 @@ uint64_t a64_fpx_mul32_fma32(Ctx *c, uint64_t a, uint64_t b, uint64_t z) {
     (void)c; (void)z;
     return bits(real((uint32_t)a) * real((uint32_t)b));
 }
+uint64_t recomp_fpe_fma32(Ctx *c, uint64_t a, uint64_t b, uint64_t z) { return a64_fpx_mul32_fma32(c, a, b, z); }
 /* (the game's own wrap of a clock that passes its end: back into [start, end)) */
 static void clock_advance(Ctx *c) {
     float time = real((uint32_t)recomp_load32(c, c->x[20] + 4)) + real((uint32_t)c->vreg[2][0]);
@@ -220,26 +222,93 @@ def tbz(site_text):
     return site_text.split("\n")[0] + "\n"
 
 
+def head(on=1):
+    """the callbacks (cut from host/oot_sites.c) and the sites' slots, for a fixture that has the host's functions"""
+    by = [site(name, function, "replace", offset) for name, function, offset in SITES]
+    return ("uint32_t hos_loop_step(uint64_t at, uint32_t step, uint32_t start, uint32_t end);\n"
+            "uint32_t hos_loop_pose(uint32_t time, uint32_t start, uint32_t end);\n"
+            + "".join(callback(fn) + "\n" for fn in CALLBACKS) + "".join(slot(x, on) for x in by)), by
+
+
 def hooked_updates(on=1):
-    """(the authored updates with the sites' hooks as the emit puts them: before and after each multiply and the pose's
-    store), each pair's callbacks and slots ahead of them; the unrelated functions as they are"""
-    by = {name: site(name, function, "before" if not name.endswith("Done") else "after", offset)
-          for name, function, offset in SITES}
-    pairs = ((SITE_1, by["anim.loopStep"], by["anim.loopStepDone"]), (SITE_2, by["anim.loopStepOther"], by["anim.loopStepOtherDone"]))
+    """(the authored updates with the sites' hooks as the emit puts them: each multiply and the pose's store in a replace
+    site's hook), the callbacks and slots ahead of them; the unrelated functions as they are"""
+    calls, (step, other, pose_site) = head(on)
     clock = CLOCK
-    for text, before, after in pairs:
+    for text, x in ((SITE_1, step), (SITE_2, other)):
         mul = text[len(tbz(text)):]
-        clock = clock.replace(text, tbz(text) + hooks.line(before) + "\n" + mul + hooks.line(after) + "\n", 1)
-    pose = POSE.replace("\n" + STORE, "\n" + hooks.line(by["anim.loopPose"]) + "\n" + STORE + hooks.line(by["anim.loopPoseDone"])
-                        + "\n", 1)
-    calls = (Path(__file__).resolve().parents[1] / "host" / "oot_sites.c").read_text(encoding="utf-8")
-    saved = calls[calls.index("static _Thread_local struct { uint64_t v[2]; int swapped; } loop_saved;"):].split("\n")[0] + "\n"
-    head = ("uint32_t hos_loop_step(uint64_t at, uint32_t step, uint32_t start, uint32_t end);\n"
-            "uint32_t hos_loop_pose(uint32_t time, uint32_t start, uint32_t end);\n" + saved
-            + "".join(callback("int %s(" % fn) + "\n" for fn in ("hos_site_loop_step", "hos_site_loop_step_done",
-                                                                  "hos_site_loop_pose", "hos_site_loop_pose_done"))
-            + "".join(slot(x, on) for x in by.values()))
-    return clock.replace('#include "a64.h"\n', '#include "a64.h"\n' + head, 1), pose
+        clock = clock.replace(text, tbz(text) + hooks.line(x) + "\n" + mul + hooks.REPLACE_END + "\n", 1)
+    pose = POSE.replace("\n" + STORE, "\n" + hooks.line(pose_site) + "\n" + STORE + hooks.REPLACE_END + "\n", 1)
+    return clock.replace('#include "a64.h"\n', '#include "a64.h"\n' + calls, 1), pose
+
+
+SIDE = r"""#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define A64_NOESC
+typedef struct { uint64_t x[32], vreg[32][2]; uint32_t fpcr, fpsr; } Ctx;
+static uint8_t heap[4096];
+uint64_t recomp_load32(Ctx *c, uint64_t at) { uint32_t v; (void)c; memcpy(&v, heap + (at & 0xffc), 4); return v; }
+void recomp_store32(Ctx *c, uint64_t at, uint64_t v) { uint32_t w = (uint32_t)v; (void)c; memcpy(heap + (at & 0xffc), &w, 4); }
+void a64_vset64(uint64_t *v, uint64_t value) { v[0] = value; v[1] = 0; }
+uint64_t a64_fpx_mul32_fma32(Ctx *c, uint64_t a, uint64_t b, uint64_t z) {
+    c->fpsr ^= (uint32_t)(a * 3 + b * 5 + z);   /* (a stand-in whose result and FPSR depend on every operand) */
+    return (a * 0x9e3779b1u + b) & 0xffffffffu;
+}
+uint64_t recomp_fpe_fma32(Ctx *c, uint64_t a, uint64_t b, uint64_t z) { return a64_fpx_mul32_fma32(c, a, b, z); }
+uint32_t hos_loop_step(uint64_t at, uint32_t step, uint32_t start, uint32_t end) { return step * 7 + start * 3 + end + (uint32_t)at; }
+uint32_t hos_loop_pose(uint32_t time, uint32_t start, uint32_t end) { return time * 5 + start * 11 + end; }
+@HEAD@
+@PLACES@
+typedef void (*Fn)(Ctx *);
+int main(void) {
+    static const Fn hooked[] = {new_0, new_1, new_2}, patched[] = {old_0, old_1, old_2};
+    int fails = 0;
+    for (int k = 0; k < 3; k++)
+        for (int round = 0; round < 64; round++) {
+            Ctx a;
+            uint64_t r = 0x9e3779b97f4a7c15ull * (uint64_t)(round + 1) + (uint64_t)k;
+            for (int i = 0; i < 32; i++) {
+                r = r * 6364136223846793005ull + 1442695040888963407ull, a.x[i] = r;
+                r = r * 6364136223846793005ull + 1442695040888963407ull, a.vreg[i][0] = r;
+                r = r * 6364136223846793005ull + 1442695040888963407ull, a.vreg[i][1] = r;
+            }
+            a.fpcr = (uint32_t)r, a.fpsr = (uint32_t)(r >> 32);
+            Ctx b = a;
+            uint8_t ha[sizeof heap];
+            for (unsigned i = 0; i < sizeof heap; i++) heap[i] = (uint8_t)(i * 13 + round);
+            hooked[k](&a);
+            memcpy(ha, heap, sizeof heap);
+            for (unsigned i = 0; i < sizeof heap; i++) heap[i] = (uint8_t)(i * 13 + round);
+            patched[k](&b);
+            if (memcmp(&a, &b, sizeof a) || memcmp(ha, heap, sizeof heap)) {
+                printf("FAIL: place %d, round %d: the context or memory differs from the text patch's\n", k, round);
+                fails++;
+            }
+        }
+    if (!fails) printf("same\n");
+    return fails != 0;
+}
+"""
+
+
+def side_by_side(cc, directory):
+    """each place alone, hooked and as the patch had it, from the same random context and memory: the same after"""
+    calls, sites = head()
+    places = []
+    for k, (x, text, old) in enumerate(((sites[0], SITE_1[len(tbz(SITE_1)):], SITE_1[len(tbz(SITE_1)):].replace(LOAD8, OLD_STEP, 1)),
+                                        (sites[1], SITE_2[len(tbz(SITE_2)):], SITE_2[len(tbz(SITE_2)):].replace(LOAD8, OLD_STEP, 1)),
+                                        (sites[2], STORE, OLD_STORE))):
+        places.append("static void new_%d(Ctx *c) {\n%s\n%s%s\n}\nstatic void old_%d(Ctx *c) {\n%s}\n"
+                      % (k, hooks.line(x), text, hooks.REPLACE_END, k, old))
+    source, binary = directory / "side.c", directory / "side.exe"
+    source.write_text(SIDE.replace("@HEAD@", calls).replace("@PLACES@", "".join(places)), encoding="utf-8")
+    subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(source), "-o", str(binary)],
+                   check=True)
+    r = subprocess.run([str(binary)], text=True, capture_output=True, timeout=30)
+    if r.returncode != 0 or "same" not in r.stdout:
+        raise SystemExit("FAIL: the sites and the text patch leave different contexts or memory:\n" + r.stdout + r.stderr)
+    print("PASS: each place through its site leaves the context and memory the text patch left")
 
 
 def old_updates():
@@ -279,6 +348,7 @@ def main():
             if native.returncode == 0 or "must stay on one phase" not in native.stdout:
                 raise SystemExit("FAIL: %s did not fail the one-phase check" % what)
         print("PASS: the updates without the hooks, or with them off, are rejected by the same checks")
+        side_by_side(args.cc, directory)
     clock, pose = hooked_updates()
     assert clock.split("void f_90000000")[1] == CLOCK.split("void f_90000000")[1]  # the authored unrelated function is left alone
     assert pose.split("void f_90000001")[1] == POSE.split("void f_90000001")[1]

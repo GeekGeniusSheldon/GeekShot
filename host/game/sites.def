@@ -141,11 +141,8 @@ HOS_SITE_ENGINE(ocarina_waitReset, "ocarina.waitReset", hos_site_oc_wait_end)
 
 /* A loop of one frame kept on one pose above 60 fps: host/oot_sites.c over host/nn_vi.c's hos_loop_step and hos_loop_pose */
 HOS_SITE_ENGINE(anim_loopStep, "anim.loopStep", hos_site_loop_step)
-HOS_SITE_ENGINE(anim_loopStepDone, "anim.loopStepDone", hos_site_loop_step_done)
-HOS_SITE_ENGINE(anim_loopStepOther, "anim.loopStepOther", hos_site_loop_step)
-HOS_SITE_ENGINE(anim_loopStepOtherDone, "anim.loopStepOtherDone", hos_site_loop_step_done)
+HOS_SITE_ENGINE(anim_loopStepOther, "anim.loopStepOther", hos_site_loop_step_other)
 HOS_SITE_ENGINE(anim_loopPose, "anim.loopPose", hos_site_loop_pose)
-HOS_SITE_ENGINE(anim_loopPoseDone, "anim.loopPoseDone", hos_site_loop_pose_done)
 
 /* The saved steering rate above 60 fps: host/oot_sites.c */
 HOS_SITE_ENGINE(steer_rateLower, "steer.rateLower", hos_site_turn_rate_lower)

@@ -10,8 +10,8 @@ player.lifeWrite), Link's update and the Debug tab's flight (player.update, play
 music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*), the Controls row Disable camera centering (camera.followYaw, a jump site), a moving floor's carry above 60 fps
 (physics.floorCarry*, allow sites), the Voice Language option kept after a restart (options.voiceWritten, a
 replaced call), the OptimizeChangeBank thread's allocations tried again when their heap is full (heap.*, replaced
-calls), a song's notes once a note above 60 fps (song.noteCue*), the ocarina's note wait told to the host (ocarina.wait*), a loop of one frame kept on one pose above 60 fps (anim.loop*, before and after
-sites in pairs), the saved steering rate above 60 fps (steer.rate*), the job barriers waiting for their work (barrier.*) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
+calls), a song's notes once a note above 60 fps (song.noteCue*), the ocarina's note wait told to the host (ocarina.wait*), a loop of one frame kept on one pose above 60 fps (anim.loop*, replace
+sites), the saved steering rate above 60 fps (steer.rate*), the job barriers waiting for their work (barrier.*) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
