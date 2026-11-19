@@ -73,6 +73,9 @@ HOS_SITE_ENGINE(player_speedMoveOther, "player.speedMoveOther", hos_site_speed_p
 HOS_SITE_ENGINE(player_speedSet, "player.speedSet", hos_site_speed_per_second)
 HOS_SITE_ENGINE(player_speedSetComponent, "player.speedSetComponent", hos_site_speed_per_second)
 
+/* A horse's jump blend above 60 fps: host/oot_sites.c over host/oot_high_fps.c */
+HOS_SITE_ENGINE(horse_jumpStep, "horse.jumpStep", hos_site_horse_jump_step)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)

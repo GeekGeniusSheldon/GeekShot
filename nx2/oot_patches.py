@@ -6,7 +6,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
-player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -356,17 +356,6 @@ SOLVER_NEW = SOLVER_OLD.replace(
     "    recomp_store32(", "    c->x[1]=hos_oot_solver_steps((uint32_t)c->x[1], (uint32_t)c->vreg[0][0], (uint32_t)c->vreg[1][0]);"
     "   /* (nx2/oot_patches.py: solver steps rounded up above 60 fps) */\n    recomp_store32(", 1)
 SOLVER_DECL = "extern uint32_t hos_oot_solver_steps(uint32_t game, uint32_t scaled_bits, uint32_t per_frame_bits);\n"
-# A horse's jump state machine, f_82c59eb0 (s10 its step): while the horse gets ready to jump it sets the blend frames into its
-# JumpReady animation each frame, and with a step under 1 (slow motion at 60 fps) it takes them from last frame's plus the step.
-# Above 60 fps every step is under 1, the blend frames grew each frame, and Epona galloped through fences while her body went
-# over them. Before the branch on its "step < 1" test (fcmp s10, 1.0; b.pl past the slow-motion branch), hos_oot_horse_whole_step
-# sends a step that is the whole frame's (the time object's step, [[slot]]+0x10) past it too (host/oot_high_fps.h).
-HORSE_HEAD = "void f_82c59eb0(Ctx *__restrict A64_NOESC c) {\n"
-HORSE_TEST = "    a64_vset64(c->vreg[9],0x3f800000ULL);\n    { if (!a64_fcmp32(c,c->vreg[10],c->vreg[9])) "   # (its line goes on)
-HORSE_BRANCH = "if (!c->n) { goto L_82c5ae48; }\n"
-HORSE_SKIP = ("    if (hos_oot_horse_whole_step((uint32_t)c->vreg[10][0], " + SOUND_SLOT + " + 2192)) { goto L_82c5ae48; }"
-              "   /* (nx2/oot_patches.py: a horse's jump blend above 60 fps) */\n")
-HORSE_DECL = "extern int hos_oot_horse_whole_step(uint32_t step_bits, uint64_t slot);\n"
 # Three characters' update modules (f_80159dc0, f_8015d490, f_838baa40) carry a character that stands on a moving floor by the
 # floor's velocity, but first test the physics time object's 1/dt (its +40) against 100, and above it (a frame under 10 ms: at
 # 60 fps, time slowed below 0.6) carry it by a tenth of it. Above 100 fps every frame is under 10 ms, so Link and the enemies
@@ -752,28 +741,6 @@ def patch_solver_steps(s):
     if done and SOLVER_DECL not in s:
         s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + SOLVER_DECL, 1)
     return s, done
-
-
-def patch_horse_jump(s):
-    """A horse's jump state machine's step test with the whole-frame one before it: (s, 1) when it is in s with it (made now or
-    before), (s, 0) when it is not here or its code differs (another game version: left as it is)"""
-    at = _function(s, HORSE_HEAD)
-    if at is None:
-        return s, 0
-    head, end = at
-    body = s[head:end]
-    if body.count(HORSE_SKIP + HORSE_BRANCH) == 1:
-        return s, 1
-    if body.count(HORSE_TEST) != 1 or HORSE_SKIP in body:
-        return s, 0
-    line_end = body.find("\n", body.index(HORSE_TEST) + len(HORSE_TEST))
-    if line_end < 0 or not body.startswith(HORSE_BRANCH, line_end + 1):
-        return s, 0
-    body = body[:line_end + 1] + HORSE_SKIP + body[line_end + 1:]
-    s = s[:head] + body + s[end:]
-    if HORSE_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + HORSE_DECL, 1)
-    return s, 1
 
 
 def patch_drive_target(s):
@@ -1247,11 +1214,6 @@ def patch_file(s, name, protect_hearts=False):
     if turn != out:
         lines.append("oot_patches: the saved steering rate above 60 fps in " + name)
     out = turn
-    horse, found = patch_horse_jump(out)
-    counts["horse jump step"] += found
-    if horse != out:
-        lines.append("oot_patches: a horse's jump blend above 60 fps in " + name)
-    out = horse
     floor, found = patch_floor_carry(out)
     counts["floor carry"] += found
     if floor != out:
@@ -1313,8 +1275,6 @@ def report(paths, counts, protect_hearts=False):
               % (total["job barrier waits"], len(BARRIER_SITES)))
     if total["solver sites"] != len(SOLVER_HEADS):   # (without them, above 60 fps moving platforms can drop Link)
         print("oot_patches: WARNING: the solver step count was found at %d of %d places" % (total["solver sites"], len(SOLVER_HEADS)))
-    if total["horse jump step"] != 1:   # (without it, above 60 fps Epona gallops through the fences she jumps)
-        print("oot_patches: WARNING: the horse's jump step test was found %d times, not once" % total["horse jump step"])
     if total["floor carry"] != len(FLOOR_SITES):   # (without them, above 100 fps a moving floor leaves Link and enemies behind)
         print("oot_patches: WARNING: a moving floor's carry was found at %d of %d places" % (total["floor carry"], len(FLOOR_SITES)))
     if total["driven target"] != len(DRIVE_REGS):   # (without them, above 60 fps Link's pull-up onto a ledge falls short)

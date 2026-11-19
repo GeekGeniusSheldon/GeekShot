@@ -394,6 +394,23 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:controller", "s0:f32:speed"]
 
+# A horse's jump blend above 60 fps (host/oot_high_fps.c hos_oot_horse_whole_step, through host/oot_sites.c). A horse's jump
+# state machine, f_82c59eb0 (s10 its step): while the horse gets ready to jump it sets the blend frames into its JumpReady
+# animation each frame, and with a step under 1 (slow motion at 60 fps) it takes them from last frame's plus the step. Above
+# 60 fps every step is under 1, and Epona galloped through fences while her body went over them. The branch past the
+# slow-motion branch (fcmp s10, 1.0; b.pl) is taken too when the step is the whole frame's (the time object's step).
+[[site]]
+name = "horse.jumpStep"
+doc = "A horse's jump tests its step (s10) against 1: an answer of non-zero takes the branch past the slow-motion one"
+function = "f_82c59eb0"
+at = "branch"
+offset = 0xf70
+signature_offset = 0xf64
+signature = "f85d83a8 1e2e1009 1e292140 54000005/ff00001f"   # (ldur x8, [x29, #-0x28]; fmov s9, #1.0; fcmp s10, s9; b.pl *)
+shape = "data"
+thread = "worker"
+args = ["s10:f32:step"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

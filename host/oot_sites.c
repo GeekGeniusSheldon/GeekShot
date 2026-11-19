@@ -189,6 +189,14 @@ int hos_site_speed_per_second(Ctx *A64_NOESC c) {
     return 0;
 }
 
+int hos_oot_horse_whole_step(uint32_t step_bits, uint64_t slot);   /* (host/oot_high_fps.c) */
+
+/* horse.jumpStep (branch, before the b.pl past the slow-motion branch): taken when the step is the whole frame's. The slot is
+   the guest address of the pointer to the game's time object (its +0x10 the frame's step), as the patches named it */
+int hos_site_horse_jump_step(Ctx *A64_NOESC c) {
+    return hos_oot_horse_whole_step((uint32_t)c->vreg[10][0], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
