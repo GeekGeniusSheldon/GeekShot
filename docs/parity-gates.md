@@ -41,32 +41,41 @@ python -I scripts/dev_build.py rt                    # this checkout's: build-li
 python -I scripts/parity_gates.py ab --a main=build-linux/rt-base --b branch=build-linux/rt-<checkout>
 ```
 
-`ab` plays the scenario three times, one game after the other: A (main), B (the branch), then A again. **Each run is
-a job of the PC's queue in `--mode shared`** (`scripts/job_queue.py`, [Sharing a PC](development.md#sharing-a-pc-the-job-queue)),
-so it waits its turn beside other agents' builds and runs; `parity_gates.py run` refuses to start a game outside a
-job. The runs and their output go in `work/parity/<a>-<b>-<time>/` (`--out` for another folder); a folder on a RAM
-file system (tmpfs) is refused, for the game folders too. Each run plays in a test profile of its own
-(`longshot_ctl.py`'s `--profile test`: a user folder in the run folder), so your saves and options are never read or
-written, from the repository's save `kokiri-start` (`--save` for another in `assets/saves`).
+`ab` plays the scenario three times, one game after the other: A (main), B (the branch), then A again, in the folders
+`a1-<label>`, `b-<label>` and `a2-<label>` (so one label on both sides is fine). **Each run is a job of the PC's queue
+in `--mode shared`** (`scripts/job_queue.py`, [Sharing a PC](development.md#sharing-a-pc-the-job-queue)), so it waits
+its turn beside other agents' builds and runs; `parity_gates.py run` refuses to start a game outside a `shared` job
+(not `gpu`, not `timing`), and on Windows. The runs and their output go in `work/parity/<a>-<b>-<time>/` (`--out` for
+another folder); a folder on a RAM file system (tmpfs) is refused, for the game folders too. Each run plays in a test
+profile of its own (`longshot_ctl.py`'s `--profile test`: a user folder in the run folder), so your saves and options
+are never read or written, from the repository's save `kokiri-start` (`--save` for another in `assets/saves`). Your
+shell's own `HOS_`, `RX_`, `A64_` and `OOT_` variables are dropped before the game starts (the result names them):
+only the gates' switches and `--env` reach it.
+
+Stopping it: `job_queue.py cancel`, SIGTERM or Ctrl+C on `ab` reaches the run in progress, which records why in its
+result, quits the game through the bridge (then ends it through its supervisor) and stops; no game is left behind.
 
 It prints a verdict for each gate, with every difference, and writes them to `verdict.txt` and `verdict.json`:
 
 ```
-A: main-1 (3.1.0-...), B: branch (3.1.0-...); noise from 2 runs of A
+A: a1-main (3.1.0-...), B: b-branch (3.1.0-...); noise from 2 runs of A
 gate 3, behaviour: PASS
-  7 checkpoints in A, 7 in B; 61 flag values compared, 4 left out as noise
+  7 checkpoints in A, 7 in B, of 7; 61 flag values compared, 4 left out as noise
 gate 4, saves: PASS
+  written by the run: slot_01/caption.sav, slot_01/progress.sav in A, slot_01/caption.sav, slot_01/progress.sav in B
   account.sav: identical (... bytes)
   slot_01/caption.sav: the same but for its date and picture
   slot_01/progress.sav: identical (... bytes)
-gate 5, nothing started (B: branch): PASS
-gate 5, nothing started (A: main-1): PASS
+gate 5, nothing started (B: b-branch): PASS
+gate 5, nothing started (A: a1-main): PASS
 parity: PASS
 ```
 
 The exit status is 0 when every gate passed, 1 when one failed, 3 when one could not tell (A's run did not finish,
-or the bridge could not report every changed flag), 2 for bad usage or a run that left no result. The parts work on
-their own too: `run` (one game), `compare RUN_A RUN_B [--noise noise.json]`, `noise RUN RUN ... --out noise.json`,
+the noise could not be used, a flag has a value on one side only, the bridge could not report every changed flag, the
+run wrote no save), 2 for bad usage or a run that left no result. A run that exited with an error is never a pass,
+even when its result says nothing: B's is a failure, A's inconclusive. The parts work on their own too: `run` (one
+game), `compare RUN_A RUN_B [--a-again RUN_A2] [--noise noise.json]`, `noise RUN RUN ... --out noise.json`,
 `nothing-started RUN`, and `plan` (the scenario and the checks, no game). `--dry-run` on `ab` or `run` prints the
 queue commands and the switches, and starts nothing.
 
@@ -109,8 +118,10 @@ What makes two runs comparable:
   run's), no window, sound or controller, the smallest output, text at once, no frame generation. These change how
   fast and how big frames are, not what the game does in one.
 - **The flags of both sides.** The bridge's `oot` subscription with `changes` reports each changed flag by hash; at each
-  checkpoint the run also reads the current value of every flag it saw change, and of every flag the other build's run
-  saw change (`run --watch-from`, which `ab` passes), so both sides have a value for each.
+  checkpoint the run also reads the current value of every flag it saw change, and of every flag the other build's runs
+  saw change (`run --watch-from`, which `ab` passes): B reads what A saw, and the second run of A reads what A and B
+  saw, so a flag either side changed has a value from both builds. A flag with a value on one side only is
+  inconclusive, never a pass or a failure.
 
 ## Gate 3: behaviour
 
@@ -125,10 +136,23 @@ Compared at each checkpoint, in order:
 | the changed flags | each value exactly | progress, items, events: a refactor must not change one |
 | frame numbers | not compared | loads and the first shaders take as many frames as the PC makes them |
 
+A value that is not a number (NaN, infinite, not numeric) never passes. Every checkpoint must be there on both sides:
+one B did not reach fails, one A did not reach is inconclusive.
+
 **The noise.** `ab` plays A twice and writes what the two runs of one build differed by to `noise.json`: per
-checkpoint the largest position, facing and camera distance, and the flags whose values differed. A tolerance is
-widened to three times that distance (never narrowed), and a flag that differed between the runs of A is left out
-(and counted in the verdict's first line). Where the nondeterminism comes from, so far as the source tells:
+checkpoint the largest position, facing and camera distance, the exact values that differed, and the flags whose
+values differed. A tolerance is widened to three times that distance, never narrowed, and **never past its ceiling**:
+
+| Kind | Position | Facing | Camera |
+|---|---|---|---|
+| spawn, still | 0.15 m | 3 degrees | 20 degrees |
+| after a walk | 0.60 m | 10 degrees | 30 degrees |
+
+Two runs of A further apart than a ceiling, or differing in an exact value, fail gate 3: the gate cannot see a change
+of that size, and widening further would hide one. A flag that differed between the runs of A is left out (and
+counted in the verdict's first line); more than 32 of them, noise of another scenario (`compare --noise` checks the
+noise's scenario against A's) or from runs that did not all finish, and the noise is not used and the gate says
+inconclusive. Where the nondeterminism comes from, so far as the source tells:
 
 - **When a press starts.** The bridge starts an input at the first controller read after its request; the game reads
   the controller from a job worker at times (the plan's spike S1), so a walk can start a frame earlier or later
@@ -153,6 +177,14 @@ The runs' save folders (`user/save/<user id>/` in each run's test profile), comp
 `option.sav` (made by the game when it loads a slot found alone), and each slot's `progress.sav` and `caption.sav`. A
 file on one side only fails.
 
+- **The files as they were before the game was told to quit.** Once the folder has settled, the run copies every file
+  to `<run>/saves/` and records its SHA-256, then quits the game; gate 4 compares the copies and checks them against
+  those hashes. A file the game changed after the copy (checked once the game has ended) makes the gate inconclusive.
+- **A save the run wrote, on both sides.** A slot file that is not the copied repository save's same bytes counts;
+  `account.sav` and `option.sav` do not (the game makes them on loading the slot). A run that wrote none, or an empty
+  folder, makes the gate inconclusive when it is A's (the scenario saves nothing on this PC), and fails when A wrote one
+  and B did not. The result also counts the log's `save trace: reason=` lines (`HOS_OOT_TRACE_SAVES`).
+
 - **Byte for byte**, but for the bytes the game writes from outside the game's state. The host writes none of its own:
   `host/nn_fs.c` passes the game's writes straight into the files (`Commit` does nothing), so every varying byte is the
   game's.
@@ -163,11 +195,11 @@ file on one side only fails.
   `longshot_saves.py` knows is compared whole.
 - **`progress.sav`'s varying bytes are not known from the source.** If the game keeps a play time or a save count in
   it, two runs of one build differ there: the noise records those byte ranges per file, and gate 4 leaves out a
-  difference that lies wholly inside one of them. Once a first run has found them (below), the ones that are stable
+  difference that lies wholly inside one of them (more than 64 such bytes in a file, and the noise is not used). Once a first run has found them (below), the ones that are stable
   belong in the script as named fields, as `CAPTION_DATE_KEYS` is for the caption.
-- The saves the run waits for are the game's own autosaves (with `HOS_OOT_TRACE_SAVES` logging each request); the
-  bridge's `quit` does not wait for a save in progress, so the run waits until the folder's listing is the same three
-  times a second apart before it ends the game.
+- The saves the run waits for are the game's own autosaves; the bridge's `quit` does not wait for a save in progress,
+  so the run waits until the folder's listing is the same three times a second apart before it copies the files and
+  ends the game.
 
 The spec's gate 4 also asks that the default profile's save loads in the emulators the docs name. That is a check by
 hand, with `scripts/longshot_saves.py export` ([docs/saves.md](saves.md)), when a change touches what is saved; the
@@ -188,7 +220,8 @@ it starts, in these words, and the gate holds them to it.
 | the mod system's threads | are named `lsmod-<what>` (15 characters at most, Linux's limit for a thread's name); none among the game's threads |
 
 `mod runtime:` and `merged files:` are reserved too. A child process of another name is listed and does not fail
-the gate. When a piece lands, its pull request uses these names (or changes them here and in the script's
+the gate. Threads and children that could not be read (a kernel without `/proc/<pid>/task/<tid>/children`, say) fail
+it: the gate does not pass on what it did not see. When a piece lands, its pull request uses these names (or changes them here and in the script's
 `RESERVED_LOG`, `CACHE_NAMES`, `RESERVED_THREADS` and `RESERVED_PROCESSES` together), and adds a positive line to
 `REQUIRED_LOG` if it has one to give with no mods ("script runtime: none to start"), so the gate sees the check was
 made rather than only that nothing was said.
@@ -211,7 +244,8 @@ on one PC, with nothing else changed:
 
 ## Known limits
 
-- Linux only, as the pipeline tour: the bridge's Unix socket, and `/proc` for gate 5's threads and children.
+- Linux only, as the pipeline tour: the bridge's Unix socket, and `/proc` for gate 5's threads and children; `run` and
+  `ab` refuse to start on Windows.
 - The scenario covers the start of the game: two maps, walks, two teleports. It cannot see a change in a place the
   run does not go; a core change that touches one system (an item, a cutscene) is better proven with a scenario that
   reaches it, added as another step (`SCENARIO_VERSION` goes up, and runs of different versions are not compared).
