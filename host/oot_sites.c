@@ -105,6 +105,14 @@ int hos_site_cloth_solve(Ctx *A64_NOESC c) {
     return 1;
 }
 
+uint32_t hos_movie_frames(uint64_t player);   /* (host/nn_vi.c: 1 while the host gives no frame time) */
+
+/* movie.frameCount (replace add w8, w8, #1): the count steps by the frames' time in 60ths, a 32-bit add as the game's */
+int hos_site_movie_frame_count(Ctx *A64_NOESC c) {
+    c->x[8] = (uint32_t)(c->x[8] + hos_movie_frames(c->x[20]));
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

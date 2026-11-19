@@ -225,6 +225,23 @@ signature = "d107c3ff aa0103fb"   # (sub sp, sp, #0x1f0; mov x27, x1)
 shape = "data"
 thread = "worker"
 
+# A movie's frame count above a 60 cap (issue 1742; host/nn_vi.c hos_movie_frames, through host/oot_sites.c). The game's movie
+# player counts its updates while a movie plays (f_83b7c710: one more at +760 of the player, x20, each update), and a
+# cutscene that shows a movie places its narration, its rumble and its end by that count. The count grows by the frames'
+# time instead (1 an update as shipped while the host gives no frame time). The same three instructions are in the player's
+# other branch, at +0x1f8, which the text patch did not change either.
+[[site]]
+name = "movie.frameCount"
+doc = "A movie player's count of its updates is about to step by one (add w8, w8, #1; x20 the player): the callback steps w8"
+function = "f_83b7c710"
+at = "replace"
+offset = 0xb8
+signature_offset = 0xb4
+signature = "b942fa88 11000508 b902fa88 14000000/fc000000"   # (ldr w8, [x20, #0x2f8]; add w8, w8, #1; str w8, [x20, #0x2f8]; b *)
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:player", "w8:u32:count"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

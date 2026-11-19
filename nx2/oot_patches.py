@@ -5,7 +5,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 (Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
-text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -242,34 +242,6 @@ def patch_gameplay_hud_screen(source):
                "    hos_gameplay_hud_screen(c, gameplay_hud_update_game);\n}\n\n")
     return (source[:start] + wrapper + body + source[end:]).replace(
         '#include "a64.h"\n', '#include "a64.h"\nextern void hos_gameplay_hud_screen(Ctx *c, A64Fn update);\n', 1)
-
-
-# A movie's frame count above a 60 cap. The game's movie player counts its updates while a movie plays (f_83b7c710: one more
-# at +760 of the player each frame), and a cutscene that shows a movie takes that count as its timeline's frame (f_83b5ec10,
-# f_83b5e9a0): the narration, the rumble and the cutscene's end are placed by it. The movie itself follows the clock, so above
-# 60 fps those cues would run ahead of the picture, fps / 60 times too fast. The count grows by the frames' time, as
-# the game's clock does (hos_movie_frames, host/nn_vi.c: 1 while the host gives no frame time).
-MOVIE_HEAD = "void f_83b7c710(Ctx *__restrict A64_NOESC c) {\n"
-# (the load and the add alone: the store after them is rewritten by the page marks' pass, which runs after these edits)
-MOVIE_OLD = ("    c->x[8]=recomp_load32(c,c->x[20] + 760);\n"
-             "    { uint64_t _a=c->x[8], _b=1ULL; uint64_t _r=_a+_b; _r&=0xFFFFFFFFULL; c->x[8]=_r; }\n")
-MOVIE_NEW = MOVIE_OLD.replace("_b=1ULL", "_b=hos_movie_frames(c->x[20])")
-MOVIE_DECL = "uint32_t hos_movie_frames(uint64_t player);\n"
-
-
-def patch_movie_frames(s):
-    """The movie player's count by the frames' time; None when the file has no such function, s unchanged when the function is
-    there but its code differs (another game version) or has the patch already."""
-    head = s.find(MOVIE_HEAD)
-    if head < 0:
-        return None
-    end = s.find("\nvoid f_", head + len(MOVIE_HEAD))
-    body = s[head:end if end >= 0 else len(s)]
-    if body.count(MOVIE_OLD) != 1:
-        return s
-    at = head + body.index(MOVIE_OLD)
-    s = s[:at] + MOVIE_NEW + s[at + len(MOVIE_OLD):]
-    return s if MOVIE_DECL in s else s.replace('#include "a64.h"\n', '#include "a64.h"\n' + MOVIE_DECL, 1)
 
 
 # A looping animation one frame long (the frozen Zoras under the ice in adult Zora's Domain: start 0, end 1) is one pose. At the
@@ -1340,13 +1312,6 @@ def patch_file(s, name, protect_hearts=False):
         out = hud
         counts["gameplay HUD map hook"] += 1
         lines.append("oot_patches: the shared map's scoped gameplay HUD placement in " + name)
-    movie = patch_movie_frames(out)
-    if movie is not None:
-        if MOVIE_NEW in movie:   # (made now, or by an earlier run over this file)
-            counts["movie's frame count"] += 1
-        if movie != out:
-            lines.append("oot_patches: the movie's frame count by the frames' time in " + name)
-        out = movie
     out, loops = patch_loop_steps(out)
     if loops:
         lines.append("oot_patches: %d animation clock(s) with whole frames for a loop of one frame in %s" % (loops, name))
@@ -1504,7 +1469,7 @@ def patch_file(s, name, protect_hearts=False):
 
 def report(paths, counts, protect_hearts=False):
     """The warnings from the files' counts (each file's patch_file counts, in the order of paths)"""
-    done = {"fixed path's scale": 0, "movie's frame count": 0,
+    done = {"fixed path's scale": 0,
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0

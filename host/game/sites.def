@@ -49,6 +49,9 @@ HOS_SITE_ENGINE(zstd_frames, "zstd.frames", hos_site_zstd_frames)
 /* The cloth's solves at most 60 a second above 60 fps: host/oot_sites.c over host/oot_high_fps.c */
 HOS_SITE_ENGINE(cloth_solve, "cloth.solve", hos_site_cloth_solve)
 
+/* A movie's frame count by the frames' time: host/oot_sites.c over host/nn_vi.c's hos_movie_frames */
+HOS_SITE_ENGINE(movie_frameCount, "movie.frameCount", hos_site_movie_frame_count)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
