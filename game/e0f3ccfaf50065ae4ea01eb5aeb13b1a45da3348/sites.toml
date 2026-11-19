@@ -259,6 +259,35 @@ shape = "data"
 thread = "worker"
 args = ["w9:u32:format"]
 
+# The Debug tab's Damage taken and heart protection (host/oot_damage.c hos_oot_damage, through host/oot_sites.c): an
+# actor's life (x19 the actor) is written by one of two compare-and-swaps of f_804bd8c0 (cas w11, w12, [x13]: the life
+# loaded, w11, and the new life, w12). Before each, a write that lowers the player's own life (x13 its life field, the
+# pointer at +0x1c10 plus 8) takes the host's new life instead. The first is the damage, x9 still the whole hit before the
+# game clamped the life at 0; the second takes the difference as the hit.
+[[site]]
+name = "player.lifeHit"
+doc = "An actor's life is about to be written by the damage's compare-and-swap (w11 the life, w12 the new life, w9 the hit)"
+function = "f_804bd8c0"
+at = "before"
+offset = 0x438
+signature_offset = 0x42c
+signature = "7201019f 1a8b13ec 2a0a03eb 88ab7dac 6b0a017f"   # (tst w12, #0x80000000; csel w12, wzr, w11, ne; mov w11, w10; cas w11, w12, [x13]; cmp w11, w10)
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:actor", "x13:ptr:life", "w11:u32:old", "w12:u32:next", "w9:u32:hit"]
+
+[[site]]
+name = "player.lifeWrite"
+doc = "An actor's life is about to be written by the other compare-and-swap (w11 the life, w12 the new life)"
+function = "f_804bd8c0"
+at = "before"
+offset = 0x610
+signature_offset = 0x608
+signature = "0b0a016c 2a0a03eb 88ab7dac 6b0a017f"   # (add w12, w11, w10; mov w11, w10; cas w11, w12, [x13]; cmp w11, w10)
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:actor", "x13:ptr:life", "w11:u32:old", "w12:u32:next"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

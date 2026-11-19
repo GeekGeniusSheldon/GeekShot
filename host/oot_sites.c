@@ -121,6 +121,29 @@ int hos_site_scene_format(Ctx *A64_NOESC c) {
     return 0;
 }
 
+uint32_t hos_oot_damage(uint32_t old, uint32_t next, uint32_t hit);   /* (host/oot_damage.c) */
+int hos_oot_is_player(Ctx *c, uint64_t actor);   /* (host/hos_main.c) */
+
+/* A life write that lowers the player's own life (x19 the actor, x13 its life field: the pointer at +7184, plus 8) takes the
+   host's new life in w12: Damage taken's scale, or the old life under heart protection */
+static void life_write(Ctx *A64_NOESC c, uint32_t hit) {
+    if ((uint32_t)c->x[12] < (uint32_t)c->x[11] && hos_oot_is_player(c, c->x[19]) &&
+        c->x[13] == recomp_load64(c, c->x[19] + 7184) + 8)
+        c->x[12] = hos_oot_damage((uint32_t)c->x[11], (uint32_t)c->x[12], hit);
+}
+
+/* player.lifeHit (before the damage's cas): the hit is x9, whole, before the game clamped the life at 0 */
+int hos_site_life_hit(Ctx *A64_NOESC c) {
+    life_write(c, (uint32_t)c->x[9]);
+    return 0;
+}
+
+/* player.lifeWrite (before the other cas): the hit is what the write takes off */
+int hos_site_life_write(Ctx *A64_NOESC c) {
+    life_write(c, (uint32_t)c->x[11] - (uint32_t)c->x[12]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

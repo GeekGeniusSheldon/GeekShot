@@ -5,7 +5,8 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 (Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
-text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
+player.lifeWrite) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -63,7 +64,6 @@ def fixed_scale(t):
     return t.replace('#include "a64.h"\n', '#include "a64.h"\n' + DECL2, 1), 1
 
 LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
-LIFE_HEAD = "void f_804bd8c0(Ctx *__restrict A64_NOESC c) {\n"
 MOVE_HEAD = "void f_82c415e0(Ctx *__restrict A64_NOESC c) {\n"
 MOVE_ANCHOR = ("if (((c->x[8] >> 1) & 1)) { goto L_82c41748; }\n")
 MOVE_MATRIX = "L_82c41778:;\n"
@@ -73,33 +73,6 @@ VIEW_HEAD = "void f_804e48c0(Ctx *__restrict A64_NOESC c) {\n"
 # (the head of the view's loop: a bare label, since nx2/poll.py puts the interrupt poll before each backward goto; with the
 # poll after the label in C lifted before that)
 VIEW_ANCHORS = ("L_804e5068:;\n", "L_804e5068:; A64_POLL(c);\n")
-LIFE_CAS = ("{ uint64_t _a = c->x[13]; uint32_t _e = (uint32_t)c->x[11]; "
-            "__atomic_compare_exchange_n((uint32_t *)A64_PTR(_a), &_e, (uint32_t)c->x[12], "
-            "0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); A64_MARK(_a, 4); c->x[11] = (uint64_t)_e; }")
-
-
-def patch_life(source):
-    start = source.find(LIFE_HEAD)
-    if start < 0:
-        return None
-    end = source.find("\n}", start)
-    if end < 0 or source[start:end].count(LIFE_CAS) != 2:
-        return None
-    if "hos_oot_damage(" in source[start:end]:
-        return source
-    # x19 is the actor. Confirm its type and life pointer before scaling this write.
-    guard = ("    if ((uint32_t)c->x[12] < (uint32_t)c->x[11] &&\n"
-             "        hos_oot_is_player(c, c->x[19]) &&\n"
-             "        c->x[13] == recomp_load64(c,c->x[19] + 7184) + 8)\n"
-             "        c->x[12] = hos_oot_damage((uint32_t)c->x[11], (uint32_t)c->x[12], {hit});\n")
-    # The first CAS is damage: x9 still holds the full hit, before life was clamped.
-    # The second is healing: x9 has another meaning there; keep its guarded delta.
-    sites = source[start:end].split(LIFE_CAS)
-    body = (sites[0] + guard.replace("{hit}", "(uint32_t)c->x[9]") + LIFE_CAS + sites[1] +
-            guard.replace("{hit}", "(uint32_t)c->x[11] - (uint32_t)c->x[12]") + LIFE_CAS + sites[2])
-    return (source[:start] + body + source[end:]).replace(
-        '#include "a64.h"\n', '#include "a64.h"\nextern uint32_t hos_oot_damage(uint32_t old, uint32_t next, uint32_t hit);\n'
-        'extern int hos_oot_is_player(Ctx *c, uint64_t actor);\n', 1)
 
 
 def patch_movement(source):
@@ -1306,11 +1279,6 @@ def patch_file(s, name, protect_hearts=False):
     if n:
         counts["fixed path's scale"] += 1
         lines.append("oot_patches: the fixed path's scale in " + name)
-    life = patch_life(out) if protect_hearts else None
-    if life is not None:
-        out = life
-        counts["player heart protection"] += 1
-        lines.append("oot_patches: player heart protection in " + name)
     move = patch_movement(out) if protect_hearts else None
     if move is not None:
         out = move
@@ -1437,7 +1405,6 @@ def report(paths, counts, protect_hearts=False):
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0
-        done["player heart protection"] = 0
         done["player flight"] = 0
         done["player flight rotation"] = 0
         done["free camera"] = 0
