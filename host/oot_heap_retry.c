@@ -125,7 +125,7 @@ static void count_moved(int site, uint64_t bytes, int say) {
 }
 
 /* ---- the GPU memory: f_80522050(x0 the memory block, x1 the request: +0 the count, +8 the heap, +0x20 what it is for; x2
-   the size of one). nx2/oot_patches.py makes f_804566e0's two calls of it call this, with the game's function ---- */
+   the size of one). The hook sites heap.gpuAlloc* make f_804566e0's two calls of it call this, with the game's function ---- */
 static int gpu_alloc_in(Ctx *c, A64Fn game, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t lr, uint64_t heap,
                         uint64_t in) {
     recomp_store64(c, a1 + 8, in);
@@ -180,7 +180,7 @@ void hos_oot_gpu_alloc(Ctx *c, A64Fn game) {
 }
 
 /* ---- the CPU buffers: the heap's tryAlloc at 0x8045690c or 0x80456da0 (lr 0x80456910, 0x80456da4) gave x0 = 0 (or
-   HOS_GPU_ALLOC_TEST_FAIL refused it: nx2/oot_patches.py then made no call). Tried in each parent with room; x0 the block,
+   HOS_GPU_ALLOC_TEST_FAIL refused it: the site heap.cpuAlloc* then made no call). Tried in each parent with room; x0 the block,
    or 0 still ---- */
 int hos_oot_heap_refuse(void) { return test_fail(1); }
 void hos_oot_heap_retry(Ctx *c, uint64_t heap, uint64_t size, uint64_t align, uint64_t lr) {

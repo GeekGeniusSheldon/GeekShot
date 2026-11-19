@@ -339,6 +339,26 @@ int hos_site_voice_written(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_oot_gpu_alloc(Ctx *A64_NOESC c, A64Fn game);   /* (host/oot_heap_retry.c) */
+int hos_oot_heap_refuse(void);
+void hos_oot_heap_retry(Ctx *c, uint64_t heap, uint64_t size, uint64_t align, uint64_t lr);
+
+/* heap.gpuAlloc and heap.gpuAllocOther (replace bl f_80522050, x30 set): the host's wrapper, given the game's function */
+int hos_site_gpu_alloc(Ctx *A64_NOESC c) {
+    hos_oot_gpu_alloc(c, a64_lookup(0x80522050ULL));
+    return 0;
+}
+
+/* heap.cpuAlloc and heap.cpuAllocOther (replace blr x8, x30 set): the heap's tryAlloc (not called while
+   HOS_GPU_ALLOC_TEST_FAIL refuses it: x0 = 0), and a null tried in the heap's parents */
+int hos_site_heap_alloc(Ctx *A64_NOESC c) {
+    const uint64_t heap = c->x[0], size = c->x[1], align = c->x[2], lr = c->x[30];
+    if (hos_oot_heap_refuse()) c->x[0] = 0;
+    else a64_icall(c, c->x[8]);
+    if (!c->x[0]) hos_oot_heap_retry(c, heap, size, align, lr);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

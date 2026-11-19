@@ -782,6 +782,60 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:manager", "w1:u32:hash"]
 
+# The OptimizeChangeBank thread's allocations tried again when their heap is full (issue 1697; host/oot_heap_retry.c, through
+# host/oot_sites.c; from TomShafford/Hookshot 55d68e8cd6 and 65c1998222). f_804566e0 makes a model's material block: two calls of
+# f_80522050, its GPU memory (x1 the request), and two tryAllocs (blr x8: x0 the heap, x1 the size, x2 the alignment) of CPU
+# buffers at its MatBlock's +200 and +168. A full heap's null went on and the game crashed writing through it. Each call is the
+# host's: the GPU memory through hos_oot_gpu_alloc (the game's call, then the heap's parents), a CPU buffer the game's tryAlloc
+# and, for a null, the heap's parents (hos_oot_heap_retry). f_80522050's other callers stay as they are.
+[[site]]
+name = "heap.gpuAlloc"
+doc = "A model's material block asks for its GPU memory (bl f_80522050; x1 the request): the callback makes the call"
+function = "f_804566e0"
+at = "replace"
+offset = 0x838
+signature_offset = 0x82c
+signature = "91000108/ffc003ff f90033e8 a9044ff7 94000000/fc000000"   # (add x8, x8, *; str x8, [sp, #0x60]; stp x23, x19, [sp, #0x40]; bl *)
+shape = "data"
+thread = "worker"
+args = ["x1:ptr:request", "x2:u64:size"]
+
+[[site]]
+name = "heap.gpuAllocOther"
+doc = "The material block's other GPU memory (bl f_80522050; x1 the request): the callback makes the call"
+function = "f_804566e0"
+at = "replace"
+offset = 0x9b4
+signature_offset = 0x9a8
+signature = "91000108/ffc003ff f90033e8 a9044fe9 94000000/fc000000"   # (add x8, x8, *; str x8, [sp, #0x60]; stp x9, x19, [sp, #0x40]; bl *)
+shape = "data"
+thread = "worker"
+args = ["x1:ptr:request", "x2:u64:size"]
+
+[[site]]
+name = "heap.cpuAlloc"
+doc = "A heap's tryAlloc for the MatBlock's +200 buffer (blr x8; x0 the heap, x1 the size, x2 the alignment): the callback calls it"
+function = "f_804566e0"
+at = "replace"
+offset = 0x22c
+signature_offset = 0x220
+signature = "52800102 aa1503e1 f9401908 d63f0100 a90d577f f9006760"   # (mov w2, #8; mov x1, x21; ldr x8, [x8, #0x30]; blr x8; stp xzr, x21, [x27, #0xd0]; str x0, [x27, #0xc8])
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align"]
+
+[[site]]
+name = "heap.cpuAllocOther"
+doc = "A heap's tryAlloc for the MatBlock's +168 buffer (blr x8; x0 the heap, x1 the size, x2 the alignment): the callback calls it"
+function = "f_804566e0"
+at = "replace"
+offset = 0x6c0
+signature_offset = 0x6b4
+signature = "52800114 aa1603e1 f9401908 d63f0100"   # (mov w20, #8; mov x1, x22; ldr x8, [x8, #0x30]; blr x8)
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

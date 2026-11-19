@@ -9,14 +9,12 @@ text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.
 player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
 music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*), the Controls row Disable camera centering (camera.followYaw, a jump site), a moving floor's carry above 60 fps
 (physics.floorCarry*, allow sites), the Voice Language option kept after a restart (options.voiceWritten, a
-replaced call) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
+replaced call), the OptimizeChangeBank thread's allocations tried again when their heap is full (heap.*, replaced
+calls) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
-- The OptimizeChangeBank thread's allocations tried again when their heap is full (host/oot_heap_retry.c): f_804566e0's two
-  calls of f_80522050, its GPU memory (GPU_ALLOC_SITES), and its two tryAllocs of CPU buffers (HEAP_ALLOC_SITES). Otherwise
-  they go on with a null pointer and crash writing through it. The supported build only.
 - Sprint (host/oot_sprint.c): two places load Link's input flags, whose bit 4 is the dash input, the game's own run after a
   roll: his movement update (f_804caa80, at 0x804ce798, for the sprint's start and keep tests) and his stance and camera
   update (f_80c225d0, at 0x80c27f3c). A call right after each load (hos_sprint_link, hos_sprint_stance) ORs the bit in
@@ -494,46 +492,6 @@ def patch_song_cue(s):
     return s, done
 
 
-# (from TomShafford/Hookshot 55d68e8cd6 and 65c1998222) f_804566e0's two calls of f_80522050, the GPU memory a model's material
-# block is made with, made through host/oot_heap_retry.c hos_oot_gpu_alloc, which calls the game's own and tries a full heap's
-# failure again in the heap's parents. f_80522050's other callers stay as they are.
-GPU_ALLOC_SITES = (0x80456f1c, 0x80457098)   # (the calls' return addresses)
-GPU_ALLOC_OLD = "c->x[30] = %#xULL; f_80522050(c);"
-GPU_ALLOC_NEW = "c->x[30] = %#xULL; hos_oot_gpu_alloc(c, f_80522050);   /* (nx2/oot_patches.py: host/oot_heap_retry.c) */"
-GPU_ALLOC_DECL = "void hos_oot_gpu_alloc(Ctx *A64_NOESC c, A64Fn game);\n"
-# f_804566e0's tryAllocs of the CPU buffers at its MatBlock's +200 (its bump allocator's memory) and +168, each sized for the
-# model (x0 the heap, x1 the size, x2 the alignment): a null result tried in the heap's parents (hos_oot_heap_retry)
-HEAP_ALLOC_SITES = (0x80456910, 0x80456da4)
-HEAP_ALLOC_OLD = "{ uint64_t _t = c->x[8]; c->x[30] = %#xULL; A64_ICALL(c, _t); }\n"
-HEAP_ALLOC_NEW = ("{ const uint64_t _hh = c->x[0], _hn = c->x[1], _ha = c->x[2];   /* (nx2/oot_patches.py: host/oot_heap_retry.c) */\n"
-                  "  if (hos_oot_heap_refuse()) c->x[0] = 0;\n"
-                  "  else { uint64_t _t = c->x[8]; c->x[30] = %#xULL; A64_ICALL(c, _t); }\n"
-                  "  if (!c->x[0]) hos_oot_heap_retry(c, _hh, _hn, _ha, %#xULL); }\n")
-HEAP_ALLOC_DECL = "int hos_oot_heap_refuse(void);\nvoid hos_oot_heap_retry(Ctx *c, uint64_t heap, uint64_t size, uint64_t align, uint64_t lr);\n"
-
-
-def patch_heap_retry(s):
-    """The four places above in one file's text: (text, [GPU sites, CPU sites] made now or found made). apply() wants
-    [2, 2] over the whole lift and warns otherwise"""
-    found = [0, 0]
-    decls = []
-    for kind, sites, old, new, decl in ((0, GPU_ALLOC_SITES, GPU_ALLOC_OLD, GPU_ALLOC_NEW, GPU_ALLOC_DECL),
-                                        (1, HEAP_ALLOC_SITES, HEAP_ALLOC_OLD, HEAP_ALLOC_NEW, HEAP_ALLOC_DECL)):
-        for lr in sites:
-            o, n = old % lr, (new % lr if kind == 0 else new % (lr, lr))
-            if n in s:
-                found[kind] += 1
-            elif s.count(o) == 1 and s.count('#include "a64.h"\n') == 1:
-                s = s.replace(o, n, 1)
-                found[kind] += 1
-                if decl not in decls:
-                    decls.append(decl)
-    for decl in decls:
-        if decl not in s:
-            s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + decl, 1)
-    return s, found
-
-
 # (the wait action's start and tick, code_033.c; the anchors carry call-return PC literals, so each is once in its function)
 OC_DECL = ("extern volatile int hos_oc_wait;\nextern volatile int hos_oc_last_kind;\n"
            "extern volatile unsigned hos_oc_beat;\n"
@@ -695,12 +653,6 @@ def patch_file(s, name, protect_hearts=False):
             if sprint != out:
                 lines.append("oot_patches: Sprint's %s site in %s" % (what.split()[1], name))
             out = sprint
-    heap, found = patch_heap_retry(out) if protect_hearts else (out, [0, 0])
-    counts["heap GPU sites"] += found[0]
-    counts["heap CPU sites"] += found[1]
-    if heap != out:
-        lines.append("oot_patches: heap-full retries of the OptimizeChangeBank allocations in " + name)
-    out = heap
     # (the supported build's only: the host reads the manager as that build lays it out, host/oot_ocb_hold.h)
     ocbh, found = patch_ocb_hold(out) if protect_hearts else (out, 0)
     counts["preload choice"] += found
@@ -744,10 +696,6 @@ def report(paths, counts, protect_hearts=False):
         total.update(c)
     for what in done:
         done[what] = total[what]
-    heap_sites = [total["heap GPU sites"], total["heap CPU sites"]]   # (patch_heap_retry, the supported build only)
-    if protect_hearts and heap_sites != [len(GPU_ALLOC_SITES), len(HEAP_ALLOC_SITES)]:   # (the supported build's functions)
-        print("oot_patches: WARNING: the OptimizeChangeBank allocations were found %s times, not once each: a full heap is "
-              "not tried again" % heap_sites)
     if protect_hearts and total["preload choice"] != 1:   # (without it HOS_OCB_HOLD_MS does nothing: the neighbours reload)
         print("oot_patches: WARNING: the preload manager's choice was found %d times, not once" % total["preload choice"])
     if total["job barrier waits"] != len(BARRIER_SITES):   # (without them the job barriers sleep 20 us there, as before)
@@ -881,7 +829,7 @@ def touches(text):
     return patch_file(text, "", True)[0] != text or output_size_file(text, "")[0] != text
 
 
-# (a function by its own head, a label, a hex address; not a function merely called: "f_80522050(c)" names the callee,
+# (a function by its own head, a label, a hex address; not a function merely called: "f_<address>(c)" names the callee,
 # and the call's place is its return address, which is named too)
 _ADDRESS = re.compile(r"(?:void f_|L_|0x)(8[0-9a-fA-F]{7})(?![0-9a-fA-F])")
 
