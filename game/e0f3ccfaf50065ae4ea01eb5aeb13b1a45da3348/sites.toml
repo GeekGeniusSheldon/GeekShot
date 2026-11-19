@@ -68,3 +68,49 @@ signature = "37100008/fff8001f b9415808"
 shape = "data"
 thread = "worker"
 args = ["w1:u32:reason", "w2:u32:mode"]
+
+# Camera speed (the Insert menu's Camera speed, host/nn_vi.c hos_camera_scale, through host/oot_sites.c): the player
+# camera's update (f_80644c80) turns the camera by the speeds these return in s0. Each site is the function's return.
+[[site]]
+name = "camera.yawSpeed"
+doc = "The right stick's yaw speed has been worked out (s0), from the game's camera speed option"
+function = "f_80643f10"
+at = "return"
+signature_offset = 0x30
+signature = "f9400108 39495115"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:speed"]
+
+[[site]]
+name = "camera.pitchSpeed"
+doc = "The right stick's pitch speed has been worked out (s0)"
+function = "f_80643b60"
+at = "return"
+signature_offset = 0x1c
+signature = "aa0003f4 f9440d08"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:speed"]
+
+[[site]]
+name = "camera.yawSpeedLevel2"
+doc = "The yaw speed at level 2 (the stick's actor with its flag at +0x218) has been worked out (s0)"
+function = "f_82ea21f0"
+at = "return"
+signature_offset = 0x8
+signature = "910003fd 94000000/fc000000 94000000/fc000000 52800041"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:speed"]
+
+[[site]]
+name = "camera.pitchSpeedLevel2"
+doc = "The pitch speed at level 2 has been worked out (s0)"
+function = "f_82ea2220"
+at = "return"
+signature_offset = 0x20
+signature = "52800041 94000000/fc000000 bd400008"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:speed"]

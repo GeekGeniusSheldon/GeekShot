@@ -15,9 +15,6 @@ one at a time: docs/hooks.md.)
   before any recompute. So the fixed path kept the dynamic path's last scale (0.75 docked: 1536x864 at every setting). Flag 1 now
   also asks for the recompute, and on the fixed path the flags +0xe20 bits 3/4 (a hardcoded 0.75 / 0.5 in place of the scale)
   are not looked at.
-- Camera speed (the Insert menu's "Camera speed", the supported build only): the player camera's update (f_80644c80) turns the
-  camera each frame by the speeds the right stick's turn functions return in s0; hos_camera_scale multiplies them at each of
-  their returns, 1.0 as shipped. Even the fastest of the game's own camera speeds turned slowly for players.
 - The OptimizeChangeBank thread's allocations tried again when their heap is full (host/oot_heap_retry.c): f_804566e0's two
   calls of f_80522050, its GPU memory (GPU_ALLOC_SITES), and its two tryAllocs of CPU buffers (HEAP_ALLOC_SITES). Otherwise
   they go on with a null pointer and crash writing through it. The supported build only.
@@ -1334,40 +1331,6 @@ def patch_song_cue(s):
     return s, done
 
 
-# Camera speed (host/nn_vi.c hos_camera_scale: the Insert menu's Camera speed, 1.0 as shipped). The player camera's update
-# (f_80644c80) multiplies the right stick into the turn of each frame by a speed each of these returns in s0:
-# - f_80643f10: the yaw's, the entry of the game's own camera speed option (options +0x254) in its speed table, times a factor;
-# - f_80643b60: the pitch's, the same option's entry in the other table;
-# - f_82ea21f0, f_82ea2220: the same two at level 2, the path taken while the stick's actor has the flag at +0x218.
-# None of them calls another, so each turn is scaled once. Only the supported build's functions have these names (apply).
-CAMERA_SPEED_HEADS = tuple("void f_%x(Ctx *__restrict A64_NOESC c) {" % a for a in (0x80643f10, 0x80643b60, 0x82ea21f0, 0x82ea2220))
-CAMERA_SPEED_DECL = "extern volatile float hos_camera_scale;\n"
-CAMERA_SPEED_RETURN = ("{ if (hos_camera_scale != 1.0f) { float _t; uint32_t _u; memcpy(&_t,c->vreg[0],4); _t *= hos_camera_scale; "
-                       "memcpy(&_u,&_t,4); a64_vset64(c->vreg[0],_u); } return; }   /* (nx2/oot_patches.py: camera speed) */")
-
-
-def patch_camera_speed(s):
-    """Each return of the camera's turn-speed functions scales s0 by hos_camera_scale: (s, the functions of s that do, made now
-    or by an earlier run). A function without a return is left as it is."""
-    found = 0
-    for head_text in CAMERA_SPEED_HEADS:
-        head = s.find(head_text)
-        if head < 0:
-            continue
-        end = s.find("\nvoid f_", head + len(head_text))
-        end = end if end >= 0 else len(s)
-        body = s[head:end]
-        if CAMERA_SPEED_RETURN not in body:   # (not made before: a lift patched again keeps its scale once)
-            body, n = re.subn(r"\breturn;", lambda _: CAMERA_SPEED_RETURN, body)
-            if not n:
-                continue
-            s = s[:head] + body + s[end:]
-        found += 1
-    if found and CAMERA_SPEED_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + CAMERA_SPEED_DECL, 1)
-    return s, found
-
-
 # Scene format (host/nn_vi.c hos_scene_rgba16f: the Insert menu's HDR set to Native with the PsychoV35 tone mapper). f_80672260 picks the format of the scene
 # buffer the game tone maps into (main+0x652340: RGBA16F, 44, under two of its flags, else R11G11B10F, 26) and makes the buffer
 # again when the one it has differs (+440). R11G11B10F has no sign and 6 bits of mantissa, so the native HDR banded; with the
@@ -1713,12 +1676,6 @@ def patch_file(s, name, protect_hearts=False):
         if scene != out:
             lines.append("oot_patches: the scene buffer's format for native HDR in " + name)
         out = scene
-    if protect_hearts:   # (found by name alone: in another build these addresses are other functions)
-        made, n = patch_camera_speed(out)
-        counts["camera speed"] += n
-        if made != out:
-            out = made
-            lines.append("oot_patches: camera speed at %d function(s) in %s" % (n, name))
     out, sites = patch_frame_seconds(out)
     counts["step sites"] += out.count(STEP_MARK)   # (made now, or by an earlier run over this file)
     if sites:
@@ -1850,7 +1807,6 @@ def report(paths, counts, protect_hearts=False):
     for what in done:
         done[what] = total[what]
     speed_hooks = total["speed hooks"]   # (SPEED_PLACES', in one file or several)
-    camera_speed = total["camera speed"]   # (the turn-speed functions that scale by hos_camera_scale: patch_camera_speed)
     heap_sites = [total["heap GPU sites"], total["heap CPU sites"]]   # (patch_heap_retry, the supported build only)
     if protect_hearts and heap_sites != [len(GPU_ALLOC_SITES), len(HEAP_ALLOC_SITES)]:   # (the supported build's functions)
         print("oot_patches: WARNING: the OptimizeChangeBank allocations were found %s times, not once each: a full heap is "
@@ -1898,9 +1854,6 @@ def report(paths, counts, protect_hearts=False):
     if protect_hearts and (total["sprint link"], total["sprint stance"]) != (1, 1):   # (without them Sprint does nothing)
         print("oot_patches: WARNING: Sprint's sites were found %d and %d times of 1 each (movement, stance): Sprint does "
               "nothing" % (total["sprint link"], total["sprint stance"]))
-    if protect_hearts and camera_speed != len(CAMERA_SPEED_HEADS):
-        print("oot_patches: WARNING: the camera's turn speed was found in %d of %d functions (the Camera speed row turns only "
-              "those)" % (camera_speed, len(CAMERA_SPEED_HEADS)))
     if step_sites != len(STEP_SITES):
         # (both or neither: with one divide timed and the other stepping 1/60 s the two clocks of the game would run apart. Without
         # the hook the host keeps the rate up to the cap, as before: host/nn_vi.c, hos_step_probe)

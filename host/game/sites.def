@@ -23,3 +23,9 @@ HOS_SITE_ENGINE(opening_skipQuery, "opening.skipQuery", hos_site_opening_skip_qu
 
 /* The save requests' trace and Transition autosave: host/oot_sites.c over host/hos_main.c's hos_oot_trace_save */
 HOS_SITE_ENGINE(save_request, "save.request", hos_site_save_request)
+
+/* Camera speed: host/oot_sites.c, hos_camera_scale (host/nn_vi.c) at each turn-speed function's return */
+HOS_SITE_ENGINE(camera_yawSpeed, "camera.yawSpeed", hos_site_camera_turn_speed)
+HOS_SITE_ENGINE(camera_pitchSpeed, "camera.pitchSpeed", hos_site_camera_turn_speed)
+HOS_SITE_ENGINE(camera_yawSpeedLevel2, "camera.yawSpeedLevel2", hos_site_camera_turn_speed)
+HOS_SITE_ENGINE(camera_pitchSpeedLevel2, "camera.pitchSpeedLevel2", hos_site_camera_turn_speed)

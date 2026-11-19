@@ -3,6 +3,7 @@
    with the answer the site's form reads (docs/hooks.md). */
 #include "hos.h"
 #include "game/sites.h"
+#include <string.h>
 
 int hos_oot_opening(Ctx *c, int mode);   /* (host/hos_main.c: Skip opening) */
 
@@ -22,3 +23,20 @@ int hos_oot_trace_save(Ctx *c);   /* (host/hos_main.c) */
 
 /* save.request (entry, can_return): non-zero drops the request, x0 = 0 set by hos_oot_trace_save */
 int hos_site_save_request(Ctx *A64_NOESC c) { return hos_oot_trace_save(c); }
+
+extern volatile float hos_camera_scale;   /* (host/nn_vi.c: the Insert menu's Camera speed, 1.0 as shipped) */
+
+/* camera.yawSpeed and the three others (return): s0, the turn speed the function returns, times the menu's scale; at 100%
+   the register as the game left it */
+int hos_site_camera_turn_speed(Ctx *A64_NOESC c) {
+    if (hos_camera_scale != 1.0f) {
+        float t;
+        uint32_t u;
+        memcpy(&t, c->vreg[0], 4);
+        t *= hos_camera_scale;
+        memcpy(&u, &t, 4);
+        c->vreg[0][0] = u;   /* (a write of s0: the rest of v0 zeroed, as the lift writes it) */
+        c->vreg[0][1] = 0;
+    }
+    return 0;
+}
