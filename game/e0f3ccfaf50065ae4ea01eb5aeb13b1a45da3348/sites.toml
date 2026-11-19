@@ -329,6 +329,20 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:controller", "x1:ptr:matrix"]
 
+# The Debug tab's free camera (host/hos_main.c hos_oot_free_view, through host/oot_sites.c): the head of f_804e48c0's loop
+# over a camera's views (x20 the view), each time round.
+[[site]]
+name = "camera.view"
+doc = "A camera's view is about to be gone through (the head of the views' loop; x20 the view)"
+function = "f_804e48c0"
+at = "before"
+offset = 0x7a8
+signature_offset = 0x7a4
+signature = "2d060283 f9401268 b4000008/ff00001f"   # (stp s3, s0, [x20, #0x30]; ldr x8, [x19, #0x20]; cbz x8, *)
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:view"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

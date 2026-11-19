@@ -166,6 +166,14 @@ int hos_site_flight_rotation(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_oot_free_view(Ctx *c, uint64_t view);   /* (host/hos_main.c: the free camera) */
+
+/* camera.view (before the head of the views' loop): the view, each time round */
+int hos_site_camera_view(Ctx *A64_NOESC c) {
+    hos_oot_free_view(c, c->x[20]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

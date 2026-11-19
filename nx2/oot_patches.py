@@ -6,7 +6,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
-player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -64,28 +64,6 @@ def fixed_scale(t):
     return t.replace('#include "a64.h"\n', '#include "a64.h"\n' + DECL2, 1), 1
 
 LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
-VIEW_HEAD = "void f_804e48c0(Ctx *__restrict A64_NOESC c) {\n"
-# (the head of the view's loop: a bare label, since nx2/poll.py puts the interrupt poll before each backward goto; with the
-# poll after the label in C lifted before that)
-VIEW_ANCHORS = ("L_804e5068:;\n", "L_804e5068:; A64_POLL(c);\n")
-
-
-def patch_view(source):
-    start = source.find(VIEW_HEAD)
-    if start < 0:
-        return None
-    end = source.find("\n}", start)
-    body = source[start:end]
-    if end < 0:
-        return None
-    for anchor in VIEW_ANCHORS:
-        if body.count(anchor) == 1:
-            break
-    else:
-        return None
-    body = body.replace(anchor, anchor + "    hos_oot_free_view(c, c->x[20]);\n")
-    return (source[:start] + body + source[end:]).replace(
-        '#include "a64.h"\n', '#include "a64.h"\nextern void hos_oot_free_view(Ctx *c, uint64_t view);\n', 1)
 
 # Movement speed (the Debug tab's row, host/hos_main.c hos_oot_cct_speed): a character controller's forward speed (s0), on its way
 # to *(controller+40)+472, which the physics step moves the body by with its collisions. The host scales it for Link's controller
@@ -1254,11 +1232,6 @@ def patch_file(s, name, protect_hearts=False):
             lines.append("oot_patches: movement speed in " + name)
         out = speed[0]
         counts["speed hooks"] += speed[1]
-    view = patch_view(out) if protect_hearts else None
-    if view is not None:
-        out = view
-        counts["free camera"] += 1
-        lines.append("oot_patches: free camera in " + name)
     heap, found = patch_heap_retry(out) if protect_hearts else (out, [0, 0])
     counts["heap GPU sites"] += found[0]
     counts["heap CPU sites"] += found[1]
@@ -1359,7 +1332,6 @@ def report(paths, counts, protect_hearts=False):
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0
-        done["free camera"] = 0
         done["disable camera centering"] = 0
         done["voice option check"] = 0
     total = collections.Counter()
