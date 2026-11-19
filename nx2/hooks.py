@@ -1,0 +1,573 @@
+"""(longshot) The hook compiler: the game's site table (game/<build id>/sites.toml) read, each site found in the game's code by
+its signature, and its hook emitted into the lifted C as part of code generation. docs/hooks.md has the format, how to add
+a site, and what a site costs.
+
+A site names a function and a point in it, the shape of its hook (event, filter, data rule), its typed arguments by register,
+the thread it is reached on and a signature: a few masked instruction words. At lift time (nx2/lift.py, the standalone lift):
+
+  - read_table(): the table, checked whole before anything is placed. A table that does not follow the format stops the lift
+    with the file, the site and what is wrong. No table for the build, or a table with no sites, places nothing: the lifted
+    C is then byte for byte what it was without this module (parity gate 1).
+  - resolve(): each site's signature looked for in the module's code (main's .text, after the mods' ExeFS patches are
+    written into it, as the lift translates it). A site whose signature matches anywhere but exactly once stops the lift,
+    naming the site and the places found: a hook is never placed by guess.
+  - place(): the site checked against the lift (the function the signature names is one the lift found and is the one the
+    table names; a point inside a function is a plain instruction of it) and its hook recorded where the lifter's emit
+    picks it up: Lifter.after for a point inside a function (the kit's own table of C after an instruction, as
+    nx2/oot_wide.py uses), Lifter.site_entry for a function's entry (emitted by install()'s wrapper of emit_function, as
+    nx2/entry_hooks.py does). Nothing matches the lifted text.
+
+What is emitted, for a site named text.letterStep (its C identifier text_letterStep):
+
+    { extern volatile uint8_t hos_site_on_text_letterStep; extern A64Fn volatile hos_site_fn_text_letterStep;
+      if (hos_site_on_text_letterStep) hos_site_fn_text_letterStep(c); }   /* (nx2/hooks.py: site text.letterStep) */
+
+The flag byte and the callback slot are the host's (host/game/sites.c, one pair per site listed in host/game/sites.def):
+a dormant site costs one byte load and a branch the CPU predicts. The callback takes the guest context; a site's `args` say
+which of its registers mean what.
+
+- At a function's entry ("at = entry", the default form): the line is the first of the function, before the lift loads
+  any guest register into a C local, so the function's body is lifted and optimised as without it (it keeps its locals).
+- After an instruction ("at = after", offset): inside the function, after the plain instruction at that offset. The C
+  there reads and writes the context, so the function keeps its registers in it (nx2/guest_locals.py keep_spliced, as for
+  every other C spliced after an instruction). A point inside a loop is reported in the lift's output: a hook there runs
+  each time round and needs a measurement (docs/hooks.md).
+
+A second kind of site, "vslot" (a virtual method's slot in a vtable, resolved as data per build: the Modding API plan's S3),
+is part of the format and checked by the reader, and stops the lift with a note that it is not implemented yet.
+
+This module reads no environment variable: the lift key holds the tables' hash (nx2/make_game.py lift_key, tables_hash()).
+"""
+import hashlib
+import os
+import re
+import sys
+
+try:
+    import tomllib
+except ImportError:   # (Python before 3.11: the pinned one is 3.12, mise.toml and scripts/linux/deps.sh)
+    tomllib = None
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, ".."))
+GAME = os.path.join(ROOT, "game")   # (game/<build id>/sites.toml)
+SITES_DEF = os.path.join(ROOT, "host", "game", "sites.def")   # (the host's flag and slot for each site)
+TABLE = "sites.toml"
+FORMAT = 1
+
+KINDS = ("code", "vslot")
+SHAPES = ("event", "filter", "data")
+THREADS = ("serial", "worker")
+MODULES = ("main",)   # (the game's own module; the SDK's functions are hooked by symbol: nx2/entry_hooks.py)
+ARG_TYPES = {   # (a register's letter: the types a value of that width can be)
+    "x": ("ptr", "u64", "i64"),
+    "w": ("u32", "i32", "u16", "i16", "u8", "i8", "bool"),
+    "s": ("f32",),
+    "d": ("f64",),
+}
+RETURNS = ("void",) + tuple(t for ts in ARG_TYPES.values() for t in ts)
+NAME = re.compile(r"^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$")
+FUNCTION = re.compile(r"^f_[0-9a-f]{8}$")
+BUILD = re.compile(r"^[0-9a-f]{40}$")
+ARG = re.compile(r"^(?P<reg>[xwsd])(?P<n>\d+):(?P<type>[a-z0-9]+)(?::(?P<name>[a-z][A-Za-z0-9]*))?$")
+WORD = re.compile(r"^(?:(?P<nibbles>[0-9a-f?]{8})|(?P<value>[0-9a-f]{8})/(?P<mask>[0-9a-f]{8}))$")
+MAX_WORDS = 16   # (a signature names as few words as make it unique: docs/hooks.md, what the repository may hold)
+
+CODE_KEYS = {"name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread", "args",
+             "returns", "module"}
+VSLOT_KEYS = {"name", "kind", "doc", "vtable", "slot", "function", "shape", "thread", "args", "returns", "module"}
+TOP_KEYS = {"format", "build", "site"}
+
+
+class TableError(ValueError):
+    """A site table that does not follow the format: the message names the file and the site"""
+
+
+class ResolveError(SystemExit):
+    """A site that does not resolve exactly once, or does not fit the lift: the message names the site"""
+
+
+class Site:
+    """One checked site of a table"""
+    __slots__ = ("name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread",
+                 "args", "returns", "module", "vtable", "slot")
+
+    def __init__(self, **kw):
+        for k in self.__slots__:
+            setattr(self, k, kw.get(k))
+
+    @property
+    def ident(self):
+        """The site's C identifier: its name with each dot an underscore (hos_site_on_<ident>, hos_site_fn_<ident>)"""
+        return ident(self.name)
+
+    def __repr__(self):
+        return "Site(%s)" % self.name
+
+
+def ident(name):
+    return name.replace(".", "_")
+
+
+def parse_signature(text):
+    """A signature's text: instruction words, little-endian as the CPU reads them, written as 8 hex digits each and
+    separated by spaces. A word may mask nibbles with ? (f940??68) or bits with /mask (34000009/ff00001f: the bits set in the
+    mask must match). Returns ((value, mask), ...); ValueError when the text is not that"""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("a signature is a string of instruction words")
+    out = []
+    for w in text.lower().split():
+        m = WORD.match(w)
+        if not m:
+            raise ValueError("%r is not a word: 8 hex digits, ? for a masked nibble, or value/mask" % w)
+        if m.group("nibbles"):
+            n = m.group("nibbles")
+            value = int(n.replace("?", "0"), 16)
+            mask = int("".join("0" if ch == "?" else "f" for ch in n), 16)
+        else:
+            value, mask = int(m.group("value"), 16), int(m.group("mask"), 16)
+            if value & ~mask:
+                raise ValueError("%r sets bits its mask does not keep" % w)
+        out.append((value, mask))
+    if len(out) > MAX_WORDS:
+        raise ValueError("%d words: a signature has at most %d (as few as make it unique)" % (len(out), MAX_WORDS))
+    if not any(mask == 0xffffffff for _, mask in out):
+        raise ValueError("no word is unmasked: one whole word is what the search starts from")
+    return tuple(out)
+
+
+def format_signature(words):
+    """parse_signature's text back (nibble masks where the mask allows it)"""
+    out = []
+    for value, mask in words:
+        nibbles = [(mask >> (28 - 4 * i)) & 15 for i in range(8)]
+        if all(n in (0, 15) for n in nibbles):
+            out.append("".join("%x" % ((value >> (28 - 4 * i)) & 15) if n else "?" for i, n in enumerate(nibbles)))
+        else:
+            out.append("%08x/%08x" % (value, mask))
+    return " ".join(out)
+
+
+def _arg(text):
+    m = ARG.match(text) if isinstance(text, str) else None
+    if not m:
+        raise ValueError("%r is not an argument: <register>:<type>[:<name>], as x19:ptr:anim" % (text,))
+    reg, n, typ = m.group("reg"), int(m.group("n")), m.group("type")
+    if n > (30 if reg in "xw" else 31):
+        raise ValueError("%r: no register %s%d" % (text, reg, n))
+    if typ not in ARG_TYPES[reg]:
+        raise ValueError("%r: a %s register holds %s" % (text, reg, ", ".join(ARG_TYPES[reg])))
+    return text
+
+
+def _int(v, what, multiple=1, least=0):
+    if not isinstance(v, int) or isinstance(v, bool) or v < least or v % multiple:
+        raise ValueError("%s must be a whole number%s%s, not %r" % (
+            what, " from %d" % least if least else "", ", a multiple of %d" % multiple if multiple > 1 else "", v))
+    return v
+
+
+def check_site(raw):
+    """One [[site]] table checked: a Site, or ValueError saying what is wrong"""
+    if not isinstance(raw, dict):
+        raise ValueError("a site is a table")
+    kind = raw.get("kind", "code")
+    if kind not in KINDS:
+        raise ValueError("kind %r: one of %s" % (kind, ", ".join(KINDS)))
+    unknown = set(raw) - (CODE_KEYS if kind == "code" else VSLOT_KEYS)
+    if unknown:
+        raise ValueError("unknown key%s %s" % ("s" * (len(unknown) > 1), ", ".join(sorted(unknown))))
+    name = raw.get("name")
+    if not isinstance(name, str) or not NAME.match(name):
+        raise ValueError("name %r: dot-separated words, each a lower-case letter then letters and digits (text.letterStep)"
+                         % (name,))
+    doc = raw.get("doc")
+    if not isinstance(doc, str) or not doc.strip():
+        raise ValueError("doc: one line saying what the site is")
+    shape = raw.get("shape")
+    if shape not in SHAPES:
+        raise ValueError("shape %r: one of %s" % (shape, ", ".join(SHAPES)))
+    thread = raw.get("thread")
+    if thread not in THREADS:
+        raise ValueError("thread %r: one of %s" % (thread, ", ".join(THREADS)))
+    if shape == "filter" and thread != "serial":
+        raise ValueError("a filter runs only at a site reached on the serial thread (thread = \"serial\")")
+    args = raw.get("args", [])
+    if not isinstance(args, list):
+        raise ValueError("args is a list")
+    args = tuple(_arg(a) for a in args)
+    names = [a.split(":")[2] for a in args if a.count(":") == 2]
+    if len(set(names)) != len(names):
+        raise ValueError("two arguments share a name")
+    returns = raw.get("returns", "void")
+    if returns not in RETURNS:
+        raise ValueError("returns %r: void or one of %s" % (returns, ", ".join(RETURNS[1:])))
+    module = raw.get("module", "main")
+    if module not in MODULES:
+        raise ValueError("module %r: one of %s" % (module, ", ".join(MODULES)))
+    function = raw.get("function")
+    if function is not None and (not isinstance(function, str) or not FUNCTION.match(function)):
+        raise ValueError("function %r: the function's name in this build, f_ and 8 hex digits" % (function,))
+    if kind == "vslot":
+        if shape == "filter":
+            raise ValueError("a vslot site is an event or a data rule (it runs on the caller's thread)")
+        return Site(name=name, kind=kind, doc=doc, function=function, shape=shape, thread=thread, args=args,
+                    returns=returns, module=module, vtable=_int(raw.get("vtable"), "vtable (the vtable's guest address)", 8, 1),
+                    slot=_int(raw.get("slot"), "slot (the method's index in the vtable)"))
+    if function is None:
+        raise ValueError("function: the function's name in this build (f_80b1e140)")
+    at = raw.get("at", "entry")
+    if at not in ("entry", "after"):
+        raise ValueError("at %r: entry (a wrapper of the function) or after (after the instruction at offset)" % (at,))
+    if at == "entry":
+        if "offset" in raw:
+            raise ValueError("offset is for at = \"after\"")
+        offset = 0
+    else:
+        offset = _int(raw.get("offset"), "offset (from the function's entry to the instruction the hook follows)", 4)
+    signature = raw.get("signature")
+    try:
+        signature = parse_signature(signature)
+    except ValueError as e:
+        raise ValueError("signature: %s" % e) from None
+    sig_at = raw.get("signature_offset", 0)
+    if not isinstance(sig_at, int) or isinstance(sig_at, bool) or sig_at % 4:
+        raise ValueError("signature_offset (from the function's entry to the signature's first word) must be a multiple "
+                         "of 4, not %r" % (sig_at,))
+    return Site(name=name, kind=kind, doc=doc, function=function, at=at, offset=offset, signature=signature,
+                signature_offset=sig_at, shape=shape, thread=thread, args=args, returns=returns, module=module)
+
+
+def parse_table(text, where="sites.toml", build_id=None):
+    """A table's text checked whole: its sites, in order. TableError naming where and the site for the first fault"""
+    if tomllib is None:
+        raise TableError("%s: reading it needs Python 3.11 or newer (tomllib)" % where)
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise TableError("%s: not TOML: %s" % (where, e)) from None
+    unknown = set(doc) - TOP_KEYS
+    if unknown:
+        raise TableError("%s: unknown key%s %s" % (where, "s" * (len(unknown) > 1), ", ".join(sorted(unknown))))
+    if doc.get("format") != FORMAT:
+        raise TableError("%s: format = %d expected, found %r" % (where, FORMAT, doc.get("format")))
+    build = doc.get("build")
+    if not isinstance(build, str) or not BUILD.match(build):
+        raise TableError("%s: build: the game build's id, 40 lower-case hex digits" % where)
+    if build_id is not None and build != build_id.lower():
+        raise TableError("%s: build %s, the folder's is %s" % (where, build, build_id.lower()))
+    raw = doc.get("site", [])
+    if not isinstance(raw, list):
+        raise TableError("%s: site is an array of tables ([[site]])" % where)
+    sites, seen = [], {}
+    for i, r in enumerate(raw):
+        label = r.get("name") if isinstance(r, dict) and isinstance(r.get("name"), str) else "#%d" % (i + 1)
+        try:
+            s = check_site(r)
+        except ValueError as e:
+            raise TableError("%s: site %s: %s" % (where, label, e)) from None
+        if s.ident in seen:
+            raise TableError("%s: site %s: its name is taken (by %s)" % (where, s.name, seen[s.ident]))
+        seen[s.ident] = s.name
+        sites.append(s)
+    return sites
+
+
+def table_path(build_id, game=GAME):
+    return os.path.join(game, build_id.lower(), TABLE)
+
+
+def load(build_id, game=GAME):
+    """The build's sites, or None when the repository has no table for it (an unsupported build: nothing is placed)"""
+    path = table_path(build_id, game)
+    if not build_id or not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return parse_table(f.read(), os.path.relpath(path, os.path.dirname(game)).replace(os.sep, "/"), build_id)
+
+
+def tables_hash(game=GAME):
+    """(nx2/make_game.py lift_key) every table's path and contents, hashed: a table changed lifts again, the same tables do
+    not. Every build's table is in it (a handful of small files), so the key needs no build id"""
+    h = hashlib.sha1(b"sites", usedforsecurity=False)
+    if os.path.isdir(game):
+        for d in sorted(os.listdir(game)):
+            path = os.path.join(game, d, TABLE)
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    h.update(("%s/%s" % (d, TABLE)).encode() + bytes(1) + hashlib.sha1(f.read(), usedforsecurity=False).digest())
+    return h.hexdigest()
+
+
+# ---- the resolver -----------------------------------------------------------------------------------------------------
+def words_of(code):
+    """code (bytes of instructions) as the find() below reads it: numpy's array of its 32-bit words when numpy is there (a
+    build requirement: requirements.txt), else the bytes"""
+    code = bytes(code) if not isinstance(code, bytes) else code
+    try:
+        import numpy
+    except ImportError:
+        return code
+    return numpy.frombuffer(code, dtype="<u4", count=len(code) // 4)
+
+
+def find(signature, code, base, limit=8):
+    """The addresses where the signature's words are, in code (words_of(): instructions from address base, 4-aligned):
+    at most limit of them (more say only "too many"). With numpy: every place of one unmasked word, then the places kept
+    where each other word matches, a pass over the code per site (about 25 ms over main's 63 MB). Without: from the
+    unmasked word rarest in code, each place checked word by word"""
+    if not isinstance(code, (bytes, bytearray, memoryview)):
+        import numpy
+        k = next(i for i, (_, m) in enumerate(signature) if m == 0xffffffff)
+        at = numpy.flatnonzero(code == signature[k][0]) - k
+        at = at[(at >= 0) & (at + len(signature) <= len(code))]
+        for j, (value, mask) in enumerate(signature):
+            if j != k and len(at):
+                at = at[(code[at + j] & mask) == value]
+        return [base + 4 * int(i) for i in at[:limit]]
+    code = bytes(code) if not isinstance(code, bytes) else code
+    full = [(i, v) for i, (v, m) in enumerate(signature) if m == 0xffffffff]
+    counted = [(code.count(v.to_bytes(4, "little")), i, v) for i, v in full]
+    _, k, v = min(counted)
+    needle = v.to_bytes(4, "little")
+    words = memoryview(code)[:len(code) & ~3].cast("I") if sys.byteorder == "little" else None
+    n = len(code) // 4
+    out = []
+    at = code.find(needle)
+    while at >= 0:
+        if not (base + at) & 3:
+            start = at // 4 - k
+            if 0 <= start and start + len(signature) <= n:
+                if words is not None:
+                    hit = all(words[start + j] & mask == value for j, (value, mask) in enumerate(signature))
+                else:
+                    hit = all(int.from_bytes(code[4 * (start + j):4 * (start + j) + 4], "little") & mask == value
+                              for j, (value, mask) in enumerate(signature))
+                if hit:
+                    out.append(base + 4 * start)
+                    if len(out) >= limit:
+                        break
+        at = code.find(needle, at + 1)
+    return out
+
+
+def resolve(sites, code, base):
+    """{site name: the address of its signature's first word}, each found exactly once in code (from address base).
+    ResolveError naming every site that is not, with the places found"""
+    out, bad = {}, []
+    code = words_of(code)
+    for s in sites:
+        if s.kind != "code":
+            continue
+        hits = find(s.signature, code, base)
+        if len(hits) == 1:
+            out[s.name] = hits[0]
+        else:
+            bad.append("  %s: %s" % (s.name, "not found" if not hits else "found %s%d times (%s)" % (
+                "at least " if len(hits) >= 8 else "", len(hits), ", ".join("%#x" % a for a in hits[:4]))))
+    if bad:
+        raise ResolveError("hooks: %d site(s) of the table do not resolve exactly once, so the build stops (a hook is never "
+                           "placed by guess):\n%s\nThe signature is the code the hook expects; this game's code differs there. "
+                           "A mod's ExeFS patch over that code does this too: turn it off and build again. Otherwise the "
+                           "table needs the site found again (docs/hooks.md)" % (len(bad), "\n".join(bad)))
+    return out
+
+
+def code_of(img, module="main"):
+    """(bytes of the module's code, its first address) of an nx2/image.py EdenImage, as the lift reads it: after the mods'
+    ExeFS patches"""
+    import nx_image
+    lo, hi = next((lo, hi) for lo, hi, name in img.code if name == module)
+    start = lo - nx_image.MAIN_BASE
+    return bytes(img.mem[start:start + (hi - lo)]), lo
+
+
+# ---- placement and emission -------------------------------------------------------------------------------------------
+def line(s):
+    """The C of a site's hook: its flag byte tested, its callback called with the context"""
+    i = s.ident
+    return ("    { extern volatile uint8_t hos_site_on_%s; extern A64Fn volatile hos_site_fn_%s; "
+            "if (hos_site_on_%s) hos_site_fn_%s(c); }   /* (nx2/hooks.py: site %s) */" % (i, i, i, i, s.name))
+
+
+def successors(body, jt, pc):
+    """Where control goes from the instruction at pc, inside the function (body: a64_lift's {pc: (kind, word)})"""
+    k = body[pc][0]
+    kind = k[0]
+    if kind == "b":
+        nxt = [k[1]]
+    elif kind in ("bcond", "cbz", "tbz"):
+        nxt = [pc + 4, k[1]]
+    elif kind == "br":
+        nxt = list(jt.get(pc, ()))
+    elif kind in ("ret", "trap"):
+        nxt = []
+    else:   # (op, bl, blr, svc and the rest come back to the next instruction)
+        nxt = [pc + 4]
+    return [t for t in nxt if t in body]
+
+
+def in_loop(body, jt, pc):
+    """Whether pc can be reached again from itself inside the function: a hook there runs once per time round"""
+    seen, todo = set(), successors(body, jt, pc)
+    while todo:
+        t = todo.pop()
+        if t == pc:
+            return True
+        if t not in seen:
+            seen.add(t)
+            todo.extend(successors(body, jt, t))
+    return False
+
+
+def place(sites, lifter, found, log=print):
+    """Each resolved site checked against the lift and its hook recorded for the emit: Lifter.after (after an instruction)
+    or Lifter.site_entry (a function's entry). found: resolve()'s. ResolveError naming each site that does not fit"""
+    table = getattr(lifter, "site_entry", None)
+    if table is None:
+        table = lifter.site_entry = {}
+    bad, lines = [], []
+    for s in sites:
+        if s.kind != "code":
+            continue
+        entry = found[s.name] - s.signature_offset
+        name = "f_%08x" % entry
+        if entry not in lifter.funcs:
+            bad.append("  %s: its signature puts the function at %#x, where the lift found none" % (s.name, entry))
+            continue
+        if name != s.function:
+            bad.append("  %s: its signature finds %s, the table names %s" % (s.name, name, s.function))
+            continue
+        body = lifter.funcs[entry][0]
+        if s.at == "entry":
+            table[entry] = (table[entry] + "\n" if entry in table else "") + line(s)
+            lines.append("hooks: %s at %s's entry" % (s.name, name))
+            continue
+        pc = entry + s.offset
+        if pc not in body:
+            bad.append("  %s: %s+%#x is not an instruction of the function" % (s.name, name, s.offset))
+            continue
+        if body[pc][0][0] != "op":
+            bad.append("  %s: %s+%#x is a %s, not a plain instruction: the hook goes after one (docs/hooks.md)" % (
+                s.name, name, s.offset, body[pc][0][0]))
+            continue
+        lifter.after[pc] = (lifter.after[pc] + "\n" if pc in lifter.after else "") + line(s)
+        shared = sum(1 for e, (b, _) in lifter.funcs.items() if e != entry and pc in b)
+        loop = in_loop(body, getattr(lifter, "jt", {}), pc)
+        lines.append("hooks: %s after %s+%#x%s%s" % (
+            s.name, name, s.offset, " (in a loop: it runs each time round, measure it)" if loop else "",
+            " (code %d other function(s) share: hooked there too)" % shared if shared else ""))
+    if bad:
+        raise ResolveError("hooks: %d site(s) do not fit the lift:\n%s" % (len(bad), "\n".join(bad)))
+    for x in lines:
+        log(x)
+    return len(lines)
+
+
+def host_sites(path=SITES_DEF):
+    """{ident: name} of the sites the host gives a flag and a slot (host/game/sites.def's HOS_SITE lines)"""
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return {i: n for i, n in re.findall(r'^HOS_SITE(?:_ENGINE)?\((\w+),\s*"([^"]+)"', f.read(), re.M)}
+
+
+def apply(lifter, img, build_id, game=GAME, host_def=SITES_DEF, log=print):
+    """(nx2/lift.py, the standalone lift, after discovery) The build's table read, resolved and placed. Returns how many
+    hooks were placed; 0, and nothing changed, with no table or no sites"""
+    try:
+        sites = load(build_id, game)
+    except TableError as e:
+        raise ResolveError("hooks: %s" % e) from None
+    if not sites:
+        log("hooks: %s" % ("no site table for build %s" % build_id if sites is None else "the site table has no sites"))
+        return 0
+    slots = host_sites(host_def)
+    missing = [s.name for s in sites if slots.get(s.ident) != s.name]
+    if missing:
+        raise ResolveError("hooks: host/game/sites.def has no HOS_SITE line for %s: the game would not link"
+                           % ", ".join(missing))
+    later = [s.name for s in sites if s.kind == "vslot"]
+    if later:
+        raise ResolveError("hooks: %s: vslot sites are part of the format but not implemented yet (the Modding API plan's "
+                           "S3, M3's trampolines): take them out of the table for now" % ", ".join(later))
+    by_module = {}
+    for s in sites:
+        by_module.setdefault(s.module, []).append(s)
+    found = {}
+    for module, group in sorted(by_module.items()):
+        code, base = code_of(img, module)
+        found.update(resolve(group, code, base))
+    return place(sites, lifter, found, log)
+
+
+_installed = False
+
+
+def install():
+    """Wrap the lifter's emit: a function with an entry site starts with its hook, after the head and before anything of the
+    function's own (its locals, a goto to its entry). Once, at nx2/lift.py's module level, so the emit's new processes wrap it
+    the same way (nx2/chunks.py _identities); Lifter.site_entry is one of the tables sent to them (chunks.EMIT_TABLES). A
+    function with no entry site is written as before, byte for byte"""
+    global _installed
+    if _installed:
+        return
+    _installed = True
+    import a64_lift
+    base_emit_function = a64_lift.Lifter.emit_function
+
+    def emit_function(self, e, texts):
+        text, refs = base_emit_function(self, e, texts)
+        hook = (getattr(self, "site_entry", None) or {}).get(e)
+        if hook is None:
+            return text, refs
+        return splice_entry(text, e, hook), refs
+
+    a64_lift.Lifter.emit_function = emit_function
+
+
+def splice_entry(text, e, hook):
+    """text (one lifted function, as the emit returns it) with hook as the first lines of f_<e>'s body"""
+    head = "void f_%08x(Ctx *__restrict A64_NOESC c) {\n" % e
+    at = text.index(head) + len(head)
+    return text[:at] + hook + "\n" + text[at:]
+
+
+def main(argv=None):
+    """python -I nx2/hooks.py [--image <work>/sa/image] [--signature "<words>"]: each site of the image's build's table found
+    in the image an earlier lift wrote (image.bin and image.json, the game's code on this PC: nothing is sent anywhere),
+    or one signature's places, without a lift. What adding a site needs (docs/hooks.md)"""
+    import argparse
+    import json
+    p = argparse.ArgumentParser(description=main.__doc__)
+    p.add_argument("--image", default=os.path.join(ROOT, "work", "sa", "image"))
+    p.add_argument("--signature", help="look for these words (8 hex digits each, ? or /mask) instead of the table's sites")
+    a = p.parse_args(argv)
+    with open(os.path.join(a.image, "image.json"), encoding="utf-8") as f:
+        meta = json.load(f)
+    main_mod = next(m for m in meta["modules"] if m["name"] == "main")
+    text = next(s for s in main_mod["segments"] if s["name"] == ".text")
+    with open(os.path.join(a.image, "image.bin"), "rb") as f:
+        f.seek(text["addr"] - meta["base"])
+        code = words_of(f.read(text["size"]))
+    if a.signature:
+        hits = find(parse_signature(a.signature), code, text["addr"], limit=32)
+        print("%d place(s)%s: %s" % (len(hits), " (or more)" if len(hits) >= 32 else "",
+                                     " ".join("%#x" % h for h in hits) or "none"))
+        return 0 if len(hits) == 1 else 1
+    sites = load(main_mod["build_id"])
+    if sites is None:
+        print("hooks: no site table for build %s" % main_mod["build_id"])
+        return 1
+    found = resolve([s for s in sites if s.kind == "code"], code, text["addr"])
+    for s in sites:
+        if s.kind == "code":
+            entry = found[s.name] - s.signature_offset
+            ok = "f_%08x" % entry == s.function
+            print("%s: %s %s%s" % (s.name, "f_%08x" % entry, "entry" if s.at == "entry" else "after +%#x" % s.offset,
+                                   "" if ok else " (the table names %s)" % s.function))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

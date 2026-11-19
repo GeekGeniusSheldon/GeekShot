@@ -1,0 +1,468 @@
+"""The hook compiler (nx2/hooks.py, docs/hooks.md), game-free:
+
+  - the site table's reader: a table that follows the format reads; each rule broken stops with the file, the site and
+    the rule (unknown keys, names, shapes, a filter off the serial thread, arguments by register and type, the signature's
+    words and masks, offsets, the format and the build); a vslot site reads (the format has it) and stops the lift;
+  - the repository's tables: each reads with its folder's build id, and every site has its flag and slot in
+    host/game/sites.def;
+  - the resolver on a made-up code blob: a signature found exactly once resolves; not found, or found twice, stops with
+    the site's name; masked bits and words are ignored, a place off the 4-byte grid is not one, and the numpy search and
+    the plain one agree;
+  - the placement against a made-up lift: a site after a plain instruction goes to Lifter.after (after what was there),
+    one at an entry to Lifter.site_entry; a branch, a function the signature does not name, an address with no function
+    stop it; a point inside a loop is reported;
+  - the emit: a function with an entry site starts with the hook, before its locals; any other function is written
+    byte for byte as without the wrapper;
+  - parity gate 1's half that needs no game: a table present with no sites places nothing and changes no table of the
+    lift, so every function is written as without it (tests/test_hooks_emit.py does the same with the kit's own emit);
+  - the lift key: a table changed lifts again, the same tables do not.
+
+python -I -B tests/test_hooks.py
+"""
+import importlib.util
+import io
+import os
+import struct
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "nx2"))
+import kit  # noqa: E402,F401  (a64-kit on the path)
+import hooks  # noqa: E402
+
+BUILD = "0123456789abcdef0123456789abcdef01234567"
+HEAD = 'format = 1\nbuild = "%s"\n' % BUILD
+SITE = '''
+[[site]]
+name = "test.step"
+doc = "A step"
+function = "f_80001000"
+at = "after"
+offset = 0x8
+signature = "d10043ff 9100?3fd f9400000/ffc003e0"
+shape = "event"
+thread = "worker"
+args = ["x19:ptr:anim", "s0:f32:time", "w9:u32"]
+'''
+
+
+def table(*sites):
+    return HEAD + "".join(sites)
+
+
+def site(**changes):
+    """SITE with keys replaced (None: the key taken out)"""
+    lines = [l for l in SITE.strip().splitlines()]
+    out = []
+    for l in lines:
+        key = l.split(" = ")[0] if " = " in l else None
+        if key in changes:
+            if changes[key] is not None:
+                out.append("%s = %s" % (key, changes.pop(key)))
+            else:
+                changes.pop(key)
+        else:
+            out.append(l)
+    out += ["%s = %s" % kv for kv in changes.items() if kv[1] is not None]
+    return "\n" + "\n".join(out) + "\n"
+
+
+class Reader(unittest.TestCase):
+    def bad(self, text, *words):
+        with self.assertRaises(hooks.TableError) as e:
+            hooks.parse_table(text, "game/x/sites.toml", BUILD)
+        for w in words:
+            self.assertIn(w, str(e.exception))
+        self.assertIn("game/x/sites.toml", str(e.exception))
+        return str(e.exception)
+
+    def test_a_table_reads(self):
+        sites = hooks.parse_table(table(SITE, site(name='"test.other"', at='"entry"', offset=None, shape='"filter"',
+                                                   thread='"serial"', returns='"u32"')), "t", BUILD)
+        self.assertEqual([s.name for s in sites], ["test.step", "test.other"])
+        s, e = sites
+        self.assertEqual((s.kind, s.function, s.at, s.offset, s.signature_offset, s.module), ("code", "f_80001000", "after", 8, 0, "main"))
+        self.assertEqual(s.signature, ((0xd10043ff, 0xffffffff), (0x910003fd, 0xffff0fff), (0xf9400000, 0xffc003e0)))
+        self.assertEqual(s.args, ("x19:ptr:anim", "s0:f32:time", "w9:u32"))
+        self.assertEqual(s.ident, "test_step")
+        self.assertEqual((e.at, e.offset, e.returns), ("entry", 0, "u32"))
+        self.assertEqual(hooks.format_signature(s.signature), "d10043ff 9100?3fd f9400000/ffc003e0")
+
+    def test_an_empty_table_reads(self):
+        self.assertEqual(hooks.parse_table(HEAD, "t", BUILD), [])
+        self.assertEqual(hooks.parse_table(HEAD, "t", BUILD.upper()), [])   # (the folder's name in capitals is the same build)
+
+    def test_the_table_itself(self):
+        self.bad("format = 1\nbuild = ", "not TOML")
+        self.bad(HEAD.replace("format = 1", "format = 2"), "format = 1")
+        self.bad(HEAD.replace(BUILD, "e0f3ccfa"), "build")
+        self.bad(HEAD.replace(BUILD, "e" + BUILD[1:]), "the folder's is")
+        self.bad(HEAD + "sites = []\n", "unknown key", "sites")
+        self.bad(HEAD + "site = 1\n", "[[site]]")
+
+    def test_each_rule_of_a_site(self):
+        cases = [
+            (site(nme='"x"'), "unknown key", "nme"),
+            (site(name='"Text.step"'), "name"),
+            (site(name='"text..step"'), "name"),
+            (site(name='"text.step-2"'), "name"),
+            (site(doc='""'), "doc"),
+            (site(doc=None), "doc"),
+            (site(kind='"vtable"'), "kind"),
+            (site(shape='"hook"'), "shape"),
+            (site(thread='"main"'), "thread"),
+            (site(shape='"filter"'), "serial"),
+            (site(args='["x31:ptr"]'), "no register x31"),
+            (site(args='["x19:f32"]'), "a x register holds"),
+            (site(args='["s0:u32"]'), "a s register holds"),
+            (site(args='["q0:f32"]'), "not an argument"),
+            (site(args='"x0:ptr"'), "args is a list"),
+            (site(args='["x0:ptr:a", "x1:ptr:a"]'), "share a name"),
+            (site(returns='"string"'), "returns"),
+            (site(module='"sdk"'), "module"),
+            (site(function=None), "function"),
+            (site(function='"f_80b1e14"'), "function"),
+            (site(function='"0x80b1e140"'), "function"),
+            (site(at='"before"'), "at"),
+            (site(at='"entry"'), "offset is for"),
+            (site(offset=None), "offset"),
+            (site(offset="6"), "multiple of 4"),
+            (site(offset="-4"), "offset"),
+            (site(signature_offset="2"), "signature_offset"),
+            (site(signature=None), "signature"),
+            (site(signature='"d10043ff 9100"'), "signature", "not a word"),
+            (site(signature='"d10043fg"'), "signature", "not a word"),
+            (site(signature='"????????"'), "unmasked"),
+            (site(signature='"d10043ff 00000003/00000001"'), "bits its mask"),
+            (site(signature='"%s"' % " ".join(["d10043ff"] * 17)), "at most"),
+        ]
+        for text, *words in cases:
+            with self.subTest(text=text):
+                message = self.bad(table(text), *words)
+                self.assertIn("site ", message)
+
+    def test_names_are_one_each(self):
+        self.bad(table(SITE, SITE), "test.step", "taken")
+        self.bad(table(SITE, site(name='"test.step"', offset="0xc")), "taken")
+
+    def test_a_vslot_site_reads_and_is_not_placed_yet(self):
+        vslot = '\n[[site]]\nname = "actor.update"\nkind = "vslot"\ndoc = "An actor\'s update"\nvtable = 0x84000000\nslot = 5\n' \
+                'shape = "event"\nthread = "worker"\nargs = ["x0:ptr:actor"]\n'
+        (s,) = hooks.parse_table(table(vslot), "t", BUILD)
+        self.assertEqual((s.kind, s.vtable, s.slot, s.signature), ("vslot", 0x84000000, 5, None))
+        self.bad(table(vslot.replace('"event"', '"filter"').replace('"worker"', '"serial"')), "vslot")
+        self.bad(table(vslot.replace("slot = 5", "slot = -1")), "slot")
+        self.bad(table(vslot.replace("vtable = 0x84000000", "vtable = 0x84000004")), "vtable")
+        self.bad(table(vslot.replace("slot = 5", "slot = 5\nsignature = \"d10043ff\"")), "unknown key", "signature")
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, BUILD))
+            Path(d, BUILD, "sites.toml").write_text(table(vslot), encoding="utf-8")
+            sites_def = Path(d, "sites.def")
+            sites_def.write_text('HOS_SITE(actor_update, "actor.update")\n', encoding="utf-8")
+            with self.assertRaises(hooks.ResolveError) as e:
+                hooks.apply(FakeLifter({}), None, BUILD, game=d, host_def=str(sites_def), log=lambda *_: None)
+            self.assertIn("actor.update", str(e.exception))
+            self.assertIn("not implemented", str(e.exception))
+
+
+class RepositoryTables(unittest.TestCase):
+    def test_every_table_reads_and_has_its_host_slots(self):
+        slots = hooks.host_sites()
+        self.assertTrue(os.path.isdir(hooks.GAME), "no game/ folder")
+        builds = sorted(os.listdir(hooks.GAME))
+        self.assertIn("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348", builds)
+        for b in builds:
+            with self.subTest(build=b):
+                self.assertRegex(b, hooks.BUILD.pattern)
+                sites = hooks.load(b)
+                self.assertIsNotNone(sites, "%s has no sites.toml" % b)
+                for s in sites:
+                    self.assertEqual(slots.get(s.ident), s.name, "%s: no HOS_SITE line in host/game/sites.def" % s.name)
+                    if s.kind == "code":   # (as few words as find it: docs/hooks.md, what the repository may hold)
+                        self.assertLessEqual(len(s.signature), 8, s.name)
+
+    def test_the_host_list_names_each_site_once(self):
+        text = (ROOT / "host" / "game" / "sites.def").read_text(encoding="utf-8")
+        import re
+        lines = re.findall(r'^HOS_SITE(?:_ENGINE)?\((\w+),\s*"([^"]+)"', text, re.M)
+        self.assertEqual(len(lines), len({i for i, _ in lines}))
+        for ident, name in lines:
+            self.assertRegex(name, hooks.NAME.pattern)
+            self.assertEqual(hooks.ident(name), ident)
+
+
+def blob(words):
+    return struct.pack("<%dI" % len(words), *words)
+
+
+CODE_BASE = 0x80001000
+SIG = hooks.parse_signature("d10043ff 9100?3fd f9400000/ffc003e0")
+
+
+class Resolver(unittest.TestCase):
+    def both(self, sig, code, base=CODE_BASE):
+        plain = hooks.find(sig, code, base)
+        fast = hooks.find(sig, hooks.words_of(code), base)
+        self.assertEqual(plain, fast)
+        return plain
+
+    def test_exactly_once(self):
+        code = blob([0xd503201f, 0xd10043ff, 0x910043fd, 0xf9400c08, 0xd65f03c0])
+        self.assertEqual(self.both(SIG, code), [CODE_BASE + 4])
+        s = hooks.parse_table(table(SITE), "t", BUILD)
+        self.assertEqual(hooks.resolve(s, code, CODE_BASE), {"test.step": CODE_BASE + 4})
+
+    def test_masked_bits_and_words(self):
+        code = blob([0xd10043ff, 0x9100f3fd, 0xf9400000 | 5 | (0x3f << 10), 0])   # (Rt and the offset masked, Rn kept)
+        self.assertEqual(self.both(SIG, code), [CODE_BASE])
+        code = blob([0xd10043ff, 0x9100f3fc, 0xf9400c08])   # (a bit the mask keeps differs)
+        self.assertEqual(self.both(SIG, code), [])
+        any_word = hooks.parse_signature("d10043ff ???????? d65f03c0")
+        self.assertEqual(self.both(any_word, blob([0xd10043ff, 0x12345678, 0xd65f03c0])), [CODE_BASE])
+
+    def test_not_found_or_twice_stops_naming_the_site(self):
+        s = hooks.parse_table(table(SITE), "t", BUILD)
+        for code, what in ((blob([0xd10043ff, 0x910043fd]), "not found"),   # (the blob ends before the last word)
+                           (blob([0, 0xd65f03c0]), "not found"),
+                           (blob([0xd10043ff, 0x910043fd, 0xf9400c08] * 2), "found 2 times")):
+            with self.subTest(what=what):
+                with self.assertRaises(hooks.ResolveError) as e:
+                    hooks.resolve(s, code, CODE_BASE)
+                self.assertIn("test.step: " + what, str(e.exception))
+                self.assertIsInstance(e.exception, SystemExit)
+
+    def test_only_the_4_byte_grid(self):
+        sig = hooks.parse_signature("11223344 55667788")
+        code = b"\0\0" + blob([0x11223344, 0x55667788]) + b"\0\0"   # (the words two bytes off the grid)
+        self.assertEqual(self.both(sig, code), [])
+        self.assertEqual(self.both(sig, b"\0\0\0\0" + blob([0x11223344, 0x55667788])), [CODE_BASE + 4])
+
+    def test_many_places_are_cut_short(self):
+        sig = hooks.parse_signature("11223344")
+        self.assertEqual(len(self.both(sig, blob([0x11223344] * 20))), 8)
+        s = hooks.parse_table(table(site(signature='"11223344"')), "t", BUILD)
+        with self.assertRaises(hooks.ResolveError) as e:
+            hooks.resolve(s, blob([0x11223344] * 20), CODE_BASE)
+        self.assertIn("at least 8 times", str(e.exception))
+
+
+OP, RET = ("op",), ("ret", 30)
+
+
+class FakeLifter:
+    """What place() reads of a64_lift.Lifter: the functions' bodies ({pc: (kind, word)}), jump tables, Lifter.after"""
+
+    def __init__(self, funcs):
+        self.funcs = {e: (body, set()) for e, body in funcs.items()}
+        self.after = {}
+        self.jt = {}
+
+
+def straight(entry, n, last=RET):
+    body = {entry + 4 * i: (OP, 0) for i in range(n - 1)}
+    body[entry + 4 * (n - 1)] = (last, 0)
+    return body
+
+
+class Placement(unittest.TestCase):
+    def sites(self, *texts):
+        return hooks.parse_table(table(*texts), "t", BUILD)
+
+    def test_after_an_instruction_and_at_an_entry(self):
+        f = 0x80001000
+        L = FakeLifter({f: straight(f, 6)})
+        L.after[f + 8] = "/* widescreen */"
+        sites = self.sites(SITE, site(name='"test.enter"', at='"entry"', offset=None))
+        log = []
+        n = hooks.place(sites, L, {"test.step": f, "test.enter": f}, log=log.append)
+        self.assertEqual(n, 2)
+        self.assertEqual(L.after[f + 8], "/* widescreen */\n" + hooks.line(sites[0]))   # (what was there first, the hook after)
+        self.assertEqual(L.site_entry, {f: hooks.line(sites[1])})
+        self.assertEqual(log, ["hooks: test.step after f_80001000+0x8", "hooks: test.enter at f_80001000's entry"])
+        self.assertIn("if (hos_site_on_test_step) hos_site_fn_test_step(c);", hooks.line(sites[0]))
+        self.assertIn("extern volatile uint8_t hos_site_on_test_step; extern A64Fn volatile hos_site_fn_test_step;",
+                      hooks.line(sites[0]))
+
+    def test_the_signature_may_start_inside_the_function(self):
+        f = 0x80001000
+        L = FakeLifter({f: straight(f, 6)})
+        (s,) = self.sites(site(signature_offset="0x8", offset="0x10"))
+        hooks.place([s], L, {"test.step": f + 8}, log=lambda *_: None)
+        self.assertIn(f + 0x10, L.after)
+
+    def test_what_does_not_fit_stops(self):
+        f = 0x80001000
+        body = straight(f, 6)
+        body[f + 8] = (("cbz", f + 0x14, 9, 0, 0), 0)
+        for funcs, found, what in (
+                ({f: body}, f, "is a cbz, not a plain instruction"),
+                ({f: straight(f, 2)}, f, "is not an instruction of the function"),
+                ({f + 4: straight(f + 4, 6)}, f + 4, "finds f_80001004, the table names f_80001000"),
+                ({f: straight(f, 6)}, f + 0x40, "where the lift found none")):
+            with self.subTest(what=what):
+                with self.assertRaises(hooks.ResolveError) as e:
+                    hooks.place(self.sites(SITE), FakeLifter(funcs), {"test.step": found}, log=lambda *_: None)
+                self.assertIn("test.step: ", str(e.exception))
+                self.assertIn(what, str(e.exception))
+
+    def test_a_point_in_a_loop_is_reported(self):
+        f = 0x80001000
+        body = straight(f, 6)
+        body[f + 0xc] = (("bcond", f + 4, 1), 0)   # (b.ne back over the point at +8)
+        log = []
+        hooks.place(self.sites(SITE), FakeLifter({f: body}), {"test.step": f}, log=log.append)
+        self.assertIn("in a loop", log[0])
+        body[f + 0xc] = (("bcond", f, 1), 0)   # (back to the entry, which goes on into +8 again)
+        self.assertTrue(hooks.in_loop(body, {}, f + 8))
+        body[f + 0xc] = (("cbz", f + 0x10, 9, 0, 0), 0)   # (forward only)
+        self.assertFalse(hooks.in_loop(body, {}, f + 8))
+        body[f + 0xc] = (("br", 16), 0)   # (a jump table back to it)
+        self.assertTrue(hooks.in_loop(body, {f + 0xc: [f + 4, f + 0x10]}, f + 8))
+        body[f + 4] = (("b", f + 0x10), 0)   # (a jump over the point: the table's way back never reaches it)
+        self.assertFalse(hooks.in_loop(body, {f + 0xc: [f + 4, f + 0x10]}, f + 8))
+
+    def test_code_shared_with_another_function_is_said(self):
+        f, g = 0x80001000, 0x80002000
+        tail = straight(g, 2, last=("b", f + 4))   # (g jumps into f's code: the lift writes that code in g too)
+        tail.update({f + 4 * i: (OP, 0) for i in range(1, 5)})
+        L = FakeLifter({f: straight(f, 6), g: tail})
+        log = []
+        hooks.place(self.sites(SITE), L, {"test.step": f}, log=log.append)
+        self.assertIn("1 other function(s) share", log[0])
+
+
+LIFTED = ('void f_80001000(Ctx *__restrict A64_NOESC c) {\n'
+          '    uint64_t x19_ = c->x[19];\n'
+          '    x19_ = x19_ + 1;\n'
+          'return;\n'
+          '}\n')
+
+
+class Emit(unittest.TestCase):
+    def wrapped(self):
+        """hooks.install()'s emit_function over a stand-in for the kit's (which gives LIFTED for 0x80001000)"""
+        import a64_lift
+
+        def base(self, e, texts):
+            return LIFTED.replace("80001000", "%08x" % e), {"refs": e}
+        with mock.patch.object(a64_lift.Lifter, "emit_function", base), mock.patch.object(hooks, "_installed", False):
+            hooks.install()
+            return a64_lift.Lifter.emit_function
+
+    def test_an_entry_hook_comes_first_and_the_rest_is_as_lifted(self):
+        emit = self.wrapped()
+        L = FakeLifter({})
+        L.site_entry = {0x80001000: "    HOOK;"}
+        text, refs = emit(L, 0x80001000, None)
+        self.assertEqual(text, LIFTED.replace("{\n", "{\n    HOOK;\n", 1))   # (before the locals are loaded)
+        self.assertEqual(refs, {"refs": 0x80001000})
+        self.assertEqual(emit(L, 0x80002000, None)[0], LIFTED.replace("80001000", "80002000"))
+        self.assertEqual(hooks.splice_entry(LIFTED, 0x80001000, "    HOOK;"), LIFTED.replace("{\n", "{\n    HOOK;\n", 1))
+
+    def test_no_table_and_an_empty_table_change_nothing(self):
+        """Parity gate 1, the part with no game: no table, or a table with no sites, places nothing, adds no table to the
+        lift, and every function is written as without the wrapper"""
+        emit = self.wrapped()
+        with tempfile.TemporaryDirectory() as d:
+            for present in (False, True):
+                if present:
+                    os.makedirs(os.path.join(d, BUILD))
+                    Path(d, BUILD, "sites.toml").write_text(HEAD, encoding="utf-8")
+                f = 0x80001000
+                L = FakeLifter({f: straight(f, 4)})
+                L.after[f] = "/* fov */"
+                before = (dict(L.after), {e: (dict(b), set(l)) for e, (b, l) in L.funcs.items()})
+                log = []
+                self.assertEqual(hooks.apply(L, None, BUILD, game=d, log=log.append), 0)
+                self.assertEqual((L.after, L.funcs), before)
+                self.assertFalse(hasattr(L, "site_entry"), "an empty table made the emit's table")
+                self.assertEqual(log, ["hooks: the site table has no sites" if present else "hooks: no site table for build " + BUILD])
+                for e in (f, 0x80004000):
+                    self.assertEqual(emit(L, e, None)[0], LIFTED.replace("80001000", "%08x" % e))
+
+    def test_apply_resolves_and_places(self):
+        f = 0x80001000
+        code = blob([0xd503201f] * 2 + [0xd10043ff, 0x910043fd, 0xf9400c08, 0xd65f03c0])
+        img = type("Img", (), {})()
+        img.code = [(f, f + len(code), "main"), (0x80100000, 0x80100010, "sdk")]
+        img.mem = bytearray(code)
+        L = FakeLifter({f: straight(f, 6)})
+        import nx_image
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(nx_image, "MAIN_BASE", f):
+            os.makedirs(os.path.join(d, BUILD))
+            Path(d, BUILD, "sites.toml").write_text(table(site(signature_offset="0x8")), encoding="utf-8")
+            sites_def = Path(d, "sites.def")
+            sites_def.write_text('/* x */\nHOS_SITE_ENGINE(test_step, "test.step", fn)\n', encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(hooks.apply(L, img, BUILD, game=d, host_def=str(sites_def)), 1)
+            self.assertIn("hooks: test.step after f_80001000+0x8", out.getvalue())
+            self.assertIn("hos_site_fn_test_step(c);", L.after[f + 8])
+            sites_def.write_text("", encoding="utf-8")   # (the host has no slot for it: the game would not link)
+            with self.assertRaises(hooks.ResolveError) as e:
+                hooks.apply(FakeLifter({f: straight(f, 6)}), img, BUILD, game=d, host_def=str(sites_def), log=lambda *_: None)
+            self.assertIn("host/game/sites.def has no HOS_SITE line for test.step", str(e.exception))
+            Path(d, BUILD, "sites.toml").write_text(table(site(shape='"filter"')), encoding="utf-8")
+            with self.assertRaises(hooks.ResolveError) as e:   # (a table that does not read stops the lift as well)
+                hooks.apply(FakeLifter({}), img, BUILD, game=d, host_def=str(sites_def), log=lambda *_: None)
+            self.assertIn("serial", str(e.exception))
+
+
+class LiftKey(unittest.TestCase):
+    def test_a_table_changed_lifts_again(self):
+        spec = importlib.util.spec_from_file_location("make_game_hooks", ROOT / "nx2" / "make_game.py")
+        make_game = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(make_game)
+        with tempfile.TemporaryDirectory() as d:
+            root, exefs, work = Path(d), Path(d) / "exefs", Path(d) / "work"
+            exefs.mkdir()
+            (exefs / "main").write_bytes(b"NSO0")
+            work.mkdir()
+            tables = root / "game" / BUILD
+            tables.mkdir(parents=True)
+            clean = {k: v for k, v in os.environ.items() if not k.startswith(("A64_", "OOT_", "RX_", "SUYU_"))}
+            with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(make_game, "ROOT", str(root)), \
+                    mock.patch.object(make_game, "lift_sources", return_value=[]):
+                none = make_game.lift_key(str(exefs), str(work), {})
+                (tables / "sites.toml").write_text(HEAD, encoding="utf-8")
+                empty = make_game.lift_key(str(exefs), str(work), {})
+                self.assertNotEqual(none, empty)
+                self.assertEqual(empty, make_game.lift_key(str(exefs), str(work), {}), "the same table, another key")
+                (tables / "sites.toml").write_text(table(SITE), encoding="utf-8")
+                one = make_game.lift_key(str(exefs), str(work), {})
+                self.assertNotEqual(one, empty, "a site added, the same key")
+                (tables / "sites.toml").write_text(table(site(offset="0xc")), encoding="utf-8")
+                self.assertNotEqual(make_game.lift_key(str(exefs), str(work), {}), one, "a site changed, the same key")
+                (tables / "sites.toml").write_text(table(SITE), encoding="utf-8")
+                self.assertEqual(make_game.lift_key(str(exefs), str(work), {}), one)
+        source = (ROOT / "nx2" / "hooks.py").read_text(encoding="utf-8")
+        self.assertTrue("os.environ" not in source and "getenv" not in source,
+                        "nx2/hooks.py reads the environment: the lift key would have to hold it")
+
+
+class Wiring(unittest.TestCase):
+    def test_the_lift_places_them_and_the_packages_carry_the_tables(self):
+        import ast
+        import chunks
+        lift = (ROOT / "nx2" / "lift.py").read_text(encoding="utf-8")
+        top = [ast.unparse(n) for n in ast.parse(lift).body if isinstance(n, ast.Expr)]
+        self.assertIn("hooks.install()", top)   # (at module level: the emit's new processes run it too)
+        main = lift[lift.index("def main("):]
+        self.assertIn("hooks.apply(L, img, ", main)
+        self.assertLess(main.index("discover.discover(L"), main.index("hooks.apply(L, img, "), "placed once the functions are known")
+        self.assertLess(main.index("hooks.apply(L, img, "), main.index("local_regs.keep_spliced(L)"),
+                        "placed before the locals are decided: a hook after an instruction keeps its function in the context")
+        self.assertIn("site_entry", chunks.EMIT_TABLES)
+        self.assertIn("hooks.tables_hash(", (ROOT / "nx2" / "make_game.py").read_text(encoding="utf-8"))
+        self.assertIn('tracked("game", ', (ROOT / "scripts" / "builder_package.py").read_text(encoding="utf-8"))
+        self.assertRegex((ROOT / "scripts" / "linux" / "appimage.sh").read_text(encoding="utf-8"), r"\ncp -a nx2 game host ")
+        self.assertIn('os.path.join(HOST, "game")', (ROOT / "nx2" / "build.py").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
