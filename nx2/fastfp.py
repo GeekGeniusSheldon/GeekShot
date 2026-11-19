@@ -6,7 +6,9 @@ exact copy (the lifted code as before) as the fallback. The rules and the header
 
 third_party/a64-kit stays as it was imported (CONTRIBUTING.md: a change goes outside it), so this module:
   - replaces a64_lift.Lifter.emit_function with emit_function below: a copy of the kit's, with the lines that gather a run of
-    joinable instructions and emit it through ff_region added, each tagged "# (fastfp)". The copy was taken from
+    joinable instructions and emit it through ff_region added, each tagged "# (fastfp)", and the lines that emit
+    nx2/hooks.py's sites before an instruction, in place of one and before a conditional branch, each tagged "# (hooks)"
+    (an instruction with such a site joins no run). The copy was taken from
     third_party/a64-kit/lift/a64_lift.py at a64-kit's tree-sha256 6164061e (KIT_TREE) (its PROVENANCE.md).
     tests/test_fastfp_override.py checks that the copy without its tagged lines is the kit's method, and that the kit's tree
     is still that one: an a64-kit refresh fails it until this copy follows;
@@ -618,6 +620,10 @@ def emit_function(self, e, texts):
     # (guest stores may join a run (A64_FASTFP_STORES), but not in a function the game's patches edit: ff_patched)  # (fastfp)
     stores = ff and ff_stores() and not ff_patched(e, body, pcs)  # (fastfp)
     run = []  # (fastfp)
+    # (nx2/hooks.py's sites before an instruction, in place of one, before a conditional branch: their C, by address)  # (hooks)
+    site_before = getattr(self, "site_before", None) or {}  # (hooks)
+    site_replace = getattr(self, "site_replace", None) or {}  # (hooks)
+    site_branch = getattr(self, "site_branch", None) or {}  # (hooks)
     def flush():  # (fastfp)
         if run:  # (fastfp)
             text, k, n = ff_regions(run, least, stores)  # (fastfp)
@@ -637,6 +643,8 @@ def emit_function(self, e, texts):
             t, f = texts[(w, pc) if pc_relative(w) else w]  # (fastfp)
             if not f & (a64emit.UNHANDLED | a64emit.TERMINATOR):  # (fastfp)
                 joins = ff_joins(t, dead.get(pc, 0), stores)  # (fastfp)
+        if pc in site_before or pc in site_replace or pc in site_branch:  # (hooks)
+            joins = False  # (hooks)
         if not joins:  # (fastfp)
             flush()  # (fastfp)
         mark = len(out)  # (fastfp)
@@ -644,6 +652,13 @@ def emit_function(self, e, texts):
             out.append("L_%08x:;" % pc)
         if self.comments:
             out.append("/* %08x: %08x */" % (pc, w))
+        if pc in site_before:  # (hooks)
+            out.append(site_before[pc])  # (hooks)
+        if pc in site_branch and kind in ("bcond", "cbz", "tbz"):  # (hooks)
+            out.append(site_branch[pc].replace("{goto}", self.transfer(pc, k[1], labels, body)))  # (hooks)
+        replaced = pc in site_replace and kind == "op"  # (hooks)
+        if replaced:  # (hooks)
+            out.append(site_replace[pc])  # (hooks)
         nxt = pc + 4
         falls = True
         if kind == "op":
@@ -733,6 +748,8 @@ def emit_function(self, e, texts):
             out.append("recomp_barrier();")
         elif kind == "ic":
             out.append("/* ic ivau: no self-modifying code */")
+        if replaced:  # (hooks)
+            out.append("    } }")  # (hooks)
         if joins:  # (fastfp)
             run.extend((pc, t) for t in out[mark:])  # (fastfp)
             del out[mark:]  # (fastfp)

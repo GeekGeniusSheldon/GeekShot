@@ -3,6 +3,10 @@
 
      HOS_SITE(<ident>, "<name>")                   a named site nothing in the engine subscribes to: off until hos_site_set()
      HOS_SITE_ENGINE(<ident>, "<name>", <fn>)      a site the engine's own feature uses: on from the start, calling fn
+                                                   (int fn(Ctx *A64_NOESC c): its answer read by can_return and branch sites)
+     HOS_VALUE(<ident>, "<name>", <type>, <sym>)   a value a data rule reads (rule sites' `value`): the C variable sym,
+                                                   volatile, defined by the feature that owns it; hos_value_set writes it
+     HOS_TABLE(<ident>, "<name>", <sym>)           a table a data rule reads: const void *volatile sym; hos_table_publish
 
    <ident> is the site's name with each dot an underscore (nx2/hooks.py ident()); the lifted code names hos_site_on_<ident> and
    hos_site_fn_<ident>, so a site in a table with no line here would not link: the lift stops first, naming it

@@ -186,6 +186,40 @@ class HooksEmitTests(unittest.TestCase):
                 self.assertEqual(function_text(hooked, e), function_text(plain, e), "f_%08x changed" % e)
 
 
+    def test_the_forms_inside_a_function(self):
+        """before, replace and branch, by nx2/fastfp.py's copy of the kit's emit (the one nx2/lift.py installs)"""
+        import fastfp
+        with mock.patch.dict(os.environ, {"A64_LOCAL_REGS": "4"}), \
+                mock.patch.object(a64_lift.Lifter, "emit_function", fastfp.emit_function), \
+                mock.patch.object(hooks, "_installed", False):
+            hooks.install()
+            plain, L0 = write(self.folder("forms-plain"))
+            starts = sorted(L0.funcs)
+            f = starts[4]   # (function 4: add, ldr, str, fadd, subs, b.ne back to the subs, bl, ret)
+            sites = hooks.parse_table(
+                'format = 1\nbuild = "%s"\n' % BUILD + "".join(
+                    '[[site]]\nname = "test.%s"\ndoc = "d"\nfunction = "f_%08x"\nat = "%s"\noffset = %d\n'
+                    'signature = "d503201f"\nshape = "event"\nthread = "worker"\n' % (n, f, at, off)
+                    for n, at, off in (("before", "before", 8), ("replace", "replace", 4), ("branch", "branch", 20))),
+                "t", BUILD)
+            hooked, L1 = write(self.folder("forms-hooked"),
+                               lambda L: hooks.place(sites, L, {s.name: f for s in sites}, log=lambda *_: None))
+        self.assertIn(f, L1.no_local)
+        text = function_text(hooked, f)
+        before, replace, branch = (hooks.line(s) for s in sites)
+        i = text.index(replace)
+        self.assertTrue(text[i + len(replace):].lstrip("\n").startswith("    c->x[2]=recomp_load64("),
+                        "the replaced load is the else of the site's if")
+        self.assertIn("    } }\n" + before, text[i:], "the replace's else is closed, and the before site follows: before the str")
+        self.assertTrue(text[text.index(before) + len(before):].lstrip("\n").startswith("    recomp_store64("),
+                        "the before site is not right before the str")
+        taken = branch.replace(hooks.GOTO, "goto L_%08x;" % (f + 16))
+        self.assertIn(taken + "\nif (", text, "the branch site does not take the b.ne's own target, before its test")
+        for e in starts:
+            if e != f:
+                self.assertEqual(function_text(hooked, e), function_text(plain, e), "f_%08x changed" % e)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--cxx")

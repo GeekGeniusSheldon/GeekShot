@@ -261,6 +261,7 @@ class FakeLifter:
         self.funcs = {e: (body, set()) for e, body in funcs.items()}
         self.after = {}
         self.jt = {}
+        self.no_local = set()
 
 
 def straight(entry, n, last=RET):
@@ -285,7 +286,7 @@ class Placement(unittest.TestCase):
         self.assertEqual(L.site_entry, {f: hooks.line(sites[1])})
         self.assertEqual(log, ["hooks: test.step after f_80001000+0x8", "hooks: test.enter at f_80001000's entry"])
         self.assertIn("if (hos_site_on_test_step) hos_site_fn_test_step(c);", hooks.line(sites[0]))
-        self.assertIn("extern volatile uint8_t hos_site_on_test_step; extern A64Fn volatile hos_site_fn_test_step;",
+        self.assertIn("extern volatile uint8_t hos_site_on_test_step; extern int (*volatile hos_site_fn_test_step)(Ctx *A64_NOESC);",
                       hooks.line(sites[0]))
 
     def test_the_signature_may_start_inside_the_function(self):
@@ -462,6 +463,156 @@ class Wiring(unittest.TestCase):
         self.assertIn('tracked("game", ', (ROOT / "scripts" / "builder_package.py").read_text(encoding="utf-8"))
         self.assertRegex((ROOT / "scripts" / "linux" / "appimage.sh").read_text(encoding="utf-8"), r"\ncp -a nx2 game host ")
         self.assertIn('os.path.join(HOST, "game")', (ROOT / "nx2" / "build.py").read_text(encoding="utf-8"))
+
+
+class Forms(unittest.TestCase):
+    """The forms beyond entry and after, can_return, and the inline data rules: read, placed, emitted"""
+    VALUES = {"frame.seconds": ("frame_seconds", "uint32_t", "hos_frame_seconds_bits"),
+              "frame.probe": ("frame_probe", "uint64_t", "hos_step_probe")}
+
+    def sites(self, *texts):
+        return hooks.parse_table(table(*texts), "t", BUILD)
+
+    def bad(self, text, *words):
+        with self.assertRaises(hooks.TableError) as e:
+            hooks.parse_table(table(text), "t", BUILD)
+        for w in words:
+            self.assertIn(w, str(e.exception))
+
+    def test_the_reader(self):
+        for at in ("before", "replace", "branch"):
+            (s,) = self.sites(site(at='"%s"' % at))
+            self.assertEqual((s.at, s.offset), (at, 8))
+        (s,) = self.sites(site(at='"return"', offset=None))
+        self.assertEqual((s.at, s.offset), ("return", 0))
+        (s,) = self.sites(site(at='"entry"', offset=None, can_return="true"))
+        self.assertTrue(s.can_return)
+        self.bad(site(at='"return"'), "offset is for")
+        self.bad(site(at='"exit"'), "at")
+        self.bad(site(can_return="true"), "can_return is for")
+        self.bad(site(at='"entry"', offset=None, can_return='"yes"'), "true or false")
+        rule = dict(rule='"mul_f32"', value='"frame.seconds"', shape='"data"', args='["s8:f32:out", "s1:f32:in"]')
+        (s,) = self.sites(site(**rule))
+        self.assertEqual((s.rule, s.value), ("mul_f32", "frame.seconds"))
+        self.bad(site(**dict(rule, rule='"add_f32"')), "rule")
+        self.bad(site(**dict(rule, shape='"event"')), "data rule")
+        self.bad(site(**dict(rule, at='"replace"')), "inlined at")
+        self.bad(site(**dict(rule, value=None)), "value")
+        self.bad(site(**dict(rule, args='["s8:f32:out"]')), "argument named in")
+        self.bad(site(**dict(rule, args='["s8:f32:out", "x1:u64:in"]')), "argument named in")
+        self.bad(site(value='"frame.seconds"'), "value is for a rule")
+
+    def test_each_form_goes_to_its_table(self):
+        f = 0x80001000
+        body = straight(f, 8)
+        body[f + 0xc] = (("cbz", f + 0x18, 9, 0, 0), 0)
+        sites = self.sites(site(name='"t.before"', at='"before"', offset="0xc"),
+                           site(name='"t.replace"', at='"replace"', offset="0x10"),
+                           site(name='"t.branch"', at='"branch"', offset="0xc"),
+                           site(name='"t.ret"', at='"return"', offset=None),
+                           site(name='"t.enter"', at='"entry"', offset=None, can_return="true"),
+                           site(name='"t.rule"', at='"after"', offset="0x14", rule='"mul_f32"', value='"frame.seconds"',
+                                shape='"data"', args='["s8:f32:out", "s1:f32:in"]'),
+                           site(name='"t.note"', at='"return"', offset=None, rule='"note_u64"', value='"frame.probe"',
+                                shape='"data"', args='["x19:ptr:what"]'))
+        L = FakeLifter({f: body})
+        found = {s.name: f for s in sites}
+        self.assertEqual(hooks.place(sites, L, found, log=lambda *_: None, values=self.VALUES), 7)
+        by = {s.name: s for s in sites}
+        self.assertEqual(L.site_before, {f + 0xc: hooks.line(by["t.before"])})
+        self.assertEqual(L.site_replace, {f + 0x10: hooks.line(by["t.replace"])})
+        self.assertEqual(L.site_branch, {f + 0xc: hooks.line(by["t.branch"])})
+        self.assertEqual(L.site_entry, {f: hooks.line(by["t.enter"])})
+        self.assertEqual(L.site_return, {f: hooks.line(by["t.ret"]) + "\n" + hooks.line(by["t.note"], self.VALUES)})
+        self.assertEqual(L.after, {f + 0x14: hooks.line(by["t.rule"], self.VALUES)})
+        self.assertEqual(L.no_local, {f}, "a site inside the function keeps its registers in the context")
+        L2 = FakeLifter({f: straight(f, 8)})
+        hooks.place([by["t.ret"], by["t.enter"]], L2, found, log=lambda *_: None)
+        self.assertEqual(L2.no_local, set(), "entry and return sites leave the function its locals")
+
+    def test_the_c_of_each_form(self):
+        by = {s.name: s for s in self.sites(
+            site(name='"t.enter"', at='"entry"', offset=None, can_return="true"), site(name='"t.branch"', at='"branch"'),
+            site(name='"t.replace"', at='"replace"'), site(name='"t.plain"', at='"before"'),
+            site(name='"t.rule"', rule='"mul_f32"', value='"frame.seconds"', shape='"data"', args='["s8:f32:out", "s1:f32:in"]'),
+            site(name='"t.note"', at='"return"', offset=None, rule='"note_u64"', value='"frame.probe"', shape='"data"',
+                 args='["x19:ptr:what"]'))}
+        decl = "extern int (*volatile hos_site_fn_t_%s)(Ctx *A64_NOESC);"
+        self.assertIn("if (hos_site_on_t_enter && hos_site_fn_t_enter(c)) return; }", hooks.line(by["t.enter"]))
+        self.assertIn("if (hos_site_on_t_branch && hos_site_fn_t_branch(c)) { %s } }" % hooks.GOTO, hooks.line(by["t.branch"]))
+        self.assertIn("if (hos_site_on_t_replace) hos_site_fn_t_replace(c); else {", hooks.line(by["t.replace"]))
+        self.assertIn("if (hos_site_on_t_plain) hos_site_fn_t_plain(c); }", hooks.line(by["t.plain"]))
+        for n in ("enter", "branch", "replace", "plain"):
+            self.assertIn(decl % n, hooks.line(by["t." + n]))
+        rule = hooks.line(by["t.rule"], self.VALUES)
+        self.assertNotIn("hos_site_", rule, "an inline rule calls nothing")
+        self.assertIn("const uint32_t _k = hos_frame_seconds_bits; if (_k) {", rule)
+        self.assertIn("memcpy(&_x,&c->vreg[1][0],4)", rule)
+        self.assertIn("c->vreg[8][0] = _w; c->vreg[8][1] = 0;", rule)
+        self.assertIn("hos_step_probe = c->x[19];", hooks.line(by["t.note"], self.VALUES))
+
+    def test_what_does_not_fit_a_form(self):
+        f = 0x80001000
+        body = straight(f, 8)
+        for text, what in ((site(at='"branch"'), "is a op, not a conditional branch"),
+                           (site(at='"replace"', offset="0x1c"), "is a ret, not a plain instruction")):
+            with self.subTest(what=what), self.assertRaises(hooks.ResolveError) as e:
+                hooks.place(self.sites(text), FakeLifter({f: dict(body)}), {"test.step": f}, log=lambda *_: None)
+            self.assertIn(what, str(e.exception))
+        L = FakeLifter({f: dict(body)})
+        L.after[f + 8] = "/* fov */"
+        with self.assertRaises(hooks.ResolveError) as e:   # (C after an instruction and the instruction replaced: one or the other)
+            hooks.place(self.sites(site(at='"replace"')), L, {"test.step": f}, log=lambda *_: None)
+        self.assertIn("one or the other", str(e.exception))
+        (s,) = self.sites(site(at='"before"', offset="0x1c"))   # (before takes any instruction, a ret too)
+        L = FakeLifter({f: dict(body)})
+        hooks.place([s], L, {"test.step": f}, log=lambda *_: None)
+        self.assertIn(f + 0x1c, L.site_before)
+
+    def test_a_rule_needs_its_value_on_the_host(self):
+        f = 0x80001000
+        code = blob([0xd10043ff, 0x910043fd, 0xf9400c08, 0xd503201f])
+        img = type("Img", (), {})()
+        img.code, img.mem = [(f, f + len(code), "main")], bytearray(code)
+        import nx_image
+        rule = site(rule='"mul_f32"', value='"frame.seconds"', shape='"data"', args='["s8:f32:out", "s1:f32:in"]')
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(nx_image, "MAIN_BASE", f):
+            os.makedirs(os.path.join(d, BUILD))
+            Path(d, BUILD, "sites.toml").write_text(table(rule), encoding="utf-8")
+            sites_def = Path(d, "sites.def")
+            for text, ok in (("", False), ('HOS_VALUE(frame_seconds, "frame.seconds", uint64_t, sym)\n', False),
+                             ('HOS_VALUE(frame_seconds, "frame.seconds", uint32_t, hos_frame_seconds_bits)\n', True)):
+                sites_def.write_text(text, encoding="utf-8")
+                L = FakeLifter({f: straight(f, 4)})
+                if ok:   # (no HOS_SITE line needed: an inline rule has no flag or slot)
+                    self.assertEqual(hooks.apply(L, img, BUILD, game=d, host_def=str(sites_def), log=lambda *_: None), 1)
+                    self.assertIn("hos_frame_seconds_bits", L.after[f + 8])
+                else:
+                    with self.assertRaises(hooks.ResolveError) as e:
+                        hooks.apply(L, img, BUILD, game=d, host_def=str(sites_def), log=lambda *_: None)
+                    self.assertIn("HOS_VALUE", str(e.exception))
+
+    def test_return_wraps_the_function(self):
+        text = "/* named */\n" + LIFTED
+        out = hooks.wrap_return(text, 0x80001000, "    HOOK;")
+        self.assertTrue(out.startswith("/* named */\nvoid f_80001000(Ctx *__restrict A64_NOESC c) {\n"
+                                       "    { extern void f_180001000(Ctx *A64_NOESC); f_180001000(c); }\n    HOOK;\n}\n"))
+        self.assertTrue(out.endswith(LIFTED.replace("f_80001000(", "f_180001000(")), "the body is the lifted function, renamed")
+        self.assertEqual(out.count("void f_80001000("), 1)
+        import re
+        heads = re.findall(r"^void (f_[0-9a-f]+)\(Ctx \*__restrict A64_NOESC c\) \{$", out, re.M)
+        self.assertEqual(heads, ["f_80001000", "f_180001000"], "the tools that cut the C by function heads see both")
+        import a64_lift
+
+        def base(self, e, texts):
+            return LIFTED, set()
+        with mock.patch.object(a64_lift.Lifter, "emit_function", base), mock.patch.object(hooks, "_installed", False):
+            hooks.install()
+            L = FakeLifter({})
+            L.site_entry, L.site_return = {0x80001000: "    ENTER;"}, {0x80001000: "    LEAVE;"}
+            text, _ = a64_lift.Lifter.emit_function(L, 0x80001000, None)
+        self.assertEqual(text, hooks.wrap_return(hooks.splice_entry(LIFTED, 0x80001000, "    ENTER;"), 0x80001000, "    LEAVE;"))
+        self.assertIn("f_180001000(Ctx *__restrict A64_NOESC c) {\n    ENTER;\n", text, "the entry hook is the body's first line")
 
 
 if __name__ == "__main__":

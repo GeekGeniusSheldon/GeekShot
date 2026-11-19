@@ -43,8 +43,11 @@ That is the supported build's first site: the Insert menu's Text speed and Text 
 | `doc` | one line: what has happened, or is about to, when the site is reached | required |
 | `kind` | `code` (found by signature), or `vslot` (below) | `code` |
 | `function` | the function's name in this build, `f_` and its address | required |
-| `at` | `entry`: a wrapper of the function; `after`: inside it, after the instruction at `offset` | `entry` |
-| `offset` | bytes from the function's entry to the instruction the hook follows; `after` only, a multiple of 4 | |
+| `at` | the form: `entry`, `return`, `after`, `before`, `replace` or `branch` ([below](#forms)) | `entry` |
+| `offset` | bytes from the function's entry to the instruction of the site, a multiple of 4; `after`, `before`, `replace` and `branch` only | |
+| `can_return` | `entry` only: the callback's non-zero answer returns from the function at once | `false` |
+| `rule` | an inline data rule's template ([below](#inline-data-rules)) in place of a callback; `shape = "data"` | |
+| `value` | a rule's host value, by name (`host/game/sites.def`'s `HOS_VALUE` lines) | |
 | `signature` | the instruction words that find the site (below) | required |
 | `signature_offset` | bytes from the function's entry to the signature's first word, a multiple of 4 | 0 |
 | `shape` | `event` (tells), `filter` (may change the outcome; a serial site only) or `data` (a rule applied in C), the spec's 8.2 | required |
@@ -82,6 +85,49 @@ which instruction is there (`ldrh w9, [x19, #0x6e]`) as `nx2/oot_patches.py`'s l
 name to say where it goes. Never copy more of a function into a table than the signature needs, nor data, text, assets or
 any other bytes from your dump.
 
+### Forms
+
+| `at` | Where the hook runs | Emitted by | The function keeps |
+|---|---|---|---|
+| `entry` | first, before anything of the function; with `can_return`, `if (on && fn(c)) return;` | `Lifter.site_entry`, `hooks.install()`'s wrapper of the emit | its locals: the hook runs before they are loaded |
+| `return` | after the function returns, by any way out (each `ret`, a tail call, an indirect jump): the function is lifted as `f_1<address>` under a wrapper `f_<address>` that calls it, then the hook | `Lifter.site_return`, the same wrapper | its locals |
+| `after` | after the plain instruction at `offset` | the kit's `Lifter.after` | its registers in the context |
+| `before` | before the instruction at `offset`, of any kind, after its label: on every way into it | `Lifter.site_before`, `# (hooks)` lines of `nx2/fastfp.py`'s copy of the kit's emit | its registers in the context |
+| `replace` | in place of the plain instruction at `offset` while the site is on, the instruction itself while it is off: `if (on) fn(c); else { <the instruction> }` | `Lifter.site_replace`, the same lines | its registers in the context |
+| `branch` | before the conditional branch at `offset`: a non-zero answer takes the branch, else its own test runs | `Lifter.site_branch`, the same lines | its registers in the context |
+
+The callback is `int fn(Ctx *A64_NOESC c)` for every form; only `can_return` and `branch` read the answer. A text patch's
+usual shapes map onto these: a call first in a function is `entry`, `if (host(c)) return;` first is `entry` with
+`can_return`, C at each `return;` is `return`, a branch's condition widened (`if (host || cond) goto`) is `branch`, a
+constant or an instruction's result swapped is `replace` (or `after`, overwriting the result), C on the fall-through of a
+branch is `before` the next instruction when nothing else jumps there.
+
+### Inline data rules
+
+A data rule on a hot path should cost what the text patch did, not a call. A site with `rule` is inlined: the compiler's
+own C for that template, reading a host value, with no flag and no callback (no `HOS_SITE` line; a `HOS_VALUE` line of the
+template's type instead). Off is a value of 0: one load and a predicted branch.
+
+| `rule` | Its `args` | Value | What it does |
+|---|---|---|---|
+| `mul_f32` | `sN:f32:out`, `sM:f32:in` | `uint32_t`, a float's bits | `out = in * value` when the value is not 0 (after a divide: the divide still runs, its flags as before) |
+| `scale_f32` | `sN:f32:out` | `uint32_t`, a float's bits | `out *= value` unless the value is 0 or 1.0 |
+| `note_u64` | `xN:...:what` | `uint64_t` | `value = what`: the game tells the host something with a store, no call |
+
+A table names a template and its registers, never C: a mod's rule (later) is the same data. Templates are added to
+`RULES` in `nx2/hooks.py` with their first user.
+
+How the host fills a rule, with no lock on the game's side (`host/game/sites.h`):
+
+- a **value** is one word (`HOS_VALUE(<ident>, "<name>", <type>, <symbol>)`, the symbol the feature already owns): the host
+  stores it with one atomic store (`hos_value_set`, or the feature's own store), the hook reads it with one load and sees a
+  whole value, old or new;
+- a **table** (`HOS_TABLE(<ident>, "<name>", <symbol>)`, for rules over many keys: rewards, damage by source) is built
+  whole by the host or a mod, never written again, and published with one atomic exchange of the pointer
+  (`hos_table_publish`); a hook that loaded the old pointer finishes with the old table, which is kept until
+  `hos_tables_quiesce` frees it at a point where no game thread can be inside a hook (M3's frame phases). No template reads
+  a table yet: the first is added with its first user.
+
 ### `vslot` sites (planned)
 
 A virtual method's slot in a vtable, hooked at run time by a host thunk in the slot (the plan's S3). Its address is data
@@ -115,19 +161,15 @@ At lift time, after the lift has found the game's functions:
    one `function` names; an `after` point must be a plain instruction of it (a branch has no "after" inside the function:
    pick the instruction before it and test the branch's condition in the callback, as text speed does with the letter
    count). The host must list the site in `host/game/sites.def`, or the game would not link.
-4. **Emit**: the hook is recorded where the lifter's emit picks it up, never by matching lifted text:
-   - `at = "entry"`: `Lifter.site_entry`; `install()`'s wrapper of the emit makes it the first line of the function,
-     before the lift loads any guest register into a C local. The body is lifted and optimised as without it, locals and
-     all.
-   - `at = "after"`: the kit's own `Lifter.after`, the C written after an instruction (as the widescreen and field of view
-     hooks are). The function keeps its registers in the context (`nx2/guest_locals.py` `keep_spliced`), since the hook
-     reads and writes them there. A point inside a loop is reported in the lift's output: the hook runs each time round
-     and needs a measurement.
+4. **Emit**: the hook is recorded in the table its form says ([Forms](#forms)), where the lifter's emit picks it up, never
+   by matching lifted text. A site inside a function keeps that function's registers in the context (and of any other
+   function the same code is lifted in), since the hook reads and writes them there. A point inside a loop is reported in
+   the lift's output: the hook runs each time round and needs a measurement.
 
 The hook itself:
 
 ```c
-{ extern volatile uint8_t hos_site_on_text_letterStep; extern A64Fn volatile hos_site_fn_text_letterStep;
+{ extern volatile uint8_t hos_site_on_text_letterStep; extern int (*volatile hos_site_fn_text_letterStep)(Ctx *A64_NOESC);
   if (hos_site_on_text_letterStep) hos_site_fn_text_letterStep(c); }   /* (nx2/hooks.py: site text.letterStep) */
 ```
 
@@ -138,7 +180,8 @@ The hook itself:
 | `<site>: not found` | this game's code differs at the site: another game version, or a mod's ExeFS patch over that code | turn the mod off; for a new game version, find the site again (below) |
 | `<site>: found N times` | the signature is not specific enough in this build | add a word, or unmask a field |
 | `its signature finds f_..., the table names f_...` | the signature found a unique place, but in another function | the signature is wrong for this build |
-| `... is a cbz, not a plain instruction` | an `after` point on a branch | hook the instruction before it |
+| `... is a cbz, not a plain instruction` | the form needs another kind of instruction there | another form (`before`, `branch`), or the instruction before |
+| `... no HOS_VALUE line of the rule's type` | the host has no value for the rule, or one of another width | add the line, of the template's type |
 | `host/game/sites.def has no HOS_SITE line` | the host has no flag and slot for the site | add the line |
 | `vslot sites ... not implemented yet` | | take the site out for now |
 
@@ -163,8 +206,10 @@ The hook itself:
 ## What a site costs
 
 - **At play**: a dormant site (its flag 0) costs one byte load and a branch the CPU predicts, as a hand patch's test of
-  its switch did. A subscribed one adds an indirect call with the context. An entry site leaves the function's body as
-  lifted; an `after` site keeps its function's registers in the context, as every text patch did.
+  its switch did. A subscribed one adds an indirect call with the context. An inline rule costs its value's load and a
+  branch, and its arithmetic when on: what the text patch it replaces cost, with no call. `entry` and `return` leave the
+  function's body as lifted (a `return` site adds one call, the wrapper's, which the compiler may inline); the forms
+  inside a function keep its registers in the context, as every text patch did.
 - **At build time**: the resolver reads main's code once (63 MB) and searches it once per site with numpy, about 25 ms a
   site (measured on a Ryzen 9 7900X: the text speed site 24 ms; the whole table checked from a lift's image in 0.4 s,
   Python's start and numpy's import included). A slower PC takes a few times that. Forty sites would add about a second to a lift that takes minutes, against the
@@ -178,4 +223,6 @@ The hook itself:
   script runtime.
 - The unsafe tier (a mod's own sites, `builds` addresses, "Rebuild for mods") and the check that refuses a mod's ExeFS
   patch which stops a site resolving (M2 piece 5): today such a patch stops the build, naming the site.
+- Templates that read a table, and a way to change the control flow beyond `can_return` and `branch` (a branch not
+  taken; a jump elsewhere): added with their first users.
 - `vslot` sites.

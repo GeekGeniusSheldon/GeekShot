@@ -21,8 +21,8 @@
 extern volatile float hos_text_scale;
 void hos_oot_text_pane(Ctx *c, uint64_t anim);
 
-void hos_text_letter_step(Ctx *A64_NOESC c) {
-    if ((uint32_t)c->x[9] == 0) return;   /* (no letters: the game goes to its return, past the letters' block) */
+int hos_text_letter_step(Ctx *A64_NOESC c) {
+    if ((uint32_t)c->x[9] == 0) return 0;   /* (no letters: the game goes to its return, past the letters' block) */
     if (hos_text_scale != 1.0f) {   /* (s0: the low 32 bits of v0, the rest of the register zeroed, as the lift writes s0) */
         float t;
         uint32_t u;
@@ -33,4 +33,5 @@ void hos_text_letter_step(Ctx *A64_NOESC c) {
         c->vreg[0][1] = 0;
     }
     hos_oot_text_pane(c, c->x[19]);
+    return 0;   /* (an after site does not read the answer) */
 }

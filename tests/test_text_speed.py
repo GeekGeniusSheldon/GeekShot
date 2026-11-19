@@ -88,7 +88,6 @@ def main():
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
 #define A64_NOESC
 typedef struct { uint64_t x[32]; uint64_t vreg[32][2]; uint8_t n, z, c, v; } Ctx;
-typedef void (*A64Fn)(Ctx *A64_NOESC);
 static uint64_t pane_seen[8];   /* (the Text size calls: their x19, in order) */
 static int panes;
 static void hos_oot_text_pane(Ctx *c, uint64_t anim) { (void)c; if (panes < 8) pane_seen[panes] = anim; panes++; }
@@ -97,7 +96,7 @@ volatile float hos_text_scale = 1.0f;
 ''' + block(vi, "static float text_scale(") + "\n" + block(step, "void hos_text_letter_step(") + r'''
 /* the site's flag and slot as host/game/sites.c gives them (HOS_SITE_ENGINE: on from the start) */
 volatile uint8_t hos_site_on_text_letterStep = 1;
-A64Fn volatile hos_site_fn_text_letterStep = hos_text_letter_step;
+int (*volatile hos_site_fn_text_letterStep)(Ctx *A64_NOESC) = hos_text_letter_step;
 /* main's f_80b1e140 at the letters' block, with the text patch: the count loaded, its test, then the patch's C */
 static void old_block(Ctx *c, uint16_t letters) {
     c->x[9] = letters;

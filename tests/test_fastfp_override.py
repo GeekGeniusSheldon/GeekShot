@@ -19,7 +19,7 @@ tagged "# (fastfp)". This checks, game-free and without a compiler:
   - nx2/lift.py installs it before nx2/lift_fixes.py's wrapper, so lift_fixes and poll wrap the copy, not the other way round.
 
 It has teeth (each by hand, then restored, 2026-11-15): a line of the copy changed without the tag, the tag dropped from an
-added line, KIT_TREE one digit off, and fastfp.install() moved after lift_fixes.install() each fail it.
+added line (either tag: "# (fastfp)", or "# (hooks)" for nx2/hooks.py's sites), KIT_TREE one digit off, and fastfp.install() moved after lift_fixes.install() each fail it.
 
     python -I -B tests/test_fastfp_override.py
 """
@@ -42,6 +42,7 @@ import a64_lift  # noqa: E402
 import fastfp  # noqa: E402
 
 TAG = "# (fastfp)"
+HOOKS_TAG = "# (hooks)"   # (nx2/hooks.py's sites before, in place of and at a branch: lines of their own in the copy)
 KIT_EMIT = a64_lift.Lifter.emit_function   # (the kit's: nothing installed fastfp in this process)
 
 
@@ -67,7 +68,11 @@ def check_text():
     tagged = [l for l in copy if l.rstrip().endswith(TAG)]
     if len(tagged) < 20:
         fail("only %d lines of the copy are tagged %r: the run gathering is not where this check looks" % (len(tagged), TAG))
-    plain = [l for l in copy if not l.rstrip().endswith(TAG)]
+    hooks = [l for l in copy if l.rstrip().endswith(HOOKS_TAG)]
+    if len(hooks) < 10:
+        fail("only %d lines of the copy are tagged %r: nx2/hooks.py's sites are not emitted where this check looks"
+             % (len(hooks), HOOKS_TAG))
+    plain = [l for l in copy if not l.rstrip().endswith((TAG, HOOKS_TAG))]
     if plain != kit:
         for n, (a, b) in enumerate(zip(plain, kit)):
             if a != b:
