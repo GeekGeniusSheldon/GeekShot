@@ -126,6 +126,10 @@ HOS_SITE_ENGINE(heap_gpuAllocOther, "heap.gpuAllocOther", hos_site_gpu_alloc)
 HOS_SITE_ENGINE(heap_cpuAlloc, "heap.cpuAlloc", hos_site_heap_alloc)
 HOS_SITE_ENGINE(heap_cpuAllocOther, "heap.cpuAllocOther", hos_site_heap_alloc)
 
+/* A song's notes once a note above 60 fps: host/oot_sites.c over host/oot_high_fps.c */
+HOS_SITE_ENGINE(song_noteCue, "song.noteCue", hos_site_song_cue_played)
+HOS_SITE_ENGINE(song_noteCueOther, "song.noteCueOther", hos_site_song_cue_other)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)

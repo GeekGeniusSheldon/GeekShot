@@ -836,6 +836,36 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align"]
 
+# A song's playback after the ocarina above 60 fps (host/oot_high_fps.c hos_oot_song_cue, through host/oot_sites.c). The
+# ocarina's state machine f_8019bad0 runs f_832b2af0 in state 5 (the song just played) and f_832b2dc0 in state 6 (its other
+# melody playback): each update while the melody plays it calls f_832b7b50, whether the note flag the sound engine sets for one
+# of its runs at each of the melody's notes is set (x0 bit 0), and goes on to the next note when it is. Above 60 fps the sound
+# job runs at 60 Hz and the playback went on two or three notes at each. After each call its answer goes through the host: a
+# before site on the instruction after the call, which nothing else jumps to (no label in the lifted C).
+[[site]]
+name = "song.noteCue"
+doc = "The song just played has asked whether the note flag is set (x0, f_832b7b50's answer): the callback may clear it"
+function = "f_832b2af0"
+at = "before"
+offset = 0x194
+signature_offset = 0x188
+signature = "91008100 aa0803f6 94000000/fc000000 b94286c3 36000000/fff8001f"   # (add x0, x8, #0x20; mov x22, x8; bl *; ldr w3, [x22, #0x284]; tbz w0, #0, *)
+shape = "data"
+thread = "worker"
+args = ["x0:u64:flag"]
+
+[[site]]
+name = "song.noteCueOther"
+doc = "The ocarina's other melody playback has asked whether the note flag is set (x0): the callback may clear it"
+function = "f_832b2dc0"
+at = "before"
+offset = 0x114
+signature_offset = 0x10c
+signature = "91008100 94000000/fc000000 36000000/fff8001f b94286d4"   # (add x0, x8, #0x20; bl *; tbz w0, #0, *; ldr w20, [x22, #0x284])
+shape = "data"
+thread = "worker"
+args = ["x0:u64:flag"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

@@ -359,6 +359,20 @@ int hos_site_heap_alloc(Ctx *A64_NOESC c) {
     return 0;
 }
 
+uint64_t hos_oot_song_cue(uint32_t site, uint64_t game);   /* (host/oot_high_fps.c) */
+
+/* song.noteCue (before the instruction after f_832b2af0's call of f_832b7b50): the flag through the host, as site 0 */
+int hos_site_song_cue_played(Ctx *A64_NOESC c) {
+    c->x[0] = hos_oot_song_cue(0, c->x[0]);
+    return 0;
+}
+
+/* song.noteCueOther (the same after f_832b2dc0's call): site 1 */
+int hos_site_song_cue_other(Ctx *A64_NOESC c) {
+    c->x[0] = hos_oot_song_cue(1, c->x[0]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
