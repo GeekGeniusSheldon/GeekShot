@@ -449,7 +449,7 @@ uint32_t hos_frame_whole_times(uint64_t at, uint32_t amount_bits, uint32_t times
     ReleaseSRWLockExclusive(&frame_whole_lock);
     return whole;
 }
-/* (nx2/oot_patches.py patch_loop_steps, patch_loop_pose) the step of an animation entry's clock, and the time a skeleton is drawn at,
+/* (the hook sites anim.loop*, host/oot_sites.c) the step of an animation entry's clock, and the time a skeleton is drawn at,
    for a loop of one frame or less while the frames' own time is the step: whole frames, and the loop's start (host/loop_step.h,
    the frozen Zoras would twitch above a 60 cap), and at a cap of 60 while the step is not a whole frame (carry_fractions).
    Anything else, and a whole step, as the game has it. */

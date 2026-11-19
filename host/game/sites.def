@@ -139,6 +139,14 @@ HOS_SITE_ENGINE(ocarina_waitOwner, "ocarina.waitOwner", hos_site_oc_wait_none)
 HOS_SITE_ENGINE(ocarina_waitDone, "ocarina.waitDone", hos_site_oc_wait_end)
 HOS_SITE_ENGINE(ocarina_waitReset, "ocarina.waitReset", hos_site_oc_wait_end)
 
+/* A loop of one frame kept on one pose above 60 fps: host/oot_sites.c over host/nn_vi.c's hos_loop_step and hos_loop_pose */
+HOS_SITE_ENGINE(anim_loopStep, "anim.loopStep", hos_site_loop_step)
+HOS_SITE_ENGINE(anim_loopStepDone, "anim.loopStepDone", hos_site_loop_step_done)
+HOS_SITE_ENGINE(anim_loopStepOther, "anim.loopStepOther", hos_site_loop_step)
+HOS_SITE_ENGINE(anim_loopStepOtherDone, "anim.loopStepOtherDone", hos_site_loop_step_done)
+HOS_SITE_ENGINE(anim_loopPose, "anim.loopPose", hos_site_loop_pose)
+HOS_SITE_ENGINE(anim_loopPoseDone, "anim.loopPoseDone", hos_site_loop_pose_done)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)

@@ -6,9 +6,11 @@ fps), the phase moved by it each frame and the pose twitched. The game makes the
 f_802cfca0 advances the clock of each animation entry (time +4, start +16, end +20, in two places that multiply the step), and
 f_80944aa0 writes the time into the list the skeletons read, wrapped into the range kept beside it (+4, +8).
 
-This compiles the production patches (nx2/oot_patches.py patch_loop_steps, patch_loop_pose) applied to authored updates cut
-the way the lifted ones are, and host/loop_step.h's functions the patches call. The same checks run on the unpatched updates:
-they must fail there, or the test checks nothing. No game files or lifted function body are used.
+This compiles the production hook sites (anim.loop*: a before site that swaps the step or the time in, and an after site at the
+same instruction that puts the game's back, as nx2/hooks.py emits them with host/oot_sites.c's callbacks) in authored updates cut
+the way the lifted ones are, with host/loop_step.h's functions the callbacks reach; and, side by side, the text patch's lines
+they replaced (OLD_*, as main had them). The same checks run on the updates without the hooks (and with them off): they must
+fail there, or the test checks nothing. No game files or lifted function body are used.
 
 python -I -B tests/test_loop_step.py [--cc gcc]
 """
@@ -21,8 +23,8 @@ from pathlib import Path
 RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "nx2"))
-import oot_patches  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from sitecheck import site, callback, gone, hooks, slot  # noqa: E402
 
 HEADER = ROOT / "host" / "loop_step.h"
 
@@ -56,6 +58,16 @@ STORE = "    { { uint64_t _v=0; memcpy(&_v,&c->vreg[0][0],4); recomp_store32(c,(
 POSE = ('#include "a64.h"\n'
         "void f_80944aa0(Ctx *__restrict A64_NOESC c) {\n" + STORE + "}\n"
         "void f_90000001(Ctx *__restrict A64_NOESC c) {\n" + STORE + "}\n")
+LOAD8 = "memcpy(&_a,c->vreg[8],4);"
+# (the text patch's lines on main: the step through the host in the multiply's own copy of it, and the time in the store's)
+OLD_STEP = (LOAD8 + " _a=hos_loop_step(c->x[20], (uint32_t)_a, (uint32_t)recomp_load32(c,c->x[20] + 16), "
+            "(uint32_t)recomp_load32(c,c->x[20] + 20));   /* (nx2/oot_patches.py: a loop of one frame by whole frames) */\n    ")
+OLD_STORE = ("    { { uint64_t _v=0; memcpy(&_v,&c->vreg[0][0],4); _v=hos_loop_pose((uint32_t)_v, (uint32_t)recomp_load32(c,c->x[22] + 4), "
+             "(uint32_t)recomp_load32(c,c->x[22] + 8));   /* (nx2/oot_patches.py: a loop of one frame by its start) */ "
+             "recomp_store32(c,(c->x[22]+0ULL),_v); } }\n")
+SITES = (("anim.loopStep", "f_802cfca0", 0x164), ("anim.loopStepDone", "f_802cfca0", 0x164),
+         ("anim.loopStepOther", "f_802cfca0", 0x530), ("anim.loopStepOtherDone", "f_802cfca0", 0x530),
+         ("anim.loopPose", "f_80944aa0", 0x3b0), ("anim.loopPoseDone", "f_80944aa0", 0x3b0))
 CONTEXT = """#pragma once
 #include <stdint.h>
 #include <string.h>
@@ -204,15 +216,36 @@ uint32_t hos_loop_pose(uint32_t time, uint32_t start, uint32_t end) { (void)star
 '''
 
 
-def patched_updates():
-    """(the authored updates with the production patches, the sites patched): a patch the tree does not have yet leaves its update as it is"""
-    clock, loops = CLOCK, 0
-    if hasattr(oot_patches, "patch_loop_steps"):
-        clock, loops = oot_patches.patch_loop_steps(CLOCK)
-    pose, poses = POSE, 0
-    if hasattr(oot_patches, "patch_loop_pose"):
-        pose, poses = oot_patches.patch_loop_pose(POSE)
-    return clock, loops, pose, poses
+def tbz(site_text):
+    return site_text.split("\n")[0] + "\n"
+
+
+def hooked_updates(on=1):
+    """(the authored updates with the sites' hooks as the emit puts them: before and after each multiply and the pose's
+    store), each pair's callbacks and slots ahead of them; the unrelated functions as they are"""
+    by = {name: site(name, function, "before" if not name.endswith("Done") else "after", offset)
+          for name, function, offset in SITES}
+    pairs = ((SITE_1, by["anim.loopStep"], by["anim.loopStepDone"]), (SITE_2, by["anim.loopStepOther"], by["anim.loopStepOtherDone"]))
+    clock = CLOCK
+    for text, before, after in pairs:
+        mul = text[len(tbz(text)):]
+        clock = clock.replace(text, tbz(text) + hooks.line(before) + "\n" + mul + hooks.line(after) + "\n", 1)
+    pose = POSE.replace("\n" + STORE, "\n" + hooks.line(by["anim.loopPose"]) + "\n" + STORE + hooks.line(by["anim.loopPoseDone"])
+                        + "\n", 1)
+    calls = (Path(__file__).resolve().parents[1] / "host" / "oot_sites.c").read_text(encoding="utf-8")
+    saved = calls[calls.index("static _Thread_local struct { uint64_t v[2]; int swapped; } loop_saved;"):].split("\n")[0] + "\n"
+    head = ("uint32_t hos_loop_step(uint64_t at, uint32_t step, uint32_t start, uint32_t end);\n"
+            "uint32_t hos_loop_pose(uint32_t time, uint32_t start, uint32_t end);\n" + saved
+            + "".join(callback("int %s(" % fn) + "\n" for fn in ("hos_site_loop_step", "hos_site_loop_step_done",
+                                                                  "hos_site_loop_pose", "hos_site_loop_pose_done"))
+            + "".join(slot(x, on) for x in by.values()))
+    return clock.replace('#include "a64.h"\n', '#include "a64.h"\n' + head, 1), pose
+
+
+def old_updates():
+    """the authored updates with the text patch's lines in place, as main made them"""
+    clock = CLOCK.replace(SITE_1, SITE_1.replace(LOAD8, OLD_STEP, 1), 1).replace(SITE_2, SITE_2.replace(LOAD8, OLD_STEP, 1), 1)
+    return clock, POSE.replace(STORE, OLD_STORE, 1)
 
 
 def run(cc, directory, clock, pose):
@@ -232,23 +265,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc")
     args = parser.parse_args()
-    clock, loops, pose, poses = patched_updates()
+    gone("802cfca0", "80944aa0", "hos_loop_")
     with tempfile.TemporaryDirectory(prefix="loop-step-") as directory:
         directory = Path(directory)
-        fixed = run(args.cc, directory, clock, pose)
-        sys.stdout.write(fixed.stdout)
-        if fixed.returncode != 0:
-            raise SystemExit("FAIL: the patched updates do not keep a loop of one frame on one phase above a cap of 60")
-        # The negative control must compile, then fail the same behavioral checks.
-        native = run(args.cc, directory, CLOCK, POSE)
-        if native.returncode == 0 or "must stay on one phase" not in native.stdout:
-            raise SystemExit("FAIL: the unpatched updates did not fail the one-phase check")
-        print("PASS: the unpatched updates are rejected by the same checks")
-    assert loops == 2 and poses == 1, "the production patches must find both clocks and the pose store"
-    assert clock.count("hos_loop_step(c->x[20],") == 2 and pose.count("_v=hos_loop_pose(") == 1
+        for what, (clock, pose) in (("the hooks", hooked_updates()), ("the text patch", old_updates())):
+            fixed = run(args.cc, directory, clock, pose)
+            sys.stdout.write(fixed.stdout)
+            if fixed.returncode != 0:
+                raise SystemExit("FAIL: the updates with %s do not keep a loop of one frame on one phase above a cap of 60" % what)
+        # The negative controls must compile, then fail the same behavioral checks.
+        for what, (clock, pose) in (("the updates without the hooks", (CLOCK, POSE)), ("the hooks off", hooked_updates(0))):
+            native = run(args.cc, directory, clock, pose)
+            if native.returncode == 0 or "must stay on one phase" not in native.stdout:
+                raise SystemExit("FAIL: %s did not fail the one-phase check" % what)
+        print("PASS: the updates without the hooks, or with them off, are rejected by the same checks")
+    clock, pose = hooked_updates()
     assert clock.split("void f_90000000")[1] == CLOCK.split("void f_90000000")[1]  # the authored unrelated function is left alone
     assert pose.split("void f_90000001")[1] == POSE.split("void f_90000001")[1]
-    assert oot_patches.patch_loop_steps(clock) == (clock, 0) and oot_patches.patch_loop_pose(pose) == (pose, 0)
 
 
 if __name__ == "__main__":

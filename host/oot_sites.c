@@ -411,6 +411,41 @@ int hos_site_oc_wait_end(Ctx *A64_NOESC c) {
     return 0;
 }
 
+uint32_t hos_loop_step(uint64_t at, uint32_t step_bits, uint32_t start_bits, uint32_t end_bits);   /* (host/nn_vi.c) */
+uint32_t hos_loop_pose(uint32_t time_bits, uint32_t start_bits, uint32_t end_bits);
+
+/* (anim.loop*: the register a before site swapped, put back by the after site at the same instruction; the two run one right
+   after the other on the thread, with only that instruction between) */
+static _Thread_local struct { uint64_t v[2]; int swapped; } loop_saved;
+
+/* anim.loopStep and anim.loopStepOther (before the fmul of the step, s8): the host's step for the entry at x20 in its place */
+int hos_site_loop_step(Ctx *A64_NOESC c) {
+    loop_saved.v[0] = c->vreg[8][0], loop_saved.v[1] = c->vreg[8][1], loop_saved.swapped = 1;
+    c->vreg[8][0] = hos_loop_step(c->x[20], (uint32_t)c->vreg[8][0], (uint32_t)recomp_load32(c, c->x[20] + 16),
+                                  (uint32_t)recomp_load32(c, c->x[20] + 20));
+    return 0;
+}
+
+/* anim.loopStepDone and anim.loopStepOtherDone (after the fmul): the game's step back */
+int hos_site_loop_step_done(Ctx *A64_NOESC c) {
+    if (loop_saved.swapped) c->vreg[8][0] = loop_saved.v[0], c->vreg[8][1] = loop_saved.v[1], loop_saved.swapped = 0;
+    return 0;
+}
+
+/* anim.loopPose (before str s0, [x22]): the host's time for drawing in s0 (the range at +4, +8 of x22) */
+int hos_site_loop_pose(Ctx *A64_NOESC c) {
+    loop_saved.v[0] = c->vreg[0][0], loop_saved.v[1] = c->vreg[0][1], loop_saved.swapped = 1;
+    c->vreg[0][0] = hos_loop_pose((uint32_t)c->vreg[0][0], (uint32_t)recomp_load32(c, c->x[22] + 4),
+                                  (uint32_t)recomp_load32(c, c->x[22] + 8));
+    return 0;
+}
+
+/* anim.loopPoseDone (after the store): the game's s0 back */
+int hos_site_loop_pose_done(Ctx *A64_NOESC c) {
+    if (loop_saved.swapped) c->vreg[0][0] = loop_saved.v[0], c->vreg[0][1] = loop_saved.v[1], loop_saved.swapped = 0;
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
