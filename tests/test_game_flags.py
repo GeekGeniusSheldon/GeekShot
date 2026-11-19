@@ -29,7 +29,9 @@ HOS_H = r'''#pragma once
 #define HEAP 0x10000000ull
 extern unsigned char slots[0x100000], heap[0x100000];
 extern int marks;
+extern void (*range_hook)(uint64_t a, uint64_t n);   /* (the test's: called at each read, before it) */
 static inline void *hos_guest_range(uint64_t a, uint64_t n) {
+    if (range_hook) range_hook(a, n);
     if (a >= SLOTS && n <= sizeof slots && a - SLOTS <= sizeof slots - n) return slots + (a - SLOTS);
     if (a >= HEAP && n <= sizeof heap && a - HEAP <= sizeof heap - n) return heap + (a - HEAP);
     return (void *)0;

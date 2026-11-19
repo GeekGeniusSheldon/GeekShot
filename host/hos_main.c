@@ -1218,9 +1218,10 @@ static void oot_map_refresh(Ctx *c, int64_t now) {
     char map[80];
     const uint64_t mgr = game_flags_mgr();
     if (!game_flag_text(mgr, 0x1d6189dau, map, sizeof map) || !map[0]) return;   /* Sequence_CurrentBanc */
-    int loading = 0, child = 1;
-    game_flag_bool(mgr, 0xef2b60c2u, &loading);   /* Sequence_IsLoadingBanc */
-    game_flag_bool(mgr, 0xcea220d3u, &child);     /* Sequence_IsChildhood */
+    /* (a flag not found reads 0, as the game's getter this called before wrote it: not loading, the adult) */
+    int loading, child;
+    if (!game_flag_bool(mgr, 0xef2b60c2u, &loading)) loading = 0;   /* Sequence_IsLoadingBanc */
+    if (!game_flag_bool(mgr, 0xcea220d3u, &child)) child = 0;       /* Sequence_IsChildhood */
     const uint64_t events = oot_singleton(c, OOT_EVENTMGR_SLOT);
     const int flags = (events && recomp_load64(c, events + 104) ? 1 : 0) | (loading ? 2 : 0) | (child ? 4 : 0);
     int stats[5] = {-1, -1, -1, -1, -1};

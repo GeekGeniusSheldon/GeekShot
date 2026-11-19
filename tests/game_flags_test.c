@@ -14,6 +14,7 @@
 
 unsigned char slots[0x100000], heap[0x100000];
 int marks;
+void (*range_hook)(uint64_t a, uint64_t n);
 
 static void *at(uint64_t a, uint64_t n) { void *p = hos_guest_range(a, n); CHECK(p); return p; }
 static void w64(uint64_t a, uint64_t v) { memcpy(at(a, 8), &v, 8); }
@@ -33,6 +34,15 @@ static uint64_t text(const char *s) {
     const uint64_t a = alloc(64);
     memcpy(at(a, strlen(s) + 1), s, strlen(s) + 1);
     return a;
+}
+/* a slot rewritten between game_flag_slot's two reads of it: at its second read, its entry made another */
+static uint64_t torn_at;
+static int torn_reads;
+static void torn_hook(uint64_t a, uint64_t n) {
+    if (a != torn_at || n != 8 || ++torn_reads != 2) return;
+    range_hook = NULL;
+    w32(a + 4, r32(a + 4) ? 0 : 1);
+    range_hook = torn_hook;
 }
 static uint32_t H(const char *s) { return game_flag_hash(s, strlen(s)); }
 
@@ -181,6 +191,18 @@ static void read_case(void) {
     }
     CHECK(flags_seen == 4);
     CHECK(game_flag_slot(&h, GAME_FLAG_BOOL, 16, &key, &value) == -1);   /* (past the size) */
+    {   /* (a slot rewritten while it is read: the pair read again differs, so the value may be another entry's) */
+        uint32_t s = 0;
+        while (s < h.size && game_flag_slot(&h, GAME_FLAG_BOOL, s, &key, &value) != 1) s++;
+        CHECK(s < h.size);
+        const uint32_t entry = r32(h.table + s * 8ull + 4);
+        torn_at = h.table + s * 8ull, torn_reads = 0, range_hook = torn_hook;
+        CHECK(game_flag_slot(&h, GAME_FLAG_BOOL, s, &key, &value) == -1 && !key && !value);
+        range_hook = NULL;
+        CHECK(torn_reads == 2);
+        w32(h.table + s * 8ull + 4, entry);
+        CHECK(game_flag_slot(&h, GAME_FLAG_BOOL, s, &key, &value) == 1);
+    }
     w32(h.table + 15 * 8 + 4, 99);   /* (an entry past the count) */
     CHECK(game_flag_slot(&h, GAME_FLAG_BOOL, 15, &key, &value) == -1);
     const uint64_t bbox = mgr + game_flag_layout[GAME_FLAG_BOOL].at;
