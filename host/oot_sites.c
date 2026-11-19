@@ -144,6 +144,28 @@ int hos_site_life_write(Ctx *A64_NOESC c) {
     return 0;
 }
 
+void hos_oot_lift_player(Ctx *c, uint64_t actor);   /* (host/hos_main.c: Link's update, the debug tools' flight) */
+void hos_oot_flight_pose(Ctx *c, uint64_t actor, uint64_t matrix);
+void hos_oot_flight_rotation(Ctx *c, uint64_t controller, uint64_t matrix);
+
+/* player.update (before the movement update's tbnz w8, #1): the actor */
+int hos_site_player_update(Ctx *A64_NOESC c) {
+    hos_oot_lift_player(c, c->x[19]);
+    return 0;
+}
+
+/* player.pose (before +0x198, where the update's two paths meet): the actor and its pose matrix */
+int hos_site_player_pose(Ctx *A64_NOESC c) {
+    hos_oot_flight_pose(c, c->x[19], c->x[25]);
+    return 0;
+}
+
+/* player.flightRotation (before the blr): the controller and its matrix */
+int hos_site_flight_rotation(Ctx *A64_NOESC c) {
+    hos_oot_flight_rotation(c, c->x[0], c->x[1]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

@@ -288,6 +288,47 @@ shape = "data"
 thread = "worker"
 args = ["x19:ptr:actor", "x13:ptr:life", "w11:u32:old", "w12:u32:next"]
 
+# Link's update and the Debug tab's flight (host/hos_main.c hos_oot_lift_player, hos_oot_flight_pose and
+# hos_oot_flight_rotation, through host/oot_sites.c). f_82c415e0, an actor's movement update (x19 the actor), tests its flag
+# byte at +0x6a5 (tbnz w8, #1) before it moves the body: hos_oot_lift_player sees Link there (the state tap, the player
+# service, the flight's lift); its pose matrix (x25) is written at +0x198, where its two paths meet, and the flight's
+# rotation goes over it. f_806d2530 hands a controller's transform (x0, the matrix x1) to its virtual method at +0x94.
+[[site]]
+name = "player.update"
+doc = "An actor's movement update is about to test its flag byte (+0x6a5, w8) and move its body (x19 the actor)"
+function = "f_82c415e0"
+at = "before"
+offset = 0x14c
+signature_offset = 0x13c
+signature = "395a9668 910ca277 5280189c f9000bea 37080008/fff8001f"   # (ldrb w8, [x19, #0x6a5]; add x23, x19, #0x328; mov w28, #0xc4; str x10, [sp, #0x10]; tbnz w8, #1, *)
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:actor"]
+
+[[site]]
+name = "player.pose"
+doc = "An actor's pose matrix (x25) has been written by its movement update (x19 the actor)"
+function = "f_82c415e0"
+at = "before"
+offset = 0x198
+signature_offset = 0x194
+signature = "3d800b22 f9413a68 0a1c02d8"   # (str q2, [x25, #0x20]; ldr x8, [x19, #0x270]; and w24, w22, w28)
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:actor", "x25:ptr:matrix"]
+
+[[site]]
+name = "player.flightRotation"
+doc = "A controller's transform is about to go to its virtual method (x0 the controller, x1 the matrix)"
+function = "f_806d2530"
+at = "before"
+offset = 0x94
+signature_offset = 0x88
+signature = "f9412908 bd002fe1 bd003fe0 d63f0100"   # (ldr x8, [x8, #0x250]; str s1, [sp, #0x2c]; str s0, [sp, #0x3c]; blr x8)
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:controller", "x1:ptr:matrix"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

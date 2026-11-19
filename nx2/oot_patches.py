@@ -6,7 +6,7 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
-player.lifeWrite) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -64,46 +64,10 @@ def fixed_scale(t):
     return t.replace('#include "a64.h"\n', '#include "a64.h"\n' + DECL2, 1), 1
 
 LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
-MOVE_HEAD = "void f_82c415e0(Ctx *__restrict A64_NOESC c) {\n"
-MOVE_ANCHOR = ("if (((c->x[8] >> 1) & 1)) { goto L_82c41748; }\n")
-MOVE_MATRIX = "L_82c41778:;\n"
-WARP_HEAD = "void f_806d2530(Ctx *__restrict A64_NOESC c) {\n"
-WARP_ANCHOR = "{ uint64_t _t = c->x[8]; c->x[30] = 0x806d25c8ULL; A64_ICALL(c, _t); }\n"
 VIEW_HEAD = "void f_804e48c0(Ctx *__restrict A64_NOESC c) {\n"
 # (the head of the view's loop: a bare label, since nx2/poll.py puts the interrupt poll before each backward goto; with the
 # poll after the label in C lifted before that)
 VIEW_ANCHORS = ("L_804e5068:;\n", "L_804e5068:; A64_POLL(c);\n")
-
-
-def patch_movement(source):
-    start = source.find(MOVE_HEAD)
-    if start < 0:
-        return None
-    end = source.find("\n}", start)
-    if end < 0 or source[start:end].count(MOVE_ANCHOR) != 1 or source[start:end].count(MOVE_MATRIX) != 1:
-        return None
-    bypass = ("    hos_oot_lift_player(c, c->x[19]);\n"
-              + MOVE_ANCHOR)
-    body = source[start:end].replace(MOVE_ANCHOR, bypass, 1).replace(
-        MOVE_MATRIX, MOVE_MATRIX + "    hos_oot_flight_pose(c, c->x[19], c->x[25]);\n", 1)
-    source = source[:start] + body + source[end:]
-    return source.replace('#include "a64.h"\n', '#include "a64.h"\n'
-                          'extern void hos_oot_lift_player(Ctx *c, uint64_t actor);\n'
-                          'extern void hos_oot_flight_pose(Ctx *c, uint64_t actor, uint64_t matrix);\n', 1)
-
-
-def patch_flight_rotation(source):
-    start = source.find(WARP_HEAD)
-    if start < 0:
-        return None
-    end = source.find("\n}", start)
-    body = source[start:end]
-    if end < 0 or body.count(WARP_ANCHOR) != 1:
-        return None
-    body = body.replace(WARP_ANCHOR, "    hos_oot_flight_rotation(c, c->x[0], c->x[1]);\n" + WARP_ANCHOR)
-    return (source[:start] + body + source[end:]).replace(
-        '#include "a64.h"\n', '#include "a64.h"\n'
-        'extern void hos_oot_flight_rotation(Ctx *c, uint64_t controller, uint64_t matrix);\n', 1)
 
 
 def patch_view(source):
@@ -1279,16 +1243,6 @@ def patch_file(s, name, protect_hearts=False):
     if n:
         counts["fixed path's scale"] += 1
         lines.append("oot_patches: the fixed path's scale in " + name)
-    move = patch_movement(out) if protect_hearts else None
-    if move is not None:
-        out = move
-        counts["player flight"] += 1
-        lines.append("oot_patches: player flight in " + name)
-    rotation = patch_flight_rotation(out) if protect_hearts else None
-    if rotation is not None:
-        out = rotation
-        counts["player flight rotation"] += 1
-        lines.append("oot_patches: player flight rotation in " + name)
     center = patch_camera_centering(out) if protect_hearts else None
     if center is not None:
         out = center
@@ -1405,8 +1359,6 @@ def report(paths, counts, protect_hearts=False):
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0
-        done["player flight"] = 0
-        done["player flight rotation"] = 0
         done["free camera"] = 0
         done["disable camera centering"] = 0
         done["voice option check"] = 0

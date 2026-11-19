@@ -543,7 +543,8 @@ def block(text, head):
 
 def wiring(root, tap, mutation):
     main_c = (root / "host" / "hos_main.c").read_text(encoding="utf-8")
-    patches = (root / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
+    sites = (root / "host" / "oot_sites.c").read_text(encoding="utf-8")
+    table = (root / "game" / "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348" / "sites.toml").read_text(encoding="utf-8")
     control = (root / "host" / "control.c").read_text(encoding="utf-8")
     docs = (root / "docs" / "dev" / "developing.md").read_text(encoding="utf-8")
     protocol = (root / "docs" / "dev" / "reference" / "control-bridge.md").read_text(encoding="utf-8")
@@ -553,7 +554,8 @@ def wiring(root, tap, mutation):
     took, call, gave = (lift.find("TryAcquireSRWLockExclusive(&cheats_lock)"), lift.find("hos_oot_state_tap(actor);"),
                         lift.find("ReleaseSRWLockExclusive(&cheats_lock)"))
     check(0 <= took < call < gave, "hos_oot_lift_player does not call hos_oot_state_tap under its lock")
-    check("hos_oot_lift_player(c, c->x[19]);" in patches, "Link's update does not call hos_oot_lift_player")
+    check("hos_oot_lift_player(c, c->x[19]);" in sites and 'name = "player.update"' in table,
+          "Link's update (the hook site player.update) does not call hos_oot_lift_player")
     check("void hos_oot_state_tap(uint64_t actor) {" in tap, "the tap's hook has another signature")
     check("HOS_CONTROL_MEM" in protocol and "GameDataMgr" in protocol, "flag access boundary is not documented")
     for name in ("oot_sample_ask", "oot_sample_cancel", "oot_sample", "oot_watch", "oot_poll"):

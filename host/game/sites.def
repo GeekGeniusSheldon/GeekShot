@@ -59,6 +59,11 @@ HOS_SITE_ENGINE(render_sceneFormat, "render.sceneFormat", hos_site_scene_format)
 HOS_SITE_ENGINE(player_lifeHit, "player.lifeHit", hos_site_life_hit)
 HOS_SITE_ENGINE(player_lifeWrite, "player.lifeWrite", hos_site_life_write)
 
+/* Link's update and the Debug tab's flight: host/oot_sites.c over host/hos_main.c */
+HOS_SITE_ENGINE(player_update, "player.update", hos_site_player_update)
+HOS_SITE_ENGINE(player_pose, "player.pose", hos_site_player_pose)
+HOS_SITE_ENGINE(player_flightRotation, "player.flightRotation", hos_site_flight_rotation)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
