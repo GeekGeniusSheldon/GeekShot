@@ -410,7 +410,7 @@ static int carry_fractions(void) {
     const int rate = __atomic_load_n((const int *)GP(mod + 0x2c8), __ATOMIC_RELAXED);
     return rate >= 15 && rate <= 60 && 60 % rate != 0;
 }
-/* (nx2/oot_patches.py patch_whole_frames) the whole frames a game counter at `at` takes for an amount of the frame step (its
+/* (the hook sites frame.whole*, host/oot_sites.c) the whole frames a game counter at `at` takes for an amount of the frame step (its
    float's bits): with the frames' own time as the step, their fractions carried per counter; else cut as the game cuts it */
 #include "frame_whole.h"
 static FrameWhole frame_whole_state;

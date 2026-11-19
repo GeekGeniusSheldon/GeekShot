@@ -605,6 +605,106 @@ shape = "data"
 thread = "worker"
 args = ["x22:ptr:context", "s0:f32:seconds"]
 
+# Counters that add the frame step, or the step times a whole number, cut to whole frames (host/frame_whole.h, host/nn_vi.c
+# hos_frame_whole, through host/oot_sites.c). At 60 fps the step is 1; under a Frame rate cap above 60 it is the frame's own
+# time, under 1 (0.42 at 144 fps), and the cut is 0 every frame. Each site replaces its cut (fcvtzs or fcvtzu) with the host's
+# whole frames, the fractions carried per counter while the frames' own time is the step; otherwise cut as the game does:
+# - f_80a87e50, the pick-up indicator above Link's head (a rupee, a Deku Stick): the count it shows (+864) moves toward the
+#   wallet's (+860) by (int)(step * max(distance / 50, 1)) and the indicator fades when they meet (issue 1832).
+# - f_800672e0, the water renderer: its ripple simulation runs (int)step times the water's substeps (+76 of the pass) each frame.
+#   Found by atk3001 for Lichii (zortos293/Lichii#1152), as ported to Fritchii (Frizti/Fritchii d389685a4, 063dbb741): its
+#   remainder is kept per water object (x21). The substeps are carried, not the frames (issue 1199): w9 the whole substeps,
+#   w8 then 1, 2 or 3 every frame at 108 fps.
+# - f_803edf70, the time of day: each frame it adds (int)(2 * step) game seconds (+60) to the seconds of the day. (Its other
+#   cut, into w8 at +0x1f0 in the branch that sets the time from another source, stays the game's.)
+# - f_832b32b0, Scarecrow's Song playback, f_832b6840, the eight-note recording (mode 10; its mode-13 cut stays the game's) and
+#   f_832b2690, the recording's completion: the elapsed frames (+0x265fc, or the counter at x9) (issue 2668).
+# - f_80652cb0, the floor web (the Great Deku Tree's): (int)step simulation steps a frame, clamped to 0..3; its remainder is
+#   kept per web (+2296), before the clamp (https://github.com/NotRexed/Hookshot/issues/2667).
+[[site]]
+name = "frame.wholePickup"
+doc = "The pick-up indicator's step toward the wallet has been made (s0), before its cut to whole frames (fcvtzs w12, s0)"
+function = "f_80a87e50"
+at = "replace"
+offset = 0x4b0
+signature_offset = 0x4a8
+signature = "1e230181 1e210800 1e38000c 6b09011f"   # (ucvtf s1, w12; fmul s0, s0, s1; fcvtzs w12, s0; cmp w8, w9)
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:indicator", "s0:f32:amount"]
+
+[[site]]
+name = "frame.wholeWater"
+doc = "The water's substeps (w8) are loaded and its step (s0) is about to be cut to whole frames (fcvtzs w9, s0)"
+function = "f_800672e0"
+at = "replace"
+offset = 0x318
+signature_offset = 0x314
+signature = "b9404e68 1e380009 9000001b/9f00001f"   # (ldr w8, [x19, #0x4c]; fcvtzs w9, s0; adrp x27, *)
+shape = "data"
+thread = "worker"
+args = ["x21:ptr:water", "w8:u32:substeps", "s0:f32:amount"]
+
+[[site]]
+name = "frame.wholeTimeOfDay"
+doc = "The time of day's game seconds this frame (2 * step, s0) are about to be cut to whole ones (fcvtzs w8, s0)"
+function = "f_803edf70"
+at = "replace"
+offset = 0x50
+signature_offset = 0x4c
+signature = "1e202800 1e380008 b9003e68"   # (fadd s0, s0, s0; fcvtzs w8, s0; str w8, [x19, #0x3c])
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:clock", "s0:f32:amount"]
+
+[[site]]
+name = "frame.wholeScarecrowPlay"
+doc = "Scarecrow's Song playback's elapsed frames: the step (s0) about to be cut to whole frames (fcvtzu w8, s0)"
+function = "f_832b32b0"
+at = "replace"
+offset = 0x160
+signature_offset = 0x15c
+signature = "bd401100 1e390008 0b080128 b8346a68"   # (ldr s0, [x8, #0x10]; fcvtzu w8, s0; add w8, w9, w8; str w8, [x19, x20])
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:song", "s0:f32:amount"]
+
+[[site]]
+name = "frame.wholeScarecrowRecord"
+doc = "The eight-note recording's elapsed frames (x9 the counter): the step (s0) about to be cut to whole frames (fcvtzu w8, s0)"
+function = "f_832b6840"
+at = "replace"
+offset = 0x2c8
+signature_offset = 0x2c4
+signature = "bd401100 1e390008 0b080148 14000000/fc000000"   # (ldr s0, [x8, #0x10]; fcvtzu w8, s0; add w8, w10, w8; b *)
+shape = "data"
+thread = "worker"
+args = ["x9:ptr:counter", "s0:f32:amount"]
+
+[[site]]
+name = "frame.wholeScarecrowLast"
+doc = "The recording's last note's elapsed frames: the step (s0) about to be cut to whole frames (fcvtzu w8, s0)"
+function = "f_832b2690"
+at = "replace"
+offset = 0x38
+signature_offset = 0x34
+signature = "bd401100 1e390008 0b080128 b905fe88"   # (ldr s0, [x8, #0x10]; fcvtzu w8, s0; add w8, w9, w8; str w8, [x20, #0x5fc])
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:song", "s0:f32:amount"]
+
+[[site]]
+name = "frame.wholeFloorWeb"
+doc = "The floor web's simulation steps this frame (s0) are about to be cut to whole ones (fcvtzs w22, s0), before the 0..3 clamp"
+function = "f_80652cb0"
+at = "replace"
+offset = 0x50
+signature_offset = 0x4c
+signature = "1e201900 1e380016 bd4b8a60"   # (fdiv s0, s8, s0; fcvtzs w22, s0; ldr s0, [x19, #0xb88])
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:web", "s0:f32:amount"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

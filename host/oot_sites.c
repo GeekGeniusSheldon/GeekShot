@@ -275,6 +275,44 @@ int hos_site_cloth_time(Ctx *A64_NOESC c) {
     return 0;
 }
 
+uint32_t hos_frame_whole(uint64_t at, uint32_t amount_bits);   /* (host/nn_vi.c: the step's whole frames) */
+uint32_t hos_frame_whole_times(uint64_t at, uint32_t amount_bits, uint32_t times);
+
+/* frame.whole* (replace the cut of s0 to a whole number): the counter's whole frames, its fraction carried at its key (the
+   address the patches named: the counter's own, or its object) */
+int hos_site_whole_pickup(Ctx *A64_NOESC c) {
+    c->x[12] = hos_frame_whole(c->x[19] + 864, (uint32_t)c->vreg[0][0]);
+    return 0;
+}
+
+/* (the water's substeps carried: w9 the whole substeps, w8, which the game multiplies w9 by, 1) */
+int hos_site_whole_water(Ctx *A64_NOESC c) {
+    c->x[9] = hos_frame_whole_times(c->x[21], (uint32_t)c->vreg[0][0], (uint32_t)c->x[8]);
+    c->x[8] = 1;
+    return 0;
+}
+
+int hos_site_whole_time_of_day(Ctx *A64_NOESC c) {
+    c->x[8] = hos_frame_whole(c->x[19] + 60, (uint32_t)c->vreg[0][0]);
+    return 0;
+}
+
+/* (frame.wholeScarecrowPlay and frame.wholeScarecrowLast: the song's elapsed frames) */
+int hos_site_whole_scarecrow(Ctx *A64_NOESC c) {
+    c->x[8] = hos_frame_whole(c->x[19] + 0x265fc, (uint32_t)c->vreg[0][0]);
+    return 0;
+}
+
+int hos_site_whole_scarecrow_record(Ctx *A64_NOESC c) {
+    c->x[8] = hos_frame_whole(c->x[9], (uint32_t)c->vreg[0][0]);
+    return 0;
+}
+
+int hos_site_whole_floor_web(Ctx *A64_NOESC c) {
+    c->x[22] = hos_frame_whole(c->x[19] + 2296, (uint32_t)c->vreg[0][0]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

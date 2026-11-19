@@ -100,6 +100,15 @@ HOS_SITE_ENGINE(physics_driveTargetOther, "physics.driveTargetOther", hos_site_d
 /* The cloth's time below 60 fps: host/oot_sites.c over host/oot_high_fps.c */
 HOS_SITE_ENGINE(cloth_time, "cloth.time", hos_site_cloth_time)
 
+/* The counters cut to whole frames above 60 fps: host/oot_sites.c over host/nn_vi.c's hos_frame_whole */
+HOS_SITE_ENGINE(frame_wholePickup, "frame.wholePickup", hos_site_whole_pickup)
+HOS_SITE_ENGINE(frame_wholeWater, "frame.wholeWater", hos_site_whole_water)
+HOS_SITE_ENGINE(frame_wholeTimeOfDay, "frame.wholeTimeOfDay", hos_site_whole_time_of_day)
+HOS_SITE_ENGINE(frame_wholeScarecrowPlay, "frame.wholeScarecrowPlay", hos_site_whole_scarecrow)
+HOS_SITE_ENGINE(frame_wholeScarecrowRecord, "frame.wholeScarecrowRecord", hos_site_whole_scarecrow_record)
+HOS_SITE_ENGINE(frame_wholeScarecrowLast, "frame.wholeScarecrowLast", hos_site_whole_scarecrow)
+HOS_SITE_ENGINE(frame_wholeFloorWeb, "frame.wholeFloorWeb", hos_site_whole_floor_web)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)

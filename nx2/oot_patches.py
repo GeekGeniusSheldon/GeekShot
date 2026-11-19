@@ -7,7 +7,7 @@ size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
 player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
-music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -190,121 +190,6 @@ def patch_loop_pose(s):
     if POSE_DECL not in s:
         s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + POSE_DECL, 1)
     return s, 1
-
-
-# Counters that add the frame step, or the step times a whole number, cut to whole frames (host/frame_whole.h). At 60 fps the step
-# is 1; under a Frame rate cap above 60 it is the frame's own time, under 1 (0.42 at 144 fps), and the cut is 0 every frame:
-# - f_80a87e50, the pick-up indicator above Link's head (a rupee, a Deku Stick): the count it shows (+864) moves toward the
-#   wallet's (+860) by (int)(step * max(distance / 50, 1)) and the indicator fades when they meet. Cut to 0, it stayed at the old
-#   count until a door or a talk replaced it.
-# - f_800672e0, the water renderer: its ripple simulation runs (int)step times the water's substeps (+76 of the pass) each frame.
-#   Cut to 0, the rings Link and the actors make in water stood still above 60 fps. Found by atk3001 for Lichii (zortos293/
-#   Lichii#1152), as ported to Fritchii (Frizti/Fritchii d389685a4, 063dbb741): its remainder is kept per water object (x21).
-#   Whole frames carried, a frame ran all its substeps or none (0 or 4 at 108 fps), and the rings stood still for a frame and
-#   then jumped: the substeps are carried instead (WHOLE_TIMES), 2 or 3 every frame.
-# - f_803edf70, the time of day: each frame it adds (int)(2 * step) game seconds (+60) to the seconds of the day (+40, a day of
-#   86400, then the day count +44). Cut, it added 1 a frame below 120 fps (the day slower: 83% at 100) and 0 above 120, where
-#   the clock stood still and the sun swung back and forth over the frozen hour.
-# - f_832b32b0, Scarecrow's Song playback: elapsed frames (+0x265fc) advance the saved note delays. Cut to 0, the song
-#   waits on the same note until a slow frame lets the counter move.
-# - f_832b6840, the eight-note recording (mode 10): the same elapsed counter is reset between notes and gaps, then saved
-#   as their lengths. Cut to 0, their timing is lost even though the eight pitches are recorded. The mode-13 cut is separate.
-# - f_832b2690, recording completion: after the eighth note starts, it times that note and writes its final delay into
-#   the same recording. Its unsigned cut must carry too, or the saved eighth note has zero length and is not played.
-# - f_80652cb0, the floor web (the Great Deku Tree's): it runs (int)step simulation steps a frame, clamped to 0..3.
-#   Cut to 0, the web stayed rigid when Link landed on it above 60 fps, though it still held him
-#   (https://github.com/NotRexed/Hookshot/issues/2667). Its remainder is kept per web (+2296), before the clamp.
-# hos_frame_whole carries the fractions per counter while the frames' own time is the step, so each moves at the game's rate;
-# otherwise it cuts as the game does. A site is added here once it is seen to misbehave in game. (A site's function, its code to
-# replace, and the counter's address for its remainder.) A site of WHOLE_TIMES multiplies the whole frames by a whole number of
-# substeps (the register it loaded them into): hos_frame_whole_times hands out the whole substeps and the register becomes 1.
-WHOLE_SITES = (
-    # (the cut alone, the function's one: the multiply before it is a64_fpx_hot_mul32_fma32 in a lift where the function is
-    # among A64_HOT_FUNCS)
-    ("void f_80a87e50(Ctx *__restrict A64_NOESC c) {@",
-     "    c->x[12]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,1,3,c->fpcr,&c->fpsr);@",
-     "c->x[19] + 864"),
-    # (the substeps' load and the cut, the function's one: x8 * x9 substeps follow)
-    ("void f_800672e0(Ctx *__restrict A64_NOESC c) {@",
-     "    c->x[8]=recomp_load32(c,c->x[19] + 76);@"
-     "    c->x[9]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,1,3,c->fpcr,&c->fpsr);@",
-     "c->x[21]"),
-    # (the cut with the store after it: the function cuts into x8 the same way once more, in the branch that sets
-    #  the time from another source)
-    ("void f_803edf70(Ctx *__restrict A64_NOESC c) {@",
-     "    c->x[8]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,1,3,c->fpcr,&c->fpsr);@"
-     "    recomp_store32(c,c->x[19] + 60,c->x[8]);@",
-     "c->x[19] + 60"),
-    ("void f_832b32b0(Ctx *__restrict A64_NOESC c) {@",
-     "    c->x[8]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,0,3,c->fpcr,&c->fpsr);@",
-     "c->x[19] + 0x265fc"),
-    # (the unsigned cut with the x10 addition: the other recording mode uses the same cut followed by an x12 addition)
-    ("void f_832b6840(Ctx *__restrict A64_NOESC c) {@",
-     "    c->x[8]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,0,3,c->fpcr,&c->fpsr);@"
-     "    { uint64_t _a=c->x[10],_b=((uint64_t)(uint32_t)(((uint32_t)(c->x[8])) << 0)),_r=_a+_b; _r&=0xFFFFFFFFULL; c->x[8]=_r; }@",
-     "c->x[9]"),
-    ("void f_832b2690(Ctx *__restrict A64_NOESC c) {@",
-     "    c->x[8]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,0,3,c->fpcr,&c->fpsr);@",
-     "c->x[19] + 0x265fc"),
-    # (the floor web's simulation steps: keep each object's fraction before the existing 0..3 clamp)
-    ("void f_80652cb0(Ctx *__restrict A64_NOESC c) {@",
-     "    c->x[22]=recomp_fp_to_int(c->vreg[0][0]&UINT64_C(0xffffffff),32,32,1,3,c->fpcr,&c->fpsr);@",
-     "c->x[19] + 2296"),
-)
-WHOLE_SITES = tuple((h.replace("@", "\n"), o.replace("@", "\n"), k) for h, o, k in WHOLE_SITES)
-WHOLE_MARK = "/* (the step's whole frames: nx2/oot_patches.py) */"
-WHOLE_DECL = "extern uint32_t hos_frame_whole(uint64_t at, uint32_t amount_bits);\n"
-WHOLE_TIMES_DECL = "extern uint32_t hos_frame_whole_times(uint64_t at, uint32_t amount_bits, uint32_t times);\n"
-WHOLE_TIMES = {"void f_800672e0(Ctx *__restrict A64_NOESC c) {\n": "c->x[8]"}   # (the water's substeps)
-
-
-def whole_new(old, key, times=None):
-    """old with its cut to whole frames (the one recomp_fp_to_int) made hos_frame_whole's for the counter at key; with times
-    (the register of the substeps it multiplies by), hos_frame_whole_times's whole substeps, and the register 1"""
-    lines = old.split("\n")
-    for i, line in enumerate(lines):
-        if "recomp_fp_to_int(c->vreg[0][0]" in line:
-            reg = line.split("=", 1)[0]
-            if times:
-                lines[i] = "%s=hos_frame_whole_times(%s, (uint32_t)c->vreg[0][0], (uint32_t)%s); %s=1;   %s" % (
-                    reg, key, times.strip(), times.strip(), WHOLE_MARK)
-            else:
-                lines[i] = "%s=hos_frame_whole(%s, (uint32_t)c->vreg[0][0]);   %s" % (reg, key, WHOLE_MARK)
-    return "\n".join(lines)
-
-
-def patch_whole_frames(s):
-    """The counters of WHOLE_SITES take hos_frame_whole's whole frames: (s, the sites patched here). A file without the function,
-    one patched before, or one whose code differs (another game version) is left as it is. A site of WHOLE_TIMES that an earlier
-    build patched with the whole frames alone (a work folder keeps its lift) takes the substeps now."""
-    done = 0
-    times_done = 0
-    for head_text, old, key in WHOLE_SITES:
-        head = s.find(head_text)
-        if head < 0:
-            continue
-        end = s.find("\n}\n", head)
-        body = s[head:end if end >= 0 else len(s)]
-        times = WHOLE_TIMES.get(head_text)
-        new = whole_new(old, key, times)
-        if new in body:
-            continue
-        earlier = whole_new(old, key) if times else None
-        if body.count(old) == 1:
-            replaced = old
-        elif earlier and body.count(earlier) == 1:
-            replaced = earlier
-        else:
-            continue
-        at = head + body.index(replaced)
-        s = s[:at] + new + s[at + len(replaced):]
-        done += 1
-        times_done += bool(times)
-    if done and WHOLE_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + WHOLE_DECL, 1)
-    if times_done and WHOLE_TIMES_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + WHOLE_TIMES_DECL, 1)
-    return s, done
 
 
 # The guest address of the page of the pointer to the game's time object (its +2192; the object's +0x10 the frame's step), as
@@ -944,10 +829,6 @@ def patch_file(s, name, protect_hearts=False):
     if voice != out:
         lines.append("oot_patches: the Voice Language option followed after option.sav is read in " + name)
     out = voice
-    out, whole = patch_whole_frames(out)
-    counts["whole sites"] += out.count(WHOLE_MARK)   # (made now, or by an earlier run over this file)
-    if whole:
-        lines.append("oot_patches: %d frame counter(s) with the step's whole frames in %s" % (whole, name))
     # (the supported build's only: the host reads the manager as that build lays it out, host/oot_ocb_hold.h)
     ocbh, found = patch_ocb_hold(out) if protect_hearts else (out, 0)
     counts["preload choice"] += found
@@ -1004,7 +885,6 @@ def report(paths, counts, protect_hearts=False):
     if protect_hearts and heap_sites != [len(GPU_ALLOC_SITES), len(HEAP_ALLOC_SITES)]:   # (the supported build's functions)
         print("oot_patches: WARNING: the OptimizeChangeBank allocations were found %s times, not once each: a full heap is "
               "not tried again" % heap_sites)
-    whole_sites = total["whole sites"]   # (the counters of WHOLE_SITES with the whole frames: patch_whole_frames)
     if protect_hearts and total["preload choice"] != 1:   # (without it HOS_OCB_HOLD_MS does nothing: the neighbours reload)
         print("oot_patches: WARNING: the preload manager's choice was found %d times, not once" % total["preload choice"])
     if total["job barrier waits"] != len(BARRIER_SITES):   # (without them the job barriers sleep 20 us there, as before)
@@ -1026,9 +906,6 @@ def report(paths, counts, protect_hearts=False):
         print("oot_patches: WARNING: Sprint's sites were found %d and %d times of 1 each (movement, stance): Sprint does "
               "nothing" % (total["sprint link"], total["sprint stance"]))
     # (the step divides are hook sites, frame.*StepDivide: both are placed or the lift stops, so the two clocks never part)
-    if whole_sites != len(WHOLE_SITES):   # (the frames' own time without them: the pick-up indicator stays above 60 fps)
-        print("oot_patches: WARNING: %d of %d frame counters found for the step's whole frames (above 60 fps a counter can stop: "
-              "the pick-up indicator, the water ripples, the time of day, Scarecrow's Song, the floor web)" % (whole_sites, len(WHOLE_SITES)))
 
 
 def apply(gen, *, protect_hearts=False, required=False):
