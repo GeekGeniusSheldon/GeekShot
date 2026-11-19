@@ -765,6 +765,23 @@ shape = "data"
 thread = "worker"
 args = ["s0:f32:invDt"]
 
+# The Voice Language option kept after a restart (issue 430; host/oot_voice.c hos_oot_voice_option, through host/oot_sites.c).
+# The voice resource's update (f_80a9ca30) asks GameDataMgr whether the option was written (bl f_80a9d1c0: x0 the manager, x1
+# the option's hash; bit 0 of x0 the answer) and applies it only then; option.sav's value replaces the option without a write,
+# so a saved choice was never applied. The call is the host's wrapper's, which calls the game's and also says yes when the
+# option's value is not the one of the update before.
+[[site]]
+name = "options.voiceWritten"
+doc = "The voice resource asks whether its option was written (bl f_80a9d1c0): the callback makes the call, its answer in x0"
+function = "f_80a9ca30"
+at = "replace"
+offset = 0x68
+signature_offset = 0x60
+signature = "72b45b96 f9400280 94000000/fc000000 37000000/fff8001f"   # (movk w22, #0xa2dc, lsl #16; ldr x0, [x20]; bl *; tbnz w0, #0, *)
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager", "w1:u32:hash"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

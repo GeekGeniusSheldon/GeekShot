@@ -8,7 +8,8 @@ speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
 player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
 music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*), the Controls row Disable camera centering (camera.followYaw, a jump site), a moving floor's carry above 60 fps
-(physics.floorCarry*, allow sites) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
+(physics.floorCarry*, allow sites), the Voice Language option kept after a restart (options.voiceWritten, a
+replaced call) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
@@ -16,10 +17,6 @@ a time: docs/hooks.md.)
 - The OptimizeChangeBank thread's allocations tried again when their heap is full (host/oot_heap_retry.c): f_804566e0's two
   calls of f_80522050, its GPU memory (GPU_ALLOC_SITES), and its two tryAllocs of CPU buffers (HEAP_ALLOC_SITES). Otherwise
   they go on with a null pointer and crash writing through it. The supported build only.
-- The Voice Language option kept after a restart (host/oot_voice.c): the voice resource's update (f_80a9ca30) asks
-  GameDataMgr whether the option was written (f_80a9d1c0) and applies it only then; option.sav's value replaces the
-  option without a write, so a saved choice would never be applied. The call goes through hos_oot_voice_option,
-  which also says yes when the option's value is not the one of the update before. The supported build only.
 - Sprint (host/oot_sprint.c): two places load Link's input flags, whose bit 4 is the dash input, the game's own run after a
   roll: his movement update (f_804caa80, at 0x804ce798, for the sprint's start and keep tests) and his stance and camera
   update (f_80c225d0, at 0x80c27f3c). A call right after each load (hos_sprint_link, hos_sprint_stance) ORs the bit in
@@ -537,25 +534,6 @@ def patch_heap_retry(s):
     return s, found
 
 
-# The voice resource's update (f_80a9ca30) asks GameDataMgr whether OptionData.VoiceLanguage was written (f_80a9d1c0, its one
-# call there, by its return address) and reads and applies the option only then. Made through host/oot_voice.c
-# hos_oot_voice_option, which calls the game's own and also answers yes when the option's value changed without a write
-# (option.sav read after the start). f_80a9d1c0's other callers stay as they are.
-VOICE_OPTION_OLD = "c->x[30] = 0x80a9ca9cULL; f_80a9d1c0(c);"
-VOICE_OPTION_NEW = "c->x[30] = 0x80a9ca9cULL; hos_oot_voice_option(c, f_80a9d1c0);   /* (nx2/oot_patches.py: host/oot_voice.c) */"
-VOICE_OPTION_DECL = "void hos_oot_voice_option(Ctx *A64_NOESC c, A64Fn game);\n"
-
-
-def patch_voice_option(s):
-    """The voice resource's question in one file's text: (text, 1 when made now or found made, else 0)"""
-    if VOICE_OPTION_NEW in s:
-        return s, 1
-    if s.count(VOICE_OPTION_OLD) != 1 or s.count('#include "a64.h"\n') != 1:
-        return s, 0
-    s = s.replace(VOICE_OPTION_OLD, VOICE_OPTION_NEW, 1)
-    return s.replace('#include "a64.h"\n', '#include "a64.h"\n' + VOICE_OPTION_DECL, 1), 1
-
-
 # (the wait action's start and tick, code_033.c; the anchors carry call-return PC literals, so each is once in its function)
 OC_DECL = ("extern volatile int hos_oc_wait;\nextern volatile int hos_oc_last_kind;\n"
            "extern volatile unsigned hos_oc_beat;\n"
@@ -723,11 +701,6 @@ def patch_file(s, name, protect_hearts=False):
     if heap != out:
         lines.append("oot_patches: heap-full retries of the OptimizeChangeBank allocations in " + name)
     out = heap
-    voice, found = patch_voice_option(out) if protect_hearts else (out, 0)
-    counts["voice option check"] += found
-    if voice != out:
-        lines.append("oot_patches: the Voice Language option followed after option.sav is read in " + name)
-    out = voice
     # (the supported build's only: the host reads the manager as that build lays it out, host/oot_ocb_hold.h)
     ocbh, found = patch_ocb_hold(out) if protect_hearts else (out, 0)
     counts["preload choice"] += found
@@ -765,9 +738,7 @@ def patch_file(s, name, protect_hearts=False):
 def report(paths, counts, protect_hearts=False):
     """The warnings from the files' counts (each file's patch_file counts, in the order of paths)"""
     done = {"ocarina note wait": 0, "saved turn rate": 0}
-    if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0
-        done["voice option check"] = 0
     total = collections.Counter()
     for c in counts:
         total.update(c)

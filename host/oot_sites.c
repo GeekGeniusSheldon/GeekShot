@@ -331,6 +331,14 @@ int hos_site_floor_carry(Ctx *A64_NOESC c) {
     return hos_oot_floor_carry_slow((uint32_t)c->vreg[0][0], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
 }
 
+void hos_oot_voice_option(Ctx *A64_NOESC c, A64Fn game);   /* (host/oot_voice.c) */
+
+/* options.voiceWritten (replace bl f_80a9d1c0, x30 set): the host's wrapper, given the game's function */
+int hos_site_voice_written(Ctx *A64_NOESC c) {
+    hos_oot_voice_option(c, a64_lookup(0x80a9d1c0ULL));
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

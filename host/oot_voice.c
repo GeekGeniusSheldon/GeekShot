@@ -11,7 +11,8 @@
    is applied; the next start loses it again (the saved value is in the option from about frame 70, the voice files already
    opened in the default's).
 
-   nx2/oot_patches.py makes the update's one call of f_80a9d1c0 come here, with the game's function. Its answer stands, and
+   The hook site options.voiceWritten (a replace site on the update's one call of f_80a9d1c0, host/oot_sites.c) makes it come
+   here, with the game's function. Its answer stands, and
    it is also yes when the option's value is not the one it had at the update before: then the game's own branch reads the
    option and applies it, as for a write. The first update only notes the value (the default was applied just before).
 

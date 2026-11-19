@@ -117,6 +117,9 @@ HOS_SITE_ENGINE(physics_floorCarry, "physics.floorCarry", hos_site_floor_carry)
 HOS_SITE_ENGINE(physics_floorCarryOther, "physics.floorCarryOther", hos_site_floor_carry)
 HOS_SITE_ENGINE(physics_floorCarryThird, "physics.floorCarryThird", hos_site_floor_carry)
 
+/* The Voice Language option kept after a restart: host/oot_sites.c over host/oot_voice.c */
+HOS_SITE_ENGINE(options_voiceWritten, "options.voiceWritten", hos_site_voice_written)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
