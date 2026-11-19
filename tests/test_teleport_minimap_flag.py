@@ -32,7 +32,7 @@ STAND_IN = r'''
 #include <stdarg.h>
 #include <sys/mman.h>
 
-typedef struct { uint64_t x[32]; } Ctx;
+typedef struct { uint64_t x[32]; uint32_t poll, pad; } Ctx;   /* (poll: the lifted Ctx's, which game_call never restores) */
 typedef void (*A64Fn)(Ctx *);
 static uint8_t *guest;   /* (the guest's first 4 GB, untouched pages cost nothing) */
 #define A64_PTR(a) (guest + (uint64_t)(a))
@@ -94,11 +94,13 @@ static A64Fn a64_lookup(uint64_t a) {
 }
 /* (host/hos.h's, for host/game/game.c and flags.c: one guest thread, holding its core) */
 #define HOS_WRITTEN(p, n) ((void)0)
-static Ctx *hos_ctx(void) { return NULL; }
+static Ctx *running;   /* (the guest thread's context: main's, which game_call takes as the caller's own) */
+static Ctx *hos_ctx(void) { return running; }
 static void *hos_self(void) { return guest; }
 static int hos_vcore_held(void) { return 1; }
 static void hos_vcore_back(void) {}
 static int hos_vcore_away(void) { return 0; }
+static int hos_vcore_kicked(void) { return 0; }
 '''
 
 RUN = r'''
@@ -126,6 +128,7 @@ static void check(int ok, const char *what) {
 
 int main(void) {
     Ctx c = {0};
+    running = &c;
     for (unsigned i = 0; i < 32; i++) c.x[i] = 0x12340000ULL + i;
     c.x[31] = 0x40000000ULL;
     const Ctx original = c;

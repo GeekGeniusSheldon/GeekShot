@@ -20,7 +20,16 @@ int game_has(uint64_t fn);
    one back for the call and gives it up again after, as Horizon would run it, so the game's per-core state is never
    used from two threads at once (host/hos_thread.c, hos_vcore_away and its checkpoints).
 
-   1 when the function ran; 0 when it did not: no such function in this build, no guest thread, more than 8 arguments. */
+   c must be the calling thread's own context (hos_ctx: the thread's, or the fiber's it runs); another is refused.
+   Every register of it is put back afterwards except poll, which another thread may set during the call to ask this
+   one for its core: a request pending before the call or still asked after it leaves poll set.
+
+   Taking a core back can wait for one: a thread that gave its core up must not call while holding a lock that a thread
+   holding a core may wait on (a frame phase's callback that took a host lock the game's threads also take), or the two
+   wait for each other.
+
+   1 when the function ran; 0 when it did not: no such function in this build, not a guest thread, another thread's
+   context, a negative count or more than 8 arguments, or arguments counted but none given. */
 int game_call(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args, uint64_t *ret);
 
 #endif
