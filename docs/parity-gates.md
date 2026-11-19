@@ -214,10 +214,10 @@ it starts, in these words, and the gate holds them to it.
 | What | Rule |
 |---|---|
 | the mods loader | the log has `mods: none in <folder>` (`host/mods.c` `hos_mods_init`; the run's `HOS_MODS` is an empty folder). A line for a mod found (`mods: N mods from`, `mods: <path> <- <file>`, `mods: <mod>: N RomFS files`) makes the run not one with no mods: inconclusive |
-| the script runtime (M4) | logs `script runtime: started ...` when one starts; no such line |
-| the merged-file cache (M5) | logs `modcache: ...` when it writes, and lives in a folder named `modcache`; no such line, and no such folder in the game folder, the run's user folder or its working folder |
+| the script runtime (M4) | every line of it begins `script runtime:` (`started <id> <version>`, `<id> did not start`, its faults and budgets: `host/modapi/loader.c`, `runtime.c`); with no mods the loader is never called, adds nothing to the acquire phase and logs nothing. No such line |
+| the mod system's folder | `modcache` in the game folder: the merged size table and the list's note (`host/mods.c`, with mods only), a package's unpacked files (`modcache/packages/<sha256>`, M4, when a package mod starts) and the merged-file cache (M5, which logs `modcache: ...` when it writes); no such line, and no such folder in the game folder, the run's user folder or its working folder |
 | the broker (M8) | logs `broker: started ...`, and is a process named `longshot-broker`; no such line or child process |
-| the mod system's threads | are named `lsmod-<what>` (15 characters at most, Linux's limit for a thread's name); none among the game's threads |
+| the mod system's threads | are named `lsmod-<what>` (15 characters at most, Linux's limit for a thread's name); none among the game's threads. The script runtime (M4) makes none: scripts run on the game's main thread at the acquire phase. The name is for the pieces that will (workers, the broker's side) |
 
 `mod runtime:` and `merged files:` are reserved too. A child process of another name is listed and does not fail
 the gate. Threads and children that could not be read (a kernel without `/proc/<pid>/task/<tid>/children`, say) fail

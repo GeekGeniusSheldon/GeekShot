@@ -157,9 +157,11 @@ MAX_NOISY_SAVE_BYTES = 64     # (a save file's bytes that differed between two r
 #   - the log says the mods loader looked and found none: host/mods.c hos_mods_init's "mods: none in <HOS_MODS>" (the run's
 #     HOS_MODS is an empty folder of its own) is REQUIRED, and its lines for mods found are MODS_LOADED;
 #   - every later piece of the mod system says in the log when it starts, with a line that begins with one of RESERVED_LOG's
-#     names ("script runtime: started ...", "modcache: wrote ...", "broker: started ..."), and none may appear;
-#   - the merged-file cache is a folder named modcache (CACHE_NAMES): none in the game folder, the run's user folder or its
-#     working folder;
+#     names ("script runtime: started ...", host/modapi/loader.c; "modcache: wrote ...", "broker: started ..."), and none
+#     may appear;
+#   - the mod system's folder is modcache in the game folder (CACHE_NAMES: host/mods.c's size table and list note, the
+#     unpacked packages of host/modapi/loader.c, the merged-file cache): none in the game folder, the run's user folder or
+#     its working folder;
 #   - the mod system's threads are named lsmod-<what> (15 characters at most, Linux's limit) and its broker process
 #     longshot-broker (RESERVED_THREADS, RESERVED_PROCESSES): neither among the game's threads or children at the run's end,
 #     which must both be read.
