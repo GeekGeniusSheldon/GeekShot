@@ -7,7 +7,8 @@ size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
 player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
-music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*), the Controls row Disable camera centering (camera.followYaw, a jump site) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
+music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*), the Controls row Disable camera centering (camera.followYaw, a jump site), a moving floor's carry above 60 fps
+(physics.floorCarry*, allow sites) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
@@ -143,27 +144,10 @@ def patch_loop_pose(s):
 
 
 # The guest address of the page of the pointer to the game's time object (its +2192; the object's +0x10 the frame's step), as
-# the lift writes the adrp that makes it. (The sound job at 60 Hz and the music manager's time and flags above 60 fps are hook
-# sites now: sound.*, music.*, game/<build id>/sites.toml.)
+# the lift writes the adrp that makes it: a jump's takeoff velocity names it. (The sound job at 60 Hz, the music manager's time
+# and flags above 60 fps and a moving floor's carry are hook sites now: sound.*, music.*, physics.floorCarry*,
+# game/<build id>/sites.toml.)
 SOUND_SLOT = "g_module_base + 0x80435000ULL + (int64_t)75927552"
-# Three characters' update modules (f_80159dc0, f_8015d490, f_838baa40) carry a character that stands on a moving floor by the
-# floor's velocity, but first test the physics time object's 1/dt (its +40) against 100, and above it (a frame under 10 ms: at
-# 60 fps, time slowed below 0.6) carry it by a tenth of it. Above 100 fps every frame is under 10 ms, so Link and the enemies
-# slid to the back of the Shadow Temple's barge. Each module's branch to the tenth (its own label) asks
-# hos_oot_floor_carry_slow too: above a 60 fps cap, on a frame under a 60 fps one, it is 1/dt times the frame's step (the time
-# object's, [[slot]]+0x10) over 100, the game's test as it would be at 60 fps (host/oot_high_fps.h).
-FLOOR_SITES = (("void f_80159dc0(Ctx *__restrict A64_NOESC c) {\n", "L_8015a39c"),
-               ("void f_8015d490(Ctx *__restrict A64_NOESC c) {\n", "L_8015dad4"),
-               ("void f_838baa40(Ctx *__restrict A64_NOESC c) {\n", "L_838baf24"))
-FLOOR_TEST = ("    { { uint64_t _v=recomp_load32(c,(c->x[8]+40ULL)); a64_vset64(c->vreg[0],_v); } }\n"
-              "    c->x[8] = 0x42c80000ULL;\n"
-              "    c->x[8] &= 0xFFFFFFFFULL;\n"
-              "    { a64_vset64(c->vreg[1],0); memcpy(&c->vreg[1][0],&c->x[8],4); }\n")
-FLOOR_FCMP = "    { if (!a64_fcmp32(c,c->vreg[0],c->vreg[1])) "   # (its line goes on, then the branch)
-FLOOR_BRANCH = "if ((c->n == c->v) && !c->z) { goto %s; }\n"
-FLOOR_NEW = ("if ((c->n == c->v) && !c->z && hos_oot_floor_carry_slow((uint32_t)c->vreg[0][0], " + SOUND_SLOT + " + 2192)) "
-             "{ goto %s; }   /* (nx2/oot_patches.py: a moving floor's carry above 60 fps) */\n")
-FLOOR_DECL = "extern int hos_oot_floor_carry_slow(uint32_t inv_dt_bits, uint64_t slot);\n"
 # A jump's takeoff speed (f_80b97d10: sqrt(2 g h) - g dt / 2 along the character's up, written to the vector its caller gave in x2,
 # kept in x19): on a backflip Link's body gets it for one physics update, so above 60 fps his hop was lower (one shorter step of
 # it) and a backflip down a slope took off twice. After its last store, hos_oot_jump_speed(the vector) keeps the speed for the
@@ -185,6 +169,7 @@ TAKEOFF_VELOCITY_SITE = "{ uint64_t _t = c->x[8]; c->x[30] = 0x804f6698ULL; A64_
 TAKEOFF_VELOCITY_CALL = ("    hos_oot_takeoff_velocity(c->x[19], c->x[2], " + SOUND_SLOT + " + 2192);"
                          "   /* (nx2/oot_patches.py: a jump's takeoff above 60 fps) */\n")
 TAKEOFF_VELOCITY_DECL = "extern void hos_oot_takeoff_velocity(uint64_t object, uint64_t velocity, uint64_t slot);\n"
+
 
 def _function(s, head_text):
     """(start, end) of the function whose head is head_text, or None"""
@@ -441,33 +426,6 @@ def patch_takeoff_velocity(s):
     if TAKEOFF_VELOCITY_DECL not in s:
         s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + TAKEOFF_VELOCITY_DECL, 1)
     return s, 1
-
-def patch_floor_carry(s):
-    """The floor carry's slow-time test through the host in the three modules: (s, how many of them are in s with it, made
-    now or before); a module whose test and branch are not found once, as written, is left as it is"""
-    done = 0
-    for head_text, label in FLOOR_SITES:
-        at = _function(s, head_text)
-        if at is None:
-            continue
-        head, end = at
-        body = s[head:end]
-        old, new = FLOOR_BRANCH % label, FLOOR_NEW % label
-        if body.count(new) == 1 and old not in body:
-            done += 1
-            continue
-        if body.count(FLOOR_TEST) != 1 or body.count(old) != 1:
-            continue
-        fcmp = body.index(FLOOR_TEST) + len(FLOOR_TEST)
-        line_end = body.find("\n", fcmp)
-        if not body.startswith(FLOOR_FCMP, fcmp) or line_end < 0 or not body.startswith(old, line_end + 1):
-            continue
-        body = body[:line_end + 1] + new + body[line_end + 1 + len(old):]
-        s = s[:head] + body + s[end:]
-        done += 1
-    if done and FLOOR_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + FLOOR_DECL, 1)
-    return s, done
 
 
 # f_8263e8e0, the steering update: after applying a turn it clamps the saved rate (+36) to the turn's magnitude times
@@ -786,11 +744,6 @@ def patch_file(s, name, protect_hearts=False):
     if turn != out:
         lines.append("oot_patches: the saved steering rate above 60 fps in " + name)
     out = turn
-    floor, found = patch_floor_carry(out)
-    counts["floor carry"] += found
-    if floor != out:
-        lines.append("oot_patches: a moving floor's carry above 60 fps in " + name)
-    out = floor
     jump, found = patch_jump_speed(out)
     counts["jump takeoff"] += found
     if jump != out:
@@ -829,8 +782,6 @@ def report(paths, counts, protect_hearts=False):
     if total["job barrier waits"] != len(BARRIER_SITES):   # (without them the job barriers sleep 20 us there, as before)
         print("oot_patches: WARNING: the job barriers were found in %d of %d functions"
               % (total["job barrier waits"], len(BARRIER_SITES)))
-    if total["floor carry"] != len(FLOOR_SITES):   # (without them, above 100 fps a moving floor leaves Link and enemies behind)
-        print("oot_patches: WARNING: a moving floor's carry was found at %d of %d places" % (total["floor carry"], len(FLOOR_SITES)))
     if total["jump takeoff"] != 1:   # (without it, above 60 fps Link's jumps hop lower and a backflip down a slope takes off twice)
         print("oot_patches: WARNING: a jump's takeoff speed was found %d times, not once" % total["jump takeoff"])
     if total["takeoff velocity"] != 1:   # (without it the takeoff speed is kept and not used: the hop is the game's)

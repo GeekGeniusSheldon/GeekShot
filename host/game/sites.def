@@ -112,6 +112,11 @@ HOS_SITE_ENGINE(frame_wholeFloorWeb, "frame.wholeFloorWeb", hos_site_whole_floor
 /* Disable camera centering: host/oot_sites.c over host/mouse_native.c */
 HOS_SITE_ENGINE(camera_followYaw, "camera.followYaw", hos_site_camera_follow_yaw)
 
+/* A moving floor's carry above 60 fps: host/oot_sites.c over host/oot_high_fps.c */
+HOS_SITE_ENGINE(physics_floorCarry, "physics.floorCarry", hos_site_floor_carry)
+HOS_SITE_ENGINE(physics_floorCarryOther, "physics.floorCarryOther", hos_site_floor_carry)
+HOS_SITE_ENGINE(physics_floorCarryThird, "physics.floorCarryThird", hos_site_floor_carry)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
