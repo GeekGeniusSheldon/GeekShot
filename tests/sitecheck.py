@@ -6,7 +6,7 @@ nx2/hooks.py, docs/hooks.md) makes of its sites, game-free. Standard library and
 
 site(name, function, at, offset=None, can_return=False): the supported build's site of that name, at that place and of that
 form, with its host slot (host/game/sites.def); the Site. callback(marker): the C of a callback of host/oot_sites.c, from its
-marker to its closing brace. gone(*addresses): nx2/oot_patches.py names none of them (the text patch was deleted with its
+marker to its closing brace, after host/oot_sites.c's block of the build's address names. gone(*addresses): nx2/oot_patches.py names none of them (the text patch was deleted with its
 addresses, so nx2/guest_locals.py no longer keeps those functions in the context for it). slot(x, on=1): C defining the site's
 flag (on or off) and its slot, holding the engine's callback host/game/sites.def names for it (a fixture defines or cuts the
 callback before it); engine_fn(x): that callback's name.
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "nx2"))
 import hooks  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from srccut import block  # noqa: E402
+from srccut import block, between  # noqa: E402
 
 BUILD = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"   # (the supported dump's build: the one table)
 
@@ -43,8 +43,14 @@ def site(name, function, at="entry", offset=None, can_return=False):
     return x
 
 
+ADDRESSES = ("/* ---- build e0f3ccfa's addresses", "/* ---- end of the build's addresses")
+
+
 def callback(marker):
-    return block((ROOT / "host" / "oot_sites.c").read_text(encoding="utf-8"), marker)
+    """the callback's C, after the build's address names it may use (each cut repeats them: a macro defined the same twice is
+    one)"""
+    text = (ROOT / "host" / "oot_sites.c").read_text(encoding="utf-8")
+    return between(text, *ADDRESSES) + block(text, marker)
 
 
 def gone(*addresses):

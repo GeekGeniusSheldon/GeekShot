@@ -245,7 +245,8 @@ class HooksEmitTests(unittest.TestCase):
             hooks.THEN, "{ goto L_%08x; }" % (fa + 16)), allow, "the b.ne's test and goto are not inside the allow site's if")
         self.assertNotIn("if (!c->z) { goto", allow, "the b.ne's own if is still there")
         call = function_text(hooked, fc)
-        replaced = hooks.call_replaced(hooks.line(by["test.call"]), fc + 24)
+        replaced = hooks.call_replaced(hooks.line(by["test.call"]), fc + 24, starts[11])
+        self.assertIn("hos_site_callee = 0x%xULL; hos_site_fn_" % starts[11], replaced, "the bl's callee is not told the callback")
         i = call.index(replaced)
         tail = call[i + len(replaced):]
         self.assertTrue(tail.startswith("\nc->x[30] = 0x%xULL; " % (fc + 28)), "the bl is not the else of the replaced call's if")

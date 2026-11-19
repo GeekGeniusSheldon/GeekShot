@@ -129,12 +129,14 @@ static void make_mgr(void) {
 
 /* the game's f_80a9d1c0: x0 GameDataMgr, x1 a flag's hash; x0 bit 0: listed as written. Its scratch registers are not kept */
 void f_80a9d1c0(Ctx *c) {
+    CHECK_WHY(c->x[30] == 0x80a9ca9cull, "the game's function is called with x30 other than the call's return address");
     asked++;
     c->x[0] = written && (uint32_t)c->x[1] == written;
     c->x[1] = c->x[2] = c->x[8] = c->x[9] = 0xdead;
 }
 /* (the runtime's lookup of a function by its guest address) */
 A64Fn a64_lookup(uint64_t addr) { return addr == 0x80a9d1c0ull ? f_80a9d1c0 : NULL; }
+_Thread_local uint64_t hos_site_callee;   /* (host/game/sites.c's: the replaced bl's callee, which its hook stores) */
 /* the update's branch at 0x80a9cd30: the option read and applied */
 void voice_apply(Ctx *c) { applied = (uint32_t)recomp_load32(c, ENTRIES + 0x38 * 3 + 0x1c); applies++; }
 void f_80a9ca30(Ctx *c);
@@ -221,9 +223,10 @@ int main(int argc, char **argv) {
 def hooked():
     """LIFTED with the site's hook in place of the update's call, as the emit makes it, and the callback and its slot"""
     x = site("options.voiceWritten", "f_80a9ca30", "replace", 0x68)
-    hook = hooks.call_replaced(hooks.line(x), 0x80a9ca98) + "\n" + CALL + "\n" + hooks.REPLACE_END
+    hook = hooks.call_replaced(hooks.line(x), 0x80a9ca98, 0x80a9d1c0) + "\n" + CALL + "\n" + hooks.REPLACE_END
     head = '#include "a64.h"\n'
     return LIFTED.replace(head, head + "void hos_oot_voice_option(Ctx *A64_NOESC c, A64Fn game);\n"
+                          + "extern _Thread_local uint64_t hos_site_callee;\n"
                           + callback("int hos_site_voice_written(") + "\n" + slot(x), 1).replace(CALL, hook, 1)
 
 

@@ -60,6 +60,7 @@ static void note(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
 void f_80522050(Ctx *c) { note(1, c->x[1], c->x[30], 0); c->x[0] = !null_result; c->x[9] = 0xdead; }
 static void try_alloc(Ctx *c) { note(2, c->x[0], c->x[1], c->x[30]); c->x[0] = null_result ? 0 : 0x80080000ull; c->x[3] = 0xdead; }
 A64Fn a64_lookup(uint64_t a) { return a == 0x80522050ull ? f_80522050 : a == 0x80002000ull ? try_alloc : NULL; }
+_Thread_local uint64_t hos_site_callee;   /* (host/game/sites.c's: a replaced bl's callee, which its hook stores) */
 void a64_icall(Ctx *c, uint64_t a) { a64_lookup(a)(c); }
 #define A64_ICALL(c, t) a64_icall(c, t)
 void hos_oot_gpu_alloc(Ctx *c, A64Fn game) { note(3, c->x[1], c->x[30], 0); if (!refuse) game(c); else c->x[0] = 0; }
@@ -312,7 +313,7 @@ def main():
     for x, (name, offset, call, old) in zip(sites, SITES):
         lr = 0x804566e0 + offset + 4
         lifted = call % lr
-        hook = hooks.call_replaced(hooks.line(x), 0x804566e0 + offset) + "\n" + lifted.rstrip("\n") + "\n" + hooks.REPLACE_END
+        hook = hooks.call_replaced(hooks.line(x), 0x804566e0 + offset, 0x80522050 if call == GPU_CALL else None) + "\n" + lifted.rstrip("\n") + "\n" + hooks.REPLACE_END
         ident = x.ident
         functions.append("static void new_%s(Ctx *c) {\n%s\n}\nstatic void old_%s(Ctx *c) {\n%s\n}\n"
                          % (ident, hook, ident, old % ((lr,) if call == GPU_CALL else (lr, lr))))

@@ -5,6 +5,11 @@
 #include "game/sites.h"
 #include <string.h>
 
+/* ---- build e0f3ccfa's addresses the callbacks read (docs/hooks.md: a callback naming an address belongs to that build) */
+#define OOT_TIME_SLOT (g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192)   /* (the time object's pointer: 0x84c9e890) */
+#define OOT_CLOTH_CLOCK (g_module_base + 0x84d61fc8ULL)   /* (the cloth's clock word) */
+/* ---- end of the build's addresses */
+
 int hos_oot_opening(Ctx *c, int mode);   /* (host/hos_main.c: Skip opening) */
 
 /* opening.request (entry): mode 0 observes the request; the function goes on */
@@ -100,7 +105,7 @@ int hos_oot_cloth_solve(uint32_t step_bits);   /* (host/oot_high_fps.c: HOS_FPS_
 /* cloth.solve (entry, can_return): the game's frame step (the float f_83b6ea90 writes at 0x84d61fc8) to the gate; a frame it
    holds returns at once with the job's own result, 0 */
 int hos_site_cloth_solve(Ctx *A64_NOESC c) {
-    if (hos_oot_cloth_solve((uint32_t)recomp_load32(c, g_module_base + 0x84d61fc8ULL))) return 0;
+    if (hos_oot_cloth_solve((uint32_t)recomp_load32(c, OOT_CLOTH_CLOCK))) return 0;
     c->x[0] = 0;
     return 1;
 }
@@ -194,7 +199,7 @@ int hos_oot_horse_whole_step(uint32_t step_bits, uint64_t slot);   /* (host/oot_
 /* horse.jumpStep (branch, before the b.pl past the slow-motion branch): taken when the step is the whole frame's. The slot is
    the guest address of the pointer to the game's time object (its +0x10 the frame's step), as the patches named it */
 int hos_site_horse_jump_step(Ctx *A64_NOESC c) {
-    return hos_oot_horse_whole_step((uint32_t)c->vreg[10][0], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+    return hos_oot_horse_whole_step((uint32_t)c->vreg[10][0], OOT_TIME_SLOT);
 }
 
 int hos_oot_tex_compact_due(void);   /* (host/oot_tex_compact.c) */
@@ -220,7 +225,7 @@ uint64_t hos_oot_bgm_flags(uint64_t at, uint64_t flags);
 /* sound.job (entry, can_return): the gate holds the job (non-zero) or runs it. The slot is the guest address of the pointer to
    the game's time object, as the patches named it */
 int hos_site_sound_job(Ctx *A64_NOESC c) {
-    return !hos_oot_sound_gate(c, (uint32_t)c->x[2], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+    return !hos_oot_sound_gate(c, (uint32_t)c->x[2], OOT_TIME_SLOT);
 }
 
 /* sound.jobStep (after ldr s0, [x8, #0x10]): the step the engine gets, a whole one while the gate holds the job */
@@ -254,13 +259,13 @@ void hos_oot_drive_target(uint64_t controller, uint64_t body, uint64_t slot);   
 /* physics.driveTarget (after ldr x23, [x20, #0xf0]): the controller and its body, before the target is read; the slot is the
    guest address of the pointer to the game's time object */
 int hos_site_drive_target(Ctx *A64_NOESC c) {
-    hos_oot_drive_target(c->x[20], c->x[23], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+    hos_oot_drive_target(c->x[20], c->x[23], OOT_TIME_SLOT);
     return 0;
 }
 
 /* physics.driveTargetOther (after ldr x24, [x20, #0xf0]): the same on the path's other copy */
 int hos_site_drive_target_other(Ctx *A64_NOESC c) {
-    hos_oot_drive_target(c->x[20], c->x[24], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+    hos_oot_drive_target(c->x[20], c->x[24], OOT_TIME_SLOT);
     return 0;
 }
 
@@ -271,7 +276,7 @@ uint32_t hos_oot_cloth_seconds(uint32_t seconds_bits, uint32_t step_bits);   /* 
 int hos_site_cloth_time(Ctx *A64_NOESC c) {
     const uint64_t v = c->vreg[0][0];
     c->vreg[0][0] = (v & 0xffffffff00000000ULL) |
-                    hos_oot_cloth_seconds((uint32_t)v, (uint32_t)recomp_load32(c, g_module_base + 0x84d61fc8ULL));
+                    hos_oot_cloth_seconds((uint32_t)v, (uint32_t)recomp_load32(c, OOT_CLOTH_CLOCK));
     return 0;
 }
 
@@ -328,14 +333,14 @@ int hos_oot_floor_carry_slow(uint32_t inv_dt_bits, uint64_t slot);   /* (host/oo
 /* physics.floorCarry and the two after it (allow, the b.gt to the tenth): asked only when the game's own test holds; the slot is
    the guest address of the pointer to the game's time object */
 int hos_site_floor_carry(Ctx *A64_NOESC c) {
-    return hos_oot_floor_carry_slow((uint32_t)c->vreg[0][0], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+    return hos_oot_floor_carry_slow((uint32_t)c->vreg[0][0], OOT_TIME_SLOT);
 }
 
 void hos_oot_voice_option(Ctx *A64_NOESC c, A64Fn game);   /* (host/oot_voice.c) */
 
 /* options.voiceWritten (replace bl f_80a9d1c0, x30 set): the host's wrapper, given the game's function */
 int hos_site_voice_written(Ctx *A64_NOESC c) {
-    hos_oot_voice_option(c, a64_lookup(0x80a9d1c0ULL));
+    hos_oot_voice_option(c, a64_lookup(hos_site_callee));
     return 0;
 }
 
@@ -345,7 +350,7 @@ void hos_oot_heap_retry(Ctx *c, uint64_t heap, uint64_t size, uint64_t align, ui
 
 /* heap.gpuAlloc and heap.gpuAllocOther (replace bl f_80522050, x30 set): the host's wrapper, given the game's function */
 int hos_site_gpu_alloc(Ctx *A64_NOESC c) {
-    hos_oot_gpu_alloc(c, a64_lookup(0x80522050ULL));
+    hos_oot_gpu_alloc(c, a64_lookup(hos_site_callee));
     return 0;
 }
 
@@ -479,37 +484,41 @@ int hos_site_turn_rate_upper(Ctx *A64_NOESC c) {
 int hos_oot_barrier_on(void);   /* (host/oot_barrier.c) */
 int hos_oot_barrier_wait(uint64_t p, uint32_t off1, uint32_t seen1, uint32_t off2, uint32_t seen2, uint32_t full);
 void hos_oot_barrier_wake(uint64_t p);
-#define HOS_BARRIER_SLEEP 0x85106220ULL   /* (SleepThread, as the lift calls it from the jobs' sleeps) */
 
 /* barrier.sleep* (replace bl SleepThread's stub, x30 set): the wait, its words read only when the switch is on, as the
    game's sleep when it is off or the wait answers 0 */
 int hos_site_barrier_sleep_claim(Ctx *A64_NOESC c) {   /* (barrier.sleepClaim) */
+    const uint64_t sleep = hos_site_callee;   /* (SleepThread, as the lift calls it from the jobs' sleeps) */
     if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[24], 500, (uint32_t)recomp_load32(c, c->x[24] + 500), 508, (uint32_t)recomp_load32(c, c->x[24] + 508), (uint32_t)c->x[22]))
-        a64_lookup(HOS_BARRIER_SLEEP)(c);
+        a64_lookup(sleep)(c);
     return 0;
 }
 
 int hos_site_barrier_sleep_gather(Ctx *A64_NOESC c) {   /* (barrier.sleepGather) */
+    const uint64_t sleep = hos_site_callee;   /* (SleepThread, as the lift calls it from the jobs' sleeps) */
     if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[24], 512, (uint32_t)c->x[25], 512, (uint32_t)c->x[25], (uint32_t)c->x[22]))
-        a64_lookup(HOS_BARRIER_SLEEP)(c);
+        a64_lookup(sleep)(c);
     return 0;
 }
 
 int hos_site_barrier_sleep_done(Ctx *A64_NOESC c) {   /* (barrier.sleepDone) */
+    const uint64_t sleep = hos_site_callee;   /* (SleepThread, as the lift calls it from the jobs' sleeps) */
     if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[24], 520, (uint32_t)c->x[19], 520, (uint32_t)c->x[19], (uint32_t)recomp_load32(c, c->x[29] - 100)))
-        a64_lookup(HOS_BARRIER_SLEEP)(c);
+        a64_lookup(sleep)(c);
     return 0;
 }
 
 int hos_site_barrier_sleep_other(Ctx *A64_NOESC c) {   /* (barrier.sleepOther) */
+    const uint64_t sleep = hos_site_callee;   /* (SleepThread, as the lift calls it from the jobs' sleeps) */
     if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[19], 528, (uint32_t)c->x[25], 536, (uint32_t)c->x[28], (uint32_t)recomp_load32(c, c->x[31] + 16)))
-        a64_lookup(HOS_BARRIER_SLEEP)(c);
+        a64_lookup(sleep)(c);
     return 0;
 }
 
 int hos_site_barrier_sleep_third(Ctx *A64_NOESC c) {   /* (barrier.sleepThird) */
+    const uint64_t sleep = hos_site_callee;   /* (SleepThread, as the lift calls it from the jobs' sleeps) */
     if (!hos_oot_barrier_on() || !hos_oot_barrier_wait(c->x[26], 544, (uint32_t)c->x[21], 544, (uint32_t)c->x[21], ~(uint32_t)c->x[28]))
-        a64_lookup(HOS_BARRIER_SLEEP)(c);
+        a64_lookup(sleep)(c);
     return 0;
 }
 

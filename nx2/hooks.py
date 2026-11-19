@@ -121,7 +121,7 @@ RULES = {
 RULE_FORMS = ("entry", "return", "after", "before")
 
 CODE_KEYS = {"name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread", "args",
-             "returns", "module", "can_return", "rule", "value", "to"}
+             "returns", "module", "can_return", "rule", "value", "to", "guards"}
 VSLOT_KEYS = {"name", "kind", "doc", "vtable", "slot", "function", "shape", "thread", "args", "returns", "module"}
 TOP_KEYS = {"format", "build", "site"}
 
@@ -137,7 +137,7 @@ class ResolveError(SystemExit):
 class Site:
     """One checked site of a table"""
     __slots__ = ("name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread",
-                 "args", "returns", "module", "vtable", "slot", "can_return", "rule", "value", "to")
+                 "args", "returns", "module", "vtable", "slot", "can_return", "rule", "value", "to", "guards")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -310,9 +310,23 @@ def check_site(raw):
     if not isinstance(sig_at, int) or isinstance(sig_at, bool) or sig_at % 4:
         raise ValueError("signature_offset (from the function's entry to the signature's first word) must be a multiple "
                          "of 4, not %r" % (sig_at,))
+    guards = []
+    raw_guards = raw.get("guards", [])
+    if not isinstance(raw_guards, list):
+        raise ValueError("guards: a list of {offset = <from the entry>, signature = \"<words>\"}")
+    for g in raw_guards:
+        if not isinstance(g, dict) or set(g) != {"offset", "signature"}:
+            raise ValueError("guards: each is {offset = <from the entry>, signature = \"<words>\"}, nothing else")
+        off = g["offset"]
+        if not isinstance(off, int) or isinstance(off, bool) or off < 0 or off % 4:
+            raise ValueError("guards: offset (from the function's entry) must be a multiple of 4, not %r" % (off,))
+        try:
+            guards.append((off, parse_signature(g["signature"])))
+        except ValueError as e:
+            raise ValueError("guards: signature: %s" % e) from None
     return Site(name=name, kind=kind, doc=doc, function=function, at=at, offset=offset, signature=signature,
                 signature_offset=sig_at, shape=shape, thread=thread, args=args, returns=returns, module=module,
-                can_return=can_return, rule=rule, value=value, to=to)
+                can_return=can_return, rule=rule, value=value, to=to, guards=tuple(guards))
 
 
 def parse_table(text, where="sites.toml", build_id=None):
@@ -430,6 +444,21 @@ def find(signature, code, base, limit=8):
     return out
 
 
+def matches(signature, code, base, addr):
+    """whether the signature's words are at addr in code (words_of(): instructions from address base)"""
+    i = (addr - base) // 4
+    if addr % 4 or i < 0:
+        return False
+    if not isinstance(code, (bytes, bytearray, memoryview)):
+        if i + len(signature) > len(code):
+            return False
+        return all(int(code[i + j]) & mask == value for j, (value, mask) in enumerate(signature))
+    if 4 * (i + len(signature)) > len(code):
+        return False
+    return all(int.from_bytes(code[4 * (i + j):4 * (i + j) + 4], "little") & mask == value
+               for j, (value, mask) in enumerate(signature))
+
+
 def resolve(sites, code, base):
     """{site name: the address of its signature's first word}, each found exactly once in code (from address base).
     ResolveError naming every site that is not, with the places found"""
@@ -440,6 +469,11 @@ def resolve(sites, code, base):
             continue
         hits = find(s.signature, code, base)
         if len(hits) == 1:
+            entry = hits[0] - s.signature_offset
+            off = next((off for off, words in (s.guards or ()) if not matches(words, code, base, entry + off)), None)
+            if off is not None:   # (code elsewhere in the function the callback relies on: a register, a stack slot)
+                bad.append("  %s: found at %#x, but its guard at +%#x of the function differs" % (s.name, hits[0], off))
+                continue
             out[s.name] = hits[0]
         else:
             bad.append("  %s: %s" % (s.name, "not found" if not hits else "found %s%d times (%s)" % (
@@ -542,9 +576,17 @@ NEEDS = {"after": (("op",), "a plain instruction"), "replace": (("op", "bl", "bl
          "before": ((), "any instruction"), "jump": ((), "any instruction")}
 
 
-def call_replaced(text, pc):
-    """a replace site's C for a call at pc: x30 set to the return address before the callback, as the call would set it"""
-    return text.replace(") hos_site_fn_", ") { c->x[30] = 0x%xULL; hos_site_fn_" % (pc + 4), 1).replace(
+CALLEE = "hos_site_callee"   # (host/game/sites.c: the function a replaced bl calls, for its callback; per thread)
+
+
+def call_replaced(text, pc, callee=None):
+    """a replace site's C for a call at pc: x30 set to the return address before the callback, as the call would set it; for
+    a bl, callee (the function the lift calls there, past any PLT stub) in hos_site_callee, so the callback calls the
+    game's function by what this build's code calls, never by an address written into the host"""
+    tell = "" if callee is None else "%s = 0x%xULL; " % (CALLEE, callee)
+    if callee is not None:
+        text = text.replace("{ extern ", "{ extern _Thread_local uint64_t %s; extern " % CALLEE, 1)
+    return text.replace(") hos_site_fn_", ") { c->x[30] = 0x%xULL; %shos_site_fn_" % (pc + 4, tell), 1).replace(
         "(c); else {", "(c); } else {", 1)
 
 
@@ -591,10 +633,14 @@ def place(sites, lifter, found, log=print, values=None):
                 bad.append("  %s: %s+%#x has a jump or a before site already: one site before an instruction"
                            % (s.name, name, s.offset))
                 continue
+            lost = [e for e in holders if target not in lifter.funcs[e][0]]
+            if lost:   # (the code is lifted in another function too, which does not have the target: no place to go)
+                bad.append("  %s: %s+%#x is lifted in f_%08x too, which does not have %s+%#x, where it jumps" % (
+                    s.name, name, s.offset, lost[0], name, s.to))
+                continue
             jumps[pc] = (target, text)
             for e in holders:
-                if target in lifter.funcs[e][0]:
-                    lifter.funcs[e][1].add(target)   # (the target a label of each function the code is lifted in)
+                lifter.funcs[e][1].add(target)   # (the target a label of each function the code is lifted in)
             keep = getattr(lifter, "site_keep_flags", None)
             if keep is None:
                 keep = lifter.site_keep_flags = set()
@@ -607,11 +653,15 @@ def place(sites, lifter, found, log=print, values=None):
                 continue
             _add(_table(lifter, "site_before"), pc, text)
         elif s.at == "branch":
-            _add(_table(lifter, "site_branch"), pc, text)
+            branches = _table(lifter, "site_branch")
+            if pc in branches or pc in getattr(lifter, "site_allow", {}):
+                bad.append("  %s: %s+%#x has a branch or an allow site already: one per branch" % (s.name, name, s.offset))
+                continue
+            branches[pc] = text
         elif s.at == "allow":
             allows = _table(lifter, "site_allow")
             if pc in allows or pc in getattr(lifter, "site_branch", {}):
-                bad.append("  %s: %s+%#x has an allow or a branch site already: one or the other" % (s.name, name, s.offset))
+                bad.append("  %s: %s+%#x has an allow or a branch site already: one per branch" % (s.name, name, s.offset))
                 continue
             allows[pc] = text
         else:
@@ -620,12 +670,24 @@ def place(sites, lifter, found, log=print, values=None):
                 bad.append("  %s: %s+%#x is replaced by another site, or has C after it (Lifter.after): one or the other"
                            % (s.name, name, s.offset))
                 continue
-            replaced[pc] = call_replaced(text, pc) if kind in ("bl", "blr") else text
+            callee = None
+            if kind == "bl":
+                callee = lifter.callee(body[pc][0][1])
+                if callee not in lifter.entries or callee in (getattr(lifter, "setjmp_owner", None) or {}):
+                    bad.append("  %s: %s+%#x calls %#x, which is not a function the lift calls plainly (no entry, or a setjmp "
+                               "owner whose call takes a host setjmp): a replace site is not for it" % (s.name, name, s.offset,
+                                                                                                    callee))
+                    continue
+            replaced[pc] = call_replaced(text, pc, callee) if kind in ("bl", "blr") else text
         lifter.no_local.update(holders)
-        loop = in_loop(body, getattr(lifter, "jt", {}), pc)
-        lines.append("hooks: %s %s %s+%#x%s%s%s" % (
+        loop = in_loop(body, getattr(lifter, "jt", {}), pc) or (s.at == "jump" and s.to <= s.offset)   # (a jump back: a loop)
+        # (a before site on the instruction after a call stands for C after the call only when nothing else reaches it)
+        labelled = s.at == "before" and (pc - 4) in body and body[pc - 4][0][0] in ("bl", "blr") and any(
+            pc in lifter.funcs[e][1] for e in holders)
+        lines.append("hooks: %s %s %s+%#x%s%s%s%s" % (
             s.name, s.at, name, s.offset, " (inline rule %s)" % s.rule if s.rule else "",
             " (in a loop: it runs each time round, measure it)" if loop else "",
+            " (WARNING: after a call, but a label: other paths reach it too, not only the call's return)" if labelled else "",
             " (code %d other function(s) share: hooked there too)" % (len(holders) - 1) if len(holders) > 1 else ""))
     if bad:
         raise ResolveError("hooks: %d site(s) do not fit the lift:\n%s" % (len(bad), "\n".join(bad)))
@@ -687,10 +749,13 @@ def apply(lifter, img, build_id, game=GAME, host_def=SITES_DEF, log=print):
 
 # ---- the mods' ExeFS patches (M2 piece 5) -----------------------------------------------------------------------------
 def guarded(s, at):
-    """The word indexes a site needs as they are, its signature found at word index at: the signature's words and the
-    instruction its hook goes at (the function's first for entry and return)"""
-    point = at - s.signature_offset // 4 + (s.offset // 4 if s.at in AT_OFFSET else 0)
+    """The word indexes a site needs as they are, its signature found at word index at: the signature's words, its guards'
+    and the instruction its hook goes at (the function's first for entry and return)"""
+    entry = at - s.signature_offset // 4
+    point = entry + (s.offset // 4 if s.at in AT_OFFSET else 0)
     out = set(range(at, at + len(s.signature))) | {point}
+    for off, words in s.guards or ():
+        out |= set(range(entry + off // 4, entry + off // 4 + len(words)))
     if s.at == "jump":
         out.add(at - s.signature_offset // 4 + s.to // 4)   # (where it jumps to)
     return out

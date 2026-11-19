@@ -8,6 +8,9 @@
 
 int hos_site_none(Ctx *A64_NOESC c) { (void)c; return 0; }
 
+/* (a replaced bl's hook stores the function the lift calls there before the callback: sites.h) */
+_Thread_local uint64_t hos_site_callee;
+
 /* (each site's pair, named as the lifted hook names them; the engine's own sites on from the start: no start-up order.
    A value's or a table's storage is where the feature that owns it defines it: the symbol sites.def names) */
 #define HOS_SITE(id, name) volatile uint8_t hos_site_on_##id; HosSiteFn volatile hos_site_fn_##id = hos_site_none;

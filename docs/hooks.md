@@ -46,6 +46,7 @@ That is the supported build's first site: the Insert menu's Text speed and Text 
 | `at` | the form: `entry`, `return`, `after`, `before`, `replace`, `branch`, `allow` or `jump` ([below](#forms)) | `entry` |
 | `offset` | bytes from the function's entry to the instruction of the site, a multiple of 4; the forms inside a function only | |
 | `to` | `jump` only: bytes from the function's entry to the instruction the jump goes to, in the same function | |
+| `guards` | code elsewhere in the function the callback relies on: `[{ offset = <bytes from the entry>, signature = "<words>" }, ...]`, each checked where the site's signature puts the function; one that differs stops the build as a signature not found does | `[]` |
 | `can_return` | `entry` only: the callback's non-zero answer returns from the function at once | `false` |
 | `rule` | an inline data rule's template ([below](#inline-data-rules)) in place of a callback; `shape = "data"` | |
 | `value` | a rule's host value, by name (`host/game/sites.def`'s `HOS_VALUE` lines) | |
@@ -107,14 +108,25 @@ swapped is `replace` (or `after`, overwriting the result), C on the fall-through
 next instruction when nothing else jumps there (check the lifted C: no label on it), and a call wrapped by the host
 (`host(c, the callee)` in its place) is `replace` on the call.
 
-A replaced call: the callback is the call's wrapper. It finds the callee as the guest would, `a64_lookup(<its address>)` for
-a `bl` (the address the table's function names, as host code names others), `a64_icall(c, c->x[<n>])` for a `blr`, and calls
-it with the context; x30 is already the return address. It may also not call it (the call held), or call it and then change
-what it returned.
+A replaced call: the callback is the call's wrapper. It finds the callee as the guest would: for a `bl`,
+`a64_lookup(hos_site_callee)`, the function the lift calls there (past any PLT stub), which the hook stores on the thread
+before the callback (`host/game/sites.h`), so the callback names no address of this build's; for a `blr`,
+`a64_icall(c, c->x[<n>])`. It calls it with the context; x30 is already the return address. It may also not call it (the call
+held), or call it and then change what it returned. A `bl` to a function the lift does not call plainly (no entry, or a
+setjmp owner, whose call takes a host setjmp) cannot be replaced: the lift stops.
+
+A callback that names an address of the game's, a global's slot (the time object's at `0x84c9e890`, the cloth's clock at
+`0x84d61fc8`) or a function, belongs to the one build whose table names its site: `host/oot_sites.c` keeps those in one block,
+named, for build e0f3ccfa. A second build's table brings its own values for them before it can reuse the callbacks. What a
+callback reads elsewhere in the function (a register a loop's head loaded, a stack slot written at the entry) the site
+checks with `guards`, so code that moved them does not resolve.
 
 A jump's edge is not in the lift's flow analysis (which drops flag stores nothing reads), so a function with a `jump` site
 keeps every flag store (`Lifter.site_keep_flags`): the target may read flags set before the site. Its target gets a label in
-every function the code is lifted in. One `before` or `jump` site per instruction; one `branch` or `allow` per branch.
+every function the code is lifted in (each must have it, or the lift stops). A `jump` is the only site before its
+instruction; several `before` sites at one instruction run in the table's order, and at a branch a `before` site runs ahead of
+its `branch` or `allow`. One `branch` or `allow` per branch. A `jump` back (to an offset at or before its own) is reported as a
+loop; a `before` site after a call on an instruction other paths reach (a label) is reported with a warning.
 
 ### Inline data rules
 

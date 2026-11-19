@@ -32,6 +32,11 @@
 
 typedef int (*HosSiteFn)(Ctx *A64_NOESC c);
 
+/* A replace site on a bl: its hook stores the function the lift calls there (past any PLT stub) here, on the thread, before
+   the callback, which calls the game's function with a64_lookup(hos_site_callee): by what this build's code calls, not by an
+   address written into the host (nx2/hooks.py call_replaced). Read it before anything that could replace another call. */
+extern _Thread_local uint64_t hos_site_callee;
+
 #define HOS_SITE(id, name) extern volatile uint8_t hos_site_on_##id; extern HosSiteFn volatile hos_site_fn_##id;
 #define HOS_SITE_ENGINE(id, name, fn) HOS_SITE(id, name) int fn(Ctx *A64_NOESC c);
 #define HOS_VALUE(id, name, type, symbol) extern volatile type symbol;

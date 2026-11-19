@@ -459,6 +459,7 @@ static void recomp_barrier(void) { note(0x2000); }
 void f_85106220(Ctx *c) { note(0x3000), note(c->x[30]); }
 static void f_80279140(Ctx *c) { note(0x4000), note(c->x[30]); }
 A64Fn a64_lookup(uint64_t a) { return a == 0x85106220ull ? f_85106220 : NULL; }
+_Thread_local uint64_t hos_site_callee;   /* (host/game/sites.c's: a replaced bl's callee, which its hook stores) */
 int hos_oot_barrier_on(void) { note(0x5000); return on; }
 int hos_oot_barrier_wait(uint64_t p, uint32_t o1, uint32_t s1, uint32_t o2, uint32_t s2, uint32_t full) {
     note(0x6000), note(p), note(o1), note(s1), note(o2), note(s2), note(full);
@@ -510,7 +511,7 @@ def side_by_side(callbacks_text=None):
             check(call.endswith(SLEEP_CALL), "%s's place is not the sleep's call" % x.name)
             pc = int(call.split("0x")[1].split("ULL")[0], 16) - 4
             check(pc == int(x.function[2:], 16) + x.offset, "%s is not at the call whose return address the patch named" % x.name)
-            hook = (hooks.call_replaced(hooks.line(x), pc) + "\n" + call + "\n" + hooks.REPLACE_END + "\n"
+            hook = (hooks.call_replaced(hooks.line(x), pc, 0x85106220) + "\n" + call + "\n" + hooks.REPLACE_END + "\n"
                     + lifted[len(call) + 1:])
             old = old.replace("\n{ A64_POLL(c); goto", "\n{ goto")
             hook = hook.replace("\n{ A64_POLL(c); goto", "\n{ goto")
@@ -526,7 +527,7 @@ def side_by_side(callbacks_text=None):
         if fn not in fns:
             fns.append(fn)
     calls = callbacks_text if callbacks_text is not None else (
-        "#define HOS_BARRIER_SLEEP 0x85106220ULL\n" + "".join(callback("int %s(" % fn) + "\n" for fn in fns))
+        "".join(callback("int %s(" % fn) + "\n" for fn in fns))
     return (SIDE.replace("@CALLBACKS@", calls + "".join(slot(x) for x in sites))
             .replace("@FUNCTIONS@", "".join(functions)).replace("@HOOKED@", ", ".join(hooked_names))
             .replace("@PATCHED@", ", ".join(patched_names)))
@@ -561,7 +562,7 @@ def sites_checks(cc, tmp):
         fn = engine_fn(site(name, function, at, offset))
         if fn not in fns:
             fns.append(fn)
-    good = "#define HOS_BARRIER_SLEEP 0x85106220ULL\n" + "".join(callback("int %s(" % fn) + "\n" for fn in fns)
+    good = "".join(callback("int %s(" % fn) + "\n" for fn in fns)
     for i, (old, new, what) in enumerate(BROKEN_CALLBACKS):
         check(good.count(old) == 1, "host/oot_sites.c no longer has the text broken callback %d changes: %r" % (i, old))
         r = run_side(cc, tmp, side_by_side(good.replace(old, new, 1)), "broken-cb-%d" % i)

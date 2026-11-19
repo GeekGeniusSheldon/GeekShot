@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT / "nx2"))
 import hooks  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
 from srccut import between, block  # noqa: E402
-from sitecheck import site, gone  # noqa: E402
+from sitecheck import site, gone, callback as sitecheck_callback  # noqa: E402
 
 # (f_81b47080's head as the lift writes it, its prologue's first store, then a stand-in for the solve: it counts, and returns as
 # the job does, 0 in x0 and the stack pointer given back)
@@ -149,7 +149,7 @@ def compiler():
 def hooked():
     """the job with the site's entry hook as nx2/hooks.py emits it, its flag on and its slot host/oot_sites.c's callback"""
     x = site("cloth.solve", "f_81b47080", can_return=True)
-    callback = block((ROOT / "host" / "oot_sites.c").read_text(encoding="utf-8"), "int hos_site_cloth_solve(")
+    callback = sitecheck_callback("int hos_site_cloth_solve(")   # (with the build's address names it uses)
     job = hooks.splice_entry(LIFTED_SOLVE.replace('#include "a64.h"\n', ""), 0x81b47080, hooks.line(x))
     return (callback + "\nvolatile uint8_t hos_site_on_cloth_solve = 1;\n"
             "int (*volatile hos_site_fn_cloth_solve)(Ctx *) = hos_site_cloth_solve;\n" + job)

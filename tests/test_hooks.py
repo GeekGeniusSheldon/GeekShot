@@ -246,6 +246,26 @@ class Resolver(unittest.TestCase):
         self.assertEqual(self.both(sig, code), [])
         self.assertEqual(self.both(sig, b"\0\0\0\0" + blob([0x11223344, 0x55667788])), [CODE_BASE + 4])
 
+    def test_guards_are_checked_where_the_signature_puts_the_function(self):
+        code = blob([0xd503201f, 0xd10043ff, 0x910043fd, 0xf9400c08, 0xd65f03c0, 0xb9421279])
+        # (the signature at CODE_BASE + 4 with signature_offset 0: the function's entry there, its +0x10 the last word)
+        guarded = site(guards='[{ offset = 0x10, signature = "b9421279" }]')
+        (s,) = hooks.parse_table(table(guarded), "t", BUILD)
+        self.assertEqual(s.guards, ((0x10, ((0xb9421279, 0xffffffff),)),))
+        self.assertEqual(hooks.resolve([s], code, CODE_BASE), {"test.step": CODE_BASE + 4})
+        (s,) = hooks.parse_table(table(site(guards='[{ offset = 0xc, signature = "b9421279" }]')), "t", BUILD)
+        with self.assertRaises(hooks.ResolveError) as e:
+            hooks.resolve([s], code, CODE_BASE)
+        self.assertIn("its guard at +0xc of the function differs", str(e.exception))
+        (s,) = hooks.parse_table(table(site(guards='[{ offset = 0x14, signature = "b9421279" }]')), "t", BUILD)
+        with self.assertRaises(hooks.ResolveError):   # (past the code's end: not there)
+            hooks.resolve([s], code, CODE_BASE)
+        for bad, what in (('"x"', "a list"), ('[{ offset = 0x14 }]', "nothing else"), ('[{ offset = 6, signature = "00000000" }]',
+                                                                                        "multiple of 4")):
+            with self.subTest(what=what), self.assertRaises(hooks.TableError) as e:
+                hooks.parse_table(table(site(guards=bad)), "t", BUILD)
+            self.assertIn(what, str(e.exception))
+
     def test_many_places_are_cut_short(self):
         sig = hooks.parse_signature("11223344")
         self.assertEqual(len(self.both(sig, blob([0x11223344] * 20))), 8)
@@ -261,11 +281,20 @@ OP, RET = ("op",), ("ret", 30)
 class FakeLifter:
     """What place() reads of a64_lift.Lifter: the functions' bodies ({pc: (kind, word)}), jump tables, Lifter.after"""
 
-    def __init__(self, funcs):
+    def __init__(self, funcs, entries=(), plt=None, setjmp_owner=None):
         self.funcs = {e: (body, set()) for e, body in funcs.items()}
         self.after = {}
         self.jt = {}
         self.no_local = set()
+        self.entries = set(funcs) | set(entries)   # (the functions a call may reach: a replaced bl's callee among them)
+        self.plt = plt or {}
+        self.setjmp_owner = setjmp_owner or {}
+
+    def callee(self, t):   # (a64_lift.Lifter.callee: a PLT stub followed to what it calls)
+        seen = 0
+        while t in self.plt and seen < 4:
+            t, seen = self.plt[t][0], seen + 1
+        return t
 
 
 def straight(entry, n, last=RET):
@@ -591,7 +620,8 @@ class Forms(unittest.TestCase):
                            site(name='"t.jump"', at='"jump"', offset="0x8", to="0x14"),
                            site(name='"t.call"', at='"replace"', offset="0x10"))
         by = {s.name: s for s in sites}
-        L = FakeLifter({f: body, 0x80001100: {f + 0x8: (OP, 0), f + 0x14: (OP, 0), f + 0x18: (RET, 0)}})
+        L = FakeLifter({f: body, 0x80001100: {f + 0x8: (OP, 0), f + 0x14: (OP, 0), f + 0x18: (RET, 0)}}, entries=(0x80003000,),
+                       plt={0x80002000: (0x80003000,)})   # (the bl's target a PLT stub: the lift calls what it calls)
         self.assertEqual(hooks.place(sites, L, {s.name: f for s in sites}, log=lambda *_: None), 3)
         self.assertEqual(L.site_allow, {f + 0xc: hooks.line(by["t.allow"])})
         self.assertEqual(L.site_jump, {f + 0x8: (f + 0x14, hooks.line(by["t.jump"]))})
@@ -599,7 +629,9 @@ class Forms(unittest.TestCase):
         self.assertIn(f + 0x14, L.funcs[0x80001100][1], "nor of the other function the code is lifted in")
         self.assertEqual(L.site_keep_flags, {f, 0x80001100}, "a function with a jump keeps its flag stores")
         call = L.site_replace[f + 0x10]
-        self.assertIn("if (hos_site_on_t_call) { c->x[30] = 0x80001014ULL; hos_site_fn_t_call(c); } else {", call)
+        self.assertIn("if (hos_site_on_t_call) { c->x[30] = 0x80001014ULL; hos_site_callee = 0x80003000ULL; "
+                      "hos_site_fn_t_call(c); } else {", call)
+        self.assertIn("extern _Thread_local uint64_t hos_site_callee;", call, "the callee's slot is not declared in the hook")
         self.assertEqual(L.no_local, {f, 0x80001100})
         allow, jump = hooks.line(by["t.allow"]), hooks.line(by["t.jump"])
         self.assertIn("if (%s && hos_site_on_t_allow && hos_site_fn_t_allow(c)) %s }" % (hooks.COND, hooks.THEN), allow)
@@ -615,6 +647,49 @@ class Forms(unittest.TestCase):
         with self.assertRaises(hooks.ResolveError) as e:
             hooks.place(both, L, {"t.a": f, "t.b": f}, log=lambda *_: None)
         self.assertIn("one site before an instruction", str(e.exception))
+
+    def test_what_a_replaced_call_allow_and_jump_refuse(self):
+        """a bl to no function, or to a setjmp owner; a branch site where an allow is (either order); a jump whose code is
+        lifted in a function without its target"""
+        f = 0x80001000
+        body = straight(f, 8)
+        body[f + 0xc] = (("cbz", f + 0x18, 9, 0, 0), 0)
+        body[f + 0x10] = (("bl", 0x80002000), 0)
+        call = site(name='"t.call"', at='"replace"', offset="0x10")
+        for lifter, what in ((FakeLifter({f: dict(body)}), "not a function the lift calls plainly"),
+                             (FakeLifter({f: dict(body)}, entries=(0x80002000,), setjmp_owner={0x80002000: ()}),
+                              "a setjmp owner")):
+            with self.subTest(what=what), self.assertRaises(hooks.ResolveError) as e:
+                hooks.place(self.sites(call), lifter, {"t.call": f}, log=lambda *_: None)
+            self.assertIn(what, str(e.exception))
+        for first, second in (("allow", "branch"), ("branch", "allow")):
+            pair = self.sites(site(name='"t.a"', at='"%s"' % first, offset="0xc"),
+                              site(name='"t.b"', at='"%s"' % second, offset="0xc"))
+            with self.subTest(order=first), self.assertRaises(hooks.ResolveError) as e:
+                hooks.place(pair, FakeLifter({f: dict(body)}), {"t.a": f, "t.b": f}, log=lambda *_: None)
+            self.assertIn("one per branch", str(e.exception))
+        other = FakeLifter({f: dict(body), 0x80001100: {f + 0x8: (OP, 0), f + 0x18: (RET, 0)}})   # (no f+0x14 there)
+        with self.assertRaises(hooks.ResolveError) as e:
+            hooks.place(self.sites(site(at='"jump"', to="0x14")), other, {"test.step": f}, log=lambda *_: None)
+        self.assertIn("which does not have", str(e.exception))
+
+    def test_a_jump_back_is_a_loop_and_a_label_after_a_call_warns(self):
+        f = 0x80001000
+        body = straight(f, 8)
+        body[f + 0xc] = (("bl", 0x80002000), 0)
+        said = []
+        L = FakeLifter({f: dict(body)})
+        hooks.place(self.sites(site(at='"jump"', offset="0x14", to="0x4")), L, {"test.step": f}, log=said.append)
+        self.assertIn("in a loop", said[0])
+        L = FakeLifter({f: dict(body)})
+        L.funcs[f][1].add(f + 0x10)   # (the instruction after the call is a label: other paths reach it)
+        said = []
+        hooks.place(self.sites(site(at='"before"', offset="0x10")), L, {"test.step": f}, log=said.append)
+        self.assertIn("WARNING: after a call, but a label", said[0])
+        said = []
+        hooks.place(self.sites(site(at='"before"', offset="0x10")), FakeLifter({f: dict(body)}), {"test.step": f},
+                    log=said.append)
+        self.assertNotIn("WARNING", said[0])
 
     def test_a_rule_needs_its_value_on_the_host(self):
         f = 0x80001000
