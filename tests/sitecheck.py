@@ -7,7 +7,9 @@ nx2/hooks.py, docs/hooks.md) makes of its sites, game-free. Standard library and
 site(name, function, at, offset=None, can_return=False): the supported build's site of that name, at that place and of that
 form, with its host slot (host/game/sites.def); the Site. callback(marker): the C of a callback of host/oot_sites.c, from its
 marker to its closing brace. gone(*addresses): nx2/oot_patches.py names none of them (the text patch was deleted with its
-addresses, so nx2/guest_locals.py no longer keeps those functions in the context for it).
+addresses, so nx2/guest_locals.py no longer keeps those functions in the context for it). slot(x, on=1): C defining the site's
+flag (on or off) and its slot, holding the engine's callback host/game/sites.def names for it (a fixture defines or cuts the
+callback before it); engine_fn(x): that callback's name.
 
 A failed check stops with SystemExit("FAIL: ...").
 """
@@ -22,7 +24,7 @@ from srccut import block  # noqa: E402
 
 BUILD = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"   # (the supported dump's build: the one table)
 
-__all__ = ["BUILD", "ROOT", "hooks", "check", "site", "callback", "gone"]
+__all__ = ["BUILD", "ROOT", "hooks", "check", "site", "callback", "gone", "slot", "engine_fn"]
 
 
 def check(cond, what):
@@ -49,3 +51,16 @@ def gone(*addresses):
     text = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
     left = [a for a in addresses if a in text]
     check(not left, "nx2/oot_patches.py still names %s: the text patch is not deleted" % ", ".join(left))
+
+
+def engine_fn(x):
+    import re
+    text = (ROOT / "host" / "game" / "sites.def").read_text(encoding="utf-8")
+    m = re.search(r'^HOS_SITE_ENGINE\(%s,\s*"[^"]+",\s*(\w+)\)' % x.ident, text, re.M)
+    check(m is not None, "host/game/sites.def has no HOS_SITE_ENGINE line for %s" % x.name)
+    return m.group(1)
+
+
+def slot(x, on=1):
+    return ("static volatile uint8_t hos_site_on_%s = %d;\nstatic int (*volatile hos_site_fn_%s)(Ctx *) = %s;\n"
+            % (x.ident, on, x.ident, engine_fn(x)))

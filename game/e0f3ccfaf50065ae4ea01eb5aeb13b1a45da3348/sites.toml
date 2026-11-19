@@ -455,6 +455,109 @@ shape = "data"
 thread = "worker"
 args = ["w1:u32:steps", "s0:f32:scaled", "s1:f32:perFrame"]
 
+# Above a Frame rate cap of 60, the sound job at 60 Hz and the music manager's time and flags (host/oot_high_fps.h has why
+# and the logic, host/oot_high_fps.c the host's side, through host/oot_sites.c; at a cap of 60 the host hands back what the
+# game computed). After zortos293/Lichii PR #1289 (auz466), which does the same as a code patch for the emulator.
+# - The sound manager's job, f_80435300 (its phase in w2; phase 0 loads the game step, [[slot]]+0x10, the slot the pointer to
+#   the time object at 0x84c9e890, and hands it to the sound engine): its entry asks the gate whether to run now (60 Hz above
+#   60 fps, the other phases following phase 0), and the step it loads becomes a whole one while the gate holds the job.
+# - The music manager's update, f_83373400 (game::Bgm, run by that job, so at 60 Hz too): its own loads of the time object's
+#   step (+16, s8) and seconds (+24, s9) are the host's, so it counts a whole step and its seconds, not the frame's part (its
+#   clock ran at 60 / fps of the real one). Its entry takes the change flags the gate held back, and its four reads of the
+#   battle manager's change flags ([x26]+2200) get them with the byte: flags set for one frame the gate held are not lost
+#   (the battle music after a fight).
+[[site]]
+name = "sound.job"
+doc = "The sound manager's job is about to run a phase (w2); a callback that answers non-zero holds it (60 Hz above 60 fps)"
+function = "f_80435300"
+can_return = true
+signature_offset = 0x20
+signature = "35000002/ff00001f 90000008/9f00001f aa0003f3 f9444908 f9400108 bd401100"   # (cbnz w2, *; adrp x8, *; mov x19, x0; ldr x8, [x8, #0x890]; ldr x8, [x8]; ldr s0, [x8, #0x10])
+shape = "data"
+thread = "worker"
+args = ["w2:u32:phase"]
+
+[[site]]
+name = "sound.jobStep"
+doc = "The sound job's phase 0 has loaded the frame step (s0) it hands the sound engine"
+function = "f_80435300"
+at = "after"
+offset = 0x34
+signature_offset = 0x20
+signature = "35000002/ff00001f 90000008/9f00001f aa0003f3 f9444908 f9400108 bd401100"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:step"]
+
+[[site]]
+name = "music.update"
+doc = "The music manager's update is about to run (each run of the sound job's phase that runs it)"
+function = "f_83373400"
+signature_offset = 0x3c
+signature = "f9444908 f9400108 bd401108 bd401909 f9435ef7"   # (ldr x8, [x8, #0x890]; ldr x8, [x8]; ldr s8, [x8, #0x10]; ldr s9, [x8, #0x18]; ldr x23, [x23, #0x6b8])
+shape = "data"
+thread = "worker"
+
+[[site]]
+name = "music.time"
+doc = "The music manager has loaded the time object's step (s8) and seconds (s9; x8 the time object)"
+function = "f_83373400"
+at = "after"
+offset = 0x48
+signature_offset = 0x3c
+signature = "f9444908 f9400108 bd401108 bd401909 f9435ef7"
+shape = "data"
+thread = "worker"
+args = ["x8:ptr:time", "s8:f32:step", "s9:f32:seconds"]
+
+[[site]]
+name = "music.changeFlags"
+doc = "The music manager has read the battle manager's change flags (w8; x26 + 2200 the byte) to test bit 5"
+function = "f_83373400"
+at = "after"
+offset = 0x280
+signature_offset = 0x280
+signature = "39626348 36280008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #5, *)
+shape = "data"
+thread = "worker"
+args = ["x26:ptr:battle", "w8:u8:flags"]
+
+[[site]]
+name = "music.changeFlags1"
+doc = "The music manager has read the change flags again (w8) to test bit 1"
+function = "f_83373400"
+at = "after"
+offset = 0x3c0
+signature_offset = 0x3c0
+signature = "39626348 36080008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #1, *)
+shape = "data"
+thread = "worker"
+args = ["x26:ptr:battle", "w8:u8:flags"]
+
+[[site]]
+name = "music.changeFlags2"
+doc = "The music manager has read the change flags again (w8) to test bit 2"
+function = "f_83373400"
+at = "after"
+offset = 0x550
+signature_offset = 0x550
+signature = "39626348 36100008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #2, *)
+shape = "data"
+thread = "worker"
+args = ["x26:ptr:battle", "w8:u8:flags"]
+
+[[site]]
+name = "music.changeFlags6"
+doc = "The music manager has read the change flags again (w8) to test bit 6"
+function = "f_83373400"
+at = "after"
+offset = 0x64c
+signature_offset = 0x64c
+signature = "39626348 36300008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #6, *)
+shape = "data"
+thread = "worker"
+args = ["x26:ptr:battle", "w8:u8:flags"]
+
 # Dynamic resolution (Lichii's "Max Resolution" patch, main+0x805BD0; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits, through host/oot_sites.c). f_80825aa0 tests the engine's config flag at +0x94 (tbz w8, #0): clear,
 # the fixed path; set, the path that follows the GPU-time controller, which made a new set of render targets at each size.

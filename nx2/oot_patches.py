@@ -6,7 +6,8 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
-player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
+music.*) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
@@ -306,43 +307,10 @@ def patch_whole_frames(s):
     return s, done
 
 
-# Above a Frame rate cap of 60, two places that need whole 60 fps frames (host/oot_high_fps.h has why and the logic; at a cap of
-# 60 the host hands back what the game computed):
-# - the sound manager's job, f_80435300 (phase in w2; phase 0 loads the game step, [[slot]]+0x10, and hands it to the sound
-#   engine): its head asks hos_oot_sound_gate whether to run now (60 Hz above 60 fps, the other phases following phase 0), and
-#   the step it loads goes through hos_oot_sound_step (a whole one while the gate holds the job). After zortos293/Lichii PR #1289
-#   (auz466), which does the same as a code patch for the emulator.
-# - the music manager's update, f_83373400 (game::Bgm, run by that job, so at 60 Hz too): its own loads of the time object's step
-#   (+16) and seconds (+24) go through hos_oot_sound_step and hos_oot_sound_seconds, so while the gate holds the job it counts a
-#   whole step, not the frame's part of one (handed the part, its clock ran at 60 / fps of the real one). Its head takes the
-#   change flags the gate held back (hos_oot_bgm_begin) and its four reads of the battle manager's change flags ([x26]+2200)
-#   get them with the byte (hos_oot_bgm_flags): flags set for one frame the gate held are not lost (the battle music after a fight).
-# (The physics solver's step count, rounded up above 60 fps, is the hook sites physics.solverSteps*: game/<build id>/sites.toml.)
-SOUND_HEAD = "void f_80435300(Ctx *__restrict A64_NOESC c) {\n"
-SOUND_SLOT = "g_module_base + 0x80435000ULL + (int64_t)75927552"   # (the page of the step's pointer, whose +2192 holds it)
-SOUND_OLD = ("    c->x[8]=" + SOUND_SLOT + ";\n"
-             "    { uint64_t _r = ((uint64_t)0 | ((c->x[0]) << 0)); c->x[19] = _r; }\n"
-             "    c->x[8]=recomp_load64(c,c->x[8] + 2192);\n"
-             "    c->x[8]=recomp_load64(c,c->x[8] + 0);\n"
-             "    { { uint64_t _v=recomp_load32(c,(c->x[8]+16ULL)); a64_vset64(c->vreg[0],_v); } }\n")
-SOUND_NEW = SOUND_OLD.replace("uint64_t _v=recomp_load32(c,(c->x[8]+16ULL));",
-                              "uint64_t _v=hos_oot_sound_step((uint32_t)recomp_load32(c,(c->x[8]+16ULL)));")
-SOUND_GATE = ("    if (!hos_oot_sound_gate(c, (uint32_t)c->x[2], " + SOUND_SLOT + " + 2192)) return;"
-              "   /* (nx2/oot_patches.py: the sound job at 60 Hz above 60 fps) */\n")
-SOUND_DECL = "extern int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot);\nextern uint32_t hos_oot_sound_step(uint32_t step_bits);\n"
-BGM_HEAD = "void f_83373400(Ctx *__restrict A64_NOESC c) {\n"
-BGM_OLD = ("    { { uint64_t _v=recomp_load32(c,(c->x[8]+16ULL)); a64_vset64(c->vreg[8],_v); } }\n"
-           "    { { uint64_t _v=recomp_load32(c,(c->x[8]+24ULL)); a64_vset64(c->vreg[9],_v); } }\n")
-BGM_NEW = ("    { { uint64_t _v=hos_oot_sound_step((uint32_t)recomp_load32(c,(c->x[8]+16ULL))); a64_vset64(c->vreg[8],_v); } }"
-           "   /* (nx2/oot_patches.py: the music manager's whole step above 60 fps) */\n"
-           "    { { uint64_t _v=hos_oot_sound_seconds((uint32_t)recomp_load32(c,(c->x[8]+24ULL)), "
-           "(uint32_t)recomp_load32(c,(c->x[8]+16ULL))); a64_vset64(c->vreg[9],_v); } }\n")
-BGM_DECL = "extern uint32_t hos_oot_sound_step(uint32_t step_bits);\nextern uint32_t hos_oot_sound_seconds(uint32_t seconds_bits, uint32_t step_bits);\n"
-BGM_FLAGS_OLD = "    c->x[8]=recomp_load8(c,c->x[26] + 2200);\n"   # (the update's four reads of the change flags)
-BGM_FLAGS_NEW = ("    c->x[8]=hos_oot_bgm_flags(c->x[26] + 2200, recomp_load8(c,c->x[26] + 2200));"
-                 "   /* (nx2/oot_patches.py: with the flags of frames the gate held) */\n")
-BGM_FLAGS_HEAD = "    hos_oot_bgm_begin();   /* (nx2/oot_patches.py: the change flags held back since the last run) */\n"
-BGM_FLAGS_DECL = "extern void hos_oot_bgm_begin(void);\nextern uint64_t hos_oot_bgm_flags(uint64_t at, uint64_t flags);\n"
+# The guest address of the page of the pointer to the game's time object (its +2192; the object's +0x10 the frame's step), as
+# the lift writes the adrp that makes it. (The sound job at 60 Hz and the music manager's time and flags above 60 fps are hook
+# sites now: sound.*, music.*, game/<build id>/sites.toml.)
+SOUND_SLOT = "g_module_base + 0x80435000ULL + (int64_t)75927552"
 # Three characters' update modules (f_80159dc0, f_8015d490, f_838baa40) carry a character that stands on a moving floor by the
 # floor's velocity, but first test the physics time object's 1/dt (its +40) against 100, and above it (a frame under 10 ms: at
 # 60 fps, time slowed below 0.6) carry it by a tenth of it. Above 100 fps every frame is under 10 ms, so Link and the enemies
@@ -407,6 +375,7 @@ CLOTH_NEW = ("    { { uint64_t _v=recomp_load64(c,(c->x[22]+8ULL)); _v=(_v&0xfff
              "   /* (nx2/oot_patches.py: the cloth's time below 60 fps) */\n")
 CLOTH_DECL = "extern uint32_t hos_oot_cloth_seconds(uint32_t seconds_bits, uint32_t step_bits);\n"
 
+
 def _function(s, head_text):
     """(start, end) of the function whose head is head_text, or None"""
     head = s.find(head_text)
@@ -414,44 +383,6 @@ def _function(s, head_text):
         return None
     end = s.find("\nvoid f_", head + len(head_text))
     return head, end if end >= 0 else len(s)
-
-
-def patch_sound_job(s):
-    """The sound job's gate and step: (s, 1) when the job is in s with them (made now or before), (s, 0) when it is not here or
-    its code differs (another game version: left as it is)"""
-    at = _function(s, SOUND_HEAD)
-    if at is None:
-        return s, 0
-    head, end = at
-    body = s[head:end]
-    if body.count(SOUND_NEW) == 1 and body.count(SOUND_GATE) == 1:
-        return s, 1
-    if body.count(SOUND_OLD) != 1 or SOUND_GATE in body:
-        return s, 0
-    body = body.replace(SOUND_OLD, SOUND_NEW, 1)
-    body = SOUND_HEAD + SOUND_GATE + body[len(SOUND_HEAD):]
-    s = s[:head] + body + s[end:]
-    if SOUND_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + SOUND_DECL, 1)
-    return s, 1
-
-
-def patch_bgm_time(s):
-    """The music manager's step and seconds through the host: (s, 1) when its update is in s with them (made now or before),
-    (s, 0) when it is not here or its code differs (another game version: left as it is)"""
-    at = _function(s, BGM_HEAD)
-    if at is None:
-        return s, 0
-    head, end = at
-    body = s[head:end]
-    if body.count(BGM_NEW) == 1:
-        return s, 1
-    if body.count(BGM_OLD) != 1:
-        return s, 0
-    s = s[:head] + body.replace(BGM_OLD, BGM_NEW, 1) + s[end:]
-    if BGM_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + BGM_DECL, 1)
-    return s, 1
 
 
 # The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers (host/oot_ocb_hold.h
@@ -493,25 +424,6 @@ def patch_ocb_hold(s):
     s = s[:head] + body + s[end:]
     if OCBH_DECL not in s:
         s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + OCBH_DECL, 1)
-    return s, 1
-
-
-def patch_bgm_flags(s):
-    """The music manager's change flags with the ones the gate held back: (s, 1) when its update is in s with them (made now
-    or before), (s, 0) when it is not here or its code differs (another game version: left as it is)"""
-    at = _function(s, BGM_HEAD)
-    if at is None:
-        return s, 0
-    head, end = at
-    body = s[head:end]
-    if body.count(BGM_FLAGS_NEW) == 4 and body.count(BGM_FLAGS_HEAD) == 1:
-        return s, 1
-    if body.count(BGM_FLAGS_OLD) != 4 or BGM_FLAGS_HEAD in body:
-        return s, 0
-    body = BGM_HEAD + BGM_FLAGS_HEAD + body[len(BGM_HEAD):].replace(BGM_FLAGS_OLD, BGM_FLAGS_NEW)
-    s = s[:head] + body + s[end:]
-    if BGM_FLAGS_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + BGM_FLAGS_DECL, 1)
     return s, 1
 
 
@@ -1106,27 +1018,12 @@ def patch_file(s, name, protect_hearts=False):
     counts["whole sites"] += out.count(WHOLE_MARK)   # (made now, or by an earlier run over this file)
     if whole:
         lines.append("oot_patches: %d frame counter(s) with the step's whole frames in %s" % (whole, name))
-    sound, found = patch_sound_job(out)
-    counts["sound jobs"] += found
-    if sound != out:
-        lines.append("oot_patches: the sound job at 60 Hz above 60 fps in " + name)
-    out = sound
-    bgm, found = patch_bgm_time(out)
-    counts["music manager time"] += found
-    if bgm != out:
-        lines.append("oot_patches: the music manager's whole step above 60 fps in " + name)
-    out = bgm
     # (the supported build's only: the host reads the manager as that build lays it out, host/oot_ocb_hold.h)
     ocbh, found = patch_ocb_hold(out) if protect_hearts else (out, 0)
     counts["preload choice"] += found
     if ocbh != out:
         lines.append("oot_patches: the preload manager's choice of a neighbouring map through the host in " + name)
     out = ocbh
-    flags, found = patch_bgm_flags(out)
-    counts["music manager flags"] += found
-    if flags != out:
-        lines.append("oot_patches: the music manager's change flags kept above 60 fps in " + name)
-    out = flags
     barrier, found = patch_barrier_wait(out)
     counts["job barrier waits"] += found
     if barrier != out:
@@ -1188,14 +1085,8 @@ def report(paths, counts, protect_hearts=False):
         print("oot_patches: WARNING: the OptimizeChangeBank allocations were found %s times, not once each: a full heap is "
               "not tried again" % heap_sites)
     whole_sites = total["whole sites"]   # (the counters of WHOLE_SITES with the whole frames: patch_whole_frames)
-    if total["sound jobs"] != 1:   # (without it, above 60 fps sounds and then the music can stop after a few loading zones)
-        print("oot_patches: WARNING: the sound job was found %d times, not once" % total["sound jobs"])
-    if total["music manager time"] != 1:   # (without it, above 60 fps the music manager's timers run at 60 / fps of real time)
-        print("oot_patches: WARNING: the music manager's time was found %d times, not once" % total["music manager time"])
     if protect_hearts and total["preload choice"] != 1:   # (without it HOS_OCB_HOLD_MS does nothing: the neighbours reload)
         print("oot_patches: WARNING: the preload manager's choice was found %d times, not once" % total["preload choice"])
-    if total["music manager flags"] != 1:   # (without it, above 60 fps the battle music can play on after a fight)
-        print("oot_patches: WARNING: the music manager's change flags were found %d times, not once" % total["music manager flags"])
     if total["job barrier waits"] != len(BARRIER_SITES):   # (without them the job barriers sleep 20 us there, as before)
         print("oot_patches: WARNING: the job barriers were found in %d of %d functions"
               % (total["job barrier waits"], len(BARRIER_SITES)))

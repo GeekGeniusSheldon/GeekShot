@@ -1,5 +1,5 @@
-"""Above a 60 fps cap the sound job runs at 60 Hz and the physics solver keeps whole-frame steps (host/oot_high_fps.h,
-nx2/oot_patches.py patch_sound_job, the hook sites physics.solverSteps and physics.solverStepsOther).
+"""Above a 60 fps cap the sound job runs at 60 Hz and the physics solver keeps whole-frame steps (host/oot_high_fps.h, the hook
+sites sound.*, music.* and physics.solverSteps*: game/<build id>/sites.toml, host/oot_sites.c).
 
 Sound: under a Frame rate cap above 60 the frame step is the frame's own time (0.5 at 120 fps). The sound manager's job (f_80435300)
 fed steps under 1 left sounds unreleased at area changes until the game's voice budget was full and sounds, then the music,
@@ -16,7 +16,8 @@ two places are after sites on the cut (fcvtzs w1, s0); each is built as nx2/hook
 patch's line it replaced (OLD_SOLVER): the same registers for every input.
 
 Music manager: its update (f_83373400, game::Bgm) runs inside the gated job but reads the step (+16) and the seconds (+24) from the
-game's time object itself. Lifted as the game has it, run through patch_file, and called on the frames the gate runs it, its clock
+game's time object itself. Lifted as the game has it, with the site music.time's hook after its two loads as nx2/hooks.py emits
+it, and called on the frames the gate runs it, its clock
 keeps the real one: at 120 and 240 fps a whole step and that step's seconds each run (handed the frame's own, it ran at 0.5 and
 0.25 of real time); at 60 fps, on a slow frame, and at a cap of 60 it reads the game's own values.
 
@@ -24,11 +25,13 @@ Music manager's change flags: the battle manager sets a byte of them ([[0x84c9dd
 its distance volume, ...) for one game frame, and the music manager syncs a property for each bit it finds set. Held to 60 Hz it
 saw a frame's flags only on the frames it ran: at 120 fps half the changes were lost (the battle music kept playing after the
 fight, or stayed at a lower volume). The whole host file is compiled with stand-ins for guest memory and its lock, the update's
-four flag reads (lifted as the game has them) go through patch_file, and frames run through the gate: a bit set for one frame is
-handled once, whether the gate ran the job on that frame or held it, at 120 and 240 fps and at a cap of 60.
+four flag reads (lifted as the game has them) with the hooks of music.update (its entry) and music.changeFlags* (after each read),
+and frames run through the gate: a bit set for one frame is handled once, whether the gate ran the job on that frame or held it,
+at 120 and 240 fps and at a cap of 60.
 
-The patches put the gate at the job's head and the step through the host, hook both solver places and the music manager's two
-loads and four flag reads, declare the hooks, and leave a file patched before, or whose code differs, as it is.
+The sites replaced text patches (nx2/oot_patches.py patch_sound_job, patch_bgm_time, patch_bgm_flags and patch_solver_steps,
+deleted): the job and the update are each built with the emitted hooks and, side by side, with the patches' lines as main had
+them (OLD_*), over stand-ins that log every call to the host: the same registers, the same calls with the same arguments.
 
 python -I -B tests/test_high_fps_fixes.py
 """
@@ -41,11 +44,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "nx2"))
-import oot_patches  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
 from srccut import block  # noqa: E402
-from sitecheck import site, callback, gone, hooks  # noqa: E402
+from sitecheck import site, callback, gone, hooks, slot  # noqa: E402
 
 FIXTURE = r"""
 #include "oot_high_fps.h"
@@ -136,9 +137,54 @@ int main(void) {
 }
 """
 
-LIFTED_SOUND = ('#include "a64.h"\n' + oot_patches.SOUND_HEAD + "    /* nop/hint */\nif ((uint32_t)c->x[2] != 0) { goto L_1; }\n"
-                + oot_patches.SOUND_OLD + "L_1:;\n    return;\n}\nvoid f_80435360(Ctx *__restrict A64_NOESC c) {\n"
-                + oot_patches.SOUND_OLD + "}\n")
+# (the sound job's head and phase 0's load of the step as the lift writes them; the text patch's lines on main: OLD_GATE first in
+# the job, OLD_STEP_LOAD in place of the step's load)
+SLOT = "g_module_base + 0x80435000ULL + (int64_t)75927552"
+SOUND_HEAD = "void f_80435300(Ctx *__restrict A64_NOESC c) {\n"
+STEP_LOAD = "    { { uint64_t _v=recomp_load32(c,(c->x[8]+16ULL)); a64_vset64(c->vreg[0],_v); } }\n"
+SOUND_BODY = ("    /* nop/hint */\nif ((uint32_t)c->x[2] != 0) { goto L_1; }\n"
+              "    c->x[8]=" + SLOT + ";\n"
+              "    { uint64_t _r = ((uint64_t)0 | ((c->x[0]) << 0)); c->x[19] = _r; }\n"
+              "    c->x[8]=recomp_load64(c,c->x[8] + 2192);\n"
+              "    c->x[8]=recomp_load64(c,c->x[8] + 0);\n" + STEP_LOAD + "    sound_engine(c);\nL_1:;\n    return;\n}\n")
+OLD_GATE = ("    if (!hos_oot_sound_gate(c, (uint32_t)c->x[2], " + SLOT + " + 2192)) return;"
+            "   /* (nx2/oot_patches.py: the sound job at 60 Hz above 60 fps) */\n")
+OLD_STEP_LOAD = STEP_LOAD.replace("uint64_t _v=recomp_load32(c,(c->x[8]+16ULL));",
+                                  "uint64_t _v=hos_oot_sound_step((uint32_t)recomp_load32(c,(c->x[8]+16ULL)));")
+# (the music manager's step and seconds loads, its four flag reads and its head: OLD_* the text patches' on main)
+BGM_LOADS = ("    { { uint64_t _v=recomp_load32(c,(c->x[8]+16ULL)); a64_vset64(c->vreg[8],_v); } }\n"
+             "    { { uint64_t _v=recomp_load32(c,(c->x[8]+24ULL)); a64_vset64(c->vreg[9],_v); } }\n")
+OLD_BGM_LOADS = ("    { { uint64_t _v=hos_oot_sound_step((uint32_t)recomp_load32(c,(c->x[8]+16ULL))); a64_vset64(c->vreg[8],_v); } }"
+                 "   /* (nx2/oot_patches.py: the music manager's whole step above 60 fps) */\n"
+                 "    { { uint64_t _v=hos_oot_sound_seconds((uint32_t)recomp_load32(c,(c->x[8]+24ULL)), "
+                 "(uint32_t)recomp_load32(c,(c->x[8]+16ULL))); a64_vset64(c->vreg[9],_v); } }\n")
+FLAGS_READ = "    c->x[8]=recomp_load8(c,c->x[26] + 2200);\n"
+OLD_FLAGS_READ = ("    c->x[8]=hos_oot_bgm_flags(c->x[26] + 2200, recomp_load8(c,c->x[26] + 2200));"
+                  "   /* (nx2/oot_patches.py: with the flags of frames the gate held) */\n")
+OLD_BGM_HEAD = "    hos_oot_bgm_begin();   /* (nx2/oot_patches.py: the change flags held back since the last run) */\n"
+FLAG_SITES = (("music.changeFlags", 0x280), ("music.changeFlags1", 0x3c0), ("music.changeFlags2", 0x550),
+              ("music.changeFlags6", 0x64c))
+
+
+def after(text, line, *sites):
+    """text with each site's hook, as nx2/hooks.py emits it, after the next place of line (one site a place, in order)"""
+    at = 0
+    for x in sites:
+        at = text.index(line, at) + len(line)
+        hook = hooks.line(x) + "\n"
+        text, at = text[:at] + hook + text[at:], at + len(hook)
+    return text
+
+
+def sound_sites():
+    return site("sound.job", "f_80435300", can_return=True), site("sound.jobStep", "f_80435300", "after", 0x34)
+
+
+def music_sites():
+    return (site("music.update", "f_83373400"), site("music.time", "f_83373400", "after", 0x48),
+            [site(name, "f_83373400", "after", offset) for name, offset in FLAG_SITES])
+
+
 # (the music manager's update as the lift writes its head: the time object's pointer, its step into s8 and its seconds into s9)
 LIFTED_BGM = """#include "a64.h"
 void f_83373400(Ctx *__restrict A64_NOESC c) {
@@ -245,6 +291,8 @@ static uint8_t *guest(uint64_t a) {
 }
 #define GP(a) ((void *)guest(a))
 #define G64(a) (*(uint64_t *)GP(a))
+#define HOS_HEAP_BASE 0x1000000000ULL   /* (host/hos.h's, for hos_oot_note_link: no address here is one) */
+static void *hos_guest_range(uint64_t a, uint64_t n) { (void)n; return a < sizeof mem ? mem + a : NULL; }
 typedef int SRWLOCK;
 #define SRWLOCK_INIT 0
 static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
@@ -380,6 +428,68 @@ int main(void) {
 """
 
 
+# (stand-ins for the side-by-side check: guest memory a few words, and the host's functions logging their calls and answering from
+# their arguments, so a call left out, made twice or given another register shows)
+SIDE_RUNTIME = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define A64_NOESC
+typedef struct { uint64_t x[32]; uint64_t vreg[32][2]; } Ctx;
+static const uint64_t g_module_base = 0;
+static uint64_t log_[64];
+static int logged;
+static void note(uint64_t a, uint64_t b, uint64_t c) { if (logged < 60) log_[logged++] = a, log_[logged++] = b, log_[logged++] = c; }
+static uint32_t mem32[16];
+static uint8_t mem8;
+static uint64_t recomp_load64(Ctx *c, uint64_t a) { (void)c; return a == 0x84c9e890ULL ? 0x1000 : a == 0x1000 ? 0x2000 : 0; }
+static uint64_t recomp_load32(Ctx *c, uint64_t a) { (void)c; return a >= 0x2000 && a < 0x2040 ? mem32[(a - 0x2000) / 4] : 0x77; }
+static uint64_t recomp_load8(Ctx *c, uint64_t a) { (void)c; return a == 0x5000 + 2200 ? mem8 : 0x55; }
+static void a64_vset64(uint64_t *v, uint64_t value) { v[0] = value; v[1] = 0; }
+static int gate_answer;
+int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot) { (void)c; note(1, phase, slot); return gate_answer; }
+uint32_t hos_oot_sound_step(uint32_t b) { note(2, b, 0); return b * 3u + 1u; }
+uint32_t hos_oot_sound_seconds(uint32_t s, uint32_t b) { note(3, s, b); return s ^ (b << 1); }
+void hos_oot_bgm_begin(void) { note(4, 0, 0); }
+uint64_t hos_oot_bgm_flags(uint64_t at, uint64_t flags) { note(5, at, flags); return flags | 0x80; }
+static void sound_engine(Ctx *c) { note(6, c->vreg[0][0], c->vreg[0][1]); }
+static void seen(Ctx *c) { note(7, c->x[8], 0); }
+"""
+SIDE_MAIN = r"""
+static int same(void (*a)(Ctx *), void (*b)(Ctx *), const Ctx *start) {
+    Ctx x = *start, y = *start;
+    uint64_t la[64];
+    int na;
+    logged = 0;
+    a(&x);
+    memcpy(la, log_, sizeof la), na = logged;
+    logged = 0;
+    b(&y);
+    return na == logged && !memcmp(la, log_, sizeof la) && !memcmp(&x, &y, sizeof x);
+}
+int main(void) {
+    int fails = 0;
+    for (int k = 0; k < 16; k++) mem32[k] = 0x3f000000u + (uint32_t)k * 0x1111u;
+    for (uint32_t phase = 0; phase < 3; phase++)
+        for (gate_answer = 0; gate_answer < 2; gate_answer++) {
+            Ctx c;
+            memset(&c, 0, sizeof c);
+            for (int r = 0; r < 31; r++) c.x[r] = 0x9e3779b97f4a7c15ull * (r + 1);
+            c.x[2] = phase, c.vreg[0][1] = 0xdead;
+            if (!same(f_80435300, old_80435300, &c)) { printf("FAIL: the sound job, phase %u, gate %d\n", phase, gate_answer); fails++; }
+        }
+    for (mem8 = 0; mem8 < 4; mem8++) {
+        Ctx c;
+        memset(&c, 0, sizeof c);
+        c.x[8] = 0x2000, c.x[26] = 0x5000;
+        if (!same(f_83373400, old_83373400, &c)) { printf("FAIL: the music manager, flags %u\n", mem8); fails++; }
+    }
+    if (!fails) printf("same\n");
+    return fails != 0;
+}
+"""
+
+
 class HighFpsTests(unittest.TestCase):
     def test_gate_and_steps(self):
         compiler = shutil.which("gcc") or shutil.which("clang")
@@ -395,29 +505,46 @@ class HighFpsTests(unittest.TestCase):
             run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
-    def test_sound_patch(self):
-        out, n = oot_patches.patch_sound_job(LIFTED_SOUND)
-        self.assertEqual(n, 1)
-        head = out.index(oot_patches.SOUND_HEAD) + len(oot_patches.SOUND_HEAD)
-        self.assertTrue(out[head:].startswith(oot_patches.SOUND_GATE))   # (before the job's own first instruction)
-        self.assertEqual(out.count("hos_oot_sound_gate(c,"), 1)
-        self.assertEqual(out.count(oot_patches.SOUND_NEW), 1)   # (the job's own load only, not the next function's)
-        self.assertEqual(out.count(oot_patches.SOUND_OLD), 1)
-        self.assertIn(oot_patches.SOUND_DECL, out)
-        self.assertEqual(oot_patches.patch_sound_job(out), (out, 1))   # (patched before: as it is)
-        other = LIFTED_SOUND.replace("+ 2192)", "+ 2200)")   # (another game version's code)
-        self.assertEqual(oot_patches.patch_sound_job(other), (other, 0))
-        none = LIFTED_SOUND.replace("void f_80435300", "void f_90435300")
-        self.assertEqual(oot_patches.patch_sound_job(none), (none, 0))
+    def test_as_the_text_patches(self):
+        """the job and the update with the emitted hooks, and with the patches' lines, over stand-ins that log each call to the
+        host and answer from what they were given: the same registers and the same calls"""
+        compiler = shutil.which("gcc") or shutil.which("clang")
+        if not compiler:
+            self.skipTest("no C compiler")
+        gate, step = sound_sites()
+        update, time, flags = music_sites()
+        gone("80435300", "83373400", "hos_oot_sound_", "hos_oot_bgm_")
+        job_new = hooks.splice_entry(after(SOUND_HEAD + SOUND_BODY, STEP_LOAD, step), 0x80435300, hooks.line(gate))
+        job_old = (SOUND_HEAD + OLD_GATE + SOUND_BODY.replace(STEP_LOAD, OLD_STEP_LOAD)).replace("f_80435300", "old_80435300")
+        bgm = "void f_83373400(Ctx *__restrict A64_NOESC c) {\n" + BGM_LOADS + (FLAGS_READ + "    seen(c);\n") * 4 + "}\n"
+        bgm_new = hooks.splice_entry(after(after(bgm, BGM_LOADS.split("\n")[1] + "\n", time), FLAGS_READ, *flags),
+                                     0x83373400, hooks.line(update))
+        bgm_old = bgm.replace(BGM_LOADS, OLD_BGM_LOADS).replace(FLAGS_READ, OLD_FLAGS_READ).replace(
+            "c) {\n", "c) {\n" + OLD_BGM_HEAD, 1).replace("f_83373400", "old_83373400")
+        names = ("int hos_site_sound_job(", "int hos_site_sound_job_step(", "int hos_site_music_update(",
+                 "int hos_site_music_time(", "int hos_site_music_change_flags(")
+        program = (SIDE_RUNTIME + "\n".join(callback(n) for n in names) + "\n"
+                   + "".join(slot(x) for x in (gate, step, update, time) + tuple(flags))
+                   + job_new + job_old + bgm_new + bgm_old + SIDE_MAIN)
+        with tempfile.TemporaryDirectory(prefix="longshot-high-fps-") as tmp:
+            tmp = Path(tmp)
+            (tmp / "side.c").write_text(program, encoding="utf-8")
+            binary = tmp / "side.exe"
+            build = subprocess.run([compiler, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O1", str(tmp / "side.c"),
+                                    "-o", str(binary)], text=True, capture_output=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_music_manager_clock(self):
         compiler = shutil.which("gcc") or shutil.which("clang")
         if not compiler:
             self.skipTest("no C compiler")
-        patched = oot_patches.patch_file(LIFTED_BGM, "code_bgm.c", False)[0]
+        time = music_sites()[1]
+        hooked = after(LIFTED_BGM, BGM_LOADS.split("\n")[1] + "\n", time)
         host = (ROOT / "host" / "oot_high_fps.c").read_text(encoding="utf-8")
-        program = (BGM_RUNTIME + hos_sound_functions(host) + "\n" + patched.replace('#include "a64.h"\n', "")
-                   + BGM_FRAMES)
+        program = (BGM_RUNTIME + hos_sound_functions(host) + "\n" + callback("int hos_site_music_time(") + "\n" + slot(time)
+                   + hooked.replace('#include "a64.h"\n', "") + BGM_FRAMES)
         with tempfile.TemporaryDirectory(prefix="longshot-high-fps-") as tmp:
             tmp = Path(tmp)
             (tmp / "bgm.c").write_text(program, encoding="utf-8")
@@ -440,10 +567,12 @@ class HighFpsTests(unittest.TestCase):
         compiler = shutil.which("gcc") or shutil.which("clang")
         if not compiler:
             self.skipTest("no C compiler")
-        patched = oot_patches.patch_file(LIFTED_BGM_FLAGS, "code_bgm.c", False)[0]
+        update, _, flags = music_sites()
+        hooked = hooks.splice_entry(after(LIFTED_BGM_FLAGS, FLAGS_READ, *flags), 0x83373400, hooks.line(update))
         host = (ROOT / "host" / "oot_high_fps.c").read_text(encoding="utf-8")
-        program = (FLAGS_RUNTIME + host_file_for_test(host) + "\n" + patched.replace('#include "a64.h"\n', "")
-                   + FLAGS_FRAMES)
+        program = (FLAGS_RUNTIME + host_file_for_test(host) + "\n" + callback("int hos_site_music_update(") + "\n"
+                   + callback("int hos_site_music_change_flags(") + "\n" + slot(update) + "".join(slot(x) for x in flags)
+                   + hooked.replace('#include "a64.h"\n', "") + FLAGS_FRAMES)
         with tempfile.TemporaryDirectory(prefix="longshot-high-fps-") as tmp:
             tmp = Path(tmp)
             (tmp / "flags.c").write_text(program, encoding="utf-8")

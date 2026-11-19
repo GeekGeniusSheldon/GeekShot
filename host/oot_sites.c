@@ -211,6 +211,44 @@ int hos_site_solver_steps(Ctx *A64_NOESC c) {
     return 0;
 }
 
+int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot);   /* (host/oot_high_fps.c: the sound job at 60 Hz) */
+uint32_t hos_oot_sound_step(uint32_t step_bits);
+uint32_t hos_oot_sound_seconds(uint32_t seconds_bits, uint32_t step_bits);
+void hos_oot_bgm_begin(void);
+uint64_t hos_oot_bgm_flags(uint64_t at, uint64_t flags);
+
+/* sound.job (entry, can_return): the gate holds the job (non-zero) or runs it. The slot is the guest address of the pointer to
+   the game's time object, as the patches named it */
+int hos_site_sound_job(Ctx *A64_NOESC c) {
+    return !hos_oot_sound_gate(c, (uint32_t)c->x[2], g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192);
+}
+
+/* sound.jobStep (after ldr s0, [x8, #0x10]): the step the engine gets, a whole one while the gate holds the job */
+int hos_site_sound_job_step(Ctx *A64_NOESC c) {
+    c->vreg[0][0] = hos_oot_sound_step((uint32_t)c->vreg[0][0]);
+    return 0;
+}
+
+/* music.update (entry): the change flags held back since its last run are this run's */
+int hos_site_music_update(Ctx *A64_NOESC c) {
+    (void)c;
+    hos_oot_bgm_begin();
+    return 0;
+}
+
+/* music.time (after ldr s9, [x8, #0x18]): its step and its seconds, the seconds with the step as the game wrote it */
+int hos_site_music_time(Ctx *A64_NOESC c) {
+    c->vreg[8][0] = hos_oot_sound_step((uint32_t)c->vreg[8][0]);
+    c->vreg[9][0] = hos_oot_sound_seconds((uint32_t)c->vreg[9][0], (uint32_t)recomp_load32(c, c->x[8] + 16));
+    return 0;
+}
+
+/* music.changeFlags and the three after it (after ldrb w8, [x26, #0x898]): the byte with the flags the gate held back */
+int hos_site_music_change_flags(Ctx *A64_NOESC c) {
+    c->x[8] = hos_oot_bgm_flags(c->x[26] + 2200, c->x[8]);
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 
