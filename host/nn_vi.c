@@ -246,7 +246,8 @@ static volatile LONG64 shown_count;
      with locks held), and the pacing has slept here for up to a frame on every frame since. Not proven for every lock: a
      Tracy capture of play, pause, a load and a movie would show a worker waiting on the main thread across it;
    - before the HOS_NO_PACING and first-frame returns, so it runs paced or not, and before the sleep, whose end it does not
-     move: the time callbacks take comes out of the frame's wait (`until` is fixed before, `now` read after them);
+     move: the time callbacks take comes out of the frame's wait (`until` comes from next_frame_at and shown_at, which only
+     hos_vi_native_presented writes, on this same thread, so a callback cannot move it; `now` is read after them);
    - nvnWindowAcquireTexture has given the thread's virtual core up around this function, so a callback leaves the core to
      the game's workers meanwhile; one that calls into the game goes through game_call, which takes a core back first.
    With nothing added it costs one relaxed load. */

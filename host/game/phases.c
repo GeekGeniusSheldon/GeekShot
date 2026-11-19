@@ -42,6 +42,7 @@ static void phase_wake(phase_cond *c) { pthread_cond_broadcast(c); }
 
 #define PHASE_SLOTS 64                      /* callbacks a phase can hold at once */
 #define PHASE_GEN_MAX 0x7fffff              /* a handle: generation << 8 | (phase * PHASE_SLOTS + slot + 1) */
+_Static_assert(GAME_PHASE_COUNT * PHASE_SLOTS < 256, "a handle's low 8 bits name the phase and the slot");
 
 typedef struct {
     GamePhaseFn fn;
