@@ -113,6 +113,14 @@ int hos_site_movie_frame_count(Ctx *A64_NOESC c) {
     return 0;
 }
 
+extern volatile int hos_scene_rgba16f;   /* (host/nn_vi.c: Native HDR with the PsychoV35 tone mapper) */
+
+/* render.sceneFormat (replace mov w9, #0x1a): RGBA16F (44) in place of R11G11B10F (26) while the switch is on */
+int hos_site_scene_format(Ctx *A64_NOESC c) {
+    c->x[9] = hos_scene_rgba16f ? 0x2cULL : 0x1aULL;
+    return 0;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

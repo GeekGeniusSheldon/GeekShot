@@ -52,6 +52,9 @@ HOS_SITE_ENGINE(cloth_solve, "cloth.solve", hos_site_cloth_solve)
 /* A movie's frame count by the frames' time: host/oot_sites.c over host/nn_vi.c's hos_movie_frames */
 HOS_SITE_ENGINE(movie_frameCount, "movie.frameCount", hos_site_movie_frame_count)
 
+/* The scene buffer's format for native HDR: host/oot_sites.c over host/nn_vi.c's hos_scene_rgba16f */
+HOS_SITE_ENGINE(render_sceneFormat, "render.sceneFormat", hos_site_scene_format)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
