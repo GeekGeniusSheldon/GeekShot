@@ -282,4 +282,10 @@ game ships it; files that stop a site only together still stop the lift, whose m
 - The unsafe tier (a mod's own sites, `builds` addresses, "Rebuild for mods").
 - Templates that read a table: added with their first users.
 - C after a call as a form of its own (today `before` the instruction after the call, when nothing else jumps there).
+- An operand swapped for one instruction as a form of its own (today a `before` site that swaps the register in and an
+  `after` site at the same instruction that puts the game's back, a thread-local slot between them: `anim.loop*`).
 - `vslot` sites.
+- The output size's edits (`nx2/oot_patches.py` `OUT_EDITS`, eight places the supported build's lift requires): one is a
+  store `nx2/oot_wide.py` already has C after (an `after` and a `replace` at one instruction are one or the other, and the
+  emit's untagged lines stay the kit's), and the others write guest memory from the host at places the table has no
+  form for yet. They stay a text patch until those are settled.
