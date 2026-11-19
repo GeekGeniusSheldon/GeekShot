@@ -313,6 +313,16 @@ int hos_site_whole_floor_web(Ctx *A64_NOESC c) {
     return 0;
 }
 
+int hos_disable_camera_centering(void);   /* (host/mouse_native.c: the Controls row) */
+
+/* camera.followYaw (jump, before the movement path's first instruction, to the other yaw paths' join): with the row on, x25 is
+   its parameter base again, as the skipped path leaves it, and the path is skipped */
+int hos_site_camera_follow_yaw(Ctx *A64_NOESC c) {
+    if (!hos_disable_camera_centering()) return 0;
+    c->x[25] = c->x[26];
+    return 1;
+}
+
 extern volatile int hos_fixed_resolution, hos_dynres_runs;   /* (host/nn_vi.c) */
 extern volatile uint32_t hos_fixed_scale_bits;
 

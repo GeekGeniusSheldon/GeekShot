@@ -7,7 +7,7 @@ size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
 player.lifeWrite), Link's update and the Debug tab's flight (player.update, player.pose, player.flightRotation), the Debug tab's free camera (camera.view), the Debug tab's Movement speed (player.speed*), a horse's jump blend above 60 fps (horse.jumpStep), the texture heap's compaction once in a while (texture.compactAsk), the physics solver's steps above 60 fps (physics.solverSteps*), the sound job at 60 Hz and the music manager's time and flags above 60 fps (sound.*,
-music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
+music.*), Link's driven body's target above 60 fps (physics.driveTarget*), the cloth's time below 60 fps (cloth.time), the counters cut to whole frames (frame.whole*), the Controls row Disable camera centering (camera.followYaw, a jump site) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
@@ -42,37 +42,6 @@ import sys
 import whole_write   # (rewrites written beside and moved over)
 
 LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
-
-# The player camera's update, f_80644c80 (a virtual method, the camera in x0).
-CAM_HEAD = "void f_80644c80(Ctx *__restrict A64_NOESC c) {\n"
-
-
-# The camera's state-3 yaw follow: after f_80642c80's authored heading override (the branch to 0x806492c4), the block at
-# 0x8064720c derives a heading from Link's movement and eases yaw (+0x1a4) through f_80642410 at 0x806475e4. Skip only
-# the movement path, restoring x25's parameter base as that path does, and join the other yaw paths at 0x80645ad8.
-# State 4's stick, state 2's explicit recenter and authored heading overrides stay intact; pitch and collision follow.
-CAM_FOLLOW_ANCHOR = "L_8064720c:;\nif (!c->z) { goto L_806492c4; }\n"
-CAM_FOLLOW_JOIN = "L_80645ad8:;"
-CAM_FOLLOW_HOOK = ("    if (hos_disable_camera_centering()) { c->x[25] = c->x[26]; goto L_80645ad8; }"
-                   "   /* (nx2/oot_patches.py: disable camera centering) */\n")
-
-
-def patch_camera_centering(source):
-    start = source.find(CAM_HEAD)
-    if start < 0:
-        return None
-    end = source.find("\n}", start)
-    if end < 0:
-        return None
-    body = source[start:end]
-    if body.count(CAM_FOLLOW_ANCHOR) != 1 or body.count(CAM_FOLLOW_JOIN) != 1:
-        return None
-    if CAM_FOLLOW_HOOK in body:
-        return source
-    body = body.replace(CAM_FOLLOW_ANCHOR, CAM_FOLLOW_ANCHOR + CAM_FOLLOW_HOOK, 1)
-    return (source[:start] + body + source[end:]).replace(
-        '#include "a64.h"\n', '#include "a64.h"\nextern int hos_disable_camera_centering(void);\n', 1)
-
 
 MENU_TICK_HEAD = "void f_802f1380(Ctx *__restrict A64_NOESC c) {\n"   # (a menu screen's update; its mouse is the menu.update site)
 
@@ -790,11 +759,6 @@ def patch_file(s, name, protect_hearts=False):
             if sprint != out:
                 lines.append("oot_patches: Sprint's %s site in %s" % (what.split()[1], name))
             out = sprint
-    center = patch_camera_centering(out) if protect_hearts else None
-    if center is not None:
-        out = center
-        counts["disable camera centering"] += 1
-        lines.append("oot_patches: disable camera centering switch in " + name)
     heap, found = patch_heap_retry(out) if protect_hearts else (out, [0, 0])
     counts["heap GPU sites"] += found[0]
     counts["heap CPU sites"] += found[1]
@@ -850,7 +814,6 @@ def report(paths, counts, protect_hearts=False):
     done = {"ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
         done["gameplay HUD map hook"] = 0
-        done["disable camera centering"] = 0
         done["voice option check"] = 0
     total = collections.Counter()
     for c in counts:

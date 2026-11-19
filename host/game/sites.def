@@ -109,6 +109,9 @@ HOS_SITE_ENGINE(frame_wholeScarecrowRecord, "frame.wholeScarecrowRecord", hos_si
 HOS_SITE_ENGINE(frame_wholeScarecrowLast, "frame.wholeScarecrowLast", hos_site_whole_scarecrow)
 HOS_SITE_ENGINE(frame_wholeFloorWeb, "frame.wholeFloorWeb", hos_site_whole_floor_web)
 
+/* Disable camera centering: host/oot_sites.c over host/mouse_native.c */
+HOS_SITE_ENGINE(camera_followYaw, "camera.followYaw", hos_site_camera_follow_yaw)
+
 /* Dynamic resolution: host/oot_sites.c over host/nn_vi.c's hos_fixed_resolution, hos_dynres_runs, hos_fixed_scale_bits */
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
