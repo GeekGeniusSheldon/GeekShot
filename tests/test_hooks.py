@@ -189,6 +189,15 @@ class RepositoryTables(unittest.TestCase):
                         self.assertEqual(slots.get(s.ident), s.name, "%s: no HOS_SITE line in host/game/sites.def" % s.name)
                     if s.kind == "code":   # (as few words as find it: docs/hooks.md, what the repository may hold)
                         self.assertLessEqual(len(s.signature), 8, s.name)
+        # (and the other way: every engine callback's site is a row of a table, or nothing places its hook and the feature
+        # is silently gone; a HOS_SITE line without the engine's callback is a mod's slot and may wait for its table)
+        import re
+        text = (ROOT / "host" / "game" / "sites.def").read_text(encoding="utf-8")
+        engine = re.findall(r'^HOS_SITE_ENGINE\(\w+,\s*"([^"]+)"', text, re.M)
+        self.assertTrue(engine, "host/game/sites.def has no HOS_SITE_ENGINE line: this check reads it wrong")
+        named = {s.name for b in builds for s in (hooks.load(b) or [])}
+        self.assertEqual(sorted(n for n in engine if n not in named), [],
+                         "HOS_SITE_ENGINE lines whose site no table has (its hook never placed)")
 
     def test_the_host_list_names_each_site_once(self):
         text = (ROOT / "host" / "game" / "sites.def").read_text(encoding="utf-8")
