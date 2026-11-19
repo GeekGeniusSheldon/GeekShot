@@ -152,3 +152,49 @@ signature = "d2c00028 9a888128 52a7f009"   # (mov x8, #0x100000000; csel x8, x9,
 shape = "data"
 thread = "worker"
 args = ["w9:u32:scaleBits"]
+
+# The frame's real time in place of the nominal rate, for a Frame rate cap above 60 (host/nn_vi.c realtime_step writes
+# hos_frame_seconds_bits, 0 at a cap of 60). The engine's two step divides, base / nominal rate: f_80706be0's, the frame's
+# step added to the game clock (x19 its object), and f_83b6ea90's, the global step the rest of the engine reads. Data
+# rules, inlined: base * the frame's seconds when the host gives them, the game's own quotient otherwise.
+[[site]]
+name = "frame.stepDivide"
+doc = "The frame's step has been divided (s8 = s1 / s0): base * the frame's seconds in its place while the host gives them"
+function = "f_80706be0"
+at = "after"
+offset = 0xe4
+signature_offset = 0xe0
+signature = "1e220c21 1e201828"   # (fcsel s1, s1, s2, eq; fdiv s8, s1, s0)
+shape = "data"
+thread = "worker"
+rule = "mul_f32"
+value = "frame.seconds"
+args = ["s8:f32:out", "s1:f32:in"]
+
+[[site]]
+name = "frame.stepProbe"
+doc = "The frame's step object (x19), which tells the host the step hook is in this build and where the game clock is"
+function = "f_80706be0"
+at = "after"
+offset = 0xe4
+signature_offset = 0xe0
+signature = "1e220c21 1e201828"
+shape = "data"
+thread = "worker"
+rule = "note_u64"
+value = "frame.stepObject"
+args = ["x19:ptr:what"]
+
+[[site]]
+name = "frame.globalStepDivide"
+doc = "The global step has been divided (s0 = s1 / s0): base * the frame's seconds in its place while the host gives them"
+function = "f_83b6ea90"
+at = "after"
+offset = 0x68
+signature_offset = 0x64
+signature = "5e21d800 1e201820 bd000100"   # (scvtf s0, s0; fdiv s0, s1, s0; str s0, [x8])
+shape = "data"
+thread = "worker"
+rule = "mul_f32"
+value = "frame.seconds"
+args = ["s0:f32:out", "s1:f32:in"]

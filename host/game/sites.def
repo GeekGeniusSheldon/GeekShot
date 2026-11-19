@@ -34,3 +34,7 @@ HOS_SITE_ENGINE(camera_pitchSpeedLevel2, "camera.pitchSpeedLevel2", hos_site_cam
 HOS_SITE_ENGINE(dynres_fixedPath, "dynres.fixedPath", hos_site_dynres_fixed_path)
 HOS_SITE_ENGINE(dynres_dynamicFrame, "dynres.dynamicFrame", hos_site_dynres_dynamic_frame)
 HOS_SITE_ENGINE(dynres_fixedScale, "dynres.fixedScale", hos_site_dynres_fixed_scale)
+
+/* The frame's real time at the step divides (inline rules: host/nn_vi.c owns both values) */
+HOS_VALUE(frame_seconds, "frame.seconds", uint32_t, hos_frame_seconds_bits)
+HOS_VALUE(frame_stepObject, "frame.stepObject", uint64_t, hos_step_probe)

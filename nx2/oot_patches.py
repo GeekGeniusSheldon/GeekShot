@@ -4,7 +4,8 @@ Each is a runtime switch where it can be, so the game's own path stays reachable
 
 (Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
-speed (camera.*Speed) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks. The rest move the same way, one at
+speed (camera.*Speed) and dynamic resolution (dynres.*), with host/oot_sites.c's callbacks; the frame's real time at the
+step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
 a time: docs/hooks.md.)
 
 - The fixed path's scale (hos_fixed_scale_bits: the Insert menu's Resolution) reaching the 3D, in the caller f_831f3200
@@ -364,55 +365,6 @@ def patch_zstd_frames(source):
                                                                   '#include "a64.h"\nextern int hos_zstd_frames(Ctx *c);\n', 1)
 
 
-
-
-# The frame's real time in place of the nominal rate, for a Frame rate cap above 60 (host/nn_vi.c hos_frame_seconds_bits; 0, as
-# at a cap of 60: the game's own divide, nothing changes). The engine has two places where its integer nominal rate (+0x2c8 of
-# the graphics module) becomes a time step, both a float divide "base / nominal":
-# - f_80706be0: the frame's step, base 60.0 (30.0 in the half-rate mode), added to the game clock (the double at
-#   [x19+0xd58], in 1/60 s) and handed on as the frame's seconds;
-# - f_83b6ea90: the global step (60.0 / nominal, a float in .data) the rest of the engine reads.
-# The engine's own rate is 60 / <whole display intervals>, never above 60, and its controller puts 60 back over a higher value
-# written from outside before either divide runs: above 60 fps every frame still stepped 1/60 s and the game ran fps / 60 times
-# too fast. With the host's measured frame time the step is base * seconds, whatever the rate. hos_step_probe: f_80706be0's
-# x19, which tells the host the hook is in this build and gives it the game clock for its log (HOS_FPS_LOG=1).
-STEP_SITES = (("void f_80706be0(Ctx *__restrict A64_NOESC c) {\n", 8, "\n    hos_step_probe = c->x[19];"),
-              ("void f_83b6ea90(Ctx *__restrict A64_NOESC c) {\n", 0, ""))
-STEP_OLD = "    _v=a64_fpx_div32_div32(c,_a,_b);\n    a64_vset64(c->vreg[%d],_v);}"
-STEP_HOOK = ("    _v=a64_fpx_div32_div32(c,_a,_b);\n"
-             "    { const uint32_t _hs = hos_frame_seconds_bits; if (_hs) { float _base, _secs; uint32_t _w; memcpy(&_base,&_a,4); "
-             "memcpy(&_secs,&_hs,4); _base *= _secs; memcpy(&_w,&_base,4); _v = _w; } }   /* (base * the frame's seconds: nx2/oot_patches.py) */\n"
-             "    a64_vset64(c->vreg[%d],_v);}")
-STEP_MARK = "hos_frame_seconds_bits; if (_hs)"   # (once per divide with the hook)
-STEP_DECL = "extern volatile uint32_t hos_frame_seconds_bits;\nextern volatile uint64_t hos_step_probe;\n"
-
-
-def patch_frame_seconds(s):
-    """The host's frame time at the step divides of f_80706be0 and f_83b6ea90: (s, the sites patched here). A site whose
-    function is not in the file, is patched already, or whose code differs (another game version) is left as it is."""
-    done = 0
-    for head_text, reg, extra in STEP_SITES:
-        head = s.find(head_text)
-        if head < 0:
-            continue
-        end = s.find("\nvoid f_", head + len(head_text))
-        body = s[head:end if end >= 0 else len(s)]
-        old, new = STEP_OLD % reg, STEP_HOOK % reg + extra
-        if new in body or body.count(old) != 1 or body.count("a64_fpx_div32_div32") != 1:
-            continue
-        at = head + body.index(old)
-        s = s[:at] + new + s[at + len(old):]
-        done += 1
-    if done and STEP_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + STEP_DECL, 1)
-    return s, done
-
-
-def unpatch_frame_seconds(s):
-    """s without the hook, as the lift wrote it: for a lift where only one of the two divides was found (apply)"""
-    for _, reg, extra in STEP_SITES:
-        s = s.replace(STEP_HOOK % reg + extra, STEP_OLD % reg)
-    return s if STEP_MARK in s else s.replace(STEP_DECL, "", 1)   # (a hook of another shape stays, with its declarations)
 
 
 # A movie's frame count above a 60 cap. The game's movie player counts its updates while a movie plays (f_83b7c710: one more
@@ -1653,10 +1605,6 @@ def patch_file(s, name, protect_hearts=False):
         if scene != out:
             lines.append("oot_patches: the scene buffer's format for native HDR in " + name)
         out = scene
-    out, sites = patch_frame_seconds(out)
-    counts["step sites"] += out.count(STEP_MARK)   # (made now, or by an earlier run over this file)
-    if sites:
-        lines.append("oot_patches: the frame's time at %d step divide(s) in %s" % (sites, name))
     heap, found = patch_heap_retry(out) if protect_hearts else (out, [0, 0])
     counts["heap GPU sites"] += found[0]
     counts["heap CPU sites"] += found[1]
@@ -1757,8 +1705,7 @@ def patch_file(s, name, protect_hearts=False):
 
 
 def report(paths, counts, protect_hearts=False):
-    """The warnings from the files' counts (each file's patch_file counts, in the order of paths), and the step divides' rule:
-    both or neither, so a file of paths that has the hook is put back"""
+    """The warnings from the files' counts (each file's patch_file counts, in the order of paths)"""
     done = {"fixed path's scale": 0, "movie's frame count": 0,
             "ocarina note wait": 0, "saved turn rate": 0}
     if protect_hearts:   # (the supported build's: these places are its functions)
@@ -1788,8 +1735,6 @@ def report(paths, counts, protect_hearts=False):
     if protect_hearts and heap_sites != [len(GPU_ALLOC_SITES), len(HEAP_ALLOC_SITES)]:   # (the supported build's functions)
         print("oot_patches: WARNING: the OptimizeChangeBank allocations were found %s times, not once each: a full heap is "
               "not tried again" % heap_sites)
-    step_sites = total["step sites"]   # (the divides with the hook)
-    step_files = [p for p, c in zip(paths, counts) if c["step sites"]]   # (the files that have it)
     whole_sites = total["whole sites"]   # (the counters of WHOLE_SITES with the whole frames: patch_whole_frames)
     if total["sound jobs"] != 1:   # (without it, above 60 fps sounds and then the music can stop after a few loading zones)
         print("oot_patches: WARNING: the sound job was found %d times, not once" % total["sound jobs"])
@@ -1831,16 +1776,8 @@ def report(paths, counts, protect_hearts=False):
     if protect_hearts and (total["sprint link"], total["sprint stance"]) != (1, 1):   # (without them Sprint does nothing)
         print("oot_patches: WARNING: Sprint's sites were found %d and %d times of 1 each (movement, stance): Sprint does "
               "nothing" % (total["sprint link"], total["sprint stance"]))
-    if step_sites != len(STEP_SITES):
-        # (both or neither: with one divide timed and the other stepping 1/60 s the two clocks of the game would run apart. Without
-        # the hook the host keeps the rate up to the cap, as before: host/nn_vi.c, hos_step_probe)
-        for path in step_files:
-            with open(path, encoding="utf-8", newline="") as f:
-                s = f.read()
-            whole_write.write_whole(path, unpatch_frame_seconds(s), newline="")
-        print("oot_patches: WARNING: the frame's time was found at %d of %d step divides, none patched (a Frame rate cap above 60 "
-              "keeps the game's own step)" % (step_sites, len(STEP_SITES)))
-    elif whole_sites != len(WHOLE_SITES):   # (the frames' own time without them: the pick-up indicator stays above 60 fps)
+    # (the step divides are hook sites, frame.*StepDivide: both are placed or the lift stops, so the two clocks never part)
+    if whole_sites != len(WHOLE_SITES):   # (the frames' own time without them: the pick-up indicator stays above 60 fps)
         print("oot_patches: WARNING: %d of %d frame counters found for the step's whole frames (above 60 fps a counter can stop: "
               "the pick-up indicator, the water ripples, the time of day, Scarecrow's Song, the floor web)" % (whole_sites, len(WHOLE_SITES)))
 
