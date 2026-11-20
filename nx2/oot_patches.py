@@ -14,8 +14,9 @@ calls), a song's notes once a note above 60 fps (song.noteCue*), the ocarina's n
 sites), the saved steering rate above 60 fps (steer.rate*), the job barriers waiting for their work (barrier.*) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values; and the neighbouring map the
-OptimizeChangeBank thread preloads, kept while the game's choice only flickers (preload.choice, host/oot_ocb_hold.c). What is
-left of patch_file(), the per-file pass the lift still runs, is Sprint's dash input and a jump's takeoff below.)
+OptimizeChangeBank thread preloads, kept while the game's choice only flickers (preload.choice, host/oot_ocb_hold.c). The edits
+that look for their place inside one function left here are patch_file()'s: the gameplay HUD wrapper (a site that runs
+around a function's body is not a form yet), Sprint's dash input and a jump's takeoff below.)
 
 - Sprint (host/oot_sprint.c): two places load Link's input flags, whose bit 4 is the dash input, the game's own run after a
   roll: his movement update (f_804caa80, at 0x804ce798, for the sprint's start and keep tests) and his stance and camera
@@ -36,6 +37,10 @@ import whole_write   # (rewrites written beside and moved over)
 
 LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
 
+# The one edit inside a function left here: the gameplay HUD's placement (#1855) wraps a menu screen's update, f_802f1380, so
+# the shared map's projection is scoped to the whole update, every way out of it included. The site table has no form that
+# runs code around a function's body (docs/dev/reference/hooks.md, "Not yet"). The menu.update entry site's hook is spliced
+# into the body at the emit, before this pass, so it runs inside the scope.
 MENU_TICK_HEAD = "void f_802f1380(Ctx *__restrict A64_NOESC c) {\n"   # (a menu screen's update; its mouse is the menu.update site)
 
 
@@ -50,10 +55,11 @@ def patch_gameplay_hud_screen(source):
     if end < 0:
         return None
     end += 2
-    # Keep the game's body beside its original entry for the generated-code splitter and guest local checks.
-    body = source[start:end].replace(MENU_TICK_HEAD, "void gameplay_hud_update_game(Ctx *__restrict A64_NOESC c) {\n", 1)
-    wrapper = (MENU_TICK_HEAD +
-               "    void gameplay_hud_update_game(Ctx *__restrict A64_NOESC c);\n"
+    # Keep the game's body beside its original entry for the generated-code splitter and guest local checks. Static, so
+    # each copy of the function a mod's ExeFS patch switch writes (nx2/exefs_switch: f_802f1380__s<n> in a64_switch_<n>.c)
+    # has its own body and they do not clash at the link.
+    body = source[start:end].replace(MENU_TICK_HEAD, "static void gameplay_hud_update_game(Ctx *__restrict A64_NOESC c) {\n", 1)
+    wrapper = ("static void gameplay_hud_update_game(Ctx *__restrict A64_NOESC c);\n" + MENU_TICK_HEAD +
                "    hos_gameplay_hud_screen(c, gameplay_hud_update_game);\n}\n\n")
     return (source[:start] + wrapper + body + source[end:]).replace(
         '#include "a64.h"\n', '#include "a64.h"\nextern void hos_gameplay_hud_screen(Ctx *c, A64Fn update);\n', 1)
@@ -185,6 +191,7 @@ def patch_sprint_link(source):
 def patch_sprint_stance(source):
     """f_80c225d0 calls hos_sprint_stance right after it loads the flags' low byte into x8 (0x80c27f3c): (source, found)"""
     return _sprint_hook(source, SPRINT_STANCE_HEAD, SPRINT_STANCE_AT, SPRINT_STANCE_CALL)
+
 
 def patch_file(s, name, protect_hearts=False):
     """One lifted file's patches (apply(), and nx2/chunks.py edit_c, a process per file): (its text, the places counted in it, the

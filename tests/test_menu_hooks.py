@@ -36,8 +36,13 @@ def main():
         check("return;" not in hooks.line(x), "%s's hook returns from the function" % name)
         check(call + "\n    return 0;" in callback("int %s(" % fn), "%s does not call %s" % (name, call))
         check('"%s", %s)' % (name, fn) in sites_def, "%s's slot does not name %s" % (name, fn))
-        gone(function[2:])
+        if function != "f_802f1380":   # (main's gameplay HUD wrapper of the update stays a text patch: below)
+            gone(function[2:])
     gone("hos_oot_menu_", "hos_prompts_")
+    patches = (Path(__file__).resolve().parents[1] / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
+    check("MENU_TICK_HEAD = \"void f_802f1380(" in patches and "hos_gameplay_hud_screen(c," in patches and
+          "hos_oot_menu_tick" not in patches,
+          "nx2/oot_patches.py names f_802f1380 other than as the gameplay HUD wrapper's MENU_TICK_HEAD")
     print("PASS: the menus', the text boxes' (draw, layout) and the glyphs' hooks are entry sites calling the host as the patches did")
 
 
