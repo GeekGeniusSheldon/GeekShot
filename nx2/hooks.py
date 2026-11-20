@@ -6,8 +6,8 @@ A site names a function and a point in it, the shape of its hook (event, filter,
 the thread it is reached on and a signature: a few masked instruction words. At lift time (nx2/lift.py, the standalone lift):
 
   - read_table(): the table, checked whole before anything is placed. A table that does not follow the format stops the lift
-    with the file, the site and what is wrong (a branch, allow, jump or can_return site on a worker thread that is not an
-    engine feature's, by host/game/sites.def, among them). No table for the build, or a table with no sites, places
+    with the file, the site and what is wrong (a branch, allow, jump, replace or can_return site on a worker thread that
+    is not an engine feature's, by host/game/sites.def, among them). No table for the build, or a table with no sites, places
     nothing: the lifted C is then byte for byte what it was without this module (parity gate 1).
   - resolve(): each site's signature looked for in the module's code (main's .text, after the mods' ExeFS patches are
     written into it, as the lift translates it). A site whose signature matches anywhere but exactly once stops the lift,
@@ -121,10 +121,11 @@ RULES = {
                  "    { extern volatile uint64_t %(sym)s; %(sym)s = c->x[%(what)s]; }   /* (nx2/hooks.py: rule %(name)s) */"),
 }
 RULE_FORMS = ("entry", "return", "after", "before")
-# (the forms whose answer changes where the game goes: with can_return, an entry's too. On a worker thread such a site is
-# the engine's own feature's (a HOS_SITE_ENGINE line) or an inline data rule, never a callback a mod's service sets: a
+# (the forms that change the game's outcome: where it goes (branch, allow, jump; with can_return, an entry too) or what an
+# instruction does (replace: the callback does the instruction's work, or a call's, in its place). On a worker thread
+# such a site is the engine's own feature's (a HOS_SITE_ENGINE line) or an inline data rule, never a callback a mod's service sets: a
 # script reaches one only through a data rule or a serial filter, docs/hooks.md#who-may-change-the-outcome)
-OUTCOME_FORMS = ("branch", "allow", "jump")
+OUTCOME_FORMS = ("branch", "allow", "jump", "replace")
 
 CODE_KEYS = {"name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread", "args",
              "returns", "module", "can_return", "rule", "value", "to", "guards"}
@@ -334,7 +335,7 @@ def check_site(raw, engine=None):
             raise ValueError("guards: signature: %s" % e) from None
     if (at in OUTCOME_FORMS or can_return) and thread == "worker" and rule is None and engine is not None and \
             name not in engine:
-        raise ValueError("%s on a worker thread changes where the game goes: such a site is an engine feature's (a "
+        raise ValueError("%s on a worker thread changes the game's outcome: such a site is an engine feature's (a "
                          "HOS_SITE_ENGINE line in host/game/sites.def) or an inline data rule, never a mod's callback (a "
                          "HOS_SITE line); a mod reaches it through a data rule or a filter on the serial thread "
                          "(docs/hooks.md, who may change the outcome)" % ("can_return" if can_return else 'at = "%s"' % at))

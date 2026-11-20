@@ -131,11 +131,13 @@ loop; a `before` site after a call on an instruction other paths reach (a label)
 ### Who may change the outcome
 
 A site reached on a `worker` thread (the job threads: most of the game's code) runs while other threads run the game,
-with no frame phase around it to hand anything over. There, a site that changes where the game goes (`branch`, `allow`,
-`jump`, and `entry` with `can_return`) is one of two things:
+with no frame phase around it to hand anything over. There, a site that changes the game's outcome, where it goes
+(`branch`, `allow`, `jump`, and `entry` with `can_return`) or what an instruction or a call does (`replace`: the callback
+does the work in its place), is one of two things:
 
 - **an engine feature's**: a `HOS_SITE_ENGINE` line in `host/game/sites.def`, its callback Longshot's own C, on from the
-  start (Disable camera centering's `jump`, a moving floor's carry's `allow`, the zstd decodes' `can_return`); or
+  start (Disable camera centering's `jump`, a moving floor's carry's `allow`, the zstd decodes' `can_return`, the heap
+  retries' replaced calls); or
 - **an inline data rule** (below): the compiler's own C over a host value, no callback at all.
 
 Never a callback a mod's service sets (a `HOS_SITE` line, off until `hos_site_set()`). A script mod reaches such a place
@@ -144,8 +146,8 @@ through a `filter` on the `serial` thread, where its answer can be asked for in 
 service events to record and hand over at the next acquire phase (the items', the actors'). The reader checks it
 (`nx2/hooks.py` `check_site`, with the engine's site names from `host/game/sites.def` when `load()` reads a build's
 table): a mod-callback site with one of those forms on a worker thread stops the lift, naming the site. The other forms
-(`after`, `before`, `replace`) change registers, not the way the game goes, and are not checked here; on the `serial`
-thread any form may be any site's. (The decision of 2026-11-19, for the Modding API spec's 8.2.)
+(`entry` without `can_return`, `return`, `after`, `before`) run beside the game's code rather than in its place, and are
+not checked here; on the `serial` thread any form may be any site's. (The decision of 2026-11-19, for the Modding API spec's 8.2.)
 
 ### Inline data rules
 

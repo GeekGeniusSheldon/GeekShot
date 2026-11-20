@@ -702,10 +702,10 @@ class Forms(unittest.TestCase):
         self.assertNotIn("WARNING", said[0])
 
     def test_who_may_change_the_outcome_on_a_worker_thread(self):
-        """branch, allow, jump and can_return on a worker thread: an engine feature's site (HOS_SITE_ENGINE) only, never a
+        """branch, allow, jump, replace and can_return on a worker thread: an engine feature's site (HOS_SITE_ENGINE) only, never a
         mod's callback (HOS_SITE); on the serial thread, and the other forms, either; without the host's list, not checked"""
         engine = {"test.engine"}
-        outcome = [dict(at='"%s"' % at) for at in ("branch", "allow")] + [dict(at='"jump"', to="0x14"),
+        outcome = [dict(at='"%s"' % at) for at in ("branch", "allow", "replace")] + [dict(at='"jump"', to="0x14"),
                                                                           dict(at='"entry"', offset=None, can_return="true")]
         for form in outcome:
             (s,) = hooks.parse_table(table(site(name='"test.engine"', **form)), "t", BUILD, engine)
@@ -716,8 +716,9 @@ class Forms(unittest.TestCase):
                 self.assertIn(w, str(e.exception))
             self.sites(site(**form))   # (no list: the rule left out)
             hooks.parse_table(table(site(thread='"serial"', **form)), "t", BUILD, engine)
-        for at in ("after", "before", "replace"):
+        for at in ("after", "before"):
             hooks.parse_table(table(site(at='"%s"' % at)), "t", BUILD, engine)
+        hooks.parse_table(table(site(at='"return"', offset=None)), "t", BUILD, engine)
         hooks.parse_table(table(site(at='"entry"', offset=None)), "t", BUILD, engine)
         with tempfile.TemporaryDirectory() as d:   # (the list is host/game/sites.def's engine lines)
             sites_def = Path(d, "sites.def")
