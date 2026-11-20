@@ -471,7 +471,7 @@ class Queue(unittest.TestCase):
         argv = ["run", "--game", tmp, "--out", tmp, "--name", "a"]
         code, _, err = self.call(argv, {})
         self.assertEqual(code, 2)
-        self.assertIn("job_queue.py run", err)
+        self.assertIn("dev.py queue run", err)
         for mode in ("timing", "gpu"):
             code, _, err = self.call(argv, {"LONGSHOT_JOB": "1", "LONGSHOT_JOB_MODE": mode})
             self.assertEqual(code, 2)
@@ -497,7 +497,7 @@ class Queue(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp)
         code, out, _ = self.call(["run", "--game", tmp, "--out", tmp, "--name", "a", "--dry-run"], {})
         self.assertEqual(code, 0)
-        self.assertIn("job_queue.py run parity-a --mode shared --", out)
+        self.assertIn("dev.py queue run parity-a --mode shared --", out)
 
     def test_ab_puts_every_run_through_the_queue(self):
         tmp = tempfile.mkdtemp()
@@ -506,7 +506,7 @@ class Queue(unittest.TestCase):
             code, out, _ = self.call(["ab", "--a", "main=" + tmp, "--b", "main=" + tmp, "--out", os.path.join(tmp, "o"),
                                       "--b-env", "HOS_FPS_STEP=1", "--dry-run"], {})
         self.assertEqual(code, 0)
-        runs = [line for line in out.splitlines() if "job_queue.py run" in line]
+        runs = [line for line in out.splitlines() if "dev.py queue run" in line]
         self.assertEqual(len(runs), 3)   # (A, B, A again)
         names = [line.split("--name ")[1].split()[0] for line in runs]
         self.assertEqual(len(set(names)), 3)   # (one label on both sides: still three folders)

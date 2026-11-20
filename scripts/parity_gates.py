@@ -11,13 +11,13 @@ the game's core is proven to change nothing a player could see by playing one fi
     python -I scripts/parity_gates.py plan
 
 ab: the whole check, main against a branch: A, then B, then A again (--no-aa: not again), each one game through the PC's job
-queue in --mode shared (scripts/job_queue.py; docs/development.md, *Sharing a PC*), one after the other, in folders
+queue in --mode shared (scripts/dev.py queue; docs/dev/developing.md, *Share a PC*), one after the other, in folders
 a1-<label>, b-<label> and a2-<label>. The two runs of A measure what differs between two runs of one build (noise), and the
 second reads the flags B saw change, so a flag only B changed has a value from A too; B is compared with the first A within
 that noise, capped; gate 5 is checked on every run. It prints each gate's verdict with its differences, and writes them to
 <out>/verdict.txt and verdict.json. Exit status: 0 every gate passed, 1 a gate failed, 2 bad usage or a run that could not be
 made, 3 inconclusive (A's run did not finish, the noise could not be measured, a value one side has and the other lacks,
-changed flags the bridge could not all report, no save written). SIGTERM (job_queue.py cancel) or Ctrl+C stops the run in
+changed flags the bridge could not all report, no save written). SIGTERM (dev.py queue cancel) or Ctrl+C stops the run in
 progress and its game.
 
 run: one game, the scenario below, from a save in the repository (assets/saves; kokiri-start by default) in a test profile of
@@ -102,7 +102,7 @@ CALM_FRAMES = 60 * 60 * 3
 SETTLE_FRAMES = 120       # (after control, before the first checkpoint: the arrival's camera and fade)
 SCAN_LINE = re.compile(r"control: oot changes scan: .*presents=(\d+)")
 SAVE_TRACE = re.compile(r"save trace: reason=")
-FLAG_BATCH = 64           # (a subscription's watch list: docs/control.md, subscribe flags)
+FLAG_BATCH = 64           # (a subscription's watch list: docs/dev/reference/control-bridge.md, subscribe flags)
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 INTERRUPTED = 130
@@ -210,7 +210,10 @@ def scenario_hash():
 
 
 def on_ram(path):
-    return module("job_queue").on_ram(path)
+    """(scripts/devtools/common.py's check, which the PC's queue makes too)"""
+    if "devtools_common" not in _MODS:
+        _MODS["devtools_common"] = load("devtools_common", os.path.join(ROOT, "scripts", "devtools", "common.py"))
+    return _MODS["devtools_common"].on_ram(path)
 
 
 def write_json(path, value):
@@ -255,7 +258,7 @@ def catch_stops():
 
 
 class Flags:
-    """The oot subscription's changed flags (docs/control.md, subscribe changes), on a connection of its own read on a thread:
+    """The oot subscription's changed flags (docs/dev/reference/control-bridge.md, subscribe changes), on a connection of its own read on a thread:
     each flag's last value seen since the baseline, and how many changes the bridge could not report (more)"""
 
     def __init__(self, session):
@@ -392,7 +395,7 @@ def save_listing(r):
 
 def settle_saves(g, polls=3, limit_frames=60 * 60 * 2):
     """The save folder once the game has stopped writing it: the same listing `polls` times, a second of wall time and a
-    second of frames apart (a file's time is in seconds; the bridge's quit does not wait for a save: docs/control.md)"""
+    second of frames apart (a file's time is in seconds; the bridge's quit does not wait for a save: docs/dev/reference/control-bridge.md)"""
     start, last, same, r = g.frame, None, 0, None
     while same < polls:
         r = g.ask("saves")
@@ -509,7 +512,7 @@ def queue_refusal():
     if WINDOWS:
         return "the gates run on Linux (the bridge's Unix socket, /proc): not on Windows"
     if not os.environ.get("LONGSHOT_JOB"):
-        return ("a game run goes through the PC's job queue: python -I scripts/job_queue.py run parity --mode shared -- "
+        return ("a game run goes through the PC's job queue: python -I scripts/dev.py queue run parity --mode shared -- "
                 "python -I scripts/parity_gates.py run ... (ab does it for you)")
     mode = os.environ.get("LONGSHOT_JOB_MODE")
     if mode != "shared":
@@ -547,7 +550,7 @@ def inner_command(game, out, name, save, watch_from, boot_save, env):
 
 def queue_command(name, inner):
     """One run as a job of the PC's queue, in --mode shared"""
-    return [sys.executable, "-I", "-B", os.path.join(ROOT, "scripts", "job_queue.py"), "run", "parity-" + name,
+    return [sys.executable, "-I", "-B", os.path.join(ROOT, "scripts", "dev.py"), "queue", "run", "parity-" + name,
             "--mode", "shared", "--"] + inner
 
 

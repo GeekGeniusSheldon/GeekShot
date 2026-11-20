@@ -36,14 +36,14 @@ its Measurements gives gate 2's.
 Build `main` and the branch as two game folders from one base, then run `ab`:
 
 ```
-python -I scripts/dev_build.py rt --empty            # main's game folder: build-linux/rt-base
-python -I scripts/dev_build.py rt                    # this checkout's: build-linux/rt-<checkout>
+python -I scripts/dev.py rt --empty                  # main's game folder: build-linux/rt-base
+python -I scripts/dev.py rt                          # this checkout's: build-linux/rt-<checkout>
 python -I scripts/parity_gates.py ab --a main=build-linux/rt-base --b branch=build-linux/rt-<checkout>
 ```
 
 `ab` plays the scenario three times, one game after the other: A (main), B (the branch), then A again, in the folders
 `a1-<label>`, `b-<label>` and `a2-<label>` (so one label on both sides is fine). **Each run is a job of the PC's queue
-in `--mode shared`** (`scripts/job_queue.py`, [Sharing a PC](development.md#sharing-a-pc-the-job-queue)), so it waits
+in `--mode shared`** (`scripts/dev.py queue`, [Share a PC](dev/developing.md#share-a-pc-the-job-queue)), so it waits
 its turn beside other agents' builds and runs; `parity_gates.py run` refuses to start a game outside a `shared` job
 (not `gpu`, not `timing`), and on Windows. The runs and their output go in `work/parity/<a>-<b>-<time>/` (`--out` for
 another folder); a folder on a RAM file system (tmpfs) is refused, for the game folders too. Each run plays in a test
@@ -52,7 +52,7 @@ are never read or written, from the repository's save `kokiri-start` (`--save` f
 shell's own `HOS_`, `RX_`, `A64_` and `OOT_` variables are dropped before the game starts (the result names them):
 only the gates' switches and `--env` reach it.
 
-Stopping it: `job_queue.py cancel`, SIGTERM or Ctrl+C on `ab` reaches the run in progress, which records why in its
+Stopping it: `dev.py queue cancel`, SIGTERM or Ctrl+C on `ab` reaches the run in progress, which records why in its
 result, quits the game through the bridge (then ends it through its supervisor) and stops; no game is left behind.
 
 It prints a verdict for each gate, with every difference, and writes them to `verdict.txt` and `verdict.json`:
@@ -108,8 +108,8 @@ Every run plays the same scenario (`SCENARIO` in the script, `plan` prints it), 
 What makes two runs comparable:
 
 - **Game time, not wall time.** Every frame is a 60th of a second of game time (`HOS_FPS_STEP=0`, `HOS_REALTIME_STEP=0`,
-  the cap Uncapped), as the [pipeline tour](development.md#the-pipeline-tour) runs, and every press and wait is counted
-  in the game's frames through the [control bridge](control.md) (`sequence`, `wait present`). The same presses then
+  the cap Uncapped), as the [pipeline tour](dev/reference/pipeline-states.md#the-pipeline-tour) runs, and every press and wait is counted
+  in the game's frames through the [control bridge](dev/reference/control-bridge.md) (`sequence`, `wait present`). The same presses then
   move Link the same way on any PC at any frame rate.
 - **Checkpoints at a calm game, not at a frame number.** A checkpoint is taken once Link is in a map with no event
   playing, nothing loading and a fresh sample (`game.frame` close to the reply's). A load takes as many frames as the
