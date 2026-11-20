@@ -582,3 +582,12 @@ int hos_site_fixed_scale_flags(Ctx *A64_NOESC c) {
     if (hos_fixed_resolution) c->x[8] &= ~0x18ULL;
     return 0;
 }
+
+uint64_t hos_oot_ocb_pick(Ctx *c, uint64_t mgr, uint64_t chosen);   /* (host/oot_ocb_hold.c: HOS_OCB_HOLD_MS) */
+
+/* preload.choice (before the update's test of its choice, tbnz w21, #31): x21 = the unit the update goes on with, the
+   held neighbour while another choice has not lasted the hold (the game's own with HOS_OCB_HOLD_MS=0); x19 the manager */
+int hos_site_preload_choice(Ctx *A64_NOESC c) {
+    c->x[21] = hos_oot_ocb_pick(c, c->x[19], c->x[21]);
+    return 0;
+}

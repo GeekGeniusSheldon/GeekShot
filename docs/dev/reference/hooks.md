@@ -2,8 +2,10 @@
 
 Longshot's own changes to the game's code, and later the mods', are **hook sites**: places in the game's functions,
 listed as data in one table per game build, that the lift finds by their instructions and hooks while it writes the C.
-This replaces the exact-text patches over the lifted C in `nx2/oot_patches.py`, one feature at a time (the Modding API
-plan's M2; the spec's sections 4 and 8).
+This replaced the exact-text patches over the lifted C in `nx2/oot_patches.py`, one feature at a time (the Modding API
+plan's M2; the spec's sections 4 and 8). No edit inside a function is left there: the last, the preload manager's choice
+of a neighbouring map (`preload.choice`, a `before` site), moved on 2026-11-20. What is left is the output size's eight
+edits ([Not yet](#not-yet)).
 
 | What | Where |
 |---|---|

@@ -1335,3 +1335,20 @@ thread = "worker"
 rule = "mul_f32"
 value = "frame.seconds"
 args = ["s0:f32:out", "s1:f32:in"]
+
+# The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers
+# (host/oot_ocb_hold.h has why; host/oot_ocb_hold.c the rule and HOS_OCB_HOLD_MS). f_832b9880 is the preload manager's
+# update: at +0x548 the unit it chose is in w21 (bit 31: none) and the manager in x19; from there it asks for that unit and
+# lets the others go. The site runs on every way into that instruction (after its label, as the text patch it replaced
+# did), and its callback puts the host's choice in x21 before the game tests it.
+[[site]]
+name = "preload.choice"
+doc = "The preload manager chose the neighbouring map to preload (w21 the unit, bit 31 none; x19 the manager), before it tests that choice"
+function = "f_832b9880"
+at = "before"
+offset = 0x548
+signature_offset = 0x548
+signature = "37f80015/fff8001f 52802508 710042bf aa1303e0"   # (tbnz w21, #31, *; mov w8, #0x128; cmp w21, #0x10; mov x0, x19)
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:manager", "w21:u32:unit"]

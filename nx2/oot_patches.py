@@ -13,18 +13,19 @@ replaced call), the OptimizeChangeBank thread's allocations tried again when the
 calls), a song's notes once a note above 60 fps (song.noteCue*), the ocarina's note wait told to the host (ocarina.wait*), a loop of one frame kept on one pose above 60 fps (anim.loop*, replace
 sites), the saved steering rate above 60 fps (steer.rate*), the job barriers waiting for their work (barrier.*) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
-step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
-a time: docs/dev/reference/hooks.md.)
+step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values; and the neighbouring map the
+OptimizeChangeBank thread preloads, kept while the game's choice only flickers (preload.choice, host/oot_ocb_hold.c). What is
+left of patch_file(), the per-file pass the lift still runs, is Sprint's dash input and a jump's takeoff below.)
 
 - Sprint (host/oot_sprint.c): two places load Link's input flags, whose bit 4 is the dash input, the game's own run after a
   roll: his movement update (f_804caa80, at 0x804ce798, for the sprint's start and keep tests) and his stance and camera
   update (f_80c225d0, at 0x80c27f3c). A call right after each load (hos_sprint_link, hos_sprint_stance) ORs the bit in
-  while Sprint runs. A and the game's buttons are left alone.
-- The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers
-  (host/oot_ocb_hold.h): the preload manager's update (f_832b9880) picks one of the map's neighbours each frame and a
-  change cancels the one loading or loaded; a choice flickering between two (or in and out of a radius) reloaded them over
-  and over with Link on one spot. Its choice goes through hos_oot_ocb_pick, which takes another neighbour only once it
-  stays the choice HOS_OCB_HOLD_MS (0: the game's own at every frame). The supported build only.
+  while Sprint runs. A and the game's buttons are left alone. A text patch still (patch_file), the supported build's only.
+- A jump's takeoff above 60 fps (HOS_FPS_TAKEOFF, host/oot_high_fps.h): the takeoff speed (patch_jump_speed, f_80b97d10) and the
+  body's velocity before Havok's set-velocity call (patch_takeoff_velocity, f_804f5030). Text patches (TAKEOFF_*), each
+  looked for once in its function.
+What is left is the output size (OUT_EDITS, apply_output_size): eight exact texts looked for in each whole file, places the
+supported build's lift requires, which the site table has no form for yet (docs/dev/reference/hooks.md, "Not yet").
 """
 import collections
 import glob
@@ -93,48 +94,6 @@ def _function(s, head_text):
         return None
     end = s.find("\nvoid f_", head + len(head_text))
     return head, end if end >= 0 else len(s)
-
-
-# The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers (host/oot_ocb_hold.h
-# has why). f_832b9880 is the preload manager's update: at 0x832b9dc8 the unit it chose is in w21 (bit 31: none) and the
-# manager in x19; from there it asks for that unit and lets the others go. The choice goes through the host first. The
-# supported build's lift only (patch_file): the host reads the manager as that build lays it out, and checks the layout
-# (and the build) again in the game before each read; a mismatch there gives the game's own choice.
-OCBH_HEAD = "void f_832b9880(Ctx *__restrict A64_NOESC c) {\n"
-OCBH_LABEL = "L_832b9dc8:;\n"
-OCBH_RE = re.compile(r"L_832b9dc8:;\nif \(\(\((x21_|c->x\[21\]) >> 31\) & 1\)\) \{ goto L_832b9e0c; \}\n")
-OCBH_MARK = "/* (nx2/oot_patches.py: HOS_OCB_HOLD_MS, the preloaded neighbour kept while the choice flickers) */"
-OCBH_DECL = "extern uint64_t hos_oot_ocb_pick(Ctx *c, uint64_t mgr, uint64_t chosen);\n"
-
-
-def patch_ocb_hold(s):
-    """The preload manager's choice of a neighbouring map through the host: (s, 1) when its update is in s with it (made now
-    or before), (s, 0) when it is not here or its code differs (another game version: left as it is)"""
-    at = _function(s, OCBH_HEAD)
-    if at is None:
-        return s, 0
-    head, end = at
-    body = s[head:end]
-    if body.count(OCBH_MARK) == 1:
-        return s, 1
-    found = OCBH_RE.findall(body)
-    if len(found) != 1 or OCBH_MARK in body:
-        return s, 0
-    w21 = found[0]
-    x19 = "c->x[19]"
-    if w21 == "x21_":
-        # (the registers as locals: the manager is x19's local, which the function keeps up to date and c->x[19] need not be.
-        # A function without that local on its first line is not the code this patch knows: left as it is, and the report's
-        # warning says so)
-        if not re.search(r"\bx19_ = c->x\[19\]", body[:body.find("\n", len(OCBH_HEAD)) + 1]):
-            return s, 0
-        x19 = "x19_"
-    call = "    %s = hos_oot_ocb_pick(c, %s, %s);   %s\n" % (w21, x19, w21, OCBH_MARK)
-    body = OCBH_RE.sub(lambda m: OCBH_LABEL + call + m.group(0)[len(OCBH_LABEL):], body, count=1)
-    s = s[:head] + body + s[end:]
-    if OCBH_DECL not in s:
-        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + OCBH_DECL, 1)
-    return s, 1
 
 
 def patch_jump_speed(s):
@@ -229,8 +188,9 @@ def patch_sprint_stance(source):
 
 def patch_file(s, name, protect_hearts=False):
     """One lifted file's patches (apply(), and nx2/chunks.py edit_c, a process per file): (its text, the places counted in it, the
-    lines to print). The counts add up over the files; report() decides from the sums. The other per-file patches are hook
-    sites now (docs/dev/reference/hooks.md), and the output size's edits are their own pass (apply_output_size)"""
+    lines to print). The counts add up over the files; report() decides from the sums. Every other per-function patch is a
+    hook site now (docs/dev/reference/hooks.md): the gameplay HUD's placement and Sprint's two sites, the supported build's, and
+    a jump's takeoff speed and velocity are still text; the output size's edits are their own pass (apply_output_size)"""
     counts = collections.Counter()
     lines = []
     out = s
@@ -246,12 +206,6 @@ def patch_file(s, name, protect_hearts=False):
             if sprint != out:
                 lines.append("oot_patches: Sprint's %s site in %s" % (what.split()[1], name))
             out = sprint
-    # (the supported build's only: the host reads the manager as that build lays it out, host/oot_ocb_hold.h)
-    ocbh, found = patch_ocb_hold(out) if protect_hearts else (out, 0)
-    counts["preload choice"] += found
-    if ocbh != out:
-        lines.append("oot_patches: the preload manager's choice of a neighbouring map through the host in " + name)
-    out = ocbh
     jump, found = patch_jump_speed(out)
     counts["jump takeoff"] += found
     if jump != out:
@@ -266,20 +220,23 @@ def patch_file(s, name, protect_hearts=False):
 
 
 def report(paths, counts, protect_hearts=False):
-    """The warnings from the files' counts (each file's patch_file counts, in the order of paths)"""
-        done["gameplay HUD map hook"] = 0
-    total = collections.Counter()
-    for c in counts:
-        total.update(c)
-    if protect_hearts and total["preload choice"] != 1:   # (without it HOS_OCB_HOLD_MS does nothing: the neighbours reload)
-        print("oot_patches: WARNING: the preload manager's choice was found %d times, not once" % total["preload choice"])
-    if total["jump takeoff"] != 1:   # (without it, above 60 fps Link's jumps hop lower and a backflip down a slope takes off twice)
-        print("oot_patches: WARNING: a jump's takeoff speed was found %d times, not once" % total["jump takeoff"])
-    if total["takeoff velocity"] != 1:   # (without it the takeoff speed is kept and not used: the hop is the game's)
-        print("oot_patches: WARNING: the set-velocity call for a jump's takeoff was found %d times, not once" % total["takeoff velocity"])
-    if protect_hearts and (total["sprint link"], total["sprint stance"]) != (1, 1):   # (without them Sprint does nothing)
-        print("oot_patches: WARNING: Sprint's sites were found %d and %d times of 1 each (movement, stance): Sprint does "
-              "nothing" % (total["sprint link"], total["sprint stance"]))
+    """The warnings from the files' counts (each file's patch_file counts, in the order of paths): the gameplay HUD's wrapper
+    once in the supported build, Sprint's two sites (movement, stance), and a jump's takeoff speed and velocity
+    once each"""
+    if protect_hearts:   # (the supported build's: f_802f1380 is its function)
+        n = sum(c["gameplay HUD map hook"] for c in counts)
+        if n != 1:
+            print("oot_patches: WARNING: the gameplay HUD map hook was found %d times" % n)
+        total = sum(counts, collections.Counter())
+        if (total["sprint link"], total["sprint stance"]) != (1, 1):   # (without them Sprint does nothing)
+            print("oot_patches: WARNING: Sprint's sites were found %d and %d times of 1 each (movement, stance): Sprint does "
+                  "nothing" % (total["sprint link"], total["sprint stance"]))
+    n = sum(c["jump takeoff"] for c in counts)
+    if n != 1:   # (without it, above 60 fps Link's jumps hop lower and a backflip down a slope takes off twice)
+        print("oot_patches: WARNING: a jump's takeoff speed was found %d times, not once" % n)
+    n = sum(c["takeoff velocity"] for c in counts)
+    if n != 1:   # (without it the takeoff speed is kept and not used: the hop is the game's)
+        print("oot_patches: WARNING: the set-velocity call for a jump's takeoff was found %d times, not once" % n)
 
 
 def apply(gen, *, protect_hearts=False, required=False):

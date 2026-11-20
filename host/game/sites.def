@@ -169,6 +169,10 @@ HOS_SITE_ENGINE(dynres_fixedScale, "dynres.fixedScale", hos_site_dynres_fixed_sc
 HOS_SITE_ENGINE(render_fixedScaleApply, "render.fixedScaleApply", hos_site_fixed_scale_apply)
 HOS_SITE_ENGINE(render_fixedScaleFlags, "render.fixedScaleFlags", hos_site_fixed_scale_flags)
 
+/* The neighbouring map the OptimizeChangeBank thread preloads, kept while the choice only flickers: host/oot_sites.c over
+   host/oot_ocb_hold.c's hos_oot_ocb_pick */
+HOS_SITE_ENGINE(preload_choice, "preload.choice", hos_site_preload_choice)
+
 /* The frame's real time at the step divides (inline rules: host/nn_vi.c owns both values) */
 HOS_VALUE(frame_seconds, "frame.seconds", uint32_t, hos_frame_seconds_bits)
 HOS_VALUE(frame_stepObject, "frame.stepObject", uint64_t, hos_step_probe)
