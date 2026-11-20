@@ -700,6 +700,40 @@ class Forms(unittest.TestCase):
                     log=said.append)
         self.assertNotIn("WARNING", said[0])
 
+    def test_who_may_change_the_outcome_on_a_worker_thread(self):
+        """branch, allow, jump and can_return on a worker thread: an engine feature's site (HOS_SITE_ENGINE) only, never a
+        mod's callback (HOS_SITE); on the serial thread, and the other forms, either; without the host's list, not checked"""
+        engine = {"test.engine"}
+        outcome = [dict(at='"%s"' % at) for at in ("branch", "allow")] + [dict(at='"jump"', to="0x14"),
+                                                                          dict(at='"entry"', offset=None, can_return="true")]
+        for form in outcome:
+            (s,) = hooks.parse_table(table(site(name='"test.engine"', **form)), "t", BUILD, engine)
+            self.assertEqual(s.name, "test.engine")
+            with self.assertRaises(hooks.TableError) as e:
+                hooks.parse_table(table(site(**form)), "t", BUILD, engine)
+            for w in ("worker thread", "HOS_SITE_ENGINE", "data rule", "serial"):
+                self.assertIn(w, str(e.exception))
+            self.sites(site(**form))   # (no list: the rule left out)
+            hooks.parse_table(table(site(thread='"serial"', **form)), "t", BUILD, engine)
+        for at in ("after", "before", "replace"):
+            hooks.parse_table(table(site(at='"%s"' % at)), "t", BUILD, engine)
+        hooks.parse_table(table(site(at='"entry"', offset=None)), "t", BUILD, engine)
+        with tempfile.TemporaryDirectory() as d:   # (the list is host/game/sites.def's engine lines)
+            sites_def = Path(d, "sites.def")
+            sites_def.write_text('HOS_SITE(test_step, "test.step")\nHOS_SITE_ENGINE(test_engine, "test.engine", fn)\n',
+                                 encoding="utf-8")
+            self.assertEqual(hooks.engine_sites(str(sites_def)), {"test.engine"})
+            self.assertIsNone(hooks.engine_sites(str(Path(d, "none.def"))))
+            os.makedirs(os.path.join(d, BUILD))
+            Path(d, BUILD, "sites.toml").write_text(table(site(at='"branch"')), encoding="utf-8")
+            with self.assertRaises(hooks.TableError):
+                hooks.load(BUILD, d, str(sites_def))
+        # (the supported build's table keeps the rule: every such worker site is the engine's)
+        for b in os.listdir(hooks.GAME):
+            for s in hooks.load(b) or []:
+                if s.thread == "worker" and (s.at in hooks.OUTCOME_FORMS or s.can_return):
+                    self.assertIn(s.name, hooks.engine_sites(), s.name)
+
     def test_a_rule_needs_its_value_on_the_host(self):
         f = 0x80001000
         code = blob([0xd10043ff, 0x910043fd, 0xf9400c08, 0xd503201f])

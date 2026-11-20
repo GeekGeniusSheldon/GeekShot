@@ -6,8 +6,9 @@ A site names a function and a point in it, the shape of its hook (event, filter,
 the thread it is reached on and a signature: a few masked instruction words. At lift time (nx2/lift.py, the standalone lift):
 
   - read_table(): the table, checked whole before anything is placed. A table that does not follow the format stops the lift
-    with the file, the site and what is wrong. No table for the build, or a table with no sites, places nothing: the lifted
-    C is then byte for byte what it was without this module (parity gate 1).
+    with the file, the site and what is wrong (a branch, allow, jump or can_return site on a worker thread that is not an
+    engine feature's, by host/game/sites.def, among them). No table for the build, or a table with no sites, places
+    nothing: the lifted C is then byte for byte what it was without this module (parity gate 1).
   - resolve(): each site's signature looked for in the module's code (main's .text, after the mods' ExeFS patches are
     written into it, as the lift translates it). A site whose signature matches anywhere but exactly once stops the lift,
     naming the site and the places found: a hook is never placed by guess.
@@ -119,6 +120,10 @@ RULES = {
                  "    { extern volatile uint64_t %(sym)s; %(sym)s = c->x[%(what)s]; }   /* (nx2/hooks.py: rule %(name)s) */"),
 }
 RULE_FORMS = ("entry", "return", "after", "before")
+# (the forms whose answer changes where the game goes: with can_return, an entry's too. On a worker thread such a site is
+# the engine's own feature's (a HOS_SITE_ENGINE line) or an inline data rule, never a callback a mod's service sets: a
+# script reaches one only through a data rule or a serial filter, docs/hooks.md#who-may-change-the-outcome)
+OUTCOME_FORMS = ("branch", "allow", "jump")
 
 CODE_KEYS = {"name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread", "args",
              "returns", "module", "can_return", "rule", "value", "to", "guards"}
@@ -214,8 +219,10 @@ def _int(v, what, multiple=1, least=0):
     return v
 
 
-def check_site(raw):
-    """One [[site]] table checked: a Site, or ValueError saying what is wrong"""
+def check_site(raw, engine=None):
+    """One [[site]] table checked: a Site, or ValueError saying what is wrong. engine: the names of the sites the engine's
+    own features own (engine_sites(), host/game/sites.def's HOS_SITE_ENGINE lines), for the rule on who may change the
+    outcome on a worker thread; None leaves that rule out (a table read without the host's list)"""
     if not isinstance(raw, dict):
         raise ValueError("a site is a table")
     kind = raw.get("kind", "code")
@@ -324,13 +331,20 @@ def check_site(raw):
             guards.append((off, parse_signature(g["signature"])))
         except ValueError as e:
             raise ValueError("guards: signature: %s" % e) from None
+    if (at in OUTCOME_FORMS or can_return) and thread == "worker" and rule is None and engine is not None and \
+            name not in engine:
+        raise ValueError("%s on a worker thread changes where the game goes: such a site is an engine feature's (a "
+                         "HOS_SITE_ENGINE line in host/game/sites.def) or an inline data rule, never a mod's callback (a "
+                         "HOS_SITE line); a mod reaches it through a data rule or a filter on the serial thread "
+                         "(docs/hooks.md, who may change the outcome)" % ("can_return" if can_return else 'at = "%s"' % at))
     return Site(name=name, kind=kind, doc=doc, function=function, at=at, offset=offset, signature=signature,
                 signature_offset=sig_at, shape=shape, thread=thread, args=args, returns=returns, module=module,
                 can_return=can_return, rule=rule, value=value, to=to, guards=tuple(guards))
 
 
-def parse_table(text, where="sites.toml", build_id=None):
-    """A table's text checked whole: its sites, in order. TableError naming where and the site for the first fault"""
+def parse_table(text, where="sites.toml", build_id=None, engine=None):
+    """A table's text checked whole: its sites, in order. TableError naming where and the site for the first fault.
+    engine: check_site's (the engine's own sites' names), None to leave that rule out"""
     if tomllib is None:
         raise TableError("%s: reading it needs Python 3.11 or newer (tomllib)" % where)
     try:
@@ -354,7 +368,7 @@ def parse_table(text, where="sites.toml", build_id=None):
     for i, r in enumerate(raw):
         label = r.get("name") if isinstance(r, dict) and isinstance(r.get("name"), str) else "#%d" % (i + 1)
         try:
-            s = check_site(r)
+            s = check_site(r, engine)
         except ValueError as e:
             raise TableError("%s: site %s: %s" % (where, label, e)) from None
         if s.ident in seen:
@@ -368,15 +382,17 @@ def table_path(build_id, game=GAME):
     return os.path.join(game, build_id.lower(), TABLE)
 
 
-def load(build_id, game=GAME):
+def load(build_id, game=GAME, host_def=SITES_DEF):
     """The build's sites, or None when the repository has no table for it (an unsupported build: nothing is placed). The id
-    may come padded to 64 digits (an NSO header's: nx2/exefs_patches.py)"""
+    may come padded to 64 digits (an NSO header's: nx2/exefs_patches.py). host_def: the host's list, whose engine sites
+    may change the outcome on a worker thread (check_site)"""
     build_id = (build_id or "").lower()[:40]
     path = table_path(build_id, game)
     if not build_id or not os.path.isfile(path):
         return None
     with open(path, encoding="utf-8") as f:
-        return parse_table(f.read(), os.path.relpath(path, os.path.dirname(game)).replace(os.sep, "/"), build_id)
+        return parse_table(f.read(), os.path.relpath(path, os.path.dirname(game)).replace(os.sep, "/"), build_id,
+                           engine_sites(host_def))
 
 
 def tables_hash(game=GAME):
@@ -702,6 +718,15 @@ def host_sites(path=SITES_DEF):
         return {}
     with open(path, encoding="utf-8") as f:
         return {i: n for i, n in re.findall(r'^HOS_SITE(?:_ENGINE)?\((\w+),\s*"([^"]+)"', f.read(), re.M)}
+
+
+def engine_sites(path=SITES_DEF):
+    """The names of the sites the engine's own features own (host/game/sites.def's HOS_SITE_ENGINE lines: on from the start,
+    calling the feature's C), None when there is no list to read"""
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return set(re.findall(r'^HOS_SITE_ENGINE\(\w+,\s*"([^"]+)"', f.read(), re.M))
 
 
 def host_values(path=SITES_DEF):

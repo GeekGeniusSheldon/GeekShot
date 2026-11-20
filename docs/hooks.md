@@ -128,6 +128,25 @@ instruction; several `before` sites at one instruction run in the table's order,
 its `branch` or `allow`. One `branch` or `allow` per branch. A `jump` back (to an offset at or before its own) is reported as a
 loop; a `before` site after a call on an instruction other paths reach (a label) is reported with a warning.
 
+### Who may change the outcome
+
+A site reached on a `worker` thread (the job threads: most of the game's code) runs while other threads run the game,
+with no frame phase around it to hand anything over. There, a site that changes where the game goes (`branch`, `allow`,
+`jump`, and `entry` with `can_return`) is one of two things:
+
+- **an engine feature's**: a `HOS_SITE_ENGINE` line in `host/game/sites.def`, its callback Longshot's own C, on from the
+  start (Disable camera centering's `jump`, a moving floor's carry's `allow`, the zstd decodes' `can_return`); or
+- **an inline data rule** (below): the compiler's own C over a host value, no callback at all.
+
+Never a callback a mod's service sets (a `HOS_SITE` line, off until `hos_site_set()`). A script mod reaches such a place
+only through a data rule (its rules become a table the inline C reads, as `rules.lifeHit` reads the damage rules) or
+through a `filter` on the `serial` thread, where its answer can be asked for in order; a worker site gives a mod's
+service events to record and hand over at the next acquire phase (the items', the actors'). The reader checks it
+(`nx2/hooks.py` `check_site`, with the engine's site names from `host/game/sites.def` when `load()` reads a build's
+table): a mod-callback site with one of those forms on a worker thread stops the lift, naming the site. The other forms
+(`after`, `before`, `replace`) change registers, not the way the game goes, and are not checked here; on the `serial`
+thread any form may be any site's. (The decision of 2026-11-19, for the Modding API spec's 8.2.)
+
 ### Inline data rules
 
 A data rule on a hot path should cost what the text patch did, not a call. A site with `rule` is inlined: the compiler's
