@@ -1,4 +1,4 @@
-"""The parity gates 3, 4 and 5 of the Modding API (the spec's section 16, the plan's M1; docs/parity-gates.md): a change to
+"""The parity gates 3, 4 and 5 of the Modding API (the spec's section 16, the plan's M1; docs/dev/reference/parity-gates.md): a change to
 the game's core is proven to change nothing a player could see by playing one fixed scripted run on two builds and comparing.
 
     python -I scripts/parity_gates.py ab --a main=GAME_A --b branch=GAME_B [--out DIR] [--no-aa] [--save NAME] [--boot-save]
@@ -151,7 +151,7 @@ NOISE_FACTOR = 3.0
 MAX_NOISY_FLAGS = 32          # (flags that differed between two runs of A: past it, the flags say nothing)
 MAX_NOISY_SAVE_BYTES = 64     # (a save file's bytes that differed between two runs of A: past it, gate 4 says nothing)
 
-# ---- gate 5: nothing started (docs/parity-gates.md#gate-5-nothing-started) ----
+# ---- gate 5: nothing started (docs/dev/reference/parity-gates.md#gate-5-nothing-started) ----
 
 # With no mods the game starts nothing of the mod system. What a run shows of it:
 #   - the log says the mods loader looked and found none: host/mods.c hos_mods_init's "mods: none in <HOS_MODS>" (the run's

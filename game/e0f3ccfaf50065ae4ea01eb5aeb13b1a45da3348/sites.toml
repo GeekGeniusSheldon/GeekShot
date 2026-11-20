@@ -1,9 +1,9 @@
 # The hook sites of build e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348 (Ocarina of Time, update v131072: the supported dump).
-# Read by nx2/hooks.py when the game is lifted; the format, how to add a site and what one costs: docs/hooks.md.
+# Read by nx2/hooks.py when the game is lifted; the format, how to add a site and what one costs: docs/dev/reference/hooks.md.
 # Each site's host side (its flag byte and callback slot) is a HOS_SITE line in host/game/sites.def.
 #
 # What this file holds of the game: function names, offsets and a few masked instruction words per site, as few as find
-# the site exactly once. No other byte of the game (docs/hooks.md, "What a table may hold").
+# the site exactly once. No other byte of the game (docs/dev/reference/hooks.md, "What a table may hold").
 format = 1
 build = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
 

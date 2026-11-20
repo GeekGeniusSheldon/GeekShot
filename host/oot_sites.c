@@ -1,11 +1,11 @@
 /* (longshot) The engine's callbacks at the game's hook sites (game/<build id>/sites.toml, host/game/sites.def), where the
    feature itself lives in another file: each is what the text patch it replaced (nx2/oot_patches.py) put at that place,
-   with the answer the site's form reads (docs/hooks.md). */
+   with the answer the site's form reads (docs/dev/reference/hooks.md). */
 #include "hos.h"
 #include "game/sites.h"
 #include <string.h>
 
-/* ---- build e0f3ccfa's addresses the callbacks read (docs/hooks.md: a callback naming an address belongs to that build) */
+/* ---- build e0f3ccfa's addresses the callbacks read (docs/dev/reference/hooks.md: a callback naming an address belongs to that build) */
 #define OOT_TIME_SLOT (g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192)   /* (the time object's pointer: 0x84c9e890) */
 #define OOT_CLOTH_CLOCK (g_module_base + 0x84d61fc8ULL)   /* (the cloth's clock word) */
 /* ---- end of the build's addresses */

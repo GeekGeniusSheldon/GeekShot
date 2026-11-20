@@ -1,4 +1,4 @@
-"""The hook compiler (nx2/hooks.py, docs/hooks.md), game-free:
+"""The hook compiler (nx2/hooks.py, docs/dev/reference/hooks.md), game-free:
 
   - the site table's reader: a table that follows the format reads; each rule broken stops with the file, the site and
     the rule (unknown keys, names, shapes, a filter off the serial thread, arguments by register and type, the signature's
@@ -187,7 +187,7 @@ class RepositoryTables(unittest.TestCase):
                         self.assertIn(s.value, values, "%s: no HOS_VALUE line for %s in host/game/sites.def" % (s.name, s.value))
                     else:
                         self.assertEqual(slots.get(s.ident), s.name, "%s: no HOS_SITE line in host/game/sites.def" % s.name)
-                    if s.kind == "code":   # (as few words as find it: docs/hooks.md, what the repository may hold)
+                    if s.kind == "code":   # (as few words as find it: docs/dev/reference/hooks.md, what the repository may hold)
                         self.assertLessEqual(len(s.signature), 8, s.name)
         # (and the other way: every engine callback's site is a row of a table, or nothing places its hook and the feature
         # is silently gone; a HOS_SITE line without the engine's callback is a mod's slot and may wait for its table)

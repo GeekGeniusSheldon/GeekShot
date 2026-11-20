@@ -9,13 +9,13 @@ milestone M1 of the [plan](https://git.magicbean.dev/MagicBeanDev/Longshot/wiki/
 | Gate | What | How |
 |---|---|---|
 | 1, code | the lifted fixture functions identical with a site table present and empty | `nx2/test_leaf.py`, once the hook compiler's site table exists (M2) |
-| 2, speed | a no-mods build within the 2% neutral band of `main` | the [measure skill](../.claude/skills/measure/SKILL.md) |
+| 2, speed | a no-mods build within the 2% neutral band of `main` | the [measure skill](../../../.claude/skills/measure/SKILL.md) |
 | 3, behaviour | a scripted run on a fixed save plays the same: map, position, changed flags | `scripts/parity_gates.py` |
 | 4, saves | that run's save files are the same | `scripts/parity_gates.py` |
 | 5, nothing started | with no mods: no script runtime, no merged-file cache, no broker | `scripts/parity_gates.py` |
 
 This page is gates 3 to 5. They need your own game, and they run the game: they are local checks like the in-game
-runs in [CONTRIBUTING.md](../CONTRIBUTING.md#checks-that-need-your-dump-or-a-run), not game-free ones. The game-free
+runs in [CONTRIBUTING.md](../../../CONTRIBUTING.md#checks-that-need-your-dump-or-a-run), not game-free ones. The game-free
 checks of the script itself are `tests/test_parity_gates.py`.
 
 ## When they are required
@@ -43,7 +43,7 @@ python -I scripts/parity_gates.py ab --a main=build-linux/rt-base --b branch=bui
 
 `ab` plays the scenario three times, one game after the other: A (main), B (the branch), then A again, in the folders
 `a1-<label>`, `b-<label>` and `a2-<label>` (so one label on both sides is fine). **Each run is a job of the PC's queue
-in `--mode shared`** (`scripts/dev.py queue`, [Share a PC](dev/developing.md#share-a-pc-the-job-queue)), so it waits
+in `--mode shared`** (`scripts/dev.py queue`, [Share a PC](../developing.md#share-a-pc-the-job-queue)), so it waits
 its turn beside other agents' builds and runs; `parity_gates.py run` refuses to start a game outside a `shared` job
 (not `gpu`, not `timing`), and on Windows. The runs and their output go in `work/parity/<a>-<b>-<time>/` (`--out` for
 another folder); a folder on a RAM file system (tmpfs) is refused, for the game folders too. Each run plays in a test
@@ -108,8 +108,8 @@ Every run plays the same scenario (`SCENARIO` in the script, `plan` prints it), 
 What makes two runs comparable:
 
 - **Game time, not wall time.** Every frame is a 60th of a second of game time (`HOS_FPS_STEP=0`, `HOS_REALTIME_STEP=0`,
-  the cap Uncapped), as the [pipeline tour](dev/reference/pipeline-states.md#the-pipeline-tour) runs, and every press and wait is counted
-  in the game's frames through the [control bridge](dev/reference/control-bridge.md) (`sequence`, `wait present`). The same presses then
+  the cap Uncapped), as the [pipeline tour](pipeline-states.md#the-pipeline-tour) runs, and every press and wait is counted
+  in the game's frames through the [control bridge](control-bridge.md) (`sequence`, `wait present`). The same presses then
   move Link the same way on any PC at any frame rate.
 - **Checkpoints at a calm game, not at a frame number.** A checkpoint is taken once Link is in a map with no event
   playing, nothing loading and a fresh sample (`game.frame` close to the reply's). A load takes as many frames as the
@@ -202,7 +202,7 @@ file on one side only fails.
   ends the game.
 
 The spec's gate 4 also asks that the default profile's save loads in the emulators the docs name. That is a check by
-hand, with `scripts/longshot_saves.py export` ([docs/saves.md](saves.md)), when a change touches what is saved; the
+hand, with `scripts/longshot_saves.py export` ([saves](saves.md)), when a change touches what is saved; the
 script does not do it.
 
 ## Gate 5: nothing started

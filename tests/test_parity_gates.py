@@ -1,4 +1,4 @@
-"""The parity gates (scripts/parity_gates.py, docs/parity-gates.md) without the game: what gate 3 compares exactly and what
+"""The parity gates (scripts/parity_gates.py, docs/dev/reference/parity-gates.md) without the game: what gate 3 compares exactly and what
 within a tolerance (a value that is not a number never passes; two runs of one build widen a tolerance up to its ceiling and
 no further, and fail it when they are further apart than that; noise of another scenario or of unfinished runs is not used),
 flags only one side saw change (a value from a second run of A, else inconclusive), gate 4's save comparison (a save the run

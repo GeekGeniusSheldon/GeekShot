@@ -13,7 +13,7 @@
 
    This is what nx2/oot_patches.py's text patch did at the head of the letters' block, the same C on the same registers: the
    patch ran right after the letter count's test, the site runs right before it, and this tests the count itself (the test
-   reads only w9, which nothing here writes). docs/hooks.md. */
+   reads only w9, which nothing here writes). docs/dev/reference/hooks.md. */
 #include "hos.h"
 #include "game/sites.h"
 #include <string.h>

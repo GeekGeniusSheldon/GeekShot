@@ -465,7 +465,7 @@ def refuse_site_clashes(main, files):
     clashes = hooks.patch_clashes(main.build_id, code, 0, [f["writes"] if f["kind"] in ("code", "data") else [] for f in files])
     for i, site, why in clashes:
         if files[i]["kind"] != "refused":
-            files[i]["kind"], files[i]["note"] = "refused", "%s: it would stop the game's hook site %s (docs/hooks.md)" % (why, site)
+            files[i]["kind"], files[i]["note"] = "refused", "%s: it would stop the game's hook site %s (docs/dev/reference/hooks.md)" % (why, site)
     return sorted({i for i, _, _ in clashes})
 
 

@@ -1,5 +1,5 @@
 """(longshot) The hook compiler: the game's site table (game/<build id>/sites.toml) read, each site found in the game's code by
-its signature, and its hook emitted into the lifted C as part of code generation. docs/hooks.md has the format, how to add
+its signature, and its hook emitted into the lifted C as part of code generation. docs/dev/reference/hooks.md has the format, how to add
 a site, and what a site costs.
 
 A site names a function and a point in it, the shape of its hook (event, filter, data rule), its typed arguments by register,
@@ -51,7 +51,7 @@ The forms (`at`), and where each is emitted:
 after, before, replace, branch, allow and jump read and write the context, so their function keeps its registers there
 (no_local, as for every other C spliced into a function); before, replace, branch, allow and jump are emitted by lines of
 nx2/fastfp.py's copy of the kit's emit_function tagged "# (hooks)". A point inside a loop is reported in the lift's output: a hook there runs each
-time round and needs a measurement (docs/hooks.md).
+time round and needs a measurement (docs/dev/reference/hooks.md).
 
 A data rule (rule = <template>) is inlined at the site instead of a call: the compiler's own C (RULES below) reading a
 host value named by `value` (host/game/sites.def's HOS_VALUE lines), one load and a predicted branch when it is off, no
@@ -99,7 +99,7 @@ FUNCTION = re.compile(r"^f_[0-9a-f]{8}$")
 BUILD = re.compile(r"^[0-9a-f]{40}$")
 ARG = re.compile(r"^(?P<reg>[xwsd])(?P<n>\d+):(?P<type>[a-z0-9]+)(?::(?P<name>[a-z][A-Za-z0-9]*))?$")
 WORD = re.compile(r"^(?:(?P<nibbles>[0-9a-f?]{8})|(?P<value>[0-9a-f]{8})/(?P<mask>[0-9a-f]{8}))$")
-MAX_WORDS = 16   # (a signature names as few words as make it unique: docs/hooks.md, what the repository may hold)
+MAX_WORDS = 16   # (a signature names as few words as make it unique: docs/dev/reference/hooks.md, what the repository may hold)
 
 FORMS = ("entry", "return", "after", "before", "replace", "branch", "allow", "jump")
 AT_OFFSET = ("after", "before", "replace", "branch", "allow", "jump")   # (the forms at an instruction inside the function)
@@ -124,7 +124,7 @@ RULE_FORMS = ("entry", "return", "after", "before")
 # (the forms that change the game's outcome: where it goes (branch, allow, jump; with can_return, an entry too) or what an
 # instruction does (replace: the callback does the instruction's work, or a call's, in its place). On a worker thread
 # such a site is the engine's own feature's (a HOS_SITE_ENGINE line) or an inline data rule, never a callback a mod's service sets: a
-# script reaches one only through a data rule or a serial filter, docs/hooks.md#who-may-change-the-outcome)
+# script reaches one only through a data rule or a serial filter, docs/dev/reference/hooks.md#who-may-change-the-outcome)
 OUTCOME_FORMS = ("branch", "allow", "jump", "replace")
 
 CODE_KEYS = {"name", "kind", "doc", "function", "at", "offset", "signature", "signature_offset", "shape", "thread", "args",
@@ -274,7 +274,7 @@ def check_site(raw, engine=None):
         raise ValueError("function: the function's name in this build (f_80b1e140)")
     at = raw.get("at", "entry")
     if at not in FORMS:
-        raise ValueError("at %r: one of %s (docs/hooks.md)" % (at, ", ".join(FORMS)))
+        raise ValueError("at %r: one of %s (docs/dev/reference/hooks.md)" % (at, ", ".join(FORMS)))
     if at not in AT_OFFSET:
         if "offset" in raw:
             raise ValueError("offset is for at = %s" % " / ".join('"%s"' % f for f in AT_OFFSET))
@@ -338,7 +338,7 @@ def check_site(raw, engine=None):
         raise ValueError("%s on a worker thread changes the game's outcome: such a site is an engine feature's (a "
                          "HOS_SITE_ENGINE line in host/game/sites.def) or an inline data rule, never a mod's callback (a "
                          "HOS_SITE line); a mod reaches it through a data rule or a filter on the serial thread "
-                         "(docs/hooks.md, who may change the outcome)" % ("can_return" if can_return else 'at = "%s"' % at))
+                         "(docs/dev/reference/hooks.md, who may change the outcome)" % ("can_return" if can_return else 'at = "%s"' % at))
     return Site(name=name, kind=kind, doc=doc, function=function, at=at, offset=offset, signature=signature,
                 signature_offset=sig_at, shape=shape, thread=thread, args=args, returns=returns, module=module,
                 can_return=can_return, rule=rule, value=value, to=to, guards=tuple(guards))
@@ -502,7 +502,7 @@ def resolve(sites, code, base):
                            "The mods' ExeFS patches are written into the code first: one that stops a site on its own is refused "
                            "before the lift (nx2/exefs_patches.py, its kind \"refused\"), so here it is several together, or "
                            "none: turn the code mods off and build again to tell. Otherwise the table needs the site found "
-                           "again (docs/hooks.md)" % (len(bad), "\n".join(bad)))
+                           "again (docs/dev/reference/hooks.md)" % (len(bad), "\n".join(bad)))
     return out
 
 
@@ -637,7 +637,7 @@ def place(sites, lifter, found, log=print, values=None):
         kind = body[pc][0][0]
         kinds, what = NEEDS[s.at]
         if kinds and kind not in kinds:
-            bad.append("  %s: %s+%#x is a %s, not %s: at = \"%s\" goes at one (docs/hooks.md)" % (
+            bad.append("  %s: %s+%#x is a %s, not %s: at = \"%s\" goes at one (docs/dev/reference/hooks.md)" % (
                 s.name, name, s.offset, kind, what, s.at))
             continue
         holders = [e for e, (b, _) in lifter.funcs.items() if pc in b]   # (code the lift writes in each function it is in)
@@ -892,7 +892,7 @@ def wrap_return(text, e, hook):
 def main(argv=None):
     """python -I nx2/hooks.py [--image <work>/sa/image] [--signature "<words>"]: each site of the image's build's table found
     in the image an earlier lift wrote (image.bin and image.json, the game's code on this PC: nothing is sent anywhere),
-    or one signature's places, without a lift. What adding a site needs (docs/hooks.md)"""
+    or one signature's places, without a lift. What adding a site needs (docs/dev/reference/hooks.md)"""
     import argparse
     import json
     p = argparse.ArgumentParser(description=main.__doc__)

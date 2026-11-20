@@ -11,7 +11,7 @@
    <ident> is the site's name with each dot an underscore (nx2/hooks.py ident()); the lifted code names hos_site_on_<ident> and
    hos_site_fn_<ident>, so a site in a table with no line here would not link: the lift stops first, naming it
    (nx2/hooks.py apply), and tests/test_hooks.py checks every table against this list. A line for a site no table has (another
-   game build's) costs a byte and a pointer. docs/hooks.md has the rest. */
+   game build's) costs a byte and a pointer. docs/dev/reference/hooks.md has the rest. */
 
 /* The Insert menu's Text speed and Text size: host/oot_text_size.c */
 HOS_SITE_ENGINE(text_letterStep, "text.letterStep", hos_text_letter_step)

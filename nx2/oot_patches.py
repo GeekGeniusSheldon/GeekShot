@@ -14,7 +14,7 @@ calls), a song's notes once a note above 60 fps (song.noteCue*), the ocarina's n
 sites), the saved steering rate above 60 fps (steer.rate*), the job barriers waiting for their work (barrier.*) and dynamic resolution (dynres.*, with the fixed path's scale reaching the 3D:
 render.fixedScale*), with host/oot_sites.c's callbacks; the frame's real time at the
 step divides (frame.*StepDivide, frame.stepProbe), inline data rules over host/nn_vi.c's values. The rest move the same way, one at
-a time: docs/hooks.md.)
+a time: docs/dev/reference/hooks.md.)
 
 - Sprint (host/oot_sprint.c): two places load Link's input flags, whose bit 4 is the dash input, the game's own run after a
   roll: his movement update (f_804caa80, at 0x804ce798, for the sprint's start and keep tests) and his stance and camera
@@ -230,7 +230,7 @@ def patch_sprint_stance(source):
 def patch_file(s, name, protect_hearts=False):
     """One lifted file's patches (apply(), and nx2/chunks.py edit_c, a process per file): (its text, the places counted in it, the
     lines to print). The counts add up over the files; report() decides from the sums. The other per-file patches are hook
-    sites now (docs/hooks.md), and the output size's edits are their own pass (apply_output_size)"""
+    sites now (docs/dev/reference/hooks.md), and the output size's edits are their own pass (apply_output_size)"""
     counts = collections.Counter()
     lines = []
     out = s

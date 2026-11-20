@@ -1,5 +1,5 @@
 /* (longshot) The hook sites' flags and callback slots, and the data rules' values and tables (host/game/sites.h has what
-   they are; docs/hooks.md the whole). */
+   they are; docs/dev/reference/hooks.md the whole). */
 #include "sites.h"
 #include "phases.h"
 

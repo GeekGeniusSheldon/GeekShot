@@ -1,4 +1,4 @@
-/* (longshot) The hook sites' host side (nx2/hooks.py, docs/hooks.md).
+/* (longshot) The hook sites' host side (nx2/hooks.py, docs/dev/reference/hooks.md).
 
    Callback sites: for each site of host/game/sites.def a flag byte and a callback slot, which the hook the lift emits at
    the site reads:
@@ -23,7 +23,7 @@
    instead: a rule that reads a table enters and leaves it (hos_table_enter / hos_table_leave below, inlined: two atomic
    adds on the table's own counter), and a retired table is freed once its counter has been seen at 0 after it was replaced
    (hos_tables_reclaim): every reader that could have loaded it has left by then, and every later one loads the new
-   pointer. docs/hooks.md#inline-data-rules has the argument. */
+   pointer. docs/dev/reference/hooks.md#inline-data-rules has the argument. */
 #ifndef HOS_GAME_SITES_H
 #define HOS_GAME_SITES_H
 

@@ -220,7 +220,7 @@ Slow checks that need your dump (`work/dump.txt` from `nx2/dump.py --set`):
 | `python -I nx2/lower_test.py <folder>` | Shader programs that failed to translate (from `RX_VK_DUMP_FAILED`) |
 
 The parity gates 3 to 5 (behaviour, saves, nothing started), which a change to the core's no-mods path must pass,
-need two games: `python -I scripts/parity_gates.py ab --a main=<game> --b branch=<game>` ([parity gates](../parity-gates.md)).
+need two games: `python -I scripts/parity_gates.py ab --a main=<game> --b branch=<game>` ([parity gates](reference/parity-gates.md)).
 Linux; every run through the job queue.
 
 ### Write a check
