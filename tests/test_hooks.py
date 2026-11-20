@@ -128,7 +128,7 @@ class Reader(unittest.TestCase):
             (site(function=None), "function"),
             (site(function='"f_80b1e14"'), "function"),
             (site(function='"0x80b1e140"'), "function"),
-            (site(at='"before"'), "at"),
+            (site(at='"around"'), "at"),
             (site(at='"entry"'), "offset is for"),
             (site(offset=None), "offset"),
             (site(offset="6"), "multiple of 4"),
@@ -173,6 +173,7 @@ class Reader(unittest.TestCase):
 class RepositoryTables(unittest.TestCase):
     def test_every_table_reads_and_has_its_host_slots(self):
         slots = hooks.host_sites()
+        values = hooks.host_values()
         self.assertTrue(os.path.isdir(hooks.GAME), "no game/ folder")
         builds = sorted(os.listdir(hooks.GAME))
         self.assertIn("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348", builds)
@@ -182,7 +183,10 @@ class RepositoryTables(unittest.TestCase):
                 sites = hooks.load(b)
                 self.assertIsNotNone(sites, "%s has no sites.toml" % b)
                 for s in sites:
-                    self.assertEqual(slots.get(s.ident), s.name, "%s: no HOS_SITE line in host/game/sites.def" % s.name)
+                    if s.rule:   # (an inline rule has no flag or slot, no HOS_SITE line: the value it reads has its line)
+                        self.assertIn(s.value, values, "%s: no HOS_VALUE line for %s in host/game/sites.def" % (s.name, s.value))
+                    else:
+                        self.assertEqual(slots.get(s.ident), s.name, "%s: no HOS_SITE line in host/game/sites.def" % s.name)
                     if s.kind == "code":   # (as few words as find it: docs/hooks.md, what the repository may hold)
                         self.assertLessEqual(len(s.signature), 8, s.name)
 
