@@ -2224,6 +2224,7 @@ SOURCE_MARKS = {"__file__", "__doc__", "__loader__", "__spec__", "__code__", "in
                 "_getframe", "f_lineno", "f_code", "co_firstlineno", "co_lines", "co_positions", "co_lnotab"}
 MARKS_NOT_OUTPUT = {   # (per lift module, the SOURCE_MARKS it names that do not reach another module's text)
     "nx2/exefs_patches.py": {"__doc__"},   # (its command line's description)
+    "nx2/hooks.py": {"__doc__"},   # (its command line's description: main.__doc__)
     "nx2/long_paths.py": {"inspect", "__doc__", "__file__"},   # (inspect.signature and __doc__: which calls it wraps and the
                                                                # wrappers' help; os.__file__, a module's __file__: stdlib or not)
     "nx2/oot_patches.py": {"__file__"},   # (mentioned_addresses reads its own text, which is hashed whole: _uses_own_file)
