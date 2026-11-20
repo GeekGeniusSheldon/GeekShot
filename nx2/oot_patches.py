@@ -42,6 +42,7 @@ LIFE_BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
 # runs code around a function's body (docs/dev/reference/hooks.md, "Not yet"). The menu.update entry site's hook is spliced
 # into the body at the emit, before this pass, so it runs inside the scope.
 MENU_TICK_HEAD = "void f_802f1380(Ctx *__restrict A64_NOESC c) {\n"   # (a menu screen's update; its mouse is the menu.update site)
+HUD_VERSION = re.compile(r"^#define f_802f1380 f_802f1380(__s\d+)$", re.M)   # (an ExeFS switch's other version: exefs_switch.BLOCK)
 
 
 def patch_gameplay_hud_screen(source):
@@ -55,12 +56,16 @@ def patch_gameplay_hud_screen(source):
     if end < 0:
         return None
     end += 2
-    # Keep the game's body beside its original entry for the generated-code splitter and guest local checks. Static, so
-    # each copy of the function a mod's ExeFS patch switch writes (nx2/exefs_switch: f_802f1380__s<n> in a64_switch_<n>.c)
-    # has its own body and they do not clash at the link.
-    body = source[start:end].replace(MENU_TICK_HEAD, "static void gameplay_hud_update_game(Ctx *__restrict A64_NOESC c) {\n", 1)
-    wrapper = ("static void gameplay_hud_update_game(Ctx *__restrict A64_NOESC c);\n" + MENU_TICK_HEAD +
-               "    hos_gameplay_hud_screen(c, gameplay_hud_update_game);\n}\n\n")
+    # Keep the game's body beside its original entry for the generated-code splitter and guest local checks. Declared inside
+    # the wrapper and not static, as on main: nx2/split_hot.py cuts the hot file at the functions' heads, and text between two
+    # functions goes with the one above, so the body can land in another piece than a declaration before the wrapper. Each
+    # other version a mod's ExeFS patch switch writes (nx2/exefs_switch: `#define f_802f1380 f_802f1380__s<n>` in
+    # a64_switch_<n>.c) names its body after its own version, so the versions do not clash at the link.
+    version = HUD_VERSION.search(source, 0, start)
+    update = "gameplay_hud_update_game" + (version.group(1) if version else "")
+    body = source[start:end].replace(MENU_TICK_HEAD, "void %s(Ctx *__restrict A64_NOESC c) {\n" % update, 1)
+    wrapper = (MENU_TICK_HEAD + "    void %s(Ctx *__restrict A64_NOESC c);\n" % update +
+               "    hos_gameplay_hud_screen(c, %s);\n}\n\n" % update)
     return (source[:start] + wrapper + body + source[end:]).replace(
         '#include "a64.h"\n', '#include "a64.h"\nextern void hos_gameplay_hud_screen(Ctx *c, A64Fn update);\n', 1)
 
