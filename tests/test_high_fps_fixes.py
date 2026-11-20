@@ -303,6 +303,7 @@ static void hos_log(const char *f, ...) { (void)f; }
 static int env_on(const char *name) { (void)name; return 0; }
 static int env_value_off(const char *v) { (void)v; return 0; }
 volatile uint32_t hos_frame_seconds_bits;
+volatile uint64_t hos_step_probe;   /* (host/nn_vi.c's, which host/oot_high_fps.c's cloth solve reads: no time object here) */
 volatile uint64_t hos_step_probe;   /* (host/nn_vi.c's: the game clock's object, none here) */
 /* (host/hos.h's, for the takeoff and ledge steps beside the music manager's: their guest memory is this mem) */
 #define HOS_HEAP_BASE 0x1000000000ULL

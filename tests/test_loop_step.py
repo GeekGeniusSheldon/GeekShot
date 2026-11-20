@@ -34,10 +34,11 @@ SITE_1 = ("if (((c->x[9] >> 3) & 1)) { goto L_802d077c; }\n"
           "    {uint64_t _a=0,_b=0,_z,_v;memcpy(&_a,c->vreg[8],4);memcpy(&_b,c->vreg[1],4);_z=(_a^_b)&0x80000000ULL;\n"
           "    _v=a64_fpx_mul32_fma32(c,_a,_b,_z);\n"
           "    a64_vset64(c->vreg[2],_v);}\n")
+# (the second is fmul s1, s8, s0, as anim.loopStepOther's signature says: the authored update then hands s1 to the advance)
 SITE_2 = ("if (((c->x[9] >> 3) & 1)) { goto L_802d07f4; }\n"
           "    {uint64_t _a=0,_b=0,_z,_v;memcpy(&_a,c->vreg[8],4);memcpy(&_b,c->vreg[0],4);_z=(_a^_b)&0x80000000ULL;\n"
           "    _v=a64_fpx_mul32_fma32(c,_a,_b,_z);\n"
-          "    a64_vset64(c->vreg[2],_v);}\n")
+          "    a64_vset64(c->vreg[1],_v);}\n")
 CLOCK = ('#include "a64.h"\n'
          "void f_802cfca0(Ctx *__restrict A64_NOESC c) {\n"
          "    c->x[9]=recomp_load32(c,c->x[20] + 0);\n"
@@ -47,6 +48,7 @@ CLOCK = ('#include "a64.h"\n'
          "L_802d077c:;\n"
          "    c->x[9] = 0;\n"
          + SITE_2 +
+         "    a64_vset64(c->vreg[2],c->vreg[1][0]);\n"
          "goto L_advance;\n"
          "L_802d07f4:;\n"
          "    a64_vset64(c->vreg[2],0);\n"

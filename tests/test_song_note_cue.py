@@ -100,7 +100,7 @@ static int env_on(const char *name) { (void)name; return 1; }
 static void hos_guest_copy(uint64_t a, const void *src, uint64_t n) { memcpy(GP(a), src, (size_t)n); }
 static int64_t hos_now_ns(void) { return 0; }
 volatile uint32_t hos_frame_seconds_bits;
-volatile uint64_t hos_step_probe;   /* (host/nn_vi.c's, for the cloth's clock: none here) */
+volatile uint64_t hos_step_probe;   /* (host/nn_vi.c's, which host/oot_high_fps.c's cloth solve reads: no time object here) */
 static int unrelated;
 static void next_note(int playback);
 static uint32_t flag;   /* (the note flag: the sound engine's word) */

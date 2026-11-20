@@ -194,6 +194,7 @@ int main(int argc, char **argv) {
     {   /* another question through the hook: the game's answer, whatever the option does; the option's change is still seen */
         Ctx c;
         memset(&c, 0, sizeof c);
+        c.x[30] = 0x80a9ca9cull;   /* (the call's return address, as the site's hook sets it before the callback) */
         c.x[0] = MGR, c.x[1] = OTHER, set_option(ENGLISH);
         hos_oot_voice_option(&c, f_80a9d1c0);
         CHECK(!(c.x[0] & 1) && applies == 3);
