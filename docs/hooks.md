@@ -97,7 +97,7 @@ any other bytes from your dump.
 | `before` | before the instruction at `offset`, of any kind, after its label: on every way into it | `Lifter.site_before`, `# (hooks)` lines of `nx2/fastfp.py`'s copy of the kit's emit | its registers in the context |
 | `replace` | in place of the plain instruction at `offset` while the site is on, the instruction itself while it is off: `if (on) fn(c); else { <the instruction> }`. A call (`bl`, `blr`) too: the hook sets x30 to the call's return address first, and the callback makes the call itself when it wants it (below) | `Lifter.site_replace`, the same lines | its registers in the context |
 | `branch` | before the conditional branch at `offset`: a non-zero answer takes the branch, else its own test runs | `Lifter.site_branch`, the same lines | its registers in the context |
-| `allow` | the conditional branch at `offset` taken only when its own test holds and the callback, asked only then, answers non-zero: `if (<its test> && on && fn(c)) <its goto>` | `Lifter.site_allow`, the same lines | its registers in the context |
+| `allow` | the conditional branch at `offset` taken only when its own test holds and the callback, asked only then, answers non-zero; while the site is off, the branch as the game has it: `if (<its test> && (!on \|\| fn(c))) <its goto>` | `Lifter.site_allow`, the same lines | its registers in the context |
 | `jump` | before the instruction at `offset` (as `before`), a non-zero answer jumps to the instruction at `to`, which is made a label | `Lifter.site_jump`, the same lines | its registers in the context, and every flag store (below) |
 
 The callback is `int fn(Ctx *A64_NOESC c)` for every form; only `can_return`, `branch`, `allow` and `jump` read the answer.

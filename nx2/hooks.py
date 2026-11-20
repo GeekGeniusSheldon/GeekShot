@@ -42,7 +42,8 @@ The forms (`at`), and where each is emitted:
 - branch: before the conditional branch at offset, a non-zero answer takes the branch (the branch's own test runs
   otherwise). Lifter.site_branch.
 - allow: the conditional branch at offset is taken only when its own test holds and then the callback answers non-zero
-  (asked only then: the branch's test first, as C's &&). Lifter.site_allow.
+  (asked only then: the branch's test first, as C's &&); while the site is off, the branch as the game has it.
+  Lifter.site_allow.
 - jump: before the instruction at offset, of any kind (as before), a non-zero answer jumps to the instruction at `to` in
   the same function, which is made a label. The lift's flow analysis does not know that edge, so the function keeps every
   flag store (Lifter.site_keep_flags). Lifter.site_jump.
@@ -534,7 +535,7 @@ def line(s, values=None):
     if s.at in ("branch", "jump"):
         return "    { %s if (hos_site_on_%s && hos_site_fn_%s(c)) { %s } }%s" % (d, i, i, GOTO, note)
     if s.at == "allow":
-        return "{ %s if (%s && hos_site_on_%s && hos_site_fn_%s(c)) %s }%s" % (d, COND, i, i, THEN, note)
+        return "{ %s if (%s && (!hos_site_on_%s || hos_site_fn_%s(c))) %s }%s" % (d, COND, i, i, THEN, note)
     if s.at == "replace":
         return "    { %s if (hos_site_on_%s) hos_site_fn_%s(c); else {%s" % (d, i, i, note)
     if s.can_return:

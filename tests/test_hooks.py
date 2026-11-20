@@ -643,7 +643,8 @@ class Forms(unittest.TestCase):
         self.assertIn("extern _Thread_local uint64_t hos_site_callee;", call, "the callee's slot is not declared in the hook")
         self.assertEqual(L.no_local, {f, 0x80001100})
         allow, jump = hooks.line(by["t.allow"]), hooks.line(by["t.jump"])
-        self.assertIn("if (%s && hos_site_on_t_allow && hos_site_fn_t_allow(c)) %s }" % (hooks.COND, hooks.THEN), allow)
+        # (off: the branch as the game has it, as a replace site off is the instruction itself)
+        self.assertIn("if (%s && (!hos_site_on_t_allow || hos_site_fn_t_allow(c))) %s }" % (hooks.COND, hooks.THEN), allow)
         self.assertIn("if (hos_site_on_t_jump && hos_site_fn_t_jump(c)) { %s } }" % hooks.GOTO, jump)
         for text, what in ((site(at='"allow"', offset="0x8"), "is a op, not a conditional branch"),
                            (site(at='"jump"', offset="0x8", to="0x40"), "where it jumps, is not an instruction"),
