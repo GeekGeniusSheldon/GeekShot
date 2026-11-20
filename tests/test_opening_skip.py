@@ -220,6 +220,16 @@ def main():
         need(body in calls, "%s's callback is not hos_oot_opening as the text patch called it" % name)
     need(hooks.line(sites["opening.timeline"]).count("return;") == 1 and "return;" not in hooks.line(sites["opening.request"]),
          "the timeline's hook does not return when told to, or the request's swallows the request")
+    # (Skip title screen's own sites, the button waits' enter, are its alone: the opening's callback names none of them, and
+    # theirs reads Skip title's state, not Skip opening's)
+    for name in ("menu.buttonWait", "menu.buttonWaitNoDecideAnim"):
+        x = sites.get(name)
+        need(x is not None and x.at == "entry" and not x.can_return and x.function not in ("f_80d9a820", "f_83b5bfb0", "f_80de6cb0"),
+             "%s is not an entry of its own that only looks" % name)
+    wait = block(calls, "int hos_site_menu_button_wait(Ctx *A64_NOESC c) {")
+    need("hos_oot_autoload_watching()" in wait and "HOS_OPT_SKIP_OPENING" not in wait and "hos_oot_opening" not in wait,
+         "the button waits' callback is not Skip title screen's alone")
+    need("buttonWait" not in fn, "Skip opening reads the title's button waits")
     old = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
     need(not any(a in old for a in ("80d9a820", "83b5bfb0", "80de6cb0")), "nx2/oot_patches.py still edits an opening function")
 

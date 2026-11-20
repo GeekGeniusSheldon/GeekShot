@@ -13,6 +13,7 @@ edits ([Not yet](#not-yet)).
 | The reader, the resolver and the emitter | `nx2/hooks.py`, called by `nx2/lift.py` in the standalone lift |
 | Each site's flag byte and callback slot | `host/game/sites.def` (the list), `host/game/sites.c`, `host/game/sites.h` |
 | The checks | `tests/test_hooks.py`, `tests/test_hooks_emit.py`, and each converted feature's own (`tests/test_text_speed.py`) |
+| Skip title screen's (`menu.buttonWait`, `menu.buttonWaitNoDecideAnim`: the enter of the sequence nodes that wait for a screen's button, which tell the screen's name; the title's, the file list's and the check's get A, on every user of the skip: the row, `dev.py ab`, the game's test mode) | `host/oot_autoload.c`, `host/oot_sites.c`; how they were found: the table's comment |
 
 The build id is main's 40-digit build id in lower case, as `nx2/lift.py` reads it from the image (the supported dump's is
 `e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348`, `e0f3ccfa` for short). A build with no folder gets no hooks, as today an

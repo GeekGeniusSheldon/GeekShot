@@ -3,8 +3,11 @@
 The row (gpu/vk/vk_menu.cpp) is Off by default and saves as skip_title_screen; the renderer answers HOS_OPT_SKIP_TITLE
 (gpu/vk/vk_api.h) with it. host/oot_autoload.c finds the newest progress.sav under user/save/<profile>/slot_* and taps A
 through the title only while the option is on, a save exists, the Insert menu is closed, the player is not yet running,
-and 120 s have not passed. The host is compiled and run against a temporary save tree whose slots have known mtimes, and
-with fakes for the clock, the option, the player and the tap it sends.
+and 120 s have not passed. On the supported build (the sites menu.buttonWait and menu.buttonWaitNoDecideAnim) it presses
+only as the game waits for a button of Title_00, SystemLoadList_00 or SystemSaveLoad_00; on a build without them, or when
+no wait is told by 45 s, every 2 s from 20 s. The host is compiled and run against a temporary save tree whose slots have
+known mtimes, and with fakes for the clock, the option, the player, the sites and the tap it sends; the sites' callback is
+cut out of host/oot_sites.c and run over made-up guest memory.
 
     python -I -B tests/test_skip_title.py [--cc gcc]
 """
@@ -48,6 +51,9 @@ int rx_option(int id, int otherwise) {
     return otherwise;
 }
 int hos_oot_player_seen(void) { return player; }
+static int sites;   /* (whether the build has the menu.buttonWait sites: host/oot_sites.c) */
+int hos_oot_button_wait_sites(void) { return sites; }
+volatile int64_t hos_present_count;
 void hos_hid_tap(const char *presses) {
     (void)presses;
     if (taps < (int)(sizeof tap_at / sizeof tap_at[0])) tap_at[taps++] = fake_now_ns / 1000000;
@@ -119,6 +125,96 @@ int main(int argc, char **argv) {
     at(120000), hos_oot_autoload_input();
     CHECK(taps == 0);
 
+    /* ---- the hook path (the build has the sites): A only as the game waits on the title, its list and its check ---- */
+    sites = 1;
+
+    /* off: the sites read nothing, a wait changes nothing, and nothing is pressed (as without the sites) */
+    hos_user_dir = argv[1], option = 0, player = 0, hos_oot_autoload_reset(), taps = 0;
+    at(0), hos_oot_autoload_input();
+    CHECK(!hos_oot_autoload_watching());
+    hos_oot_autoload_wait("Title_00");
+    at(30000), hos_oot_autoload_input();
+    CHECK(taps == 0);
+
+    /* no save yet: the title stays, and the sites stop reading */
+    option = 1, hos_user_dir = argv[2], hos_oot_autoload_reset(), taps = 0;
+    at(0), hos_oot_autoload_input();
+    CHECK(!hos_oot_autoload_watching());
+    hos_oot_autoload_wait("Title_00");
+    at(5000), hos_oot_autoload_input();
+    CHECK(taps == 0);
+
+    /* on: nothing until the game waits; then 300 ms after each wait, every 600 ms for 4, every 2 s after */
+    hos_user_dir = argv[1], option = 1, hos_oot_autoload_reset(), taps = 0;
+    CHECK(hos_oot_autoload_watching());   /* (a wait before the first controller read is heard too) */
+    at(0), hos_oot_autoload_input();
+    at(30000), hos_oot_autoload_input();
+    CHECK(taps == 0);   /* (no blind presses at 20 s on this path) */
+    at(31000), hos_oot_autoload_wait("Title_00");
+    at(31299), hos_oot_autoload_input();
+    CHECK(taps == 0);
+    at(31300), hos_oot_autoload_input();
+    CHECK(taps == 1 && tap_at[0] == 31300);
+    at(31899), hos_oot_autoload_input();
+    CHECK(taps == 1);
+    at(31900), hos_oot_autoload_input();
+    at(32500), hos_oot_autoload_input();
+    at(33100), hos_oot_autoload_input();
+    CHECK(taps == 4);
+    at(33700), hos_oot_autoload_input();
+    CHECK(taps == 4);   /* (after 4, every 2 s) */
+    at(35100), hos_oot_autoload_input();
+    CHECK(taps == 5 && tap_at[4] == 35100);
+    /* the Insert menu open: no press */
+    menu = 1, at(40000), hos_oot_autoload_input();
+    CHECK(taps == 5);
+    menu = 0;
+    /* a wait on another screen: nothing pressed while it is the latest */
+    at(41000), hos_oot_autoload_wait("ConfirmationNewGame_00");
+    at(45000), hos_oot_autoload_input();
+    CHECK(taps == 5);
+    /* the list's wait, then the check's: each its own 300 ms */
+    at(46000), hos_oot_autoload_wait("SystemLoadList_00");
+    at(46200), hos_oot_autoload_input();
+    CHECK(taps == 5);
+    at(46300), hos_oot_autoload_input();
+    CHECK(taps == 6);
+    at(46500), hos_oot_autoload_wait("SystemSaveLoad_00");
+    at(46700), hos_oot_autoload_input();
+    CHECK(taps == 6);
+    at(46800), hos_oot_autoload_input();
+    CHECK(taps == 7 && tap_at[6] == 46800);
+    /* loaded: nothing more, and the sites stop reading */
+    player = 1, at(48000), hos_oot_autoload_input();
+    CHECK(!hos_oot_autoload_watching());
+    player = 0, at(50000), hos_oot_autoload_input();
+    CHECK(taps == 7);
+
+    /* a press that leads back (the check's No): the 4th wait on one screen ends the presses */
+    hos_oot_autoload_reset(), taps = 0;
+    at(0), hos_oot_autoload_input();
+    for (int i = 0; i < 3; i++) {
+        at(1000 + 1000 * i), hos_oot_autoload_wait("SystemSaveLoad_00");
+        at(1300 + 1000 * i), hos_oot_autoload_input();
+    }
+    CHECK(taps == 3);
+    at(4000), hos_oot_autoload_wait("SystemSaveLoad_00");
+    at(4300), hos_oot_autoload_input();
+    at(9000), hos_oot_autoload_input();
+    CHECK(taps == 3);
+    CHECK(!hos_oot_autoload_watching());
+
+    /* the fallback: no wait told by 45 s (the sites placed nowhere this run reaches): A every 2 s from then */
+    hos_oot_autoload_reset(), taps = 0;
+    at(0), hos_oot_autoload_input();
+    at(44999), hos_oot_autoload_input();
+    CHECK(taps == 0);
+    at(45000), hos_oot_autoload_input();
+    at(45000), hos_oot_autoload_input();
+    CHECK(taps == 1 && tap_at[0] == 45000);
+    at(47000), hos_oot_autoload_input();
+    CHECK(taps == 2);
+
     return failures ? 1 : 0;
 }
 """
@@ -142,6 +238,100 @@ def check_menu():
         raise SystemExit("the menu should use opts.skip_title, not the host's option id")
     if "| | Skip title screen |" not in (ROOT / "docs" / "user" / "graphics-and-controls.md").read_text(encoding="utf-8"):
         raise SystemExit("docs/user/graphics-and-controls.md: the menu's Skip title screen row is not in the settings table")
+
+
+BUILD = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
+SITES = (("menu.buttonWait", "f_832e8ad0"), ("menu.buttonWaitNoDecideAnim", "f_832e8d70"))
+
+# The sites' callback (host/oot_sites.c), cut out and run over a made-up guest memory: the node's ScreenName input at +0xe8 (a
+# tagged pointer to the name's pointer), read only while Skip title waits for the title
+CALLBACK = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define A64_NOESC
+typedef struct { uint64_t x[32]; } Ctx;
+static uint8_t mem[0x1000];
+static int watching, reads;
+static char told[64];
+static uint64_t recomp_load64(Ctx *c, uint64_t a) { uint64_t v; (void)c; reads++; memcpy(&v, mem + a, 8); return v; }
+static uint64_t recomp_load8(Ctx *c, uint64_t a) { (void)c; reads++; return mem[a]; }
+static void put64(uint64_t a, uint64_t v) { memcpy(mem + a, &v, 8); }
+int hos_oot_autoload_watching(void) { return watching; }
+void hos_oot_autoload_wait(const char *screen) { snprintf(told, sizeof told, "%s", screen); }
+#define OOT_BUTTON_WAIT_SCREEN 0xe8
+/* FUNCTION */
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
+int main(void) {
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = 0x100;
+    put64(0x100 + 0xe8, 0x400 | 2);   /* (the input's tag bits) */
+    put64(0x400, 0x600);
+    memcpy(mem + 0x600, "SystemLoadList_00", 18);
+    watching = 0;
+    CHECK(hos_site_menu_button_wait(&c) == 0 && reads == 0 && !told[0]);
+    watching = 1;
+    CHECK(hos_site_menu_button_wait(&c) == 0 && !strcmp(told, "SystemLoadList_00"));
+    memset(mem + 0x600, 'x', 200);   /* (a name too long is cut, not overrun) */
+    CHECK(hos_site_menu_button_wait(&c) == 0 && strlen(told) == 47);
+    put64(0x100 + 0xe8, 0);   /* (no input: told an empty name) */
+    CHECK(hos_site_menu_button_wait(&c) == 0 && told[0] == 0);
+    puts("PASS");
+    return 0;
+}
+"""
+
+
+def block(text, marker):
+    start = text.index(marker)
+    end = text.index("{", start) + 1
+    depth = 1
+    while depth:
+        depth += (text[end] == "{") - (text[end] == "}")
+        end += 1
+    return text[start:end]
+
+
+def check_sites(cc, tmp, extra):
+    """The two sites: entries of the button waits' enter in the supported build's table, engine sites calling the one callback,
+    which only looks (the function goes on), on every user of the skip (the row, the A/B bench, the game tests: one entry)"""
+    sys.path.insert(0, str(ROOT / "nx2"))
+    import hooks
+    table = {x.name: x for x in hooks.load(BUILD)}
+    sites_def = (ROOT / "host" / "game" / "sites.def").read_text(encoding="utf-8")
+    for name, function in SITES:
+        x = table.get(name)
+        if x is None or (x.at, x.function, bool(x.can_return), x.shape) != ("entry", function, False, "event"):
+            raise SystemExit("%s is not an event at the entry of %s" % (name, function))
+        if "return;" in hooks.line(x):
+            raise SystemExit("%s's hook returns from the function" % name)
+        if '"%s", hos_site_menu_button_wait)' % name not in sites_def or "HOS_SITE_ENGINE(%s," % hooks.ident(name) not in sites_def:
+            raise SystemExit("host/game/sites.def: %s is not an engine site calling hos_site_menu_button_wait" % name)
+        if not x.guards or x.guards[0][0] != 0x24:
+            raise SystemExit("%s: the ScreenName loads the callback repeats are not its guard" % name)
+    sites_c = (ROOT / "host" / "oot_sites.c").read_text(encoding="utf-8")
+    fn = block(sites_c, "int hos_site_menu_button_wait(Ctx *A64_NOESC c) {")
+    if "return 0;" not in fn or "return 1" in fn:
+        raise SystemExit("hos_site_menu_button_wait answers: the sites only look")
+    known = block(sites_c, "int hos_oot_button_wait_sites(void) {")
+    if "OOT_SITES_BUILD" not in known or "menu.buttonWaitNoDecideAnim" not in known:
+        raise SystemExit("hos_oot_button_wait_sites does not ask for this build and both sites")
+    if '#define OOT_SITES_BUILD "%s"' % BUILD not in sites_c:
+        raise SystemExit("host/oot_sites.c: the callback's offset is not named as build e0f3ccfa's")
+    autoload = AUTOLOAD.read_text(encoding="utf-8")
+    entry = block(autoload, "void hos_oot_autoload_input(void) {")
+    if "hooked = hos_oot_button_wait_sites();" not in entry or "skip_title_on()" not in entry:
+        raise SystemExit("the one entry (the row, the bench) does not take the hook path when the build has it")
+    src = Path(tmp) / "button_wait.c"
+    exe = Path(tmp) / "button_wait"
+    src.write_text(CALLBACK.replace("/* FUNCTION */", fn), encoding="utf-8")
+    build = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], **extra)
+    if build.returncode:
+        raise SystemExit("the sites' callback did not compile: see the compiler's output above")
+    run = subprocess.run([str(exe)], capture_output=True, text=True, **extra)
+    if run.returncode or run.stdout.strip() != "PASS":
+        raise SystemExit("the sites' callback did not behave:\n" + run.stdout + run.stderr)
 
 
 def main():
@@ -176,7 +366,10 @@ def main():
         print(run.stderr, end="")
         if run.returncode:
             raise SystemExit("the Skip title screen host check failed")
-    print("PASS: Skip title screen is the menu's own option, and the host presses only when it should")
+        check_sites(a.cc, tmp, extra)
+    print("PASS: Skip title screen is the menu's own option, the host presses only when it should (as the game waits on "
+          "the title, its list and its check where the build has menu.buttonWait, by the clock where not), and the sites "
+          "only look")
 
 
 if __name__ == "__main__":

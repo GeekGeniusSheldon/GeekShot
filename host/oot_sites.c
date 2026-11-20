@@ -8,6 +8,8 @@
 /* ---- build e0f3ccfa's addresses the callbacks read (docs/dev/reference/hooks.md: a callback naming an address belongs to that build) */
 #define OOT_TIME_SLOT (g_module_base + 0x80435000ULL + (int64_t)75927552 + 2192)   /* (the time object's pointer: 0x84c9e890) */
 #define OOT_CLOTH_CLOCK (g_module_base + 0x84d61fc8ULL)   /* (the cloth's clock word) */
+#define OOT_SITES_BUILD "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"   /* (the build these values are of) */
+#define OOT_BUTTON_WAIT_SCREEN 0xe8   /* (a screen button wait node's ScreenName input: [[node + 0xe8] & ~3] its name) */
 /* ---- end of the build's addresses */
 
 int hos_oot_opening(Ctx *c, int mode);   /* (host/hos_main.c: Skip opening) */
@@ -23,6 +25,33 @@ int hos_site_opening_timeline(Ctx *A64_NOESC c) { return hos_oot_opening(c, 1); 
 
 /* opening.skipQuery (entry, can_return): non-zero answers the query (x0 set by hos_oot_opening) */
 int hos_site_opening_skip_query(Ctx *A64_NOESC c) { return hos_oot_opening(c, 2); }
+
+int hos_oot_autoload_watching(void);   /* (host/oot_autoload.c: Skip title screen waits for the title) */
+void hos_oot_autoload_wait(const char *screen);
+
+/* menu.buttonWait and menu.buttonWaitNoDecideAnim (entry): a sequence node starts waiting for a press of a screen's button
+   (x0 the node). While Skip title screen waits for the title, the screen's name is read as the function reads it next, and
+   told; otherwise nothing is read. The function goes on */
+int hos_site_menu_button_wait(Ctx *A64_NOESC c) {
+    if (!hos_oot_autoload_watching()) return 0;
+    char name[48];
+    size_t n = 0;
+    const uint64_t input = recomp_load64(c, c->x[0] + OOT_BUTTON_WAIT_SCREEN) & ~3ULL;
+    const uint64_t text = input ? recomp_load64(c, input) : 0;
+    for (; text && n + 1 < sizeof name; n++)
+        if (!(name[n] = (char)recomp_load8(c, text + n))) break;
+    name[n] = 0;
+    hos_oot_autoload_wait(name);
+    return 0;
+}
+
+/* Whether the build running has the two sites, so Skip title screen hears the game's button waits: this build is the one
+   the callback's offset is of */
+int hos_oot_button_wait_sites(void) {
+    /* (its table, host/game/sites/<build id>/sites.toml, has menu.buttonWait and menu.buttonWaitNoDecideAnim, and a lift
+       that cannot place a site of the table stops: nx2/hooks.py resolve. So a game of this build has both) */
+    return !strcmp(hos_main_build_id, OOT_SITES_BUILD);
+}
 
 int hos_oot_trace_save(Ctx *c);   /* (host/hos_main.c) */
 

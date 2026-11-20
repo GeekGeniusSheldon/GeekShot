@@ -21,6 +21,10 @@ HOS_SITE_ENGINE(opening_request, "opening.request", hos_site_opening_request)
 HOS_SITE_ENGINE(opening_timeline, "opening.timeline", hos_site_opening_timeline)
 HOS_SITE_ENGINE(opening_skipQuery, "opening.skipQuery", hos_site_opening_skip_query)
 
+/* Skip title screen: host/oot_sites.c over host/oot_autoload.c's hos_oot_autoload_wait (the screen a button wait is on) */
+HOS_SITE_ENGINE(menu_buttonWait, "menu.buttonWait", hos_site_menu_button_wait)
+HOS_SITE_ENGINE(menu_buttonWaitNoDecideAnim, "menu.buttonWaitNoDecideAnim", hos_site_menu_button_wait)
+
 /* The save requests' trace and Transition autosave: host/oot_sites.c over host/hos_main.c's hos_oot_trace_save */
 HOS_SITE_ENGINE(save_request, "save.request", hos_site_save_request)
 

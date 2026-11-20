@@ -56,6 +56,39 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:query"]
 
+# Skip title screen (host/oot_autoload.c, through host/oot_sites.c hos_site_menu_button_wait): the sequence nodes that wait for
+# a press of a screen's button begin. f_832e8ad0 is SeqExecuteWaitScreenButtonInput's enter (its vtable's slot 23, after the
+# name at slot 13): it reads the node's ScreenName input ([[x0 + 0xe8] & ~3], a const char *), finds that screen and hooks
+# the node's listener (x0 + 0x20) to the screen's button decision, or ends the node failed when there is no such screen.
+# f_832e8d70 is the same for SeqExecuteWaitScreenButtonInputIgnoreDecideAnim (it also sets +0xe0). Each runs once a wait.
+# The title's Title_00 waits on the first, the file list's SystemLoadList_00 and the check's SystemSaveLoad_00 on the second
+# (Sequence/NormalTitle, LoadList and LoadCheck.module.ainb). The guard is the name's loads, which the callback repeats.
+[[site]]
+name = "menu.buttonWait"
+doc = "A sequence node starts waiting for a press of a screen's button (x0 the node; its screen's name at [[x0 + 0xe8] & ~3])"
+function = "f_832e8ad0"
+signature_offset = 0x58
+signature = "f868d928 b4000008/ff00001f 91008261 a9414ff4 9102e100"   # (ldr x8, [x9, w8, sxtw #3]; cbz x8, *; add x1, x19, #0x20; ldp x20, x19, [sp, #0x10]; add x0, x8, #0xb8)
+guards = [
+    { offset = 0x24, signature = "f9407408 927ef508 f9400100" },   # (ldr x8, [x0, #0xe8]; and x8, x8, #~3; ldr x0, [x8])
+]
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:wait"]
+
+[[site]]
+name = "menu.buttonWaitNoDecideAnim"
+doc = "A sequence node starts waiting for a press of a screen's button, its decide animation left out (x0 the node; its screen's name at [[x0 + 0xe8] & ~3])"
+function = "f_832e8d70"
+signature_offset = 0x58
+signature = "f868d928 b4000008/ff00001f 52800029 91008261 9102e100 39038269"   # (ldr x8, [x9, w8, sxtw #3]; cbz x8, *; mov w9, #1; add x1, x19, #0x20; add x0, x8, #0xb8; strb w9, [x19, #0xe0])
+guards = [
+    { offset = 0x24, signature = "f9407408 927ef508 f9400100" },   # (ldr x8, [x0, #0xe8]; and x8, x8, #~3; ldr x0, [x8])
+]
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:wait"]
+
 # The save requests' trace and the Insert menu's Transition autosave (host/hos_main.c hos_oot_trace_save): the save
 # manager's request, before it queues it (x1 the reason, x2 the mode, x30 the caller).
 [[site]]
