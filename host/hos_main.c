@@ -1187,7 +1187,7 @@ static void oot_teleport_followup(Ctx *c, uint64_t actor) {
     const uint64_t events = oot_singleton(c, OOT_EVENTMGR_SLOT);
     const int playing = events && recomp_load64(c, events + 104) ? 1 : 0;
     int loading = 0;
-    oot_gamedata_bool(c, 0xef2b60c2u, &loading);   /* Sequence_IsLoadingBanc */
+    game_flag_bool(game_flags_mgr(), 0xef2b60c2u, &loading);   /* Sequence_IsLoadingBanc */
     hos_log("cheats: teleport check: reserved \"%s\", current \"%s\", event playing %d", next, current, playing);
     /* (dropped by the game, as a request a few frames after a save has loaded is: sent once more, the 8 s guard aside, so
        the control bridge's wait for the map sees it arrive. oot_teleport_check.h) */
