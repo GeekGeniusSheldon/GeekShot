@@ -251,6 +251,7 @@ def report(paths, counts, protect_hearts=False):
         print("oot_patches: WARNING: the set-velocity call for a jump's takeoff was found %d times, not once" % n)
 
 
+
 def apply(gen, *, protect_hearts=False, required=False):
     """required: the lift of the supported build (LIFE_BUILD_ID), whole: a missing output-size edit stops it (apply_output_size).
     The other patches only warn when their place is not found once. (nx2/chunks.py edit_c makes the same edits, a process per
