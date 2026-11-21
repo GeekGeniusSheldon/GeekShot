@@ -3,8 +3,10 @@
 The row (gpu/vk/vk_menu.cpp) is Off by default and saves as skip_title_screen; the renderer answers HOS_OPT_SKIP_TITLE
 (gpu/vk/vk_api.h) with it. host/oot_autoload.c finds the newest progress.sav under user/save/<profile>/slot_* and taps A
 through the title only while the option is on, a save exists, the Insert menu is closed, the player is not yet running,
-and 120 s have not passed. On the supported build (the sites menu.buttonWait and menu.buttonWaitNoDecideAnim) it presses
-only as the game waits for a button of Title_00, SystemLoadList_00 or SystemSaveLoad_00; on a build without them, or when
+and 120 s have not passed. A mod window that has the input (option 1 set with the menu closed: the mod inspector opened
+on the title, a fullscreen mod window) does not hold the presses: they are the host's, not the player's, and the menu
+alone is asked, by HOS_OPT_INSERT_MENU. On the supported build (the sites menu.buttonWait and
+menu.buttonWaitNoDecideAnim) it presses only as the game waits for a button of Title_00, SystemLoadList_00 or SystemSaveLoad_00; on a build without them, or when
 no wait is told by 45 s, every 2 s from 20 s. The host is compiled and run against a temporary save tree whose slots have
 known mtimes, and with fakes for the clock, the option, the player, the sites and the tap it sends; the sites' callback is
 cut out of host/oot_sites.c and run over made-up guest memory.
@@ -40,14 +42,15 @@ HARNESS = r"""
 #include "vk_api.h"
 
 static int64_t fake_now_ns;
-static int option, menu, player, taps;
+static int option, menu, capture, player, taps;   /* (menu: the Insert menu; capture: a mod window has the input) */
 static int64_t tap_at[128];
 const char *hos_user_dir = "";
 
 int64_t hos_now_ns(void) { return fake_now_ns; }
 int rx_option(int id, int otherwise) {
     if (id == HOS_OPT_SKIP_TITLE) return option;
-    if (id == 1) return menu;
+    if (id == 1) return menu || capture;   /* (gpu/vk/vk_replay.cpp: menu_is_open() || modui_captures_input()) */
+    if (id == MENU_ONLY) return menu;
     return otherwise;
 }
 int hos_oot_player_seen(void) { return player; }
@@ -215,6 +218,28 @@ int main(int argc, char **argv) {
     at(47000), hos_oot_autoload_input();
     CHECK(taps == 2);
 
+    /* ---- a mod window with the input (the mod inspector on the title): the host's presses go on; the Insert menu holds them ---- */
+    /* the timed path */
+    sites = 0, hos_user_dir = argv[1], option = 1, player = 0, menu = 0, capture = 1, hos_oot_autoload_reset(), taps = 0;
+    at(0), hos_oot_autoload_input();
+    at(20000), hos_oot_autoload_input();
+    CHECK(taps == 1);
+    menu = 1, at(22000), hos_oot_autoload_input();
+    CHECK(taps == 1);
+    menu = 0, at(22000), hos_oot_autoload_input();
+    CHECK(taps == 2);
+    /* the hook path */
+    sites = 1, hos_oot_autoload_reset(), taps = 0;
+    at(0), hos_oot_autoload_input();
+    at(1000), hos_oot_autoload_wait("Title_00");
+    at(1300), hos_oot_autoload_input();
+    CHECK(taps == 1);
+    menu = 1, at(1900), hos_oot_autoload_input();
+    CHECK(taps == 1);
+    menu = 0, at(1900), hos_oot_autoload_input();
+    CHECK(taps == 2);
+    capture = 0;
+
     return failures ? 1 : 0;
 }
 """
@@ -352,7 +377,11 @@ def main():
         (empty / "user" / "save" / ("0" * 32) / "slot_00").mkdir(parents=True)
         src = root / "skip_title_test.c"
         exe = root / "skip_title_test"
-        src.write_text(HARNESS, encoding="utf-8")
+        # (the menu-only option's id, HOS_OPT_INSERT_MENU in vk_api.h; where the header has none, an id nothing asks for, so
+        # the harness still compiles and the host is checked by what it presses)
+        api = API.read_text(encoding="utf-8")
+        menu_only = "HOS_OPT_INSERT_MENU" if re.search(r"\bHOS_OPT_INSERT_MENU\b", api) else "-1"
+        src.write_text(HARNESS.replace("MENU_ONLY", menu_only), encoding="utf-8")
         windows = os.name == "nt"
         flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if windows else 0
         extra = {"creationflags": flags} if windows else {}
@@ -367,6 +396,9 @@ def main():
         if run.returncode:
             raise SystemExit("the Skip title screen host check failed")
         check_sites(a.cc, tmp, extra)
+    replay = REPLAY.read_text(encoding="utf-8")
+    if "if (id == HOS_OPT_INSERT_MENU) return menu_is_open();" not in replay:
+        raise SystemExit("vk_replay.cpp: the renderer does not answer HOS_OPT_INSERT_MENU with the Insert menu alone")
     print("PASS: Skip title screen is the menu's own option, the host presses only when it should (as the game waits on "
           "the title, its list and its check where the build has menu.buttonWait, by the clock where not), and the sites "
           "only look")
