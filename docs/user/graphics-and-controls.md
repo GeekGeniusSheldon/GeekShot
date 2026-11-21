@@ -279,7 +279,8 @@ helper asks you to.
 - **Field of view** changes the gameplay camera's angle: 100% is the game's. Cutscenes, the HUD and movies keep theirs.
 - **Skip title screen** loads your most recent save at the start, once you have saved once. It presses A for you on the
   title screen, its file list and its Yes, each as soon as the game waits there, and on nothing else; the game itself
-  loads the save. With no save yet the title screen stays, so a new game can start.
+  loads the save. With no save yet the title screen stays, so a new game can start. It waits while this menu is open, not
+  while a mod's window has the controls.
 - **Game language** writes `language.txt` in the game folder, read at the next start. **Menu language** is this
   menu's: its translations are machine-made, and corrections are welcome.
 - **Bug report** saves what a report needs in a new folder ([what is in it](reporting-and-contributing.md#report-a-bug)).

@@ -25,7 +25,7 @@
    Each path is logged, and each wait and press with the frame it came at (hos_present_count), so a log tells the time to
    play of either. */
 #include "oot_autoload.h"
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_SKIP_TITLE) */
+#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_SKIP_TITLE, HOS_OPT_INSERT_MENU) */
 #include <string.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -303,7 +303,9 @@ void hos_oot_autoload_input(void) {
         finish();
         return;
     }
-    if (rx_option(1, 0)) return;   /* (the Insert menu is open: its presses are its own) */
+    /* (the Insert menu is open: its presses are its own. The menu alone, not option 1: a mod window that has the input, the
+       mod inspector opened on the title, holds the player's keys and pads, and these presses are the host's) */
+    if (rx_option(HOS_OPT_INSERT_MENU, 0)) return;
     if (hos_oot_player_seen()) {
         hos_log("skip title: loaded, the player is running at frame %lld, %.1f s after the first controller read", frame(),
                 (now - start_ms) / 1000.0);

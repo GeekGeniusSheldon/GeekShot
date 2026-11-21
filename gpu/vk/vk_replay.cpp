@@ -8247,6 +8247,7 @@ void fill_replay_table(MkwVkRenderer& t) {
         if (id >= HOS_OPT_HUD_LAYOUT && id <= HOS_OPT_HUD_MINIMAP) return menu_hud_option(id);
         if (id == HOS_OPT_WIDE_MENUS) return opts.wide_menus;
         if (id == HOS_OPT_SKIP_TITLE) return opts.skip_title != 0;
+        if (id == HOS_OPT_INSERT_MENU) return menu_is_open();   // (option 1 without the mod windows: host/oot_autoload.c)
         if (id == HOS_OPT_PAD_SPEAKER_VOLUME) return opts.pad_speaker_volume;
         if (id == HOS_OPT_PAD_SPEAKER_SYNC) return opts.pad_speaker_sync;
         if (id == HOS_OPT_PAD_SPEAKER_HEADPHONES) return opts.pad_speaker_headphones;

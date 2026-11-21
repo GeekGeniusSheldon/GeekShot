@@ -123,6 +123,12 @@ enum { HOS_HUD_DEFAULT_PLACEMENT = 16 | (16 << 6) | (100 << 12) };
    its voice coils only, as before. host/pad_sdl.c reads it by its number each poll. The existing option callback: no new
    member. 93: 62 to 70, 80, 88 and 90 are taken by open pull requests */
 enum { HOS_OPT_DS_HD_HAPTICS = 93 };
+/* (longshot) HOS_OPT_INSERT_MENU, 99: the Insert menu itself is open, 1 or 0. Option 1 is the menu or a mod window that has
+   the input (the player's keys and pads held from the game); this is the menu alone, for what the host presses itself,
+   which a mod window has no reason to stop: host/oot_autoload.c's title skip waits on it. The existing option callback: no
+   new member; an older renderer answers 0 (the title skip then also presses while the menu is open: its taps reach the
+   game, not the menu). 94 to 96 and 102 are taken by open pull requests. */
+enum { HOS_OPT_INSERT_MENU = 99 };
 /* (HOS_OPT_WIDE_MENUS, 102: Graphics' Ultrawide menus, host/hos_wide_ui.c reads it at each present by its number: 3 is Extended,
    the menus at their 16:9 size with their side panes at the screen's edges. The existing option callback: no new member.) */
 enum { HOS_OPT_WIDE_MENUS = 102, HOS_WIDE_MENUS_EXTENDED = 3 };
