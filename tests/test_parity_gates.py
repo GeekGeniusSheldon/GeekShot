@@ -550,5 +550,18 @@ class Scenario(unittest.TestCase):
         self.assertIn('"save trace: reason=', (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8"))
 
 
+class Driving(unittest.TestCase):
+    """The game is driven by the modules the gate loads: every name it calls on them is there (gate 3 died before any run
+    with pipeline_tour's driving moved to scripts/tours/drive.py and the client to longshot_bridge.py)"""
+
+    def test_the_driving_names_are_there(self):
+        t, c = pg.tour(), pg.ctl()
+        for name in ("Game", "fresh", "calm_after", "map_change", "new_game"):
+            self.assertTrue(callable(getattr(t, name, None)), name)
+        for name in ("start_session", "Failed"):
+            self.assertTrue(hasattr(c, name), name)
+        self.assertIs(getattr(t, "longshot_bridge", c), c)   # the tour catches the client's own Failed
+
+
 if __name__ == "__main__":
     unittest.main()
