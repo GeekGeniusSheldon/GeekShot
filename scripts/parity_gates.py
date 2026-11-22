@@ -21,12 +21,12 @@ changed flags the bridge could not all report, no save written). SIGTERM (dev.py
 progress and its game.
 
 run: one game, the scenario below, from a save in the repository (assets/saves; kokiri-start by default) in a test profile of
-its own (scripts/longshot_ctl.py start_session: --user in the run folder, so the player's saves and options are never read or
+its own (scripts/longshot_bridge.py start_session: --user in the run folder, so the player's saves and options are never read or
 written), with no mods (HOS_MODS names an empty folder of the run's) and none of the caller's own HOS_, RX_, A64_ or OOT_
 switches. It refuses to start a game outside a --mode shared job of the queue, on Windows, and with a run or game folder on a
 RAM file system. It writes <out>/<name>/: result.json (each checkpoint, the save files as they were when the game had stopped
 writing them, the process's threads and children for gate 5), saves/ (a copy of those files, made before the game was told
-to quit), steps.txt (what was sent, at which frame) and session/ (longshot_ctl's run folder: the game's log.txt and the run's
+to quit), steps.txt (what was sent, at which frame) and session/ (longshot_bridge's run folder: the game's log.txt and the run's
 user folder). --watch-from: results of runs of the other build, whose changed flags this run reads at each checkpoint too.
 SIGTERM or Ctrl+C ends the game (the bridge's quit, then SIGTERM through its supervisor) and records why.
 
@@ -53,7 +53,7 @@ writes it as <out>/noise.json from the two runs of A.
 plan: the scenario, the switches and the checks, printed; no game.
 
 Linux (the bridge's Unix socket, /proc for gate 5's threads and children). Standard library only. The client is
-scripts/longshot_ctl.py; the driving (the title, the teleport and its refusals, a calm game) is scripts/pipeline_tour.py's.
+scripts/longshot_bridge.py; the driving (the title, the teleport and its refusals, a calm game) is scripts/tours/drive.py's.
 """
 import argparse
 import hashlib
@@ -190,18 +190,25 @@ _MODS = {}
 
 
 def module(name):
-    """scripts/<name>.py, loaded once (the tour's Game catches the client's Failed: one load of longshot_ctl for both)"""
+    """scripts/<name>.py, loaded once (the tour's Game catches the client's Failed: one load of longshot_bridge for both)"""
     if name not in _MODS:
         _MODS[name] = load(name, os.path.join(ROOT, "scripts", name + ".py"))
     return _MODS[name]
 
 
 def tour():
-    return module("pipeline_tour")
+    """the driving (the title, the teleport and its refusals, a calm game): scripts/tours/drive.py"""
+    if os.path.join(ROOT, "scripts") not in sys.path:
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    from tours import drive
+    return drive
 
 
 def ctl():
-    return tour().ctl_module()
+    """the bridge's client, the one the tour's Game uses (so the gate catches the same Failed)"""
+    tour()
+    import longshot_bridge
+    return longshot_bridge
 
 
 def scenario_hash():
@@ -499,7 +506,7 @@ def run_env(args):
 
 def drop_callers_switches(keep):
     """The caller's own HOS_, RX_, A64_ and OOT_ variables out of this process's environment, which the game's supervisor
-    inherits (longshot_ctl.py runs it with os.environ plus the run's): a player's RX_VK_X=1 in the shell would change one
+    inherits (longshot_bridge.py runs it with os.environ plus the run's): a player's RX_VK_X=1 in the shell would change one
     side unsaid. Returns the names dropped"""
     gone = sorted(k for k in os.environ if k.startswith(SWITCH_PREFIXES) and k not in keep)
     for k in gone:
