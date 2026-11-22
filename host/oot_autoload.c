@@ -200,11 +200,14 @@ static uint32_t wait_seen;   /* (the input thread's: the last wait it took, its 
 static int wait_screen, wait_presses, wait_begins[kScreens];
 static int64_t wait_begun_ms;
 
-/* (the game's thread, at the sites, to the input thread: the latest wait's screen (its index in press_on, -1 another) and
-   when it began, then its count, stored last; finished: the run's skip is over, so the sites read nothing more) */
+/* (the game's threads, at the sites, to the input thread: the latest wait's screen (its index in press_on, -1 another) and
+   when it began, under a sequence count: a site takes it from even to odd with a compare-and-swap (one site at a time, the
+   others wait their turn), writes both, and stores it even again; the input thread copies both between two equal even
+   counts, so a screen is never paired with another wait's time, and the waits told so far are the count / 2.
+   tests/test_skip_title_race.py. finished: the run's skip is over, so the sites read nothing more) */
 static volatile int told_screen, finished;
 static volatile int64_t told_ms;
-static volatile uint32_t told_count;
+static uint32_t told_seq;   /* (atomics only) */
 
 void hos_oot_autoload_reset(void) {
     started = active = hooked = 0;
@@ -212,7 +215,7 @@ void hos_oot_autoload_reset(void) {
     save_path[0] = 0;
     wait_seen = 0, wait_screen = -1, wait_presses = 0, wait_begun_ms = 0;
     memset(wait_begins, 0, sizeof wait_begins);
-    __atomic_store_n(&told_count, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&told_seq, 0, __ATOMIC_SEQ_CST);
     __atomic_store_n(&finished, 0, __ATOMIC_SEQ_CST);
 }
 
@@ -237,20 +240,25 @@ void hos_oot_autoload_wait(const char *screen) {
     int which = -1;
     for (int i = 0; i < kScreens; i++)
         if (!strcmp(screen, press_on[i])) which = i;
+    uint32_t s = __atomic_load_n(&told_seq, __ATOMIC_RELAXED);
+    while ((s & 1u) || !__atomic_compare_exchange_n(&told_seq, &s, s + 1u, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        s = __atomic_load_n(&told_seq, __ATOMIC_RELAXED);   /* (another site is telling its wait: it is two stores) */
+    __atomic_thread_fence(__ATOMIC_RELEASE);   /* (the odd count before the stores) */
     __atomic_store_n(&told_screen, which, __ATOMIC_RELAXED);
     __atomic_store_n(&told_ms, hos_now_ns() / 1000000, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&told_count, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&told_seq, s + 2u, __ATOMIC_RELEASE);
     hos_log("skip title: the game waits for a button of %.40s at frame %lld%s", screen, frame(),
             which < 0 ? ": not pressed there" : "");
 }
 
 /* The hook path's press, if one is due now: the latest wait the game told, on one of press_on's screens */
 static void hook_input(int64_t now) {
-    const uint32_t count = __atomic_load_n(&told_count, __ATOMIC_ACQUIRE);
-    if (count != wait_seen) {
+    const uint32_t seq = __atomic_load_n(&told_seq, __ATOMIC_ACQUIRE), count = seq >> 1;
+    if (!(seq & 1u) && count != wait_seen) {
         const int screen = __atomic_load_n(&told_screen, __ATOMIC_RELAXED);
         const int64_t begun = __atomic_load_n(&told_ms, __ATOMIC_RELAXED);
-        if (__atomic_load_n(&told_count, __ATOMIC_ACQUIRE) != count) return;   /* (another began meanwhile: the next read) */
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&told_seq, __ATOMIC_RELAXED) != seq) return;   /* (another being told meanwhile: the next read) */
         wait_seen = count, wait_screen = screen, wait_begun_ms = begun, wait_presses = 0;
         next_ms = 0;   /* (a new wait's first press is kSettleMs after it began, whatever came before) */
         if (screen >= 0 && ++wait_begins[screen] > kBeginsMost) {   /* (a press that leads back: not pressed in a loop) */
