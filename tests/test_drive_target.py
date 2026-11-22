@@ -341,7 +341,7 @@ def main():
     args = parser.parse_args()
     sites = (site("physics.driveTarget", "f_804f5030", "after", 0x1b4),
              site("physics.driveTargetOther", "f_804f5030", "after", 0xe6c))
-    gone("804f5030", "hos_oot_drive_target")
+    gone("hos_oot_drive_target")   # (f_804f5030 itself is still named there: main's takeoff velocity, patch_takeoff_velocity)
     text = (ROOT / "host" / "oot_high_fps.c").read_text(encoding="utf-8")
     host = between(text, "static volatile uint64_t link_body;", "/* The time f_81b3aa48 loads from the cloth's step context")
     callbacks = "\n" + callback("int hos_site_drive_target(") + "\n" + callback("int hos_site_drive_target_other(") + "\n"

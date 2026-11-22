@@ -291,8 +291,6 @@ static uint8_t *guest(uint64_t a) {
 }
 #define GP(a) ((void *)guest(a))
 #define G64(a) (*(uint64_t *)GP(a))
-#define HOS_HEAP_BASE 0x1000000000ULL   /* (host/hos.h's, for hos_oot_note_link: no address here is one) */
-static void *hos_guest_range(uint64_t a, uint64_t n) { (void)n; return a < sizeof mem ? mem + a : NULL; }
 typedef int SRWLOCK;
 #define SRWLOCK_INIT 0
 static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
@@ -304,8 +302,8 @@ static int env_on(const char *name) { (void)name; return 0; }
 static int env_value_off(const char *v) { (void)v; return 0; }
 volatile uint32_t hos_frame_seconds_bits;
 volatile uint64_t hos_step_probe;   /* (host/nn_vi.c's, which host/oot_high_fps.c's cloth solve reads: no time object here) */
-volatile uint64_t hos_step_probe;   /* (host/nn_vi.c's: the game clock's object, none here) */
-/* (host/hos.h's, for the takeoff and ledge steps beside the music manager's: their guest memory is this mem) */
+/* (host/hos.h's, for hos_oot_note_link and the takeoff and ledge steps beside the music manager's: their guest memory is
+   this mem, and no address here is one of the heap) */
 #define HOS_HEAP_BASE 0x1000000000ULL
 static void *hos_guest_range(uint64_t a, uint64_t n) { return a + n <= sizeof mem ? mem + a : NULL; }
 static void hos_guest_copy(uint64_t a, const void *src, uint64_t n) { memcpy(guest(a), src, n); }
