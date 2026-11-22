@@ -1,4 +1,4 @@
-"""Link's update and the Debug tab's flight reach the host through three hook sites (game/<build id>/sites.toml, with
+"""Link's update and the Debug tab's flight reach the host through three hook sites (host/game/sites/<build id>/sites.toml, with
 host/oot_sites.c's callbacks over host/hos_main.c), where the text patches they replaced (nx2/oot_patches.py patch_movement and
 patch_flight_rotation, deleted) put the same calls:
 

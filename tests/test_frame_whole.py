@@ -1,5 +1,5 @@
 """Game counters that add the frame step, or the step times a whole number, cut to whole frames keep counting above 60 fps
-(host/frame_whole.h, the hook sites frame.whole*: game/<build id>/sites.toml, host/oot_sites.c).
+(host/frame_whole.h, the hook sites frame.whole*: host/game/sites/<build id>/sites.toml, host/oot_sites.c).
 
 The pick-up indicator above Link's head (f_80a87e50) moves the count it shows toward the wallet's by (int)(step * per) and fades
 when they meet; the time of day (f_803edf70) adds (int)(2 * step) game seconds a frame. Under a Frame rate cap above 60 the step is

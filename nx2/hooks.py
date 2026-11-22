@@ -1,4 +1,4 @@
-"""(longshot) The hook compiler: the game's site table (game/<build id>/sites.toml) read, each site found in the game's code by
+"""(longshot) The hook compiler: the game's site table (host/game/sites/<build id>/sites.toml) read, each site found in the game's code by
 its signature, and its hook emitted into the lifted C as part of code generation. docs/dev/reference/hooks.md has the format, how to add
 a site, and what a site costs.
 
@@ -78,7 +78,7 @@ except ImportError:   # (Python before 3.11: the pinned one is 3.12, mise.toml a
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
-GAME = os.path.join(ROOT, "game")   # (game/<build id>/sites.toml)
+GAME = os.path.join(ROOT, "host", "game", "sites")   # (host/game/sites/<build id>/sites.toml: in host/, which every builder carries)
 SITES_DEF = os.path.join(ROOT, "host", "game", "sites.def")   # (the host's flag and slot for each site)
 TABLE = "sites.toml"
 FORMAT = 1

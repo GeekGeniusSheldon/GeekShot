@@ -2,7 +2,7 @@
 
 f_80825aa0 tests the engine's config flag (tbz w8, #0 to the fixed path); the patch made it `if (hos_fixed_resolution ||
 !(w8 & 1)) goto fixed; hos_dynres_runs++;` and put hos_fixed_scale_bits in place of the fixed path's 1.0 (mov w9,
-#0x3f800000). The sites (game/<build id>/sites.toml): dynres.fixedPath, a branch site before the tbz; dynres.dynamicFrame,
+#0x3f800000). The sites (host/game/sites/<build id>/sites.toml): dynres.fixedPath, a branch site before the tbz; dynres.dynamicFrame,
 before the instruction after it (reached only from it); dynres.fixedScale, a replace site on the mov. Checked here, game-free:
 the sites are in the table where the patch was, the host gives them the callbacks of host/oot_sites.c, and the patch's C
 and the hooks nx2/hooks.py emits, with those callbacks, run side by side over every flag and setting, leave the same

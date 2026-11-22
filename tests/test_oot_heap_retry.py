@@ -11,7 +11,7 @@ size, parent, a vtable with tryAlloc and getFreeSize) and a stand-in for the gam
 - the CPU buffer is tried in each parent with room, returned in x0, the other registers and the flags as they were;
 - HOS_GPU_ALLOC_RETRY=0: the game's call alone, as shipped; HOS_GPU_ALLOC_TEST_FAIL=<n>: the first n refused by the named
   heap without calling it (nothing leaks), and the retry makes them;
-- the four calls are replace sites (game/<build id>/sites.toml, host/oot_sites.c's callbacks): built as the emit makes them and,
+- the four calls are replace sites (host/game/sites/<build id>/sites.toml, host/oot_sites.c's callbacks): built as the emit makes them and,
   side by side, as the text patch they replaced had them (OLD_*, on main), over stand-ins that log each call to the host and the
   game: the same calls with the same arguments and the same registers, for a refusal or not and a null or not (x30 aside where
   the patch made no call under HOS_GPU_ALLOC_TEST_FAIL: the hook's x30 is the return address, as a call leaves it).

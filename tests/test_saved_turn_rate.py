@@ -1,7 +1,7 @@
 """The saved steering rate in f_8263e8e0 does not decay on short steps (#312).
 
 The two bounds' multiplies are the replace sites steer.rateLower and steer.rateUpper
-(game/<build id>/sites.toml, host/oot_sites.c). An authored update with the two
+(host/game/sites/<build id>/sites.toml, host/oot_sites.c). An authored update with the two
 multiplies is built with the sites' hooks as nx2/hooks.py emits them and, side by
 side, with the text patch's arithmetic they replaced (OLD_ANCHOR, as main had it),
 then compiled and its saved rate checked. Both signs, rate-limited and

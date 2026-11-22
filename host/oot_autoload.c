@@ -14,7 +14,7 @@
      waits for a button of Title_00, whose Pa_Button_00 is the way on to the saves when there is one (ConfirmationLoad.module);
      that module's LoadList.module waits on SystemLoadList_00 (the save the list opens on, the newest), and LoadCheck.module on
      SystemSaveLoad_00 (Pa_CheckButton_00, Yes, ends in TitleToMainWithLoadSave.module, the game's own load of that save).
-     Each wait is a sequence node, and the sites menu.buttonWait and menu.buttonWaitNoDecideAnim (game/<build>/sites.toml,
+     Each wait is a sequence node, and the sites menu.buttonWait and menu.buttonWaitNoDecideAnim (host/game/sites/<build>/sites.toml,
      host/oot_sites.c) tell its screen as it begins. On those three screens alone A is pressed, 300 ms after the wait
      begins (its screen's opening), again every 600 ms for the first 4 and every 2 s after, until the next wait begins; a
      wait on any other screen gets nothing, and a screen waiting a 4th time (a press that leads back) ends the presses. The

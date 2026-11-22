@@ -47,8 +47,8 @@ mkdir -p "$APPDIR/usr/share/longshot"
 T=$APPDIR/usr/share/longshot
 
 # ---- the tools (the sources the player's build compiles, and the scripts) ----
-# (game/: the hook site tables, game/<build id>/sites.toml, which the lift reads: nx2/hooks.py)
-cp -a nx2 game host scripts LICENSE README.md assets tools.lock "$T/"
+# (host/ with the hook site tables, host/game/sites/<build id>/sites.toml, which the lift reads: nx2/hooks.py)
+cp -a nx2 host scripts LICENSE README.md assets tools.lock "$T/"
 printf '%s
 ' "$VERSION" > "$T/VERSION"   # (no git history in here: nx2/version.py reads the release name from it)
 mkdir -p "$T/builder" "$T/gpu/render" "$T/gpu/vk" "$T/third_party"

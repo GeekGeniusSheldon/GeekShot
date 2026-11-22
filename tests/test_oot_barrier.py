@@ -16,7 +16,7 @@ Then broken variants (the header or the glue edited in the temporary copy), each
 look at the words after arming, the waiter not counted, a wake that wakes nobody, a wake that does not move the slot's word,
 no timeout, a wake for another job ending the wait, the core not given up, the switch not read, the wrong slot woken.
 
-And the hook sites that put the calls in (game/<build id>/sites.toml barrier.*, host/oot_sites.c; the text patch they
+And the hook sites that put the calls in (host/game/sites/<build id>/sites.toml barrier.*, host/oot_sites.c; the text patch they
 replaced, nx2/oot_patches.py patch_barrier_wait, is deleted): five replace sites on the sleeps and seven after sites on the
 ORs into polled words, each where the patch put its text. Each place is built with the site's hook as nx2/hooks.py emits it
 and, side by side, with the patch's text there (OLD_PLACES, as main made it), and run over stand-ins that log every call

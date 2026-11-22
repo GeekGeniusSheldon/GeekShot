@@ -544,7 +544,7 @@ def block(text, head):
 def wiring(root, tap, mutation):
     main_c = (root / "host" / "hos_main.c").read_text(encoding="utf-8")
     sites = (root / "host" / "oot_sites.c").read_text(encoding="utf-8")
-    table = (root / "game" / "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348" / "sites.toml").read_text(encoding="utf-8")
+    table = (root / "host" / "game" / "sites" / "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348" / "sites.toml").read_text(encoding="utf-8")
     control = (root / "host" / "control.c").read_text(encoding="utf-8")
     docs = (root / "docs" / "dev" / "developing.md").read_text(encoding="utf-8")
     protocol = (root / "docs" / "dev" / "reference" / "control-bridge.md").read_text(encoding="utf-8")

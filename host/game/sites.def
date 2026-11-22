@@ -1,5 +1,5 @@
 /* (longshot) The hook sites the host gives a flag byte and a callback slot: one line per site of the game's site tables
-   (game/<build id>/sites.toml), included by host/game/sites.h and host/game/sites.c with the macros defined there.
+   (host/game/sites/<build id>/sites.toml), included by host/game/sites.h and host/game/sites.c with the macros defined there.
 
      HOS_SITE(<ident>, "<name>")                   a named site nothing in the engine subscribes to: off until hos_site_set()
      HOS_SITE_ENGINE(<ident>, "<name>", <fn>)      a site the engine's own feature uses: on from the start, calling fn

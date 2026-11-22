@@ -2,7 +2,7 @@
 site that does it does exactly what the text patch it replaced did.
 
 Text speed and Text size were a text patch (nx2/oot_patches.py patch_text_speed) after the letter count's test at the head
-of f_80b1e140's letters' block. They are the hook site text.letterStep now (game/<build id>/sites.toml, nx2/hooks.py),
+of f_80b1e140's letters' block. They are the hook site text.letterStep now (host/game/sites/<build id>/sites.toml, nx2/hooks.py),
 placed after the instruction that loads the count, with host/oot_text_step.c's hos_text_letter_step as the engine's
 callback. Checked here, game-free:
 

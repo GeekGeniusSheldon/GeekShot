@@ -1,4 +1,4 @@
-"""The free camera's hook goes at the head of the view's loop in f_804e48c0: the hook site camera.view (game/<build id>/
+"""The free camera's hook goes at the head of the view's loop in f_804e48c0: the hook site camera.view (host/game/sites/<build id>/
 sites.toml), before the instruction at +0x7a8, with host/oot_sites.c's callback hos_oot_free_view(c, x20).
 
 The text patch it replaced (nx2/oot_patches.py patch_view, deleted) looked for the loop head's label, L_804e5068, with or without

@@ -131,7 +131,7 @@ def main():
     check("rx_option(HOS_OPT_TEXT_SIZE, 0)" in host, "the host does not read the menu's row")
     check('getenv("HOS_TEXT_SIZE")' in host, "no HOS_TEXT_SIZE switch")
 
-    # (the hook site text.letterStep's callback: host/oot_text_step.c; game/<build id>/sites.toml, tests/test_text_speed.py)
+    # (the hook site text.letterStep's callback: host/oot_text_step.c; host/game/sites/<build id>/sites.toml, tests/test_text_speed.py)
     step = (ROOT / "host" / "oot_text_step.c").read_text(encoding="utf-8")
     check(block(step, "int hos_text_letter_step(").count("hos_oot_text_pane(c, c->x[19]);") == 1,
           "the letters' step does not call the text size hook with x19")

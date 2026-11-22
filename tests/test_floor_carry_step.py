@@ -4,7 +4,7 @@ A character standing on a moving floor (the Shadow Temple's barge, issue 439) is
 of the characters' update modules (f_80159dc0, f_8015d490, f_838baa40) add to the character's. Each first tests the physics
 time object's 1/dt ([[...]]+0xc0, +0x28) against 100 and, above it (a frame under 10 ms: at 60 fps, time slowed below 0.6),
 scales the floor's velocity by 0.1. Above 100 fps every frame is under 10 ms: Link and the enemies on the barge kept a tenth
-of its velocity and slid to its back. Allow sites on the three branches (game/<build id>/sites.toml, host/oot_sites.c) take the
+of its velocity and slid to its back. Allow sites on the three branches (host/game/sites/<build id>/sites.toml, host/oot_sites.c) take the
 branch only when the host agrees too, asked only when the game's own test holds: above a 60 fps cap, on a frame
 under a 60 fps one, the test is 1/dt times the frame's step (the time object's, 0.5 at 120 fps) over 100, the game's test as
 it would be at 60 fps.

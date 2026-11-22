@@ -206,7 +206,7 @@ def main():
     need("if (!oot_event_playing(c)) hos_oot_opening(c, 3);" in lift,
          "Link updating during the opening drops the skip before the flowchart finishes")
 
-    # (the three places are hook sites now: game/<build id>/sites.toml, host/oot_sites.c; nx2/hooks.py emits them)
+    # (the three places are hook sites now: host/game/sites/<build id>/sites.toml, host/oot_sites.c; nx2/hooks.py emits them)
     sites = {x.name: x for x in hooks.load("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348")}
     calls = (ROOT / "host" / "oot_sites.c").read_text(encoding="utf-8")
     for name, function, can_return, body in (

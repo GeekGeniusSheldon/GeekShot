@@ -1,4 +1,4 @@
-"""The counters cut to whole frames (the hook sites frame.whole*, game/<build id>/sites.toml; host/oot_sites.c's callbacks over
+"""The counters cut to whole frames (the hook sites frame.whole*, host/game/sites/<build id>/sites.toml; host/oot_sites.c's callbacks over
 host/nn_vi.c's hos_frame_whole) for the checks that compile authored lifted functions with them. Standard library and
 tests/sitecheck.py only.
 

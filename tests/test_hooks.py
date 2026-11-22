@@ -75,10 +75,10 @@ def site(**changes):
 class Reader(unittest.TestCase):
     def bad(self, text, *words):
         with self.assertRaises(hooks.TableError) as e:
-            hooks.parse_table(text, "game/x/sites.toml", BUILD)
+            hooks.parse_table(text, "host/game/sites/x/sites.toml", BUILD)
         for w in words:
             self.assertIn(w, str(e.exception))
-        self.assertIn("game/x/sites.toml", str(e.exception))
+        self.assertIn("host/game/sites/x/sites.toml", str(e.exception))
         return str(e.exception)
 
     def test_a_table_reads(self):
@@ -174,7 +174,7 @@ class RepositoryTables(unittest.TestCase):
     def test_every_table_reads_and_has_its_host_slots(self):
         slots = hooks.host_sites()
         values = hooks.host_values()
-        self.assertTrue(os.path.isdir(hooks.GAME), "no game/ folder")
+        self.assertTrue(os.path.isdir(hooks.GAME), "no host/game/sites/ folder")
         builds = sorted(os.listdir(hooks.GAME))
         self.assertIn("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348", builds)
         for b in builds:
@@ -466,7 +466,7 @@ class LiftKey(unittest.TestCase):
             exefs.mkdir()
             (exefs / "main").write_bytes(b"NSO0")
             work.mkdir()
-            tables = root / "game" / BUILD
+            tables = root / "host" / "game" / "sites" / BUILD
             tables.mkdir(parents=True)
             clean = {k: v for k, v in os.environ.items() if not k.startswith(("A64_", "OOT_", "RX_", "SUYU_"))}
             with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(make_game, "ROOT", str(root)), \
@@ -502,8 +502,11 @@ class Wiring(unittest.TestCase):
                         "placed before the locals are decided: a hook after an instruction keeps its function in the context")
         self.assertIn("site_entry", chunks.EMIT_TABLES)
         self.assertIn("hooks.tables_hash(", (ROOT / "nx2" / "make_game.py").read_text(encoding="utf-8"))
-        self.assertIn('tracked("game", ', (ROOT / "scripts" / "builder_package.py").read_text(encoding="utf-8"))
-        self.assertRegex((ROOT / "scripts" / "linux" / "appimage.sh").read_text(encoding="utf-8"), r"\ncp -a nx2 game host ")
+        # (the tables are in host/, which the AppImage and the Windows builder carry whole, and so does every nightly: a pull
+        #  request built over a nightly's tools gets its own)
+        self.assertEqual(Path(hooks.GAME).relative_to(ROOT).as_posix(), "host/game/sites")
+        self.assertIn('tracked("gpu", "host", ', (ROOT / "scripts" / "builder_package.py").read_text(encoding="utf-8"))
+        self.assertRegex((ROOT / "scripts" / "linux" / "appimage.sh").read_text(encoding="utf-8"), r"\ncp -a nx2 host ")
         self.assertIn('os.path.join(HOST, "game")', (ROOT / "nx2" / "build.py").read_text(encoding="utf-8"))
 
 

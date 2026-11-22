@@ -1,7 +1,7 @@
 """The Insert menu's Camera speed scales the right stick's camera turn speeds, and only when the player asks for it.
 
 The returns of the turn-speed functions (f_80643f10, f_80643b60 and their level-2 pair f_82ea21f0, f_82ea2220) are hook
-sites (game/<build id>/sites.toml, at = "return"), whose callback, host/oot_sites.c's hos_site_camera_turn_speed, multiplies
+sites (host/game/sites/<build id>/sites.toml, at = "return"), whose callback, host/oot_sites.c's hos_site_camera_turn_speed, multiplies
 s0 by hos_camera_scale, which host/nn_vi.c sets from the row (HOS_OPT_CAMERA_SPEED) at each present. At 100% the register
 stays as the game left it. The callback and the text patch it replaced (kept below as main had it) leave the same
 registers.

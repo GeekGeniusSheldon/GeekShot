@@ -6,7 +6,7 @@ whether the note flag is set: a word beside the melody's sound handle that the s
 and clears on its next run. When it is set, the playback goes on to the next note. The sound engine runs in the sound job,
 which runs at 60 Hz above 60 fps, so the flag stayed set for two or three game updates at 120 to 165 fps and each one went on a
 note: the notes came two or three at a time, ahead of the music. The sites (before the instruction after each of the two calls,
-which nothing else jumps to; game/<build id>/sites.toml, host/oot_sites.c) pass the flag through the host: read again before the
+which nothing else jumps to; host/game/sites/<build id>/sites.toml, host/oot_sites.c) pass the flag through the host: read again before the
 sound job has run again, a set flag is the same note.
 
 An authored update for each playback (the call's lift text, the game's branch on its result, a stand-in for going on a note)

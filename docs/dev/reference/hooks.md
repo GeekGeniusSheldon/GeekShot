@@ -9,7 +9,7 @@ edits ([Not yet](#not-yet)).
 
 | What | Where |
 |---|---|
-| The table, one per supported game build | `game/<build id>/sites.toml` |
+| The table, one per supported game build | `host/game/sites/<build id>/sites.toml` |
 | The reader, the resolver and the emitter | `nx2/hooks.py`, called by `nx2/lift.py` in the standalone lift |
 | Each site's flag byte and callback slot | `host/game/sites.def` (the list), `host/game/sites.c`, `host/game/sites.h` |
 | The checks | `tests/test_hooks.py`, `tests/test_hooks_emit.py`, and each converted feature's own (`tests/test_text_speed.py`) |
@@ -235,7 +235,7 @@ pool of trampolines does it).
 
 At lift time, after the lift has found the game's functions:
 
-1. **Read**: `nx2/hooks.py` reads `game/<build id>/sites.toml` for main's build id. No file, or no sites: nothing is
+1. **Read**: `nx2/hooks.py` reads `host/game/sites/<build id>/sites.toml` for main's build id. No file, or no sites: nothing is
    placed and the lift writes exactly what it wrote without this step (parity gate 1).
 2. **Resolve**: each signature is looked for in main's code as the lift translates it (after the mods' ExeFS patches are
    written into it). It must be found **exactly once**; zero or several places stop the build, naming every such site and

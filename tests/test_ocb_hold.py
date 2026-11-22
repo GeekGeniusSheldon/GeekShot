@@ -1,5 +1,5 @@
 """The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers
-(host/oot_ocb_hold.h, the hook site preload.choice: game/<build id>/sites.toml, host/oot_sites.c).
+(host/oot_ocb_hold.h, the hook site preload.choice: host/game/sites/<build id>/sites.toml, host/oot_sites.c).
 
 The preload manager's update (f_832b9880) picks one of the map's neighbours every frame, and a change cancels the one loading
 or loaded (the thread lets go of all of it and loads the other from the start). A choice flickering between two neighbours,
@@ -508,7 +508,7 @@ class OcbHoldTests(unittest.TestCase):
         # (the host's reading of the manager is the supported build's: the site is in that build's table alone, so another
         # build's lift has no hook there; the per-file text pass adds the host's call in neither kind of lift, and its
         # report says nothing of the choice, found or not)
-        tables = sorted((ROOT / "game").glob("*/sites.toml"))
+        tables = sorted((ROOT / "host" / "game" / "sites").glob("*/sites.toml"))
         self.assertTrue(tables)
         having = [t.parent.name for t in tables if 'name = "preload.choice"' in t.read_text(encoding="utf-8")]
         self.assertEqual(having, [oot_patches.LIFE_BUILD_ID])

@@ -1,5 +1,5 @@
 /* (longshot) Places in the game that need whole 60 fps frames, under a Frame rate cap above 60, where the frame step is the
-   frame's own time (host/nn_vi.c, hos_frame_seconds_bits: 0.5 at 120 fps). Hook sites (game/<build id>/sites.toml) and
+   frame's own time (host/nn_vi.c, hos_frame_seconds_bits: 0.5 at 120 fps). Hook sites (host/game/sites/<build id>/sites.toml) and
    nx2/oot_patches.py hook them; host/oot_high_fps.c
    holds the state. At a cap of 60 (no frame time given: timed 0) both return what the game computed, so nothing changes.
 

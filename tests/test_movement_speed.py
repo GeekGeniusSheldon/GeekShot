@@ -1,4 +1,4 @@
-"""The Debug tab's Movement speed (1x to 3x): four hook sites (game/<build id>/sites.toml, host/oot_sites.c) hand the places a
+"""The Debug tab's Movement speed (1x to 3x): four hook sites (host/game/sites/<build id>/sites.toml, host/oot_sites.c) hand the places a
 character controller's forward speed is set to hos_oot_cct_speed with s0's unit, where the text patch they replaced
 (nx2/oot_patches.py patch_cct_speed, deleted) put the same calls: Link's move f_809552f0 after it takes the controller for each
 of its two setter calls (player.speedMove, player.speedMoveOther: a frame's speed), the setter f_80559df0's entry

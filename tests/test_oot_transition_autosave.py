@@ -74,7 +74,7 @@ def main():
         source.write_text(option + "\n" + FIXTURE.replace("// HOOK", hook), encoding="utf-8")
         subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
-    # (the hook is the site save.request now: the entry of f_80bc72d0 that can return, game/<build id>/sites.toml)
+    # (the hook is the site save.request now: the entry of f_80bc72d0 that can return, host/game/sites/<build id>/sites.toml)
     sys.path.insert(0, str(ROOT / "nx2"))
     import hooks
     site = {x.name: x for x in hooks.load("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348")}.get("save.request")

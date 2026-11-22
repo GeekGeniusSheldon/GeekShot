@@ -5,7 +5,7 @@ physics step, on its path for a body driven to a target) reads the controller's 
 body's position plus this frame's move, and asks the physics for (target - position) / dt. At 60 fps the body lands on the
 target. Above 60 Havok's solve delivers only part of the move (measured in the game: 1.00 at 60, 0.94 at 90, 0.86 at 120,
 0.82 at 144, 0.78 at 170 fps, close to 1 - 0.126 (1/step - 1)), and the next target starts from where the body ended up:
-the pull-up fell 0.3 m short and Link slid back on the lip (issue 1494). The sites (game/<build id>/sites.toml, after each
+the pull-up fell 0.3 m short and Link slid back on the lip (issue 1494). The sites (host/game/sites/<build id>/sites.toml, after each
 copy's load of the body; host/oot_sites.c) have the host add last update's shortfall to the target before it is read.
 
 An authored f_804f5030 (the game's gate to the path, the controller's flags +0x100 bit 0x80, then both copies of the path's

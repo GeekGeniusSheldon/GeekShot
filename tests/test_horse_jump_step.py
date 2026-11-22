@@ -3,7 +3,7 @@
 While a horse gets ready to jump an obstacle, its jump state machine (f_82c59eb0) sets each frame the blend frames into its
 JumpReady animation. With a step under 1 (slow motion at 60 fps) it takes them from last frame's plus the step. Above 60 fps
 every step is under 1, so the blend frames grew each frame, the blend into the jump hardly started, and Epona galloped through
-the fence while her body went over it. The site horse.jumpStep (game/<build id>/sites.toml), a branch site on the game's
+the fence while her body went over it. The site horse.jumpStep (host/game/sites/<build id>/sites.toml), a branch site on the game's
 "step < 1" branch (b.pl past the slow-motion branch), takes that branch too when the host's whole-frame test says the step is
 the whole frame's (the time object's step).
 

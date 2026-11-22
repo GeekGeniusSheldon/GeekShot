@@ -1,4 +1,4 @@
-"""The checks a feature converted from a text patch (nx2/oot_patches.py) to hook sites (game/<build id>/sites.toml,
+"""The checks a feature converted from a text patch (nx2/oot_patches.py) to hook sites (host/game/sites/<build id>/sites.toml,
 nx2/hooks.py, docs/dev/reference/hooks.md) makes of its sites, game-free. Standard library and nx2/hooks.py only.
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)

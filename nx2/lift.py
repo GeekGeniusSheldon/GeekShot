@@ -41,7 +41,7 @@ import walk   # (longshot) the kit's walk, with one shared entry per plain op's 
 import discover   # (longshot) the discovery's walks in new processes where there is no fork
 import lift_fixes
 import entry_hooks
-import hooks   # (longshot) the game's hook sites, game/<build id>/sites.toml: nx2/hooks.py
+import hooks   # (longshot) the game's hook sites, host/game/sites/<build id>/sites.toml: nx2/hooks.py
 import suyu_rt_fixes
 import fpxkeep   # (longshot) NaN and infinite operands, exact-zero multiply-adds kept off the software bodies (A64_FPXKEEP)
 import chunks

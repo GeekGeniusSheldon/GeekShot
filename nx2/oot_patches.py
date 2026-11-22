@@ -2,7 +2,7 @@
 
 Each is a runtime switch where it can be, so the game's own path stays reachable.
 
-(Features moved from text patches here to hook sites, game/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
+(Features moved from text patches here to hook sites, host/game/sites/<build id>/sites.toml and nx2/hooks.py: Text speed and Text
 size (text.letterStep, host/oot_text_step.c), Skip opening (opening.*), the save requests' trace (save.request), Camera
 speed (camera.*Speed), native mouse look (camera.update), the menus' mouse (menu.focus, menu.update), the button prompts changed while the game runs (text.boxDraw,
 text.boxLayout, font.glyphRender), the zstd decodes on the host's libzstd (zstd.stream, zstd.frames), the cloth's solves at most 60 a second (cloth.solve), a movie's frame count by the frames' time (movie.frameCount), the scene buffer's format for native HDR (render.sceneFormat), the Debug tab's Damage taken and heart protection (player.lifeHit,
@@ -73,7 +73,7 @@ def patch_gameplay_hud_screen(source):
 # The guest address of the page of the pointer to the game's time object (its +2192; the object's +0x10 the frame's step), as
 # the lift writes the adrp that makes it: a jump's takeoff velocity names it. (The sound job at 60 Hz, the music manager's time
 # and flags above 60 fps and a moving floor's carry are hook sites now: sound.*, music.*, physics.floorCarry*,
-# game/<build id>/sites.toml.)
+# host/game/sites/<build id>/sites.toml.)
 SOUND_SLOT = "g_module_base + 0x80435000ULL + (int64_t)75927552"
 # A jump's takeoff speed (f_80b97d10: sqrt(2 g h) - g dt / 2 along the character's up, written to the vector its caller gave in x2,
 # kept in x19): on a backflip Link's body gets it for one physics update, so above 60 fps his hop was lower (one shorter step of

@@ -1,5 +1,5 @@
 """Above a 60 fps cap the sound job runs at 60 Hz and the physics solver keeps whole-frame steps (host/oot_high_fps.h, the hook
-sites sound.*, music.* and physics.solverSteps*: game/<build id>/sites.toml, host/oot_sites.c).
+sites sound.*, music.* and physics.solverSteps*: host/game/sites/<build id>/sites.toml, host/oot_sites.c).
 
 Sound: under a Frame rate cap above 60 the frame step is the frame's own time (0.5 at 120 fps). The sound manager's job (f_80435300)
 fed steps under 1 left sounds unreleased at area changes until the game's voice budget was full and sounds, then the music,

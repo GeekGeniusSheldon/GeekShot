@@ -2324,7 +2324,7 @@ def lift_key(exefs, work, env, planning=True, paths=None):
     the vendored a64-kit, and their other files; a module by its code where its comments and docstrings cannot reach the C,
     code_prints), the HLE functions and ENTRY_HOOK_SYM hooks host/ defines (hooked
     in the lift; the rest of host/ is compiled after it, so a change there alone does not lift again), the hook site tables
-    (game/<build id>/sites.toml: nx2/hooks.py), the hot list, the chunk boundaries and the hot pieces, the lift's environment and the
+    (host/game/sites/<build id>/sites.toml: nx2/hooks.py), the hot list, the chunk boundaries and the hot pieces, the lift's environment and the
     Python running it. A file the lift never reads may be in it (a new build then lifts again); one it reads must be.
     planning=False: all of it but the two files the lift itself writes for the next one (image/chunks.txt, image/hot_pieces.txt),
     to tell whether anything else it reads changed while it ran. paths: each of the environment's values through it
@@ -2337,7 +2337,7 @@ def lift_key(exefs, work, env, planning=True, paths=None):
     h.update(" ".join(sorted(standalone.implemented())).encode())
     h.update((" entry hooks: " + " ".join(entry_hooks.hooked_symbols())).encode())   # (spliced in the lift: nx2/entry_hooks.py)
     # (the site tables, outside nx2/ so not among lift_sources: a table changed lifts again, the same tables do not)
-    h.update((" sites: " + hooks.tables_hash(os.path.join(ROOT, "game"))).encode())
+    h.update((" sites: " + hooks.tables_hash(os.path.join(ROOT, "host", "game", "sites"))).encode())
     # (each file named from its own base: the exefs and the work folder may be on another drive than the source, which relpath refuses)
     files = [(exefs, os.path.join(exefs, f)) for f in sorted(os.listdir(exefs))]
     files += [(ROOT, f) for f in lift_sources()]

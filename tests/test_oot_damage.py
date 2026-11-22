@@ -1,7 +1,7 @@
 """Damage taken: real arithmetic and life-write guards without a game dump.
 
 The guards are the hook sites player.lifeHit and player.lifeWrite (before f_804bd8c0's two compare-and-swaps of an actor's
-life; game/<build id>/sites.toml), with host/oot_sites.c's callbacks: each is compiled as nx2/hooks.py emits it and, side by
+life; host/game/sites/<build id>/sites.toml), with host/oot_sites.c's callbacks: each is compiled as nx2/hooks.py emits it and, side by
 side, as the text patch it replaced had it on main (OLD_GUARD): every case gives both the same registers."""
 import argparse
 from pathlib import Path
