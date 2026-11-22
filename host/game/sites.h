@@ -9,7 +9,7 @@
    may read and write the registers the site's table entry names (its args). It returns an int, which only some forms read:
    an entry site with can_return returns from the function when it is not 0, a branch site takes the branch. One slot per
    site for now: the engine's own features take theirs statically (HOS_SITE_ENGINE); dispatch to several subscribers, the
-   mods', comes with the API's hook namespaces above the script runtime (host/modapi/, which has none in API 0.1).
+   mods', comes with the Modding API's hook namespaces.
 
    Data rules: the lift inlines the rule's C at the site, reading a host value (HOS_VALUE: a word the C reads with one load)
    or, later, a table (HOS_TABLE: a pointer to a table nobody writes again). The host fills them without a lock on the game's

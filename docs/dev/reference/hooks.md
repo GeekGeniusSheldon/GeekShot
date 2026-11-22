@@ -143,10 +143,10 @@ does the work in its place), is one of two things:
   retries' replaced calls); or
 - **an inline data rule** (below): the compiler's own C over a host value, no callback at all.
 
-Never a callback a mod's service sets (a `HOS_SITE` line, off until `hos_site_set()`). A script mod reaches such a place
-only through a data rule (its rules become a table the inline C reads, as `rules.lifeHit` reads the damage rules) or
-through a `filter` on the `serial` thread, where its answer can be asked for in order; a worker site gives a mod's
-service events to record and hand over at the next acquire phase (the items', the actors'). The reader checks it
+Never a callback a service sets (a `HOS_SITE` line, off until `hos_site_set()`), as the mods' will be: a mod reaches
+such a place only through a data rule (its values or tables read by the inline C) or on the `serial` thread, where its
+answer can be asked for in order; a worker site gives a service events to record and hand over at the next acquire
+phase. The reader checks it
 (`nx2/hooks.py` `check_site`, with the engine's site names from `host/game/sites.def` when `load()` reads a build's
 table): a mod-callback site with one of those forms on a worker thread stops the lift, naming the site. The other forms
 (`entry` without `can_return`, `return`, `after`, `before`) run beside the game's code rather than in its place, and are
@@ -313,8 +313,7 @@ game ships it; files that stop a site only together still stop the lift, whose m
 ## Not yet
 
 - One callback per site: several subscribers (the mods') and the event queue for worker-thread sites come with the
-  API's hook namespaces. The script runtime (`host/modapi/`) is in, but API 0.1 has no namespace that subscribes to a
-  site: its events are the acquire phase's `frame` and `update`.
+  Modding API's hook namespaces.
 - The unsafe tier (a mod's own sites, `builds` addresses, "Rebuild for mods").
 - Templates that read a table: added with their first users.
 - C after a call as a form of its own (today `before` the instruction after the call, when nothing else jumps there).

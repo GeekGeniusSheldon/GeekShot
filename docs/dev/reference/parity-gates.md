@@ -15,7 +15,7 @@ milestone M1 of the [plan](https://git.magicbean.dev/MagicBeanDev/Longshot/wiki/
 | 5, nothing started | with no mods: no script runtime, no merged-file cache, no broker | `scripts/parity_gates.py` |
 
 This page is gates 3 to 5. They need your own game, and they run the game: they are local checks like the in-game
-runs in [CONTRIBUTING.md](../../../CONTRIBUTING.md#checks-that-need-your-dump-or-a-run), not game-free ones. The game-free
+runs in [Run the game for a test](../developing.md#run-the-game-for-a-test), not game-free ones. The game-free
 checks of the script itself are `tests/test_parity_gates.py`.
 
 ## When they are required
