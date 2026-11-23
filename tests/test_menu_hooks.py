@@ -1,84 +1,49 @@
-"""The game's menus' mouse (host/oot_menu.c) hooks two functions of the lifted game at their heads: a menu screen's handler of
-a pane getting the focus (f_802ed660: hos_oot_menu_focus) and a menu screen's update (f_802f1380: hos_oot_menu_tick). The
-button prompts (host/prompts.c) hook a text box's draw (f_8152b670: hos_prompts_text_draw), its layout (f_8152aec0:
-hos_prompts_text_layout) and FreeType's glyph render (f_81680c60: hos_prompts_glyph) the same way.
+"""The game's menus' mouse (host/oot_menu.c) and the button prompts changed while the game runs (host/prompts.c) hook five
+functions of the lifted game at their entries, hook sites of the supported build's table (host/game/sites.toml, with
+host/oot_sites.c's callbacks), as the text patches they replaced (nx2/oot_patches.py, deleted) put each call first:
 
-nx2/oot_patches.py's patch_menu_focus, patch_menu_tick, patch_text_draw, patch_text_layout and patch_glyph put each call first
-in its function, once, and
-declare it; a file without the function is left alone, and a file patched before is given back as it is (a lift patched
-again). apply makes them only in the supported build's lift (protect_hearts): those addresses are its functions.
+- menu.focus, a menu screen's handler of a pane getting the focus (f_802ed660): hos_oot_menu_focus with the screen, the pane
+  and the caller's return address;
+- menu.update, a menu screen's update (f_802f1380): hos_oot_menu_tick with the screen;
+- text.boxDraw, a text box's draw (f_8152b670): hos_prompts_text_draw with the box;
+- text.boxLayout, its layout (f_8152aec0): hos_prompts_text_layout with the box;
+- font.glyphRender, FreeType's ft_smooth_render (f_81680c60): hos_prompts_glyph with the glyph slot (x1).
+
+Each hook goes on into the function (it only looks), and nx2/oot_patches.py no longer names the functions. Only the
+supported build has a table, so another build's lift gets none of them, as the patches were the supported build's only.
 
 python -I -B tests/test_menu_hooks.py
 """
-import os
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "nx2"))
-import oot_patches  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from sitecheck import check, site, callback, gone, hooks  # noqa: E402
 
-FOCUS = "    hos_oot_menu_focus(c, c->x[0], c->x[1], c->x[30]);"
-TICK = "    hos_oot_menu_tick(c, c->x[0]);"
-BOX = "    hos_prompts_text_draw(c->x[0]);"
-GLYPH = "    hos_prompts_glyph(c->x[1]);"
-LAYOUT = "    hos_prompts_text_layout(c->x[0]);"
-BODY = "    c->x[19]=c->x[0];\n    c->x[8]=recomp_load64(c,c->x[19] + 56);\nreturn;\n}\n"
-
-
-def lifted(*heads):
-    return '#include "a64.h"\n' + "".join(head + BODY for head in heads)
-
-
-def check(cond, what):
-    if not cond:
-        raise SystemExit("FAIL: " + what)
-
-
-def hooked(patch, head, call, decl):
-    out = patch(lifted(head))
-    check(out is not None and out.count(call) == 1, "the hook is not in its function once: %s" % call.strip())
-    check(head + call in out, "the hook is not first in its function: %s" % call.strip())
-    check(decl in out, "the lifted file does not declare the hook: %s" % decl)
-    check(BODY in out, "the function's body was changed")
-    check(patch(out) == out, "a file patched before was patched again: %s" % call.strip())
-    check(patch(lifted(head.replace("void f_8", "void f_9"))) is None, "a file without the function was patched")
-    return out
-
-
-def applied(protect_hearts):
-    with tempfile.TemporaryDirectory() as gen:
-        path = os.path.join(gen, "code_000.c")
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write(lifted(oot_patches.MENU_FOCUS_HEAD, oot_patches.MENU_TICK_HEAD, oot_patches.TEXT_DRAW_HEAD,
-                           oot_patches.TEXT_LAYOUT_HEAD, oot_patches.GLYPH_HEAD))
-        stdout = sys.stdout
-        sys.stdout = open(os.devnull, "w")
-        try:
-            oot_patches.apply(gen, protect_hearts=protect_hearts)
-        finally:
-            sys.stdout.close()
-            sys.stdout = stdout
-        with open(path, encoding="utf-8", newline="") as f:
-            return f.read()
+SITES = (
+    ("menu.focus", "f_802ed660", "hos_site_menu_focus", "hos_oot_menu_focus(c, c->x[0], c->x[1], c->x[30]);"),
+    ("menu.update", "f_802f1380", "hos_site_menu_update", "hos_oot_menu_tick(c, c->x[0]);"),
+    ("text.boxDraw", "f_8152b670", "hos_site_text_box_draw", "hos_prompts_text_draw(c->x[0]);"),
+    ("text.boxLayout", "f_8152aec0", "hos_site_text_box_layout", "hos_prompts_text_layout(c->x[0]);"),
+    ("font.glyphRender", "f_81680c60", "hos_site_glyph_render", "hos_prompts_glyph(c->x[1]);"),
+)
 
 
 def main():
-    hooked(oot_patches.patch_menu_focus, oot_patches.MENU_FOCUS_HEAD, FOCUS,
-           "extern void hos_oot_menu_focus(Ctx *c, uint64_t screen, uint64_t pane, uint64_t lr);")
-    hooked(oot_patches.patch_menu_tick, oot_patches.MENU_TICK_HEAD, TICK,
-           "extern void hos_oot_menu_tick(Ctx *c, uint64_t screen);")
-    hooked(oot_patches.patch_text_draw, oot_patches.TEXT_DRAW_HEAD, BOX, "extern void hos_prompts_text_draw(uint64_t box);")
-    hooked(oot_patches.patch_glyph, oot_patches.GLYPH_HEAD, GLYPH, "extern void hos_prompts_glyph(uint64_t slot);")
-    hooked(oot_patches.patch_text_layout, oot_patches.TEXT_LAYOUT_HEAD, LAYOUT,
-           "extern void hos_prompts_text_layout(uint64_t box);")
-    every = applied(True)
-    check(all(every.count(h) == 1 for h in (FOCUS, TICK, BOX, LAYOUT, GLYPH)),
-          "the supported build's lift did not get each hook once")
-    plain = applied(False)
-    check(not any(h in plain for h in (FOCUS, TICK, BOX, LAYOUT, GLYPH)), "another build's lift got the hooks")
-    print("PASS: the menus', the text boxes' (draw, layout) and the glyphs' hooks go first in their functions, once, only in the supported build's lift")
+    sites_def = (Path(__file__).resolve().parents[1] / "host" / "game" / "sites.def").read_text(encoding="utf-8")
+    for name, function, fn, call in SITES:
+        x = site(name, function)
+        check("return;" not in hooks.line(x), "%s's hook returns from the function" % name)
+        check(call + "\n    return 0;" in callback("int %s(" % fn), "%s does not call %s" % (name, call))
+        check('"%s", %s)' % (name, fn) in sites_def, "%s's slot does not name %s" % (name, fn))
+        if function != "f_802f1380":   # (main's gameplay HUD wrapper of the update stays a text patch: below)
+            gone(function[2:])
+    gone("hos_oot_menu_", "hos_prompts_")
+    patches = (Path(__file__).resolve().parents[1] / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
+    check("MENU_TICK_HEAD = \"void f_802f1380(" in patches and "hos_gameplay_hud_screen(c," in patches and
+          "hos_oot_menu_tick" not in patches,
+          "nx2/oot_patches.py names f_802f1380 other than as the gameplay HUD wrapper's MENU_TICK_HEAD")
+    print("PASS: the menus', the text boxes' (draw, layout) and the glyphs' hooks are entry sites calling the host as the patches did")
 
 
 if __name__ == "__main__":

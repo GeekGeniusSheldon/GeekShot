@@ -12,8 +12,8 @@ module's row is on the Controls tab and lays the controls out as it changes, the
 its pad_ line and lays them out again as it resets.
 host/oot_sprint.c is compiled alone against a fake game (Link's state chain, the actor and event managers): the dash input
 while held or toggled, ended by Link's state, ZL, standing still (by the frames' time) or the host's reset, kept through
-a roll; A never added; in a conversation the left stick's press handed to the game as LS. nx2/oot_patches.py's two calls
-after the loads of Link's input flags run on text written as the lift writes it.
+a roll; A never added; in a conversation the left stick's press handed to the game as LS. The fake game reaches it through
+the hook sites sprint.link and sprint.stance (after the loads of Link's input flags) as nx2/hooks.py emits them.
 
 Physical review: compare ae8e78b0910d with the updated head using an Xbox controller and keyboard on Windows and a
 controller on Linux or Steam Deck. With Sprint Off and On, release Sprint while steering, press A during Sprint and press the left stick in a conversation;
@@ -399,10 +399,10 @@ static int frame(int sprint, uint64_t buttons, uint64_t *game_saw) {
     Ctx c;
     memset(&c, 0, sizeof c);
     c.x[19] = LINK, c.x[10] = 0x1, c.x[8] = 0x1;   /* (other flags stay) */
-    hos_sprint_link(&c);
+    link_update(&c);   /* (the sites' hooks, as the lift emits them after each load: SITES below) */
     const int link = (c.x[10] & 0x10) != 0;
     assert(c.x[10] & 0x1);
-    hos_sprint_stance(&c);
+    stance_update(&c);
     const int stance = (c.x[8] & 0x10) != 0;
     assert(link == stance);
     return link;
@@ -670,12 +670,26 @@ int main(void) {
 """
 
 
+def sprint_sites():
+    """the supported build's two Sprint sites, each after its load of Link's input flags (sitecheck: placed, with its slot)"""
+    from sitecheck import site
+    return (site("sprint.link", "f_804caa80", "after", 0x3d18), site("sprint.stance", "f_80c225d0", "after", 0x596c))
+
+
 def engine_source():
+    from sitecheck import callback, hooks, slot
     text = (ROOT / "host" / "oot_sprint.c").read_text(encoding="utf-8")
     text = re.sub(r"^#include.*$", "", text, flags=re.M)
     text = text.replace("extern volatile uint32_t hos_frame_seconds_bits;", "")
     text = text.replace("int hos_mem_region(uint64_t addr, uint64_t size);", "")
-    return ENGINE_PRELUDE + text + ENGINE_GAME
+    # (the sites' callbacks from host/oot_sites.c, their slots, and each site's hook as nx2/hooks.py emits it: Link's two
+    # updates are the hooks after the loads, so the fake game reaches host/oot_sprint.c the way the lifted game does)
+    link, stance = sprint_sites()
+    sites = ("#define A64_NOESC\n" + callback("int hos_site_sprint_link(") + "\n" + callback("int hos_site_sprint_stance(") + "\n"
+             + slot(link) + slot(stance)
+             + "static void link_update(Ctx *c) {\n" + hooks.line(link) + "\n}\n"
+             + "static void stance_update(Ctx *c) {\n" + hooks.line(stance) + "\n}\n")
+    return ENGINE_PRELUDE + text + sites + ENGINE_GAME
 
 
 class SprintEngineTests(unittest.TestCase):
@@ -720,68 +734,24 @@ class SprintEngineTests(unittest.TestCase):
         self.assertIn("host->binding(HOS_BIND_SPRINT_TOGGLE, 0, 0)", replay, "the host cannot see Sprint's Toggle")
 
 
-# Independent synthetic functions and anchors for the patch machinery.
-LINK_FN = ('#include "a64.h"\n' + "void f_80001234(Ctx *c) {\n"
-           "    prepare();\n    sample_value();\n    finish();\n}\n")
-STANCE_FN = ("void f_80005678(Ctx *c) {\n"
-             "    begin();\n    sample_byte();\n    check_value();\n}\n")
+class SprintSiteTests(unittest.TestCase):
+    """the hook sites sprint.link and sprint.stance (host/game/sites.toml) in place of the text patch"""
 
-
-class SprintPatchTests(unittest.TestCase):
-    """nx2/oot_patches.py: matching and insertion on independently authored synthetic text"""
-
-    def setUp(self):
-        sys.path.insert(0, str(ROOT / "nx2"))
-        import oot_patches
-        self.p = oot_patches
-        # Exercise both public patch paths and touches with invented sites.
-        for name, value in {
-            "SPRINT_LINK_HEAD": "void f_80001234(Ctx *c) {\n",
-            "SPRINT_LINK_AT": r"prepare\(\);\s*(?P<site>sample_value\(\);\s*)finish\(\);",
-            "SPRINT_STANCE_HEAD": "void f_80005678(Ctx *c) {\n",
-            "SPRINT_STANCE_AT": r"begin\(\);\s*(?P<site>sample_byte\(\);\s*)check_value\(\);",
-        }.items():
-            old = getattr(oot_patches, name)
-            self.addCleanup(setattr, oot_patches, name, old)
-            setattr(oot_patches, name, value)
-
-    def test_patch(self):
-        p = self.p
-        out, n = p.patch_sprint_link(LINK_FN)
-        self.assertEqual(n, 1)
-        self.assertIn(p.SPRINT_LINK_CALL + "finish();", out)
-        self.assertEqual(out.count(p.SPRINT_DECL), 1)
-        self.assertEqual(p.patch_sprint_link(out), (out, 1), "a second run changes the code")
-        out, n = p.patch_sprint_stance(out + STANCE_FN)
-        self.assertEqual(n, 1)
-        self.assertIn(p.SPRINT_STANCE_CALL + "check_value();", out)
-        self.assertEqual(out.count(p.SPRINT_STANCE_CALL), 1)
-        self.assertEqual(out.count(p.SPRINT_DECL), 1, "declared once for both")
-        whole, _, _ = p.patch_file(LINK_FN + STANCE_FN, "t.c", True)
-        self.assertEqual((whole.count(p.SPRINT_LINK_CALL), whole.count(p.SPRINT_STANCE_CALL)), (1, 1),
-                         "patch_file does not run the two")
-
-    def test_drifted(self):
-        """another build's code: left as it was, and the count says so (report() warns)"""
-        p = self.p
-        plain = "void f_80000000(Ctx *c) {\n}\n"
-        self.assertEqual(p.patch_sprint_link(plain), (plain, 0))
-        other = LINK_FN.replace("sample_value()", "other_value()")
-        self.assertEqual(p.patch_sprint_link(other), (other, 0))
-        other = STANCE_FN.replace("check_value()", "other_check()")
-        self.assertEqual(p.patch_sprint_stance(other), (other, 0))
-        duplicate = LINK_FN.replace("    finish();", "    finish();\n    prepare(); sample_value(); finish();")
-        self.assertEqual(p.patch_sprint_link(duplicate), (duplicate, 0))
-        report = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
-        self.assertIn('(total["sprint link"], total["sprint stance"]) != (1, 1)', report,
-                      "report() does not warn when a site is missing")
-        self.assertNotIn("hos_sprint_press_mask", report, "the old press mask is still patched in")
-
-    def test_kept_from_locals(self):
-        """nx2/guest_locals.py keeps the context in a function the patches change: both are found by touches()"""
-        p = self.p
-        self.assertTrue(p.touches(LINK_FN.replace('#include "a64.h"\n', "")))
-        self.assertTrue(p.touches(STANCE_FN))
+    def test_sites(self):
+        link, stance = sprint_sites()
+        # (each signature covers the load the callback changes and the loads of Link before it, x19 at both)
+        self.assertEqual(link.signature_offset + 8, link.offset)
+        self.assertEqual([w for w, _ in link.signature[:3]], [0xf9402a6a, 0xb9402e69, 0xf940014a],
+                         "sprint.link is not after ldr x10, [x10] (after ldr x10, [x19, #0x50]; ldr w9, [x19, #0x2c])")
+        self.assertEqual(stance.signature_offset + 4, stance.offset)
+        self.assertEqual([w for w, _ in stance.signature[:2]], [0xf9402a68, 0x39400108],
+                         "sprint.stance is not after ldrb w8, [x8] (after ldr x8, [x19, #0x50])")
+        from sitecheck import callback
+        self.assertIn("hos_sprint_link(c);\n    return 0;", callback("int hos_site_sprint_link("))
+        self.assertIn("hos_sprint_stance(c);\n    return 0;", callback("int hos_site_sprint_stance("))
+        patches = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
+        for gone in ("hos_sprint_", "804caa80", "80c225d0"):
+            self.assertNotIn(gone, patches, "nx2/oot_patches.py still edits Sprint's functions")
 
 
 if __name__ == "__main__":

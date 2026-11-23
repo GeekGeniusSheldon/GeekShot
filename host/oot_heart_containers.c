@@ -113,10 +113,10 @@ int heart_pieces_total(int max_life, int containers, int held) {
 
 #ifndef HEART_CONTAINERS_NO_GAME   /* (tests/test_discord_activity.py compiles the readers above alone) */
 #include "zstd.h"   /* (third_party/zstd: nx2/build.py's ZSTD_HOST) */
+#include "game/flags.h"   /* (game_flag_bool64: whether a container was taken) */
 
 extern const char *hos_romfs_dir;   /* (host/nn_fs.c) */
 void hos_log(const char *fmt, ...);
-int hos_oot_gamedata_bool64(uint64_t id, int *at);   /* (host/oot_state_tap.c) */
 
 /* the eight dungeons with a boss, by their folder in romfs Banc */
 static const char *const HEART_DUNGEONS[HEART_CONTAINERS] = {"InsideTheDekuTree", "DodongoCavern", "InsideJabuJabuBelly",
@@ -191,7 +191,7 @@ int hos_oot_heart_containers_taken(void) {
     if (!__atomic_load_n(&heart_ready, __ATOMIC_ACQUIRE)) return -1;
     int taken = 0;
     for (int i = 0; i < HEART_CONTAINERS; i++) {
-        const int v = hos_oot_gamedata_bool64(heart_ids[i], &at[i]);
+        const int v = game_flag_bool64(game_flags_mgr(), heart_ids[i], &at[i]);
         if (v < 0) return -1;
         taken += v;
     }

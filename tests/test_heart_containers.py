@@ -8,7 +8,7 @@ every length is refused or read without reading past its end (the harness is bui
 compiler has it). A SARC whose string table passes 256 KiB is read too: the name's offset in an SFAT node is 24 bits,
 and its bits 16 to 23 are the ones a 16-bit mask loses. The total adds up, and is -1 (not shown) when a part is not known
 or the parts do not add up.
-host/hos_main.c, host/discord_rpc.c, host/oot_state_tap.c and nx2/build.py are checked in their source for using them.
+host/hos_main.c, host/discord_rpc.c, host/game/flags.c and nx2/build.py are checked in their source for using them.
 
     python -I -B tests/test_heart_containers.py [--cc gcc]
 """
@@ -201,9 +201,12 @@ def check_source():
     rpc = (HOST / "discord_rpc.c").read_text(encoding="utf-8")
     if "hos_oot_heart_containers_load();" not in rpc:
         raise SystemExit("host/discord_rpc.c: the boss containers' ids are not loaded on the Discord status's thread")
-    tap = (HOST / "oot_state_tap.c").read_text(encoding="utf-8")
-    if "int hos_oot_gamedata_bool64(uint64_t id, int *at)" not in tap or "#define STATE_BOOL64 0xc58u" not in tap:
-        raise SystemExit("host/oot_state_tap.c: the Bool64bitKey flag reader is gone")
+    flags = (HOST / "game" / "flags.c").read_text(encoding="utf-8")
+    if "int game_flag_bool64(uint64_t mgr, uint64_t id, int *at)" not in flags or "#define FLAG_BOOL64 0xc58u" not in flags:
+        raise SystemExit("host/game/flags.c: the Bool64bitKey flag reader is gone")
+    containers = (HOST / "oot_heart_containers.c").read_text(encoding="utf-8")
+    if "game_flag_bool64(game_flags_mgr(), heart_ids[i], &at[i])" not in containers:
+        raise SystemExit("host/oot_heart_containers.c: the containers taken are not read through the flags service")
     build = (ROOT / "nx2" / "build.py").read_text(encoding="utf-8")
     if '"oot_heart_containers.c")' not in build:
         raise SystemExit("nx2/build.py: host/oot_heart_containers.c is not in ZSTD_HOST (it needs zstd.h)")

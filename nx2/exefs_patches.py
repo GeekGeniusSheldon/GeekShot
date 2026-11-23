@@ -451,7 +451,22 @@ def collect(exefs, game, log=print, user=None):
                     "writes": [[o, writes[o]] for o in sorted(writes)]})
         log("exefs: %-11s %s/exefs/%s%s" % (kind, name, f, (" (%s)" % note) if note else
                                             (" (%d bytes)" % len(writes)) if writes else ""))
+    refuse_site_clashes(main, out)   # (longshot: a file that would stop a hook site of the build's table resolving)
     return out
+
+
+def refuse_site_clashes(main, files):
+    """(longshot) A code or data file that changes the code a hook site of the build's table is found by or hooked at, or
+    makes its signature match a second place, is refused: kind "refused", the note naming the site (nx2/hooks.py
+    patch_clashes, each file against the code as shipped). The site is the engine's: without this the lift would stop.
+    Returns the refused files' indexes"""
+    import hooks
+    code = bytes(main.image[:main.text_end])   # (from main's image offset 0, the writes' own offsets: its code and before)
+    clashes = hooks.patch_clashes(main.build_id, code, 0, [f["writes"] if f["kind"] in ("code", "data") else [] for f in files])
+    for i, site, why in clashes:
+        if files[i]["kind"] != "refused":
+            files[i]["kind"], files[i]["note"] = "refused", "%s: it would stop the game's hook site %s (docs/dev/reference/hooks.md)" % (why, site)
+    return sorted({i for i, _, _ in clashes})
 
 
 def write_list(files, path):

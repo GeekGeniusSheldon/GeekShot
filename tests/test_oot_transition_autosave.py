@@ -1,5 +1,6 @@
 """Run the OoT save-request hook against synthetic requests, without game data."""
 import argparse
+import sys
 from pathlib import Path
 import re
 import subprocess
@@ -73,6 +74,14 @@ def main():
         source.write_text(option + "\n" + FIXTURE.replace("// HOOK", hook), encoding="utf-8")
         subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
+    # (the hook is the site save.request now: the entry of f_80bc72d0 that can return, host/game/sites.toml)
+    sys.path.insert(0, str(ROOT / "nx2"))
+    import hooks
+    site = {x.name: x for x in hooks.load("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348")}.get("save.request")
+    assert site is not None and (site.at, site.function, site.can_return) == ("entry", "f_80bc72d0", True), site
+    assert "return hos_oot_trace_save(c);" in (ROOT / "host/oot_sites.c").read_text(encoding="utf-8")
+    assert hooks.host_sites().get("save_request") == "save.request"
+    assert "80bc72d0" not in (ROOT / "nx2/oot_patches.py").read_text(encoding="utf-8"), "the text patch is still there"
     print("PASS: all known transition requests respect the toggle and unrelated requests pass through")
 
 

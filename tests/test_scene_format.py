@@ -1,14 +1,14 @@
 """With HDR set to Native and the PsychoV35 tone mapper the game's scene buffer is RGBA16F, not R11G11B10F; otherwise the game picks it as shipped.
 
-nx2/oot_patches.py makes f_80672260's R11G11B10F choice (26) RGBA16F (44) while hos_scene_rgba16f is set, which host/nn_vi.c
-sets from the tone mapper row (HOS_OPT_HDR_TONEMAP: Native HDR with PsychoV35) at each present. The function is found by name alone, so only the supported build's
-lift is patched, and a lift patched again is patched once. The lifted text here is made up in the lift's shape, not the game's.
+The hook site render.sceneFormat (host/game/sites.toml, a replace site on f_80672260's mov w9, #0x1a; host/oot_sites.c)
+makes the R11G11B10F choice (26) RGBA16F (44) while hos_scene_rgba16f is set, which host/nn_vi.c sets from the tone mapper row
+(HOS_OPT_HDR_TONEMAP: Native HDR with PsychoV35) at each present. Only the supported build has a table. The pick is built with
+the hook as nx2/hooks.py emits it and, side by side, with the text patch it replaced (as main had it): the same formats for
+every flag and setting. The lifted text here is made up in the lift's shape, not the game's.
 
 python -I -B tests/test_scene_format.py [--cc gcc]
 """
 import argparse
-import contextlib
-import io
 import subprocess
 import sys
 import tempfile
@@ -17,24 +17,20 @@ from pathlib import Path
 RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "nx2"))
-import oot_patches  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+from sitecheck import site, callback, gone, hooks   # noqa: E402
 
+MOV = "    c->x[9] = 0x1aULL;\n    c->x[9] &= 0xFFFFFFFFULL;\n"   # (mov w9, #0x1a as the lift writes it)
 PICK = '''    { uint64_t _r = c->x[9] & 0x8ULL; _r &= 0xFFFFFFFFULL; c->x[9] = _r; }
     c->x[10] = 0x2cULL;
     c->x[10] &= 0xFFFFFFFFULL;
     { uint64_t _r = (c->x[23] | ((uint64_t)(((uint32_t)(c->x[9])) >> 3))); _r &= 0xFFFFFFFFULL; c->x[9] = _r; }
     { uint64_t _a=c->x[9]; c->z=((uint32_t)_a==0); }
-    c->x[9] = 0x1aULL;
-    c->x[9] &= 0xFFFFFFFFULL;
-    { uint64_t _r = (!c->z) ? c->x[10] : c->x[9]; _r &= 0xFFFFFFFFULL; c->x[9] = _r; }
+''' + MOV + '''    { uint64_t _r = (!c->z) ? c->x[10] : c->x[9]; _r &= 0xFFFFFFFFULL; c->x[9] = _r; }
 '''
-# (the same pick in a function before it, which is not the scene's)
-LIFTED = ('#include "a64.h"\nvoid f_80672100(Ctx *__restrict A64_NOESC c) {\n' + PICK + '}\n'
-          'void f_80672260(Ctx *__restrict A64_NOESC c) {\n' + PICK + '    return;\n}\n'
-          'void f_806729d0(Ctx *__restrict A64_NOESC c) {\n' + PICK + '}\n')
+# (the text patch's pick on main: the mov and the csel's opening made one line)
+OLD = "    c->x[9] = hos_scene_rgba16f ? 0x2cULL : 0x1aULL;\n    c->x[9] &= 0xFFFFFFFFULL;\n"
 
 
 def check(cond, what):
@@ -42,36 +38,11 @@ def check(cond, what):
         raise SystemExit("FAIL: " + what)
 
 
-def function(text, name):
-    at = text.index("void %s(Ctx *__restrict" % name)
-    end = text.find("\nvoid f_", at + 1)
-    return text[at:end if end >= 0 else len(text)]
-
-
-def patch_checks():
-    out = oot_patches.patch_scene_format(LIFTED)
-    check(out is not None and out.count("hos_scene_rgba16f ?") == 1 and "hos_scene_rgba16f ?" in function(out, "f_80672260"),
-          "the scene's pick is not switched, or another function's is")
-    check(out.count(oot_patches.SCENE_FORMAT_DECL) == 1 and out.index(oot_patches.SCENE_FORMAT_DECL) < out.index("void f_"),
-          "the lifted file does not declare hos_scene_rgba16f once, before its functions")
-    check(oot_patches.patch_scene_format(out) == out, "a second run changed a patched file")
-    check(oot_patches.patch_scene_format(LIFTED.replace("f_80672260(", "f_80672270(")) is None, "a file without the function")
-    other = LIFTED.replace("c->x[9] = 0x1aULL;", "c->x[9] = 0x1bULL;")
-    check(oot_patches.patch_scene_format(other) == other, "a function of other code (another game version) changed")
-
-    with tempfile.TemporaryDirectory(prefix="scene-format-") as tmp:
-        lifted = Path(tmp) / "code_000.c"
-        lifted.write_bytes(LIFTED.encode())   # (the lift's newlines, as it writes them: not translated on Windows)
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            oot_patches.apply(tmp)
-        check(lifted.read_text(encoding="utf-8") == LIFTED, "a lift of another build was patched by the function's name")
-        for _ in range(2):
-            log = io.StringIO()
-            with contextlib.redirect_stdout(log):
-                oot_patches.apply(tmp, protect_hearts=True)
-            check(lifted.read_text(encoding="utf-8") == out, "the supported build's lift is not patched, or changed again")
-            check("the scene format was found" not in log.getvalue(), "a warning with the function found")
+def site_checks():
+    x = site("render.sceneFormat", "f_80672260", "replace", 0xec)
+    check("w9:u32:format" in x.args, "the site does not name w9")
+    gone("80672260", "hos_scene_rgba16f")
+    return x
 
 
 def source_checks():
@@ -86,8 +57,8 @@ def source_checks():
     check("volatile int hos_scene_rgba16f = 0;" in vi, "host/nn_vi.c does not define hos_scene_rgba16f, off at start")
 
 
-def fixture_checks(cc):
-    pick = function(oot_patches.patch_scene_format(LIFTED), "f_80672260")
+def fixture_checks(cc, x):
+    hooked = PICK.replace(MOV, hooks.line(x) + "\n" + MOV + hooks.REPLACE_END + "\n")
     fixture = r'''#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,13 +67,22 @@ def fixture_checks(cc):
 #define A64_NOESC
 typedef struct { uint64_t x[32]; int z; } Ctx;
 volatile int hos_scene_rgba16f;
-''' + pick.replace("void f_80672260(", "static void pick(") + r'''
+''' + callback("int hos_site_scene_format(") + r'''
+volatile uint8_t hos_site_on_render_sceneFormat = 1;
+int (*volatile hos_site_fn_render_sceneFormat)(Ctx *) = hos_site_scene_format;
+static void pick(Ctx *c) {
+''' + hooked + r'''}
+static void pick_old(Ctx *c) {
+''' + PICK.replace(MOV, OLD) + r'''}
 static uint64_t format(int rgba16f, uint64_t flags, uint64_t x23) {
-    Ctx c;
+    Ctx c, d;
     memset(&c, 0, sizeof c);
     c.x[9] = flags, c.x[23] = x23;
+    d = c;
     hos_scene_rgba16f = rgba16f;
     pick(&c);
+    pick_old(&d);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);   /* (the hook and the text patch: the same registers and flags) */
     return c.x[9];
 }
 int main(void) {
@@ -124,9 +104,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
-    patch_checks()
+    x = site_checks()
     source_checks()
-    fixture_checks(a.cc)
+    fixture_checks(a.cc, x)
 
 
 if __name__ == "__main__":

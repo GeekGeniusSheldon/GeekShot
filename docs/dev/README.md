@@ -28,3 +28,6 @@ How each part is implemented.
 Features: [crash window](reference/crash-window.md) · [fullscreen monitor](reference/fullscreen.md) ·
 [input](reference/input.md) · [mods](reference/mods.md) · [NFC tags](reference/nfc.md) · [saves](reference/saves.md) ·
 [upscalers and frame generation](reference/upscalers.md)
+
+The game's code as Longshot changes it: [hook sites](reference/hooks.md) and the [parity gates](reference/parity-gates.md)
+that check a refactor of it against `main`.

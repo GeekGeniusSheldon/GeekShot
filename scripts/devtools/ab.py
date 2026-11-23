@@ -64,7 +64,9 @@ DEFAULT_SCENE = "hyrule-field"
 # the window behind the one in front)
 COMMON_ENV = {"HOS_FPS_MAX": "1000", "RX_VK_FRAME_TRACE": "1", "HOS_AUDIO_MUTE": "1", "HOS_DISCORD": "0",
               "HOS_WINDOW_NOACTIVATE": "1"}
-# (the pinned options file's rows set for every run: the title skipped (host/oot_autoload.c), V-Sync Off, frame generation Off)
+# (the pinned options file's rows set for every run: the title skipped (host/oot_autoload.c: A as the game waits on the title,
+# its file list and its check, the sites menu.buttonWait; by the clock on a build without them), V-Sync Off, frame
+# generation Off)
 SKIP_TITLE, VSYNC_OFF, FRAMEGEN_OFF = ("skip_title_screen", 1), ("vsync", 2), ("frame_generation", 0)
 # (and the Render resolution at 67 %, DLSS's and FSR's Quality share (gpu/vk/upscaler_rows.h kPercent[3]), where the options
 # file leaves it at Auto: the game's dynamic resolution sizes the 3D to the GPU's load, so a change that saves GPU time comes
@@ -644,7 +646,8 @@ def run_one(plan, side, k, pinned):
         lap(clock, "start")   # (the queue's wait, the boot, to the first frame)
         phase = "title and load"
         g = drive.Game(session.connect(30), d, "", live=live)
-        end = time.monotonic() + 300   # (the title skipped by the game: its presses start 20 s after the first controller read)
+        end = time.monotonic() + 300   # (the title skipped by the game: its presses come as the game waits on each screen,
+        # or from 20 s after the first controller read on a build without the sites; kept at 300 s for a cold start's shaders)
         while True:
             st = g.status()
             if st["map"] and st["fresh"] and st["event"] is False and st["loading"] is False:

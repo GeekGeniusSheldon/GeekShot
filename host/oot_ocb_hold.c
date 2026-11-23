@@ -1,6 +1,6 @@
 /* (longshot) The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers: the
-   lifted f_832b9880 hands its choice to hos_oot_ocb_pick before it asks for the unit and lets the others go
-   (nx2/oot_patches.py patch_ocb_hold); host/oot_ocb_hold.h has why and the rule.
+   lifted f_832b9880 hands its choice to hos_oot_ocb_pick before it asks for the unit and lets the others go (the hook
+   site preload.choice: host/game/sites.toml, host/oot_sites.c); host/oot_ocb_hold.h has why and the rule.
    HOS_OCB_HOLD_MS=<ms>: a new choice is taken once it has stayed the choice that long (OCB_HOLD_DEFAULT_MS with no switch);
    0, a negative number or off: the game's own choice at every frame. Another build than the one the manager's layout
    comes from (OCB_BUILD): the game's own too. */

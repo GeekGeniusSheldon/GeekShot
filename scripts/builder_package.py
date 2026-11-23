@@ -83,6 +83,7 @@ def package(a):
     # checkout: without them a player's build compiles every lifted function at -O1 and the renderer without its profile).
     # assets/longshot.png: the logo the renderer compiles in (nx2/logo_rgba.py); without it a player's build drew the start-up
     # screen and the menu's banner with no logo, the wordmark alone
+    # (host/game/sites.toml and host/game/sites/<build id>/locations.toml: the hook sites, which the lift reads: nx2/hooks.py)
     for f in tracked("gpu", "host", "nx2", "scripts", "third_party", "assets/profiles", "assets/longshot.png"):
         copy(os.path.join(ROOT, f), os.path.join(dest, *f.split("/")))
     if state_list(dest) != 0:

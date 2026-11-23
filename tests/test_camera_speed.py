@@ -1,15 +1,14 @@
 """The Insert menu's Camera speed scales the right stick's camera turn speeds, and only when the player asks for it.
 
-nx2/oot_patches.py makes each return of the turn-speed functions (f_80643f10, f_80643b60 and their level-2 pair f_82ea21f0,
-f_82ea2220) multiply s0 by hos_camera_scale, which host/nn_vi.c sets from the row (HOS_OPT_CAMERA_SPEED) at each present.
-At 100% the lifted code runs as shipped. The functions are found by name alone, so only the supported build's lift is
-patched, and a lift patched again keeps one scale. The lifted text here is made up in the lift's shape, not the game's.
+The returns of the turn-speed functions (f_80643f10, f_80643b60 and their level-2 pair f_82ea21f0, f_82ea2220) are hook
+sites (host/game/sites.toml, at = "return"), whose callback, host/oot_sites.c's hos_site_camera_turn_speed, multiplies
+s0 by hos_camera_scale, which host/nn_vi.c sets from the row (HOS_OPT_CAMERA_SPEED) at each present. At 100% the register
+stays as the game left it. The callback and the text patch it replaced (kept below as main had it) leave the same
+registers.
 
 python -I -B tests/test_camera_speed.py [--cc gcc]
 """
 import argparse
-import contextlib
-import io
 import re
 import subprocess
 import sys
@@ -23,45 +22,16 @@ RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "nx2"))
-import oot_patches  # noqa: E402
+import hooks  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
 
-# (two of the four in one file, with a return in a branch and a function after them that is none of them, nor is the one whose
-# name only starts like one; the level-2 pair in another file, as chunks.py may cut them)
-LIFTED = '''#include "a64.h"
-void f_80643f10(Ctx *A64_NOESC c);
-void f_80643f10(Ctx *__restrict A64_NOESC c) {
-    c->x[8]=recomp_load32(c,c->x[0] + 596);
-if ((uint32_t)c->x[8] == 0) { goto L_1; }
-    a64_vset64(c->vreg[0],0x3f800000ULL);
-    return;
-L_1:;
-    a64_vset64(c->vreg[0],0x40000000ULL);
-    return;
-}
-void f_80643b60(Ctx *__restrict A64_NOESC c) {
-if ((uint32_t)c->x[1] == 0) return;
-    a64_vset64(c->vreg[0],0x3f000000ULL);
-    return;
-}
-void f_80643f100(Ctx *__restrict A64_NOESC c) {
-    return;
-}
-void f_806440a0(Ctx *__restrict A64_NOESC c) {
-    return;
-}
-'''
-LEVEL2 = '''#include "a64.h"
-void f_82ea21f0(Ctx *__restrict A64_NOESC c) {
-    a64_vset64(c->vreg[0],0x3f800000ULL);
-    return;
-}
-void f_82ea2220(Ctx *__restrict A64_NOESC c) {
-    a64_vset64(c->vreg[0],0x3f000000ULL);
-    return;
-}
-'''
+BUILD = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
+SITES = (("camera.yawSpeed", "f_80643f10"), ("camera.pitchSpeed", "f_80643b60"),
+         ("camera.yawSpeedLevel2", "f_82ea21f0"), ("camera.pitchSpeedLevel2", "f_82ea2220"))
+# (the text patch's C on main before the sites replaced it: put in place of each "return;" of the four functions)
+OLD_RETURN = ("{ if (hos_camera_scale != 1.0f) { float _t; uint32_t _u; memcpy(&_t,c->vreg[0],4); _t *= hos_camera_scale; "
+              "memcpy(&_u,&_t,4); a64_vset64(c->vreg[0],_u); } return; }   /* (nx2/oot_patches.py: camera speed) */")
 
 
 def check(cond, what):
@@ -69,51 +39,19 @@ def check(cond, what):
         raise SystemExit("FAIL: " + what)
 
 
-def function(text, name):
-    at = text.index("void %s(Ctx *__restrict" % name)
-    end = text.find("\nvoid f_", at + 1)
-    return text[at:end if end >= 0 else len(text)]
-
-
-def patch_checks():
-    ret = oot_patches.CAMERA_SPEED_RETURN
-    out, n = oot_patches.patch_camera_speed(LIFTED)
-    check(n == 2, "the two turn-speed functions of the file are not both patched (%d)" % n)
-    check(function(out, "f_80643f10").count(ret) == 2 and function(out, "f_80643b60").count(ret) == 2,
-          "a return of a turn-speed function does not scale s0")
-    check("if ((uint32_t)c->x[1] == 0) " + ret in out, "a return in a branch is not scaled as one statement")
-    check(ret not in function(out, "f_80643f100") and ret not in function(out, "f_806440a0"), "another function was patched")
-    check(out.count(oot_patches.CAMERA_SPEED_DECL) == 1 and out.index(oot_patches.CAMERA_SPEED_DECL) < out.index("void f_"),
-          "the lifted file does not declare hos_camera_scale once, before its functions")
-    check(oot_patches.patch_camera_speed(out) == (out, 2), "a second run changed a patched file, or lost count of it")
-    other = LIFTED.replace("f_80643f10(", "f_80643f20(").replace("f_80643b60(", "f_80643b70(")
-    check(oot_patches.patch_camera_speed(other) == (other, 0), "a file without the functions changed")
-    bare = '#include "a64.h"\nvoid f_80643f10(Ctx *__restrict A64_NOESC c) {\n    f_80643f20(c);\n}\n'
-    check(oot_patches.patch_camera_speed(bare) == (bare, 0), "a function without a return was counted or changed")
-    level2, n2 = oot_patches.patch_camera_speed(LEVEL2)
-    check(n2 == 2 and level2.count(ret) == 2, "the level-2 pair is not patched")
-
-    with tempfile.TemporaryDirectory(prefix="camera-speed-") as tmp:
-        first, second = Path(tmp) / "code_000.c", Path(tmp) / "code_001.c"
-        first.write_bytes(LIFTED.encode())   # (the lift's newlines, as it writes them: not translated on Windows)
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            oot_patches.apply(tmp)
-        check(first.read_text(encoding="utf-8") == LIFTED, "a lift of another build was patched by the functions' names")
-        check("camera" not in log.getvalue(), "a lift of another build was told about the camera's turn speed")
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            oot_patches.apply(tmp, protect_hearts=True)
-        check(first.read_text(encoding="utf-8") == out, "the supported build's lift is not patched")
-        check("WARNING: the camera's turn speed was found in 2 of 4 functions" in log.getvalue(),
-              "no warning for the functions not found")
-        second.write_bytes(LEVEL2.encode())
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            oot_patches.apply(tmp, protect_hearts=True)
-        check(first.read_text(encoding="utf-8") == out and second.read_text(encoding="utf-8") == level2,
-              "a lift patched again changed, or the level-2 pair is not patched")
-        check("camera's turn speed was found" not in log.getvalue(), "a warning with all four functions found")
+def site_checks():
+    """the four functions' returns are hook sites with the engine's callback; nx2/oot_patches.py no longer edits them"""
+    sites = {x.name: x for x in hooks.load(BUILD)}
+    for name, function in SITES:
+        x = sites.get(name)
+        check(x is not None and (x.at, x.function) == ("return", function), "%s is not the return of %s" % (name, function))
+        check("s0:f32:speed" in x.args, "%s does not name the speed it scales" % name)
+        check(hooks.host_sites().get(hooks.ident(name)) == name, "host/game/sites.def has no slot for " + name)
+    sites_def = (ROOT / "host" / "game" / "sites.def").read_text(encoding="utf-8")
+    check(sites_def.count(", hos_site_camera_turn_speed)") == 4, "the four sites do not all call hos_site_camera_turn_speed")
+    old = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
+    check(not any(f[2:] in old for _, f in SITES) and "hos_camera_scale" not in old,
+          "nx2/oot_patches.py still edits a turn-speed function")
 
 
 def source_checks():
@@ -163,29 +101,37 @@ def source_checks():
 
 def fixture_checks(cc):
     vi = (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8")
-    ret = oot_patches.CAMERA_SPEED_RETURN
+    callback = block((ROOT / "host" / "oot_sites.c").read_text(encoding="utf-8"), "int hos_site_camera_turn_speed(")
     fixture = r'''#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
-typedef struct { uint64_t vreg[32][2]; } Ctx;
+#define A64_NOESC
+typedef struct { uint64_t x[32]; uint64_t vreg[32][2]; } Ctx;
 static inline void a64_vset64(uint64_t *d, uint64_t v) { d[0] = v; d[1] = 0; }
 volatile float hos_camera_scale = 1.0f;
-''' + block(vi, "static float camera_scale(") + r'''
-/* (a turn-speed function's return, as patched) */
-static void speed_return(Ctx *__restrict c) ''' + ret + r'''
+''' + block(vi, "static float camera_scale(") + "\n" + callback + r'''
+/* (a turn-speed function's return as the text patch made it, on main) */
+static void old_return(Ctx *__restrict c) ''' + OLD_RETURN + r'''
+/* (the site: the function returned, then its wrapper calls the hook, the engine's callback with its flag on) */
+static void new_return(Ctx *__restrict c) { hos_site_camera_turn_speed(c); }
 static float turn(Ctx *c, float speed) {
     uint32_t u;
+    Ctx was;
     memcpy(&u, &speed, 4);
     c->vreg[0][0] = 0xabcd000000000000ull | u, c->vreg[0][1] = 7;
-    speed_return(c);
+    was = *c;
+    old_return(&was);
+    new_return(c);
+    CHECK(memcmp(&was, c, sizeof was) == 0);   /* (the text patch and the site leave the same registers) */
     float r;
     memcpy(&r, c->vreg[0], 4);
     return r;
 }
 int main(void) {
     Ctx c;
+    memset(&c, 0, sizeof c);
     CHECK(camera_scale(100) == 1.0f && camera_scale(50) == 0.5f && camera_scale(250) == 2.5f && camera_scale(400) == 4.0f);
     CHECK(camera_scale(0) == 1.0f && camera_scale(49) == 1.0f && camera_scale(401) == 1.0f);   /* (not the row's: the game's) */
     hos_camera_scale = camera_scale(100);
@@ -210,7 +156,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
-    patch_checks()
+    site_checks()
     source_checks()
     fixture_checks(a.cc)
 

@@ -448,7 +448,7 @@ class OutputSizeOrderTests(unittest.TestCase):
                     st, out = Counter(), io.StringIO()
                     with contextlib.redirect_stdout(out):
                         if how == "serial":
-                            oot_patches.apply(d, protect_hearts=supported, required=supported)
+                            oot_patches.apply(d, supported=supported, required=supported)
                             a64_lift.group_marks(files, st)
                         else:
                             chunks.edit_c(d, st, supported, jobs=how)
@@ -493,6 +493,10 @@ volatile uint64_t hos_wide_out;
 uint32_t hos_output_size(int height) { return height ? 2160 : 3840; }
 uint64_t hos_rt_pool_size(uint64_t g) { return g; }
 #include "code_000.c"
+/* (the hook site wide.outSize's flag and slot, which the output size's edit keeps after its own: its callback's work) */
+static int wide_out_size(Ctx *A64_NOESC c) { if (hos_wide_out) c->x[8] = hos_wide_out; return 0; }
+volatile uint8_t hos_site_on_wide_outSize = 1;
+int (*volatile hos_site_fn_wide_outSize)(Ctx *A64_NOESC) = wide_out_size;
 int main(void) {
     Ctx c;
     memset(&c, 0, sizeof c);

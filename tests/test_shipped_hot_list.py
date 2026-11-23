@@ -3,7 +3,7 @@
   - the committed list: one f_<8 hex digits> a line, none twice, at most scripts/perf.py hotlist's cap, its note in
     assets/profiles/README.md; and no listed function is one whose text edit in nx2/oot_patches.py finds its place by a
     float helper call (a64_fpx_<op>(c, : a hot function's are rewritten to their inline copies, a64_lift.hot_text, so that
-    edit would be lost with a WARNING line only: the step divides' hook, which keeps the game's speed above 60 fps, is one);
+    edit would be lost with a WARNING line only);
   - which list a build takes: none with LONGSHOT_HOT_LIST=0, else an explicit A64_HOT_FUNCS, the checkout's own list,
     or the committed list. A work folder's copy from an earlier build
     is replaced or removed, never used for a build that has no list (issue 505), and the checkout's own file is never
@@ -103,7 +103,8 @@ class TheCommittedList(unittest.TestCase):
             self.assertTrue(found, "%s finds its place by a float helper call, and no function head shares its stem: name "
                                    "its function here so that this check covers it" % k)
             heads |= found
-        self.assertTrue({"f_80706be0", "f_83b6ea90"} <= heads, "the step divides' hook is among them (%s)" % sorted(heads))
+        # (the step divides' hook, once the first of these, is a hook site now: nx2/hooks.py emits it by the instruction's
+        # address, not by the text of its float call, so hot_text cannot lose it)
         listed = set(LIST.read_text(encoding="ascii").split())
         self.assertEqual(sorted(listed & heads), [], "listed functions whose edit would be lost (their calls become "
                                                      "a64_fpx_hot_*): take them out of the list, or anchor the edit otherwise")

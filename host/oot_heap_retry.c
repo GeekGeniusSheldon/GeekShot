@@ -33,6 +33,7 @@
    the GPU memory and of the CPU buffers) are refused by the heap they name, as a full heap would, so the retry runs (with
    HOS_GPU_ALLOC_RETRY=0: the game's crash, as shipped). */
 #include "hos.h"
+#include "game/game.h"   /* (game_call_more: the heaps' methods called again) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -77,17 +78,12 @@ static int guest_string(Ctx *c, uint64_t at, char *out, int n) {   /* (a guest C
     out[i] = 0;
     return ok;
 }
-/* A guest function called as the game would, every register and flag as before but x0: its result */
+/* A guest function (a heap's method, from its vtable) called as the game would, with the failed call's return address as
+   LR, through game_call: every register and flag put back; its x0 the result (0 when it could not be called) */
 static uint64_t guest_call(Ctx *c, uint64_t fn, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t lr) {
-    uint64_t x[31];
-    const uint8_t n = c->n, z = c->z, cf = c->c, v = c->v;
-    memcpy(x, c->x, sizeof x);
-    c->x[0] = a0, c->x[1] = a1, c->x[2] = a2, c->x[30] = lr;
-    a64_icall(c, fn);
-    const uint64_t r = c->x[0];
-    memcpy(c->x, x, sizeof x);
-    c->n = n, c->z = z, c->c = cf, c->v = v;
-    return r;
+    uint64_t r = 0;
+    const GameCallMore more = {.set_lr = 1, .lr = lr};
+    return game_call_more(c, fn, 0, 3, (const uint64_t[]){a0, a1, a2}, &r, &more) ? r : 0;
 }
 static uint64_t heap_method(Ctx *c, uint64_t heap, unsigned slot) {   /* (0: none) */
     if (!readable(heap)) return 0;
@@ -96,7 +92,7 @@ static uint64_t heap_method(Ctx *c, uint64_t heap, unsigned slot) {   /* (0: non
 }
 static uint64_t free_size(Ctx *c, uint64_t heap) {   /* (the heap's own getFreeSize; ~0: unknown) */
     const uint64_t fn = heap_method(c, heap, VT_FREE_SIZE);
-    return fn && a64_lookup(fn) ? guest_call(c, fn, heap, 0, 0, c->x[30]) : ~0ULL;
+    return game_has(fn) ? guest_call(c, fn, heap, 0, 0, c->x[30]) : ~0ULL;
 }
 static void describe(Ctx *c, uint64_t heap, char *out, int n) {
     char name[48], kb[32];
@@ -125,7 +121,7 @@ static void count_moved(int site, uint64_t bytes, int say) {
 }
 
 /* ---- the GPU memory: f_80522050(x0 the memory block, x1 the request: +0 the count, +8 the heap, +0x20 what it is for; x2
-   the size of one). nx2/oot_patches.py makes f_804566e0's two calls of it call this, with the game's function ---- */
+   the size of one). The hook sites heap.gpuAlloc* make f_804566e0's two calls of it call this, with the game's function ---- */
 static int gpu_alloc_in(Ctx *c, A64Fn game, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t lr, uint64_t heap,
                         uint64_t in) {
     recomp_store64(c, a1 + 8, in);
@@ -180,7 +176,7 @@ void hos_oot_gpu_alloc(Ctx *c, A64Fn game) {
 }
 
 /* ---- the CPU buffers: the heap's tryAlloc at 0x8045690c or 0x80456da0 (lr 0x80456910, 0x80456da4) gave x0 = 0 (or
-   HOS_GPU_ALLOC_TEST_FAIL refused it: nx2/oot_patches.py then made no call). Tried in each parent with room; x0 the block,
+   HOS_GPU_ALLOC_TEST_FAIL refused it: the site heap.cpuAlloc* then made no call). Tried in each parent with room; x0 the block,
    or 0 still ---- */
 int hos_oot_heap_refuse(void) { return test_fail(1); }
 void hos_oot_heap_retry(Ctx *c, uint64_t heap, uint64_t size, uint64_t align, uint64_t lr) {
@@ -200,7 +196,7 @@ void hos_oot_heap_retry(Ctx *c, uint64_t heap, uint64_t size, uint64_t align, ui
         if (!readable(parent) || parent == h) break;
         h = parent;
         const uint64_t f = free_size(c, h), fn = heap_method(c, h, VT_TRY_ALLOC);
-        if ((f != ~0ULL && f < size + 0x2000) || !fn || !a64_lookup(fn)) continue;
+        if ((f != ~0ULL && f < size + 0x2000) || !game_has(fn)) continue;
         got = guest_call(c, fn, h, size, align, lr);
         if (say) {
             describe(c, h, where, sizeof where);

@@ -1,4 +1,4 @@
-"""The OptimizeChangeBank thread's allocations are tried again when their heap is full (host/oot_heap_retry.c, nx2/oot_patches.py).
+"""The OptimizeChangeBank thread's allocations are tried again when their heap is full (host/oot_heap_retry.c, the hook sites heap.*).
 
 Issue 1697 (thread OptimizeChangeBanc writes guest 0x8 a few frames after loading a save) and TomShafford/Hookshot's crash at
 backflip + attack: a model's CPU buffer (a heap's tryAlloc) or GPU memory (f_80522050) came back null from a full heap and the
@@ -11,7 +11,10 @@ size, parent, a vtable with tryAlloc and getFreeSize) and a stand-in for the gam
 - the CPU buffer is tried in each parent with room, returned in x0, the other registers and the flags as they were;
 - HOS_GPU_ALLOC_RETRY=0: the game's call alone, as shipped; HOS_GPU_ALLOC_TEST_FAIL=<n>: the first n refused by the named
   heap without calling it (nothing leaks), and the retry makes them;
-- nx2/oot_patches.py makes both edits on lifted text shaped as the lift writes it, once, and a second run changes nothing.
+- the four calls are replace sites (host/game/sites.toml, host/oot_sites.c's callbacks): built as the emit makes them and,
+  side by side, as the text patch they replaced had them (OLD_*, on main), over stand-ins that log each call to the host and the
+  game: the same calls with the same arguments and the same registers, for a refusal or not and a null or not (x30 aside where
+  the patch made no call under HOS_GPU_ALLOC_TEST_FAIL: the hook's x30 is the return address, as a call leaves it).
 
 python -I -B tests/test_oot_heap_retry.py [--cc gcc]
 """
@@ -29,8 +32,83 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
-sys.path.insert(0, str(ROOT / "nx2"))
-import oot_patches  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from sitecheck import site, callback, gone, hooks, slot  # noqa: E402
+
+# (the four calls as the lift writes them, and as the text patch had them on main)
+GPU_CALL = "c->x[30] = %#xULL; f_80522050(c);"
+OLD_GPU = "c->x[30] = %#xULL; hos_oot_gpu_alloc(c, f_80522050);   /* (nx2/oot_patches.py: host/oot_heap_retry.c) */"
+CPU_CALL = "{ uint64_t _t = c->x[8]; c->x[30] = %#xULL; A64_ICALL(c, _t); }\n"
+OLD_CPU = ("{ const uint64_t _hh = c->x[0], _hn = c->x[1], _ha = c->x[2];   /* (nx2/oot_patches.py: host/oot_heap_retry.c) */\n"
+           "  if (hos_oot_heap_refuse()) c->x[0] = 0;\n"
+           "  else { uint64_t _t = c->x[8]; c->x[30] = %#xULL; A64_ICALL(c, _t); }\n"
+           "  if (!c->x[0]) hos_oot_heap_retry(c, _hh, _hn, _ha, %#xULL); }\n")
+SITES = (("heap.cpuAlloc", 0x22c, CPU_CALL, OLD_CPU), ("heap.cpuAllocOther", 0x6c0, CPU_CALL, OLD_CPU),
+         ("heap.gpuAlloc", 0x838, GPU_CALL, OLD_GPU), ("heap.gpuAllocOther", 0x9b4, GPU_CALL, OLD_GPU))
+SIDE = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define A64_NOESC
+typedef struct { uint64_t x[32]; uint8_t n, z, c, v; } Ctx;
+typedef void (*A64Fn)(Ctx *);
+static uint64_t log_[64];
+static int logged, refuse, null_result;
+static void note(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    if (logged < 60) log_[logged++] = a, log_[logged++] = b, log_[logged++] = c, log_[logged++] = d;
+}
+void f_80522050(Ctx *c) { note(1, c->x[1], c->x[30], 0); c->x[0] = !null_result; c->x[9] = 0xdead; }
+static void try_alloc(Ctx *c) { note(2, c->x[0], c->x[1], c->x[30]); c->x[0] = null_result ? 0 : 0x80080000ull; c->x[3] = 0xdead; }
+A64Fn a64_lookup(uint64_t a) { return a == 0x80522050ull ? f_80522050 : a == 0x80002000ull ? try_alloc : NULL; }
+_Thread_local uint64_t hos_site_callee;   /* (host/game/sites.c's: a replaced bl's callee, which its hook stores) */
+void a64_icall(Ctx *c, uint64_t a) { a64_lookup(a)(c); }
+#define A64_ICALL(c, t) a64_icall(c, t)
+void hos_oot_gpu_alloc(Ctx *c, A64Fn game) { note(3, c->x[1], c->x[30], 0); if (!refuse) game(c); else c->x[0] = 0; }
+int hos_oot_heap_refuse(void) { note(4, 0, 0, 0); return refuse; }
+void hos_oot_heap_retry(Ctx *c, uint64_t heap, uint64_t size, uint64_t align, uint64_t lr) {
+    note(5, heap, size, align), note(6, lr, 0, 0);
+    c->x[0] = 0x80090000ull;
+}
+@CALLBACKS@
+@FUNCTIONS@
+typedef void (*Fn)(Ctx *);
+int main(void) {
+    static const Fn hooked[] = {@HOOKED@}, patched[] = {@PATCHED@};
+    int fails = 0;
+    for (unsigned k = 0; k < sizeof hooked / sizeof hooked[0]; k++)
+        for (refuse = 0; refuse < 2; refuse++)
+            for (null_result = 0; null_result < 2; null_result++) {
+                Ctx a, b;
+                memset(&a, 0, sizeof a);
+                for (int r = 0; r < 31; r++) a.x[r] = 0x9e3779b97f4a7c15ull * (r + 1);
+                a.x[8] = 0x80002000ull, a.n = 1, a.v = 1;
+                b = a;
+                uint64_t la[64];
+                int na;
+                logged = 0, memset(log_, 0, sizeof log_);
+                hooked[k](&a);
+                memcpy(la, log_, sizeof la), na = logged;
+                logged = 0, memset(log_, 0, sizeof log_);
+                patched[k](&b);
+                if (refuse && k < 2) b.x[30] = a.x[30];   /* (refused: the patch made no call, the hook's x30 is a call's) */
+                if (na != logged || memcmp(la, log_, sizeof la) || memcmp(&a, &b, sizeof a)) {
+                    printf("FAIL: call %u, refuse %d, null %d\n", k, refuse, null_result);
+                    fails++;
+                }
+            }
+    if (!fails) printf("same\n");
+    return fails != 0;
+}
+"""
+
+# (host/game/game.h for the stand-in Ctx: the fixture's game_call_more calls through a64_lookup as host/game/game.c does,
+# x0.. the arguments, LR as given (else 0), the whole context put back)
+GAME_H = r'''#pragma once
+#include <stdint.h>
+typedef struct { int set_x8; uint64_t x8; int set_lr; uint64_t lr; float *s0, *s1; } GameCallMore;
+int game_has(uint64_t fn);
+int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args, uint64_t *ret, const GameCallMore *more);
+'''
 
 HOS_H = r'''#pragma once
 #include <stdint.h>
@@ -49,6 +127,7 @@ void hos_sleep_ns(int64_t ns);
 '''
 
 FIXTURE = r'''#include "hos.h"
+#include "game/game.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,7 +145,26 @@ void hos_sleep_ns(int64_t ns) { (void)ns; sleeps++; }
 #define NAME(i) (0x80020000ull + 0x40ull * (i))
 static uint64_t room[8], next_block = 0x80080000ull, free_after_calls[8];
 static uint64_t heap_index(uint64_t h) { return (h - H(0)) / 0x100; }
+/* (host/game/game.c's call over this context; in_call while the callee runs, and each method reached any other way, or
+   with another LR than the failed call's, counted in outside) */
+static int in_call, outside;
+static uint64_t want_lr, free_lr;
+int game_has(uint64_t fn) { return fn && a64_lookup(fn) != NULL; }
+int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args, uint64_t *ret, const GameCallMore *more) {
+    const A64Fn f = fn ? a64_lookup(fn) : NULL;
+    if (!f || nargs < 0 || nargs > 8 || (nargs && !args)) return 0;
+    const Ctx saved = *c;
+    if (sp) c->x[31] = sp & ~0xfULL;
+    for (int i = 0; i < nargs; i++) c->x[i] = args[i];
+    if (more && more->set_x8) c->x[8] = more->x8;
+    c->x[30] = more && more->set_lr ? more->lr : 0;
+    in_call++, f(c), in_call--;
+    if (ret) *ret = c->x[0];
+    *c = saved;
+    return 1;
+}
 static void try_alloc(Ctx *c) {   /* tryAlloc(heap, size, align): the block or 0 */
+    if (!in_call || (want_lr && c->x[30] != want_lr)) outside++;
     const uint64_t i = heap_index(c->x[0]), size = c->x[1];
     c->x[1] = c->x[2] = c->x[3] = 0xdead;   /* (a callee's scratch registers) */
     c->n = c->z = c->c = c->v = 1;
@@ -74,7 +172,11 @@ static void try_alloc(Ctx *c) {   /* tryAlloc(heap, size, align): the block or 0
     room[i] -= size;
     c->x[0] = next_block, next_block += (size + 15) & ~15ull;
 }
-static void get_free(Ctx *c) { c->x[0] = room[heap_index(c->x[0])]; c->x[5] = 0xdead; }
+static void get_free(Ctx *c) {   /* (its LR: the context's own, as getFreeSize is asked; in free_lr) */
+    if (!in_call) outside++;
+    free_lr = c->x[30];
+    c->x[0] = room[heap_index(c->x[0])]; c->x[5] = 0xdead;
+}
 A64Fn a64_lookup(uint64_t a) { return a == FN_TRY ? try_alloc : a == FN_FREE ? get_free : NULL; }
 void a64_icall(Ctx *c, uint64_t a) { a64_lookup(a)(c); }
 static void make_heap(int i, int parent, uint64_t free_room, const char *name) {
@@ -211,8 +313,10 @@ int main(int argc, char **argv) {
     for (int r = 1; r < 31; r++) c.x[r] = 0x1000 + r;
     c.n = 1, c.z = 0, c.c = 1, c.v = 0;
     Ctx before = c;
+    want_lr = 0x80456910ull;   /* (tryAlloc asked again with the failed call's return address) */
     hos_oot_heap_retry(&c, H(0), 0x4198, 8, 0x80456910ull);
     CHECK(c.x[0] >= 0x80080000ull && room[2] == (1 << 20) - 0x4198);
+    CHECK(free_lr == before.x[30]);   /* (getFreeSize with the context's own LR) */
     for (int r = 1; r < 31; r++) CHECK(c.x[r] == before.x[r]);
     CHECK(c.n == 1 && c.z == 0 && c.c == 1 && c.v == 0);
     reset(), room[1] = 0x4198 + 0x1000;   /* (a parent without the margin is passed over) */
@@ -225,58 +329,47 @@ int main(int argc, char **argv) {
     CHECK(c.x[0] && room[1] == (1 << 20) - 0x4198);
     reset(), room[1] = 1 << 20;   /* (the second site, the +168 buffer, the same way) */
     c = before;
+    want_lr = 0x80456da4ull;
     hos_oot_heap_retry(&c, H(0), 0x800, 8, 0x80456da4ull);
     CHECK(c.x[0] && room[1] == (1 << 20) - 0x800);
     CHECK(!hos_oot_heap_refuse());
+    CHECK(!outside);   /* (every heap method called through game_call_more, with the failed call's LR where it is told) */
     puts("PASS: the model buffer from a full heap: made in its nearest parent with room, x0 alone changed");
     return 0;
 }
 '''
-
-# (lifted text shaped as the lift writes it: the four places' exact lines, and another caller of f_80522050)
-LIFTED = '''#include "a64.h"
-void f_80522050(Ctx *A64_NOESC);
-void f_804566e0(Ctx *__restrict A64_NOESC c) {
-    c->x[8]=recomp_load64(c,c->x[8] + 48);
-{ uint64_t _t = c->x[8]; c->x[30] = 0x80456910ULL; A64_ICALL(c, _t); }
-    recomp_store64_sp(c,c->x[27] + 200,c->x[0]);
-{ uint64_t _t = c->x[8]; c->x[30] = 0x80456da4ULL; A64_ICALL(c, _t); }
-    recomp_store64_sp(c,c->x[27] + 168,c->x[0]);
-c->x[30] = 0x80456f1cULL; f_80522050(c);
-c->x[30] = 0x80457098ULL; f_80522050(c);
-}
-void f_80dfe000(Ctx *__restrict A64_NOESC c) {
-c->x[30] = 0x80dfe6a4ULL; f_80522050(c);
-}
-void f_80522050(Ctx *__restrict A64_NOESC c) {
-    c->x[0] = 0x1ULL;
-return;
-}
-'''
-
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
 
-    out, found = oot_patches.patch_heap_retry(LIFTED)
-    assert found == [2, 2], found
-    assert out.count("hos_oot_gpu_alloc(c, f_80522050)") == 2
-    assert "c->x[30] = 0x80dfe6a4ULL; f_80522050(c);" in out, "another caller of f_80522050 was changed"
-    assert "void f_80522050(Ctx *__restrict A64_NOESC c) {" in out, "f_80522050 itself was changed"
-    for lr in ("0x80456910ULL", "0x80456da4ULL"):
-        assert out.count("hos_oot_heap_retry(c, _hh, _hn, _ha, %s)" % lr) == 1, lr
-    assert out.count(oot_patches.GPU_ALLOC_DECL) == 1 and out.count(oot_patches.HEAP_ALLOC_DECL) == 1
-    assert oot_patches.patch_heap_retry(out) == (out, [2, 2]), "a second run changed the text"
-    other = LIFTED.replace("0x80456910ULL", "0x80456914ULL").replace("0x80456da4ULL", "0x80456da8ULL") \
-                  .replace("0x80456f1cULL", "0x80456f20ULL").replace("0x80457098ULL", "0x8045709cULL")
-    assert oot_patches.patch_heap_retry(other) == (other, [0, 0]), "another version's text was edited"
-    import inspect
-    assert "patch_heap_retry(out) if protect_hearts else" in inspect.getsource(oot_patches.patch_file), \
-        "the edits are made on builds other than the supported one"
-    print("PASS: nx2/oot_patches.py: the four places edited once (f_80522050's other callers left), a second run changes "
-          "nothing, other text is left alone, the supported build only")
+    gone("804566e0", "80522050", "hos_oot_gpu_alloc", "hos_oot_heap_")
+    sites = [site(name, "f_804566e0", "replace", offset) for name, offset, _, _ in SITES]
+    functions, hooked_names, patched_names = [], [], []
+    for x, (name, offset, call, old) in zip(sites, SITES):
+        lr = 0x804566e0 + offset + 4
+        lifted = call % lr
+        hook = hooks.call_replaced(hooks.line(x), 0x804566e0 + offset, 0x80522050 if call == GPU_CALL else None) + "\n" + lifted.rstrip("\n") + "\n" + hooks.REPLACE_END
+        ident = x.ident
+        functions.append("static void new_%s(Ctx *c) {\n%s\n}\nstatic void old_%s(Ctx *c) {\n%s\n}\n"
+                         % (ident, hook, ident, old % ((lr,) if call == GPU_CALL else (lr, lr))))
+        hooked_names.append("new_" + ident)
+        patched_names.append("old_" + ident)
+    side = (SIDE.replace("@CALLBACKS@", callback("int hos_site_gpu_alloc(") + "\n" + callback("int hos_site_heap_alloc(") + "\n"
+                         + "".join(slot(x) for x in sites))
+            .replace("@FUNCTIONS@", "".join(functions)).replace("@HOOKED@", ", ".join(hooked_names))
+            .replace("@PATCHED@", ", ".join(patched_names)))
+    cc = shutil.which(a.cc) or shutil.which("gcc") or shutil.which("clang")
+    if cc:
+        with tempfile.TemporaryDirectory(prefix="heap-retry-sites-") as tmp:
+            c, exe = Path(tmp) / "side.c", Path(tmp) / "side.exe"
+            c.write_text(side, encoding="utf-8")
+            subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(c), "-o", str(exe)], check=True)
+            r = subprocess.run([str(exe)], capture_output=True, text=True)
+            if r.returncode:
+                raise SystemExit("FAIL: the sites and the text patch differ:\n" + r.stdout + r.stderr)
+        print("PASS: the four calls through their sites, as through the text patch: the same calls, arguments and registers")
 
     cc = shutil.which(a.cc) or shutil.which("gcc") or shutil.which("clang")
     if not cc:
@@ -285,6 +378,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="heap-retry-") as tmp:
         tmp = Path(tmp)
         (tmp / "hos.h").write_text(HOS_H, encoding="utf-8")
+        (tmp / "game").mkdir()
+        (tmp / "game" / "game.h").write_text(GAME_H, encoding="utf-8")
         (tmp / "fixture.c").write_text(FIXTURE, encoding="utf-8")
         (tmp / "oot_heap_retry.c").write_text((ROOT / "host" / "oot_heap_retry.c").read_text(encoding="utf-8"),
                                               encoding="utf-8")

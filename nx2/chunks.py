@@ -210,8 +210,12 @@ def parallel_emit(emit, order, texts, counters, jobs, run=2000):
 
 
 # What the emit reads of the lifter besides the bodies of the functions it emits (a64_lift.Lifter.emit_function and the
-# methods it calls): sent once to each new process
-EMIT_TABLES = ("entries", "plt", "jt", "devirt", "after", "no_local", "setjmp_owner", "comments", "names", "entry_hooks")
+# methods it calls): sent once to each new process. (site_*: nx2/hooks.py's sites at a function's entry and return, before an
+# instruction, in place of one, at a conditional branch and around its test, a jump, and the functions a jump keeps their flag
+# stores in; a jump's target is made a label in the bodies themselves)
+EMIT_TABLES = ("entries", "plt", "jt", "devirt", "after", "no_local", "setjmp_owner", "comments", "names", "entry_hooks",
+               "site_entry", "site_return", "site_before", "site_replace", "site_branch", "site_allow", "site_jump",
+               "site_keep_flags")
 _view = None   # (a new process's view: a lifter with the tables only, and its counters)
 
 

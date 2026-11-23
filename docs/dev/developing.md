@@ -219,6 +219,10 @@ Slow checks that need your dump (`work/dump.txt` from `nx2/dump.py --set`):
 | `python -I nx2/census.py --nx2` | The instruction census per module |
 | `python -I nx2/lower_test.py <folder>` | Shader programs that failed to translate (from `RX_VK_DUMP_FAILED`) |
 
+The parity gates 3 to 5 (behaviour, saves, nothing started), which a refactor of how Longshot changes the game's code
+must pass, need two games: `python -I scripts/parity_gates.py ab --a main=<game> --b branch=<game>`
+([parity gates](reference/parity-gates.md)). Linux; every run through the job queue.
+
 ### Write a check
 
 A fix comes with a game-free test that fails on `main` for the bug's reason ([standards](standards.md#fixes-and-checks);

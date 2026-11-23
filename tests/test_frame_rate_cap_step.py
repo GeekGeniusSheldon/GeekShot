@@ -1,18 +1,18 @@
 """A Frame rate cap above 60 steps the game by the frames' own time, so the game is not sped up.
 
 The engine's rate is a whole number of display intervals, 60 at most, and it puts 60 back over a higher one: with only the
-rate raised, every frame above 60 fps still stepped 1/60 s. nx2/oot_patches.py puts the host's measured frame time
-(hos_frame_seconds_bits) at the engine's two step divides, and host/nn_vi.c realtime_step publishes it while the cap is above
-60 and the hook is in the build; Uncapped (frame_rate_cap=6) is a cap of 1000, whose frames step by their own time down to
+rate raised, every frame above 60 fps still stepped 1/60 s. The engine's two step divides are hook sites with inline data
+rules (frame.stepDivide, frame.globalStepDivide: host/game/sites.toml, nx2/hooks.py's mul_f32), which put base * the
+host's measured frame time (hos_frame_seconds_bits, sites.def's frame.seconds) in place of the quotient, and
+host/nn_vi.c realtime_step publishes it while the cap is above 60 and the hook is in the build (frame.stepProbe's note_u64
+sets hos_step_probe); Uncapped (frame_rate_cap=6) is a cap of 1000, whose frames step by their own time down to
 1 ms, so the game keeps real time past 240 fps. The row applies in play (HOS_OPT_FPS_CAP): a cap brought down gives the game
-back its own limiter, rate and step. At a cap of 60 the bits stay 0 and the lifted code runs as shipped; a game version whose
-code differs keeps its own code and the build goes on with a warning.
+back its own limiter, rate and step. At a cap of 60 the bits stay 0 and the lifted code runs as shipped. The rule's C, as nx2/hooks.py emits it, runs here after a divide
+as the lift writes it, and against the text patch it replaced (kept below as main had it).
 
 python -I -B tests/test_frame_rate_cap_step.py [--cc gcc]
 """
 import argparse
-import contextlib
-import io
 import os
 import re
 import subprocess
@@ -27,19 +27,16 @@ RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "nx2"))
-import oot_patches  # noqa: E402
+import hooks  # noqa: E402
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
 
-# (the shape of the two lifted functions: a float divide whose result goes to v8 in the frame's step and to v0 in the global one)
-DIVIDE = ("    {uint64_t _a=0,_b=0,_z,_v;memcpy(&_a,c->vreg[1],4);memcpy(&_b,c->vreg[0],4);_z=(_a^_b)&0x80000000ULL;\n"
-          "    (void)_z;\n" + oot_patches.STEP_OLD + "\n")
-LIFTED = ('#include "a64.h"\n'
-          "void f_80706be0(Ctx *__restrict A64_NOESC c) {\n" + DIVIDE % 8 + "}\n"
-          "void f_80706f00(Ctx *__restrict A64_NOESC c) {\n" + DIVIDE % 3 + "}\n"
-          "void f_83b6ea90(Ctx *__restrict A64_NOESC c) {\n" + DIVIDE % 0 + "}\n"
-          "void f_83b6eb30(Ctx *__restrict A64_NOESC c) {\n}\n")
+BUILD = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
+# (the text patch's divide on main: the quotient, then base * the frame's seconds in its place while the host gives them)
+OLD_HOOK = ("    _v=a64_fpx_div32_div32(c,_a,_b);\n"
+            "    { const uint32_t _hs = hos_frame_seconds_bits; if (_hs) { float _base, _secs; uint32_t _w; memcpy(&_base,&_a,4); "
+            "memcpy(&_secs,&_hs,4); _base *= _secs; memcpy(&_w,&_base,4); _v = _w; } }\n")
 
 
 def block(source, marker):
@@ -98,12 +95,28 @@ static uint64_t a64_fpx_div32_div32(void *c, uint64_t a, uint64_t b) {
     (void)c; memcpy(&x, &a, 4); memcpy(&y, &b, 4); x /= y; memcpy(&w, &x, 4);
     return w;
 }
-/* (the lifted divide with the hook: base / nominal, or base * the frame's seconds) */
+/* (the lifted divide, fdiv s8, s1, s0, then the site's rule as nx2/hooks.py emits it: base / nominal, or base * the frame's
+   seconds; and the text patch's divide on main, which must give the same) */
 static float lifted_step(float base, float nominal) {
-    void *c = 0; uint64_t _a = 0, _b = 0, _v; float r;
-    memcpy(&_a, &base, 4); memcpy(&_b, &nominal, 4);
+    struct { uint64_t x[32]; uint64_t vreg[32][2]; } ctx, *c = &ctx;
+    float r, was;
+    memset(&ctx, 0, sizeof ctx);
+    memcpy(&c->vreg[1][0], &base, 4), memcpy(&c->vreg[0][0], &nominal, 4);
+    {
+        uint64_t _a = 0, _b = 0, _v;
+        memcpy(&_a, c->vreg[1], 4); memcpy(&_b, c->vreg[0], 4);
+        _v = a64_fpx_div32_div32(c, _a, _b);
+        c->vreg[8][0] = _v, c->vreg[8][1] = 0;
+    }
 @HOOK@
-    memcpy(&r, &_v, 4);
+    memcpy(&r, &c->vreg[8][0], 4);
+    {
+        uint64_t _a = 0, _b = 0, _v;
+        memcpy(&_a, &base, 4); memcpy(&_b, &nominal, 4);
+@OLD@
+        memcpy(&was, &_v, 4);
+    }
+    CHECK(memcmp(&r, &was, 4) == 0 && c->vreg[8][1] == 0);   /* (the rule and the text patch: the same bits) */
     return r;
 }
 static float frames(int n, double seconds) {   /* (n presents that far apart: the seconds the hook is given, 0 when off) */
@@ -214,48 +227,28 @@ def main():
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
 
-    out, n = oot_patches.patch_frame_seconds(LIFTED)
-    check(n == 2 and out.count("hos_frame_seconds_bits; if (_hs)") == 2, "the hook is not at both step divides once")
-    check(out.count("hos_step_probe = c->x[19];") == 1, "the frame's step does not tell the host the hook is there")
-    check(out.startswith('#include "a64.h"\n' + oot_patches.STEP_DECL), "the lifted file does not declare the host's values")
-    other = out[out.index("void f_80706f00"):out.index("void f_83b6ea90")]
-    check("hos_" not in other, "a function between the two was patched")
-    hook = oot_patches.STEP_HOOK.split("\n")[1] + "\n"
-    back = out.replace(oot_patches.STEP_DECL, "", 1).replace("\n    hos_step_probe = c->x[19];", "").replace(hook, "")
-    check(back == LIFTED, "more than the hook changed")
-    check(oot_patches.unpatch_frame_seconds(out) == LIFTED, "taking the hook out does not give the lift's text back")
-    altered = out.replace("a64_vset64(c->vreg[8],_v);}", "a64_vset64(c->vreg[9],_v);}")   # (a hook this version does not know)
-    kept = oot_patches.unpatch_frame_seconds(altered)
-    check(kept.count(oot_patches.STEP_MARK) == 1 and oot_patches.STEP_DECL in kept, "a hook left in the file lost its declarations")
-    check(oot_patches.patch_frame_seconds(out) == (out, 0), "a second run changed a patched file")
-    one, n1 = oot_patches.patch_frame_seconds(LIFTED[:LIFTED.index("void f_83b6ea90")])   # (the other site in another chunk)
-    check(n1 == 1 and one.count("hos_frame_seconds_bits; if (_hs)") == 1, "one site in a file is not patched")
-    twice = LIFTED.replace("}\nvoid f_83b6eb30", DIVIDE % 0 + "}\nvoid f_83b6eb30")   # (another game version: two divides)
-    check(oot_patches.patch_frame_seconds(twice)[1] == 1 and "void f_83b6ea90" in twice, "a different function was patched")
-    with tempfile.TemporaryDirectory(prefix="cap-step-") as tmp:
-        missing = LIFTED.replace("f_80706be0", "f_80706be4")
-        (Path(tmp) / "code_000.c").write_text(missing, encoding="utf-8", newline="")
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            oot_patches.apply(tmp)
-        check("WARNING: the frame's time was found at 1 of 2 step divides, none patched" in log.getvalue(),
-              "no warning for a missing divide")
-        check((Path(tmp) / "code_000.c").read_text(encoding="utf-8") == missing, "one divide alone was left patched")
-        # (the two divides in two files, as in the game: both made. Then one file lifted again with other code and a second run,
-        # which must not leave the first file's hook on its own)
-        two = LIFTED.index("void f_83b6ea90")
-        files = [Path(tmp) / "code_000.c", Path(tmp) / "code_001.c"]
-        files[0].write_text(LIFTED[:two], encoding="utf-8", newline="")
-        files[1].write_text('#include "a64.h"\n' + LIFTED[two:], encoding="utf-8", newline="")
-        with contextlib.redirect_stdout(io.StringIO()):
-            oot_patches.apply(tmp)
-        check([f.read_text(encoding="utf-8").count(oot_patches.STEP_MARK) for f in files] == [1, 1], "apply did not patch both divides")
-        files[1].write_text('#include "a64.h"\n' + LIFTED[two:].replace("vreg[0],_v);}", "vreg[2],_v);}"), encoding="utf-8", newline="")
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            oot_patches.apply(tmp)
-        check("none patched" in log.getvalue() and files[0].read_text(encoding="utf-8") == LIFTED[:two],
-              "a second run left one divide's hook from the first")
+    sites = {x.name: x for x in hooks.load(BUILD)}
+    values = hooks.host_values()
+    for name, function, offset, out_reg in (("frame.stepDivide", "f_80706be0", 0xe4, "s8"),
+                                            ("frame.globalStepDivide", "f_83b6ea90", 0x68, "s0")):
+        x = sites.get(name)
+        check(x is not None and (x.function, x.at, x.offset, x.rule, x.value) == (function, "after", offset, "mul_f32", "frame.seconds"),
+              "%s is not the frame's seconds after %s's divide" % (name, function))
+        check(set(x.args) == {out_reg + ":f32:out", "s1:f32:in"}, "%s does not put base * seconds in the divide's result" % name)
+        check(x.signature[1][0] & 0xffe0fc00 == 0x1e201800 or x.signature[0][0] & 0xffe0fc00 == 0x1e201800,
+              "%s's signature does not hold its divide" % name)
+    probe = sites.get("frame.stepProbe")
+    check(probe is not None and (probe.function, probe.at, probe.offset, probe.rule, probe.value) ==
+          ("f_80706be0", "after", 0xe4, "note_u64", "frame.stepObject") and "x19:ptr:what" in probe.args,
+          "the frame's step does not tell the host the hook is there")
+    check(values.get("frame.seconds", (None, None, None))[1:] == ("uint32_t", "hos_frame_seconds_bits") and
+          values.get("frame.stepObject", (None, None, None))[1:] == ("uint64_t", "hos_step_probe"),
+          "host/game/sites.def does not give the rules host/nn_vi.c's values")
+    rule = hooks.line(sites["frame.stepDivide"], values)
+    check("hos_site_" not in rule and "hos_frame_seconds_bits" in rule, "the step's rule is not inline, or reads another value")
+    old = (ROOT / "nx2" / "oot_patches.py").read_text(encoding="utf-8")
+    check("void f_80706be0" not in old and "void f_83b6ea90" not in old and "hos_frame_seconds_bits; if" not in old,
+          "nx2/oot_patches.py still edits a step divide")
 
     # (the menu's row: Uncapped is its 6, after the six caps, so a saved 0 to 5 means what it did)
     menu = menu_text()   # (vk_menu.cpp and its modules' rows, #1633)
@@ -272,8 +265,7 @@ def main():
                      [block(vi, m) for m in ("int hos_vi_native_interval(", "static int realtime_rate(", "static void realtime_step(")])
     # (the option ids realtime_step names: vk_api.h's HOS_OPT_* enums)
     opts = "\n".join(re.findall(r"enum \{ HOS_OPT_[^}]*\};", (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")))
-    fixture = FIXTURE.replace("@OPTS@", opts).replace("@HOST@", host).replace(
-        "@HOOK@", "\n".join(oot_patches.STEP_HOOK.split("\n")[:2]))
+    fixture = FIXTURE.replace("@OPTS@", opts).replace("@HOST@", host).replace("@HOOK@", rule).replace("@OLD@", OLD_HOOK)
     with tempfile.TemporaryDirectory(prefix="cap-step-") as tmp:
         c = Path(tmp) / "fixture.c"
         exe = Path(tmp) / "fixture.exe"
