@@ -239,7 +239,7 @@ fn at_u64(b: &[u8], at: usize) -> Option<usize> {
 }
 
 /// Where a program's image ends in its file: past every byte its headers name (a 64-bit ELF's segments, sections and
-/// section headers; a PE's headers, sections and COFF symbols). What lies after is carried data (a PE's overlay). None
+/// section headers; a PE's headers, sections and COFF symbols, to its FileAlignment). What lies after is carried data (a PE's overlay). None
 /// for a file that is neither, or whose headers can't be read.
 pub fn image_end(file: &[u8]) -> Option<usize> {
     if file.starts_with(b"\x7fELF") {
@@ -289,6 +289,11 @@ pub fn image_end(file: &[u8]) -> Option<usize> {
         if symbols > 0 {
             let strings = symbols.checked_add(count.checked_mul(18)?)?;
             end = end.max(strings.checked_add(at_u32(file, strings)?)?);
+        }
+        // (lld pads the file to FileAlignment after the string table: that padding is the image's too)
+        let align = at_u32(file, coff + 20 + 36)?;
+        if align.is_power_of_two() {
+            end = end.checked_next_multiple_of(align)?;
         }
         return Some(end);
     }
@@ -1439,5 +1444,29 @@ mod tests {
         let file = attach(&f, &a_pack()).unwrap();
         assert_eq!(carried_in(&file).unwrap().unwrap().0.start, 0x400);
         assert!(carried_in(&file[..file.len() - 3]).is_err());
+    }
+
+    #[test]
+    fn a_pe_program_s_padding_after_its_symbols_is_its_image() {
+        // (as lld links the builder: one section of 0x200 bytes at 0x200, 2 COFF symbols at 0x400 and a string table
+        // of 6 bytes after them, the file padded to its FileAlignment of 0x200)
+        let mut f = vec![0u8; 0x600];
+        f[..2].copy_from_slice(b"MZ");
+        f[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        f[0x80..0x84].copy_from_slice(b"PE\0\0");
+        f[0x86..0x88].copy_from_slice(&1u16.to_le_bytes()); // (sections)
+        f[0x8C..0x90].copy_from_slice(&0x400u32.to_le_bytes()); // (the symbols)
+        f[0x90..0x94].copy_from_slice(&2u32.to_le_bytes()); // (how many)
+        f[0x94..0x96].copy_from_slice(&0xF0u16.to_le_bytes()); // (the optional header's size)
+        f[0x98 + 36..0x98 + 40].copy_from_slice(&0x200u32.to_le_bytes()); // (FileAlignment)
+        f[0x98 + 60..0x98 + 64].copy_from_slice(&0x200u32.to_le_bytes()); // (SizeOfHeaders)
+        let s = 0x98 + 0xF0;
+        f[s + 16..s + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        f[s + 20..s + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        f[0x424..0x428].copy_from_slice(&6u32.to_le_bytes()); // (the string table's size, after 2 * 18 bytes)
+        assert_eq!(image_end(&f), Some(0x600), "the padding past the string table is the image's");
+        let file = attach(&f, &a_pack()).unwrap();
+        assert_eq!(carried_in(&file).unwrap().unwrap().0.start, 0x600);
+        assert_eq!(carried_in(&f).unwrap(), None, "the program alone carries no pack");
     }
 }
