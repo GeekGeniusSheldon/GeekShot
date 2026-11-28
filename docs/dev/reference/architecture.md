@@ -164,7 +164,9 @@ it was. What the game writes at run time goes in two subfolders, which the host 
   translator on this driver sharing it; `vk_paths.h` `cache_path`), and its `cache/` holds only what the build put
   there. Deleting the driver faults file sends the programs that crashed the driver's compiler to it again, and
   deleting the state list loses the pipelines this PC's play recorded.
-- `logs/`: logs and traces.
+- `logs/`: logs and traces. In a folder the builder organized (its image in `data/image.bin`), it is
+  `diagnostics/logs/`, beside the crash records' `diagnostics/bug-reports/`; the host makes `diagnostics/` again when
+  it is missing.
 
 The programs' SPIR-V is not in `longshot_programs.bin` but in the player's **shader store** (`gpu/vk/spirv_pack.h`):
 `%LOCALAPPDATA%\Longshot\shaders` on Windows, `$XDG_CACHE_HOME/longshot/shaders` (else `~/.cache/longshot/shaders`) on

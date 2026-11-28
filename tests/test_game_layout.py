@@ -1,5 +1,5 @@
-"""The game folder's cache/ and logs/ (game/game_layout.c), on Linux with the POSIX shim: a game folder a build from before left
-its caches and logs in, loose beside the game, started once. No game: authored placeholder files only.
+"""The game folder's cache/ and logs/ (game/game_layout.c), on Linux with the POSIX shim and on Windows: a game folder a build
+from before left its caches and logs in, loose beside the game, started once. No game: authored placeholder files only.
 
 - cache/, cache/prompts and logs/ are made;
 - the logs go into logs/, the shader and pipeline caches into cache/, the Vulkan pipeline cache renamed from mkw_vk_pipelines* to
@@ -8,9 +8,11 @@ its caches and logs in, loose beside the game, started once. No game: authored p
 - the button prompts an older build made in prompts/ are deleted (made again in cache/prompts); the build's own prompts stay;
 - the build's files, the settings and the saves stay where they are;
 - a file already in cache/ or logs/ is never written over: the loose one stays, and the log says so;
-- a second start changes nothing; the game in bin/ beside image.bin finds the folder above it.
+- a second start changes nothing; the game in bin/ beside image.bin finds the folder above it;
+- a folder the builder organized (data/image.bin) with no diagnostics/ (a runtime copied without it, or one the player
+  deleted): diagnostics/ and its logs/ are made and the loose log goes there, the game beside the folder or in its bin/.
 
-python -I -B tests/test_game_layout.py [--cc gcc]
+python -I -B tests/test_game_layout.py [--cc gcc] [--cargo cargo] [--windres windres]
 """
 import argparse
 import os
@@ -19,9 +21,9 @@ import shutil
 import subprocess
 import tempfile
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
-RUN_ALL_SKIP = {"windows": "builds game/game_layout.c with the Linux POSIX shim"}
+RUN_ALL_ARGS = {"linux": ["--cc", "gcc"], "windows": ["--cc", "gcc", "--cargo", "{cargo}", "--windres", "{windres}"]}
 ROOT = Path(__file__).resolve().parents[1]
+EXE = "longshot.exe" if os.name == "nt" else "longshot"
 
 MAIN = r'''
 #include <stdarg.h>
@@ -57,7 +59,7 @@ def game_folder(root, built, in_bin=False):
         (root / name).write_text(name)
     where = root / "bin" if in_bin else root
     where.mkdir(exist_ok=True)
-    exe = where / "longshot"
+    exe = where / EXE
     shutil.copy2(built, exe)
     return exe
 
@@ -65,6 +67,7 @@ def game_folder(root, built, in_bin=False):
 def check(game, out):
     for d in ("cache", "cache/prompts", "logs"):
         assert (game / d).is_dir(), d
+    assert not (game / "diagnostics").exists()   # (a folder the builder did not organize: its logs/ stays where it was)
     for name in LOGS:
         assert (game / "logs" / name).read_text() == name and not (game / name).exists(), name
     for name in CACHES:
@@ -84,25 +87,42 @@ def check(game, out):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc", default="gcc")
+    p.add_argument("--cargo", default="cargo", help="for the game's manifest on Windows")
+    p.add_argument("--windres", default="windres", help="Windows resource compiler")
     a = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="longshot-game-layout-") as tmp:
         tmp = Path(tmp)
         (tmp / "main.c").write_text(MAIN)
-        built = tmp / "layout"
+        built = tmp / EXE
         # (host/game_host.h's part game_layout.c uses, the game folder's paths: the whole of it needs the lift's runtime)
         (tmp / "game_host.h").write_text('#include "hos_paths.h"\n')
-        inc = ["-std=gnu11", "-I", str(tmp), "-I", str(ROOT / "host" / "posix"), "-I", str(ROOT / "host"), "-I", str(ROOT / "game")]
+        # (Linux: host/posix's windows.h and its shim; Windows: Win32 itself)
+        posix = [] if os.name == "nt" else ["-I", str(ROOT / "host" / "posix")]
+        inc = ["-std=gnu11", "-I", str(tmp), *posix, "-I", str(ROOT / "host"), "-I", str(ROOT / "game")]
         layout_o = tmp / "game_layout.o"   # (no warning in it; the shim is built as the game builds it)
         subprocess.run([a.cc, *inc, "-Wall", "-Wextra", "-Werror", "-c", str(ROOT / "game" / "game_layout.c"), "-o", str(layout_o)],
                        check=True)
-        subprocess.run([a.cc, *inc, str(layout_o), str(ROOT / "host" / "posix" / "win32_posix.c"), str(tmp / "main.c"),
-                        "-o", str(built), "-lpthread", "-ldl"], check=True)
+        shim = [] if os.name == "nt" else [str(ROOT / "host" / "posix" / "win32_posix.c")]
+        libs = [] if os.name == "nt" else ["-lpthread", "-ldl"]
+        resources = []
+        if os.name == "nt":
+            res = tmp / "longshot_manifest.res"
+            obj = tmp / "longshot_manifest.o"
+            subprocess.run([a.cargo, "run", "-q", "-p", "build-compile", "--example", "manifest_res", "--", str(res)],
+                           cwd=ROOT / "builder", check=True, timeout=1800)
+            subprocess.run([a.windres, "-J", "res", "-O", "coff", "-i", str(res), "-o", str(obj)], check=True)
+            resources = [str(obj)]
+        subprocess.run([a.cc, *inc, str(layout_o), *shim, str(tmp / "main.c"), *resources, "-o", str(built), *libs], check=True)
+
+        # The executable's path must exercise UTF-8 even when the system's ANSI code page is not UTF-8.
+        fixtures = tmp / "ゲーム Zélda 🎮"
+        fixtures.mkdir()
 
         def run(exe):
-            return subprocess.run([str(exe)], cwd=tmp, check=True, capture_output=True, text=True, timeout=60).stdout
+            return subprocess.run([str(exe)], cwd=tmp, check=True, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
 
         # a game folder from before: moved, renamed, deleted, kept, as the docstring says; a second start changes nothing
-        game = tmp / "a" / "game"
+        game = fixtures / "a" / "game"
         exe = game_folder(game, built)
         check(game, run(exe))
         out = run(exe)
@@ -110,7 +130,7 @@ def main():
         check(game, "%d logs and shader caches moved" % (len(LOGS) + len(CACHES) + len(RENAMED)))
 
         # a file already in cache/ or logs/ is never written over: the loose one stays, and the log names it
-        game = tmp / "b" / "game"
+        game = fixtures / "b" / "game"
         exe = game_folder(game, built)
         (game / "cache").mkdir()
         (game / "cache" / "longshot_programs.bin").write_text("newer")
@@ -121,15 +141,37 @@ def main():
         assert (game / "longshot_programs.bin").read_text() == "longshot_programs.bin"
         assert (game / "logs" / "longshot_log.txt").read_text() == "newer log"
         assert "2 files stayed where they were" in out, out
+        assert not (game / "diagnostics").exists()
 
         # the game in bin/ beside image.bin: the folder above bin/ is the game folder, nothing goes into bin/
-        game = tmp / "c" / "game"
+        game = fixtures / "c" / "game"
         exe = game_folder(game, built, in_bin=True)
         check(game, run(exe))
         assert not (game / "bin" / "cache").exists() and not (game / "bin" / "logs").exists()
+
+        # a folder the builder organized (data/image.bin) with no diagnostics/: the builder makes it on every build
+        # (builder/crates/build-driver/src/build.rs), a runtime copied without it or a player's delete does not. Its logs/
+        # is diagnostics/logs/, and the folder above it is made first: the log goes there, never beside the game
+        for in_bin in (False, True):
+            game = fixtures / ("d-bin" if in_bin else "d") / "game"
+            (game / "data").mkdir(parents=True)
+            (game / "data" / "image.bin").write_text("image.bin")
+            (game / "longshot_log.txt").write_text("longshot_log.txt")
+            where = game / "bin" if in_bin else game
+            where.mkdir(exist_ok=True)
+            shutil.copy2(built, where / EXE)
+            out = run(where / EXE)
+            made = sorted(str(f.relative_to(game)) for f in game.rglob("*"))
+            assert (game / "diagnostics" / "logs").is_dir(), "no diagnostics/logs/ made: %s" % made
+            assert (game / "diagnostics" / "logs" / "longshot_log.txt").read_text() == "longshot_log.txt", made
+            assert not (game / "longshot_log.txt").exists() and not (game / "logs").exists(), made
+            assert (game / "cache").is_dir() and (game / "cache" / "prompts").is_dir(), made
+            assert not (game / "bin" / "diagnostics").exists() and not (game / "bin" / "cache").exists(), made
+            assert "1 logs and shader caches moved" in out and "stayed" not in out, out
     print("PASS: cache/ and logs/ made; the logs and shader caches a build from before left loose moved into them (the Vulkan "
           "pipeline cache renamed longshot_vk_pipelines*, its cut-short writes and the old prompts deleted); the build's files, "
-          "settings and saves stay; nothing written over; once only; the folder above bin/")
+          "settings and saves stay; nothing written over; once only; the folder above bin/; an organized folder's "
+          "diagnostics/logs/ made with no diagnostics/ there")
 
 
 if __name__ == "__main__":

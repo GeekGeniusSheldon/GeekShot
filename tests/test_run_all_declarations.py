@@ -21,7 +21,7 @@ run_all = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run_all)
 
 TOOLS = {"cc": None, "cxx": None, "clang": None, "vulkan_headers": None, "spirv_headers": None, "spirv_val": None, "glslang": None,
-         "dav1d": None, "cargo": None, "llvm_mc": None, "cmake": None}
+         "dav1d": None, "cargo": None, "windres": None, "llvm_mc": None, "cmake": None}
 
 
 class Reader(unittest.TestCase):
@@ -71,6 +71,22 @@ class Reader(unittest.TestCase):
     def test_annotated_and_concatenated(self):
         d = self.read('RUN_ALL_SKIP: dict = {"windows": "a long reason"\n                               " in two parts"}\n')
         self.assertEqual(d["skip"], {"windows": "a long reason in two parts"})
+
+    def test_os_specific_args(self):
+        source = 'RUN_ALL_ARGS = {"linux": ["--cc", "gcc"], "windows": ["--cargo", "{cargo}"]}\n'
+        with mock.patch.object(run_all, "OS", "linux"):
+            d = self.read(source)
+            self.assertEqual(d["args"], ["--cc", "gcc"])
+            _, missing = run_all.python_check("tests/test_game_layout.py", d, TOOLS, 10)
+            self.assertNotIn("cargo", missing)
+        with mock.patch.object(run_all, "OS", "windows"):
+            d = self.read(source)
+            self.assertEqual(d["args"], ["--cargo", "{cargo}"])
+            _, missing = run_all.python_check("tests/test_game_layout.py", d, TOOLS, 10)
+            self.assertEqual(missing, ["cargo"])
+        self.bad('RUN_ALL_ARGS = {"win32": []}\n', "unknown OS")
+        self.bad('RUN_ALL_ARGS = {"windows": "cargo"}\n', "dict of OS -> list of strings")
+        self.bad('RUN_ALL_ARGS = {"windows": ["{unknown}"]}\n', "unknown placeholder")
 
     def test_syntax_error_declares_nothing(self):
         # (the runner does not stop for it: the check fails, with why, on every OS)
@@ -130,6 +146,25 @@ class Reader(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
+    def test_game_layout_windows_windres_preflight(self):
+        path = str(ROOT / "tests" / "test_game_layout.py")
+        tools = dict(TOOLS, cargo="cargo-path")
+        with mock.patch.object(run_all, "which", return_value="gcc-path"):
+            with mock.patch.object(run_all, "OS", "linux"):
+                decl = run_all.read_declarations(path, "tests/test_game_layout.py", tools)
+                _, missing = run_all.python_check("tests/test_game_layout.py", decl, tools, 10)
+                self.assertEqual(missing, [])
+            with mock.patch.object(run_all, "OS", "windows"):
+                decl = run_all.read_declarations(path, "tests/test_game_layout.py", tools)
+                _, missing = run_all.python_check("tests/test_game_layout.py", decl, tools, 10)
+                self.assertEqual(missing, ["windres"])
+                with mock.patch.object(run_all, "run_check") as run:
+                    check, missing = run_all.python_check("tests/test_game_layout.py", decl,
+                                                          dict(tools, windres="windres-path"), 10)
+                    self.assertEqual(missing, [])
+                    check()
+                    self.assertEqual(run.call_args.args[0][-2:], ["--windres", "windres-path"])
+
     @unittest.skipIf(sys.platform == "win32", "POSIX shell quoting")
     def test_invalid_cc_is_a_preflight_result(self):
         decl = {"args": ["--cc", "{cc}"], "modules": []}

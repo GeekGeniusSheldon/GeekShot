@@ -3,7 +3,8 @@
      play files, the prepare's record, the driver's faults) and the button prompts made from the player's controls (cache/prompts,
      host/prompts.c). Made for this build and this GPU, several GB: its name says it can be deleted, and the next start makes it
      again;
-   - logs/: longshot_log.txt and the runs before it, and the other logs and traces a run writes.
+   - logs/: longshot_log.txt and the runs before it, and the other logs and traces a run writes; diagnostics/logs/ in a folder
+     the builder organized (data/image.bin), diagnostics/ made first.
    Both are made at the start, before anything writes there; the renderer finds them by gpu/vk/vk_paths.h's cache_path and
    log_path. What a build from before left loose beside the game is moved into them once: renames in the same folder, never over
    a file already there (one that cannot move stays, and the log says so). The Vulkan pipeline cache is renamed on the way, from
@@ -96,17 +97,23 @@ static void each_old_pcache(const char *game, const char *cache, const char *suf
 void hos_game_layout(void) {
     if (done) return;
     done = 1;
-    char game[HOS_PATH_CAP], cache[HOS_PATH_CAP], logs[HOS_PATH_CAP], prompts[HOS_PATH_CAP];
+    char game[HOS_PATH_CAP], cache[HOS_PATH_CAP], diagnostics[HOS_PATH_CAP], logs[HOS_PATH_CAP], prompts[HOS_PATH_CAP];
     DWORD n = hos_game_path_a(game, HOS_PATH_CAP);
     if (!n || n >= HOS_PATH_CAP) return;
     while (n && game[n - 1] != '\\' && game[n - 1] != '/') n--;
     if (!n) return;
     game[n] = 0;   /* (the game folder, with its separator) */
+    /* (an organized folder's logs/ is in diagnostics/: the builder makes it on every build, but a folder copied without it,
+       or one the player deleted, has none, and logs/ is not made without it; host/hos_crash_record.c's bug-reports/ is in
+       it too) */
+    const int organized = hos_organized_build();
     if (snprintf(cache, sizeof cache, "%scache" SEP_S, game) >= (int)sizeof cache ||
-        snprintf(logs, sizeof logs, "%s%slogs" SEP_S, game, hos_organized_build() ? "diagnostics/" : "") >= (int)sizeof logs ||
+        snprintf(diagnostics, sizeof diagnostics, "%sdiagnostics", game) >= (int)sizeof diagnostics ||
+        snprintf(logs, sizeof logs, "%s%slogs" SEP_S, game, organized ? "diagnostics/" : "") >= (int)sizeof logs ||
         snprintf(prompts, sizeof prompts, "%scache" SEP_S "prompts", game) >= (int)sizeof prompts)
         return;
     CreateDirectoryA(cache, NULL);
+    if (organized) CreateDirectoryA(diagnostics, NULL);
     CreateDirectoryA(logs, NULL);
     CreateDirectoryA(prompts, NULL);
     for (size_t i = 0; i < sizeof to_logs / sizeof *to_logs; i++) move_as(game, to_logs[i], logs, to_logs[i]);
