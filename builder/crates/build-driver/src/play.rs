@@ -264,7 +264,15 @@ impl Profile {
 
 /// `path` as the fast check keys it: canonical when it exists (symbolic links and `..` resolved), else absolute.
 fn stable_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+    if let Ok(p) = std::fs::canonicalize(path) {
+        return p;
+    }
+    // (gone: its folder canonical when that exists, so a copy removed keys as the same path, not another spelling)
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match (abs.parent().and_then(|d| std::fs::canonicalize(d).ok()), abs.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => abs,
+    }
 }
 
 /// The Mod API's stamp of the mods that need a build (code mods) in profile `profile` (its profile.json's mods and its
@@ -613,7 +621,8 @@ pub fn ensure_built(
     let stale = force.or_else(|| rebuild_reason(&current, &folder, p.prepare_shaders, get));
     checked(stale, t.elapsed());
     if let Some(why) = stale {
-        let o = options_for(profile, p, current, folder).map_err(|e| e.to_string())?;
+        let mut o = options_for(profile, p, current, folder).map_err(|e| e.to_string())?;
+        o.shaders_only = why == RebuildReason::Shaders;
         build(&o, why)?;
     }
     Ok(stale)

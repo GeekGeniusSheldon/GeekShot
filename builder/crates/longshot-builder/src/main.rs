@@ -189,6 +189,10 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
     let player = |e: Error| Usage(e.to_string());
     let c = a.command.clone();
     let (cmd, building) = (c.as_str(), c == "build");
+    // (a developer's command without `dev`: said as such before its flags, which a player's command line never takes)
+    if !dev && cmd != "build" && DEV_COMMANDS.contains(&cmd) {
+        return Err(Usage(format!("{cmd} is a developer's command: longshot-builder dev {cmd}")));
+    }
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| Usage(format!("{arg} needs a value")));
         let on_off = |v: String| match v.as_str() {
