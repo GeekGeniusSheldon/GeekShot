@@ -2,10 +2,15 @@
 // The Lens of Truth eye pass (ir_opt/lens_eye_pass.h) on synthetic fragment programs: the game's eye edge, 0.9 - 0.9 (1.26984131 x)^2,
 // takes the picture's shape over 1.4 from the camera bank's projection, and its place in half heights (3.55555558 u - 1.77777779,
 // -1.77777779 on the edge's slope) that shape (16:9 the game's constants again, 2.37 wider, a projection with no sane shape the
-// game's constants); the shapes it must not take are left as they are. The pass's IR is interpreted here.
+// game's constants); the shapes it must not take are left as they are, each for its own reason, and a program that reads the
+// camera bank without the eye's multiply leaves the pass with nothing allocated. The pass's IR is interpreted here.
 // tests/test_lens_eye_pass.py builds and runs it.
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <new>
 #include <stdexcept>
 #include <unordered_map>
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -17,7 +22,18 @@ using namespace Shader;
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 
-enum class Shape { Game, NoEdge, OtherEdge, TwoEyes, Vertex, NoCameraBank };
+// (every allocation counted: the pass on a program with no eye's multiply allocates nothing)
+static std::atomic<size_t> allocations{0};
+void* operator new(std::size_t n) {
+    allocations++;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+// (NoScale: the game's program but its multiply, 1.3 for 16:9 / 1.4: a camera bank program that is not the eye's)
+enum class Shape { Game, NoEdge, OtherEdge, TwoEyes, Vertex, NoCameraBank, NoScale };
 
 struct Built {
     ObjectPool<IR::Inst> insts{256};
@@ -43,7 +59,7 @@ void build(Built& b, Shape shape) {
     const IR::F32 x = ir.GetAttribute(IR::Attribute::Generic0X);
     const IR::F32 y = ir.GetAttribute(IR::Attribute::Generic0Y);
     const auto eye = [&](IR::F32 at) {
-        const IR::F32 scaled = ir.FPMul(at, ir.Imm32(1.26984131f));
+        const IR::F32 scaled = ir.FPMul(at, ir.Imm32(shape == Shape::NoScale ? 1.3f : 1.26984131f));
         b.scale = scaled.InstRecursive();
         const IR::F32 square = ir.FPMul(scaled, scaled);
         const float k = shape == Shape::OtherEdge ? 0.8f : 0.9f;
@@ -212,12 +228,20 @@ int main() {
             CHECK(float(e(IR::Value{b.across})) == std::fma(1.0f, 3.55555558f, -1.77777779f));
         }
     }
-    for (const Shape shape : {Shape::NoEdge, Shape::OtherEdge, Shape::TwoEyes, Shape::Vertex, Shape::NoCameraBank}) {
+    for (const auto& [shape, reason] : {std::pair{Shape::NoEdge, "no eye"}, std::pair{Shape::OtherEdge, "no eye"},
+                                        std::pair{Shape::TwoEyes, "two eyes"}, std::pair{Shape::Vertex, "not a fragment program"},
+                                        std::pair{Shape::NoCameraBank, "no camera bank"}, std::pair{Shape::NoScale, "no eye"}}) {
         Built b;
         build(b, shape);
         const size_t before = b.program.blocks.front()->Instructions().size();
+        const size_t allocated = allocations.load();
         const char* why = Optimization::LensEyePass(b.program);
-        CHECK(why != nullptr);
+        const size_t made = allocations.load() - allocated;
+        if (!why || std::strcmp(why, reason)) std::fprintf(stderr, "shape %d: %s, not %s\n", int(shape), why ? why : "made", reason);
+        CHECK(why && !std::strcmp(why, reason));
+        // (no eye's multiply: a look at each instruction and out, no uses mapped)
+        if (shape == Shape::NoScale && made) std::fprintf(stderr, "no eye's multiply: %zu allocations, not 0\n", made);
+        if (shape == Shape::NoScale) CHECK(made == 0);
         CHECK(b.program.blocks.front()->Instructions().size() == before);
         CHECK(b.scale->Arg(1).IsImmediate());
         CHECK(b.across->Arg(1).IsImmediate() && b.across->Arg(2).IsImmediate());

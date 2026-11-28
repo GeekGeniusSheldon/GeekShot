@@ -65,16 +65,20 @@ inline const char* LensEyePass(IR::Program& program) {
     using namespace lens_eye_detail;
     if (program.stage != Stage::Fragment) return "not a fragment program";
     if (!((program.info.constant_buffer_mask >> kCameraBank) & 1)) return "no camera bank";
-    std::unordered_map<const IR::Inst*, std::vector<IR::Inst*>> users;
+    // (its scale first, a multiply by 16:9 / 1.4: every fragment program that reads the camera bank comes here as it is
+    // translated, and one without that multiply leaves after a look at each instruction, nothing made. The uses are mapped
+    // only for a program that has one)
     std::vector<IR::Inst*> scales;
-    for (IR::Block* block : program.blocks) {
-        for (IR::Inst& inst : block->Instructions()) {
-            for (size_t i = 0; i < inst.NumArgs(); i++)
-                if (!inst.Arg(i).IsImmediate()) users[inst.Arg(i).InstRecursive()].push_back(&inst);
+    for (IR::Block* block : program.blocks)
+        for (IR::Inst& inst : block->Instructions())
             if (inst.GetOpcode() == IR::Opcode::FPMul32 && (IsImm(inst.Arg(0), kEyeScale) != IsImm(inst.Arg(1), kEyeScale)))
                 scales.push_back(&inst);
-        }
-    }
+    if (scales.empty()) return "no eye";
+    std::unordered_map<const IR::Inst*, std::vector<IR::Inst*>> users;
+    for (IR::Block* block : program.blocks)
+        for (IR::Inst& inst : block->Instructions())
+            for (size_t i = 0; i < inst.NumArgs(); i++)
+                if (!inst.Arg(i).IsImmediate()) users[inst.Arg(i).InstRecursive()].push_back(&inst);
     // (the eye's: squared, then 0.9 - 0.9 x^2)
     IR::Inst* eye = nullptr;
     for (IR::Inst* scale : scales) {
