@@ -45,6 +45,7 @@ VK = ROOT / "gpu" / "vk"
 BOOLS = """fetch_bounds nan_bits mesh_fallback_strict_fmul bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer
 amd_retry_no_optimizer amd_cloth_no_optimizer fault_gate_serial task_mesh_fallback intel_compile_gate compute_builds_serial
 pcache_fetch_lock split_before_draw astc_on_cpu inline_deku_web_loads networks_left_out dma_buf_imports nv_checkpoints
+maxwell_bc4_pass_split
 allowance_at_count_rule
 mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try global_table_loop occ_copy
 intel_side_by_side_auto fsr4_tune fsr4_compact_builds gpu_clock_peak readback_late_newest acquire_ahead pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
@@ -425,6 +426,10 @@ ENV = [
 # The rules at their edges: the fixture's expression, and its value (sizes in whole MB; -1: no limit)
 MB = "* policy_rule::kMB"
 RULES = [
+    ("([](const auto& f) { const auto p = device_policy(f); if constexpr (requires { p.maxwell_bc4_pass_split; }) return (long long)p.maxwell_bc4_pass_split; else return 0LL; }([] { DeviceFacts f{}; f.vendor_id = 0x10DE; f.device_id = 0x13b0; f.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; return f; }()))", 1),
+    ("([](const auto& f) { const auto p = device_policy(f); if constexpr (requires { p.maxwell_bc4_pass_split; }) return (long long)p.maxwell_bc4_pass_split; else return 0LL; }([] { DeviceFacts f{}; f.vendor_id = 0x10DE; f.device_id = 0x13b0; f.driver_id = VK_DRIVER_ID_MESA_NVK; return f; }()))", 0),
+    ("(long long)[] { DeviceFacts f{}; f.device_id = 0x13b0; f.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; f.windows = true; return device_policy(f).maxwell_bc4_pass_split; }()", 0),
+    ("(long long)[] { DeviceFacts f{}; f.device_id = 0x13b1; f.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; return device_policy(f).maxwell_bc4_pass_split; }()", 0),
     ("mbs(policy_rule::cap_spare_max(0))", -1),                       # (allowance not known: no limit)
     ("mbs(policy_rule::cap_spare_max(6656 %s))" % MB, 32),
     ("mbs(policy_rule::cap_spare_max(6656 %s + 1))" % MB, -1),
@@ -510,10 +515,28 @@ RULES = [
 FIXTURE = r"""
 #include <cstdio>
 #include <cstring>
+#include <atomic>
 #include <map>
 #include <string>
 #include "device_policy.h"
 using namespace mkwvk;
+namespace draw_fixture {
+struct { DevicePolicy policy; } dev;
+struct Program { uint64_t key; };
+bool open;
+std::string events;
+void logf(const char*, ...) {}
+void end_pass(int) { if (open) { events += 'E'; open = false; } }
+void draw(bool enabled, uint64_t key) {
+    dev.policy.maxwell_bc4_pass_split = enabled;
+    Program program{key};
+    Program* cp = &program;
+    int cmd = 0;
+@@DRAW_HOOK@@
+    if (!open) { events += 'B'; open = true; }
+    events += 'D';
+}
+}
 struct D {
     const char* name;
     uint32_t vendor, device;
@@ -575,6 +598,12 @@ static void env_case(int i, const D& d) {
     if (i == 0 || p.set_by_switch) log_block(1000 + i, p, f);   // (the block with switches set: still six lines under their length)
 }
 int main() {
+    for (int i = 0; i < 4; ++i) {
+        draw_fixture::open = true;
+        draw_fixture::events.clear();
+        draw_fixture::draw(i != 2, i == 1 ? 0xdc5db6b9f2ab0da2ull : 0xdc5db6b9f2ab0da3ull);
+        std::printf("HOOK %d %s\n", i, draw_fixture::events.c_str());
+    }
     const D devices[] = {
 @@DEVICES@@
     };
@@ -825,7 +854,11 @@ def main():
             raise SystemExit("FAIL: the switches' case %d names %s, or a value the fixture cannot hold" % (i, sorted(unknown)))
         sets = "".join(' env["%s"] = "%s";' % kv for kv in environment.items())
         cases.append("    env.clear();%s env_case(%d, devices[%d]);" % (sets, i, names.index(pc)))
-    source = FIXTURE.replace("@@DEVICES@@", "\n".join(c_row(pc) for pc in PCS)).replace("@@PRINTS@@", prints) \
+    draw = block((VK / "vk_draw.cpp").read_text(encoding="utf-8"), "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
+    hook = block(draw, "if (dev.policy.maxwell_bc4_pass_split")
+    if not draw.index("cp = program_for(") < draw.index(hook) < draw.index("begin_pass(cmd, at);") < draw.index("vkCmdDraw"):
+        raise SystemExit("FAIL: the Maxwell hook must be in draw after program selection and before the pass and draw")
+    source = FIXTURE.replace("@@DRAW_HOOK@@", hook).replace("@@DEVICES@@", "\n".join(c_row(pc) for pc in PCS)).replace("@@PRINTS@@", prints) \
                     .replace("@@RULES@@", rules).replace("@@ENV@@", "\n".join(cases))
     with tempfile.TemporaryDirectory(prefix="device-policy-") as tmp:
         tmp = Path(tmp)
@@ -842,6 +875,7 @@ def main():
     policies = {}
     logs = {}
     rule_values = {}
+    hooks = {}
     none = None
     envs = {}
     notes_length = parsed = None
@@ -864,11 +898,16 @@ def main():
         elif word == "RULE":
             i, value = rest.split()
             rule_values[int(i)] = int(value)
+        elif word == "HOOK":
+            i, events = rest.split()
+            hooks[int(i)] = events
         elif word == "NONE":
             none = rest.split()
         else:
             failures.append("a line the check does not know: %s" % line[:80])
 
+    if hooks != {0: "EBD", 1: "D", 2: "D", 3: "EBD"}:
+        failures.append("Maxwell draw hook: %s, expected a boundary before each matching retained draw only" % hooks)
     # (every field of the struct is one the fixture prints: a field added to DevicePolicy without a row here fails)
     header = (VK / "device_policy.h").read_text(encoding="utf-8")
     struct = block(header, "struct DevicePolicy {")

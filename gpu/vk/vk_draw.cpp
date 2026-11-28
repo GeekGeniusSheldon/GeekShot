@@ -9158,6 +9158,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // draw out below: the world is drawn, it is no menu. vk_framegen.cpp wide_sides)
     if (cp->key == 0x1a7482c0ec9991eaULL) world_drawn_at.store(presents_now, std::memory_order_relaxed);
     if (cp->key == 0x02ff9920c2571cc2ULL) wheel_drawn_at.store(presents_now, std::memory_order_relaxed);
+    if (dev.policy.maxwell_bc4_pass_split && cp->key == 0xdc5db6b9f2ab0da3ull) {
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true, std::memory_order_relaxed))
+            logf("vk: Quadro M2000M: ending the pass before Deku Tree BC4 web draw %016llx",
+                 (unsigned long long)cp->key);
+        end_pass(cmd);
+    }
     if (skip_live(cp->key)) return;   // (EvilOOT, RX_VK_SKIP_FILE)
     {   // (longshot, RX_VK_SKIP_PROG=<key prefix,...>: draws too, their native code keys logged once; =-: none)
         // (OoT's 53509044401d78d2, by default only while its targets have no view: 128 draws, once while an area loads, that render
