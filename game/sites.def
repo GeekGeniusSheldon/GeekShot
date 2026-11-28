@@ -334,3 +334,5 @@ HOS_SITE_OUTCOME(dynres_fixedPath, "dynres.fixedPath")
 HOS_SITE_OUTCOME(dynres_fixedScale, "dynres.fixedScale")
 HOS_SITE_OUTCOME(ui_titlePrepare, "ui.titlePrepare")
 HOS_SITE_OUTCOME(ui_titleDraw, "ui.titleDraw")
+
+HOS_SITE_ENGINE(foliage_impostorFlags, "foliage.impostorFlags", hos_site_foliage_impostor_flags)

@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sitehooks  # noqa: E402
+from compiler_command import parse_compiler  # noqa: E402
 from srccut import block, between  # noqa: E402
 
 BUILD = sitehooks.BUILD   # (the supported dump's build: the one table)
@@ -240,7 +241,7 @@ def run(cc, code, prefix="site-fixture-"):
     with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
         src, exe = Path(tmp) / "fixture.c", Path(tmp) / "fixture.exe"
         src.write_text(code, encoding="utf-8")
-        made = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-label", str(src),
+        made = subprocess.run([*parse_compiler(cc), "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-label", str(src),
                                *sitehooks.objects(tmp, code), "-o", str(exe)], capture_output=True, text=True)
         check(made.returncode == 0, "the fixture does not build:\n" + made.stderr)
         ran = subprocess.run([str(exe)], capture_output=True, text=True)

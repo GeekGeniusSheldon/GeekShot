@@ -1405,3 +1405,11 @@ at = "before"
 shape = "data"
 thread = "worker"
 args = ["x20:ptr:box"]
+
+[[site]]
+name = "foliage.impostorFlags"
+doc = "Build the performance-mode foliage flags while preserving the scene's impostor transition setting"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:sceneFlags", "w9:u32:performanceFlags"]

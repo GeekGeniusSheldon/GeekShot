@@ -1484,3 +1484,10 @@ offset = 0x80
 signature_offset = 0x7c
 signature = "d63f0100 9100c280 9429de57 91002260 9429de55"
 guards = [{ offset = 0x5c, signature = "9100c280 9429de5c" }]
+
+[[site]]
+name = "foliage.impostorFlags"
+function = "f_80587c80"
+offset = 0x390
+signature_offset = 0x388
+signature = "12137909 721d055f 32100129 1a890108"

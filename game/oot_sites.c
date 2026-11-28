@@ -758,3 +758,14 @@ int hos_site_jitter_view_row_y(Ctx *A64_NOESC c) {
     jitter_rows(c, -1, 6);
     return 0;
 }
+
+/* The performance path forces every change of impostor view to finish in one
+   update. Restore the scene's choice for that bit before the game selects its
+   quality flags. This also preserves an explicit request to skip the fade. */
+int hos_site_foliage_impostor_flags(Ctx *A64_NOESC c) {
+    const uint32_t skip_fade = 1u << 16;
+    const uint32_t scene = (uint32_t)c->x[8];
+    const uint32_t performance = (uint32_t)c->x[9];
+    c->x[9] = (performance & ~skip_fade) | (scene & skip_fade);
+    return 0;
+}
