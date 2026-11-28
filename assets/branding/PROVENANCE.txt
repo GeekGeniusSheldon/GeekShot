@@ -7,3 +7,4 @@ Grappling Hook Bean Sticker.png supplied November 12 as the replacement hero, co
 Glowing Fairy Bean Sticker.png supplied November 12 for the three-click Easter egg, copied unchanged as glowing-fairy-bean.png.
 Team logo identified by user: https://magicbean.dev/logo.webp, retrieved November 12, 2026.
 Saved unchanged as magicbean-team-logo.webp (512x512 RGBA WebP); SHA-256 ab917dbf23483b73e1caa80b38bdbbbe1b136943e70db386e89605fc1d33d80c.
+longshot.png replaced November 28, 2026 by the striped Longshot logo: LongshotLauncher's assets/longshot.png (added by HumanBean in LongshotLauncher #284, the launcher's Rust port; blob 2462464c, 619x619), fitted in a 512x512 RGBA square by build-assets' examples/longshot_icon.rs, the same file as the repository's assets/longshot.png; SHA-256 1d62d35c6fdaf7a853a94c554074094eaddbdf76aac76a99023688d0af284c96.

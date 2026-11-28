@@ -10,11 +10,11 @@ links to those public files.
 `manifest.json` records each image's dimensions, SHA-256, capture conditions, application release and reviewed UI
 source hashes. All six launcher images are UI-only captures built from Launcher nightly-52-b1d9f7a9 source
 `b1d9f7a9b19fa99b91ec3e8cd24455d4703d6d25`; they replace the earlier official-AppImage and rc.3 fixture captures.
-The current Graphics image was captured from `e78aa33d63fc1598631b320ba8739594848e368e` (main 8aa5ab87, nightly 798,
-with the website's settings-page fix), when #2383's Dynamic resolution row replaced Render resolution's Auto in the
-pictured rows.
+The current Graphics image was captured from `b31dccaec81d00c0de7b8f734c6b0255b7d4ffaf` (main 22d0d200, nightly 895,
+with the new striped Longshot logo), because the banner draws `assets/longshot.png`. Its rows, values, help, tab strip
+and footer match the image before it (captured from `e78aa33d`); the logo, the version text and the text's
+antialiasing (another clang and SDL) differ.
 
-Source review against `34f862d293f9b99b14e2fd53ac5b7e0948d6e7e0`: `gpu/vk/vk_framegen.h` gives `framegen_record` the game's present time and wait, for frame generation's pacing. It does not change the pictured Graphics controls or the guide, so the existing image is retained. No new capture was made.
 The [fullscreen-monitor source review](source-review-fullscreen-monitor.md) records the nightly 680 comparison and
 historical rc.8 comparisons. Earlier images remain in repository history.
 
