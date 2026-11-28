@@ -60,11 +60,12 @@ def source_contract():
         wrapper = block(threads, marker)
         assert "hos_vlog(" in wrapper and "hos_crash_record_fatal(" not in wrapper
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
-    prepare = main.index("hos_crash_record_prepare(path);")
+    prepare = main.index("hos_crash_record_recover_previous();")
     rotate = main.index("MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING);")
     assert main.index('memcpy(path + n, "longshot_log.txt", 17);') < prepare < rotate < main.index('freopen(path, "w", stderr)')
+    assert main.index('freopen(path, "w", stderr)') < main.index('hos_crash_record_prepare(redirected ? path : NULL);')
     assert "else hos_crash_record_prepare(NULL);" in main
-    assert "hos_crash_record_start(path, hos_version(), log_path);" in block(glue, "void hos_crash_record_prepare(")
+    assert "hos_crash_record_start(path, hos_version(), log_path);" in block(glue, "static void crash_record_prepare(")
     banner = main[main.index('    hos_log("longshot %s", LONGSHOT_VERSION);'):main.index("    removed_switch_notes();")]
     assert re.findall(r'hos_log\("([^"]+)"', banner)[:2] == ["longshot %s", "run_id: %s"]
     assert banner.index('hos_log("run_id: %s",') < banner.index("hos_game_layout_log();")
@@ -426,6 +427,53 @@ def main():
             assert int(values["log_size_bytes"]) == selected.stat().st_size
             assert "token" not in text
         print("PASS: selected logs/ destination and beside-game fallback retain previous run id and log facts")
+
+        # (the launcher's shortcut: longshot-builder play hands the game a file of the launcher's as stderr, and the game
+        # writes its own log over it, as it always does: the record names the log the game chose, not the file it was given,
+        # which the game now only gets a copy of the lines in)
+        folder = temp / "own-log-over-file"; folder.mkdir()
+        selected = folder / "logs/longshot_log.txt"
+        selected.parent.mkdir()
+        given = folder / "launcher-output.tmp"
+        with given.open("w+", encoding="utf-8") as output:
+            child = subprocess.Popen([str(exe), str(folder), "hold", str(selected)], env=env, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=output, text=True)
+            try:
+                assert child.stdout.readline().strip() == "ready"
+                child.kill(); child.wait(timeout=10)
+            finally:
+                if child.poll() is None:
+                    child.kill(); child.wait(timeout=10)
+        old_id = re.search(r"run_id: ([0-9a-f]{32})", given.read_text(encoding="utf-8")).group(1)
+        selected.write_text("[hos host] run_id: " + old_id + "\n[hos host] FATAL: private-user token\n", encoding="utf-8")
+        fresh = run(folder, "clean")
+        text, values = checked_record(records(folder, "unclean")[0], "unclean")
+        assert values["run_id"] == old_id and old_id not in fresh.stderr
+        assert values["log"] == "longshot_log.txt", ("the record names the stderr the game was given, not the log it wrote",
+                                                     values["log"])
+        assert values["log_tail_fatal"] == "yes" and int(values["log_size_bytes"]) == selected.stat().st_size
+        assert "token" not in text
+        print("PASS: a game writing its own log over a given stderr file names its own log for the crash window")
+
+        # An unopenable selected log leaves stderr on the inherited file. The
+        # startup gate passes NULL in this case (also exercised by test_log_open_failure).
+        folder = temp / "own-log-open-failed"; folder.mkdir()
+        given = folder / "launcher-output.tmp"
+        with given.open("w+", encoding="utf-8") as output:
+            child = subprocess.Popen([str(exe), str(folder), "hold"], env=env, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=output, text=True)
+            try:
+                assert child.stdout.readline().strip() == "ready"
+                output.write("[hos host] FATAL: retained stderr\n"); output.flush()
+                child.kill(); child.wait(timeout=10)
+            finally:
+                if child.poll() is None:
+                    child.kill(); child.wait(timeout=10)
+        fresh = run(folder, "clean")
+        _, values = checked_record(records(folder, "unclean")[0], "unclean")
+        assert values["log"] == given.name and values["log_tail_fatal"] == "yes"
+        assert int(values["log_size_bytes"]) == given.stat().st_size
+        print("PASS: an unopened game log leaves the crash record pointing at inherited stderr")
 
         if os.name == "nt":
             folder = temp / "fatal-no-exception-dump"; folder.mkdir()

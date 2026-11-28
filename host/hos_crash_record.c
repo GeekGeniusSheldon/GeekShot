@@ -791,6 +791,10 @@ static int setup(const char *dir, char root[PATH_CAP]) {
            join(pending_dir, sizeof pending_dir, root, "pending") && make_dir(pending_dir) &&
            join(running_dir, sizeof running_dir, root, "running") && make_dir(running_dir);
 }
+void hos_crash_record_recover(const char *dir) {
+    char root[PATH_CAP];
+    if (setup(dir, root)) { recover(); prune_pending(); }
+}
 void hos_crash_record_start(const char *dir, const char *version, const char *log_path) {
     if (ready) return;
     char root[PATH_CAP], leaf[64];
@@ -804,21 +808,22 @@ void hos_crash_record_start(const char *dir, const char *version, const char *lo
     memcpy(session.run_id, run_id, length(run_id, sizeof session.run_id - 1) + 1);
 #ifdef _WIN32
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE); wchar_t log[PATH_CAP];
-    if (GetFileType(err) == FILE_TYPE_DISK) {
+    if (!log_path && GetFileType(err) == FILE_TYPE_DISK) {
         DWORD n = GetFinalPathNameByHandleW(err, log, PATH_CAP, FILE_NAME_NORMALIZED);
         if (n && n < PATH_CAP) WideCharToMultiByte(CP_UTF8, 0, log, -1, session.log_path, PATH_CAP, NULL, NULL);
     }
 #else
     struct stat st;
-    if (fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
+    if (!log_path && fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
         ssize_t n = readlink("/proc/self/fd/2", session.log_path, sizeof session.log_path - 1);
         if (n > 0) session.log_path[n] = 0;
     }
     maps_fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
 #endif
-    /* Icon launches supply the exact destination selected before log rotation,
-       including the logs/ folder or the host's fallback beside the game.
-       External regular-file stderr keeps its actual path privately. */
+    /* A game that writes its own log supplies the exact destination opened after log rotation, including the logs/
+       folder or the host's fallback beside the game: it wins over the stderr the game was started with, which may be a
+       file it was started with and wrote its log over (the launcher's shortcut's). An external regular-file stderr the
+       game keeps (no log_path) keeps its actual path privately. */
     if (!session.log_path[0] && log_path) {
         const size_t n = length(log_path, sizeof session.log_path);
         if (n < sizeof session.log_path) memcpy(session.log_path, log_path, n + 1);

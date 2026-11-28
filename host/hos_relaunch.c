@@ -13,11 +13,13 @@
      then this one exits. */
 #include "hos.h"
 #include "../game/game.h"   /* (the game's hook this file calls: its last log lines) */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 #include "hos_relaunch.h"
+#include "log_gate.h"   /* (whether the stderr the game was given is kept for the log's copy: hos_main.c's rule) */
 
 static volatile LONG relaunch_asked;
 
@@ -27,15 +29,21 @@ void hos_relaunch_ask(void) { InterlockedExchange(&relaunch_asked, 1); }
 static wchar_t *start_env;   /* (the environment block at the start: hos_relaunch_keep_env) */
 static HANDLE start_std[3];  /* (the standard handles the game was given, if it was given a stderr: hos_relaunch_keep_env) */
 
+static HANDLE start_err_dup;   /* (a copy of the stderr the game was given, kept for the log's copy and a restart: below) */
+
 void hos_relaunch_keep_env(void) {
-    /* (kept before hos_main.c opens longshot_log.txt as stderr for a game given none, by the same test as hos_main.c's:
-       only handles the game was started with are passed on to the game started again, never its own log, which the new
-       run moves to .1 and opens for itself) */
+    /* (kept before hos_main.c opens longshot_log.txt as stderr (host/log_gate.h: the game always writes it): a copy of the
+       stderr the game was started with, inheritable, because the log takes stderr's place and the C library closes the
+       handle it had. The log's lines are copied to it (hos_main.c, hos_log_tee_set), and the game started again is given it
+       as its own stderr, with the standard handles it was started with: its log is a new one, its output goes where this
+       one's did. A game given no stderr passes none on. A --prepare-shaders run never restarts, and writes no log) */
     const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    if (err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN) {
+    const DWORD kind = (!err || err == INVALID_HANDLE_VALUE) ? FILE_TYPE_UNKNOWN : GetFileType(err);
+    if (hos_log_tee_wanted(kind) &&
+        DuplicateHandle(GetCurrentProcess(), err, GetCurrentProcess(), &start_err_dup, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
         start_std[0] = GetStdHandle(STD_INPUT_HANDLE);
         start_std[1] = GetStdHandle(STD_OUTPUT_HANDLE);
-        start_std[2] = err;
+        start_std[2] = start_err_dup;
     }
     wchar_t *b = GetEnvironmentStringsW();
     if (!b) return;
@@ -45,6 +53,8 @@ void hos_relaunch_keep_env(void) {
     if (start_env) memcpy(start_env, b, (n + 1) * sizeof *start_env);
     FreeEnvironmentStringsW(b);
 }
+
+intptr_t hos_relaunch_start_stderr(void) { return (intptr_t)start_err_dup; }
 
 static void relaunch(void) {
     wchar_t exe[MAX_PATH * 4];
@@ -72,7 +82,7 @@ static void relaunch(void) {
     /* (a game given its standard handles (a run of scripts/longshot_ctl.py, whose log.txt is the game's stderr) passes
        them on, so the game started again logs where this one did. Only those handles are inherited
        (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), never another this process holds open, and each only while it is still the
-       one the game was started with. A game that opened its own longshot_log.txt passes none, as before. Should the
+       one the game was started with (stderr's is the copy made at the start: the log is now the game's stderr). Should the
        start with them fail, the game is started as before, without them) */
     HANDLE pass[3];
     DWORD npass = 0;
@@ -84,7 +94,7 @@ static void relaunch(void) {
     static const DWORD std_which[3] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
     for (int i = 0; i < 3; i++) {
         const HANDLE h = start_std[i];
-        if (!h || h == INVALID_HANDLE_VALUE || GetStdHandle(std_which[i]) != h) continue;
+        if (!h || h == INVALID_HANDLE_VALUE || (i != 2 && GetStdHandle(std_which[i]) != h)) continue;
         DWORD k = 0;
         while (k < npass && pass[k] != h) k++;   /* (stdout and stderr are often one handle: listed once) */
         if (k == npass) {
@@ -138,14 +148,19 @@ static void relaunch(void) {
 
 extern char **environ;
 
-static int start_err_given = 1;   /* (whether the game was started with a stderr: hos_relaunch_keep_env) */
+static int start_err_fd = -1;   /* (a copy of the stderr the game was given: for the log's copy and a restart) */
 
 void hos_relaunch_keep_env(void) {
     /* (the environment is read again from /proc/self/environ; kept here, before hos_main.c opens longshot_log.txt as stderr
-       for a game given none, by the same test as hos_main.c's, is whether it was given one) */
+       (host/log_gate.h: the game always writes it), is a copy of the stderr the game was started with: the log's lines are
+       copied to it (hos_main.c, hos_log_tee_set), and the game started again is given it as its own stderr. A game given
+       none keeps none. A --prepare-shaders run never restarts, and writes no log) */
     const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    start_err_given = err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN;
+    const DWORD kind = (!err || err == INVALID_HANDLE_VALUE) ? FILE_TYPE_UNKNOWN : GetFileType(err);
+    if (hos_log_tee_wanted(kind)) start_err_fd = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
 }
+
+intptr_t hos_relaunch_start_stderr(void) { return start_err_fd; }
 
 static void relaunch(void) {
     HosRelaunch r;
@@ -165,14 +180,14 @@ static void relaunch(void) {
         closedir(d);
     }
     fflush(NULL);
-    /* (a game given no stderr has its own log there, which execve would keep: the new run would take it for a stderr it was
-       given, and neither move it to .1 nor name it for the crash window. It is given none again; its log back if the exec fails) */
+    /* (this run's stderr is its own log, which execve would keep: the new run would take it for a stderr it was given, and
+       neither move it to .1 nor name it for the crash window. It is given the stderr this one was started with instead, or
+       /dev/null when it had none; its log back if the exec fails) */
     int log_err = -1;
-    if (!start_err_given) {
-        const int none = open("/dev/null", O_WRONLY | O_CLOEXEC);
-        if (none >= 0 && (log_err = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 0)) >= 0) dup2(none, STDERR_FILENO);
-        if (none >= 0) close(none);
-    }
+    const int none = start_err_fd >= 0 ? -1 : open("/dev/null", O_WRONLY | O_CLOEXEC);
+    const int give = start_err_fd >= 0 ? start_err_fd : none;
+    if (give >= 0 && (log_err = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 0)) >= 0) dup2(give, STDERR_FILENO);
+    if (none >= 0) close(none);
     execve("/proc/self/exe", r.argv, r.envp);
     environ = r.envp;   /* (execvp searches the PATH of the environment it is given: the one the game started with) */
     execvp(r.argv[0], r.argv);

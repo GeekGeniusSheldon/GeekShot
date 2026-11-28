@@ -11,6 +11,11 @@
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#include <errno.h>
+#include <stdint.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -179,6 +184,36 @@ int hos_thread_priority(HosThread *t, int set, int value) {
     return old;
 }
 
+/* (longshot) The game's log is always its own longshot_log.txt (host/log_gate.h); the stderr it was started with, if it was
+   given one (a terminal, longshot-builder's relay, the launcher's file, a pipe or file a player chose), gets a copy of each
+   line as well, so what read the game's output before still does. Set by hos_main.c once the log is open: a handle (Windows)
+   or a descriptor (Linux), duplicated before the log took stderr's place (host/hos_relaunch.c, hos_relaunch_start_stderr).
+   A write that fails leaves it off for the rest of the run: a reader that went away costs the game nothing */
+#ifdef _WIN32
+static HANDLE log_tee_h;
+#else
+static int log_tee_fd = -1;
+#endif
+void hos_log_tee_set(intptr_t h) {
+#ifdef _WIN32
+    log_tee_h = (HANDLE)h;
+#else
+    log_tee_fd = (int)h;
+#endif
+}
+static void log_tee_write(const char *s, size_t n) {
+#ifdef _WIN32
+    const HANDLE h = log_tee_h;
+    DWORD written;
+    if (!h || h == INVALID_HANDLE_VALUE || !n) return;
+    if (!WriteFile(h, s, (DWORD)n, &written, NULL)) log_tee_h = NULL;
+#else
+    const int fd = log_tee_fd;
+    if (fd < 0 || !n) return;
+    if (write(fd, s, n) < 0 && errno != EINTR && errno != EAGAIN) log_tee_fd = -1;
+#endif
+}
+
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
 static SRWLOCK log_lock = SRWLOCK_INIT, log_write_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE log_cv = CONDITION_VARIABLE_INIT;
@@ -214,10 +249,12 @@ static void log_write(char **lines, int n) {
             free(lines[i]);
         }
         fwrite(all, 1, total, stderr);
+        log_tee_write(all, total);
         free(all);
     } else {   /* (one line, or no memory for the batch: line by line) */
         for (int i = 0; i < n; i++) {
             fputs(lines[i], stderr);
+            log_tee_write(lines[i], strlen(lines[i]));
             free(lines[i]);
         }
     }
@@ -267,6 +304,7 @@ static void log_drain_raw(void) {
         const char *line = log_q[log_head];
         DWORD written;
         WriteFile(err, line, (DWORD)strlen(line), &written, NULL);
+        log_tee_write(line, strlen(line));
         log_head = (log_head + 1) % 2048;
         log_count--;
     }
@@ -371,6 +409,7 @@ static void hos_vlog(int level, const char *fmt, va_list ap) {
     if (log_queue(line)) return;
     fputs(line, stderr);
     fflush(stderr);
+    log_tee_write(line, strlen(line));
 }
 
 void hos_log(const char *fmt, ...) {
@@ -398,10 +437,14 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     log_flush();
     char clean[2200];   /* (longshot) without the player's user name, as every other line (host/log_redact.h) */
     hos_log_redact(clean, sizeof clean, buf);
-    fprintf(stderr, "[hos %s] FATAL: %s", cur ? cur->name : "host", clean);
-    if (c) fprintf(stderr, " (lr %#llx sp %#llx)", (unsigned long long)c->x[30], (unsigned long long)c->x[31]);
-    fprintf(stderr, "\n");
+    char fatal[2400];
+    int fn = snprintf(fatal, sizeof fatal, "[hos %s] FATAL: %s", cur ? cur->name : "host", clean);
+    if (fn < 0 || fn >= (int)sizeof fatal - 64) fn = (int)sizeof fatal - 64;
+    if (c) fn += snprintf(fatal + fn, sizeof fatal - fn, " (lr %#llx sp %#llx)", (unsigned long long)c->x[30], (unsigned long long)c->x[31]);
+    fn += snprintf(fatal + fn, sizeof fatal - fn, "\n");
+    fputs(fatal, stderr);
     fflush(stderr);
+    log_tee_write(fatal, strlen(fatal));
     void hos_backtrace(void), hos_hostcall_stats(void);
     hos_backtrace();
     hos_hostcall_stats();

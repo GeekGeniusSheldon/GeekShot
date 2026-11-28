@@ -331,9 +331,8 @@ void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason)
     hos_crash_record_write(&context);
 }
 
-/* Before log rotation, so recovery reads the last run rather than this run's
-   new log. hos_game_path_a also understands the installed bin/ layout. */
-void hos_crash_record_prepare(const char *log_path) {
+/* hos_game_path_a also understands the installed bin/ layout. */
+static void crash_record_prepare(const char *log_path, int recover_only) {
     char path[4096];
     DWORD n = hos_game_path_a(path, sizeof path);
     if (!n || n >= sizeof path) return;
@@ -345,8 +344,11 @@ void hos_crash_record_prepare(const char *log_path) {
         if (n + sizeof "diagnostics" > sizeof path) return;
         memcpy(path+n, "diagnostics", sizeof "diagnostics");
     }
-    hos_crash_record_start(path, hos_version(), log_path);
+    if (recover_only) hos_crash_record_recover(path);
+    else hos_crash_record_start(path, hos_version(), log_path);
 }
+void hos_crash_record_recover_previous(void) { crash_record_prepare(NULL, 1); }
+void hos_crash_record_prepare(const char *log_path) { crash_record_prepare(log_path, 0); }
 
 #ifdef _WIN32
 /* (longshot) The x64 stack walks below (the crash report's, HOS_SAMPLE's and HOS_SAMPLE_ALL's) go one frame at a time

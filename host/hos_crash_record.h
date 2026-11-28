@@ -22,9 +22,11 @@ typedef struct HosCrashContext {
     int exception_filter;             /* only this path actually requests the opt-in dump */
 } HosCrashContext;
 
+/* Recover previous runs before rotating their log. */
+void hos_crash_record_recover(const char *dir);
 /* Normal startup, before installing handlers. dir is the game folder, not cwd.
-   log_path is the selected stderr destination before rotation, or NULL when not
-   redirecting. Failure (read-only folder etc.) disables recording without affecting the game. */
+   log_path is the successfully opened destination, or NULL to inspect stderr.
+   Failure (read-only folder etc.) disables recording without affecting the game. */
 void hos_crash_record_start(const char *dir, const char *version, const char *log_path);
 /* Explicit process-exit sites (ExitProcess/_exit do not run atexit). Never removes
    a report; only this process's running marker and its empty staging file. */
