@@ -75,13 +75,13 @@ jobs:
         run: python -I scripts/fetch.py dlss --platform windows --build-only --accept-nvidia-license "$RUNNER_TEMP/ngx-sdk"
       - name: NVIDIA Streamline's SDK (headers)
         run: python -I scripts/fetch.py streamline --build-only --accept-nvidia-license "$RUNNER_TEMP/sl-sdk"
-      # (the back end alone (compile --only renderer), with both upscalers asked for: longshot-builder's compile says each in its notes)
+      # (the back end alone (dev compile --only renderer), with both upscalers asked for: longshot-builder's compile says each in its notes)
       - name: longshot_vk.dll with NVIDIA DLSS, DLSS FG through Streamline and AMD FSR 4
         env:
           RX_RELEASE: '1'
           LONGSHOT_SL_SDK: ${{ runner.temp }}/sl-sdk
         run: |
-          "$RUNNER_TEMP/longshot-builder" compile --only renderer --work "$RUNNER_TEMP/vk-work" --store "$RUNNER_TEMP/vk-store" --root "$PWD" \
+          "$RUNNER_TEMP/longshot-builder" dev compile --only renderer --work "$RUNNER_TEMP/vk-work" --store "$RUNNER_TEMP/vk-store" --root "$PWD" \
             --jobs "$(nproc)" --upscaler dlss,fsr4 --ngx-sdk "$RUNNER_TEMP/ngx-sdk" | tee "$RUNNER_TEMP/vk-build.log"
           test "${PIPESTATUS[0]}" -eq 0
           grep -q "the Vulkan back end: with NVIDIA DLSS" "$RUNNER_TEMP/vk-build.log"

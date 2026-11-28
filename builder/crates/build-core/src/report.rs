@@ -294,23 +294,6 @@ pub enum Event {
         /// The files put back (`--repair`).
         repaired: Vec<String>,
     },
-    /// Longshot's tile in Steam's library, after `longshot-builder steam-shortcut` added, changed or removed it.
-    SteamShortcut {
-        /// What it did: `added`, `updated`, `unchanged`, `removed` or `absent` (`--remove`, and there was none).
-        action: &'static str,
-        /// The tile's name.
-        name: String,
-        /// Its Steam id, unsigned (its art's file names start with it).
-        app_id: u32,
-        /// The library written: the account's `shortcuts.vdf`.
-        library: String,
-        /// What the tile starts: the program and its launch options.
-        command: String,
-        /// The art's files written now (the grid folder's empty slots).
-        artwork: usize,
-        /// Whether Steam runs: it shows the change once it starts again.
-        steam_running: bool,
-    },
     /// `longshot-builder doctor`'s answer: each check of this PC and the profile, with its fix.
     Doctor {
         /// Whether no check failed.
@@ -336,7 +319,7 @@ pub enum Event {
         /// Where it would go.
         address: String,
     },
-    /// How far `longshot-builder fetch` (or a self-update) is: its step (`list`, `manifest`, `delta`, `patch`,
+    /// How far `longshot-builder fetch` is: its step (`list`, `manifest`, `delta`, `patch`,
     /// `check`, `full`, `place`), the hop of a chain of `hops` (0 and 0 for the full file), and the bytes of the
     /// step's downloads so far of `total`.
     FetchProgress {
@@ -375,19 +358,6 @@ pub enum Event {
         size: u64,
         /// The manifest's stamps (`compiler`, `translator`).
         stamps: std::collections::BTreeMap<String, String>,
-    },
-    /// `longshot-builder self-update`'s answer (and play's background check's, in its log).
-    SelfUpdate {
-        /// `updated`, `up_to_date`, `declined` (the player said no, once), `not_asked` (an update, but no one to
-        /// ask: `--output user` asks), `not_a_release` (a developer's build), `checked_today` (play's background check
-        /// at most once a day).
-        action: &'static str,
-        /// This program's version.
-        version: String,
-        /// The channel followed.
-        channel: String,
-        /// The newer version, when there is one.
-        to: Option<String>,
     },
     /// `longshot-builder info`'s answer (docs/dev/reference/build.md, "info"): its fields as they are.
     Info {
@@ -804,16 +774,6 @@ fn text_line(event: &Event, shown_percent: &mut i64, shown_eta: &mut u64) -> Opt
                 "nothing let go".to_string()
             }
         }
-        Event::SteamShortcut { action, name, app_id, library, command, artwork, steam_running } => {
-            let mut line = format!("steam: {name} {action} ({library}, id {app_id}): {command}");
-            if *artwork > 0 {
-                line += &format!("; {artwork} pictures written");
-            }
-            if *steam_running {
-                line += "; Steam is running: it shows the change once it starts again";
-            }
-            line
-        }
         Event::Doctor { ok, checks } => {
             let mut text = String::new();
             for c in checks {
@@ -855,10 +815,6 @@ fn text_line(event: &Event, shown_percent: &mut i64, shown_eta: &mut u64) -> Opt
             };
             format!("{version}: {program} ({by}, {} KB downloaded)", downloaded >> 10)
         }
-        Event::SelfUpdate { action, version, channel, to } => match to {
-            Some(t) => format!("self-update ({channel}): {action}, {version} -> {t}"),
-            None => format!("self-update ({channel}): {action}, {version}"),
-        },
         Event::Info { fields } => serde_json::to_string_pretty(fields).unwrap_or_default(),
         Event::Error { text, .. } => format!("error: {text}"),
         Event::Done { folder, seconds, .. } => format!("done in {:.0} min: {folder}", seconds / 60.0),

@@ -93,10 +93,9 @@ Steam in Desktop mode and start it from Game Mode:
 
 3. Return to Game Mode. The entry sits in your library with your other games; start it there.
 
-A Longshot set up without the launcher (RecompLauncher's, or a release's `Longshot.x86_64` in a folder of your own) can
-add itself: in Desktop mode, quit Steam, then in Konsole run `./Longshot.x86_64 steam-shortcut` in its folder (add
-`--profile <folder>` to play another profile). It adds a **Longshot** entry with its icon and never touches an entry it
-didn't make; with Steam running it still adds it, and the entry shows after Steam starts again.
+A Longshot set up without the launcher (RecompLauncher's, or a release's `Longshot.x86_64` in a folder of your own) is
+added the same way: in step 1, browse to its `Longshot.x86_64` instead of the launcher, and in step 2 leave the launch
+options blank (or put `--profile "<folder>"` there to play another profile).
 
 Starting through Steam is how the Deck expects a game to run: Steam gives the game its controller settings, and the
 game leaves the Deck's own per-game performance controls (the Quick Access menu's performance page) to Steam - it

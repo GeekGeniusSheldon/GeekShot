@@ -8,7 +8,7 @@ a pack, a cache or a profile ([the rule with no exceptions](../../CONTRIBUTING.m
 Everything a build makes from the dump goes to its `--out` folder, its work folder and the stores: with `mise run
 build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOCALAPPDATA%\longshot-dev` on Windows;
 [where dev data lives](reference/build.md#where-dev-data-lives)); with `longshot-builder` alone, the per-user cache
-(`~/.cache/longshot-builder`, `%LOCALAPPDATA%\Longshot\Builder`), or `--work`.
+(`~/.cache/longshot-builder`, `%LOCALAPPDATA%\Longshot\Builder`), or `dev build --work`.
 
 ## 1. Get the code and set it up
 
@@ -194,14 +194,16 @@ build warns). The game folder reads its romfs from the .nup: keep the .nup where
 the [requirements](../user/requirements.md).
 
 ```sh
-longshot-builder build --game "path/game.nup" --out <game folder> --language en-US    # from a .nup
-longshot-builder build --game <folder with romfs/ and exefs/> --out <game folder>     # from an unpacked dump
-longshot-builder check --game "path/game.nup"                                         # check the game and version only
-longshot-builder update <game folder>                                                 # build the folder again
+longshot-builder dev build --game "path/game.nup" --out <game folder> --language en-US    # from a .nup
+longshot-builder dev build --game <folder with romfs/ and exefs/> --out <game folder>     # from an unpacked dump
+longshot-builder check --game "path/game.nup"                                             # check the game and version only
+longshot-builder build --profile <dir> --game "path/game.nup"                             # a profile's game folder, as players build it
 ```
 
-`mise run build -- <the same arguments>` compiles this checkout's `longshot-builder` and runs it with the tree, your
-development folder's store and its `work/` as the work folder (`dev.py packs run --`). Useful options: `--work
+Run again into the same folder, `dev build` builds only what changed.
+
+`mise run build -- build --game ... --out ...` compiles this checkout's `longshot-builder` and runs it with the tree, your
+development folder's store and its `work/` as the work folder (`dev.py packs run --`, which puts the `dev` in). Useful options of `dev build`: `--work
 <folder>`, `--jobs N`, `--compile-shaders most|all`, `--no-prepare-shaders`, `--upscaler dlss,fsr4,xess` with
 `--accept-licenses nvidia,amd,intel`; all of them, the switches and the errors are in [the build](reference/build.md). How long a first build
 takes: [build times](reference/build.md#build-times). The built game's own arguments are in [advanced
@@ -216,7 +218,7 @@ Players build through the [Longshot Launcher](https://longshot.magicbean.dev/dow
 yourself, take its file for your platform from [the releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases)
 (`longshot-builder-<v>-linux-x64`, `longshot-builder-<v>-windows-x64.exe`), check it against `SHA256SUMS`, and run it as
 above; it needs nothing else, and unpacks what it carries into its cache at the first use (about 2 s).
-`--cache` (or `LONGSHOT_CACHE`) on an external SSD keeps that, the work folders and the stores there.
+`LONGSHOT_CACHE` on an external SSD keeps that, the work folders and the stores there.
 
 ## Repository layout
 

@@ -245,7 +245,7 @@ the signature against the public keys the launcher trusts (Longshot's [release_k
 the launcher's `Core/ReleaseTrust.cs`): a key the launcher doesn't trust stops the release in CI. The launcher checks
 the signature, then each file it downloads against `SHA256SUMS`, and a file it made from a delta against the
 manifest's SHA-256 of the full file. `longshot-builder` checks every file of its pack against its SHA-256 as it unpacks it.
-`LONGSHOT_LAUNCHER_TRUST=<public .pem>` makes a launcher trust one more key, for trying a test release; `longshot-builder`'s `fetch` and `self-update` read it too, and `LONGSHOT_TRUST` for the builder alone (`release::trust::TRUST_VARIABLES`). Never set either for players.
+`LONGSHOT_LAUNCHER_TRUST=<public .pem>` makes a launcher trust one more key, for trying a test release; `longshot-builder`'s `fetch` reads it too, and `LONGSHOT_TRUST` for the builder alone (`release::trust::TRUST_VARIABLES`). Never set either for players.
 
 Who can sign: whoever can push to [MagicBeanAdmin/Release](https://git.magicbean.dev/MagicBeanAdmin/Release), which holds the release key as an ordinary secret, and
 whoever can push to `main` or a `v*` tag here, since that is what gets built and signed.
@@ -300,7 +300,7 @@ carries nothing of it. The compile takes them from there (build-driver's `tools/
 nothing of the player's PC stands in for them, not even its own `RX_CPM` or `LONGSHOT_MINGW`. A developer installs them
 into a checkout the same way (`mise run tools`, or `cargo run --release -p longshot-builder -- dev tools install .
 --system linux-x64`: `tools/`, git-ignored), or lets `dev.py` install
-them into its `tools-store/`, shared by every checkout (named with `LONGSHOT_OWN_TOOLS=1`). `longshot-builder stamps
+them into its `tools-store/`, shared by every checkout (named with `LONGSHOT_OWN_TOOLS=1`). `longshot-builder dev stamps
 [--output json]` prints the compiler's stamp (of the compiler, sysroot and `cpm` lines) and the shader translator's, which a
 launcher keys shader caches by (the [`stamps` event](build-events.md#the-events)); a build writes both into the game
 folder's `longshot_version.txt`.
@@ -362,10 +362,10 @@ The launcher reads the channels from the repository's list of published releases
 A draft is on no channel, and so is an old `vX.Y.Z-rc.N`. Each build in the launcher follows its own channel, and the
 launcher updates itself from a channel of its own (*Settings*). It never moves a build or itself to a lower version;
 going down is the player's choice. The launcher installs each `longshot-builder` with
-[`longshot-builder fetch`](build.md#fetch-a-version) and starts it with `--no-self-update`; how it updates itself is
-documented in [LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher). A copy of `longshot-builder`
-no launcher manages (RecompLauncher's zip, a version folder of its own) updates itself on its channel, after asking the
-player once ([self-update](build.md#self-update)). The game doesn't look for updates.
+[`longshot-builder fetch`](build.md#fetch-a-version) and refuses one whose `info` names another `protocol`; how it updates itself is
+documented in [LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher). A `longshot-builder` does
+not update itself: a copy no launcher manages (RecompLauncher's zip, a version folder of its own) is replaced by hand
+or with `fetch`. The game doesn't look for updates.
 
 ### Deltas, applied
 
@@ -460,11 +460,11 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
 | `{config}/Longshot/saves/` | the game's saves (from `LONGSHOT_PROFILE`): `save/`, `save-work/` |
 
 - **Play** (`start`: `Longshot.exe --profile {config}/Longshot`): longshot-builder plays (`src/play.rs`,
-  `build_driver::play`): the fast check, `update` only when it says so (the log in
+  `build_driver::play`): the fast check, a rebuild only when it says so (the log in
   `builds/default/logs/longshot_update.log`), then `builds/default/longshot` with every other argument and
-  `LONGSHOT_PROFILE` in its environment (the game's saves are the profile's `saves/`, its settings its `settings.ini`). It waits for the game and its exit status is the game's; a game that asked to be built again over its channel and exited 0 is an update and a new start. A profile with no copy and none chosen exits 120; a build or a
+  `LONGSHOT_PROFILE` in its environment (the game's saves are the profile's `saves/`, its settings its `settings.ini`). It waits for the game and its exit status is the game's; a game that asked to be built again over its channel and exited 0 is a rebuild and a new start. A profile with no copy and none chosen exits 120; a build or a
   start that failed exits 121; a second start of a profile whose game runs (or is being built) exits 123 with
-  `--output text` (the profile's lock, [one copy per profile](build.md#one-copy-per-profile)). An update that failed of a folder that has its game says why and then starts the game it
+  `--output text` (the profile's lock, [one copy per profile](build.md#one-copy-per-profile)). A rebuild that failed of a folder that has its game says why and then starts the game it
   had (the swap puts in all of a build or none, so that game is whole). Both are said in a message box (Windows; zenity
   or kdialog on Linux, when there) when the output is `user` (never in RecompLauncher's Big Picture mode:
   [output](build.md#output)), and `exit_codes` explain them; `folders.logs` is the game folder's `logs/`.
@@ -484,12 +484,12 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
   .nup where it is, so it must stay there; nothing of it is copied, and there is no `keeps_copy`.
 - **The build** (`prepare`) is `Longshot.exe build --game <copy> --profile {config}/Longshot --output recomplauncher` (a builder
   command, so by that name too it builds): the profile's `profile.json` written (its copy and upscalers), then
-  `{install}/builds/default` built with the stamp the fast check compares.
+  `{install}/builds/default` made current (built, built again, or nothing) with the stamp the fast check compares.
   RecompLauncher reads `progress <0..1> <the step>` and `error <text>` lines on stdout (`--output recomplauncher`, build-core's
   `Format::Lines`; the build to 0.9 of the bar, the shader preparation the rest), and every other line is the log's.
   The work folder and the stores are in the version folder's `cache/` (the program carries its pack: [where things
   are](build.md#where-things-are)). A build of a folder it built before keeps what did
-  not change, as `update` does. The ticks add `--upscaler dlss` with `--accept-licenses nvidia`, and `--upscaler xess`
+  not change. The ticks add `--upscaler dlss` with `--accept-licenses nvidia`, and `--upscaler xess`
   with `--accept-licenses intel` on Windows: longshot-builder fetches those files itself. The build is finished when
   the folder has its record, `builds/default/longshot_build.json` (`done`).
 - **Saves** are the save folders only: the profile's `saves/save`, and the save folders and mouse sensitivity of the

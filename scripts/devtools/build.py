@@ -382,7 +382,7 @@ def cmd_game(a):
         env.update(HOT_QUICK)
     # (its first start prepares the shaders; LONGSHOT_NO_PREPARE=0 prepares them now)
     now = env.get("LONGSHOT_NO_PREPARE", "1") == "0"
-    cmd = packs_cmd(ROOT, "run", "--") + ["build", "--game", game_source(config()), "--out", out_dir, "--work", work,
+    cmd = packs_cmd(ROOT, "run", "--") + ["dev", "build", "--game", game_source(config()), "--out", out_dir, "--work", work,
                                           "--language", "en-US", "--upscaler", upscalers(env, a.fsr)]
     queued("build-" + pack_name(), "timing-cpu" if a.timing else "build", cmd + ([] if now else ["--no-prepare-shaders"]), env)
     say("game folder: %s" % out_dir)
@@ -397,7 +397,7 @@ def cmd_vk(a):
     so = os.path.join(work, "build", renderer_name())
     if os.path.exists(so):
         os.remove(so)
-    cmd = packs_cmd(ROOT, "run", "--") + ["compile", "--only", "renderer", "--work", work, "--upscaler", upscalers(env)]
+    cmd = packs_cmd(ROOT, "run", "--") + ["dev", "compile", "--only", "renderer", "--work", work, "--upscaler", upscalers(env)]
     queued("vk-" + pack_name(), "light", cmd, env)
     if not os.path.isfile(so):
         die("no %s after the build" % so)

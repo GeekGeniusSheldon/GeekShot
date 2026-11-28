@@ -8,7 +8,7 @@ game is told in `LONGSHOT_SHADER_CACHE` ([where things are](build.md#where-thing
 ## The run
 
 A build's last step starts the game it has just built with `--prepare-shaders`
-(`builder/crates/build-driver/src/shaders.rs` `prepare`; `longshot-builder prepare <game folder>` for a development
+(`builder/crates/build-driver/src/shaders.rs` `prepare`; `longshot-builder dev prepare <game folder>` for a development
 base or runtime, which `scripts/devtools/packs.py` `prepare` runs). The game
 starts the Vulkan renderer with no window and no game, does what a first start does and exits
 (`gpu/vk/vk_main.cpp` `started_up`):
@@ -22,6 +22,13 @@ starts the Vulkan renderer with no window and no game, does what a first start d
 
 Its progress goes to the builder as `@@stage` and `@@progress` lines. A preparation that fails is never a failed build:
 the build says `the shaders were not prepared now (<why>)` and the game prepares them at its first start.
+
+For a profile's game folder, play's fast check (`shaders::would_prepare`) asks for the shaders again when their key
+(the driver, the renderer, the shader list, the level) is not the prepared one's; that reason ("shaders only") runs
+the preparation alone (`BuildOptions::shaders_only`), not a build. A preparation that failed is noted by its inputs'
+key in the game folder's `cache/longshot_prepare_failed_key.txt` (`shaders::FAILED_KEY`), and the fast check does not
+ask for it again until those inputs change; a preparation that works removes the note. A profile with
+`prepare_shaders` off never has the shaders as a reason.
 
 Three calls of this run enter the driver's compiler: `vkCreateShaderModule`, `vkCreateGraphicsPipelines` and
 `vkCreateComputePipelines`. Each goes through a guard in `gpu/vk/vk_draw.cpp` (`guarded_shader_module`,
@@ -159,8 +166,8 @@ every draw of its program with it.
   entry number would not be the same entry in two runs on several threads. On a built game folder:
 
   ```
-  RX_VK_TEST_PREPARE_FAULT=crash:=<key> longshot-builder prepare <game folder>
-  RX_VK_TEST_PREPARE_FAULT=hang:=<key> LONGSHOT_PREPARE_ENTRY_S=20 longshot-builder prepare <game folder>
+  RX_VK_TEST_PREPARE_FAULT=crash:=<key> longshot-builder dev prepare <game folder>
+  RX_VK_TEST_PREPARE_FAULT=hang:=<key> LONGSHOT_PREPARE_ENTRY_S=20 longshot-builder dev prepare <game folder>
   ```
 
   (a key: any program of an earlier `cache/longshot_prepare_results.txt`'s slowest rows.) The preparation then

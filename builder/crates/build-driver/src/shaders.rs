@@ -96,8 +96,7 @@ pub fn configure_store(cmd: &mut Command) {
     let _ = cmd;
 }
 
-#[cfg(any(target_os = "linux", windows))]
-fn shader_store(windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
+pub(crate) fn shader_store(windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
     if let Some(selected) = get("LONGSHOT_SHADER_STORE").filter(|s| !s.is_empty()) {
         return PathBuf::from(selected);
     }
@@ -684,7 +683,34 @@ pub fn would_prepare(
         return false;
     }
     let cache = cache_of(folder, &get);
-    !Preparation::check(folder, &cache, windows, level, &get).is_some_and(|p| p.reuse.is_some())
+    match Preparation::check(folder, &cache, windows, level, &get) {
+        Some(p) if p.reuse.is_some() => false,
+        // (tried for these very inputs and failed: not again at each start, which rebuilt the folder each time to
+        // fail the same way. The game prepares what it needs at its first start; a new driver or renderer tries again)
+        Some(p) => !failed_before(folder, &p.record.key),
+        None => true,
+    }
+}
+
+/// The key of the last preparation that failed in a game folder ([`note_failed`]), beside [`PREPARED_KEY`].
+pub const FAILED_KEY: &str = "cache/longshot_prepare_failed_key.txt";
+
+/// Whether game folder `folder`'s last preparation failed for `key`.
+fn failed_before(folder: &Path, key: &str) -> bool {
+    !key.is_empty() && std::fs::read_to_string(folder.join(FAILED_KEY)).is_ok_and(|k| k.trim() == key)
+}
+
+/// A preparation of game folder `folder` that failed, noted with its inputs' key (best effort), so the fast check
+/// ([`would_prepare`]) does not build again for it until a driver, the renderer, the shader list or the level changes.
+pub fn note_failed(folder: &Path, windows: bool, level: CompileShaders, get: impl Fn(&str) -> Option<String>) {
+    let cache = cache_of(folder, &get);
+    if let Some(p) = Preparation::check(folder, &cache, windows, level, &get) {
+        let path = folder.join(FAILED_KEY);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = build_core::fsx::write_if_changed(&path, p.record.key.as_bytes());
+    }
 }
 
 /// [`prepare`], unless the game folder's last preparation was made from the same renderer, shader list, pipeline
@@ -894,6 +920,8 @@ impl Record {
         text.push_str(&format!("key {}\n", self.key));
         let path = folder.join(PREPARED_KEY);
         let _ = build_core::fsx::write_if_changed(&path, text.as_bytes());
+        // (prepared: an earlier failure's note no longer stands)
+        let _ = std::fs::remove_file(folder.join(FAILED_KEY));
     }
 
     /// The record let go before a preparation starts: one stopped half-way must not count.
@@ -916,23 +944,15 @@ pub fn driver_id(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     }
 }
 
-/// Linux: each driver manifest of the loader's folders with its library's size and write time, NVIDIA's version, each
-/// GPU's vendor and device, and the switches that choose the manifests or move the caches.
+/// Linux: what the PC has, not what one environment points the loader at: each driver manifest of the system's
+/// folders (and the player's own) with its library's size and write time, NVIDIA's version, and each GPU's vendor,
+/// device and kernel driver (with its module's version). No VK_DRIVER_FILES, VK_ICD_FILENAMES, VK_ADD_DRIVER_FILES or
+/// XDG_DATA_DIRS: an AppImage, Flatpak or Steam runtime that sets them gave another id, so starts from two of them
+/// prepared in turn.
 fn linux_drivers(get: &impl Fn(&str) -> Option<String>) -> String {
     let mut id = String::new();
-    for var in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"] {
-        if let Some(v) = get(var) {
-            id.push_str(&format!("{var}={v}\n"));
-        }
-    }
-    let absolute = |k| get(k).map(PathBuf::from).filter(|p| p.is_absolute());
-    let data_home = absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|p| p.join(".local/share")));
-    let data_dirs =
-        get("XDG_DATA_DIRS").filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let dirs = [PathBuf::from("/etc")]
-        .into_iter()
-        .chain(data_dirs.split(':').map(PathBuf::from).filter(|p| p.is_absolute()))
-        .chain(data_home);
+    let data_home = get("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).map(|p| p.join(".local/share"));
+    let dirs = ["/etc", "/usr/local/share", "/usr/share"].into_iter().map(PathBuf::from).chain(data_home);
     let search: Vec<PathBuf> =
         ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/local/lib"]
             .iter()
@@ -959,7 +979,14 @@ fn linux_drivers(get: &impl Fn(&str) -> Option<String>) -> String {
             .filter_map(|e| {
                 let dev = e.path().join("device");
                 let read = |f: &str| std::fs::read_to_string(dev.join(f)).map(|s| s.trim().to_string()).ok();
-                Some(format!("{}:{}", read("vendor")?, read("device")?))
+                let driver = std::fs::read_link(dev.join("driver"))
+                    .ok()
+                    .and_then(|l| l.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .unwrap_or_default();
+                let version = std::fs::read_to_string(format!("/sys/module/{driver}/version"))
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or_default();
+                Some(format!("{}:{}:{driver}:{version}", read("vendor")?, read("device")?))
             })
             .collect();
         gpus.sort();
@@ -1578,9 +1605,16 @@ mod tests {
         if let Some(id) = id
             && cfg!(target_os = "linux")
         {
-            for var in
-                ["__GL_SHADER_DISK_CACHE_PATH", "MESA_SHADER_CACHE_DIR", "XDG_CACHE_HOME", "LONGSHOT_SHADER_STORE"]
-            {
+            for var in [
+                "__GL_SHADER_DISK_CACHE_PATH",
+                "MESA_SHADER_CACHE_DIR",
+                "XDG_CACHE_HOME",
+                "LONGSHOT_SHADER_STORE",
+                "VK_DRIVER_FILES",
+                "VK_ICD_FILENAMES",
+                "VK_ADD_DRIVER_FILES",
+                "XDG_DATA_DIRS",
+            ] {
                 assert_eq!(driver_id(|k| (k == var).then(|| "/elsewhere".into())).unwrap(), id, "{var}");
             }
             assert_ne!(driver_id(|k| (k == "LONGSHOT_SHADER_STORE").then(|| "0".into())).unwrap(), id);
@@ -1595,6 +1629,21 @@ mod tests {
         assert_eq!(would_prepare(&d, false, CompileShaders::Most, |_| None), driver_id(|_| None).is_none());
         assert!(would_prepare(&d, false, CompileShaders::All, |_| None), "another level");
         assert!(!would_prepare(&d, false, CompileShaders::Most, |k| (k == "LONGSHOT_NO_PREPARE").then(|| "1".into())));
+    }
+
+    /// A preparation that failed is not tried again at each start for the same inputs (each start rebuilt the folder
+    /// for it, to fail again), and is again once they change or it succeeds.
+    #[test]
+    fn a_failed_preparation_is_not_retried_for_the_same_inputs() {
+        let d = prepared_folder("shaders-failed", false);
+        let none = |_: &str| None;
+        assert!(would_prepare(&d, false, CompileShaders::Most, none), "never prepared");
+        note_failed(&d, false, CompileShaders::Most, none);
+        // (no driver id on this system: nothing to key it by, and it is coming as before)
+        assert_eq!(would_prepare(&d, false, CompileShaders::Most, none), driver_id(none).is_none());
+        assert!(would_prepare(&d, false, CompileShaders::All, none), "another level: tried again");
+        remember(&d, false, CompileShaders::Most, none);
+        assert!(!d.join(FAILED_KEY).exists(), "prepared: the failure's note gone");
     }
 
     /// A buffer a test's reporter writes to.

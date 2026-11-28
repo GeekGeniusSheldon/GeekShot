@@ -1,7 +1,7 @@
 //! `longshot-builder fetch <tag | stable | nightly> --out <version folder> [--from <installed version folder> ...]
 //! [--output json|text|user]`: a release's builder installed into a version folder (docs/dev/reference/build.md,
 //! "fetch"; the release crate does it). The launcher calls it instead of its own release and delta code; a portable or
-//! standalone copy's self-update (self_update.rs) does it into a folder beside itself.
+//! standalone copy is replaced by its launcher, or by hand.
 //!
 //! Its events: `fetch_progress` as it goes, then `fetched`, or an `error` whose code says why
 //! (docs/dev/reference/build-events.md). Exit status 0 done, 1 stopped, 2 a command line it does not take.
@@ -10,7 +10,7 @@ use build_core::Error;
 use build_core::report::{Event, Reporter};
 use release::install::{self, Fetched, Request, Want};
 use release::{Cancel, FetchError};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// `fetch`'s command line.
@@ -177,12 +177,6 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// The folder a version's files are fetched into beside the program at `exe` (self-update's).
-#[must_use]
-pub fn beside(exe: &Path) -> PathBuf {
-    exe.parent().unwrap_or(Path::new(".")).join(".self-update")
 }
 
 #[cfg(test)]

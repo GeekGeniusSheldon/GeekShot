@@ -2,7 +2,7 @@
 # ShellCheck, actionlint); the third-party parts and the guide screenshots; the Rust workspace's checks (rustfmt, clippy,
 # cargo test, then the builder end to end on a synthetic game, from the same build); the host's C compiled for Windows
 # (scripts/check_host_compile.py, with llvm-mingw); the renderer built alone for Linux and Windows, without and with AMD
-# FSR 4, when the change touches it (longshot-builder compile --only renderer); tests/run_all.py's game-free checks, in
+# FSR 4, when the change touches it (longshot-builder dev compile --only renderer); tests/run_all.py's game-free checks, in
 # 2 parts (the shader recompiler's SPIR-V fixtures among them); the website's build and checks, whose dist/ is the pull
 # request's preview (MagicBeanAdmin/Release's longshot-website-preview.yml). The title and the description are pr-description.yml's. No game data is involved.
 # There is no Windows runner: what only Windows can check is in docs/dev/reference/releases.md, "Windows tester".
@@ -530,7 +530,7 @@ jobs:
           restore-keys: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') && steps.store.outputs.prefix || '' }}
       - name: ${{ matrix.module }}
         run: |
-          "$BUILDER" compile --only renderer --work "$RUNNER_TEMP/vk-work" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
+          "$BUILDER" dev compile --only renderer --work "$RUNNER_TEMP/vk-work" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
             --jobs "$(nproc)" | tee "$RUNNER_TEMP/vk.log"
           test "${PIPESTATUS[0]}" -eq 0
           if grep -q "with AMD FSR 4" "$RUNNER_TEMP/vk.log"; then echo "::error::built with AMD FSR 4 unasked"; exit 1; fi
@@ -538,7 +538,7 @@ jobs:
       - name: ${{ matrix.module }} with AMD FSR 4
         if: ${{ !cancelled() }}
         run: |
-          "$BUILDER" compile --only renderer --work "$RUNNER_TEMP/vk-fsr" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
+          "$BUILDER" dev compile --only renderer --work "$RUNNER_TEMP/vk-fsr" --root "$PWD" --store "$RUNNER_TEMP/vk-store" \
             --jobs "$(nproc)" --upscaler fsr4 | tee "$RUNNER_TEMP/vk-fsr.log"
           test "${PIPESTATUS[0]}" -eq 0
           grep -q "with AMD FSR 4" "$RUNNER_TEMP/vk-fsr.log"

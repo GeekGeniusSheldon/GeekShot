@@ -17,7 +17,7 @@ use crate::times::{self, BuildTime};
 use crate::tools::ToolVars;
 use crate::{env, runtimes, shaders};
 use build_compile::{Failure, Outcome, Stopped};
-use build_core::report::{Event, Reporter, Stage};
+use build_core::report::{Event, Format, Reporter, Stage};
 use build_core::{Error, IoContext, Result, fsx};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -108,8 +108,10 @@ fn disk_warnings(st: &Stages, p: &Places, r: &Reporter) {
 /// The language this build writes: an update keeps the folder's (the player may have changed it there); else the one
 /// asked for; else the folder's; else the system's; else English (US).
 fn language(o: &BuildOptions, out: &Path) -> Result<&'static str> {
+    // (a rebuild keeps the folder's language unless one is named: the profile's)
     let kept = folder::folder_language(out);
     if o.update
+        && o.language.is_none()
         && let Some(k) = kept
     {
         return Ok(k);
@@ -401,7 +403,8 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
     }
     if launching {
         // A managed launch also loads cached pipelines before presenting its first frame.
-        let start = if env("LONGSHOT_LAUNCHER_STARTUP").as_deref() == Some("1") { 15.0 } else { 2.0 };
+        // (with --output json a launcher shows the start-up, and the game its start-up screen: longer than a window's)
+        let start = if r.format() == Format::Json { 15.0 } else { 2.0 };
         plan.push((Stage::Start, start));
     }
     r.plan(plan, shaders_cached);
@@ -410,6 +413,9 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
 
 /// The build `o` asks for, in `p`, by `st`'s stages, said through `r`.
 pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<Built> {
+    if o.shaders_only && crate::play::game_program(&p.out).is_file() {
+        return shaders_again(o, p, r);
+    }
     let mut clock = Clock::new();
     build_core::stay_awake(); // (a build is the best part of an hour, and sleep stopped it)
     // (before anything is made: a refused place gets no folder and no lock file)
@@ -784,6 +790,10 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             shaders::prepare_unless_kept(&exe, exe.parent().unwrap_or(&p.out), windows, level, p.jobs, env, r)
         }),
     };
+    if !prepared && shaders::skipped(o.prepare_shaders, windows, env).is_none() {
+        // (tried and failed for these inputs: noted, so the next start does not build again to fail again)
+        shaders::note_failed(exe.parent().unwrap_or(&p.out), windows, level, env);
+    }
     if prepared && shader_start.elapsed().as_secs_f64() >= 1.0 {
         clock.stages.insert("shaders".into(), shader_start.elapsed().as_secs_f64());
     }
@@ -814,10 +824,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     Ok(Built { folder: p.out.clone(), exe, seconds: (total, compile_seconds, previous) })
 }
 
-/// The options of an update of game folder `out`: its record's game and upscalers (no profile: its mods are given again
-/// by play or `update --profile`). No licence: they are the caller's to give, a profile's ([`crate::play::options`]) or
-/// `--accept-licenses`' for that run; without them an upscaler whose vendor's files need one is left out
-/// (`upscaler_dropped`).
+/// The options of an update of game folder `out`: its record's game and upscalers.
 pub fn update_options(out: &Path) -> Result<BuildOptions> {
     let out = layout::game_folder(out);
     let rec = Record::read(&out)?;
@@ -825,6 +832,34 @@ pub fn update_options(out: &Path) -> Result<BuildOptions> {
     o.upscalers = rec.upscalers;
     o.update = true;
     Ok(o)
+}
+
+/// A built folder's shaders prepared again, and nothing else (BuildOptions::shaders_only: the fast check's
+/// RebuildReason::Shaders, a new driver or another GPU), under the work folder's and the game folder's locks as a
+/// build is. Its `done` event, as a build's.
+fn shaders_again(o: &BuildOptions, p: &Places, r: &Reporter) -> Result<Built> {
+    let t = Instant::now();
+    std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
+    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
+    let _game_lock = build_core::lock::GameLock::take(&p.out)?;
+    let exe = crate::play::game_program(&p.out);
+    let windows = exe.extension().is_some_and(|e| e == "exe");
+    let level = o.compile_shaders.or_else(|| folder::folder_compile_shaders(&p.out)).unwrap_or(CompileShaders::Most);
+    r.log("the game folder is current: only its shaders are prepared again");
+    match shaders::skipped(o.prepare_shaders, windows, env) {
+        Some(why) => {
+            shaders::not_prepared(r, why);
+        }
+        None => {
+            let dir = exe.parent().unwrap_or(&p.out);
+            if !shaders::prepare_unless_kept(&exe, dir, windows, level, p.jobs, env, r) {
+                shaders::note_failed(dir, windows, level, env);
+            }
+        }
+    }
+    let seconds = t.elapsed().as_secs_f64();
+    r.send(Event::Done { folder: p.out.display().to_string(), seconds, compile_seconds: 0.0, previous_seconds: None });
+    Ok(Built { folder: p.out.clone(), exe, seconds: (seconds, 0.0, None) })
 }
 
 /// `check`: whether the game is the supported build, said as a `check` event.

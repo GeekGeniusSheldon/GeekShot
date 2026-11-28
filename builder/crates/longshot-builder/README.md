@@ -1,6 +1,6 @@
 # longshot-builder
 
-The builder's command: a player's own dump to a game folder. The Longshot Launcher runs `longshot-builder build --output json`;
+The builder's command: a player's own dump to a game folder. The Longshot Launcher runs `longshot-builder build --profile <id> --output json`;
 a release ships this program as one self-contained file per platform, carrying the tree and the build tools it builds
 with. It parses the command line and hands the work to `build-driver`.
 
@@ -9,18 +9,21 @@ with. It parses the command line and hands the work to `build-driver`.
 - [`src/main.rs`](src/main.rs): the commands:
 
   ```
-  longshot-builder build --game <file.nup | dump folder> --out <folder> [options]
-  longshot-builder update <folder> [options]
+  longshot-builder [play] [--profile <id | dir>] [--safe-start] [-- game arguments]
+                                                             (the profile's game folder made current, then the game; by
+                                                             the name Longshot.exe or Longshot.x86_64 with no command:
+                                                             src/play.rs; one game per profile: src/single.rs)
+  longshot-builder build --profile <id | dir> [--game <file.nup | dump folder>] [settings]
+                                                             (the settings written to profile.json, the folder made current)
   longshot-builder check --game <file.nup | dump folder>
-  longshot-builder image | index | lift | compile ...        (developers: one stage at a time)
-  longshot-builder prepare <folder>                          (a built folder's shaders prepared again, supervised)
-  longshot-builder share <folder> [--out <dir>]              (the pipeline list's zip)
-  longshot-builder sources | perf-report | stamps
-  longshot-builder play [--game <copy>] [game arguments]     (the folder beside it updated, then the game; by the name
-                                                             Longshot.exe or Longshot.x86_64 with no command: src/play.rs;
-                                                             one game per profile: src/single.rs)
-  longshot-builder steam-shortcut [--profile <dir>] [--name <text>] [--remove]   (a Steam tile: src/steam_cmd.rs)
-  longshot-builder doctor [--profile <dir>]                  (what could stop Longshot here, with fixes: src/doctor.rs)
+  longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
+  longshot-builder doctor [--profile <id | dir>]             (what could stop Longshot here, with fixes: src/doctor.rs)
+  longshot-builder extract-romfs | perf-report | from-source | fetch | info | mod | diagnostics ...
+  longshot-builder dev build --game <file.nup | dump folder> --out <folder> [options]   (a game folder for no profile)
+  longshot-builder dev image | index | compile ...           (developers: one stage at a time)
+  longshot-builder dev prepare <folder>                      (a built folder's shaders prepared again, supervised)
+  longshot-builder dev share <folder> [--out <dir>]          (the pipeline list's zip)
+  longshot-builder dev sources | stamps | storage
   longshot-builder dev discover | sites | lift | profile | site-hooks | words | decode ...   (the lifter's own)
   longshot-builder dev tools check | install | add | make    (tools.lock: developers, CI)
   ```
@@ -30,8 +33,8 @@ with. It parses the command line and hands the work to `build-driver`.
   build-driver's `sources.rs` reads it from the program's own file). A developer's build carries none and builds from
   `--root` or its checkout.
 - [`src/dev/`](src/dev): `longshot-builder dev`, the lifter and its parts run alone, over a work folder's image, without
-  the rest of a build (players never run it; `longshot-builder lift --work <dir>` is the lift as a build runs it). It is
-  left out of the main usage; `longshot-builder dev --help` lists it:
+  the rest of a build (players never run it), beside the build's own stages under `dev` (main.rs's `DEV_COMMANDS`). It
+  is left out of the main usage; `longshot-builder dev --help` lists it:
   - [`mod.rs`](src/dev/mod.rs): the usage and `decode <hex word> ...`, each word as the decoder sees it;
   - [`discover.rs`](src/dev/discover.rs): `discover --image <dir>`: the image's discovery, its counts and time;
   - [`sites_cmd.rs`](src/dev/sites_cmd.rs): `sites --image <dir> --tables <game>`: the build's hook sites read,
@@ -55,7 +58,7 @@ with. It parses the command line and hands the work to `build-driver`.
 
 Used by nothing in the workspace (it is the program); `tests/test_lifter_semantics.py` runs `dev words`, the site tests
 (`tests/sitehooks.py`) `dev site-hooks`; CI, tools-check.yml and Release's Longshot tools workflow run `dev tools`. Uses `build-driver`,
-`build-core`, `build-assets` (`share`), `steam` (`steam-shortcut`) and `game-files` (`doctor`'s disk); `dev` uses `a64`, `cfg`, `edits`, `image`, `lift`, `llvm`, `mir`, `passes`,
+`build-core`, `build-assets` (`dev share`) and `game-files` (`doctor`'s disk); `dev` uses `a64`, `cfg`, `edits`, `image`, `lift`, `llvm`, `mir`, `passes`,
 `profile` and `sites`.
 
 ## Rules it keeps
@@ -78,7 +81,7 @@ cargo test -p longshot-builder
 [`tests/cli.rs`](tests/cli.rs) checks the command line's own answers (`--help` is the usage with status 0, `--version`
 says what the program carries). [`tests/panic.rs`](tests/panic.rs) runs the program's `panic-test` command (a debug
 build's, which panics on a worker thread) and checks the `error` event and status 1. The stages are tested in their
-crates, and the build that `longshot-builder build` runs (`build_driver::build::build`) end to end in `synthetic-game`.
+crates, and the build that `longshot-builder build` and `dev build` run (`build_driver::build::build`) end to end in `synthetic-game`.
 
 See [the build](../../../docs/dev/reference/build.md) (how to run it, its switches and its errors),
 [one stage at a time](../../../docs/dev/reference/build.md#one-stage-at-a-time),

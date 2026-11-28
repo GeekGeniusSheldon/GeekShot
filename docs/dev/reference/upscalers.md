@@ -60,8 +60,8 @@ files for a developer ([setup](../setup.md#upscaler-sdks-optional)). How players
   folder that has Streamline's runtime beside `longshot.exe` then runs as without it. Streamline has no Linux runtime.
   No launcher builds with it yet: a player's build has no way to ask for it.
 
-- `longshot-builder update` keeps the folder's upscalers; `--upscaler` given to it changes them (`--upscaler none` takes
-  them out).
+- A profile keeps its upscalers in `profile.json`; `build --profile <id | dir> --upscaler ..` changes them
+  (`--upscaler none` takes them out), and the next build or play builds the folder again with them.
 - On Linux AMD publishes no FSR 4 runtime (a Vulkan `amd_fidelityfx_upscaler_vk.so` put beside the game stands in),
   and there is no XeSS for Linux.
 - `RX_VK_FSR_DIR` and `RX_VK_XESS_DIR` are paths, which `longshot_env.txt` leaves out: set them in the environment or a

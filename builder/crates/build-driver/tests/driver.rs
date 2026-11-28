@@ -203,12 +203,10 @@ fn a_build_an_update_and_a_failed_link() {
     let units = std::fs::read_to_string(&built.exe).unwrap();
     assert!(units.contains("lifted_80000010.ll"), "{units}");
 
-    // ---- an update: the record's game, the folder's language, the lift skipped
-    let mut u = build::update_options(&out).unwrap();
-    (u.root, u.work, u.store, u.jobs, u.prepare_shaders) =
-        (o.root.clone(), o.work.clone(), o.store.clone(), o.jobs, false);
-    u.language = Some("fr".into()); // (an update keeps the folder's)
-    assert_eq!(u.game, GameSource::Nup(nup));
+    // ---- a rebuild: the same game, the folder's language (none named), the lift skipped
+    let mut u = BuildOptions::new(GameSource::Nup(nup), &out);
+    (u.root, u.work, u.store, u.jobs, u.prepare_shaders, u.update) =
+        (o.root.clone(), o.work.clone(), o.store.clone(), o.jobs, false, true);
     build::build(&u, &p, &st, &r).unwrap();
     let ev = events(&buf);
     assert!(ev.iter().any(|e| e["type"] == "log" && e["text"].as_str().unwrap().contains("lift: unchanged")));

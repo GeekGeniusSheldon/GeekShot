@@ -293,7 +293,7 @@ class Linux(OnSystem):
         with open(os.path.join(db.ROOT, "scripts", "devtools", "packs.py"), encoding="utf-8") as f:
             src = f.read()
         self.assertIn('args += ["--work", common.work_dir(tree)]', src)
-        self.assertIn("if args[0] in RUNS_IN_TREE and not any(", src, "an update gets the dev work folder too")
+        self.assertIn("if in_tree and not any(", src, "a compile gets the dev work folder too")
 
     def test_prune_lists_then_removes_what_nothing_reads(self):
         os.environ["LONGSHOT_QUEUE_DIR"] = os.path.join(self.tmp, "queue-tickets")
@@ -461,8 +461,8 @@ class Both(unittest.TestCase):
             db.cmd_vk(mock.Mock())
         mode, cmd, env = ran[-1]
         self.assertEqual(mode, "light")
-        self.assertEqual(cmd[:7], [sys.executable, "-I", os.path.join(db.ROOT, "scripts", "dev.py"), "packs", "run", "--",
-                                   "compile"])
+        self.assertEqual(cmd[:8], [sys.executable, "-I", os.path.join(db.ROOT, "scripts", "dev.py"), "packs", "run", "--",
+                                   "dev", "compile"])
         self.assertEqual(cmd[cmd.index("--only") + 1], "renderer")
         self.assertEqual(env.get("RX_RELEASE"), "1")
 

@@ -55,7 +55,7 @@ python3 -m pip install --disable-pip-version-check --no-deps \
 """
 
 [tasks.build]
-description = "Build a game folder from your own dump with this checkout's longshot-builder, through the PC's job queue (its arguments: build --game <.nup> --out <folder> ...; work folder: this checkout's in the development folder's work/ unless --work)"
+description = "Build a game folder from your own dump with this checkout's longshot-builder, through the PC's job queue (its arguments: dev build --game <.nup> --out <folder> ...; work folder: this checkout's in the development folder's work/ unless --work)"
 shell = "bash -c"
 # (`dev.py packs run` gives longshot-builder this checkout's work folder in the development folder's work/ when no --work
 # is given, and the development folder's builder-cache/ as its cache: not a player's work folder or cache,

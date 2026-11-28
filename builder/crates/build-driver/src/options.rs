@@ -260,6 +260,9 @@ pub struct BuildOptions {
     /// The stamp the record keeps for play's fast check (crate::play; `None`: a build for no profile, which the next
     /// play updates again).
     pub stamp: Option<crate::folder::Stamp>,
+    /// Only the shaders prepared again in the built folder (crate::play::ensure_built for
+    /// crate::play::RebuildReason::Shaders): no read, lift, compile or swap.
+    pub shaders_only: bool,
 }
 
 impl BuildOptions {
@@ -282,6 +285,7 @@ impl BuildOptions {
             update: false,
             guest_profile: GuestProfile::Shipped,
             stamp: None,
+            shaders_only: false,
         }
     }
 }

@@ -24,7 +24,7 @@ python -I scripts/pipeline_states.py check      # every source and the merge, as
 
 `add` keeps only pipelines no other contributed list has. A list depends on its settings: one recorded at 1440p with
 DLSS shares few pipelines with one at 360p. Players send theirs with the Insert menu's **Save my pipeline list** (Debug
-tab), or `longshot-builder share <game folder>`, which zips it for the "Submit your pipelines" issue.
+tab), or `longshot-builder dev share <game folder>`, which zips it for the "Submit your pipelines" issue.
 
 Refresh the tour's list before each release, and after a change to the shader translation or to the state a pipeline is
 made from. When the record format changes (`MAGIC2` and `SIZE2` in `scripts/pipeline_states.py` for the current version 2

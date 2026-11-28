@@ -224,9 +224,9 @@ class Update(unittest.TestCase):
         self.assertEqual(self.read(EXE), "old game")
 
     def test_build_command(self):
-        """The tree's own longshot-builder (`dev.py packs run`): a build from dev.py's game into a folder it did not build, an
-        update of one it did (its longshot_build.json names the game, or an earlier builder's name for it); the work
-        folder and the log update's own"""
+        """The tree's own longshot-builder (`dev.py packs run`): a `dev build` from dev.py's game into a folder it did not
+        build, and of one it did from the game and upscalers its record names (longshot_build.json, or an earlier
+        builder's name for it); the work folder and the log update's own"""
         tree = os.path.join(self.tmp, "tree")
         env = mock.patch.object(build, "environment", lambda: {})
         game = mock.patch.object(build, "game_source", lambda c: "G.nup")
@@ -234,15 +234,21 @@ class Update(unittest.TestCase):
         run = [sys.executable, "-I", os.path.join(tree, "scripts", "dev.py"), "packs", "run", "--tree", tree, "--"]
         with env, game, ups:
             e, cmd = update.build_cmd(tree, self.game, "L")   # (not longshot-builder's folder: dev.py's game)
-            self.assertEqual(cmd[:len(run) + 5], run + ["build", "--game", "G.nup", "--out", self.game])
+            self.assertEqual(cmd[:len(run) + 6], run + ["dev", "build", "--game", "G.nup", "--out", self.game])
+            rec = '{"format":1,"builder":"v1","game":{"nup":"/g/R.nup"},"upscalers":["fsr4"]}'
             for old in ("longshot_builder.json", "longshot.json"):
-                open(os.path.join(self.game, old), "w").close()
+                with open(os.path.join(self.game, old), "w") as f:
+                    f.write(rec)
                 e, cmd = update.build_cmd(tree, self.game, "L")   # (an earlier builder's record, of an old name)
-                self.assertEqual(cmd[:len(run) + 2], run + ["update", self.game])
+                self.assertEqual(cmd[:len(run) + 8],
+                                 run + ["dev", "build", "--game", "/g/R.nup", "--out", self.game, "--upscaler", "fsr4"])
                 os.remove(os.path.join(self.game, old))
-            open(os.path.join(self.game, "longshot_build.json"), "w").close()
-            e, cmd = update.build_cmd(tree, self.game, "L")   # (the folder's own record)
-            self.assertEqual(cmd[:len(run) + 2], run + ["update", self.game])
+            with open(os.path.join(self.game, "longshot_build.json"), "w") as f:
+                f.write('{"format":1,"builder":"v1","game":{"folder":{"romfs":"/d/romfs","exefs":"/d/exefs"}},"upscalers":[]}')
+            e, cmd = update.build_cmd(tree, self.game, "L")   # (the folder's own record, a dump's)
+            self.assertEqual(cmd[:len(run) + 8],
+                             run + ["dev", "build", "--game", "/d", "--out", self.game, "--upscaler", "none"])
+            self.assertNotIn("--language", cmd, "the folder's language kept")
         self.assertEqual(cmd[cmd.index("--work") + 1], update.part("work"))
         self.assertEqual(cmd[cmd.index("--log") + 1], "L")
         for note in (".longshot_installed.json", "longshot_build.json", "longshot_builder.json", "longshot.json"):

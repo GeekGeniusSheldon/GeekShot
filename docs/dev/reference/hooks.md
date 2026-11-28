@@ -428,7 +428,7 @@ if (hos_site_on_text_letterStep) hos_site_fn_text_letterStep(c);    /* the state
    the point with an `offset` when the signature covers it, or with an [anchor](#anchors) when it is a call, a virtual
    call or a string and the signature would have to borrow words from elsewhere in the function. A site in a function
    another site already finds says `in` that site instead of repeating its words.
-3. Check it: `longshot-builder lift --work <work folder>` places every site as a build does and prints a line per site
+3. Check it: `longshot-builder dev lift --work <work folder> --repo <checkout> --exefs <work folder>/exefs` places every site as a build does and prints a line per site
    saying how it was found, or stops naming what did not resolve ([below](#why-a-build-stops-here)); with every other
    function's key unchanged it lifts only the units the new site touches. Without a lift, `longshot-builder dev sites --image
    <work folder>/image --tables game` places the sites over the image's own discovery, a line each, and exits 1

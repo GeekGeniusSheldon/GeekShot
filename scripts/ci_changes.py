@@ -6,7 +6,7 @@ third_party/, scripts/, tests/, tools.lock and docs/dev/reference/build-events.m
 they run unless every changed file is in DOCS_ONLY, a place none of them reads. Anything unsure runs them: a push, a
 run by hand, an API that does not answer, a pull request of more files than the API lists.
 
-The renderer build check (`longshot-builder compile --only renderer`, without and with AMD FSR 4) runs when a changed
+The renderer build check (`longshot-builder dev compile --only renderer`, without and with AMD FSR 4) runs when a changed
 file is one of RENDERER: what that compile reads (build-compile's plan.rs, the renderer's part, and lib.rs's generated
 files), the builder that compiles it, the tools it compiles with, and the job itself.
 

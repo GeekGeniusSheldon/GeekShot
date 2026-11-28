@@ -508,7 +508,7 @@ def test_outputs_before_prepare(d):
     if not packs.CROSS:
         prep = [c for c in calls if c[0] == "prepare"]
         check("the preparation runs once, after the build, supervised by longshot-builder prepare with the Compile shaders "
-              "level (%s)" % prep, len(prep) == 1 and prep[0][1][:3] == ["longshot-builder", "prepare", str(d / "b" / "game")]
+              "level (%s)" % prep, len(prep) == 1 and prep[0][1][:4] == ["longshot-builder", "dev", "prepare", str(d / "b" / "game")]
               and "--compile-shaders" in prep[0][1])
         check("what the preparation wrote is not an output (%s)" % outputs,
               not {"cache/longshot_vk_pipelines.stamp", "cache/longshot_pipelines.bin.predicted_keys", "longshot_some_future_cache.dat"}
@@ -870,6 +870,11 @@ def test_run_other_commands_get_the_dev_folders(d):
         with contextlib.redirect_stdout(io.StringIO()):
             rc = packs_main(["run", "--tree", str(d), "--", "stamps"])
         check("packs run's status (%s)" % rc, rc == 0)
+        check("a developer's command goes after dev (%s)" % packs.builder_args(["stamps"]),
+              packs.builder_args(["stamps"]) == ["dev", "stamps"]
+              and packs.builder_args(["build", "--game", "g", "--out", "o"])[:2] == ["dev", "build"]
+              and packs.builder_args(["build", "--profile", "p"]) == ["build", "--profile", "p"]
+              and packs.builder_args(["check", "--game", "g"]) == ["check", "--game", "g"])
         cache, = seen.read_text(encoding="utf-8").splitlines()
         check("the development folder's cache (%s)" % cache, cache == common.dev_path("builder-cache"))
     finally:

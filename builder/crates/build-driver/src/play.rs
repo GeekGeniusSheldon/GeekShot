@@ -26,7 +26,7 @@
 //! [`Profile::licenses`]): an update downloads a vendor's files only when the profile accepted them at this builder's pin.
 
 use crate::folder::{Record, Stamp};
-use crate::{BuildOptions, GameSource, Upscaler, build};
+use crate::{BuildOptions, GameSource, Upscaler};
 use build_core::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -64,16 +64,32 @@ pub const MAX_RESTARTS: u32 = 3;
 /// profile.json, as far as this builder plays it: the copy and the upscalers. Read and written by the one reader and
 /// writer, the `launcher-profile` crate (docs/dev/reference/profiles.md): every other key (the launcher's `name`,
 /// `start_slot`, the Mod API's `mods`, ...) is kept as it was, in its place.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Profile {
     /// The player's copy: a .nup file, or a dump folder (`romfs/` and `exefs/`). Relative: to the profile folder.
     pub game: Option<PathBuf>,
     /// The upscalers built in (`dlss`, `fsr4`, `xess`). One whose vendor's licence the profile has not accepted at
     /// this builder's pin ([`Profile::licenses`]) is left out of an update, said.
     pub upscalers: Vec<Upscaler>,
-    /// The file as it was read (or made), every key in it: [`Profile::write`] puts the copy and the upscalers above
-    /// into it when they changed.
+    /// `"language"`: the game's language (a code, `en-US`); none, the folder's or the system's.
+    pub language: Option<String>,
+    /// `"prepare_shaders"`: whether a build prepares the shaders (default true); off, the game's first start does.
+    pub prepare_shaders: bool,
+    /// The file as it was read (or made), every key in it: [`Profile::write`] puts the settings above into it when
+    /// they changed.
     pub file: launcher_profile::Profile,
+}
+
+impl Default for Profile {
+    fn default() -> Profile {
+        Profile {
+            game: None,
+            upscalers: Vec::new(),
+            language: None,
+            prepare_shaders: true,
+            file: launcher_profile::Profile::default(),
+        }
+    }
 }
 
 /// The same copy and upscalers, and the same file once they are put in it (what [`Profile::write`] would write).
@@ -81,6 +97,8 @@ impl PartialEq for Profile {
     fn eq(&self, o: &Profile) -> bool {
         self.game == o.game
             && self.upscalers == o.upscalers
+            && self.language == o.language
+            && self.prepare_shaders == o.prepare_shaders
             && match (self.synced(), o.synced()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.file == o.file,
@@ -111,7 +129,7 @@ impl Profile {
     pub fn new(game: PathBuf) -> Profile {
         let mut file = launcher_profile::Profile::new();
         file.set_string("name", Some("Default"));
-        let mut p = Profile { game: Some(game), upscalers: Vec::new(), file };
+        let mut p = Profile { game: Some(game), file, ..Profile::default() };
         // (the copy in the file too, when it is text: a new profile reads back as made)
         if let Ok(f) = p.synced() {
             p.file = f;
@@ -153,7 +171,13 @@ impl Profile {
             .into_iter()
             .map(upscaler_of)
             .collect();
-        Ok(Some(Profile { game, upscalers, file }))
+        let language = file.string("language").filter(|l| !l.is_empty());
+        let prepare_shaders = match file.raw("prepare_shaders").map(|v| v.get()) {
+            None | Some("true") => true,
+            Some("false") => false,
+            Some(other) => return Err(bad(format!("its \"prepare_shaders\" is {other}, not true or false"))),
+        };
+        Ok(Some(Profile { game, upscalers, language, prepare_shaders, file }))
     }
 
     /// The file with the copy and the upscalers put in, each only when it changed (a value that did not keeps its
@@ -179,6 +203,15 @@ impl Profile {
             f.remove("upscalers");
         } else if had != self.upscalers {
             f.set_upscalers(&self.upscalers.iter().copied().map(upscaler_to).collect::<Vec<_>>());
+        }
+        if f.string("language") != self.language {
+            f.set_string("language", self.language.as_deref());
+        }
+        let had_prepare = f.raw("prepare_shaders").is_none_or(|v| v.get() != "false");
+        if self.prepare_shaders {
+            f.remove("prepare_shaders");
+        } else if had_prepare {
+            f.put("prepare_shaders", serde_json::value::RawValue::from_string("false".into()).expect("JSON"));
         }
         Ok(f)
     }
@@ -212,16 +245,26 @@ impl Profile {
         self.game.as_ref().map(|g| dir.join(g))
     }
 
-    /// The key of what of the profile decides the build (the copy as resolved, the upscalers; never a key it does not
-    /// know), for profile folder `dir`.
+    /// The key of what of the profile decides the build (the copy as resolved, the upscalers, the language; never a
+    /// key it does not know), for profile folder `dir`. The copy's path is its canonical one: the same profile reached
+    /// by another path (a relative `--profile`, a symbolic link, a launcher's id against its folder) is the same key,
+    /// not a rebuild.
     pub fn key(&self, dir: &Path) -> String {
-        let game = self.game_in(dir).map(|g| std::path::absolute(&g).unwrap_or(g)).unwrap_or_default();
+        let game = self.game_in(dir).map(|g| stable_path(&g)).unwrap_or_default();
         let mut ups: Vec<&str> = self.upscalers.iter().map(|u| u.name()).collect();
         ups.sort();
         let mut k = build_core::key::Key::new();
         k.text("game", &game.to_string_lossy()).text("upscalers", &ups.join(","));
+        if let Some(l) = &self.language {
+            k.text("language", l);
+        }
         k.hex()
     }
+}
+
+/// `path` as the fast check keys it: canonical when it exists (symbolic links and `..` resolved), else absolute.
+fn stable_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
 /// The Mod API's stamp of the mods that need a build (code mods) in profile `profile` (its profile.json's mods and its
@@ -378,20 +421,15 @@ pub fn earlier_saves(version: &Path, get: impl Fn(&str) -> Option<String>) -> Ve
 
 // ---- the fast check
 
-/// The stamp of the player's copy at `game`: its size, its write time and (Linux) its device and inode, of the .nup,
-/// or of a dump's `exefs/main` and its `romfs/` folder. Empty when it can't be read (then never the stamp of a build).
+/// The stamp of the player's copy at `game`: its size and its write time, of the .nup, or of a dump's `exefs/main` and
+/// its `romfs/` folder. Empty when it can't be read (then never the stamp of a build). Never the device or the inode:
+/// both change with no change to the file (a btrfs subvolume's or a removable drive's device number at each mount, an
+/// exFAT or network drive's made-up inodes), and the game was built again at every start after a reboot.
 pub fn game_stamp(game: &Path) -> String {
     let one = |p: &Path| -> Option<String> {
         let m = std::fs::metadata(p).ok()?;
         let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-        #[cfg(unix)]
-        let id = {
-            use std::os::unix::fs::MetadataExt;
-            format!(" {}:{}", m.dev(), m.ino())
-        };
-        #[cfg(not(unix))]
-        let id = "";
-        Some(format!("{} {t}{id}", m.len()))
+        Some(format!("{} {t}", m.len()))
     };
     if !game.is_dir() {
         return one(game).unwrap_or_default();
@@ -461,6 +499,8 @@ pub enum RebuildReason {
     Shaders,
     /// The game asked for it (`restart_to_apply` over its channel, [`crate::channel`]) and exited normally.
     GameRequested,
+    /// `verify --repair` found files the work folder has no copy of: built again to put them back.
+    Repair,
 }
 
 impl RebuildReason {
@@ -475,6 +515,7 @@ impl RebuildReason {
             RebuildReason::Mods => "the mods that need a build changed",
             RebuildReason::Shaders => "the shaders are to be prepared again",
             RebuildReason::GameRequested => "the game asked for a build",
+            RebuildReason::Repair => "damaged files to put back",
         }
     }
 }
@@ -499,10 +540,18 @@ pub fn check(
 ) -> Option<RebuildReason> {
     let now = stamp(version, profile, p, builder);
     let folder = game_folder(version, now.mods.as_deref());
-    rebuild_reason(&now, &folder, get)
+    rebuild_reason(&now, &folder, p.prepare_shaders, get)
 }
 
-fn rebuild_reason(now: &Stamp, folder: &Path, get: impl Fn(&str) -> Option<String>) -> Option<RebuildReason> {
+/// Why the game folder `folder` is not current for stamp `now`, or `None`. `prepare`: whether the profile has its
+/// builds prepare the shaders: when it does not, the shaders' state is never a reason (it was: a profile built with
+/// preparation off was built again at every start, its shaders never prepared).
+fn rebuild_reason(
+    now: &Stamp,
+    folder: &Path,
+    prepare: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<RebuildReason> {
     let program = game_program(folder);
     let Ok(rec) = Record::read(folder) else { return Some(RebuildReason::NotBuilt) };
     if !program.is_file() {
@@ -524,20 +573,50 @@ fn rebuild_reason(now: &Stamp, folder: &Path, get: impl Fn(&str) -> Option<Strin
     let windows = program.extension().is_some_and(|e| e == "exe");
     let level = crate::folder::folder_compile_shaders(folder).unwrap_or(crate::CompileShaders::Most);
     let shaders_dir = program.parent().unwrap_or(folder);
-    if crate::shaders::would_prepare(shaders_dir, windows, level, get) {
+    if prepare && crate::shaders::would_prepare(shaders_dir, windows, level, get) {
         return Some(RebuildReason::Shaders);
     }
     None
 }
 
 /// The options of the build of profile `p` (at `profile`) in the version folder at `version` by builder `builder`:
-/// the profile's copy and upscalers; its game folder ([`game_folder`]); the profile, whose manifest mods the build
-/// takes (BuildOptions::profile); the licences the profile accepted ([`Profile::licenses`]); its language (an update,
-/// when it was built before: crate::build::update_options); the stamp it records.
+/// the profile's copy, upscalers, language and shader preparation; its game folder ([`game_folder`]); the profile,
+/// whose manifest mods the build takes (BuildOptions::profile); the licences the profile accepted
+/// ([`Profile::licenses`]); the stamp it records. A folder built before is rebuilt (BuildOptions::update: its language
+/// kept when the profile names none, an upscaler whose licence is no longer accepted left out).
 pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Result<BuildOptions> {
     let stamp = stamp(version, profile, p, builder);
     let folder = game_folder(version, stamp.mods.as_deref());
     options_for(profile, p, stamp, folder)
+}
+
+/// [`ensure_built`]'s routine, shared by `longshot-builder build` and `play`: profile `p` (at `profile`, absolute) in
+/// the version folder at `version` for builder `builder`, checked (the fast check, `checked` told its answer and how
+/// long it took; `force`: a reason given instead of checking, the game's `restart_to_apply`), then built by `build`
+/// with the options and the reason when it is not current: a build or a rebuild, or for [`RebuildReason::Shaders`]
+/// alone the shaders' preparation (BuildOptions::shaders_only), or nothing. The reason it built for, `None` when it
+/// was current; the error's text when the build stopped.
+#[allow(clippy::too_many_arguments)]
+pub fn ensure_built(
+    version: &Path,
+    profile: &Path,
+    p: &Profile,
+    builder: &str,
+    force: Option<RebuildReason>,
+    get: &dyn Fn(&str) -> Option<String>,
+    checked: &mut dyn FnMut(Option<RebuildReason>, std::time::Duration),
+    build: &mut dyn FnMut(&BuildOptions, RebuildReason) -> std::result::Result<(), String>,
+) -> std::result::Result<Option<RebuildReason>, String> {
+    let t = std::time::Instant::now();
+    let current = stamp(version, profile, p, builder);
+    let folder = game_folder(version, current.mods.as_deref());
+    let stale = force.or_else(|| rebuild_reason(&current, &folder, p.prepare_shaders, get));
+    checked(stale, t.elapsed());
+    if let Some(why) = stale {
+        let o = options_for(profile, p, current, folder).map_err(|e| e.to_string())?;
+        build(&o, why)?;
+    }
+    Ok(stale)
 }
 
 fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf) -> Result<BuildOptions> {
@@ -551,14 +630,10 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf) -> Re
         ));
     };
     let game = GameSource::from_path(&game)?;
-    let mut o = match Record::read(&folder) {
-        Ok(_) => {
-            let mut o = build::update_options(&folder)?;
-            o.game = game;
-            o
-        }
-        Err(_) => BuildOptions::new(game, crate::layout::game_folder(&folder)),
-    };
+    let mut o = BuildOptions::new(game, crate::layout::game_folder(&folder));
+    o.update = Record::read(&folder).is_ok();
+    o.language = p.language.clone();
+    o.prepare_shaders = p.prepare_shaders;
     o.upscalers = p.upscalers.clone();
     o.licenses = p.licenses();
     o.profile = Some(std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf()));
@@ -673,24 +748,16 @@ pub fn play(
     }
     let game_args = args.to_vec();
     loop {
-        let t = std::time::Instant::now();
-        let current = stamp(version, &profile, p, builder);
-        let folder = game_folder(version, current.mods.as_deref());
-        let stale = if asked { Some(RebuildReason::GameRequested) } else { rebuild_reason(&current, &folder, get) };
-        checked(stale, t.elapsed());
         // (the profile's game folder, as the Mod API's stamp names it now)
-
-        if let Some(why) = stale {
-            let done = options_for(&profile, p, current, folder.clone())
-                .map_err(|e| e.to_string())
-                .and_then(|o| host.update(&o, why));
-            if let Err(text) = done {
-                // (an update that failed leaves the folder's game as it was, whole (the swap puts in all or nothing):
-                // played, when there is one and the host says so)
-                let built = Record::read(&folder).is_ok() && game_program(&folder).is_file();
-                if !(built && host.play_anyway(&text)) {
-                    return Played::UpdateFailed(text);
-                }
+        let folder = game_folder(version, mods_stamp(&profile, version).as_deref());
+        let force = asked.then_some(RebuildReason::GameRequested);
+        let done = ensure_built(version, &profile, p, builder, force, get, checked, &mut |o, why| host.update(o, why));
+        if let Err(text) = done {
+            // (an update that failed leaves the folder's game as it was, whole (the swap puts in all or nothing):
+            // played, when there is one and the host says so)
+            let built = Record::read(&folder).is_ok() && game_program(&folder).is_file();
+            if !(built && host.play_anyway(&text)) {
+                return Played::UpdateFailed(text);
             }
         }
         let program = game_program(&folder);
@@ -870,6 +937,58 @@ mod tests {
     /// The environment of the tests' checks: no shader preparation (the stand-in game has none to keep).
     fn no_prepare(k: &str) -> Option<String> {
         (k == "LONGSHOT_NO_PREPARE").then(|| "1".into())
+    }
+
+    /// A second check straight after a build says current, whatever path the same profile and copy are reached by and
+    /// however the profile's shader preparation is set: the causes of "it builds again at every Play".
+    #[test]
+    fn a_build_is_current_for_the_next_check_by_any_path_and_with_preparation_off() {
+        let d = scratch("play-stable");
+        let (prof, p) = built(&d, "b1");
+        assert_eq!(check(&d, &prof, &p, "b1", no_prepare), None);
+        // (the same profile by another path: with a `..` in it, and by a symbolic link)
+        let around = d.join("profile/../profile");
+        assert_eq!(check(&d, &around, &p, "b1", no_prepare), None, "a path with ..");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&prof, d.join("linked")).unwrap();
+            assert_eq!(check(&d, &d.join("linked"), &p, "b1", no_prepare), None, "a symbolic link");
+        }
+        // (the copy's stamp: its size and time, nothing a mount changes)
+        let s = game_stamp(&d.join("g.nup"));
+        assert_eq!(s.split(' ').count(), 2, "{s}");
+        // (preparation off in the profile: never prepared here is no reason to build)
+        let mut off = p.clone();
+        off.prepare_shaders = false;
+        assert_eq!(check(&d, &prof, &off, "b1", |_| None), None, "preparation off");
+        assert_eq!(check(&d, &prof, &p, "b1", |_| None), Some(RebuildReason::Shaders), "on, never prepared");
+        // (the profile's settings round-trip: language and preparation)
+        off.language = Some("fr".into());
+        off.write(&prof).unwrap();
+        let back = Profile::read(&prof).unwrap().unwrap();
+        assert_eq!((back.language.as_deref(), back.prepare_shaders), (Some("fr"), false));
+        assert_ne!(back.key(&prof), p.key(&prof), "the language decides the build");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// ensure_built: nothing built when current; a rebuild for a change; the shaders alone for RebuildReason::Shaders.
+    #[test]
+    fn ensure_built_builds_only_when_the_check_says_so() {
+        let d = scratch("play-ensure");
+        let (prof, p) = built(&d, "b1");
+        let mut built_for = Vec::new();
+        let mut build = |o: &BuildOptions, why: RebuildReason| {
+            built_for.push((why, o.shaders_only));
+            Ok(())
+        };
+        let r = ensure_built(&d, &prof, &p, "b1", None, &no_prepare, &mut |_, _| {}, &mut build);
+        assert_eq!(r, Ok(None));
+        let r = ensure_built(&d, &prof, &p, "b2", None, &no_prepare, &mut |_, _| {}, &mut build);
+        assert_eq!(r, Ok(Some(RebuildReason::Builder)));
+        let r = ensure_built(&d, &prof, &p, "b1", None, &|_| None, &mut |_, _| {}, &mut build);
+        assert_eq!(r, Ok(Some(RebuildReason::Shaders)));
+        assert_eq!(built_for, [(RebuildReason::Builder, false), (RebuildReason::Shaders, true)]);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

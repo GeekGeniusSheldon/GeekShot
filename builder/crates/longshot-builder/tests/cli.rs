@@ -11,7 +11,7 @@ fn help_is_the_usage_and_version_says_what_is_carried() {
     for h in ["--help", "-h", "help"] {
         let (code, out) = run(&[h]);
         assert_eq!(code, Some(0), "{h}");
-        assert!(out.starts_with("usage: longshot-builder build"), "{h}: {out}");
+        assert!(out.starts_with("usage: longshot-builder [play]"), "{h}: {out}");
     }
     let (code, out) = run(&["--version"]);
     assert_eq!(code, Some(0));
@@ -63,6 +63,7 @@ fn build_announces_its_plan_before_resolving_the_tools() {
     let work = fixture.join("work");
     fs::write(&game, b"the builder never opens this fixture").unwrap();
     let (status, stdout) = run(&[
+        "dev",
         "build",
         "--game",
         game.to_str().unwrap(),

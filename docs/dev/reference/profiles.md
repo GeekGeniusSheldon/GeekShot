@@ -63,6 +63,8 @@ One JSON object, UTF-8 (a byte order mark before it is read and not written):
 | `copy_of` | The profile it was copied from |
 | `game` | The game copy its builds are made from: a `.nup`, or a dump folder (its `romfs` and `exefs`). A relative path is the profile folder's |
 | `upscalers` | The upscalers its build includes: `"dlss"`, `"fsr4"`, `"xess"` (the builder's `--upscaler` names, [the build](build.md)) |
+| `language` | The game's language its build is made in (the builder's `--language` codes); none, the system's |
+| `prepare_shaders` | `false`: its build leaves the shader preparation to the game's first start. Default `true`; the builder writes it only when `false` |
 | `licenses` | The vendors' licences the player accepted, by the builder's `--accept-licenses` names, each for the pin of the files it covers: `{"nvidia": "9981c63..."}`. The builder writes it (`--accept-licenses` with `--profile`) and downloads a vendor's files only when it holds that vendor at the builder's pin ([the build](build.md#the-upscalers-runtimes)) |
 
 Every key is optional. **What a reader does not know it keeps**: every key it does not know (the Mod API's `mods`
@@ -106,9 +108,9 @@ game's, never a fall back to another profile's saves.
 
 ### Launcher-managed installations
 
-Steam starts the builder in the chosen installation with `play --profile-id <id>`.
-The launcher writes `launcher-instance.json` beside that executable. Format 1 records
-the absolute `profiles` and `cache` directories and the installation’s `upscalers`
-array. Managed play reads these on every start and leaves builder updates to the
-launcher. The profile directory supplies the game source, saves and player settings.
-Standalone builders continue to accept a profile directory via `--profile`.
+Steam starts the builder in the chosen installation with `play --profile <id>`: a launcher's profile id, `default` or
+`p-` and 8 lowercase hex digits. The launcher writes `launcher-instance.json` beside that executable. Format 1 records
+the absolute `profiles` and `cache` directories and the installation’s `upscalers` array. `--profile <id>` (on `play`,
+`build`, `verify`, `doctor`, `info` and `mod`) reads these on every start and resolves the id to `<profiles>/<id>`,
+which must hold a `profile.json`. The profile directory supplies the game source, saves and player settings.
+`--profile` also takes a profile directory.

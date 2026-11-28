@@ -43,7 +43,7 @@ type, and no host code runs from a mod.
   them built in once it is imported. The build's read stage reads the patches of the mods that are on and writes them
   into `main` before it relocates it, the lift translates the patched code, and `exefs_patches.txt` in the game folder lists what
   was applied. A file is for the game when its build id (an IPS file's name, a pchtxt's `@nsobid`) is `main`'s. A new
-  or changed patch file, or a mod switched on or off, applies at the next build (`longshot-builder update`); the Mods tab
+  or changed patch file, or a mod switched on or off, applies at the next build (play's, or `longshot-builder build --profile`); the Mods tab
   and the log say which files wait. A patch changes only the functions it writes, so the next build lifts and compiles
   only their units ([the builder](builder.md#the-lifts-cache)). A write outside `main`'s image or into the dynamic
   linker's tables makes the whole file unsupported; bytes into a relocated word are left out and counted in the file's

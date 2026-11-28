@@ -54,15 +54,15 @@ fn managed_builder_resolves_the_named_profile_from_its_own_installation() {
     let held = ProfileLock::take(&profile).unwrap().unwrap();
     let run = |id| {
         std::process::Command::new(&builder)
-            .args(["play", "--profile-id", id, "--output", "json"])
+            .args(["play", "--profile", id, "--output", "json"])
             .output()
             .unwrap()
             .status
             .code()
     };
-    assert_eq!(run("p-12345678"), Some(123));
-    assert_eq!(run("../p-12345678"), Some(121));
-    assert_eq!(run("default"), Some(121));
+    assert_eq!(run("p-12345678"), Some(123), "the id: its installation's profile, held");
+    assert_eq!(run("default"), Some(121), "an id whose profile is not installed: said, nothing made");
+    assert!(!profiles.join("default").exists());
     drop(held);
     std::fs::remove_dir_all(dir).unwrap();
 }

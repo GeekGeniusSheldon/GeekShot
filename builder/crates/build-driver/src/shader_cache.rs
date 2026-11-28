@@ -16,10 +16,16 @@ fn opened(path: &Path, magic: &[u8; 4]) -> Option<(File, [u8; 16])> {
     (&bytes[..4] == magic).then_some((file, bytes))
 }
 
+/// The SPIR-V store the game is given (shaders.rs's `shader_store`, as `configure_store` passes it): the same one when
+/// LONGSHOT_SHADER_STORE is unset, so a direct start and a launcher's (its cache's `shader-store`) read one receipt.
+/// None: the store is off.
 fn store_dir(get: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    if let Some(value) = get("LONGSHOT_SHADER_STORE").filter(|v| !v.is_empty()) {
-        return (value != "0").then(|| PathBuf::from(value));
-    }
+    let selected = super::shader_store(cfg!(windows), |k| get(k).map(std::ffi::OsString::from));
+    (selected != Path::new("0")).then(|| std::path::absolute(&selected).unwrap_or(selected))
+}
+
+/// The per-user store of builders before the store followed the cache: a place an older preparation may name.
+fn old_store_dir(get: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if cfg!(windows) {
         return get("LOCALAPPDATA").filter(|v| !v.is_empty()).map(|p| Path::new(&p).join("Longshot/shaders"));
     }
@@ -99,12 +105,7 @@ fn legacy_store(cache: &Path, driver: &str, get: &impl Fn(&str) -> Option<String
         // Older builders only kept a hash of the original path and driver. Hash candidate
         // locations; never open the old path or accept a matching SPIR-V generation alone.
         .or_else(|| get("LONGSHOT_PREVIOUS_SHADER_STORE").filter(matches))
-        .or_else(|| {
-            store_dir(&|k| (k != "LONGSHOT_SHADER_STORE").then(|| get(k)).flatten())?
-                .to_str()
-                .map(str::to_owned)
-                .filter(matches)
-        })
+        .or_else(|| old_store_dir(get)?.to_str().map(str::to_owned).filter(matches))
 }
 
 pub(super) fn legacy_driver(cache: &Path, driver: &str, get: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -162,6 +163,17 @@ fn resolve(cache: &Path, translator: &str, driver: &str, get: &impl Fn(&str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With LONGSHOT_SHADER_STORE unset, the receipt is looked for in the store the game is given: the cache's
+    /// `shader-store`, as the launcher sets it, not the older per-user folder.
+    #[test]
+    fn the_receipt_s_store_is_the_game_s_when_none_is_named() {
+        let cache = std::env::temp_dir().join("longshot-store-default");
+        let get = |k: &str| (k == "LONGSHOT_CACHE").then(|| cache.display().to_string());
+        assert_eq!(store_dir(&get), Some(cache.join("shader-store")));
+        let off = |k: &str| (k == "LONGSHOT_SHADER_STORE").then(|| "0".to_string());
+        assert_eq!(store_dir(&off), None);
+    }
 
     fn file(dir: &Path, name: &str, magic: &[u8; 4], a: u32, b: u32) {
         fs::create_dir_all(dir).unwrap();

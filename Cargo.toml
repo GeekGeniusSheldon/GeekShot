@@ -22,7 +22,6 @@ members = [
     "builder/crates/passes",
     "builder/crates/profile",
     "builder/crates/release",
-    "builder/crates/steam",
     "builder/crates/launcher-profile",
     "builder/crates/longshot-builder",
     "builder/crates/longshot-packager",
@@ -60,7 +59,6 @@ lift = { path = "builder/crates/lift" }
 passes = { path = "builder/crates/passes" }
 profile = { path = "builder/crates/profile" }
 release = { path = "builder/crates/release" }
-steam = { path = "builder/crates/steam" }
 ui = { path = "builder/crates/ui" }
 launcher-profile = { path = "builder/crates/launcher-profile" }
 serde = { version = "1.0", features = ["derive"] }

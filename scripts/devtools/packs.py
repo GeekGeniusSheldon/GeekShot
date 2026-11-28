@@ -408,9 +408,10 @@ def replace_program(new, keep):
 # (`dev.py packs --json`, or LONGSHOT_BUILD_JSON=1: longshot-builder's events as JSON lines on stdout, as it writes them, for
 # the Test Farm to read its error codes; this script's own lines go to stderr then)
 JSON = False
-# (longshot-builder's commands that take --output: every one that builds, plays or says events)
-OUTPUT_COMMANDS = ("build", "update", "check", "image", "index", "lift", "compile", "prepare", "share", "sources",
-                   "perf-report", "stamps", "play", "verify")
+# (longshot-builder's commands that take --output: every one that builds, plays or says events; `dev`'s by their word
+# after `dev`)
+OUTPUT_COMMANDS = ("build", "check", "image", "index", "compile", "prepare", "share", "sources", "perf-report", "stamps",
+                   "play", "verify")
 
 
 def output_args(json_events=None):
@@ -482,7 +483,7 @@ def prepare(game, program, required=True):
         why = "a Windows game built on Linux"
         say("the shaders were not prepared now (%s): the game prepares them at its first start" % why, flush=True)
         return why
-    cmd = [program, "prepare", game, "--compile-shaders", folder_compile_level(game) or "most"] + output_args(True)
+    cmd = [program, "dev", "prepare", game, "--compile-shaders", folder_compile_level(game) or "most"] + output_args(True)
     try:
         code, events = run_events(cmd, game)
     except OSError as e:   # (longshot-builder could not start)
@@ -532,7 +533,7 @@ def longshot_builder(program, tree, b, work, game):
     """longshot-builder's build of tree into game, in work, with the base's game and upscalers, the shaders left to prepare"""
     upscalers = b.get("upscalers") or []
     licenses = b.get("licenses") or []
-    run([program, "build", "--game", b["game_source"], "--out", game, "--work", work, "--store", store(), "--root", tree,
+    run([program, "dev", "build", "--game", b["game_source"], "--out", game, "--work", work, "--store", store(), "--root", tree,
          "--language", b.get("language", "en-US"), "--upscaler", ",".join(upscalers) or "none", "--no-prepare-shaders"]
         + (["--accept-licenses", ",".join(licenses)] if licenses else []) + setting_flags(os.environ)
         + output_args(), tree, events=True)
@@ -1026,7 +1027,18 @@ def add_commands(sub):
     ap.set_defaults(func=command)
 
 
-RUNS_IN_TREE = ("build", "update", "lift", "compile")   # (longshot-builder's commands that take --root and --store)
+RUNS_IN_TREE = ("build", "compile")   # (longshot-builder's `dev` commands that take --root, --store and --work)
+# (longshot-builder's developer commands, which it takes after `dev`: `build` among them when it names no --profile)
+DEV_COMMANDS = ("build", "image", "index", "compile", "prepare", "share", "sources", "stamps", "storage")
+
+
+def builder_args(args):
+    """args as longshot-builder takes them: a developer's command (DEV_COMMANDS; a build of no --profile) after `dev`,
+    so `dev.py packs run -- build --game ... --out ...` and `-- compile ...` keep working"""
+    profile = any(x == "--profile" or x.startswith("--profile=") for x in args)
+    if args and args[0] in DEV_COMMANDS and not (args[0] == "build" and profile):
+        return ["dev"] + list(args)
+    return list(args)
 # TODO(cache budget): longshot-builder keeps its cache and the stores it builds with (the PC's shared store among them)
 # within one budget, LONGSHOT_CACHE_MB (12288). If the PC's shared store needs more (many trees' objects and lifts),
 # set a larger one in the build's environment for every build of the PC's store.
@@ -1042,11 +1054,16 @@ def cmd_run(a):
     own = os.path.join(tree, "build-windows" if os.name == "nt" else "build-linux",
                        "longshot-builder" + (".exe" if os.name == "nt" else ""))
     program = builder(tree, own)
-    if args[0] in RUNS_IN_TREE:
+    args = builder_args(args)
+    dev = args[0] == "dev"
+    word = args[1] if dev and len(args) > 1 else args[0]
+    in_tree = dev and word in RUNS_IN_TREE
+    heavy = word in RUNS_IN_TREE   # (a build or a compile, a profile's build among them: the build's environment, a job)
+    if in_tree:
         args += (["--root", tree] if "--root" not in args else []) + (["--store", store()] if "--store" not in args else [])
-    # (a build, an update, a lift or a compile of your own: the tree's own work folder in the development folder
-    # (common.work_dir: one per checkout), not a player's work folder in the per-user cache, unless --work names one)
-    if args[0] in RUNS_IN_TREE and not any(x == "--work" or x.startswith("--work=") for x in args):
+    # (a build or a compile of your own: the tree's own work folder in the development folder (common.work_dir: one per
+    # checkout), not a player's work folder in the per-user cache, unless --work names one)
+    if in_tree and not any(x == "--work" or x.startswith("--work=") for x in args):
         args += ["--work", common.work_dir(tree)]
     # (a build, an update, a lift or a compile gets the build's environment, as dev.py base/pack/rt give theirs: the
     # tools' variables, the NGX SDK, dev_build.json's "env" and the store; `mise run build` and `build-dev` come here)
@@ -1054,19 +1071,24 @@ def cmd_run(a):
     # never the player's, as the build's environment below sets them)
     env = dict(os.environ)
     env.setdefault("LONGSHOT_CACHE", common.dev_path("builder-cache"))
-    if args[0] in RUNS_IN_TREE:
+    if heavy:
         from . import build
         # (the tools of the tree's own tools.lock, which its builder reads with --root tree: not this checkout's when
         # --tree names another)
         env = build.environment(quiet=True, tree=tree)
-        args += setting_flags(env, args)
-    if args[0] in OUTPUT_COMMANDS and not any(x == "--output" or x.startswith("--output=") for x in args):
+        if dev:
+            args += setting_flags(env, args)
+        else:
+            # (a profile's build takes its places from the environment alone: the tree, the PC's stores)
+            env.setdefault("LONGSHOT_ROOT", tree)
+            env.setdefault("LONGSHOT_STORE", store())
+    if word in OUTPUT_COMMANDS and not any(x == "--output" or x.startswith("--output=") for x in args):
         args += output_args()
     say("+ " + " ".join([program] + args), flush=True)
-    if args[0] in RUNS_IN_TREE:
+    if heavy:
         # (a build through the PC's job queue, `mise run build` and `build-dev` too; directly inside a job already)
-        return build_job("longshot-builder-" + args[0], [program] + args, dict(env), tree,
-                         "longshot-builder %s of %s" % (args[0], os.path.basename(tree)))
+        return build_job("longshot-builder-" + word, [program] + args, dict(env), tree,
+                         "longshot-builder %s of %s" % (word, os.path.basename(tree)))
     return subprocess.run([program] + args, cwd=tree, env=env).returncode
 
 
