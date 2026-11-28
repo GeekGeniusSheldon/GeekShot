@@ -300,18 +300,19 @@ def cmd_build(a):
     home = offline_cargo_home(cache, work)
     # (no path of this machine in it: the tree's and the crates' folders by a name of their own. Windows: crt-static
     # links llvm-mingw's unwinder in, the C runtime staying Windows' UCRT; no time stamp in the PE header. Linux: musl's
-    # own start files and C library, linked in; no build id)
-    flags = "--remap-path-prefix=%s=rust --remap-path-prefix=%s=crates" % (RUST_DIR, os.path.join(work, "crates"))
+    # own start files and C library, linked in; no build id. Each flag whole: CARGO_ENCODED_RUSTFLAGS, as RUSTFLAGS
+    # would split a path with a space in it)
+    flags = ["--remap-path-prefix=%s=rust" % RUST_DIR, "--remap-path-prefix=%s=crates" % os.path.join(work, "crates")]
     if target == "windows":
-        flags += " -C target-feature=+crt-static -C link-arg=-Wl,--no-insert-timestamp"
+        flags += ["-C", "target-feature=+crt-static", "-C", "link-arg=-Wl,--no-insert-timestamp"]
     else:
-        flags += " -C link-arg=-Wl,--build-id=none"
+        flags += ["-C", "link-arg=-Wl,--build-id=none"]
         if sysroot:
             # (the game's link: clang with the sysroot's glibc 2.35 and GCC runtime, lld; the sysroot's path by a name of
             # its own in nothing but the link, which records none)
-            flags += " -C link-arg=--sysroot=%s" % sysroot
+            flags += ["-C", "link-arg=--sysroot=%s" % sysroot]
             if "clang" in os.path.basename(linker):
-                flags += " -C link-arg=-fuse-ld=lld"
+                flags += ["-C", "link-arg=-fuse-ld=lld"]
     under = triple.replace("-", "_")
     env = dict(os.environ)
     env.update({
@@ -321,10 +322,9 @@ def cmd_build(a):
         "CARGO_HOME": home,
         "CARGO_TARGET_DIR": os.path.join(work, "target"),
         "CARGO_TARGET_%s_LINKER" % under.upper(): linker,
-        "RUSTFLAGS": flags,
+        "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags),
     })
-    for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "CARGO_ENCODED_RUSTFLAGS", "CARGO_PROFILE_DIST_LTO",
-              "LONGSHOT_SOURCES"):
+    for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "RUSTFLAGS", "CARGO_PROFILE_DIST_LTO", "LONGSHOT_SOURCES"):
         env.pop(k, None)
     cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--profile", a.profile, "--locked", "--offline",
            "-p", "longshot-builder", "--target", triple] + (["--jobs", str(a.jobs)] if a.jobs else [])

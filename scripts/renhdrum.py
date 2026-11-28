@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -326,6 +327,16 @@ def vendor_crates(cache, into, lock=None):
     return crates
 
 
+def prefix_map_cflags(under, work, to):
+    """The cc crate's CFLAGS_<under>, naming work's files by to (-ffile-prefix-map), and what goes beside it. cc splits
+    its CFLAGS at every space unless CC_SHELL_ESCAPED_FLAGS is set: a folder with a space in its name goes quoted as a
+    shell would quote it, with that set; any other as it is"""
+    flag = "-ffile-prefix-map=%s=%s" % (work, to)
+    if not any(c.isspace() for c in flag):
+        return {"CFLAGS_" + under: flag}
+    return {"CFLAGS_" + under: shlex.quote(flag), "CC_SHELL_ESCAPED_FLAGS": "1"}
+
+
 def copy_opus(into):
     """third_party/opus's sources as build.rs reads them from vendor/opus (celt, silk, src, include, its licence)"""
     for sub in ("celt", "silk", "src", "include"):
@@ -375,10 +386,11 @@ def cmd_build(a):
                     % os.path.join(work, "crates").replace("\\", "/"))
         # (no path of this machine in it. Windows: crt-static links llvm-mingw's unwinder in, not libunwind.dll, which a
         # player does not have, the C runtime staying Windows' UCRT; no time stamp in the PE header. Linux: no build id.
-        # libopus's C: the same compiler, its file names relative to the work folder)
-        flags = "--remap-path-prefix=%s=renhdrum" % crate
-        flags += (" -C target-feature=+crt-static -C link-arg=-Wl,--no-insert-timestamp" if target == "windows"
-                  else " -C link-arg=-Wl,--build-id=none")
+        # libopus's C: the same compiler, its file names relative to the work folder. rustc's flags each whole:
+        # CARGO_ENCODED_RUSTFLAGS, as RUSTFLAGS would split a path with a space in it)
+        flags = ["--remap-path-prefix=%s=renhdrum" % crate]
+        flags += (["-C", "target-feature=+crt-static", "-C", "link-arg=-Wl,--no-insert-timestamp"]
+                  if target == "windows" else ["-C", "link-arg=-Wl,--build-id=none"])
         under = triple.replace("-", "_")
         env = dict(os.environ)
         env.update({
@@ -389,14 +401,14 @@ def cmd_build(a):
             "CARGO_HOME": home,
             "CARGO_TARGET_DIR": os.path.join(work, "target"),
             "CARGO_TARGET_%s_LINKER" % under.upper(): linker,
-            "RUSTFLAGS": flags,
+            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags),
             "CC_" + under: linker,
             "AR_" + under: archiver,
-            "CFLAGS_" + under: "-ffile-prefix-map=%s=renhdrum" % work,
         })
-        for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "CARGO_ENCODED_RUSTFLAGS", "CC", "AR", "CFLAGS",
-                  "TARGET_CC", "TARGET_AR", "TARGET_CFLAGS", "CRATE_CC_NO_DEFAULTS"):
+        for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "RUSTFLAGS", "CC", "AR", "CFLAGS", "TARGET_CC", "TARGET_AR",
+                  "TARGET_CFLAGS", "CRATE_CC_NO_DEFAULTS", "CC_SHELL_ESCAPED_FLAGS"):
             env.pop(k, None)
+        env.update(prefix_map_cflags(under, work, "renhdrum"))
         cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--release", "--locked", "--offline", "--lib",
                "--target", triple]
         print("renhdrum: %s (Rust %s, linker %s)" % (" ".join(cmd[1:]), RUST_VERSION, linker), flush=True)
