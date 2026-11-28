@@ -90,9 +90,9 @@ int main(int argc, char **argv) {
         puts("audio source load (no archives): ok");
         return 0;
     }
-    assert(strstr(logged, "audio: 6 sounds classed from 4 archives"));
+    assert(strstr(logged, "audio: 7 sounds classed from 4 archives"));
     assert(strstr(logged, "audio: 5 of 12 sound classes found, 4 of 5 sound archives read"));   /* (the count a run shows) */
-    assert(strstr(logged, "Navi's voice 1") && strstr(logged, "Navi's sounds 1") && strstr(logged, "targeting 1") &&
+    assert(strstr(logged, "Navi's voice 1") && strstr(logged, "Navi's sounds 2") && strstr(logged, "targeting 1") &&
            strstr(logged, "ocarina 2") && strstr(logged, "pick-ups 0") && strstr(logged, "low health 1"));
     assert(strstr(logged, "Item_Broken.bars.zs is not read as a sound archive"));
     assert(!strstr(logged, "Player_Adult"));                          /* an archive nothing is classed from is not opened */
@@ -105,6 +105,13 @@ int main(int argc, char **argv) {
     /* a mono sound (a footstep's kind) played again and again: found right behind its header, never searched far */
     far_asks = 0;
     for (int i = 0; i < 100; i++) assert(hos_audio_source_of(lock_on, &crc) == AUDIO_SOURCE_TARGET && crc == 0xb2db631e);
+    assert(far_asks == 0);
+    /* a stereo wave kept as a prefetch (the menu's sounds, the ocarina's; SE_Navi_Emote01 at 0x8000): its first channel,
+       then its second by the address the first one's header gave, never searched far (issue 2725: the second was not
+       classed, and stayed on the TV) */
+    const uint64_t pre = bars + 0x8000 + 0xc0, pre2 = pre + 0x1c40;
+    assert(hos_audio_source_of(pre, &crc) == AUDIO_SOURCE_NAVI_SOUND && crc == 0x5eed2725);
+    assert(hos_audio_source_of(pre2, &crc) == AUDIO_SOURCE_NAVI_SOUND && crc == 0x5eed2725);
     assert(far_asks == 0);
     /* a later channel queued before its wave's first: found as far as main looked, once; then by its address, every play */
     for (int i = 0; i < 10; i++) assert(hos_audio_source_of(fly2, &crc) == AUDIO_SOURCE_NAVI_SOUND && crc == 0x7da57872);
@@ -139,12 +146,15 @@ int main(int argc, char **argv) {
 '''
 
 
-def bwav(crc, channels, each=0x1c40):
+def bwav(crc, channels, each=0x1c40, prefetch=False):
+    """prefetch: the game's prefetch layout for a long sound, each channel's +0x30 where its samples are in the whole
+    wave (past this one) and its +0x34 where they are here; otherwise both are here"""
     first = (0x10 + channels * 0x4c + 0x3f) & ~0x3f
     head = b"BWAV" + struct.pack("<HHIHH", 0xfeff, 1, crc, 1, channels)
     for ch in range(channels):
         at = first + ch * each
-        head += struct.pack("<HHIII", 1, 0, 48000, 14336, 14336) + bytes(32) + struct.pack("<II", at, at) + bytes(0x4c - 0x38)
+        whole = at + ch * 0x8000 if prefetch else at
+        head += struct.pack("<HHIII", 1, 0, 48000, 14336, 14336) + bytes(32) + struct.pack("<II", whole, at) + bytes(0x4c - 0x38)
     return head.ljust(first, b"\0") + bytes((i * 7) & 0xff for i in range(channels * each))
 
 
@@ -155,15 +165,15 @@ def amta(name):
 
 
 def bars(assets, wave_at=None):
-    """assets: (name, crc, channels or 0 for no wave); wave_at: fixed offsets for the waves"""
+    """assets: (name, crc, channels or 0 for no wave[, prefetch]); wave_at: fixed offsets for the waves"""
     count = len(assets)
     out = bytearray(b"BARS" + struct.pack("<IHHI", 0, 0xfeff, 0x102, count) + bytes(4 * count) + bytes(8 * count))
     pairs = []
     metas = []
-    for name, _, _ in assets:
+    for name, *_ in assets:
         metas.append(len(out))
         out += amta(name)
-    for i, (_, crc, channels) in enumerate(assets):
+    for i, (_, crc, channels, *prefetch) in enumerate(assets):
         if not channels:
             pairs.append((metas[i], 0xffffffff))
             continue
@@ -171,7 +181,7 @@ def bars(assets, wave_at=None):
         assert at >= len(out)
         out += bytes(at - len(out))
         pairs.append((metas[i], at))
-        out += bwav(crc, channels)
+        out += bwav(crc, channels, prefetch=bool(prefetch and prefetch[0]))
     for i, (a, w) in enumerate(pairs):
         struct.pack_into("<II", out, 0x10 + 4 * count + 8 * i, a, w)
     struct.pack_into("<I", out, 4, len(out))
@@ -208,7 +218,8 @@ def main():
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     args = parser.parse_args()
     navi = bars([("SE_Navi_LockOn", 0xb2db631e, 1), ("SE_Navi_FlyApproach", 0x7da57872, 2), ("SE_Dm_Kokiri_0060_Navi_02", 0xa4a6a6ef, 1),
-                 ("SE_Navi_Emote00", 0x62e5b743, 0)], wave_at=[0x200, 0x2000, 0x6000, None])
+                 ("SE_Navi_Emote00", 0x62e5b743, 0), ("SE_Navi_Emote01", 0x5eed2725, 2, True)],
+                wave_at=[0x200, 0x2000, 0x6000, None, 0x8000])
     archives = {
         "Npc_Navi": navi,
         "NV_USen_Custom_Navi": bars([("NV_USen_Custom_Navi_Attention01", 0x0c6a85b0, 1)]),

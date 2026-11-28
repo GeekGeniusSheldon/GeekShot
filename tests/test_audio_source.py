@@ -153,6 +153,21 @@ int main(void) {
     assert(!audio_source_find(stream + 0x20000 - 0x100, 0x20000 - 0x100, &crc));
     assert(audio_source_get(&table, crcs[0]) == AUDIO_SOURCE_TARGET);
 
+    /* ---- a wave the game keeps as a prefetch (most of its stereo menu sounds, the ocarina's): the archive holds each
+       channel's first samples and the rest is streamed. A channel's +0x30 is where its samples are in the whole wave,
+       its +0x34 where they are in this one. Both channels are found where the game plays them from (issue 2725: the
+       second one was not, and a menu sound's right side stayed on the TV while its left went to the controller) */
+    uint8_t *pre = calloc(1, 0x8000);
+    const size_t pre_at = 0x40, pre_first = 0xc0;
+    bwav(pre + pre_at, 0x5eed2725, 2, 0x2000);
+    put32(pre + pre_at + 0x10 + 0x4c + 0x30, (uint32_t)(pre_first + 0x9880));   /* (channel 1 in the whole wave: past this one) */
+    for (unsigned ch = 0; ch < 2; ch++) {
+        const size_t s = pre_at + pre_first + ch * 0x2000;
+        crc = 0;
+        assert(audio_source_find(pre + s, s, &crc) && crc == 0x5eed2725);
+    }
+    free(pre);
+
     /* ---- bytes that are not such an archive add nothing */
     static AudioSourceTable none;
     uint8_t *bad = malloc(at);

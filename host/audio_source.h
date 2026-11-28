@@ -114,7 +114,12 @@ static inline uint32_t audio_source_u32(const uint8_t *p) { return p[0] | p[1] <
 static inline uint16_t audio_source_u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 
 enum {
-    BWAV_HEADER = 0x10, BWAV_CRC = 8, BWAV_CHANNELS = 0x0e, BWAV_CHANNEL = 0x4c, BWAV_CHANNEL_DATA = 0x30, BWAV_MAX_CHANNELS = 8,
+    BWAV_HEADER = 0x10, BWAV_CRC = 8, BWAV_CHANNELS = 0x0e, BWAV_CHANNEL = 0x4c, BWAV_MAX_CHANNELS = 8,
+    /* a channel's samples in this wave, the one in memory. A prefetch wave (most of the game's longer stereo sounds:
+       the menu's, the ocarina's) holds each channel's first samples only and the rest is streamed; its +0x30 names
+       where the samples are in the whole wave, past this one, so it agrees with +0x34 for the first channel alone
+       (issue 2725: a menu sound's second channel went unclassed and stayed on the TV) */
+    BWAV_CHANNEL_SAMPLES = 0x34,
     BWAV_ALIGN = 0x40,
     BWAV_MAX_BEFORE = 0x10000,  /* how far before its samples a wave's header can be (6 channels' prefetch: 0xa200) */
     /* where a wave's first channel starts at the latest: right behind the header and its 8 channels' table, aligned */
@@ -139,7 +144,7 @@ static inline size_t audio_source_find_back(const uint8_t *samples, size_t befor
         if (!audio_source_is_bwav(b, back)) continue;
         const unsigned channels = audio_source_u16(b + BWAV_CHANNELS);
         for (unsigned ch = 0; ch < channels; ch++)
-            if (audio_source_u32(b + BWAV_HEADER + ch * BWAV_CHANNEL + BWAV_CHANNEL_DATA) == back) {
+            if (audio_source_u32(b + BWAV_HEADER + ch * BWAV_CHANNEL + BWAV_CHANNEL_SAMPLES) == back) {
                 *crc = audio_source_u32(b + BWAV_CRC);
                 return back;
             }

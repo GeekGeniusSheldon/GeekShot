@@ -157,7 +157,7 @@ static void known_channels(uint64_t data, size_t back, uint32_t crc) {
     const uint8_t *h = (const uint8_t *)GP(data - back);
     const unsigned channels = audio_source_u16(h + BWAV_CHANNELS);
     for (unsigned ch = 0; ch < channels; ch++) {
-        const uint32_t off = audio_source_u32(h + BWAV_HEADER + ch * BWAV_CHANNEL + BWAV_CHANNEL_DATA);
+        const uint32_t off = audio_source_u32(h + BWAV_HEADER + ch * BWAV_CHANNEL + BWAV_CHANNEL_SAMPLES);
         if (off < BWAV_ALIGN * 2) continue;
         const uint64_t start = data - back + off;
         const unsigned s = known_slot(start);
