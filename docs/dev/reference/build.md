@@ -551,7 +551,10 @@ Cargo and every compiler run at a low priority (nice 10; Windows' below-normal c
 memory free holds at about 1 GB each (`--jobs` the most: [the memory gate](#the-compiler-memory-gate)). None of the
 environment's Rust settings reach them (`RUSTFLAGS`, `CARGO_*`, `RUSTUP_TOOLCHAIN`, `CC`, `AR`, ...; a wrapper is set
 to none), though cargo still reads a `.cargo/config.toml` above the cache (`~/.cargo/config.toml` when the cache is
-under the home folder): the environment variables win over what it sets, but not every key. RenHDrum's C is archived
+under the home folder): the environment variables win over what it sets, but not every key. The release's flags reach
+rustc one by one (`CARGO_ENCODED_RUSTFLAGS`; `RUSTFLAGS` is split at every space), and RenHDrum's
+`-ffile-prefix-map` goes shell-quoted to the cc crate (`CC_SHELL_ESCAPED_FLAGS`) when its folder has a space, so a
+cache in a path with a space builds. RenHDrum's C is archived
 by the tools' `llvm-ar` when they have one, else this PC's `llvm-ar` or `ar`; with none (a Steam Deck, Windows), the
 running builder's own library goes in (`renhdrum_not_built`, a warning), or none.
 

@@ -425,17 +425,14 @@ fn renhdrum(
     let downloaded = cargo::fetch(tc, &krate)?;
     let triple = pins::triple(cfg!(windows));
     let under = triple.replace('-', "_");
-    let mut flags = format!("--remap-path-prefix={}=renhdrum", krate.display());
-    flags += if cfg!(windows) {
-        " -C target-feature=+crt-static -C link-arg=-Wl,--no-insert-timestamp"
-    } else {
-        " -C link-arg=-Wl,--build-id=none"
-    };
-    let env = vec![
+    let mut flags = vec![cargo::remap(&krate, "renhdrum")];
+    flags.extend(cargo::target_flags());
+    // (cc takes a CC or AR that is a file's whole path as it is, a space in it or not)
+    let mut env = vec![
         (format!("CC_{under}"), tc.linker.display().to_string()),
         (format!("AR_{under}"), ar.display().to_string()),
-        (format!("CFLAGS_{under}"), format!("-ffile-prefix-map={}=renhdrum", work.display())),
     ];
+    env.extend(cargo::prefix_map_cflags(&under, &work, "renhdrum"));
     let built = if cfg!(windows) { "renhdrum.dll" } else { "librenhdrum.so" };
     let target = work.join("target");
     let b = cargo::build(
@@ -559,13 +556,12 @@ fn build_game_rust(
     let folder = cargo::out_dir(target, "game");
     let archive = folder.join(game_rust_target().library());
     let key = rust::source_key(src)?;
-    let flags = [("CARGO_ENCODED_RUSTFLAGS".into(), format!("--remap-path-prefix={}=longshot", src.display()))];
     let built = cargo::build(
         tc,
         src,
         &["--profile", "game", "-p", "longshot-rs", "--lib"],
-        "",
-        &flags,
+        &[cargo::remap(src, "longshot")],
+        &[],
         jobs,
         target,
         &archive,
