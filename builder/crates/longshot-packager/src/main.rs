@@ -95,6 +95,10 @@ fn main() -> ExitCode {
             Err(why) => return usage_event(why),
         }
     }
+    // (a dry run may hand this program in the builder's place: the builder's `dev compile` is its compile)
+    if args.first().map(String::as_str) == Some("dev") {
+        args.remove(0);
+    }
     match args.first().map(String::as_str) {
         Some("tools") => build_driver::tools::cli::run("longshot-packager tools", &args[1..]),
         Some("release") => release_cmd::run(&args[1..]),

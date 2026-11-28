@@ -567,7 +567,7 @@ pub fn files(f: &Files<'_>, net: &Net<'_>, say: &mut dyn FnMut(String)) -> Resul
         }
         None => build_core::child::command(&full),
     };
-    cmd.args(["stamps", "--output", "json", "--cache"])
+    cmd.args(["dev", "stamps", "--output", "json", "--cache"])
         .arg(work.join("stamps-cache"))
         .stdout(file)
         .stderr(std::process::Stdio::piped());
