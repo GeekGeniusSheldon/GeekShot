@@ -462,7 +462,9 @@ fn shaders_held(d: &Path) -> bool {
 }
 
 fn program_cache_held(d: &Path) -> bool {
-    ["longshot_programs.bin.lock", "longshot_programs.zst.bin.lock"].iter().any(|l| locked(&d.join(l)))
+    ["longshot_programs.bin.lock", "longshot_programs.zst.bin.lock", "longshot_programs.fallback.bin.lock"]
+        .iter()
+        .any(|l| locked(&d.join(l)))
 }
 
 /// Whether a last use `t` is within [`MIN_AGE`] of now (a play's start marks what it uses).
@@ -735,6 +737,11 @@ mod tests {
         assert!(!Shaders.remove(&places, &e).unwrap());
         assert!(path.is_dir());
         drop(lease);
+        let fallback = std::fs::File::create(path.join("longshot_programs.fallback.bin.lock")).unwrap();
+        fallback.lock().unwrap();
+        assert!(Shaders.entries(&places)[0].held);
+        assert!(!Shaders.remove(&places, &e).unwrap());
+        drop(fallback);
         assert!(Shaders.remove(&places, &e).unwrap());
         assert!(!path.exists());
         assert!(crate::shaders::preparation_lock_path(&path).is_file());

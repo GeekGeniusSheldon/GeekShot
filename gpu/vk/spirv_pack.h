@@ -25,7 +25,8 @@
 // cache miss. The store id stays the same, and the revision matches the index to the pack.
 // The id: a store made again (deleted, by the player or the launcher's Free up space; or one of its files damaged) has
 // another, and a game folder's cache written for the old one starts over (vk_progcache.cpp disk_init) rather than name blobs
-// that are gone. It is made as new files put in the old ones' place, never the old ones cut short: a Longshot reading them
+// that are gone (a cache whose longshot_shader_store_ref.txt names its store, and that store is out of reach this run, is kept
+// instead). It is made as new files put in the old ones' place, never the old ones cut short: a Longshot reading them
 // keeps them (Linux), and while one has them open they are not replaced (Windows: this run goes without the store). A store
 // that cannot be read this run (a file held by another program) is not made again either.
 #pragma once
@@ -158,10 +159,18 @@ public:
 
     /// Opens (or makes) the store in dir. false: none this run (the records keep their SPIR-V)
     bool open(const std::string& folder, uint64_t compact_at = 0, uint64_t compact_to = 0) {
+        return open_store(folder, 0, compact_at, compact_to);
+    }
+
+    // A concurrent clear or repair could replace the files after the probe. Check the generation under the lock.
+    bool open_existing(const std::string& folder, uint32_t id) { return id && open_store(folder, id, 0, 0); }
+
+private:
+    bool open_store(const std::string& folder, uint32_t expected, uint64_t compact_at, uint64_t compact_to) {
         close();
         if (folder.empty()) return false;
         std::error_code ec;
-        std::filesystem::create_directories(std::filesystem::path(folder), ec);
+        if (!expected) std::filesystem::create_directories(std::filesystem::path(folder), ec);
         dir = folder;
         if (dir.back() != '/' && dir.back() != '\\') dir += '/';
         pack_path = dir + "spirv.pack", idx_path = dir + "spirv.idx";
@@ -176,12 +185,13 @@ public:
                     compact_held(compact_to);
                     usage.release();
                 }
-                good = usage.acquire(false) && open_held();
+                good = usage.acquire(false) && open_held(expected);
             }   // (not held a minute after another Longshot took it: none this run)
         }
         if (!good) return fail();
         return true;
     }
+public:
     /// f() run under the store's lock (this process's threads and the other Longshots'), for files kept beside the store's
     /// own that two of them must not write and read at once (vk_progcache.cpp's copy of a prepared program cache). false,
     /// f not run: the lock not had within a minute
@@ -533,9 +543,10 @@ private:
     }
 
     /// (held) the heads read (the store made when there is none), the files opened, the index read
-    bool open_held() {
+    bool open_held(uint32_t expected) {
         uint32_t pid = 0, iid = 0, rev = 0, idx_rev = 0;
         const Head ph = read_head(pack_path, kPackMagic, pid, &rev);
+        if (expected && (ph != Head::ok || pid != expected)) return false;
         Head ih = read_head(idx_path, kIdxMagic, iid, &idx_rev);
         if (ph == Head::ok && rev && (ih != Head::ok || pid != iid || rev != idx_rev)) {
             if (!repair_compacted_index(pid, rev)) return false;
@@ -543,6 +554,7 @@ private:
         }
         // (a file there that could not be read now, held by another program: none this run, the store kept as it is)
         if (ph == Head::unreadable || ih == Head::unreadable) return false;
+        if (expected && (ih != Head::ok || iid != expected || rev != idx_rev)) return false;
         if (ph != Head::ok || ih != Head::ok || pid != iid || rev != idx_rev) {   // (none yet, one of the two damaged or of another store)
             pid = new_id();
             rev = 0;

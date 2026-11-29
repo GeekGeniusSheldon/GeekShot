@@ -75,6 +75,8 @@ CROSS = TARGET_WINDOWS and os.name != "nt"   # (the Windows game built on Linux:
 # renderer names that is not here)
 CACHE_DIR = "cache"
 CACHES = ("longshot_programs.bin", "longshot_programs.idx", "longshot_programs.zst.bin", "longshot_programs.zst.idx",
+          # The program cache stores offsets into the SPIR-V store this record identifies.
+          "longshot_shader_store_ref.txt", "longshot_programs.fallback.bin", "longshot_programs.fallback.idx",
           "longshot_module_ids.bin", "longshot_pipelines.bin", "longshot_pipelines.bin.predicted", "longshot_pipelines.bin.predicted_keys",
           "longshot_pipelines.bin.built",
           "longshot_computes.bin", "longshot_compute_variants.bin", "longshot_pipeline_states.bin",

@@ -38,14 +38,14 @@ def check_cache_source():
     init = cache[cache.index("void disk_init("):cache.index("void put_bytes(")]
     if "if (read_head && (!head[1] || head[1] == store_id)) {" not in init or "const uint32_t h[2] = {magic, store_id};" not in init:
         raise SystemExit("FAIL: the program cache's head does not name its shader store, or a file of another store is read")
-    keep = "if (read_head && head[1] && !store_on && !disk_zstd && !spirv_pack::default_dir().empty()) {"
+    keep = "if (read_head && head[1] && !store_on && !disk_zstd && !default_store.empty() && !fallback) {"
     if keep not in init or init.index(keep) > init.index("if (read_head && (!head[1]"):
         raise SystemExit("FAIL: a cache naming a store that did not open this run is not kept for the next")
     if "if (!file_store && store_id) {" not in init:
         raise SystemExit("FAIL: a cache of no store does not name the store before its first record that does")
     # (every place a stage's code is read: the whole read, the light read, the code by its place, the prediction)
     save = cache[cache.index("void program_cache_save(const Program& p"):cache.index("bool program_cache_payload(")]
-    if "store.put(" not in save or "kStoreWords" not in save:
+    if "store->put(" not in save or "kStoreWords" not in save:
         raise SystemExit("FAIL: program_cache_save does not put the SPIR-V in the store")
     read = cache[cache.index("void program_cache_read(FILE* in"):cache.index("// ---- (longshot) A compute program's kept variants")]
     each = cache[cache.index("void program_cache_each("):cache.index("unsigned usable_cpus()")]

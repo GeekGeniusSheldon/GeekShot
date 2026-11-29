@@ -178,6 +178,15 @@ the store while no game runs is safe: each game folder prepares again. A store m
 ones' place, never the old ones cut short, so a game still reading them keeps them (Linux), and while one has them open
 they are not replaced (Windows). `longshot-builder` and the launcher keep `LONGSHOT_SHADER_STORE` for the game they start (the
 shaders' preparation at the build, the launcher's Play), so the shaders are prepared in the store the game plays with.
+The primary program cache records its store's id and folder in `longshot_shader_store_ref.txt`. A
+game started directly with no `LONGSHOT_SHADER_STORE` can reopen that store to keep its prepared
+programs. The check runs off the startup thread with a 750 ms deadline. If the store is missing,
+unreadable, or too slow, the original cache and record stay intact. The game releases their lock
+and uses `longshot_programs.fallback.bin` with its own index and lock. It uses the standard store
+for the fallback when available and keeps SPIR-V inline otherwise. Later starts can reuse the
+fallback until the original store returns. An explicit `LONGSHOT_SHADER_STORE` still selects the
+store the builder or player requested. A deleted standard store is recreated, which invalidates
+caches that still name its old generation.
 
 When shader preparation opens a shared pack larger than 8 GiB, it can compact it to at most
 6 GiB if no other current renderer has it open. Compaction keeps the most recently appended
