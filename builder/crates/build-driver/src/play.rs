@@ -323,7 +323,7 @@ pub fn is_profile_id(id: &str) -> bool {
 }
 
 fn default_profile_for(version: &Path, windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
-    if let Some((profiles, prefs)) = launcher_library(version, windows, &get) {
+    if let Some(LauncherLibrary { profiles, prefs, .. }) = launcher_library(version, windows, &get) {
         for id in [prefs["startupProfile"].as_str(), prefs["currentProfile"].as_str(), Some("default")]
             .into_iter()
             .flatten()
@@ -340,11 +340,32 @@ fn default_profile_for(version: &Path, windows: bool, get: impl Fn(&str) -> Opti
     version.join(PROFILE)
 }
 
+/// The builder cache a launcher uses for this version, if it belongs to a recognized library.
+pub fn launcher_cache(version: &Path, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    launcher_library(version, cfg!(windows), &get).map(|library| library.cache)
+}
+
+struct LauncherLibrary {
+    profiles: PathBuf,
+    prefs: serde_json::Value,
+    cache: PathBuf,
+}
+
+impl LauncherLibrary {
+    fn new(profiles: PathBuf, prefs: serde_json::Value, default_cache: PathBuf) -> Self {
+        let cache = prefs["work"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .map_or(default_cache, |work| Path::new(work).join("longshot-builder"));
+        Self { profiles, prefs, cache }
+    }
+}
+
 fn launcher_library(
     version: &Path,
     windows: bool,
     get: &impl Fn(&str) -> Option<std::ffi::OsString>,
-) -> Option<(PathBuf, serde_json::Value)> {
+) -> Option<LauncherLibrary> {
     fn settings(control: &Path) -> serde_json::Value {
         std::fs::read(control.join("launcher-settings.json"))
             .ok()
@@ -352,18 +373,24 @@ fn launcher_library(
             .unwrap_or_default()
     }
 
-    if let Some((data, _)) = crate::layout::portable_launcher_folders(version) {
-        return Some((data.join("profiles"), settings(data)));
+    if let Some((data, cache)) = crate::layout::portable_launcher_folders(version) {
+        return Some(LauncherLibrary::new(data.join("profiles"), settings(data), cache));
     }
     let absolute = |key| get(key).map(PathBuf::from).filter(|path| path.is_absolute());
-    let (control, default_data) = if let Some(control) = absolute("LONGSHOT_LAUNCHER_HOME") {
-        (control.clone(), control)
+    let (control, default_data, default_cache) = if let Some(control) = absolute("LONGSHOT_LAUNCHER_HOME") {
+        let cache = control.join("work/longshot-builder");
+        (control.clone(), control, cache)
     } else if windows {
         let base = absolute("LOCALAPPDATA").or_else(|| absolute("USERPROFILE").map(|p| p.join("AppData/Local")))?;
-        (base.join("LongshotLauncher"), base.join("Longshot/data"))
+        (base.join("LongshotLauncher"), base.join("Longshot/data"), base.join("Longshot/cache/longshot-builder"))
     } else if cfg!(target_os = "linux") {
         let base = absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|p| p.join(".local/share")))?;
-        (base.join("longshot/launcher"), base.join("longshot"))
+        let data = base.join("longshot");
+        let control = data.join("launcher");
+        let cache = absolute("XDG_CACHE_HOME")
+            .or_else(|| absolute("HOME").map(|p| p.join(".cache")))
+            .map_or_else(|| control.join("work/longshot-builder"), |p| p.join("longshot/longshot-builder"));
+        (control, data, cache)
     } else {
         return None;
     };
@@ -382,13 +409,14 @@ fn launcher_library(
     let same = |candidate: &Path| {
         root == candidate || root.canonicalize().ok().zip(candidate.canonicalize().ok()).is_some_and(|(a, b)| a == b)
     };
-    if same(&library) {
-        Some((data.join("profiles"), prefs))
+    let data = if same(&library) {
+        data
     } else if same(&control.join("versions")) {
-        Some((control.join("profiles"), prefs))
+        &control
     } else {
-        None
-    }
+        return None;
+    };
+    Some(LauncherLibrary::new(data.join("profiles"), prefs, default_cache))
 }
 
 /// The saves folder of profile `profile`: its `saves/`.
