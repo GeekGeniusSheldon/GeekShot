@@ -179,10 +179,11 @@ static void paste_clipboard(void) {   /* (the clipboard's first line, as typed) 
     hos_sdl_free(t);
 }
 static void text_key(const HosSdlEvent *e) {
+    int hos_keyboard_counts(int key);
     static const struct { int scancode, vk; } keys[] = {{80, VK_LEFT}, {79, VK_RIGHT}, {74, VK_HOME}, {77, VK_END}, {42, VK_BACK},
                                                        {76, VK_DELETE}, {40, VK_RETURN}, {88, VK_RETURN}, {41, VK_ESCAPE}};
     if ((e->key == 'v' && (e->mod & 0xC0)) || (e->scancode == 73 && (e->mod & 3))) {   /* (Ctrl+V, Shift+Insert) */
-        if (!e->repeat) paste_clipboard();
+        if (!e->repeat && hos_keyboard_counts(0)) paste_clipboard();
         return;
     }
     for (size_t i = 0; i < sizeof keys / sizeof keys[0] && !(e->mod & 0x300); i++)   /* (not with Alt: Alt+Enter is fullscreen) */
@@ -497,9 +498,17 @@ void hos_display_loop(void) {
                     break;
                 case HOS_SDL_EV_KEY_DOWN: {
                     const int scancode = e.scancode, mod = e.mod;
-                    if (e.scancode == 41) {   /* Esc (it may open the Insert menu too: the capture comes back) */
-                        if (!menu_open && mouse_captured) esc_had_capture = 1;
-                        mouse_capture(0);
+                    {
+                        /* (the shared keyboard policy: a press it drops is noted once, and Esc's capture release
+                           waits for it: suppressed, nothing would open the menu to give the capture back) */
+                        int hos_keyboard_counts(int key);
+                        void hos_keyboard_note_dropped(void);
+                        const int counts = hos_keyboard_counts(0);
+                        if (!e.repeat && !counts) hos_keyboard_note_dropped();
+                        if (scancode == 41 && counts) {   /* Esc (it may open the Insert menu too: the capture comes back) */
+                            if (!menu_open && mouse_captured) esc_had_capture = 1;
+                            mouse_capture(0);
+                        }
                     }
                     if (!e.repeat && ((scancode == 68 && !(mod & 0x0FC3)) || (scancode == 40 && (mod & 0x300)))) set_fullscreen(!fullscreen);   /* F11, Alt+Enter */
                     if (hos_text_focus()) text_key(&e);   /* (a text field of the Insert menu has the keyboard) */

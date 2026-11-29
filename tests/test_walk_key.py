@@ -129,6 +129,8 @@ void game_autoload_input(void) {}   /* (game/oot_autoload.c: Skip title screen o
 int hos_control_input(uint64_t *buttons, int32_t stick[4]) { (void)buttons; (void)stick; return 0; }   /* (host/control.c: off) */
 static int game_in_front(void) { return front; }
 static volatile LONG pad_raw_now;
+/* (#1563) key() now asks the host policy whether the keyboard counts; this fixture's cases are all keyboard-on */
+static int keyboard_counts(int vk) { (void)vk; return 1; }
 static uint64_t pad_after_menu, pad_raw_game;   /* (main shares this state with the ocarina note word) */
 static void player_used(void) {}
 void hos_gameplay_hud_toggle(void) {}

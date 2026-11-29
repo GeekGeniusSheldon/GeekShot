@@ -54,6 +54,7 @@ typedef DWORD(WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
 /* the game's thread, and what the fake XInput saw */
 static pthread_t game_thread;
 static volatile int asked_on_game, asked_elsewhere, empty_asked_elsewhere;
+static int fake_connected = 1, fake_buttons = 1;   /* (an idle pad has no buttons) */
 static DWORD WINAPI fake_xinput(DWORD user, XINPUT_STATE *s) {
     if (pthread_equal(pthread_self(), game_thread)) __atomic_add_fetch(&asked_on_game, 1, __ATOMIC_RELAXED);
     else {
@@ -61,8 +62,9 @@ static DWORD WINAPI fake_xinput(DWORD user, XINPUT_STATE *s) {
         if (user) __atomic_add_fetch(&empty_asked_elsewhere, 1, __ATOMIC_RELAXED);
     }
     if (user) return ERROR_DEVICE_NOT_CONNECTED;   /* (slots 1 to 3: empty) */
+    if (!fake_connected) return ERROR_DEVICE_NOT_CONNECTED;
     memset(s, 0, sizeof *s);
-    s->Gamepad.wButtons = XINPUT_GAMEPAD_A;
+    if (fake_buttons) s->Gamepad.wButtons = XINPUT_GAMEPAD_A;
     return ERROR_SUCCESS;
 }
 static XInputGetStateFn xinput_get = fake_xinput;
@@ -131,7 +133,17 @@ int main(void) {
     CHECK(asked_elsewhere > 0);
     CHECK(empty_asked_elsewhere >= 6);   /* (the three empty slots, asked again after a second, by the thread) */
     CHECK(a_seen);
-    puts("PASS: XInput is read on a thread of its own, never the game's, and its pad still reaches pads_read");
+    /* (the keyboard policy's count: an idle XInput-only controller is a controller, and an unplugged one is not) */
+    fake_buttons = 0;
+    Sleep(120);
+    { uint64_t b = 0; int32_t st[4] = {0}; pads_read(&b, st, NULL); }
+    CHECK(__atomic_load_n(&pad_count_now, __ATOMIC_RELAXED) == 1);
+    fake_connected = 0;
+    Sleep(1200);   /* (the disconnected slot is asked again after one second) */
+    { uint64_t b = 0; int32_t st[4] = {0}; pads_read(&b, st, NULL); }
+    CHECK(__atomic_load_n(&pad_count_now, __ATOMIC_RELAXED) == 0);
+    puts("PASS: XInput is read on a thread of its own, never the game's, and its pad still reaches pads_read; an idle "
+         "XInput-only controller counts as one, and its unplug counts as none");
     return 0;
 }
 """
@@ -144,17 +156,22 @@ def main():
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
     api = (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")
     state = hid[hid.index("static volatile LONG pad_raw_now;"):hid.index("uint32_t hos_pad_raw(")]
+    # (the shared keyboard policy declares pad_count_now earlier in nn_hid.c, outside this slice)
+    state += "\nstatic volatile LONG pad_count_now;   /* (the keyboard policy's; declared earlier in nn_hid.c) */\n" \
+        if "pad_count_now" not in state else ""
     # (the XInput code before pads_read: on main only xinput_pads_now and hos_xinput_pads)
-    xinput = hid[hid.index("static volatile int xinput_pads_now;"):hid.index("static void pads_read(")]
+    xinput = hid[hid.index("static volatile LONG xinput_pads_now;"):hid.index("static void pads_read(")]
     code = "\n".join((
         block(api, "enum { HOS_SW_A") + ";", block(api, "enum { HOS_PAD_SOUTH") + ";",
         block(api, "enum { HOS_KEY_MOVE_UP") + ";",
         re.search(r"^enum \{ HOS_PAD_TOUCHPAD = \d+ \};", api, re.M).group(0),
+        re.search(r"^enum \{ HOS_OPT_STICK_RANGE = \d+ \};", api, re.M).group(0),
         PRELUDE,
         block(hid, "static const signed char pad_default[HOS_SW_N] =") + ";",
         block(hid, "static void stick_max("), block(hid, "static uint64_t hud_pad_mask("),
         block(hid, "static uint64_t bound_pad_buttons("), state,
         block(hid, "void hos_filter_stick("),
+        block(hid, "static volatile LONG pad_left_raw["),
         xinput,
         block(hid, "static void pads_read("),
         MAIN))

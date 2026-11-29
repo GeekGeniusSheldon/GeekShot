@@ -8,6 +8,12 @@
 
 namespace mkwvk {
 
+// (issue #1563) the Controls Keyboard row's choice: Auto only counts the keyboard while no controller is connected,
+// On always, Off never; the same rule answers for the game's controls (host/nn_hid.c) and the Insert menu's own keys.
+const char* tx_keyboard(int v) {
+    static const char* t[] = {"Auto", "On", "Off"};
+    return (unsigned)v < 3 ? t[v] : t[0];
+}
 // (longshot) Vibration (host/vibration.h): what plays each controller, and how strongly. Auto plays the best a controller
 // can do, Basic its motors, Off nothing; the strength is one percent of what the game asks for, every backend's. The host
 // writes back what plays the controller used last (HOS_OPT_VIBRATION_STATUS: its kind times 16, plus what it says), which
@@ -82,6 +88,25 @@ MENU_MODULE(controller) {
               .locked = [] { return opts.pause_background ? "Off while Pause in background (Gameplay tab) is on." : nullptr; },
               .hint = hn_controller_background,
               .sync = [] { return opts.pause_background ? 0 : opts.pad_background; }}, menu::before("@Controls").order(100))
+        // (issue #1563) the keyboard policy: the same On/Auto/Off rule for the game's controls (host/nn_hid.c's key())
+        // and the Insert menu's own keys (gpu/vk/vk_menu.cpp's menu_tick). On is the default so a keyboard beside a
+        // controller keeps working. Auto answers Steam Input's Desktop layout on a Steam Deck, which sends the stick and
+        // the face buttons as arrow keys, Enter, Esc and Tab: with a controller connected, those injected keys would move
+        // Link and the camera at once, so Desktop Mode there wants Auto (or Off). F1 and the enabled Insert shortcut stay
+        // exempt, so the menu is always one key away, and with no controller connected the open menu keeps the keyboard
+        // whatever the row says (or Off could not be undone without a mouse). Mouse buttons stay independent.
+        // HOS_OPT_KEYBOARD (99) in vk_replay.cpp.
+        .row({.key = "keyboard",
+              .label = "Keyboard",
+              .help = "Whether the keyboard's controls count. On reads them beside a controller. Auto ignores them while "
+                      "a controller is connected: set it on a Steam Deck played in Desktop Mode outside Steam, where "
+                      "Steam Input's Desktop layout sends the stick and the face buttons to the game as the arrow keys, "
+                      "Enter, Esc and Tab. Off ignores them too, except in the menu with no controller connected, so the "
+                      "row can still be changed. F1 and the enabled Insert shortcut always open and close the menu.",
+              .value = &opts.keyboard,
+              .lo = 0, .hi = 2,
+              .preset_exempt = true,
+              .text = [](int v) { return std::string(tx_keyboard(v)); }}, menu::before("@Controls").order(101))
         .row({.key = "stick_dead_zone",
               .label = "Stick dead zone",
               .help = "How far a stick moves from center in any direction before the game sees it. "

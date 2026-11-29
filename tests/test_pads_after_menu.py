@@ -162,6 +162,8 @@ def main():
     read = block(hid, "static void read_input(")
     pads = block(read, "{   /* (longshot) while the Insert menu is open the pads are its own")
     state = hid[hid.index("static volatile LONG pad_raw_now;"):hid.index("uint32_t hos_pad_raw(")]
+    # (#1563) pads_read also reports how many controllers are connected: the Keyboard row's Auto reads it
+    state = "static volatile LONG pad_count_now;\n" + state
     code = "\n".join((
         block(api, "enum { HOS_SW_A") + ";", block(api, "enum { HOS_PAD_SOUTH") + ";",
         block(api, "enum { HOS_KEY_MOVE_UP") + ";",
@@ -177,7 +179,7 @@ def main():
         re.search(r"^enum \{ HOS_OPT_STICK_RANGE = \d+ \};", api, re.M).group(0),
         "static volatile LONG pad_left_raw[2];", block(hid, "void hos_stick_range("),
         # (the XInput code before pads_read: its thread and its reading; never started here, SDL has the pads)
-        hid[hid.index("static volatile int xinput_pads_now;"):hid.index("static void pads_read(")],
+        hid[hid.index("static volatile LONG xinput_pads_now;"):hid.index("static void pads_read(")],
         block(hid, "static void pads_read("),
         # (read_input's `down`, the buttons down at this read, which the cut block fills for the player's input check below it;
         #  deck_builtin_input is read_input's local the cut block passes to pads_read)

@@ -153,7 +153,7 @@ static void startup(const char* output, int follow = 0) {
 // The real focused branch, with only the outside world stubbed. No keyboard event is used in the pad tests.
 uint32_t raw = 0, pad_press = 0, typed[64] = {};
 int typed_n = 0, pad_confirm = HOS_PAD_EAST, pad_back = HOS_PAD_SOUTH;
-bool press[13] = {}, changed = false, mouse = false;
+bool press[13] = {}, keyboard_enabled[13] = {}, changed = false, mouse = false;
 int64_t edit_keys_until = 0;
 std::vector<uint32_t> scripted;
 int cur_tab = 0, tab_selected[1] = {}, wheel_rows[1] = {}, mx = 0, my = 0;
@@ -164,6 +164,9 @@ bool pad(int button) { return (pad_press >> button & 1) != 0; }
 int held_key = 0;
 int GetAsyncKeyState(int vk) { return vk == held_key ? 0x8000 : 0; }
 int rx_option(int id, int otherwise) { return id == 1 ? open_now.load() : otherwise; }
+/* (#1563: gameplay's key() now asks the shared keyboard policy first. No keyboard event is used in these pad
+   tests, so here the keyboard always counts, exactly as the walk-keys fixture answers it) */
+static int keyboard_counts(int vk) { (void)vk; return 1; }
 @@GAME_KEY@@
 int64_t now = 100000000LL;
 int64_t prof_now() { return now; }
@@ -183,7 +186,7 @@ uint32_t pad_raw_now = 0;
 @@PAD_RAW@@
 void routed_tick() {
     const bool mine = true;
-    bool pad_last = false, held[5] = {};
+    bool pad_last = false, held[5] = {}, held_ok[5] = {true, true, true, true, true};
     const int listening = 0;
     std::fill(std::begin(press), std::end(press), false);
     @@PAD_POLL@@
@@ -619,6 +622,7 @@ static LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp) { LON
 @@TEXT_ENUMS@@
 static int pastes;
 void hos_display_paste(void) { pastes++; }
+int hos_keyboard_counts(int key) { (void)key; return 1; }   /* (host/rx_backend.c's drain asks the keyboard policy: here it always counts) */
 @@CUT@@
 static int take(int focus, uint32_t *out) { return host_take_text(focus, out, 512); }
 int main(void) {
@@ -672,6 +676,7 @@ static int hos_text_focus(void) { return focused; }
 static int GetKeyState(int k) { return (k == VK_CONTROL ? ctrl : shift) ? -1 : 0; }
 static void paste_clipboard(int w) { (void)w; pastes++; }
 static void hos_text_put(uint32_t c) { last_key = c; keys++; }
+int hos_keyboard_counts(int key) { (void)key; return 1; }   /* (display.c's paste shortcut asks the keyboard policy: here it always counts) */
 static void keydown(uint32_t wp, intptr_t lp) {
     const int w = 0;
     @@WIN_KEYS@@

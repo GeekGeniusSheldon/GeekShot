@@ -71,7 +71,7 @@ def main():
     check(not bare, "option %d is used by its number in %s" % (ours, ", ".join(bare)))
     # (once a pad, after its dead zone: the scaling twice would make 90% act as 81%; XInput's pads are read on their own
     # thread, by xinput_poll, and pads_read only takes that reading)
-    pads = block(hid, "static void xinput_poll(")
+    pads = block(hid, "static int xinput_poll(")   # (it returns the count: the keyboard policy's Auto)
     check("hos_stick_range(" not in block(hid, "static void pads_read(") and pads.count("hos_stick_range(") == 1 and
           pads.index("hos_filter_stick(thumb[2], thumb[3], zone, v + 2)") <
           pads.index("hos_stick_range(rx_option(HOS_OPT_STICK_RANGE, 100), v)"),

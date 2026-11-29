@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MKWVK_API_VERSION 48   /* (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows) */
+#define MKWVK_API_VERSION 49   /* (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: shared keyboard policy) */
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };
@@ -75,6 +75,14 @@ enum { HOS_OPT_HDR_TONEMAP = 47 };
 enum { HOS_OPT_FPS_CAP = 53 };
 /* Hold-to-toggle's enabled Switch buttons, 1 << HOS_SW_*. Off (zero) by default; the existing option callback. */
 enum { HOS_OPT_HOLD_TOGGLE = 54 };
+/* (HOS_OPT_KEYBOARD, 99: Controls' Keyboard row, host/nn_hid.c keyboard_counts: 1 On (the default, a keyboard beside a
+   controller), 0 Auto (the keyboard's controls and the Insert menu's keys count only while no controller is connected,
+   which stops Steam Input's Desktop layout doubling them on a Steam Deck in Desktop Mode), 2 Off. With no controller
+   connected the open menu keeps the keyboard whatever the row says, so Off can be undone without a mouse; mouse buttons
+   stay independent, and F1 and the enabled Insert shortcut always answer. The renderer's key intake asks the same member,
+   so gameplay and the menu answer by one rule (issue #1563). The existing option callback: no new member. 99 because 62 to
+   70, 80, 88 and 90 are taken by open pull requests and 93, 97 and 98 are main's) */
+enum { HOS_OPT_KEYBOARD = 99 };
 /* Audio output: 0 Auto, 1 Stereo, 2 5.1, 3 Mono. Only Mono averages final stereo output live. */
 enum { HOS_OPT_AUDIO_OUTPUT = 57 };
 /* (HOS_OPT_SPRINT, 97: the Controls tab's Sprint row, game/oot_sprint.c: 1 on, 0 Sprint's key and button do
@@ -404,6 +412,10 @@ typedef struct MkwVkHost {
     /* (version 48, longshot) the game's rows of the Insert menu (game/game.h game_menu_rows, game/menu/): plain data, *count
        of them, which the menu adds to its own at the start (gpu/vk/menu/game_rows.cpp) */
     const struct GameMenuRow *(*game_menu_rows)(int *count);
+    /* (version 49, longshot) shared keyboard acceptance policy; mouse buttons stay independent. nn_hid.c's
+       keyboard_counts(): 1 On (a keyboard beside a controller), 0 Auto (only while no controller is connected), 2 Off -
+       gameplay's key() and the Insert menu's own key intake answer by the same rule (issue #1563) */
+    int (*keyboard_counts)(int key);
 } MkwVkHost;
 /* (version 35) a cheat's kind: a heading (no opcodes), a data cheat (switched), a master cheat (always on), not supported (note) */
 enum { MKWVK_CHEAT_HEADING, MKWVK_CHEAT_DATA, MKWVK_CHEAT_MASTER, MKWVK_CHEAT_UNSUPPORTED };

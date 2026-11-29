@@ -274,8 +274,9 @@ static struct {
     int (*reset_binding)(int);
     int (*rebind_control)(int, int, int, int, uint64_t, uint64_t*);
     int (*binding_is_default)(int);
+    int (*keyboard_counts)(int);   /* (null here: the menu poll's guard covers it; tests/test_keyboard_menu_option.py runs the policy itself) */
 } queue_host{40, bind_test, take_key_press, nullptr, nullptr, nullptr, nullptr, binding_test,
-             reset_binding_test, rebind_test, binding_is_default_test}, *host;
+             reset_binding_test, rebind_test, binding_is_default_test, nullptr}, *host;
 
 static bool keyboard_toggle(int mode, int key, bool queued, bool has_focus = true) {
     opts.menu_shortcut = mode;
@@ -604,7 +605,7 @@ def main():
     reset_start = tick.index("                        host->bind(HOS_BIND_PAD, -1, 0, 0);")
     reset_controls = tick[reset_start:tick.index("\n                    }", reset_start)]
     keyboard = (KEYBOARD.replace("// OPTIONS", options.group(0)).replace("// TX_MENU_SHORTCUT", tx)
-                .replace("    // KEY_POLL", key_poll).replace("    // ESC_BLOCK", esc_block)
+                .replace("    // KEY_POLL", key_poll + "\n    (void)held_ok;").replace("    // ESC_BLOCK", esc_block)
                 .replace("// INI_KEY", ini_key).replace("// BIND_NAMES", bind_names)
                 .replace("// TOGGLE_HELPERS", menu[menu.index("bool has_toggle(int button) {"):menu.index("// a pad input's name")])
                 .replace("// SAVE", block(menu, "void save()"))

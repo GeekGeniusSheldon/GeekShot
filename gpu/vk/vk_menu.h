@@ -1,6 +1,7 @@
 // The Insert menu (vk_menu.cpp): options that apply while the game runs, kept in longshot_options.ini in the user folder
 // (vk_paths.h options_path, host/options_path.c).
 #pragma once
+#include <atomic>
 #include "auto_settings.h"
 
 #include "vk_internal.h"
@@ -172,11 +173,15 @@ struct Options {
     int game_lang = 0;    // the game's language (vk_menu_i18n.h game_lang_code): language.txt's, not kept in the options file
     int menu_lang = 0;    // this menu's language: 0 Auto (the game's own, language.txt), else menu_i18n::kLangs[menu_lang - 1]
                           // (vk_menu_i18n.cpp). Saved as menu_language
+    int keyboard = 1;   // 1 On, 0 Auto (only while no controller is connected), 2 Off; persisted by the Keyboard row
     int mic = 1;          // (longshot) the ocarina's microphone: 0 Off, 1 the system's default, 2.. a device as host->mic_name lists it (host/nn_audio_in.c)
     int microphone_gain = 100; // software capture gain, 0..400%; leaves the system's input volume alone
     int reshade = 0;      // (longshot) the ReShade preset: 0 Off, 1 Warm, 2 Cool, 3 User (its file in reshade/selected.txt), 4.. the others (reshade/fx_builtin.h)
 };
 extern Options opts;
+// (longshot, issue #1563) the Keyboard row published for the window thread's reads (vk_replay.cpp's option callback): the
+// menu writes opts.keyboard on its own thread, so its value crosses to the reader through this atomic, never bare
+extern std::atomic<int> keyboard_policy;
 extern int pause_background_now;   // (published to the game and audio threads; accessed atomically)
 // (the game's rows of the menu keep their values apart, by option id: Field of view, Text speed and size, Skip title screen,
 // Skip opening, Discord status, Ultrawide menus. game/menu/, gpu/vk/menu/game_rows.cpp)
