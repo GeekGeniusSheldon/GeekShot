@@ -4,8 +4,8 @@
    lift's gen/rt/a64.h), beside the real runtime (gen/rt/a64_rt.c, a64_fp.c) and the real host/romfs.c and
    host/romfs_index.c, which the test copies in.
 
-   It maps guest memory where the lift's a64_config.h says, loads image.bin (the game folder's) at the image's base,
-   opens the game folder's RomFS index (longshot_romfs.idx: the RomFS read in place from the .nup), calls nnMain with a
+   It maps guest memory where the lift's a64_config.h says, loads data/image.bin at the image's base,
+   opens data/longshot_romfs.idx (the RomFS read in place from the .nup), calls nnMain with a
    stack, and prints what came back. The program calls it two ways: an SVC (a64_svc) and an import
    (testhost_romfs_read, bound by the image to imp_testhost_romfs_read, as the game's nn:: imports are to host/'s). */
 #include "a64.h"
@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
            (unsigned long long)hos_image_end);
 
     char path[4200], why[512];
-    snprintf(path, sizeof path, "%s/longshot_romfs.idx", dir);
+    snprintf(path, sizeof path, "%s/data/longshot_romfs.idx", dir);
     hos_romfs_index = hos_romfs_index_open(path, why, sizeof why);
     if (!hos_romfs_index) {
         fprintf(stderr, "synthetic: %s\n", why);
@@ -116,9 +116,9 @@ int main(int argc, char **argv) {
     const uint64_t span = (hos_image_end - hos_image_base + 0xFFF) & ~0xFFFULL;
     map(hos_image_base, span);
     map(STACK_BASE, STACK_SIZE);
-    snprintf(path, sizeof path, "%s/image.bin", dir);
+    snprintf(path, sizeof path, "%s/data/image.bin", dir);
     FILE *f = fopen(path, "rb");
-    if (!f) stop("no image.bin beside the game", 0);
+    if (!f) stop("no image.bin in data/", 0);
     const size_t read = fread(A64_PTR(hos_image_base), 1, span, f);
     fclose(f);
     printf("synthetic: image.bin, %zu bytes\n", read);
