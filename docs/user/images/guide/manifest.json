@@ -977,7 +977,7 @@
       },
       "reviewed_source": {
         "repository": "https://git.magicbean.dev/MagicBeanDev/Longshot",
-        "revision": "b31dccaec81d00c0de7b8f734c6b0255b7d4ffaf",
+        "revision": "694ae5820a37dd6ee0ae60c88cc14f018197a547",
         "files": {
           "assets/longshot.png": "1d62d35c6fdaf7a853a94c554074094eaddbdf76aac76a99023688d0af284c96",
           "game/game.h": "996ef1982f808f9155b06807ab3df2f1aedaa54dcd93ce6642e6dba61fca55f9",
@@ -990,7 +990,7 @@
           "gpu/vk/astc_bc_policy.h": "a6e0dd80a463e2ab6a8d7029bee303dc278e0fac2590bb3622f191b81ff8b5be",
           "gpu/vk/auto_settings.h": "a71f31cd0061f1d0af7fec591db702262785c14db337fb5f1bca79eea26026f4",
           "gpu/vk/compat/longshot_env.h": "c94ec5b5dbf99b0e365e1efc6cab3306db99d7c12a872b049630b0035d9b7bbc",
-          "gpu/vk/device_policy.h": "9eb176e31d46f5b952df019d6d2e152ff07692ec4d2263b8bfacbe87ebc4c751",
+          "gpu/vk/device_policy.h": "735d89795df416a558d8c4b15a3caa39fe1e10e51a9fb6436d9d2f70676163f3",
           "gpu/vk/display_modes.h": "175573369d4ee408de5ecb6761881e71e77c66643ddae80275276bce954fd3e7",
           "gpu/vk/dlss_nr_settings.h": "2bbe19e4c500d487cda60e009f8a056d6383a5389cbdd58503ff8d82e6443717",
           "gpu/vk/dlss_nr_support.h": "cf8e758b8cc9964ab5b82afb7880dbb12a74032b5ca71aa2f5ab5c6e5b69058b",
@@ -1150,7 +1150,7 @@
         "contains_save_data": false,
         "contains_private_paths": false,
         "font_source": "Bundled Libertinus Sans Regular/Bold and Serif Semibold; third_party/fonts/libertinus/OFL.txt.",
-        "notes": "Recaptured with the maintained UI-only helper from b31dccae (main 22d0d200, nightly 895, with the new striped Longshot logo in assets/longshot.png), because the banner draws that logo: the old image showed the old green hookshot. The recapture also records the 14 UI-source inputs that had changed on main since the last review. Visually compared with the previous image (captured from e78aa33d): the pictured rows, labels, values, the Quality preset help, the tab strip and the footer are unchanged. What differs: the banner's logo, the version text (nightly-895-22d0d200-2-gb31dccae (UI fixture)), and the text's antialiasing and spacing, from this capture's toolchain (Ubuntu clang 18.1.3, SDL 2.30.0, libpng 1.6.43; the previous one had clang 23.1.4, SDL 2.32.74). A capture of main 22d0d200 with the same toolchain differs from this one in the logo and the version text alone. The PNG is copied unchanged from the helper output; capture and reviewed sources are the helper's compiler-discovered inputs (147 files). No game run, live GPU check or official-binary capture is claimed. Earlier reviews of the previous image are in the repository's history and its source-review-*.md files."
+        "notes": "Retained at 694ae582 after comparing device_policy.h with the captured source: #2730 adds a Linux Quadro M2000M policy flag and log entry for a pass split in vk_draw.cpp, with no menu use or change to the pictured controls or guide. The PNG and capture provenance are unchanged. Recaptured with the maintained UI-only helper from b31dccae (main 22d0d200, nightly 895, with the new striped Longshot logo in assets/longshot.png), because the banner draws that logo: the old image showed the old green hookshot. The recapture also records the 14 UI-source inputs that had changed on main since the last review. Visually compared with the previous image (captured from e78aa33d): the pictured rows, labels, values, the Quality preset help, the tab strip and the footer are unchanged. What differs: the banner's logo, the version text (nightly-895-22d0d200-2-gb31dccae (UI fixture)), and the text's antialiasing and spacing, from this capture's toolchain (Ubuntu clang 18.1.3, SDL 2.30.0, libpng 1.6.43; the previous one had clang 23.1.4, SDL 2.32.74). A capture of main 22d0d200 with the same toolchain differs from this one in the logo and the version text alone. The PNG is copied unchanged from the helper output; capture and reviewed sources are the helper's compiler-discovered inputs (147 files). No game run, live GPU check or official-binary capture is claimed. Earlier reviews of the previous image are in the repository's history and its source-review-*.md files."
       }
     },
     {
