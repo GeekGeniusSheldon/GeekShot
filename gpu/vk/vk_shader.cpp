@@ -144,6 +144,9 @@ struct Code {
     // (longshot) a fragment stage with the game's tone map fit's five constants in its code: a scene mapping program, which
     // PsychoV35 may take (scene_tonemap_for)
     bool scene_fit = false;
+    // (longshot) fragment: the program asks to run after its depth and stencil tests (GLSL's layout(early_fragment_tests)):
+    // control section +0x5b. Set only in programs that write no depth (+0x58, +0x59 and +0x5f are set in those that do)
+    bool early_fragment_tests = false;
     uint8_t sph[sizeof(Shader::ProgramHeader)]{};
     bool ok = false;
     std::string why;   // (longshot) not ok: why, for the log ("1 failed" alone said nothing of which program, or why)
@@ -234,6 +237,7 @@ Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t k
     std::memcpy(&st, ctl + 0x56, 2);
     c.key = key;
     c.stage = st;
+    c.early_fragment_tests = st == 1 && ctl[0x5b] != 0;
     if (st == 1) {
         static constexpr float kFit[] = {2.51f, 0.03f, 2.43f, 0.59f, 0.14f};
         c.scene_fit = true;
@@ -1434,6 +1438,23 @@ void sim_turf_pools(Shader::IR::Program& program, uint64_t code_key, bool actor_
     if (told++ < 32) logf("vk: simulated turf: program %016llx: %s", (unsigned long long)code_key, what.c_str());
 }
 
+// (longshot) A fragment program runs after its depth and stencil tests (EarlyFragmentTests) when the game asks for it
+// (Code::early_fragment_tests), as the hardware does: the fragments the tests reject make no stores. Vulkan otherwise runs a
+// program that stores before its tests, and every fragment's stores counted. The camera fade's occluder test (80x44, one draw
+// an object, its fragments in front of Link counted with atomics) then counted the fence behind Link as in front of him, and
+// the game drew that fence after the fog, crisp against the warp's light (issue 1463). Not for a program that writes depth,
+// which cannot be tested first. RX_VK_EARLY_FRAGMENT_TESTS=0: never, as before
+bool early_fragment_tests_on() {
+    static const bool on = [] {
+        const char* e = getenv("RX_VK_EARLY_FRAGMENT_TESTS");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+bool fragment_tests_early(const Code& fs, bool stores_frag_depth) {
+    return fs.early_fragment_tests && !stores_frag_depth && early_fragment_tests_on();
+}
+
 // (longshot) What the program cache's records are good for, as far as the translation goes: this translator (LONGSHOT_SHADER_STAMP,
 // builder/crates/build-compile) and what it is told of the GPU and the environment. The cache's own format and I/O are vk_progcache.cpp's, outside
 // the stamp, with a version of their own (kProgramCacheFormat): a change to how the cache is read or scheduled no longer throws
@@ -1495,6 +1516,11 @@ uint64_t translator_stamp() {
 #endif
     };
     add(abi, sizeof abi);
+    // (and early fragment tests left out, RX_VK_EARLY_FRAGMENT_TESTS=0: only then, so the default keeps one cache)
+    if (!early_fragment_tests_on()) {
+        const uint32_t no_early = 0x6e656674u;   // ("neft")
+        add(&no_early, sizeof no_early);
+    }
     // (and handle tables off, host_info: only then, so the GPUs that have them keep one cache)
     if (!handle_tables_on()) {
         const uint32_t no_tables = 0x6e687462u;   // ("nhtb")
@@ -1757,6 +1783,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             p.stages.push_back(std::move(v));
             if (fs) {
                 frt.previous_stage_stores = vs->program.info.stores;
+                frt.force_early_z = fragment_tests_early(*fsc, fs->program.info.stores_frag_depth);
                 for (int i = 0; i < 8; i++) frt.color_output_types[i] = static_cast<Shader::AttributeType>(color_types[i]);
                 if (p.scene_tonemap) {   // (the HDR tone mapper row: PsychoV35; before the NaN guard, which then guards it)
                     const char* why = Shader::Optimization::SceneToneMapPass(fs->program);
@@ -1972,6 +1999,7 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
             Shader::RuntimeInfo frt{};
             // (what the mesh program stores, and its per-primitive generics: Eden's MakeRuntimeInfo)
             frt.previous_stage_stores = mesh_t->program.info.stores;
+            frt.force_early_z = fragment_tests_early(*fsc, fs->program.info.stores_frag_depth);
             for (const u32 line : mesh_t->program.mesh.primitive_lines) {
                 const auto attribute = static_cast<Shader::IR::Attribute>(line);
                 if (!Shader::IR::IsGeneric(attribute)) continue;
