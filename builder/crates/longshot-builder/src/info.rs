@@ -16,7 +16,7 @@
 //!            "game", "upscalers"},
 //!  "features": [...],                        (the game's, as capabilities.game: longshot_version.txt's features= today)
 //!  "game": {"path": "<the profile's copy, resolved>" | null, "exists": bool},
-//!  "upscalers": [...]}                       (the profile's)
+//!  "upscalers": [...]}                       (the choices used for this build)
 //! ```
 
 use build_core::report::{Event, Reporter};
@@ -62,22 +62,32 @@ fn game_features(folder: &Path, rec: Option<&Record>) -> Vec<String> {
 }
 
 /// The answer's fields for profile folder `profile`, `get` the environment.
-pub fn answer(me: &Me<'_>, profile: &Path, get: &dyn Fn(&str) -> Option<String>) -> serde_json::Map<String, Value> {
+fn answer(
+    me: &Me<'_>,
+    profile: &Path,
+    upscalers: Option<Vec<build_driver::Upscaler>>,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> serde_json::Map<String, Value> {
     let version = me.exe.parent().unwrap_or(Path::new(".")).to_path_buf();
     let read = Profile::read(profile);
-    let p = read.as_ref().ok().cloned().flatten();
+    let readable = read.is_ok();
+    let mut p = read.ok().flatten();
     let file = p.as_ref().map(|p| &p.file);
     let s = |k: &str| file.and_then(|f| f.string(k));
     let profile_json = json!({
         "dir": profile.display().to_string(),
         "exists": profile.join(play::PROFILE_FILE).is_file(),
-        "readable": read.is_ok(),
+        "readable": readable,
         "name": s("name"), "color": s("color"), "version": s("version"), "game": s("game"),
         "last_played": s("last_played"), "copy_of": s("copy_of"),
         "start_slot": file.and_then(|f| f.start_slot()).and_then(Result::ok),
         "upscalers": file.map(|f| f.upscaler_names()).unwrap_or_default(),
         "keys": file.map(|f| f.keys().map(str::to_string).collect::<Vec<_>>()).unwrap_or_default(),
     });
+    if let (Some(p), Some(modules)) = (&mut p, &upscalers) {
+        p.upscalers.clone_from(modules);
+    }
+    let effective = p.as_ref().map(|p| p.upscalers.as_slice()).or(upscalers.as_deref()).unwrap_or_default();
     let mods = play::mods_stamp(profile, &version);
     let folder = play::game_folder(&version, mods.as_deref());
     let rec = Record::read(&folder).ok();
@@ -114,10 +124,7 @@ pub fn answer(me: &Me<'_>, profile: &Path, get: &dyn Fn(&str) -> Option<String>)
         "game".into(),
         json!({"path": game.as_ref().map(|g| g.display().to_string()), "exists": game.as_ref().is_some_and(|g| g.exists())}),
     );
-    m.insert(
-        "upscalers".into(),
-        json!(p.as_ref().map(|p| p.upscalers.iter().map(|u| u.name()).collect::<Vec<_>>()).unwrap_or_default()),
-    );
+    m.insert("upscalers".into(), json!(effective.iter().map(|u| u.name()).collect::<Vec<_>>()));
     m
 }
 
@@ -141,11 +148,12 @@ pub fn run(args: &[String], me: &Me<'_>) -> ExitCode {
         }
     }
     let profile = match crate::play::resolve_profile(me.exe, profile.as_deref()) {
-        Ok(r) => r.dir,
+        Ok(r) => r,
         Err(why) => return crate::usage_error(why, json),
     };
     let o = crate::output::set(asked.or(Some(crate::output::Output::Text)));
-    let fields = answer(me, &profile, &build_driver::env);
+    let version = me.exe.parent().unwrap_or(Path::new("."));
+    let fields = answer(me, &profile.dir, profile.upscalers(version), &build_driver::env);
     Reporter::stdout(o.format()).send(Event::Info { fields });
     ExitCode::SUCCESS
 }
@@ -186,7 +194,7 @@ mod tests {
             source: Some("abc"),
             stamp: "nightly-12-aaaaaaaa abc",
         };
-        let m = answer(&me, &profile, &|_| None);
+        let m = answer(&me, &profile, None, &|_| None);
         let keys: Vec<&str> = m.keys().map(String::as_str).collect();
         for k in ["version", "program", "platform", "capabilities", "profile", "build", "features", "game", "upscalers"]
         {
@@ -207,7 +215,7 @@ mod tests {
         let line = serde_json::to_string(&Event::Info { fields: m }).unwrap();
         assert!(line.starts_with(r#"{"type":"info","#) && line.contains(r#""capabilities":{"#), "{line}");
         // (no profile: an answer still)
-        let m = answer(&me, &d.join("none"), &|_| None);
+        let m = answer(&me, &d.join("none"), None, &|_| None);
         assert_eq!(m["profile"]["exists"], false);
         assert_eq!(m["capabilities"]["game"], json!(["save_dir", "profile"]));
         std::fs::remove_dir_all(&d).unwrap();

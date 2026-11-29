@@ -60,7 +60,7 @@ from (`not_the_same_nup` otherwise: build again). See [the romfs, read in place]
 
 | Option | What it does |
 |---|---|
-| `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--upscaler`, `--language`, `--accept-licenses`, `--prepare-shaders`) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods (its manifest mods; one in an emulator's layout in its `mods/` said, `mod_needs_import`, and left out), the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
+| `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--language`, `--accept-licenses`, `--prepare-shaders`, and `--upscaler` for standalone builds) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods (its manifest mods; one in an emulator's layout in its `mods/` said, `mod_needs_import`, and left out), the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
 | `--prepare-shaders on\|off` | (`build`) The profile's `prepare_shaders`: `off` leaves the shader preparation to the game's first start |
 | `--send-build-statistics` | (`build`, play) The player's yes, which a launcher passes: each build's end sent, with no log |
 | `--work <dir>` | (`dev`) The work folder. Default: one per game folder in the per-user cache ([where things are](#where-things-are)) |
@@ -69,7 +69,7 @@ from (`not_the_same_nup` otherwise: build again). See [the romfs, read in place]
 | `--jobs N` | Workers for every step that runs side by side: the lift's units, the compilers, the prompts' textures, the shader preparation. Default: `LONGSHOT_JOBS`, else one per CPU thread but one; `0` is the default. The [memory gate](#the-compiler-memory-gate) holds back the big compiles either way |
 | `--output json\|text\|user\|recomplauncher` | How it speaks ([below](#output)): `json`, the [events](build-events.md) as JSON Lines on stdout and nothing else there; `text`, text for a person; `user`, text and a person's windows; `recomplauncher`, RecompLauncher's lines. Every command that builds or plays takes it |
 | `--language <code>` | The game's language (`en-US`, `en-GB`, `fr`, `fr-CA`, `de`, `it`, `es`, `es-419`, `pt-BR`, `nl`, `pl`, `ru`, `ja`, `ko`, `zh-Hans`, `zh-Hant`). Default: the folder's, else the system's (`LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`), else `en-US`. With `--profile`, kept in its `profile.json` (`language`) |
-| `--upscaler dlss,fsr4,xess\|none` | Upscalers built in and their vendors' runtimes put in the game folder ([below](#the-upscalers-runtimes)). With `--profile`, kept in its `profile.json` |
+| `--upscaler dlss,fsr4,xess\|none` | Upscalers built in and their vendors' runtimes put in the game folder ([below](#the-upscalers-runtimes)). For a standalone build with `--profile`, kept in its `profile.json`. For an installed version, this option overrides the version's choices for this build |
 | `--accept-licenses nvidia,amd,intel` | The vendors' licenses the player accepted: a runtime is downloaded only with its vendor's (`license_not_accepted` otherwise). With `--profile`, kept in its `profile.json` (`licenses`: each vendor's name and the pin it was accepted for, [below](#play-the-version-folder-and-the-profile)), so its rebuilds and plays need no new answer; without one (a developer's `dev build`), for that run only. A rebuild takes a license only when the profile accepted it at the builder's pin, and leaves out (`upscaler_dropped`, a warning) an upscaler whose license it can't take, rather than stop |
 | `--compile-shaders most\|all` | What the shader preparation builds, written to `longshot_options.ini` (`compile_shaders=`): `most` (default), or `all`, the predicted pipelines too (about 40 % more time) |
 | `--no-prepare-shaders` | (`dev build`) Leave the shader preparation to the game's first start |
@@ -215,7 +215,9 @@ command first, the builder plays:
    `launcher-instance.json`, or a folder). For a version in the launcher's library, it tries the launcher's
    start-up profile, last selected profile, and Default in that order. These versions also use the launcher's
    build cache, including its shader store, when started directly. `LONGSHOT_CACHE` and `LONGSHOT_SHADER_STORE`
-   can override their respective locations. Standalone copies use `profile/`
+   can override their respective locations. The installed version's `version.json` selects the built-in
+   upscalers for Play and the fast check. Older version records without module flags use the default
+   build's modules. Standalone copies keep their upscaler choices in their profile and use `profile/`
    beside `builds/`. Set `LONGSHOT_PROFILE_DIR` or `LONGSHOT_BUILDS_DIR` to change those standalone paths.
    A relative override starts at the version folder. With `build` and `play`, `--builds-dir <dir>` takes
    precedence over `LONGSHOT_BUILDS_DIR`. If the builds directory is elsewhere, start the game through the
@@ -366,7 +368,7 @@ it reads none, in one `info` event; a few file reads, no hashing, no network:
 | `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer), `stale` (why not, in its words), the record's `builder`, `stamp`, `game` and `upscalers` |
 | `features` | the game's capabilities again (`capabilities.game`), for a launcher that read `features=` |
 | `game` | the profile's copy, resolved (`path`), and whether it is there (`exists`) |
-| `upscalers` | the profile's |
+| `upscalers` | the effective build choices from the installed version or standalone profile |
 
 ### Building again for the game
 

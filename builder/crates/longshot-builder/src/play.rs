@@ -129,6 +129,12 @@ pub struct Resolved {
     pub managed: Option<(PathBuf, Vec<Upscaler>)>,
 }
 
+impl Resolved {
+    pub fn upscalers(&self, version: &Path) -> Option<Vec<Upscaler>> {
+        play::installed_upscalers(version).or_else(|| self.managed.as_ref().map(|(_, modules)| modules.clone()))
+    }
+}
+
 /// `--profile <value>` for the program at `exe`: a launcher's id ([`is_profile_id`]) when this program's folder has a
 /// `launcher-instance.json`, its profile there (it must exist: never made); else a folder. None: the default profile
 /// ([`places`]). The sentence for the player when it can't be resolved.
@@ -692,17 +698,19 @@ pub fn run_with(
         }
         build_driver::set_flag(play::BUILDS_DIR_VAR, &dir);
     }
-    let Resolved { dir: profile, managed } = match resolve_profile(exe, profile.as_deref()) {
+    let resolved = match resolve_profile(exe, profile.as_deref()) {
         Ok(r) => r,
         Err(error) => {
             say(&error, true, true);
             return FAILED;
         }
     };
-    if let Some((cache, _)) = &managed {
+    if let Some((cache, _)) = &resolved.managed {
         build_driver::set_flag("LONGSHOT_CACHE", &cache.to_string_lossy());
     }
-    let version = places(exe, None).0;
+    let version = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let upscalers = resolved.upscalers(&version);
+    let profile = resolved.dir;
     // (one copy per profile: held while it builds and while the game runs; a second start, or a build of it, stops
     // here: single.rs)
     let _held = match crate::single::hold(&profile) {
@@ -718,7 +726,7 @@ pub fn run_with(
             return status;
         }
     };
-    if let Some((_, modules)) = managed {
+    if let Some(modules) = upscalers {
         p.upscalers = modules;
     }
     mods_need_import(&profile);

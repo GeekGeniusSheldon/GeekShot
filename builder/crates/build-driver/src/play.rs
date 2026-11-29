@@ -361,6 +361,30 @@ impl LauncherLibrary {
     }
 }
 
+/// The upscalers selected for an installed version. The launcher's `version.json` owns
+/// these choices, including an explicit selection of no modules. Earlier records without
+/// module flags take the choices from the default build.
+pub fn installed_upscalers(version: &Path) -> Option<Vec<Upscaler>> {
+    let bytes = std::fs::read(version.join("version.json")).ok()?;
+    let record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if record["format"] != 1
+        || record["id"].as_str().is_none_or(str::is_empty)
+        || record["version"].as_str().is_none_or(str::is_empty)
+    {
+        return None;
+    }
+    let flags = [("dlss", Upscaler::Dlss), ("fsr", Upscaler::Fsr4), ("xess", Upscaler::Xess)];
+    let mut modules = if flags.iter().any(|(key, _)| record[key].is_boolean()) {
+        flags.into_iter().filter_map(|(key, module)| (record[key] == true).then_some(module)).collect()
+    } else {
+        Record::read(&version.join(BUILDS).join(DEFAULT_BUILD)).map(|build| build.upscalers).unwrap_or_default()
+    };
+    if !cfg!(windows) {
+        modules.retain(|module| *module != Upscaler::Xess);
+    }
+    Some(modules)
+}
+
 fn launcher_library(
     version: &Path,
     windows: bool,

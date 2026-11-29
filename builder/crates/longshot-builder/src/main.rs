@@ -458,15 +458,24 @@ fn settings(a: &Args) -> play::Settings {
 /// resolved (a managed one's cache and upscalers set from its installation), the settings given written into it.
 fn profile_of(a: &Args, exe: &Path) -> std::result::Result<(PathBuf, PathBuf, build_driver::play::Profile), String> {
     let r = play::resolve_profile(exe, a.profile.as_deref())?;
-    let p = play::profile_for(&r.dir, &settings(a), &|| None).map_err(|(_, text)| text)?;
-    let mut p = p;
-    if let Some((cache, ups)) = r.managed {
+    let version = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let mut settings = settings(a);
+    let installed = build_driver::play::installed_upscalers(&version);
+    let effective = if let Some(modules) = installed {
+        Some(settings.upscalers.take().unwrap_or(modules))
+    } else if settings.upscalers.is_none() {
+        r.managed.as_ref().map(|(_, modules)| modules.clone())
+    } else {
+        None
+    };
+    let mut p = play::profile_for(&r.dir, &settings, &|| None).map_err(|(_, text)| text)?;
+    if let Some((cache, _)) = r.managed {
         build_driver::set_flag("LONGSHOT_CACHE", &cache.to_string_lossy());
-        if a.upscalers.is_none() {
-            p.upscalers = ups;
-        }
     }
-    Ok((exe.parent().unwrap_or(Path::new(".")).to_path_buf(), r.dir, p))
+    if let Some(modules) = effective {
+        p.upscalers = modules;
+    }
+    Ok((version, r.dir, p))
 }
 
 /// `build --profile` (`ensure_built`, play's routine) or `dev build`, by the builder of stamp `builder` (play's fast
