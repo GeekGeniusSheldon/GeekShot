@@ -77,6 +77,13 @@ struct DeviceFacts {
     bool storage_buffer_array_dynamic_indexing = false, robust_image_access = false;
     uint32_t subgroup_size = 32, subgroup_max = 32;
     VkShaderStageFlags sg32_stages = 0;   // (stages that can be pinned to 32 lanes; 0 with RX_VK_NO_SUBGROUP_PIN, as dev.sg32_stages)
+    // the run's start
+    // (Frame generation as the run starts: the menu's row, RX_VK_FRAMEGEN_MULT over it, 0 with RX_VK_FRAMEGEN=0. 0 off, 1 Auto,
+    // 2 to 8 a fixed multiplier)
+    int framegen = 0;
+    // (the Debug tab's Game queue priority row at Low, as the run starts: menu_init's, RX_VK_QUEUE_PRIORITY over it. Off by
+    // default: no global priority asked)
+    bool game_queue_low = false;
     // derived, so no rule spells them twice
     bool integrated() const { return device_type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
     bool discrete() const { return device_type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; }
@@ -247,11 +254,77 @@ inline bool parse_decimal(const char* text, double hi, double& out) {
     return true;
 }
 
-/// A queue's global priority (VkQueueGlobalPriorityKHR), as the rules hold it: 0 none asked, the driver's own. Asked by
-/// RX_VK_QUEUE_PRIORITY for the replay's queue and RX_VK_PRESENT_QUEUE_PRIORITY for the presents' own (vk_main.cpp
-/// create_device)
+/// A queue's global priority (VkQueueGlobalPriorityKHR), as the rules and the policy hold it: 0 none asked, the driver's
+/// own. The replay's queue is asked DevicePolicy::replay_queue_priority (the Debug tab's Game queue priority row and
+/// RX_VK_QUEUE_PRIORITY over it set it), the presents' own
+/// RX_VK_PRESENT_QUEUE_PRIORITY (vk_main.cpp create_device)
 constexpr uint32_t kPriorityLow = VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR, kPriorityMedium = VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR,
                    kPriorityHigh = VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR, kPriorityRealtime = VK_QUEUE_GLOBAL_PRIORITY_REALTIME_KHR;
+/// The replay's queue's global priority by default (DevicePolicy::replay_queue_priority): none (0) on every PC, as the Debug
+/// tab's Game queue priority row is by default. With the row at Low (row_low): low with NVIDIA's driver on Windows and a
+/// fixed frame generation multiplier at the start (2x and up; Auto, 1, was not measured), where it was measured, else 0.
+/// The device is made with it once, so with the row at Low on such a PC turning frame generation on or off takes a restart
+/// (vk_main.cpp create_device asks the menu for it: menu_row_takes_restart)
+inline uint32_t replay_queue_priority(bool row_low, bool windows, VkDriverId driver, int framegen) {
+    return row_low && windows && driver == VK_DRIVER_ID_NVIDIA_PROPRIETARY && framegen >= 2 ? kPriorityLow : 0;
+}
+/// Frame generation at the start (DeviceFacts::framegen): the menu's multiplier (0 off, 1 Auto, 2 to 8 fixed), 0 where
+/// RX_VK_FRAMEGEN (its value, nullptr unset) keeps it off for the run, or in a run HOS_HEADLESS says has no window
+/// (windowless), where vk_framegen.cpp framegen_on never runs it (offscreen). Whether there is a window is not known yet
+/// when the device is made: a run with none that HOS_HEADLESS does not name (rx_backend.c's --prepare-shaders) still counts
+/// the menu's multiplier here, and shows no frame
+inline int framegen_at_start(int menu, const char* framegen_env, bool windowless) {
+    return windowless || (framegen_env && std::atoi(framegen_env) == 0) ? 0 : menu;
+}
+/// Whether the replay's queue's level follows frame generation on this PC: its level by the Game queue priority row
+/// (row_low) differs with frame generation at a fixed multiplier and without it (replay_queue_priority: never with the row
+/// at Off), its switch did not set it, and frame generation is not kept off for the run (framegen_at_start:
+/// RX_VK_FRAMEGEN=0, or no window). The device keeps the level it is made with, so frame generation's row then takes a
+/// restart
+inline bool replay_priority_follows_framegen(bool row_low, bool windows, VkDriverId driver, bool switch_set,
+                                             const char* framegen_env, bool windowless) {
+    return !switch_set && framegen_at_start(2, framegen_env, windowless) != 0 &&
+           replay_queue_priority(row_low, windows, driver, 2) != replay_queue_priority(row_low, windows, driver, 0);
+}
+/// Why the Game queue priority row's Low asks no level of the replay's queue, for the log: its switch chooses for the run
+/// (switch_set: RX_VK_QUEUE_PRIORITY), the driver is not NVIDIA's on Windows (the one measured), or frame generation is
+/// kept off for the run (framegen_at_start: RX_VK_FRAMEGEN=0, or no window). nullptr with the row at Off (nothing to
+/// say), and where Low may be asked: asked with a fixed multiplier at the start, looked for with frame generation off or
+/// at Auto (create_device's own lines say which, and whether the queue's family lists it)
+inline const char* game_queue_low_unused(bool row_low, bool windows, VkDriverId driver, bool switch_set,
+                                         const char* framegen_env, bool windowless) {
+    if (!row_low) return nullptr;
+    if (switch_set) return "RX_VK_QUEUE_PRIORITY is set: it chooses the replay's queue's global priority for this run";
+    if (!replay_queue_priority(row_low, windows, driver, 2))
+        return "the driver is not NVIDIA's on Windows, where it was measured: no global priority asked for the replay's "
+               "queue";
+    if (!framegen_at_start(2, framegen_env, windowless))
+        return "frame generation is kept off for this run (RX_VK_FRAMEGEN=0, or no window): no global priority asked for the "
+               "replay's queue";
+    return nullptr;
+}
+/// One queue's global priority as create_device handles it (vk_main.cpp), before the family's list is read: the level looked
+/// for (0: nothing to do) and whether it is only looked for. A queue asks its own level (asked: the replay's the policy's,
+/// the presents' own queue's its switch's); where none is asked and the replay's level follows frame generation (follows,
+/// false for the presents' queue), frame generation's level (framegen_level) is looked for unasked, frame generation
+/// being off or at Auto at the start: whether the family lists it decides whether its row takes a restart
+struct QueuePriorityLook {
+    uint32_t level = 0;
+    bool unasked = false;
+};
+inline QueuePriorityLook queue_priority_look(uint32_t asked, bool follows, uint32_t framegen_level) {
+    QueuePriorityLook l;
+    l.level = asked || !follows ? asked : framegen_level;
+    l.unasked = !asked && follows && framegen_level;
+    return l;
+}
+/// Once the family's list is read (listed: the level is in it; true where the driver cannot list them, the device then
+/// made again without it if refused): whether the level is asked, chained onto the queue's create info
+inline bool queue_priority_chained(const QueuePriorityLook& l, bool listed) { return l.level && listed && !l.unasked; }
+/// and whether frame generation's row takes a restart: the replay's level follows frame generation and the family lists it.
+/// Where the driver cannot list the levels, a level looked for unasked may still be refused once frame generation is on;
+/// NVIDIA's driver on Windows, the one PC whose level follows it, lists them (VK_KHR_global_priority)
+inline bool queue_priority_restart(const QueuePriorityLook& l, bool follows, bool listed) { return follows && l.level && listed; }
 /// Its name, for the log and the switch: none for 0
 inline const char* queue_priority_name(uint32_t level) {
     return level == 0                   ? "none"
@@ -308,6 +381,7 @@ enum class Sw : unsigned {
     astc_on_cpu, batch_submits, compute_builds_serial, pcache_fetch_lock, split_before_draw, ub_snapshot, split_ub_flush,
     occ_copy, mirrors, fsr4_tune, position_invariant, equal_depth_bias, cap_spare_max, staging_keep, workers, acquire_ahead,
     mesh_fallback_strict_fmul, bc_copy_per_layer,
+    replay_queue_priority,
     fetch_bounds, nan_bits, gather_offset,   // (device_policy_fixes_env's three)
     count
 };
@@ -541,6 +615,21 @@ struct DevicePolicy {
     // window measured +3.8% fps by median. RX_VK_ACQUIRE_AHEAD: 0 off (#1458's order, each image asked for at its
     // present), anything else on. Read (vk_replay.cpp acquire_ahead_on)
     bool acquire_ahead = false;
+    // The replay's queue's global priority (VK_KHR_global_priority), asked once at the device's creation and kept for the
+    // run (policy_rule::replay_queue_priority). None by default (0, the driver's own), on every PC. The Debug tab's Game
+    // queue priority row at Low (DeviceFacts::game_queue_low) asks low with NVIDIA's driver on Windows and a fixed frame
+    // generation multiplier (2x and up) at the start. With frame generation the game frame's present waited for the
+    // replay's work while the generated frame's did not: the GPU done after the present 2.06 -> 0.34 ms (PresentMon), the
+    // frames on screen within 0.5 ms of 8.33 ms 5.7% -> 33.2% (RTX 4090, 621.24, DLSS FG 2x at 60 fps, FIFO, a 240 Hz VRR
+    // screen, full screen). Medium changed nothing; the RTX 4090's families list low and medium only. Its cost with frame
+    // generation: -4.2% fps uncapped, nothing at a 60 fps cap with the GPU to itself; beside another program's GPU work at
+    // its own priority the replay gives the GPU up to it, which is why it is not the default (a compute load at 8 of 10:
+    // 60.0 -> 19.4 fps at a 60 fps cap, 3 pairs; at 5 of 10: 59.6 -> 36.6 fps, 6 pairs). Without frame generation there
+    // is no made frame to keep the game's even with and no gain was measured, so none is asked then.
+    // RX_VK_QUEUE_PRIORITY over the row: low, medium, high or realtime (any case) asks that level whatever frame
+    // generation is, an off word none. Read (vk_main.cpp create_device: a level the queue's family does not list is not
+    // asked, and is 0 after)
+    uint32_t replay_queue_priority = 0;
     // Linux with NVIDIA's own driver and 20 GB of RAM or less: the pipeline cache's file may be left unread, where
     // NVIDIA's own cache is warm and programs load at create (pcache_load.h decides with those). RX_VK_PCACHE_LOAD. Site
     // (vk_draw.cpp pcache_load_off), step 4
@@ -714,6 +803,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.gpu_clock_peak = f.amd() && f.deck_apu();
     p.readback_late_newest = f.handheld();
     p.acquire_ahead = true;   // (every driver; not under frame generation or FIFO: vk_replay.cpp acquire_ahead_wanted)
+    p.replay_queue_priority = policy_rule::replay_queue_priority(f.game_queue_low, f.windows, f.driver_id, f.framegen);
     p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && (f.ram >> 20) && (f.ram >> 20) <= 20480;
     p.bc_small_runs = f.radv() || f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY || f.amd_win();
 
@@ -811,6 +901,13 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
     flag(Sw::acquire_ahead, "RX_VK_ACQUIRE_AHEAD", p.acquire_ahead);
     flag(Sw::mesh_fallback_strict_fmul, "RX_VK_MESH_STRICT_FMUL", p.mesh_fallback_strict_fmul);
     flag(Sw::bc_copy_per_layer, "RX_VK_BC_COPY_PER_LAYER", p.bc_copy_per_layer);
+    if (const char* e = get("RX_VK_QUEUE_PRIORITY"); e && *e) {   // (a level's name, or an off word: none asked)
+        uint32_t level = 0;
+        if (policy_rule::parse_queue_priority(e, level))
+            p.replay_queue_priority = level, mark(Sw::replay_queue_priority, "RX_VK_QUEUE_PRIORITY", e);
+        else
+            note("RX_VK_QUEUE_PRIORITY", e, " ignored (not low, medium, high, realtime or off)");
+    }
     {   // (off only: the tuning rewrites AMD's shaders for AMD's GPUs, and a value that says on leaves the default)
         const char* e = nullptr;
         if (word("RX_VK_FSR4_TUNE", e) == 0) p.fsr4_tune = false, mark(Sw::fsr4_tune, "RX_VK_FSR4_TUNE", e);
@@ -828,6 +925,16 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
     if (number(Sw::cap_spare_max, "RX_VK_CAP_SPARE_MB", 0, 1048576, n)) p.cap_spare_max = n ? n << 20 : ~0ull;   // (0: no limit)
     if (number(Sw::staging_keep, "RX_VK_STAGING_KEEP_MB", 0, 1048576, n)) p.staging_keep = n << 20;
     if (number(Sw::workers, "RX_VK_WORKERS", 1, 16, n)) p.workers = (unsigned)n;
+}
+
+/// The Debug tab's Game queue priority row as RX_VK_QUEUE_PRIORITY holds it for the run, read as device_policy_env reads it
+/// (get: the environment's value, nullptr unset): 1 Low for a level, 0 Off for an off word, -1 where the switch holds
+/// nothing (unset, empty, or a value device_policy_env ignores: the row is the player's). For the menu (vk_menu.cpp
+/// menu_init's env_override, menu/threads.cpp's row), so the switch is read by one rule
+template <class Get> int queue_priority_switch_row(Get get) {
+    uint32_t level = 0;
+    const char* e = get("RX_VK_QUEUE_PRIORITY");
+    return e && *e && policy_rule::parse_queue_priority(e, level) ? (level ? 1 : 0) : -1;
 }
 
 /// The translation's three fixes' switches over them (RX_VK_FETCH_BOUNDS, RX_VK_NAN_BITS, RX_VK_GATHER_OFFSET), read once
@@ -884,11 +991,12 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         PolicyLine l("facts");
         l.add(" %04x:%04x (arch %s), driver id %d, version %#x (%.100s), type %d, %s; VRAM %llu MB, allowed at the start %llu MB, RAM %llu MB,"
               " resizable BAR %d; CPUs %u (%u usable, %u cores); mesh shaders %d, float add %d, cooperative matrices %d, 16-bit stage"
-              " inputs %d, lanes %u to %u (32 on stages %#x)",
+              " inputs %d, lanes %u to %u (32 on stages %#x); frame generation %d at the start, the Game queue priority row at %s",
               (unsigned)f.vendor_id, (unsigned)f.device_id, f.arch_name(), (int)f.driver_id, (unsigned)f.driver_version, f.driver_info, (int)f.device_type,
               f.windows ? "Windows" : "not Windows", mb(f.vram_heap), mb(f.allowed_at_start), mb(f.ram), (int)f.rebar, f.cpus_all,
               f.cpus_usable, f.cores_usable, (int)f.mesh_shader, (int)f.float32_atomic_add, (int)f.coop_matrix_ext, (int)f.storage_io16,
-              (unsigned)f.subgroup_size, (unsigned)f.subgroup_max, (unsigned)f.sg32_stages);
+              (unsigned)f.subgroup_size, (unsigned)f.subgroup_max, (unsigned)f.sg32_stages, f.framegen,
+              f.game_queue_low ? "Low" : "Off");
         line(l.text);
     }
     {
@@ -944,6 +1052,8 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("gpu_clock_peak", p.gpu_clock_peak);
         l.flag("readback_late_newest", p.readback_late_newest);
         l.flag("acquire_ahead", p.acquire_ahead, p.set(Sw::acquire_ahead));
+        l.add(" replay_queue_priority=%s%s", policy_rule::queue_priority_name(p.replay_queue_priority),
+              p.set(Sw::replay_queue_priority) ? "*" : "");
         l.flag("pcache_small_pc", p.pcache_small_pc);
         l.flag("bc_small_runs", p.bc_small_runs);
         line(l.text);

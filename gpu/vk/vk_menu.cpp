@@ -46,6 +46,7 @@
 #include "vk_ui.h"
 #include "vk_menu_keys.h"   // (which gamepad buttons confirm and go back: those A and B are bound to)         // (how it looks: Dear ImGui, vk_imgui.h)
 #include "vk_dlss.h"
+#include "device_policy.h"   // (queue_priority_switch_row: RX_VK_QUEUE_PRIORITY over the Game queue priority row)
 #include "vk_framegen.h"   // (Frame generation by: who makes the frames now, framegen_maker)
 #include "vk_bug_report.h"   // (the Gameplay tab's Bug report: what it writes, and how)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
@@ -252,10 +253,12 @@ int pad_paste = 3;   // (longshot: the one that pastes into a text field while i
 std::string gpu_saved_card;           // (the GPU device row's card as the options file saved it, gpu_device_id=: gpu_choice.h)
 bool gpu_card_missing = false;        // (that card is not among this run's GPUs: menu_set_gpu_count)
 /// (longshot) Who made the made frames lately (vk_framegen.cpp framegen_maker), with Frame generation on; nullptr: none made.
-/// One name each, "<engine> FG", on the Frame generation by row and the FPS counter alike; "DLSS FG paused" where DLSS FG
-/// showed the game's frames alone (the game's own menus: vk_dlss.cpp dlss_fg_holds)
+/// One name each for the FPS counter, "<engine> FG", as on the Frame generation by row; "DLSS FG paused" where DLSS FG
+/// showed the game's frames alone (the game's own menus: vk_dlss.cpp dlss_fg_holds). DLSS FG under NVIDIA Streamline too,
+/// where the row reads DLSS FG (Streamline): the counter is drawn under the banner while the menu is open, and at Large in
+/// a 16:9 window a longer name covers the help box's title; the row's choice and line say Streamline (framegen_dlss_name)
 const char* framegen_maker_name() {
-    if (opts.framegen < 1) return nullptr;
+    if (framegen_running() < 1) return nullptr;
     switch (framegen_maker()) {
     case FgMaker::Dlss: return "DLSS FG";
     case FgMaker::Fsr3: return "FSR 3.1 FG";
@@ -838,6 +841,9 @@ int mods_slot = -1;   // (hookshot: the Mods tab's slot in restart_state: its or
 bool can_mods();      // (the Mods tab, below: whether the host has mods' functions)
 int restart_slot[kMaxRows];          // (a row's slot in restart_state, -1 none)
 const char* restart_names[mr::kMax];
+/// What the restart line and question call a row's restart: its Setting's restart_name, else the row's name (Frame
+/// generation by's is NVIDIA Streamline's: Frame generation and the Upscaler change it too)
+const char* restart_name_of(const Row& r) { return r.setting && r.setting->restart_name ? r.setting->restart_name : r.name; }
 /// (longshot) A row's value as a restart compares it: the Output resolution's size itself, so another size of the player's own
 /// (Custom output size), on the same choice, is a change too. Mono and Stereo share a channel layout and change live.
 int row_restart_value(const Row& r) {
@@ -853,7 +859,7 @@ void restart_init() {
     opts.game_lang = i18n::game_lang_index();   // (the settings' game_language, the language the game started in)
     for (int i = 0; i < (int)std::size(rows); i++) {
         restart_slot[i] = rows[i].restart && rows[i].value ? restart_state.add(row_restart_value(rows[i])) : -1;
-        if (restart_slot[i] >= 0) restart_names[restart_slot[i]] = rows[i].name;
+        if (restart_slot[i] >= 0) restart_names[restart_slot[i]] = restart_name_of(rows[i]);
     }
     mods_slot = restart_state.add(0);   // (hookshot: the Mods tab's order and switches, 0 as the game started)
     if (mods_slot >= 0) restart_names[mods_slot] = "the mods";
@@ -1807,7 +1813,7 @@ int fps_cap_now() {
 }
 double fps_target_ms() {
     const int cap = fps_cap_now();
-    const bool fifo = menu_vsync() == 1 && opts.framegen == 0;
+    const bool fifo = menu_vsync() == 1 && framegen_running() == 0;
     return fps_stats::target_ms_for(cap, fifo, fifo ? (display_refresh_mhz() + 500) / 1000 : 0);
 }
 menu_hit::Map hits;      // (the menu's controls as last drawn: the mouse's, menu_tick)
@@ -4457,6 +4463,10 @@ void menu_init() {
     if (const char* e = getenv("RX_VK_ASTC_RGBA8")) env_override(&opts.astc_rgba8, !env_value_off(e));
     // (vk_main.cpp create_device reads RX_VK_PRESENT_QUEUE over the Present queue row, an empty value not: the same here)
     if (const char* e = getenv("RX_VK_PRESENT_QUEUE"); e && *e) env_override(&opts.present_queue, !env_value_off(e));
+    // (create_device reads RX_VK_QUEUE_PRIORITY over the Game queue priority row, a value device_policy_env takes: a level
+    // shown as Low, an off word as Off; one it ignores leaves the row the player's)
+    if (const int row = queue_priority_switch_row([](const char* name) -> const char* { return getenv(name); }); row >= 0)
+        env_override(&opts.game_queue_priority, row);
     if (const char* e = getenv("RX_VK_NO_INTEL_SERIAL")) env_override(&opts.intel_compiles, env_value_off(e) ? 2 : 1);
     if (const char* e = getenv("RX_VK_COMPUTE_QUICK_FIRST")) env_override(&opts.intel_quick, !env_value_off(e));
     if (const char* e = getenv("HOS_OUTPUT_RES")) {
@@ -4588,6 +4598,28 @@ void menu_set_gpu_count(int count) {
     restart_init();
     for (int i = 0; i < (int)std::size(rows); i++)   // (the row's value the game started with, the cards counted)
         if (rows[i].value == &opts.gpu_device) restart_state.restart_value(restart_slot[i], opts.gpu_device);
+}
+
+bool menu_row_takes_restart(const int* value) {
+    restart_init();
+    bool took = false;
+    for (int i = 0; i < (int)std::size(rows); i++) {
+        Row& r = rows[i];
+        if (r.value != value) continue;
+        if (restart_slot[i] < 0) {
+            restart_slot[i] = restart_state.add(row_restart_value(r));
+            if (restart_slot[i] < 0) {   // (no slot: nothing would follow its value, so it does not say it takes a restart)
+                logf("menu: %s: no room for one more row that takes a restart (menu_restart.h kMax)", r.name);
+                continue;
+            }
+            restart_names[restart_slot[i]] = restart_name_of(r);
+        } else {
+            restart_state.restart_value(restart_slot[i], row_restart_value(r));
+        }
+        r.restart = true;
+        took = true;
+    }
+    return took;
 }
 
 bool menu_is_open() { return open_now.load(std::memory_order_relaxed); }
@@ -4883,7 +4915,7 @@ void menu_auto_tune(double gpu_ms, double draws, double fps) {
             return;
         }
     }
-    if (!on || auto_tuned == auto_for || opts.framegen || tuning.done) return;
+    if (!on || auto_tuned == auto_for || framegen_running() || tuning.done) return;
     // (the frame time the game runs to: the cap it started with, HOS_FPS_MAX over it, or the display's refresh with V-Sync On;
     // as the FPS counter's line. Uncapped without V-Sync: the display's refresh, else 60)
     const double target = fps_target_ms();
@@ -5914,11 +5946,12 @@ void menu_tick() {
         double shown = 0, game = 0;
         if (fps_take(now, shown_frames.load(), game_frames.load(), &next, &last_shown, &last_game, &shown, &game)) {
             snprintf(fps_text, sizeof fps_text, "%.0f", shown);
-            fps_rate_now = opts.framegen >= 1 ? game : shown;   // (the game's own against its cap, with frame generation too)
+            const bool fg_runs = framegen_running() >= 1;   // (as it runs: a change that waits for a restart, not yet)
+            fps_rate_now = fg_runs ? game : shown;   // (the game's own against its cap, with frame generation too)
             // (the game's own rate, "Base", and who makes the frames: DLSS FG, FSR 3.1 FG or Built-in FG, or DLSS FG paused)
             const char* who = framegen_maker_name();
-            if (opts.framegen >= 1 && who) snprintf(fps_sub, sizeof fps_sub, "Base %.0f, %s", game, who);
-            else if (opts.framegen >= 1) snprintf(fps_sub, sizeof fps_sub, "Base %.0f", game);
+            if (fg_runs && who) snprintf(fps_sub, sizeof fps_sub, "Base %.0f, %s", game, who);
+            else if (fg_runs) snprintf(fps_sub, sizeof fps_sub, "Base %.0f", game);
             else fps_sub[0] = 0;
             // (in the menu's language: the counter draws with Tab, past ui::'s translation, so it is put in here)
             if (const char* t = i18n::tr(fps_sub); t != fps_sub) snprintf(fps_sub, sizeof fps_sub, "%s", t);

@@ -50,6 +50,7 @@ struct Setting {
     std::function<void(int v)> on_change = {};   // after the value changed
     std::function<void()> on_activate = {};
     std::function<int(int v)> restart_value = {};  // what a restart compares, when not v (two values that run the same)
+    const char* restart_name = nullptr;            // what the restart line and question call it, when not label (a text id)
     const char* verb = nullptr;                    // what Activate does, for a presenter's prompt ("Save", "Tap"; a text id)
     const void* tag = nullptr;          // the describer's own (the ImGui menu: its record of a row it still describes itself)
     bool confirm = false;               // an Action that asks for a second Activate before it acts (Restart, Quit)

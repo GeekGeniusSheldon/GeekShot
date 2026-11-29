@@ -1,5 +1,6 @@
 // (tests/test_dlssg_pace.py) gpu/vk/dlssg_rules.h: when NVIDIA Streamline is started for DLSS Frame Generation, the frames
-// it is asked for, and when a change of the Frame generation rows takes a restart
+// it is asked for, when a change of the Frame generation rows takes a restart, and when the Upscaler row alone keeps it
+// out
 #include "../gpu/vk/dlssg_rules.h"
 
 #include <cstdio>
@@ -132,6 +133,17 @@ int main() {
         s.framegen = 0;
         CHECK(!restart_needed(RUNNING, true, s));
     }
+    // (running, a restart asked for: the rows that take it ask DLSS FG for no frames, so none are made until the restart,
+    // the renderer's own frame generation being off for the run; the Frame generation by row's line says so. The Upscaler
+    // as rows_now reads it while it runs: DLSS or DLAA, another one waiting for the restart, vk_dlssg.cpp dlssg_upscaler)
+    for (int up : kStreamlineUpscalers)
+        for (int fg = 0; fg <= 8; fg++)
+            for (int by = 0; by <= 2; by++)
+                for (int forced = 0; forced <= 1; forced++) {
+                    Start s = asking();
+                    s.upscaler = up, s.framegen = fg, s.framegen_by = by, s.dlss_fg_forced = forced == 1;
+                    if (restart_needed(RUNNING, true, s)) CHECK(frames(s, 3) == 0);
+                }
     // it gave up on this GPU: the renderer runs as without it, whatever the rows say
     for (int fg = 0; fg <= 8; fg++)
         for (int by = 0; by <= 2; by++) {
@@ -140,7 +152,51 @@ int main() {
             CHECK(!restart_needed(GAVE_UP, true, s));
         }
 
+    // ---- the Upscaler that keeps it out ----
+    // not started, it could start, the rows ask DLSS FG for frames: with another Upscaler than DLSS or DLAA on the row, NGX's
+    // DLSS-G makes them, without Streamline (the Frame generation by row's line says so, and that DLSS or DLAA brings it)
+    for (int up = 0; up <= 8; up++) {
+        Start s = asking();
+        s.upscaler = up;
+        const bool other = up != 1 && up != 2 && up != 0 && up != 6;   // (FSR 3.1, FSR 4, XeSS and their Native AA)
+        CHECK(upscaler_keeps_out(NOT_STARTED, true, s) == other);
+        CHECK(!upscaler_keeps_out(NOT_STARTED, false, s));   // (its files are not there, or DLSS FG does not run on this GPU)
+        CHECK(!upscaler_keeps_out(RUNNING, true, s));        // (it makes the frames: the Upscaler row's change waits)
+        CHECK(!upscaler_keeps_out(GAVE_UP, true, s));        // (it gave up on this GPU: no Upscaler brings it back)
+        // (a switch that chooses the run's Upscaler goes over the row: choosing DLSS or DLAA on the row would change nothing)
+        for (int sw = 0; sw <= 8; sw++) {
+            Start w = s;
+            w.upscaler_switch = sw;
+            CHECK(!upscaler_keeps_out(NOT_STARTED, true, w));
+        }
+    }
+    {
+        Start s = asking();
+        s.upscaler = 3;   // (FSR 3.1)
+        CHECK(upscaler_keeps_out(NOT_STARTED, true, s));
+        s.built = false;   // (a build without Streamline's SDK: nothing to bring in)
+        CHECK(!upscaler_keeps_out(NOT_STARTED, true, s));
+        for (int i = 0; i < 4; i++) {   // (RX_VK_DLSSG=0, --prepare-shaders, RX_VK_DLSS=0 or RX_VK_DLSS_FG=0, RX_VK_FRAMEGEN=0)
+            Start k = asking();
+            k.upscaler = 3;
+            (i == 0 ? k.killed : i == 1 ? k.prepare_only : i == 2 ? k.dlss_fg_off : k.framegen_off) = true;
+            CHECK(!upscaler_keeps_out(NOT_STARTED, true, k));
+        }
+        for (int fg = 0; fg <= 8; fg++) {   // (Off and Auto: DLSS FG makes none; each fixed multiplier)
+            Start f = asking();
+            f.upscaler = 3, f.framegen = fg;
+            CHECK(upscaler_keeps_out(NOT_STARTED, true, f) == (fg >= 2));
+        }
+        for (int by = 0; by <= 2; by++) {   // (DLSS FG alone, unless RX_VK_DLSS_FG=1 forces it)
+            Start b = asking();
+            b.upscaler = 3, b.framegen_by = by;
+            CHECK(upscaler_keeps_out(NOT_STARTED, true, b) == (by == 0));
+            b.dlss_fg_forced = true;
+            CHECK(upscaler_keeps_out(NOT_STARTED, true, b));
+        }
+    }
+
     std::puts("PASS: Streamline starts where the saved rows ask DLSS FG for frames, and a change of them that needs it, or no "
-              "longer does, takes a restart");
+              "longer does, takes a restart; another Upscaler than DLSS or DLAA keeps it out, the row's to change");
     return 0;
 }

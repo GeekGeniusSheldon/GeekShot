@@ -48,6 +48,7 @@
 #include "upscaler_rows.h"
 #include "vk_dlssg.h"   // (DLSS Frame Generation through NVIDIA Streamline: NGX's own DLSS-G is not asked then)
 #include "vk_fps.h"
+#include "vk_framegen.h"
 #include "vk_internal.h"
 #include "vk_menu.h"
 #include "vk_paths.h"
@@ -2061,7 +2062,7 @@ void dlss_fg_inputs(VkCommandBuffer cmd, const TemporalFrame& f, const float pro
     Fg& g = fgs();
     std::lock_guard lk(g.mu);
     if (g.closed || !fg_start(g)) return;
-    if (opts.framegen < 2) return void(g.have_last = false);   // (not a fixed multiplier: the next inputs start a history)
+    if (framegen_running() < 2) return void(g.have_last = false);   // (not a fixed multiplier: the next inputs start a history)
     const uint32_t rw = f.render_w, rh = f.render_h;
     if (!f.depth.image || !f.motion.image || !rw || !rh) return;
     // the camera without the jitter: view = P^-1 * VP, the camera's frame its inverse

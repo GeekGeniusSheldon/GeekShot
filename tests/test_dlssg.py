@@ -625,7 +625,7 @@ def main():
     for stub in ("PFN_vkGetInstanceProcAddr dlssg_load() { return nullptr; }", "bool dlssg_loaded() { return false; }",
                  "bool dlssg_active() { return false; }", "const char* dlssg_instance_layer() { return nullptr; }",
                  "int dlssg_restart_needed() { return 0; }", "bool dlssg_toggles() { return false; }",
-                 "int dlssg_upscaler(int row) { return row; }"):
+                 "int dlssg_upscaler(int row) { return row; }", "bool dlssg_upscaler_keeps_out() { return false; }"):
         need(stub in stubs, "vk_dlssg.cpp: a build without Streamline does not say it is not there (%s)" % stub)
     for stub in ("const char* dlssg_layer_prepare() { return nullptr; }", "bool dlssg_layer_toggle_wanted() { return false; }"):
         need(stub in layer_stubs, "vk_dlssg_layer.cpp: a build without Streamline has a layer (%s)" % stub)
@@ -774,6 +774,20 @@ def main():
     need(needed.split("{", 1)[1].lstrip().startswith("if (!dev.device) return 0;"),
          "dlssg_restart_needed: not 0 before the device is made, the value the row starts with")
     need("dlssg_rules::restart_needed(run, could, rows_now(s))" in needed, "dlssg_restart_needed: not dlssg_rules.h's rule")
+    # (the Upscaler that keeps it out, for the Frame generation by row's line: dlssg_rules.h's rule, on the same start and
+    # the same could as the restart's)
+    keeps = block(sl, "bool dlssg_upscaler_keeps_out() {")
+    need(keeps.split("{", 1)[1].lstrip().startswith("if (!dev.device) return false;") and
+         "dlssg_rules::upscaler_keeps_out(run_of(s), could_start(s), rows_now(s))" in keeps and
+         "const dlssg_rules::Run run = run_of(s);" in needed and "const bool could = could_start(s);" in needed,
+         "dlssg_upscaler_keeps_out: not dlssg_rules.h's rule on the restart's start and could")
+    # (how the start went, and whether it could start: the restart's own, as dlssg_restart_needed had them inline)
+    run_of = block(sl, "dlssg_rules::Run run_of(const State& s) {")
+    need("return s.active.load() ? dlssg_rules::RUNNING : s.loaded.load() ? dlssg_rules::GAVE_UP : "
+         "dlssg_rules::NOT_STARTED;" in run_of, "run_of: not Running while active, Gave up once loaded, else Not started")
+    could = block(sl, "bool could_start(const State& s) {")
+    need("return s.could && dev.props.vendorID == 0x10DE && dlss_fg_unavailable() == FG_SKIP_NONE;" in could,
+         "could_start: not its files there, an NVIDIA GPU and DLSS FG running here as far as NGX knows")
     for name in ("vk_menu.cpp", "vk_menu.h"):
         need("dlssg" not in read(name), "%s: a row or an option of Streamline's own (the Frame generation rows choose it)" % name)
 

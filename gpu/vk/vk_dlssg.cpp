@@ -480,6 +480,15 @@ void dlssg_device_made() {
     logf("vk: Streamline: DLSS Frame Generation ready (up to %ux)", most + 1);
 }
 
+namespace {
+/// How the start went (dlssg_rules.h Run)
+dlssg_rules::Run run_of(const State& s) {
+    return s.active.load() ? dlssg_rules::RUNNING : s.loaded.load() ? dlssg_rules::GAVE_UP : dlssg_rules::NOT_STARTED;
+}
+/// Whether it could start at the next run: its files are there, and DLSS FG runs here as far as NGX knows. The device made
+bool could_start(const State& s) { return s.could && dev.props.vendorID == 0x10DE && dlss_fg_unavailable() == FG_SKIP_NONE; }
+}  // namespace
+
 int dlssg_frames_most() { return dlssg_active() ? st().frames_max.load(std::memory_order_relaxed) : 0; }
 int dlssg_making() { return dlssg_active() ? st().making.load(std::memory_order_relaxed) : 0; }
 
@@ -494,10 +503,16 @@ int dlssg_upscaler(int row) {
 int dlssg_restart_needed() {
     if (!dev.device) return 0;
     const State& s = st();
-    const dlssg_rules::Run run = s.active.load() ? dlssg_rules::RUNNING : s.loaded.load() ? dlssg_rules::GAVE_UP : dlssg_rules::NOT_STARTED;
+    const dlssg_rules::Run run = run_of(s);
     // (not started: offered only where it would start, and DLSS FG runs here as far as NGX knows)
-    const bool could = s.could && dev.props.vendorID == 0x10DE && dlss_fg_unavailable() == FG_SKIP_NONE;
+    const bool could = could_start(s);
     return dlssg_rules::restart_needed(run, could, rows_now(s)) ? 1 : 0;
+}
+
+bool dlssg_upscaler_keeps_out() {
+    if (!dev.device) return false;
+    const State& s = st();
+    return dlssg_rules::upscaler_keeps_out(run_of(s), could_start(s), rows_now(s));
 }
 
 void dlssg_marker(DlssgMarker m) {
@@ -947,6 +962,7 @@ int dlssg_frames_most() { return 0; }
 int dlssg_making() { return 0; }
 int dlssg_upscaler(int row) { return row; }
 int dlssg_restart_needed() { return 0; }
+bool dlssg_upscaler_keeps_out() { return false; }
 bool dlssg_toggles() { return false; }
 void dlssg_swapchain_made() {}
 void dlssg_marker(DlssgMarker) {}

@@ -450,7 +450,8 @@ def fixture(source):
         "/* SAVE */": definition(menu, "void save"),
         "/* LOAD_OPTIONS */": init[load_at:init.index("    first_start = !has_options;", load_at)],
         "/* ROW_RESTART_VALUE */": definition(menu, "int row_restart_value"),
-        "/* RESTART_INIT */": definition(menu, "void restart_init"),
+        "/* RESTART_INIT */": definition(menu, "const char* restart_name_of") + "\n" +
+                              definition(menu, "void restart_init"),
         "/* RESTART_VALUES */": definition(menu, "void restart_values"),
         "/* RESTART_PENDING */": definition(menu, "unsigned restart_pending"),
         "/* SET_ROW */": definition(menu, "void set_row"),

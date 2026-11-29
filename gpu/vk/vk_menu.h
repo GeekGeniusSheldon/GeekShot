@@ -149,6 +149,10 @@ struct Options {
     int robust = 0;       // bounds-checked buffer access: 0 Auto (on), 1 Off, 2 On (gpu/vk/vk_main.cpp; RX_VK_ROBUST)
     int present_queue = 0;   // (longshot) Present queue (Debug tab): 0 Off, 1 On, the presents on a compute family's queue of
                              // their own (gpu/vk/vk_main.cpp create_device; RX_VK_PRESENT_QUEUE over it). Read once, at the start
+    int game_queue_priority = 0;   // (longshot) Game queue priority (Debug tab): 0 Off, none asked; 1 Low, the replay's queue at
+                                   // global priority low with NVIDIA's driver on Windows and a fixed frame generation multiplier
+                                   // at the start (device_policy.h replay_queue_priority; RX_VK_QUEUE_PRIORITY over it). Read
+                                   // once, at the start (vk_main.cpp create_device)
     int descriptor_reuse = 1;  // (on by default since options_version 4) a draw keeps its descriptors through other slots' registrations (gpu/vk/vk_draw.cpp; RX_VK_DESC_REUSE)
     int sampler_cache = 0;     // sampler ids answer their parameters without the registrations' lock (gpu/vk/vk_draw.cpp; RX_VK_SAMPLER_CACHE)
     int astc_rgba8 = 0;   // (longshot) big ASTC textures kept as decoded RGBA8, not re-encoded to BC3 (gpu/vk/vk_texture.cpp bc_ready;
@@ -211,6 +215,11 @@ int menu_antilag();
 bool menu_render_thread();
 bool menu_recorder_thread();
 void menu_set_gpu_count(int count);
+/// (longshot) The row with this value takes a restart from now on, its start value (as its row_restart_value compares it) what
+/// the game runs with: Frame generation's where the replay's queue's global priority follows it (vk_main.cpp create_device,
+/// once the device is made). True when a row with that value has its slot (false: none, or no room left for it, menu_restart.h
+/// kMax: nothing follows its value, and a change runs at once)
+bool menu_row_takes_restart(const int* value);
 std::string driver_text();   // (vk_main.cpp: the driver as it names itself, for the log and Save my pipeline list)
 std::string device_name_text();   // (vk_main.cpp: the GPU the game runs on, as its driver names it)
 bool output_preview_request(uint32_t width, uint32_t height);

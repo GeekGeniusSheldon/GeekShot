@@ -646,7 +646,8 @@ MENU_MODULE(hdr) {
   order is worked out once, whatever order the modules register in.
 - **Kinds**: Choice, Toggle, Slider, headings, Action (a button: `on_activate`, `verb`, `confirm`) and Page (`opens`).
 - **Hooks** instead of checks by label elsewhere: `shown`, `locked`, `text`, `hint`, `step_fn`, `on_change`,
-  `on_activate`, `restart_value`, `stops_at_ends`, `restart`, `preset_exempt`.
+  `on_activate`, `restart_value`, `restart_name` (what the restart line and question call its restart, when not its
+  label), `stops_at_ends`, `restart`, `preset_exempt`.
 - **What needs the renderer is fenced**: the checks compile every module with `MENU_LAYOUT_ONLY`, without Vulkan. Such
   code goes under `#ifndef MENU_LAYOUT_ONLY` and its hooks are `MENU_HOOK(...)`. What a module asks of the renderer is
   declared in `menu_module.h`'s "what modules ask the renderer" section.

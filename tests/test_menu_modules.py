@@ -5,11 +5,18 @@ rows in their order with their ini keys, its sections). So:
 - every module's place resolves (no missing anchor, no cycle, no doubled key, no page or section no one made): build()'s
   diagnostics are empty;
 - each module's rows are where they belong (the HDR section after Screen, its rows in order), show when they should, and
-  give the text the rows had in vk_menu.cpp.
+  give the text the rows had in vk_menu.cpp;
+- Frame generation's row compares a restart by on at 2x and up (where the replay's queue's priority follows it: Off and Auto
+  alike, 2x to 8x alike), and takes none by its own setting;
+- the Debug tab's Game queue priority row is right after Present queue, Off by default or Low, takes a restart, is left
+  alone by the presets, and is held by RX_VK_QUEUE_PRIORITY when that is set, its line naming the switch. The game's
+  build reads the switch as the device does (device_policy.h queue_priority_switch_row), which this layout-only build
+  cannot compile: that read is checked in menu/threads.cpp's text.
 
     python -I -B tests/test_menu_modules.py [--cxx g++]
 """
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -89,6 +96,43 @@ int main() {
     for (const char* key : {"hdr", "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper"})
         CHECK(menu::find(key) && menu::find(key)->preset_exempt && !menu::find(key)->restart);
     CHECK(menu::find("colour_vision") && menu::find("colour_vision")->preset_exempt && !menu::find("colour_vision")->restart);
+    {   // (Frame generation: no restart by its own setting; where the replay's queue's priority follows it, vk_main.cpp makes it
+        // take one (menu_row_takes_restart), compared by its restart_value: on at 2x and up, Off and Auto alike)
+        const menu::Setting* fg = menu::find("frame_generation");
+        CHECK(fg && fg->restart_value && !fg->restart);
+        if (fg && fg->restart_value)
+            CHECK(fg->restart_value(0) == 0 && fg->restart_value(1) == 0 && fg->restart_value(2) == 1 && fg->restart_value(3) == 1 &&
+                  fg->restart_value(8) == 1);
+    }
+    {   // (the Debug tab's Game queue priority row, right after Present queue: Off, the default, or Low; it applies after a
+        // restart, the presets leave it alone, and RX_VK_QUEUE_PRIORITY set holds it, its line saying so)
+        const menu::Setting* q = menu::find("game_queue_priority");
+        CHECK(q != nullptr);
+        if (q) {
+            CHECK(q->value && *q->value == 0);
+            CHECK(q->lo == 0 && q->hi == 1 && q->restart && q->preset_exempt && !q->restart_value);
+            CHECK(!strcmp(q->label, "Game queue priority"));
+            CHECK(order("debug", false).find("present_queue game_queue_priority") != std::string::npos);
+            CHECK(value_of("debug", "game_queue_priority") == "Off");
+            if (q->value) *q->value = 1;
+            CHECK(value_of("debug", "game_queue_priority") == "Low");
+            if (q->value) *q->value = 0;
+            CHECK(q->hint && q->hint(0, -1) && q->hint(1, -1) && strcmp(q->hint(0, -1), q->hint(1, -1)));
+            CHECK(!q->locked || !q->locked());
+#ifdef _WIN32
+            _putenv_s("RX_VK_QUEUE_PRIORITY", "low");
+#else
+            setenv("RX_VK_QUEUE_PRIORITY", "low", 1);
+#endif
+            CHECK(q->locked && q->locked() && strstr(q->locked(), "RX_VK_QUEUE_PRIORITY"));
+            CHECK(q->hint && q->hint(0, -1) && strstr(q->hint(0, -1), "RX_VK_QUEUE_PRIORITY"));
+#ifdef _WIN32
+            _putenv_s("RX_VK_QUEUE_PRIORITY", "");
+#else
+            unsetenv("RX_VK_QUEUE_PRIORITY");
+#endif
+        }
+    }
     if (failures) {
         fprintf(stderr, "the Graphics tab as built: %s\n", g.c_str());
         return 1;
@@ -106,6 +150,14 @@ def main():
     modules = sorted((VK / "menu").glob("*.cpp"))
     if not modules:
         raise SystemExit("gpu/vk/menu/: no module")
+    threads = (VK / "menu" / "threads.cpp").read_text(encoding="utf-8")
+    env = re.search(r"\nbool queue_priority_env\(\) \{\n(.*?)\n\}\n", threads, re.S)
+    game = env and re.search(r"#ifndef MENU_LAYOUT_ONLY\n(.*?)\n#else\n", env.group(1), re.S)
+    if not game or not re.fullmatch(r"\s*return queue_priority_switch_row\(\[\]\(const char\* name\) -> const char\* "
+                                    r"\{ return getenv\(name\); \}\) >= 0;\s*", game.group(1)):
+        raise SystemExit("FAIL: menu/threads.cpp queue_priority_env: in the game's build the Game queue priority row is not "
+                         "held by RX_VK_QUEUE_PRIORITY as the device reads it (queue_priority_switch_row(...) >= 0 under "
+                         "#ifndef MENU_LAYOUT_ONLY)")
     with tempfile.TemporaryDirectory(prefix="menu-modules-") as tmp:
         subprocess.run([str(compile_menu(args.cxx, MAIN, tmp))], check=True)
     print("PASS: the menu's modules (%s)" % ", ".join(m.stem for m in modules))

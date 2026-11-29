@@ -84,4 +84,13 @@ inline bool restart_needed(Run run, bool could, const Start& s) {
     return false;
 }
 
+/// Whether the Upscaler row alone keeps Streamline out with the rows as they are now (s): not started, it could (as for
+/// restart_needed), the rows ask DLSS FG for frames (so from a temporal Upscaler), and the row's Upscaler is another than
+/// DLSS or DLAA (FSR 3.1, FSR 4, XeSS), so NGX's DLSS-G makes them without Streamline's pacing (the Frame generation by
+/// row's line says so, and that DLSS or DLAA brings it in).
+/// Never with a switch that chooses the run's Upscaler: the row would change nothing
+inline bool upscaler_keeps_out(Run run, bool could, const Start& s) {
+    return run == NOT_STARTED && could && possible(s) && asked(s) && s.upscaler_switch < 0 && !streamline_upscaler(s);
+}
+
 } // namespace mkwvk::dlssg_rules

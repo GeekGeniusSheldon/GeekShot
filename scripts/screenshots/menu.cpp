@@ -53,10 +53,11 @@ dlss_nr::Issue dlss_nr_issue() { return dlss_nr::Issue::not_built; }
 void dlss_nr_retry() {}
 void dlss_nr_publish(const DlssNrControls&) {}
 dlss_nr::MetricsView dlss_nr_metrics() { return {}; }
-// No NVIDIA Streamline (the Frame generation by row's restart and its two restart lines): it makes no frames and no row
-// waits for a restart for it
+// No NVIDIA Streamline (the Frame generation by row's restart and its lines, NVIDIA Reflex's): it makes no frames, no row
+// waits for a restart for it, and no Upscaler keeps it out
 bool dlssg_active() { return false; }
 int dlssg_restart_needed() { return 0; }
+bool dlssg_upscaler_keeps_out() { return false; }
 int framegen_capped(int framegen, int) { return framegen; }
 // No FSR 4 (the FSR 4 model row): no switch over it, no Lite, nothing to set
 int fsr4_model_env() { return -1; }
@@ -86,6 +87,7 @@ int temporal_mode() { return 0; }
 bool temporal_off() { return false; }
 int temporal_row() { return opts.dlss; }   // (no Streamline: the Upscaler row runs as set, nothing waits for the restart)
 FgMaker framegen_maker() { return static_cast<FgMaker>(0); }
+int framegen_running() { return opts.framegen; }   // (no device: the row waits for no restart, so its value is what runs)
 namespace bug_report {
 State state() { return kIdle; }
 std::string shown() { return {}; }
@@ -245,7 +247,7 @@ int main(int argc, char** argv) {
             auto& row = mkwvk::rows[i];
             int slot = row.restart && row.value ? mkwvk::restart_state.add(mkwvk::row_restart_value(row)) : -1;
             mkwvk::restart_slot[i] = slot;
-            if (slot >= 0) mkwvk::restart_names[slot] = row.name;
+            if (slot >= 0) mkwvk::restart_names[slot] = mkwvk::restart_name_of(row);
         }
         while (mkwvk::rows[mkwvk::tab_row_to_global(mkwvk::cur_tab, mkwvk::tab_selected[mkwvk::cur_tab])].heading)
             ++mkwvk::tab_selected[mkwvk::cur_tab];

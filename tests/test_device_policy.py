@@ -76,6 +76,7 @@ NUMS = [
     ("texture_threads", "(long long)p.texture_threads"),
     ("texture_gather_threads", "(long long)p.texture_gather_threads"),
     ("program_workers_in_play", "(long long)p.program_workers_in_play"),
+    ("replay_queue_priority", "queue_priority_of(p)"),
 ]
 NUM_NAMES = [n for n, _ in NUMS]
 
@@ -92,21 +93,23 @@ AMD_OLD = "(AMD proprietary shader compiler)"
 #   equal depth bias, mesh mode, phi limit, retired mode (1 at once, 2 after a wait), idle imports' high %, import chunk MB,
 #   textures MB, mirrors MB, target pool MB, compaction from MB, shadows MB, spare captures MB (-1 none), staging kept MB,
 #   blocks at the start, VMA block MB, target block MB, count line %, auto tier,
-#   workers, capture helpers, texture threads, gather threads, program workers in play
+#   workers, capture helpers, texture threads, gather threads, program workers in play,
+#   the replay's queue's global priority (VkQueueGlobalPriorityKHR: 128 low; 0 none asked, the driver's own. The table's
+#   PCs start without frame generation: FG_LEVELS and FGENV below have them with it)
 PCS = [
     dict(name="RTX 3090 (24 GB), NVIDIA's Linux driver, 24 threads",
          facts=(0x10DE, 0x2204, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "580.105.08", "NVIDIA GeForce RTX 3090", 0, 0,
                 24576, 24000, 32768, 24, 24, 12, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
          on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "room_in_blocks_rule rtx threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 3000, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 3000, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (an 8 GB card: every large ASTC texture as BC3, the squeeze damped, 12 blocks at the start and the 32 MB blocks)
     dict(name="RTX 4070 Laptop (8 GB), NVIDIA's Windows driver",
          facts=(0x10DE, 0x2860, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "581.57", "NVIDIA GeForce RTX 4070 Laptop GPU", 1, 0,
                 8188, 7400, 16200, 16, 16, 8, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
          on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "astc_bc_all room_in_blocks_rule squeeze_damped rtx threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 1, 85, 4, 4776, 2047, 616, 462, 925, -1, 256, 12, 32, 16, 97, 3, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 1, 85, 4, 4776, 2047, 616, 462, 925, -1, 256, 12, 32, 16, 97, 3, 6, 4, 8, 6, 4, 0)),
     # (a 4 GB card. The rules that ask the vendor take NVK for NVIDIA's compiler: no invariant positions, no fetch bounds,
     # the Deku web's loads inlined; the study doubts each. And it doubts the mirrors' 1365 MB here,
     # a third of the card, where mirror_budget.h argues for 256)
@@ -116,7 +119,7 @@ PCS = [
          on="acquire_ahead inline_deku_web_loads dma_buf_imports allowance_at_count_rule mirrors split_ub_flush "
             "small_vram_textures astc_bc_all room_in_blocks_rule squeeze_damped dlss_cnn threaded_auto_render "
             "threaded_auto_recorder drop_modules_small_ram",
-         num=(0, 0, 0, 1, 85, 4, 2200, 1365, 325, 243, 487, 32, 128, 10, 32, 16, 97, 1, 2, 2, 4, 4, 2)),
+         num=(0, 0, 0, 1, 85, 4, 2200, 1365, 325, 243, 487, 32, 128, 10, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0)),
     # (Navi 22: task + mesh draws on the compute fallback, and with it the retry without the optimizer)
     dict(name="RX 6700 XT, AMD's Windows driver (RDNA 2 compiler)",
          facts=(0x1002, 0x73DF, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 " + AMD_OLD, "AMD Radeon RX 6700 XT", 1, 0,
@@ -124,7 +127,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_retry_no_optimizer amd_cloth_no_optimizer fault_gate_serial task_mesh_fallback allowance_at_count_rule "
             "mirrors split_ub_flush warp64 fsr4_tune fsr4_compact_builds room_in_blocks_rule threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 4, 7158, 2048, 768, 512, 1437, -1, 256, 24, 64, 32, 97, 4, 4, 4, 6, 6, 3)),
+         num=(0, 0, 0, 2, 0, 4, 7158, 2048, 768, 512, 1437, -1, 256, 24, 64, 32, 97, 4, 4, 4, 6, 6, 3, 0)),
     # (the card has the float add, but no run on AMD has shown it right: the loop. RDNA 4 tries the software matrix
     # multiplies' unrolled forms on AMD's proprietary driver; the study doubts the fragment shuffles' fallback and the
     # unoptimized mesh programs on LLPC, where neither was measured)
@@ -134,7 +137,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
             "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (detected by device ID 0x7551 even though the name lacks "RX 9" and "GFX12")
     dict(name="Radeon AI PRO R9700, AMD's Windows driver (LLPC)",
          facts=(0x1002, 0x7551, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 (LLPC)", "AMD Radeon AI PRO R9700", 1, 0,
@@ -142,7 +145,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
             "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (AMDGPU-PRO on Linux reports VK_DRIVER_ID_AMD_PROPRIETARY as well: mma_unroll_try follows the proprietary driver ID)
     dict(name="Radeon AI PRO R9700, AMD's proprietary driver on Linux (AMDGPU-PRO)",
          facts=(0x1002, 0x7551, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 (LLPC)", "AMD Radeon AI PRO R9700", 0, 0,
@@ -150,7 +153,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "fault_gate_serial dma_buf_imports allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (Compute for its mesh programs, with no Mesa version that ends it, which the study doubts.
     # Corrected: fault_gate_serial is off, as issue 996 is AMD's Windows driver's; by the vendor it was on here)
     dict(name="RX 6800 XT, RADV",
@@ -159,7 +162,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
             "split_ub_flush warp64 batch_submits mma_unroll_try mma_stage_b_try fsr4_tune room_in_blocks_rule "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 2, 0, 1, 85, 4, 11000, 3072, 768, 512, 2000, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+         num=(0, 2, 0, 1, 85, 4, 11000, 3072, 768, 512, 2000, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (RDNA 4 on RADV: no batched submits, the gaps between held submits let its clock drop)
     dict(name="RX 9070 XT, RADV",
          facts=(0x1002, 0x7550, "MESA_RADV", 0, "DISCRETE_GPU", "Mesa 26.2.6", "AMD Radeon RX 9070 XT (RADV GFX1201)", 0, 0,
@@ -167,7 +170,7 @@ PCS = [
          on="acquire_ahead bc_small_runs fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
             "split_ub_flush warp64 mma_unroll_try mma_stage_b_try fsr4_tune room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 2, 0, 1, 85, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+         num=(0, 2, 0, 1, 85, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (GCN: no batched submits, the phi limit. Its heap is 8192 MB exactly: the small blocks (<= 8 GB) and the large
     # card's 15% of blocks at the start (< 8 GB is the other branch), the two comparators the study names.
     # Corrected: fault_gate_serial is off on RADV. Its compute stages run at 64 lanes only, but RADV compiles and draws the
@@ -178,7 +181,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
             "split_ub_flush warp64 mma_unroll_try fsr4_tune astc_bc_all room_in_blocks_rule squeeze_damped "
             "threaded_auto_render threaded_auto_recorder drop_modules_small_ram",
-         num=(0, 2, 50000, 1, 85, 4, 4778, 2048, 666, 500, 1000, -1, 256, 24, 32, 16, 97, 1, 2, 2, 4, 4, 2)),
+         num=(0, 2, 50000, 1, 85, 4, 4778, 2048, 666, 500, 1000, -1, 256, 24, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0)),
     # (corrected: batched submits are on. Vega is GFX9, not GCN 1-4: it has 16-bit stage inputs, which is the one
     # definition of GCN (DeviceFacts::radv_gcn); batch_on's own, no stage pinned to 32 lanes and 64-lane waves, took it
     # for GCN and left them off. Nothing was measured on Vega either way. Its CPU here has 8 cores without SMT: Threaded
@@ -189,7 +192,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors split_ub_flush "
             "warp64 batch_submits mma_unroll_try fsr4_tune astc_bc_all room_in_blocks_rule squeeze_damped "
             "threaded_auto_render threaded_auto_recorder drop_modules_small_ram",
-         num=(0, 2, 0, 1, 85, 4, 4769, 2044, 658, 493, 987, -1, 256, 12, 32, 16, 97, 1, 2, 2, 4, 4, 2)),
+         num=(0, 2, 0, 1, 85, 4, 4769, 2044, 658, 493, 987, -1, 256, 12, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0)),
     # (no mirrors, so 16 MB chunks; the mirrors' budget is worked out all the same, by the heap. Uniform updates are still
     # written at each part's end and no snapshot is taken, which the study doubts for every GPU without mirrors.
     # Corrected: fault_gate_serial is off on RADV. Its 4 cores and 8 threads: Threaded rendering's Auto by the 4 cores is the
@@ -200,7 +203,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule "
             "split_ub_flush warp64 batch_submits mma_unroll_try mma_stage_b_try fsr4_tune gpu_clock_peak readback_late_newest small_vram_textures astc_bc_all "
             "squeeze_damped linux_hold_caps_budget threaded_auto_render threaded_auto_recorder drop_modules_small_ram",
-         num=(0, 2, 0, 1, 85, 16, 2560, 1792, 566, 425, 512, -1, 256, 0, 32, 16, 90, 1, 2, 2, 4, 4, 2)),
+         num=(0, 2, 0, 1, 85, 16, 2560, 1792, 566, 425, 512, -1, 256, 0, 32, 16, 90, 1, 2, 2, 4, 4, 2, 0)),
     # (corrected, twice: mesh_mode is Automatic (0), so its own mesh shaders, as the deadlock of issue 2245 is RADV's and
     # the rule now asks for RADV; "AMD off Windows" gave AMDVLK Compute. And fault_gate_serial is off, as on RADV.
     # LLPC's task and mesh programs still go unoptimized here, which the study doubts)
@@ -210,7 +213,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant mesh_no_optimizer dma_buf_imports "
             "allowance_at_count_rule mirrors split_ub_flush warp64 fsr4_tune room_in_blocks_rule "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 2000, -1, 256, 24, 64, 32, 97, 5, 4, 4, 6, 6, 3)),
+         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 2000, -1, 256, 24, 64, 32, 97, 5, 4, 4, 6, 6, 3, 0)),
     # (4 threads beside an integrated GPU: Auto's 33%. It reports the float add, but its family is not on the list. The
     # part split before a plain draw is on though it has no mesh shaders, which the study doubts)
     dict(name="UHD Graphics (i3-1115G4, 16 GB, 4 threads), Intel's Windows driver",
@@ -219,7 +222,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant intel_compile_gate compute_builds_serial pcache_fetch_lock "
             "split_before_draw allowance_at_count_rule ub_snapshot small_vram_textures astc_bc_all squeeze_damped "
             "auto_render_third native_zstd_keep_core",
-         num=(64, 0, 0, 2, 0, 16, 2560, 2025, 616, 462, 512, -1, 256, 0, 32, 16, 90, 1, 2, 2, 2, 2, 2)),
+         num=(64, 0, 0, 2, 0, 16, 2560, 2025, 616, 462, 512, -1, 256, 0, 32, 16, 90, 1, 2, 2, 2, 2, 2, 0)),
     # (Lunar Lake's Arc 140V, the facts its log gives. No margin on the colour passes' EQUAL: with the game's EQUAL the
     # ground has no holes in Kokiri Forest, and the margin's LESS_OR_EQUAL drew the ivy's, leaves' and grass's whole quads)
     dict(name="Arc 140V (Core Ultra 7 258V, Lunar Lake), Intel's Windows driver 101.8991",
@@ -228,7 +231,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant intel_compile_gate compute_builds_serial "
             "pcache_fetch_lock split_before_draw allowance_at_count_rule ub_snapshot native_float_add astc_bc_all "
             "threaded_auto_render threaded_auto_recorder native_zstd_keep_core",
-         num=(0, 0, 0, 2, 0, 16, 4096, 3072, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 2, 2, 4, 4, 2)),
+         num=(0, 0, 0, 2, 0, 16, 4096, 3072, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 2, 2, 4, 4, 2, 0)),
     # (Battlemage from 101.9154: side by side, so no gate, and the float add; equal_depth_bias stays 0 so alpha-tested
     # Z-prepass cutouts do not render opaque. Compute builds stay one at a time though the gate is open, which the study
     # doubts and a B580 would have to say)
@@ -238,7 +241,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant compute_builds_serial pcache_fetch_lock split_before_draw "
             "allowance_at_count_rule mirrors ub_snapshot split_ub_flush native_float_add occ_copy intel_side_by_side_auto "
             "room_in_blocks_rule threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 4, 7126, 2048, 768, 512, 1450, -1, 256, 24, 64, 32, 97, 4, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 2, 0, 4, 7126, 2048, 768, 512, 1450, -1, 256, 24, 64, 32, 97, 4, 6, 4, 8, 6, 4, 0)),
     # (Battlemage Arc B570 on Windows 101.9175: equal_depth_bias stays 0 so Z-prepass alpha cutouts do not render opaque)
     dict(name="Arc B570, Intel's Windows driver 101.9175",
          facts=(0x8086, 0xE20C, "INTEL_PROPRIETARY_WINDOWS", INTEL | 9175, "DISCRETE_GPU", "101.9175", "Intel(R) Arc(TM) B570 Graphics",
@@ -246,7 +249,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant compute_builds_serial pcache_fetch_lock split_before_draw "
             "allowance_at_count_rule mirrors ub_snapshot split_ub_flush native_float_add occ_copy intel_side_by_side_auto "
             "room_in_blocks_rule threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 4, 5876, 2048, 768, 512, 1163, -1, 256, 24, 64, 32, 97, 3, 4, 4, 6, 6, 3)),
+         num=(0, 0, 0, 2, 0, 4, 5876, 2048, 768, 512, 1163, -1, 256, 24, 64, 32, 97, 3, 4, 4, 6, 6, 3, 0)),
     # (an Arc A card: the gate, and the loop for float adds, which the study doubts on Intel's Windows driver)
     dict(name="Arc A750, Intel's Windows driver 101.9175",
          facts=(0x8086, 0x56A1, "INTEL_PROPRIETARY_WINDOWS", INTEL | 9175, "DISCRETE_GPU", "101.9175", "Intel(R) Arc(TM) A750 Graphics",
@@ -254,7 +257,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant intel_compile_gate compute_builds_serial pcache_fetch_lock "
             "split_before_draw allowance_at_count_rule mirrors ub_snapshot split_ub_flush occ_copy astc_bc_all "
             "room_in_blocks_rule squeeze_damped threaded_auto_render threaded_auto_recorder",
-         num=(64, 0, 0, 2, 0, 4, 4741, 2032, 641, 481, 962, -1, 256, 12, 32, 16, 97, 3, 4, 4, 6, 6, 3)),
+         num=(64, 0, 0, 2, 0, 4, 4741, 2032, 641, 481, 962, -1, 256, 12, 32, 16, 97, 3, 4, 4, 6, 6, 3, 0)),
     # (corrected: compute_builds_serial is off, as issue 496 is the compiler of Intel's Windows driver; by the vendor it
     # was on here. No equal-depth margin either: the game's EQUAL holds on Mesa's compiler (Iris Xe, Mesa 26.2.7:
     # Kakariko, the Death Mountain gate and trail without a hole), and the margin's LESS_OR_EQUAL let the terrain draw
@@ -267,7 +270,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant split_before_draw dma_buf_imports "
             "allowance_at_count_rule ub_snapshot mesh_shared_warp global_table_loop small_vram_textures astc_bc_all linux_hold_caps_budget "
             "threaded_auto_render threaded_auto_recorder drop_modules_small_ram native_zstd_keep_core",
-         num=(0, 0, 20000, 1, 85, 16, 2560, 2048, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 2, 2, 4, 4, 2)),
+         num=(0, 0, 20000, 1, 85, 16, 2560, 2048, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 2, 2, 4, 4, 2, 0)),
     # (neither discrete nor integrated: no mirrors, yet a dedicated card's budgets, blocks at the start and 97% line.
     # The study doubts it: the two tests are not a partition)
     dict(name="llvmpipe",
@@ -275,7 +278,7 @@ PCS = [
                 32000, 25600, 32000, 16, 16, 8, 0, 1, 0, 0, 0, 1, 1, 8, 8, 0),
          on="acquire_ahead fetch_bounds networks_left_out position_invariant dma_buf_imports allowance_at_count_rule split_ub_flush room_in_blocks_rule "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 1, 85, 16, 11000, 3072, 768, 512, 3200, -1, 256, 24, 64, 32, 97, 1, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 1, 85, 16, 11000, 3072, 768, 512, 3200, -1, 256, 24, 64, 32, 97, 1, 6, 4, 8, 6, 4, 0)),
     # (a 6 GB card: the small spares and staging, the CNN model. The study doubts its 1700 MB of mirrors, set before
     # mirror_budget.h's rule is reached)
     dict(name="RTX 3060 Laptop (6 GB), NVIDIA's Windows driver",
@@ -284,13 +287,13 @@ PCS = [
          on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "astc_bc_all room_in_blocks_rule squeeze_damped dlss_cnn rtx "
             "threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 1, 85, 4, 3584, 1700, 475, 356, 712, 32, 128, 12, 32, 16, 97, 2, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 1, 85, 4, 3584, 1700, 475, 356, 712, 32, 128, 12, 32, 16, 97, 2, 6, 4, 8, 6, 4, 0)),
     dict(name="RTX 4090 (24 GB), NVIDIA's Windows driver",
          facts=(0x10DE, 0x2684, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "581.57", "NVIDIA GeForce RTX 4090", 1, 0,
                 24564, 23500, 65000, 32, 32, 16, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
          on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "room_in_blocks_rule rtx threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 2937, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 2937, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (no mesh shaders: Minimum, and no task + mesh fallback to choose)
     dict(name="RX 5700 (8 GB), AMD's Windows driver (RDNA 1 compiler)",
          facts=(0x1002, 0x731F, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "25.9.1 " + AMD_OLD, "AMD Radeon RX 5700", 1, 0,
@@ -298,7 +301,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 fsr4_tune fsr4_compact_builds "
             "astc_bc_all room_in_blocks_rule squeeze_damped threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 4, 4769, 2044, 614, 461, 922, -1, 256, 12, 32, 16, 97, 1, 4, 4, 6, 6, 3)),
+         num=(0, 0, 0, 2, 0, 4, 4769, 2044, 614, 461, 922, -1, 256, 12, 32, 16, 97, 1, 4, 4, 6, 6, 3, 0)),
     # (ASTC on the GPU in bounded chunks: 4,096 MB cap for 32 GB RAM; RX_VK_ASTC_CPU=1 raises it to 7,162 MB. The process may
     # use 8 of the PC's 24 threads: the workers go by the 24, Threaded rendering's Auto by the 4 cores of those 8 (both
     # threads), which the study names as two ways of counting)
@@ -308,7 +311,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush warp64 fsr4_tune fsr4_compact_builds "
             "astc_bc_all threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 16, 4096, 3072, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 2, 0, 16, 4096, 3072, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 6, 4, 8, 6, 4, 0)),
     # (Krackan Point gfx1152: native mesh and native float atomics from 0x8001a0 on Windows)
     dict(name="Radeon 860M (0x1002:0x1114), AMD's Windows driver 26.10.1 (LLPC)",
          facts=(0x1002, 0x1114, "AMD_PROPRIETARY", 0x8001a0, "INTEGRATED_GPU", "26.10.1 (LLPC)", "AMD Radeon(TM) 860M Graphics", 1, 0,
@@ -316,14 +319,15 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush native_float_add warp64 fsr4_tune "
             "astc_bc_all dlss_cnn threaded_auto_render threaded_auto_recorder",
-         num=(0, 0, 0, 2, 0, 16, 4096, 1700, 768, 512, 512, -1, 256, 0, 32, 16, 90, 1, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 2, 0, 16, 4096, 1700, 768, 512, 512, -1, 256, 0, 32, 16, 90, 1, 6, 4, 8, 6, 4, 0)),
 ]
 
 # The switches (device_policy_env). The fields a switch can set, in the Sw enum's order (its bit in set_by_switch), and what
 # else the cases look at: the import chunk (which follows the mirrors) and the texture budget (which follows astc_on_cpu)
 SW = ["astc_on_cpu", "batch_submits", "compute_builds_serial", "pcache_fetch_lock", "split_before_draw", "ub_snapshot",
       "split_ub_flush", "occ_copy", "mirrors", "fsr4_tune", "position_invariant", "equal_depth_bias", "cap_spare_max",
-      "staging_keep", "workers", "acquire_ahead", "mesh_fallback_strict_fmul", "bc_copy_per_layer"]
+      "staging_keep", "workers", "acquire_ahead", "mesh_fallback_strict_fmul", "bc_copy_per_layer",
+      "replay_queue_priority"]
 ENV_FIELDS = SW + ["import_chunk_mb", "texture_budget"]
 NVIDIA, RADV, B580, UHD, AMD_WIN, RAPHAEL, SMALL = (
     "RTX 3090 (24 GB), NVIDIA's Linux driver, 24 threads", "RX 6800 XT, RADV", "Arc B580, Intel's Windows driver 101.9154",
@@ -419,8 +423,49 @@ ENV = [
     (SMALL, {"RX_VK_ACQUIRE_AHEAD": "on"}, {}, ["acquire_ahead"], []),
     (RADV, {"RX_VK_ACQUIRE_AHEAD": "0"}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
     (UHD, {"RX_VK_ACQUIRE_AHEAD": "0"}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
+    # the replay's queue's global priority: none asked by default without frame generation at the start (FGENV below has
+    # it); the off words ask none, a level's name (any case, spaces around it not counted) asks that level, anything else
+    # is ignored
+    (SMALL, {"RX_VK_QUEUE_PRIORITY": "0"}, {"replay_queue_priority": 0}, ["replay_queue_priority"], []),
+    (SMALL, {"RX_VK_QUEUE_PRIORITY": "off"}, {"replay_queue_priority": 0}, ["replay_queue_priority"], []),
+    (SMALL, {"RX_VK_QUEUE_PRIORITY": "medium"}, {"replay_queue_priority": 256}, ["replay_queue_priority"], []),
+    (SMALL, {"RX_VK_QUEUE_PRIORITY": "low"}, {"replay_queue_priority": 128}, ["replay_queue_priority"], []),
+    (SMALL, {"RX_VK_QUEUE_PRIORITY": ""}, {}, [], []),
+    (SMALL, {"RX_VK_QUEUE_PRIORITY": "lowest"}, {}, [], ["RX_VK_QUEUE_PRIORITY"]),
+    (SMALL, {"RX_VK_QUEUE_PRIORITY": "1"}, {}, [], ["RX_VK_QUEUE_PRIORITY"]),
+    (NVIDIA, {"RX_VK_QUEUE_PRIORITY": "low"}, {"replay_queue_priority": 128}, ["replay_queue_priority"], []),
+    (RADV, {"RX_VK_QUEUE_PRIORITY": "high"}, {"replay_queue_priority": 512}, ["replay_queue_priority"], []),
+    (AMD_WIN, {"RX_VK_QUEUE_PRIORITY": " Low "}, {"replay_queue_priority": 128}, ["replay_queue_priority"], []),
+    (UHD, {"RX_VK_QUEUE_PRIORITY": "REALTIME"}, {"replay_queue_priority": 1024}, ["replay_queue_priority"], []),
     # a switch of a rule that still decides at its site is not read here
     (NVIDIA, {"RX_VK_MESH_OPT": "1", "RX_VK_NATIVE_FADD": "0", "RX_VK_VRAM_MB": "1"}, {}, [], []),
+]
+
+# Frame generation at the start (DeviceFacts::framegen: the menu's multiplier, 0 off, 1 Auto, 2 to 8 fixed) and the Debug
+# tab's Game queue priority row (DeviceFacts::game_queue_low: Off by default, Low). With the row at Off, none is asked on
+# any PC, as on main. At Low the replay's queue asks low with NVIDIA's driver on Windows at a fixed 2x or more, measured on
+# an RTX 4090 (the game frame's present waited for the replay's work); nothing elsewhere, and nothing with Auto, which was
+# not measured. Every PC at these levels, the row at Off and at Low:
+FG_LEVELS = (0, 1, 2, 8)
+# and with the switch over it: (a PC, frame generation at the start, the row at Low, the switches, the priority, whether
+# its switch set it)
+RTX4090 = "RTX 4090 (24 GB), NVIDIA's Windows driver"
+FGENV = [
+    (RTX4090, 2, True, {}, 128, False),
+    (RTX4090, 1, True, {}, 0, False),
+    (SMALL, 3, True, {}, 128, False),
+    (RTX4090, 2, True, {"RX_VK_QUEUE_PRIORITY": "0"}, 0, True),           # (the witness: none asked with frame generation on)
+    (RTX4090, 0, True, {"RX_VK_QUEUE_PRIORITY": "low"}, 128, True),       # (low without it)
+    (RTX4090, 4, True, {"RX_VK_QUEUE_PRIORITY": "medium"}, 256, True),
+    (RTX4090, 2, True, {"RX_VK_QUEUE_PRIORITY": "lowest"}, 128, False),   # (ignored: the row's Low stays)
+    (NVIDIA, 2, True, {}, 0, False),                                       # (NVIDIA's Linux driver: not measured)
+    (AMD_WIN, 2, True, {}, 0, False),
+    # (the row at Off, by default: none asked, the switch over it either way)
+    (RTX4090, 2, False, {}, 0, False),
+    (SMALL, 8, False, {}, 0, False),
+    (RTX4090, 2, False, {"RX_VK_QUEUE_PRIORITY": "low"}, 128, True),
+    (RTX4090, 2, False, {"RX_VK_QUEUE_PRIORITY": "off"}, 0, True),
+    (RTX4090, 2, False, {"RX_VK_QUEUE_PRIORITY": "lowest"}, 0, False),    # (ignored: the row's Off stays)
 ]
 
 # The rules at their edges: the fixture's expression, and its value (sizes in whole MB; -1: no limit)
@@ -510,6 +555,55 @@ RULES = [
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x731F; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.rdna1(); }()", 1),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x1114; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.rdna3(); }()", 1),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x130F; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.storage_io16 = false; return f.radv_gcn() && f.arch() == GpuArch::AmdGcn; }()", 1),
+    # (frame generation at the start: the menu's multiplier, RX_VK_FRAMEGEN=0 keeping it off for the run, and so does a run
+    # with no window (the last argument, HOS_HEADLESS); 1 does not turn it on)
+    ('(long long)policy_rule::framegen_at_start(3, nullptr, false)', 3),
+    ('(long long)policy_rule::framegen_at_start(3, "0", false)', 0),
+    ('(long long)policy_rule::framegen_at_start(1, "0", false)', 0),
+    ('(long long)policy_rule::framegen_at_start(3, "1", false)', 3),
+    ('(long long)policy_rule::framegen_at_start(0, "1", false)', 0),
+    ('(long long)policy_rule::framegen_at_start(3, nullptr, true)', 0),
+    ('(long long)policy_rule::framegen_at_start(1, nullptr, true)', 0),
+    ('(long long)policy_rule::framegen_at_start(3, "1", true)', 0),
+    # (whether the replay's queue's level follows frame generation: the Game queue priority row at Low, NVIDIA's Windows
+    # driver, its switch unset, frame generation not kept off by RX_VK_FRAMEGEN nor by a run with no window. follows():
+    # the row, then replay_priority_follows_framegen's own arguments)
+    ("follows(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, nullptr, false)", 1),
+    ('follows(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, "1", false)', 1),
+    ('follows(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, "0", false)', 0),
+    ("follows(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, true, nullptr, false)", 0),
+    ("follows(true, false, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, nullptr, false)", 0),
+    ("follows(true, true, VK_DRIVER_ID_AMD_PROPRIETARY, false, nullptr, false)", 0),
+    ("follows(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, nullptr, true)", 0),
+    ('follows(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, "1", true)', 0),
+    ("follows(false, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, nullptr, false)", 0),   # (the row at Off: never)
+    ('follows(false, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, "1", false)', 0),
+    # (why the row's Low asks nothing, low_unused(): 0 it may (low asked, or looked for with frame generation off or at Auto
+    # at the start), 1 its switch chooses, 2 not NVIDIA's driver on Windows, 3 frame generation kept off for the run; 0 with
+    # the row at Off, nothing to say. Arguments as follows())
+    ("low_unused(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, nullptr, false)", 0),
+    ('low_unused(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, "1", false)', 0),
+    ("low_unused(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, true, nullptr, false)", 1),
+    ('low_unused(true, false, VK_DRIVER_ID_AMD_PROPRIETARY, true, "0", true)', 1),      # (the switch first)
+    ("low_unused(true, false, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, nullptr, false)", 2),
+    ("low_unused(true, true, VK_DRIVER_ID_AMD_PROPRIETARY, false, nullptr, false)", 2),
+    ("low_unused(true, true, VK_DRIVER_ID_MESA_NVK, false, nullptr, false)", 2),
+    ('low_unused(true, false, VK_DRIVER_ID_AMD_PROPRIETARY, false, "0", false)', 2),    # (then the driver)
+    ('low_unused(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, "0", false)', 3),
+    ("low_unused(true, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, false, nullptr, true)", 3),
+    ("low_unused(false, true, VK_DRIVER_ID_NVIDIA_PROPRIETARY, true, nullptr, false)", 0),
+    ('low_unused(false, false, VK_DRIVER_ID_AMD_PROPRIETARY, false, "0", true)', 0),
+    # (one queue's global priority as create_device handles it, queue_step: the level looked for x 8, + 4 looked for only,
+    # + 2 asked (chained onto the queue's create info), + 1 frame generation's row takes a restart. Arguments: the level
+    # asked, whether it follows frame generation, frame generation's level, whether the family lists the level)
+    ("queue_step(128, true, 128, true)", 128 * 8 + 2 + 1),     # (2x at the start: low asked, the row takes a restart)
+    ("queue_step(0, true, 128, true)", 128 * 8 + 4 + 1),       # (Off or Auto at the start: low looked for, not asked)
+    ("queue_step(0, true, 128, false)", 128 * 8 + 4),          # (and the family without low: no restart either)
+    ("queue_step(128, true, 128, false)", 128 * 8),            # (2x, the family without low: not asked, no restart)
+    ("queue_step(256, false, 128, true)", 256 * 8 + 2),        # (its switch's medium: asked, frame generation not followed)
+    ("queue_step(0, false, 128, true)", 0),                    # (its switch's none)
+    ("queue_step(0, false, 0, true)", 0),                      # (a PC whose default does not follow frame generation)
+    ("queue_step(1024, false, 128, true)", 1024 * 8 + 2),      # (the presents' own queue's realtime: never follows)
 ]
 
 FIXTURE = r"""
@@ -574,6 +668,47 @@ static uint64_t call_integrated_texture_budget(uint64_t share, uint64_t ram, B a
         return policy_rule::integrated_texture_budget(share, ram);
     }
 }
+// One queue's global priority as create_device handles it (vk_main.cpp): the level looked for x 8, + 4 where it is only
+// looked for, + 2 where it is asked (chained), + 1 where frame generation's row takes a restart
+static long long queue_step(uint32_t asked, bool follows, uint32_t framegen_level, bool listed) {
+    const policy_rule::QueuePriorityLook l = policy_rule::queue_priority_look(asked, follows, framegen_level);
+    return (long long)l.level * 8 + (l.unasked ? 4 : 0) + (policy_rule::queue_priority_chained(l, listed) ? 2 : 0) +
+           (policy_rule::queue_priority_restart(l, follows, listed) ? 1 : 0);
+}
+// Whether the replay's queue's level follows frame generation, the Game queue priority row at Low (row) or Off, where the
+// rule takes the row (before it, low followed frame generation on NVIDIA's Windows driver whatever a row said)
+template <class R = bool>
+static long long follows(R row, bool windows, VkDriverId driver, bool switch_set, const char* env, bool windowless) {
+    if constexpr (requires { policy_rule::replay_priority_follows_framegen(row, windows, driver, switch_set, env, windowless); }) {
+        return policy_rule::replay_priority_follows_framegen(row, windows, driver, switch_set, env, windowless);
+    } else {
+        return policy_rule::replay_priority_follows_framegen((R)windows, driver, switch_set, env, windowless);
+    }
+}
+// Why the row's Low asks nothing (policy_rule::game_queue_low_unused, its reason by what it names): 0 none, 1 its switch
+// chooses, 2 not NVIDIA's driver on Windows, 3 frame generation kept off for the run, 9 another; -1 with no such rule
+static long long low_unused(bool row, bool windows, VkDriverId driver, bool switch_set, const char* env, bool windowless) {
+#ifdef NO_LOW_UNUSED
+    (void)row, (void)windows, (void)driver, (void)switch_set, (void)env, (void)windowless;
+    return -1;
+#else
+    const char* why = policy_rule::game_queue_low_unused(row, windows, driver, switch_set, env, windowless);
+    return !why                                        ? 0
+           : std::strstr(why, "RX_VK_QUEUE_PRIORITY") ? 1
+           : std::strstr(why, "NVIDIA")               ? 2
+           : std::strstr(why, "kept off")             ? 3
+                                                       : 9;
+#endif
+}
+// The Game queue priority row at Low, where the facts have it (none before: the PC then asked low as the row's Low does)
+template <class F = DeviceFacts>
+static void set_row(F& f, bool low) {
+    if constexpr (requires(F& g) { g.game_queue_low = low; }) {
+        f.game_queue_low = low;
+    } else {
+        (void)f, (void)low;
+    }
+}
 static void log_block(int k, const DevicePolicy& p, const DeviceFacts& f) {
     device_policy_log(p, f, [&](const char* line) { std::printf("LOG %d %zu %s\n", k, std::strlen(line), line); });
 }
@@ -582,6 +717,35 @@ static const char* get(const char* name) {
     auto it = env.find(name);
     return it == env.end() ? nullptr : it->second.c_str();
 }
+// The replay's queue's global priority, 0 where the policy has no such field (none asked, the driver's own)
+template <class P = DevicePolicy>
+static long long queue_priority_of(const P& p) {
+    if constexpr (requires(const P& q) { q.replay_queue_priority; }) {
+        return (long long)p.replay_queue_priority;
+    } else {
+        (void)p;
+        return 0;
+    }
+}
+// Frame generation at the start, where the facts have it (none before: the PC starts without it)
+template <class F = DeviceFacts>
+static void set_framegen(F& f, int fg) {
+    if constexpr (requires(F& g) { g.framegen = fg; }) {
+        f.framegen = fg;
+    } else {
+        (void)f, (void)fg;
+    }
+}
+// A PC with frame generation at the start and the case's environment over it: the priority, the switches' bits, the block
+static void fg_case(int i, const D& d, int fg, bool row) {
+    DeviceFacts f = facts_of(d);
+    set_framegen(f, fg);
+    set_row(f, row);
+    DevicePolicy p = device_policy(f);
+    device_policy_env(p, f, get);
+    std::printf("FGENV %d %lld %u\n", i, queue_priority_of(p), (unsigned)p.set_by_switch);
+    log_block(2000 + i, p, f);
+}
 // A PC's policy with the case's environment over it: the fields a switch can set, the bits of those one did, and the notes
 static void env_case(int i, const D& d) {
     const DeviceFacts f = facts_of(d);
@@ -589,11 +753,12 @@ static void env_case(int i, const D& d) {
     device_policy_env(p, f, get);
     std::printf("ENV %d astc_on_cpu=%d batch_submits=%d compute_builds_serial=%d pcache_fetch_lock=%d split_before_draw=%d "
                 "ub_snapshot=%d split_ub_flush=%d occ_copy=%d mirrors=%d fsr4_tune=%d position_invariant=%d equal_depth_bias=%g "
-                "cap_spare_max=%lld staging_keep=%lld workers=%u acquire_ahead=%d mesh_fallback_strict_fmul=%d bc_copy_per_layer=%d import_chunk_mb=%u texture_budget=%lld set=%u notes=%s\n",
+                "cap_spare_max=%lld staging_keep=%lld workers=%u acquire_ahead=%d mesh_fallback_strict_fmul=%d bc_copy_per_layer=%d "
+                "replay_queue_priority=%lld import_chunk_mb=%u texture_budget=%lld set=%u notes=%s\n",
                 i, (int)p.astc_on_cpu, (int)p.batch_submits, (int)p.compute_builds_serial, (int)p.pcache_fetch_lock,
                 (int)p.split_before_draw, (int)p.ub_snapshot, (int)p.split_ub_flush, (int)p.occ_copy, (int)p.mirrors, (int)p.fsr4_tune,
                 (int)p.position_invariant, (double)p.equal_depth_bias, mbs(p.cap_spare_max), mbs(p.staging_keep), p.workers, (int)p.acquire_ahead,
-                (int)p.mesh_fallback_strict_fmul, (int)p.bc_copy_per_layer,
+                (int)p.mesh_fallback_strict_fmul, (int)p.bc_copy_per_layer, queue_priority_of(p),
                 (unsigned)p.import_chunk_mb, mbs(p.texture_budget), (unsigned)p.set_by_switch, p.switch_notes);
     if (i == 0 || p.set_by_switch) log_block(1000 + i, p, f);   // (the block with switches set: still six lines under their length)
 }
@@ -635,7 +800,7 @@ int main() {
                                  "RX_VK_COMPUTE_SERIAL", "RX_VK_PCACHE_FETCH_LOCK", "RX_VK_SPLIT_BEFORE_DRAW", "RX_VK_OCC_COPY",
                                  "RX_VK_FSR4_TUNE", "RX_VK_NO_INVARIANT", "RX_VK_EQ_BIAS", "RX_VK_CAP_SPARE_MB",
                                  "RX_VK_STAGING_KEEP_MB", "RX_VK_WORKERS", "RX_VK_ACQUIRE_AHEAD", "RX_VK_MESH_STRICT_FMUL",
-                                 "RX_VK_BC_COPY_PER_LAYER"})
+                                 "RX_VK_BC_COPY_PER_LAYER", "RX_VK_QUEUE_PRIORITY"})
             env[name] = wordy;
         const DeviceFacts f = facts_of(devices[0]);
         DevicePolicy p = device_policy(f);
@@ -644,6 +809,21 @@ int main() {
         log_block(-2, p, f);
     }
 @@ENV@@
+    {   // (frame generation at the start and the Game queue priority row: every PC's replay queue's priority by them, no
+        // switch set)
+        int k = 0;
+        for (const D& d : devices) {
+            for (int fg : {@@FG_LEVELS@@})
+                for (int row : {0, 1}) {
+                    DeviceFacts f = facts_of(d);
+                    set_framegen(f, fg);
+                    set_row(f, row != 0);
+                    std::printf("FG %d %d %d %lld\n", k, fg, row, queue_priority_of(device_policy(f)));
+                }
+            k++;
+        }
+    }
+@@FGENV@@
 @@RULES@@
     {   // (the two parsers alone)
         uint64_t n = 7;
@@ -704,6 +884,54 @@ def check_source():
             < create.index("device_policy_env(dev.policy, pf,") < create.index("vkCreateDevice(dev.physical, &ci"):
         raise SystemExit("FAIL: create_device: the policy is not made once every fact is filled, then the switches read, "
                          "before the device")
+    # (the replay's queue's global priority is the policy's, asked once the switches are read, before the device)
+    if not create.index("device_policy_env(dev.policy, pf,") < create.find("dev.policy.replay_queue_priority") \
+            < create.index("vkCreateDevice(dev.physical, &ci"):
+        raise SystemExit("FAIL: create_device: the replay's queue's global priority is not the policy's, asked after the "
+                         "switches are read and before the device")
+    # (frame generation at the start is a fact before the policy is made, and once the device is made with the priority it
+    # asked by it, the menu's frame generation row takes a restart)
+    if not 0 <= create.find('pf.framegen = policy_rule::framegen_at_start(opts.framegen, getenv("RX_VK_FRAMEGEN"), '
+                            'env_on("HOS_HEADLESS"));') < create.index("dev.policy = device_policy(pf);"):
+        raise SystemExit("FAIL: create_device: frame generation at the start (framegen_at_start: the menu's, RX_VK_FRAMEGEN and a "
+                         "run with no window over it) is not in the facts before the policy is made")
+    # (and so is the Debug tab's Game queue priority row, loaded by menu_init, RX_VK_QUEUE_PRIORITY over it: Low asks low
+    # where the rules let it, Off nothing)
+    if not 0 <= create.find("pf.game_queue_low = opts.game_queue_priority != 0;") < create.index("dev.policy = device_policy(pf);"):
+        raise SystemExit("FAIL: create_device: the Game queue priority row (opts.game_queue_priority) is not in the facts "
+                         "(game_queue_low) before the policy is made")
+    if not create.index("vkCreateDevice(dev.physical, &ci") \
+            < create.find("if (fg_restart && menu_row_takes_restart(&opts.framegen)) framegen_hold();"):
+        raise SystemExit("FAIL: create_device: the menu's frame generation row is not made to take a restart, where the "
+                         "replay's queue's level follows it, once the device is made with it, and frame generation then "
+                         "held to the start's kind where the row took one (vk_framegen.cpp framegen_hold)")
+    # (the device refused the level and made again without it: the replay's queue at the driver's own, and frame
+    # generation's row takes no restart, none having the level. No driver refused it here: the branch runs with
+    # tests/test_queue_priority.py's made-up driver, and its text is checked here. A device that failed otherwise with the
+    # level asked is made again without it all the same, so both logs come before the two lines, and the retry after them)
+    refused_at = create.find("vkCreateDevice refused the queues' global priority")
+    failed_at = create.find("vkCreateDevice failed (VkResult %d) with the global priority asked", refused_at)
+    remade_at = create.find("made = vkCreateDevice(dev.physical, &ci", refused_at) if refused_at >= 0 else -1
+    refused = create[max(refused_at, failed_at):remade_at] if remade_at >= 0 and failed_at >= 0 else ""
+    for text in ("dev.policy.replay_queue_priority = 0;", "fg_restart = false;"):
+        if text not in refused:
+            raise SystemExit("FAIL: create_device: the device made again without the queues' global priority it refused, "
+                             "or failed with, does not do without it: no %s after both logs" % text)
+    # (each queue's level as the rules above have it: looked for, asked, the row's restart; queue_step's cases. Only the
+    # replay's queue, k 0, follows frame generation: the presents' own queue asks its switch's level or none)
+    steps = ("policy_rule::replay_priority_follows_framegen(",
+             'pf.game_queue_low, pf.windows, pf.driver_id, dev.policy.set(Sw::replay_queue_priority), getenv("RX_VK_FRAMEGEN"),',
+             "const bool follows = k == 0 && follows_fg;",
+             "policy_rule::queue_priority_look(asked[k], follows, fg_level);",
+             "policy_rule::queue_priority_restart(look, follows, in_list);",
+             "policy_rule::queue_priority_chained(look, in_list);", "if (restart) fg_restart = true;", "if (!chained) continue;",
+             "x.pNext = &queue_priority[k];", "vkCreateDevice(dev.physical, &ci")
+    at = [create.find(s) for s in steps]
+    if -1 in at:
+        raise SystemExit("FAIL: create_device: the queues' global priority is not asked, nor frame generation's row's restart "
+                         "taken, by device_policy.h's queue_priority_look, _restart and _chained: no %s" % steps[at.index(-1)])
+    if at != sorted(at):
+        raise SystemExit("FAIL: create_device: the queues' global priority's steps are out of order: %s" % ", ".join(steps))
     # (corrected: Compute for mesh programs by the driver the deadlock is in, asked before the rule; tests/test_mesh_mode_switch.py)
     if "if (mesh_mode_used == 0 && fadd_driver.driverID == VK_DRIVER_ID_MESA_RADV) mesh_mode_used = 2;" not in create:
         raise SystemExit("FAIL: create_device: Automatic's Compute is not RADV's, as device_policy.h's mesh_mode has it")
@@ -858,8 +1086,16 @@ def main():
     hook = block(draw, "if (dev.policy.maxwell_bc4_pass_split")
     if not draw.index("cp = program_for(") < draw.index(hook) < draw.index("begin_pass(cmd, at);") < draw.index("vkCmdDraw"):
         raise SystemExit("FAIL: the Maxwell hook must be in draw after program selection and before the pass and draw")
+    fg_cases = []
+    for i, (pc, fg, row, environment, _, _) in enumerate(FGENV):
+        sets = "".join(' env["%s"] = "%s";' % kv for kv in environment.items())
+        fg_cases.append("    env.clear();%s fg_case(%d, devices[%d], %d, %s);" % (sets, i, names.index(pc), fg,
+                                                                                 "true" if row else "false"))
     source = FIXTURE.replace("@@DRAW_HOOK@@", hook).replace("@@DEVICES@@", "\n".join(c_row(pc) for pc in PCS)).replace("@@PRINTS@@", prints) \
-                    .replace("@@RULES@@", rules).replace("@@ENV@@", "\n".join(cases))
+                    .replace("@@RULES@@", rules).replace("@@ENV@@", "\n".join(cases)) \
+                    .replace("@@FG_LEVELS@@", ", ".join(str(fg) for fg in FG_LEVELS)).replace("@@FGENV@@", "\n".join(fg_cases))
+    if "game_queue_low_unused(" not in (VK / "device_policy.h").read_text(encoding="utf-8"):
+        source = "#define NO_LOW_UNUSED 1   /* (no rule says why the row's Low asks nothing: low_unused fails) */\n" + source
     with tempfile.TemporaryDirectory(prefix="device-policy-") as tmp:
         tmp = Path(tmp)
         cpp, exe = tmp / "fixture.cpp", tmp / "fixture"
@@ -878,6 +1114,8 @@ def main():
     hooks = {}
     none = None
     envs = {}
+    fgs = {}
+    fgenvs = {}
     notes_length = parsed = None
     for line in out:
         word, _, rest = line.partition(" ")
@@ -885,6 +1123,12 @@ def main():
             head, _, notes = rest.partition(" notes=")
             i, _, fields = head.partition(" ")
             envs[int(i)] = (dict(f.split("=") for f in fields.split()), notes)
+        elif word == "FG":
+            k, fg, row, level = rest.split()
+            fgs[(int(k), int(fg), int(row))] = int(level)
+        elif word == "FGENV":
+            i, level, mask = rest.split()
+            fgenvs[int(i)] = (int(level), int(mask))
         elif word == "NOTES":
             notes_length = int(rest)
         elif word == "PARSE":
@@ -965,13 +1209,42 @@ def main():
             failures.append("%s: its log block is not six lines" % what)
         if marked and "*" not in "".join(text for _, text in logs.get(1000 + i, [])[:5]):
             failures.append("%s: the log block marks no value as set by its switch" % what)
+    # (frame generation at the start: with the Game queue priority row at Low, low with NVIDIA's driver on Windows at a
+    # fixed 2x or more, none elsewhere; with the row at Off, by default, none on every PC)
+    for k, pc in enumerate(PCS):
+        nvidia_windows = pc["facts"][2] == "NVIDIA_PROPRIETARY" and pc["facts"][7] == 1
+        for fg in FG_LEVELS:
+            for row in (0, 1):
+                want = 128 if row and nvidia_windows and fg >= 2 else 0
+                if fgs.get((k, fg, row)) != want:
+                    failures.append("%s with frame generation %d at the start, the Game queue priority row %s: the replay's "
+                                    "queue's priority is %s, expected %d"
+                                    % (pc["name"], fg, ("Off", "Low")[row], fgs.get((k, fg, row)), want))
+    bit = 1 << SW.index("replay_queue_priority")
+    for i, (pc_name, fg, row, environment, want, marked) in enumerate(FGENV):
+        what = "%s with frame generation %d at the start, the Game queue priority row %s and %s" % (
+            pc_name, fg, "Low" if row else "Off", environment or "nothing set")
+        got = fgenvs.get(i)
+        if got is None or got[0] != want or bool(got[1] & bit) != marked:
+            failures.append("%s: the replay's queue's priority, set by its switch: %s, expected (%d, %s)"
+                            % (what, got and (got[0], bool(got[1] & bit)), want, marked))
+        text = "".join(t for _, t in logs.get(2000 + i, []))
+        if "frame generation %d at the start" % fg not in text:
+            failures.append("%s: the facts' line does not say frame generation was %d at the start" % (what, fg))
+        if "the Game queue priority row at %s" % ("Low" if row else "Off") not in text:
+            failures.append("%s: the facts' line does not say the Game queue priority row was at %s"
+                            % (what, "Low" if row else "Off"))
+        name = {0: "none", 128: "low", 256: "medium"}[want]
+        if "replay_queue_priority=%s%s" % (name, "*" if marked else "") not in text:
+            failures.append("%s: the log block does not say replay_queue_priority=%s%s" % (what, name, "*" if marked else ""))
     if "*" in "".join(text for _, text in logs.get(1000, [])[:5]):
         failures.append("the log block marks a value as set by its switch with no switch set")
     if notes_length != 319:
         failures.append("every switch set with a long value: the notes are %s characters, expected 319 (cut at their room)" % notes_length)
     if parsed != "1110000001 1110000":
         failures.append("parse_number and parse_decimal: %s, expected 1110000001 1110000" % parsed)
-    for k in list(range(len(PCS))) + [-1, -2] + [1000 + i for i in range(len(ENV)) if 1000 + i in logs]:
+    for k in list(range(len(PCS))) + [-1, -2] + [1000 + i for i in range(len(ENV)) if 1000 + i in logs] + \
+             [2000 + i for i in range(len(FGENV))]:
         lines = logs.get(k, [])
         if len(lines) != 6:
             failures.append("PC %d: %d log lines, expected 6" % (k, len(lines)))
@@ -1012,8 +1285,9 @@ def main():
         raise SystemExit("FAIL:\n  " + "\n  ".join(failures))
     check_source()
     print("ok: %d PCs, each of DevicePolicy's %d fields as the rules have it; %d environments through the switches' one rule; "
+          "the replay's queue's priority by frame generation at the start on every PC, and %d cases with its switch; "
           "%d rule edges; the log block under 900 characters a line; the facts filled before the device and the moved sites "
-          "reading the policy" % (len(PCS), len(BOOLS) + len(NUM_NAMES), len(ENV), len(RULES)))
+          "reading the policy" % (len(PCS), len(BOOLS) + len(NUM_NAMES), len(ENV), len(FGENV), len(RULES)))
 
 
 if __name__ == "__main__":

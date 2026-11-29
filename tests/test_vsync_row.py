@@ -92,6 +92,7 @@ bool dlssg_active() { return streamline; }
 int dlssg_frames_most() { return streamline ? 1 : 0; }
 bool fg_chosen() { return asked; }
 bool fg_asked() { return fg_chosen() && !dlssg_active(); }
+int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
 bool dlss_fg_wanted() { return asked; }
 bool temporal = true;       // (a temporal Upscaler chosen: DLSS-G's inputs, vk_temporal.cpp)
 bool temporal_wanted() { return temporal; }

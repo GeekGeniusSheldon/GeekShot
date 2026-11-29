@@ -469,7 +469,7 @@ bool init() {
         return undo();
     }
     fg.failed = false;
-    if (opts.framegen == 1)
+    if (framegen_running() == 1)
         logf("vk: frame interpolation ready: Auto, a frame for each of the display's refreshes (%d Hz; up to %d a game frame)",
              (display_refresh_mhz() + 500) / 1000, multiplier());
     else
@@ -1184,9 +1184,33 @@ bool fsr_given = false;
 int framegen_capped(int framegen, int dlss_most) {
     return framegen >= 2 && dlss_most > 0 ? std::min(framegen, dlss_most + 1) : framegen;
 }
+namespace {
+// (longshot) Frame generation as it runs where its row takes a restart (framegen_hold): the kind the game started with
+// (framegen_restart_value; -1 while the row takes none, and each change runs at once), and the row's last value of that kind
+// a reader saw. Read where the setting is read, on any thread: the menu, the bridge, a preset or the options file change
+// the setting, and the next reader moves on with it while it stays of that kind
+std::atomic<int> held_kind{-1}, held_last{0};
+} // namespace
+void framegen_hold() {
+    held_last.store(opts.framegen);
+    held_kind.store(framegen_restart_value(opts.framegen));
+}
+int framegen_running() {
+    const int v = opts.framegen, kind = held_kind.load(std::memory_order_relaxed);
+    if (kind < 0) return v;
+    // (NVIDIA Streamline makes the frames, from the row as it is: vk_dlssg.cpp rows_now. No hold then: each change runs at
+    // once, and the last value seen is what ran, should Streamline give up during the run and the hold come back)
+    if (framegen_restart_value(v) != kind && !dlssg_active()) return held_last.load(std::memory_order_relaxed);   // (waits)
+    if (held_last.load(std::memory_order_relaxed) != v) held_last.store(v, std::memory_order_relaxed);
+    return v;
+}
+int framegen_restart_now(int v) {
+    const int kind = held_kind.load(std::memory_order_relaxed);
+    return kind >= 0 && dlssg_active() ? kind : framegen_restart_value(v);   // (Streamline's: as the start's, nothing pending)
+}
 int framegen_now() {
     if (dlssg_active()) return 0;   // (NVIDIA Streamline makes the frames and shows them, vk_dlssg.cpp: none are this file's)
-    return framegen_capped(opts.framegen, dlss_fg_most());
+    return framegen_capped(framegen_running(), dlss_fg_most());
 }
 
 FgMaker framegen_maker() {
@@ -1215,7 +1239,7 @@ bool framegen_wanted(int menu_value, int allow) {
 bool framegen_on() {
     static const int allow = !getenv("RX_VK_FRAMEGEN") || atoi(getenv("RX_VK_FRAMEGEN")) != 0;
     // (longshot: off while NVIDIA Streamline makes DLSS FG's frames, vk_dlssg.cpp)
-    return framegen_wanted(opts.framegen, allow) && !dev.offscreen && !fg.failed && !dlssg_active();
+    return framegen_wanted(framegen_running(), allow) && !dev.offscreen && !fg.failed && !dlssg_active();
 }
 
 void framegen_idle(bool recorded) {
@@ -1834,7 +1858,7 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
     // (the multiplier the sets were made for, ensure_size above: the row read again here could be one step up by now, the
     // menu runs on the display thread, and the set's last image would be one that was never made)
     const int cur = fg.cur, prev = cur ^ 1, m = fg.mult;
-    const bool auto_rate = opts.framegen == 1;   // (read once, for the same reason)
+    const bool auto_rate = framegen_running() == 1;   // (read once, for the same reason)
     const bool blend = fg.have_prev && !gap;
     set->reflex_id = reflex_frame();   // (NVIDIA Reflex: the game frame this set shows, vk_reflex.cpp)
     set->antilag_id = antilag_frame();   // (AMD Anti-Lag 2: the same, vk_antilag.cpp)
