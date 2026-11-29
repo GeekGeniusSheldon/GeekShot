@@ -66,12 +66,6 @@
     OOT_ITEM("Bullet Bag", "Item_BulletBag_Small", 0) \
     OOT_ITEM("Big Bullet Bag", "Item_BulletBag_Medium", 0) \
     OOT_ITEM("Biggest Bullet Bag", "Item_BulletBag_Large", 0) \
-    OOT_ITEM("Deku Stick Bag", "Item_StickBag_Small", 0) \
-    OOT_ITEM("Big Deku Stick Bag", "Item_StickBag_Medium", 0) \
-    OOT_ITEM("Biggest Deku Stick Bag", "Item_StickBag_Large", 0) \
-    OOT_ITEM("Deku Nut Bag", "Item_NutBag_Small", 0) \
-    OOT_ITEM("Big Deku Nut Bag", "Item_NutBag_Medium", 0) \
-    OOT_ITEM("Biggest Deku Nut Bag", "Item_NutBag_Large", 0) \
     OOT_ITEM("Adult's Wallet", "Item_Wallet_Medium", 0) \
     OOT_ITEM("Giant's Wallet", "Item_Wallet_Large", 0) \
     OOT_ITEM("Magic Meter", "Item_FairyBless_MP", 0) \
@@ -101,7 +95,14 @@
     OOT_ITEM("Prelude of Light", "Item_Melody_LightPrelude", 0) \
     OOT_ITEM("Stone of Agony", "Item_AgonyStone", 0) \
     OOT_ITEM("Gerudo's Card", "Item_Token_Gerudo", 0) \
-    OOT_ITEM("Gold Skulltula Tokens", "Item_Token_Gold", 1)
+    OOT_ITEM("Gold Skulltula Tokens", "Item_Token_Gold", 1) \
+    OOT_SECTION("More Upgrades") \
+    OOT_ITEM("Deku Stick Bag", "Item_StickBag_Small", 0) \
+    OOT_ITEM("Big Deku Stick Bag", "Item_StickBag_Medium", 0) \
+    OOT_ITEM("Biggest Deku Stick Bag", "Item_StickBag_Large", 0) \
+    OOT_ITEM("Deku Nut Bag", "Item_NutBag_Small", 0) \
+    OOT_ITEM("Big Deku Nut Bag", "Item_NutBag_Medium", 0) \
+    OOT_ITEM("Biggest Deku Nut Bag", "Item_NutBag_Large", 0)
 #endif
 
 /* (other spellings the game might use for the same item: logged once by the game side for checking) */
@@ -113,4 +114,5 @@
 
 #define OOT_CHEAT_ITEM_BASE 4096   /* rx_option_set(OOT_CHEAT_ITEM_BASE + i, count) from the game side; -1 unknown */
 #define OOT_CHEAT_AGE_ID 4090      /* rx_option_set(OOT_CHEAT_AGE_ID, age) from the game side: 0 child, 1 adult, -1 unknown */
-#define OOT_CHEAT_ITEM_ACTION 3000 /* + item * 256 + op: op 0..127 adds op - 64; op 200 unlocks (1) or relocks (all) */
+#define OOT_CHEAT_ITEM_ACTION 3000 /* + item * 256 + op: op 0..127 adds op - 64; op 200 unlocks (1) or relocks (all).
+                                      Item indices are recorded: append new rows, never reorder existing ones. */

@@ -82,6 +82,13 @@ static int oot_pouch_change(Ctx *, const char *name, int delta) {
 static uint64_t game_flags_mgr() { return 0; }
 static int game_flag_bool(uint64_t, uint32_t, int *) { return 0; }
 static const char *oot_gamedata_queue_bool(Ctx *, uint32_t, int) { return nullptr; }
+/* (the bottles' slots, which tests/test_oot_bottles.py checks: none here) */
+enum { GAME_FLAG_INT = 1, GAME_FLAG_ENUM = 3 };
+static uint32_t game_flag_hash(const char *, size_t) { return 0; }
+static int game_flag_number(uint64_t, int, uint32_t, int64_t *) { return 0; }
+static const char *oot_gamedata_queue_enum(Ctx *, uint32_t, uint32_t) { return nullptr; }
+static const char *oot_gamedata_add_int(Ctx *, uint32_t, int) { return nullptr; }
+static const char *oot_gamedata_setters(void) { return nullptr; }
 #define OOT_ITEM_NAME(label, name, kind) name,
 #define OOT_NO_SECTION(name)
 static const char *const oot_item_names[] = {OOT_CHEAT_ITEMS(OOT_NO_SECTION, OOT_ITEM_NAME)};
@@ -161,6 +168,10 @@ def main():
                 "/* Ammunition and the bags", "/* The Inventory page (game/oot_cheat_items.h)"),
         block(source, "static uint32_t oot_song_flag("),
         block(source, "static int oot_mask_alias("),
+    ]
+    if "/* Bottles." in source:   # (the bottles' slots, before the count)
+        helpers.append(between(source, "/* Bottles.", "static int oot_item_count(Ctx *c, const char *name) {"))
+    helpers += [
         block(source, "static int oot_item_count(Ctx *c, const char *name) {"),
         block(source, "static void oot_inventory_edit("),
     ]

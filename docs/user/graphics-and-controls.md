@@ -209,7 +209,8 @@ The **Debug** tab is for testing. Its **Debug tools** (or `HOS_OOT_CHEATS=1` in 
 camera, teleport, the inventory and the other tools below the row. Its **Developer** rows are workarounds to try when a
 helper asks you to. Ammunition fits in its bag, as in the game: adding Deku Sticks, Deku Nuts, Bombs, Bombchus, Deku
 Seeds or Arrows when Link has no bag for them gives the smallest bag first (a Bomb Bag, Bullet Bag or Quiver comes
-filled). The Inventory's Upgrades hold the bigger bags.
+filled). The Inventory's Upgrades hold the bigger bags. Empty Bottle counts the empty bottles Link carries, and Left
+takes one away; a bottle with something in it stays.
 
 ## About some settings
 

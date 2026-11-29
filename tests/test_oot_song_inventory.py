@@ -84,6 +84,11 @@ static uint32_t flag_hash(const std::string& name) {
     h ^= uint32_t(s.size()); h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u;
     return h ^ (h >> 16);
 }
+/* (the bottles' slots, which tests/test_oot_bottles.py checks: none here) */
+enum { GAME_FLAG_INT = 1, GAME_FLAG_ENUM = 3 };
+static uint32_t game_flag_hash(const char *, size_t) { return 0; }
+static int game_flag_number(uint64_t, int, uint32_t, int64_t *) { return 0; }
+static const char *oot_gamedata_setters(void) { return nullptr; }
 #define ITEM_NAME(label, name, kind) name,
 #define NO_SECTION(label)
 static const char *const oot_item_names[] = {OOT_CHEAT_ITEMS(NO_SECTION, ITEM_NAME)};
@@ -129,6 +134,13 @@ int main() {
         CHECK(flag_writes == 2 && pouch_writes == 0);
     }
     CHECK(songs == 12);
+    // A base-version recording's Adult's Wallet toggle must still target the wallet on playback.
+    pouch.clear();
+    pouch_writes = 0;
+    oot_inventory_edit(&c, OOT_CHEAT_ITEM_ACTION + 57 * 256 + 200);
+    CHECK(pouch["Item_Wallet_Medium"] == 1 && pouch_writes == 1);
+    CHECK(pouch["Item_StickBag_Small"] == 0);
+    pouch_writes = 0;
     unsigned sword = 0;
     while (sword < OOT_ITEM_COUNT && std::strcmp(oot_item_names[sword], "Weapon_Sword_Kokiri")) ++sword;
     CHECK(sword < OOT_ITEM_COUNT);
@@ -150,9 +162,13 @@ def main():
     start = source.index("/* Ammunition and the bags")
     helpers = [source[start:source.index("static void oot_edit_pouch(", start)]]
     helpers += [function(source, "static uint32_t oot_song_flag(")]
+    # (the game's flag setters: the Bool one, and the Enum one and the Int adder the bottles use)
+    start = source.index("/* The game's flag setters")
+    helpers += [source[start:source.index("/* (all three there", start)]]
+    helpers += [function(source, "static int oot_mask_alias(")]
+    start = source.index("/* Bottles.")   # (the bottles' slots, before the count)
+    helpers += [source[start:source.index("static int oot_item_count(Ctx *c, const char *name) {", start)]]
     helpers += [function(source, signature) for signature in (
-        "static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value) {",
-        "static int oot_mask_alias(",
         "static int oot_item_count(Ctx *c, const char *name) {",
         "static void oot_inventory_edit(",
     )]

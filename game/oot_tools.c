@@ -236,6 +236,9 @@ static const unsigned char oot_item_kinds[] = {OOT_CHEAT_ITEMS(OOT_NO_SECTION, O
 
 static int oot_item_count(Ctx *c, const char *name);
 static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value);
+static const char *oot_gamedata_queue_enum(Ctx *c, uint32_t hash, uint32_t value);
+static const char *oot_gamedata_add_int(Ctx *c, uint32_t hash, int delta);
+static const char *oot_gamedata_setters(void);
 static int oot_event_playing(Ctx *c);
 
 /* The first adult night's time lock (Longshot #1064, #2636): f_8347c020 holds the clock (at 20:00 on the reports) while
@@ -354,12 +357,113 @@ static int oot_mask_alias(const char *name, char *alias, size_t size) {
     return 0;
 }
 
+/* Bottles. The game keeps them in five slots, not as a pouch content: its count by name reads 0 for Item_Bottle,
+   Weapon_Bottle and every Item_Bottle_* with bottles held, and it refuses the removal of one (status 3), so the Empty
+   Bottle row showed 0 and Left did nothing (#803, #2335). Slot X (A to E) is the struct
+   PlayerStatus.AssignableItem.BottleInfo.BottleX: the Bool .IsValid (a bottle is there) and the Enum .BottleItem (what is
+   in it, by the hash of its name: Empty, RedPotion, GreenPotion, BluePotion, BlueFire, Fish, Letter, BigPoe, Poe, Bug,
+   Fairy, MaxMilk, HalfMilk; Empty while no bottle is there too). Seen in the game: Item_Bottle +1 (the add, which stays
+   the game's own) set BottleA's IsValid, then BottleB's, each with Empty, and added 1 to OOT_BOTTLES_HELD, which the HUD
+   reads to show the bottle button (at 1 or more). PlayerStatus.AssignableItem.Child and .Adult (Enum) name the item on
+   the item button for each age, a bottle by its slot ("BottleB"). */
+#define OOT_BOTTLE_ITEM "Item_Bottle"
+#define OOT_BOTTLE_SLOTS 5
+#define OOT_BOTTLES_HELD 0x8a5eeacfu   /* (an Int whose name is not known: the bottles held) */
+static const char *const oot_bottle_slots[OOT_BOTTLE_SLOTS] = {"BottleA", "BottleB", "BottleC", "BottleD", "BottleE"};
+/* the slots: a bottle there, what is in it, and the slot it was in when read (-1: none, taken) */
+typedef struct { int valid[OOT_BOTTLE_SLOTS], from[OOT_BOTTLE_SLOTS]; uint32_t item[OOT_BOTTLE_SLOTS]; } OotBottles;
+
+static uint32_t oot_name_hash(const char *name) { return game_flag_hash(name, strlen(name)); }
+static uint32_t oot_bottle_flag(unsigned slot, const char *member) {
+    char name[96];
+    const int n = snprintf(name, sizeof name, "PlayerStatus.AssignableItem.BottleInfo.%s.%s", oot_bottle_slots[slot], member);
+    return game_flag_hash(name, (size_t)n);
+}
+
+/* the five slots as the game has them: 0 when no save is loaded (no such flags) */
+static int oot_bottles_read(OotBottles *b) {
+    const uint64_t mgr = game_flags_mgr();
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS; i++) {
+        int64_t item = 0;
+        if (!game_flag_bool(mgr, oot_bottle_flag(i, "IsValid"), &b->valid[i]) ||
+            !game_flag_number(mgr, GAME_FLAG_ENUM, oot_bottle_flag(i, "BottleItem"), &item)) return 0;
+        b->item[i] = (uint32_t)item, b->from[i] = (int)i;
+    }
+    return 1;
+}
+
+static int oot_bottles_empty(const OotBottles *b) {
+    const uint32_t empty = oot_name_hash("Empty");
+    int n = 0;
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS; i++) n += b->valid[i] && b->item[i] == empty;
+    return n;
+}
+
+/* Takes up to n empty bottles out of b, one at a time: the last empty one goes, and the last bottle held moves into its
+   slot, so the bottles held stay the first slots (the game gives the next bottle the first slot not held). Returns how
+   many were taken. */
+static int oot_bottles_take(OotBottles *b, int n) {
+    const uint32_t empty = oot_name_hash("Empty");
+    int taken = 0;
+    for (; taken < n; taken++) {
+        int last = -1, hole = -1;
+        for (int i = 0; i < OOT_BOTTLE_SLOTS; i++)
+            if (b->valid[i]) last = i, hole = b->item[i] == empty ? i : hole;
+        if (hole < 0) break;
+        b->item[hole] = b->item[last], b->from[hole] = b->from[last];
+        b->valid[last] = 0, b->item[last] = empty, b->from[last] = -1;
+    }
+    return taken;
+}
+
+/* Left on the Empty Bottle row: n empty bottles taken (oot_bottles_take) and written with the game's setters, which the
+   next save keeps: each slot changed, an item button that named a bottle moved or taken (to its new slot, or Empty: no
+   item), and the bottles held, lowered by as many (not below 0). Returns how many were taken, -1 when nothing was written
+   for want of a save or a setter. */
+static int oot_bottles_remove(Ctx *c, int n) {
+    OotBottles was, now;
+    const char *missing = oot_gamedata_setters();
+    if (missing || !oot_bottles_read(&was)) {
+        if (missing) hos_log("cheats: bottles: %s not found", missing);
+        return -1;
+    }
+    now = was;
+    const int taken = oot_bottles_take(&now, n);
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS && taken && !missing; i++) {
+        if (now.item[i] != was.item[i]) missing = oot_gamedata_queue_enum(c, oot_bottle_flag(i, "BottleItem"), now.item[i]);
+        if (!missing && now.valid[i] != was.valid[i]) missing = oot_gamedata_queue_bool(c, oot_bottle_flag(i, "IsValid"), now.valid[i]);
+    }
+    static const char *const buttons[] = {"PlayerStatus.AssignableItem.Child", "PlayerStatus.AssignableItem.Adult"};
+    for (unsigned k = 0; k < 2 && taken && !missing; k++) {
+        int64_t on = 0;
+        if (!game_flag_number(game_flags_mgr(), GAME_FLAG_ENUM, oot_name_hash(buttons[k]), &on)) continue;
+        for (int i = 0; i < OOT_BOTTLE_SLOTS; i++) {
+            if ((uint32_t)on != oot_name_hash(oot_bottle_slots[i])) continue;
+            int to = -1;   /* (where slot i's bottle is now) */
+            for (int j = 0; j < OOT_BOTTLE_SLOTS; j++) to = now.valid[j] && now.from[j] == i ? j : to;
+            if (to != i)
+                missing = oot_gamedata_queue_enum(c, oot_name_hash(buttons[k]), oot_name_hash(to < 0 ? "Empty" : oot_bottle_slots[to]));
+            break;
+        }
+    }
+    int64_t held = 0;
+    if (taken && !missing && game_flag_number(game_flags_mgr(), GAME_FLAG_INT, OOT_BOTTLES_HELD, &held) && held > 0)
+        missing = oot_gamedata_add_int(c, OOT_BOTTLES_HELD, -(int)(held < taken ? held : taken));
+    char line[OOT_BOTTLE_SLOTS + 1] = {0};
+    for (unsigned i = 0; i < OOT_BOTTLE_SLOTS; i++) line[i] = now.valid[i] ? (char)('A' + (now.from[i] < 0 ? 0 : now.from[i])) : '.';
+    hos_log("cheats: bottles: took %d empty of %d asked (slots now %s, by the slot each came from; bottles held before %lld)%s%s",
+            taken, n, line, (long long)held, missing ? ", stopped: not found: " : "", missing ? missing : "");
+    return missing ? -1 : taken;
+}
+
 static int oot_item_count(Ctx *c, const char *name) {
     const uint32_t song = oot_song_flag(name);
     if (song) {
         int learned = 0;
         return game_flag_bool(game_flags_mgr(), song, &learned) ? learned : -1;
     }
+    OotBottles bottles;
+    if (!strcmp(name, OOT_BOTTLE_ITEM) && oot_bottles_read(&bottles)) return oot_bottles_empty(&bottles);
     char alias[64];
     const int n = oot_pouch_count(c, name);
     if (!oot_mask_alias(name, alias, sizeof alias)) return n;
@@ -402,6 +506,10 @@ static void oot_inventory_edit(Ctx *c, int action) {
         delta = 1;
     }
     int result = -1;
+    if (!strcmp(name, OOT_BOTTLE_ITEM) && delta < 0) {   /* (the slots: the game's pouch can't take a bottle away) */
+        oot_bottles_remove(c, -delta);
+        return;
+    }
     if (is_mask && delta < 0) {   /* remove under whichever spelling holds it */
         const char *spellings[2] = {name, alias};
         for (unsigned k = 0; k < 2; k++) {
@@ -509,13 +617,35 @@ static uint64_t oot_singleton(Ctx *c, uint64_t slot) {
     return holder ? recomp_load64(c, holder) : 0;
 }
 
-/* The game's Bool setter queues the live value and the copy written by the next save. */
-static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value) {
-    if (!game_has(0x806a2b20ULL)) return "the game's Bool setter";
+/* The game's flag setters, each f(GameDataMgr, value, hash): they queue the live value and the copy written by the next
+   save. The Bool one (f_806a2b20), the Enum one (f_80400980, the same queue in the Enum container; its value is the hash of
+   the value's name) and the Int one that adds (f_80fe42d0, its queue's entries marked 1: what the game calls with 1 for each
+   bottle given). */
+#define OOT_SET_BOOL 0x806a2b20ULL
+#define OOT_SET_ENUM 0x80400980ULL
+#define OOT_ADD_INT 0x80fe42d0ULL
+static const char *oot_gamedata_queue(Ctx *c, uint64_t setter, const char *name, uint32_t hash, uint64_t value) {
+    if (!game_has(setter)) return name;
     const uint64_t mgr = game_flags_mgr();
     if (!mgr) return "the game data manager";
-    if (!game_call(c, 0x806a2b20ULL, 0, 3, (const uint64_t[]){mgr, value != 0, hash}, NULL)) return "a guest thread to call it on";
+    if (!game_call(c, setter, 0, 3, (const uint64_t[]){mgr, value, hash}, NULL)) return "a guest thread to call it on";
     return NULL;
+}
+static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value) {
+    return oot_gamedata_queue(c, OOT_SET_BOOL, "the game's Bool setter", hash, value != 0);
+}
+static const char *oot_gamedata_queue_enum(Ctx *c, uint32_t hash, uint32_t value) {
+    return oot_gamedata_queue(c, OOT_SET_ENUM, "the game's Enum setter", hash, value);
+}
+static const char *oot_gamedata_add_int(Ctx *c, uint32_t hash, int delta) {
+    return oot_gamedata_queue(c, OOT_ADD_INT, "the game's Int adder", hash, (uint32_t)delta);
+}
+/* (all three there, and the game data manager: NULL, or what is missing; checked before writes that go together) */
+static const char *oot_gamedata_setters(void) {
+    if (!game_has(OOT_SET_BOOL)) return "the game's Bool setter";
+    if (!game_has(OOT_SET_ENUM)) return "the game's Enum setter";
+    if (!game_has(OOT_ADD_INT)) return "the game's Int adder";
+    return game_flags_mgr() ? NULL : "the game data manager";
 }
 
 /* One argument of an EventRequestArg: the array of 200-byte entries at arg+8, capacity arg+0, count arg+16.
