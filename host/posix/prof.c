@@ -17,6 +17,7 @@
 #include <linux/hw_breakpoint.h>
 #include <linux/perf_event.h>
 #include <sched.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -177,31 +178,57 @@ static _Unwind_Reason_Code walk_step(struct _Unwind_Context *uc, void *p) {
     w->pcs[w->n++] = ip;   /* (return addresses, as the Windows sampler writes them) */
     return _URC_NO_REASON;
 }
+/* A walk from a signal starts at whatever instruction the thread was stopped on, and the unwinder trusts the unwind data
+   it finds there: in code whose data does not hold at every instruction (a driver's, mesa's libvulkan_radeon among them,
+   or a function's prologue) it can compute a frame from a bad register and read through it. On the lab's RX 580 that
+   read 0xc in _Unwind_Backtrace on mkw_vk recorder, and 0 inside libgcc's unwinder on BaseProcExecutor5, and each took
+   the game down mid-profile. So a fault in a walk jumps back to the handler that started it (walk_fault, first of the
+   vectored handlers), and the sample keeps the frames found before it: the interrupted rip at least */
+static __thread sigjmp_buf *walk_escape;   /* (set only while this thread's on_sample walks) */
+static volatile int walk_faults;
+static LONG walk_fault(EXCEPTION_POINTERS *ep) {
+    sigjmp_buf *b = walk_escape;
+    if (!b || ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    walk_escape = NULL;
+    siglongjmp(*b, 1);   /* (the signal mask as on_sample had it: SAMPLE_SIG's own blocking ends as on_sample returns) */
+}
 static void on_sample(int sig, siginfo_t *si, void *uctx) {
     (void)sig, (void)si;
     const int saved = errno;
     if ((int)syscall(SYS_gettid) == sample_tid) {
         const ucontext_t *u = (const ucontext_t *)uctx;
         const uintptr_t rip = (uintptr_t)u->uc_mcontext.gregs[REG_RIP];
-        Walk w = {sample_pcs + 1, 0, DEPTH - 1, rip, 0};
+        volatile Walk w = {sample_pcs + 1, 0, DEPTH - 1, rip, 0};   /* (volatile: read after a siglongjmp) */
         sample_pcs[0] = rip;
-        _Unwind_Backtrace(walk_step, &w);
+        sigjmp_buf escape;
+        if (!sigsetjmp(escape, 1)) {
+            walk_escape = &escape;
+            _Unwind_Backtrace(walk_step, (void *)&w);
+        } else {
+            __atomic_add_fetch(&walk_faults, 1, __ATOMIC_RELAXED);
+        }
+        walk_escape = NULL;
         sample_n = 1 + w.n;
         __atomic_store_n(&sample_done, 1, __ATOMIC_RELEASE);
     }
     errno = saved;
 }
-static void sampling_init(void) {
-    static int done;
-    if (done++) return;
+static void sampling_setup(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_sample;
     sa.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
     sigemptyset(&sa.sa_mask);
     sigaction(SAMPLE_SIG, &sa, NULL);
+    AddVectoredExceptionHandler(1, walk_fault);   /* (ahead of the game's: a walk's fault is never the guest's) */
     Walk w = {sample_pcs, 0, 1, 0, 1};
     _Unwind_Backtrace(walk_step, &w);   /* (the unwinder's first use loads and sets up: not in a handler) */
+}
+/* once, and every sampler waits for it: HOS_SAMPLE's and HOS_SAMPLE_ALL's threads can start together, and neither may
+   sample before walk_fault is registered */
+static void sampling_init(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, sampling_setup);
 }
 /* the thread's frames, leaf first, into pcs; 0 when it did not answer within 50 ms or has ended */
 static int sample_one(int tid, uintptr_t *pcs, int max) {
@@ -214,6 +241,12 @@ static int sample_one(int tid, uintptr_t *pcs, int max) {
         sched_yield();
     }
     sample_tid = 0;
+    static int told;
+    const int faults = __atomic_load_n(&walk_faults, __ATOMIC_RELAXED);
+    if (faults > told) {
+        if (!told) hos_log("prof: a stack walk faulted (unwind data that does not hold there): its sample cut short, the run goes on");
+        told = faults;
+    }
     const int n = sample_n < max ? sample_n : max;
     memcpy(pcs, sample_pcs, sizeof *pcs * (size_t)n);
     return n;
