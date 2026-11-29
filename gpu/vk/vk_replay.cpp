@@ -5651,8 +5651,9 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                 struct stat sb;
                 shot = stat(shot_go, &sb) == 0;
             }
-            // (RX_VK_SHOT_MENU=1, a debug aid: without a window the Insert menu is neither ticked nor drawn; this ticks it
-            // at each present and draws it into the shots, for pictures of it from a headless run)
+            // (RX_VK_SHOT_MENU=1, a debug aid: without a window neither the Insert menu nor the mods' UI is ticked or drawn;
+            // this ticks both at each present (menu_tick, ui_tick first) and draws into the shots what a window's present
+            // draws over the game (menu_record_image: the mods' HUDs, windows and world labels, then the menu and its page))
             static const bool shot_menu = env_on("RX_VK_SHOT_MENU");
             if (shot_menu && dev.offscreen) menu_tick();
             // (RX_VK_SHOT_MADE=1: the frame interpolation made before it too, written beside it as vk_N_made.png)
@@ -5684,7 +5685,9 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                                                         : VK_NULL_HANDLE;
                 if (fx_img) full_barrier(r.cmd), blit_crop(r.cmd, fx_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 else blit_crop(r.cmd, src, sw, sh, crop, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
-                if (shot_menu && dev.offscreen) menu_record_image(r.cmd, shot_image, shot_view, kShotW, kShotH);   // (headless: the menu over the shot)
+                if (shot_menu && dev.offscreen)   // (headless: the window's overlays over the shot, as present_image's menu_record)
+                    menu_record_image(r.cmd, shot_image, shot_view, kShotW, kShotH,
+                                      fx_output_ran_of("system/colour-vision") ? menu_colour_vision_mode() : 0);
                 image_barrier(r.cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                 const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kShotW, kShotH, 1}};
                 vkCmdCopyImageToBuffer(r.cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot_bufs[presents & 1], 1, &c);

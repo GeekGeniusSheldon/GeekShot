@@ -76,8 +76,10 @@ def check_wiring(c):
            "vkCmd" not in ui and "VkPipeline" not in ui)
     menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
     record = block(menu, "void menu_record(")
+    overlays = block(menu, "void draw_overlays(")
     c.true("vk_menu.cpp: UI drawn in the overlays' frame, before the menu (under it)",
-           0 <= record.index("ui_draw(c.d);") < record.index("if (open) draw_menu(c);"), record[:400])
+           "draw_overlays(c, ui, open);" in record
+           and 0 <= overlays.index("ui_draw(c.d);") < overlays.index("if (open) draw_menu(c);"), overlays[:400])
     c.true("vk_menu.cpp: a frame of UI's begins a painter's frame (its textures are taken each present)",
            "!open && !ui) {" in record)
     tick = block(menu, "void menu_tick() {")

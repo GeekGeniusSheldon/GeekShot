@@ -1967,6 +1967,13 @@ void menu_rumble_tick() {
     if (was >= 0 && opts.rumble != was && menu_is_open() && host && host->rumble_test) host->rumble_test();
     was = opts.rumble;
 }
+/// (longshot) The painter's overlays of one frame, the window's (menu_record) and a headless shot's (menu_record_image)
+/// alike: the mods' UI (its HUDs, windows and world labels; the start-up screen and the FPS counter are its screens and
+/// a system mod's) over the game, then the Insert menu, its body the mods' UI's hosted page (draw_menu)
+void draw_overlays(ui::Ctx& c, bool ui, bool open) {
+    if (ui) ui_draw(c.d);   // ((longshot) UI: over the game and the start-up screen, under the menu)
+    if (open) draw_menu(c);
+}
 void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int colour_vision) {
     const bool start = startup_on.load(std::memory_order_acquire);
     const bool open = open_now.load(std::memory_order_relaxed);
@@ -1977,23 +1984,21 @@ void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, in
     }
     if (!ui::begin(w, h)) return;
     ui::Ctx c = ui_ctx(w, h);
-    if (ui) ui_draw(c.d);   // ((longshot) UI: over the game and the start-up screen, under the menu)
-    if (open) draw_menu(c);
+    draw_overlays(c, ui, open);
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the painter records into cmd directly: what this thread recorded through vk_work.h reaches cmd first)
     ui::record(cmd, index, w, h, colour_vision);
 }
 
-void menu_record_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h) {
+void menu_record_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int colour_vision) {
     const bool open = open_now.load(std::memory_order_relaxed);
     ui_shot_size(w, h);
     const bool ui = ui_shown();   // ((longshot) UI's frame, laid out at this size)
     if (!open && !ui) return;
     if (!ui::begin(w, h)) return;
     ui::Ctx c = ui_ctx(w, h);
-    if (ui) ui_draw(c.d);
-    if (open) draw_menu(c);
+    draw_overlays(c, ui, open);   // (the window's overlays, in its order: menu_record's)
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the painter records into cmd directly: what this thread recorded through vk_work.h reaches cmd first)
-    ui::record_to(cmd, image, view, w, h);
+    ui::record_to(cmd, image, view, w, h, colour_vision);
 }
 
 

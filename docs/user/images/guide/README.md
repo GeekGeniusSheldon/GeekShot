@@ -122,7 +122,7 @@ and the rendered pages inspected. A passing integrity check alone is not a visua
 The game-free menu fixture (`scripts/screenshots/menu.cpp`, `capture_menu.py`, `check_menu_capture.py`) compiled the
 C++ menu's drawing, which is gone: the Insert menu's rows are the menu system mod's (`game/mods/menu`, TypeScript, drawn
 by the mods' UI). Until a capture path for it exists, a settings screenshot is taken from a game run with the menu open
-(`RX_VK_SHOTS` with `RX_VK_SHOT_MENU=1`, docs/dev/developing.md) has the game's picture behind it, which a shared image
+(`RX_VK_SHOTS` with `RX_VK_SHOT_MENU=1`, which draws the menu's page and the mods' HUDs into the shots as a window shows them, docs/dev/developing.md) has the game's picture behind it, which a shared image
 cannot hold; the Graphics image waits for a game-free capture.
 
 ## Launcher decision screens

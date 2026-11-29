@@ -611,7 +611,7 @@ reports and A/B runs of a memory change ([memory budget](reference/architecture.
 | A break of the memory-sync rules | `RX_VK_MEM_CHECK=1` ([the memory check](reference/architecture.md#the-memory-check)) |
 | The game's state while it runs | The control bridge's `status`, `watch` and `mem read` ([control bridge](reference/control-bridge.md#the-client)) |
 | A system mod's TypeScript edit without a rebuild | `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods` runs the script system mods from the checkout's sources and reloads one when its files change ([system mods](../modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)) |
-| Screenshots on a timer | `RX_VK_SHOTS=<dir>` every `RX_VK_SHOT_EVERY` presents (300) at `RX_VK_SHOT_W` x `RX_VK_SHOT_H` (1280x720) |
+| Screenshots on a timer | `RX_VK_SHOTS=<dir>` every `RX_VK_SHOT_EVERY` presents (300) at `RX_VK_SHOT_W` x `RX_VK_SHOT_H` (1280x720): the game's picture alone. Headless, `RX_VK_SHOT_MENU=1` draws into them what a window shows over it, in the same order: the mods' UI (HUDs, windows, world labels, the FPS counter), then the Insert menu with its page (the menu system mod's); with `RX_VK_MENU_SCRIPT` to open it and move through its tabs |
 
 `RX_VK_DUMP_FAILED=<dir>` writes the native code of every program that does not translate (game data: keep it local).
 

@@ -566,7 +566,7 @@ void ui_tick() {
     const bool asked_host = (menu_is_open() && host_ask.surface && !host_ask.mod.empty()) || !debug_now.empty();
     const bool hosting = asked_host && ui_hosted();
     if (asked_host && !debug_now.empty()) {
-        const float w = (float)dev.swap_extent.width, h = (float)dev.swap_extent.height;
+        const float w = (float)tw, h = (float)th;   // (headless: the shots' size, as the rest of the frame)
         const float debug_rect[4] = {w * 0.15f, h * 0.1f, w * 0.85f, h * 0.9f};
         std::memcpy(in.host_rect, debug_rect, sizeof in.host_rect);
         in.host_mod = (const uint8_t*)debug_now.data(), in.nhost_mod = (uint32_t)debug_now.size();
