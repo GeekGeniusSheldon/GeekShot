@@ -98,6 +98,10 @@ std::string device_report_text() { return {}; }
 std::string state_list_snapshot(bool* present) { if (present) *present = false; return {}; }
 void samplers_changed() {}
 void menu_debug_rows(int, int) {}
+// No physical device, so no push descriptors for the simulated turf's pools (vk_shader.cpp): its Graphics row and page are
+// hidden, as on a GPU without them, and the Simulated turf page has no workgroup usage to measure (vk_draw.cpp).
+bool sim_turf_pools_available() { return false; }
+int turf_stats(MkwVkTurfStats*) { return 0; }
 }
 
 // The banner's logo, as vk_imgui.cpp makes it for the renderer: assets/longshot.png's straight RGBA pixels in a colour texture
