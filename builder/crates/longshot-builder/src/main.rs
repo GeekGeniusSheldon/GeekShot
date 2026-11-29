@@ -55,11 +55,11 @@ mod romfs;
 mod single;
 
 const USAGE: &str =
-    "usage: longshot-builder [play] [--profile <id | dir>] [--output ..] [--safe-start] [--] [game arguments]
+    "usage: longshot-builder [play] [--profile <id | dir>] [--builds-dir <dir>] [--output ..] [--safe-start] [--] [game arguments]
                             (the profile's game folder built when it must be (build's routine, its events the
                             same), then the game started; by the name Longshot.exe or Longshot.x86_64, or with no
                             arguments in a version folder, it plays)
-       longshot-builder build --profile <id | dir> [--game <file.nup | dump folder>] [--upscaler dlss,fsr4,xess|none]
+       longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | dump folder>] [--upscaler dlss,fsr4,xess|none]
                             [--language <code>] [--accept-licenses nvidia,amd,intel] [--prepare-shaders on|off]
                             [--compile-shaders most|all] [--jobs N]
                             (the settings given written into the profile's profile.json, then its game folder made
@@ -263,6 +263,19 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             }
             "--third-party-objects" if cmd == "compile" => a.third_party_objects = Some(value()?.into()),
             "--vulkan-probe" if cmd == "doctor" => a.vulkan_probe = true,
+            flag if !dev
+                && matches!(cmd, "build" | "doctor" | "verify")
+                && (flag == "--builds-dir" || flag.starts_with("--builds-dir=")) =>
+            {
+                let dir = match flag.strip_prefix("--builds-dir=") {
+                    Some(dir) => dir.to_owned(),
+                    None => value()?,
+                };
+                if dir.is_empty() {
+                    return Err(Usage("--builds-dir needs a directory".into()));
+                }
+                a.flags.push((build_driver::play::BUILDS_DIR_VAR, dir));
+            }
             "--profile" if !dev && matches!(cmd, "build" | "doctor" | "verify") => a.profile = Some(value()?),
             flag if !dev && matches!(cmd, "build" | "doctor" | "verify") && flag.starts_with("--profile=") => {
                 a.profile = Some(flag["--profile=".len()..].to_string())
@@ -1287,6 +1300,11 @@ mod tests {
         assert_eq!((a.profile.as_deref(), a.language.as_deref(), a.dev), (Some("p-0123abcd"), Some("fr"), false));
         assert_eq!(args("build --profile=/p --prepare-shaders off").ok().unwrap().prepare_shaders, Some(false));
         assert!(args("build --profile /p --prepare-shaders maybe").is_err());
+        for setting in ["--builds-dir output", "--builds-dir=output"] {
+            let a = args(&format!("build --profile /p {setting}")).ok().unwrap();
+            assert_eq!(a.flags, [(build_driver::play::BUILDS_DIR_VAR, String::from("output"))]);
+        }
+        assert!(args("build --profile /p --builds-dir=").is_err());
         for flag in ["--out o", "--work w", "--store s", "--root r", "--cache c", "--ngx-sdk n", "--no-prepare-shaders"]
         {
             assert!(args(&format!("build --profile /p {flag}")).is_err(), "{flag}: not a player's");

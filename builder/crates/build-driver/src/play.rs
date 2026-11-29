@@ -283,10 +283,26 @@ pub fn mods_stamp(_profile: &Path, _version: &Path) -> Option<String> {
     None
 }
 
-/// The game folder of the version folder at `version` for the code mods' stamp `mods`: `builds/<stamp>`, or
-/// `builds/default`.
+/// The game folder of the version folder at `version` for the code mods' stamp `mods`.
 pub fn game_folder(version: &Path, mods: Option<&str>) -> PathBuf {
-    version.join(BUILDS).join(mods.unwrap_or(DEFAULT_BUILD))
+    builds_dir(version).join(mods.unwrap_or(DEFAULT_BUILD))
+}
+
+/// Environment setting for the builds directory of a standalone copy.
+pub const BUILDS_DIR_VAR: &str = "LONGSHOT_BUILDS_DIR";
+
+/// The builds directory of this installation. Only standalone copies take an override.
+pub fn builds_dir(version: &Path) -> PathBuf {
+    builds_dir_for(version, cfg!(windows), crate::env_os)
+}
+
+fn builds_dir_for(version: &Path, windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(path) = get(BUILDS_DIR_VAR).filter(|value| !value.is_empty())
+        && launcher_library(version, windows, &get).is_none()
+    {
+        return version.join(path);
+    }
+    version.join(BUILDS)
 }
 
 /// The default profile of the version folder at `version`.
@@ -298,30 +314,81 @@ fn default_profile_with(version: &Path, get: impl Fn(&str) -> Option<std::ffi::O
     default_profile_for(version, cfg!(windows), get)
 }
 
+/// The launcher uses these folder IDs in its startup and current profile settings.
+pub fn is_profile_id(id: &str) -> bool {
+    id == "default"
+        || id.strip_prefix("p-").is_some_and(|suffix| {
+            suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+}
+
 fn default_profile_for(version: &Path, windows: bool, get: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
+    if let Some((profiles, prefs)) = launcher_library(version, windows, &get) {
+        for id in [prefs["startupProfile"].as_str(), prefs["currentProfile"].as_str(), Some("default")]
+            .into_iter()
+            .flatten()
+            .filter(|id| is_profile_id(id))
+        {
+            let candidate = profiles.join(id);
+            if matches!(Profile::read(&candidate), Ok(Some(_))) {
+                return candidate;
+            }
+        }
+    } else if let Some(path) = get("LONGSHOT_PROFILE_DIR").filter(|value| !value.is_empty()) {
+        return version.join(path);
+    }
+    version.join(PROFILE)
+}
+
+fn launcher_library(
+    version: &Path,
+    windows: bool,
+    get: &impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<(PathBuf, serde_json::Value)> {
+    fn settings(control: &Path) -> serde_json::Value {
+        std::fs::read(control.join("launcher-settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
     if let Some((data, _)) = crate::layout::portable_launcher_folders(version) {
-        return data.join("profiles/default");
+        return Some((data.join("profiles"), settings(data)));
     }
-    let local = version.join(PROFILE);
-    if crate::layout::populated(&local) {
-        return local;
-    }
-    let absolute = |key| get(key).map(PathBuf::from).filter(|p| p.is_absolute());
-    let (old, shared) = if windows {
-        let Some(base) = absolute("LOCALAPPDATA").or_else(|| absolute("USERPROFILE").map(|p| p.join("AppData/Local")))
-        else {
-            return local;
-        };
-        (base.join("LongshotLauncher/profiles/default"), base.join("Longshot/data/profiles/default"))
+    let absolute = |key| get(key).map(PathBuf::from).filter(|path| path.is_absolute());
+    let (control, default_data) = if let Some(control) = absolute("LONGSHOT_LAUNCHER_HOME") {
+        (control.clone(), control)
+    } else if windows {
+        let base = absolute("LOCALAPPDATA").or_else(|| absolute("USERPROFILE").map(|p| p.join("AppData/Local")))?;
+        (base.join("LongshotLauncher"), base.join("Longshot/data"))
     } else if cfg!(target_os = "linux") {
-        let Some(base) = absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|p| p.join(".local/share"))) else {
-            return local;
-        };
-        (base.join("longshot/launcher/profiles/default"), base.join("longshot/profiles/default"))
+        let base = absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|p| p.join(".local/share")))?;
+        (base.join("longshot/launcher"), base.join("longshot"))
     } else {
-        return local;
+        return None;
     };
-    if crate::layout::populated(&old) { old } else { shared }
+    let prefs = settings(&control);
+    let data = prefs["dataFolder"].as_str().map(Path::new).filter(|path| path.is_absolute()).unwrap_or(&default_data);
+    let root = version.parent()?;
+    let library = if data == control {
+        prefs["buildsFolder"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|path| control.join(path))
+            .unwrap_or_else(|| data.join("versions"))
+    } else {
+        data.join("versions")
+    };
+    let same = |candidate: &Path| {
+        root == candidate || root.canonicalize().ok().zip(candidate.canonicalize().ok()).is_some_and(|(a, b)| a == b)
+    };
+    if same(&library) {
+        Some((data.join("profiles"), prefs))
+    } else if same(&control.join("versions")) {
+        Some((control.join("profiles"), prefs))
+    } else {
+        None
+    }
 }
 
 /// The saves folder of profile `profile`: its `saves/`.
@@ -793,47 +860,83 @@ mod tests {
     use crate::scratch;
 
     #[test]
-    fn fresh_windows_versions_and_the_launcher_share_a_profile() {
-        let local = crate::scratch("windows-default-profile");
-        let version = local.join("version");
-        let get = |key: &str| (key == "LOCALAPPDATA").then(|| local.as_os_str().to_owned());
-        assert_eq!(default_profile_for(&version, true, get), local.join("Longshot/data/profiles/default"));
-        for existing in [local.join("LongshotLauncher/profiles/default"), version.join("profile")] {
-            std::fs::create_dir_all(&existing).unwrap();
-            std::fs::write(existing.join("profile.json"), "{}").unwrap();
-            assert_eq!(default_profile_for(&version, true, get), existing);
+    fn windows_launcher_uses_startup_then_current_then_default_and_standalone_stays_local() {
+        let local = scratch("windows-default-profile");
+        let control = local.join("LongshotLauncher");
+        let data = local.join("Longshot/data");
+        let managed = data.join("versions/nightly");
+        let standalone = local.join("Downloads/Longshot");
+        std::fs::create_dir_all(&control).unwrap();
+        for folder in [&managed, &standalone] {
+            std::fs::create_dir_all(folder).unwrap();
         }
+        let profiles = data.join("profiles");
+        for id in ["default", "p-12345678", "p-87654321"] {
+            let profile = profiles.join(id);
+            std::fs::create_dir_all(&profile).unwrap();
+            std::fs::write(profile.join("profile.json"), r#"{"v":1}"#).unwrap();
+        }
+        let get = |key: &str| (key == "LOCALAPPDATA").then(|| local.as_os_str().to_owned());
+        assert_eq!(default_profile_for(&standalone, true, get), standalone.join("profile"));
+        let overrides = |key: &str| match key {
+            "LONGSHOT_PROFILE_DIR" => Some("player data".into()),
+            BUILDS_DIR_VAR => Some(local.join("custom builds").into_os_string()),
+            _ => get(key),
+        };
+        assert_eq!(default_profile_for(&standalone, true, overrides), standalone.join("player data"));
+        assert_eq!(builds_dir_for(&standalone, true, overrides), local.join("custom builds"));
+        assert_eq!(builds_dir_for(&managed, true, overrides), managed.join(BUILDS));
+        assert_eq!(
+            builds_dir_for(&standalone, true, |key| (key == BUILDS_DIR_VAR).then(|| "output".into())),
+            standalone.join("output")
+        );
+        let prefs = control.join("launcher-settings.json");
+        std::fs::write(&prefs, r#"{"format":2,"startupProfile":"p-12345678","currentProfile":"p-87654321"}"#).unwrap();
+        assert_eq!(default_profile_for(&managed, true, overrides), profiles.join("p-12345678"));
+        std::fs::write(profiles.join("p-12345678/profile.json"), r#"{"v":1,"game":42}"#).unwrap();
+        assert_eq!(default_profile_for(&managed, true, get), profiles.join("p-87654321"));
+        std::fs::remove_file(profiles.join("p-87654321/profile.json")).unwrap();
+        assert_eq!(default_profile_for(&managed, true, get), profiles.join("default"));
         std::fs::remove_dir_all(local).unwrap();
     }
 
     #[test]
     fn a_portable_launchers_version_reuses_its_sibling_profile() {
-        let dir = crate::scratch("marked-portable-profile");
+        let dir = scratch("marked-portable-profile");
         let container = dir.join("Longshot");
         let version = container.join("data/versions/nightly");
-        std::fs::create_dir_all(&version).unwrap();
+        let profile = container.join("data/profiles/p-12345678");
+        for folder in [&version, &profile] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
         std::fs::write(container.join(".portable"), "").unwrap();
-        assert_eq!(default_profile_with(&version, |_| None), container.join("data/profiles/default"));
+        std::fs::write(profile.join("profile.json"), r#"{"v":1}"#).unwrap();
+        std::fs::write(container.join("data/launcher-settings.json"), r#"{"format":2,"currentProfile":"p-12345678"}"#)
+            .unwrap();
+        assert_eq!(default_profile_with(&version, |_| None), profile);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn uses_the_shared_default_profile_and_preserves_an_existing_portable_profile() {
-        let d = crate::scratch("xdg-profile");
-        let version = d.join("version");
-        let get = |key: &str| (key == "XDG_DATA_HOME").then(|| d.as_os_str().to_owned());
-        assert_eq!(default_profile_with(&version, get), d.join("longshot/profiles/default"));
-        let relative = |k: &str| match k {
-            "XDG_DATA_HOME" => Some("relative".into()),
-            "HOME" => Some(d.as_os_str().to_owned()),
-            _ => None,
-        };
-        assert_eq!(default_profile_with(&version, relative), d.join(".local/share/longshot/profiles/default"));
-        let earlier = version.join("profile/saves/save");
-        std::fs::create_dir_all(&earlier).unwrap();
-        assert_eq!(default_profile_with(&version, get), version.join("profile"));
-        std::fs::remove_dir_all(d).unwrap();
+    fn a_configured_linux_library_uses_its_own_profiles() {
+        let dir = scratch("xdg-profile-location");
+        let control = dir.join("longshot/launcher");
+        let data = dir.join("library on another drive");
+        let version = data.join("versions/nightly");
+        let profile = data.join("profiles/default");
+        for folder in [&control, &version, &profile] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(profile.join("profile.json"), r#"{"v":1}"#).unwrap();
+        std::fs::write(
+            control.join("launcher-settings.json"),
+            serde_json::to_vec(&serde_json::json!({"format":2,"dataFolder":data})).unwrap(),
+        )
+        .unwrap();
+        let get = |key: &str| (key == "XDG_DATA_HOME").then(|| dir.as_os_str().to_owned());
+        assert_eq!(default_profile_with(&version, get), profile);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

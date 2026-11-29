@@ -211,7 +211,13 @@ Started with no arguments in a version folder (a `builds/` or `profile/` beside 
 `longshot-builder play`, with `--profile <id | dir>` first, or as `Longshot.exe` or `Longshot.x86_64` with no builder
 command first, the builder plays:
 
-1. The builder reads `profile.json` from `--profile` when supplied (an id resolved through `launcher-instance.json`, or a folder). On fresh Linux installations the default is `$XDG_DATA_HOME/longshot/profiles/default` (usually `~/.local/share/longshot/profiles/default`). Fresh Windows versions use `%LOCALAPPDATA%\Longshot\data\profiles\default`. A portable launcher's versions share the profile under its data directory. Previously populated per-version profiles stay in place when starting the standalone builder.
+1. The builder reads `profile.json` from `--profile` when supplied (an id resolved through
+   `launcher-instance.json`, or a folder). For a version in the launcher's library, it tries the launcher's
+   start-up profile, last selected profile, and Default in that order. Standalone copies use `profile/`
+   beside `builds/`. Set `LONGSHOT_PROFILE_DIR` or `LONGSHOT_BUILDS_DIR` to change those standalone paths.
+   A relative override starts at the version folder. With `build` and `play`, `--builds-dir <dir>` takes
+   precedence over `LONGSHOT_BUILDS_DIR`. If the builds directory is elsewhere, start the game through the
+   builder so it can locate the executable and pass it the player profile.
 2. **The fast check** (`build_driver::play::check`): the game folder's record keeps a stamp that each build or update
    for a profile writes (`stamp`: the builder's release and sources' hash, or a developer's build's version, size and
    time; the key of the profile's copy (by its canonical path), upscalers and language; the copy's size and time; the

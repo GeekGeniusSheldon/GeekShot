@@ -21,8 +21,11 @@ game's paths are [`host/longshot_profile.h`](../../../host/longshot_profile.h).
 When the profile has no `longshot_env.txt`, the game reads the build's `config/longshot_env.txt`
 (or `longshot_env.txt` at the build root in older layouts). See [switch precedence](switches.md#how-the-game-reads-them).
 
-A launcher names the folders and keeps which one is current in its own settings; the builder's default profile is
-`$XDG_DATA_HOME/longshot/profiles/default` on a fresh Linux installation (usually under `~/.local/share`). Fresh Windows installs use `%LOCALAPPDATA%\Longshot\data\profiles\default`. A marked portable launcher shares `Longshot/data/profiles/default` with its version executables. Standalone versions keep previously populated `profile/` directories. Nothing else of the game's goes in the profile:
+The launcher keeps the start-up and current profile IDs in its settings. When a version in its library
+starts without an explicit profile, the builder tries the start-up profile, the last selected profile, then
+Default. A standalone copy uses `profile/` beside `builds/`. Set `LONGSHOT_PROFILE_DIR` for a different default
+standalone profile, or give `--profile <dir>` for that invocation. Relative paths in the environment override
+start at the version folder. The profile holds the settings and saves above. Other storage stays here:
 
 | What | Where |
 |---|---|

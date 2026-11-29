@@ -4,7 +4,7 @@
 //! start, which builds the game when it must and then runs it (RecompLauncher's DEVELOPERS.md, "Recomp Standards").
 //! RecompLauncher's release zip carries it so.
 //!
-//! - The profile (`--profile <id or dir>`, else the launcher's shared default or an existing version-local profile):
+//! - The profile (`--profile <id or dir>`, else the launcher's chosen profile or a standalone profile):
 //!   its profile.json holds the settings (the copy, the upscalers, the language, the accepted licences, the shaders'
 //!   preparation); the game's saves are its `saves/`. An id (`default`, `p-<8 hex>`) is a launcher's managed profile,
 //!   resolved through `launcher-instance.json` beside this program ([`resolve_profile`]).
@@ -30,6 +30,7 @@ use build_driver::Upscaler;
 use build_driver::folder::Record;
 use build_driver::modhook::{self, PlayRequest};
 pub use build_driver::play::NAMES;
+use build_driver::play::is_profile_id;
 use build_driver::play::{self, Host, Played, Profile, RebuildReason};
 use std::path::{Path, PathBuf};
 
@@ -71,11 +72,12 @@ pub const COMMANDS: [&str; 18] = [
 /// and no builder command first; or no arguments at all in a version folder (a `builds/` or `profile/` beside the
 /// program), by any name. The arguments it plays with.
 pub fn wanted(exe: &Path, args: &[String]) -> Option<Vec<String>> {
-    let version = exe.parent().is_some_and(|d| d.join(play::BUILDS).is_dir() || d.join(play::PROFILE).is_dir());
     match args.first().map(String::as_str) {
         Some("play") => return Some(args[1..].to_vec()),
         Some(a) if a == "--profile" || a.starts_with("--profile=") => return Some(args.to_vec()),
-        None if version => return Some(vec![]),
+        None if exe.parent().is_some_and(|d| play::builds_dir(d).is_dir() || play::default_profile(d).is_dir()) => {
+            return Some(vec![]);
+        }
         _ => {}
     }
     let name = exe.file_name()?.to_string_lossy();
@@ -88,11 +90,12 @@ pub fn wanted(exe: &Path, args: &[String]) -> Option<Vec<String>> {
 struct PlayArgs {
     /// `--profile <id or dir>` overrides the default player profile.
     profile: Option<String>,
+    builds_dir: Option<String>,
     /// The game's arguments: every other one, and all after a `--`.
     rest: Vec<String>,
 }
 
-/// `args` read: `--profile` taken out (before a `--`), the rest the game's.
+/// Read the builder options before a `--`; pass every other argument to the game.
 fn split_args(args: &[String]) -> PlayArgs {
     let mut p = PlayArgs::default();
     let mut it = args.iter();
@@ -108,19 +111,13 @@ fn split_args(args: &[String]) -> PlayArgs {
         };
         if let Some(v) = option("--profile") {
             p.profile = Some(v);
+        } else if let Some(v) = option("--builds-dir") {
+            p.builds_dir = Some(v);
         } else {
             p.rest.push(a.clone());
         }
     }
     p
-}
-
-/// Whether `id` is a launcher's profile id: `default`, or `p-` and 8 lowercase hex digits.
-pub fn is_profile_id(id: &str) -> bool {
-    id == "default"
-        || id.strip_prefix("p-").is_some_and(|suffix| {
-            suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
 }
 
 /// A `--profile` resolved ([`resolve_profile`]).
@@ -687,7 +684,14 @@ pub fn run_with(
     }
     let env = env.as_slice();
     crate::after::set_builder(release, builder);
-    let PlayArgs { profile, rest } = split_args(&args);
+    let PlayArgs { profile, builds_dir, rest } = split_args(&args);
+    if let Some(dir) = builds_dir {
+        if dir.is_empty() {
+            say("--builds-dir needs a directory.", true, true);
+            return FAILED;
+        }
+        build_driver::set_flag(play::BUILDS_DIR_VAR, &dir);
+    }
     let Resolved { dir: profile, managed } = match resolve_profile(exe, profile.as_deref()) {
         Ok(r) => r,
         Err(error) => {
@@ -813,12 +817,19 @@ mod tests {
 
     #[test]
     fn its_own_options_are_taken_and_the_rest_goes_to_the_game() {
-        let play =
-            |profile: Option<&str>, rest: &str| PlayArgs { profile: profile.map(String::from), rest: words(rest) };
+        let play = |profile: Option<&str>, rest: &str| PlayArgs {
+            profile: profile.map(String::from),
+            rest: words(rest),
+            ..PlayArgs::default()
+        };
         assert_eq!(split_args(&words("--profile /p/ann -w")), play(Some("/p/ann"), "-w"));
         assert_eq!(split_args(&words("-w --profile=p-0123abcd")), play(Some("p-0123abcd"), "-w"));
         assert_eq!(split_args(&words("--gamepad 1")), play(None, "--gamepad 1"));
         assert_eq!(split_args(&[]), PlayArgs::default());
+        assert_eq!(
+            split_args(&words("--builds-dir output -- -w")),
+            PlayArgs { builds_dir: Some("output".into()), rest: words("-w"), ..PlayArgs::default() }
+        );
         // (no settings of play's own: the profile's; a --game or --upscaler is the game's)
         assert_eq!(split_args(&words("--game g --upscaler dlss")), play(None, "--game g --upscaler dlss"));
         // (the game's hand-over: its arguments after --, any of them the game's)

@@ -430,9 +430,7 @@ pub fn diagnostics(exe: &Path, args: &[String]) -> i32 {
     let version = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
     let profile = profile.unwrap_or_else(|| build_driver::play::default_profile(&version));
     if folders.is_empty() {
-        folders = std::fs::read_dir(version.join("builds"))
-            .map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect())
-            .unwrap_or_default();
+        folders = game_folders(&version);
     }
     let mut b = crash::diag::Bundle::default();
     for f in &folders {
@@ -458,7 +456,7 @@ pub fn diagnostics(exe: &Path, args: &[String]) -> i32 {
 
 /// Every game folder of the version folder at `version` (`builds/*`), for the records nobody showed.
 pub fn game_folders(version: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(version.join("builds"))
+    std::fs::read_dir(build_driver::play::builds_dir(version))
         .map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect())
         .unwrap_or_default()
 }
