@@ -70,8 +70,8 @@ enum { HOS_OPT_PROMPTS = 46 };
    makes the scene buffer RGBA16F only then, so Native HDR with the row on Vanilla keeps the game's R11G11B10F and the
    temporal upscalers, which take only that scene) */
 enum { HOS_OPT_HDR_TONEMAP = 47 };
-/* (HOS_OPT_FPS_CAP, 53: the Game frame rate cap row, host/nn_vi.c fps_refresh reads it at each present: 0 the console's 60, then
-   90, 120, 144, 165, 240, 6 Uncapped; a change applies in play) */
+/* (HOS_OPT_FPS_CAP, 53: the Game frame rate cap row, host/nn_vi.c fps_refresh reads it at each present:
+   -2: 45, -1: 30, 0: 60, 1–5: 90–240, 6: Uncapped; a change applies in play) */
 enum { HOS_OPT_FPS_CAP = 53 };
 /* Hold-to-toggle's enabled Switch buttons, 1 << HOS_SW_*. Off (zero) by default; the existing option callback. */
 enum { HOS_OPT_HOLD_TOGGLE = 54 };
