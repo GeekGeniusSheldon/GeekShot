@@ -34,6 +34,9 @@ python -I scripts/dev.py ab --env RX_VK_X=0 --scene market  # a switch: set agai
   warms each run up until no frame waits for a pipeline, and checks that both sides ran the same settings.
 - The base is where this checkout left `main`; agents on one PC share it: ask before moving it.
 - A switch: check that unset logs what `main` logs. A switch wired to `HOS_AB` is flipped within each run.
+- **Several changes at once** (several fixes, or a pull request's switches one by one): one `main` build at one commit for
+  all of them, each change off and on in its own build, `main` again at the end for drift, more runs only for what
+  looks like a gain ([several changes](../../../docs/dev/developing.md#several-changes-against-one-baseline)).
 - More runs (`--runs 5`) or longer ones (`--seconds 120`) when the verdict is "within the spread" and the gap matters.
 - Exit status 3 (the sides differed) names what differed: fix the setup, don't `--allow` it away unless the change
   itself adds that row.

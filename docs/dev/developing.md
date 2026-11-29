@@ -500,6 +500,21 @@ What it can't do, by hand: frame pacing on the screen (PresentMon during the sam
 as a pack and compare the two packs). Run each side as `dev.py queue run NAME --mode timing -- <your run>`, with
 the settings pinned (`--options`, the run's profile's `settings.ini`) and each log's `vk: switches set` line read back.
 
+### Several changes against one baseline
+
+When several changes or switches are measured on one PC in the same session, they share one `main`:
+
+- **One `main` build, at one commit**, for every change: base each change on that commit, so one baseline serves them
+  all. No `main` build per change.
+- **A switch is its own A/B**: a change behind a runtime switch runs its own build with the switch off and on; off
+  must log what `main` logs.
+- **One batch**: `main`, then each change once (off and on), then `main` again at the end. The two `main` runs show the
+  PC's drift over the batch: when they differ by more than the gap a change shows, the batch says nothing about it.
+- **More runs only for what looks like a gain**: interleave those with `main`, at least two each, before the number
+  goes in a pull request.
+- **One job at a time on the PC**, builds included: a build beside a timed run spoils it. Changing the shader
+  translation needs a warm-up run of that build first.
+
 ### An A/B within one run
 
 Two runs of one build can differ by a few fps, more than many changes are worth. `HOS_AB` measures both sides of a
