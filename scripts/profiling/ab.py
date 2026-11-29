@@ -1,8 +1,8 @@
 """(longshot) An A/B within one run (HOS_AB, host/hos_ab.c) read from the frame trace: each side's frame times
 (scripts/perf.py ab <frames.csv>... [--boot 2000] [--seed 1] [--json]).
 
-<frames.csv> is the frame trace of a run with HOS_AB and RX_VK_FRAME_TRACE=1 set: logs/longshot_frames.csv in the game folder
-(frames.csv in the profile folder with HOS_PROFILE=1). Its ab_side column gives each frame's side: -1 outside the A/B (none set,
+<frames.csv> is the frame trace of a run with HOS_AB and RX_VK_FRAME_TRACE=1 set: logs/longshot_frames.csv in the game folder,
+diagnostics/logs/longshot_frames.csv in one longshot-builder organized (data/image.bin) (frames.csv in the profile folder with HOS_PROFILE=1). Its ab_side column gives each frame's side: -1 outside the A/B (none set,
 the warm-up), 0 the switch's normal value, 1 the A/B's value, 2 or 3 those sides' frames in a transition (a flip inside the
 frame, or less than 0.3 s before its end). Frames outside the A/B and in transitions are left out.
 

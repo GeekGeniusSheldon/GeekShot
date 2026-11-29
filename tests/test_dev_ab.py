@@ -240,15 +240,24 @@ class Facts(unittest.TestCase):
         self.assertNotIn("upscaler", allowed["options"])
 
     def test_run_only_switches_not_compared(self):
-        """The build's name and the queue's job switches differ from run to run and say nothing of what ran"""
+        """The build's name, the queue's job switches and the control bridge's socket's name differ from run to run and say
+        nothing of what ran; whether the bridge was on does, and so do its other switches"""
         status = {"renderer": "r", "window": None}
         facts = ab.log_facts(LOG)
         runs = {}
-        for k, extra in ((1, {"LONGSHOT_BUILD_NAME": "rt-base", "LONGSHOT_JOB_ID": "7", "LONGSHOT_JOB_MODE": "timing"}),
-                         (2, {"LONGSHOT_BUILD_NAME": "rt-x", "LONGSHOT_JOB_ID": "8", "LONGSHOT_JOBS": "4"})):
+        for k, extra in ((1, {"LONGSHOT_BUILD_NAME": "rt-base", "LONGSHOT_JOB_ID": "7", "LONGSHOT_JOB_MODE": "timing",
+                               "HOS_CONTROL": "longshot-control-1b711fd0be644c0c"}),
+                         (2, {"LONGSHOT_BUILD_NAME": "rt-x", "LONGSHOT_JOB_ID": "8", "LONGSHOT_JOBS": "4",
+                               "HOS_CONTROL": "longshot-control-5d72e30ed2e04850"})):
             runs[("A", k)] = dict(ab.what_ran(status, [], dict(facts, switches=dict(facts["switches"], **extra))), version="v")
         self.assertEqual(ab.differences(runs), [])
         self.assertNotIn("LONGSHOT_BUILD_NAME", runs[("A", 1)]["switches"])
+        self.assertEqual(runs[("A", 1)]["switches"]["HOS_CONTROL"], "on")   # (its name each run is no setting: on or off is)
+        without = {k: v for k, v in runs[("A", 2)]["switches"].items() if k != "HOS_CONTROL"}
+        off = {("A", 1): runs[("A", 1)], ("A", 2): dict(runs[("A", 2)], switches=without)}
+        self.assertEqual(len(ab.differences(off)), 1)   # (a run with the bridge against one without it: review of #2797)
+        mem = {k: dict(r, switches=dict(r["switches"], HOS_CONTROL_MEM="ro" if k[1] == 1 else "rw")) for k, r in runs.items()}
+        self.assertEqual(len(ab.differences(mem)), 1)   # (what the bridge may do is compared)
 
     def test_menu_rows_of_a_switch(self):
         """A compared switch that overrides a menu row (its switches.def row names the options-file key) has that row
@@ -259,6 +268,26 @@ class Facts(unittest.TestCase):
         p = ab.make_plan({}, {"HOS_FPS_MAX": "60"}, False, ab.scene_of("market"), 60, 2, 10, {}, "separate", "", {},
                          {"A": "/rt", "B": "/rt"}, "/runs/x", ["upscaler"])
         self.assertEqual(p["allow"], ["frame_rate_cap", "upscaler"])
+
+    def test_unready_area_rows_not_compared(self):
+        """A per-area row still locked with 'Load an area' does not make runs differ, while unlocked runs still compare
+        against each other and hardware-locked rows (such as upscaler 'Off') still report a difference (#2349)"""
+        status = {"renderer": "r", "window": None}
+        facts = ab.log_facts(LOG)
+        a1 = dict(ab.what_ran(status, [{"key": "sim_turf_density", "text": "Load an area", "fixed": True}], facts), version="v")
+        a2 = dict(ab.what_ran(status, [{"key": "sim_turf_density", "text": "150", "fixed": False}], facts), version="v")
+        b1 = dict(ab.what_ran(status, [{"key": "sim_turf_density", "text": "150", "fixed": False}], facts), version="v")
+        b2 = dict(ab.what_ran(status, [{"key": "sim_turf_density", "text": "200", "fixed": False}], facts), version="v")
+        self.assertEqual(ab.differences({("A", 1): a1, ("A", 2): a2, ("B", 1): b1}), [])
+        self.assertEqual(ab.differences({("A", 1): a2, ("A", 2): a1}), [])
+        diff = ab.differences({("A", 1): a1, ("A", 2): a2, ("B", 1): b2})
+        self.assertEqual(len(diff), 1)
+        self.assertIn("options sim_turf_density", diff[0])
+        u_a = dict(ab.what_ran(status, [{"key": "upscaler", "text": "FSR 3.1", "fixed": False}], facts), version="v")
+        u_b = dict(ab.what_ran(status, [{"key": "upscaler", "text": "Off", "fixed": True}], facts), version="v")
+        u_diff = ab.differences({("A", 1): u_a, ("B", 1): u_b})
+        self.assertEqual(len(u_diff), 1)
+        self.assertIn("options upscaler", u_diff[0])
 
 
 class Timing(unittest.TestCase):
@@ -462,24 +491,145 @@ class CommandPath(unittest.TestCase):
             session.stop.side_effect = stop
             session.log.side_effect = AssertionError("live log read")
             game = mock.Mock()
+            warmed = [False]
             game.status.return_value = {"map": 1, "fresh": True, "event": False, "loading": False}
-            game.must.side_effect = lambda name, **kw: {"options": []} if name == "option_get" else {}
-            rows = [{"at_ns": "0", "ms": "50"}, {"at_ns": "10000000000", "ms": "50"}]
+            def must(name, **kw):
+                if name == "option_get":
+                    self.assertTrue(warmed[0], "option_get read before warm-up settled")
+                    return {"options": []}
+                return {}
+            game.must.side_effect = must
+            # (the third read, after the menu: the first row written after it starts the window, which the last one covers)
+            rows = [{"at_ns": "0", "ms": "50"}, {"at_ns": "1000000000", "ms": "50"}, {"at_ns": "10500000000", "ms": "50"}]
             real_open = open
             real_copyfile = shutil.copyfile
             def guarded_open(path, *args, **kwargs):
                 if os.fspath(path) == log and running[0]:
                     raise AssertionError("live log read")
                 return real_open(path, *args, **kwargs)
+            def on_settled(_rows):
+                warmed[0] = True
+                return True
             with mock.patch.object(longshot_bridge, "start_session", return_value=session), mock.patch.object(drive, "Game", return_value=game), \
-                 mock.patch.object(ab.time, "sleep"), \
-                 mock.patch.object(ab, "read_trace", side_effect=[[rows[0]], [rows[0]], rows]), mock.patch.object(ab, "settled", return_value=True), \
+                 mock.patch.object(ab.time, "sleep"), mock.patch.object(ab.time, "perf_counter_ns", return_value=500000000), \
+                 mock.patch.object(ab, "read_trace", side_effect=[[rows[0]], [rows[0]], rows[:2], rows]), mock.patch.object(ab, "settled", side_effect=on_settled), \
                  mock.patch.object(ab.shutil, "copyfile") as copy, mock.patch("builtins.open", side_effect=guarded_open):
                 copy.side_effect = lambda src, dst: None if src.endswith(ab.TRACE) else real_copyfile(src, dst)
                 result = ab.run_one(p, "A", 1, pinned)
             self.assertNotIn("error", result)
             session.log.assert_not_called()
             self.assertIn("copy and analysis", result["timing"])
+
+    def run_after_the_menu_read(self, reads, boundary_ns):
+        """run_one with the menu read at boundary_ns on the host's clock, and reads(n) the trace's rows at its n-th read
+        after that one: where the measured window started, how many reads there were after the menu's, the run's result"""
+        import longshot_bridge
+        from tours import drive
+        with tempfile.TemporaryDirectory() as d:
+            p = plan()
+            p.update(folder=os.path.join(d, "runs"), warmup=0, seconds=10)
+            p["scene"].update(hour=None, age=None, dest=None)
+            p["sides"]["A"]["runtime"] = os.path.join(d, "rt")
+            os.makedirs(p["folder"])
+            pinned, log = os.path.join(d, "pinned"), os.path.join(d, "log")
+            for path, text in ((pinned, ""), (log, LOG)):
+                with open(path, "w") as f:
+                    f.write(text)
+            session = mock.Mock()
+            session.info.return_value = {"state": "running"}
+            session.stop.return_value = {"exit_code": 0, "log": log}
+            game = mock.Mock()
+            game.status.return_value = {"map": 1, "fresh": True, "event": False, "loading": False}
+            after = [None]   # (the trace's reads since the menu's)
+            def must(name, **kw):
+                if name == "option_get":
+                    after[0] = 0
+                    return {"options": []}
+                return {}
+            game.must.side_effect = must
+            def read_trace(path):
+                if after[0] is None:
+                    return [{"at_ns": "0", "ms": "50"}]
+                after[0] += 1
+                return reads(after[0])
+            starts = []
+            real_window = ab.window
+            def window(rows, start, seconds):
+                starts.append(start)
+                return real_window(rows, start, seconds)
+            with mock.patch.object(longshot_bridge, "start_session", return_value=session), \
+                 mock.patch.object(drive, "Game", return_value=game), mock.patch.object(ab.time, "sleep"), \
+                 mock.patch.object(ab.time, "perf_counter_ns", return_value=boundary_ns), \
+                 mock.patch.object(ab, "read_trace", side_effect=read_trace), mock.patch.object(ab, "settled", return_value=True), \
+                 mock.patch.object(ab, "window", side_effect=window), mock.patch.object(ab.shutil, "copyfile"):
+                result = ab.run_one(p, "A", 1, pinned)
+            return starts, after[0], result
+
+    def test_run_measures_from_after_the_menu_read(self):
+        # (the trace is written every 60 frames, each frame stamped before it is written: a batch of frames from before the
+        # menu's read can come into the file after the read, and the file growing says nothing of when they were. The window
+        # starts at the read, on the trace's own clock, once a frame from after it is in: review of #2797)
+        def row(s):
+            return {"at_ns": str(int(s * 1e9)), "ms": "50"}
+        late = [row(0), row(1), row(4)]   # (frames of 1 s and 4 s, from before the read at 5 s, written after it)
+        batches = [[row(0)], late, late + [row(6), row(14)]]
+        starts, reads, result = self.run_after_the_menu_read(lambda n: batches[min(n, 3) - 1], 5000000000)
+        self.assertNotIn("error", result)
+        self.assertEqual(starts, [5000000000])   # (the read: not the late batch's last frame, 4 s)
+        self.assertGreaterEqual(reads, 3)   # (it waited for the frame from after the read, 6 s)
+
+    def test_run_refuses_a_trace_on_another_clock(self):
+        # (at_ns is the host's clock, which time.perf_counter_ns reads too: a trace far from it would measure nothing, or
+        # the wrong stretch)
+        rows = [{"at_ns": "0", "ms": "50"}, {"at_ns": "10000000000", "ms": "50"}]
+        starts, _, result = self.run_after_the_menu_read(lambda n: rows, 10 ** 15)
+        self.assertIn("clock", result.get("error", ""))
+        self.assertEqual(starts, [])
+
+    def test_run_reads_the_trace_where_the_game_writes_it(self):
+        # (gpu/vk/vk_paths.h log_path: diagnostics/logs/ in a game folder longshot-builder organized, data/image.bin; logs/
+        # in one it did not. Every run of an organized runtime failed "no frame trace" while the trace was there)
+        import longshot_bridge
+        from tours import drive
+        for organized in (True, False):
+            with tempfile.TemporaryDirectory() as d:
+                p = plan()
+                p.update(folder=os.path.join(d, "runs"), warmup=0, seconds=10)
+                p["scene"].update(hour=None, age=None, dest=None)
+                rt = os.path.join(d, "rt")
+                p["sides"]["A"]["runtime"] = rt
+                if organized:
+                    os.makedirs(os.path.join(rt, "data"))
+                    with open(os.path.join(rt, "data", "image.bin"), "w") as f:
+                        f.write("image")
+                os.makedirs(p["folder"])
+                pinned = os.path.join(d, "pinned")
+                with open(pinned, "w") as f:
+                    f.write("")
+                session = mock.Mock()
+                session.info.return_value = {"state": "running"}
+                log = os.path.join(d, "log")
+                with open(log, "w") as f:
+                    f.write(LOG)
+                session.stop.return_value = {"exit_code": 0, "log": log}
+                game = mock.Mock()
+                game.status.return_value = {"map": 1, "fresh": True, "event": False, "loading": False}
+                game.must.side_effect = lambda name, **kw: {"options": []} if name == "option_get" else {}
+                rows = [{"at_ns": "0", "ms": "50"}, {"at_ns": "10000000000", "ms": "50"}]
+                read = []
+                def read_trace(path):
+                    read.append(os.path.normpath(path))
+                    return [rows[0]] if len(read) < 3 else rows
+                with mock.patch.object(longshot_bridge, "start_session", return_value=session), \
+                     mock.patch.object(drive, "Game", return_value=game), mock.patch.object(ab.time, "sleep"), \
+                     mock.patch.object(ab.time, "perf_counter_ns", return_value=500000000), \
+                     mock.patch.object(ab, "read_trace", side_effect=read_trace), mock.patch.object(ab, "settled", return_value=True), \
+                     mock.patch.object(ab.shutil, "copyfile"):
+                    ab.run_one(p, "A", 1, pinned)
+                want = os.path.normpath(os.path.join(rt, "diagnostics", "logs", "longshot_frames.csv") if organized else
+                                        os.path.join(rt, "logs", "longshot_frames.csv"))
+                self.assertTrue(read, "the trace was never read")
+                self.assertEqual(set(read), {want}, "organized" if organized else "not organized")
 
 
 class Files(unittest.TestCase):

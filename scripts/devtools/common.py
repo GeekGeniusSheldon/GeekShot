@@ -194,6 +194,20 @@ def ensure_dir(d):
         os.makedirs(d, exist_ok=True)
 
 
+def organized_game(game):
+    """Whether game is a folder longshot-builder organized (its data/image.bin): its logs and traces are then in
+    diagnostics/logs/ and its crash records in diagnostics/bug-reports/ (gpu/vk/vk_paths.h organized_game and log_path,
+    game/game_layout.c); a folder it did not organize keeps them in logs/ and bug-reports/"""
+    return os.path.isfile(os.path.join(game, "data", "image.bin"))
+
+
+def game_diagnostics(game, rel):
+    """<game>/<rel> where the game writes rel ("logs", "bug-reports", or a path under them): under diagnostics/ in a folder
+    longshot-builder organized"""
+    parts = rel.split("/")
+    return os.path.join(game, "diagnostics", *parts) if organized_game(game) else os.path.join(game, *parts)
+
+
 def ago(sec):
     sec = int(sec)
     return "%d s" % sec if sec < 120 else "%d min" % (sec // 60) if sec < 7200 else "%.1f h" % (sec / 3600)

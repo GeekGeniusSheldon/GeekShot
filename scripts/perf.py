@@ -67,7 +67,8 @@ def parser():
     s.add_argument("--top", type=int, default=20)
 
     s = add("ab", ab, "an A/B within one run (HOS_AB), from its frame traces", maps=False)
-    s.add_argument("frames", nargs="+", help="frame traces (logs/longshot_frames.csv) of runs with HOS_AB")
+    s.add_argument("frames", nargs="+", help="frame traces (logs/longshot_frames.csv, diagnostics/logs/ in an organized game folder) "
+                                                 "of runs with HOS_AB")
     s.add_argument("--boot", type=int, default=2000, help="bootstrap resamples (default 2000)")
     s.add_argument("--seed", type=int, default=1, help="the bootstrap's seed, for the same interval each time (default 1)")
     s.add_argument("--json", action="store_true", help="the numbers as JSON")

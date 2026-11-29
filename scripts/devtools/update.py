@@ -77,6 +77,7 @@ PICKER = ["-c", "user.name=dev.py update", "-c", "user.email=dev-update@localhos
 LOG_PARTS = (("logs", 12, 64), ("bug-reports", 40, 8), ("longshot_env.txt", 1, 1), ("longshot_options.ini", 1, 1),
              ("language.txt", 1, 1), ("exefs_patches.txt", 1, 1), ("cache/longshot_driver_env.txt", 1, 1), (MARK, 1, 1),
              (PICKS, 1, 1), (OPEN, 1, 1))
+DIAGNOSTICS = ("logs", "bug-reports")   # (LOG_PARTS' folders a folder longshot-builder organized keeps in diagnostics/)
 NEVER_SHARED = ("local-only",)   # (bug-reports/local-only: HOS_CRASH_MINIDUMP's minidumps hold game and private data)
 
 
@@ -386,15 +387,21 @@ def gather_logs(game, out_dir=None):
     taken = []
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for rel, newest, max_mb in LOG_PARTS:
-            p = os.path.join(game, *rel.split("/"))
+            # (the logs and crash records: in diagnostics/ in a folder longshot-builder organized, and the older ones a
+            # folder built flat before it was organized still keeps at the top: each place with its own limits)
+            places = [os.path.join(game, *rel.split("/"))]
+            if rel in DIAGNOSTICS and common.organized_game(game):
+                places.append(common.game_diagnostics(game, rel))
             files = []
-            if os.path.isfile(p):
-                files = [p]
-            elif os.path.isdir(p):
-                for d, subs, names in os.walk(p):
-                    subs[:] = [s for s in subs if s not in NEVER_SHARED and not s.startswith("profile-")]
-                    files += [os.path.join(d, n) for n in names]
-                files = sorted(files, key=os.path.getmtime, reverse=True)[:newest]
+            for p in places:
+                if os.path.isfile(p):
+                    files.append(p)
+                elif os.path.isdir(p):
+                    found = []
+                    for d, subs, names in os.walk(p):
+                        subs[:] = [s for s in subs if s not in NEVER_SHARED and not s.startswith("profile-")]
+                        found += [os.path.join(d, n) for n in names]
+                    files += sorted(found, key=os.path.getmtime, reverse=True)[:newest]
             for f in files:
                 if os.path.getsize(f) <= max_mb << 20:
                     arc = os.path.join("game", os.path.relpath(f, game))
