@@ -39,6 +39,7 @@
 
 #include "vk_texture.h"
 #include "vk_new.h"
+#include "cube_compat.h"
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
@@ -3131,8 +3132,18 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                      (int)x.format, (int)r);
         }
     }
-    if (x.type == VK_IMAGE_TYPE_2D && x.layers >= 6 && x.width == x.height && x.samples == VK_SAMPLE_COUNT_1_BIT)
-        flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, x.cube = true;
+    {   // (cube_compat.h: dev.policy.bc_array_no_cube, AMD's Windows driver on GCN: an ordinary BC array whose layers are not a multiple of 6 is no stack of cubes, and it sampled one wrong with the bit)
+        const bool could_be_cube = x.type == VK_IMAGE_TYPE_2D && x.layers >= 6 && x.width == x.height &&
+                                   x.samples == VK_SAMPLE_COUNT_1_BIT;
+        if (cube_compat::compatible(could_be_cube, dev.policy.bc_array_no_cube, d.target == NVN_TEXTURE_TARGET_2D_ARRAY, is_bc(x.format), x.layers)) {
+            flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, x.cube = true;
+        } else if (could_be_cube) {
+            static std::atomic<unsigned> logged{0};
+            if (logged++ < 8)
+                logf("vk: texture %#llx %ux%u x%u (format %d) made without cube compatibility (a BC array, not a cube)",
+                     (unsigned long long)t->gpu, x.width, x.height, x.layers, (int)x.format);
+        }
+    }
     if (x.type == VK_IMAGE_TYPE_3D) {
         flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
         if (dev.view_2d_of_3d) flags |= VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT;
@@ -4198,7 +4209,15 @@ VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkIm
         layer0 = 0, nlayers = 1;
         break;
     case VK_IMAGE_VIEW_TYPE_CUBE: case VK_IMAGE_VIEW_TYPE_CUBE_ARRAY:
-        if (!tex->cube) return VK_NULL_HANDLE;
+        if (!tex->cube) {
+            if (dev.policy.bc_array_no_cube && tex->layers >= 6) {   // (a draw asking for a cube of an image made without the bit, as a BC array: no view)
+                static std::atomic<unsigned> logged{0};
+                if (logged++ < 8)
+                    logf("vk: cube view of texture %#llx (%u layers) refused: made without cube compatibility",
+                         (unsigned long long)tex->gpu, tex->layers);
+            }
+            return VK_NULL_HANDLE;
+        }
         if (type == VK_IMAGE_VIEW_TYPE_CUBE) nlayers = 6;
         else nlayers = std::max(6u, nlayers / 6 * 6);
         if (layer0 + nlayers > tex->layers) return VK_NULL_HANDLE;

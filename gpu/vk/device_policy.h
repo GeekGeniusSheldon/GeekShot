@@ -380,7 +380,7 @@ inline bool queue_priority_refused(VkResult made) {
 enum class Sw : unsigned {
     astc_on_cpu, batch_submits, compute_builds_serial, pcache_fetch_lock, split_before_draw, ub_snapshot, split_ub_flush,
     occ_copy, mirrors, fsr4_tune, position_invariant, equal_depth_bias, cap_spare_max, staging_keep, workers, acquire_ahead,
-    mesh_fallback_strict_fmul, bc_copy_per_layer,
+    mesh_fallback_strict_fmul, bc_copy_per_layer, a2c_in_pipeline,
     replay_queue_priority,
     fetch_bounds, nan_bits, gather_offset,   // (device_policy_fixes_env's three)
     count
@@ -430,6 +430,18 @@ struct DevicePolicy {
     // AMD Windows generations (RDNA 1, RDNA 3, GCN) cannot regress #2006. RX_VK_BC_COPY_PER_LAYER. Read
     // (vk_texture.cpp bc_encode_into)
     bool bc_copy_per_layer = false;
+    // AMD's Windows driver on GCN (Polaris, Vega): alpha-to-coverage is kept in the graphics pipeline, not set as dynamic
+    // state (VK_EXT_extended_dynamic_state3), which that driver applies even when the state says off: coloured specks on
+    // foliage and hair (Longshot issues 717 and 2520, an RX 580 2048SP on 0x800117; NX2navi issue 67). Held on in the run that
+    // restored the foliage (the graphics pipeline library, RX_VK_GPL, needs the dynamic state and is off by default).
+    // RX_VK_A2C_IN_PIPELINE. Read (vk_main.cpp create_device, which then leaves dev.eds3_a2c off)
+    bool a2c_in_pipeline = false;
+    // AMD's Windows driver on GCN: a BC-compressed ordinary 2D array whose layer count is not a multiple of 6 is made
+    // without VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT. With it that driver sampled such arrays wrong (the speckles and the missing
+    // Kakariko canopy, issue 2520: three 128 x 128 arrays of 88 layers). A cube view of one is then refused (and logged), which
+    // no draw seen asks for; every other driver keeps the bit, as nothing is wrong there. No switch. Read (vk_texture.cpp,
+    // where the image is made, through cube_compat.h)
+    bool bc_array_no_cube = false;
     // AMD's and Intel's drivers and the mobile ones Eden runs on: gathers nudged by 1/512 of a texel, so that the four
     // texels a gather picks match Maxwell's at texel edges (emit_spirv_image.cpp ImageGatherSubpixelOffset, Eden's, which
     // Hookshot had never turned on). Eden and Lichii turn it on for these drivers: shadow edges drawn as dashed lines
@@ -732,6 +744,8 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.nan_bits = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
     p.mesh_fallback_strict_fmul = p.nan_bits;
     p.bc_copy_per_layer = f.amd_win();
+    p.a2c_in_pipeline = f.amd_win() && f.arch() == GpuArch::AmdGcn;
+    p.bc_array_no_cube = p.a2c_in_pipeline;
     switch (f.driver_id) {
     case VK_DRIVER_ID_AMD_PROPRIETARY:
     case VK_DRIVER_ID_AMD_OPEN_SOURCE:
@@ -908,6 +922,7 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
         else
             note("RX_VK_QUEUE_PRIORITY", e, " ignored (not low, medium, high, realtime or off)");
     }
+    flag(Sw::a2c_in_pipeline, "RX_VK_A2C_IN_PIPELINE", p.a2c_in_pipeline);
     {   // (off only: the tuning rewrites AMD's shaders for AMD's GPUs, and a value that says on leaves the default)
         const char* e = nullptr;
         if (word("RX_VK_FSR4_TUNE", e) == 0) p.fsr4_tune = false, mark(Sw::fsr4_tune, "RX_VK_FSR4_TUNE", e);
@@ -1006,6 +1021,8 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("nan_bits", p.nan_bits, p.set(Sw::nan_bits));
         l.flag("mesh_fallback_strict_fmul", p.mesh_fallback_strict_fmul, p.set(Sw::mesh_fallback_strict_fmul), "0x800161");
         l.flag("bc_copy_per_layer", p.bc_copy_per_layer, p.set(Sw::bc_copy_per_layer), "0x800161");
+        l.flag("a2c_in_pipeline", p.a2c_in_pipeline, p.set(Sw::a2c_in_pipeline), "0x800117");
+        l.flag("bc_array_no_cube", p.bc_array_no_cube);
         l.flag("gather_offset", p.gather_offset, p.set(Sw::gather_offset));
         l.flag("frag_shuffle_fallback", p.frag_shuffle_fallback);
         l.flag("position_invariant", p.position_invariant, p.set(Sw::position_invariant));
