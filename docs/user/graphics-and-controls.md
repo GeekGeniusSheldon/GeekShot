@@ -151,7 +151,7 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Text speed | Normal, 2x, 4x, Instant | Normal |
 | | Text size | Original, 110%, 125%, 150%, 175% (dialogue, Navi and signs) | Original |
 | | Skip title screen | Off, On (after a restart) | Off |
-| | Game language | The game's 16 languages, each by its own name (after a restart) | `language.txt`'s, else English (US) |
+| | Game language | The game's 16 languages, each by its own name (after a restart) | The language your version was built in, else English (US) |
 | | Menu language | Auto (the game's language), or English, Português (Brasil), Español (Latinoamérica), Español (España), Français, Deutsch, Italiano, Nederlands, Polski, Русский, 日本語, 한국어, 简体中文, 繁體中文 | Auto |
 | | Discord status | Off, On ("Playing Longshot" and the time played in your Discord status, while Discord runs on this PC) | On |
 | | Skip opening | Off, On (skips the new-game opening: the story movie and Navi waking Link; later cutscenes and the title screen stay) | Off |
@@ -316,7 +316,9 @@ takes one away; a bottle with something in it stays.
   title screen, its file list and its Yes, each as soon as the game waits there; the game itself loads the save. Where
   the game does not tell its screens (another version of it, or none told by 45 s), it presses A every couple of
   seconds instead. With no save yet the title screen stays, so a new game can start. It waits while this menu is open.
-- **Game language** writes `language.txt` in the game folder, read at the next start. **Menu language** is this
+- **Game language** is saved with your other settings (`game_language=` in your profile's), read at the next start. An
+  update keeps it, and so does a new version for that profile; the launcher's Game language on the Profiles page sets
+  the same one. Until you choose one, the game is in the language its build was made in. **Menu language** is this
   menu's: its translations are machine-made, and corrections are welcome.
 - **Bug report** saves what a report needs in a new folder ([what is in it](reporting-and-contributing.md#report-a-bug)).
 - **Speaker layout:** Auto is 5.1 when the output device has 5.1 speakers, else stereo. Mono puts both channels in both

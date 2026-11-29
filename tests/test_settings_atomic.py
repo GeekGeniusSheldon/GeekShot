@@ -30,7 +30,6 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 from array import array
@@ -237,10 +236,17 @@ def sources():
     need("MOVEFILE_WRITE_THROUGH" in header and "fsync(fd)" in header, "the helper moves with MOVEFILE_WRITE_THROUGH and flushes the folder on POSIX")
     sites = {
         "host/nn_hid.c": ("static void mouse_sens_save(void) {", "hos_atomic_write("),
-        "host/nn_applet.c": ("static const char *desired_language(void) {", "hos_atomic_write("),
         "host/hos_main.c": ("static int copy_tree(const char *from, const char *to) {", "hos_atomic_copy_file("),
-        "gpu/vk/vk_menu_i18n.cpp": ("bool set_game_language(int index) {", "hos_atomic_write("),
+        # (a leftover language.txt's language into the settings, whole: host/options_path.c)
+        "host/options_path.c": ("void hos_language_move(void) {", "hos_atomic_write("),
     }
+    # (the game writes no language.txt now: desired_language only reads one a build from before left)
+    need(not re.search(r'fopen\([^;]*"w[b+]?"\)|hos_atomic_write\(', body(text("host/nn_applet.c"), "static const char *desired_language(void) {")),
+         "host/nn_applet.c: desired_language writes no file")
+    # (the Game language row's choice: the settings' game_language=, written by the settings' own save, not into language.txt)
+    i18n = text("gpu/vk/vk_menu_i18n.cpp")
+    need(not re.search(r'fopen\([^;]*"w[b+]?"\)', body(i18n, "bool set_game_language(int index) {")),
+         "gpu/vk/vk_menu_i18n.cpp: set_game_language writes no file in place")
     for rel, (marker, call) in sites.items():
         src = text(rel)
         need("hos_atomic_file.h" in src, rel + " includes the helper")

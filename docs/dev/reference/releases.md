@@ -67,7 +67,7 @@ candidate tag (`vX.Y.Z-rc.N`) is on no channel.
 
 The public surface is the command line of `longshot-builder`, `longshot-builder --output json`'s events and
 error codes ([builder events](build-events.md)), the `RX_` and `HOS_` switches, `longshot_options.ini`,
-`longshot_env.txt`, the files a build writes into a game folder (`language.txt`, `longshot_version.txt`,
+`longshot_env.txt`, the files a build writes into a game folder (`longshot_version.txt`,
 `longshot_build.json`, `longshot_romfs.idx`), the version folder's layout (`builds/`, `cache/`, `profile/`), the keys of
 `profile.json` the builder reads (`game`, `upscalers`), the game's channel to its builder (`LONGSHOT_BUILDER_CHANNEL`), saves, the release files' names, the manifest's format, `SHA256SUMS` and the format of
 `longshot_log.txt`. C sources and internal headers are not an API.

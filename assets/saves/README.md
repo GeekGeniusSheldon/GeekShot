@@ -13,7 +13,7 @@ files" in [CONTRIBUTING.md](../../CONTRIBUTING.md#the-rule-with-no-exceptions), 
   no player name.
 - **Only these files:** `progress.sav` and `caption.sav` of one slot per save. No `account.sav` or `option.sav`, shared
   or not: the game makes both itself when it loads a slot found alone, and a shipped one could carry a player's
-  settings. `longshot_options.ini`, `longshot_env.txt`, `language.txt` and everything else in `user/` stay banned.
+  settings. `longshot_options.ini`, `longshot_env.txt`, `language.txt` (an old game folder's) and everything else in `user/` stay banned.
 - **Checked:** `python -I scripts/longshot_saves.py check-repo-saves` passes (the layout, no links, no other file and no
   `account.sav`, `option.sav` or `_profile/` anywhere, the sizes, every picture grey, every date reset, a README for each
   save).

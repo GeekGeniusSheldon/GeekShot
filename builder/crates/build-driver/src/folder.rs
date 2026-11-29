@@ -634,7 +634,129 @@ pub fn folder_language(out: &Path) -> Option<&'static str> {
         .find_map(|l| LANGUAGES.iter().map(|x| x.0).find(|c| *c == l))
 }
 
-/// `language.txt`: the code the game reads (host/nn_applet.c writes the same text).
+/// The settings' key the player's choice of language is kept in (host/nn_applet.c reads it over language.txt).
+pub const GAME_LANGUAGE_KEY: &str = "game_language";
+
+/// The feature (game/features.txt, the build record's `features`) of a game that keeps the player's language in the settings
+/// (game_language=): its menu never writes language.txt, which is then the build's alone.
+pub const GAME_LANGUAGE_FEATURE: &str = "game_language";
+
+/// The language the menu of a game from before game_language= may have chosen: game folder `out`'s language.txt, as the
+/// folder is before a build changes it (read before the install, which can move a flat folder's language.txt out of
+/// reach: config/ is looked in once data/image.bin is there). None when the folder's record says its game keeps the
+/// choice in the settings ([`GAME_LANGUAGE_FEATURE`]): its language.txt is the build's, never a choice. None too unless
+/// language.txt was written after the folder's record: a build writes the record after language.txt (its install's note
+/// and its finish), and nothing but a build writes the record, so one no newer is the build's own language, which the
+/// player never chose, and one newer the game's menu wrote. A folder with no record has nothing to tell them apart by.
+pub fn menu_language(out: &Path) -> Option<&'static str> {
+    if Record::read(out).is_ok_and(|r| r.features.iter().any(|f| f == GAME_LANGUAGE_FEATURE)) {
+        return None;
+    }
+    let written = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let record = RECORD_FILES.iter().find_map(|n| written(&out.join(n)))?;
+    let txt = written(&build_core::game_layout::config(out).join("language.txt"))?;
+    // (the same time is the build's: it writes language.txt and its record milliseconds apart, the same tick on a coarse
+    // clock (FAT's is two seconds), while the menu's choice comes after the game has started and the row was left)
+    if txt <= record {
+        return None;
+    }
+    folder_language(out)
+}
+
+/// Before a build writes its language into a game folder whose game, from before game_language=, kept the player's choice
+/// of language in language.txt alone (`old`: [`menu_language`], read before the build changed the folder): the choice is
+/// put in the profile's settings.ini as its game_language=, which the game reads over language.txt, so the update keeps it.
+/// Whatever language the build asks for, the same one too: only the first build by a game that has game_language= can do
+/// this (a later one's folder has the feature in its record), and the next may ask for another one. Not when the file has a
+/// game_language= already (the player's choice since) or cannot be read. A profile with no settings.ini gets one with that
+/// line alone: the game still copies a game folder's settings into it once (host/options_path.c). Whether it was put there.
+pub fn keep_chosen_language(old: Option<&str>, profile: &Path) -> Result<bool> {
+    let Some(chosen) = old else {
+        return Ok(false);
+    };
+    Ok(put_language(&profile.join(launcher_profile::SETTINGS), chosen)? == Placed::Put)
+}
+
+/// The settings file the game reads in game folder `out` when it plays no profile (host/options_path.c):
+/// `config/settings.ini`, or a flat folder's `longshot_options.ini`. (Not [`options_path`]: `config/build.ini` holds
+/// only the builder's own Compile shaders choice.)
+pub fn settings_path(out: &Path) -> PathBuf {
+    if build_core::game_layout::organized(out) {
+        out.join("config/settings.ini")
+    } else {
+        out.join("longshot_options.ini")
+    }
+}
+
+/// What [`put_language`] did with a settings file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed {
+    /// The language was put there as its game_language=.
+    Put,
+    /// It has a game_language= of its own (the player's choice): left as it is.
+    Kept,
+    /// It is there but could not be read: left alone, and nothing is known of a choice in it.
+    Unreadable,
+}
+
+/// `code` put in the settings file `settings` as its `game_language=` when it has none (a file made with that line alone
+/// when there is none; one that cannot be read left alone). The game reads it at its start (host/nn_applet.c), and a
+/// choice in it, the Insert menu's or the launcher's, is never written over.
+pub fn put_language(settings: &Path, code: &str) -> Result<Placed> {
+    let chosen = code;
+    let text = match std::fs::read_to_string(settings) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return Ok(Placed::Unreadable),
+    };
+    if text.lines().any(|l| l.split('=').next().map(str::trim) == Some(GAME_LANGUAGE_KEY)) {
+        return Ok(Placed::Kept);
+    }
+    let mut kept = text;
+    if !kept.is_empty() && !kept.ends_with('\n') {
+        kept.push('\n');
+    }
+    kept.push_str(&format!("{GAME_LANGUAGE_KEY}={chosen}\n"));
+    fsx::write_atomic(settings, kept.as_bytes())?;
+    Ok(Placed::Put)
+}
+
+/// The end of a build's language in game folder `out`: `code` put in `settings` ([`put_language`]), then the language.txt a
+/// build from before left removed, unless the settings could not be read. Then nothing says the old choice is kept, and
+/// language.txt stays for the game, which moves it into the settings at its start (host/nn_applet.c), so the player's only
+/// copy of it is never deleted: where that game reads it, `config/` in a folder this build organized (a flat folder's was at
+/// its root). What was done, and the names removed.
+pub fn settle_language(out: &Path, settings: &Path, code: &str) -> Result<(Placed, Vec<&'static str>)> {
+    let placed = put_language(settings, code)?;
+    if placed != Placed::Unreadable {
+        return Ok((placed, remove_language_txt(out)?));
+    }
+    let (root, config) = (out.join("language.txt"), out.join("config/language.txt"));
+    if build_core::game_layout::organized(out) && root.is_file() && !config.exists() {
+        use build_core::IoContext;
+        std::fs::create_dir_all(out.join("config")).at(&out.join("config"))?;
+        std::fs::rename(&root, &config).at(&config)?;
+    }
+    Ok((placed, Vec::new()))
+}
+
+/// The language.txt a build from before left in game folder `out` (at its root, a flat folder's, or in `config/`) removed:
+/// no build writes one now (the maintainer's call), and the game reads the settings' game_language= over it. The names
+/// removed.
+pub fn remove_language_txt(out: &Path) -> Result<Vec<&'static str>> {
+    let mut gone = Vec::new();
+    for rel in ["language.txt", "config/language.txt"] {
+        let path = out.join(rel);
+        if path.is_file() {
+            fsx::remove_file(&path)?;
+            gone.push(rel);
+        }
+    }
+    Ok(gone)
+}
+
+/// `language.txt` as builds from before wrote it, and their game's menu again (no build writes it now: the tests make a
+/// leftover one with it).
 pub fn language_text(code: &str) -> String {
     let mut s = String::from(
         "# The game's language. Change the line below to one of the codes listed here, save, and start the game \
@@ -1158,6 +1280,107 @@ mod tests {
         let again = std::fs::read_to_string(d.join(RECORD_FILE)).unwrap();
         assert!(!again.contains("accepted") && !again.contains("\"id\""), "written again without them: {again}");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_language_txt_stays_when_the_settings_cannot_be_read() {
+        // (an older game's choice in language.txt alone, and settings the build cannot read: the file is the only copy of
+        // the choice, so it stays for the game to move at its start; readable settings get the line and it goes)
+        let d = scratch("settle-language");
+        let out = d.join("game");
+        std::fs::create_dir_all(&out).unwrap();
+        let txt = out.join("language.txt");
+        std::fs::write(&txt, language_text("zh-Hans")).unwrap();
+        let unreadable = d.join("unreadable.ini");
+        std::fs::create_dir_all(&unreadable).unwrap(); // (a folder where the file should be: it cannot be read as one)
+        let (placed, gone) = settle_language(&out, &unreadable, "zh-Hans").unwrap();
+        assert_eq!((placed, gone.len()), (Placed::Unreadable, 0));
+        assert!(txt.is_file(), "the only copy of the choice kept");
+        let settings = d.join("settings.ini");
+        std::fs::write(&settings, "fps=60\n").unwrap();
+        let (placed, gone) = settle_language(&out, &settings, "zh-Hans").unwrap();
+        assert_eq!((placed, gone), (Placed::Put, vec!["language.txt"]));
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "fps=60\ngame_language=zh-Hans\n");
+        assert!(!txt.exists());
+        // (a flat folder from before, organized by this build: the kept file moves where the organized game reads it)
+        let flat = d.join("flat");
+        std::fs::create_dir_all(flat.join("data")).unwrap();
+        std::fs::write(flat.join("data/image.bin"), b"image").unwrap();
+        std::fs::write(flat.join("language.txt"), language_text("ja")).unwrap();
+        let (placed, gone) = settle_language(&flat, &unreadable, "en-US").unwrap();
+        assert_eq!((placed, gone.len()), (Placed::Unreadable, 0));
+        assert!(!flat.join("language.txt").exists());
+        assert_eq!(folder_language(&flat), Some("ja"), "config/language.txt, where the organized game reads it");
+        // (a choice in the settings: kept, and the leftover goes all the same)
+        std::fs::write(&txt, language_text("fr")).unwrap();
+        let (placed, gone) = settle_language(&out, &settings, "fr").unwrap();
+        assert_eq!((placed, gone), (Placed::Kept, vec!["language.txt"]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_update_keeps_the_language_chosen_in_the_game() {
+        // (a folder whose language.txt the game's menu set to zh-Hans; the update is asked for en-US, the launcher's)
+        let d = scratch("chosen-language");
+        let out = d.join("game");
+        let profile = d.join("profile");
+        std::fs::create_dir_all(build_core::game_layout::config(&out)).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        let txt = build_core::game_layout::config(&out).join("language.txt");
+        std::fs::write(&txt, language_text("zh-Hans")).unwrap();
+        let settings = profile.join(launcher_profile::SETTINGS);
+        // (an older game's folder, its record without the game_language feature, written by the build after its language.txt:
+        // the build's own language, the player chose none: nothing to keep)
+        Record::new("v0", &GameSource::Nup("/g/x.nup".into()), &[]).write(&out).unwrap();
+        written_after(&out.join(RECORD_FILE), &txt);
+        assert_eq!(menu_language(&out), None, "the build's own language.txt");
+        // (the same time, as a coarse clock gives the build's two writes: the build's)
+        let t = std::fs::metadata(out.join(RECORD_FILE)).unwrap().modified().unwrap();
+        std::fs::File::options().write(true).open(&txt).unwrap().set_modified(t).unwrap();
+        assert_eq!(menu_language(&out), None, "language.txt and the record at the same time: the build's");
+        // (no record: nothing says when the build wrote it)
+        let bare = d.join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(bare.join("language.txt"), language_text("fr")).unwrap();
+        assert_eq!(menu_language(&bare), None, "no record");
+        // (language.txt written since the build: the game's menu wrote it)
+        written_after(&txt, &out.join(RECORD_FILE));
+        let old = menu_language(&out);
+        assert_eq!(old, Some("zh-Hans"));
+        // (no settings in the profile yet: a file with the line alone, which the game still copies a game folder's into once)
+        assert!(keep_chosen_language(old, &profile).unwrap());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "game_language=zh-Hans\n");
+        // (kept whatever this build asks for, the same language too: the next build, whose folder has the feature, may ask
+        // for another one, and this is the one time the choice can be kept)
+        std::fs::write(&settings, "fps=60").unwrap();
+        assert!(keep_chosen_language(old, &profile).unwrap());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "fps=60\ngame_language=zh-Hans\n");
+        // (a choice in the settings already, the player's since: kept as it is)
+        std::fs::write(&settings, "game_language=ja\nfps=60\n").unwrap();
+        assert!(!keep_chosen_language(old, &profile).unwrap());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "game_language=ja\nfps=60\n");
+        // (a folder a game with game_language= was built into: its language.txt is the build's, never a menu's choice)
+        let mut r = Record::new("v1", &GameSource::Nup("/g/x.nup".into()), &[]);
+        r.features = vec![GAME_LANGUAGE_FEATURE.to_string()];
+        r.write(&out).unwrap();
+        assert_eq!(menu_language(&out), None);
+        std::fs::remove_file(&settings).unwrap();
+        assert!(!keep_chosen_language(menu_language(&out), &profile).unwrap());
+        assert!(!settings.exists());
+        // (a flat folder from before the organized layout: its language.txt at the root, read before the install moves it)
+        let flat = d.join("flat");
+        std::fs::create_dir_all(&flat).unwrap();
+        std::fs::write(flat.join("language.txt"), language_text("fr")).unwrap();
+        Record::new("v0", &GameSource::Nup("/g/x.nup".into()), &[]).write(&flat).unwrap();
+        written_after(&flat.join("language.txt"), &flat.join(RECORD_FILE));
+        assert_eq!(menu_language(&flat), Some("fr"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// `path`'s modified time set two seconds after `other`'s (a file system's clock is coarse: FAT's is two seconds)
+    fn written_after(path: &Path, other: &Path) {
+        let t = std::fs::metadata(other).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
     }
 
     #[test]

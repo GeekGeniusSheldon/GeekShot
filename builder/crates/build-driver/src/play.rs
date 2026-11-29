@@ -245,8 +245,9 @@ impl Profile {
         self.game.as_ref().map(|g| dir.join(g))
     }
 
-    /// The key of what of the profile decides the build (the copy as resolved, the upscalers, the language; never a
-    /// key it does not know), for profile folder `dir`. The copy's path is its canonical one: the same profile reached
+    /// The key of what of the profile decides the build (the copy as resolved, the upscalers; never a key it does not
+    /// know, nor the language: the settings' game_language=, which the game reads at its start, so a change needs no
+    /// build), for profile folder `dir`. The copy's path is its canonical one: the same profile reached
     /// by another path (a relative `--profile`, a symbolic link, a launcher's id against its folder) is the same key,
     /// not a rebuild.
     pub fn key(&self, dir: &Path) -> String {
@@ -255,9 +256,6 @@ impl Profile {
         ups.sort();
         let mut k = build_core::key::Key::new();
         k.text("game", &game.to_string_lossy()).text("upscalers", &ups.join(","));
-        if let Some(l) = &self.language {
-            k.text("language", l);
-        }
         k.hex()
     }
 }
@@ -1132,7 +1130,10 @@ mod tests {
         off.write(&prof).unwrap();
         let back = Profile::read(&prof).unwrap().unwrap();
         assert_eq!((back.language.as_deref(), back.prepare_shaders), (Some("fr"), false));
-        assert_ne!(back.key(&prof), p.key(&prof), "the language decides the build");
+        // (the language is the settings' game_language=, which the game reads at its start: a change needs no build)
+        let mut lang = p.clone();
+        lang.language = Some("fr".into());
+        assert_eq!(lang.key(&prof), p.key(&prof), "the language does not decide the build");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

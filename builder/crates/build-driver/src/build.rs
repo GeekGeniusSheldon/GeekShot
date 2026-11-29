@@ -105,8 +105,9 @@ fn disk_warnings(st: &Stages, p: &Places, r: &Reporter) {
     }
 }
 
-/// The language this build writes: an update keeps the folder's (the player may have changed it there); else the one
-/// asked for; else the folder's; else the system's; else English (US).
+/// The language of this build, which it puts in the settings when they hold none: an update keeps the folder's leftover
+/// language.txt's (the player may have changed it there); else the one asked for; else the folder's; else the system's;
+/// else English (US).
 fn language(o: &BuildOptions, out: &Path) -> Result<&'static str> {
     // (a rebuild keeps the folder's language unless one is named: the profile's)
     let kept = folder::folder_language(out);
@@ -431,6 +432,8 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let _game_lock = build_core::lock::GameLock::take(&p.out)?;
     fsx::write_if_changed(&p.work.dir.join(layout::GAME_NOTE), p.out.display().to_string().as_bytes())?;
     let language = language(o, &p.out)?;
+    // (the language an older game's menu may have chosen, read now: the install below can move a flat folder's layout)
+    let menu_language = folder::menu_language(&p.out);
     disk_warnings(st, p, r);
     st.game.check_writable(&p.out)?;
     r.log(format!(
@@ -734,7 +737,43 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     for (i, (what, result)) in made.into_iter().enumerate() {
         optional(i + 1, what, result);
     }
-    fsx::write_if_changed(&p.out.join("config/language.txt"), folder::language_text(language).as_bytes())?;
+    // (the game's language: the settings' game_language=, which the game reads (host/nn_applet.c); a build writes no
+    // language.txt (the maintainer's call). Into the profile's settings.ini, else the settings the game reads in this folder
+    // without a profile, when they hold none: the language an older game's menu chose, kept in language.txt alone, else
+    // this build's. A choice in them, the Insert menu's or the launcher's, is never written over)
+    let settings = match &o.profile {
+        Some(profile) => profile.join(launcher_profile::SETTINGS),
+        None => folder::settings_path(&p.out),
+    };
+    let (placed, gone) = folder::settle_language(&p.out, &settings, menu_language.unwrap_or(language))?;
+    if placed == folder::Placed::Put {
+        r.log(match menu_language {
+            Some(chosen) => format!(
+                "the game's language chosen in its menu ({chosen}) kept in {} ({}), this build's being {language}",
+                settings.display(),
+                folder::GAME_LANGUAGE_KEY
+            ),
+            None => {
+                format!("the game's language {language} put in {} ({})", settings.display(), folder::GAME_LANGUAGE_KEY)
+            }
+        });
+    } else if placed == folder::Placed::Kept {
+        r.log(format!(
+            "the game's language: {} has its own {} (the player's choice), kept; this build's {language} is put there only \
+             when it has none",
+            settings.display(),
+            folder::GAME_LANGUAGE_KEY
+        ));
+    } else {
+        r.log(format!(
+            "the game's language: {} could not be read, so no language is put there and a language.txt from before is kept \
+             (the game moves it into the settings at its start)",
+            settings.display()
+        ));
+    }
+    if !gone.is_empty() {
+        r.log(format!("the game folder: {} removed (the language is the settings' now)", gone.join(", ")));
+    }
     if let Some(level) = o.compile_shaders {
         folder::write_compile_shaders(&p.out, level)?;
     }

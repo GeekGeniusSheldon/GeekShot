@@ -10,3 +10,10 @@ const char *hos_options_file(void);
    from before, copied into the profile once: when the profile has none and it holds a setting (not only longshot-builder's
    compile_shaders=). Once the log is open */
 void hos_options_carry(void);
+/* A language.txt a build from before left in the game folder (no build writes one now, and the game writes none), moved into
+   the settings once: its language added as game_language= when they have none (a file made with that line when there is
+   none), then the file removed; a leftover under a choice in the settings is removed too. Whole or not at all: the settings
+   are written first (host/hos_atomic_file.h), so a kill before the removal leaves the line, and the next start removes the
+   leftover. With no settings file this run, or one that cannot be written, the leftover stays (host/nn_applet.c reads it
+   then). After hos_options_carry, before anything reads the settings' language (the game's, the Insert menu's) */
+void hos_language_move(void);

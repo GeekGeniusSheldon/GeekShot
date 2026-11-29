@@ -321,8 +321,9 @@ Keep save files private: don't post them.
 
 ### The game is in the wrong language
 
-Change **Gameplay → Game language** in the menu and restart, or change the code in `language.txt` in the game folder:
-the file lists them all, and an update keeps the one you set.
+Change **Gameplay → Game language** in the menu and restart, or choose it on the launcher's **Profiles** page. Either
+keeps it with your profile's settings, so an update keeps it too. A version from before that still had a `language.txt`
+in its game folder: the first start after the update moves its language into your settings and removes the file.
 
 [Search language reports](https://longshot.magicbean.dev/progress/#problem-search?q=language)
 

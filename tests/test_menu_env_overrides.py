@@ -76,6 +76,9 @@ int dlss5_model_env() { return -1; }   // (menu/dlss5.cpp: RX_VK_DLSS_NR_MODEL, 
 std::string dlss5_custom_text() { return {}; }   // (menu/dlss5.cpp: the DLSS 5 Custom set's options line, none here)
 void dlss5_custom_read(const char*) {}
 void fsr4_set_model(Fsr4Model model) { live_model = model; }
+namespace i18n {
+const char* game_language_choice() { return nullptr; }   // (vk_menu_i18n.cpp: the player's language, none chosen here)
+}
 }
 // (the screen's display modes: HOS_DISPLAY_MODES names them here)
 std::vector<display_modes::Size> screen_modes() { return {}; }

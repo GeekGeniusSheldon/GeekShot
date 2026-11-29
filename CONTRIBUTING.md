@@ -26,7 +26,7 @@ will. That includes:
   `HOS_INPUT_ROUTE=1` that hold the input, Link's positions and the camera's angles as numbers, no guest words and no
   addresses, checked by `dev.py route check` ([their README](assets/routes/README.md)). Any other input recording
   (`HOS_INPUT_RECORD`, the Insert menu's Record input) holds the game's memory words and stays on your PC;
-- saves (`user/`), `longshot_options.ini`, `longshot_env.txt` and `language.txt`. The one exception: scrubbed saves
+- saves (`user/`), `longshot_options.ini`, `longshot_env.txt` and `language.txt` (an old file: no build writes it now). The one exception: scrubbed saves
   under `assets/saves/` ([the rules](assets/saves/README.md)): one slot each (`progress.sav` and `caption.sav` only),
   its picture made grey and its date reset by `scripts/longshot_saves.py scrub`, passing `check-repo-saves`, made fresh
   for the farm (never someone's own adventure), and added through a pull request two maintainers approve.

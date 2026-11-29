@@ -1,5 +1,5 @@
-// The Insert menu's language rows (#1633), on the Gameplay tab: the game's language (language.txt, written when the row is
-// left: vk_menu.cpp game_lang_tick) and this menu's.
+// The Insert menu's language rows (#1633), on the Gameplay tab: the game's language (the settings' game_language, the player's
+// own, saved when the row is left: vk_menu.cpp game_lang_tick) and this menu's.
 #include "menu_module.h"
 
 #include "vk_menu_i18n.h"
@@ -8,7 +8,7 @@
 namespace mkwvk {
 
 namespace {
-/// The Game language row (opts.game_lang): language.txt's language, written once the row is left (game_lang_tick); the game
+/// The Game language row (opts.game_lang): the settings' game_language, saved once the row is left (game_lang_tick); the game
 /// reads it at its start
 const char* tx_game_lang(int v) { return i18n::game_lang_name(v); }
 /// The Menu language row (opts.menu_lang): Auto, then each language by its own name (vk_menu_i18n.h)
@@ -18,7 +18,7 @@ const char* tx_menu_lang(int v) {
 }
 const char* hn_menu_lang(int v, int variant) {
     if (variant > 0) return nullptr;
-    return v <= 0 ? "Follows the game's language (language.txt in the game folder)." : "The language of this menu.";
+    return v <= 0 ? "Follows the game's language." : "The language of this menu.";
 }
 } // namespace
 
