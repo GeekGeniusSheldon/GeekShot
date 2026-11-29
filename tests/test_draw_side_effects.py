@@ -38,7 +38,7 @@ struct Info {
 };
 struct Stage { Info info; };
 int scans, early_reads, translation_waits, bounded_waits, pipeline_waits, draws, output, st_waits, st_pending_skips;
-bool fast_translation;   // (whether the bounded wait sees the translation finish)
+bool fast_translation, actor_turf;   // (whether the bounded wait sees translation finish; whether this draw is Longshot turf)
 double st_wait_ms;
 void logf(const char*, ...) {}
 // Instrument only fixture iteration: reject inspecting ordinary stages before acquire-ready publication.
@@ -151,10 +151,10 @@ void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, boo
     double wait_ms = -1;
     const char* w = std::getenv("RX_VK_TRANSLATE_WAIT_MS");
     if (!w || !translate_wait::parse(w, wait_ms)) wait_ms = -1;
-    const bool bounded = wait_ms >= 0 && !force && !legacy && !translated && persistent;
+    const bool bounded = !actor_turf && wait_ms >= 0 && !force && !legacy && !translated && persistent;
     const bool spent = wait_ms <= 0;   // (a bound of 0: no wait at all, and none counted)
-    const bool skip_unknown = (legacy && !translated && persistent) || (bounded && (!fast || spent));
-    const bool should_draw = !skip_unknown && (pipeline_hot || force || !persistent || kind != 0);
+    const bool skip_unknown = (!actor_turf && legacy && !translated && persistent) || (bounded && (!fast || spent));
+    const bool should_draw = !skip_unknown && (actor_turf || pipeline_hot || force || !persistent || kind != 0);
     // (RX_VK_PIPE_SKIP=0 waits for every pipeline: a quick one on offer is not asked for, nor drawn with)
     const bool offered = quick_gives;
     if (force) quick_gives = true;
@@ -172,7 +172,7 @@ void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, boo
     check(translation_waits == int(!translated && !skip_unknown && !bounded), "translation wait mode");
     check(bounded_waits == int(bounded && !spent), "bounded translation wait mode");
     check(st_waits == int(bounded && !spent) + (translation_waits + pipeline_waits), "a wait counted only when it could wait");
-    if (pipeline_hot || force || !persistent || skip_unknown) check(scans == 0, "unnecessary classification");
+    if (actor_turf || pipeline_hot || force || !persistent || skip_unknown) check(scans == 0, "unnecessary classification");
     check(pipeline_waits == int(!pipeline_hot && should_draw), "pending pipeline must publish before draw");
     std::printf("%s %s draws%d skips%d scans%d twait%d pwait%d\n", failures == before ? "PASS" : "RED", label,
                 draws, st_pending_skips, scans, translation_waits, pipeline_waits);
@@ -187,6 +187,7 @@ int main() {
     // (a translation that does not finish within the frame's bound: left out on persistent targets by default)
     for (int kind = 0; kind <= 4; ++kind)
         for (bool hot : {false, true}) scenario(kind, false, hot, true, false);
+    @TURF_CASE@
     if (!std::getenv("RX_VK_PIPE_SKIP") && !std::getenv("RX_VK_TRANSLATE_WAIT_MS")) {
         const auto quick_case = [](const char* label, int kind, bool translated, bool gives, double brief, bool fast, int want_draws,
                                    int want_quick, bool want_must, int want_hurries, int want_pwaits, int want_twaits) {
@@ -244,7 +245,12 @@ def main():
     header = (args.source / "gpu/vk/translate_wait.h").read_text(encoding="utf-8").replace("#pragma once", "")
     quick = ((args.source / "gpu/vk/quick_pipe.h").read_text(encoding="utf-8").replace("#pragma once", "")
              .replace('#include "translate_wait.h"', ""))
-    fixture = (FIXTURE.replace("@WRITES_MEMORY@", src[helper_start:helper_end]).replace("@BLOCK@", src[start:end])
+    readiness = src[start:end]
+    has_live_turf = "actor_turf" in readiness
+    turf_case = "actor_turf = true; scenario(0, false, false, true, false); actor_turf = false;" if has_live_turf else ""
+    expected_cases = 33 + int(has_live_turf)
+    fixture = (FIXTURE.replace("@WRITES_MEMORY@", src[helper_start:helper_end]).replace("@BLOCK@", readiness)
+               .replace("@TURF_CASE@", turf_case)
                .replace("@TRANSLATE_WAIT_H@", header).replace("@QUICK_PIPE_H@", quick))
     with tempfile.TemporaryDirectory(prefix="draw-side-effects-") as tmp:
         cpp, exe = Path(tmp) / "test.cpp", Path(tmp) / "test"
@@ -262,7 +268,8 @@ def main():
                 env["RX_VK_TRANSLATE_WAIT_MS"] = wait
             result = subprocess.run([str(exe)], env=env, capture_output=True, text=True, timeout=10)
             lines = result.stdout.splitlines()
-            complete = "0 failures; fake CPU decision check only" in lines and sum(l.startswith("PASS kind") for l in lines) == 33
+            complete = ("0 failures; fake CPU decision check only" in lines and
+                        sum(l.startswith("PASS kind") for l in lines) == expected_cases)
             if mode is None and wait is None:   # (the quick path's cases run here)
                 complete = complete and sum(l.startswith("PASS quick") for l in lines) == 7
             ok = result.returncode == 0 and complete
@@ -270,7 +277,7 @@ def main():
                   f"{'PASS' if ok else 'FAIL'}")
             if not ok:
                 failed = True
-                print("fixture failed or did not finish all 33 cases\n" + result.stdout + result.stderr)
+                print(f"fixture failed or did not finish all {expected_cases} cases\n" + result.stdout + result.stderr)
         if failed:
             raise SystemExit(1)
     print("PASS: unknown translations are waited out by default; with RX_VK_TRANSLATE_WAIT_MS they wait within a frame's bound, "

@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MKWVK_API_VERSION 49   /* (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: shared keyboard policy) */
+#define MKWVK_API_VERSION 56   /* (49: shared keyboard policy; 56: turf actor position and statistics) */
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };
@@ -416,6 +416,9 @@ typedef struct MkwVkHost {
        keyboard_counts(): 1 On (a keyboard beside a controller), 0 Auto (only while no controller is connected), 2 Off -
        gameplay's key() and the Insert menu's own key intake answer by the same rule (issue #1563) */
     int (*keyboard_counts)(int key);
+    /* (version 56) Link's current world position, in game units. Returns zero before play
+       and when the actor has not been updated recently. Independent of the active camera. */
+    int (*turf_actor_position)(float position[3]);
 } MkwVkHost;
 /* (version 35) a cheat's kind: a heading (no opcodes), a data cheat (switched), a master cheat (always on), not supported (note) */
 enum { MKWVK_CHEAT_HEADING, MKWVK_CHEAT_DATA, MKWVK_CHEAT_MASTER, MKWVK_CHEAT_UNSUPPORTED };
@@ -426,6 +429,14 @@ typedef struct MkwVkJitter {
 } MkwVkJitter;
 
 /* what the back end gives the executable: the rx_* functions (gpu/render/rx_nvn.h, rx_core) */
+typedef struct MkwVkTurfStats {
+    uint32_t blades, blade_budget;
+    uint32_t compute_groups, compute_limit;
+    uint32_t mesh_groups, mesh_limit;   /* busiest pool and hardware limit, native mesh or compute fallback */
+    uint32_t blade_demand, mesh_submitted, fade_power;
+    uint32_t mesh_trigger_groups;   /* workgroups that first activated automatic fade for these settings */
+} MkwVkTurfStats;
+
 typedef struct MkwVkRenderer {
     uint32_t version;
     int (*start)(void *hwnd);
@@ -503,6 +514,7 @@ typedef struct MkwVkRenderer {
     int (*output_trial_phase)(uint64_t serial, int cancel);
     int (*output_trial_publish)(uint64_t serial, void (*apply)(void *state, uint64_t generation), void *state);
     void (*nvn_present_trial)(const nvn_tex *t, const int crop[4], uint64_t generation);
+    int (*turf_stats)(MkwVkTurfStats *out);
 } MkwVkRenderer;
 
 /* the DLL's one export: null when Vulkan is not usable (the executable then draws nothing) */

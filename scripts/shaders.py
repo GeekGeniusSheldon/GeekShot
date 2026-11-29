@@ -179,7 +179,7 @@ def crt(glslang_path=None, check=False):
 # ---- host: gpu/vk/host_shaders/*_comp_spv.h ----
 
 HOST_DIR = ROOT / "gpu/vk/host_shaders"
-HOST_SHADERS = ("astc_decoder", "bc7_encoder", "bc_encoder", "block_linear_unswizzle_2d")
+HOST_SHADERS = ("astc_decoder", "bc7_encoder", "bc_encoder", "block_linear_unswizzle_2d", "turf_population")
 HOST_TARGET_ENV = "vulkan1.1"   # (as Eden builds them: the bytes match only with this target)
 
 

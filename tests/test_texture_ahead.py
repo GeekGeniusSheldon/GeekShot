@@ -43,7 +43,7 @@ def check_source():
     if "texture_ahead_gone(t);" not in block(replay, "void texture_released_of(const nvn_tex* t)"):
         fail.append("vk_replay.cpp: texture_released_of does not take the texture out (texture_ahead_gone)")
     # prepared in a submission's recording, once its uploads have a command buffer, before its commands are replayed
-    submit = block(replay, "bool run_submit(const uint64_t* handles, int n, uint64_t value, uint64_t queue, bool memory_work, int cb = 0,")
+    submit = block(replay, "bool run_submit(")
     if "texture_ahead_run();" not in submit:
         fail.append("vk_replay.cpp: run_submit does not call texture_ahead_run")
     elif not submit.index("begin_recording(tag);") < submit.index("texture_ahead_run();") < submit.index("replay_handle(cmd,"):

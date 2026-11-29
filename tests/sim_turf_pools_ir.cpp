@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Simulated turf's lists made larger (ir_opt/sim_turf_pool_pass.h) on synthetic programs shaped as the game's: the blade list's producer
-// (d5a9475f2790532e), the pools' producer (3de6d86ec7e6720e) and a mesh program drawing a pool. Each is checked made larger: its
-// caps derived from what the bound buffers hold, its record accesses moved to a private descriptor (shader_info.h IsSimTurfStorage),
-// placed before the tables, the headers left where the game has them; pool 2's records written at the same place in the new
-// buffer as in the game's (the addresses are worked out here, before and after). Programs that differ a little are left exactly
-// as they are. And the switch, through vk_shader.cpp's own sim_turf_pools (cut out by tests/test_sim_turf_pools.py): `on` runs the
-// pass, `off` (RX_VK_SIM_TURF_POOLS=0) leaves every program as it is.
-//
-// sim_turf_pools_ir on|off; tests/test_sim_turf_pools.py builds and runs it.
+// Verify the actor turf pool producer, mesh readers and stock fallback with synthetic instructions.
 #include <atomic>
+#include <array>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <numbers>
 #include <string>
 #include <vector>
 #include "shader_recompiler/frontend/ir/program.h"
@@ -38,6 +33,13 @@ static void sim_turf_log(const char* fmt, ...) {
 namespace Shader::Optimization {
 void DeadCodeEliminationPass(IR::Program&) { dce_runs++; }
 }
+static struct {
+    bool push_descriptor = true;
+    unsigned max_push_descriptors = 4;
+} dev;
+static bool vkCmdPushDescriptorSetKHR = true;
+static bool selected_actor_turf = false;
+bool sim_turf_actor_selected() { return selected_actor_turf; }
 #define logf sim_turf_log
 #include "sim_turf_pools_cut.inc"   // vk_shader.cpp: sim_turf_pools_on, sim_turf_pools
 #undef logf
@@ -128,43 +130,6 @@ bool IsPrivate(const StorageBufferDescriptor& d, u32 orig, bool pool, bool creat
            ((d.cbuf_offset & kSimTurfStorageCreator) != 0) == creator && d.is_written == creator;
 }
 
-// ---- d5a9: the blade list's producer ----
-enum class Blade { Game, ThirdWrite, OneGuard, CountNotCapped, TableUsed };
-struct BladeProg : Prog {
-    IR::Inst *cap, *umax, *bump, *load, *g1, *g2, *w1, *w2;
-    explicit BladeProg(Blade s)
-        : Prog(Stage::Compute, {{0, 0x40, 1, true}, {0, 0x50, 1, false}, {0, 0x100, 4, false}}) {
-        using O = IR::Opcode;
-        IR::Inst* demand = E(O::GetCbufU32, {V(3u), V(0x180u)});
-        cap = E(O::UMin32, {V(demand), V(GP::kSimTurfBladeCap)});
-        IR::Inst* groups = E(O::IAdd32, {V(s == Blade::CountNotCapped ? demand : cap), V(63u)});
-        if (s == Blade::CountNotCapped) E(O::IAdd32, {V(cap), V(1u)});
-        umax = E(O::StorageAtomicUMax32, {V(0u), V(Header(0x40, 0)), V(groups)});
-        bump = E(O::StorageAtomicIAdd32, {V(0u), V(Header(0x40, 4)), V(1u)});
-        load = E(O::LoadStorage32, {V(1u), V(Record(0x50, bump, 0)), });
-        g1 = E(O::Identity, {V(GP::kSimTurfBladeCap - 1)});
-        IR::Inst* i1 = E(O::ISub32, {V(g1), V(bump)});
-        w1 = E(O::WriteStorage32, {V(0u), V(Record(0x40, i1, 0)), V(load)});
-        g2 = s == Blade::OneGuard ? nullptr : E(O::Identity, {V(GP::kSimTurfBladeCap - 1)});
-        IR::Inst* i2 = E(O::ISub32, {V(g2 ? g2 : g1), V(bump)});
-        w2 = E(O::WriteStorage32, {V(0u), V(Record(0x40, i2, 4)), V(load)});
-        if (s == Blade::ThirdWrite) E(O::WriteStorage32, {V(0u), V(Record(0x40, i2, 8)), V(load)});
-        if (s == Blade::TableUsed) E(O::LoadStorage32, {V(2u), V(Record(0x100, bump, 0))});
-    }
-    bool Untouched() const {
-        return Descs().size() == 3 && cap->Arg(1).U32() == GP::kSimTurfBladeCap && g1->Arg(0).U32() == GP::kSimTurfBladeCap - 1 &&
-               (!g2 || g2->Arg(0).U32() == GP::kSimTurfBladeCap - 1) && w1->Arg(0).U32() == 0 && w2->Arg(0).U32() == 0;
-    }
-    bool MadeLarger() const {
-        const auto d = Descs();
-        return d.size() == 4 && IsPrivate(d[2], 0x40, false, true) && d[3].cbuf_offset == 0x100 && d[3].count == 4 &&
-               Eval(cap->Arg(1)) == kBladeRuntimeCap && Eval(g1->Arg(0)) == kBladeRuntimeCap - 1 &&
-               Eval(g2->Arg(0)) == kBladeRuntimeCap - 1 && All(IR::Opcode::StorageBufferLength).size() == 3 &&
-               w1->Arg(0).U32() == 2 && w2->Arg(0).U32() == 2 &&
-               umax->Arg(0).U32() == 0 && bump->Arg(0).U32() == 0 && load->Arg(0).U32() == 1;
-    }
-};
-
 // ---- 3de6: the pools' producer ----
 enum class Pool { Game, NineWrites, GuardAfter, SharedCap, BladeHeaderTwice };
 struct PoolProg : Prog {
@@ -224,7 +189,7 @@ struct PoolProg : Prog {
     }
     bool MadeLarger() {
         const auto d = Descs();
-        CHECK(d.size() == 6 && IsPrivate(d[3], 0x40, false, false) && IsPrivate(d[4], 0x60, true, true) &&
+        CHECK(d.size() == 6 && IsPrivate(d[3], 0x40, false, true) && IsPrivate(d[4], 0x60, true, true) &&
               IsPrivate(d[5], 0x70, true, true));
         CHECK(blade_a->Arg(0).U32() == 3 && blade_b->Arg(0).U32() == 3 && count_in->Arg(0).U32() == 0);
         CHECK(Eval(cap2->Arg(1)) == kPool2RuntimeCap && Eval(cap1->Arg(1)) == kPool1RuntimeCap);
@@ -274,37 +239,73 @@ struct ReaderProg : Prog {
     }
 };
 
+// Evaluate the scalar IR that the native pool producer uses for its view and distance tests.
+float EvalTurf(IR::Value value, const std::map<u32, float>& view, const std::array<float, 3>& actor) {
+    value = value.Resolve();
+    if (value.IsImmediate()) return value.Type() == IR::Type::U1 ? value.U1() : value.F32();
+    const IR::Inst* inst = value.InstRecursive();
+    const auto arg = [&](size_t index) { return EvalTurf(inst->Arg(index), view, actor); };
+    switch (inst->GetOpcode()) {
+    case IR::Opcode::GetCbufF32: return view.at(inst->Arg(1).U32());
+    case IR::Opcode::LoadStorage32:
+        CHECK(inst->Arg(0).U32() == 3);
+        return actor.at(inst->Arg(1).U32() / 4);
+    case IR::Opcode::BitCastF32U32: return arg(0);
+    case IR::Opcode::FPAdd32: return arg(0) + arg(1);
+    case IR::Opcode::FPMul32: return arg(0) * arg(1);
+    case IR::Opcode::FPFma32: return std::fma(arg(0), arg(1), arg(2));
+    case IR::Opcode::FPRecip32: return 1.0f / arg(0);
+    case IR::Opcode::FPOrdGreaterThan32: return arg(0) > arg(1);
+    default: std::abort();
+    }
+}
+
+void TurfViewAndDistance() {
+    using O = IR::Opcode;
+    PoolProg p{Pool::Game};
+    const auto c3 = [&](u32 offset) { return p.V(p.E(O::GetCbufF32, {p.V(3u), p.V(offset)})); };
+    // Both calculations share camera-relative coordinates in the stock program.
+    const auto x = p.V(p.E(O::FPAdd32, {IR::Value{8.0f}, c3(64)}));
+    const auto y = p.V(p.E(O::FPAdd32, {IR::Value{0.0f}, c3(68)}));
+    const auto z = p.V(p.E(O::FPAdd32, {IR::Value{8.0f}, c3(72)}));
+    const auto side = p.V(p.E(O::FPMul32, {x, c3(1216)}));
+    const auto plane = p.V(p.E(O::FPFma32, {z, c3(1224), side}));
+    const auto outside = p.V(p.E(O::FPOrdGreaterThan32, {plane, IR::Value{0.0f}}));
+    const auto y2 = p.V(p.E(O::FPMul32, {y, y}));
+    const auto xy2 = p.V(p.E(O::FPFma32, {x, x, y2}));
+    const auto xyz2 = p.V(p.E(O::FPFma32, {z, z, xy2}));
+    const auto inverse = p.V(p.E(O::FPRecip32, {xyz2}));
+    const auto distance = p.V(p.E(O::FPFma32, {inverse, c3(392), c3(396)}));
+
+    CHECK(GP::SimTurfPools(p.program, GP::kSimTurfPoolKey) == "both pools made larger");
+    const std::array actor{-1.0f, 0.0f, -3.0f};
+    std::map<u32, float> view{{64, -2.0f}, {68, 0.0f}, {72, 0.0f}, {392, 1.0f}, {396, 0.0f}, {1216, 1.0f}};
+    for (float ratio : {4.0f / 3, 16.0f / 10, 16.0f / 9, 21.0f / 9, 32.0f / 9}) {
+        for (float lens : {0.5f, 1.0f, 1.5f}) {
+            const float horizontal_slope = ratio * std::tan(lens * 55.0f * std::numbers::pi_v<float> / 360.0f);
+            view[1224] = -horizontal_slope;
+            CHECK(static_cast<bool>(EvalTurf(outside, view, actor)) == (6.0f > 8.0f * horizontal_slope));
+            CHECK(std::abs(EvalTurf(distance, view, actor) - 1.0f / 74.0f) < 1e-6f);
+        }
+    }
+    // The camera can move without changing the actor's distance term or shifting the frustum to Link.
+    view[1224] = -0.8f;
+    CHECK(!EvalTurf(outside, view, actor));
+    view[64] = 0.0f;
+    CHECK(EvalTurf(outside, view, actor));
+    CHECK(std::abs(EvalTurf(distance, view, actor) - 1.0f / 74.0f) < 1e-6f);
+}
+
 void ThePass() {
-    {   // d5a9
-        BladeProg p{Blade::Game};
-        CHECK(GP::SimTurfPools(p.program, GP::kSimTurfBladeKey) == "blade list made larger");
-        CHECK(p.MadeLarger());
-    }
-    for (const Blade s : {Blade::ThirdWrite, Blade::OneGuard, Blade::CountNotCapped, Blade::TableUsed}) {
-        BladeProg p{s};
-        CHECK(GP::SimTurfPools(p.program, GP::kSimTurfBladeKey).starts_with("blade list left as it is: "));
-        CHECK(p.Untouched());
-    }
-    {   // another program of the same shape: not simulated turf's
-        BladeProg p{Blade::Game};
-        CHECK(GP::SimTurfPools(p.program, GP::kSimTurfBladeKey ^ 1).empty());
-        CHECK(p.Untouched());
-    }
-    {   // the other cached phase-0 key uses the same pass
-        BladeProg p{Blade::Game};
-        CHECK(GP::SimTurfPools(p.program, 0xbdcc9ddf7ca7cabdULL) == "blade list made larger");
-        CHECK(p.MadeLarger());
-    }
-    {   // 3de6
-        PoolProg p{Pool::Game};
-        CHECK(p.Untouched());
-        CHECK(GP::SimTurfPools(p.program, GP::kSimTurfPoolKey) == "both pools made larger");
-        CHECK(p.MadeLarger());
-    }
-    for (const u64 key : {0x64978274654e224cULL, 0x9a6fe9d7a7ce2007ULL, 0xb0cc49ac253104ccULL}) {
+    for (const u64 key : GP::kSimTurfPoolKeys) {
         PoolProg p{Pool::Game};
         CHECK(GP::SimTurfPools(p.program, key) == "both pools made larger");
         CHECK(p.MadeLarger());
+    }
+    for (const u64 key : GP::kSimTurfBladeKeys) {
+        PoolProg p{Pool::Game};
+        CHECK(GP::SimTurfPools(p.program, key).empty());
+        CHECK(p.Untouched());
     }
     for (const Pool s : {Pool::NineWrites, Pool::GuardAfter, Pool::SharedCap, Pool::BladeHeaderTwice}) {
         PoolProg p{s};
@@ -321,35 +322,36 @@ void ThePass() {
         CHECK(GP::SimTurfPools(p.program, 0x1234).empty());
         CHECK(p.Untouched());
     }
-    std::printf("pass: both phase-0 keys, all four phase-1 keys and the mesh reader use runtime capacities; 11 programs that differ left as they are\n");
+    std::puts("pass: four pool producers and mesh readers use actor turf buffers");
 }
 
-/// vk_shader.cpp's sim_turf_pools, the way translation calls it: on, the three made larger and logged; off, all left as they are
 void TheSwitch(bool on) {
-    BladeProg blade{Blade::Game};
     PoolProg pool{Pool::Game};
     ReaderProg reader{Reader::Game};
-    sim_turf_pools(blade.program, GP::kSimTurfBladeKey);
-    sim_turf_pools(pool.program, GP::kSimTurfPoolKey);
-    sim_turf_pools(reader.program, 0x1234);
-    CHECK(sim_turf_pools_on() == on);
+    const bool recorded_mode = sim_turf_pools_on();
+    CHECK(recorded_mode == on);
+    selected_actor_turf = !selected_actor_turf;
+    sim_turf_pools(pool.program, GP::kSimTurfPoolKey, recorded_mode);
+    sim_turf_pools(reader.program, 0x1234, recorded_mode);
     if (on) {
-        CHECK(blade.MadeLarger() && pool.MadeLarger() && reader.MadeLarger());
-        CHECK(dce_runs == 3 && logged.size() == 3);
-        CHECK(logged[0] == "vk: simulated turf: program d5a9475f2790532e: blade list made larger");
-        CHECK(logged[1] == "vk: simulated turf: program 3de6d86ec7e6720e: both pools made larger");
-        CHECK(logged[2] == "vk: simulated turf: program 0000000000001234: pool reader made larger");
+        CHECK(pool.MadeLarger() && reader.MadeLarger());
+        CHECK(dce_runs == 2 && logged.size() == 2);
+        CHECK(logged[0] == "vk: simulated turf: program 3de6d86ec7e6720e: both pools made larger");
+        CHECK(logged[1] == "vk: simulated turf: program 0000000000001234: pool reader made larger");
     } else {
-        CHECK(blade.Untouched() && pool.Untouched() && reader.Untouched());
+        CHECK(pool.Untouched() && reader.Untouched());
         CHECK(dce_runs == 0 && logged.empty());
     }
-    std::printf("switch %s: %s\n", on ? "on" : "off (RX_VK_SIM_TURF_POOLS=0)", on ? "made larger, logged" : "left as they are");
 }
 
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
-    CHECK(mode == "on" || mode == "off");
+    CHECK(mode == "stock" || mode == "on" || mode == "off" || mode == "no-push" || mode == "too-few-push");
+    selected_actor_turf = mode != "stock";
+    if (mode == "no-push") dev.push_descriptor = false;
+    if (mode == "too-few-push") dev.max_push_descriptors = 3;
     ThePass();
+    TurfViewAndDistance();
     TheSwitch(mode == "on");
     std::printf("PASS\n");
     return 0;

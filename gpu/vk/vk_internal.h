@@ -637,6 +637,7 @@ bool swapchain_dlssg();     // (vk_main.cpp: and DLSS-G makes its sets: V-Sync A
 void retire_swapchain();   // (dev.present_mu held)
 bool invalidate_lost_surface(VkResult result);   // (dev.present_mu held)
 bool replay_start();                          // vk_replay.cpp
+bool sim_turf_pools_on();                      // vk_shader.cpp
 bool precompile_wanted();                     // vk_draw.cpp
 void precompile_run(void (*progress)(size_t done, size_t total));
 void texture_pipelines_warm();                 // (vk_texture.cpp: the ASTC decoder, BC encoders and GPU unswizzle made before the game)

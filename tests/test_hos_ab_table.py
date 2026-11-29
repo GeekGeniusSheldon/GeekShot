@@ -31,19 +31,19 @@ def check(api, backend, when=""):
         raise AssertionError("vk_host must wire hos_keyboard_counts exactly once" + when)
     if "int (*keyboard_counts)(int key);" not in api:
         raise AssertionError("MkwVkHost must declare keyboard_counts" + when)
-    # the policy row follows main's last callback of that stretch: the table order is the struct's order
+    # Preserve the policy's slot when later versions append callbacks.
     i = names.index("hos_keyboard_counts")
-    if names.index("hos_binding_is_default") > i:
-        raise AssertionError("hos_keyboard_counts must follow hos_binding_is_default in vk_host" + when)
-    # the version this field landed in, and that it is the struct's last field at this head
+    if i != names.index("game_menu_rows") + 1:
+        raise AssertionError("hos_keyboard_counts must immediately follow game_menu_rows in vk_host" + when)
     version = int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1))
-    if version != 49:
-        raise AssertionError("MKWVK_API_VERSION moved: the row's ladder rung must be rechecked" + when)
-    tail = api[api.index("int (*keyboard_counts)(int key);"):]
-    if not re.match(r"int \(\*keyboard_counts\)\(int key\);\s*\} MkwVkHost;", tail):
-        raise AssertionError("keyboard_counts is no longer the last MkwVkHost field" + when)
-    if not when and names[-1] != "hos_keyboard_counts":
-        raise AssertionError("hos_keyboard_counts must be the table's last entry at this head")
+    if version < 49:
+        raise AssertionError("keyboard_counts requires MKWVK_API_VERSION 49 or later" + when)
+    host = re.sub(r"/\*.*?\*/", "", block(api, "typedef struct MkwVkHost {"), flags=re.S)
+    if not re.search(r"\(\*game_menu_rows\)\(int \*count\);\s*int \(\*keyboard_counts\)\(int key\);", host):
+        raise AssertionError("keyboard_counts must immediately follow game_menu_rows in MkwVkHost" + when)
+    if version == 49 and (names[-1] != "hos_keyboard_counts" or
+                          not host.rstrip("} \t\r\n").endswith("int (*keyboard_counts)(int key);")):
+        raise AssertionError("keyboard_counts must be last in version 49" + when)
     return names
 
 
@@ -53,17 +53,23 @@ def main():
     check(api, backend)
 
     # a callback appended after the row (a later version) is allowed: the row is not required to stay last in vk_host
-    later = backend.replace("    hos_keyboard_counts,", "    hos_keyboard_counts,\n    host_later_callback,")
-    names = check(api, later, " (a later callback)")
+    table = block(backend, "static const MkwVkHost vk_host = {")
+    later = backend.replace(table, table[:-1] + "    host_later_callback,\n}")
+    later_api = api.replace("} MkwVkHost;", "    void (*later_callback)(void);\n} MkwVkHost;")
+    later_api = re.sub(r"(#define MKWVK_API_VERSION )(\d+)", lambda m: m[1] + str(int(m[2]) + 1), later_api)
+    names = check(later_api, later, " (a later callback)")
     if names[-1] != "host_later_callback":
         raise AssertionError("the appended callback did not land after the row")
 
     # miswirings are refused: the row replaced, shifted onto another slot, or its declaration changed
+    shifted = re.sub(r"    hos_keyboard_counts,.*\n", "", backend, count=1)
+    shifted = shifted.replace("    game_menu_rows,", "    hos_keyboard_counts,\n    game_menu_rows,")
     for broken_api, broken_table, why in (
         (api, backend.replace("    hos_keyboard_counts,", "    wrong_callback,"), "a wrong callback"),
         (api.replace("int (*keyboard_counts)(int key);", "int (*keyboard_counts)(long key);"), backend,
          "a changed signature"),
         (api.replace("    int (*keyboard_counts)(int key);\n", ""), backend, "a row with no declaration"),
+        (api, shifted, "a shifted callback"),
     ):
         try:
             check(broken_api, broken_table)
@@ -71,7 +77,7 @@ def main():
             pass
         else:
             raise AssertionError("miswired table accepted: " + why)
-    print("PASS: the row follows main's callbacks, is the struct's last field at 49, and a later append is tolerated")
+    print("PASS: the keyboard callback keeps its slot and later interface versions may append fields")
 
 
 if __name__ == "__main__":

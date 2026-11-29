@@ -25,6 +25,7 @@
    tests/control_test.c builds this file with a fake game (HOS_CONTROL_NO_GAME) and drives it over a real socket. */
 #include "control.h"
 #include "../game/game.h"   /* (the game's hooks this file calls) */
+#include "../gpu/vk/vk_api.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1210,6 +1211,21 @@ static void cmd_option_get(int ci, const JDoc *d, int req, const char *id) {
     }
     reply_end(c, &b);
 }
+static void cmd_turf_stats(Conn *c, const char *id) {
+    MkwVkTurfStats stats;
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    if (G.game->turf_stats && G.game->turf_stats(&stats))
+        buf_printf(&b, ",\"turf\":{\"blades\":%u,\"budget\":%u,\"compute\":%u,\"compute_limit\":%u,"
+                       "\"mesh\":%u,\"mesh_limit\":%u,\"blade_demand\":%u,"
+                       "\"mesh_submitted\":%u,\"fade_power\":%u,\"mesh_trigger_groups\":%u}",
+                   stats.blades, stats.blade_budget, stats.compute_groups, stats.compute_limit,
+                   stats.mesh_groups, stats.mesh_limit, stats.blade_demand,
+                   stats.mesh_submitted, stats.fade_power, stats.mesh_trigger_groups);
+    else
+        buf_puts(&b, ",\"turf\":null");
+    reply_end(c, &b);
+}
 static void cmd_option_set(int ci, const JDoc *d, int req, const char *id) {
     Conn *c = &G.conns[ci];
     const char *name = str_arg(d, req, "name");
@@ -1978,6 +1994,7 @@ static void request(int ci, const char *line, size_t len) {
     else if (!strcmp(cmd, "shot")) cmd_shot(ci, &d, req, id);
     else if (!strcmp(cmd, "wait")) cmd_wait(ci, &d, req, id);
     else if (!strcmp(cmd, "option_get")) cmd_option_get(ci, &d, req, id);
+    else if (!strcmp(cmd, "turf_stats")) cmd_turf_stats(c, id);
     else if (!strcmp(cmd, "option_set")) cmd_option_set(ci, &d, req, id);
     else if (!strcmp(cmd, "subscribe")) cmd_subscribe(ci, &d, req, id);
     else if (!strcmp(cmd, "unsubscribe")) {
@@ -2564,6 +2581,7 @@ int rx_control_picture(HosControlPicture *out);
 int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx);
 int rx_control_setting(int index, HosControlSetting *out);   /* (rx_backend.c: MkwVkSetting's fields) */
 int rx_control_setting_set(const char *key, int value, HosControlSetting *out);
+int rx_control_turf_stats(MkwVkTurfStats *out);
 int hos_mem_region(uint64_t addr, uint64_t size);           /* (hos_mem.c) */
 uint8_t *hos_guest_base(void);                              /* (rx_backend.c) */
 void hos_mark_written(const void *p, uint64_t n);          /* (hos_mem.c: the GPU mirror picks the pages up) */
@@ -2627,6 +2645,7 @@ static HosControlGame game = {
     .game_sample_ask = game_sample_ask, .game_sample_cancel = game_sample_cancel,
     .game_sample = game_sample, .game_watch = game_watch, .game_poll = game_poll,
     .relaunch = game_relaunch, .picture = rx_control_picture,
+    .turf_stats = rx_control_turf_stats,
     .record_start = hos_input_record_start, .record_stop = hos_input_record_stop, .play_start = hos_input_play_start,
     .play_stop = hos_input_play_stop, .recorder = game_recorder};
 

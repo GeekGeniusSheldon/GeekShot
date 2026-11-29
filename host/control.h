@@ -49,6 +49,7 @@ typedef struct HosControlGameWatch {
     int nflags, changes;
     char flags[HOS_CONTROL_GAME_FLAGS][48];
 } HosControlGameWatch;
+struct MkwVkTurfStats;
 
 /* The game as the bridge sees it: control.c's own for the game, a fake one in tests/control_test.c */
 typedef struct HosControlGame {
@@ -122,6 +123,7 @@ typedef struct HosControlGame {
     int (*play_start)(const char *path, int sync, float sync_max);
     void (*play_stop)(void);
     void (*recorder)(HosControlRecorder *out);
+    int (*turf_stats)(struct MkwVkTurfStats *out);
 } HosControlGame;
 
 /* Listens on path and serves on a thread of its own. 0 when it could not (logged) */

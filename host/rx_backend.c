@@ -540,6 +540,7 @@ static const MkwVkHost vk_host = {
     host_romfs_read, host_romfs_free,   /* (version 46, longshot: the RomFS through host/romfs.h; 47: its only way) */
     game_menu_rows,   /* (version 48, longshot: the game's Insert menu rows, game/menu/) */
     hos_keyboard_counts,   /* (version 49, longshot: the Keyboard Auto/On/Off policy, host/nn_hid.c, issue #1563) */
+    game_turf_actor_position,
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
@@ -961,6 +962,9 @@ int rx_control_setting_set(const char *key, int value, HosControlSetting *out) {
     const int r = vk && vk->setting_set ? vk->setting_set(key, value, &s) : 0;
     if (r) control_setting_copy(out, &s);
     return r;
+}
+int rx_control_turf_stats(MkwVkTurfStats *out) {
+    return vk && vk->turf_stats && vk->turf_stats(out);
 }
 void rx_nvn_event_signal(uint64_t gpu, uint32_t value) {
     if (vk && vk->nvn_event_signal) vk->nvn_event_signal(gpu, value);

@@ -128,7 +128,7 @@ def main():
     registry = next(line for line in shader.splitlines() if ' codes;' in line and 'by program serial' in line)
     lowerer = ('Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t) '
                if 'uint64_t key);' in readers else 'Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area) ')
-    pick = block(shader, 'const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t color_types[8]) {')
+    pick = block(shader, 'const Program* program_pick(')
     array = next(line.strip() for line in pick.splitlines() if 'stage_code[8]' in line)
     job = between(pick, '    struct Job {', '    return raw;', unique=False)
     vertex = 'codes_of(s).front()' if 'SharedCode' in array else '&codes_of(s).front()'

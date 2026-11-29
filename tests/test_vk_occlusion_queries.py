@@ -796,8 +796,8 @@ def check_wiring(replay, draw):
     assert "occ_value" not in replay, "a global value every begin_recording overwrites"
     # one numbering: set before the replay, written back however the replay returns
     handle = block(replay, "const uint8_t* replay_handle(")
-    assert handle.index("occ_begin_buffer(state, rec_cur_value, occ_open_oldest(&state));") < handle.index("replay(cmd, state, h);")
-    assert handle.index("~OccEnd() { occ_end_buffer(s); }") < handle.index("replay(cmd, state, h);")
+    assert handle.index("occ_begin_buffer(state, rec_cur_value, occ_open_oldest(&state));") < handle.index("replay(cmd, state, h, turf_actor);")
+    assert handle.index("~OccEnd() { occ_end_buffer(s); }") < handle.index("replay(cmd, state, h, turf_actor);")
     assert "occ_begin_buffer(*cur_state" in block(replay, "void bench_replay(")
     assert "occ_state_copied(it->second);" in block(replay, "void use_queue_state(uint64_t queue) {")
     # work held back at an event wait: its reports visible until replayed

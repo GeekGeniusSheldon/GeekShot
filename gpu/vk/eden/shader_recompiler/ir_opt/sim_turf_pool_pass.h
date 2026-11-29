@@ -18,8 +18,8 @@
 //  - every cap comes from the descriptor's runtime length, so allocation failure and live resize stay memory-safe.
 // After a producer dispatch, the back end copies the stock-sized compatible window into the game's record storage. A reader
 // variant this pass cannot patch therefore still sees a valid bounded list instead of records written only to the private one.
-// The producers are found by key; the mesh readers by what they do (their keys mix in the draw's state: vk_shader.cpp mesh_key),
-// including both cached phase-0 keys and all four observed phase-1 keys.
+// The Vulkan recorder skips the two original blade producer programs. This pass recognizes the four pool producers by key
+// and the mesh readers by their access pattern, since their keys also include draw state.
 // Every edit is checked first; a program that does not look exactly as expected is left as it is.
 
 #pragma once
@@ -41,8 +41,17 @@ namespace Shader::Optimization {
 inline constexpr u64 kSimTurfBladeKey = 0xd5a9475f2790532eULL;   // the blade list's producer
 inline constexpr u64 kSimTurfPoolKey = 0x3de6d86ec7e6720eULL;    // the pools' producer, the blade list's reader
 inline constexpr u64 kSimTurfBladeKeys[] = {kSimTurfBladeKey, 0xbdcc9ddf7ca7cabdULL};
+// Native blade producers name the indirect list header in their c0 descriptors.
+inline constexpr u32 SimTurfBladeHeaderOffset(u64 key) {
+    if (key == kSimTurfBladeKeys[0]) return 0x40;
+    if (key == kSimTurfBladeKeys[1]) return 0x30;
+    return 0;
+}
 inline constexpr u64 kSimTurfPoolKeys[] = {kSimTurfPoolKey, 0x64978274654e224cULL, 0x9a6fe9d7a7ce2007ULL,
                                          0xb0cc49ac253104ccULL};
+inline bool IsSimTurfPoolProducer(u64 key) {
+    return std::find(std::begin(kSimTurfPoolKeys), std::end(kSimTurfPoolKeys), key) != std::end(kSimTurfPoolKeys);
+}
 inline constexpr u32 kSimTurfBladeCap = 143360;   // records of 8 bytes
 inline constexpr u32 kSimTurfPoolCap = 138240;    // records of 48 bytes
 inline constexpr u32 kSimTurfListHeader = 64;                                 // bytes before a list's records
@@ -282,33 +291,7 @@ inline IR::Value RuntimeCapacity(IR::Program& program, IR::Inst* before, u32 bin
     return cap;
 }
 
-/// Phase 0: its two record writes go to a private list whose descriptor length supplies the cap.
-inline std::string PatchBladeProducer(IR::Program& program) {
-    Info& info = program.info;
-    std::vector<Binding> b = Bindings(program, info);
-    int list = -1;
-    for (size_t i = 0; i < b.size(); i++)
-        if (!b[i].record_writes.empty()) {
-            if (list != -1) return "two bindings written";
-            list = static_cast<int>(i);
-        }
-    if (list < 0) return "no records written";
-    const Binding& x = b[list];
-    if (x.odd || x.record_writes.size() != 2 || !x.record_loads.empty() || !x.umax) return "the list's accesses are not as expected";
-    const std::vector<IR::Inst*> umin = UMins(program, kSimTurfBladeCap);
-    const std::vector<IR::Inst*> guards = Identities(program, kSimTurfBladeCap - 1);
-    if (umin.size() != 1 || guards.size() != 2) return "caps not as expected";
-    if (!ComesFrom(x.umax->Arg(2), umin[0], 16)) return "the group count does not come from the cap";
-    const Offset records = ClassifyOffset(x.record_writes[0]->Arg(1));
-    if (!records.ok) return "the list's record offset is not as expected";
-    const auto at = AddPrivate(info, info.storage_buffers_descriptors[list].cbuf_offset, false, true, UsedBindings(program));
-    if (!at) return "no room for a descriptor";
-    Redirect(info, x.record_writes, *at);
-    umin[0]->SetArg(1, RuntimeCapacity(program, umin[0], *at, records.orig, records.mask, 8));
-    for (IR::Inst* g : guards)
-        g->SetArg(0, RuntimeCapacity(program, g, *at, records.orig, records.mask, 8, true));
-    return {};
-}
+#include "shader_recompiler/ir_opt/sim_turf_terrain.h"
 
 /// Phase 1 reads the blade list and writes two independent record pools (ten WriteGlobal operations through c0+0x60 and
 /// c0+0x70). Both get private descriptors; their runtime lengths become independent caps, so only a saturated pool grows.
@@ -318,7 +301,7 @@ inline std::string PatchPoolProducer(IR::Program& program) {
     std::vector<Binding> b = Bindings(program, info);
     int input = -1;
     for (size_t i = 0; i < b.size(); i++)
-        if (!b[i].record_loads.empty()) {
+        if (!b[i].record_loads.empty() && b[i].header12_loads == 1) {
             if (input != -1) return "two bindings read";
             input = static_cast<int>(i);
         }
@@ -351,7 +334,7 @@ inline std::string PatchPoolProducer(IR::Program& program) {
         u32 extra;
     };
     std::vector<GlobalWrite> writes2, writes1;
-    int other_writes = 0;
+    int other_writes = 0, auxiliary_writes = 0, auxiliary_pointer_writes = 0;
     for (IR::Block* block : program.blocks)
         for (IR::Inst& inst : block->Instructions()) {
             const IR::Opcode op = inst.GetOpcode();
@@ -370,10 +353,15 @@ inline std::string PatchPoolProducer(IR::Program& program) {
             }
             std::optional<u32> base;
             IR::Value lo;
+            bool auxiliary_pointer = false;
             if (!a.IsImmediate() && a.InstRecursive()->GetOpcode() == IR::Opcode::PackUint2x32) {
                 const IR::Value c = a.InstRecursive()->Arg(0).Resolve();
                 if (!c.IsImmediate() && c.InstRecursive()->GetOpcode() == IR::Opcode::CompositeConstructU32x2) {
                     lo = c.InstRecursive()->Arg(0).Resolve();
+                    const IR::Value hi = c.InstRecursive()->Arg(1).Resolve();
+                    auxiliary_pointer = !lo.IsImmediate() && !hi.IsImmediate() && !extra && op == IR::Opcode::WriteGlobal64 &&
+                                        lo.InstRecursive()->GetOpcode() == IR::Opcode::Phi &&
+                                        hi.InstRecursive()->GetOpcode() == IR::Opcode::Phi;
                     if (!lo.IsImmediate() && lo.InstRecursive()->GetOpcode() == IR::Opcode::IAdd32) {
                         base = CbufLo(lo.InstRecursive()->Arg(0));
                         if (!base) base = CbufLo(lo.InstRecursive()->Arg(1));
@@ -382,9 +370,14 @@ inline std::string PatchPoolProducer(IR::Program& program) {
             }
             if (base && *base == 0x60) writes2.push_back({block, &inst, lo, extra});
             else if (base && *base == 0x70) writes1.push_back({block, &inst, lo, extra});
+            else if (base && *base == 0x80) auxiliary_writes++;
+            else if (auxiliary_pointer) auxiliary_pointer_writes++;
             else other_writes++;
         }
-    if (writes2.size() != 10 || writes1.size() != 10 || other_writes != 0) return "pool writes not as expected";
+    // Some variants also update the game's separate simulation state. Leave those writes on
+    // their original addresses. Only the twenty validated draw-record stores move.
+    if (writes2.size() != 10 || writes1.size() != 10 || other_writes != 0 ||
+        (auxiliary_writes != 0 && auxiliary_writes != 5) || auxiliary_pointer_writes > 1) return "pool writes not as expected";
     // the caps: pool 2's UMin is the one its group count comes from; its guard the first of the two, before its writes
     const std::vector<IR::Inst*> umin = UMins(program, kSimTurfPoolCap);
     const std::vector<IR::Inst*> guards = Identities(program, kSimTurfPoolCap);
@@ -410,7 +403,7 @@ inline std::string PatchPoolProducer(IR::Program& program) {
     const u32 used = UsedBindings(program);
     const Offset input_records = ClassifyOffset(b[input].record_loads[0]->Arg(1));
     if (!input_records.ok) return "the blade list's record offset is not as expected";
-    const auto in_at = AddPrivate(info, info.storage_buffers_descriptors[input].cbuf_offset, false, false, used);
+    const auto in_at = AddPrivate(info, info.storage_buffers_descriptors[input].cbuf_offset, false, true, used);
     if (!in_at) return "no room for a descriptor";
     const auto out2_at = AddPrivate(info, 0x60, true, true, used);
     const auto out1_at = out2_at ? AddPrivate(info, 0x70, true, true, used) : std::nullopt;
@@ -440,6 +433,7 @@ inline std::string PatchPoolProducer(IR::Program& program) {
     guards[1]->SetArg(0, RuntimeCapacity(program, guards[1], *out1_at, 0x70, mask, 48));
     in_guards[0]->SetArg(0, RuntimeCapacity(program, in_guards[0], *in_at, input_records.orig,
                                             input_records.mask, 8, true));
+    SetTurfRangeOrigin(program, *in_at);
     return {};
 }
 
@@ -471,15 +465,11 @@ inline std::string PatchPoolReader(IR::Program& program) {
 
 } // namespace sim_turf_detail
 
-/// The pass: for d5a9 and 3de6 by key (compute), for the mesh programs by what they do. "" when nothing was for this program,
+/// The pass: for the pool producers by key, for the mesh programs by their access pattern. Empty when no patch applies,
 /// else a line for the log: "made larger" or why it was left as it is
 inline std::string SimTurfPools(IR::Program& program, u64 key) {
     if (program.stage == Stage::Compute) {
-        if (std::find(std::begin(kSimTurfBladeKeys), std::end(kSimTurfBladeKeys), key) != std::end(kSimTurfBladeKeys)) {
-            const std::string why = sim_turf_detail::PatchBladeProducer(program);
-            return why.empty() ? "blade list made larger" : "blade list left as it is: " + why;
-        }
-        if (std::find(std::begin(kSimTurfPoolKeys), std::end(kSimTurfPoolKeys), key) != std::end(kSimTurfPoolKeys)) {
+        if (IsSimTurfPoolProducer(key)) {
             const std::string why = sim_turf_detail::PatchPoolProducer(program);
             return why.empty() ? "both pools made larger" : "pools left as they are: " + why;
         }

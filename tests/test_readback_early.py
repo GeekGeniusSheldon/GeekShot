@@ -33,7 +33,6 @@ python -I -B tests/test_readback_early.py [--cxx g++]
 import argparse
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import sys
@@ -557,7 +556,7 @@ def main():
         raise SystemExit("FAIL: invalidate: the early wait no longer replaces the usual choice only when it waited")
     if inv.index("bool early_done = false;") > inv.index("const bool in_place_after = memory_in_place_part() > part;"):
         raise SystemExit("FAIL: invalidate: the early wait comes after the usual choice")
-    rep = block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const uint8_t* end = nullptr) {")
+    rep = block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor")
     split_end = "if (early_split_pending && part_work >= early_gap) early_split(cmd);\n        }\n"
     after = rep[rep.index(split_end) + len(split_end):] if split_end in rep else ""
     # (between the part's end and the next op only RX_VK_MESH_CONV's rescan may come: it records into the part just begun)

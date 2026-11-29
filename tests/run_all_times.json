@@ -412,7 +412,6 @@
   "tests/test_share_message_i18n.py": 4.7,
   "tests/test_ship_state_list.py": 6.1,
   "tests/test_sim_turf_pools.py": 6.3,
-  "tests/test_sim_turf_settings.py": 7.2,
   "tests/test_song_note_cue.py": 10.0,
   "tests/test_sparse_bc_usage.py": 2.0,
   "tests/test_sparse_bind_ranges.py": 7.8,

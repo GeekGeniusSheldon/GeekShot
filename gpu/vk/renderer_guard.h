@@ -51,6 +51,7 @@ inline void guard_renderer(MkwVkRenderer& t) {
     MKWVK_GUARD(output_trial_phase);
     MKWVK_GUARD(output_trial_publish);
     MKWVK_GUARD(nvn_present_trial);
+    MKWVK_GUARD(turf_stats);
 #undef MKWVK_GUARD
 }
 

@@ -31,7 +31,7 @@ def main():
     source_present = block(s, 'void present_tagged(')
     # (8c28ed7 takes the value first, for the queue it belongs to, then submits it: both lines, as the source has them)
     ordered_submit='\n'.join(next(l for l in source_submit.splitlines() if text in l)
-                             for text in ('const uint64_t value = ++q_values;','submit_job(h, value, queue);'))
+                             for text in ('const uint64_t value = ++q_values;','submit_job(h, value, queue, turf_actor);'))
     ordered_present=next(l for l in source_present.splitlines() if 'present_value = ++q_values;' in l)
     enqueue=next(l for l in block(s,'void enqueue(').splitlines() if 'j.value = ++q_values;' in l)
     fixture=r'''#include <algorithm>
@@ -43,14 +43,15 @@ def main():
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL:%d %s\n",__LINE__,#x);std::exit(1);}}while(0)
 std::atomic<uint64_t> pushed{0},q_values{0};uint64_t present_value=0,last=0;unsigned allocations=0;
 void signal(uint64_t v){CHECK(v>last);last=v;pushed=v;allocations++;}
-bool run_submit(const uint64_t*,int,uint64_t value,uint64_t,bool){signal(value);return true;}
-void submit_job(std::vector<uint64_t>&,uint64_t value,uint64_t){signal(value);}
+struct TurfActorSnapshot {};
+bool run_submit(const uint64_t*,int,uint64_t value,uint64_t,bool,TurfActorSnapshot){signal(value);return true;}
+void submit_job(std::vector<uint64_t>&,uint64_t value,uint64_t,const TurfActorSnapshot&){signal(value);}
 ''' +direct+r'''
 void direct_present(){
 ''' +present+r'''
     signal(value);
 }
-void ordered_submit(){std::vector<uint64_t>h;uint64_t queue=0;
+void ordered_submit(){std::vector<uint64_t>h;uint64_t queue=0;TurfActorSnapshot turf_actor;
 ''' +ordered_submit+r'''
 }
 void ordered_present(){
@@ -66,14 +67,14 @@ void queued(Kind kind){Job j{kind};
 int main(){
     // Normal replay -> frame dump (legacy replay) -> normal replay, repeated.
     for(unsigned frame=0;frame<100;frame++){
-        ordered_submit();ordered_present();do_submit(nullptr,0);direct_present();ordered_submit();ordered_present();
+        ordered_submit();ordered_present();do_submit(nullptr,0,{});direct_present();ordered_submit();ordered_present();
     }
     CHECK(last==600 && q_values==600 && allocations==600);
     // Non-dump legacy-only setting; queued paths retain their preassigned values.
-    for(unsigned i=0;i<100;i++){do_submit(nullptr,0);direct_present();queued(JOB_SUBMIT);queued(JOB_PRESENT);}
+    for(unsigned i=0;i<100;i++){do_submit(nullptr,0,{});direct_present();queued(JOB_SUBMIT);queued(JOB_PRESENT);}
     CHECK(last==1000 && q_values==1000 && allocations==1000);
     // Allocated ordered work can be ahead of the last GPU submission.
-    q_values=1100;do_submit(nullptr,0);CHECK(last==1101 && q_values==1101);
+    q_values=1100;do_submit(nullptr,0,{});CHECK(last==1101 && q_values==1101);
     puts("PASS: 100 dump transitions, legacy/queued paths, no present double-allocation, reserved work ahead of pushed");
 }
 '''

@@ -67,6 +67,7 @@ int hos_cheat_info(int i, const char **name, const char **mod, const char **note
 void hos_cheat_set(int i, int on);
 const char *hos_perf_info(char *map, int cap, int64_t movie[5], float pose[5], int *has_pose);
 void hos_perf_tracking(int enabled);
+int game_turf_actor_position(float position[3]);
 
 /* ---- files (host/nn_fs.c, host/prompts.c): what the mods replace, and the stand-ins for damaged files */
 int hos_mods_romfs(const char *rel, char *out, size_t cap);

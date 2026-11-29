@@ -56,7 +56,7 @@ def check_source():
     dlss = (VK / "vk_dlss.cpp").read_text(encoding="utf-8")
     menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
     # made at a recording's start (its first command buffer), before the submission's commands
-    submit = block(replay, "bool run_submit(const uint64_t* handles, int n, uint64_t value, uint64_t queue, bool memory_work, int cb = 0,")
+    submit = block(replay, "bool run_submit(")
     if "temporal_prewarm(first.cmd);" not in submit:
         fail.append("run_submit does not call temporal_prewarm with the recording's first command buffer")
     elif not submit.index("begin_recording(tag);") < submit.index("temporal_prewarm(first.cmd);") < submit.index("replay_handle(cmd,"):

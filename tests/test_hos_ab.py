@@ -383,6 +383,7 @@ def wiring_checks():
     if "static int host_ab_value(const char *name, int normal) { return hos_ab_value(name, normal); }" not in backend:
         fail("host/rx_backend.c: host_ab_value is not hos_ab_value")
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
+    host_api = re.sub(r"/\*.*?\*/", "", block(api, "typedef struct MkwVkHost {"), flags=re.S)
     if int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1)) < 46 or \
             not re.search(r"int \(\*ab_frame\)\(int64_t from_ns, int64_t to_ns\);\n    /\* \(version 35: .*?\*/\n"
                           r"    int \(\*mod_info\)\(", api, re.S) or \
@@ -394,7 +395,7 @@ def wiring_checks():
                           r"    void \(\*input_status\)\(MkwVkInputStatus \*out\);\n"
                           r"    int \(\*input_recording\)\(int i, char \*out, size_t cap\);\n"
                           r"    /\* Version 43: restore one control's default bindings", api, re.S) or \
-            "int (*keyboard_counts)(int key);\n} MkwVkHost;" not in api:
+            not re.search(r"\(\*game_menu_rows\)\(int \*count\);\s*int \(\*keyboard_counts\)\(int key\);", host_api):
         fail("gpu/vk/vk_api.h: MkwVkHost does not have ab_frame at version 34 right before the Mods tab's functions, and "
              "ab_value (version 36) before the output preview callback")
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")

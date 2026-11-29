@@ -280,7 +280,7 @@ def check_source(draw):
         raise SystemExit("precompile_run reads the learned list past the plan, or the prepare writes compute records")
     calls = [m.start() for m in re.finditer(r"(?<![\w:])state_record_compute\(", draw)]
     define = draw.index("\nvoid state_record_compute(uint64_t key) {") + 6
-    d = body_of("void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {")
+    d = body_of("void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,")
     once = "if (!p.dispatched.exchange(true, std::memory_order_relaxed)) compute_note(p.key), state_record_compute(p.key);"
     if sorted(calls) != sorted([define, draw.index(once) + once.index("state_record_compute(")]) or once not in d:
         raise SystemExit("a compute record is written from somewhere other than a program's first dispatch")

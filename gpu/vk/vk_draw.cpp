@@ -38,6 +38,8 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"   // adaptive simulated-turf lists: sim_turf_private_binding
 #include "sim_turf_capacity.h"
+#include "sim_turf_population.h"
+#include "host_shaders/turf_population_comp_spv.h"
 
 #include "vk_paths.h"
 #include "vk_progress.h"   // (PrepareWork: prepare_run's count of the programs, each at its cost)
@@ -445,26 +447,31 @@ void gp_table_check_log(bool final) {
 // guest address the list is at (the game alternates two of each), found by the address the program's descriptor names.
 // A program that makes one (Shader::kSimTurfStorageCreator) gets it made; one that reads it gets it if it is there, else
 // nothing and the game's own buffer (vk_draw.cpp's storage loop: the same reads as before). The headers stay in the game's
-// buffers. Each begins at the game's cap, samples the raw reservation counter and grows with headroom only when needed.
+// buffers. Each begins at the game's cap and grows with headroom based on the actor pass's measured blade demand.
 // Old buffers survive until the GPU timeline passes every command that could still name them.
 struct SimTurfPrivate {
     uint64_t addr = 0, used = 0;
     VkBuffer buf = VK_NULL_HANDLE;
     VmaAllocation mem = nullptr;
     uint64_t size = 0;   // the exact descriptor range: address prefix, header, then capacity() records
-    uint32_t demand_peak = 0;   // raw reservations since the last periodic tally (including clipped records)
+    uint64_t rings = 0;
+    uint64_t retry_growth_at_frame = 0;
+    bool actor_contents = false;   // the last recorded writer of a mesh pool used the private records
     sim_turf_capacity::Policy policy;
-    // (the floor is the game's own size: a list shrunk below it in an area without turf, Market, came back to Hyrule Field
-    // empty and grew list by list, and each growth's first copy into the game's records was a new write-back that a
-    // capture waited 250 ms for, with seconds-long submissions. Lists grow above stock for dense settings; below it they
-    // saved only about 28 MB)
+    // Keep at least the game's capacity ready for the first frame in an area with turf.
     SimTurfPrivate(bool pool, uint32_t maximum)
         : policy(pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap,
-                 pool ? 32u : 64u, maximum,
-                 pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap) {}
+                 maximum) {}
 };
 struct SimTurfRetired { VkBuffer buf; VmaAllocation mem; uint64_t after; };
-struct SimTurfSample { uint64_t addr, frame; bool pool; };
+struct SimTurfSample {
+    uint64_t addr, frame;
+    bool pool;
+    uint32_t actor_budget;
+    uint32_t auto_fade_key, fade_power, mesh_trigger_groups;
+};
+constexpr size_t kSimTurfHeaderWords = 4;   // indirect grid and the record counter
+constexpr size_t kSimTurfSampleWords = kSimTurfHeaderWords + 1;   // plus blade demand
 struct SimTurfBound {
     uint64_t addr;
     uint32_t orig, capacity;
@@ -473,29 +480,28 @@ struct SimTurfBound {
 };
 constexpr size_t kSimTurfPrivateMax = 8, kSimTurfSamplesPerRecording = 256;
 std::mutex sim_turf_mu;
+struct SimTurfWorkload {
+    MkwVkTurfStats counters{};
+    uint64_t frame = 0;
+    std::chrono::steady_clock::time_point observed;
+};
+std::mutex sim_turf_workload_mu;
+SimTurfWorkload sim_turf_workload;
+sim_turf_population::AutoFade sim_turf_auto_fade;
 std::vector<SimTurfPrivate> sim_turf_private[2];   // [0] the blade lists, [1] the pools
+std::unordered_map<uint64_t, TurfActorSnapshot> sim_turf_blade_writers;
+std::atomic<bool> sim_turf_actor_seen{false};
 std::vector<SimTurfRetired> sim_turf_retired;
 TLS_OBJECT(sim_turf_bound, std::vector<SimTurfBound>)   // private creators bound for the dispatch being recorded
-thread_local bool sim_turf_monitor_ready = false;   // this recording can observe demand; otherwise private lists fail closed
-bool sim_turf_adaptive() {
-    static const bool on = env_on_or("RX_VK_SIM_TURF_ADAPTIVE", 1);
-    return on;
+uint32_t sim_turf_group_limit(bool pool) {
+    return pool && !dev.uses_mesh_fallback(false) ? dev.max_mesh_groups : dev.props.limits.maxComputeWorkGroupCount[0];
 }
-// (what the bindings found, whole run: a line every 600 frames when it changed. "lost" is a reader that found nothing for an
-// address that had a private one before, taken since for another: it reads the game's buffer, records nobody wrote)
-struct SimTurfTally {
-    uint64_t found[2]{}, absent[2]{}, lost[2]{}, made[2]{}, retaken[2]{}, sum = 0, logged_sum = 0, logged_frame = 0;
-    std::unordered_set<uint64_t> ever[2];
-};
-SimTurfTally sim_turf_tally;
 uint32_t sim_turf_max_records(bool pool, uint64_t salign) {
     const uint64_t stride = pool ? 48 : 8, group = pool ? 32 : 64;
     const uint64_t room = dev.props.limits.maxStorageBufferRange > salign + Shader::Optimization::kSimTurfListHeader
                               ? dev.props.limits.maxStorageBufferRange - salign - Shader::Optimization::kSimTurfListHeader : 0;
-    // (a list's reader runs a workgroup for every `group` records, in one indirect command the game's program writes from the
-    // list's length: a pool's mesh draw (its compute fallback's dispatch), a blade list's dispatch. Past what the device takes in
-    // one the command is invalid: AMD's 65535 groups are 2,097,120 pool records, and a longer pool's turf flickered all over)
-    const uint64_t groups = pool && !dev.uses_mesh_fallback(false) ? dev.max_mesh_groups : dev.props.limits.maxComputeWorkGroupCount[0];
+    // The blade list drives a compute dispatch. The two mesh pool buffers can hold more than their draws submit.
+    const uint64_t groups = pool ? UINT32_MAX : sim_turf_group_limit(false);
     return (uint32_t)std::min<uint64_t>({UINT32_MAX, room / stride / group * group, groups * group});
 }
 void sim_turf_reap() {
@@ -514,64 +520,54 @@ bool sim_turf_resize(SimTurfPrivate& g, bool pool, uint64_t salign) {
     const uint64_t stride = pool ? 48 : 8;
     const uint64_t prefix = g.addr & (salign - 1);
     const uint64_t size = prefix + Shader::Optimization::kSimTurfListHeader + (uint64_t)g.policy.target() * stride;
+    const uint64_t tail = (size + salign - 1) & ~(salign - 1);
+    const uint64_t rings = pool ? 0 : tail;
+    const uint64_t bytes = rings ? rings + sim_turf_population::ring_bytes : size;
     VkBuffer buf = VK_NULL_HANDLE;
     VmaAllocation mem = nullptr;
     if (!size || size > dev.props.limits.maxStorageBufferRange ||
-        !create_device_buffer(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, buf, mem)) {
+        !create_device_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                         (rings ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0), buf, mem)) {
         g.policy.install_failed();
+        // Keep the existing allocation and retry persistent demand after a cooldown.
+        g.retry_growth_at_frame = texture_frame_no() + 1 + 120;
         return false;
     }
     sim_turf_retire(g);
     g.buf = buf, g.mem = mem, g.size = size;
+    g.rings = rings;
     g.policy.installed();
     return true;
-}
-void sim_turf_observe(uint64_t addr, bool pool, uint32_t requested, uint64_t frame) {
-    std::lock_guard lk(sim_turf_mu);
-    for (SimTurfPrivate& g : sim_turf_private[pool]) {
-        if (g.addr != addr) continue;
-        g.demand_peak = std::max(g.demand_peak, requested);
-        if (g.policy.observe(requested, frame))
-            logf("vk: simulated turf: %s at %#llx requested %u of %u records: target %u", pool ? "pool" : "blade list",
-                 (unsigned long long)addr, requested, g.policy.capacity(), g.policy.target());
-        return;
-    }
-}
-void sim_turf_tally_log(uint64_t frame) {
-    SimTurfTally& t = sim_turf_tally;
-    if (frame < t.logged_frame + 600 || t.sum == t.logged_sum) return;
-    t.logged_frame = frame, t.logged_sum = t.sum;
-    uint32_t demand[2]{}, capacity[2]{};
-    for (int kind = 0; kind < 2; kind++)
-        for (SimTurfPrivate& g : sim_turf_private[kind]) {
-            if (g.demand_peak >= demand[kind]) demand[kind] = g.demand_peak, capacity[kind] = g.policy.capacity();
-            g.demand_peak = 0;
-        }
-    logf("vk: simulated turf: frame %llu: blade lists %llu found, %llu made, %llu retaken, %llu absent, %llu lost; pools %llu found, %llu made,"
-         " %llu retaken, %llu absent, %llu lost; peak demand blade %u/%u, pool %u/%u records", (unsigned long long)frame,
-         (unsigned long long)t.found[0], (unsigned long long)t.made[0],
-         (unsigned long long)t.retaken[0], (unsigned long long)t.absent[0], (unsigned long long)t.lost[0], (unsigned long long)t.found[1],
-         (unsigned long long)t.made[1], (unsigned long long)t.retaken[1], (unsigned long long)t.absent[1], (unsigned long long)t.lost[1],
-         demand[0], capacity[0], demand[1], capacity[1]);
 }
 VkDescriptorBufferInfo sim_turf_bound_result(SimTurfPrivate& g, uint64_t addr, uint32_t enc, bool pool, bool creator) {
     if (creator && g.buf)
         sim_turf_bound().push_back({addr, enc & 0xffffu, g.policy.capacity(), pool, g.buf});
     return {g.buf, 0, g.size};
 }
+void sim_turf_grow_actor(const SimTurfSample* samples, uint32_t demand) {
+    constexpr uint64_t step = 65536;
+    const uint32_t target = static_cast<uint32_t>(std::min<uint64_t>(
+        UINT32_MAX, (demand + uint64_t(demand) / 8 + step - 1) & ~(step - 1)));
+    std::lock_guard lock(sim_turf_mu);
+    const uint64_t frame = texture_frame_no() + 1;
+    for (size_t i = 0; i < 3; ++i) {
+        for (auto& list : sim_turf_private[samples[i].pool]) {
+            if (list.addr != samples[i].addr || demand <= list.policy.target() || frame < list.retry_growth_at_frame) continue;
+            list.policy.reserve(target);
+        }
+    }
+}
 VkDescriptorBufferInfo sim_turf_private_binding(uint64_t addr, uint32_t enc, uint64_t salign) {
     const VkDescriptorBufferInfo none{VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
-    if (!addr || (sim_turf_adaptive() && !sim_turf_monitor_ready)) return none;
+    if (!addr) return none;
     const bool pool = (enc & Shader::kSimTurfStoragePool) != 0, creator = (enc & Shader::kSimTurfStorageCreator) != 0;
     std::lock_guard lk(sim_turf_mu);
     sim_turf_reap();
     std::vector<SimTurfPrivate>& v = sim_turf_private[pool];
     const uint64_t frame = texture_frame_no() + 1;
-    sim_turf_tally.sum++;
-    sim_turf_tally_log(frame);
     for (SimTurfPrivate& g : v)
         if (g.addr == addr) {
-            sim_turf_tally.found[pool]++, g.used = frame;
+            g.used = frame;
             if (creator && (!g.buf || g.policy.target() != g.policy.capacity())) {
                 const uint32_t before = g.policy.capacity(), target = g.policy.target();
                 if (sim_turf_resize(g, pool, salign))
@@ -583,10 +579,7 @@ VkDescriptorBufferInfo sim_turf_private_binding(uint64_t addr, uint32_t enc, uin
             }
             return sim_turf_bound_result(g, addr, enc, pool, creator);
         }
-    if (!creator) {
-        (sim_turf_tally.ever[pool].count(addr) ? sim_turf_tally.lost : sim_turf_tally.absent)[pool]++;
-        return none;
-    }
+    if (!creator) return none;
     SimTurfPrivate* g = nullptr;
     if (v.size() < kSimTurfPrivateMax) {
         v.emplace_back(pool, sim_turf_max_records(pool, salign));
@@ -600,7 +593,6 @@ VkDescriptorBufferInfo sim_turf_private_binding(uint64_t addr, uint32_t enc, uin
             return none;
         }
         g = &v.back();
-        sim_turf_tally.made[pool]++;
         logf("vk: simulated turf: a private %s for %#llx (%u records, %.1f MB, %zu of them)", pool ? "pool" : "blade list",
              (unsigned long long)addr, g->policy.capacity(), g->size / 1048576.0, v.size());
     } else {
@@ -617,13 +609,11 @@ VkDescriptorBufferInfo sim_turf_private_binding(uint64_t addr, uint32_t enc, uin
             return none;
         }
         g = &replacement;
-        sim_turf_tally.retaken[pool]++;
         static std::atomic<int> told{0};
         if (told++ < 8) logf("vk: simulated turf: the private %s of %#llx taken for %#llx", pool ? "pool" : "blade list",
                              (unsigned long long)old_addr, (unsigned long long)addr);
     }
     g->addr = addr, g->used = frame;
-    sim_turf_tally.ever[pool].insert(addr);
     return sim_turf_bound_result(*g, addr, enc, pool, creator);
 }
 /// (RX_VK_DRAW_STATS_PROGS) a stage's uniform and storage buffers as recorded, hex (first 1 KB each), once per program
@@ -6732,37 +6722,54 @@ void draw_flush_recording(int slot) {
 namespace {
 void mesh_conv_begin_recording();   // (below, with the indirect mesh draws' conversion)
 } // namespace
+static void sim_turf_begin_recording(RecordingRes& r) {
+    // This slot's previous recording is complete (the recorder waited before reusing it), so its sampled raw reservation
+    // counters can drive the next safe resize without ever stalling this recording for a GPU readback.
+    if (r.sim_turf_readback_mem && r.sim_turf_readback_map && !r.sim_turf_samples.empty()) {
+        invalidate_mapped(r.sim_turf_readback_mem, r.sim_turf_samples.size() * kSimTurfSampleWords * sizeof(uint32_t));
+        for (size_t i = 0; i < r.sim_turf_samples.size(); i++) {
+            const SimTurfSample& sample = r.sim_turf_samples[i];
+            const uint32_t* words = r.sim_turf_readback_map + i * kSimTurfSampleWords;
+            if (sample.actor_budget && i + 2 < r.sim_turf_samples.size()) {
+                const uint32_t mesh_groups = std::max(words[kSimTurfSampleWords], words[2 * kSimTurfSampleWords]);
+                const uint32_t mesh_limit = sim_turf_group_limit(true);
+                const uint32_t demand = words[kSimTurfHeaderWords];
+                if (demand) sim_turf_grow_actor(&sample, demand);
+                const MkwVkTurfStats counters{words[3], sample.actor_budget, words[0], sim_turf_group_limit(false),
+                                             mesh_groups, mesh_limit, demand, std::min(mesh_groups, mesh_limit),
+                                             sample.fade_power, sample.mesh_trigger_groups};
+                std::lock_guard lock(sim_turf_workload_mu);
+                sim_turf_auto_fade.observe(sample.auto_fade_key, sample.fade_power, sample.frame, mesh_groups, mesh_limit);
+                if (sample.frame > sim_turf_workload.frame ||
+                    (sample.frame == sim_turf_workload.frame && counters.blades >= sim_turf_workload.counters.blades))
+                    sim_turf_workload = {counters, sample.frame, std::chrono::steady_clock::now()};
+            }
+        }
+        r.sim_turf_samples.clear();
+    }
+}
+
+static void sim_turf_prepare_readback(RecordingRes& r) {
+    if (!r.sim_turf_readback) {
+        void* mapped = nullptr;
+        if (create_buffer(kSimTurfSamplesPerRecording * kSimTurfSampleWords * sizeof(uint32_t), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true,
+                          r.sim_turf_readback, r.sim_turf_readback_mem, &mapped))
+            r.sim_turf_readback_map = static_cast<uint32_t*>(mapped);
+        else {
+            static std::atomic<int> failed{0};
+            if (failed++ < 8)
+                logf("vk: simulated turf: demand readback allocation failed");
+        }
+    }
+}
+
 void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     rec_cmd = cmd;
     mesh_conv_begin_recording();   // (RX_VK_MESH_CONV read for the recording; the last batch let go)
     rec_value = value;
     if ((size_t)slot >= res.size()) res.resize((size_t)slot + 1);
     RecordingRes& r = res[slot];
-    // This slot's previous recording is complete (the recorder waited before reusing it), so its sampled raw reservation
-    // counters can drive the next safe resize without ever stalling this recording for a GPU readback.
-    sim_turf_monitor_ready = !sim_turf_adaptive();
-    if (sim_turf_adaptive()) {
-        if (r.sim_turf_readback_mem && r.sim_turf_readback_map && !r.sim_turf_samples.empty()) {
-            invalidate_mapped(r.sim_turf_readback_mem, r.sim_turf_samples.size() * sizeof(uint32_t));
-            for (size_t i = 0; i < r.sim_turf_samples.size(); i++) {
-                const SimTurfSample& sample = r.sim_turf_samples[i];
-                sim_turf_observe(sample.addr, sample.pool, r.sim_turf_readback_map[i], sample.frame);
-            }
-            r.sim_turf_samples.clear();
-        }
-        if (!r.sim_turf_readback) {
-            void* mapped = nullptr;
-            if (create_buffer(kSimTurfSamplesPerRecording * sizeof(uint32_t), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true,
-                              r.sim_turf_readback, r.sim_turf_readback_mem, &mapped))
-                r.sim_turf_readback_map = static_cast<uint32_t*>(mapped);
-            else {
-                static std::atomic<int> failed{0};
-                if (failed++ < 8)
-                    logf("vk: simulated turf: demand readback allocation failed; private lists use the game's stock buffers for this recording");
-            }
-        }
-        sim_turf_monitor_ready = r.sim_turf_readback && r.sim_turf_readback_mem && r.sim_turf_readback_map;
-    }
+    sim_turf_begin_recording(r);
     if (!r.pool) {
         r.pool_shift = pool_shift_first();
         r.pool = make_pool(r.pool_shift);
@@ -7146,7 +7153,9 @@ void end_pass(VkCommandBuffer cmd) {
 // the raw reservation count (incremented even when a record is clipped). The copies share one pair of barriers. A reverse
 // list aligns its occupied end; a forward list starts at record zero. draw_begin_recording consumes demand only when this
 // recording slot is reused.
-void sim_turf_sample_demand(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
+void sim_turf_sample_demand(VkCommandBuffer cmd, const NvnState& s, const Program& p, uint32_t actor_budget,
+                            const BufferRef& blade_demand, uint32_t auto_fade_key, uint32_t fade_power,
+                            uint32_t mesh_trigger_groups) {
     if (!cur) return;
     struct DemandCopy { BufferRef source; uint64_t addr; bool pool; };
     struct MirrorCopy { VkBuffer source; BufferRef destination; VkBufferCopy region; };
@@ -7199,18 +7208,313 @@ void sim_turf_sample_demand(VkCommandBuffer cmd, const NvnState& s, const Progra
     vkCmdPipelineBarrier2(cmd, &dependency);
     for (const MirrorCopy& copy : mirrors)
         vkCmdCopyBuffer(cmd, copy.source, copy.destination.buffer, 1, &copy.region);
-    for (const DemandCopy& copy : demand) {
-        const VkDeviceSize dst = cur->sim_turf_samples.size() * sizeof(uint32_t);
+    // The actor pass has a blade header followed by two pool headers. Report
+    // them together only when all three were sampled from the same dispatch.
+    const bool actor_sample = actor_budget && blade_demand && demand.size() == 3 && !demand[0].pool && demand[1].pool && demand[2].pool;
+    for (size_t i = 0; i < demand.size(); ++i) {
+        const DemandCopy& copy = demand[i];
+        const VkDeviceSize bytes = kSimTurfSampleWords * sizeof(uint32_t);
+        const VkDeviceSize dst = cur->sim_turf_samples.size() * bytes;
         const uint64_t base = copy.addr & ~(salign - 1), prefix = copy.addr - base;
-        const VkBufferCopy region{copy.source.offset + prefix + 12, dst, sizeof(uint32_t)};
+        const VkBufferCopy region{copy.source.offset + prefix, dst, kSimTurfHeaderWords * sizeof(uint32_t)};
         vkCmdCopyBuffer(cmd, copy.source.buffer, cur->sim_turf_readback, 1, &region);
-        cur->sim_turf_samples.push_back({copy.addr, texture_frame_no() + 1, copy.pool});
+        const bool head = actor_sample && i == 0;
+        if (head) {
+            const VkBufferCopy raw{blade_demand.offset, dst + region.size, blade_demand.size};
+            vkCmdCopyBuffer(cmd, blade_demand.buffer, cur->sim_turf_readback, 1, &raw);
+        }
+        cur->sim_turf_samples.push_back({copy.addr, texture_frame_no() + 1, copy.pool, head ? actor_budget : 0,
+                                        head ? auto_fade_key : 0, fade_power, mesh_trigger_groups});
     }
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
     barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_HOST_READ_BIT;
     vkCmdPipelineBarrier2(cmd, &dependency);
+}
+
+// Populate the native blade list before the mesh pool pass reads it.
+struct TurfPopulationPipeline {
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+};
+
+struct TurfPopulationControls {
+    float actor[2], pitch, reach, fade_start_fraction;
+    float patch_radius_min, patch_radius_step, inverse_reference_radius;
+    uint32_t tiles, terrain_base, quota, budget, list_base, dispatch_base, mode;
+    float fade_power = 1.0f;
+};
+static_assert(sizeof(TurfPopulationControls) == 64);
+
+struct TurfPopulation {
+    BufferRef demand;
+    VkDescriptorBufferInfo pool_headers[2]{};
+    uint32_t pool_bases[2]{};
+    uint32_t auto_fade_key = 0;
+    uint32_t fade_power = 1;
+    uint32_t mesh_trigger_groups = 0;
+};
+
+const TurfPopulationPipeline& turf_population_pipeline() {
+    static const TurfPopulationPipeline made = [] {
+        TurfPopulationPipeline result;
+        if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return result;
+        VkDescriptorSetLayoutBinding bindings[4]{};
+        for (uint32_t i = 0; i < std::size(bindings); ++i)
+            bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo si{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        si.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+        si.bindingCount = std::size(bindings);
+        si.pBindings = bindings;
+        VkDescriptorSetLayout set = VK_NULL_HANDLE;
+        if (vkCreateDescriptorSetLayout(dev.device, &si, nullptr, &set) != VK_SUCCESS) return result;
+        const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(TurfPopulationControls)};
+        VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        li.setLayoutCount = 1;
+        li.pSetLayouts = &set;
+        li.pushConstantRangeCount = 1;
+        li.pPushConstantRanges = &push;
+        const VkResult layout_result = vkCreatePipelineLayout(dev.device, &li, nullptr, &result.layout);
+        vkDestroyDescriptorSetLayout(dev.device, set, nullptr);
+        if (layout_result != VK_SUCCESS) return TurfPopulationPipeline{};
+
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        const auto spv = BUILTIN_SPV(TURF_POPULATION_COMP_SPV);
+        mi.codeSize = spv.size;
+        mi.pCode = spv.code;
+        VkShaderModule module = VK_NULL_HANDLE;
+        {
+            IntelDriverGate gate;
+            guarded_shader_module(&mi, &module);
+        }
+        if (module) {
+            VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT,
+                        module, "main", nullptr};
+            ci.layout = result.layout;
+            texture_compute_pipeline(ci, result.pipeline);
+            vkDestroyShaderModule(dev.device, module, nullptr);
+        }
+        if (!result.pipeline) {
+            vkDestroyPipelineLayout(dev.device, result.layout, nullptr);
+            result.layout = VK_NULL_HANDLE;
+        }
+        logf("vk: actor turf population pipeline %s", result.pipeline ? "ready" : "unavailable");
+        return result;
+    }();
+    return made;
+}
+
+uint64_t turf_list_address(const NvnState& s, const Stage& st, uint32_t offset) {
+    return stage_cbuf_word(s, st, 0, offset) | (uint64_t)stage_cbuf_word(s, st, 0, offset + 4) << 32;
+}
+
+// Choose one blade producer at the start of the update. An indirect pool dispatch can be submitted separately
+// and must use the selection and actor position of the producer that owns its input list.
+bool turf_select_blade_writer(uint64_t list, const TurfActorSnapshot& snapshot) {
+    if (!list || (!snapshot.actor_turf && !sim_turf_actor_seen.load(std::memory_order_acquire))) return false;
+    std::lock_guard lock(sim_turf_mu);
+    if (!snapshot.actor_turf) {
+        sim_turf_blade_writers.erase(list);
+        return false;
+    }
+    sim_turf_blade_writers.insert_or_assign(list, snapshot);
+    sim_turf_actor_seen.store(true, std::memory_order_release);
+    return true;
+}
+
+TurfActorSnapshot turf_blade_writer(uint64_t indirect) {
+    if (!indirect || !sim_turf_actor_seen.load(std::memory_order_acquire)) return {};
+    std::lock_guard lock(sim_turf_mu);
+    const auto found = sim_turf_blade_writers.find(indirect);
+    return found == sim_turf_blade_writers.end() ? TurfActorSnapshot{} : found->second;
+}
+
+// Indirect mesh draws use the layout of the dispatch that wrote their pool, even if the menu changed since.
+bool turf_mesh_uses_actor(uint64_t indirect) {
+    if (!indirect || !sim_turf_actor_seen.load(std::memory_order_acquire)) return false;
+    std::lock_guard lock(sim_turf_mu);
+    return std::any_of(sim_turf_private[1].begin(), sim_turf_private[1].end(), [indirect](const auto& pool) {
+        return pool.addr == indirect && pool.actor_contents;
+    });
+}
+
+void turf_note_pool_writer(const NvnState& s, const Stage& st, bool actor) {
+    const uint64_t first = turf_list_address(s, st, 0x60);
+    const uint64_t second = turf_list_address(s, st, 0x70);
+    std::lock_guard lock(sim_turf_mu);
+    for (auto& pool : sim_turf_private[1])
+        if (pool.addr == first || pool.addr == second) pool.actor_contents = actor;
+    static bool last_actor = false;
+    if (last_actor != actor) {
+        last_actor = actor;
+        logf("vk: simulated turf: recorded %s pool layout", actor ? "Longshot" : "Game's");
+    }
+}
+
+// The native pool programs read their atlas pointer through c0+0x40.
+VkDescriptorBufferInfo turf_terrain(const NvnState& s, const Stage& stage, TurfPopulationControls& controls) {
+    constexpr VkDescriptorBufferInfo empty{VK_NULL_HANDLE, 0, 16};
+    const uint64_t table = turf_list_address(s, stage, 0x40);
+    uint64_t addr = 0;
+    if (!table || !memory_read_as_submitted(table, &addr, sizeof addr) || (addr & 3)) return empty;
+    const uint64_t end = gpu_pool_end(addr);
+    uint32_t header[2]{};
+    if (end <= addr || end - addr < sizeof header || !memory_read_as_submitted(addr, header, sizeof header)) return empty;
+    const uint32_t tiles = header[1];
+    if (header[0] != 4 || !tiles || tiles > dev.props.limits.maxComputeWorkGroupCount[0]) return empty;
+
+    // Eight header words, one packed origin per tile, then the cumulative offsets
+    // of the three-word patch records. The last offset is the atlas's record count.
+    const uint64_t tables = (9 + 2ull * tiles) * sizeof(uint32_t);
+    uint32_t records = 0;
+    if (tables > end - addr ||
+        !memory_read_as_submitted(addr + tables - sizeof records, &records, sizeof records) ||
+        records > 256ull * tiles || records > UINT32_MAX / sim_turf_population::max_blades_per_patch) return empty;
+    const uint64_t bytes = tables + 12ull * records;
+    if (bytes > end - addr) return empty;
+    const uint64_t align = storage_binding_align();
+    const uint64_t prefix = addr & (align - 1);
+    if (prefix + bytes > dev.props.limits.maxStorageBufferRange) return empty;
+    const BufferRef terrain = gpu_buffer_bind(addr - prefix, prefix + bytes, false);
+    if (!terrain || terrain.offset % dev.props.limits.minStorageBufferOffsetAlignment) return empty;
+    controls.tiles = tiles;
+    controls.terrain_base = static_cast<uint32_t>(prefix / sizeof(uint32_t));
+    return {terrain.buffer, terrain.offset, prefix + bytes};
+}
+
+void turf_push_buffers(VkCommandBuffer cmd, const TurfPopulationPipeline& pipeline,
+                       const VkDescriptorBufferInfo (&buffers)[4]) {
+    VkWriteDescriptorSet writes[4]{};
+    for (uint32_t i = 0; i < std::size(buffers); ++i) {
+        writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[i].pBufferInfo = &buffers[i];
+    }
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout, 0, std::size(writes), writes);
+    descriptors_disturbed();
+}
+
+void turf_clip_mesh(VkCommandBuffer cmd, const TurfPopulation& population) {
+    const auto& pipeline = turf_population_pipeline();
+    const VkDescriptorBufferInfo zero{zero_buffer, 0, 16};
+    TurfPopulationControls controls{};
+    controls.mode = 3;
+    controls.budget = sim_turf_group_limit(true);
+    full_barrier(cmd, "barrier (before turf mesh limit)");
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);
+    for (size_t i = 0; i < std::size(population.pool_headers); ++i) {
+        const VkDescriptorBufferInfo buffers[]{zero, zero, zero, population.pool_headers[i]};
+        turf_push_buffers(cmd, pipeline, buffers);
+        controls.dispatch_base = population.pool_bases[i];
+        vkCmdPushConstants(cmd, pipeline.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof controls, &controls);
+        vkCmdDispatch(cmd, 1, 1, 1);
+    }
+    full_barrier(cmd, "barrier (after turf mesh limit)");
+}
+
+bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, uint64_t indirect,
+                   const TurfActorSnapshot& turf_actor, uint32_t& budget, TurfPopulation& population) {
+    const auto& descriptors = stage.info.storage_buffers_descriptors;
+    const auto input = std::find_if(descriptors.begin(), descriptors.end(), [](const auto& d) {
+        return Shader::IsSimTurfStorage(d) && !(d.cbuf_offset & Shader::kSimTurfStoragePool);
+    });
+    if (input == descriptors.end()) return false;
+    const uint64_t addr = turf_list_address(s, stage, Shader::SimTurfStorageOrig(*input));
+    if (addr != indirect) return false;
+    const auto& pipeline = turf_population_pipeline();
+    if (!pipeline.pipeline) return false;
+    const uint64_t align = storage_binding_align();
+    const uint64_t prefix = indirect & (align - 1);
+    const BufferRef header = gpu_buffer_bind(indirect - prefix, prefix + Shader::Optimization::kSimTurfListHeader, true);
+    if (!header || header.offset % dev.props.limits.minStorageBufferOffsetAlignment) return false;
+    const auto& actor = turf_actor.position;
+    const bool actor_valid = turf_actor.valid;
+    SimTurfPrivate list{false, Shader::Optimization::kSimTurfBladeCap};
+    {
+        std::lock_guard lock(sim_turf_mu);
+        const auto found = std::find_if(sim_turf_private[0].begin(), sim_turf_private[0].end(), [indirect](const auto& g) {
+            return g.addr == indirect && g.rings;
+        });
+        if (found == sim_turf_private[0].end()) return false;
+        list = *found;
+    }
+    const float pitch = std::bit_cast<float>(stage_cbuf_word(s, stage, 3, 152)) / 32.0f;
+    using namespace sim_turf_population;
+    const auto& bound = sim_turf_bound();
+    uint32_t pool_capacities[2]{};
+    for (uint32_t i = 0; i < std::size(population.pool_headers); ++i) {
+        const uint32_t orig = 0x60 + 16 * i;
+        const auto pool_binding = std::find_if(bound.begin(), bound.end(), [orig](const auto& b) { return b.pool && b.orig == orig; });
+        if (pool_binding == bound.end()) return false;
+        pool_capacities[i] = pool_binding->capacity;
+        const uint64_t pool = pool_binding->addr;
+        const uint64_t offset = pool & (align - 1);
+        const BufferRef args = pool && !(pool & 3) ? gpu_buffer_bind(pool - offset, offset + 16, true) : BufferRef{};
+        if (!args || args.offset % dev.props.limits.minStorageBufferOffsetAlignment) return false;
+        population.pool_headers[i] = {args.buffer, args.offset, offset + 16};
+        population.pool_bases[i] = static_cast<uint32_t>(offset / 4);
+    }
+    const Limits limits{std::min(list.policy.capacity(), sim_turf_max_records(false, align)),
+                        pool_capacities[0], pool_capacities[1]};
+    budget = limits.capacity();
+    population.auto_fade_key = settings_key.load(std::memory_order_relaxed);
+    const auto [quota_value, reach_value, fade_start] = unpack_settings(population.auto_fade_key);
+    const float radius = static_cast<float>(reach_value);
+    const float fade_start_fraction = static_cast<float>(fade_start) / 100.0f;
+    {
+        std::lock_guard lock(sim_turf_workload_mu);
+        population.fade_power = sim_turf_auto_fade.begin(population.auto_fade_key, texture_frame_no() + 1);
+        population.mesh_trigger_groups = sim_turf_auto_fade.trigger_groups;
+    }
+    const bool valid_pitch = std::isfinite(pitch) && pitch >= 0.01f;
+    const float min_patch_radius = std::bit_cast<float>(stage_cbuf_word(s, stage, 3, 312));
+    const float max_patch_radius = std::bit_cast<float>(stage_cbuf_word(s, stage, 3, 316));
+    const bool valid_footprint = std::isfinite(min_patch_radius) && std::isfinite(max_patch_radius) &&
+                                 min_patch_radius >= 0.0f && max_patch_radius > 0.0f && min_patch_radius <= max_patch_radius;
+    // Normalize against the middle of this atlas's authored radius range.
+    const float reference = valid_footprint ? 2.0f / (min_patch_radius + max_patch_radius) : 1.0f;
+    TurfPopulationControls controls{{actor[0], actor[2]}, valid_pitch ? pitch : 1.0f, radius, fade_start_fraction,
+                                    valid_footprint ? min_patch_radius : 1.0f,
+                                    valid_footprint ? (max_patch_radius - min_patch_radius) / 255.0f : 0.0f, reference, 0, 0,
+                                    actor_valid ? static_cast<uint32_t>(quota_value) : 0u,
+                                    budget, static_cast<uint32_t>(prefix / 4 + 4),
+                                    static_cast<uint32_t>(prefix / 4), 0};
+    controls.fade_power = applied_fade_power(population.fade_power);
+    const VkDescriptorBufferInfo terrain = actor_valid && valid_pitch ? turf_terrain(s, stage, controls)
+                                                                     : VkDescriptorBufferInfo{};
+    if (actor_valid && !terrain.buffer) {
+        static std::atomic<bool> reported{false};
+        if (!reported.exchange(true)) logf("vk: actor turf could not bind the resident terrain atlas");
+    }
+    const VkDescriptorBufferInfo zero{zero_buffer, 0, 16};
+    const VkDescriptorBufferInfo buffers[] = {
+        terrain.buffer ? terrain : VkDescriptorBufferInfo{zero_buffer, 0, 16},
+        {list.buf, list.rings, ring_bytes},
+        {list.buf, 0, list.size},
+        {header.buffer, header.offset, prefix + Shader::Optimization::kSimTurfListHeader},
+    };
+    vkCmdUpdateBuffer(cmd, list.buf, 0, sizeof actor, actor);
+    vkCmdFillBuffer(cmd, list.buf, list.rings, ring_bytes, 0);
+    full_barrier(cmd, "barrier (prepare turf population)");
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);
+    turf_push_buffers(cmd, pipeline, buffers);
+    for (uint32_t mode = 0; mode != 3; ++mode) {
+        if (mode != 1 && (!controls.tiles || !controls.quota)) continue;
+        controls.mode = mode;
+        vkCmdPushConstants(cmd, pipeline.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof controls, &controls);
+        vkCmdDispatch(cmd, mode == 1 ? 1 : controls.tiles, 1, 1);
+        full_barrier(cmd, "barrier (turf population)");
+    }
+    population.demand = {list.buf, list.rings + ring_bytes - sizeof(uint32_t), sizeof(uint32_t)};
+    static std::atomic<bool> reported{false};
+    if (controls.tiles && !reported.exchange(true))
+        logf("vk: actor turf population: %u resident tiles, %.3f-unit patch pitch, %u blade records available",
+             controls.tiles, pitch, budget);
+    return true;
 }
 
 const std::vector<uint64_t>& record_progs();
@@ -9152,6 +9456,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     uint8_t types[8];
     color_types_of(at, types);
+    const bool actor_turf = d.mesh && turf_mesh_uses_actor(d.indirect);
     const Program* cp;
     ProgramUse use(s.prog, s.has_prog, false);   // (the program's first draw, for the census: vk_programs.h)
     {
@@ -9159,7 +9464,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
         HT_SCOPE_DRAW("program_for");   // (here, not in vk_shader.cpp: that file is part of the shader caches' stamp)
 #endif
-        cp = program_for(s, d.mesh ? ProgramKind::Mesh : ProgramKind::Graphics, types);
+        cp = program_for(s, d.mesh ? ProgramKind::Mesh : ProgramKind::Graphics, types, actor_turf);
     }
     if (use.on) use.program(cp, cp && cp->ready.load(std::memory_order_acquire));
     {   // (longshot, a test) RX_VK_NO_MESH=1: task / mesh draws left out, to see what they draw; =2: the others left out
@@ -9294,8 +9599,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         return ms;
     }();
     if (!cp->ready.load(std::memory_order_acquire)) {
-        if (legacy_translation_skip && targets_persistent(at)) return use.skipped(), void(st_pending_skips++);
-        if (!always_wait && translate_wait_ms >= 0 && targets_persistent(at)) {
+        if (!actor_turf && legacy_translation_skip && targets_persistent(at)) return use.skipped(), void(st_pending_skips++);
+        if (!actor_turf && !always_wait && translate_wait_ms >= 0 && targets_persistent(at)) {
             static thread_local uint64_t budget_frame = ~0ull;
             static thread_local double budget_left = 0;
             const uint64_t frame = texture_frame_no();
@@ -9349,7 +9654,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (use.on) use.pipeline(pe->ready.load(std::memory_order_acquire), use_counters.pipes_new != pipes_new);
     }
     if (!pe->ready.load(std::memory_order_acquire)) {
-        const bool may_skip = !always_wait && targets_persistent(at) && !writes_memory(p);
+        const bool may_skip = !actor_turf && !always_wait && targets_persistent(at) && !writes_memory(p);
         // (longshot, from Mako) one to draw with until the full build is done: from the caches, or quick (quick_pipeline). Else a
         // draw that may be left out first waits briefly for its build, moved to the queue's front (RX_VK_PIPE_WAIT_MS, off unless
         // set), and one that may not waits for it, running it here if no worker has (jobs_wait). RX_VK_PIPE_SKIP=0 waits for
@@ -12582,7 +12887,8 @@ void compute_optimize(Program& q) {
         logf("vk: compute pipeline of %016llx: optimized in %lld ms, bound from now on", (unsigned long long)q.key, (long long)ms);
 }
 
-void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
+void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
+              const TurfActorSnapshot& turf_actor) {
     PROF(PROF_DISPATCH);
     mesh_batch_drop();   // (RX_VK_MESH_CONV=2: it may write the counts of the draws after it)
     DispatchClock dclock;
@@ -12593,7 +12899,9 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     }
     const uint8_t types[8]{};
     ProgramUse use(s.prog, s.has_prog, true);   // (the program's first dispatch, for the census: vk_programs.h)
-    const Program* cp = program_for(s, ProgramKind::Compute, types);
+    const TurfActorSnapshot blade_writer = turf_blade_writer(indirect);
+    const bool want_actor_turf = blade_writer.actor_turf;
+    const Program* cp = program_for(s, ProgramKind::Compute, types, want_actor_turf);
     if (use.on) use.program(cp, cp && cp->ready.load(std::memory_order_acquire));
     dclock.t_prog = slow_dispatch_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     // (a program still being translated is waited for, as a draw's is: a dispatch left out is work never done again.
@@ -12691,6 +12999,16 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
     }
     Program& p = const_cast<Program&>(*cp);
+    const bool track_turf = turf_actor.actor_turf || sim_turf_actor_seen.load(std::memory_order_acquire);
+    const uint32_t blade_offset = track_turf ? Shader::Optimization::SimTurfBladeHeaderOffset(p.codes[0]) : 0;
+    if (blade_offset && !p.stages.empty()) {
+        const Stage& stage = p.stages[0];
+        const uint64_t list = turf_list_address(s, stage, blade_offset);
+        if (turf_select_blade_writer(list, turf_actor)) return;
+    }
+    const Stage* const turf_pool = track_turf && !p.stages.empty() && Shader::Optimization::IsSimTurfPoolProducer(p.codes[0])
+                                       ? &p.stages[0] : nullptr;
+    const bool actor_pool = want_actor_turf && turf_pool;
     if (!p.layout) {
         ensure_layout(p);
     }
@@ -12870,6 +13188,13 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     // wgpu's own tracking, and MKW's compute chains read what the one before wrote)
     if (work_since_barrier) full_barrier(cmd, "barrier (dispatch)");
     work_since_barrier = true;
+    uint32_t actor_budget = 0;
+    TurfPopulation population;
+    if (actor_pool && !turf_populate(cmd, s, *turf_pool, indirect, blade_writer, actor_budget, population)) {
+        static std::atomic<bool> reported{false};
+        if (!reported.exchange(true)) logf("vk: actor turf population did not receive a matching terrain list");
+        SKIP_HERE();
+    }
     if (!p.stages.empty() && p.stages[0].info.uses_cooperative_matrix) {   // (the game's networks, once each: what they read and write)
         static std::mutex mu;
         static std::unordered_map<uint64_t, int> seen;
@@ -12974,7 +13299,13 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             vkCmdDispatch(cmd, x, y, z);
         }
     }
-    sim_turf_sample_demand(cmd, s, p);
+    if (population.demand) {
+        if (cur) sim_turf_prepare_readback(*cur);
+        sim_turf_sample_demand(cmd, s, p, actor_budget, population.demand, population.auto_fade_key, population.fade_power,
+                               population.mesh_trigger_groups);
+        turf_clip_mesh(cmd, population);
+    }
+    if (turf_pool) turf_note_pool_writer(s, *turf_pool, actor_pool);
     route_network_drawn(s, p);
     if (dump_on() && dump_ssbo_wanted(p.key)) dump_ssbos(cmd, p, "after");
     if (gprof_on()) {
@@ -12994,6 +13325,15 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             snprintf(what, sizeof what, "dispatch %ux%ux%u prog %016llx img%zu", x, y, z, (unsigned long long)p.key, i);
             dump_image(cmd, dump_written()[i].tex, dump_written()[i].level, 0, what);
         }
+}
+
+int turf_stats(MkwVkTurfStats* out) {
+    if (!sim_turf_pools_on()) return 0;
+    std::lock_guard lock(sim_turf_workload_mu);
+    if (!sim_turf_workload.frame || std::chrono::steady_clock::now() - sim_turf_workload.observed > std::chrono::seconds(2))
+        return 0;
+    *out = sim_turf_workload.counters;
+    return 1;
 }
 
 void draw_stats(int64_t* draws, int64_t* skipped, int64_t* dispatches, int64_t* pipes) {

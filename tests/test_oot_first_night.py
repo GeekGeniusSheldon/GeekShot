@@ -96,6 +96,7 @@ static SRWLOCK map_lock;
 #define AcquireSRWLockExclusive(x) ((void)(x))
 #define ReleaseSRWLockExclusive(x) ((void)(x))
 static char map_now[100];
+static int64_t turf_actor_ns;
 static void perf_pose_clear(void) {}
 
 #define OOT_CHEAT_ITEM_BASE 100
@@ -125,11 +126,13 @@ static void check_count(const char *what, int got, int want) {
 int main(void) {
     Ctx c = {0};
     int64_t now = 0;
+    turf_actor_ns = 1;
 
 #ifdef SWITCH_OFF
     /* HOS_OOT_FIRST_NIGHT_FIX=0: the repair is off for the whole run. */
     flag = 1, child = 0, map_name = "HyruleField_Adult", switch_on = 0, cleared = 0;
     oot_inventory_refresh(&c, now);
+    check_count("loading a map clears the previous turf actor sample", turf_actor_ns, 0);
     check("the switch off leaves the flag", 1, 0);
     check_count("the switch off writes nothing", writes, 0);
     check_count("the switch off logs nothing", logs, 0);
@@ -140,6 +143,7 @@ int main(void) {
     /* #2636's state: an adult save in Hyrule Field with the flag still set, loaded there. */
     flag = 1, child = 0, map_name = "HyruleField_Adult", switch_on = 1, cleared = 0;
     oot_inventory_refresh(&c, now);
+    check_count("loading a map clears the previous turf actor sample", turf_actor_ns, 0);
     check("the flag is cleared in Hyrule Field", 0, 1);
     check_count("the clear is logged once", logs, 1);
     check_count("the save's copy is cleared too (a load does not bring the lock back)", saved, 0);

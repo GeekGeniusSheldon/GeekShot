@@ -34,7 +34,7 @@ def need(cond, why):
 
 def main():
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
-    dispatch = block(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {")
+    dispatch = block(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,")
     build = dispatch[dispatch.index("auto build = [job, on_worker, made_how] {"):dispatch.index("if (serial) jobs_push_serial(std::move(build)")]
     need("const bool quick = serial && intel_quick_compute() && !(ci.flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT);" in build,
          "the quick build is not limited to the serial builds and the row")

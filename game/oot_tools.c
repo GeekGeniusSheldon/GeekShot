@@ -25,6 +25,17 @@ const char *hos_version(void);   /* (host/version.c) */
    through MkwVkHost perf_info): "" while no save is loaded (before one, and back at the title) */
 static SRWLOCK map_lock = SRWLOCK_INIT;
 static char map_now[100];
+static int64_t turf_actor_ns;
+static float turf_actor_position[3];
+
+int game_turf_actor_position(float position[3]) {
+    const int64_t now = hos_now_ns();
+    AcquireSRWLockShared(&map_lock);
+    const int valid = map_now[0] && turf_actor_ns && now - turf_actor_ns < 1000000000LL;
+    if (valid) memcpy(position, turf_actor_position, sizeof turf_actor_position);
+    ReleaseSRWLockShared(&map_lock);
+    return valid;
+}
 /* (Link's pose for the same summary's one-second samples: oot_perf_pose sets it from his update, at most every
    PERF_POSE_EVERY_NS, and clears it while an event plays; one not set for PERF_POSE_STALE_NS is no pose, since Link isn't
    updating: the title, the file select, a reset, a load. hos_perf_info gives none while there is no map either, and
@@ -293,6 +304,7 @@ static void oot_inventory_refresh(Ctx *c, int64_t now) {
         logged[0] = 0;
         AcquireSRWLockExclusive(&map_lock);
         map_now[0] = 0;
+        turf_actor_ns = 0;
         ReleaseSRWLockExclusive(&map_lock);
         perf_pose_clear();   /* (nor is Link's last place in the field: the title's samples have no pose) */
     }
@@ -307,6 +319,7 @@ static void oot_inventory_refresh(Ctx *c, int64_t now) {
                 hos_log("map: %s", line), snprintf(logged, sizeof logged, "%s", line);
                 AcquireSRWLockExclusive(&map_lock);   /* (the performance summary's map: hos_perf_info) */
                 snprintf(map_now, sizeof map_now, "%s", line);
+                turf_actor_ns = 0;
                 ReleaseSRWLockExclusive(&map_lock);
                 perf_pose_clear();   /* (the pose is of the map before: the next update of Link's gives this one's) */
             }
@@ -1117,6 +1130,19 @@ static int oot_flight_moved_away(Ctx *c, uint64_t actor, const float held[3]) {
     return apart > 2.0f * 2.0f;
 }
 
+static void oot_turf_actor(Ctx *c, uint64_t actor) {
+    float position[3];
+    int valid = 1;
+    for (unsigned i = 0; i < 3; ++i) {
+        position[i] = oot_load_float(c, actor + 796 + i * 4);
+        valid &= isfinite(position[i]) && fabsf(position[i]) <= 1e6f;
+    }
+    AcquireSRWLockExclusive(&map_lock);
+    turf_actor_ns = valid ? hos_now_ns() : 0;
+    if (valid) memcpy(turf_actor_position, position, sizeof position);
+    ReleaseSRWLockExclusive(&map_lock);
+}
+
 static void oot_update_player_cheats(Ctx *c, uint64_t actor, uint64_t components) {
     int rx_option(int id, int otherwise);
     static uint64_t flying_actor, marked_actor, marked_controller;
@@ -1456,6 +1482,7 @@ void hos_oot_lift_player(Ctx *c, uint64_t actor) {
     static SRWLOCK cheats_lock = SRWLOCK_INIT;
     if (!TryAcquireSRWLockExclusive(&cheats_lock)) return;
     oot_update_player_cheats(c, actor, components);
+    oot_turf_actor(c, actor);
     void hos_oot_state_tap(uint64_t actor);   /* the control bridge's copied snapshot and per-connection samples */
     hos_oot_state_tap(actor);
     /* (longshot, issue 1113) an input recording's marks and anchors, and a replay held to them: Link's position (+0x31c, as

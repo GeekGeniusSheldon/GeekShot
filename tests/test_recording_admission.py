@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block, between   # noqa: E402
+from srccut import block   # noqa: E402
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
@@ -14,15 +14,6 @@ ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def sim_turf_cut(draw):
-    """The adaptive simulated turf's per-recording demand readback (#2093), as RecordingRes and draw_begin_recording use it:
-    the sample, the readback's size, the recording's ready flag and RX_VK_SIM_TURF_ADAPTIVE (on: the cases run without RX_VK_)"""
-    return '\n'.join([block(draw, 'struct SimTurfSample {') + ';',
-                      'constexpr size_t ' + between(draw, 'kSimTurfSamplesPerRecording =', ';') + ';',
-                      between(draw, 'thread_local bool sim_turf_monitor_ready', ';') + ';',
-                      block(draw, 'bool sim_turf_adaptive() {')])
 
 
 def main():
@@ -35,7 +26,7 @@ def main():
     a = p.parse_args()
     draw = (a.source / 'gpu/vk/vk_draw.cpp').read_text(encoding='utf-8')
     fixture = (ROOT / 'tests/recording_admission_test.cpp').read_text(encoding='utf-8')
-    record = sim_turf_cut(draw) + '\n' + block(draw, 'struct RecordingRes {') + ';'
+    record = block(draw, "struct SimTurfSample {") + ";" + '\n' + block(draw, 'struct RecordingRes {') + ';'
     assert 'std::vector<Stream> streams;' in record and 'std::vector<VkDescriptorPool> extra;' in record
     record = record.replace('std::vector<Stream> streams;', 'FaultVector<Stream> streams;')
     record = record.replace('std::vector<VkDescriptorPool> extra;', 'FaultVector<VkDescriptorPool> extra;')

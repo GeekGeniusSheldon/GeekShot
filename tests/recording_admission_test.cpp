@@ -63,7 +63,8 @@ uint64_t rec_end_pos[64];   // (vk_replay.cpp: each slot's end in the recorder's
 void logf(const char*, ...) {}
 // (vk_draw.cpp, adaptive simulated turf: a recording's demand samples read back at the slot's next begin; none taken here)
 void invalidate_mapped(VmaAllocation, uint64_t) {}
-void sim_turf_observe(uint64_t, bool, uint32_t, uint64_t) { require(false, "a simulated-turf sample read back with none taken"); }
+struct RecordingRes;
+void sim_turf_begin_recording(RecordingRes&) {}
 bool create_buffer(uint64_t bytes, VkBufferUsageFlags, bool, VkBuffer& buffer, VmaAllocation& allocation, void** map, bool = false) {
     FakeLock lock(fake_mutex);
     ++allocation_calls; largest_request = std::max(largest_request, bytes);

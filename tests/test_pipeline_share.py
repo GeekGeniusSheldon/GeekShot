@@ -305,7 +305,7 @@ def check_drawn_only():
     assert writes and all(any(a <= w < b for a, b in spans) for w in writes), "the list is written outside state_record()"
     assert "fwrite(&r, sizeof r, 1, state_file)" in draw[spans[0][0]:spans[0][1]]
     computes = [m.start() for m in re.finditer(r"(?<![\w:])state_record_compute\(", draw)]
-    d = body_of(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {")
+    d = body_of(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,")
     assert len(computes) == 2 and d.count("state_record_compute(p.key)") == 1, "a compute record is written outside dispatch()"
     assert all("state_record_compute(" not in text for text in others.values()), "another file writes compute records"
 

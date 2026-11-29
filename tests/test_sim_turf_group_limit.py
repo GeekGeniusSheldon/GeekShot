@@ -1,4 +1,4 @@
-"""A renderer-owned simulated-turf list never holds more records than one draw or dispatch of the device can read.
+"""Actor turf sizes its blade list to the compute limit and uses the hardware limit for each mesh draw.
 
 python -I -B tests/test_sim_turf_group_limit.py [--cxx clang++]
 
@@ -92,8 +92,8 @@ static uint32_t queried(bool mesh, uint32_t x, uint32_t total) {   // dev.max_me
 static uint64_t groups_at_most(bool pool) {
     const uint32_t stock = pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap;
     const uint32_t group = pool ? 32 : 64;
-    mkwvk::sim_turf_capacity::Policy policy(stock, group, mkwvk::sim_turf_max_records(pool, 64), stock);
-    CHECK(policy.observe(UINT32_MAX, 1));
+    mkwvk::sim_turf_capacity::Policy policy(stock, mkwvk::sim_turf_max_records(pool, 64));
+    policy.reserve(UINT32_MAX);
     policy.installed();
     return ((uint64_t)policy.capacity() + group - 1) / group;
 }
@@ -111,14 +111,14 @@ int main() {
     dev.mesh_shader = false, dev.max_mesh_groups = UINT32_MAX;
     // AMD: 65535 groups a mesh draw. The reported scene's demand asked for 70,195
     dev.max_mesh_groups = 65535;
-    CHECK(groups_at_most(true) == 65535);   // (main: 2.7 million)
-    CHECK(mkwvk::sim_turf_max_records(true, 64) == 2097120);
+    CHECK(mkwvk::sim_turf_group_limit(true) == 65535);
+    CHECK(mkwvk::sim_turf_max_records(true, 64) == by_range(true));
     // the blade list is read by a dispatch: the compute limit, whatever the mesh draw's
     dev.max_mesh_groups = 4194304;
     CHECK(groups_at_most(false) == 65535);
     // the compute fallback dispatches the pool's groups: the compute limit, not the mesh draw's
     dev.fallback = true, dev.max_mesh_groups = UINT32_MAX;
-    CHECK(groups_at_most(true) == 65535);
+    CHECK(mkwvk::sim_turf_group_limit(true) == 65535);
     // a device with room keeps the range's size (RADV's compute dispatch; NVIDIA's mesh draws: 4,194,304 groups)
     dev.props.limits.maxComputeWorkGroupCount[0] = UINT32_MAX;
     CHECK(mkwvk::sim_turf_max_records(true, 64) == by_range(true));
@@ -128,7 +128,7 @@ int main() {
     // a small storage range is still the smaller of the two
     dev.max_mesh_groups = 65535, dev.props.limits.maxStorageBufferRange = 1u << 24;
     CHECK(mkwvk::sim_turf_max_records(true, 64) == ((1u << 24) - 128) / 48 / 32 * 32);
-    std::puts("PASS: simulated-turf lists fit one draw or dispatch of the device");
+    std::puts("PASS: actor turf uses the device's draw and compute dispatch limits");
 }
 """
 
@@ -138,7 +138,10 @@ def main() -> None:
     parser.add_argument("--cxx", default="clang++")
     args = parser.parse_args()
     draw = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
-    cut = block(draw, "uint32_t sim_turf_max_records(bool pool, uint64_t salign) {")
+    cut = "\n".join(block(draw, signature) for signature in (
+        "uint32_t sim_turf_group_limit(bool pool) {",
+        "uint32_t sim_turf_max_records(bool pool, uint64_t salign) {",
+    ))
     device = (ROOT / "gpu" / "vk" / "vk_main.cpp").read_text(encoding="utf-8")
     query = between(device, "VkPhysicalDeviceFloatControlsProperties fc{", "const bool pin = ")
     with tempfile.TemporaryDirectory(prefix="sim-turf-groups-") as folder:

@@ -178,7 +178,7 @@ def main():
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    loop = block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const uint8_t* end")
+    loop = block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor")
     before = between(loop, "// (the part's end maybe_split asked for", "switch (h.op) {")
     after = block(loop, "if (early) {")
     if "early_split(cmd);" not in after:

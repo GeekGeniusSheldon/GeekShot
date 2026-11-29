@@ -79,15 +79,11 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "game_language": "&opts.game_lang",
     "game_speed": "&opts.realtime",
     "grass_distance": "&opts.grass_distance",
-    "sim_turf_density": "&values[1]",
-    "sim_turf_density_multiplier": "&multipliers[1]",
-    "sim_turf_fade_start": "&values[0]",
-    "sim_turf_fade_start_multiplier": "&multipliers[0]",
-    "sim_turf_far_power": "&values[3]",
-    "sim_turf_far_power_multiplier": "&multipliers[3]",
-    "sim_turf_global_multipliers": "&global",
-    "sim_turf_minimum_blades": "&values[2]",
-    "sim_turf_minimum_blades_multiplier": "&multipliers[2]",
+    "sim_turf_actor_blades": "&turf_density",
+    "sim_turf_actor_fade_start": "&turf_fade_start",
+    "sim_turf_actor_preset": "&turf_preset",
+    "sim_turf_actor_reach": "&turf_reach",
+    "sim_turf_actor_renderer": "&turf_renderer",
     "gpu_device": "&opts.gpu_device",
     "gpu_slot_waits_line": "&opts.fps_dev_show[8]",
     "handheld_profile": "&opts.handheld",
@@ -237,6 +233,11 @@ def main():
     if stale:
         fail("ini_key's table names labels no row has: %s" % stale)
     keys = [key for _, key in entries] + module_keys()
+    renderer_api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
+    key_capacity = int(re.search(r"char key\[(\d+)\], name\[", renderer_api)[1])
+    truncated = sorted(key for key in keys if key.startswith("sim_turf_actor_") and len(key.encode("utf-8")) >= key_capacity)
+    if truncated:
+        fail("keys truncated by the control bridge: %s" % truncated)
     doubled = sorted({key for key in keys if keys.count(key) > 1})
     if doubled:
         fail("two rows share a key: %s" % doubled)

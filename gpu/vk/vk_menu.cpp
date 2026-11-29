@@ -69,7 +69,7 @@
 #include "menu/upscaler.h"   // (the upscaler module's, still used here: the pipeline share's line, the bug report)
 #include "menu/bindings.h"   // (the Controls page's module, still used here: the grid, the options file, menu_tick)
 #include "menu/sprint.h"   // (the Sprint module's, still used here: the Controls page's Reset lays Sprint out again)
-#include "menu/sim_turf.h"   // (the Simulated turf page's area observation, persistence and live resource edits)
+#include "menu/sim_turf.h"
 #include "menu/pipeline_list.h"   // (Save my pipeline list's, still used here: its worker finished, its line measured)
 #include "menu/dlss5.h"   // (the DLSS 5 module's: the renderer told what its rows hold, at the start)
 #include "menu/nfc.h"   // (the NFC module's, still used here: its tags listed when the menu opens, a scan followed)
@@ -2637,6 +2637,49 @@ void draw_mods(ui::Ctx& c, float cx0, float cx1, float hx0, float hx1, bool narr
     ui::prompt_bar(c, prompt_list, prompts_n);
 }
 
+void draw_sim_turf_workgroups(ui::Ctx& c, float x0, float x1, float y0) {
+    MkwVkTurfStats stats{};
+    const bool measured = turf_stats(&stats) && stats.mesh_limit;
+    const bool adjusted = measured && stats.mesh_trigger_groups;
+    const bool warn = measured && (adjusted || stats.mesh_groups > stats.mesh_limit);
+    constexpr char warning[] = "GPU workgroup limit exceeded. Turf density is adjusted automatically.";
+    const float s = c.s, left = x0 + 14 * s, right = x1 - 14 * s, row = 26 * s;
+    const float warning_x = left + 26 * s, warning_width = right - warning_x;
+    const float warning_size = 15 * s;
+    const float warning_height = warn ? ui::para(c, c.f.body, warning_size, {}, ui::kInk, warning, warning_width, false) : 0;
+    const float warning_y = y0 + (adjusted ? 2 : 1) * row + 8 * s;
+    const ImVec2 a{x0, y0}, b{x1, warning_y + (warn ? warning_height + 12 * s : 0)};
+    c.d->AddRectFilled(a, b, ui::kBox, ui::kRound * s);
+    c.d->AddRect(a, b, ui::kBoxEdge, ui::kRound * s);
+
+    const auto workgroup_line = [&](const char* label, uint32_t groups, float y) {
+        char value[32] = "--";
+        if (measured) {
+            const double usage = 100.0 * groups / stats.mesh_limit;
+            if (groups > stats.mesh_limit && usage < 100.005) std::snprintf(value, sizeof value, ">100%%");
+            else std::snprintf(value, sizeof value, "%.2f%%", usage);
+        }
+        const float value_px = 16 * s;
+        const float label_room = right - left - ui::size_of(c.f.strong, value_px, value).x - 10 * s;
+        const float label_px = ui::fit_px(value_px, 11 * s, s, label_room,
+            [&](float px) { return ui::size_of(c.f.body, px, label).x; });
+        if (label_px > 0) ui::text_mid(c, c.f.body, label_px, left, y, ui::kInk, label);
+        ui::text_mid_right(c, c.f.strong, value_px, right, y, ui::kInkBright, value);
+    };
+    const float first = y0 + 17 * s;
+    workgroup_line(adjusted ? "Workgroup usage at activation" : "Current workgroup usage",
+                   adjusted ? stats.mesh_trigger_groups : stats.mesh_groups, first);
+    if (adjusted) workgroup_line("Auto-adjusted workgroup usage", stats.mesh_groups, first + row);
+    if (warn) {
+        const ImVec2 icon{left + 9 * s, warning_y + 7.5f * s};
+        constexpr ImU32 amber = ui::rgba(255, 192, 88), ink = ui::rgba(40, 25, 8);
+        ui::triangle(c, icon, 18 * s, 2, amber);
+        c.d->AddRectFilled(icon + ImVec2(-s, -2 * s), icon + ImVec2(s, 2 * s), ink);
+        c.d->AddCircleFilled(icon + ImVec2(0, 4.4f * s), s, ink);
+        ui::para(c, c.f.body, warning_size, {warning_x, warning_y}, ui::kInk, warning, warning_width);
+    }
+}
+
 void draw_options(ui::Ctx& c) {
     const float s = c.s, hh = banner_h(c);
     ui::banner(c, hh);
@@ -2806,6 +2849,7 @@ void draw_options(ui::Ctx& c) {
         row_value_cell(c, r, va, vb, selected, &t0, &t1);
         hits.add(rx0, std::max(y, top - 8 * s), rx1, std::min(y + rh, bottom + 8 * s), menu_hit::kRow, i, va.x, vb.x, t0, t1);
     }
+    if (cur_tab == TAB_SIM_TURF) draw_sim_turf_workgroups(c, rx0, rx1, top + (count - first) * pitch + 4 * s);
     c.d->PopClipRect();
     ui::prompt_bar(c, prompt_list, prompts_n);   // (the prompts, on top of the help and the rows)
 }
@@ -4120,7 +4164,6 @@ void menu_row_top(const int* value, int hi) {
         if (r.value == value) r.hi = hi;
 }
 void menu_save_options() {
-    sim_turf_settings_flush();
     save();
 }
 void menu_redraw() { menu_refresh = true; }
@@ -4365,7 +4408,7 @@ void menu_init() {
     __atomic_store_n(&pause_background_now, opts.pause_background, __ATOMIC_RELAXED);
     toggle_set(HOS_KEY_SPRINT, opts.sprint_toggle != 0);   // (the host's as loaded: the default with no line)
     first_start = !has_options;
-    sim_turf_settings_init();
+    sim_turf_init_options();
     menu_colour_vision_changed(opts.colour_vision);
     menu_antilag_changed(opts.antilag);
     menu_sync_hud_placement();
@@ -5104,7 +5147,6 @@ void menu_tick() {
     fullscreen_tick();
     game_lang_tick();
     outputs_follow_screen();
-    sim_turf_settings_tick(prof_now());
     if (const uint64_t size = output_preview_take_rebuilt_size())
         menu_output_rebuilt((uint32_t)(size >> 32), (uint32_t)size);
     if (output_preview_target.w) {
@@ -5836,7 +5878,6 @@ void menu_tick() {
                 if (!drag_state.deferred) save();   // (a non-deferred slider let go off the window: kept now)
                 drag_state.cancel();
             }
-            sim_turf_settings_flush();
             hover_tab = -1, mouse_read = false;
             pending = nullptr;
             edit_end(false);   // (longshot: a text field being edited, its text as it was)
