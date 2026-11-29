@@ -58,6 +58,7 @@ RENDERER = (
     "third_party/imgui/*",
     "third_party/reshade_fx/*",
     "third_party/stb_image/*",
+    "third_party/streamline/*",
     "third_party/tracy/*",
     "third_party/xess/*",
     "third_party/zbic/*",

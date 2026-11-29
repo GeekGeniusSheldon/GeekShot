@@ -655,7 +655,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[Path
         }
         None => vec![],
     };
-    let sl = packages::sl_sdk(st);
+    let sl = packages::sl_sdk(st, &l.r("third_party/streamline"), p.ngx.is_some());
     if let Some(why) = sl.1 {
         p.notes.push(why);
     }

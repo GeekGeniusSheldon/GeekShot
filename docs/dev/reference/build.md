@@ -60,8 +60,9 @@ from (`not_the_same_nup` otherwise: build again). See [the romfs, read in place]
 
 | Option | What it does |
 |---|---|
-| `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--language`, `--accept-licenses`, `--prepare-shaders`, and `--upscaler` for standalone builds) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods (its manifest mods; one in an emulator's layout in its `mods/` said, `mod_needs_import`, and left out), the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
+| `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--language`, `--accept-licenses`, `--prepare-shaders`, `--streamline`, and `--upscaler` for standalone builds) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods (its manifest mods; one in an emulator's layout in its `mods/` said, `mod_needs_import`, and left out), the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
 | `--prepare-shaders on\|off` | (`build`) The profile's `prepare_shaders`: `off` leaves the shader preparation to the game's first start |
+| `--streamline on\|off` | (`build`) The profile's `streamline`: `on`, its Windows builds with `dlss` take NVIDIA Streamline's runtime once the profile holds the receipt of NVIDIA's licenses for it ([the upscalers' runtimes](#the-upscalers-runtimes)) |
 | `--send-build-statistics` | (`build`, play) The player's yes, which a launcher passes: each build's end sent, with no log |
 | `--work <dir>` | (`dev`) The work folder. Default: one per game folder in the per-user cache ([where things are](#where-things-are)) |
 | `--store <dir>` | (`dev`) The stores' folder (the object store and the lifts' store), shared by every work folder. Default: `LONGSHOT_STORE`, else the cache's `store/` |
@@ -198,6 +199,7 @@ and keeps every other key as it was written, in its place:
 | `upscalers` | `dlss`, `fsr4`, `xess` (default none) |
 | `language` | The game's language (`--language`'s codes); none: the system's |
 | `prepare_shaders` | `false`: the shader preparation left to the game's first start. Default `true`, and written only when `false` |
+| `streamline` | `true`: the player chose NVIDIA Streamline (`--streamline on`). Default `false`, and written only when `true` |
 | `licenses` | The vendors' licenses the player accepted, each for the pin of the files it covers: `{"nvidia": "<pin>"}` (`--accept-licenses` on `build --profile` writes it). A rebuild downloads a vendor's files only when the profile accepted them at the builder's pin: a pin that moves asks again, and without it the upscaler is left out of the update (`upscaler_dropped`) |
 
 A new profile the builder writes is `{"v":1,"name":"Default","game":...}`. A `v` above 1 is refused
@@ -224,13 +226,15 @@ command first, the builder plays:
    builder so it can locate the executable and pass it the player profile.
 2. **The fast check** (`build_driver::play::check`): the game folder's record keeps a stamp that each build or update
    for a profile writes (`stamp`: the builder's release and sources' hash, or a developer's build's version, size and
-   time; the key of the profile's copy (by its canonical path), upscalers and language; the copy's size and time; the
-   code mods' stamp when the Mod API gives one), and it is compared with now, then the shaders' key with this PC's
-   drivers and GPUs (`shaders::would_prepare`, no Vulkan call; with `prepare_shaders` off, never a reason). A few stats
-   and small reads (the fast check's line on stderr gives its time from the program's start).
+   time; the key of the profile's copy (by its canonical path), upscalers and language, and of Streamline's runtime
+   when the profile takes it; the copy's size and time; the code mods' stamp when the Mod API gives one), and it
+   is compared with now, then the shaders' key with this PC's drivers and GPUs (`shaders::would_prepare`, no Vulkan
+   call; with `prepare_shaders` off, never a reason). A few stats and small reads (the fast check's line on stderr
+   gives its time from the program's start).
 3. `build_driver::play::ensure_built` acts only when the check says so (not built, built for no profile, another
-   builder, the profile's copy, upscalers or language changed, the copy itself changed): a rebuild; for the shaders to
-   prepare again alone ("shaders only"), the shader preparation alone (`BuildOptions::shaders_only`), not a build. A
+   builder, the profile's copy, upscalers, language or Streamline choice changed, the copy itself changed, Streamline's
+   runtime left out of the last build and its retry due): a rebuild; for the shaders to prepare again alone ("shaders
+   only"), the shader preparation alone (`BuildOptions::shaders_only`), not a build. A
    preparation that failed is noted in the game folder's `cache/longshot_prepare_failed_key.txt` by its inputs' key and
    not tried again until those inputs (the driver, the renderer, the shader list, the level) change. Shown to a person
    while it goes on with `--output user` ([output](#output)). A rebuild that fails leaves the game it had, which is
@@ -363,9 +367,9 @@ it reads none, in one `info` event; a few file reads, no hashing, no network:
 | `version` | `tag` (the release carried, `null` for a developer's build), `channel`, `source` (the sources' hash), `stamp` (the builder stamp play's fast check compares) |
 | `protocol` | `2` (`PROTOCOL`, `longshot-builder/src/info.rs`): the command line and events' version; a launcher refuses a builder of another protocol, in one place |
 | `program`, `platform` | this program, and `linux-x64` or `windows-x64` |
-| `capabilities` | `builder`: what this builder can do (`play`, `profiles`, `fetch`, `from_source`, `info`, `verify`, `doctor`, `mod` (the `mod` command is dispatched; whether the Mod API's tools are behind it, `mod` itself says), `channel` ([the game's channel to its builder](#the-games-channel-to-its-builder)), `storage` ([the cache's budget](#the-caches-budget))); `game`: what the game in the profile's game folder can do, from the sources it was built from (the build record's `features`, `game/features.txt`'s names: `profile`; for a folder built before the record kept them, `longshot_version.txt`'s `features=` line). A launcher asks for a name, never a version |
+| `capabilities` | `builder`: what this builder can do (`play`, `profiles`, `fetch`, `from_source`, `info`, `verify`, `doctor`, `mod` (the `mod` command is dispatched; whether the Mod API's tools are behind it, `mod` itself says), `channel` ([the game's channel to its builder](#the-games-channel-to-its-builder)), `storage` ([the cache's budget](#the-caches-budget)), `streamline` (`build --streamline on\|off` writes the profile's choice, and a build of a profile that takes it puts Streamline's runtime in its game folder, [the upscalers' runtimes](#the-upscalers-runtimes))); `game`: what the game in the profile's game folder can do, from the sources it was built from (the build record's `features`, `game/features.txt`'s names: `profile`; for a folder built before the record kept them, `longshot_version.txt`'s `features=` line). A launcher asks for a name, never a version |
 | `profile` | `dir`, `exists`, `readable`, the keys the builder knows (`name`, `color`, `version`, `game`, `last_played`, `copy_of`, `start_slot` as a number, `upscalers`) and `keys`, every key in the file |
-| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer), `stale` (why not, in its words), the record's `builder`, `stamp`, `game` and `upscalers` |
+| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer, as play's: with the installed version's upscalers, and for a launcher's id its installation's cache), `stale` (why not, in its words), the record's `builder`, `stamp`, `game`, `upscalers` and `streamline` (`placed`, `kept`, `skipped`, or null: [the upscalers' runtimes](#the-upscalers-runtimes)) |
 | `features` | the game's capabilities again (`capabilities.game`), for a launcher that read `features=` |
 | `game` | the profile's copy, resolved (`path`), and whether it is there (`exists`) |
 | `upscalers` | the effective build choices from the installed version or standalone profile |
@@ -663,7 +667,7 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `LONGSHOT_THIRD_PARTY_OBJECTS=<dir>\|0` | The prebuilt third-party objects. Default: the tools' `third_party_objects/`; `0`: compile them. With `compile --third-party-objects` (the release's set) only a folder named here is read: the objects it holds by their keys are taken into the new set as they are (the release's: the last release's set, `longshot-packager release last-objects`) |
 | `LONGSHOT_TRACY=1`, `LONGSHOT_TRACY_FIBERS=1` | A Tracy build ([profiling](profiling.md#tracy)); the game's fibers told to Tracy |
 | `LONGSHOT_NGX_SDK=<dir>` (`dev`: `--ngx-sdk`) | NVIDIA's NGX SDK for `--upscaler dlss`, in place of the one the builder downloads; ignored by a build that did not ask for DLSS |
-| `LONGSHOT_SL_SDK=<dir>` | A developer's NVIDIA Streamline SDK (`scripts/fetch.py streamline`), for a Windows build with `--upscaler dlss`: the renderer with DLSS Frame Generation through Streamline (`-DLONGSHOT_SL` for `vk_dlssg.cpp` and `vk_dlssg_layer.cpp` alone); its runtime goes beside `longshot.exe` by `scripts/fetch.py streamline --game`, not by the builder. Unset, without `include/sl.h`, or a build without DLSS: built without it ([upscalers](upscalers.md#dlss-fg-through-streamline)) |
+| `LONGSHOT_SL_SDK=<dir>` | A developer's NVIDIA Streamline SDK (`scripts/fetch.py streamline`), for a Windows build with `--upscaler dlss`, in place of the headers in `third_party/streamline` ([the upscalers' runtimes](#the-upscalers-runtimes)): the renderer with DLSS Frame Generation through Streamline (`-DLONGSHOT_SL` for `vk_dlssg.cpp` and `vk_dlssg_layer.cpp` alone); its runtime goes beside `longshot.exe` by `scripts/fetch.py streamline --game`, not by the builder. Without `include/sl.h` there, or a build without DLSS: built without it ([upscalers](upscalers.md#dlss-fg-through-streamline)) |
 | `LONGSHOT_VERSION=<name>` | The release's name. Default: a `VERSION` or `version.txt` file at the root, else `git describe` of the version tags |
 
 **The tools**
@@ -714,11 +718,42 @@ On this PC they took the compile's CPU time from 2,172 s to 1,821 s, and the lon
 
 The builder downloads the vendors' files a build asks for itself (`builder/crates/build-driver/src/runtimes.rs`), each
 from its vendor at one pinned release, checked against its SHA-256, and kept in `<cache>/runtimes/` for every later
-build. Nothing is downloaded without its vendor's license in `--accept-licenses`.
+build. Nothing is downloaded without its vendor's license in `--accept-licenses`. NVIDIA Streamline's headers are not
+downloaded: they are under Streamline's MIT license and in the repository, `third_party/streamline` (the 2.14.16
+release's, its `PROVENANCE.md`), and every Windows build with `dlss` compiles DLSS Frame Generation through Streamline
+with them (a developer's `LONGSHOT_SL_SDK` in their place). None of Streamline's runtime is in the repository or comes
+with them: without it beside `longshot.exe` the game runs as a build without Streamline.
+
+Streamline's runtime is NVIDIA's, under NVIDIA's licenses (Streamline's, the NVIDIA RTX SDKs license for DLSS Frame
+Generation, Reflex's), and comes only to a Windows build with `dlss` of a profile that takes it: the profile's choice
+(`profile.json`'s `"streamline": true`, which `build --profile <id | dir> --streamline on|off` writes) and its receipt
+(`licenses.streamline` at the builder's pin, the release's commit, which the launcher writes once the player accepted
+NVIDIA's licenses for it). The build then downloads the 2.14.16 release's zip (276 MB, its SHA-256 checked), takes its
+runtime out (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`,
+`NvLowLatencyVk.dll`) and the three licenses, each checked against its SHA-256, into `<cache>/runtimes/`, deletes the
+zip, and puts them beside `longshot.exe`, the licenses as `LICENSE-NVIDIA-STREAMLINE.txt`, `LICENSE-NVIDIA-DLSS-FG.txt`
+and `LICENSE-NVIDIA-REFLEX.txt`. The record says what came of it (`longshot_build.json`'s `streamline`, absent when not
+asked): `placed`; `kept` (a file of it there is not the builder's, another release's: all of it is left as it is and
+nothing is downloaded); `skipped`. A build not asked for it downloads none of it and takes out what an earlier build of
+the builder's put there.
+
+A file of the runtime that can't be had leaves Streamline out of that build (`streamline_skipped`, a
+warning), never the build: it has DLSS as without Streamline. The runtime already beside the game, the pinned files, is
+kept as it is and noted as the builder's, with no cache and no network. A play of the profile updates the game
+folder to try again (`stale`: NVIDIA Streamline's files were left out of the last build) once the cache's mark of the
+last try (`<cache>/runtimes/sl-runtime-<the pin's first 12 characters>.tried`) says it is time: 10 minutes after a
+download that failed or after the pinned zip this PC's `tar` failed on once (a full disk, a file held), and never at
+a play after files that are not the pinned ones (the zip or a file in it), with no `tar` at all, or after a `tar` that
+failed twice (276 MB each time, and no different; an update for any other reason, and the next builder, try again); no
+mark, at once. A launcher's Rebuild (`build --profile`) makes the same check as a play: it builds only when the check
+says so. The choice is in the profile's key only when it is wanted, so a profile without it keeps the key an earlier
+builder wrote: no rebuild for it; turning it on or off is a change of the profile, an update, as an upscaler's. `play`,
+`build` (a launcher's Rebuild), `verify --repair` and `info` read it from the profile, whether `--profile` is a
+launcher's id or a folder.
 
 | `--upscaler` | Vendor | What the game folder gets |
 |---|---|---|
-| `dlss` | NVIDIA, DLSS v310.9.16 | DLSS built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides the downloaded one, and then nothing of NVIDIA's is downloaded); DLSS's and DLSS Frame Generation's runtimes in `ngx/` |
+| `dlss` | NVIDIA, DLSS v310.9.16 | DLSS built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides the downloaded one, and then nothing of NVIDIA's DLSS SDK is downloaded); on Windows, DLSS Frame Generation through Streamline compiled from `third_party/streamline` (above), and for a profile that takes Streamline, its runtime and NVIDIA's licenses beside `longshot.exe`; DLSS's and DLSS Frame Generation's runtimes in `ngx/` |
 | `fsr4` | AMD, FSR SDK v2.4.0 | FSR 4 built in from AMD's MIT headers; on Windows, AMD's Vulkan DLLs and licence beside the game. On Linux nothing is downloaded: the player's own Vulkan FSR 4 library is loaded |
 | `xess` | Intel, XeSS 2.0.2.68 | Windows only: `libxess.dll` and Intel's licence and notices beside the game (XeSS is in every Windows build) |
 

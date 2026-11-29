@@ -259,7 +259,7 @@ fn quiet(program: &str) -> std::process::Command {
 }
 
 /// The settings `build` writes into a profile before it builds it (its `--game`, `--upscaler`, `--language`,
-/// `--accept-licenses` and `--prepare-shaders`): each given one replaces the profile's.
+/// `--accept-licenses`, `--prepare-shaders` and `--streamline`): each given one replaces the profile's.
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     /// The copy.
@@ -272,6 +272,8 @@ pub struct Settings {
     pub licenses: Option<Vec<build_driver::runtimes::Vendor>>,
     /// Whether a build prepares the shaders.
     pub prepare_shaders: Option<bool>,
+    /// Whether the player chose NVIDIA Streamline (its runtime also needs the licenses' receipt, a launcher's).
+    pub streamline: Option<bool>,
 }
 
 /// The profile at `dir`'s profile.json for this run: read; written first when `set` gives a setting (the rest kept; a
@@ -321,6 +323,9 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> Option<PathBuf
     if let Some(on) = set.prepare_shaders {
         p.prepare_shaders = on;
     }
+    if let Some(on) = set.streamline {
+        p.streamline = on;
+    }
     if had.as_ref() != Some(&p) {
         std::fs::create_dir_all(dir).map_err(|e| failed(build_core::Error::io(dir, e)))?;
         p.write(dir).map_err(failed)?;
@@ -367,6 +372,36 @@ pub fn shown_build(
     done
 }
 
+/// What the player is told while the game folder is updated for `why` (`new_release`: built by another release),
+/// or nothing for an update that is quick.
+fn update_text(why: RebuildReason, new_release: bool) -> Option<&'static str> {
+    match why {
+        RebuildReason::NotBuilt | RebuildReason::Game | RebuildReason::Profile => Some(
+            "Longshot is building the game (10 to 20 minutes the first time, less after). It starts by itself \
+             when it's done.",
+        ),
+        _ if new_release => Some(
+            "Longshot is building the game for this release (10 to 20 minutes the first time, less after). It \
+             starts by itself when it's done.",
+        ),
+        RebuildReason::GameRequested | RebuildReason::Mods => Some(
+            "Longshot is building the game again for your changes (a few minutes). It starts by itself when it's \
+             done.",
+        ),
+        // (NVIDIA Streamline's runtime tried again after a build that left it out: its download, said)
+        RebuildReason::Streamline => Some(
+            "Longshot is getting NVIDIA's files for DLSS Frame Generation (a few minutes). The game starts by \
+             itself when it's done.",
+        ),
+        // (an update that only prepares the shaders again: a driver update, another GPU. Minutes, said)
+        RebuildReason::Shaders => Some(
+            "Longshot is preparing the shaders for your graphics driver (a few minutes). The game starts by \
+             itself when it's done.",
+        ),
+        RebuildReason::NoStamp | RebuildReason::Builder | RebuildReason::Repair => None,
+    }
+}
+
 /// play.rs's [`Host`]: the update through main.rs's `run_build`, said as it goes; the game started and waited for.
 struct Player<'a> {
     run_build: RunBuild,
@@ -389,32 +424,15 @@ impl Host for Player<'_> {
         // (a build that takes long: said, while it goes on. An update by the release that built the folder is quick)
         let built_by = Record::read(&o.out).ok().map(|r| r.builder);
         let new_release = matches!((built_by.as_deref(), self.release), (Some(by), Some(this)) if by != this);
-        let text = match why {
-            RebuildReason::NotBuilt | RebuildReason::Game | RebuildReason::Profile => Some(
-                "Longshot is building the game (10 to 20 minutes the first time, less after). It starts by itself \
-                 when it's done.",
-            ),
-            _ if new_release => Some(
-                "Longshot is building the game for this release (10 to 20 minutes the first time, less after). It \
-                 starts by itself when it's done.",
-            ),
-            RebuildReason::GameRequested | RebuildReason::Mods => Some(
-                "Longshot is building the game again for your changes (a few minutes). It starts by itself when it's \
-                 done.",
-            ),
-            // (an update that only prepares the shaders again: a driver update, another GPU. Minutes, said)
-            RebuildReason::Shaders => Some(
-                "Longshot is preparing the shaders for your graphics driver (a few minutes). The game starts by \
-                 itself when it's done.",
-            ),
-            RebuildReason::NoStamp | RebuildReason::Builder | RebuildReason::Repair => None,
-        };
+        let text = update_text(why, new_release);
         crate::output::log(format!("updating the game folder: {}", why.why()));
         let kind = match why {
             RebuildReason::NotBuilt => crash::build_report::FIRST_BUILD,
-            RebuildReason::Builder | RebuildReason::Shaders | RebuildReason::NoStamp | RebuildReason::Repair => {
-                crash::build_report::UPDATE
-            }
+            RebuildReason::Builder
+            | RebuildReason::Shaders
+            | RebuildReason::NoStamp
+            | RebuildReason::Repair
+            | RebuildReason::Streamline => crash::build_report::UPDATE,
             _ => crash::build_report::REBUILD,
         };
         crate::after::build_began(&o, kind);
@@ -787,6 +805,32 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    /// What the player reads while the game folder is updated: sentences, a space between their words, never a run of
+    /// them (a string continued on the next line without its `\` keeps the indentation).
+    #[test]
+    fn the_update_s_text_has_one_space_between_its_words() {
+        use RebuildReason as R;
+        let every = [
+            R::NotBuilt,
+            R::NoStamp,
+            R::Builder,
+            R::Profile,
+            R::Game,
+            R::Mods,
+            R::Shaders,
+            R::GameRequested,
+            R::Repair,
+            R::Streamline,
+        ];
+        for why in every {
+            for new_release in [false, true] {
+                if let Some(text) = update_text(why, new_release) {
+                    assert!(!text.contains("  ") && text.ends_with('.'), "{why:?}: {text:?}");
+                }
+            }
+        }
     }
 
     /// A folder of the test's own, under the target folder.

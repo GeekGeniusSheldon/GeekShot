@@ -15,11 +15,12 @@ For the Windows game only (a Linux PC can fetch it for a build with RX_TARGET=wi
 Usage:  python -I scripts/fetch.py streamline [--accept-nvidia-license] [--game <game folder>] [--build-only] [<sdk folder>]
   <sdk folder>: default sdk/sl in the development folder (`dev.py paths sdk`); work/sl-sdk when this file is run itself
   --game: the runtime copied beside the game's longshot.exe too (<game folder>/bin when it has one, else the folder itself;
-          longshot-builder builds with Streamline's headers but puts none of its runtime in a game folder). A runtime file
+          longshot-builder compiles with the same release's headers, third_party/streamline, and puts its runtime in a
+          game folder only for a profile that takes it). A runtime file
           there already that is not this release's is left alone, and then none of the runtime is copied
   --build-only: only what the build reads, not the runtime (a compile check)
   --accept-nvidia-license: NVIDIA's licenses accepted without the question (scripts, CI)
-Then build with LONGSHOT_SL_SDK=<sdk folder> and --upscaler dlss (Windows).
+Then build with LONGSHOT_SL_SDK=<sdk folder> and --upscaler dlss (Windows), in place of third_party/streamline's headers.
 """
 import argparse
 import hashlib

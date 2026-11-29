@@ -242,6 +242,10 @@ pub struct BuildOptions {
     /// The vendors whose licenses the player accepted (`--accept-licenses`): their files may be downloaded
     /// (crate::runtimes).
     pub licenses: Vec<crate::runtimes::Vendor>,
+    /// NVIDIA Streamline's runtime beside the game (crate::runtimes::takes_streamline): the profile chose it and
+    /// the profile accepted NVIDIA's licenses for it (crate::play::Profile::streamline_wanted). Never on the command
+    /// line.
+    pub streamline: bool,
     /// What the shader preparation builds (`None`: the folder's choice, else most).
     pub compile_shaders: Option<CompileShaders>,
     /// Prepare the shaders after the build (the built game, `--prepare-shaders`).
@@ -278,6 +282,7 @@ impl BuildOptions {
             language: None,
             upscalers: Vec::new(),
             licenses: Vec::new(),
+            streamline: false,
             compile_shaders: None,
             prepare_shaders: true,
             profile: None,

@@ -101,8 +101,11 @@ kept: [privacy](privacy.md).
 - **Downloads from git.magicbean.dev:** the launcher reads the release lists, downloads a version's files and checks
   each against the SHA-256 in the release's signed `SHA256SUMS`: the builder, one file with its build tools inside, or
   only the difference from the version you have. With DLSS, FSR 4 or XeSS on (and its license accepted), the builder
-  downloads that maker's files from the maker's GitHub (`github.com/NVIDIA/DLSS` for DLSS), each checked by SHA-256. The game itself
-  checks for nothing when it starts.
+  downloads that maker's files from the maker's GitHub (`github.com/NVIDIA/DLSS` for DLSS), each checked by SHA-256.
+  If you chose NVIDIA Streamline in the launcher and accepted NVIDIA's licenses for it, the builder also downloads
+  Streamline's release (276 MB, once per release, again if the launcher's cache is cleared or a download fails or
+  can't be unpacked) from `github.com/NVIDIA-RTX/Streamline`, checks it by SHA-256, keeps its runtime and licenses and
+  deletes the rest. The game itself checks for nothing when it starts.
 - **Your Discord status**, through the Discord app on this PC while it runs: "Playing Longshot", where Link is and the
   time played. Turn it off with **Gameplay → Discord status**.
 - **Performance statistics**, only if you tick **Send performance statistics** in the launcher (off by default): the

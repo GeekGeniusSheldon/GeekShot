@@ -68,7 +68,8 @@ One JSON object, UTF-8 (a byte order mark before it is read and not written):
 | `upscalers` | The upscalers its build includes: `"dlss"`, `"fsr4"`, `"xess"` (the builder's `--upscaler` names, [the build](build.md)) |
 | `language` | The game's language its builds are made in (the builder's `--language` codes); none, the system's. A build puts it in the profile's `settings.ini` as `game_language=` when that has none ([below](#playing-a-profile-longshot_profile)): the game reads only that. Not part of the build's key |
 | `prepare_shaders` | `false`: its build leaves the shader preparation to the game's first start. Default `true`; the builder writes it only when `false` |
-| `licenses` | The vendors' licences the player accepted, by the builder's `--accept-licenses` names, each for the pin of the files it covers: `{"nvidia": "9981c63..."}`. The builder writes it (`--accept-licenses` with `--profile`) and downloads a vendor's files only when it holds that vendor at the builder's pin ([the build](build.md#the-upscalers-runtimes)) |
+| `streamline` | `true`: the player chose NVIDIA Streamline, whose runtime its Windows builds with DLSS take with `licenses.streamline` ([the build](build.md#the-upscalers-runtimes)). Default `false`; the builder writes it (`build --streamline on\|off`) only when `true` |
+| `licenses` | The vendors' licences the player accepted, by the builder's `--accept-licenses` names, each for the pin of the files it covers: `{"nvidia": "9981c63..."}`. The builder writes it (`--accept-licenses` with `--profile`) and downloads a vendor's files only when it holds that vendor at the builder's pin ([the build](build.md#the-upscalers-runtimes)). `streamline` is written by the launcher, never the builder: NVIDIA's licenses for Streamline's runtime, at the Streamline release's commit, which a profile that takes Streamline needs |
 
 Every key is optional. **What a reader does not know it keeps**: every key it does not know (the Mod API's `mods`
 among them), with its value as written, in its place; a key it changes stays where it was, and a key it adds goes after
@@ -117,4 +118,5 @@ Steam starts the builder in the chosen installation with `play --profile <id>`: 
 the absolute `profiles` and `cache` directories and the installation’s `upscalers` array. `--profile <id>` (on `play`,
 `build`, `verify`, `doctor`, `info` and `mod`) reads these on every start and resolves the id to `<profiles>/<id>`,
 which must hold a `profile.json`. The profile directory supplies the game source, saves and player settings.
-`--profile` also takes a profile directory.
+`--profile` also takes a profile directory, which reads no `launcher-instance.json`: its `cache` and `upscalers` are a
+launcher id's alone. Either way, an installed version's `version.json` selects its upscalers ([play](build.md#play)).

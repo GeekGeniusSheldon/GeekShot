@@ -172,7 +172,7 @@ checks every file's SHA-256, and asks you to accept the vendor's license first (
 | `python -I scripts/fetch.py dlss [--platform linux\|windows]` | NVIDIA's DLSS SDK, in your development folder's `sdk/ngx-<platform>`, where `dev.py`'s builds take it; for other builds, `LONGSHOT_NGX_SDK=<sdk folder>` |
 | `python -I scripts/fetch.py fsr [--game <game folder>]` | AMD's FSR 4 runtime (Windows); build with `--upscaler fsr4` |
 | `python -I scripts/fetch.py xess [--game <game folder>]` | Intel's `libxess.dll` (Windows) |
-| `python -I scripts/fetch.py streamline [--game <game folder>]` | NVIDIA Streamline's SDK (Windows), for DLSS Frame Generation through Streamline, in your development folder's `sdk/sl`; build with `LONGSHOT_SL_SDK=<sdk folder>` (no build takes it by itself). `--game` copies its runtime beside that folder's `longshot.exe`, unless a runtime file of another release is there: that one is left alone, nothing is copied, and the output says which |
+| `python -I scripts/fetch.py streamline [--game <game folder>]` | NVIDIA Streamline's SDK (Windows), for DLSS Frame Generation through Streamline, in your development folder's `sdk/sl`; build with `LONGSHOT_SL_SDK=<sdk folder>` to compile with it in place of the headers in `third_party/streamline`, which every Windows build with DLSS compiles with. `--game` copies its runtime beside that folder's `longshot.exe`, unless a runtime file of another release is there: that one is left alone, nothing is copied, and the output says which |
 
 Each takes another folder as its last argument. A player's build needs none of this: `longshot-builder --upscaler ...
 --accept-licenses ...` downloads the same pinned files itself ([the upscalers' runtimes](reference/build.md#the-upscalers-runtimes)).
@@ -183,7 +183,11 @@ beside the game.
 A change to the pinned DLSS release updates `scripts/fetch.py` (`DLSS_COMMIT` and its table), `tests/test_ngx_sdk.py`
 and the release named in the Longshot Launcher's license text (`App/ViewModels/SettingsStepViewModel.cs` in
 MagicBeanDev/LongshotLauncher). A change to the pinned Streamline release updates `scripts/sl_sdk.py` (`VERSION`, the
-zip's SHA-256 and its tables) and `tests/test_sl_sdk.py`.
+zip's SHA-256 and its tables), the builder's (`builder/crates/build-driver/src/runtimes.rs`: `SL_REPO`, `SL_ZIP`,
+`SL_RUNTIME`), `third_party/streamline` (the release's headers, LF, with their `PROVENANCE.md`, then
+`python -I scripts/check_third_party.py --update streamline`) and `tests/test_sl_sdk.py`, which checks they agree; the old runtime's names and SHA-256s go in
+`EARLIER_PINS` there, so a game folder's runtime of the earlier pin is still the builder's to replace, never kept as
+the player's. The receipt asked of players moves with the pin (`SL_PIN`).
 
 ## 4. Build a game folder from your dump
 

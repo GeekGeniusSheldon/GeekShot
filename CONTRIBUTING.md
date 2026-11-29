@@ -43,7 +43,8 @@ a file is game data, leave it out.
 - **A change the game runs is tested in the game on your PC before its pull request opens**, and a fix comes with a
   game-free test that fails on `main`.
 - **A performance change shows its measured gain against `main`.** No measured gain, no merge.
-- **Vendor SDKs are never committed, bundled or uploaded**: NVIDIA's DLSS SDK, AMD's FSR runtime, Intel's `libxess.dll`.
+- **Vendor SDKs are never committed, bundled or uploaded**: NVIDIA's DLSS SDK and Streamline's runtime, AMD's FSR
+  runtime, Intel's `libxess.dll`.
 - **Only code you can license under the GPL** ([Licensing](#licensing)).
 
 The full list, and how each is checked, is in [standards](docs/dev/standards.md).
@@ -102,7 +103,9 @@ others; and a64-kit, whose notice for host/ and builder/rt is host/NOTICE.TOTKPo
 them, and don't relicense their code. NVIDIA's DLSS
 SDK is not one of them: it is never in the repository ([upscaler SDKs](docs/dev/setup.md#upscaler-sdks-optional)). Nor
 is Intel's `libxess.dll` (Intel's license): only XeSS's MIT API headers are (`third_party/xess`), and the player puts the
-DLL beside the game ([optional upscalers](docs/user/advanced.md#optional-upscalers)).
+DLL beside the game ([optional upscalers](docs/user/advanced.md#optional-upscalers)). Nor is NVIDIA Streamline's runtime
+(NVIDIA's licenses): only Streamline's MIT headers are (`third_party/streamline`), and its runtime comes from NVIDIA to
+the PC that runs the game ([the upscalers' runtimes](docs/dev/reference/build.md#the-upscalers-runtimes)).
 
 ## Where to talk
 

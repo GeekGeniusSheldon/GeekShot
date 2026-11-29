@@ -195,11 +195,15 @@ pub fn ngx_sdk(s: &Settings) -> (Option<PathBuf>, Option<String>) {
     (None, Some(why))
 }
 
-/// `LONGSHOT_SL_SDK` as the build takes it: the folder when it has Streamline's headers (`include/sl.h`) and the build
-/// is Windows'; else none, and why. Streamline's DLLs are not linked: the game loads them at run time from beside
-/// `longshot.exe` (`scripts/fetch.py streamline --game` puts them there).
-pub fn sl_sdk(s: &Settings) -> (Option<PathBuf>, Option<String>) {
-    let Some(sdk) = &s.sl_sdk else { return (None, None) };
+/// NVIDIA Streamline's SDK as the build takes it, for DLSS Frame Generation through Streamline (Windows): a developer's
+/// `LONGSHOT_SL_SDK` when it is set, the folder when it has Streamline's headers (`include/sl.h`) and the build is
+/// Windows', else none and why (never the tree's in its place); without it, `tree` (the tree's third_party/streamline,
+/// Streamline's MIT headers) for a Windows build with DLSS (`dlss`: NVIDIA's NGX SDK taken), as XeSS's headers are
+/// taken from the tree for every Windows build. Streamline's DLLs are not linked: the game loads them at run time from
+/// beside `longshot.exe`, where longshot-builder puts them for a player who accepted their licenses
+/// (build-driver's runtimes) and `scripts/fetch.py streamline --game` for a developer.
+pub fn sl_sdk(s: &Settings, tree: &Path, dlss: bool) -> (Option<PathBuf>, Option<String>) {
+    let Some(sdk) = &s.sl_sdk else { return ((s.windows && dlss).then(|| tree.to_path_buf()), None) };
     let why = if !s.windows {
         "LONGSHOT_SL_SDK is for the Windows game only (NVIDIA Streamline has no Linux runtime)".to_string()
     } else if !sdk.join("include").join("sl.h").is_file() {

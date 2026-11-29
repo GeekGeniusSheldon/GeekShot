@@ -61,7 +61,7 @@ const USAGE: &str =
                             arguments in a version folder, it plays)
        longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | dump folder>] [--upscaler dlss,fsr4,xess|none]
                             [--language <code>] [--accept-licenses nvidia,amd,intel] [--prepare-shaders on|off]
-                            [--compile-shaders most|all] [--jobs N]
+                            [--streamline on|off] [--compile-shaders most|all] [--jobs N]
                             (the settings given written into the profile's profile.json, then its game folder made
                             current: built, built again, its shaders prepared, or nothing when it is)
        longshot-builder check --game <file.nup | dump folder>
@@ -138,6 +138,8 @@ struct Args {
     no_prepare: bool,
     /// `build --prepare-shaders on|off`: the profile's setting, written.
     prepare_shaders: Option<bool>,
+    /// `build --streamline on|off`: the profile's choice of NVIDIA Streamline, written.
+    streamline: Option<bool>,
     /// `--accept-licenses`: the vendors whose licenses the player accepted (build_driver::runtimes).
     licenses: Option<Vec<build_driver::runtimes::Vendor>>,
     /// `compile --only renderer|game`: the renderer alone (no lift needed), or the game without the renderer.
@@ -244,6 +246,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             }
             "--no-prepare-shaders" if dev && building => a.no_prepare = true,
             "--prepare-shaders" if !dev && building => a.prepare_shaders = Some(on_off(value()?)?),
+            "--streamline" if !dev && building => a.streamline = Some(on_off(value()?)?),
             "--accept-licenses" if building => {
                 let more = build_driver::runtimes::Vendor::parse_list(&value()?).map_err(player)?;
                 let all = a.licenses.get_or_insert_with(Vec::new);
@@ -451,6 +454,7 @@ fn settings(a: &Args) -> play::Settings {
         language: a.language.clone(),
         licenses: a.licenses.clone(),
         prepare_shaders: a.prepare_shaders,
+        streamline: a.streamline,
     }
 }
 
@@ -1317,6 +1321,13 @@ mod tests {
             assert_eq!(a.flags, [(build_driver::play::BUILDS_DIR_VAR, String::from("output"))]);
         }
         assert!(args("build --profile /p --builds-dir=").is_err());
+        assert_eq!(args("build --profile /p --streamline on").ok().unwrap().streamline, Some(true));
+        assert_eq!(args("build --profile /p --streamline off").ok().unwrap().streamline, Some(false));
+        assert!(args("build --profile /p --streamline maybe").is_err());
+        assert!(
+            args("dev build --game g --out o --streamline on").is_err(),
+            "the profile's setting: not a developer's"
+        );
         for flag in ["--out o", "--work w", "--store s", "--root r", "--cache c", "--ngx-sdk n", "--no-prepare-shaders"]
         {
             assert!(args(&format!("build --profile /p {flag}")).is_err(), "{flag}: not a player's");
@@ -1538,6 +1549,82 @@ mod tests {
         // (again with nothing given: the profile's, nothing written)
         let a = line(format!("build --profile {}", prof.display()));
         assert_eq!(profile_of(&a, &exe).unwrap().2, read);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The profile's choice of NVIDIA Streamline: written by `build --streamline on|off` (a launcher's), read from the
+    /// profile by a build and a repair, by its folder as by a launcher's id; an installation's launcher-instance.json
+    /// says none (an earlier one's `streamline`, whatever it is, not read).
+    #[test]
+    fn the_profile_s_streamline_choice_is_written_by_build_and_read_by_a_build_or_a_repair_by_folder_or_id() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../target/test-scratch")
+            .join(format!("main-profile-sl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (exe, profiles) = (d.join("version/Longshot.exe"), d.join("profiles"));
+        let prof = profiles.join("default");
+        std::fs::create_dir_all(&prof).unwrap();
+        std::fs::create_dir_all(d.join("version")).unwrap();
+        std::fs::write(d.join("g.nup"), b"nup").unwrap();
+        let file = serde_json::json!({"v": 1, "game": d.join("g.nup"), "upscalers": ["dlss"]});
+        std::fs::write(prof.join("profile.json"), file.to_string()).unwrap();
+        let line = |s: &str| args(s).ok().unwrap();
+        let on_disk = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(prof.join("profile.json")).unwrap()).unwrap()
+        };
+        let folder = prof.display().to_string();
+        assert!(!profile_of(&line(&format!("build --profile {folder}")), &exe).unwrap().2.streamline, "none said");
+        assert!(profile_of(&line(&format!("build --profile {folder} --streamline on")), &exe).unwrap().2.streamline);
+        assert_eq!(on_disk()["streamline"], true, "written in profile.json");
+        let s = serde_json::json!({"format": 1, "profiles": profiles, "cache": d.join("cache"), "upscalers": ["dlss"],
+                                   "streamline": "yes"});
+        std::fs::write(d.join("version/launcher-instance.json"), s.to_string()).unwrap();
+        // (a launcher's Rebuild is a build --profile, its repair a verify --repair --profile: the profile's choice, as
+        // its play takes it, so a Rebuild keeps the runtime its play put there)
+        for command in [
+            format!("build --profile {folder}"),
+            format!("verify --repair --profile {folder}"),
+            "build --profile default".to_string(),
+            "verify --repair --profile default".to_string(),
+        ] {
+            assert!(profile_of(&line(&command), &exe).unwrap().2.streamline, "{command}");
+        }
+        assert!(!profile_of(&line("build --profile default --streamline off"), &exe).unwrap().2.streamline);
+        assert!(on_disk().get("streamline").is_none(), "off: the key taken out");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// An installed version's version.json selects the upscalers (#2791), the profile keeps the Streamline choice and
+    /// its receipt: Streamline's runtime is wanted when the version has DLSS, whatever upscalers the shared profile
+    /// last held, and never for a version without DLSS.
+    #[test]
+    fn an_installed_version_s_dlss_and_the_profile_s_streamline_choice_decide_streamline_together() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../target/test-scratch")
+            .join(format!("main-installed-sl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (version, prof) = (d.join("version"), d.join("profile"));
+        let exe = version.join("Longshot.exe");
+        std::fs::create_dir_all(&prof).unwrap();
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(d.join("g.nup"), b"nup").unwrap();
+        let folder = prof.display().to_string();
+        let line = |s: &str| args(s).ok().unwrap();
+        for (dlss, held) in [(true, serde_json::json!([])), (false, serde_json::json!(["dlss"]))] {
+            let record = serde_json::json!({"format": 1, "id": "v", "version": "nightly-1-aabbccdd", "dlss": dlss,
+                                            "fsr": false, "xess": false});
+            std::fs::write(version.join("version.json"), record.to_string()).unwrap();
+            let file = serde_json::json!({"v": 1, "game": d.join("g.nup"), "upscalers": held, "streamline": true,
+                                          "licenses": {"streamline": build_driver::runtimes::SL_PIN}});
+            std::fs::write(prof.join("profile.json"), file.to_string()).unwrap();
+            for command in [format!("build --profile {folder}"), format!("verify --repair --profile {folder}")] {
+                let p = profile_of(&line(&command), &exe).unwrap().2;
+                let want = if dlss { vec![build_driver::Upscaler::Dlss] } else { vec![] };
+                assert_eq!(p.upscalers, want, "{command}: the version's upscalers");
+                assert!(p.streamline, "{command}: the profile's choice");
+                assert_eq!(p.streamline_wanted(), dlss && cfg!(windows), "{command}, the version's dlss {dlss}");
+            }
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

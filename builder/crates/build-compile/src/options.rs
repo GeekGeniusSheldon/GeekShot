@@ -111,7 +111,8 @@ pub struct Settings {
     pub sdl_dir: Option<PathBuf>,
     /// `LONGSHOT_NGX_SDK`: NVIDIA's NGX SDK (DLSS).
     pub ngx_sdk: Option<PathBuf>,
-    /// `LONGSHOT_SL_SDK`: NVIDIA Streamline's SDK, a developer's (DLSS Frame Generation through Streamline, Windows).
+    /// `LONGSHOT_SL_SDK`: NVIDIA Streamline's SDK, a developer's (DLSS Frame Generation through Streamline, Windows),
+    /// else the tree's third_party/streamline for a Windows build with DLSS (packages::sl_sdk).
     pub sl_sdk: Option<PathBuf>,
     /// `LONGSHOT_FSR=1`: AMD FSR 4.
     pub fsr: bool,

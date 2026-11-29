@@ -879,6 +879,12 @@ pub struct Record {
     /// earlier builder (whose `longshot_version.txt` had a `features=` line, which `info` reads then).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// NVIDIA Streamline's runtime, for a build asked for it (crate::runtimes::takes_streamline): `placed` beside the
+    /// game, `kept` (a file of it is the player's: all left as they were) or `skipped` (left out: a later play tries
+    /// again when it is time, crate::runtimes::sl_retry_due and crate::play::RebuildReason::Streamline). None for a
+    /// build not asked for it. A launcher offers DLSS Frame Generation through Streamline on `placed` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streamline: Option<String>,
 }
 
 /// The stamp of a game folder's last build for a profile (the record's `stamp`): each part a string compared whole.
@@ -908,6 +914,7 @@ impl Record {
             upscalers: upscalers.to_vec(),
             stamp: None,
             features: Vec::new(),
+            streamline: None,
         }
     }
 

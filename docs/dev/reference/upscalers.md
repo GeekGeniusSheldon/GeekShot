@@ -44,21 +44,26 @@ accepted (`--accept-licenses nvidia,amd,intel`, which a launcher passes once the
 otherwise). Each file comes from its vendor at one pinned release, is checked against its SHA-256, and is kept in the
 builder's cache (`<cache>/runtimes/`) for every later build (`builder/crates/build-driver/src/runtimes.rs`). The accepted
 licenses are kept in the profile's `profile.json` (`licenses`, each for its pin), so its updates need no new answer
-until a pin moves. `scripts/fetch.py` downloads the same
-files for a developer ([setup](../setup.md#upscaler-sdks-optional)). How players turn them on is in
-[advanced setup](../../user/advanced.md#optional-upscalers).
+until a pin moves. NVIDIA Streamline's headers need no license accepted (MIT) and are not downloaded: they are in the
+repository, `third_party/streamline` ([the build](build.md#the-upscalers-runtimes)). Streamline's runtime is under NVIDIA's licenses and comes
+only to a profile that takes it (`streamline`), with its receipt for them (`licenses.streamline`).
+`scripts/fetch.py` downloads the same files for a developer ([setup](../setup.md#upscaler-sdks-optional)). How
+players turn them on is in [advanced setup](../../user/advanced.md#optional-upscalers).
 
 | Engine | `--upscaler` | What the build puts in the game folder | The game looks in, in order |
 |---|---|---|---|
-| DLSS | `dlss`: DLSS v310.9.16; built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides it, and nothing of NVIDIA's is downloaded) | `nvngx_dlss`, `nvngx_dlssg` in `ngx/` | `RX_VK_DLSS_DIR`, the game folder's `ngx`, then `%LOCALAPPDATA%\Longshot\ngx` (Windows) or `$XDG_DATA_HOME/longshot/ngx`, else `~/.local/share/longshot/ngx` (Linux). NGX takes the newest runtime it finds across them |
+| DLSS | `dlss`: DLSS v310.9.16; built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides it, and nothing of NVIDIA's DLSS SDK is downloaded) | `nvngx_dlss`, `nvngx_dlssg` in `ngx/` | `RX_VK_DLSS_DIR`, the game folder's `ngx`, then `%LOCALAPPDATA%\Longshot\ngx` (Windows) or `$XDG_DATA_HOME/longshot/ngx`, else `~/.local/share/longshot/ngx` (Linux). NGX takes the newest runtime it finds across them |
 | FSR 4 | `fsr4`: built in from AMD's MIT headers in `third_party/fidelityfx` | Windows: FSR SDK v2.4.0 (FSR 4.1.2), `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll`, with `LICENSE-AMD-FSR-SDK.md`, beside the game | `RX_VK_FSR_DIR`, the executable's folder (`bin`), then the game folder |
 | XeSS | `xess` (in every Windows build) | Windows: `libxess.dll` 2.0.2.68 (78 MB), with Intel's license and notices, beside the game | `RX_VK_XESS_DIR`, the executable's folder, then the game folder |
-| DLSS FG through Streamline | `dlss` on Windows, with a developer's `LONGSHOT_SL_SDK=<sdk folder>` (`scripts/fetch.py streamline --accept-nvidia-license`: NVIDIA Streamline 2.14.16); the builder downloads nothing of it | Nothing: `scripts/fetch.py streamline --game <game folder>` puts Streamline's runtime (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`, `NvLowLatencyVk.dll`) beside `longshot.exe` | Beside `longshot.exe` only, and only `sl.interposer.dll` with NVIDIA's signature ([below](#dlss-fg-through-streamline)) |
+| DLSS FG through Streamline | `dlss` on Windows: compiled from NVIDIA Streamline 2.14.16's MIT headers in `third_party/streamline` ([the build](build.md#the-upscalers-runtimes)), or from a developer's `LONGSHOT_SL_SDK=<sdk folder>` (`scripts/fetch.py streamline --accept-nvidia-license`) | For a profile that takes Streamline ([the build](build.md#the-upscalers-runtimes)): its runtime and NVIDIA's licenses beside `longshot.exe`. Else nothing: `scripts/fetch.py streamline --game <game folder>` puts Streamline's runtime (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`, `NvLowLatencyVk.dll`) beside `longshot.exe` | Beside `longshot.exe` only, and only `sl.interposer.dll` with NVIDIA's signature ([below](#dlss-fg-through-streamline)) |
 
 - A vendor DLL in the game folder that is not the pinned one (a newer one put there by hand) is left alone.
-- A build without Streamline's SDK compiles none of it (`vk_dlssg.cpp` and `vk_dlssg_layer.cpp` are stubs): a game
-  folder that has Streamline's runtime beside `longshot.exe` then runs as without it. Streamline has no Linux runtime.
-  No launcher builds with it yet: a player's build has no way to ask for it.
+- A build without Streamline's headers (Linux, no DLSS, or a developer's `LONGSHOT_SL_SDK` with no `include/sl.h`,
+  said in a note) compiles none of it (`vk_dlssg.cpp` and
+  `vk_dlssg_layer.cpp` are stubs): a game folder that has Streamline's runtime beside
+  `longshot.exe` then runs as without it. Streamline has no Linux runtime. Every Windows build with DLSS has the
+  headers; only a profile that takes Streamline gets its runtime from the build. Without it, the game runs as
+  a build without Streamline (no `vk: Streamline` line in the log).
 
 - A profile keeps its upscalers in `profile.json`; `build --profile <id | dir> --upscaler ..` changes them
   (`--upscaler none` takes them out), and the next build or play builds the folder again with them.
@@ -290,7 +295,8 @@ The game draws its HUD into the same picture as the scene, after the gameplay up
 
 ### DLSS FG through Streamline
 
-In a Windows build with NVIDIA Streamline's SDK, DLSS FG's frames are made and presented by Streamline's DLSS-G plugin
+In a Windows build with NVIDIA Streamline's headers (every Windows build with DLSS), with Streamline's runtime beside
+`longshot.exe`, DLSS FG's frames are made and presented by Streamline's DLSS-G plugin
 ([`vk_dlssg.cpp`](../../../gpu/vk/vk_dlssg.cpp)) instead of NGX's DLSS-G called from `framegen_record`. There is no row
 for it: the Frame generation rows choose it.
 
@@ -501,7 +507,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `scripts/fetch.py dlss\|fsr\|xess\|streamline` | Fetch NVIDIA's, AMD's and Intel's SDK files for a local build ([setup](../setup.md#upscaler-sdks-optional)) |
 | `tests/test_dlssg.py` | Streamline's seams in the renderer, the stubs of a build without it, Reflex's frame limit, the exit with a stand-in SDK |
 | `tests/test_dlssg_pace.py` | The start rules, the hold, the grid and the law reader on made-up presents; the switches' defaults |
-| `tests/test_sl_sdk.py` | The Streamline fetch and its file tables |
+| `tests/test_sl_sdk.py` | The Streamline fetch and its file tables, the headers in `third_party/streamline` (that release's, the include closure), and the builder's runtime pin |
 | `tests/test_temporal_history.py` | Reprojection, reset rules and every engine's reset assignment |
 | `tests/test_temporal_jitter.py` | Jitter publication, freshness and the host's per-frame cache |
 | `tests/test_dlss_feature_size.py` | DLSS creation size, input range and reuse |

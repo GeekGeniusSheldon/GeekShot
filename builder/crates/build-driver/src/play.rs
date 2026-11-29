@@ -78,6 +78,9 @@ pub struct Profile {
     /// The file as it was read (or made), every key in it: [`Profile::write`] puts the settings above into it when
     /// they changed.
     pub file: launcher_profile::Profile,
+    /// `"streamline"`: whether the player chose NVIDIA Streamline (default false; written as `true`, the key taken out
+    /// when off). Its runtime comes with the licenses' receipt as well: [`Profile::streamline_wanted`].
+    pub streamline: bool,
 }
 
 impl Default for Profile {
@@ -88,6 +91,7 @@ impl Default for Profile {
             language: None,
             prepare_shaders: true,
             file: launcher_profile::Profile::default(),
+            streamline: false,
         }
     }
 }
@@ -99,6 +103,7 @@ impl PartialEq for Profile {
             && self.upscalers == o.upscalers
             && self.language == o.language
             && self.prepare_shaders == o.prepare_shaders
+            && self.streamline == o.streamline
             && match (self.synced(), o.synced()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.file == o.file,
@@ -177,7 +182,12 @@ impl Profile {
             Some("false") => false,
             Some(other) => return Err(bad(format!("its \"prepare_shaders\" is {other}, not true or false"))),
         };
-        Ok(Some(Profile { game, upscalers, language, prepare_shaders, file }))
+        let streamline = match file.raw("streamline").map(|v| v.get()) {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(other) => return Err(bad(format!("its \"streamline\" is {other}, not true or false"))),
+        };
+        Ok(Some(Profile { game, upscalers, language, prepare_shaders, file, streamline }))
     }
 
     /// The file with the copy and the upscalers put in, each only when it changed (a value that did not keeps its
@@ -213,6 +223,12 @@ impl Profile {
         } else if had_prepare {
             f.put("prepare_shaders", serde_json::value::RawValue::from_string("false".into()).expect("JSON"));
         }
+        let had_streamline = f.raw("streamline").is_some_and(|v| v.get() == "true");
+        if !self.streamline {
+            f.remove("streamline");
+        } else if !had_streamline {
+            f.put("streamline", serde_json::value::RawValue::from_string("true".into()).expect("JSON"));
+        }
         Ok(f)
     }
 
@@ -240,22 +256,51 @@ impl Profile {
         }
     }
 
+    /// Whether the profile accepted NVIDIA's licenses for Streamline's runtime at this builder's pin (`"licenses"`'s
+    /// `streamline`: [`crate::runtimes::SL_PIN`], written by a launcher, never by the builder). One accepted for an
+    /// earlier pin is asked again.
+    pub fn streamline_accepted(&self) -> bool {
+        self.file.licenses().get("streamline").is_some_and(|p| p == crate::runtimes::SL_PIN)
+    }
+
+    /// Whether the build takes Streamline's runtime, as far as the profile says: chosen
+    /// ([`Profile::streamline`]), its licenses accepted ([`Profile::streamline_accepted`]), with DLSS, on Windows (the
+    /// one platform Streamline has a runtime for; crate::runtimes::takes_streamline says the rest: no developer's
+    /// Streamline SDK).
+    pub fn streamline_wanted(&self) -> bool {
+        self.streamline_wanted_on(cfg!(windows))
+    }
+
+    /// [`Profile::streamline_wanted`] for a build for Windows (`windows`) or not.
+    fn streamline_wanted_on(&self, windows: bool) -> bool {
+        windows && self.streamline && self.upscalers.contains(&Upscaler::Dlss) && self.streamline_accepted()
+    }
+
     /// The player's copy, for profile folder `dir`.
     pub fn game_in(&self, dir: &Path) -> Option<PathBuf> {
         self.game.as_ref().map(|g| dir.join(g))
     }
 
-    /// The key of what of the profile decides the build (the copy as resolved, the upscalers; never a key it does not
-    /// know, nor the language: the settings' game_language=, which the game reads at its start, so a change needs no
-    /// build), for profile folder `dir`. The copy's path is its canonical one: the same profile reached
-    /// by another path (a relative `--profile`, a symbolic link, a launcher's id against its folder) is the same key,
-    /// not a rebuild.
+    /// The key of what of the profile decides the build (the copy as resolved, the upscalers, Streamline's runtime when
+    /// wanted; never a key it does not know, nor the language: the settings' game_language=, which the game reads at its
+    /// start, so a change needs no build), for profile folder `dir`. The copy's path is its canonical one: the same
+    /// profile reached by another path (a relative `--profile`, a symbolic link, a launcher's id against its folder) is
+    /// the same key, not a rebuild.
     pub fn key(&self, dir: &Path) -> String {
+        self.key_on(dir, cfg!(windows))
+    }
+
+    /// [`Profile::key`] for a build for Windows (`windows`) or not.
+    fn key_on(&self, dir: &Path, windows: bool) -> String {
         let game = self.game_in(dir).map(|g| stable_path(&g)).unwrap_or_default();
         let mut ups: Vec<&str> = self.upscalers.iter().map(|u| u.name()).collect();
         ups.sort();
         let mut k = build_core::key::Key::new();
         k.text("game", &game.to_string_lossy()).text("upscalers", &ups.join(","));
+        // (only when wanted: the key of every other profile is the one an earlier builder wrote)
+        if self.streamline_wanted_on(windows) {
+            k.text("streamline", crate::runtimes::SL_PIN);
+        }
         k.hex()
     }
 }
@@ -614,7 +659,7 @@ pub enum RebuildReason {
     NoStamp,
     /// By another builder (a new release).
     Builder,
-    /// The profile's copy or upscalers changed (another profile's, sharing the folder, among them).
+    /// The profile's copy, upscalers or Streamline choice changed (another profile's, sharing the folder, among them).
     Profile,
     /// The player's copy changed (size, time, file).
     Game,
@@ -626,6 +671,9 @@ pub enum RebuildReason {
     GameRequested,
     /// `verify --repair` found files the work folder has no copy of: built again to put them back.
     Repair,
+    /// NVIDIA Streamline's runtime, wanted, was left out of the last build (offline, a download that failed: the
+    /// record's `streamline` is `skipped`): tried again, when crate::runtimes::sl_retry_due says it is time.
+    Streamline,
 }
 
 impl RebuildReason {
@@ -635,12 +683,13 @@ impl RebuildReason {
             RebuildReason::NotBuilt => "not built yet",
             RebuildReason::NoStamp => "built for no profile",
             RebuildReason::Builder => "another builder",
-            RebuildReason::Profile => "the profile's game files or upscalers changed",
+            RebuildReason::Profile => "the profile's game files, upscalers or Streamline choice changed",
             RebuildReason::Game => "the game files changed",
             RebuildReason::Mods => "the mods that need a build changed",
             RebuildReason::Shaders => "the shaders are to be prepared again",
             RebuildReason::GameRequested => "the game asked for a build",
             RebuildReason::Repair => "damaged files to put back",
+            RebuildReason::Streamline => "NVIDIA Streamline's files were left out of the last build",
         }
     }
 }
@@ -665,17 +714,27 @@ pub fn check(
 ) -> Option<RebuildReason> {
     let now = stamp(version, profile, p, builder);
     let folder = game_folder(version, now.mods.as_deref());
-    rebuild_reason(&now, &folder, profile, p.prepare_shaders, get)
+    rebuild_reason(&now, &folder, profile, p.prepare_shaders, retries_streamline(p, &get), get)
+}
+
+/// Whether a play of profile `p` tries Streamline's runtime again when the last build left it out: it wants it, and
+/// the cache's mark of that build says it is time (crate::runtimes::sl_retry_due: minutes after a download that failed
+/// or a first tar that failed, never at a play for files that are not the pinned ones). `get`: the environment, for
+/// the cache's place.
+fn retries_streamline(p: &Profile, get: &impl Fn(&str) -> Option<String>) -> bool {
+    p.streamline_wanted()
+        && crate::runtimes::sl_retry_due(&crate::layout::cache_root(get), std::time::SystemTime::now())
 }
 
 /// Why the game folder `folder` is not current for stamp `now`, or `None`. `prepare`: whether the profile has its
 /// builds prepare the shaders: when it does not, the shaders' state is never a reason (it was: a profile built with
-/// preparation off was built again at every start, its shaders never prepared).
+/// preparation off was built again at every start, its shaders never prepared). `streamline`: [`retries_streamline`].
 fn rebuild_reason(
     now: &Stamp,
     folder: &Path,
     profile: &Path,
     prepare: bool,
+    streamline: bool,
     get: impl Fn(&str) -> Option<String>,
 ) -> Option<RebuildReason> {
     let program = game_program(folder);
@@ -697,6 +756,13 @@ fn rebuild_reason(
         return Some(RebuildReason::Mods);
     }
     let windows = program.extension().is_some_and(|e| e == "exe");
+    // (left out of the last build: tried again at a play until it is had (`streamline`: when it is time), the update
+    // quick, the game started after it either way; a developer's own Streamline SDK takes none, read as the build reads
+    // it)
+    let own_sl_sdk = get("LONGSHOT_SL_SDK").is_some_and(|s| !s.trim().is_empty());
+    if streamline && !own_sl_sdk && rec.streamline.as_deref() == Some(crate::runtimes::SL_SKIPPED) {
+        return Some(RebuildReason::Streamline);
+    }
     let level = crate::folder::folder_compile_shaders(folder).unwrap_or(crate::CompileShaders::Most);
     let shaders_dir = program.parent().unwrap_or(folder);
     if prepare && crate::shaders::would_prepare(shaders_dir, Some(profile), windows, level, get) {
@@ -706,10 +772,11 @@ fn rebuild_reason(
 }
 
 /// The options of the build of profile `p` (at `profile`) in the version folder at `version` by builder `builder`:
-/// the profile's copy, upscalers, language and shader preparation; its game folder ([`game_folder`]); the profile,
-/// whose manifest mods the build takes (BuildOptions::profile); the licences the profile accepted
-/// ([`Profile::licenses`]); the stamp it records. A folder built before is rebuilt (BuildOptions::update: its language
-/// kept when the profile names none, an upscaler whose licence is no longer accepted left out).
+/// the profile's copy, upscalers, language and shader preparation (and Streamline's runtime when wanted); its game
+/// folder ([`game_folder`]); the profile, whose manifest mods the build takes (BuildOptions::profile); the licences the
+/// profile accepted ([`Profile::licenses`]); the stamp it records. A folder built before is rebuilt
+/// (BuildOptions::update: its language kept when the profile names none, an upscaler whose licence is no longer
+/// accepted left out).
 pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Result<BuildOptions> {
     let stamp = stamp(version, profile, p, builder);
     let folder = game_folder(version, stamp.mods.as_deref());
@@ -736,7 +803,8 @@ pub fn ensure_built(
     let t = std::time::Instant::now();
     let current = stamp(version, profile, p, builder);
     let folder = game_folder(version, current.mods.as_deref());
-    let stale = force.or_else(|| rebuild_reason(&current, &folder, profile, p.prepare_shaders, get));
+    let stale = force
+        .or_else(|| rebuild_reason(&current, &folder, profile, p.prepare_shaders, retries_streamline(p, &get), get));
     checked(stale, t.elapsed());
     if let Some(why) = stale {
         let mut o = options_for(profile, p, current, folder).map_err(|e| e.to_string())?;
@@ -763,6 +831,7 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf) -> Re
     o.prepare_shaders = p.prepare_shaders;
     o.upscalers = p.upscalers.clone();
     o.licenses = p.licenses();
+    o.streamline = p.streamline_wanted();
     o.profile = Some(std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf()));
     o.stamp = Some(stamp);
     Ok(o)
@@ -1206,6 +1275,187 @@ mod tests {
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), Some(RebuildReason::NotBuilt));
         std::fs::remove_file(folder.join(crate::folder::RECORD_FILE)).unwrap();
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), Some(RebuildReason::NotBuilt));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The profile's choice of Streamline: `"streamline": true` in profile.json, read; written when chosen, the key
+    /// taken out when not, so a profile that never chose it is the file it was; any other value said.
+    #[test]
+    fn the_profile_holds_its_streamline_choice_and_one_never_chosen_is_the_file_it_was() {
+        let d = scratch("play-streamline-profile");
+        let (prof, p) = built(&d, "b1");
+        let path = prof.join(PROFILE_FILE);
+        let before = std::fs::read(&path).unwrap();
+        assert!(!Profile::read(&prof).unwrap().unwrap().streamline, "none said: not chosen");
+        let mut on = p.clone();
+        on.streamline = true;
+        assert_ne!(on, p, "the choice alone is a change to write");
+        on.write(&prof).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"streamline\": true") || text.contains("\"streamline\":true"), "{text}");
+        let back = Profile::read(&prof).unwrap().unwrap();
+        assert!(back.streamline);
+        assert_eq!(back, on);
+        let mut off = back.clone();
+        off.streamline = false;
+        off.write(&prof).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before, "set off: the file it was");
+        assert!(!Profile::read(&prof).unwrap().unwrap().streamline);
+        for (value, read) in [("false", Some(false)), ("\"yes\"", None), ("1", None)] {
+            let t = String::from_utf8(before.clone()).unwrap().replacen('{', &format!("{{\"streamline\": {value},"), 1);
+            std::fs::write(&path, t).unwrap();
+            match (Profile::read(&prof), read) {
+                (Ok(Some(q)), Some(r)) => assert_eq!(q.streamline, r, "{value}"),
+                (Err(e), None) => assert!(e.to_string().contains("\"streamline\""), "{value}: {e}"),
+                (other, _) => panic!("{value}: {other:?}"),
+            }
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_profile_s_streamline_changes_the_key_only_when_wanted_and_one_left_out_is_tried_again() {
+        let d = scratch("play-streamline");
+        let (prof, mut p) = built(&d, "b1");
+        p.upscalers = vec![Upscaler::Dlss];
+        // (the key an earlier builder wrote: the copy and the upscalers alone)
+        let game = p.game_in(&prof).unwrap();
+        let mut k = build_core::key::Key::new();
+        k.text("game", &stable_path(&game).to_string_lossy()).text("upscalers", "dlss");
+        let before = k.hex();
+        assert_eq!(p.key(&prof), before);
+        let pin = crate::runtimes::SL_PIN;
+        let with = |chosen: bool, receipt: Option<&str>, ups: &[Upscaler]| {
+            let mut q = p.clone();
+            q.streamline = chosen;
+            q.upscalers = ups.to_vec();
+            if let Some(r) = receipt {
+                q.file.set_license("streamline", r);
+            }
+            q
+        };
+        let dlss = [Upscaler::Dlss];
+        for (q, why) in [
+            (with(true, None, &dlss), "chosen, its licenses not accepted"),
+            (with(true, Some("an earlier pin"), &dlss), "accepted for an earlier pin"),
+            (with(false, Some(pin), &dlss), "accepted, not chosen in the profile"),
+        ] {
+            assert!(!q.streamline_wanted_on(true), "{why}");
+            assert_eq!(q.key_on(&prof, true), before, "{why}: the key as before");
+            assert!(!options(&d, &prof, &q, "b1").unwrap().streamline, "{why}");
+        }
+        let fsr = with(true, Some(pin), &[Upscaler::Fsr4]);
+        assert!(!fsr.streamline_wanted_on(true), "no DLSS");
+        let wanted = with(true, Some(pin), &dlss);
+        // (on Windows alone: Streamline has no runtime for Linux, and a Linux profile that says it takes it keeps
+        // its key, and gets no update for it; both checked on either, CI's tests being Linux's)
+        assert!(wanted.streamline_wanted_on(true) && !wanted.streamline_wanted_on(false));
+        assert_ne!(wanted.key_on(&prof, true), before, "chosen and accepted: an update, as an upscaler's");
+        assert_eq!(wanted.key_on(&prof, false), before, "on Linux: the key as before");
+        assert_eq!(wanted.streamline_wanted(), cfg!(windows));
+        assert_eq!(wanted.key(&prof), wanted.key_on(&prof, cfg!(windows)), "this platform's");
+        assert_eq!(options(&d, &prof, &wanted, "b1").unwrap().streamline, cfg!(windows));
+        // (left out of the last build: tried again; placed, kept or not asked: nothing to do)
+        let folder = game_folder(&d, None);
+        let now = stamp(&d, &prof, &wanted, "b1");
+        let mut rec = Record::read(&folder).unwrap();
+        rec.stamp = Some(now.clone());
+        let own = |k: &str| if k == "LONGSHOT_SL_SDK" { Some("C:/sl-sdk".into()) } else { no_prepare(k) };
+        for (state, retried) in [
+            (Some(crate::runtimes::SL_SKIPPED), true),
+            (Some(crate::runtimes::SL_PLACED), false),
+            (Some(crate::runtimes::SL_KEPT), false),
+            (None, false),
+        ] {
+            rec.streamline = state.map(str::to_string);
+            rec.write(&folder).unwrap();
+            let want = retried.then_some(RebuildReason::Streamline);
+            assert_eq!(rebuild_reason(&now, &folder, &prof, true, true, no_prepare), want, "{state:?}");
+            assert_eq!(rebuild_reason(&now, &folder, &prof, true, false, no_prepare), None, "{state:?}: not wanted");
+            assert_eq!(
+                rebuild_reason(&now, &folder, &prof, true, true, own),
+                None,
+                "{state:?}: the developer's own SDK"
+            );
+        }
+        // (a play tries again when the cache's mark of the last try says it is time: crate::runtimes::sl_retry_due)
+        let cache = d.join("cache");
+        let env = |k: &str| (k == "LONGSHOT_CACHE").then(|| cache.to_string_lossy().into_owned());
+        assert_eq!(retries_streamline(&wanted, &env), cfg!(windows), "no mark");
+        assert!(!retries_streamline(&with(false, Some(pin), &dlss), &env), "not wanted");
+        std::fs::create_dir_all(cache.join("runtimes")).unwrap();
+        std::fs::write(cache.join(format!("runtimes/sl-runtime-{}.tried", &pin[..12])), "pinned").unwrap();
+        assert!(!retries_streamline(&wanted, &env), "not the pinned files: not at a play, for this pin");
+        // (the record of an earlier builder, with no streamline: read)
+        let text = std::fs::read_to_string(folder.join(crate::folder::RECORD_FILE)).unwrap();
+        assert!(!text.contains("\"streamline\":"), "none written when not asked: {text}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A play's one check weighs Streamline's runtime left out of the last build and the shaders the played profile's
+    /// own settings need, together: the shaders' key is read with that profile's settings (its HDR and tone mapper
+    /// decide the scene's pipelines), and a runtime to try again comes first, its update a whole one (not the shaders
+    /// alone, which would leave the runtime out again) that prepares the shaders too.
+    #[test]
+    fn a_play_weighs_streamline_left_out_and_the_profile_s_shaders_together() {
+        let d = scratch("play-streamline-shaders");
+        let (prof, mut p) = built(&d, "b1");
+        let folder = game_folder(&d, None);
+        let program = game_program(&folder);
+        let windows = program.extension().is_some_and(|e| e == "exe");
+        let dir = program.parent().unwrap().to_path_buf();
+        // (the files a preparation is keyed by and the caches it leaves, as a preparation leaves them)
+        for f in crate::shaders::key_files(windows) {
+            std::fs::write(dir.join(f), f.as_bytes()).unwrap();
+        }
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("longshot_prepared.bin"), [1; 48]).unwrap();
+        let mut programs = [0; 17];
+        programs[..4].copy_from_slice(b"HSP1");
+        std::fs::write(cache.join("longshot_programs.bin"), programs).unwrap();
+        std::fs::write(cache.join("longshot_vk_pipelines.bin"), b"pipelines").unwrap();
+        let none = |_: &str| None;
+        let level = crate::CompileShaders::Most;
+        crate::shaders::remember(&dir, Some(&prof), windows, level, none);
+        let now = stamp(&d, &prof, &p, "b1");
+        assert_eq!(
+            rebuild_reason(&now, &folder, &prof, true, false, none),
+            None,
+            "prepared for the profile's settings"
+        );
+        // (the played profile's settings now prepare the RGBX16F pipelines too: the key the profile's, not the folder's)
+        std::fs::write(settings(&prof), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        assert_eq!(rebuild_reason(&now, &folder, &prof, true, false, none), Some(RebuildReason::Shaders));
+        let mut rec = Record::read(&folder).unwrap();
+        rec.streamline = Some(crate::runtimes::SL_SKIPPED.to_string());
+        rec.write(&folder).unwrap();
+        assert_eq!(
+            rebuild_reason(&now, &folder, &prof, true, true, none),
+            Some(RebuildReason::Streamline),
+            "the runtime to try again first"
+        );
+        assert_eq!(rebuild_reason(&now, &folder, &prof, true, false, none), Some(RebuildReason::Shaders), "not due");
+        // (the routine a play runs: a whole update, with the runtime and the profile the preparation reads; Windows
+        // alone wants Streamline)
+        if cfg!(windows) {
+            p.streamline = true;
+            p.upscalers = vec![Upscaler::Dlss];
+            p.file.set_license("streamline", crate::runtimes::SL_PIN);
+            rec.stamp = Some(stamp(&d, &prof, &p, "b1"));
+            rec.write(&folder).unwrap();
+            let runtimes = d.join("builder-cache");
+            let env = |k: &str| (k == "LONGSHOT_CACHE").then(|| runtimes.to_string_lossy().into_owned());
+            let mut built_for = Vec::new();
+            let mut build = |o: &BuildOptions, why: RebuildReason| {
+                built_for.push((why, o.shaders_only, o.streamline, o.profile.clone()));
+                Ok(())
+            };
+            let r = ensure_built(&d, &prof, &p, "b1", None, &env, &mut |_, _| {}, &mut build);
+            assert_eq!(r, Ok(Some(RebuildReason::Streamline)));
+            let absolute = std::path::absolute(&prof).unwrap();
+            assert_eq!(built_for, [(RebuildReason::Streamline, false, true, Some(absolute))]);
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 
