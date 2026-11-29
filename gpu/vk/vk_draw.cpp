@@ -2643,6 +2643,13 @@ bool state_v2_resolve(const StateRec2& v, StateRec& r) {
     std::memcpy(r.answers, v.answers, sizeof r.answers), std::memcpy(r.questions, v.questions, sizeof r.questions);
     return formats_ok(r.n, r.color_format, r.has_depth, r.depth_format);
 }
+/// Whether play makes the game's R11G11B10F render targets RGBX16F (host/scene_format.h, nvn_native.c made_desc): HDR Native with
+/// the PsychoV35 tone mapper, unless HOS_SCENE_RGBA16F=0. The shader preparation then builds a list's pipelines for both formats
+bool scene_targets_rgba16f() {
+    // (the rows, not scene_tonemap_on: the Builder's preparation has no swapchain to say the display is HDR; on an SDR display the
+    // extra pipelines are only unused)
+    return env_on_or("HOS_SCENE_RGBA16F", 1) && opts.hdr == 2 && opts.hdr_tonemap == 1;
+}
 /// The records of a state list of either version, each resolved for this device (none when it is not one). *version: the file's
 /// (0: not a list). Only its pipelines: the compute programs it names (StateRec2::kCompute) have nothing to resolve and are read by
 /// state_list_computes; a kind this build does not know is left out
@@ -2668,8 +2675,19 @@ std::vector<StateRec> state_list_read(const std::string& path, int* version = nu
             if (version) *version = 2;
             StateRec2 v;
             StateRec r;
-            while (fread(&v, sizeof v, 1, f) == 1)
-                if (!v.kind && state_v2_resolve(v, r)) out.push_back(r);
+            const bool scene = scene_targets_rgba16f();
+            while (fread(&v, sizeof v, 1, f) == 1) {
+                if (v.kind) continue;
+                if (state_v2_resolve(v, r)) out.push_back(r);
+                // (the same draw into the scene's light made RGBX16F with PsychoV35, host/scene_format.h: the lists were
+                // recorded with it R11G11B10F, so without this each such pipeline is made when it is first drawn)
+                StateRec2 w = v;
+                bool any = false;
+                for (uint32_t k = 0; scene && w.samples == 1 && k < std::min(w.n, 8u); k++)
+                    if (w.color_nvn[k] == NVN_FORMAT_R11G11B10F && w.view_nvn[k] == NVN_FORMAT_R11G11B10F)
+                        w.color_nvn[k] = NVN_FORMAT_RGBX16F, any = true;
+                if (any && state_v2_resolve(w, r)) out.push_back(r);
+            }
         }
     }
     fclose(f);
@@ -12045,7 +12063,7 @@ bool compile_level_all() {
                 while (fgets(line, sizeof line, f))
                     if (!strncmp(line, "compile_shaders=", 16)) {
                         v = atoi(line + 16) == 1 ? 1 : 0;
-                        why = "compile_shaders in longshot_options.ini";
+                        why = "compile_shaders in the build settings";
                         break;
                     }
                 fclose(f);

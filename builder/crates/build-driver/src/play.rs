@@ -667,7 +667,7 @@ pub fn check(
 ) -> Option<RebuildReason> {
     let now = stamp(version, profile, p, builder);
     let folder = game_folder(version, now.mods.as_deref());
-    rebuild_reason(&now, &folder, p.prepare_shaders, get)
+    rebuild_reason(&now, &folder, profile, p.prepare_shaders, get)
 }
 
 /// Why the game folder `folder` is not current for stamp `now`, or `None`. `prepare`: whether the profile has its
@@ -676,6 +676,7 @@ pub fn check(
 fn rebuild_reason(
     now: &Stamp,
     folder: &Path,
+    profile: &Path,
     prepare: bool,
     get: impl Fn(&str) -> Option<String>,
 ) -> Option<RebuildReason> {
@@ -700,7 +701,7 @@ fn rebuild_reason(
     let windows = program.extension().is_some_and(|e| e == "exe");
     let level = crate::folder::folder_compile_shaders(folder).unwrap_or(crate::CompileShaders::Most);
     let shaders_dir = program.parent().unwrap_or(folder);
-    if prepare && crate::shaders::would_prepare(shaders_dir, windows, level, get) {
+    if prepare && crate::shaders::would_prepare(shaders_dir, Some(profile), windows, level, get) {
         return Some(RebuildReason::Shaders);
     }
     None
@@ -737,7 +738,7 @@ pub fn ensure_built(
     let t = std::time::Instant::now();
     let current = stamp(version, profile, p, builder);
     let folder = game_folder(version, current.mods.as_deref());
-    let stale = force.or_else(|| rebuild_reason(&current, &folder, p.prepare_shaders, get));
+    let stale = force.or_else(|| rebuild_reason(&current, &folder, profile, p.prepare_shaders, get));
     checked(stale, t.elapsed());
     if let Some(why) = stale {
         let mut o = options_for(profile, p, current, folder).map_err(|e| e.to_string())?;

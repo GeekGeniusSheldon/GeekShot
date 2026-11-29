@@ -13,6 +13,7 @@ Synthetic data only. python -I -B tests/test_pipeline_state_portable.py --header
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -65,17 +66,20 @@ def main():
         block(draw, 'constexpr char kStateMagic[8]', True), block(draw, 'constexpr char kStateMagic2[8]', True),
         block(draw, 'struct StateRec {', True), block(draw, 'struct StateRec2 {', True),
         block(draw, 'Targets state_targets('), block(draw, 'bool state_v1_portable('), block(draw, 'bool state_v2_resolve('),
-        block(draw, 'std::vector<StateRec> state_list_read(')])
+        block(draw, 'bool scene_targets_rgba16f()'), block(draw, 'std::vector<StateRec> state_list_read(')])
     fixture = r'''
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 #include "nvn_api.h"
+#include "draw_key.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include "longshot_env.h"
+static struct { int hdr = 0, hdr_tonemap = 0; } opts;
 #include <string>
 #include <vector>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
@@ -205,8 +209,47 @@ int main(int argc, char** argv) {
         std::fclose(f);
         int version = 0;
         gpu_b = true;
+        CHECK(argc == 5);
+        opts.hdr = std::atoi(argv[2]);
+        opts.hdr_tonemap = std::atoi(argv[3]);
+        const bool promoted = std::atoi(argv[4]) != 0;
         const std::vector<StateRec> got = state_list_read(dir + "/v2.bin", &version);
-        CHECK(version == 2 && got.size() == 1 && got[0].color_format[1] == VK_FORMAT_R8G8B8A8_UNORM);
+        CHECK(version == 2 && got.size() == (promoted ? 2u : 1u));
+        StateRec packed{};
+        CHECK(state_v2_resolve(ra, packed));
+        CHECK(std::memcmp(&got[0], &packed, sizeof packed) == 0);
+        if (promoted) {
+            StateRec2 live = ra;
+            live.color_nvn[0] = NVN_FORMAT_RGBX16F;
+            StateRec wide{};
+            CHECK(state_v2_resolve(live, wide));
+            CHECK(wide.color_format[0] == VK_FORMAT_R16G16B16A16_SFLOAT);
+            CHECK(std::memcmp(&got[1], &wide, sizeof wide) == 0);
+            const auto key = [](const StateRec& r) {
+                mkwvk::KeyInputs k{};
+                k.prog = r.code[0], k.variant = r.variant, k.samples = r.samples, k.n = r.n;
+                k.depth_format = r.depth_format;
+                for (uint32_t i = 0; i < r.n; ++i) k.color_format[i] = r.color_format[i];
+                return mkwvk::pipeline_key(k);
+            };
+            CHECK(key(got[1]) == key(wide) && key(got[0]) != key(wide));
+        }
+        // Multisampled targets cannot be promoted by hos_scene_format.
+        StateRec2 ms = ra; ms.samples = 4;
+        f = std::fopen((dir + "/ms.bin").c_str(), "wb");
+        std::fwrite(kStateMagic2, 8, 1, f), std::fwrite(&size, 4, 1, f), std::fwrite(&ms, sizeof ms, 1, f);
+        std::fclose(f);
+        const auto multisampled = state_list_read(dir + "/ms.bin");
+        CHECK(multisampled.size() == 1 && multisampled[0].samples == 4);
+        // A target in another format stays unchanged, as does the other attachment in the mixed record above.
+        StateRec2 other = ra; other.n = 1; other.color_nvn[0] = other.view_nvn[0] = NVN_FORMAT_RGBA8;
+        f = std::fopen((dir + "/other.bin").c_str(), "wb");
+        std::fwrite(kStateMagic2, 8, 1, f), std::fwrite(&size, 4, 1, f), std::fwrite(&other, sizeof other, 1, f);
+        std::fclose(f);
+        StateRec unchanged{};
+        CHECK(state_v2_resolve(other, unchanged));
+        const auto unpromoted = state_list_read(dir + "/other.bin");
+        CHECK(unpromoted.size() == 1 && std::memcmp(&unpromoted[0], &unchanged, sizeof unchanged) == 0);
     }
     {
         FILE* f = std::fopen((dir + "/v1.bin").c_str(), "wb");
@@ -227,8 +270,17 @@ int main(int argc, char** argv) {
         source, exe = folder / 'fixture.cpp', folder / 'fixture.exe'
         source.write_text(fixture, encoding='utf-8')
         subprocess.run([args.cxx, '-std=c++20', '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-D_CRT_SECURE_NO_WARNINGS', '-I', str(args.headers),
-                        '-I', str(ROOT / 'gpu/render'), str(source), '-o', str(exe)], check=True)
-        subprocess.run([str(exe), str(folder)], check=True)
+                        '-I', str(ROOT / 'gpu/render'), '-I', str(ROOT / 'gpu/vk/compat'), '-I', str(ROOT / 'gpu/vk'), str(source), '-o', str(exe)], check=True)
+        for value, hdr, tone, promoted in (
+            (None, 2, 1, 1), ("on", 2, 1, 1), ("0", 2, 1, 0), ("false", 2, 1, 0),
+            (" OFF ", 2, 1, 0), ("no", 2, 1, 0), (None, 1, 1, 0), (None, 2, 0, 0),
+        ):
+            env = os.environ.copy()
+            if value is None:
+                env.pop("HOS_SCENE_RGBA16F", None)
+            else:
+                env["HOS_SCENE_RGBA16F"] = value
+            subprocess.run([str(exe), str(folder), str(hdr), str(tone), str(promoted)], env=env, check=True)
 
 
 if __name__ == '__main__':

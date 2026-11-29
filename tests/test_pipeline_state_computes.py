@@ -303,6 +303,9 @@ FIXTURE_HEAD = r'''
 #include <cstring>
 #include <filesystem>
 #include <iterator>
+#include "longshot_env.h"
+#include "nvn_api.h"
+static struct { int hdr = 0, hdr_tonemap = 0; } opts;
 #include <mutex>
 #include <string>
 #include <type_traits>
@@ -330,7 +333,7 @@ static std::string folder;
 static std::string state_list_path(const char* name) { return folder + "/" + name; }
 static std::string computes_path() { return folder + "/longshot_computes.bin"; }
 static bool no_state_list = false;
-static bool env_on(const char* name) { return !std::strcmp(name, "RX_VK_NO_STATE_LIST") && no_state_list; }
+static bool fixture_env_on(const char* name) { return !std::strcmp(name, "RX_VK_NO_STATE_LIST") && no_state_list; }
 static void logf(const char*, ...) {}
 '''
 
@@ -555,13 +558,13 @@ def check_game(tool, draw, cxx):
         block(draw, "struct StateRec {", True), block(draw, "struct StateRec2 {", True),
         "template <class R>\n" + block(draw, "uint64_t state_hash(const R& r)"),
         "@STUBS@",
-        block(draw, "std::vector<StateRec> state_list_read("), block(draw, "std::vector<uint64_t> state_list_computes("),
+        block(draw, "bool scene_targets_rgba16f()"), block(draw, "std::vector<StateRec> state_list_read("), block(draw, "std::vector<uint64_t> state_list_computes("),
         block((ROOT / "gpu/vk/draw_key.h").read_text(), "inline uint64_t mix("),
         block(draw, "struct ComputePlan {", True), block(draw, "ComputePlan computes_plan("),
         block(draw, "const char* precompile_computes_which()").replace("getenv(", "fixture_getenv("),
         "std::mutex state_mu;\nFILE* state_file = nullptr;\nstd::unordered_set<uint64_t> state_seen;",
         block(draw, "static void cut_part_record(") if "static void cut_part_record(" in draw else "",
-        block(draw, "void state_open_locked()"), block(draw, "void state_record_compute(uint64_t key)")))
+        block(draw, "void state_open_locked()"), block(draw, "void state_record_compute(uint64_t key)").replace("env_on(", "fixture_env_on(")))
     head, _, tail = FIXTURE_MAIN.partition("@READERS@")
     fixture = FIXTURE_HEAD + readers.replace("@STUBS@", head) + tail
     g = graphics(tool, 5, 6)
@@ -570,7 +573,8 @@ def check_game(tool, draw, cxx):
         source, exe = folder / "fixture.cpp", folder / "fixture.exe"
         source.write_text(fixture, encoding="utf-8")
         tool.write(str(folder / "tool_wrote.bin"), [g, tool.compute_record(K2)])
-        subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror", str(source), "-o", str(exe)], check=True)
+        subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror", "-I", str(ROOT / "gpu/render"), "-I", str(ROOT / "gpu/vk/compat"),
+                        str(source), "-o", str(exe)], check=True)
         subprocess.run([str(exe), str(folder)], check=True)
         # the list the game's code wrote, in the tool: the records it makes itself, and a list the release's check takes
         wrote = str(folder / "game_wrote.bin")

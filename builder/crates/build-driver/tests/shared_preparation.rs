@@ -43,6 +43,8 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
             .env("LONGSHOT_CACHE", root.join("cache"))
             .env("LONGSHOT_SHADER_STORE", root.join("store"))
             .env_remove("LONGSHOT_NO_PREPARE")
+            .env_remove("HOS_SCENE_RGBA16F")
+            .env_remove("HOS_ENV_FILE")
             .status()
             .unwrap();
         fs::remove_dir_all(root).unwrap();
@@ -84,16 +86,18 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
     fs::write(cache.join("longshot_programs.bin"), programs).unwrap();
     fs::write(cache.join("longshot_prepared.bin"), [1; 48]).unwrap();
     fs::write(cache.join("longshot_vk_pipelines.bin"), b"pipelines").unwrap();
-    let stale = |dir: &Path| shaders::would_prepare(dir, cfg!(windows), CompileShaders::Most, get);
+    let stale = |dir: &Path| shaders::would_prepare(dir, None, cfg!(windows), CompileShaders::Most, get);
     assert!(stale(&second));
     let driver = shaders::driver_id(get).unwrap();
-    let old = shaders::Record::of(&first, cfg!(windows), CompileShaders::Most, &driver, &Default::default()).unwrap();
+    let old =
+        shaders::Record::of(&first, cfg!(windows), CompileShaders::Most, &driver, false, &Default::default()).unwrap();
     old.write(&first);
     assert!(!stale(&first), "the original installation can still use its matching key");
     let reporter = build_core::report::Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
     assert!(shaders::prepare_unless_kept(
         &first.join("no executable"),
         &first,
+        None,
         cfg!(windows),
         CompileShaders::Most,
         1,
@@ -101,12 +105,33 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
         &reporter
     ));
     assert!(stale(&second), "an old key cannot certify the shared cache for another installation");
-    shaders::remember(&first, cfg!(windows), CompileShaders::Most, get);
+    shaders::remember(&first, None, cfg!(windows), CompileShaders::Most, get);
     assert!(
         !stale(&second),
         "a fresh folder with identical inputs and completed shared caches should skip preparation"
     );
-    assert!(shaders::would_prepare(&second, cfg!(windows), CompileShaders::All, get));
+    assert!(shaders::would_prepare(&second, None, cfg!(windows), CompileShaders::All, get));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let off = root.join("profile-off");
+        let on = root.join("profile-on");
+        fs::create_dir_all(&off).unwrap();
+        fs::create_dir_all(&on).unwrap();
+        fs::write(off.join("settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
+        fs::write(on.join("settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        let exe = root.join("prepare");
+        fs::write(&exe, "#!/bin/sh\ncat \"$LONGSHOT_PROFILE/settings.ini\" >> \"$LONGSHOT_SHADER_CACHE/seen\"\necho '@@done shaders'\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(shaders::prepare_unless_kept(&exe, &first, Some(&off), false, CompileShaders::All, 1, get, &reporter));
+        assert!(shaders::would_prepare(&second, Some(&on), false, CompileShaders::All, get));
+        assert!(shaders::prepare_unless_kept(&exe, &second, Some(&on), false, CompileShaders::All, 1, get, &reporter));
+        assert_eq!(
+            fs::read_to_string(cache.join("seen")).unwrap(),
+            "hdr=2\nhdr_tone_mapper=0\nhdr=2\nhdr_tone_mapper=1\n"
+        );
+        assert!(!shaders::would_prepare(&second, Some(&on), false, CompileShaders::All, get));
+    }
     let plan_reuses_shaders = || {
         let cached = Arc::new(AtomicBool::new(false));
         let observed = cached.clone();

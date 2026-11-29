@@ -34,11 +34,18 @@ fn game_that_exits(name: &str, exit: i32) -> (PathBuf, PathBuf) {
 fn each_exit_status_of_the_preparation_says_why() {
     for (exit, why) in [(3, "no usable Vulkan here"), (4, "the GPU driver stopped responding")] {
         let (exe, folder) = game_that_exits(&format!("shaders-outcome-{exit}"), exit);
-        assert_eq!(
-            supervised(&exe, &folder, &folder.join("cache"), CompileShaders::Most, 1, &|_, _| {}, &|_| {}, &|| false),
-            Err(why.to_string()),
-            "exit {exit}"
+        let result = supervised(
+            &exe,
+            &folder,
+            &folder.join("cache"),
+            None,
+            CompileShaders::Most,
+            1,
+            &|_, _| {},
+            &|_| {},
+            &|| false,
         );
+        assert_eq!(result, Err(why.to_string()), "exit {exit}");
     }
 }
 
@@ -63,6 +70,7 @@ fn each_run_s_game_is_given_to_the_memory_gate_s_ticket() {
         &exe,
         &folder,
         &folder.join("cache"),
+        None,
         CompileShaders::Most,
         1,
         &|_, _| {},
