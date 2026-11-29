@@ -427,6 +427,25 @@ static void show_game_window(HWND window) {
         ShowWindow(window, SW_SHOW);
 }
 
+/* Group 1 is the shell icon. Use group 2 for each window icon size, reloading on a DPI change. */
+static void set_window_icons(HWND w, UINT dpi) {
+    static HICON owned[2];
+    static const WPARAM kind[] = {ICON_SMALL, ICON_BIG};
+    static const int pixels[] = {16, 32};
+    HMODULE exe = GetModuleHandleA(NULL);
+    for (unsigned i = 0; i < 2; ++i) {
+        HICON next = NULL;
+        if (dpi) {
+            const int size = MulDiv(pixels[i], (int)dpi, 96);
+            next = (HICON)LoadImageA(exe, MAKEINTRESOURCEA(2), IMAGE_ICON, size, size, 0);
+            if (!next) continue;   /* a build with the old, shared class icon only */
+        } else if (!owned[i]) continue;
+        SendMessageA(w, WM_SETICON, kind[i], (LPARAM)next);
+        if (owned[i]) DestroyIcon(owned[i]);
+        owned[i] = next;
+    }
+}
+
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEMOVE: {
@@ -577,7 +596,11 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP + 12:   /* (longshot: the Insert menu's Paste, MkwVkHost.take_text) */
         paste_clipboard(w);
         return 0;
+    case WM_NCDESTROY:
+        set_window_icons(w, 0);
+        break;
     case WM_DPICHANGED:
+        set_window_icons(w, LOWORD(wp));
         if (!fullscreen) {
             const RECT *s = (const RECT *)lp;
             SetWindowPos(w, NULL, s->left, s->top, s->right - s->left, s->bottom - s->top,
@@ -679,6 +702,7 @@ static DWORD WINAPI display_main(void *p) {
     hwnd = CreateWindowA("Longshot", HOS_GAME_TITLE, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                          CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     if (!hwnd) display_start_failed("CreateWindowA");
+    set_window_icons(hwnd, window_dpi(hwnd));
     if (window_dpi(hwnd) != 96) {
         const UINT dpi = window_dpi(hwnd);
         RECT s = {0, 0, (LONG)(win_w * dpi / 96), (LONG)(win_h * dpi / 96)};

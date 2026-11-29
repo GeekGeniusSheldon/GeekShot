@@ -518,7 +518,7 @@ jobs:
       - name: The object store's key
         id: store
         env:
-          FILES: ${{ hashFiles('gpu/**', 'host/**', 'game/**/*.h', 'third_party/**', 'assets/longshot.png', 'assets/profiles/**', 'builder/**', 'Cargo.lock', 'tools.lock') }}
+          FILES: ${{ hashFiles('gpu/**', 'host/**', 'game/**/*.h', 'third_party/**', 'assets/longshot*.png', 'assets/longshot*.ico', 'assets/profiles/**', 'builder/**', 'Cargo.lock', 'tools.lock') }}
         run: |
           echo "prefix=renderer-store-$SYSTEM-" >> "$GITHUB_OUTPUT"
           echo "key=renderer-store-$SYSTEM-$FILES" >> "$GITHUB_OUTPUT"

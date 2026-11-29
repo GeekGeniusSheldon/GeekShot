@@ -400,7 +400,7 @@ void hos_display_loop(void) {
     }
     vk_window.window = window;
     __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);
-    {   /* the window's icon: longshot.png in the game folder (longshot-builder puts it there: the game's own icon, else Longshot's),
+    {   /* the window's icon: longshot.png in the game folder (longshot-builder puts the compact mark there),
            for X11 and the compositors that take one from the window; the others find it through the menu entry. (The folder, not
            the exe's: the game is bin/longshot in a packaged builder's folder, and the icon was looked for in bin/) */
         char png[MAX_PATH];

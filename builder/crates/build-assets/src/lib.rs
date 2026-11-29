@@ -114,8 +114,14 @@ impl<'a> Finish<'a> {
         Ok(())
     }
 
-    /// The window's icon (`longshot.png`): the game's own picture (`icon`, its JPEG), else Longshot's.
+    /// The SDL window's icon (`longshot.png`), with the legacy fallback for source bundles without the compact mark.
     pub fn window_icon(&self, icon: Option<&[u8]>) -> Result<()> {
+        let compact = self.root.join("assets/longshot-window.png");
+        match std::fs::read(&compact) {
+            Ok(png) => return fsx::write_if_changed(&self.game.join(icon::WINDOW_ICON), &png).map(|_| ()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(build_core::Error::io(&compact, e)),
+        }
         let fallback = std::fs::read(self.root.join("assets/longshot.png")).ok();
         if let Some(png) = icon::window_icon(icon, fallback.as_deref()) {
             fsx::write_if_changed(&self.game.join(icon::WINDOW_ICON), &png)?;

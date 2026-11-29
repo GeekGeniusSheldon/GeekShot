@@ -138,7 +138,7 @@ pub trait Assets: Sync {
     /// The pipeline lists shipped with the tools (`out/cache/longshot_pipelines.bin`,
     /// `out/longshot_pipeline_states_shipped.bin`): hashes and states, no game code.
     fn pipelines(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
-    /// The window's icon (`out/longshot.png`, Linux): the game's own (kept by the read stage), else Longshot's.
+    /// The SDL window's icon (`out/longshot.png`): Longshot's compact mark, with a legacy fallback.
     fn window_icon(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
 }
 

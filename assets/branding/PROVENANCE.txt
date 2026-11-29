@@ -8,3 +8,8 @@ Glowing Fairy Bean Sticker.png supplied November 12 for the three-click Easter e
 Team logo identified by user: https://magicbean.dev/logo.webp, retrieved November 12, 2026.
 Saved unchanged as magicbean-team-logo.webp (512x512 RGBA WebP); SHA-256 ab917dbf23483b73e1caa80b38bdbbbe1b136943e70db386e89605fc1d33d80c.
 longshot.png replaced November 28, 2026 by the striped Longshot logo: LongshotLauncher's assets/longshot.png (added by HumanBean in LongshotLauncher #284, the launcher's Rust port; blob 2462464c, 619x619), fitted in a 512x512 RGBA square by build-assets' examples/longshot_icon.rs, the same file as the repository's assets/longshot.png; SHA-256 1d62d35c6fdaf7a853a94c554074094eaddbdf76aac76a99023688d0af284c96.
+
+Game window and desktop icons, November 28, 2026. Artwork approved by the brand owner, from the original Longshot SVGs in Brand #4 (https://git.magicbean.dev/MagicBeanDev/Brand/pulls/4), revision a7dbd0e74c2d61e00ea227a81f7239693ac8f9c3.
+Longshot - Stand-Alone.svg SHA-256 23fd574582c5403331641cfec59667e0681c7d1724c371a930c7195602cd5156 produces assets/longshot-window.png (256 px) and assets/longshot-window.ico.
+Longshot - Hero.svg SHA-256 7d4ea689fd98590fb055b4414bd7a5c182079f2f0c61d82488757037ed50ba0f produces assets/longshot-desktop.ico.
+Rendered as transparent PNGs directly from the SVG viewBox with resvg 2.6.2 at 16, 20, 24, 32, 40, 48, 64, 128 and 256 px and packed as PNG ICO frames. No game files used. Existing longshot.png and longshot.ico remain the startup art and legacy fallback assets.

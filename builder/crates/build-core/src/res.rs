@@ -42,9 +42,13 @@ pub fn start(language: u16) -> Vec<u8> {
     entry(0, 0, b"", 0, language)
 }
 
-/// An icon's entries: each image an `RT_ICON` (1, 2, ...), then `RT_GROUP_ICON` 1 listing them (what the window
-/// class loads, `host/display.c`). `images`: (size in pixels, PNG bytes).
+/// The first icon's entries: its images start at 1, and group 1 lists them.
 pub fn icon_entries(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    icon_entries_at(images, 1, 1)
+}
+
+/// An icon group with explicit resource IDs. `images`: (size in pixels, PNG bytes).
+pub fn icon_entries_at(images: &[(u32, Vec<u8>)], group_id: u16, first_image: u16) -> Vec<u8> {
     let mut res = Vec::new();
     let mut group = Vec::new();
     for v in [0u16, 1, images.len() as u16] {
@@ -56,10 +60,11 @@ pub fn icon_entries(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
         group.extend(1u16.to_le_bytes()); // (planes)
         group.extend(32u16.to_le_bytes()); // (bits per pixel)
         group.extend((data.len() as u32).to_le_bytes());
-        group.extend((i as u16 + 1).to_le_bytes());
-        res.extend(entry(RT_ICON, i as u16 + 1, data, 0x1010, US_ENGLISH));
+        let image = first_image + i as u16;
+        group.extend(image.to_le_bytes());
+        res.extend(entry(RT_ICON, image, data, 0x1010, US_ENGLISH));
     }
-    res.extend(entry(RT_GROUP_ICON, 1, &group, 0x1030, US_ENGLISH));
+    res.extend(entry(RT_GROUP_ICON, group_id, &group, 0x1030, US_ENGLISH));
     res
 }
 

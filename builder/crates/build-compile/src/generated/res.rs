@@ -32,9 +32,16 @@ pub fn manifest_res() -> Vec<u8> {
     [res::start(0), res::entry(res::RT_MANIFEST, 1, MANIFEST.as_bytes(), 0x1030, res::US_ENGLISH)].concat()
 }
 
-/// A `.res` of an icon (group 1, which the window class loads: host/display.c).
-pub fn icon_res(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
-    [res::start(res::US_ENGLISH), res::icon_entries(images)].concat()
+/// A `.res` of the shell icon (group 1) and, when supplied, the window icon (group 2, host/display.c).
+pub fn icon_res(shell: &[(u32, Vec<u8>)], window: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut out = res::start(res::US_ENGLISH);
+    if !shell.is_empty() {
+        out.extend(res::icon_entries(shell));
+    }
+    if !window.is_empty() {
+        out.extend(res::icon_entries_at(window, 2, 1 + shell.len() as u16));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -44,7 +51,7 @@ mod tests {
     #[test]
     fn an_icon_s_records_come_out_and_the_rest_stay() {
         let png = b"\x89PNG\r\n\x1a\nxyz".to_vec();
-        let icon = icon_res(&[(16, png.clone()), (256, png)]);
+        let icon = icon_res(&[(16, png.clone()), (256, png)], &[]);
         let empty = res::start(res::US_ENGLISH);
         assert_eq!(without_icons(&icon).unwrap(), empty);
         let named = [icon.clone(), res::entry(16, 1, b"ver", 0x0030, 0x0409)].concat();
