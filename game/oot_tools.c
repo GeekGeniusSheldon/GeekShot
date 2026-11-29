@@ -176,6 +176,45 @@ static int oot_pouch_count(Ctx *c, const char *name) {
     return (int)(int32_t)n;
 }
 
+/* Ammunition and the bags that hold it, smallest first. The game keeps as many as the largest bag held holds and clamps an
+   add past it, so with no bag an add does nothing (the Debug tab's amounts stayed 0: #871, #2335). Seen in the game: a
+   Bomb Bag given comes with 20 bombs (the bigger ones 30, 40; Bombchus need one too), a Bullet Bag with 30 seeds, a Quiver
+   with 30 arrows (40, 50); the smallest Deku Stick or Nut Bag comes empty (it holds 10 sticks, 20 nuts), the bigger
+   ones filled (20 sticks, 30 nuts). */
+static const struct { const char *ammo; const char *bags[3]; } oot_ammo_bags[] = {
+    {"Item_DekuStick", {"Item_StickBag_Small", "Item_StickBag_Medium", "Item_StickBag_Large"}},
+    {"Item_DekuNut", {"Item_NutBag_Small", "Item_NutBag_Medium", "Item_NutBag_Large"}},
+    {"Item_Bomb", {"Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"}},
+    {"Item_Bombchu", {"Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"}},
+    {"Item_DekuSeed", {"Item_BulletBag_Small", "Item_BulletBag_Medium", "Item_BulletBag_Large"}},
+    {"Item_Arrow_Normal", {"Item_Quiver_Small", "Item_Quiver_Medium", "Item_Quiver_Large"}},
+};
+
+/* Adds or removes ammunition or any other pouch content; returns the event status (-1: nothing sent). An add of
+   ammunition with none of its bags held gives the smallest bag first (the add alone would be clamped to nothing), then
+   the add, which the game applies after it. A removal is cut to what Link holds: the game refuses one of more, whole
+   (status 3: Bombchus -3 with 2 held stayed 2), as it did to the Debug tab's -10 on a smaller count. */
+static int oot_pouch_add(Ctx *c, const char *name, int delta) {
+    if (delta < 0) {
+        const int held = oot_pouch_count(c, name);
+        if (held >= 0 && -delta > held) delta = -held;
+        if (!delta) return -1;
+    }
+    for (unsigned i = 0; delta > 0 && i < sizeof oot_ammo_bags / sizeof oot_ammo_bags[0]; i++) {
+        if (strcmp(name, oot_ammo_bags[i].ammo)) continue;
+        int held = 0, known = 0;
+        for (unsigned k = 0; k < 3; k++) {
+            const int n = oot_pouch_count(c, oot_ammo_bags[i].bags[k]);
+            known |= n >= 0, held |= n > 0;
+        }
+        if (known && !held)
+            hos_log("cheats: %s needs a bag: gave %s first (event status %d)", name, oot_ammo_bags[i].bags[0],
+                    oot_pouch_change(c, oot_ammo_bags[i].bags[0], 1));
+        break;
+    }
+    return oot_pouch_change(c, name, delta);
+}
+
 static void oot_edit_pouch(Ctx *c, int action) {
     static const char *const items[] = {
         "Item_DekuSeed", "Item_DekuNut", "Item_DekuStick", "Item_Bomb", "Item_Arrow_Normal"
@@ -183,7 +222,7 @@ static void oot_edit_pouch(Ctx *c, int action) {
     const unsigned item = (unsigned)(action - 200) / 32;
     const int delta = (action - 200) % 32 - 10;
     if (item >= sizeof items / sizeof items[0] || !delta || delta < -10 || delta > 10) return;
-    const int result = oot_pouch_change(c, items[item], delta);
+    const int result = oot_pouch_add(c, items[item], delta);
     if (result >= 0) hos_log("cheats: pouch %s %+d (event status %d)", items[item], delta, result);
 }
 
@@ -370,7 +409,7 @@ static void oot_inventory_edit(Ctx *c, int action) {
             if (held > 0) result = oot_pouch_change(c, spellings[k], -held);
         }
     } else {
-        result = oot_pouch_change(c, is_mask ? alias : name, delta);   /* (masks are added as Item_Mask_X, as the shop does) */
+        result = oot_pouch_add(c, is_mask ? alias : name, delta);   /* (masks are added as Item_Mask_X, as the shop does) */
     }
     hos_log("cheats: inventory %s %+d (had %d, now %d, event status %d)", name, delta, have, oot_item_count(c, name), result);
 }

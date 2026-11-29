@@ -146,7 +146,10 @@ def main():
     parser.add_argument("--cxx", default="c++")
     args = parser.parse_args()
     source = (ROOT / "game/oot_tools.c").read_text(encoding="utf-8")
-    helpers = [function(source, "static uint32_t oot_song_flag(")]
+    # (oot_inventory_edit adds through oot_pouch_add: the ammunition's bags, and the add itself, before oot_edit_pouch)
+    start = source.index("/* Ammunition and the bags")
+    helpers = [source[start:source.index("static void oot_edit_pouch(", start)]]
+    helpers += [function(source, "static uint32_t oot_song_flag(")]
     helpers += [function(source, signature) for signature in (
         "static const char *oot_gamedata_queue_bool(Ctx *c, uint32_t hash, int value) {",
         "static int oot_mask_alias(",

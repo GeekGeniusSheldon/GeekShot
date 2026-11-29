@@ -207,7 +207,9 @@ For a live preview while adjusting Custom HUD placement, use the compact menu. R
 
 The **Debug** tab is for testing. Its **Debug tools** (or `HOS_OOT_CHEATS=1` in `longshot_env.txt`) add flight, a free
 camera, teleport, the inventory and the other tools below the row. Its **Developer** rows are workarounds to try when a
-helper asks you to.
+helper asks you to. Ammunition fits in its bag, as in the game: adding Deku Sticks, Deku Nuts, Bombs, Bombchus, Deku
+Seeds or Arrows when Link has no bag for them gives the smallest bag first (a Bomb Bag, Bullet Bag or Quiver comes
+filled). The Inventory's Upgrades hold the bigger bags.
 
 ## About some settings
 
