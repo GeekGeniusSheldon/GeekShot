@@ -36,24 +36,34 @@ fn old_store_dir(get: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
         .map(|p| p.join("longshot/shaders"))
 }
 
-/// Minimum pack/index lengths a preparation saw. The renderer appends both files;
-/// restoring a shorter copy of the same generation must invalidate its receipt.
-pub(super) fn store_bounds(cache: &Path, get: impl Fn(&str) -> Option<String>) -> Option<(u64, u64)> {
+pub(super) struct StoreBounds {
+    pub(super) pack: u64,
+    pub(super) index: u64,
+    pub(super) revision: u32,
+}
+
+/// Minimum lengths and compaction revision a preparation saw. Restoring shorter files
+/// or replacing a pack with compacted offsets must invalidate its receipt.
+pub(super) fn store_bounds(cache: &Path, get: impl Fn(&str) -> Option<String>) -> Option<StoreBounds> {
     let (programs, head) = opened(&cache.join("longshot_programs.bin"), b"HSP1")?;
     if programs.metadata().ok()?.len() <= 16 {
         return None;
     }
     let id = &head[4..8];
     if id == [0; 4] {
-        return Some((0, 0));
+        return Some(StoreBounds { pack: 0, index: 0, revision: 0 });
     } // SPIR-V embedded in each program.
     let dir = store_dir(&get)?;
     let store = |name: &str, magic| {
         let (file, h) = opened(&dir.join(name), magic)?;
-        (h[4..8] == 1u32.to_le_bytes() && &h[8..12] == id).then_some(file)
+        (h[4..8] == 1u32.to_le_bytes() && &h[8..12] == id)
+            .then(|| (file, u32::from_le_bytes(h[12..16].try_into().unwrap())))
     };
-    let mut pack = store("spirv.pack", b"LSPK")?;
-    let mut index = store("spirv.idx", b"LSPI")?;
+    let (mut pack, revision) = store("spirv.pack", b"LSPK")?;
+    let (mut index, index_revision) = store("spirv.idx", b"LSPI")?;
+    if revision != index_revision {
+        return None;
+    }
     let index_len = index.metadata().ok()?.len();
     let pack_len = pack.metadata().ok()?.len();
     if index_len < 48 || !(index_len - 16).is_multiple_of(32) || pack_len < 44 || !pack_len.is_multiple_of(4) {
@@ -72,7 +82,11 @@ pub(super) fn store_bounds(cache: &Path, get: impl Fn(&str) -> Option<String>) -
     let mut blob = [0u8; 24];
     pack.seek(SeekFrom::Start(offset - 24)).ok()?;
     pack.read_exact(&mut blob).ok()?;
-    (blob[..16] == entry[..16] && blob[16..] == entry[24..]).then_some((pack_len, index_len))
+    (blob[..16] == entry[..16] && blob[16..] == entry[24..]).then_some(StoreBounds {
+        pack: pack_len,
+        index: index_len,
+        revision,
+    })
 }
 
 pub(super) fn store_matches(cache: &Path, get: impl Fn(&str) -> Option<String>) -> bool {
@@ -272,21 +286,34 @@ mod tests {
         file(&root, "longshot_programs.bin", b"HSP1", 7, 0);
         for (name, len) in [("spirv.pack", 16), ("spirv.idx", 16), ("spirv.idx", 47), ("spirv.pack", 40)] {
             store(&dir, 7);
-            assert_eq!(store_bounds(&root, get), Some((44, 48)));
+            let current = store_bounds(&root, get).unwrap();
+            assert_eq!((current.pack, current.index, current.revision), (44, 48, 0));
             fs::OpenOptions::new().write(true).open(dir.join(name)).unwrap().set_len(len).unwrap();
-            assert_eq!(store_bounds(&root, get), None);
+            assert!(store_bounds(&root, get).is_none());
         }
         store(&dir, 7);
         let idx = dir.join("spirv.idx");
         let mut entry = fs::read(&idx).unwrap();
         entry[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
         fs::write(&idx, entry).unwrap();
-        assert_eq!(store_bounds(&root, get), None);
+        assert!(store_bounds(&root, get).is_none());
         store(&dir, 7);
         let mut entry = fs::read(&idx).unwrap();
         entry[16] ^= 8;
         fs::write(idx, entry).unwrap();
-        assert_eq!(store_bounds(&root, get), None);
+        assert!(store_bounds(&root, get).is_none());
+
+        store(&dir, 7);
+        let pack = dir.join("spirv.pack");
+        let mut bytes = fs::read(&pack).unwrap();
+        bytes[12..16].copy_from_slice(&2u32.to_le_bytes());
+        fs::write(pack, bytes).unwrap();
+        assert!(store_bounds(&root, get).is_none());
+        let index = dir.join("spirv.idx");
+        let mut bytes = fs::read(&index).unwrap();
+        bytes[12..16].copy_from_slice(&2u32.to_le_bytes());
+        fs::write(index, bytes).unwrap();
+        assert_eq!(store_bounds(&root, get).unwrap().revision, 2);
     }
 
     #[test]

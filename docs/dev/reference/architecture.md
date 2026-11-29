@@ -179,6 +179,11 @@ ones' place, never the old ones cut short, so a game still reading them keeps th
 they are not replaced (Windows). `longshot-builder` and the launcher keep `LONGSHOT_SHADER_STORE` for the game they start (the
 shaders' preparation at the build, the launcher's Play), so the shaders are prepared in the store the game plays with.
 
+When shader preparation opens a shared pack larger than 8 GiB, it can compact it to at most
+6 GiB if no other current renderer has it open. Compaction keeps the most recently appended
+blobs and verifies their hashes. Existing program caches resolve moved blobs by hash and
+retranslate evicted ones as needed. Normal launches don't perform the compaction.
+
 ### The host
 
 - **The SDK is replaced at the `nn::` boundary.** `HLE(<mangled name>)` functions in `host/` stand in for the SDK's

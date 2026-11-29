@@ -811,10 +811,10 @@ impl Preparation {
         let local = Record::read(folder, cache);
         let record = Record::of(folder, windows, level, &driver, &local)?;
         let reuse = shader_cache::store_bounds(cache, get).and_then(|bounds| {
-            if shader_receipt::matches(cache, &record.key, bounds) {
+            if shader_receipt::matches(cache, &record.key, &bounds) {
                 return Some(Reuse::Shared);
             }
-            if local.key.is_empty() || !shader_receipt::can_adopt_legacy(cache) {
+            if bounds.revision != 0 || local.key.is_empty() || !shader_receipt::can_adopt_legacy(cache) {
                 return None;
             }
             let matches = local.key == record.key
@@ -829,7 +829,7 @@ impl Preparation {
     fn remember(&self, folder: &Path, cache: &Path, get: &impl Fn(&str) -> Option<String>) {
         self.record.write(folder);
         if let Some(bounds) = shader_cache::store_bounds(cache, get) {
-            shader_receipt::publish(cache, &self.record.key, bounds);
+            shader_receipt::publish(cache, &self.record.key, &bounds);
             shader_cache::remember_legacy(cache, &self.driver, get);
         }
     }

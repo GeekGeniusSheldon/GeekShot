@@ -30,11 +30,56 @@ static bool reads(const spirv_pack::Store& s, int64_t at, const std::vector<uint
     return s.read(at, want.size(), hash(want), got.data()) && got == want;
 }
 
+template <class Store>
+static bool open_for_compaction(Store& store, const std::string& folder) {
+    if constexpr (requires { store.open(folder, 7500, 5000); }) {
+        return store.open(folder, 7500, 5000);
+    }
+    return store.open(folder);
+}
+
+static void test_compaction(const std::string& dir) {
+    namespace fs = std::filesystem;
+    const auto a = words(101, 1000), b = words(102, 1000), c = words(103, 17);
+    spirv_pack::Store old, busy;
+    CHECK(old.open(dir));
+    const uint32_t id = old.id();
+    const auto at_a = old.put(a.data(), a.size());
+    const auto at_b = old.put(b.data(), b.size());
+    const auto at_c = old.put(c.data(), c.size());
+    const auto pack = dir + "/spirv.pack", idx = dir + "/spirv.idx";
+    const auto original_size = fs::file_size(pack);
+    CHECK(open_for_compaction(busy, dir));
+    CHECK(fs::file_size(pack) == original_size);
+    busy.close();
+    old.close();
+    fs::copy_file(idx, dir + "/old-index");
+
+    spirv_pack::Store compacted;
+    CHECK(open_for_compaction(compacted, dir));
+    CHECK(compacted.id() == id);
+    CHECK(fs::file_size(pack) <= 5000);
+    CHECK(!reads(compacted, at_a, a));
+    CHECK(reads(compacted, at_b, b) && reads(compacted, at_c, c));
+    CHECK(compacted.put(b.data(), b.size()) != at_b);
+    compacted.close();
+
+    // A stop between the two renames leaves the index staged next to the new pack.
+    fs::rename(idx, idx + ".compact");
+    fs::rename(dir + "/old-index", idx);
+    spirv_pack::Store restarted;
+    CHECK(restarted.open(dir));
+    CHECK(restarted.id() == id);
+    CHECK(reads(restarted, at_b, b) && reads(restarted, at_c, c));
+    CHECK(!fs::exists(idx + ".compact"));
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     const std::string dir = argv[1];
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
+    test_compaction(dir + "/bounded");
     const auto a = words(1, 1000), b = words(2, 1000), c = words(3, 7);
 
     // (one Longshot: the same words are one blob, read back by their place)

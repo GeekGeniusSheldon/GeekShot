@@ -268,7 +268,12 @@ void disk_init() {
             }
         }
         // (the shader store: one for every game folder of the player; none for the compressed cache)
-        if (!disk_zstd) store_on = store.open(spirv_pack::default_dir());
+        if (!disk_zstd) {
+            // Do the disk work during shader preparation, outside ordinary Play startup.
+            constexpr uint64_t gib = 1ull << 30;
+            const std::string folder = spirv_pack::default_dir();
+            store_on = env_on("LONGSHOT_PREPARE_ONLY") ? store.open(folder, 8 * gib, 6 * gib) : store.open(folder);
+        }
         const uint32_t store_id = store_on ? store.id() : 0;
         uint32_t file_store = 0;   // (the store the file's records name: 0 none)
         const uint64_t stamp = program_cache_stamp();

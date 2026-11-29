@@ -1,4 +1,5 @@
 //! Successful shader preparations shared by installations using the same pipeline cache.
+use super::shader_cache::StoreBounds;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -6,8 +7,9 @@ use std::{
 
 const RECEIPTS: &str = "longshot_preparations";
 
-fn receipt(cache: &Path, key: &str) -> PathBuf {
-    cache.join(RECEIPTS).join(key)
+fn receipt(cache: &Path, key: &str, revision: u32) -> PathBuf {
+    let path = cache.join(RECEIPTS).join(key);
+    if revision == 0 { path } else { path.with_added_extension(revision.to_string()) }
 }
 
 /// Fingerprint the renderer's small completion record, and the two expensive artifacts by
@@ -42,22 +44,22 @@ pub(super) fn can_adopt_legacy(cache: &Path) -> bool {
         && artifacts(cache).is_some()
 }
 
-pub(super) fn matches(cache: &Path, key: &str, (pack_len, index_len): (u64, u64)) -> bool {
-    let Some(found) = fs::read_to_string(receipt(cache, key)).ok() else { return false };
+pub(super) fn matches(cache: &Path, key: &str, bounds: &StoreBounds) -> bool {
+    let Some(found) = fs::read_to_string(receipt(cache, key, bounds.revision)).ok() else { return false };
     let mut fields = found.split_whitespace();
     let (Some(proof), Some(pack), Some(index), None) = (fields.next(), fields.next(), fields.next(), fields.next())
     else {
         return false;
     };
-    pack.parse::<u64>().is_ok_and(|prior| pack_len >= prior)
-        && index.parse::<u64>().is_ok_and(|prior| index_len >= prior)
+    pack.parse::<u64>().is_ok_and(|prior| bounds.pack >= prior)
+        && index.parse::<u64>().is_ok_and(|prior| bounds.index >= prior)
         && artifacts(cache).is_some_and(|now| now == proof)
 }
 
-pub(super) fn publish(cache: &Path, key: &str, (pack_len, index_len): (u64, u64)) {
+pub(super) fn publish(cache: &Path, key: &str, bounds: &StoreBounds) {
     if let Some(proof) = artifacts(cache) {
-        let snapshot = format!("{proof} {pack_len} {index_len}\n");
-        let _ = build_core::fsx::write_if_changed(&receipt(cache, key), snapshot.as_bytes());
+        let snapshot = format!("{proof} {} {}\n", bounds.pack, bounds.index);
+        let _ = build_core::fsx::write_if_changed(&receipt(cache, key, bounds.revision), snapshot.as_bytes());
     }
 }
 
@@ -91,4 +93,27 @@ pub(crate) fn preparation_lease(cache: &Path, wait: bool) -> std::io::Result<fs:
         file.try_lock()?;
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_regrown_compacted_store_needs_its_own_receipt() {
+        let cache = crate::scratch("shader-receipt-revision");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("longshot_prepared.bin"), [0; 48]).unwrap();
+        fs::write(cache.join("longshot_programs.bin"), b"programs").unwrap();
+        fs::write(cache.join("longshot_vk_pipelines.bin"), b"pipelines").unwrap();
+        let original = StoreBounds { pack: 100, index: 100, revision: 0 };
+        let regrown = StoreBounds { pack: 200, index: 200, revision: 1 };
+        publish(&cache, "key", &original);
+        assert!(matches(&cache, "key", &original));
+        assert!(!matches(&cache, "key", &regrown));
+        publish(&cache, "key", &regrown);
+        assert!(matches(&cache, "key", &regrown));
+        assert!(matches(&cache, "key", &original));
+        fs::remove_dir_all(cache).unwrap();
+    }
 }
