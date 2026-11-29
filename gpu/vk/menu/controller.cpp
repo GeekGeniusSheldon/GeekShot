@@ -52,6 +52,16 @@ const char* hn_vibration_test(int v, int variant) {
 namespace {
 MODULE_HINTS(hn_background, 0, "Only while the game's window has the focus.",
              "Also behind other windows, for streaming or other apps. The keyboard and mouse still need the game's window.")
+// (the row's hint: while Pause in background is on, why this one is off, menu/gameplay.cpp; otherwise the value's own. The
+// menu sizes the help by asking variant 1, 2, ... until nullptr (menu_module.h hint_in): the note is variant 1, then none.
+// Returning it for every variant hung the menu's prebake, and with it every present, at the start of a game with Pause in
+// background on)
+const char* hn_controller_background(int v, int variant) {
+    static const char* const note =
+        "Off while Pause in background (Gameplay tab) is on: it stops the game behind other windows, and wins over this.";
+    if (variant <= 0) return opts.pause_background ? note : hn_background(v, variant);
+    return variant == 1 ? note : nullptr;
+}
 const char* tx_stick_dead_zone(int v) {
     static const char* t[] = {"Default (24%)", "5%", "10%", "15%", "20%", "30%"};
     return (unsigned)v < 6 ? t[v] : t[0];
@@ -67,7 +77,11 @@ MENU_MODULE(controller) {
               .value = &opts.pad_background,
               .lo = 0, .hi = 1,
               .preset_exempt = true,
-              .hint = hn_background}, menu::before("@Controls").order(100))
+              // (Pause in background first, menu/gameplay.cpp: turning it on turns this off, and this stays off while it is
+              // on, a hand-edited longshot_options.ini with both on too)
+              .locked = [] { return opts.pause_background ? "Off while Pause in background (Gameplay tab) is on." : nullptr; },
+              .hint = hn_controller_background,
+              .sync = [] { return opts.pause_background ? 0 : opts.pad_background; }}, menu::before("@Controls").order(100))
         .row({.key = "stick_dead_zone",
               .label = "Stick dead zone",
               .help = "How far a stick moves from center in any direction before the game sees it. "

@@ -4,6 +4,7 @@
 #include "hos.h"
 #include "../game/game.h"   /* (the game's hooks: GAME_PHASE_ACQUIRE at the window acquire, hos_vi_native_acquire; the cheats each present) */
 #include "../gpu/vk/vk_api.h"   /* (HOS_OPT_HDR_*, HOS_OPT_CAMERA_SPEED: the Insert menu's HDR and Camera speed, answered by the renderer) */
+#include "background_pause.h"   /* (Pause in background: the game held at its frame's acquire) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -250,8 +251,11 @@ static volatile LONG64 shown_count;
      hos_vi_native_presented writes, on this same thread, so a callback cannot move it; `now` is read after them);
    - nvnWindowAcquireTexture has given the thread's virtual core up around this function, so a callback leaves the core to
      the game's workers meanwhile; one that calls into the game goes through game_call, which takes a core back first.
-   With nothing added it costs one relaxed load. */
+   With nothing added it costs one relaxed load.
+   (longshot) Pause in background holds the game here first, for the same reasons, before the frame's phase and its
+   pacing (host/background_pause.c): the frame after a hold is paced from its end. */
 void hos_vi_native_acquire(int active) {
+    hos_background_pause_point();
     static uint64_t acquired;   /* (the main thread's alone) */
     game_phase_run(GAME_PHASE_ACQUIRE, acquired++);
     static int no_pacing = -1, double_buffered = -1;

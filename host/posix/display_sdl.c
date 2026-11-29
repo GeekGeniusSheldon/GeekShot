@@ -43,6 +43,10 @@ void hos_text_put_utf8(const char *s, int first_line);
 volatile LONG64 hos_present_count;   /* (nvn_native.c: the game's presents) */
 __attribute__((visibility("default"))) volatile uint8_t hos_posix_keys[256];
 __attribute__((visibility("default"))) volatile int hos_posix_window[4];   /* focused, screen width, screen height, fullscreen */
+/* (longshot) Pause in background (host/background_pause.c): SDL's focus events wake a held game; a minimised window is
+   not asked for here (the window loses the keyboard's focus when it is minimised, on X11 and Wayland alike) */
+#include "../background_pause.h"
+int hos_window_minimized(void) { return 0; }
 
 static volatile LONG mouse_dx, mouse_dy, mouse_captured;
 int hos_mouse_take(int32_t *dx, int32_t *dy) {
@@ -395,7 +399,7 @@ void hos_display_loop(void) {
         ExitProcess(1);
     }
     vk_window.window = window;
-    hos_posix_window[0] = 1;
+    __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);
     {   /* the window's icon: longshot.png in the game folder (longshot-builder puts it there: the game's own icon, else Longshot's),
            for X11 and the compositors that take one from the window; the others find it through the menu entry. (The folder, not
            the exe's: the game is bin/longshot in a packaged builder's folder, and the icon was looked for in bin/) */
@@ -470,11 +474,13 @@ void hos_display_loop(void) {
                     }
                     break;
                 case HOS_SDL_EV_FOCUS_GAINED:
-                    hos_posix_window[0] = 1;
+                    __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);   /* (read on the game's thread) */
+                    hos_background_focus_changed();   /* (Pause in background: a held game goes on at once) */
                     break;
                 case HOS_SDL_EV_FOCUS_LOST:
                     hos_input_clear_toggles();
-                    hos_posix_window[0] = 0;
+                    __atomic_store_n(&hos_posix_window[0], 0, __ATOMIC_RELEASE);
+                    hos_background_focus_changed();
                     esc_had_capture = 0;
                     mouse_capture(0);
                     ptr_in = 0, ptr_held = 0;

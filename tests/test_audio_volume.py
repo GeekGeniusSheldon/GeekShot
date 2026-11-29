@@ -143,7 +143,7 @@ def source_checks():
     if len(ids) != len(set(ids)):
         raise SystemExit("vk_replay.cpp: an option id is read twice: %s" % sorted(ids))
     for name, field in (("HOS_OPT_VOLUME", "volume"), ("HOS_OPT_MUTE_BACKGROUND", "mute_background")):
-        if not re.search(r"\bid == %s(\) return | \? )opts\.%s\b" % (name, field), table):
+        if not re.search(r"\bid == %s(\) return | \? )(opts\.%s\b|load\(opts\.%s\))" % (name, field, field), table):
             raise SystemExit("vk_replay.cpp: %s is not the menu's opts.%s" % (name, field))
     header, menu = read("gpu", "vk", "vk_menu.h"), read("gpu", "vk", "vk_menu.cpp")
     for default in ("int volume = 100;", "int mute_background = 0;"):

@@ -1,0 +1,329 @@
+"""Pause in background (the Gameplay tab's row, host/background_pause.c): the game held while its window is behind another one
+or minimised, and only then.
+
+host/background_pause.c's decisions are compiled from the source and run: the row off never holds; a start never holds
+before the game's window has been in front once (the launcher's window is hidden until the first frame); a window
+minimised or behind another holds; an overlay over the game (a toast, Steam's) is the game's only while the game was the
+last normal window in front; and a hold starts only once the window has been out of front for 200 ms (Windows' foreground
+is nobody's for a moment while it hands it over).
+
+Pause in background wins over Controller in background and Mute in background: the decision does not ask for the
+controllers; turning the row on turns Controller in background off and Mute in background on, and those rows are locked so,
+saying why, while this one is on (a hand-edited options file too), the renderer answering the host's Mute in background on
+meanwhile; the rows' hints say so, and end (the menu walks a hint's variants until none to size its help: one that never
+ended hung the menu at the start, a black window).
+
+The wiring is read from the sources: the game's main thread holds first thing at its frame's acquire (host/nn_vi.c, before
+the frame's phase and its pacing) and waits there on an event, with a timeout, never spinning; no run without a window to
+come back to holds; the renderer is told before the game goes on, and drops the frame across the hold from its frame times
+and performance summary (gpu/vk/vk_menu.cpp, vk_fps.cpp); the audio mixer fades out and then mixes and signals nothing
+while held (host/nn_audio.c); the window's focus changes wake a held game (host/display.c, host/posix/display_sdl.c); and
+the row is the Gameplay tab's, right after Game speed, a Toggle, off out of the box, with an option id no other option has.
+
+    python -I -B tests/test_pause_background.py [--cc gcc]
+"""
+import argparse
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+RUN_ALL_ARGS = ["--cc", "{cc}"]
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(*parts):
+    return ROOT.joinpath(*parts).read_text(encoding="utf-8")
+
+
+def block(text, at):
+    """text from at to the end of the first {...} after it"""
+    start = text.index("{", at)
+    depth = 0
+    for i in range(start, len(text)):
+        depth += text[i] == "{"
+        depth -= text[i] == "}"
+        if depth == 0:
+            return text[at:i + 1]
+    raise SystemExit("no end for the block at %d" % at)
+
+
+FIXTURE = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %%d %%s\n", __LINE__, #x); exit(1); } } while (0)
+%s
+int main(void) {
+    /* the row off: never, whatever the window */
+    CHECK(!pause_wanted(0, 1, 0, 1));
+    CHECK(!pause_wanted(0, 1, 0, 0));
+    /* a start: not before the window was in front once */
+    CHECK(!pause_wanted(1, 0, 0, 0));
+    CHECK(!pause_wanted(1, 0, 0, 1));
+    /* in front: no; behind another window or minimised: yes */
+    CHECK(!pause_wanted(1, 1, 1, 0));
+    CHECK(pause_wanted(1, 1, 0, 0));
+    CHECK(pause_wanted(1, 1, 0, 1));
+
+    /* the overlay rule */
+    int last = 1;
+    CHECK(pause_front_decide(1, 0, &last) == 1);
+    CHECK(pause_front_decide(0, 1, &last) == 1);   /* a toast over the game: still the game's */
+    CHECK(pause_front_decide(0, 0, &last) == 0);   /* another normal window */
+    CHECK(pause_front_decide(0, 1, &last) == 0);   /* a toast over that one: not the game's */
+    CHECK(pause_front_decide(1, 0, &last) == 1);
+    CHECK(last == 1);
+
+    /* a hold only once wanted for 200 ms on end; a moment in front starts the count again */
+    int64_t since = 0;
+    const int64_t ms = 1000000;
+    CHECK(!pause_due(1, 1000 * ms, &since));
+    CHECK(!pause_due(1, 1199 * ms, &since));
+    CHECK(pause_due(1, 1200 * ms, &since));
+    CHECK(!pause_due(0, 1201 * ms, &since) && since == 0);
+    CHECK(!pause_due(1, 1300 * ms, &since));
+    CHECK(!pause_due(0, 1400 * ms, &since));
+    CHECK(!pause_due(1, 1450 * ms, &since));
+    CHECK(!pause_due(1, 1600 * ms, &since));
+    CHECK(pause_due(1, 1650 * ms, &since));
+
+    /* Controller in background's hint, walked as the menu sizes a help (variant 1, 2, ... until NULL): it ends, with
+       Pause in background on or off, and says why the row is off while Pause is on */
+    for (int pause = 0; pause <= 1; pause++)
+        for (int v = 0; v <= 1; v++) {
+            opts.pause_background = pause;
+            int n = 1;
+            while (n < 100 && hn_controller_background(v, n)) n++;
+            CHECK(n < 100);
+            CHECK(hn_controller_background(v, -1) != NULL);
+            CHECK(!pause || strstr(hn_controller_background(v, -1), "Pause in background"));
+            CHECK(pause || !strstr(hn_controller_background(v, -1), "Pause in background"));
+            /* Mute in background's: the same walk; the note while Pause is on, nothing otherwise */
+            n = 1;
+            while (n < 100 && hn_mute_background(v, n)) n++;
+            CHECK(n < 100);
+            CHECK(pause ? strstr(hn_mute_background(v, -1), "Pause in background") != NULL : hn_mute_background(v, -1) == NULL);
+        }
+
+    /* A movie across a hold (host/nn_video.c dec_acquire): its clock is movie_now, which leaves the holds out, so the
+       picture due after the hold is the one it stopped at, as its sound's sample is; on the wall's clock the decoder
+       would skip the hold's worth of pictures to catch up */
+    const int64_t s = 1000000000;
+    wall = 1 * s;
+    const int64_t clock_ns = movie_now();           /* (the movie starts: its first picture due now) */
+    wall = 3 * s;
+    CHECK(movie_now() - clock_ns == 2 * s);         /* (2 s of the movie played) */
+    pause_clock(wall, 0);                           /* (held at 3 s) */
+    wall = 8 * s;
+    CHECK(movie_now() - clock_ns == 2 * s);         /* (held: the movie's clock stands, the hold going on counted) */
+    wall = 13 * s;
+    pause_clock(0, wall);                           /* (goes on at 13 s, after 10 s held) */
+    CHECK(movie_now() - clock_ns == 2 * s);
+    wall = 13 * s + s / 2;
+    CHECK(movie_now() - clock_ns == 2 * s + s / 2); /* (then it runs with the wall again) */
+    pause_clock(wall, 0);                           /* (a second hold, 4 s) */
+    wall += 4 * s;
+    pause_clock(0, wall);
+    CHECK(movie_now() - clock_ns == 2 * s + s / 2);
+    CHECK(hos_background_held_ns() == 14 * s);
+    return 0;
+}
+"""
+CLOCK_STUBS = r"""
+static int64_t wall;
+static int64_t hos_now_ns(void) { return wall; }
+typedef int SRWLOCK;
+#define SRWLOCK_INIT 0
+static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static void ReleaseSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static SRWLOCK pause_time_lock = SRWLOCK_INIT;
+static int64_t pause_total_ns, pause_from_ns;
+"""
+# (controller.cpp's hint, compiled as C: MODULE_HINTS's table as menu_module.h hint_in reads it, and opts)
+HINT_STUBS = r"""
+#define nullptr NULL
+static struct { int pause_background; } opts;
+static const char* hn_background(int v, int variant) {
+    static const char* const t[] = {"Only while the game's window has the focus.", "Also behind other windows."};
+    return variant <= 0 && v >= 0 && v < 2 ? t[v] : NULL;
+}
+"""
+
+
+def option_values():
+    """every HOS_OPT_* enum value, by name, from gpu/vk/vk_api.h and game/options.h"""
+    api = read("gpu", "vk", "vk_api.h") + read("game", "options.h")
+    value = {}
+    for first, start, rest in re.findall(r"enum \{ (HOS_OPT_\w+) = (\d+)([^}]*)\}", api):
+        at = int(start) - 1
+        for n in [first + " = " + start] + [n.strip() for n in rest.split(",") if n.strip()]:
+            name, _, given = n.partition("=")
+            at = int(given) if given.strip() else at + 1
+            value[name.strip()] = at
+    return value
+
+
+def source_checks():
+    pause = read("host", "background_pause.c")
+    vi = read("host", "nn_vi.c")
+    acquire = block(vi, vi.index("void hos_vi_native_acquire(int active)"))
+    body = acquire[acquire.index("{") + 1:].lstrip()
+    if not body.startswith("hos_background_pause_point();"):
+        raise SystemExit("nn_vi.c: hos_vi_native_acquire does not hold the game first, before the frame's phase and pacing")
+
+    point = block(pause, pause.index("void hos_background_pause_point(void) {"))
+    for env in ("HOS_HEADLESS", "HOS_WINDOW_NOACTIVATE", "HOS_INPUT_PLAY"):
+        if env not in point:
+            raise SystemExit("background_pause.c: a run with %s could be held with no window to come back to" % env)
+    loop = re.search(r"while \(pause_now_wanted\(&minimized\)\) (.*?);", point)
+    if not loop or not loop.group(1).startswith("WaitForSingleObject(pause_wake, PAUSE_LOOK_MS)"):
+        raise SystemExit("background_pause.c: the held game does not wait on the focus event with a timeout")
+    if re.search(r"\bSleep\(|hos_sleep_ns\(", point):
+        raise SystemExit("background_pause.c: the held game sleeps in a loop rather than waiting for the window")
+    told, held_off, woken = (point.find(s) for s in ("rx_option_set(HOS_OPT_BACKGROUND_PAUSED, 1)",
+                                                     "__atomic_store_n(&pause_held, 0", "SetEvent(pause_resumed)"))
+    if not (0 <= told < held_off < woken):
+        raise SystemExit("background_pause.c: the renderer is not told of the hold before the game and its sound go on")
+    if "!rx_option(HOS_OPT_PAUSE_BACKGROUND, 0)" not in point:
+        raise SystemExit("background_pause.c: the row off does not leave the frame alone")
+
+    menu = read("gpu", "vk", "vk_menu.cpp")
+    option_set = block(menu, menu.index("void menu_option_set(int id, int value) {"))
+    if not re.search(r"if \(id == HOS_OPT_BACKGROUND_PAUSED\) \{\s*(?://[^\n]*)?\s*fps_hold_gap\(\);\s*return;", option_set):
+        raise SystemExit("vk_menu.cpp: the host's HOS_OPT_BACKGROUND_PAUSED does not reach fps_hold_gap")
+    fps = read("gpu", "vk", "vk_fps.cpp")
+    presented = block(fps, fps.index("void fps_presented() {"))
+    gap, frame = presented.find("if (hold_gap.exchange(false"), presented.find("if (last_at) {")
+    if gap < 0 or frame < 0 or gap > frame or "last_at = 0" not in presented[gap:gap + 120]:
+        raise SystemExit("vk_fps.cpp: the frame across a hold is measured (a minutes-long hitch in the performance summary)")
+
+    audio = read("host", "nn_audio.c")
+    mixer = audio[audio.index("static DWORD WINAPI renderer_main"):audio.index("/* ---- renderer lifecycle")]
+    held_at, wait_at = mixer.find("hos_background_paused()"), mixer.find("hos_background_pause_wait(")
+    render_at, signal_at = mixer.find("render_frame(pcm"), mixer.find("hos_system_event_signal(renderer_event)")
+    if not (0 <= held_at < wait_at < render_at < signal_at):
+        raise SystemExit("nn_audio.c: the mixer mixes or signals the game's sound thread while the game is held")
+    if "if (held) gain_want = 0.0f" not in mixer or "if (held && gain == 0.0f)" not in mixer:
+        raise SystemExit("nn_audio.c: the sound is cut off at the hold, not faded out over the last frame")
+
+    win, sdl = read("host", "display.c"), read("host", "posix", "display_sdl.c")
+    if not re.search(r"case WM_ACTIVATEAPP:[^\n]*\n\s*hos_background_focus_changed\(\);", win):
+        raise SystemExit("display.c: the game's activation does not wake a held game")
+    if "IsIconic(w)" not in block(win, win.index("int hos_window_minimized(void) {")):
+        raise SystemExit("display.c: a minimised window is not told to Pause in background")
+    for event in ("HOS_SDL_EV_FOCUS_GAINED", "HOS_SDL_EV_FOCUS_LOST"):
+        case = sdl[sdl.index("case %s:" % event):]
+        if "hos_background_focus_changed();" not in case[:case.index("break;")]:
+            raise SystemExit("display_sdl.c: %s does not wake a held game" % event)
+
+    code = re.sub(r"/\*.*?\*/", "", pause, flags=re.S)
+    if "pause_pads_behind" in code or "rx_option(4," in code.replace(" ", "") or "HOS_INPUT_BACKGROUND" in code:
+        raise SystemExit("background_pause.c: Controller in background decides whether the game holds (Pause in background wins)")
+    gameplay = read("gpu", "vk", "menu", "gameplay.cpp")
+    row = re.search(r'\.row\(\{\.key = "pause_in_background",(.*?)\},\s*menu::before\("bug_report"\)\.order\(305\)\)', gameplay, re.S)
+    if not row or 'menu::tab("gameplay")' not in gameplay:
+        raise SystemExit("gpu/vk/menu/gameplay.cpp: no Pause in background row on the Gameplay tab after Game speed (300)")
+    row = row.group(1)
+    for want in ('.label = "Pause in background"', ".kind = menu::Kind::Toggle", ".value = &opts.pause_background",
+                 "Turns Mute in background on, and Controller in background off",
+                 "__atomic_store_n(&pause_background_now, v, __ATOMIC_RELAXED);",
+                 "__atomic_store_n(&opts.mute_background, 1, __ATOMIC_RELAXED);",
+                 "__atomic_store_n(&opts.pad_background, 0, __ATOMIC_RELAXED);"):
+        if want not in row:
+            raise SystemExit("gameplay.cpp: the Pause in background row lacks %s" % want)
+    if "Mute in background is on and Controller in background is off while this is on." not in gameplay:
+        raise SystemExit("gameplay.cpp: Pause in background's hint does not say what it does to the two rows")
+    if '"pause_in_background"' in read("gpu", "vk", "menu", "volume.cpp"):
+        raise SystemExit("volume.cpp: Pause in background is still on the Audio tab")
+    volume = read("gpu", "vk", "menu", "volume.cpp")
+    mute = volume[volume.index('.key = "mute_in_background"'):]
+    mute = mute[:mute.index("menu::before(")]
+    for want in ('.locked = [] { return opts.pause_background ? "On while Pause in background',
+                 ".hint = hn_mute_background", ".sync = [] { return opts.pause_background ? 1 : opts.mute_background; }"):
+        if want not in mute:
+            raise SystemExit("volume.cpp: Mute in background is not kept on, saying why, while Pause in background is on (%s)"
+                             % want)
+    video = read("host", "nn_video.c")
+    acquire = block(video, video.index("static void dec_acquire(Ctx *c) {"))
+    for line in acquire.split("\n"):
+        if "hos_now_ns()" in line and "wait_until" not in line:
+            raise SystemExit("nn_video.c: dec_acquire reads the wall's clock for the movie's (a hold would be skipped through): "
+                             + line.strip())
+    if "movie_now()" not in acquire:
+        raise SystemExit("nn_video.c: dec_acquire's movie clock does not leave the holds out (movie_now)")
+    pause_body = block(pause, pause.index("void hos_background_pause_point(void) {"))
+    begin, end = pause_body.find("pause_clock(from, 0);"), pause_body.find("pause_clock(0, hos_now_ns());")
+    held_on, waits = pause_body.find("__atomic_store_n(&pause_held, 1"), pause_body.find("while (pause_now_wanted(")
+    if not (0 <= begin < held_on < waits < end):
+        raise SystemExit("background_pause.c: a hold's time is not counted from its start to its end (hos_background_held_ns)")
+    replay = read("gpu", "vk", "vk_replay.cpp")
+    if "if (id == HOS_OPT_PAUSE_BACKGROUND) return load(pause_background_now);" not in replay or             "const auto load = [](const int& v) { return __atomic_load_n(&v, __ATOMIC_RELAXED); };" not in replay:
+        raise SystemExit("vk_replay.cpp: Pause in background is not read atomically for the host (the menu sets it meanwhile)")
+    if "if (id == HOS_OPT_MUTE_BACKGROUND) return load(opts.mute_background) || load(pause_background_now);" not in replay:
+        raise SystemExit("vk_replay.cpp: the host's Mute in background is not on while Pause in background is")
+    if "__atomic_store_n(&pause_background_now, opts.pause_background, __ATOMIC_RELAXED);" not in read("gpu", "vk", "vk_menu.cpp"):
+        raise SystemExit("vk_menu.cpp: the loaded Pause in background value is not published to the host")
+    if "int pause_background = 0;" not in read("gpu", "vk", "vk_menu.h"):
+        raise SystemExit("vk_menu.h: Pause in background is not off out of the box")
+    controller = read("gpu", "vk", "menu", "controller.cpp")
+    pad = controller[controller.index('.key = "controller_in_background"'):]
+    pad = pad[:pad.index("menu::before(")]
+    for want in ("Off while Pause in", ".locked = [] { return opts.pause_background ?",
+                 ".hint = hn_controller_background",
+                 ".sync = [] { return opts.pause_background ? 0 : opts.pad_background; }"):
+        if want not in pad:
+            raise SystemExit("controller.cpp: Controller in background is not kept off, saying why, while Pause in "
+                             "background is on (%s)" % want)
+    hint = block(controller, controller.index("const char* hn_controller_background(int v, int variant) {"))
+    if "opts.pause_background ? note" not in hint or "Off while Pause in background" not in hint:
+        raise SystemExit("controller.cpp: Controller in background's hint does not say Pause in background turned it off")
+    # (the menu asks a hint for variants 1, 2, ... until nullptr to size the help: one that never ends hung the menu's
+    # prebake and every present at the start, a black window, with Pause in background on)
+    if "return variant == 1 ? note : nullptr;" not in hint:
+        raise SystemExit("controller.cpp: Controller in background's hint has no end to its variants (the menu hangs)")
+    value = option_values()
+    ids = {}
+    for name, v in value.items():
+        ids.setdefault(v, []).append(name)
+    for name in ("HOS_OPT_PAUSE_BACKGROUND", "HOS_OPT_BACKGROUND_PAUSED"):
+        if name not in value or len(ids[value[name]]) != 1:
+            raise SystemExit("%s: no option id of its own (%s)" % (name, ids.get(value.get(name))))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cc", default=os.environ.get("CC", "gcc"))
+    args = parser.parse_args()
+    source_checks()
+    pause = read("host", "background_pause.c")
+    fn = "static const int64_t PAUSE_SETTLE_NS = 200000000LL;\n" + "\n".join(block(pause, pause.index(head)) for head in (
+        "static int pause_front_decide(", "static int pause_wanted(",
+        "static int pause_due("))
+    controller = read("gpu", "vk", "menu", "controller.cpp")
+    volume = read("gpu", "vk", "menu", "volume.cpp")
+    fn += HINT_STUBS + block(controller, controller.index("const char* hn_controller_background(int v, int variant) {"))
+    fn += "\n" + block(volume, volume.index("const char* hn_mute_background(int v, int variant) {"))
+    # (the held time, compiled with a clock of the test's and SRW locks as no-ops: one thread here)
+    fn += CLOCK_STUBS + "\n".join(block(pause, pause.index(head)) for head in (
+        "int64_t hos_background_held_ns(void) {", "static void pause_clock("))
+    video = read("host", "nn_video.c")
+    fn += "\n" + video[video.index("static int64_t movie_now(void) {"):].split("\n", 1)[0] + "\n"
+    with tempfile.TemporaryDirectory(prefix="pause-background-") as tmp:
+        src, exe = Path(tmp) / "pause_background.c", Path(tmp) / "pause_background.exe"
+        src.write_text(FIXTURE % fn, encoding="utf-8")
+        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(src), "-o", str(exe)],
+                       check=True)
+        subprocess.run([str(exe)], check=True)
+    print("PASS: Pause in background holds the game behind another window or minimised, only with its row on and after the "
+          "window was in front once, Controller in background kept off while it is on (its hint saying so, and ending), "
+          "an overlay over the "
+          "game not counted; the game holds first at its acquire on an event, its sound fades and stops, the renderer drops "
+          "the frame across the hold, and the row is the Gameplay tab's, off by default")
+
+
+if __name__ == "__main__":
+    main()

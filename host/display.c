@@ -40,6 +40,14 @@ volatile LONG64 hos_present_count;   /* (nvn_native.c: the game's presents) */
 static HWND hwnd;
 static int renderer;   /* the renderer presents into the window */
 
+/* (longshot) Pause in background (host/background_pause.c): the window minimised holds the game, and its focus changes
+   wake a held game to look again */
+#include "background_pause.h"
+int hos_window_minimized(void) {
+    HWND w = __atomic_load_n(&hwnd, __ATOMIC_RELAXED);
+    return w && IsIconic(w);
+}
+
 /* mouse capture: raw motion accumulated here, taken by nn_hid.c */
 static volatile LONG mouse_dx, mouse_dy;
 static volatile LONG mouse_captured;
@@ -577,7 +585,11 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         pointer_update(w, 0, 0);
         return 0;
+    case WM_ACTIVATEAPP:   /* (Pause in background, host/background_pause.c: a held game looks again at once) */
+        hos_background_focus_changed();
+        break;
     case WM_SETFOCUS:
+        hos_background_focus_changed();
         pointer_update(w, 0, 0);
         break;
     case WM_KILLFOCUS:
@@ -599,6 +611,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         pointer_update(w, 0, 0);
         break;
     case WM_SIZE:
+        if (wp == SIZE_MINIMIZED || wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED) hos_background_focus_changed();
         pointer_update(w, 0, 0);
         if (mouse_captured) { mouse_capture(w, 0); mouse_capture(w, 1); }
         if (renderer) rx_resize(LOWORD(lp), HIWORD(lp));

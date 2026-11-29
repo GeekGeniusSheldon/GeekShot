@@ -167,6 +167,8 @@ struct Options {
     int debug_tools = 0;   // (longshot) the Debug tab's tools (flight, free camera, teleport, inventory): 0 off; HOS_OOT_CHEATS=1 also turns them on
     int volume = 100;     // (longshot) the game's sound in percent, 0 to 100 (host/nn_audio.c: HOS_OPT_VOLUME, 27)
     int mute_background = 0;   // (longshot) no sound while another window has the focus (host/nn_audio.c: HOS_OPT_MUTE_BACKGROUND, 28)
+    int pause_background = 0;  // (longshot) the game held while another window has the focus or it is minimised; mute_background
+                               // on and pad_background off while it is on (host/background_pause.c: HOS_OPT_PAUSE_BACKGROUND, 170)
     int game_lang = 0;    // the game's language (vk_menu_i18n.h game_lang_code): language.txt's, not kept in the options file
     int menu_lang = 0;    // this menu's language: 0 Auto (the game's own, language.txt), else menu_i18n::kLangs[menu_lang - 1]
                           // (vk_menu_i18n.cpp). Saved as menu_language
@@ -175,6 +177,7 @@ struct Options {
     int reshade = 0;      // (longshot) the ReShade preset: 0 Off, 1 Warm, 2 Cool, 3 User (its file in reshade/selected.txt), 4.. the others (reshade/fx_builtin.h)
 };
 extern Options opts;
+extern int pause_background_now;   // (published to the game and audio threads; accessed atomically)
 // (the game's rows of the menu keep their values apart, by option id: Field of view, Text speed and size, Skip title screen,
 // Skip opening, Discord status, Ultrawide menus. game/menu/, gpu/vk/menu/game_rows.cpp)
 int* menu_game_value(int id);   // (the value of the game's row with this option id, game/options.h; nullptr: no such row)

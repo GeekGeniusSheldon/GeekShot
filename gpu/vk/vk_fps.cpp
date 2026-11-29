@@ -78,6 +78,11 @@ FpsRender::~FpsRender() {
     tt.render += fps_clock() - t0 - (tt.waits - w0);
 }
 
+namespace {
+std::atomic<bool> hold_gap{false};   // (fps_hold_gap: set by the game's thread, taken at the next present)
+} // namespace
+void fps_hold_gap() { hold_gap.store(true, std::memory_order_release); }
+
 fs::Frame fps_last_frame() {
     std::lock_guard lk(ring_mu);   // (with the render thread, read there)
     return last_frame;
@@ -95,6 +100,7 @@ void fps_presented() {
     static int last_level = 0;
     static int64_t last_other[2] = {}, last_rt[fs::kRtParts] = {};
     tt.presenter = true;
+    if (hold_gap.exchange(false, std::memory_order_acq_rel)) last_at = 0;   // (a hold in the background: no frame across it)
     {   // (the host times its sleeps only while the Breakdown shows: told when that changes)
         static int told = 0;
         const int on = level >= fs::kBreakdown || perf;

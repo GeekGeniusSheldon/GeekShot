@@ -28,6 +28,11 @@
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#include "background_pause.h"   /* (Pause in background: a movie's clock leaves the holds out) */
+/* (longshot) A movie's clock (clock_ns, out_ns): the wall's, less the time the game was held by Pause in background
+   (host/background_pause.c), as its sound's is: after a hold the movie goes on from the picture it was at, with nothing
+   skipped to catch up. tests/test_pause_background.py */
+static int64_t movie_now(void) { return hos_now_ns() - hos_background_held_ns(); }
 
 #define RESULT_NO_OUTPUT 0x2a1ca   /* (a failure: "no picture yet"; the library polls again) */
 #define POOL_MAGIC 0x4c4f4f50u     /* 'POOL' */
@@ -816,7 +821,7 @@ static void dec_acquire(Ctx *c) {
            decoding ahead in an acquire, so the frame that takes it waits no longer. HOS_VIDEO_NO_CATCHUP=1: nothing skipped */
         static int off = -1;
         if (off < 0) off = env_on("HOS_VIDEO_NO_CATCHUP");
-        const int64_t now = hos_now_ns(), late = 25000000;   /* (a frame and a half at 60 fps) */
+        const int64_t now = movie_now(), late = 25000000;   /* (a frame and a half at 60 fps) */
         Picture *h = &d->queue[d->qhead];
         if (!d->clock_set || h->pts < d->clock_pts) d->clock_set = 1, d->clock_ns = now, d->clock_pts = h->pts;   /* (a start, a loop) */
         int skipped = 0;
@@ -826,7 +831,7 @@ static void dec_acquire(Ctx *c) {
             if (d->qn < 2) {
                 if (!d->phead) break;
                 const int64_t spacing = d->decoded > 1 ? (d->end_pts - d->first_pts) / (d->decoded - 1) : 0;
-                if (spacing > 0 && (d->recent_ns > spacing || hos_now_ns() - now >= spacing)) break;
+                if (spacing > 0 && (d->recent_ns > spacing || movie_now() - now >= spacing)) break;
                 decode_next(d);
                 continue;
             }
@@ -854,7 +859,7 @@ static void dec_acquire(Ctx *c) {
         const int from_slot = d->shown_slot - 1;
         const Pool *from = from_slot >= 0 && from_slot < MAX_SLOTS && d->slot_pts[from_slot] == d->last_pts
                                ? (const Pool *)host_of(d->slots[from_slot], POOL_MAGIC) : NULL;
-        if (!no_hold && d->clock_set && d->out_ns && !h->last && h->pts - d->clock_pts > hos_now_ns() - d->clock_ns + early &&
+        if (!no_hold && d->clock_set && d->out_ns && !h->last && h->pts - d->clock_pts > movie_now() - d->clock_ns + early &&
             to && from && to->read_by_api && from->read_by_api && to->w == from->w && to->h == from->h && to->nv12 && from->nv12) {
             if (to != from) {
                 memcpy(to->nv12, from->nv12, (size_t)to->w * to->h * 3 / 2);
@@ -867,7 +872,7 @@ static void dec_acquire(Ctx *c) {
             held = 1;
             if (video_log())
                 hos_log("video: acquire %lld: the next picture is %.0f ms ahead of the movie's clock: buffer %d shows the last again",
-                        (long long)d->acquires, (double)(h->pts - d->clock_pts - (hos_now_ns() - d->clock_ns)) / 1e6, slot);
+                        (long long)d->acquires, (double)(h->pts - d->clock_pts - (movie_now() - d->clock_ns)) / 1e6, slot);
         }
     }
     if (!held) {
@@ -905,7 +910,7 @@ static void dec_acquire(Ctx *c) {
         d->busy[slot] = 1;
         {   /* (longshot) HOS_VIDEO_LOG: the picture's time against this decoder's movie clock, to see it fall behind the sound */
             if (video_log() && d->acquires % 60 == 0) {
-                const int64_t now = hos_now_ns();
+                const int64_t now = movie_now();
                 hos_log("video: acquire %lld: picture at %.2f s, wall clock %.2f s (behind by %.2f s), %d decoded ahead", (long long)d->acquires,
                         (double)(p->pts - d->clock_pts) / 1e9, (double)(now - d->clock_ns) / 1e9,
                         (double)(now - d->clock_ns - (p->pts - d->clock_pts)) / 1e9, d->qn);
@@ -928,7 +933,7 @@ static void dec_acquire(Ctx *c) {
         d->qhead = (d->qhead + 1) % MAX_QUEUE, d->qn--;
     }
     {   /* (longshot) the time since the buffer before it, including repeated pictures */
-        const int64_t now = hos_now_ns(), gap = d->out_ns ? now - d->out_ns : 0;
+        const int64_t now = movie_now(), gap = d->out_ns ? now - d->out_ns : 0;
         if (gap > d->gap_worst_ns) d->gap_worst_ns = gap;
         if (d->out_ns) d->gaps[now - d->clock_ns >= 5000000000ll][gap < 20000000 ? 0 : gap < 50000000 ? 1 : gap < 90000000 ? 2 : 3]++;
         d->out_ns = now;

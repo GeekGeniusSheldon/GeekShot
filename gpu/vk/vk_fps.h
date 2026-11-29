@@ -35,6 +35,10 @@ void perf_report_final(int event);
 int64_t fps_clock();   // (ns, the clock the frames are stamped with)
 /// At the game's present (vk_replay.cpp present), on the thread that presents: the frame since the last one, into the ring
 void fps_presented();
+/// (longshot) The game was held by Pause in background and goes on (the host's HOS_OPT_BACKGROUND_PAUSED, vk_menu.cpp
+/// menu_option_set; host/background_pause.c): the next present ends no frame, so the hold is neither in the frame times
+/// nor a hitch in the performance summary
+void fps_hold_gap();
 /// (longshot) The frame fps_presented measured last, its parts (the frame trace, vk_replay.cpp status_tick, at the same present)
 fps_stats::Frame fps_last_frame();
 /// A wait on this thread (fps_stats::kGpuWait, kPace, kWaitRender or kWaitGpu), ns: subtracted from the renderer's time it is
