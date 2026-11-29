@@ -187,12 +187,18 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     downloaded += n;
     r.progress(0.2);
     took("time: RenHDrum");
-    let objects = third_party_objects(&src, &fs, &cache, jobs, r)?;
+    // (a CPU without x86-64-v3 never takes the set: its builds from source compile their third-party code for it)
+    let objects = if build_compile::toolchain::this_cpu_has_v3() {
+        Some(third_party_objects(&src, &fs, &cache, jobs, r)?)
+    } else {
+        r.log("third-party objects: none made (this CPU lacks x86-64-v3, so its builds compile that code for it)");
+        None
+    };
     took("time: the third-party objects");
     let target = fs.join("target");
     let game_rust = build_game_rust(&src, &tc, &target, cargo_jobs, r)?;
     let pack = fs.join("sources.pack");
-    let w = make_pack(&src, &version, &objects, renhdrum.as_deref(), game_rust.as_deref(), &pack)?;
+    let w = make_pack(&src, &version, objects.as_deref(), renhdrum.as_deref(), game_rust.as_deref(), &pack)?;
     took("time: the pack");
     r.log(format!(
         "pack: {} members, {} files, {} MB, {} MB compressed",
@@ -670,7 +676,7 @@ fn build_game_rust(
 fn make_pack(
     src: &Path,
     version: &str,
-    objects: &Path,
+    objects: Option<&Path>,
     renhdrum: Option<&Path>,
     game_rust: Option<&Path>,
     pack: &Path,
@@ -695,7 +701,7 @@ fn make_pack(
         add.push(format!("{folder}/{}={}", target.library(), archive.display()));
         add.push(format!("{folder}/{KEY_FILE}={}", archive.with_file_name(KEY_FILE).display()));
     }
-    let entries = sources::tree_entries_leaving(src, &listed, version, Some(objects), &add, &left).map_err(fail)?;
+    let entries = sources::tree_entries_leaving(src, &listed, version, "source", objects, &add, &left).map_err(fail)?;
     let mut tools: Vec<(String, PathBuf)> = std::fs::read_dir(src.join("tools"))
         .map_err(|e| Error::io(src.join("tools"), e))?
         .flatten()
@@ -889,7 +895,7 @@ mod tests {
         let key = rust::source_key(&src).unwrap();
         std::fs::write(d.join(rust::KEY_FILE), &key).unwrap();
         let pack = d.join("sources.pack");
-        make_pack(&src, "source-test", &objects, None, Some(&archive), &pack).unwrap();
+        make_pack(&src, "source-test", Some(&objects), None, Some(&archive), &pack).unwrap();
 
         let unpacked = build_driver::sources::unpack(&std::fs::read(pack).unwrap(), &d.join("cache")).unwrap();
         assert_eq!(rust::source_key(&unpacked.dir).unwrap(), key);

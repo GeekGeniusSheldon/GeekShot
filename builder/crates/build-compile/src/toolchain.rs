@@ -58,7 +58,8 @@ pub struct Toolchain {
     pub native_link: Vec<String>,
     /// The game's CPU flags: `-march=...`, no contraction, and the CPU `native` stood for.
     pub cpu: Vec<String>,
-    /// The third-party code's CPU flags: x86-64-v3 on every CPU that has it, so the release's prebuilt set fits.
+    /// The third-party code's CPU flags: x86-64-v3 on every CPU that has it, so the release's prebuilt set fits (a build
+    /// from source on a CPU without it: native, [`Toolchain::takes_prebuilt`] false).
     pub third_party_cpu: Vec<String>,
     /// What `-march=native` is on this PC (`<cpu>_<tune>_<features' hash>`), when the game is built for it.
     pub native_cpu: Option<String>,
@@ -121,9 +122,32 @@ pub fn need(path: PathBuf, s: &Settings) -> Result<PathBuf> {
     ))
 }
 
-/// The CPU levels the game may be built for, by the features they need.
-const V3: &[&str] = &["avx2", "fma", "bmi2", "movbe"];
-const V2: &[&str] = &["sse4.2", "popcnt", "ssse3"];
+/// x86-64-v3, what every prebuilt part of a release is built for, feature by feature, as LLVM defines the level
+/// (llvm/lib/TargetParser/X86TargetParser.cpp: v2's CX16, LAHF-SAHF, POPCNT, SSE3, SSE4.1, SSE4.2, SSSE3, then v3's
+/// AVX, AVX2, BMI, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE): (clang's `-target-feature` name, `/proc/cpuinfo`'s flag, the
+/// name a player is told). The check ([`missing_v3`]) and the refusal's message ([`cpu_too_old`]) read this one list.
+/// The OS's support (OSXSAVE, the YMM state enabled) is in both sources: clang's `-march=native` drops AVX's features
+/// where the OS has not enabled them, and Linux takes `avx` out of `/proc/cpuinfo` so.
+pub const V3: &[(&str, &str, &str)] = &[
+    ("cx16", "cx16", "CX16"),
+    ("sahf", "lahf_lm", "LAHF-SAHF"),
+    ("popcnt", "popcnt", "POPCNT"),
+    ("sse3", "pni", "SSE3"),
+    ("sse4.1", "sse4_1", "SSE4.1"),
+    ("sse4.2", "sse4_2", "SSE4.2"),
+    ("ssse3", "ssse3", "SSSE3"),
+    ("avx", "avx", "AVX"),
+    ("avx2", "avx2", "AVX2"),
+    ("bmi", "bmi1", "BMI1"),
+    ("bmi2", "bmi2", "BMI2"),
+    ("f16c", "f16c", "F16C"),
+    ("fma", "fma", "FMA"),
+    ("lzcnt", "abm", "LZCNT"),
+    ("movbe", "movbe", "MOVBE"),
+    ("xsave", "xsave", "XSAVE"),
+];
+/// The first entries of [`V3`] that are x86-64-v2's.
+const V2_LEN: usize = 7;
 
 /// What clang makes of `flags` (a `-march`): its target CPU, tune CPU and features, from `-###`.
 fn probe(cc: &Path, flags: &[String]) -> Option<(String, String, Vec<String>)> {
@@ -153,25 +177,97 @@ fn native_name(cpu: &str, tune: &str, feats: &[String]) -> String {
     let h = build_core::key::sha1_hex(f.join(" ").as_bytes());
     format!("{cpu}_{}_{}", if tune.is_empty() { cpu } else { tune }, &h[..10])
 }
+/// The features of [`V3`] a CPU lacks, by the names a player is told: `has` answers for clang's names (`cpuinfo`
+/// false) or `/proc/cpuinfo`'s (true).
+pub fn missing_v3(cpuinfo: bool, has: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    V3.iter().filter(|(c, i, _)| !has(if cpuinfo { i } else { c })).map(|f| f.2).collect()
+}
 
-/// The level this PC's CPU runs, from `/proc/cpuinfo` where clang could not tell (`host_cpu.host_march`).
-fn level_of_cpuinfo() -> &'static str {
-    let Ok(text) = std::fs::read_to_string("/proc/cpuinfo") else { return "x86-64-v3" };
-    let Some(line) = text.lines().find(|l| l.starts_with("flags")) else { return "x86-64-v3" };
+/// The refusal of a release's build on a CPU without x86-64-v3: what the release is built for, what this PC's CPU lacks,
+/// and what works on it instead (a build from source, which is built for this CPU).
+fn cpu_too_old(missing: &[&str]) -> Error {
+    Error::player(
+        "cpu_too_old",
+        format!(
+            "this PC's CPU lacks {}: this version of Longshot is prebuilt for x86-64-v3 CPUs ({}; Intel Haswell (4th \
+             generation Core, 2013) or AMD Excavator or Ryzen, and newer). The Longshot Launcher's build-from-source \
+             versions (main, or a pull request) are built for this CPU and work on it: choose one there (the first \
+             build takes longer, and they are not tested releases). To check a CPU: on Linux `lscpu | grep avx2` \
+             prints a line when it has AVX2; on Windows, CPU-Z lists AVX2 under Instructions, or look up the CPU's \
+             name from Task Manager (Performance tab)",
+            missing.join(", "),
+            V3[V2_LEN..].iter().map(|f| f.2).collect::<Vec<_>>().join(", ")
+        ),
+    )
+}
+
+/// What a compile is, for its CPU level ([`cpu_flags`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Build {
+    /// A release's build (a stable's or a nightly's tools, their [`ORIGIN_FILE`] `release`): it takes the prebuilt
+    /// x86-64-v3 parts, so a CPU without v3 is refused (`cpu_too_old`).
+    Release,
+    /// A build from source (a checkout, or `from-source`'s builder of main or a pull request): the game at
+    /// `-march=native` on any CPU; without v3, the third-party code too, compiled here (never the prebuilt set).
+    Source,
+    /// The release's third-party set (`compile --third-party-objects`): x86-64-v3 whatever this CPU is, nothing run.
+    ThirdPartySet,
+}
+
+/// The file at a tree's root that says where its tools come from: `release` (`longshot-packager release sources`, a
+/// stable's or a nightly's) or `source` (`from-source`). A checkout has none: a build from source.
+pub const ORIGIN_FILE: &str = "BUILD_ORIGIN";
+
+impl Build {
+    /// A tree's build: [`Build::Release`] when its [`ORIGIN_FILE`] says `release`, else (`source`, none, anything
+    /// else: the side that builds for this CPU) [`Build::Source`].
+    pub fn of_tree(root: &Path) -> Build {
+        let v = std::fs::read_to_string(root.join(ORIGIN_FILE)).unwrap_or_default();
+        if v.trim() == "release" { Build::Release } else { Build::Source }
+    }
+}
+
+/// The features of [`V3`] this PC's CPU lacks, from `/proc/cpuinfo` where clang could not tell (none where it cannot be
+/// read, as on Windows: the CPU is taken to have them).
+fn missing_v3_of_cpuinfo() -> Vec<&'static str> {
+    let Ok(text) = std::fs::read_to_string("/proc/cpuinfo") else { return Vec::new() };
+    let Some(line) = text.lines().find(|l| l.starts_with("flags")) else { return Vec::new() };
     let flags: Vec<&str> = line.split_whitespace().collect();
-    let has = |want: &[&str]| want.iter().all(|w| flags.contains(&w.replace('.', "_").as_str()));
-    if has(V3) {
-        "x86-64-v3"
-    } else if has(V2) {
-        "x86-64-v2"
-    } else {
-        "x86-64"
+    missing_v3(true, |f| flags.contains(&f))
+}
+
+/// Whether the CPU this program runs on has every feature of [`V3`] its OS has enabled (cpuid and XCR0, as Rust's
+/// `is_x86_feature_detected!` reads them; LAHF-SAHF, which it cannot ask, is taken as there): `from-source` makes no
+/// x86-64-v3 third-party set for a CPU that could not use it.
+pub fn this_cpu_has_v3() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::is_x86_feature_detected as d;
+        d!("cmpxchg16b")
+            && d!("popcnt")
+            && d!("sse3")
+            && d!("sse4.1")
+            && d!("sse4.2")
+            && d!("ssse3")
+            && d!("avx")
+            && d!("avx2")
+            && d!("bmi1")
+            && d!("bmi2")
+            && d!("f16c")
+            && d!("fma")
+            && d!("lzcnt")
+            && d!("movbe")
+            && d!("xsave")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
     }
 }
 
 impl Toolchain {
     /// The toolchain the settings choose, on this PC. `log` gets the lines the build log says of it.
-    pub fn find(s: &Settings, work: &Path, log: &dyn Fn(&str)) -> Result<Toolchain> {
+    pub fn find(s: &Settings, work: &Path, build: Build, log: &dyn Fn(&str)) -> Result<Toolchain> {
         let cc = need(find("clang", s), s)?;
         // (no clang++ beside clang, as in the builder's llvm: clang itself, as the C++ driver)
         let beside = cc.with_file_name(format!("clang++{}", if cfg!(windows) { ".exe" } else { "" }));
@@ -215,7 +311,7 @@ impl Toolchain {
         } else {
             vec![]
         };
-        let (cpu, third_party_cpu, native_cpu) = cpu_flags(&cc, &target, s, log)?;
+        let (cpu, third_party_cpu, native_cpu) = cpu_flags(&cc, &target, s, build, log)?;
         let nm = which("llvm-nm").or_else(|| which("nm"));
         Ok(Toolchain {
             windows: s.windows,
@@ -231,6 +327,11 @@ impl Toolchain {
             native_cpu,
             nm,
         })
+    }
+
+    /// Whether the prebuilt third-party set (x86-64-v3) may be taken: the third-party code is built for v3 here.
+    pub fn takes_prebuilt(&self) -> bool {
+        self.third_party_cpu.iter().any(|f| f == "-march=x86-64-v3")
     }
 
     /// A link.exe-style option (`/map:x`): as it is for the MSVC target, through lld's MinGW driver for llvm-mingw.
@@ -282,70 +383,171 @@ fn place_lld_link(lld: &Path, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The CPU flags, the game's and the third-party code's. x86-64-v3 or better builds for this PC's own CPU
-/// (`-march=native`, its name in `LONGSHOT_NATIVE_CPU`, which the crash window shows and the key holds); a CPU without
-/// v3's features gets x86-64-v2 or x86-64 (a CPU without AVX2 would stop at the first AVX2 instruction). `RX_MARCH`
-/// chooses instead. No contraction: a C expression is rounded as written (the exact bodies and FPX1's proofs assume it).
+/// The CPU flags, the game's and the third-party code's. The game is built for this PC's own CPU (`-march=native`, its
+/// name in `LONGSHOT_NATIVE_CPU`, which the crash window shows and the key holds) and the third-party code for
+/// x86-64-v3, so the release's prebuilt set fits. A CPU without v3's features: a release's build is refused
+/// (`cpu_too_old`); a build from source builds the third-party code for this CPU too, its name in the flags (so in the
+/// keys) as the game's, and the prebuilt set is not taken ([`Toolchain::takes_prebuilt`]). Where clang cannot name the
+/// CPU, both are built for the level `/proc/cpuinfo` shows (x86-64-v2 or x86-64), never an unnamed native. `RX_MARCH`
+/// chooses instead (a developer's own level, not checked). No contraction: a C expression is rounded as written (the
+/// exact bodies and FPX1's proofs assume it).
 type CpuFlags = (Vec<String>, Vec<String>, Option<String>);
 
-fn cpu_flags(cc: &Path, target: &[String], s: &Settings, log: &dyn Fn(&str)) -> Result<CpuFlags> {
-    let nofma = "-ffp-contract=off".to_string();
-    let with = |m: &str| vec![format!("-march={m}"), nofma.clone()];
-    let native = |extra: &[String]| -> Option<(String, Vec<String>)> {
+/// What clang says this CPU is: its name ([`native_name`]) and the features of [`V3`] it lacks.
+#[derive(Clone, Debug)]
+struct Cpu {
+    name: String,
+    missing: Vec<&'static str>,
+}
+
+fn cpu_flags(cc: &Path, target: &[String], s: &Settings, build: Build, log: &dyn Fn(&str)) -> Result<CpuFlags> {
+    let probed = if s.march.as_deref().is_some_and(|m| m != "native") {
+        None
+    } else {
         let mut f = target.to_vec();
-        f.extend(extra.iter().cloned());
-        f.extend(with("native"));
-        probe(cc, &f).map(|(c, t, feats)| (native_name(&c, &t, &feats), feats))
+        f.extend(["-march=native".to_string(), "-ffp-contract=off".to_string()]);
+        probe(cc, &f).map(|(c, t, feats)| Cpu {
+            name: native_name(&c, &t, &feats),
+            missing: missing_v3(false, |w| feats.iter().any(|f| f == &format!("+{w}"))),
+        })
     };
-    let (march, name) = match s.march.as_deref() {
-        Some("native") => match native(&[]) {
-            Some((n, _)) => ("native".to_string(), Some(n)),
-            None => {
-                return Err(Error::player(
-                    "cpu_unknown",
-                    "clang does not say what -march=native is on this PC: set RX_MARCH to a CPU level",
-                ));
-            }
-        },
-        Some(m) => {
-            if m != "x86-64-v3" {
-                log(&format!("the game is built for {m} (RX_MARCH)"));
-            }
-            (m.to_string(), None)
+    choose(s.march.as_deref(), build, probed, missing_v3_of_cpuinfo, log)
+}
+
+/// [`cpu_flags`]' choice, from what was probed (`probed`: clang's answer; `cpuinfo`: the features `/proc/cpuinfo`
+/// lacks, asked only where clang could not tell).
+fn choose(
+    march: Option<&str>,
+    build: Build,
+    probed: Option<Cpu>,
+    cpuinfo: impl Fn() -> Vec<&'static str>,
+    log: &dyn Fn(&str),
+) -> Result<CpuFlags> {
+    let with = |m: &str| vec![format!("-march={m}"), "-ffp-contract=off".to_string()];
+    if let Some(m) = march.filter(|m| *m != "native") {
+        if m != "x86-64-v3" {
+            log(&format!("the game is built for {m} (RX_MARCH)"));
         }
-        None => match native(&[]) {
-            Some((n, feats)) => {
-                let has = |want: &[&str]| want.iter().all(|w| feats.iter().any(|f| f == &format!("+{w}")));
-                if has(V3) {
-                    ("native".to_string(), Some(n))
-                } else {
-                    let m = if has(V2) { "x86-64-v2" } else { "x86-64" };
-                    log(&format!("this CPU has no AVX2: the game is built for {m} (a little slower)"));
-                    (m.to_string(), None)
-                }
-            }
-            None => {
-                let m = level_of_cpuinfo();
-                if m != "x86-64-v3" {
-                    log(&format!("this CPU has no AVX2: the game is built for {m} (a little slower)"));
-                }
-                (m.to_string(), None)
-            }
-        },
-    };
-    let mut cpu = with(&march);
-    if let Some(n) = &name {
-        log(&format!("the game is built for this PC's CPU ({n})"));
-        cpu.push(format!("-DLONGSHOT_NATIVE_CPU={n}"));
+        return Ok((with(m), with(m), None));
     }
-    let third =
-        if s.march.is_none() && (march == "native" || march == "x86-64-v3") { with("x86-64-v3") } else { cpu.clone() };
-    Ok((cpu, third, name))
+    let missing = match &probed {
+        Some(c) => c.missing.clone(),
+        None if march.is_some() => {
+            return Err(Error::player(
+                "cpu_unknown",
+                "clang does not say what -march=native is on this PC: set RX_MARCH to a CPU level",
+            ));
+        }
+        None => cpuinfo(),
+    };
+    if !missing.is_empty() && build == Build::Release {
+        return Err(cpu_too_old(&missing));
+    }
+    let named = |n: &str| {
+        let mut c = with("native");
+        c.push(format!("-DLONGSHOT_NATIVE_CPU={n}"));
+        c
+    };
+    let cpu = match &probed {
+        Some(c) => {
+            log(&format!("the game is built for this PC's CPU ({})", c.name));
+            named(&c.name)
+        }
+        None if missing.is_empty() => with("x86-64-v3"),
+        None => {
+            let v2 = V3[..V2_LEN].iter().all(|f| !missing.contains(&f.2));
+            with(if v2 { "x86-64-v2" } else { "x86-64" })
+        }
+    };
+    let third = if missing.is_empty() || build == Build::ThirdPartySet {
+        with("x86-64-v3")
+    } else {
+        log(&format!(
+            "this CPU lacks {}: a build from source, so its third-party code is built for this CPU too (the prebuilt \
+             third-party objects, x86-64-v3, are not taken)",
+            missing.join(", ")
+        ));
+        cpu.clone()
+    };
+    Ok((cpu, third, probed.map(|c| c.name)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A probed CPU lacking `missing` (players' names), for [`choose`].
+    fn cpu(missing: &[&'static str]) -> Option<Cpu> {
+        Some(Cpu { name: "ivybridge_ivybridge_0123456789".into(), missing: missing.to_vec() })
+    }
+
+    fn choose_for(build: Build, probed: Option<Cpu>, cpuinfo: &[&'static str]) -> Result<CpuFlags> {
+        let info = cpuinfo.to_vec();
+        choose(None, build, probed, move || info.clone(), &|_| {})
+    }
+
+    const NOT_V3: &[&str] = &["AVX2", "BMI1", "BMI2", "F16C", "FMA", "LZCNT", "MOVBE"];
+
+    #[test]
+    fn every_feature_of_llvms_x86_64_v3_is_checked_and_each_one_missing_is_said() {
+        let names: Vec<&str> = V3.iter().map(|f| f.0).collect();
+        for f in ["avx", "avx2", "bmi", "bmi2", "f16c", "fma", "lzcnt", "movbe", "xsave", "sse4.2", "popcnt"] {
+            assert!(names.contains(&f), "{f}");
+        }
+        assert_eq!(missing_v3(false, |f| f != "bmi" && f != "lzcnt"), ["BMI1", "LZCNT"]);
+        assert_eq!(missing_v3(true, |f| f != "abm" && f != "xsave"), ["LZCNT", "XSAVE"]);
+        assert!(missing_v3(false, |_| true).is_empty());
+        let e = choose_for(Build::Release, cpu(&["BMI1", "F16C"]), &[]).unwrap_err();
+        assert_eq!(e.code(), "cpu_too_old");
+        let text = e.to_string();
+        assert!(text.contains("lacks BMI1, F16C:") && text.contains("build-from-source"), "{text}");
+    }
+
+    #[test]
+    fn a_releases_build_on_a_cpu_without_v3_is_refused_even_unprobed() {
+        assert_eq!(choose_for(Build::Release, cpu(NOT_V3), &[]).unwrap_err().code(), "cpu_too_old");
+        assert_eq!(choose_for(Build::Release, None, &["AVX2"]).unwrap_err().code(), "cpu_too_old");
+    }
+
+    #[test]
+    fn a_build_from_source_on_a_cpu_without_v3_is_native_and_named_and_takes_no_prebuilt_set() {
+        let (game, third, name) = choose_for(Build::Source, cpu(NOT_V3), &[]).unwrap();
+        let named = ["-march=native", "-DLONGSHOT_NATIVE_CPU=ivybridge_ivybridge_0123456789"];
+        for f in named {
+            assert!(game.iter().any(|g| g == f) && third.iter().any(|t| t == f), "{f}: {game:?} {third:?}");
+        }
+        assert!(!third.iter().any(|f| f == "-march=x86-64-v3"), "the prebuilt set would be taken: {third:?}");
+        assert_eq!(name.as_deref(), Some("ivybridge_ivybridge_0123456789"));
+        // (clang could not name it: the level cpuinfo shows, never an unnamed native)
+        let (game, third, _) = choose_for(Build::Source, None, &["AVX2"]).unwrap();
+        assert_eq!((game[0].as_str(), third[0].as_str()), ("-march=x86-64-v2", "-march=x86-64-v2"));
+        let (game, _, _) = choose_for(Build::Source, None, &["SSE4.2", "AVX2"]).unwrap();
+        assert_eq!(game[0], "-march=x86-64");
+        // (the release's set itself stays v3, and is not refused)
+        let (_, third, _) = choose_for(Build::ThirdPartySet, cpu(NOT_V3), &[]).unwrap();
+        assert_eq!(third[0], "-march=x86-64-v3");
+    }
+
+    #[test]
+    fn a_v3_cpu_builds_as_before_for_a_release_and_from_source() {
+        for b in [Build::Release, Build::Source] {
+            let (game, third, _) = choose_for(b, cpu(&[]), &[]).unwrap();
+            assert!(game.iter().any(|f| f == "-march=native") && game.iter().any(|f| f.starts_with("-DLONGSHOT_NATIVE")));
+            assert_eq!(third, ["-march=x86-64-v3", "-ffp-contract=off"]);
+        }
+    }
+
+    #[test]
+    fn the_origin_is_the_trees_marker_and_none_is_a_build_from_source() {
+        let d = crate::testdir("build-origin");
+        assert_eq!(Build::of_tree(&d), Build::Source);
+        std::fs::write(d.join(ORIGIN_FILE), "release\n").unwrap();
+        assert_eq!(Build::of_tree(&d), Build::Release);
+        // (a source build named like a release is still one)
+        std::fs::write(d.join("VERSION"), "v3.1.0\n").unwrap();
+        std::fs::write(d.join(ORIGIN_FILE), "source\n").unwrap();
+        assert_eq!(Build::of_tree(&d), Build::Source);
+    }
 
     #[test]
     fn the_compiler_runs_without_the_variables_no_key_holds() {

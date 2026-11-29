@@ -12,12 +12,26 @@ performance depends on the resolution and settings you choose.
 | Component | Minimum | Recommended |
 |---|---|---|
 | **Operating system** | **64-bit Windows 10 / 11**, or **64-bit Linux** with glibc 2.35 or newer. | Same. |
-| **Processor** | A 6-core x86-64 CPU, such as an AMD Ryzen 5 2600 or Intel Core i5-8400. AVX2 is not required. | AMD Ryzen 7 7800X3D or Intel Core i5-13600K. |
+| **Processor** | A 6-core CPU with **AVX2** for stable and nightly releases, such as an AMD Ryzen 5 2600 or Intel Core i5-8400 (older CPUs: see below). | AMD Ryzen 7 7800X3D or Intel Core i5-13600K. |
 | **Graphics card** | **Vulkan 1.3.** NVIDIA GeForce GTX 1060 6 GB or GTX 1650, or AMD Radeon RX 5500 XT. | **Vulkan 1.3 with mesh shaders.** NVIDIA GeForce RTX 4070 or AMD Radeon RX 7800 XT. [Common problems](common-issues.md) has each maker's known issues. |
 | **Mesh shaders** | Not required: without them, Longshot draws through a slower compute fallback. | **Strongly recommended:** NVIDIA RTX 20 series and newer, or AMD RX 6000 series and newer. |
 | **Video memory (VRAM)** | **4 GB**, with the in-game Minimum (4GB) quality preset. | **12 GB or more.** |
 | **System memory (RAM)** | **16 GB.** See the memory note below. | **32 GB or more.** |
 | **Storage** | **About 5 GB free** for the build (the builder keeps about 2 GB of it for quick updates; [how it adds up](../dev/reference/build.md#disk-space)), besides your game copy. A hard drive works, but builds are much slower. | **An SSD with about 5 GB free.** |
+
+**AVX2 is required for stable and nightly releases.** They are prebuilt for CPUs with AVX2 and the features that come
+with it (FMA, BMI1, BMI2, F16C, LZCNT, MOVBE: together called x86-64-v3); on a CPU without them the build stops with "this PC's CPU lacks AVX2 ...". To check: on
+Linux, `lscpu | grep avx2` prints a line when the CPU has it; on Windows, open CPU-Z and look for AVX2 under
+Instructions, or look up the CPU's name from Task Manager (Performance tab).
+
+Most CPUs since 2013 to 2015 have it: Intel Core from the 4th generation (Haswell) and AMD Ryzen or Excavator. The
+generation is only a rough guide: Intel's Core i7-4820K, 4930K and 4960X (Ivy Bridge-E, despite their 4000-series
+names), Pentium and Celeron models up to about 2020, and Atom-class chips such as the N5105 and N6005 lack AVX2 though
+they are newer.
+
+**An older CPU can still play by building from source.** In the Longshot Launcher, choose a build-from-source version
+(main, or a pull request): it compiles everything on your PC for your own CPU. The first build takes longer, and main
+and pull requests are not tested releases.
 
 **Memory:** recent runs used roughly 13 to 19 GiB for the game alone, depending on the build, the driver and the scene,
 so even a 16 GB PC can need swap. Leave room for the desktop and other programs. Swap can prevent an out-of-memory exit,

@@ -775,7 +775,8 @@ fn executable_file(p: &Path) -> bool {
 }
 
 /// The tree's files, sorted: `tracked` (the checkout's tracked files under [`TREE`], at `root`) but [`LEFT_OUT`],
-/// `VERSION` (the release's name), the third-party objects at `third_party_objects/` (`longshot-builder compile
+/// `VERSION` (the release's name), `BUILD_ORIGIN` (`release`: build-compile's `toolchain::ORIGIN_FILE`, which a
+/// release's build on a CPU without x86-64-v3 is refused by), the third-party objects at `third_party_objects/` (`longshot-builder compile
 /// --third-party-objects`'s folder, its `set.json` in it) and each of `add` (`<path in the tree>=<file>`, over a tracked
 /// file of that path). A tree with no pipeline state list is refused: a release ships them.
 pub fn tree_entries(
@@ -785,14 +786,16 @@ pub fn tree_entries(
     objects: Option<&Path>,
     add: &[String],
 ) -> std::result::Result<Vec<Entry>, String> {
-    tree_entries_leaving(root, tracked, version, objects, add, &LEFT_OUT)
+    tree_entries_leaving(root, tracked, version, "release", objects, add, &LEFT_OUT)
 }
 
-/// [`tree_entries`] with another list of what is left out than [`LEFT_OUT`] (`from-source`: the source's own).
+/// [`tree_entries`] with another list of what is left out than [`LEFT_OUT`] and another `BUILD_ORIGIN` (`from-source`:
+/// the source's own list, `source`).
 pub fn tree_entries_leaving(
     root: &Path,
     tracked: &[String],
     version: &str,
+    origin: &str,
     objects: Option<&Path>,
     add: &[String],
     left_out: &[&str],
@@ -809,6 +812,7 @@ pub fn tree_entries_leaving(
         put(rel.clone(), u8::from(executable_file(&full)), Body::File(full));
     }
     put("VERSION".into(), 0, Body::Bytes(format!("{version}\n").into_bytes()));
+    put("BUILD_ORIGIN".into(), 0, Body::Bytes(format!("{origin}\n").into_bytes()));
     if let Some(objects) = objects {
         if !objects.join("set.json").is_file() {
             return Err(format!(

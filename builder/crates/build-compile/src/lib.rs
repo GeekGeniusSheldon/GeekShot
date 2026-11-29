@@ -350,7 +350,11 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
     }
     let state = state::State::load(&l.out);
     let log = |s: &str| r.log(s);
-    let tc = toolchain::Toolchain::find(&o.settings, &o.work, &log)?;
+    let build = match o.mode {
+        Mode::ThirdPartySet(_) => toolchain::Build::ThirdPartySet,
+        _ => toolchain::Build::of_tree(&o.root),
+    };
+    let tc = toolchain::Toolchain::find(&o.settings, &o.work, build, &log)?;
 
     // ---- the files the build writes
     let describe = generated::version::describe(&o.root, o.settings.version.as_deref());
@@ -397,6 +401,8 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
             Some(Some(seed)) if seed != out => Some(seed.clone()),
             _ => None,
         },
+        // (a build from source on a CPU without x86-64-v3 compiles its third-party code for this CPU: never the set)
+        _ if !tc.takes_prebuilt() => None,
         _ => prebuilt::folder(&o.settings.third_party_objects, &o.root),
     };
     let set = set_dir.as_deref().and_then(prebuilt::Prebuilt::open);

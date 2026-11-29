@@ -4,7 +4,7 @@
 #include "cloth_cull.h"
 #include <string.h>
 #include <emmintrin.h>
-#if defined(__AVX2__)
+#if defined(__AVX__)   /* (ge128's _mm_cmp_ps: AVX without AVX2 too, a build from source on such a CPU) */
 #include <immintrin.h>
 #endif
 

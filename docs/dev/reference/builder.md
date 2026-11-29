@@ -354,8 +354,15 @@ recompiler, sirit, Dear ImGui, ReShade's FX compiler and zbic's zstd. `cargo run
   the guest profile saw never run) at `-O0` (`RX_COLD_OPT`), the runtime at `-O2`
   (`RX_A64_RT_O2=0`: at the lifted units' level). The renderer is built with its play profile,
   `assets/profiles/longshot_vk.profdata.xz` (`RX_VK_PGO` overrides it).
-- **CPU level**: the game at `-march=native` (`RX_MARCH` sets another); the third-party code at x86-64-v3 on every CPU
-  that has it, so a player's keys are those of the release's prebuilt third-party objects.
+- **CPU level**: the game at `-march=native` (`RX_MARCH` sets another); the third-party code at x86-64-v3, so a
+  player's keys are those of the release's prebuilt third-party objects. On a CPU without every feature of v3 as
+  LLVM defines it (`toolchain::V3`: v2's, then AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE) a release's build
+  is refused with `cpu_too_old`, naming each one missing. A release is told by its tools' `BUILD_ORIGIN` file,
+  `release` (`longshot-packager release sources` writes it; `from-source` writes `source`; none, as in a checkout, is
+  a build from source: `Build::of_tree`). A build from source builds the third-party code for this CPU too, the CPU's
+  name (`LONGSHOT_NATIVE_CPU`) in its flags and so its keys, and takes nothing from the prebuilt set; where clang cannot
+  name the CPU, both are built for the level `/proc/cpuinfo` shows (x86-64-v2 or x86-64). The release's set itself
+  (`--third-party-objects`) is always x86-64-v3; `from-source` on a CPU without v3 makes none.
 - **An object's key** is exactly what changes it (`key.rs`): the key scheme, the compiler's identity (its version and
   the bytes of its programs, not its path), the flags (folders that differ from PC to PC named by what they are), the
   source's content, and every header the compile read, as its depfile lists them, by content. The headers are known
@@ -567,8 +574,8 @@ longer). The log counts the fast paths given one, of the functions given it. The
 alone (with the skip list's entries among each one's functions; a hot unit with all of them on the list keeps its key
 without the option) and in the lift's whole key; the other units' keys do not move. The semantics check runs
 fixed NaN cases without it, with it and with a wrong test (the operands' lanes untested), which must fail under FZ, and
-counts the middle path's runs (`--fp-nan-mid` runs all of it so; `--march x86-64-v2` or `v3` compiles for the shipped
-targets).
+counts the middle path's runs (`--fp-nan-mid` runs all of it so; `--march x86-64-v2` or `v3` compiles for the
+targets the harness checks).
 
 ## Building and checking the builder
 
