@@ -43,7 +43,7 @@ static int imu_set = -1;          /* what we set SETTING_IMU_MODE to, -1 while w
 static int imu_saved = -1;        /* the setting as it was found, -1 when the device would not say */
 static int imu_said;              /* (the one line about which sensors are being read) */
 static int64_t imu_last_ns;       /* the last report read */
-static int64_t imu_same_ns;       /* since when the reading has not changed */
+static int64_t imu_live_ns = -1;  /* the last report that carried a nonzero sample, -1 while none has */
 static int64_t imu_set_ns;        /* the last time the sensors were turned on */
 static int64_t imu_scan_ns;       /* the last look at /sys/class/hidraw */
 static int64_t imu_probe_ns;      /* the next candidate may be tried at this point (one every 100 ms) */
@@ -52,12 +52,9 @@ static int imu_probe_writable;
 static int64_t imu_probe_until_ns;
 static char imu_cand[8][32];      /* (the Valve nodes the last look found: bounded, the mouse and keyboard interfaces included) */
 static int imu_candidates, imu_probe_next;
-static float imu_prev_a[3], imu_prev_g[3];
-static int imu_have_prev;
 static float imu_held_a[3], imu_held_g[3];   /* (the newest reading, handed out again between reports: SDL's sensor
                                                 reads return the current values every time, and the filter's clock
                                                 depends on being asked every poll) */
-static int imu_held;
 
 /* _IOWR('H', nr, size): hidraw's feature report ioctls (linux/hidraw.h's HIDIOCSFEATURE/HIDIOCGFEATURE, which SteamOS
    keeps out of /usr/include with the rest of them: the two numbers here are all that file gives) */
@@ -146,13 +143,14 @@ static void deck_imu_probe(int64_t now_ns) {
     imu_fd = imu_probe_fd;
     imu_probe_fd = -1;
     imu_writable = imu_probe_writable;
-    imu_saved = imu_writable ? deck_imu_read_setting(imu_fd) : -1;   /* (-1: not read, so never written back) */
+    imu_saved = -1;   /* read just before a write, not while probing the interface */
+    imu_set_ns = 0;
+    imu_live_ns = -1;
+    imu_said = 0;
     imu_set = -1;
-    imu_have_prev = 0;
     imu_last_ns = now_ns;
     memcpy(imu_held_a, a, sizeof imu_held_a);
     memcpy(imu_held_g, g, sizeof imu_held_g);
-    imu_held = 1;
 }
 
 /* One feature report: {report number 0, type, length, the settings}. 1 when the device took it. */
@@ -175,9 +173,12 @@ static int deck_imu_read_setting(int fd) {
     uint8_t buf[DECK_IMU_FEATURE_BYTES];
     memset(buf, 0, sizeof buf);
     buf[0] = 0x00;
-    if (ioctl(fd, DECK_IMU_IOCTL_GFEATURE, buf) < 0) return -1;
-    if (buf[1] != DECK_IMU_ID_GET_SETTINGS_VALUES) return -1;
-    for (int off = 2; off + 3 <= DECK_IMU_FEATURE_BYTES; off += 3)
+    const int n = ioctl(fd, DECK_IMU_IOCTL_GFEATURE, buf);
+    const int h = buf[0] == 0 ? 1 : 0;   /* hidraw may include the unnumbered report's zero */
+    if (n < h + 2 || n > (int)sizeof buf || buf[h] != DECK_IMU_ID_GET_SETTINGS_VALUES) return -1;
+    const int bytes = buf[h + 1];
+    if (bytes % 3 || bytes > n - h - 2) return -1;
+    for (int off = h + 2; off < h + 2 + bytes; off += 3)
         if (buf[off] == DECK_IMU_SETTING) return (int)((uint16_t)buf[off + 1] | ((uint16_t)buf[off + 2] << 8));
     return -1;
 }
@@ -197,15 +198,17 @@ static void deck_imu_close(void) {
     imu_fd = -1;
     imu_set = -1;
     imu_saved = -1;
-    imu_have_prev = 0;
-    imu_held = 0;
+    imu_live_ns = -1;
 }
 
 int deck_imu_present(int64_t now_ns) {
     if (!deck_imu_on()) return 0;
     /* A reading, not a vendor id: a Valve node is often the mouse or the keyboard interface of the same device, so
-       presence follows the state report itself, and lapses when the reports stop. Nothing scans the device here. */
-    return imu_fd >= 0 && imu_held && now_ns - imu_last_ns < 3000000000LL;
+       presence follows the state report itself, and lapses when the reports stop. A report counts while it carries a
+       nonzero sample, whether or not it differs from the one before it: a pad lying still sends the same gravity and a
+       zero rate for as long as it is held, and the sensors being off is what six zero fields mean. Nothing scans the
+       device here. */
+    return imu_fd >= 0 && imu_live_ns >= 0 && now_ns - imu_live_ns < 3000000000LL;
 }
 
 int deck_imu_poll(float accel[3], float gyro[3], int64_t now_ns) {
@@ -221,23 +224,22 @@ int deck_imu_poll(float accel[3], float gyro[3], int64_t now_ns) {
     /* the sensors on: Steam leaves them off unless a layout uses the gyro, and the report then carries zeros. Only where
        the setting could be read first, so what the reader writes can be put back */
     const int64_t clock_now = now_ns;
-    if (imu_writable && imu_set != DECK_IMU_RAW_ACCEL_GYRO && clock_now - imu_set_ns > 1000000000LL) {
-        if (imu_saved < 0) {
-            if (!imu_said) {
-                imu_said = 2;
-                hos_log("hid: the Steam Deck's IMU setting could not be read: its sensors are left as Steam set them");
+    /* A live stream needs no write. On a dead stream query the current owner again at
+       bounded intervals, preserving other bits; never guess the old setting. */
+    if (imu_writable && !deck_imu_present(clock_now) &&
+        (!imu_set_ns || clock_now - imu_set_ns >= 3000000000LL)) {
+        imu_set_ns = clock_now;
+        const int current = deck_imu_read_setting(imu_fd);
+        if (current >= 0) {
+            if (current != imu_set) imu_set = imu_saved = -1;
+            const int enabled = current | DECK_IMU_RAW_ACCEL_GYRO;
+            if (enabled != current && deck_imu_send_setting(imu_fd, DECK_IMU_ID_SET_SETTINGS_VALUES, enabled)) {
+                imu_saved = current;
+                imu_set = enabled;
             }
-        } else {
-            imu_set_ns = clock_now;
-            if (deck_imu_send_setting(imu_fd, DECK_IMU_ID_SET_SETTINGS_VALUES, DECK_IMU_RAW_ACCEL_GYRO))
-                imu_set = DECK_IMU_RAW_ACCEL_GYRO;
-            else if (!imu_said)
-                hos_log("hid: the Steam Deck's motion sensors could not be turned on: no gyro from its built-in controls");
-            if (imu_set == DECK_IMU_RAW_ACCEL_GYRO && imu_said != 1) {
-                imu_said = 1;
-                hos_log("hid: the Steam Deck's own gyroscope and accelerometer: read from the controller "
-                        "(HOS_DECK_IMU=0 stops it)");
-            }
+        } else if (!imu_said) {
+            imu_said = 1;
+            hos_log("hid: Deck IMU mode unavailable; leaving it untouched and retrying");
         }
     }
     int got = 0;
@@ -250,23 +252,8 @@ int deck_imu_poll(float accel[3], float gyro[3], int64_t now_ns) {
     if (got) {
         memcpy(imu_held_a, accel, sizeof imu_held_a);
         memcpy(imu_held_g, gyro, sizeof imu_held_g);
-        imu_held = 1;
         imu_last_ns = clock_now;
-        if (imu_have_prev && !memcmp(accel, imu_prev_a, sizeof imu_prev_a) && !memcmp(gyro, imu_prev_g, sizeof imu_prev_g)) {
-            if (!imu_same_ns) imu_same_ns = clock_now;
-            /* (a Deck lying perfectly still reads its accelerometer's last bit moving, as any real one does: the same
-               numbers for over a second mean the sensors were turned off under us, as Steam's layout switch can) */
-            else if (clock_now - imu_same_ns > 1200000000LL && clock_now - imu_set_ns > 3000000000LL) {
-                imu_set = -1;
-                imu_same_ns = 0;
-                hos_log("hid: the Steam Deck's gyroscope and accelerometer stopped changing: turned on again");
-            }
-        } else {
-            if (!imu_have_prev) imu_have_prev = 1;
-            memcpy(imu_prev_a, accel, sizeof imu_prev_a);
-            memcpy(imu_prev_g, gyro, sizeof imu_prev_g);
-            imu_same_ns = 0;
-        }
+        if (accel[0] || accel[1] || accel[2] || gyro[0] || gyro[1] || gyro[2]) imu_live_ns = clock_now;
     }
     /* no report for a while: the node or Steam's hold on the device changed, so it is opened again */
     if (clock_now - imu_last_ns > 3000000000LL) {
@@ -276,8 +263,8 @@ int deck_imu_poll(float accel[3], float gyro[3], int64_t now_ns) {
     }
     /* no new report since the last poll: the newest reading again, as SDL's sensor reads give it. The filter takes a
        repeat for no reading and counts the time, so the next new one is one step, not a gap */
+    if (!deck_imu_present(clock_now)) return 0;
     if (!got) {
-        if (!imu_held) return 0;
         memcpy(accel, imu_held_a, sizeof imu_held_a);
         memcpy(gyro, imu_held_g, sizeof imu_held_g);
     }
