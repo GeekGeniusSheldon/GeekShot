@@ -455,25 +455,15 @@ fn renhdrum(
     Ok((Some(kept), downloaded))
 }
 
-/// The third-party objects (`compile --third-party-objects`) compiled by this builder from the source's tree and with
-/// its tools, into a store kept for the next run: a set a player's build takes its objects from by their keys (the
+/// The third-party objects (`dev compile --third-party-objects`) compiled by this builder from the source's tree and
+/// with its tools, into a store kept for the next run: a set a player's build takes its objects from by their keys (the
 /// compiler, the flags, the sources), so any the source's own compile would key otherwise it compiles itself.
 fn third_party_objects(src: &Path, fs: &Path, cache: &Path, jobs: usize, r: &Reporter) -> Result<PathBuf> {
     let set = fs.join("third-party-objects");
     let _ = build_core::fsx::remove_tree(&set);
     let exe = std::env::current_exe().map_err(|e| Error::io("longshot-builder", e))?;
     let mut c = build_core::child::command(&exe);
-    c.arg("compile")
-        .arg("--work")
-        .arg(fs.join("third-party-work"))
-        .arg("--root")
-        .arg(src)
-        .arg("--store")
-        .arg(fs.join("store"))
-        .args(["--jobs", &jobs.to_string(), "--output", "json", "--cache"])
-        .arg(cache)
-        .arg("--third-party-objects")
-        .arg(&set)
+    c.args(third_party_args(src, fs, cache, jobs, &set))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -487,18 +477,34 @@ fn third_party_objects(src: &Path, fs: &Path, cache: &Path, jobs: usize, r: &Rep
         }
     }
     let mut child = build_core::child::spawn(&mut c).map_err(|e| Error::io(&exe, e))?;
-    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdout, stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    let (why, said) = drain(stdout, stderr, r);
+    let status = child.wait().map_err(|e| Error::io(&exe, e))?;
+    if !status.success() || !set.join("set.json").is_file() {
+        return Err(Error::player("pack_failed", not_compiled(&status.to_string(), &why, &said.text())));
+    }
+    Ok(set)
+}
+
+/// [`third_party_objects`]' builder heard to its end: its events on `stdout` passed on through `r` (its progress, its
+/// log), its `stderr` traced, both read at once. Its `error` event's text, and the end of what it said ([`Tail`]: its
+/// stderr, its log's text and any line that is not an event).
+fn drain(stdout: impl std::io::Read + Send, stderr: impl std::io::Read + Send, r: &Reporter) -> (String, Tail) {
     let mut why = String::new();
+    let said = std::sync::Mutex::new(Tail::default());
+    let say = |text: &str| said.lock().unwrap_or_else(|p| p.into_inner()).push(text);
     std::thread::scope(|s| {
         s.spawn(|| {
-            use std::io::BufRead;
-            for line in std::io::BufReader::new(stderr.expect("piped")).lines().map_while(std::result::Result::ok) {
+            each_line(stderr, |line| {
                 r.trace(|| tracing::info!(source = "tool", tool = "builder", stream = "stderr", "{line}"));
-            }
+                say(line);
+            })
         });
-        use std::io::BufRead;
-        for line in std::io::BufReader::new(stdout.expect("piped")).lines().map_while(std::result::Result::ok) {
-            let Ok(e) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        each_line(stdout, |line| {
+            let Ok(e) = serde_json::from_str::<serde_json::Value>(line) else {
+                say(line);
+                return;
+            };
             match e["type"].as_str() {
                 Some("progress") => r.progress(0.2 + 0.7 * e["fraction"].as_f64().unwrap_or(0.0)),
                 Some("log" | "warning") => {
@@ -510,6 +516,7 @@ fn third_party_objects(src: &Path, fs: &Path, cache: &Path, jobs: usize, r: &Rep
                         (_, Some("TRACE")) => "TRACE",
                         _ => "INFO",
                     };
+                    say(e["text"].as_str().unwrap_or_default());
                     r.send(build_core::report::Event::Log {
                         text: e["text"].as_str().unwrap_or_default().into(),
                         level,
@@ -523,16 +530,97 @@ fn third_party_objects(src: &Path, fs: &Path, cache: &Path, jobs: usize, r: &Rep
                 Some("error") => why = e["text"].as_str().unwrap_or_default().to_string(),
                 _ => {}
             }
-        }
+        });
     });
-    let status = child.wait().map_err(|e| Error::io(&exe, e))?;
-    if !status.success() || !set.join("set.json").is_file() {
-        return Err(Error::player(
-            "pack_failed",
-            format!("The third-party objects could not be compiled from the source ({status}): {why}"),
-        ));
+    (why, said.into_inner().unwrap_or_else(|p| p.into_inner()))
+}
+
+/// Each line `from` says, to its end: bytes that are not UTF-8 read as U+FFFD (a tool's legacy code page stops
+/// nothing), a line longer than [`LINE_READ`] in pieces of it, the line's end taken off.
+fn each_line(from: impl std::io::Read, mut each: impl FnMut(&str)) {
+    use std::io::{BufRead, Read};
+    let mut from = std::io::BufReader::new(from);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match (&mut from).take(LINE_READ).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => each(String::from_utf8_lossy(&line).trim_end_matches(['\n', '\r'])),
+        }
     }
-    Ok(set)
+}
+
+/// The most of one line [`each_line`] reads at once (an event of the nested builder is far less).
+const LINE_READ: u64 = 1 << 20;
+
+/// The end of what a program said, kept as it says it: its last [`Tail::LINES`] lines that are not blank, each cut to
+/// [`Tail::LINE_BYTES`], at most [`Tail::BYTES`] in all; the oldest go first.
+#[derive(Debug, Default)]
+struct Tail {
+    lines: std::collections::VecDeque<String>,
+    bytes: usize,
+}
+
+impl Tail {
+    const LINES: usize = 20;
+    const LINE_BYTES: usize = 1 << 10;
+    const BYTES: usize = 8 << 10;
+
+    /// `text`'s lines (a log event's text may hold several) after those kept.
+    fn push(&mut self, text: &str) {
+        for line in text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()) {
+            let line = if line.len() > Self::LINE_BYTES {
+                let mut cut = Self::LINE_BYTES;
+                while !line.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                format!("{}…", &line[..cut])
+            } else {
+                line.to_string()
+            };
+            self.bytes += line.len();
+            self.lines.push_back(line);
+            while self.lines.len() > Self::LINES || self.bytes > Self::BYTES {
+                self.bytes -= self.lines.pop_front().map_or(0, |l| l.len());
+            }
+        }
+    }
+
+    /// The lines kept, one a line.
+    fn text(&self) -> String {
+        self.lines.iter().map(String::as_str).collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// The command line of [`third_party_objects`]'s builder, this program again: the set compiled from `src` into `set`,
+/// with `fs`'s work folder and store and `cache`, its events as JSON. `dev compile`: a developer's command, so under a
+/// play name (a launcher's `Longshot.exe`) it is run and never taken as the game's arguments (play::wanted).
+pub(crate) fn third_party_args(
+    src: &Path,
+    fs: &Path,
+    cache: &Path,
+    jobs: usize,
+    set: &Path,
+) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> =
+        vec!["dev".into(), "compile".into(), "--work".into(), fs.join("third-party-work").into()];
+    a.extend(["--root".into(), src.into(), "--store".into(), fs.join("store").into()]);
+    a.extend(["--jobs", &jobs.to_string(), "--output", "json", "--cache"].map(Into::into));
+    a.extend([cache.into(), "--third-party-objects".into(), set.into()]);
+    a
+}
+
+/// [`third_party_objects`]' error when its builder failed (`status`): its `error` event's text (`why`), and the end of
+/// what it said (`end`, [`Tail::text`]).
+fn not_compiled(status: &str, why: &str, end: &str) -> String {
+    let mut text = format!("The third-party objects could not be compiled from the source ({status})");
+    if !why.is_empty() {
+        text += &format!(": {why}");
+    }
+    if !end.is_empty() {
+        text += &format!(". The end of what the builder said:\n{end}");
+    }
+    text
 }
 
 fn game_rust_target() -> build_compile::rust::Target {
@@ -677,6 +765,75 @@ fn install(built: &Path, program: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A builder that failed with no `error` event (one that, say, took the command line for something else) is
+    /// said with the end of what it printed, so a player sees why; its `error` event's text comes first when it sent one.
+    #[test]
+    fn a_failed_third_party_compile_says_the_end_of_what_the_builder_said() {
+        let errored = not_compiled("exit code: 2", "longshot-builder: no --work", "line 1");
+        assert!(errored.contains("exit code: 2): longshot-builder: no --work"), "{errored}");
+        assert!(errored.ends_with("The end of what the builder said:\nline 1"), "{errored}");
+        let silent = not_compiled("exit code: 1", "", "line 1\nline 2");
+        assert_eq!(
+            silent,
+            "The third-party objects could not be compiled from the source (exit code: 1). The end of what the builder said:\nline 1\nline 2"
+        );
+        assert!(!not_compiled("exit code: 1", "no --work", "").contains("The end of"), "nothing said: nothing added");
+    }
+
+    fn quiet() -> Reporter {
+        Reporter::to(build_core::report::Format::Json, Box::new(std::io::sink()))
+    }
+
+    /// What the nested builder says on both pipes, read as [`third_party_objects`] reads it: its events, its stderr,
+    /// a log event of several lines and a line that is no event, all in the end it keeps; a byte that is not UTF-8
+    /// stops neither pipe; its `error` event is the why.
+    #[test]
+    fn the_builder_s_output_is_read_to_its_end_on_both_pipes() {
+        let mut stdout = Vec::new();
+        stdout.extend_from_slice(b"{\"v\":1,\"type\":\"progress\",\"fraction\":0.5}\n");
+        stdout.extend_from_slice(b"{\"v\":1,\"type\":\"log\",\"text\":\"log one\\nlog two\",\"level\":\"ERROR\"}\n");
+        stdout.extend_from_slice(b"not an event \xff\xfe\r\n");
+        stdout.extend_from_slice(b"{\"v\":1,\"type\":\"error\",\"text\":\"the error event\"}\n");
+        let mut stderr = b"stderr one\n\n   \nstderr \x81\x8d two\r\n".to_vec();
+        stderr.extend_from_slice(b"stderr three, after the bytes and no line end");
+        let (why, said) = drain(&stdout[..], &stderr[..], &quiet());
+        assert_eq!(why, "the error event");
+        let mut lines: Vec<&str> = said.lines.iter().map(String::as_str).collect();
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            [
+                "log one",
+                "log two",
+                "not an event \u{fffd}\u{fffd}",
+                "stderr one",
+                "stderr three, after the bytes and no line end",
+                "stderr \u{fffd}\u{fffd} two",
+            ]
+        );
+    }
+
+    /// The end is kept while the builder speaks, not all it said: the last 20 lines, each cut to 1 KiB, 8 KiB in all.
+    #[test]
+    fn the_end_kept_is_bounded_while_the_builder_speaks() {
+        let stderr: String = (1..=5000).map(|n| format!("stderr line {n}\n")).collect();
+        let (why, said) = drain(&b""[..], stderr.as_bytes(), &quiet());
+        assert_eq!(why, "");
+        assert_eq!(said.lines.len(), Tail::LINES);
+        assert_eq!(said.lines.front().map(String::as_str), Some("stderr line 4981"));
+        assert!(said.text().ends_with("stderr line 5000"));
+
+        let long = format!("{}\n", "é".repeat(4000));
+        let (_, said) = drain(&b""[..], long.repeat(30).as_bytes(), &quiet());
+        assert!(said.bytes <= Tail::BYTES && said.text().len() <= Tail::BYTES + Tail::LINES, "{}", said.bytes);
+        assert!(said.lines.iter().all(|l| l.len() <= Tail::LINE_BYTES + '…'.len_utf8() && l.ends_with('…')));
+        assert_eq!(said.bytes, said.lines.iter().map(String::len).sum::<usize>());
+
+        let mut t = Tail::default();
+        t.push(&(1..=30).map(|n| format!("event line {n}")).collect::<Vec<_>>().join("\n"));
+        assert_eq!((t.lines.len(), t.lines.front().map(String::as_str)), (20, Some("event line 11")));
+    }
 
     #[test]
     fn a_version_s_name() {

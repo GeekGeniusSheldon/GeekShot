@@ -508,7 +508,7 @@ It goes as the release's builds do (MagicBeanAdmin/Release's `longshot.yml`,
    --locked`.
 5. **What the builder carries** (`pack`): RenHDrum's library compiled from `third_party/renhdrum` and libopus as
    `scripts/renhdrum.py` builds it (kept by the hash of what it is made from); the third-party objects
-   (`compile --third-party-objects`, by the running builder, from the source's tree and its tools, into an object
+   (`dev compile --third-party-objects`, by the running builder, from the source's tree and its tools, into an object
    store kept in the cache: a player's build takes each object by its key, so one the source's own compile would key
    otherwise is compiled at that build). Sources with Rust game code also get a `liblongshot_rs.a` built with the
    pinned toolchain and its source key. Build these commits with a version of `from-source` that can package the archive.

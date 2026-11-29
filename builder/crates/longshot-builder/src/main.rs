@@ -1340,6 +1340,32 @@ mod tests {
         }
     }
 
+    /// `from-source` compiles the third-party objects with this program again, which a launcher installs as
+    /// `Longshot.exe`: that command line is one main runs as the third-party compile (not a game it plays, not a
+    /// usage error) under a play name and under its own.
+    #[test]
+    fn from_source_s_third_party_compile_is_a_command_this_builder_runs() {
+        let (src, fs, cache, set) =
+            (Path::new("/c/src"), Path::new("/c/fs"), Path::new("/c/cache"), Path::new("/c/set"));
+        let line: Vec<String> = from_source::third_party_args(src, fs, cache, 4, set)
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect();
+        for exe in ["/v/Longshot.exe", "/v/Longshot.x86_64", "/w/longshot-builder.exe"] {
+            assert_eq!(play::wanted(Path::new(exe), &line), None, "{exe} {line:?}: run, not played");
+        }
+        let dev = line.first().is_some_and(|a| a == "dev");
+        let a = match parse(if dev { &line[1..] } else { &line }, dev) {
+            Ok(a) => a,
+            Err(Usage(why)) => panic!("{line:?}: {why}"),
+        };
+        assert_eq!(a.command, "compile");
+        assert_eq!(a.third_party_objects.as_deref(), Some(set));
+        assert_eq!((a.root.as_deref(), a.work.as_deref()), (Some(src), Some(fs.join("third-party-work").as_path())));
+        assert_eq!(a.flags, [("LONGSHOT_CACHE", "/c/cache".to_string())]);
+        assert_eq!(a.output, Some(output::Output::Json));
+    }
+
     #[test]
     fn mod_takes_the_builders_flags_before_the_subcommand_and_passes_the_rest_untouched() {
         let m = |s: &str| split_mod_args(&s.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap();
