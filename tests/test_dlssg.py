@@ -251,7 +251,8 @@ struct {
     std::mutex present_mu;
     std::atomic<bool> closing{false};   // (vk_internal.h: the window is closing, no swapchain is made again)
 } dev;
-void device_wait_idle_locked() { note("idle"); }
+bool device_idle_for_probe_locked() { note("idle"); return true; }
+void present_probe_retire() {}
 // (the rows, the Insert menu, the FPS counter and the temporal chain's engine: vk_menu.h, vk_temporal.h)
 struct { int framegen = 0, framegen_by = 0, dlss = 0, reflex = 0; } opts;
 bool menu_open = false, engine_runs = true;

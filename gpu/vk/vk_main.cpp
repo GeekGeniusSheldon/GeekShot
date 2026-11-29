@@ -2326,6 +2326,7 @@ void mkwvk_close_asked(void) {
         logf("vk: the window is closing with the queue busy: the swapchain goes with the process, as it always did");
         return;
     }
+    if (dev.device && present_probe_has_resources() && device_idle_for_probe_locked()) present_probe_retire();
     const bool had = dev.swapchain != VK_NULL_HANDLE;   // (a window that never presented: nothing was ever made)
     retire_swapchain();   // (device_wait_idle_locked, the rendered semaphores, the chain: vk_main.cpp above)
     if (had) logf("vk: the window is closing: the swapchain is let go with its images (what the compositor needs back for its final frames)");

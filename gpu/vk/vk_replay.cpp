@@ -421,6 +421,12 @@ void device_wait_idle_locked() {   // (dev.present_mu held)
     std::lock_guard pr(dev.presenter_queue_mu);   // (the presenter thread's queue too: every queue is idle-waited)
     vkDeviceWaitIdle(dev.device);
 }
+bool device_idle_for_probe_locked() {   // (same locks, but retirement needs to know the wait succeeded)
+    queue_flush_locked();
+    std::lock_guard pq(dev.present_queue_mu);
+    std::lock_guard pr(dev.presenter_queue_mu);
+    return vkDeviceWaitIdle(dev.device) == VK_SUCCESS;
+}
 namespace {
 /// (RX_VK_RECORDER_PARTS: the parts handed over submitted first, at most settle_ns, before the look at what is held: a part
 /// still in the ring when a waiter flushed was held after it, and the wait for it never came back with RX_VK_BATCH. Unmet (a
@@ -6351,8 +6357,10 @@ bool probe_ready(uint32_t family) {
         qi.queryCount = 2 * kProbeSlots + kProbeCopies;
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = family;
-        if (vkCreateQueryPool(dev.device, &qi, nullptr, &probe.pool) != VK_SUCCESS ||
-            vkCreateCommandPool(dev.device, &pi, nullptr, &probe.cmd_pool) != VK_SUCCESS) {
+        // (a failed create leaves its handle undefined: it is set to null, so that present_probe_retire destroys only what was made)
+        if (vkCreateQueryPool(dev.device, &qi, nullptr, &probe.pool) != VK_SUCCESS) probe.pool = VK_NULL_HANDLE;
+        else if (vkCreateCommandPool(dev.device, &pi, nullptr, &probe.cmd_pool) != VK_SUCCESS) probe.cmd_pool = VK_NULL_HANDLE;
+        if (!probe.pool || !probe.cmd_pool) {
             logf("vk: present probe: its query pool or command pool not made: off");
             return false;
         }
@@ -6374,8 +6382,9 @@ bool probe_ready(uint32_t family) {
                 (::vkx::vkCmdWriteTimestamp2)(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, probe.pool, 2 * s + k);
                 (::vkx::vkEndCommandBuffer)(cb);
             }
-            if (vkCreateFence(dev.device, &fi, nullptr, &probe.fb[s]) != VK_SUCCESS ||
-                vkCreateFence(dev.device, &fi, nullptr, &probe.fa[s]) != VK_SUCCESS) {
+            if (vkCreateFence(dev.device, &fi, nullptr, &probe.fb[s]) != VK_SUCCESS) probe.fb[s] = VK_NULL_HANDLE;
+            else if (vkCreateFence(dev.device, &fi, nullptr, &probe.fa[s]) != VK_SUCCESS) probe.fa[s] = VK_NULL_HANDLE;
+            if (!probe.fb[s] || !probe.fa[s]) {
                 logf("vk: present probe: its fences for slot %d not made: off", s);
                 return false;
             }
@@ -7210,6 +7219,18 @@ static void acquire_ahead(VkSwapchainKHR sc, uint64_t generation) {
 
 /// (vk_internal.h) RX_VK_PRESENT_PROBE's file written out and closed, at the window's close (mkwvk_close_asked)
 void present_probe_close() { probe_close(); }
+
+bool present_probe_has_resources() { return probe.pool || probe.cmd_pool; }
+
+/// After the reader has joined, presentation has stopped and every queue is idle, including copies whose queries were set aside.
+void present_probe_retire() {
+    for (int s = 0; s < kProbeSlots; ++s) {
+        if (probe.fb[s]) vkDestroyFence(dev.device, probe.fb[s], nullptr), probe.fb[s] = VK_NULL_HANDLE;
+        if (probe.fa[s]) vkDestroyFence(dev.device, probe.fa[s], nullptr), probe.fa[s] = VK_NULL_HANDLE;
+    }
+    if (probe.cmd_pool) vkDestroyCommandPool(dev.device, probe.cmd_pool, nullptr), probe.cmd_pool = VK_NULL_HANDLE;
+    if (probe.pool) vkDestroyQueryPool(dev.device, probe.pool, nullptr), probe.pool = VK_NULL_HANDLE;
+}
 
 bool present_commit(const PendingPresent& p) {
     if (!p.used) return false;

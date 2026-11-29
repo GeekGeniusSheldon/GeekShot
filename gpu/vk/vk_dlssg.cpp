@@ -576,7 +576,7 @@ bool dlssg_shutdown() {
     }
     // (the frame's work done on every queue, Streamline's own copies of the tagged depth and motion among it, before DLSS-G
     // goes off and Streamline lets its resources go. No device: closed before it was made)
-    if (dev.device) device_wait_idle_locked();
+    if (dev.device && device_idle_for_probe_locked()) present_probe_retire();
     std::lock_guard lk(s.mu);
     if (s.dlssg_set_options && s.mode != sl::DLSSGMode::eOff) {
         if (SL_FAILED(r, set_dlssg(s, sl::DLSSGMode::eOff, s.frames)))

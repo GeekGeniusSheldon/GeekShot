@@ -156,6 +156,10 @@ void queue_flush_locked() {}
 void vkDeviceWaitIdle(int) {idle=true;}
 // (vk_replay.cpp's helper: held submits out, then the device idle; the real one also takes the present queue's own lock)
 void device_wait_idle_locked() {queue_flush_locked();vkDeviceWaitIdle(dev.device);}
+// (vk_replay.cpp's present probe, RX_VK_PRESENT_PROBE unset here: it has nothing to retire, so the close waits for no idle of its own)
+bool present_probe_has_resources() {return false;}
+bool device_idle_for_probe_locked() {queue_flush_locked();vkDeviceWaitIdle(dev.device);return true;}
+void present_probe_retire() {}
 void swap_views_drop() {views_live=false;}
 void vkDestroySurfaceKHR(int, uint64_t surface, void*) {
     if (!surface || !chains.empty() || !live.empty() || !idle) bad_destroy=true;
