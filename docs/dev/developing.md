@@ -183,7 +183,7 @@ screen, so a screenshot or a stream says which change it is (default: the job's 
 |---|---|---|
 | `build` | `longshot-builder`, `dev.py packs base` / `pack`, the test suites (`mise run test`, `tests/run_all.py`) and any compile-and-run check | 2 at once; never a timed run |
 | `light` | Small game-free work: a copy, one quick check, `dev.py vk` | 4 at once; never a timed run |
-| `shared` | A game run that is not a number: screenshots, logs, checks | 3 at once, each with its own game and data folder |
+| `shared` | A game run that is not a number: screenshots, logs, checks | 3 at once, each with its own game and data folder (1 with `LONGSHOT_QUEUE_ONE_GAME`) |
 | `gpu` | The game alone on the GPU, not a measurement | Builds |
 | `timing` | fps, frame times, hitches | Nothing heavy; own CPUs; memory not swapped; not while you play |
 | `timing-cpu` | A measured build | GPU runs on the other CPUs |
@@ -195,6 +195,9 @@ build's shader preparation and the queue's runs would fill and evict the cache o
 The queue-managed cache allows NVIDIA's cleanup and defaults to a 10 GiB limit (`__GL_SHADER_DISK_CACHE_SIZE` can
 override it). If its folder cannot be created, the job stops instead of using the player's cache.
 
+- **A PC that can run one game at a time** sets `"LONGSHOT_QUEUE_ONE_GAME": "1"` in `config/job_queue.json` in the
+  development folder. Then one job with the game (`shared`, `gpu`, `timing`, `profile`) runs at a time, and it also waits
+  for a game no job started: the one you play, or one an ended job left. Builds still run beside it. Off by default.
 - **Measure with `timing`, run everything else with `shared`.** Keep each GPU job short: a long batch holds the queue.
 - **A timed run says when the PC was busy.** While it measures, the queue samples every 2 s what the run's own processes
   stalled on (CPU, memory and disk: its job's systemd scope, the whole PC's without one), the other CPUs' use, builds

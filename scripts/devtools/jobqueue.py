@@ -11,7 +11,8 @@ MODE (MODES below):
     build       a build or anything heavy on CPU and memory: LONGSHOT_QUEUE_BUILD_SLOTS (2) at once, never beside a timed run
     light       small game-free work (a copy, one check): LONGSHOT_QUEUE_LIGHT_SLOTS (4) at once, never beside a timed run.
                 The test suites, compile-and-run checks and renderer builds are builds
-    shared      the game, for anything that is not a number: LONGSHOT_QUEUE_GPU_SHARED (3) at once
+    shared      the game, for anything that is not a number: LONGSHOT_QUEUE_GPU_SHARED (3) at once (LONGSHOT_QUEUE_ONE_GAME=1:
+                one game at a time on this PC, yours counted)
     gpu         the game alone on the GPU, not a measurement (the default)
     timing      a measurement: alone on the GPU, on its own CPUs, no build beside it, no swap, not while you play
     timing-cpu  a measurement without the GPU (a build's time): as timing, but shared and gpu runs may go beside it
@@ -88,6 +89,9 @@ DEFAULTS = {
     "LONGSHOT_QUEUE_MAX_SWAP_GB": "32",
     "LONGSHOT_QUEUE_MIN_DISK_GB": "40",
     "LONGSHOT_QUEUE_QUIET": "1",
+    # (1: this PC runs one game at a time: one shared slot, and a run with the game (every GPU mode) waits while a game runs
+    # that no running job started: yours, or one an ended job left)
+    "LONGSHOT_QUEUE_ONE_GAME": "0",
     "LONGSHOT_QUEUE_SCOPE": "1",
     "LONGSHOT_QUEUE_NO_SWAP": "1",
     "LONGSHOT_QUEUE_GAMES": "longshot,longshot.exe,hookshot,lichii",
@@ -236,6 +240,27 @@ def user_playing(s):
         return False
     time.sleep(1)   # (looked at twice: a job's game between its exec and its first readable environ looks like yours)
     return any(g["job"] == "" for g in game_procs(s))
+
+
+def one_game(s):
+    return s["LONGSHOT_QUEUE_ONE_GAME"] not in ("", "0")
+
+
+def foreign_game(s, qdir):
+    """A game runs that no running job started: yours, or one left by a job that ended (its LONGSHOT_JOB names no running
+    ticket). A job's own is counted by its ticket; a shader preparation, or one whose environment can't be read (a
+    sandboxed game's inner process), by neither"""
+    fake = os.environ.get("LONGSHOT_QUEUE_PLAYING_FILE")
+    if fake:
+        return os.path.exists(fake)
+
+    def look():
+        jobs = {str(t["pid"]) for t in read_tickets(qdir, clean=False) if t["state"] == "active"}
+        return any(g["job"] is not None and g["job"] != "prepare" and g["job"] not in jobs for g in game_procs(s))
+    if not look():
+        return False
+    time.sleep(1)   # (looked at twice, as user_playing: a job's game before its first readable environ, a game just ending)
+    return look()
 
 
 def heavy_procs(s, skip=()):
@@ -513,7 +538,7 @@ def slots_now(s, roomy=None):
     top = int(number(s, "LONGSHOT_QUEUE_BUILD_SLOTS_MAX"))
     if top > build and (memory_roomy(s) if roomy is None else roomy):
         build = top
-    return {"shared": int(number(s, "LONGSHOT_QUEUE_GPU_SHARED")), "build": build,
+    return {"shared": 1 if one_game(s) else int(number(s, "LONGSHOT_QUEUE_GPU_SHARED")), "build": build,
             "light": int(number(s, "LONGSHOT_QUEUE_LIGHT_SLOTS"))}
 
 
@@ -818,6 +843,7 @@ def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=N
         sys.exit("dev.py queue: can't write the queue at %s (%s). In a sandbox, run it outside: the queue is the PC's" % (qdir, e))
     gpu, cpu = MODES[mode]
     quiet = s["LONGSHOT_QUEUE_QUIET"] != "0"
+    alone = gpu is not None and one_game(s)
     # (prio, idle and group are read by every version of the queue; an older one may set them on its own tickets)
     me = {"name": name, "pid": os.getpid(), "start": procs.proc_start(os.getpid()), "ns": procs.pidns(), "mode": mode, "gpu": gpu,
           "cpu": cpu, "prio": "normal", "t": time.time(), "state": "waiting", "ready": True, "idle": False, "group": "",
@@ -834,15 +860,15 @@ def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=N
         with common.Lock(lock):
             write_ticket(qdir, me)
         while True:
-            if mode in MEASURING and time.time() - last_idle >= (10 if me["ready"] else 2):
+            if (mode in MEASURING or alone) and time.time() - last_idle >= (10 if me["ready"] else 2):
                 last_idle = time.time()
-                ready = not user_playing(s)
+                ready = not (foreign_game(s, qdir) if alone else user_playing(s))
                 if ready != me["ready"]:
                     me["ready"] = ready
                     with common.Lock(lock):
                         write_ticket(qdir, me)
                 if not ready and said != "playing":
-                    say("%s waits: you are playing (it keeps its place)" % name)
+                    say("%s waits: %s (it keeps its place)" % (name, "a game runs (one at a time)" if alone else "you are playing"))
                     said = "playing"
             if me["ready"]:
                 with common.Lock(lock):
@@ -861,6 +887,9 @@ def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=N
                             why = "waits for a build outside the queue (pid %d: %s)" % (strays[0], " ".join(procs.argv_of(strays[0])[:3]))
                     if why is None:
                         why = memory_short(s)
+                    if why is None and alone and foreign_game(s, qdir):   # (looked at now too: it may have just started)
+                        last_idle = 0.0
+                        continue
                     if why is None:
                         me.update(state="active", since=time.time(), waited=time.time() - me["t"])
                         write_ticket(qdir, me)
@@ -974,7 +1003,7 @@ def status(s):
     waiting = sorted((t for t in ts if t["state"] == "waiting"), key=lambda t: rank(t, now))
     rows = []
     for t in waiting:
-        why = "you are playing (keeps its place)" if not t.get("ready", True) else blocker(t, ts, now, slots, quiet)
+        why = "a game runs (keeps its place)" if not t.get("ready", True) else blocker(t, ts, now, slots, quiet)
         rows.append(dict(t, why=why or "starting (or waiting for memory)"))
     heavy = heavy_procs(s, [p for t in running if t.get("child") for p in procs.tree(t["child"])])
     yours = [g for g in games if g["job"] == ""]

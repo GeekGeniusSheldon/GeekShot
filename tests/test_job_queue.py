@@ -13,6 +13,8 @@ environment a job gets.
   $XDG_RUNTIME_DIR/longshot-queue as <pid>.json under .lock (Windows: %LOCALAPPDATA%\\Longshot\\queue\\tickets, which
   `dev.py migrate` leaves in place); the history in the development folder's queue/, job_queue.json read from its old
   place, ~/.config/longshot, until it is moved.
+- With LONGSHOT_QUEUE_ONE_GAME=1 one game runs at a time: one shared slot, and every run with the game waits for a game no
+  running job started (yours, or an ended job's), a build does not; off, a shared run starts beside yours.
 - Two exclusive jobs run one after the other, two shared ones together (a real queue in a temporary folder).
 - Windows: a cancelled job's command and its children end, so do those of a runner killed outright (the job object), and a
   command that ends by itself leaves what it started running.
@@ -110,6 +112,60 @@ class Rules(unittest.TestCase):
         self.assertEqual(low_hour[0], 0)
         self.assertLess(q.rank(T(2, "y", "build", t=3000, prio="high"), 3700), low_hour)
         self.assertEqual(q.rank(T(3, "z", "build", t=0, prio="normal"), 99999)[0], 0)
+
+
+class OneGame(unittest.TestCase):
+    """LONGSHOT_QUEUE_ONE_GAME"""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.qdir = os.path.join(self.d, "q")
+        self.s = dict(q.DEFAULTS, LONGSHOT_QUEUE_DIR=self.qdir, LONGSHOT_QUEUE_STATE=os.path.join(self.d, "s"),
+                      LONGSHOT_QUEUE_SCOPE="0", LONGSHOT_QUEUE_ONE_GAME="1")
+        p = mock.patch.dict(os.environ, {"LONGSHOT_QUEUE_PLAYING_FILE": ""})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_one_shared_slot(self):
+        self.assertEqual(q.slots_now(self.s)["shared"], 1)
+        self.assertEqual(q.slots_now(dict(self.s, LONGSHOT_QUEUE_ONE_GAME="0"))["shared"], 3)
+
+    def test_whose_games_count(self):
+        me = os.getpid()
+        q.write_ticket(self.qdir, T(me, "run", "shared", "active", start=procs.proc_start(me), ns=procs.pidns()))
+        for job, counts in (("", True), (str(me), False), ("999999", True), ("prepare", False), (None, False)):
+            with mock.patch.object(q, "game_procs", return_value=[{"pid": 1, "name": "longshot", "job": job}]), \
+                    mock.patch.object(q.time, "sleep"):
+                self.assertEqual(q.foreign_game(self.s, self.qdir), counts, job)
+
+    def run_beside(self, mode, one, looks):
+        """Runs a job while game_procs answers looks in turn (a game of yours: True), then none; how many were used"""
+        s = dict(self.s, LONGSHOT_QUEUE_ONE_GAME=one)
+        left = list(looks)
+        games = lambda s: [{"pid": 1, "name": "longshot", "job": ""}] if left and left.pop(0) else []
+        ran = os.path.join(self.d, "ran")
+        with mock.patch.object(q, "game_procs", games), mock.patch.object(q, "job_here", return_value=None), \
+                mock.patch.object(q, "memory_short", return_value=None), mock.patch.object(q.time, "sleep"), \
+                mock.patch.object(q, "job_env", lambda e, *a: dict(e)), contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = q.run("a", mode, [sys.executable, "-c", "open(%r, 'w').close()" % ran], s=s)
+        self.assertEqual(rc, 0)
+        self.assertTrue(os.path.exists(ran))
+        return len(looks) - len(left), err.getvalue()
+
+    def test_a_game_run_waits_for_yours(self):
+        for mode in ("shared", "gpu"):
+            used, err = self.run_beside(mode, "1", [True] * 6)
+            self.assertEqual(used, 6, "%s: started while a game of yours ran" % mode)
+            self.assertIn("a game runs", err)
+
+    def test_it_is_looked_at_again_as_it_starts(self):
+        used, _ = self.run_beside("shared", "1", [False, True, True])   # (none, then one that started meanwhile)
+        self.assertEqual(used, 3)
+
+    def test_builds_go_on_and_off_means_off(self):
+        self.assertEqual(self.run_beside("build", "1", [True] * 6)[0], 0)
+        self.assertEqual(self.run_beside("shared", "0", [True] * 6)[0], 0)
 
 
 class NoiseOfARun(unittest.TestCase):
