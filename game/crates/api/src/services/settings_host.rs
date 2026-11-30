@@ -194,8 +194,13 @@ fn generation_of(rows: &[MenuRow]) -> u64 {
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if (kept.0, kept.1) != at || kept.2 == 0 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        // (each field a declaration gives the menu: a mod declared again with other choices, range, unit, scale,
+        // default, place or help moves it on, so the menu's kept pages are laid out again)
         for r in rows.iter().filter(|r| placed(r)) {
-            (&r.mod_id, &r.key, &r.label, kind_name_of(&r.kind)).hash(&mut h);
+            (&r.mod_id, &r.key, &r.label, &r.help, format!("{:?}", r.kind), r.restart, r.preset_exempt).hash(&mut h);
+            format!("{:?} {:?}", r.format, r.default).hash(&mut h);
+            let s = &r.section;
+            (&s.tab, &s.heading, s.order, &s.after, &s.before, format!("{:?}", r.native)).hash(&mut h);
         }
         *kept = (at.0, at.1, h.finish() | 1);
     }
@@ -1848,6 +1853,21 @@ mod tests {
             locked: String::new(),
             native: crate::settings::NativeUse { choices_from: list.map(str::to_owned), ..Default::default() },
         }
+    }
+
+    #[test]
+    fn a_row_declared_again_with_another_format_or_default_moves_the_generation_on() {
+        let first = choice("upscale_sharpness", &["Off", "On"], None, 0);
+        let (mut unit, mut scale, mut default) = (first.clone(), first.clone(), first.clone());
+        unit.format = crate::settings::Format::PERCENT;
+        scale.format.scale = Some(0.1);
+        default.default = SettingValue::Int(1);
+        // (each list kept alive to the end: the generation is kept by the list's address, as the service swaps it)
+        let lists: Vec<Vec<MenuRow>> = [first, unit, scale, default].into_iter().map(|r| vec![r]).collect();
+        let g: Vec<u64> = lists.iter().map(|l| generation_of(l)).collect();
+        assert_ne!(g[1], g[0], "another unit: the page laid out again");
+        assert_ne!(g[2], g[0], "another display scale");
+        assert_ne!(g[3], g[0], "another default");
     }
 
     #[test]

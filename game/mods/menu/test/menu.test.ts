@@ -218,10 +218,12 @@ const shows = (game: Game, text: string | RegExp): boolean => page(game).some((n
 const STEADY_MS = 1;
 /** An idle frame's (the menu open, nothing changed): nothing is rendered or read, the script hardly runs. */
 const IDLE_MS = 0.1;
-/** A tab's switch: its rows read whole, then drawn. Every system mod's row is declared since rows go by their places
- *  (the Graphics tab 58 rows, 38 when the layout named them and only those were given): 4.5 then, the Graphics tab
- *  measured 4.49 ms on the dev PC with them all. */
-const SWITCH_MS = 5.5;
+/** A tab shown again: its declarations as laid out before, its rows read the frame before its drawing (the Graphics
+ *  tab's 58 rows). */
+const SWITCH_MS = 4.5;
+/** A tab's first showing (a generation's): its declarations read and laid out, then its rows read with its first
+ *  drawing (the Graphics tab's 58 rows: 4.49 ms on the dev PC, 5.35 on a busy one). */
+const FIRST_MS = 5.5;
 const START_MS = 8;
 
 /** The most script CPU (ms) in the frames since `from` (an index of game.scriptTime's frames). */
@@ -583,16 +585,31 @@ export default {
     const idleFrom = game.scriptTime.frames.length;
     await game.frames(STEADY_FRAMES);
     const idle = medianSince(game, idleFrom);
-    // (each tab switched to, then each page a link opens: its rows read whole and drawn whole in a frame)
+    // (each tab switched to, first shown and shown again, then each page a link opens: read, then drawn)
     const tabs = TABS;
+    let serial = 0;
+    const fresh = () => [{ ...decls[0]!, label: `${decls[0]!.label} ${++serial}` }, ...decls.slice(1)];
     const switches: string[] = [];
     let switchMost = 0;
     const least = new Map<string, number>();
     const keep = (what: string, ms: number) => least.set(what, Math.min(least.get(what) ?? Infinity, ms));
+    // (each tab first shown: declared again with a label changed, a new generation, so it is read and laid out anew;
+    //  then shown again, laid out as before)
+    const firsts = new Map<string, number>();
     for (let k = 0; k <= SAMPLES; k++) {   // (k 0: the warm-up, not kept)
       for (const [i, tab] of tabs.entries()) {
         await showTab(game, (i + 1) % tabs.length);   // (away, then to it)
-        const from = game.scriptTime.frames.length;
+        game.menu.declare(fresh());
+        await game.frames(2);
+        const reads = game.menu.reads.decls;
+        let from = game.scriptTime.frames.length;
+        await showTab(game, i);
+        await game.frames(2);
+        assert.ok(tab.key === "mods" || game.menu.reads.decls > reads, `${tab.key}: read anew`);
+        if (k > 0)
+          firsts.set(tab.key, Math.min(firsts.get(tab.key) ?? Infinity, mostSince(game, from)));
+        await showTab(game, (i + 1) % tabs.length);
+        from = game.scriptTime.frames.length;
         await showTab(game, i);
         await game.frames(2);
         if (k > 0)
@@ -618,14 +635,17 @@ export default {
       switches.push(`${what} ${ms.toFixed(2)}`);
       switchMost = Math.max(switchMost, ms);
     }
+    const firstMost = Math.max(0, ...firsts.values());
     const cpuScale = game.cpuScale;   // (measured now, beside the samples: one value for every ceiling)
     // (in the test's log, for the job's: the numbers whatever the outcome, and the scale the ceilings are multiplied by)
     log.info(`menu cost: start ${boot.toFixed(2)} ms at least of ${SAMPLES} (${opens.map((o) => o.toFixed(2)).join(", ")}) (ceiling ${START_MS}); steady ${steady.toFixed(2)} ms (median of ${STEADY_FRAMES}) (ceiling ${STEADY_MS}); idle ${idle.toFixed(3)} ms (ceiling ${IDLE_MS}); switched to: ${switches.join(", ")} `
-      + `ms (ceiling ${SWITCH_MS}); each ceiling x${cpuScale.toFixed(2)} (cpuScale)`);
+      + `ms (ceiling ${SWITCH_MS}); first shown: ${[...firsts].map(([w, ms]) => `${w} ${ms.toFixed(2)}`).join(", ")} ms `
+      + `(ceiling ${FIRST_MS}); each ceiling x${cpuScale.toFixed(2)} (cpuScale)`);
     // (the start: the declarations' read and the first flush, which the game gives a start's longer budget)
     assert.ok(boot < START_MS * cpuScale, `the start's script CPU ${boot.toFixed(2)} ms, under ${(START_MS * cpuScale).toFixed(2)} ms`);
     assert.ok(steady < STEADY_MS * cpuScale, `a steady frame's script CPU ${steady.toFixed(2)} ms, under ${(STEADY_MS * cpuScale).toFixed(2)} ms`);
     assert.ok(idle < IDLE_MS * cpuScale, `an idle frame's script CPU ${idle.toFixed(3)} ms, under ${(IDLE_MS * cpuScale).toFixed(2)} ms`);
+    assert.ok(firstMost < FIRST_MS * cpuScale, `a tab's first showing's script CPU ${firstMost.toFixed(2)} ms, under ${(FIRST_MS * cpuScale).toFixed(2)} ms`);
     assert.ok(switchMost < SWITCH_MS * cpuScale, `a switch's script CPU ${switchMost.toFixed(2)} ms, under ${(SWITCH_MS * cpuScale).toFixed(2)} ms`);
   },
 
@@ -1033,6 +1053,51 @@ export default {
     game.ui.change(game.ui.find({ kind: "Slider" }, { within: { ...w.node, mod: w.mod } }), 7);
     await game.frames(2);
     assert.deepEqual(game.menu.asked, ["set sharpness 7"]);
+  },
+
+  "a page switched to again reads no declarations until they change": async (game: Game,
+    assert: Assert) => {
+    const decls = [
+      { page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
+      { page: "graphics", kind: "toggle", key: "vsync", label: "VSync", opens: "" },
+      { page: "", kind: "tab", key: "audio", label: "Audio", opens: "" },
+      { page: "audio", kind: "toggle", key: "mute_in_background", label: "Mute in background", opens: "" },
+    ];
+    await started(game, decls);
+    const switchTo = async (key: string) => {
+      const before = game.menu.reads;
+      game.ui.change(game.ui.find({ kind: "Tabs" }), TABS.findIndex((t) => t.key === key));
+      await drawn(game);
+      const after = game.menu.reads;
+      return { decls: after.decls - before.decls, rows: after.rows - before.rows };
+    };
+    const first = await switchTo("audio");
+    assert.equal(first.decls, 1, "the Audio tab's declarations read when it is first shown");
+    assert.ok(drawnKeys(game).includes("mute_in_background"), "the Audio tab drawn");
+    await switchTo("graphics");
+    // (shown again, frame by frame: its rows read in a frame before the one that first draws it)
+    const before = game.menu.reads;
+    game.ui.change(game.ui.find({ kind: "Tabs" }), TABS.findIndex((t) => t.key === "audio"));
+    let rowsAtFirstDraw = -1, rowsBeforeIt = -1;
+    for (let f = 0; f < 10 && rowsAtFirstDraw < 0; f++) {
+      const readBefore = game.menu.reads.rows - before.rows;
+      await game.frames(1);
+      if (drawnKeys(game).includes("mute_in_background")) {
+        rowsBeforeIt = readBefore;
+        rowsAtFirstDraw = game.menu.reads.rows - before.rows - readBefore;
+      }
+    }
+    assert.ok(rowsAtFirstDraw >= 0, "the Audio tab drawn again");
+    assert.ok(rowsBeforeIt > 0, "its rows read in a frame before its drawing frame");
+    assert.equal(rowsAtFirstDraw, 0, "none read in the frame that draws it");
+    await drawn(game);
+    assert.equal(game.menu.reads.decls - before.decls, 0, "shown again: its declarations as laid out before");
+    // (the declarations changed: their generation moved on, the page read and laid out again)
+    game.menu.declare([...decls, { page: "audio", kind: "toggle", key: "audio_output", label: "Audio output", opens: "" }]);
+    await switchTo("graphics");
+    const changed = await switchTo("audio");
+    assert.equal(changed.decls, 1, "a new generation: read again");
+    assert.ok(drawnKeys(game).includes("audio_output"), "the new row drawn");
   },
 
   "nothing is read while the menu is closed": async (game: Game, assert: Assert) => {

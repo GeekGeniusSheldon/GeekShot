@@ -10,7 +10,7 @@
 // TSX, compiled by the game as it loads it.
 
 import { Box, Choice, Keybind, Scroll, Slider, Slot, Tabs, Text, TextInput, Window, memo, mount, styles, useHost,
-  useMemo, useReducer, useRef } from "longshot/ui";
+  useReducer, useRef } from "longshot/ui";
 import type { Mounted, StyleRef, UiNode } from "longshot/ui";
 import type { Event } from "longshot";
 import { Button, Column, Field, Progress, Row, Section, Toggle } from "longshot/ui/kit";
@@ -84,10 +84,24 @@ function shownPage(view: View): string {
   return view.page?.id ?? TABS[Math.min(view.tab, TABS.length - 1)]?.key ?? "";
 }
 
-/** A page's declarations (the rows whose place is that page), laid out with the menu's tabs and pages. */
-function declsOf(page: string): SettingsHostDecl[] {
-  const got = host.decls([], [page]).decls;
-  return laidOut(got, (english) => t(english), page);
+/** The pages' declarations laid out, by page, as read at `laidGeneration`: a page switched to again reads nothing until
+ *  the declarations' generation moves on (a mod started or stopped, the menu's language changed). */
+const laidPages = new Map<string, SettingsHostDecl[]>();
+let laidGeneration = -1;
+
+/** A page's declarations (the rows whose place is that page), laid out with the menu's tabs and pages: read once a
+ *  generation. */
+function declsOf(page: string, generation: number): { decls: SettingsHostDecl[]; kept: boolean } {
+  if (generation !== laidGeneration) {
+    laidPages.clear();
+    laidGeneration = generation;
+  }
+  const had = laidPages.get(page);
+  if (had)
+    return { decls: had, kept: true };
+  const decls = laidOut(host.decls([], [page]).decls, (english) => t(english), page);
+  laidPages.set(page, decls);
+  return { decls, kept: false };
 }
 
 /** The menu's tabs and pages alone, while it is closed. */
@@ -128,7 +142,7 @@ function rowEvent(key: string): Event<void> {
   return e;
 }
 
-/** The page's rows last read: its keys (the list itself, useMemo's) and their rows; none while the menu is closed. */
+/** The page's rows last read: its keys (the list itself, the laid page's) and their rows; none while the menu is closed. */
 let lastRows: { keys: readonly string[] | null; rows: Rows } = { keys: null, rows: NO_ROWS };
 
 const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -528,13 +542,21 @@ function Menu() {
   const status = useHost(host.status, host.changed, [])!;
   const page = shownPage(view);
   const label = view.page?.label ?? "";
-  // (read only while the menu is open. A page switched to: its declarations read at the next frame, its rows at the one
-  //  after, a read a frame; the page before drawn whole until then, from what was read with it)
+  // (read only while the menu is open. A page switched to: its declarations (laid out once a generation: declsOf) read
+  //  at the next frame, and drawn from the one after; the page before drawn whole until then, from what was read with
+  //  it)
   // (useHost is undefined in the render its deps changed: what was read before is drawn until the next frame's read)
   const laidBefore = useRef({}), drawnBefore = useRef({});
-  const laid = kept(laidBefore.current, useHost(() => ({ page, label, decls: menuOpen ? declsOf(page) : TABS_ONLY }), [],
-    [page, label, generation, menuOpen]));
-  const keys = useMemo(() => (laid.page === MODS_TAB ? [] : pageKeys(laid.decls, laid.page)), [laid]);
+  const laid = kept(laidBefore.current, useHost(() => {
+    const got = menuOpen ? declsOf(page, generation) : { decls: TABS_ONLY, kept: true };
+    const keys = page === MODS_TAB || !menuOpen ? [] : pageKeys(got.decls, page);
+    // (a page laid out before: its rows read now, the frame before its drawing; one read and laid out now has its rows
+    //  read with its first drawing, the next frame, so no frame holds both reads)
+    if (menuOpen && got.kept)
+      rowsOf(keys);
+    return { page, label, decls: got.decls, keys };
+  }, [], [page, label, generation, menuOpen]));
+  const keys = laid.keys;
   const drawn = kept(drawnBefore.current, useHost(() => ({ ...laid, layout: menuOpen ? layoutOf(keys, rowsOf(keys)) : (closedRows(), "") }), host.rowsChanged,
     [laid, keys, menuOpen]));
   const { decls, layout } = drawn;

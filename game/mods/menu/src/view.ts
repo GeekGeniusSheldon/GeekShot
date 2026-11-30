@@ -17,14 +17,17 @@ const SHOWN_WITH: ReadonlyMap<string, string> = new Map([...TABS, ...PAGES].flat
 /** The rows a link shows with (SHOWN_WITH's): a page's layout changes with their value, not only with what is shown. */
 export const SHOWN_WITH_ROWS: ReadonlySet<string> = new Set(SHOWN_WITH.values());
 
+/** The flags of a declaration of the menu's own: none (one object for all of them). */
+const OWN_FLAGS: SettingsHostDecl["flags"] = Object.freeze({ restart: false, presetExempt: false, stopsAtEnds: false,
+  wraps: false, commitOnRelease: false, hints: false, game: false });
+const NONE: readonly never[] = Object.freeze([]);
+
 /** A declaration of the menu's own: a tab, a page, a heading, a link or a line, its label in the menu's language. */
 function own(kind: "tab" | "page" | "heading" | "link" | "line", key: string, page: string, section: string,
-  label: string, opens = "", help = "", at: { after?: string; before?: string; order?: number } = {}): SettingsHostDecl {
-  return { key, page, section, kind, label, help, lo: 0, hi: 0, step: 1, default: 0, choices: [], opens, verb: "",
-    confirm: "", unit: null, displayScale: null, mod: MENU_OWN, after: at.after ?? null, before: at.before ?? null,
-    order: at.order ?? 0, notPickable: [],
-    flags: { restart: false, presetExempt: false, stopsAtEnds: false, wraps: false, commitOnRelease: false,
-      hints: false, game: false } };
+  label: string, opens = "", help = "", at?: { after?: string; before?: string; order?: number }): SettingsHostDecl {
+  return { key, page, section, kind, label, help, lo: 0, hi: 0, step: 1, default: 0, choices: NONE, opens,
+    verb: "", confirm: "", unit: null, displayScale: null, mod: MENU_OWN, after: at?.after ?? null,
+    before: at?.before ?? null, order: at?.order ?? 0, notPickable: NONE, flags: OWN_FLAGS };
 }
 
 /** The lines of one tab or page: its headings in the layout's order (a section each, after the page's untitled top),
@@ -53,19 +56,18 @@ function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], tr: (engl
   onPage.forEach((d, i) => last.set(d.key, i));
   lines.push(...onPage.filter((d, i) => d.mod !== MENU_OWN && last.get(d.key) === i));
   const byKey = new Map(lines.map((d) => [d.key, d]));
-  // (the anchor a line keeps: one on the page that does not lead back to it)
+  // (the anchor a line keeps: one on the page that does not lead back to it; a walk longer than the page's lines is
+  //  in a loop that does not take the line in, and keeps it)
   const anchorOf = (d: SettingsHostDecl): string | null => {
     const a = d.after ?? d.before;
     if (!a || !byKey.has(a))
       return null;
-    const seen = new Set<string>();
-    for (let k: string | null = a; k && !seen.has(k); ) {
+    let k: string | null | undefined = a;
+    for (let steps = 0; k && steps <= lines.length; steps++) {
       if (k === d.key)
         return null;
-      seen.add(k);
       const n: SettingsHostDecl | undefined = byKey.get(k);
-      const next: string | null | undefined = n ? (n.after ?? n.before) : null;
-      k = next && byKey.has(next) ? next : null;
+      k = n ? (n.after ?? n.before) : null;
     }
     return a;
   };
