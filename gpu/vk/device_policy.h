@@ -524,8 +524,9 @@ struct DevicePolicy {
     // Guest memory tried as dma-bufs: off Windows, and not on NVIDIA's own driver, which refuses the mapping for every
     // pool. RX_VK_NO_DMABUF turns it off. Site (vk_memory.cpp import_dma_buf), step 4
     bool dma_buf_imports = false;
-    // Where VK_NV_device_diagnostic_checkpoints is listed (NVIDIA): a marker before each draw, without which the device
-    // was lost every run; the race they hide is not found. RX_VK_CHECKPOINTS=0. Site (create_device), step 5
+    // Where VK_NV_device_diagnostic_checkpoints is listed (NVIDIA; the markers are off unless RX_VK_CHECKPOINTS asks):
+    // a marker before each draw once kept the device from being lost on NVIDIA Windows; the race they hide is not found.
+    // Site (create_device), step 5
     bool nv_checkpoints = false;
     // Retired imports: 1 given back at once; 2 after a wait, on Windows with AMD's and Intel's drivers, which lost the
     // device right after give-backs (issues 17, 309, 571); 0 kept is only by the switch (retired_give_back.h Mode).

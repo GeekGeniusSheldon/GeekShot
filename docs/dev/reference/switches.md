@@ -217,7 +217,7 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | Switch | What it does |
 |---|---|
 | `RX_VK_VALIDATION=1` | The Khronos validation layer |
-| `RX_VK_CHECKPOINTS=0` | No NVIDIA draw checkpoints (on by default: after a lost device they name the draw) |
+| `RX_VK_CHECKPOINTS=1` | A marker before each draw and dispatch (NVIDIA's diagnostic checkpoints; AMD buffer markers where NV's are missing): after a lost device they name the draw. Off by default, since each costs recording time; `ext` enables the NVIDIA extension without the markers |
 | `RX_VK_FAULT_INFO=1` | At a device loss, also query the driver's fault info |
 | `RX_VK_GPU_HANG_SEC=<s>` | GPU work that finishes nothing for this long (30) is a hang that ends the game; `0` only logs |
 | `RX_VK_HANG_DUMP=<file>` | Every thread's stack to the file once no frame was shown for `RX_VK_HANG_SEC` seconds |

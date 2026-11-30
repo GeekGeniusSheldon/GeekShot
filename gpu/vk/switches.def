@@ -351,7 +351,7 @@ SW(RX_VK_CAP_FREE_ASYNC, kill, bool, "on: a capture buffer past the spares is de
 SW(RX_VK_CAP_MIN_MB, tune, int, "2 MB", "The smallest capture buffer size class in MB; 16 is the old behaviour.")
 SW(RX_VK_CAP_SPARE_MB, hw, int, "32 MB of spare capture buffers on cards allowing 6.5 GB or less; no byte limit elsewhere", "Sets how many MB of spare capture buffers are kept for reuse; 0 means no limit, as before.")
 SW(RX_VK_CASCADE_BIAS, tune, string, "0,0: nothing added", "Adds a depth bias <units>,<slope> to the sun's shadow cascades.")
-SW(RX_VK_CHECKPOINTS, kill, enum, "on: NVIDIA diagnostic checkpoints before each draw where the driver has the extension", "0 turns off draw checkpoints; ext enables the extension only; 1 also uses AMD buffer markers where NV's are missing.")
+SW(RX_VK_CHECKPOINTS, diag, enum, "off: no marker before each draw", "1 writes a marker before each draw and dispatch, NVIDIA's diagnostic checkpoints (AMD buffer markers where NV's are missing), so a lost device names the draw; ext enables the NVIDIA extension only; 0 off.")
 SW(RX_VK_CHECK_BANKS, diag, bool, "off: no check", "Compares each constant-bank fill against the per-word path and logs up to 20 mismatches.")
 SW(RX_VK_CLEAR_CPU_MAX, tune, int, "256 bytes", "Largest buffer clear also applied on the CPU in stream order; 0 leaves every clear to the GPU.")
 SW(RX_VK_COMMIT_RESERVE_MB, tune, int, "2560 MB (Windows commit rule); Linux pressure uses linux_pressure.h's own default", "Sets how many MB of commit (or swap, on Linux) the textures leave free for the rest of the system; 0 turns the rule off.")
