@@ -67,9 +67,8 @@ pub const CLOSEST: u32 = 1 << 0;
 /// What this build provides (`game_nav_features`): [`CLOSEST`], or nothing.
 #[must_use]
 pub fn features() -> u32 {
-    let has = Location::nav_closest.func().is_some()
-        && Location::nav_manager.addr() != 0
-        && SiteId::by_name(SITE).is_some();
+    let has =
+        Location::nav_closest.func().is_some() && Location::nav_manager.addr() != 0 && SiteId::by_name(SITE).is_some();
     if has { CLOSEST } else { 0 }
 }
 
@@ -400,7 +399,8 @@ mod tests {
             let req = fake::read(a[1], layout::REQ_SIZE as usize);
             log.borrow_mut().push(req.clone());
             let f = |o: u64| f32::from_le_bytes(req[o as usize..o as usize + 4].try_into().unwrap());
-            let (x, y, z, r) = (f(layout::REQ_POS), f(layout::REQ_POS + 4), f(layout::REQ_POS + 8), f(layout::REQ_RADIUS));
+            let (x, y, z, r) =
+                (f(layout::REQ_POS), f(layout::REQ_POS + 4), f(layout::REQ_POS + 8), f(layout::REQ_RADIUS));
             if r < 1.5 {
                 return CallResult::default();
             }
