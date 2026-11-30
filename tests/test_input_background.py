@@ -66,7 +66,10 @@ def main():
         raise SystemExit("behind another window the keyboard or mouse would reach the game")
     if "t.option = " in replay:   # (#2434 f, MKWVK 75: the host reads the game's snapshot, below)
         raise SystemExit("vk_replay.cpp: the renderer still answers settings by number (t.option)")
-    if "HOS_SETTING(controller_in_background, 4, 0)" not in read:
+    # (read_input reads it through PADS_IN_BACKGROUND_SETTING: Controller in background, off while Pause in background is on)
+    reads = "HOS_SETTING(controller_in_background, 4, 0)" in read or (
+        "PADS_IN_BACKGROUND_SETTING" in read and "HOS_SETTING(controller_in_background, 4, 0)" in hid)
+    if not reads:
         raise SystemExit("read_input does not read Controller in background from the game's settings (#2434)")
     decl = setting("controller_in_background")
     if not decl or decl.get("type") != "toggle" or "host" not in decl.get("abi", []) or decl.get("default", False):
@@ -83,9 +86,13 @@ def main():
     constants += block(api, "enum { HOS_OPT_HOLD_TOGGLE") + ";\n"
     constants += block(api, "enum { HOS_OPT_SPRINT_TOGGLE") + ";\n"   # (Sprint's Toggle: the fixture's rx_option says off)
     constants += block(api, "enum { HOS_OPT_KEYBOARD") + ";\n"
+    constants += block(api, "enum { HOS_OPT_PAUSE_BACKGROUND") + ";\n"   # (Pause in background turns it off)
     constants += "static volatile long pad_count_now;\n"
     constants += block(api, "enum { HOS_BIND_PAD") + ";\n"   # (the live input's !bind)
     constants += "int rx_option(int id, int otherwise);\n" + HOS_SETTING_C   # (the game's settings, by the rows' numbers)
+    # (Controller in background as read_input reads it: host/nn_hid.c's macro, as written there)
+    at = hid.index("#define PADS_IN_BACKGROUND_SETTING")
+    constants += hid[at:hid.index(")\n", hid.index("pause_in_background", at)) + 2]
     for name in ("STATE_SIZE", "NPAD_NO1", "ATTR_CONNECTED"):
         matches = re.findall(r"^#define " + name + r"\s+[^\n]+", hid, re.M)
         assert len(matches) == 1, name

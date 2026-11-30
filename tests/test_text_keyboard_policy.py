@@ -44,6 +44,8 @@ void hos_display_text_area(void) {}
 void hos_display_clipboard(void) {}
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-function"
+#pragma clang diagnostic ignored "-Wunknown-warning-option"
+#pragma clang diagnostic ignored "-Wunused-but-set-global"
 """ + policy + "\nint hos_keyboard_counts(int key) { return keyboard_counts(key); }\n" + queue)
     win = (ROOT / "host/display.c").read_text()
     source += r'''

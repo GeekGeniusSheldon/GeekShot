@@ -61,7 +61,7 @@ FIXTURE = r'''#include <algorithm>
 typedef uint32_t VkFlags;
 enum VkImageType { VK_IMAGE_TYPE_2D = 1, VK_IMAGE_TYPE_3D = 2 };
 enum VkFormat { VK_FORMAT_D16_UNORM = 124 };
-enum VkImageLayout { VK_IMAGE_LAYOUT_GENERAL = 1 };
+enum VkImageLayout { VK_IMAGE_LAYOUT_GENERAL = 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 7 };
 enum : VkFlags { VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_ASPECT_DEPTH_BIT = 2, VK_IMAGE_ASPECT_STENCIL_BIT = 4 };
 #define VK_REMAINING_MIP_LEVELS (~0U)
 #define VK_REMAINING_ARRAY_LAYERS (~0U)
@@ -91,6 +91,10 @@ static bool memory_has_shadow(uint64_t, uint64_t) { return false; }
 static void texture_resident_flush(Texture*) {}
 static void helper_thread_start() {}   /* (a helper's start: on Linux, its thread's own nice value) */
 static VkCommandBuffer upload_cmd() { return nullptr; }
+struct Texture;
+struct UploadLayoutGuard {   /* (vk_texture.cpp: the clear's layout around it, no layouts here) */
+    UploadLayoutGuard(VkCommandBuffer, Texture*, VkImageLayout, bool) {}
+};
 static void checkpoint_mark(VkCommandBuffer, uint64_t, char) {}
 static void logf(const char* fmt, ...) {
     va_list ap;

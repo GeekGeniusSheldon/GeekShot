@@ -64,6 +64,9 @@ void hos_log(const char *format, ...) {
 void hos_log_flush(void) { flush_calls++; }
 void hos_crash_clean_end(void) { CHECK("clean-end mark precedes exit", exit_calls == 0); }
 
+/* (host/display.c's window icons and DPI: none here) */
+#define window_dpi(w) ((void)(w), 96u)
+#define set_window_icons(w, dpi) ((void)(w), (void)(dpi))
 /* ACTUAL_DISPLAY_STARTUP */
 
 static void run_startup(void (*start)(void)) {

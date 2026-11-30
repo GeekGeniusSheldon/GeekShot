@@ -119,7 +119,7 @@ bool disk_listing = true;
 bool disk_on = true;
 bool disk_zstd = false;
 // (the shader store, as vk_progcache.cpp has it: off here, the stages' code read from the file)
-spirv_pack::Store store;
+spirv_pack::Store* store = new spirv_pack::Store;   // (as vk_progcache.cpp holds it)
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
