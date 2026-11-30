@@ -20,6 +20,7 @@
 #include "common/common_types.h"
 #include "common/div_ceil.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/backend/spirv/guest_page_fast32.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
@@ -1126,6 +1127,10 @@ constexpr unsigned long long kGuestPagesBytes2 = 16ull << 30;
 // virtual page, written where a storage buffer there is bound (vk_memory.cpp memory_table_cover))
 constexpr unsigned long long kGuestPagesBase3 = 0x10000000000ull;
 constexpr unsigned long long kGuestPagesBytes3 = 4ull << 30;
+static_assert(kGuestPageWindows[0].base == kGuestPagesBase && kGuestPageWindows[0].bytes == kGuestPagesBytes &&
+                  kGuestPageWindows[1].base == kGuestPagesBase2 && kGuestPageWindows[1].bytes == kGuestPagesBytes2 &&
+                  kGuestPageWindows[2].base == kGuestPagesBase3 && kGuestPageWindows[2].bytes == kGuestPagesBytes3,
+              "guest_page_fast32.h's windows are these");
 
 void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
     if (!info.uses_global_memory || !profile.support_int64) {
@@ -1215,21 +1220,55 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id page_index{OpSelect(U64, in_a, OpShiftRightLogical(U64, offset_a, Const(12U)), OpSelect(U64, in_b, page_b, page_c))};
         return std::pair{OpLogicalOr(U1, in_a, OpLogicalOr(U1, in_b, in_c)), page_index};
     };
+    // (longshot, guest_page_fast32.h; RX_VK_GP_FAST32, from #2515's) the same lookup in 32-bit words: whether addr is in a window,
+    // its entry's byte in the table (entries < 2^23, so 8 bytes each fit in 32 bits) and its byte in the page. Exactly
+    // fast32_lookup's operations; GCN has no 64-bit add or compare, and its 64-bit shift is a slow one
+    static const bool fast32{!getenv("RX_VK_GP_FAST32") || atoi(getenv("RX_VK_GP_FAST32")) != 0};
+    struct Lookup32 {
+        Id in_window, slot_bytes, offset;
+    };
+    const auto table_window32 = [&](Id addr) {
+        const Id words{OpBitcast(U32[2], addr)};
+        const Id lo{OpCompositeExtract(U32[1], words, 0U)};
+        const Id hi{OpCompositeExtract(U32[1], words, 1U)};
+        const auto& w{kGuestPageWindows32};
+        const auto in = [&](int i) { return OpIEqual(U1, OpBitwiseAnd(U32[1], hi, Const(w[i].mask)), Const(w[i].base_hi)); };
+        const Id in_a{in(0)};
+        const Id in_b{in(1)};
+        const Id in_c{in(2)};
+        const Id delta{OpSelect(U32[1], in_a, Const(w[0].delta), OpSelect(U32[1], in_b, Const(w[1].delta), Const(w[2].delta)))};
+        const Id index{OpBitwiseOr(U32[1], OpShiftLeftLogical(U32[1], OpIAdd(U32[1], hi, delta), Const(20U)),
+                                   OpShiftRightLogical(U32[1], lo, Const(12U)))};
+        return Lookup32{OpLogicalOr(U1, in_a, OpLogicalOr(U1, in_b, in_c)), OpShiftLeftLogical(U32[1], index, Const(3U)),
+                        OpBitwiseAnd(U32[1], lo, Const(0xfffU))};
+    };
     const auto guest_lookup = [&](Id addr, u32 size, auto&& hit) {
         if (!follow_pointers || gp_level < 2) return;
         const Id table{wants_guest_pages && rescaling_push_constants.value != 0
                            ? OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
                                                        Const(guest_pages_member_index)))
                            : Constant(U64, u64{0})};   // (pushed: the table's device address, 0 for none)
-        const auto [in_window, page_index] = table_window(addr);
-        const Id fits{OpULessThanEqual(U1, OpBitwiseAnd(U64, addr, Constant(U64, u64{0xfff})), Constant(U64, u64{0x1000 - size}))};
+        Id in_window, fits, slot_offset, page_offset;
+        if (fast32) {
+            const Lookup32 l{table_window32(addr)};
+            in_window = l.in_window;
+            fits = OpULessThanEqual(U1, l.offset, Const(0x1000U - size));
+            slot_offset = OpUConvert(U64, l.slot_bytes);
+            page_offset = OpUConvert(U64, l.offset);
+        } else {
+            const auto [in, page_index] = table_window(addr);
+            in_window = in;
+            fits = OpULessThanEqual(U1, OpBitwiseAnd(U64, addr, Constant(U64, u64{0xfff})), Constant(U64, u64{0x1000 - size}));
+            slot_offset = OpShiftLeftLogical(U64, page_index, Const(3U));
+            page_offset = OpBitwiseAnd(U64, addr, Constant(U64, u64{0xfff}));
+        }
         const Id inside{OpLogicalAnd(U1, OpLogicalAnd(U1, in_window, OpINotEqual(U1, table, Constant(U64, u64{0}))), fits)};
         const Id then_label{OpLabel()};
         const Id else_label{OpLabel()};
         OpSelectionMerge(else_label, spv::SelectionControlMask::MaskNone);
         OpBranchConditional(inside, then_label, else_label);
         AddLabel(then_label);
-        const Id slot{OpIAdd(U64, table, OpShiftLeftLogical(U64, page_index, Const(3U)))};
+        const Id slot{OpIAdd(U64, table, slot_offset)};
         const Id page{psb_load(U64, slot, 8U)};
         const Id mapped{OpINotEqual(U1, page, Constant(U64, u64{0}))};   // (before the merge: it must stand right before its branch)
         const Id hit_label{OpLabel()};
@@ -1237,7 +1276,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         OpSelectionMerge(miss_label, spv::SelectionControlMask::MaskNone);
         OpBranchConditional(mapped, hit_label, miss_label);
         AddLabel(hit_label);
-        hit(OpIAdd(U64, page, OpBitwiseAnd(U64, addr, Constant(U64, u64{0xfff}))));
+        hit(OpIAdd(U64, page, page_offset));
         AddLabel(miss_label);
         OpBranch(else_label);
         AddLabel(else_label);
@@ -1499,6 +1538,15 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id table{OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
                                                  Const(guest_pages_member_index)))};
         const Id u64_zero{Constant(U64, u64{0})};
+        if (fast32) {   // (the same words: the 32-bit lookup, the entry's byte 0 outside the windows, so the table's first word)
+            const Lookup32 l{table_window32(addr)};
+            const Id inside{OpLogicalAnd(U1, l.in_window, OpINotEqual(U1, table, u64_zero))};
+            const Id slot{OpIAdd(U64, table, OpUConvert(U64, OpSelect(U32[1], inside, l.slot_bytes, zero)))};
+            const Id page{psb_load(U64, slot, 8U)};
+            const Id mapped{OpLogicalAnd(U1, inside, OpINotEqual(U1, page, u64_zero))};
+            const Id target{OpSelect(U64, mapped, OpIAdd(U64, page, OpUConvert(U64, l.offset)), table)};
+            return OpSelect(type, mapped, psb_load(type, target, 4U), ConstantNull(type));
+        }
         const auto [in_window, page_index] = table_window(addr);
         const Id inside{OpLogicalAnd(U1, in_window, OpINotEqual(U1, table, u64_zero))};
         // (outside the table's windows the table's own first word is read, and the answer is 0 all the same)
