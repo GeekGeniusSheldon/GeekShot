@@ -18,7 +18,7 @@ namespaces = ["longshot", "log", "game", "game.flags", "player", "storage", "sto
               "storage.save", "storage.save.flags", "storage.saves", "items", "settings", "permissions", "dev", "i18n", "time", "input", "input.pad",
               "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles", "actors",
-              "world", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks", "content", "content.read", "audio",
+              "world", "nav", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks", "content", "content.read", "audio",
               "files", "settingsHost", "modsHost", "stats"]
 
 # ---- modules: what a script imports ----
@@ -125,6 +125,10 @@ their behaviour's questions."""
 [[module]]
 name = "longshot/world"
 doc = "The game's world (spec 9): a ray against its own collision, answered after the game's next physics step. Preview: no game build answers it yet (`has(\"world.ray\")`)."
+
+[[module]]
+name = "longshot/nav"
+doc = "The game's navmesh, where its characters walk: the closest point on it to a position, answered after the game's next navmesh update (docs/modding/nav.md)."
 
 [[module]]
 name = "longshot/gfx"

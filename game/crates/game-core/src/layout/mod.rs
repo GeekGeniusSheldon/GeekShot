@@ -15,6 +15,7 @@ pub mod flags;
 pub mod heart_protection;
 pub mod items;
 pub mod menus;
+pub mod nav;
 pub mod output;
 pub mod pad;
 pub mod pause;

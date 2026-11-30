@@ -183,6 +183,12 @@ locations! {
     /// A placement's respawn flag set.
     spawn_respawnSet = "spawn.respawnSet",
 
+    // ---- the mods' navmesh queries (crate::nav) ----
+    /// The closest point on the navmesh to a position.
+    nav_closest = "nav.closest",
+    /// The variable holding the navmesh manager.
+    nav_manager = "nav.manager",
+
     // ---- the mods' rays (crate::rays) ----
     /// The ray query's execute.
     rays_execute = "rays.execute",

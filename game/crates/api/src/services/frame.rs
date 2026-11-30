@@ -98,6 +98,7 @@ impl Services {
         self.rules_step(main);
         crate::title_skip::step(&mut game_core::call::OwnThread);
         self.world_step(main);
+        self.nav_step(main);
         self.audio_place(main);
         self.gfx_step(main);
         self.programs_step();
@@ -203,6 +204,9 @@ impl ApiServices for Services {
         self
     }
     fn world(&self) -> &dyn bindings::WorldApi {
+        self
+    }
+    fn nav(&self) -> &dyn bindings::NavApi {
         self
     }
     fn gfx(&self) -> &dyn bindings::GfxApi {

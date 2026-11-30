@@ -1303,6 +1303,24 @@ fields = [
   { name = "ignore", type = "string", doc = "An actor's key (`ActorInfo.key`): the ray passes through its bodies, as through the actor it is cast from. A key of no listed actor passes through nothing." },
 ]
 
+[[record]]
+name = "NavPoint"
+since = "0.1"
+doc = "A point on the game's navmesh (`nav.closest`). Frozen."
+fields = [
+  { name = "position", type = "Vec3", doc = "The point, in metres: on the navmesh's surface." },
+  { name = "distance", type = "number", doc = "Metres from the position asked about to the point." },
+]
+
+[[record]]
+name = "NavOptions"
+since = "0.1"
+options = true
+doc = "How a navmesh query looks (`nav.closest`)."
+fields = [
+  { name = "radius", type = "number", doc = "How far from the position to look, in metres, along the ground and up and down alike: more than 0, at most 50; left out, 2." },
+]
+
 # ---- handles a call gives that the mod releases (the grammar: the handles above) ----
 
 [[handle]]

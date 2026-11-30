@@ -2240,6 +2240,23 @@ signature = "aa1303e0 aa1503e1 aa1603e2 94000000/fc000000 91022280 94000000/fc00
 builds.e0f3ccfa = { fn = "f_838d0080", offset = 0xa4 }
 
 [[site]]
+name = "nav.updated"
+doc = "The navmesh manager's update job has ended: its navmesh world stepped, its locks released (its return)"
+at = "return"
+shape = "event"
+thread = "worker"
+args = []
+# e0f3ccfa: f_80781b00 is the navmesh manager's update (x0 the manager, [0x84eaedb0]'s; run as a job, f_80781ae0's
+# delegate): it takes the manager's reader/writer lock (+0x98, its state +0xc0) exclusively, steps the navmesh world
+# (hkaiWorld::step, through f_81f2e278), releases it, and takes and releases its other lock (+0xc8). Its one return comes
+# after every release: the mods' navmesh queries (game_core::nav) are made there, on the update's own thread, so the
+# main thread never waits on the lock (docs/dev/reference/nav.md). The signature is the step's call: ldr s0, [x20];
+# ldr x0, [x19]; bl *; ldr x0, [x19, #0x10].
+signature_offset = 0x104
+signature = "bd400280 f9400260 94000000/fc000000 f9400a60"
+builds.e0f3ccfa = { fn = "f_80781b00" }
+
+[[site]]
 name = "items.pouchAdd"
 doc = "An item is about to be added to the pouch: x1 its name's string, w3 the count, w4 the game's reason"
 shape = "event"
@@ -3011,6 +3028,13 @@ builds.e0f3ccfa = { fn = "f_811269f0" }
 [[location]]
 name = "shapes.boxFree"
 builds.e0f3ccfa = { fn = "f_8271b1c0" }
+# the mods' navmesh queries (game_core::nav)
+[[location]]
+name = "nav.closest"             # (x0 the navmesh manager, x1 the request, x2 the point out (float[3]), x3 0: w0 found; takes the manager's lock shared)
+builds.e0f3ccfa = { fn = "f_80542dc0" }
+[[location]]
+name = "nav.manager"             # (the variable holding the navmesh manager; 0 while it has none)
+builds.e0f3ccfa = { data = 0x84eaedb0 }
 # the answered queries (game_core::queries)
 [[location]]
 name = "queries.dead"

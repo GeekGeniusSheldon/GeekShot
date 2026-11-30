@@ -63,6 +63,7 @@ pub mod longshot;
 pub mod memory;
 pub mod menu_flow;
 pub mod models;
+pub mod nav;
 pub mod mods_host;
 pub mod native;
 pub mod net;
@@ -153,6 +154,7 @@ pub struct Services {
     rules: RefCell<rules::RulesService>,
     actors: RefCell<actors::ActorsService>,
     world: RefCell<world::WorldService>,
+    nav: RefCell<nav::NavService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     mods_host: RefCell<mods_host::ModsHostService>,
     memory: RefCell<memory::MemoryService>,
@@ -233,6 +235,7 @@ impl Services {
             rules: RefCell::default(),
             actors: RefCell::default(),
             world: RefCell::default(),
+            nav: RefCell::default(),
             settings_host: RefCell::default(),
             mods_host: RefCell::default(),
             memory: RefCell::default(),
@@ -384,6 +387,7 @@ impl Services {
         self.items_gone(id);
         self.actors_gone(id);
         self.world_gone(main, id);
+        self.nav_gone(main, id);
         self.reshade_split_drop(id);
         self.memory_gone(id);
         self.hooks_gone(id);

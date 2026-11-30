@@ -51,6 +51,7 @@ import, it cannot reach.
 | `longshot/audio` | The mod's own sounds, played as they are or placed in the world | [Audio](audio.md) |
 | `longshot/files` | The mod's own files, read-only: text, bytes, JSON, and the list of them; a JSON file is a module too (`with { type: "json" }`) | [A mod's own files](data-files.md) |
 | `longshot/world` | The maps Link can be taken to (`destinations()`, `travel()`), the world's state by name (`states()`, `state()`, `setState()`), and rays against the game's own collision (`ray()`, `rayAll()`: what each hits by kind, and which actor), answered a frame later | [Writes](writes.md#the-worlds-state), [Reference](reference.md#longshotworld) |
+| `longshot/nav` | The game's navmesh, where its characters can walk: the closest point on it (`closest()`), answered a frame later | [The navmesh](nav.md) |
 | `longshot/memory`, `longshot/romfs`, `longshot/hooks` | The unsafe tier: the game's memory by address, its files, and a mod's own hook sites | [Unsafe mods](unsafe.md) |
 | `longshot/ipc` | Another program's local socket or named pipe, ones `mod.toml` declares (system mods only for now: the Discord status) | [Local IPC](ipc.md) |
 

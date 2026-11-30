@@ -58,6 +58,7 @@ How to do one thing, each starting with an example:
 - [A mod's own files](data-files.md): JSON modules (`import t from "./t.json" with { type: "json" }`) and
   `longshot/files`, its data read as text, bytes or JSON.
 - [World drawing](world.md): lines, boxes, rings and billboards inside the 3D scene.
+- [The navmesh](nav.md): the closest point a character could stand, from the game's own navmesh.
 - [Screen effects](gfx.md): a GLSL shader over the picture.
 - [Mods working together](mods-together.md): libraries, events between mods, registries and claims.
 - [The network](net.md) and [workers](workers.md).

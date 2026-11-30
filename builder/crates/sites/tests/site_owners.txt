@@ -192,6 +192,7 @@ text.opened	core
 text.set	core
 physics.stepped	core
 physics.steppedOther	core
+nav.updated	core
 items.pouchAdd	core
 items.pouchAdded	core
 save.load	core

@@ -188,6 +188,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.provideStat" => player_has(game_core::player::field::PIECES),
         "player.setAge" | "world" | "world.destinations" | "world.travel" | "world.states" | "world.state"
         | "world.setState" => true,
+        // (the closest-point call, the manager's variable and the update's site found in this build: game_core::nav)
+        "nav" | "nav.closest" => game_core::nav::features() & game_core::nav::CLOSEST != 0,
         // (the query, its filter and both step sites found in this build: game_core::rays)
         "world.ray" => game_core::rays::features() & game_core::rays::ON != 0,
         // (and the game's every-hit ray query: its constructor, its hit list's vtable and clear)
