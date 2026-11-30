@@ -165,6 +165,21 @@ static inline uint64_t oot_ocb_key(OotOcbLoad ld, void *ctx, uint64_t mgr, int c
     return h;
 }
 
+/* HOS_OCB_PRELOAD: 1 or "on" the game's preload of a neighbouring map (with the hold above); not set, empty or anything else:
+   no neighbour preloaded during play. The preload costs more during play than it saves at an entry: every map the game
+   reads, unpacks and writes during play is copied for the renderer, and its threads take the game's cores, while an entry
+   loads behind a fade */
+static inline int oot_ocb_preload_on(const char *value) {
+    return value && ((value[0] == '1' && !value[1]) || (value[0] == 'o' && value[1] == 'n' && !value[2]));
+}
+
+/* The update's unit with no neighbour preloaded: none (-1), so the update asks for no map and lets go of the ones asked for
+   before. A manager this file does not know (oot_ocb_layout) or a direct request in (+0x28): the game's own choice */
+static inline int oot_ocb_none(OotOcbLoad ld, void *ctx, uint64_t mgr, int chosen) {
+    if (!oot_ocb_layout(ld, ctx, mgr) || (ld(ctx, mgr + OCB_DIRECT, 1) & 1)) return chosen;
+    return -1;
+}
+
 /* One update of the manager mgr: the unit it goes on with. chosen: the update's own unit (0-15), any negative value none.
    A manager this file does not know (oot_ocb_layout), or a choice that is not an in-use unit: the game's own, counted in
    s->refused. The game's own value comes back as it came */

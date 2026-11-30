@@ -411,6 +411,29 @@ int main(void) {
             if (got != want[i]) printf("  (HOS_OCB_HOLD_MS=%s)\n", vals[i] ? vals[i] : "(unset)");
         }
     }
+    {   /* (HOS_OCB_PRELOAD: only 1 or on is the game's preload) */
+        CHECK(!oot_ocb_preload_on(0) && !oot_ocb_preload_on("") && !oot_ocb_preload_on("0") && !oot_ocb_preload_on("off"));
+        CHECK(oot_ocb_preload_on("1") && oot_ocb_preload_on("on"));
+        CHECK(!oot_ocb_preload_on("10") && !oot_ocb_preload_on("one"));
+    }
+    {   /* (no preload: the update's unit is none, so with the rest of the update the held map is let go and nothing loads;
+           a direct request in or a manager laid out otherwise: the game's choice) */
+        build(MGR), unit(0, A), unit(1, B), manager(4, A, "", 0);
+        put(slot(0) + OCB_SLOT_ASKED, 1, 1);
+        loads = cancels = 0;
+        for (int i = 0; i < 100; i++) {
+            const int c = i % 2 ? 1 : 0;   /* (the game's choice flickering between the two) */
+            const int u = oot_ocb_none(ld, 0, MGR, c);
+            CHECK(u == -1);
+            game_update(u);
+        }
+        CHECK(loads == 0 && cancels == 1 && !live());   /* (A, loaded before, let go once; nothing asked for after) */
+        manager(4, A, "", 1);
+        CHECK(oot_ocb_none(ld, 0, MGR, 1) == 1);   /* (a direct request in) */
+        manager(4, A, "", 0), put(MGR, 0, 8);
+        CHECK(oot_ocb_none(ld, 0, MGR, 1) == 1);   /* (another vtable: another build or class) */
+        CHECK(outside == 0);
+    }
     printf(fails ? "ocb_hold: %d FAILED\n" : "ocb_hold: all passed\n", fails);
     return fails != 0;
 }
