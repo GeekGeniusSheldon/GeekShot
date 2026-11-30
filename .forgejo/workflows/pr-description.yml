@@ -31,7 +31,7 @@ concurrency:
 jobs:
   description:
     name: Title and description
-    runs-on: quick  # (a quick job: the runner kept free for these takes it, or any runner with room)
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check out the scripts

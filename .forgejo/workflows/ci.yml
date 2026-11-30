@@ -48,7 +48,7 @@ jobs:
   # by hand runs everything. A job not needed shows as skipped, which Forgejo and forge.py count as passed)
   changes:
     name: What the change needs
-    runs-on: quick  # (a quick job: the runner kept free for these takes it, or any runner with room)
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.files.outputs.code || 'true' }}
@@ -106,7 +106,7 @@ jobs:
   lint:
     name: Lint (pre-commit, ShellCheck, actionlint)
     needs: changes
-    runs-on: quick  # (a quick job: the runner kept free for these takes it, or any runner with room)
+    runs-on: ubuntu-latest
     container:
       image: ${{ needs.changes.outputs.lite }}
     timeout-minutes: 15
@@ -151,7 +151,7 @@ jobs:
   # the runners' own image. third-party.yml keeps the nightly comparison with upstream)
   third-party:
     name: Third-party parts and guide screenshots
-    runs-on: quick  # (a quick job: the runner kept free for these takes it, or any runner with room)
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Check out the commit, with its history

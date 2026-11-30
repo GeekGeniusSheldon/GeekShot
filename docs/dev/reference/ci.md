@@ -33,10 +33,9 @@ started under Wine. The labels the workflows ask for, all on the image `docker:/
 
 | Label | For |
 |---|---|
-| `ubuntu-latest`, `ubuntu-24.04` | the checks. No secrets: a runner anyone in the team lends can carry these |
-| `quick` | jobs of a few minutes (`changes`, `lint`, `third-party`, the title and description), on a runner kept for them so they never wait behind a build |
+| `ubuntu-latest`, `ubuntu-24.04` | every check, short ones too (`changes`, `lint`, `third-party`, the title and description). No secrets: a runner anyone in the team lends can carry these |
 
-The server's runners share 2 cores (MagicBeanDev/Infra, `runner-dind`).
+The short jobs had a `quick` label and a runner of their own on the server until 2026-11-30.
 
 Register a runner with `forgejo-runner register --instance https://git.magicbean.dev --token <token> --labels ...` from
 MagicBeanDev's *Settings > Actions > Runners*, and run `forgejo-runner daemon`. A runner lent by someone else gets
