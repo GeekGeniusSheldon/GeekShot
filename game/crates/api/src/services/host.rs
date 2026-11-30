@@ -241,20 +241,6 @@ impl Fill {
     pub fn named(name: &str) -> Option<(Self, usize)> {
         Self::ALL.iter().find(|(_, n, _)| *n == name).map(|(f, _, c)| (*f, *c))
     }
-
-    /// `GameFill` of `game.h`.
-    #[must_use]
-    pub fn code(self) -> u32 {
-        match self {
-            Self::SourceSize => 1,
-            Self::OutputSize => 2,
-            Self::FinalViewportSize => 3,
-            Self::Hdr => 4,
-            Self::PaperWhite => 5,
-            Self::PeakNits => 6,
-            Self::WorldDrawn => 7,
-        }
-    }
 }
 
 /// One parameter of a shader's block, by name.

@@ -13,6 +13,10 @@ use std::sync::{PoisonError, RwLock};
 use api::services::host::PadRouteSink;
 use api::services::pad_routes::{self, PadRoute, ROUTES};
 
+/// The most routes standing at once: a route's id is 1 to this.
+pub const GAME_PAD_ROUTES: usize = 64;
+const _: () = assert!(GAME_PAD_ROUTES == ROUTES);
+
 /// The routes in the order they were made.
 static ROUTES_NOW: RwLock<Vec<PadRoute>> = RwLock::new(Vec::new());
 /// Changes with the routes' patterns.

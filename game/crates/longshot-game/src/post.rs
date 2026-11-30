@@ -15,9 +15,75 @@ use std::ffi::CString;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::services::host::{
-    InputFrom, OutputWhen, PassReport, PostKind, PostPass, PostPoint, PostSink, PostStep, RendererFacts, ShaderInfo,
-    StepFormat, StepSize,
+    Fill, InputFrom, OutputWhen, PassReport, PostKind, PostPass, PostPoint, PostSink, PostStep, RendererFacts,
+    ShaderInfo, StepFormat, StepSize,
 };
+
+/// A pass's kind (`GamePass.kind`): a mod's GLSL screen effect. (1 and 2 were the CRT filter's and colour vision's, output
+/// effects of game/mods/crt and game/mods/colour-vision now.)
+pub const GAME_PASS_SHADER: u32 = 3;
+/// A pass's kind: one pass of an output effect (`gfx.outputEffect`), at [`GAME_PASS_PRESENT`].
+pub const GAME_PASS_OUTPUT_FX: u32 = 4;
+
+/// Where a pass runs (`GamePass.point`): before the upscaler.
+pub const GAME_PASS_BEFORE_UPSCALE: u32 = 0;
+/// After the upscaler, at the output size, before the game's HUD.
+pub const GAME_PASS_AFTER_UPSCALE: u32 = 1;
+/// After those, still before the HUD.
+pub const GAME_PASS_OUTPUT: u32 = 2;
+/// On the whole picture as presented: the output effects'.
+pub const GAME_PASS_PRESENT: u32 = 3;
+/// On the colour target of each draw of `GamePass.program`, right after that draw (`gfx.programs.afterDraw`).
+pub const GAME_PASS_AFTER_DRAW: u32 = 4;
+
+/// An output effect's image size (`GameOutStep.size`): the output's.
+pub const GAME_OUT_SIZE_OUTPUT: u32 = 0;
+/// A share of the output each side (`GameOutStep.scale`).
+pub const GAME_OUT_SIZE_SCALE: u32 = 1;
+/// `GameOutStep.lines` high, as wide as the output's aspect makes it.
+pub const GAME_OUT_SIZE_LINES: u32 = 2;
+
+/// An output effect's image format (`GameOutStep.format`; the last pass's is the stage's).
+pub const GAME_OUT_RGBA16F: u32 = 0;
+/// RGBA8.
+pub const GAME_OUT_RGBA8: u32 = 1;
+/// RGBA32F.
+pub const GAME_OUT_RGBA32F: u32 = 2;
+
+/// What a binding samples (`GameOutInput.from`): the pass before's image.
+pub const GAME_OUT_FROM_PREVIOUS: u32 = 0;
+/// The picture the effect takes.
+pub const GAME_OUT_FROM_PICTURE: u32 = 1;
+/// An earlier pass's image, `GameOutInput.step`.
+pub const GAME_OUT_FROM_STEP: u32 = 2;
+
+/// What the renderer writes into a pass's block each frame (`GameOutFill.what`): SourceSize (vec4: width, height,
+/// 1/width, 1/height).
+pub const GAME_FILL_SOURCE_SIZE: u32 = 1;
+/// OutputSize (vec4).
+pub const GAME_FILL_OUTPUT_SIZE: u32 = 2;
+/// FinalViewportSize (vec4).
+pub const GAME_FILL_FINAL_VIEWPORT_SIZE: u32 = 3;
+/// hdr (float).
+pub const GAME_FILL_HDR: u32 = 4;
+/// paperWhite (float).
+pub const GAME_FILL_PAPER_WHITE: u32 = 5;
+/// peakNits (float).
+pub const GAME_FILL_PEAK_NITS: u32 = 6;
+/// worldDrawn (float).
+pub const GAME_FILL_WORLD_DRAWN: u32 = 7;
+
+/// When an output effect is drawn (`GamePass.when`): every frame.
+pub const GAME_OUT_ALWAYS: u32 = 0;
+/// Only in frames that drew the game's 3D world (in the last 3 presents).
+pub const GAME_OUT_WORLD: u32 = 1;
+/// Only in those that did not.
+pub const GAME_OUT_NO_WORLD: u32 = 2;
+
+/// The most bindings of an output effect's pass (`GameOutStep.inputs`).
+pub const GAME_OUT_INPUTS: usize = 4;
+/// The most fills of one (`GameOutStep.fills`).
+pub const GAME_OUT_FILLS: usize = 8;
 
 /// `GamePass` of `game.h`.
 #[repr(C)]
@@ -73,9 +139,9 @@ pub struct GameOutStep {
     max_scale: f32,
     format: u32,
     ninputs: u32,
-    inputs: [GameOutInput; 4],
+    inputs: [GameOutInput; GAME_OUT_INPUTS],
     nfills: u32,
-    fills: [GameOutFill; 8],
+    fills: [GameOutFill; GAME_OUT_FILLS],
 }
 
 impl GameOutStep {
@@ -83,25 +149,27 @@ impl GameOutStep {
         let mut o = Self::default();
         match st.size {
             StepSize::Output => {}
-            StepSize::Scale(k) => (o.size, o.scale) = (1, k),
-            StepSize::Lines { lines, max_scale } => (o.size, o.lines, o.max_scale) = (2, lines, max_scale),
+            StepSize::Scale(k) => (o.size, o.scale) = (GAME_OUT_SIZE_SCALE, k),
+            StepSize::Lines { lines, max_scale } => {
+                (o.size, o.lines, o.max_scale) = (GAME_OUT_SIZE_LINES, lines, max_scale);
+            }
         }
         o.format = match st.format {
-            StepFormat::Rgba16f => 0,
-            StepFormat::Rgba8 => 1,
-            StepFormat::Rgba32f => 2,
+            StepFormat::Rgba16f => GAME_OUT_RGBA16F,
+            StepFormat::Rgba8 => GAME_OUT_RGBA8,
+            StepFormat::Rgba32f => GAME_OUT_RGBA32F,
         };
         for (d, i) in o.inputs.iter_mut().zip(&st.inputs) {
             let (from, step) = match i.from {
-                InputFrom::Previous => (0, 0),
-                InputFrom::Picture => (1, 0),
-                InputFrom::Step(k) => (2, k),
+                InputFrom::Previous => (GAME_OUT_FROM_PREVIOUS, 0),
+                InputFrom::Picture => (GAME_OUT_FROM_PICTURE, 0),
+                InputFrom::Step(k) => (GAME_OUT_FROM_STEP, k),
             };
             *d = GameOutInput { from, step, nearest: u32::from(i.nearest), black_edge: u32::from(i.black_edge) };
             o.ninputs += 1;
         }
         for (d, (f, at)) in o.fills.iter_mut().zip(&st.fills) {
-            *d = GameOutFill { what: f.code(), offset: u32::try_from(*at).unwrap_or(u32::MAX) };
+            *d = GameOutFill { what: fill_code(*f), offset: u32::try_from(*at).unwrap_or(u32::MAX) };
             o.nfills += 1;
         }
         o
@@ -138,22 +206,35 @@ struct Lists {
     _before: Option<Arc<Published>>,
 }
 
-/// `GamePassKind` of a kind.
-fn kind_code(k: PostKind) -> u32 {
-    match k {
-        PostKind::Shader => 3,
-        PostKind::Output => 4,
+/// `GameOutFill.what` of a fill.
+fn fill_code(f: Fill) -> u32 {
+    match f {
+        Fill::SourceSize => GAME_FILL_SOURCE_SIZE,
+        Fill::OutputSize => GAME_FILL_OUTPUT_SIZE,
+        Fill::FinalViewportSize => GAME_FILL_FINAL_VIEWPORT_SIZE,
+        Fill::Hdr => GAME_FILL_HDR,
+        Fill::PaperWhite => GAME_FILL_PAPER_WHITE,
+        Fill::PeakNits => GAME_FILL_PEAK_NITS,
+        Fill::WorldDrawn => GAME_FILL_WORLD_DRAWN,
     }
 }
 
-/// `GamePassPoint` of a point.
+/// `GamePass.kind` of a kind.
+fn kind_code(k: PostKind) -> u32 {
+    match k {
+        PostKind::Shader => GAME_PASS_SHADER,
+        PostKind::Output => GAME_PASS_OUTPUT_FX,
+    }
+}
+
+/// `GamePass.point` of a point.
 fn point_code(p: PostPoint) -> u32 {
     match p {
-        PostPoint::BeforeUpscale => 0,
-        PostPoint::AfterUpscale => 1,
-        PostPoint::Output => 2,
-        PostPoint::Present => 3,
-        PostPoint::AfterDraw => 4,
+        PostPoint::BeforeUpscale => GAME_PASS_BEFORE_UPSCALE,
+        PostPoint::AfterUpscale => GAME_PASS_AFTER_UPSCALE,
+        PostPoint::Output => GAME_PASS_OUTPUT,
+        PostPoint::Present => GAME_PASS_PRESENT,
+        PostPoint::AfterDraw => GAME_PASS_AFTER_DRAW,
     }
 }
 
@@ -187,9 +268,9 @@ fn make(generation: u64, passes: &[PostPass]) -> Arc<Published> {
             steps: 0,
             hdr: if p.hdr { 1 + u32::from(p.nits32) } else { 0 },
             when: match p.when {
-                OutputWhen::Always => 0,
-                OutputWhen::World => 1,
-                OutputWhen::NoWorld => 2,
+                OutputWhen::Always => GAME_OUT_ALWAYS,
+                OutputWhen::World => GAME_OUT_WORLD,
+                OutputWhen::NoWorld => GAME_OUT_NO_WORLD,
             },
             split: p.split.unwrap_or(-1.0),
             out: core::ptr::null(),
@@ -261,19 +342,16 @@ pub extern "C" fn game_post_passes() -> *const GamePassList {
     &raw const l.current.list
 }
 
-/// `GAME_PASS_*` states of `game_post_report`.
-pub mod state {
-    /// Not made yet (its pipeline compiles).
-    pub const WAITING: i32 = 0;
-    /// It runs.
-    pub const RUNNING: i32 = 1;
-    /// Stopped (over its budget, a compile error): `why` says.
-    pub const STOPPED: i32 = 2;
-    /// This renderer cannot run it.
-    pub const UNSUPPORTED: i32 = 3;
-}
+/// A shader pass's state in `game_post_report`: not made yet (its pipeline compiles).
+pub const GAME_PASS_WAITING: c_int = 0;
+/// It runs.
+pub const GAME_PASS_RUNNING: c_int = 1;
+/// Stopped (over its budget, a compile error): `why` says.
+pub const GAME_PASS_STOPPED: c_int = 2;
+/// This renderer cannot run it.
+pub const GAME_PASS_UNSUPPORTED: c_int = 3;
 
-/// The renderer's report of a shader pass: its state ([`state`]), its GPU time last frame in microseconds (0: not
+/// The renderer's report of a shader pass: its state (`GAME_PASS_WAITING` .. `GAME_PASS_UNSUPPORTED`), its GPU time last frame in microseconds (0: not
 /// measured), and why it stopped (null: none). The renderer's thread.
 ///
 /// # Safety
@@ -283,10 +361,10 @@ pub mod state {
 pub unsafe extern "C" fn game_post_report(id: u64, st: c_int, gpu_us: u32, why: *const c_char) {
     // SAFETY: the caller's contract.
     let why = unsafe { crate::options::c_str(why) }.map(str::to_owned);
-    let unsupported = st == state::UNSUPPORTED;
+    let unsupported = st == GAME_PASS_UNSUPPORTED;
     let report = PassReport {
-        running: st == state::RUNNING,
-        stopped: (st == state::STOPPED).then(|| why.clone().unwrap_or_else(|| "stopped by the renderer".into())),
+        running: st == GAME_PASS_RUNNING,
+        stopped: (st == GAME_PASS_STOPPED).then(|| why.clone().unwrap_or_else(|| "stopped by the renderer".into())),
         unsupported,
         why: why.filter(|_| unsupported),
         gpu_ms: (gpu_us > 0).then(|| f64::from(gpu_us) / 1000.0),
@@ -394,7 +472,7 @@ mod tests {
 
     #[test]
     fn an_output_effect_is_an_entry_a_pass_with_its_images() {
-        use api::services::host::{Fill, StepInput};
+        use api::services::host::StepInput;
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let step = |size, k: u8| PostStep {
             code: format!("// pass {k}"),
@@ -424,7 +502,7 @@ mod tests {
         let (a, b) = unsafe { (&*ps[1].out, &*ps[2].out) };
         assert_eq!((a.size, a.lines, a.max_scale, a.format, a.ninputs, a.nfills), (2, 240, 0.5, 1, 1, 1));
         assert_eq!((a.inputs[0].from, a.inputs[0].nearest, a.inputs[0].black_edge), (2, 1, 1));
-        assert_eq!((a.fills[0].what, a.fills[0].offset), (Fill::OutputSize.code(), 4));
+        assert_eq!((a.fills[0].what, a.fills[0].offset), (GAME_FILL_OUTPUT_SIZE, 4));
         assert_eq!(b.size, 0);
         assert_eq!((ps[2].spirv_words, ps[2].block_len), (2, 8));
         assert!(ps[0].out.is_null());
@@ -443,7 +521,7 @@ mod tests {
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         publish(&[pass(7, PostKind::Shader, 0)]);
         // SAFETY: test: a static NUL-terminated string.
-        unsafe { game_post_report(7, state::STOPPED, 0, c"over budget".as_ptr()) };
+        unsafe { game_post_report(7, GAME_PASS_STOPPED, 0, c"over budget".as_ptr()) };
         let r = Sink.report(7).unwrap();
         assert_eq!(r.stopped.as_deref(), Some("over budget"));
         assert!(!r.running);

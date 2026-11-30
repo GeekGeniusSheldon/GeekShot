@@ -127,7 +127,7 @@ pub fn tool_command(args: &[String]) -> Option<i32> {
 /// `argv` must be null or hold `argc` pointers, each null or a NUL-terminated string (UTF-8; on Windows the host's
 /// main passes its narrowed UTF-8 command line).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_mod_tool(argc: c_int, argv: *const *const c_char) -> c_int {
+pub unsafe extern "C" fn game_mod_tool(argc: c_int, argv: *const *mut c_char) -> c_int {
     if argv.is_null() || argc < 2 {
         return -1;
     }
@@ -225,10 +225,10 @@ mod tests {
 
     #[test]
     fn game_mod_tool_reads_a_c_command_line() {
-        let a = [c"longshot-game".as_ptr(), c"--help".as_ptr()];
+        let a = [c"longshot-game".as_ptr().cast_mut(), c"--help".as_ptr().cast_mut()];
         // SAFETY: two C strings.
         assert_eq!(unsafe { game_mod_tool(2, a.as_ptr()) }, 0);
-        let b = [c"longshot-game".as_ptr(), c"--romfs".as_ptr()];
+        let b = [c"longshot-game".as_ptr().cast_mut(), c"--romfs".as_ptr().cast_mut()];
         // SAFETY: two C strings.
         assert_eq!(unsafe { game_mod_tool(2, b.as_ptr()) }, -1);
         // SAFETY: null is refused before it is read.

@@ -1,6 +1,6 @@
 //! The confined game's controllers through the builder, both systems (docs/dev/reference/sandbox.md, "What the builder
 //! does for the game"): the builder holds SDL3 and the devices (build_core::pads), the game a snapshot each poll over
-//! its pads connection ([`super::slots::PADS_SLOT`]: Windows' pipe, Linux's SOCK_SEQPACKET socket). The game keeps
+//! its pads connection ([`super::slots::GAME_BUILDER_PADS_SLOT`]: Windows' pipe, Linux's SOCK_SEQPACKET socket). The game keeps
 //! host/pad_sdl.c's mapping, dead zones, motion filtering and input merge: host/hos_sdl.c's pad calls come here when
 //! [`game_builder_pads_remote`] says so.
 //!
@@ -17,7 +17,7 @@
 //! connection's buffers are the client's own. A lost connection gives neutral input and a reconnect at most once a
 //! second.
 
-use super::slots::{self, Conn, PADS, PADS_SLOT, result};
+use super::slots::{self, Conn, GAME_BUILDER_OK, GAME_BUILDER_PADS_SLOT, PADS};
 use core::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -371,7 +371,7 @@ impl Builder {
         if self.conn.is_open() {
             return true;
         }
-        let Some(raw) = slots::slot_end(PADS_SLOT) else { return false };
+        let Some(raw) = slots::slot_end(GAME_BUILDER_PADS_SLOT) else { return false };
         self.conn.adopt(raw);
         let served = self.conn.hello(true, 3000).is_some_and(|caps| cfg!(windows) || caps & 1 << PADS != 0);
         if !served {
@@ -398,7 +398,7 @@ impl Exchange for Builder {
             let reply = self.conn.transact(PADS, REQUEST_BYTES);
             #[cfg(not(windows))]
             let reply = self.conn.ask(PADS, REQUEST_BYTES, 5000);
-            reply.is_some_and(|(r, d)| r == result::OK && out.read(d))
+            reply.is_some_and(|(r, d)| r == GAME_BUILDER_OK && out.read(d))
         };
         if !ok {
             self.conn.close();

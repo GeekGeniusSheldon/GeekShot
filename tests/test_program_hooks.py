@@ -49,12 +49,13 @@ class ProgramHooks(unittest.TestCase):
                                    [("clipboard_put", "host_clipboard_put"), ("game_program_hooks", "game_program_hooks"),
                                     ("game_programs_seen", "game_programs_seen"), ("scene_rgba16f", "host_scene_rgba16f")]), [])
         game = read(ROOT / "game" / "game.h")
-        for name in ("GAME_HOOK_WATCH = 1", "GAME_HOOK_PIPELINE = 2", "GAME_HOOK_CURVE = 3", "GAME_HOOK_CONSTANT = 4", "GAME_HOOK_HISTORY = 5",
-                     "GAME_PASS_AFTER_DRAW = 4", "const GameProgramHookList *game_program_hooks(void);"):
+        for name in ("#define GAME_HOOK_WATCH 1\n", "#define GAME_HOOK_PIPELINE 2\n", "#define GAME_HOOK_CURVE 3\n",
+                     "#define GAME_HOOK_CONSTANT 4\n", "#define GAME_HOOK_HISTORY 5\n", "#define GAME_PASS_AFTER_DRAW 4\n",
+                     "const struct GameProgramHookList *game_program_hooks(void);"):
             self.assertIn(name, game)
         # (GamePass.program last: the passes' layout grows at its end)
-        gp = re.search(r"typedef struct \{(.*?)\} GamePass;", game, re.S).group(1)
-        self.assertGreater(gp.index("uint64_t program;"), gp.index("const GameOutStep *out;"))
+        gp = re.search(r"typedef struct GamePass \{(.*?)\} GamePass;", game, re.S).group(1)
+        self.assertGreater(gp.index("uint64_t program;"), gp.index("const struct GameOutStep *out;"))
 
     def test_draw_path_asks_the_table(self):
         draw = read(VK / "vk_draw.cpp")

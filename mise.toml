@@ -90,7 +90,7 @@ shell = "bash -c"
 run = "python3 -I scripts/dev.py tools"
 
 [tasks.rust]
-description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, cargo test"
+description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, the generated files compared, cargo test"
 shell = "bash -c"
 depends = ["shaders"]   # (the system mods' trust hash covers their compiled effects, gen/shaders)
 run = """
@@ -100,6 +100,9 @@ cargo fmt --all --check
 # which one invocation would unify into the game's crates and compile their real host paths out of the checks)
 cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings
 cargo clippy -p modtool --all-targets --locked -- -D warnings
+# (the generated files, as CI compares them: schema-gen's, ffi-gen's game/game.h and host-sys's ffi.rs)
+cargo run -q -p schema-gen --locked -- --check
+cargo run -q -p ffi-gen --locked -- --check
 cargo test --workspace --exclude modtool --locked
 cargo test -p modtool --locked
 """

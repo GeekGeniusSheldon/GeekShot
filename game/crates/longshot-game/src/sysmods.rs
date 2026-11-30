@@ -227,7 +227,7 @@ pub extern "C" fn hos_gameplay_hud_toggle() {
 }
 
 /// The game's code a host wrap calls on: `update(c)`.
-pub type GuestUpdate = unsafe extern "C" fn(c: *mut Ctx);
+pub type GameGuestUpdate = Option<unsafe extern "C" fn(c: *mut Ctx)>;
 
 /// The builder's wrap around a HUD screen's update (`builder/crates/edits`' `hos_gameplay_hud_screen`, the lifted code
 /// calls it with the update's context and the update): the minimap's placement and the hidden HUD set before the update
@@ -237,7 +237,7 @@ pub type GuestUpdate = unsafe extern "C" fn(c: *mut Ctx);
 ///
 /// `c` the context the lifted code passed, `update` the game's function it wraps: called with `c` once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_gameplay_hud_screen(c: *mut Ctx, update: Option<GuestUpdate>) {
+pub unsafe extern "C" fn hos_gameplay_hud_screen(c: *mut Ctx, update: GameGuestUpdate) {
     let Some(update) = update else { return };
     // SAFETY: the caller's contract: c is null or this call's context.
     let screen = unsafe { c.as_ref() }.map_or(0, |c| c.x[0]);

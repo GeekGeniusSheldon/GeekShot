@@ -263,6 +263,14 @@ jobs:
         run: |
           cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings
           cargo clippy -p modtool --all-targets --locked -- -D warnings
+      # (the files generated into the repository, checked in and compared with what their sources make now: schema-gen's
+      # from the mod API's schema (docs/modding/api-schema.md), ffi-gen's game/game.h and host-sys's ffi.rs
+      # (docs/dev/reference/ffi.md))
+      - name: The generated files
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run -q -p schema-gen --locked -- --check
+          cargo run -q -p ffi-gen --locked -- --check
       - name: cargo test
         if: ${{ !cancelled() }}
         # (modtool apart, as clippy above)

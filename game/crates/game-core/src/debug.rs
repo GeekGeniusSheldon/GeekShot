@@ -39,7 +39,7 @@ static SPEED_PERCENT: AtomicI32 = AtomicI32::new(100);
 static HEART_PROTECTION: AtomicBool = AtomicBool::new(false);
 /// The Debug tab's action waiting for Link's next update (`HOS_OPT_CHEAT_ACTION`'s take), 0 none.
 static MENU_ACTION: AtomicI32 = AtomicI32::new(0);
-/// The live input file's `!cheat <action>` waiting (test runs: `hos_game_live_action`), 0 none.
+/// The live input file's `!cheat <action>` waiting (test runs: `game_live_cheat`), 0 none.
 static LIVE_ACTION: AtomicI32 = AtomicI32::new(0);
 
 /// The Debug tools are on: the Cheats mod's row (a run's LONGSHOT_SET too), the mod itself on. Off by default.

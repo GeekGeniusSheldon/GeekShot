@@ -191,6 +191,10 @@ pub fn start(game_dir: &Path, packs: &[api::textures::Pack]) {
     }
 }
 
+/// The largest side a pack's image is given at (`game_texture_replacement_image`'s `max_side` 0).
+pub const GAME_TEXTURE_PACK_MAX_SIDE: u32 = 8192;
+const _: () = assert!(GAME_TEXTURE_PACK_MAX_SIDE == content::textures::MAX_SIDE);
+
 /// `game.h`'s `GameTextureReplacement`.
 #[repr(C)]
 pub struct GameTextureReplacement {

@@ -7,8 +7,9 @@
 //! With the feature `fake`, the same functions talk to [`fake`], an in-process stand-in host (guest memory in
 //! buffers, a log kept in memory, a clock the test sets), for game-free tests. The game never builds with it.
 //!
-//! [`ffi`] binds `host/game_host.h` by its own names: every declaration is a function or global the host defines.
-//! Every wrapper below is over a function the header declares.
+//! [`ffi`] binds `host/game_host.h` by its own names, generated from the header (game/tools/ffi-gen), with the records
+//! it takes in [`ffi_types`]: every declaration is a function or global the host defines. Every wrapper below is over
+//! a function the header declares.
 #![allow(unsafe_code)]
 
 /// Whether this build has the stand-in host (the feature `fake`): every call answered in memory, no host's C reached.
@@ -22,7 +23,10 @@ pub mod bindings;
 pub mod ctx;
 #[cfg(feature = "fake")]
 pub mod fake;
+// (generated from host/game_host.h by game/tools/ffi-gen, left as it writes it)
+#[rustfmt::skip]
 pub mod ffi;
+pub mod ffi_types;
 pub mod movies;
 pub mod output_preview;
 pub mod settings_abi;

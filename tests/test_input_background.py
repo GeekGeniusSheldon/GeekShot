@@ -111,7 +111,7 @@ uint64_t hos_sprint_input(uint64_t buttons, int on, int down, int l3, int toggle
 }
 """
     cheat_spies = """
-volatile int game_live_action;
+void game_live_cheat(int action) { (void)action; CHECK(!"unexpected live cheat"); }
 int game_flight_shortcut_ready(void) { CHECK(!"unexpected cheat readiness query"); return 0; }
 void rx_option_set(int id, int value) { (void)id; (void)value; CHECK(!"unexpected cheat option change"); }
 /* (the sprint-walk system mod's Walk, game.h game_walk_read and game_walk_stick: a stand-in that does what the mod does

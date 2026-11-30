@@ -1,5 +1,5 @@
 //! The game side's hooks of the host's input and frame that are not the control bridge's: the flight shortcut, the
-//! frame's numbers and the input movie's game hooks. (The input channel's `!cheat <n>` is `game_live_action`,
+//! frame's numbers and the input movie's game hooks. (The input channel's `!cheat <n>` is `game_live_cheat`,
 //! [`crate::cheats`].)
 
 use core::ffi::c_int;

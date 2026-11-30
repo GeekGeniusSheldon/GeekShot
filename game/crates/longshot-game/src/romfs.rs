@@ -87,7 +87,7 @@ pub unsafe extern "C" fn hos_mods_file(rel: *const c_char, out: *mut c_char, cap
 }
 
 /// What the host's folder listing calls for each entry the mods add: `fn(arg, name, is_dir, size)`.
-pub type DirVisit = unsafe extern "C" fn(arg: *mut c_void, name: *const c_char, is_dir: c_int, size: u64);
+pub type GameDirVisit = Option<unsafe extern "C" fn(arg: *mut c_void, name: *const c_char, is_dir: c_int, size: u64)>;
 
 /// The entries of `extras` that the game's own folder does not list (`game`: its entries' names; a name is the same
 /// in any case, as the host's `hos_romfs_case` finds it).
@@ -107,7 +107,7 @@ pub fn not_in_game(extras: Vec<DirExtra>, game: &[String]) -> Vec<DirExtra> {
 pub unsafe extern "C" fn hos_mods_dir_extras(
     rel: *const c_char,
     all: c_int,
-    visit: Option<DirVisit>,
+    visit: GameDirVisit,
     arg_ptr: *mut c_void,
 ) -> c_int {
     // SAFETY: the caller's contract.

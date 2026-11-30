@@ -103,7 +103,7 @@ def main():
           and 'host_sys::paths::switch("HOS_WIDE_MAX_PX")' in export
           and "Picture::for_screen(want, (output_w, output_h), max_px, max_set)" in export)
     check("game.h declares game_wide_picture",
-          "int game_wide_picture(double want, uint32_t output_w, uint32_t output_h, GameWidePicture *out);"
+          "int game_wide_picture(double want, uint32_t output_w, uint32_t output_h, struct GameWidePicture *out);"
           in text("game", "game.h"))
 
     host = text("host", "hos_main.c")

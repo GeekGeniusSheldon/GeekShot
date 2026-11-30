@@ -121,12 +121,13 @@ pub struct MainImage {
 pub fn main_image() -> MainImage {
     #[cfg(not(feature = "fake"))]
     {
-        // SAFETY: constants of the generated image.c, never written.
+        use core::sync::atomic::Ordering::Relaxed;
+        // SAFETY: the host's globals, set when the game module loads (before the game side starts), read as atomics.
         unsafe {
             MainImage {
-                base: crate::ffi::hos_main_base,
-                size: crate::ffi::hos_main_size,
-                code_end: crate::ffi::hos_main_code_end,
+                base: crate::ffi::hos_main_base.load(Relaxed),
+                size: crate::ffi::hos_main_size.load(Relaxed),
+                code_end: crate::ffi::hos_main_code_end.load(Relaxed),
             }
         }
     }

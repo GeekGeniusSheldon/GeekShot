@@ -54,6 +54,7 @@ members = [
     "game/crates/longshot-game",
     "game/crates/ui",
     "game/tools/schema-gen",
+    "game/tools/ffi-gen",
     # (the native system mods with code: one crate each, game/mods/<name>; the TypeScript ones and the declarations alone
     # beside them are no crates)
     "game/mods/cheats",
@@ -213,6 +214,9 @@ parley = { version = "=0.13.0", default-features = false, features = ["std"] }
 skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
 zeno = { version = "=0.3.3", default-features = false, features = ["std", "eval"] }
 lyon_tessellation = "=1.0.20"
+# (ffi-gen, a dev tool: game/game.h written from longshot-game's exports; its library alone, no command line. Never in
+# the game's or the builder's build)
+cbindgen = { version = "=0.29.4", default-features = false }
 
 [workspace.lints.rust]
 # (deny, not forbid: build-core/src/sys.rs's Windows module (Win32), build-core/src/vulkan.rs (the Vulkan loader's queries,

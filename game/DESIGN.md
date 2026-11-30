@@ -14,7 +14,9 @@ callbacks, the player features, the game's settings, mods and the whole mod API.
   game commands, the sites' slots, the menu rows, the post-process passes).
 
 The crate `host-sys` binds `game_host.h` by its own names: every host call goes through that one place, and every
-declaration in it is a function or a global the host defines.
+declaration in it is a function or a global the host defines. Each side's declarations are generated from the other's
+(`ffi-gen`: `game.h` from `longshot-game`'s exports with cbindgen, host-sys's `ffi.rs` from `game_host.h`), checked in
+and compared in CI ([the C–Rust line](../docs/dev/reference/ffi.md)).
 
 ## Core and system mods
 
@@ -66,6 +68,7 @@ runtime is `game-sites`, since the builder has a crate `sites` already: the tabl
 | `profile-mods` | `game/crates/profile-mods` | The Mod API's part of a launcher profile (docs/dev/reference/profiles.md's Mods), over the builder's `launcher-profile` (`profile.json` v1 kept whole, the folder's layout): `"mods"` read and written in place, the profile's trust file and `mods/`, the mods' switches `LONGSHOT_PROFILE` stands for, and its mods' stamp (over `mods-stamp`). For the game (`api`'s list, `longshot-game`'s start) and the builder (`play::mods_stamp`). | no |
 | `mod-format` | `game/crates/mod-format` | `mod format`: a mod's JavaScript and TypeScript formatted with oxc's formatter, for the builder's `modtool`. | no |
 | `schema-gen` | `game/tools/schema-gen` | The dev tool that writes the schema's outputs into the repository (`--check` compares). Replaces `modapi/generate.py`. | no |
+| `ffi-gen` | `game/tools/ffi-gen` | The dev tool that writes the C–Rust declarations into the repository: `game/game.h` from `longshot-game`'s exports (cbindgen) and host-sys's `ffi.rs` from `host/game_host.h` (`--check` compares). | no |
 | `longshot-game` | `game/crates/longshot-game` | `game/game.h`'s functions, `extern "C"`: start-up (the loader's scan), the frame, input hooks, the control bridge, the input movie's hooks, menu rows, the Mods tab's rows and edits, the options file's game lines, post-process passes, the world layer, the mods' UI (UI: `game_ui_present`), the mods' audio mix and its Ogg Vorbis decoder, the client of the builder's channel and connections (`builder_link`: the mod ops, the pads, the files). Wires the crates together (the services' host parts, the loader's packages, `content.read`'s reader, the effects' SPIR-V check) and registers the native system mods (its `build.rs` makes their registry from `game/mods/*`). | yes: exports |
 | `game-ui` | `game/crates/ui` | UI, the mods' UI (`longshot/ui`; "The mods' UI in Rust" below): the channel's ops checked, its trees, styles resolved into taffy's and parley's, taffy layout, parley text, the glyph atlas (skrifa's outlines rasterised by zeno), the behaviour widgets and the focus model, the draw list (the renderer's contract) and the UI thread; its reference renderer for the tests. | no |
 | `longshot-rs` | `longshot-rs/` | The one staticlib linked into the game binary. Depends on `longshot-game`; later on the host's and renderer's crates. | no |

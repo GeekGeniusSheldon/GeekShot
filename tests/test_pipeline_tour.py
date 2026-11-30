@@ -103,7 +103,7 @@ def source(tour, a):
         if permanent == transient:
             fail("a teleport refusal neither asked again nor given up on, or both: %r" % why)
     # the live input: "!cheat <action>", the Debug tab's actions (the inventory)
-    if not re.search(r'if \(!strncmp\(line, "!cheat ", 7\)\) __atomic_store_n\(&game_live_action, atoi\(line \+ 7\)', hid):
+    if not re.search(r'if \(!strncmp\(line, "!cheat ", 7\)\) game_live_cheat\(atoi\(line \+ 7\)\)', hid):
         fail("host/nn_hid.c's live input no longer reads \"!cheat <action>\"")
     if "TELEPORT => TELEPORT_ACTION + index(choice(TELEPORT_TO)" not in cheats or a["teleport"] != 1000:
         fail("the cheats mod's Teleport and TELEPORT_ACTION (%d) differ" % a["teleport"])

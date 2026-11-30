@@ -112,7 +112,7 @@ def literals():
     #  reads the tables' keys) and build scripts hold names as data, not reads)
     for path in sorted((ROOT / "game").rglob("*.rs")):
         rel = path.relative_to(ROOT)
-        if SKIP_DIRS & set(rel.parts) or path.name in ("build.rs", "tests.rs") or rel.parts[:3] in (("game", "crates", "schema"), ("game", "crates", "site-table")):
+        if SKIP_DIRS & set(rel.parts) or path.name in ("build.rs", "tests.rs") or rel.parts[:3] in (("game", "crates", "schema"), ("game", "crates", "site-table")) or rel.parts[:2] == ("game", "tools"):
             continue
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         for n, line in enumerate(lines, 1):

@@ -17,23 +17,20 @@ use api::settings::{MenuHandle, MenuRow, SettingKind, SettingValue};
 
 use crate::options::{c_str, put_text};
 
-/// `GAME_SETTING_*` of `game.h`.
-pub mod kind {
-    /// On or off.
-    pub const TOGGLE: i32 = 0;
-    /// A whole number in a range.
-    pub const SLIDER: i32 = 1;
-    /// One of a list.
-    pub const CHOICE: i32 = 2;
-    /// An action.
-    pub const BUTTON: i32 = 3;
-    /// Text (a colour too, `#rrggbb`).
-    pub const TEXT: i32 = 4;
-    /// A key and controller buttons.
-    pub const KEYBIND: i32 = 5;
-    /// A heading.
-    pub const HEADING: i32 = 6;
-}
+/// A row's kind (`GameSettingRow.kind`): on or off.
+pub const GAME_SETTING_TOGGLE: i32 = 0;
+/// A whole number in a range.
+pub const GAME_SETTING_SLIDER: i32 = 1;
+/// One of a list.
+pub const GAME_SETTING_CHOICE: i32 = 2;
+/// An action.
+pub const GAME_SETTING_BUTTON: i32 = 3;
+/// Text (a colour too, `#rrggbb`).
+pub const GAME_SETTING_TEXT: i32 = 4;
+/// A key and controller buttons.
+pub const GAME_SETTING_KEYBIND: i32 = 5;
+/// A heading.
+pub const GAME_SETTING_HEADING: i32 = 6;
 
 /// `GameSettingRow` of `game.h`.
 #[repr(C)]
@@ -169,13 +166,13 @@ fn kind_of(k: &SettingKind) -> (i32, i32, i32, i32) {
     #[allow(clippy::cast_possible_truncation)]
     let round = |v: f64| int(v.round() as i64);
     match k {
-        SettingKind::Toggle | SettingKind::Binding { .. } => (kind::TOGGLE, 0, 1, 1),
-        SettingKind::Choice { choices, .. } => (kind::CHOICE, 0, int(choices.len() as i64 - 1).max(0), 1),
-        SettingKind::Slider { lo, hi, step } => (kind::SLIDER, int(*lo), int(*hi), int(*step).max(1)),
-        SettingKind::Number { lo, hi, step } => (kind::SLIDER, round(*lo), round(*hi), round(*step).max(1)),
-        SettingKind::Text { .. } | SettingKind::Color => (kind::TEXT, 0, 0, 0),
-        SettingKind::Keybind => (kind::KEYBIND, 0, 0, 0),
-        SettingKind::Button => (kind::BUTTON, 0, 0, 0),
+        SettingKind::Toggle | SettingKind::Binding { .. } => (GAME_SETTING_TOGGLE, 0, 1, 1),
+        SettingKind::Choice { choices, .. } => (GAME_SETTING_CHOICE, 0, int(choices.len() as i64 - 1).max(0), 1),
+        SettingKind::Slider { lo, hi, step } => (GAME_SETTING_SLIDER, int(*lo), int(*hi), int(*step).max(1)),
+        SettingKind::Number { lo, hi, step } => (GAME_SETTING_SLIDER, round(*lo), round(*hi), round(*step).max(1)),
+        SettingKind::Text { .. } | SettingKind::Color => (GAME_SETTING_TEXT, 0, 0, 0),
+        SettingKind::Keybind => (GAME_SETTING_KEYBIND, 0, 0, 0),
+        SettingKind::Button => (GAME_SETTING_BUTTON, 0, 0, 0),
     }
 }
 

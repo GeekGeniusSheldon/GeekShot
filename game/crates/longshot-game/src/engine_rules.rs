@@ -35,7 +35,7 @@ pub mod up {
 /// 42, 83 and 92.
 pub const PERCENT: [i64; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 /// The game's own network's Render resolution steps (`kGameSteps`).
-pub const GAME_STEPS: [i64; 5] = [0, 1, 2, 3, 4];
+pub(crate) const GAME_STEPS: [i64; 5] = [0, 1, 2, 3, 4];
 /// DLSS's, FSR 4's and XeSS's modes (`kDlssSteps`).
 pub const DLSS_STEPS: [i64; 5] = [0, 3, 5, 4, 6];
 /// FSR 3.1's (`kFsr3Steps`).

@@ -1,9 +1,9 @@
 //! The builder's connections beside the game's channel (docs/dev/reference/sandbox.md, "What the builder does for the
 //! game"): the slots the builder serves the confined game on, each its own connection made before the game started.
 //!
-//! - [`MAIN`] (Windows): the greeting alone, which says what the builder serves (`1 << PADS`, `1 << FILE`);
-//! - [`PADS_SLOT`] (both systems): the pads, a bounded snapshot each poll ([`super::pads`]);
-//! - [`FILES_SLOT`] (Windows): a file of the sandbox's roots opened as the player ([`super::files`]).
+//! - [`GAME_BUILDER_MAIN_SLOT`] (Windows): the greeting alone, which says what the builder serves (`1 << PADS`, `1 << FILE`);
+//! - [`GAME_BUILDER_PADS_SLOT`] (both systems): the pads, a bounded snapshot each poll ([`super::pads`]);
+//! - [`GAME_BUILDER_FILES_SLOT`] (Windows): a file of the sandbox's roots opened as the player ([`super::files`]).
 //!
 //! Windows: message-mode pipe pairs the builder made (build_core::sandbox_windows), their game ends in
 //! [`PIPES_ENV`] (`"<main>,<pads>,<files>"`, each `0x<hex>`). Linux: the pads' SOCK_SEQPACKET socket in
@@ -30,28 +30,26 @@ pub const PADS: u16 = 12;
 /// A file request ([`super::files`]).
 pub const FILE: u16 = 13;
 
-/// The replies' results (build_core::files_rules::result; game/game.h `GAME_BUILDER_*`).
-pub mod result {
-    /// Done.
-    pub const OK: i32 = 0;
-    /// The request broke the form: the builder drops the connection.
-    pub const FRAME: i32 = 1;
-    /// Not allowed.
-    pub const POLICY: i32 = 2;
-    /// Nothing there.
-    pub const NONE: i32 = 3;
-    /// A limit reached (the files' rate): ask again a little later.
-    pub const BUSY: i32 = 4;
-    /// Tried, and it failed.
-    pub const FAILED: i32 = 5;
-}
+/// A reply's result (build_core::files_rules::result): done.
+pub const GAME_BUILDER_OK: i32 = 0;
+/// The request broke the form: the builder drops the connection.
+pub const GAME_BUILDER_E_FRAME: i32 = 1;
+/// Not allowed.
+pub const GAME_BUILDER_E_POLICY: i32 = 2;
+/// Nothing there.
+pub const GAME_BUILDER_E_NONE: i32 = 3;
+/// A limit reached (the files' rate): ask again a little later.
+pub const GAME_BUILDER_E_BUSY: i32 = 4;
+/// Tried, and it failed.
+pub const GAME_BUILDER_E_FAILED: i32 = 5;
 
-/// The slots, in [`PIPES_ENV`]'s order (build_core::sandbox_windows; the channel's `reconnect` names 1 and 2).
-pub const MAIN: usize = 0;
+/// The slots, in [`PIPES_ENV`]'s order (build_core::sandbox_windows; the channel's `reconnect` names 1 and 2): the
+/// greeting's.
+pub const GAME_BUILDER_MAIN_SLOT: usize = 0;
 /// The pads' slot.
-pub const PADS_SLOT: usize = 1;
+pub const GAME_BUILDER_PADS_SLOT: usize = 1;
 /// The files' slot.
-pub const FILES_SLOT: usize = 2;
+pub const GAME_BUILDER_FILES_SLOT: usize = 2;
 /// How many.
 pub const SLOTS: usize = 3;
 /// (Windows) The game ends of the builder's pipes.
@@ -168,7 +166,7 @@ impl Conn {
         v[..4].copy_from_slice(&VERSION.to_le_bytes());
         v[4..].copy_from_slice(&u32::from(PADS).to_le_bytes());
         let (r, d) = self.ask_with(HELLO, &v[..if pads { 8 } else { 4 }], timeout_ms)?;
-        if r != result::OK || d.len() < 4 || d[..4] != VERSION.to_le_bytes() {
+        if r != GAME_BUILDER_OK || d.len() < 4 || d[..4] != VERSION.to_le_bytes() {
             return None;
         }
         Some(if d.len() >= 8 { u32::from_le_bytes([d[4], d[5], d[6], d[7]]) } else { 0 })
@@ -220,7 +218,7 @@ pub fn slot_end(slot: usize) -> Option<Raw> {
     static TAKEN: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
     let taken = TAKEN.get(slot)?.swap(true, Ordering::AcqRel);
     let raw = if taken {
-        if slot == MAIN {
+        if slot == GAME_BUILDER_MAIN_SLOT {
             return None;
         }
         let h = super::game_builder_reconnect(core::ffi::c_int::try_from(slot).ok()?);
@@ -234,7 +232,7 @@ pub fn slot_end(slot: usize) -> Option<Raw> {
 #[cfg(unix)]
 #[allow(unsafe_code)]
 mod os {
-    use super::{PADS_FD_ENV, PADS_SLOT, Raw};
+    use super::{GAME_BUILDER_PADS_SLOT, PADS_FD_ENV, Raw};
 
     pub(super) fn close(raw: Raw) {
         // SAFETY: an fd this connection owned, closed once.
@@ -244,7 +242,7 @@ mod os {
     /// The pads' socket the builder passed (Linux has no other slot), its variable taken out of the environment so
     /// nothing this game starts is told it.
     pub(super) fn first_end(slot: usize) -> Option<Raw> {
-        if slot != PADS_SLOT {
+        if slot != GAME_BUILDER_PADS_SLOT {
             return None;
         }
         let v = std::env::var(PADS_FD_ENV).ok();
@@ -462,10 +460,10 @@ pub(crate) mod tests {
         for bad in ["", "0x", "1a4", "0x1a5", "0x0", "0x123456780", "0x1g", "0x-4", " 0x4"] {
             assert_eq!(handle_parse(bad), None, "{bad}");
         }
-        assert_eq!(pipes_slot("0x10,0x20,0x30", FILES_SLOT), Some(0x30));
-        assert_eq!(pipes_slot("0x10,0x20", FILES_SLOT), None);
-        assert_eq!(pipes_slot(",,0x30", MAIN), None);
-        assert_eq!(pipes_slot(",,0x30", FILES_SLOT), Some(0x30));
+        assert_eq!(pipes_slot("0x10,0x20,0x30", GAME_BUILDER_FILES_SLOT), Some(0x30));
+        assert_eq!(pipes_slot("0x10,0x20", GAME_BUILDER_FILES_SLOT), None);
+        assert_eq!(pipes_slot(",,0x30", GAME_BUILDER_MAIN_SLOT), None);
+        assert_eq!(pipes_slot(",,0x30", GAME_BUILDER_FILES_SLOT), Some(0x30));
     }
 
     /// A socket pair: the game's end in a [`Conn`], the builder's to script.

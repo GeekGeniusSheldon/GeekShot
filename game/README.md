@@ -95,6 +95,7 @@ where things are.
 | `crates/script` | Script mods: QuickJS-ng, budgets, TypeScript |
 | `crates/profile-mods` | A launcher profile's mods over the builder's `launcher-profile`: `profile.json`'s `"mods"`, its trust file and `mods/`, `LONGSHOT_PROFILE`'s mods' switches, its mods' stamp |
 | `crates/schema`, `tools/schema-gen` | The schema read, and everything made from it |
+| `tools/ffi-gen` | `game.h` from `crates/longshot-game`'s exports, `crates/host-sys/src/ffi.rs` from `host/game_host.h` |
 | `crates/longshot-game` | `game.h`'s functions; wires the crates and lists the native system mods |
 | `mods/<name>` | The system mods, one folder each laid out as a mod (`mod.toml`; a Rust one's `sites.toml` and `src/hooks.rs`): a Rust crate each, or TypeScript (`discord`, `mod-inspector`) |
 
@@ -109,14 +110,15 @@ where things are.
 
 One Cargo workspace at the repository's root; `liblongshot_rs.a` (the crate `longshot-rs/`) is the one static library
 the game links. Players link a prebuilt one; developers build it with `cargo build -p longshot-rs`. The schema's
-outputs are written with `cargo run -p schema-gen` (`--check` compares).
+outputs are written with `cargo run -p schema-gen`, `game.h` and host-sys's `ffi.rs` with `cargo run -p ffi-gen`
+([the C–Rust line](../docs/dev/reference/ffi.md)); `--check` compares, as CI does.
 
 ## Stand-ins
 
 What stands in for something not in this tree yet, or binds what will move:
 
-- `crates/host-sys/src/ffi.rs` binds `host/game_host.h` by its own names (no stand-in names), and every wrapper is over
-  a function the header declares.
+- `crates/host-sys/src/ffi.rs` binds `host/game_host.h` by its own names (no stand-in names), generated from the header
+  (`ffi-gen`), and every wrapper is over a function the header declares.
 - `sandbox_linux.c` and `sandbox_windows.c` still test for `net_engine.h` (`HOS_HAS_NET_ENGINE`, from
   when the sandbox and the network engine were ported apart): it is always there now, and the guard can go.
 - `hos_site_callee` is a C thread-local the lifted code writes, the game module's (`builder/rt/a64_rt.c`: Windows
@@ -124,7 +126,8 @@ What stands in for something not in this tree yet, or binds what will move:
 - `host_sys::sites` binds the host's C callbacks the core installs on sites: the zstd decodes (`host/hos_zstd.c`),
   declared in `game_host.h`. The renderer's sites (the scene format, dynamic resolution, the fixed scale) are Rust,
   `game_core::render`, reading and writing the host's state through `host_sys::render` (`host/nn_vi.c`'s variables).
-- `game.h` is one header for both host and renderer; every function in it is `longshot-game`'s.
+- `game.h` is one header for both host and renderer, generated from `longshot-game`'s exports (`ffi-gen`, cbindgen);
+  every function in it is that crate's.
 - Host functions the Rust needs that the host's C did not have, in `host/game_host.h` (or the host headers it
   re-exports): `game_run` (`host/game_call.c`, a call on a hook's context with no registers put back); `hos_locations_resolved`, the build's named
   locations, which the lift writes into `gen/locations.c` from `sites/sites.toml`'s `[[location]]` entries for the build; `hos_input_movie_clock`

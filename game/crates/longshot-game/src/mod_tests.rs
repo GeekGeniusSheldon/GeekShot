@@ -156,7 +156,7 @@ fn made_whole(asked: &str) -> String {
 ///
 /// `argv` must be null or hold `argc` pointers, each null or a NUL-terminated string (UTF-8).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_start_args(argc: c_int, argv: *const *const c_char) -> c_int {
+pub unsafe extern "C" fn game_start_args(argc: c_int, argv: *const *mut c_char) -> c_int {
     if ARGS_READ.swap(true, Ordering::AcqRel) {
         return -1;
     }

@@ -15,17 +15,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use api::services::host::{WorldDraw, WorldDrawShape, WorldMesh, WorldSink};
 use content::assets::gltf::{AlphaMode, Vertex};
 
-/// `GAME_WORLD_*` shapes of `game.h`.
-pub mod shape {
-    /// A line from `a` to `b`.
-    pub const LINE: u32 = 1;
-    /// An axis-aligned box from `a` (its least corner) to `b`.
-    pub const BOX: u32 = 2;
-    /// A circle on the ground plane at `a`, of `radius`.
-    pub const CIRCLE: u32 = 3;
-    /// A billboard at `a`: its text, or its image.
-    pub const BILLBOARD: u32 = 4;
-}
+/// A world shape (`GameWorldDraw.shape`): a line from `a` to `b`.
+pub const GAME_WORLD_LINE: u32 = 1;
+/// An axis-aligned box from `a` (its least corner) to `b`.
+pub const GAME_WORLD_BOX: u32 = 2;
+/// A circle on the ground plane at `a`, of `radius`.
+pub const GAME_WORLD_CIRCLE: u32 = 3;
+/// A billboard at `a`: its text, or its image.
+pub const GAME_WORLD_BILLBOARD: u32 = 4;
 
 /// `GameWorldDraw` of `game.h`.
 #[repr(C)]
@@ -60,15 +57,12 @@ pub struct GameWorldList {
     draws: *const GameWorldDraw,
 }
 
-/// `GAME_MODEL_*` alpha modes of `game.h`.
-pub mod alpha {
-    /// Opaque.
-    pub const OPAQUE: u32 = 0;
-    /// Drawn where its alpha is at least the cutoff.
-    pub const MASK: u32 = 1;
-    /// Blended.
-    pub const BLEND: u32 = 2;
-}
+/// A model part's alpha mode (`GameModelPart.alpha`): opaque.
+pub const GAME_MODEL_OPAQUE: u32 = 0;
+/// Drawn where its alpha is at least the cutoff.
+pub const GAME_MODEL_MASK: u32 = 1;
+/// Blended.
+pub const GAME_MODEL_BLEND: u32 = 2;
 
 /// `GameModelPart` of `game.h`.
 #[repr(C)]
@@ -147,9 +141,9 @@ fn mesh_of(m: &Arc<WorldMesh>) -> Mesh {
             color: p.color,
             texture: p.texture.and_then(|t| i32::try_from(t).ok()).unwrap_or(-1),
             alpha: match p.alpha {
-                AlphaMode::Opaque => alpha::OPAQUE,
-                AlphaMode::Mask => alpha::MASK,
-                AlphaMode::Blend => alpha::BLEND,
+                AlphaMode::Opaque => GAME_MODEL_OPAQUE,
+                AlphaMode::Mask => GAME_MODEL_MASK,
+                AlphaMode::Blend => GAME_MODEL_BLEND,
             },
             cutoff: p.cutoff,
         })
@@ -249,11 +243,13 @@ fn make(generation: u64, shapes: &[WorldDraw]) -> Arc<Published> {
             image_id: 0,
         };
         match &d.shape {
-            WorldDrawShape::Line(a, b) => (g.shape, g.a, g.b) = (shape::LINE, *a, *b),
-            WorldDrawShape::Box(a, b) => (g.shape, g.a, g.b) = (shape::BOX, *a, *b),
-            WorldDrawShape::Circle { center, radius } => (g.shape, g.a, g.radius) = (shape::CIRCLE, *center, *radius),
+            WorldDrawShape::Line(a, b) => (g.shape, g.a, g.b) = (GAME_WORLD_LINE, *a, *b),
+            WorldDrawShape::Box(a, b) => (g.shape, g.a, g.b) = (GAME_WORLD_BOX, *a, *b),
+            WorldDrawShape::Circle { center, radius } => {
+                (g.shape, g.a, g.radius) = (GAME_WORLD_CIRCLE, *center, *radius)
+            }
             WorldDrawShape::Billboard { at, text, image, background, size, pixels } => {
-                g.shape = shape::BILLBOARD;
+                g.shape = GAME_WORLD_BILLBOARD;
                 g.a = *at;
                 g.background = *background;
                 g.size = *size;
@@ -385,7 +381,7 @@ mod tests {
         let m = &*p._meshes[0].c;
         assert_eq!((m.id, m.vertex_count, m.index_count, m.part_count, m.texture_count), (77, 3, 3, 1, 1));
         let part = &p._meshes[0]._parts[0];
-        assert_eq!((part.texture, part.alpha, part.color), (0, alpha::BLEND, [1.0, 0.5, 0.0, 1.0]));
+        assert_eq!((part.texture, part.alpha, part.color), (0, GAME_MODEL_BLEND, [1.0, 0.5, 0.0, 1.0]));
         assert_eq!(p._models[1].occlude, 1);
     }
 
@@ -411,7 +407,7 @@ mod tests {
         }];
         let p = make(1, &shapes);
         let d = &p._draws[0];
-        assert_eq!((d.shape, d.image_id, d.image_w, d.image_h), (shape::BILLBOARD, 42, 2, 3));
+        assert_eq!((d.shape, d.image_id, d.image_w, d.image_h), (GAME_WORLD_BILLBOARD, 42, 2, 3));
         assert_eq!(d.image, rgba.as_ptr(), "the list holds the image's own pixels");
         assert!(d.text.is_null());
     }
@@ -447,7 +443,7 @@ mod tests {
         ];
         let p = make(3, &shapes);
         assert_eq!(p.list.count, 2);
-        assert_eq!(p._draws[0].shape, shape::CIRCLE);
+        assert_eq!(p._draws[0].shape, GAME_WORLD_CIRCLE);
         assert!((p._draws[0].radius - 4.0).abs() < f32::EPSILON);
         // SAFETY: test: the published list owns its text.
         assert_eq!(unsafe { core::ffi::CStr::from_ptr(p._draws[1].text) }.to_str().unwrap(), "hi");

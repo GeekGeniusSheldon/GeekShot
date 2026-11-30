@@ -27,6 +27,7 @@ How each part is implemented.
 | [Pipeline state lists](reference/pipeline-states.md) | the shipped pipeline lists and the pipeline tour |
 | [Releases](reference/releases.md) | versions, channels, the release workflow, making a release, signing, `tools.lock` |
 | [CI](reference/ci.md) | what Forgejo Actions runs, when, and on which runners |
+| [The C–Rust line](reference/ffi.md) | `game/game.h` and host-sys's `ffi.rs`, each generated from the other side (`cargo run -p ffi-gen`) |
 
 Features: [crash window](reference/crash-window.md) · [fullscreen monitor](reference/fullscreen.md) ·
 [headset](reference/headset.md) ·

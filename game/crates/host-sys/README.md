@@ -4,7 +4,7 @@ The host's side of the game boundary as Rust: what `host/game_host.h` gives the 
 
 ## Main parts
 
-- `ffi`: `host/game_host.h`'s declarations, by their own names.
+- `ffi`: `host/game_host.h`'s declarations, by their own names, generated from the header (`cargo run -p ffi-gen`; never edited by hand); `ffi_types`: the C records they take, laid out by hand.
 - One module per area of the header (`mem`, `log`, `time`, `sites`, `paths`, `control`, `options`, `input`, `romfs`, ...); `Ctx`.
 - `fake` (feature `fake`): an in-process stand-in host for game-free tests; the game never builds with it.
 

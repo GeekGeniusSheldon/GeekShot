@@ -10,14 +10,59 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use api::services::host::{PipelineMatch, ProgramHook, ProgramHookKind, ProgramSink};
 
-/// `GAME_HOOK_*` of `game.h`.
-const WATCH: u32 = 1;
-const PIPELINE: u32 = 2;
-const CURVE: u32 = 3;
-const CONSTANT: u32 = 4;
-const HISTORY: u32 = 5;
-/// `GAME_HOOK_ANY`.
-const ANY: u32 = u32::MAX;
+/// A hook's kind (`GameProgramHook.kind`): its program's draws watched (`game_programs_seen`).
+pub const GAME_HOOK_WATCH: u32 = 1;
+/// The depth bias of the draws of a program, or of a shape of targets.
+pub const GAME_HOOK_PIPELINE: u32 = 2;
+/// A curve put in place of the one the fragment programs it finds write.
+pub const GAME_HOOK_CURVE: u32 = 3;
+/// A word of a program's uniform buffer scaled as it is uploaded.
+pub const GAME_HOOK_CONSTANT: u32 = 4;
+/// A program's first colour target blended with its own last result.
+pub const GAME_HOOK_HISTORY: u32 = 5;
+/// A `GameTargetShape` field that matches anything.
+pub const GAME_HOOK_ANY: u32 = 0xFFFF_FFFF;
+
+/// The curve's inputs (values 0 to 4: the scene's red, green and blue before the exposure, the exposure, the peak);
+/// operation `i` of a CURVE hook is value `GAME_CURVE_INPUTS + i`.
+pub const GAME_CURVE_INPUTS: u32 = 5;
+/// A CURVE hook's operations (`curve_ops`, 4 words each: the operation, then its operands as values): a constant (its
+/// first operand a float's bits).
+pub const GAME_CURVE_IMM: u32 = 1;
+/// a + b.
+pub const GAME_CURVE_ADD: u32 = 2;
+/// a - b.
+pub const GAME_CURVE_SUB: u32 = 3;
+/// a * b.
+pub const GAME_CURVE_MUL: u32 = 4;
+/// a * b + c.
+pub const GAME_CURVE_FMA: u32 = 5;
+/// a / b.
+pub const GAME_CURVE_DIV: u32 = 6;
+/// -a.
+pub const GAME_CURVE_NEG: u32 = 7;
+/// |a|.
+pub const GAME_CURVE_ABS: u32 = 8;
+/// The smaller.
+pub const GAME_CURVE_MIN: u32 = 9;
+/// The larger.
+pub const GAME_CURVE_MAX: u32 = 10;
+/// The square root.
+pub const GAME_CURVE_SQRT: u32 = 11;
+/// log2.
+pub const GAME_CURVE_LOG2: u32 = 12;
+/// exp2.
+pub const GAME_CURVE_EXP2: u32 = 13;
+/// The bool c ? a : b.
+pub const GAME_CURVE_SELECT: u32 = 14;
+/// a > b, a bool.
+pub const GAME_CURVE_GT: u32 = 15;
+/// a < b, a bool.
+pub const GAME_CURVE_LT: u32 = 16;
+/// a == b, a bool.
+pub const GAME_CURVE_EQ: u32 = 17;
+/// Both bools.
+pub const GAME_CURVE_AND: u32 = 18;
 
 /// `GameTargetShape` of `game.h`.
 #[repr(C)]
@@ -30,7 +75,8 @@ pub struct GameTargetShape {
     max_side: u32,
 }
 
-const ANY_SHAPE: GameTargetShape = GameTargetShape { colors: ANY, depth: ANY, square: ANY, min_side: 0, max_side: 0 };
+const ANY_SHAPE: GameTargetShape =
+    GameTargetShape { colors: GAME_HOOK_ANY, depth: GAME_HOOK_ANY, square: GAME_HOOK_ANY, min_side: 0, max_side: 0 };
 
 /// `GameProgramHook` of `game.h`.
 #[repr(C)]
@@ -113,17 +159,17 @@ fn entry(h: &ProgramHook, owner: *const c_char) -> GameProgramHook {
         owner,
     };
     match &h.kind {
-        ProgramHookKind::Watch { program } => (e.kind, e.program) = (WATCH, *program),
+        ProgramHookKind::Watch { program } => (e.kind, e.program) = (GAME_HOOK_WATCH, *program),
         ProgramHookKind::Pipeline { draws, constant, slope, clamp, replace } => {
-            e.kind = PIPELINE;
+            e.kind = GAME_HOOK_PIPELINE;
             match draws {
                 PipelineMatch::Program(p) => e.program = *p,
                 PipelineMatch::Shape(s) => {
                     e.by_shape = 1;
                     e.shape = GameTargetShape {
-                        colors: s.colors.unwrap_or(ANY),
-                        depth: s.depth.map_or(ANY, u32::from),
-                        square: s.square.map_or(ANY, u32::from),
+                        colors: s.colors.unwrap_or(GAME_HOOK_ANY),
+                        depth: s.depth.map_or(GAME_HOOK_ANY, u32::from),
+                        square: s.square.map_or(GAME_HOOK_ANY, u32::from),
                         min_side: s.min_side,
                         max_side: s.max_side,
                     };
@@ -133,7 +179,7 @@ fn entry(h: &ProgramHook, owner: *const c_char) -> GameProgramHook {
                 (*constant, *slope, *clamp, u32::from(*replace));
         }
         ProgramHookKind::Curve { find, weights, ops } => {
-            e.kind = CURVE;
+            e.kind = GAME_HOOK_CURVE;
             e.curve_find = find.as_ptr();
             e.curve_find_count = u32::try_from(find.len()).unwrap_or(0);
             e.curve_weights = *weights;
@@ -143,11 +189,11 @@ fn entry(h: &ProgramHook, owner: *const c_char) -> GameProgramHook {
         }
         ProgramHookKind::Constant { program, buffer, word, factor, power } => {
             (e.kind, e.program, e.buffer, e.word, e.factor, e.power) =
-                (CONSTANT, *program, *buffer, *word, *factor, *power);
+                (GAME_HOOK_CONSTANT, *program, *buffer, *word, *factor, *power);
         }
         ProgramHookKind::History { program, weight, radius, channels } => {
             (e.kind, e.program, e.history_weight, e.history_radius, e.history_channels) =
-                (HISTORY, *program, *weight, *radius, *channels);
+                (GAME_HOOK_HISTORY, *program, *weight, *radius, *channels);
         }
     }
     e
@@ -234,6 +280,37 @@ mod tests {
         ProgramHook { id, owner: "m".into(), kind }
     }
 
+    /// game.h's curve operations are the API's (`curve::NAMES`, in their order from 1), and its inputs too.
+    #[test]
+    fn the_curve_constants_are_the_apis() {
+        use api::services::curve::{INPUTS, NAMES};
+        let ops = [
+            (GAME_CURVE_IMM, "imm"),
+            (GAME_CURVE_ADD, "add"),
+            (GAME_CURVE_SUB, "sub"),
+            (GAME_CURVE_MUL, "mul"),
+            (GAME_CURVE_FMA, "fma"),
+            (GAME_CURVE_DIV, "div"),
+            (GAME_CURVE_NEG, "neg"),
+            (GAME_CURVE_ABS, "abs"),
+            (GAME_CURVE_MIN, "min"),
+            (GAME_CURVE_MAX, "max"),
+            (GAME_CURVE_SQRT, "sqrt"),
+            (GAME_CURVE_LOG2, "log2"),
+            (GAME_CURVE_EXP2, "exp2"),
+            (GAME_CURVE_SELECT, "select"),
+            (GAME_CURVE_GT, "gt"),
+            (GAME_CURVE_LT, "lt"),
+            (GAME_CURVE_EQ, "eq"),
+            (GAME_CURVE_AND, "and"),
+        ];
+        assert_eq!(ops.len(), NAMES.len());
+        for (code, name) in ops {
+            assert_eq!(NAMES[code as usize - 1], name);
+        }
+        assert_eq!(GAME_CURVE_INPUTS, INPUTS);
+    }
+
     #[test]
     fn each_kind_is_its_entry() {
         let find: Arc<[f32]> = vec![2.5, 0.5].into();
@@ -269,15 +346,15 @@ mod tests {
         assert_eq!(p.list.count, 4);
         // SAFETY: four entries, as made.
         let e = unsafe { core::slice::from_raw_parts(p.list.hooks, 4) };
-        assert_eq!((e[0].kind, e[0].program), (WATCH, 7));
+        assert_eq!((e[0].kind, e[0].program), (GAME_HOOK_WATCH, 7));
         assert_eq!(
             (e[1].kind, e[1].by_shape, e[1].shape.colors, e[1].shape.depth, e[1].shape.square),
-            (PIPELINE, 1, 0, 1, ANY)
+            (GAME_HOOK_PIPELINE, 1, 0, 1, GAME_HOOK_ANY)
         );
         assert_eq!((e[1].shape.max_side, e[1].bias_constant, e[1].bias_replace), (768, 5.0, 1));
-        assert_eq!((e[2].kind, e[2].curve_find, e[2].curve_find_count), (CURVE, find.as_ptr(), 2));
+        assert_eq!((e[2].kind, e[2].curve_find, e[2].curve_find_count), (GAME_HOOK_CURVE, find.as_ptr(), 2));
         assert_eq!((e[2].curve_weights, e[2].curve_ops, e[2].curve_op_count), ([0.3, 0.6, 0.1], ops.as_ptr(), 3));
-        assert_eq!((e[3].kind, e[3].buffer, e[3].word, e[3].factor, e[3].power), (CONSTANT, 3, 46, 2.0, -1));
+        assert_eq!((e[3].kind, e[3].buffer, e[3].word, e[3].factor, e[3].power), (GAME_HOOK_CONSTANT, 3, 46, 2.0, -1));
     }
 
     #[test]

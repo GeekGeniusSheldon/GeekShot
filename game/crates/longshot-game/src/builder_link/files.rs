@@ -9,7 +9,7 @@
 //! data after the result: `u32` the Win32 error the game's call sets, then OPEN and LIST a `u64` handle's value, STAT
 //! the attributes, three FILETIMEs and the size.
 //!
-//! One connection for the whole game ([`super::slots::FILES_SLOT`]), each request and its reply one
+//! One connection for the whole game ([`super::slots::GAME_BUILDER_FILES_SLOT`]), each request and its reply one
 //! `TransactNamedPipe` under its lock (the C client's SRW lock, and no allocation: the buffers are the connection's).
 //! One that dropped, or that sent a request the builder refused as malformed (it drops that connection), is made again
 //! at most once a second.
@@ -18,12 +18,26 @@
 pub const HEAD: usize = 24;
 /// The most bytes of one path (`HOS_PATH_CAP`).
 pub const PATH_BYTES: usize = 4096;
-/// The ops (game/game.h `GAME_FILE_*`; build_core::files_rules::Op).
-pub const OP_FIRST: u8 = 1;
+/// The file service's ops (build_core::files_rules::Op): CreateFileW, a handle.
+pub const GAME_FILE_OPEN: u8 = 1;
+/// GetFileAttributesExW: what it is.
+pub const GAME_FILE_STAT: u8 = 2;
+/// CreateDirectoryW.
+pub const GAME_FILE_MKDIR: u8 = 3;
+/// DeleteFileW: a file, never a folder.
+pub const GAME_FILE_DELETE: u8 = 4;
+/// RemoveDirectoryW: an empty folder.
+pub const GAME_FILE_RMDIR: u8 = 5;
+/// MoveFileExW within the roots (access 1: MOVEFILE_REPLACE_EXISTING).
+pub const GAME_FILE_RENAME: u8 = 6;
+/// A folder's handle, opened to list it only.
+pub const GAME_FILE_LIST: u8 = 7;
+/// The first op.
+pub const OP_FIRST: u8 = GAME_FILE_OPEN;
 /// The last op (LIST).
-pub const OP_LAST: u8 = 7;
+pub const OP_LAST: u8 = GAME_FILE_LIST;
 /// RENAME, the one op with a second path.
-pub const OP_RENAME: u8 = 6;
+pub const OP_RENAME: u8 = GAME_FILE_RENAME;
 
 /// One request put into `out`: its bytes, `None` when an op is unknown, a path is empty or too long, RENAME has no
 /// target (or another op has one), or it does not fit.
@@ -97,7 +111,7 @@ pub unsafe extern "C" fn game_builder_file_match(
 
 #[cfg(windows)]
 mod client {
-    use super::super::slots::{self, Conn, FILE, FILES_SLOT, result};
+    use super::super::slots::{self, Conn, FILE, GAME_BUILDER_E_FRAME, GAME_BUILDER_FILES_SLOT};
     use std::sync::{Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
@@ -118,7 +132,7 @@ mod client {
         let mut f = FILES.lock().unwrap_or_else(PoisonError::into_inner);
         let f = &mut *f;
         if !f.conn.is_open() && f.retry.is_none_or(|t| Instant::now() >= t) {
-            let made = slots::slot_end(FILES_SLOT).is_some_and(|raw| {
+            let made = slots::slot_end(GAME_BUILDER_FILES_SLOT).is_some_and(|raw| {
                 f.conn.adopt(raw);
                 f.conn.hello(false, 3000).is_some()
             });
@@ -136,7 +150,7 @@ mod client {
             (r, got) = (res, data.len());
         }
         // (no answer, or one that broke the form: the builder drops a connection that sent one, so this one is done)
-        if (r < 0 || r == result::FRAME) && f.conn.is_open() {
+        if (r < 0 || r == GAME_BUILDER_E_FRAME) && f.conn.is_open() {
             f.conn.close();
             f.retry = Some(Instant::now() + Duration::from_secs(1));
         }

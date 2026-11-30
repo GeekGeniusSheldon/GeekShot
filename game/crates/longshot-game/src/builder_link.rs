@@ -51,7 +51,7 @@ pub extern "C" fn game_builder_connect() -> core::ffi::c_int {
         // (the main connection is held for the run: the builder sees the game's end close when it ends)
         static MAIN: Mutex<slots::Conn> = Mutex::new(slots::Conn::new());
         let mut c = MAIN.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(raw) = slots::slot_end(slots::MAIN) else { return false };
+        let Some(raw) = slots::slot_end(slots::GAME_BUILDER_MAIN_SLOT) else { return false };
         c.adopt(raw);
         match c.hello(false, 3000) {
             Some(serves) => {
@@ -989,7 +989,7 @@ pub extern "C" fn game_builder_net_channel() -> core::ffi::c_int {
 }
 
 /// The builder's `reconnect` (build_core::sandbox_windows, build_core::sandbox_linux): a new connection for `slot`
-/// ([`slots::PADS_SLOT`] 1 or, Windows alone, [`slots::FILES_SLOT`] 2) whose last one dropped: Windows its pipe
+/// ([`slots::GAME_BUILDER_PADS_SLOT`] 1 or, Windows alone, [`slots::GAME_BUILDER_FILES_SLOT`] 2) whose last one dropped: Windows its pipe
 /// end's handle value, duplicated into this process; Linux its socket's fd, beside the reply. -1 none (no builder, not
 /// one of those slots, or the builder made enough already). `game/game.h` `game_builder_reconnect`, any thread but a
 /// frame's.

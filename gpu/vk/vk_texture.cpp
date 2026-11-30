@@ -2374,7 +2374,7 @@ void pack_attached_log(const Texture& tex, const texture_pack::Wanted& w) {   //
     host->game_texture_replacement(w.index, &r);
     logf("vk: texture packs: texture #%u %#llx %ux%u NVN %#x: %s from %s (%lld so far; %lld uploads looked at, %lld signatures, %lld "
          "hashed, %.1f ms in all)", tex.id, (unsigned long long)tex.gpu, tex.d.width, tex.d.height, tex.nvn_format,
-         r.name ? r.name : "?", r.mod ? r.mod : "?", (long long)pack_attached, (long long)pack_counts.looked,
+         r.name ? r.name : "?", r.mod_id ? r.mod_id : "?", (long long)pack_attached, (long long)pack_counts.looked,
          (long long)pack_counts.signatures, (long long)pack_counts.hashed, pack_ns / 1e6);
 }
 // doc: docs/dev/reference/architecture.md#texture-packs-replace-at-upload (rules 1, 2: known by its bytes, in two stages)

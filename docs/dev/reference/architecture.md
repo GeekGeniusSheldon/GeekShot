@@ -56,7 +56,8 @@ about the game is in `game/` ([its README](../../../game/README.md)). The line b
   `host/` and `gpu/` include of `game/`. Its names are generic (`game_*`): no file of `host/` or `gpu/` names an
   `game_` symbol.
 
-`tests/test_game_boundary.py` checks both sides. Each hook is a plain C function; a table of function pointers is used
+`tests/test_game_boundary.py` checks both sides. Each header's other half is generated: `game.h` from the game's
+Rust exports, host-sys's `ffi.rs` from `game_host.h` ([the C–Rust line](ffi.md)). Each hook is a plain C function; a table of function pointers is used
 only where the host keeps one already (the control bridge's `HosControlGame`). The game's C is compiled with the
 host's flags into the same game binary; any C++ of the game's (`game/*.cpp`) too, with `-std=c++17 -fno-exceptions
 -fno-rtti` added, and since the C driver links the game it may use nothing of the C++ runtime (no `new`, `throw`,

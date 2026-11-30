@@ -146,7 +146,7 @@ int game_walk_read(int down, int readable) {
     walk_was_down = down;
     return toggle ? walk_on : down;
 }
-void game_walk_stick(int x, int y, int walking, int32_t out[2]) {
+void game_walk_stick(int x, int y, int walking, int32_t *out) {
     const int percent = walking ? (walk_speed >= 15 && walk_speed <= 90 ? walk_speed : WALK_SPEED_DEFAULT) : 0;
     const int32_t tilt = percent ? (int32_t)(32767LL * percent * (x && y ? 7071 : 10000) / 1000000) : 32767;
     out[0] = x * tilt, out[1] = y * tilt;
