@@ -21,6 +21,7 @@
 #include "longshot_env.h"
 #endif
 #include "vram_compact.h"
+#include "vram_size_class.h"
 #include "memory_priority.h"
 #include "target_pool.h"
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the destructions and the invalidate below)
@@ -167,6 +168,7 @@ VmaPool images_pool() {
 // them) or kept from being freed while a pass is open. The render targets' images stay in their blocks above; DLSS's, the
 // frame interpolation's and the scratch ones in the images' pool
 VmaPool texture_pool = VK_NULL_HANDLE;
+VmaPool texture_small_pool = VK_NULL_HANDLE;   // (longshot) STWeaver-style size-class pool for <= 512 KB sampled textures
 bool texture_pool_tried = false;
 uint64_t texture_pool_kept = 0;   // (its blocks made at the start, which VMA keeps: bytes)
 VmaPool textures_pool() {
@@ -189,15 +191,41 @@ VmaPool textures_pool() {
     pi.blockSize = kImageBlock;
     pi.priority = memory_tiers().textures;
     texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * kImageBlock;
-    logf("vk: textures from a pool of their own, %llu MB blocks (RX_VK_COMPACT), %llu made at the start%s",
-         (unsigned long long)(kImageBlock >> 20), (unsigned long long)(texture_pool_kept / kImageBlock), texture_pool ? "" : ": not made");
+    VmaPoolCreateInfo spi{};
+    spi.memoryTypeIndex = type;
+    spi.blockSize = vram_size_class::kSmallBlockBytes;
+    spi.priority = memory_tiers().textures;
+    make_pool(spi, 0, texture_small_pool);
+    logf("vk: textures from size-class pools: large %llu MB blocks (%llu at start), small <=%llu KB in %llu MB blocks%s",
+         (unsigned long long)(kImageBlock >> 20), (unsigned long long)(texture_pool_kept / kImageBlock),
+         (unsigned long long)(vram_size_class::kSmallMaxBytes >> 10),
+         (unsigned long long)(vram_size_class::kSmallBlockBytes >> 20), texture_pool ? "" : ": not made");
     return texture_pool;
+}
+VmaPool textures_pool_for(const VkImageCreateInfo& ci) {
+    VmaPool large = textures_pool();
+    if (!large) return VK_NULL_HANDLE;
+    if (texture_small_pool) {
+        const uint64_t est = vram_size_class::estimate_bytes(ci.extent.width, ci.extent.height, ci.extent.depth,
+                                                             ci.arrayLayers, ci.mipLevels, 4);
+        if (vram_size_class::is_small(est)) return texture_small_pool;
+    }
+    return large;
 }
 bool textures_pool_usage(uint64_t* block_bytes, uint64_t* free_bytes, uint64_t* kept_bytes) {
     if (!texture_pool) return false;
     VmaStatistics st{};
     vmaGetPoolStatistics(vma, texture_pool, &st);
-    *block_bytes = st.blockBytes, *free_bytes = st.blockBytes - std::min(st.blockBytes, st.allocationBytes);
+    uint64_t blk = st.blockBytes;
+    uint64_t fre = st.blockBytes - std::min(st.blockBytes, st.allocationBytes);
+    if (texture_small_pool) {
+        VmaStatistics sst{};
+        vmaGetPoolStatistics(vma, texture_small_pool, &sst);
+        blk += sst.blockBytes;
+        fre += sst.blockBytes - std::min(sst.blockBytes, sst.allocationBytes);
+    }
+    *block_bytes = blk;
+    *free_bytes = fre;
     if (kept_bytes) *kept_bytes = texture_pool_kept;
     return true;
 }
@@ -224,8 +252,18 @@ bool compact_over(uint64_t* freed_bytes, uint32_t* freed_blocks) {
 }
 bool image_compact_begin(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass) {
     if (compact_ctx || !texture_pool) return false;
+    VmaPool target_pool = texture_pool;
+    if (texture_small_pool) {
+        VmaStatistics lg{}, sm{};
+        vmaGetPoolStatistics(vma, texture_pool, &lg);
+        vmaGetPoolStatistics(vma, texture_small_pool, &sm);
+        const uint64_t lg_free = lg.blockBytes - std::min(lg.blockBytes, lg.allocationBytes);
+        const uint64_t lg_ret = vram_compact::returnable(lg.blockBytes, lg_free, texture_pool_kept);
+        const uint64_t sm_free = sm.blockBytes - std::min(sm.blockBytes, sm.allocationBytes);
+        if (sm_free > lg_ret) target_pool = texture_small_pool;
+    }
     VmaDefragmentationInfo di{};
-    di.pool = texture_pool;
+    di.pool = target_pool;
     di.maxBytesPerPass = max_bytes_a_pass;
     di.maxAllocationsPerPass = max_moves_a_pass;
     return vmaBeginDefragmentation(vma, &di, &compact_ctx) == VK_SUCCESS;
@@ -300,7 +338,7 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
         dai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
         if (vmaCreateImage(vma, &ci, &dai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
     }
-    if (VmaPool pool = textures && textures_pool() ? textures_pool()
+    if (VmaPool pool = textures && textures_pool() ? textures_pool_for(ci)
                        : target && target_images_pool() ? target_images_pool() : images_pool()) {
         VmaAllocationCreateInfo pai = ai;
         pai.pool = pool;

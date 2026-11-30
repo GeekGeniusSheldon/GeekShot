@@ -77,7 +77,7 @@ def check_source():
           # (a moved texture's resolved views go stale: gone_note names it and moves destroy_gen, RX_VK_EXACT_STALE)
           "t != present_source", "image_compact_ignore(i);", "gone_note(t->id);"])
     need("vk_vma.cpp: create_image()", block(vma, "bool create_image(const VkImageCreateInfo& ci"),
-         ["textures && textures_pool() ? textures_pool()"])
+         ["textures && textures_pool() ? textures_pool_for(ci)"])
     need("vk_vma.cpp: image_compact_begin()", block(vma, "bool image_compact_begin("), ["di.pool = texture_pool;"])
 
 
