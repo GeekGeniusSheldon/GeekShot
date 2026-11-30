@@ -201,6 +201,12 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
 - **Memory** is one reservation of 512 GB (`host/hos.h`). The image sits at `0x80000000`, the heap grows up from 64 GB,
   and address regions grow down from 512 GB. Memory is committed when it is handed out or first touched.
 - **Guest threads** run on virtual cores (`HOS_VCORES`, on by default).
+- **The game's code stays in memory** (Linux). A guest thread that faults on a page of code the page cache let go waits
+  for the disk with its virtual core held, and the threads behind it, the main thread among them, wait too: on a 16 GB
+  PC with the game on a hard drive, frames of 100-500 ms while playing. So a host thread at nice 19
+  ([`host/code_warm.c`](../../../host/code_warm.c), `HOS_CODE_WARM`) reads a byte of each cached page of the process's
+  main executable's mappings every 2 s, and the kernel reclaims other memory first. Its `code:` line in the log, once a minute,
+  says how much code it keeps and what a pass costs.
 - **Game-specific hooks** are gated on the game's build ID, never matched by guest address alone. For example, MKW's
   hooks check `hos_game_is_mkw`.
 
