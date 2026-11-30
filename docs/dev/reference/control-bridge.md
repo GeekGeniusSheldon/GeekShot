@@ -351,8 +351,10 @@ mounted in place. Other programs reading the save folder can observe intermediat
   for a file the game is still writing), and exits with code 0. It never restarts and does not ask the game to save: a
   save the game has not started writing is lost. Watch the process exit separately.
 - `relaunch` replies, releases the socket and restarts the game with its original command and environment, as the
-  Insert menu's Restart now does. Linux: same process (`execve`). Windows: a new process that waits for the old one.
-  The new game serves the same `HOS_CONTROL`. If restarting fails, the game stays exited.
+  Insert menu's Restart now does. Linux: same process (`execve`). Windows: a new process that waits for the old one;
+  for a game `longshot-builder play` started, the game exits with status 75 and that builder starts it again
+  ([build](build.md#building-again-for-the-game)). The new game serves the same `HOS_CONTROL`. If restarting fails,
+  the game stays exited.
 
 ### Guest memory
 

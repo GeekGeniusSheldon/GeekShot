@@ -60,6 +60,11 @@ pub const SAFE_START_VAR: &str = "LONGSHOT_SAFE_START";
 /// How many times in a row the game is built and started again after it asked for it over its channel
 /// (`restart_to_apply`, [`crate::channel`]) and exited normally.
 pub const MAX_RESTARTS: u32 = 3;
+/// The status a Windows game exits with at the Insert menu's Restart now when this builder started it
+/// (host/hos_relaunch.h's `HOS_RESTART_EXIT`, the same number: tests/test_restart_by_builder.py): [`play`] starts it again,
+/// with the same arguments and no build, as often as the player asks. (A copy the game started itself would have no
+/// channel and hand over to the builder, which would stop at the profile this one holds.)
+pub const GAME_RESTART_STATUS: i32 = 75;
 
 /// profile.json, as far as this builder plays it: the copy and the upscalers. Read and written by the one reader and
 /// writer, the `launcher-profile` crate (docs/dev/reference/profiles.md): every other key (the launcher's `name`,
@@ -908,7 +913,8 @@ pub enum Played {
 /// game keeps its saves in `<profile>/saves` and its settings in `<profile>/settings.ini`; the player's earlier saves
 /// copied in first, [`carry_saves`]);
 /// after the game asked for a build (`restart_to_apply`) and exited normally (0), an update and the game again with the
-/// same arguments, at most [`MAX_RESTARTS`] times in a row. `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
+/// same arguments, at most [`MAX_RESTARTS`] times in a row; after the game's Restart now ([`GAME_RESTART_STATUS`]), the
+/// game again with the same arguments, built only when it had also asked for a build. `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
 /// each fast check's answer and how long it took.
 #[allow(clippy::too_many_arguments)]
 pub fn play(
@@ -961,8 +967,14 @@ pub fn play(
             Ok(s) => s,
             Err(e) => return Played::StartFailed(format!("{}: {e}", program.display())),
         };
+        // (the menu's Restart now: started again, built only when it asked for that too)
+        let menu_restart = status == GAME_RESTART_STATUS;
+        if menu_restart && !restart {
+            (asked, restarts) = (false, 0);
+            continue;
+        }
         // (a game that asked and then crashed is not started again)
-        if !(restart && status == 0) {
+        if !(restart && (status == 0 || menu_restart)) {
             return Played::Exited(status);
         }
         if restarts == MAX_RESTARTS {
@@ -1722,6 +1734,44 @@ mod tests {
         h.fail_update = true;
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
         assert_eq!((r, h.starts.len()), (Played::UpdateFailed("stopped".into()), 0));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_game_that_restarts_itself_through_the_builder_is_started_again_without_a_build() {
+        // (Windows' Restart now: the game exits with 75, host/hos_relaunch.h's HOS_RESTART_EXIT, and this builder starts
+        // it again with the same arguments, the profile still held: not built again, as often as the player asks)
+        let d = scratch("play-menu-restart");
+        let prof = d.join(PROFILE);
+        std::fs::create_dir_all(&prof).unwrap();
+        std::fs::write(d.join("g.nup"), b"nup").unwrap();
+        let p = Profile::new(d.join("g.nup"));
+        p.write(&prof).unwrap();
+        let args = vec!["--fullscreen".to_string()];
+        let mut h = fake(&[(0, false)]);
+        play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        let mut h = fake(&[(75, false), (75, false), (75, false), (75, false), (5, false)]);
+        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!(
+            (r, h.starts.len(), h.updates.len()),
+            (Played::Exited(5), 5, 0),
+            "started again each time, never built"
+        );
+        assert!(h.starts.iter().all(|(a, pr)| *a == args && *pr == prof) && !h.too_many);
+        // (a game that asked for a build and then chose Restart now: built once, as it asked)
+        let mut h = fake(&[(75, true), (0, false)]);
+        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!(
+            (r, h.starts.len(), h.updates.as_slice()),
+            (Played::Exited(0), 2, &[RebuildReason::GameRequested][..])
+        );
+        // (a build asked, then a plain Restart now: the build is not asked for again)
+        let mut h = fake(&[(0, true), (75, false), (0, false)]);
+        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!(
+            (r, h.starts.len(), h.updates.as_slice()),
+            (Played::Exited(0), 3, &[RebuildReason::GameRequested][..])
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -348,7 +348,8 @@ def check_source(root):
         calls = [i for i, line in enumerate(lines) if line.startswith("hos_window_closed_exit();")]
         if not calls or any(not lines[i - 1].startswith("rx_close_asked();") for i in calls):
             problems.append(name + ": a close ends the process (hos_window_closed_exit) without rx_close_asked first")
-    if "ExitProcess(0);" not in block(host["host/hos_relaunch.c"], "void hos_window_closed_exit(void) {"):
+    # (0, or the builder's restart status: tests/test_restart_by_builder.py)
+    if "ExitProcess(again ? relaunch() : 0);" not in block(host["host/hos_relaunch.c"], "void hos_window_closed_exit(void) {"):
         problems.append("host/hos_relaunch.c: hos_window_closed_exit no longer ends the process: read the close again")
     if '"mkwvk_close_asked"' not in block(host["host/rx_backend.c"], "void rx_close_asked(void) {"):
         problems.append("host/rx_backend.c rx_close_asked no longer calls the renderer's mkwvk_close_asked")

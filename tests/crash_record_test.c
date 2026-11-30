@@ -155,7 +155,7 @@ void hos_input_movie_close(void) {}   /* (host/input_movie.c: no recording here)
 /* CLOSE_FINISH */
 /* CONTROL_QUIT */
 static int relaunch_asked = 1;
-static void relaunch(void) { assert(marker == NO_FILE && !ready); }
+static int relaunch(void) { assert(marker == NO_FILE && !ready); return 0; }
 /* WINDOW_EXIT */
 static int game_argc;
 static char **game_argv;

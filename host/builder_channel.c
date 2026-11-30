@@ -58,11 +58,15 @@ static int bc_private(long long fd) {
    usable pair */
 static int bc_claimed;
 static long long bc_claimed_rd = -1, bc_claimed_wr = -1;
+static int bc_was_given;   /* (the variable was there: a builder started the game, usable ends or not) */
+
+int bc_given(void) { return bc_was_given; }
 
 int bc_claim(void) {
     const char *value = getenv(LONGSHOT_BUILDER_CHANNEL);
     long long rd, wr;
     if (!value || !value[0]) return bc_claimed;
+    bc_was_given = 1;
     bc_claimed = bc_parse_env(value, &rd, &wr) && bc_private(rd) && bc_private(wr) ? 1 : -1;
     if (bc_claimed == 1) bc_claimed_rd = rd, bc_claimed_wr = wr;
 #ifdef _WIN32

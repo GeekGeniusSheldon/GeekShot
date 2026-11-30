@@ -382,6 +382,15 @@ updates the game folder and starts the game again with the same arguments, at mo
 said and the game's exit status is the builder's. A game that asked and then ended with another status (a crash) is not
 started again. There is no exit code for it.
 
+The Insert menu's **Restart now** (and the control bridge's `relaunch`), on Windows, in a game the builder started (one
+with [its channel](#the-games-channel-to-its-builder)): the game starts nothing itself, it exits with status **75**
+(`HOS_RESTART_EXIT` in `host/hos_relaunch.h`, `build_driver::play::GAME_RESTART_STATUS`), and the builder starts it
+again with the same arguments, the profile still held: built only when it had also asked for a build, and as often as
+the player asks. A copy the game started itself would have no channel and [hand over](#the-game-started-by-itself) to
+the builder, which would stop at the profile the first one holds: the game closed and nothing came back. A game no
+builder started (a developer's folder, a test's), and every game on Linux (the same process, `execve`), starts itself
+again as before (`tests/test_restart_by_builder.py`).
+
 ### The mod command
 
 `longshot-builder mod <anything...>` (and `Longshot.exe mod ...`, a play name's own command) is the one dispatch point
@@ -414,8 +423,9 @@ a stable compiler: the builder starts nothing else then, and drops its copies of
 has started). `LONGSHOT_BUILDER_CHANNEL=<read>,<write>` names the game's two ends (descriptors, or handle values on
 Windows). The game's side is `host/builder_channel.{h,c}`: at its start, right after the hand-over has read the
 variable, `bc_claim` makes both ends non-inheritable (so nothing the game starts has them, its own restart included)
-and takes the variable out of its environment; `bc_open` later says `hello` on them, skipping an event that comes before
-the answer. No game feature opens it yet. The builder serves it on a thread while the game runs
+and takes the variable out of its environment (which is why a Windows Restart now leaves the start to the builder:
+[Building again for the game](#building-again-for-the-game)); `bc_open` later says `hello` on them, skipping an
+event that comes before the answer. No game feature opens it yet. The builder serves it on a thread while the game runs
 (`build_driver::channel`); when the game exits, it reads whether the game asked for `restart_to_apply` at once, and
 waits at most half a second for the thread (a process the game started that kept an end would hold it). It serves
 nothing else and nobody else.

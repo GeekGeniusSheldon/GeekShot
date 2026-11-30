@@ -6,11 +6,17 @@
      for it (the launcher, a stream, a test) still has it. The game is the game folder's longshot on disk (bin/longshot
      in a folder an older builder made), never run from inside a packed program, so /proc/self/exe is the game;
      argv[0] on the PATH if that is gone (the folder built again meanwhile).
-     Windows: a new process of this executable (GetModuleFileNameW) with this one's command line (GetCommandLineW), in
-     the same folder, with the environment this one started with (kept by hos_relaunch_keep_env before longshot_env.txt
-     was read: the file's lines are read again, and its edits since are taken, not left out as the environment's own),
-     and the standard handles it was started with when it was given a stderr (a run's log.txt), inherited alone;
-     then this one exits. */
+     Windows, a game a builder started (`longshot-builder play`: the Launcher's, a shortcut's, Steam's; it has the
+     builder's channel, host/builder_channel.h bc_given): nothing is started here, the game exits with
+     HOS_RESTART_EXIT (host/hos_relaunch.h) and that builder, which waits for it, starts it again as it started it,
+     the profile still held. A copy started here has no channel (bc_claim took it out of the environment) and would
+     hand over to the builder two folders up (host/longshot_exit.h), which stops at the profile the first builder
+     holds: nothing came back.
+     Windows, any other game (a developer's folder, a test's): a new process of this executable (GetModuleFileNameW)
+     with this one's command line (GetCommandLineW), in the same folder, with the environment this one started with
+     (kept by hos_relaunch_keep_env before longshot_env.txt was read: the file's lines are read again, and its edits
+     since are taken, not left out as the environment's own), and the standard handles it was started with when it
+     was given a stderr (a run's log.txt), inherited alone; then this one exits. */
 #include "hos.h"
 #include "../game/game.h"   /* (the game's hook this file calls: its last log lines) */
 #include <stdint.h>
@@ -19,6 +25,7 @@
 #include <string.h>
 #include <windows.h>
 #include "hos_relaunch.h"
+#include "builder_channel.h"   /* (bc_given: a builder started the game, and starts it again) */
 #include "log_gate.h"   /* (whether the stderr the game was given is kept for the log's copy: hos_main.c's rule) */
 
 static volatile LONG relaunch_asked;
@@ -56,17 +63,23 @@ void hos_relaunch_keep_env(void) {
 
 intptr_t hos_relaunch_start_stderr(void) { return (intptr_t)start_err_dup; }
 
-static void relaunch(void) {
+/* (the status the game exits with: HOS_RESTART_EXIT when its builder starts it again, else 0) */
+static int relaunch(void) {
+    if (bc_given()) {
+        hos_log("restart: the builder that started the game starts it again (exit status %d)", HOS_RESTART_EXIT);
+        hos_log_flush();
+        return HOS_RESTART_EXIT;
+    }
     wchar_t exe[MAX_PATH * 4];
     const DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH * 4);
     if (!n || n >= MAX_PATH * 4) {
         hos_log("restart: this executable's path was not found: the game only exits");
-        return;
+        return 0;
     }
     const wchar_t *line = GetCommandLineW();
     const size_t len = wcslen(line);
     wchar_t *cmd = (wchar_t *)malloc((len + 1) * sizeof *cmd);   /* (CreateProcessW may write into it) */
-    if (!cmd) return;
+    if (!cmd) return 0;
     memcpy(cmd, line, (len + 1) * sizeof *cmd);
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -140,6 +153,7 @@ static void relaunch(void) {
     }
     free(cmd);
     free(env);
+    return 0;
 }
 #else
 #include <dirent.h>
@@ -162,12 +176,13 @@ void hos_relaunch_keep_env(void) {
 
 intptr_t hos_relaunch_start_stderr(void) { return start_err_fd; }
 
-static void relaunch(void) {
+/* (returns only when the game could not be started again: the game exits 0) */
+static int relaunch(void) {
     HosRelaunch r;
     if (!hos_relaunch_command("/proc/self/cmdline", "/proc/self/environ", &r)) {
         hos_log("restart: this process's command was not found: the game only exits");
         hos_log_flush();
-        return;
+        return 0;
     }
     /* (every file this process opened closes with it, as at an exit: the new one opens its own) */
     DIR *d = opendir("/proc/self/fd");
@@ -194,6 +209,7 @@ static void relaunch(void) {
     if (log_err >= 0) dup2(log_err, STDERR_FILENO), close(log_err);
     hos_log("restart: the game could not be started again: it only exits");
     hos_log_flush();
+    return 0;
 }
 #endif
 
@@ -217,11 +233,10 @@ void hos_close_finish(void) {
 }
 
 /* The window was closed (host/display.c's WM_CLOSE, host/posix/display_sdl.c's quit): the game exits, and starts again
-   first when the menu asked for it */
+   first when the menu asked for it (or exits with HOS_RESTART_EXIT, for the builder that started it to start it again) */
 void hos_window_closed_exit(void) {
     const int again = relaunch_asked != 0;
     hos_log(again ? "display: window closed for a restart (the Insert menu's Restart now)" : "display: window closed, exiting");
     hos_close_finish();
-    if (again) relaunch();
-    ExitProcess(0);
+    ExitProcess(again ? relaunch() : 0);
 }

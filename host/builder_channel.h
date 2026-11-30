@@ -108,6 +108,9 @@ int bc_open(bc_channel *c);
    environment: 1 claimed, 0 none, -1 not a usable pair (the variable taken out all the same). With the variable gone,
    what the last call claimed and bc_open has not yet taken. */
 int bc_claim(void);
+/* Whether bc_claim found LONGSHOT_BUILDER_CHANNEL: the game was started by a builder (`longshot-builder play`), which
+   waits for it to end, usable ends or not. A Windows Restart now leaves the start to it (host/hos_relaunch.c) */
+int bc_given(void);
 /* One request line (the text of bc_format_request's): 1 sent, -1 not */
 int bc_send(bc_channel *c, const char *line);
 /* A request with the next id (in *id when not NULL), formatted and sent: 1, or -1 (and for a bad op or too long args) */

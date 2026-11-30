@@ -9,6 +9,11 @@
 #include <wchar.h>
 #include <wctype.h>
 
+/* The exit status of a Windows game a builder started (host/builder_channel.h bc_given) at Restart now: that builder
+   starts it again (build_driver::play::GAME_RESTART_STATUS, the same number: tests/test_restart_by_builder.py). The game
+   does not start itself there: a copy of it has no channel, and would hand over to the builder (host/longshot_exit.h) */
+#define HOS_RESTART_EXIT 75
+
 typedef struct {
     char *args, *env;      /* (the files' bytes, each string ended by a NUL) */
     char **argv, **envp;   /* (into them, each ended by a NULL) */
