@@ -17,6 +17,11 @@
 //! right stick's, as before. The host keeps that handshake with the controller's reads, the switches and menu rows,
 //! and the mouse's motion (host/mouse_native.c, through [`host_sys::mouse::camera`]); this module does the turn.
 //!
+//! A map's load starts the mouse again from the game's angles: while it loads (or when its name is seen changed), while
+//! its arrival's events play and for a few updates after, the camera's angles at each update are the mouse's start (the mouse still turns them), so the
+//! new map's camera stands where the game put it, behind Link, and not where the mouse held it in the map left
+//! (Longshot #1728).
+//!
 //! An input recording (issue 1113) takes each update's decisions down (whether the mouse camera was on, whether the
 //! game left the camera free, whether a stick turned it, and the degrees the mouse turned it by), and a replay gives
 //! them back at the same update in place of the mouse, the menu's row and the window's clock
@@ -38,6 +43,9 @@ const DEG_PER_COUNT: f64 = 0.1;
 const STATES_SAID: usize = 8;
 /// The cameras logged as turning with the mouse, at most.
 const CAMERAS_SAID: u32 = 8;
+/// The camera's updates after a map's load and its arrival's events, in which the game's angles are still the mouse's
+/// start: the new map's camera is put behind Link over its first frames.
+const SETTLE_UPDATES: u32 = 30;
 
 /// What the mouse look asks of the host (and of a recording); [`Live`] in the game, a stand-in in the tests.
 pub(crate) trait Host {
@@ -63,6 +71,12 @@ pub(crate) trait Host {
     fn sensitivity(&mut self) -> f64;
     /// Whether the horizontal (`vertical` false) or vertical motion is inverted.
     fn inverted(&mut self, vertical: bool) -> bool;
+    /// Whether a map loads now (`Sequence_IsLoadingBanc`).
+    fn loading(&mut self) -> bool;
+    /// Whether an event plays now (EventMgr's: a map change's arrival, a cutscene, Navi's words).
+    fn event(&mut self) -> bool;
+    /// The map's name's hash now (`Sequence_CurrentBanc`), `None` when not read or none.
+    fn map(&mut self) -> Option<u32>;
     /// A line in the log.
     fn log(&mut self, line: &str);
 }
@@ -112,6 +126,16 @@ impl Host for Live {
     fn inverted(&mut self, vertical: bool) -> bool {
         host_sys::mouse::camera::inverted(vertical)
     }
+    fn loading(&mut self) -> bool {
+        crate::flags::GameData::current().and_then(crate::state::loading) == Some(true)
+    }
+    fn event(&mut self) -> bool {
+        crate::state::event_running()
+    }
+    fn map(&mut self) -> Option<u32> {
+        let name = crate::state::map(crate::flags::GameData::current()?)?;
+        (!name.is_empty()).then(|| crate::flags::hash(name.as_bytes()))
+    }
     fn log(&mut self, line: &str) {
         host_sys::log::info(line);
     }
@@ -129,6 +153,13 @@ pub(crate) struct MouseLook {
     target_pitch: f32,
     /// Whether the target holds (else it starts again from the camera's angles).
     target_ok: bool,
+    /// Updates left in which the game's angles are the mouse's start after a map's load ([`SETTLE_UPDATES`]); while a
+    /// map loads or its arrival's events play it stays at the full count.
+    settle: u32,
+    /// Whether a load was seen and its settle has not run out.
+    after_load: bool,
+    /// The map's name's hash at the last update that read one.
+    map: Option<u32>,
     /// Moves applied (for the log).
     applied: u64,
     /// Cameras seen (for the log).
@@ -146,6 +177,9 @@ impl MouseLook {
             target_yaw: 0.0,
             target_pitch: 0.0,
             target_ok: false,
+            settle: 0,
+            after_load: false,
+            map: None,
             applied: 0,
             cameras_seen: 0,
             said: [0; STATES_SAID],
@@ -175,6 +209,8 @@ impl MouseLook {
             end(h, movie, &mc);
             return;
         }
+        // (read at every update, whatever the camera's state: a load may pass while another camera has the view)
+        let settling = self.settling(h);
         // Only while it is the view: following Link (3) or turned by the player (4). Aiming the slingshot in first
         // person leaves this camera updating in state 0 while another one draws; in any other state the mouse is the
         // right stick, which those views turn by.
@@ -216,8 +252,8 @@ impl MouseLook {
             }
             self.cameras_seen = self.cameras_seen.saturating_add(1);
         }
-        // (a new camera, or one the game's own stick turned: its angles now are where the mouse starts from)
-        if !self.target_ok || self.own_camera != cam || held {
+        // (a new camera, one the game's own stick turned, or a new map's: its angles now are where the mouse starts from)
+        if !self.target_ok || self.own_camera != cam || held || settling {
             let (Some(yaw), Some(pitch)) = (layout::PLAYER_CAMERA_YAW.read(cam), layout::PLAYER_CAMERA_PITCH.read(cam))
             else {
                 end(h, movie, &mc);
@@ -265,6 +301,39 @@ impl MouseLook {
         }
         let _ = layout::PLAYER_CAMERA_YAW.write(cam, self.target_yaw);
         let _ = layout::PLAYER_CAMERA_PITCH.write(cam, self.target_pitch);
+    }
+
+    /// Whether the game's angles are the mouse's start at this update because a map loaded (Longshot #1728): while it
+    /// loads (or at the update its name is seen changed), while its arrival's events play, and for [`SETTLE_UPDATES`]
+    /// after them. The camera is the same object
+    /// across the load, and its yaw is kept in the map's own frame: the new map puts it behind Link, and the angles
+    /// the mouse held in the map left, put back over that, point another way there. Events alone (Navi's words as Link walks) never start it, so the
+    /// game's follow does not creep back in while one plays.
+    fn settling(&mut self, h: &mut impl Host) -> bool {
+        // (a load between two updates, on a fast PC, shows only as the map's name changing: the camera ran within
+        // 150 ms and in state 3 throughout)
+        let map = h.map();
+        let changed = matches!((self.map, map), (Some(a), Some(b)) if a != b);
+        if map.is_some() {
+            self.map = map;
+        }
+        if changed || h.loading() {
+            self.after_load = true;
+            self.settle = SETTLE_UPDATES;
+            return true;
+        }
+        if !self.after_load {
+            return false;
+        }
+        if h.event() {
+            self.settle = SETTLE_UPDATES;
+            return true;
+        }
+        self.settle = self.settle.saturating_sub(1);
+        if self.settle == 0 {
+            self.after_load = false;
+        }
+        true
     }
 }
 

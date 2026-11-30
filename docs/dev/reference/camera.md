@@ -84,6 +84,12 @@ The same site is where the native mouse look (`game_core::camera::mouse`, its ho
 camera with the mouse. While a rig drives
 the yaw, `facing_hook` returns true and the mouse look leaves the camera alone; when the rig lets go, the mouse look has
 missed updates for more than 150 ms and starts again from the camera's angles, not from where the mouse left them.
+A map's load does the same: while the map loads (or at the update that sees the map's name changed, a load over
+between two updates), while its arrival's events play and for 30 updates after them, the camera's angles at each update
+are the mouse's start (its motion still turns them). The player camera is the same object across a load and keeps its
+yaw in the map's own frame, so the angles the mouse held in the map left would point another way in the new one; this
+way the new map's camera stays where the game put it, behind Link (#1728). An event
+with no load (Navi's words as Link walks) leaves the mouse's angles held.
 
 ### Colliding
 

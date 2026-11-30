@@ -25,6 +25,11 @@ struct Fake {
     invert_x: bool,
     invert_y: bool,
     sensitivity: f64,
+    /// A map loads; an event plays.
+    loading: bool,
+    event: bool,
+    /// The map's name's hash (`Sequence_CurrentBanc`), `None` not read.
+    map: Option<u32>,
     /// A recording: -1 none, 0 recorded, 1 played (`play` its update).
     movie: i32,
     play: Cam,
@@ -46,6 +51,9 @@ impl Fake {
             invert_x: false,
             invert_y: false,
             sensitivity: 1.0,
+            loading: false,
+            event: false,
+            map: Some(1),
             movie: -1,
             play: Cam::default(),
             ended: Vec::new(),
@@ -107,6 +115,15 @@ impl Host for Fake {
     }
     fn inverted(&mut self, vertical: bool) -> bool {
         if vertical { self.invert_y } else { self.invert_x }
+    }
+    fn loading(&mut self) -> bool {
+        self.loading
+    }
+    fn event(&mut self) -> bool {
+        self.event
+    }
+    fn map(&mut self) -> Option<u32> {
+        self.map
     }
     fn log(&mut self, _line: &str) {}
 }
@@ -300,6 +317,67 @@ fn first_person_aim_gives_the_stick_back_at_once() {
         t.frame(10, 5);
         assert!(near(yaw(), -1.0) && near(pitch(), 20.5), "the game's angles now are the start");
         assert_eq!(t.h.controller(), 1);
+    }
+}
+
+/// Longshot #1728: the view turned away from Link's facing as he walks through a loading zone (the mouse's angles,
+/// held), and the new map's camera put behind him, as its update does while the map loads, while the arrival's event
+/// plays and over its first frames. The camera keeps running in state 3 through it, so nothing else starts the mouse
+/// again from the game's angles: the held ones were put back over the new map's, a swing by how far the view stood
+/// from Link as he left.
+#[test]
+fn a_new_maps_camera_is_the_games_not_the_last_maps_mouse() {
+    let mut t = T::new();
+    state(CAM, 3);
+    t.seed_at(0.0, 0.0);
+    t.frame(-900, 0);
+    assert!(near(yaw(), 90.0), "the mouse turned the view 90 degrees from behind Link");
+    // (the load, then the arrival's event: the game puts the new map's camera behind Link at -30 every update)
+    for (loading, event, frames) in [(true, false, 20), (false, true, 15), (false, false, 10)] {
+        t.h.loading = loading;
+        t.h.event = event;
+        for _ in 0..frames {
+            putf(CAM + 0x1a4, -30.0);
+            t.frame(0, 0);
+            assert!(near(yaw(), -30.0), "the new map's camera where the game put it, not the mouse's 90: {}", yaw());
+        }
+    }
+    // (the mouse still turns it meanwhile, from the game's angles)
+    putf(CAM + 0x1a4, -30.0);
+    t.frame(100, 0);
+    assert!(near(yaw(), -40.0), "a move from the game's angles: {}", yaw());
+    // (once settled, the mouse holds its angles again: the game's follow does not drift the view)
+    for _ in 0..40 {
+        t.frame(0, 0);
+    }
+    putf(CAM + 0x1a4, -40.0);
+    t.frame(0, 0);
+    let held = yaw();
+    putf(CAM + 0x1a4, 12.0);
+    t.frame(0, 0);
+    assert!(near(yaw(), held), "held again after the arrival: {} {}", yaw(), held);
+    // (an event without a load, as Navi's words while Link walks, leaves the mouse's angles held)
+    t.h.event = true;
+    putf(CAM + 0x1a4, 12.0);
+    t.frame(0, 0);
+    assert!(near(yaw(), held), "an event alone: still held: {}", yaw());
+}
+
+/// Longshot #1728 on a fast PC: the load is over between two of the camera's updates, the camera ran within 150 ms
+/// and in state 3 throughout, and no arrival event plays. Only the map's name changed; the new map keeps the camera's
+/// yaw in its own frame, so the old map's yaw held is another direction there.
+#[test]
+fn a_load_seen_only_by_the_map_changing_is_a_new_start() {
+    let mut t = T::new();
+    state(CAM, 3);
+    t.seed_at(0.0, 0.0);
+    t.frame(-900, 0);
+    assert!(near(yaw(), 90.0));
+    t.h.map = Some(2);
+    for _ in 0..10 {
+        putf(CAM + 0x1a4, -180.0);
+        t.frame(0, 0);
+        assert!(near(yaw(), -180.0), "the new map's yaw, not the old map's 90: {}", yaw());
     }
 }
 
