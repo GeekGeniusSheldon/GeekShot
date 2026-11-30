@@ -6,6 +6,7 @@
 #include "hos_wide_size.h"
 #include "shadow_res.h"
 #include "options_path.h"
+#include "../game/game.h"   /* (hos_mod_language: the game languages the mods add) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -35,20 +36,25 @@ static const struct { const char *code, *name; } languages[] = {
     {"ja", "Japanese"},              {"ko", "Korean"},                {"zh-Hans", "Chinese (Simplified)"}, {"zh-Hant", "Chinese (Traditional)"},
 };
 static int ini_text(const char *key, char *out, size_t size);
-/* The settings' game_language, in the game's spelling, when it names a language the game has (any case): whether it does */
+/* The settings' game_language, in the game's spelling, when it names a language the game has (any case), or as written when
+   it is a game language a mod on adds or its code's first part is the game's (docs/modding/i18n.md#game-languages): whether it
+   does */
 static int chosen_language(char *out, size_t size) {
-    char text[80];
+    char text[80], base[16];
     if (!ini_text("game_language", text, sizeof text)) return 0;
     text[strcspn(text, " \t\r\n")] = 0;
     for (size_t i = 0; i < sizeof languages / sizeof *languages; i++)
         if (!_stricmp(text, languages[i].code)) return snprintf(out, size, "%s", languages[i].code), 1;
-    if (text[0]) hos_log("oe: the settings' game_language \"%s\" is not a language the game has: passed over", text);
+    if (text[0] && strlen(text) < size && hos_mod_language(text, base, sizeof base)) return snprintf(out, size, "%s", text), 1;
+    if (text[0]) hos_log("oe: the settings' game_language \"%s\" is not a language the game has, nor one a mod on adds: passed over", text);
     return 0;
 }
+/* The language chosen when a mod adds it (its id, "en-US-x-retold"; the game is told its base, lang): "" otherwise */
+static char language_id[40];
 static const char *desired_language(void) {
     static char lang[8];
     if (lang[0]) return lang;
-    char want[32] = "";
+    char want[40] = "";
     const char *from = "the default";
     if (getenv("HOS_LANGUAGE")) {
         snprintf(want, sizeof want, "%s", getenv("HOS_LANGUAGE"));
@@ -94,12 +100,32 @@ static const char *desired_language(void) {
     int found = 0;
     for (size_t i = 0; want[0] && i < sizeof languages / sizeof *languages; i++)
         if (!_stricmp(want, languages[i].code)) snprintf(lang, sizeof lang, "%s", languages[i].code), found = 1;   /* (HOS_LANGUAGE=pt-br too, as language.txt) */
-    if (want[0] && !found) hos_log("oe: language \"%s\" (%s) is not one the game has: English (US)", want, from);
-    else hos_log("oe: language %s (%s)", lang, from);
+    /* (a code the game has not: a game language a mod on adds is played in its base, its id kept; one no mod on adds, in
+       its code's first part when that is the game's (en-US-x-retold: en-US), else English (US). The setting stays as
+       it is: the mod on again, the next start is in it again) */
+    char base[16] = "";
+    const int mod = want[0] && !found ? hos_mod_language(want, base, sizeof base) : 0;
+    if (mod == 1) {
+        snprintf(lang, sizeof lang, "%s", base);
+        snprintf(language_id, sizeof language_id, "%s", want);
+        hos_log("oe: language %s, a mod's, played in %s (%s)", language_id, lang, from);
+    } else if (mod == 2) {
+        snprintf(lang, sizeof lang, "%s", base);
+        hos_log("oe: language \"%s\" (%s) is not one the game has, nor one a mod on adds: %s", want, from, lang);
+    } else if (want[0] && !found) {
+        hos_log("oe: language \"%s\" (%s) is not one the game has, nor one a mod on adds: English (US)", want, from);
+    } else {
+        hos_log("oe: language %s (%s)", lang, from);
+    }
     return lang;
 }
 /* (longshot) the game's language for the game side (game/crates/longshot-game, content.read's own language) */
 const char *hos_game_language(void) { return desired_language(); }
+/* (longshot) the language chosen, a mod's game language's id when it is one (the game is told hos_game_language) */
+const char *hos_game_language_id(void) {
+    desired_language();
+    return language_id[0] ? language_id : desired_language();
+}
 HLE(_ZN2nn2oe18GetDesiredLanguageEv) {
     uint64_t v = 0;
     memcpy(&v, desired_language(), strlen(desired_language()));

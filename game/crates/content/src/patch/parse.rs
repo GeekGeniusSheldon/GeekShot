@@ -731,12 +731,25 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
     let line = 1 + text.iter().filter(|&&c| c == b'\n').count();
     let file = |why: String| PatchError::File { line, why };
     let Value::Obj(m) = &root else { return Err(file("the file is not one JSON object".to_owned())) };
-    const KNOWN: [&str; 11] =
-        ["target", "ops", "rows", "placements", "texts", "flags", "rails", "flow", "column", "file", "create"];
+    const KNOWN: [&str; 12] = [
+        "target",
+        "ops",
+        "rows",
+        "placements",
+        "texts",
+        "flags",
+        "rails",
+        "flow",
+        "column",
+        "file",
+        "create",
+        "replace",
+    ];
     for (k, _) in m {
         if !allowed(k, &KNOWN) {
             return Err(file(format!(
-                "the key \"{}\" is not target, ops, rows, placements, texts, flags, rails, flow, column, file or create",
+                "the key \"{}\" is not target, ops, rows, placements, texts, flags, rails, flow, column, file, create or \
+                 replace",
                 cut(k, 60)
             )));
         }
@@ -778,6 +791,12 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
         return Err(file(
             "\"create\" (true or false) goes with \"texts\": the message file made when the archive lacks it"
                 .to_owned(),
+        ));
+    }
+    let replace = root.get("replace");
+    if replace.is_some_and(|c| kind != PatchKind::Texts || !matches!(c, Value::Bool(_))) {
+        return Err(file(
+            "\"replace\" (true or false) goes with \"texts\": its sets change only the labels the file has".to_owned(),
         ));
     }
     let target = match root.get("target") {
@@ -822,6 +841,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
         column,
         file: file_member.and_then(Value::as_str).map(str::to_owned),
         create: create == Some(&Value::Bool(true)),
+        replace: replace == Some(&Value::Bool(true)),
     })
 }
 
@@ -861,7 +881,8 @@ mod tests {
         assert_eq!(err("[1]"), "line 1: the file is not one JSON object");
         assert_eq!(
             err("{\"target\": \"a\",\n \"x\": 1}"),
-            "line 2: the key \"x\" is not target, ops, rows, placements, texts, flags, rails, flow, column, file or create"
+            "line 2: the key \"x\" is not target, ops, rows, placements, texts, flags, rails, flow, column, file, create or \
+             replace"
         );
         assert_eq!(
             err(r#"{"target": "a", "ops": [], "rows": []}"#),
@@ -957,6 +978,17 @@ mod tests {
         assert_eq!(t.kind, PatchKind::Texts);
         assert_eq!(t.file.as_deref(), Some("ActorMsg/X.msbt"));
         assert!(t.create);
+        assert!(!t.replace);
+        let r = parse(
+            br#"{"target": "Mals/USen.Product.1.sarc.zs", "file": "A.msbt", "replace": true, "texts": [
+              {"op": "set", "label": "Name", "text": "x"}]}"#,
+        )
+        .unwrap();
+        assert!(r.replace);
+        assert!(
+            err(r#"{"target": "t", "replace": true, "ops": [{"op": "set", "path": "a", "value": 1}]}"#)
+                .contains("\"replace\" (true or false) goes with \"texts\"")
+        );
         assert_eq!(t.ops[0].key.as_deref(), Some("Name"));
         assert_eq!(t.ops[0].value, Some(Json::String("Seven\nRupee".to_owned())));
         assert!(t.ops[1].value.is_none());

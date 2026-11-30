@@ -14,6 +14,23 @@ pub fn game_language() -> String {
     }
 }
 
+/// The language the player chose, as the host read it at the start: the id of a game language a mod adds when it is
+/// one (`"en-US-x-retold"`), else [`game_language`]'s.
+#[must_use]
+pub fn game_language_id() -> String {
+    #[cfg(not(feature = "fake"))]
+    {
+        // SAFETY: the host's static string, or null.
+        crate::host_str(unsafe { crate::ffi::hos_game_language_id() })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "en-US".to_owned())
+    }
+    #[cfg(feature = "fake")]
+    {
+        "en-US".to_owned()
+    }
+}
+
 /// Every movie's totals this session (the performance summary's five numbers).
 #[must_use]
 pub fn movie_stats() -> [i64; 5] {

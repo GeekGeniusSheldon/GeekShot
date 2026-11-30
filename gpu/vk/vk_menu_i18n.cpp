@@ -95,14 +95,24 @@ std::string read_language_txt() {
     return found;
 }
 /// The settings' game_language (the player's choice: the Game language row's, or the launcher's for the profile), as
-/// host/nn_applet.c reads it: the file's last game_language= line, when it names a language the game has; "" otherwise
+/// host/nn_applet.c reads it: the file's last game_language= line, when it names a language the game has; a game language a
+/// mod adds (its id, "en-US-x-retold") as its code's first part the game has, en-US; "" otherwise
+/// A code's language the game has, any case: itself, else its code with the last subtags taken off (a mod's game
+/// language, en-US-x-retold: en-US), else "". Only the text up to the first blank counts
+std::string played_code(std::string v) {
+    v.erase(std::min(v.size(), v.find_first_of(" \t\r\n")));
+    for (std::string k = known_code(v); ; k = known_code(v)) {
+        if (!k.empty()) return k;
+        const size_t dash = v.find_last_of('-');
+        if (dash == std::string::npos) return "";
+        v.erase(dash);
+    }
+}
 std::string settings_language() {
     // (the game's line: it keeps the settings, settings.toml, and hands the renderer their lines, vk_paths.h options_line)
     char line[256];
     if (!options_line("game_language", line, sizeof line)) return "";
-    std::string v(line);
-    v.erase(std::min(v.size(), v.find_first_of(" \t\r\n")));
-    return known_code(v);
+    return played_code(line);
 }
 /// The language the game runs in, read once (host/nn_applet.c's rule): HOS_LANGUAGE, else the settings' game_language, else
 /// a language.txt a build from before left (the next build moves one into the settings: build-driver folder.rs), any case, English
@@ -110,7 +120,7 @@ std::string settings_language() {
 const std::string& game_language_started() {
     static const std::string lang = [] {
         const char* env = getenv("HOS_LANGUAGE");
-        std::string want = env ? known_code(env) : settings_language();
+        std::string want = env ? played_code(env) : settings_language();
         if (!env && want.empty()) want = read_language_txt();
         return want.empty() ? std::string("en-US") : want;
     }();

@@ -577,6 +577,9 @@ Sets a label of a message file in every language's text archive, added or in pla
 and the line above are made up: a label of the game's is one you read from your own game's message files). Line breaks
 are kept; control tags are written between braces, so a brace of your text is written twice: `{{` and `}}`.
 
+A new language of the game's, with its own choice on the Game language row, is a [game language](i18n.md#game-languages)
+instead: its texts are files of the mod's, no content module.
+
 **Languages.** A text is one string (every language), or an object by language: `en`, `fr`, `es`, `de`, `it`, `nl`, `pl`,
 `ru`, `pt`, `ja`, `ko`, `zh-Hans`, `zh-Hant`, or an archive's own code (`USen`, `EUfr`: the American and European
 English differ). A language you leave out gets your manifest's `defaultLanguage`'s text, else English's, else the first.

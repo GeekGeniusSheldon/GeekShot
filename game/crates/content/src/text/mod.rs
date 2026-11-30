@@ -107,7 +107,7 @@ pub fn apply(sarc: &[u8], uses: &[PatchUse<'_>], tags: Tags<'_>) -> Applied {
             }
             for (oi, op) in u.patch.ops.iter().enumerate() {
                 let bad = match &mut m {
-                    Some(m) => apply_op(m, op, tags),
+                    Some(m) => apply_op(m, op, u.patch.replace, tags),
                     None => Some(why.clone()),
                 };
                 match bad {
@@ -156,11 +156,15 @@ pub fn apply(sarc: &[u8], uses: &[PatchUse<'_>], tags: Tags<'_>) -> Applied {
     out
 }
 
-/// One op on a message file read: `None` when it applied, else why not.
-fn apply_op(m: &mut Msbt, op: &crate::patch::PatchOp, tags: Tags<'_>) -> Option<String> {
+/// One op on a message file read: `None` when it applied, else why not. `replace`: a set changes only a label the
+/// file has.
+fn apply_op(m: &mut Msbt, op: &crate::patch::PatchOp, replace: bool, tags: Tags<'_>) -> Option<String> {
     let Some(label) = op.key.as_deref() else {
         return Some("the file has no such label".to_owned());
     };
+    if replace && m.find(label.as_bytes()).is_none() {
+        return Some("the file has no such label".to_owned());
+    }
     if op.op == OpKind::Remove {
         return (!m.remove(label.as_bytes())).then(|| "the file has no such label".to_owned());
     }
@@ -191,6 +195,7 @@ mod tests {
             column: None,
             file: Some(file.to_owned()),
             create,
+            replace: false,
         }
     }
 
@@ -228,6 +233,23 @@ mod tests {
         let new = file(&arc, "Msg/New.msbt");
         assert_eq!(new.encoding, Encoding::Utf16, "made in the archive's other files' encoding");
         assert_eq!(tags::tagged_text(&new.get(b"Mine").unwrap().text, new.encoding, Tags::game()), "mine");
+    }
+
+    #[test]
+    fn a_replace_patch_changes_only_the_labels_the_file_has() {
+        let mut a = patch(
+            "Msg/A.msbt",
+            false,
+            vec![op(OpKind::Set, "Old", Some("retold")), op(OpKind::Set, "Typo", Some("never added"))],
+        );
+        a.replace = true;
+        let out = apply(&archive(), &[PatchUse { patch: &a, layer: 1 }], Tags::game());
+        assert_eq!(out.applied, 1);
+        let whys: Vec<_> = out.failures.iter().map(|f| (f.patch, f.op, f.why.as_str())).collect();
+        assert_eq!(whys, [(0, 1, "the file has no such label")]);
+        let m = file(&out.archive.unwrap(), "Msg/A.msbt");
+        assert!(m.find(b"Typo").is_none());
+        assert_eq!(tags::tagged_text(&m.get(b"Old").unwrap().text, m.encoding, Tags::game()), "retold");
     }
 
     #[test]

@@ -48,12 +48,7 @@ pub struct Strings {
 /// (`en`, `pt-BR`, `zh-Hans`, `es-419`), at most 35 bytes.
 #[must_use]
 pub fn lang_code_ok(code: &str) -> bool {
-    let mut parts = code.split('-');
-    let first = parts.next().unwrap_or_default();
-    code.len() <= 35
-        && (2..=8).contains(&first.len())
-        && first.bytes().all(|b| b.is_ascii_alphabetic())
-        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+    crate::game_languages::code_ok(code)
 }
 
 /// A strings file's texts, nested objects flattened with `.`: every value a string, else why not.

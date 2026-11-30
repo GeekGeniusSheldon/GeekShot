@@ -113,6 +113,7 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
     textures(m, report);
     exefs(m, report);
     strings(m, report);
+    game_languages(m, report);
     declarations(m, report);
     Ok(())
 }
@@ -223,6 +224,99 @@ fn strings(m: &ModDir, report: &mut Report) {
         match std::fs::read(m.dir.join(&rel)).map_err(|e| e.to_string()).and_then(|b| i18n::parse(&b)) {
             Ok(_) => {}
             Err(why) => report.error("strings.json", Some(rel.as_str()), why),
+        }
+    }
+}
+
+/// The texts of the game languages the mod adds (`gameLanguages`, `languages/<id>/<message file>.json`): each folder a
+/// language the manifest declares, each file a message file's (`.msbt.json`) JSON object of texts by label, each text
+/// with tags as the game reads them. The labels are not checked: that needs the player's game.
+fn game_languages(m: &ModDir, report: &mut Report) {
+    use api::loader::language;
+    let declared: Vec<String> =
+        m.manifest.as_ref().map(|man| man.game_languages.iter().map(|l| l.id.clone()).collect()).unwrap_or_default();
+    let root = m.dir.join(language::DIR);
+    let mut dirs: Vec<String> = std::fs::read_dir(&root)
+        .map(|es| es.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect())
+        .unwrap_or_default();
+    dirs.sort();
+    for id in &declared {
+        if !dirs.iter().any(|d| d == id) {
+            report.warning(
+                "languages.missing",
+                Some(&language::rel(id)),
+                format!("the game language {id} has no folder of texts: it is played in its base as the game has it"),
+            );
+        }
+    }
+    for d in dirs {
+        let rel = language::rel(&d);
+        if !root.join(&d).is_dir() {
+            report.error("languages.file", Some(&rel), "languages/ holds a folder for each game language alone");
+            continue;
+        }
+        if !declared.contains(&d) {
+            report.error(
+                "languages.undeclared",
+                Some(&rel),
+                format!(
+                    "no game language of the manifest's (gameLanguages) has the id \"{d}\": its texts are never applied"
+                ),
+            );
+            continue;
+        }
+        let mut files = Vec::new();
+        walk_files(&root.join(&d), "", &mut files);
+        files.sort();
+        for f in files {
+            let rel = format!("{rel}/{f}");
+            let Some(member) = f.strip_suffix(".json").filter(|m| m.ends_with(".msbt")) else {
+                report.error("languages.file", Some(&rel), "not a message file's texts (<name>.msbt.json)");
+                continue;
+            };
+            let made = std::fs::read(m.dir.join(&rel))
+                .map_err(|e| e.to_string())
+                .and_then(|b| language::made("Mals/USen.Product.110.sarc.zs", member, &b));
+            let made = match made {
+                Ok(made) => {
+                    for why in made.left_out {
+                        report.error("languages.json", Some(&rel), why);
+                    }
+                    made.patches
+                }
+                Err(why) => {
+                    report.error("languages.json", Some(&rel), why);
+                    continue;
+                }
+            };
+            for p in &made {
+                match content::patch::Patch::parse(p) {
+                    Ok(p) => {
+                        for op in &p.ops {
+                            let text = op.value.as_ref().and_then(content::json::Json::as_str).unwrap_or_default();
+                            if let Err(e) = content::text::tagged_check(text) {
+                                let label = op.key.as_deref().unwrap_or_default();
+                                report.error("languages.text", Some(&rel), format!("\"{label}\": {e}"));
+                            }
+                        }
+                    }
+                    Err(e) => report.error("languages.text", Some(&rel), e.to_string()),
+                }
+            }
+        }
+    }
+}
+
+/// Each file under `dir`, by its path from it (`/` between folders).
+fn walk_files(dir: &std::path::Path, rel: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let sub = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        if e.path().is_dir() {
+            walk_files(&e.path(), &sub, out);
+        } else {
+            out.push(sub);
         }
     }
 }
@@ -749,6 +843,31 @@ mod tests {
         assert!(has(&check_of(s.path()), &["manifest.module", "a package leaves out"]));
         let s = test_mod("check-entry-gone", json!({"entry": "src/none.ts"}), &[]);
         assert!(has(&check_of(s.path()), &["manifest.module", "no such file"]));
+    }
+
+    #[test]
+    fn game_language_texts_are_checked_as_the_game_reads_them() {
+        let s = test_mod(
+            "check-languages",
+            json!({"gameLanguages": [
+                {"id": "en-US-x-retold", "name": "English (Retold)", "base": "en-US"},
+                {"id": "sv", "name": "Svenska", "base": "en-GB"},
+            ]}),
+            &[
+                ("languages/en-US-x-retold/ActorMsg/Npc.msbt.json", "{\"Hello\": \"Hi,\\n{{Link}}!\"}"),
+                ("languages/en-US-x-retold/ActorMsg/Bad.msbt.json", "{\"Hello\": \"{bold}\"}"),
+                ("languages/en-US-x-retold/ActorMsg/Num.msbt.json", "{\"Hello\": 1}"),
+                ("languages/en-US-x-retold/notes.txt", "hi"),
+                ("languages/fr-x-other/A.msbt.json", "{}"),
+            ],
+        );
+        let e = check_of(s.path());
+        assert!(!has(&e, &["Npc.msbt.json"]), "a good file: {e:#?}");
+        assert!(has(&e, &["languages.text", "Bad.msbt.json", "{bold}"]), "{e:#?}");
+        assert!(has(&e, &["languages.json", "Num.msbt.json"]), "{e:#?}");
+        assert!(has(&e, &["languages.file", "notes.txt"]), "{e:#?}");
+        assert!(has(&e, &["languages.undeclared", "fr-x-other"]), "{e:#?}");
+        assert!(!has(&e, &["languages/sv"]), "a language with no texts is a warning alone: {e:#?}");
     }
 
     #[test]

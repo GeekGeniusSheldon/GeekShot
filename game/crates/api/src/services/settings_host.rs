@@ -359,7 +359,17 @@ fn list_choices(list: &str, caps: Option<&LsCapabilities>) -> Vec<J> {
             .collect(),
         // (each language by its own name: never translated)
         "menuLanguages" => c.menu_langs().iter().map(|n| name_json(n)).collect(),
-        "gameLanguages" => c.game_langs().iter().map(|n| name_json(n)).collect(),
+        // (the game's, then those the mods on add: the codec's values past the game's 16, api::game_languages; only
+        // after all 16, or the mods' would take the game's places)
+        "gameLanguages" => {
+            let game = c.game_langs();
+            let added = if game.len() == crate::game_languages::STOCK.len() {
+                crate::game_languages::added()
+            } else {
+                Vec::new()
+            };
+            game.iter().map(|n| name_json(n)).chain(added.iter().map(|a| name_json(&a.lang.name))).collect()
+        }
         "nfcTags" => c.nfc_tags().iter().map(|n| name_json(n)).collect(),
         _ => Vec::new(),
     }

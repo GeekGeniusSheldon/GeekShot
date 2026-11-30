@@ -262,6 +262,9 @@ pub struct Patch {
     pub file: Option<String>,
     /// A texts patch's `"create"`: the message file made when the archive lacks it.
     pub create: bool,
+    /// A texts patch's `"replace"`: its sets change only labels the file has (a label it lacks is an op that does not
+    /// apply, not a label added). A mod's game language's texts are these (docs/modding/i18n.md#game-languages).
+    pub replace: bool,
 }
 
 /// Why a patch file is refused. Each message is the C's: where (a line of the file, or the op's number), then what.

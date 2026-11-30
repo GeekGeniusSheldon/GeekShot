@@ -276,6 +276,8 @@ unsafe extern "C" {
     pub fn hos_mem_region(addr: u64, size: u64) -> c_int;
     /// host/nn_applet.c: the game's language as the player chose it (`"en-US"`, `"fr"` ...).
     pub fn hos_game_language() -> *const c_char;
+    /// host/nn_applet.c: that, or the id of a game language a mod adds when the player chose one (`"en-US-x-retold"`).
+    pub fn hos_game_language_id() -> *const c_char;
     /// host/nn_video.c: every movie's totals this session, for the performance summary (five numbers).
     pub fn hos_movie_stats(out: *mut i64);
     /// host/hos_main.c: the picture's shape the host started the game at (its camera aspect), 0 when none; set before

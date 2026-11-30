@@ -389,6 +389,26 @@ fn save_flag() -> J {
     })
 }
 
+/// One entry of `"gameLanguages"`.
+fn game_language() -> J {
+    let stock: Vec<&str> = crate::game_languages::STOCK.to_vec();
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "base"],
+        "properties": {
+            "id": {"type": "string", "maxLength": 35,
+                   "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$",
+                   "not": {"enum": stock.clone()},
+                   "description": "Its id, a language code none of the game's languages has (\"sv\",                        \"en-US-x-retold\"): what the settings keep. Its texts are in languages/<id>/"},
+            "name": {"type": "string", "minLength": 1, "maxLength": crate::game_languages::NAME_MAX,
+                     "description": "Its name on the Game language row (\"English (Retold)\")"},
+            "base": {"enum": stock, "description":
+                "The game's language it is played in: what the game is told, and whose texts its own change"}
+        }
+    })
+}
+
 /// `"system"`: how a system mod starts.
 fn system() -> J {
     json!({
@@ -638,6 +658,11 @@ fn properties() -> J {
             json!({"type": "string", "pattern": "^[A-Z]{2}[a-z]{2}$", "description":
                 "Which of the mod's languages fills in the others, a code like \"USen\" (two capitals, two lower-case \
                  letters)"}),
+        ),
+        (
+            "gameLanguages",
+            json!({"type": "array", "maxItems": crate::game_languages::PER_MOD, "uniqueItems": true, "items": game_language(),
+                   "description": "Game languages the mod adds, at most 8: choices of the Game language row, each                        played in one of the game's languages with the texts of the mod's languages/<id>/"}),
         ),
         (
             "sites",

@@ -23,6 +23,9 @@ MENU_SETTINGS(language_rows, "menu_language") {
 // game_language=<code> (game/crates/longshot-game/src/options_store.rs, Codec::Language), so an update or a rebuild keeps
 // it; the host reads it at the next start. The row shows the language the next start runs in
 MENU_SETTINGS(game_language, "game_language") {
+    // (past the game's: a game language a mod adds, api::game_languages; the game's settings keep its id, and the menu's
+    // Auto follows the language the game started in)
+    if (now.game_language > i18n::game_lang_count()) return;
     const int v = std::clamp(now.game_language, 0, i18n::game_lang_count());
     if (v > 0 && i18n::set_game_language(v - 1)) {
         if (!menu::starting() && opts.game_lang != v - 1)

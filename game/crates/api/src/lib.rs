@@ -15,7 +15,8 @@
 //! - [`mods`]: the [`mods::Mod`] trait of native system mods;
 //! - [`script`]: the loader's view of the script engine;
 //! - [`watch`]: hot reload's watch of the mods folder and `profile.json`;
-//! - [`textures`]: texture packs and recipes (`gfx.textures`) worked out at the start, for the renderer.
+//! - [`textures`]: texture packs and recipes (`gfx.textures`) worked out at the start, for the renderer;
+//! - [`game_languages`]: the game's languages, and those the mods add (`gameLanguages`) for the run.
 
 pub mod bindings;
 #[cfg(feature = "runtime")]
@@ -26,6 +27,7 @@ pub mod claims;
 pub mod disk;
 #[cfg(feature = "runtime")]
 pub mod error;
+pub mod game_languages;
 #[cfg(feature = "runtime")]
 pub mod journal;
 pub mod json;

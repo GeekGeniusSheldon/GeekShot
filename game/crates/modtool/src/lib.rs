@@ -123,6 +123,8 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     resolve [--on ID]... [--off ID]...  the load order at the next start, what keeps a mod off, what each needs;
                                         --on/--off: as if those mods were switched so (nothing written)
     build-state                         the code and ExeFS patches the last build put in, and what waits for one
+    languages                           the Game language row's choices at the next start: the game's, then the
+                                        game languages the mods on add, and the one the profile chose
     settings <id> [--set KEY=VALUE]... [--reset [KEY]...] [--user DIR]
                                         a mod's declared settings and their values; changed as the Mods tab does
     order <id> --up|--down|--to N       a mod moved in the profile's load order (system mods stay first)
@@ -204,6 +206,10 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
             cmd::state::build_state(cx, out)
         }
         "settings" => cmd::state::settings(rest, cx, out),
+        "languages" => {
+            crate::args::Args::parse("languages", rest, &[], &[])?.at_most("languages", 0)?;
+            cmd::state::languages(cx, out)
+        }
         "pin" => cmd::install::run(Op::Pin, rest, cx, out),
         "tags" => cmd::install::run(Op::Tags, rest, cx, out),
         "enable" => cmd::install::run(Op::Enable, rest, cx, out),

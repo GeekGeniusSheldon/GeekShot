@@ -427,3 +427,44 @@ fn the_other_read_only_commands_need_no_game() {
         let _ = result(&b, args);
     }
 }
+
+#[test]
+fn languages_lists_the_games_then_those_the_mods_on_add() {
+    let s = Scratch::new("state-languages");
+    s.write(
+        "profile/mods/retold/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/retold", "name": "Retold", "version": "1.0.0", "gameLanguages": [
+              {"id": "en-US-x-retold", "name": "English (Retold)", "base": "en-US"}]}"#,
+        ),
+    );
+    s.write(
+        "profile/mods/off/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/off", "name": "Off", "version": "1.0.0", "gameLanguages": [
+              {"id": "sv", "name": "Svenska", "base": "en-GB"}]}"#,
+        ),
+    );
+    s.write(
+        "profile/profile.json",
+        r#"{"v": 1, "game": "game.nup", "mods": [
+             {"id": "me/retold", "path": "mods/retold", "on": true},
+             {"id": "me/off", "path": "mods/off", "on": false}]}"#,
+    );
+    s.write("profile/settings/settings.toml", "[\"system/interface\"]\ngame_language = \"en-US-x-retold\"\n");
+    let mut b = FakeBuilder::new("state-languages");
+    b.profile_dir = Some(s.path().join("profile"));
+    b.version_dir = Some(s.path().join("version"));
+    b.output = OutputMode::Json;
+    let r = result(&b, &["languages"]);
+    assert_eq!(r["format"], 1);
+    let langs = r["languages"].as_array().unwrap();
+    assert_eq!(langs.len(), 17, "{r}");
+    assert_eq!(langs[0], json!({"id": "en-US", "name": "English (US)", "base": "en-US", "mod": null}));
+    assert_eq!(
+        langs[16],
+        json!({"id": "en-US-x-retold", "name": "English (Retold)", "base": "en-US", "mod": "me/retold"})
+    );
+    assert_eq!(r["chosen"], "en-US-x-retold");
+    assert!(r["left_out"].as_array().unwrap().is_empty());
+}

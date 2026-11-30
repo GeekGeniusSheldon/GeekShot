@@ -30,6 +30,7 @@ pub mod control;
 pub mod control_mods;
 pub mod engine_rules;
 pub mod engine_text;
+pub mod game_language;
 pub mod host;
 pub mod hosts;
 pub mod input;
@@ -114,9 +115,6 @@ pub extern "C" fn game_init() -> c_int {
     game_sites::chain::set_clash_handler(Some(hosts::log_clash));
     let game_dir = host_sys::paths::dir(host_sys::paths::Dir::Game).unwrap_or_else(|| std::path::PathBuf::from("."));
     let hosts = hosts::hosts();
-    // (the game owns the options file, read here before the renderer starts: the host hands the renderer
-    // the first snapshot when it loads it, and the renderer reads its lines from the game's)
-    settings_now::open();
     let mut loader = api::loader::Loader::new(runtime::loader_config(&game_dir, &hosts));
     // (the builder's channel, held for the run: with it the Mods tab's switches and order are its set_mods)
     if builder_link::start().is_some() {
@@ -124,6 +122,14 @@ pub extern "C" fn game_init() -> c_int {
     }
     loader.scan();
     host_sys::start::mark(c"mods_found");
+    // (the game languages the mods add, before the host reads the game's language: the language chosen, a mod's,
+    // is played in its base, and its mod's texts go into the base's text archive below)
+    game_language::publish(&loader);
+    api::game_languages::set_active(&host_sys::info::game_language_id());
+    // (the game owns the options file, read here before the renderer starts: the host hands the renderer
+    // the first snapshot when it loads it, and the renderer reads its lines from the game's. After the game languages
+    // the mods add, so the Game language row's value of one is its place after the game's, at the start too)
+    settings_now::open();
     // (the save profile before the game reads a save: a mod's own keeps the player's saves unopened)
     let saves = runtime::choose_saves(&loader);
     // (the title skip before the game reads its title graph: Skip title screen's row, or the launcher's slot)

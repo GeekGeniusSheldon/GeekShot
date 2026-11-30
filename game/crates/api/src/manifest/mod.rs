@@ -207,6 +207,9 @@ pub struct ModManifest {
     pub save_flags: Vec<SaveFlag>,
     /// The language its texts are in when it has no other (`"USen"`).
     pub default_language: Option<String>,
+    /// The game languages it adds (`"gameLanguages"`): choices of the Game language row, its texts in
+    /// `languages/<id>/` (docs/modding/i18n.md#game-languages).
+    pub game_languages: Vec<crate::game_languages::GameLanguage>,
     /// (system mods) its `"system"` block.
     pub system: Option<SystemBlock>,
     /// Its published snapshot's layout (`"snapshot"`): the values its rules and handlers read at a hit, empty when it
@@ -721,6 +724,10 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
             Some(s.to_owned())
         }
     };
+    let game_languages = match root.get("gameLanguages") {
+        None => Vec::new(),
+        Some(v) => read_game_languages(v)?,
+    };
     let replaces = match root.get("replaces") {
         None => Vec::new(),
         Some(J::String(s)) => {
@@ -768,9 +775,54 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         settings,
         save_flags,
         default_language,
+        game_languages,
         system: system_block,
         snapshot,
     })
+}
+
+/// `"gameLanguages"`: the game languages the mod adds, each `{id, name, base}` (docs/modding/i18n.md#game-languages).
+fn read_game_languages(v: &J) -> Result<Vec<crate::game_languages::GameLanguage>, ManifestError> {
+    use crate::game_languages::{self as gl, GameLanguage};
+    let f = "gameLanguages";
+    let Some(a) = v.as_array() else { return bad(f, "not an array") };
+    if a.len() > gl::PER_MOD {
+        return bad(f, format!("more than {} languages", gl::PER_MOD));
+    }
+    let mut out: Vec<GameLanguage> = Vec::with_capacity(a.len());
+    for x in a {
+        let Some(x) = x.as_object() else { return bad(f, "an entry that is not an object") };
+        if let Some(k) = x.keys().find(|k| !matches!(k.as_str(), "id" | "name" | "base")) {
+            return bad(f, format!("\"{}\" is not a field of a language (id, name, base)", short(k, 40)));
+        }
+        let Some(id) = x.get("id").and_then(J::as_str) else {
+            return bad(f, "a language without an \"id\" (a string)");
+        };
+        if !gl::code_ok(id) {
+            return bad(f, format!("\"{}\" is not a language code (\"sv\", \"en-US-x-retold\")", short(id, 40)));
+        }
+        if let Some(c) = gl::stock(id) {
+            return bad(f, format!("\"{id}\" is the game's own language {c}: a language added has an id of its own"));
+        }
+        if out.iter().any(|l| l.id.eq_ignore_ascii_case(id)) {
+            return bad(f, format!("\"{id}\" twice"));
+        }
+        let name = match x.get("name").and_then(J::as_str) {
+            Some(n) if !n.trim().is_empty() && n.len() <= gl::NAME_MAX && !n.chars().any(char::is_control) => n,
+            _ => return bad(f, format!("\"{id}\": \"name\" is a name of 1 to {} bytes, on one line", gl::NAME_MAX)),
+        };
+        let base = match x.get("base").and_then(J::as_str).and_then(gl::stock) {
+            Some(b) => b,
+            None => {
+                return bad(
+                    f,
+                    format!("\"{id}\": \"base\" is one of the game's languages (\"en-US\", \"fr\", \"ja\")"),
+                );
+            }
+        };
+        out.push(GameLanguage { id: id.to_owned(), name: name.to_owned(), base: base.to_owned() });
+    }
+    Ok(out)
 }
 
 fn read_system(v: Option<&J>) -> Result<Option<SystemBlock>, ManifestError> {

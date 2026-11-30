@@ -181,6 +181,9 @@ int game_restart_via_builder(void);
 
 /* ---- files (host/nn_fs.c, host/prompts.c): what the mods replace, and the stand-ins for damaged files. Any thread */
 int hos_mods_romfs(const char *rel, char *out, size_t cap);   /* the mods' file served for a RomFS path: 1, or 0 the game's */
+/* (host/nn_applet.c) a language the game has not: 1 when a mod on adds it, its base (the game's language it is played in)
+   in out; 2 when none does and its code's first part is the game's, that in out; 0 neither. After game_init's scan */
+int hos_mod_language(const char *code, char *out, size_t cap);
 int hos_mods_file(const char *rel, char *out, size_t cap);    /* a mod's own file of the path, before the button prompts' */
 /* fn(arg, name, is_dir, size) for each mods' entry directly in the RomFS folder rel (all 0: only those the game's own
    folder does not list): how many */

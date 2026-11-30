@@ -745,6 +745,7 @@ fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), String> 
         column: p.column.clone(),
         file: p.file.clone(),
         create: p.create,
+        replace: p.replace,
     };
     if matches!(op.op, OpKind::Set) {
         if patch::apply(doc, &[PatchUse { patch: &single, layer: 0 }]).applied == 1 {

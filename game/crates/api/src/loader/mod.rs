@@ -30,6 +30,7 @@
 
 mod exefs;
 mod hot;
+pub mod language;
 pub mod list;
 mod package;
 pub mod resolve;
@@ -803,6 +804,20 @@ impl Loader {
         self.rows.iter().filter(|r| self.loads(&r.id)).map(|r| (r.id.as_str(), r.path.as_path())).collect()
     }
 
+    /// The game languages each loading mod adds (its manifest's `gameLanguages`), in the list's order: what
+    /// [`crate::game_languages::publish`] is given at the start.
+    #[must_use]
+    pub fn game_languages(&self) -> Vec<(String, Vec<crate::game_languages::GameLanguage>)> {
+        self.rows
+            .iter()
+            .filter(|r| self.loads(&r.id))
+            .filter_map(|r| {
+                let m = self.row_manifest(r)?;
+                (!m.game_languages.is_empty()).then(|| (r.id.clone(), m.game_languages.clone()))
+            })
+            .collect()
+    }
+
     // ---- the start ----
 
     /// The start's finding part, which needs no main thread: `game_init` runs it on the host's main thread, after the
@@ -1057,7 +1072,12 @@ impl Loader {
             let base = self.files_root(i);
             let romfs = base.as_ref().map(|b| b.join("romfs")).filter(|d| disk.kind(d) == Some(EntryKind::Dir));
             let patches = base.as_ref().map(|b| b.join("patches")).filter(|d| disk.kind(d) == Some(EntryKind::Dir));
-            if out.is_none() && romfs.is_none() && patches.is_none() {
+            // (the game language the run is played in, when this mod adds it: its texts' folder)
+            let language = crate::game_languages::active()
+                .filter(|a| a.mod_id == self.rows[i].id)
+                .and_then(|a| base.clone().map(|b| (a, b)))
+                .filter(|(a, b)| disk.kind(&b.join(language::rel(&a.lang.id))) == Some(EntryKind::Dir));
+            if out.is_none() && romfs.is_none() && patches.is_none() && language.is_none() {
                 continue;
             }
             layer += 1;
@@ -1096,6 +1116,24 @@ impl Loader {
             }
             if let Some(p) = &patches {
                 add_patches(disk.as_ref(), p, "patches", layer, 0, &mut parts.patches);
+            }
+            if let Some((a, root)) = &language {
+                match rom.and_then(|r| language::target(r, &a.lang.base)) {
+                    Some(target) => {
+                        let bad =
+                            language::patches(disk.as_ref(), root, &a.lang.id, &target, layer, &mut parts.patches);
+                        if !again {
+                            for why in bad {
+                                warn(&format!("mods: {}: game language {}: {why}", self.rows[i].id, a.lang.id));
+                            }
+                        }
+                    }
+                    None if !again && rom.is_some() => warn(&format!(
+                        "mods: {}: game language {}: the game has no text archive of {}: its texts are not applied",
+                        self.rows[i].id, a.lang.id, a.lang.base
+                    )),
+                    None => {}
+                }
             }
             let (np, nm) = (parts.patches.len() - had.0, parts.members.len() - had.1);
             if !again {
@@ -1179,7 +1217,11 @@ impl Loader {
                     Some(root)
                 } else {
                     let p = self.cfg.packages.open(&self.found[c].path).ok()?;
-                    if !p.names().iter().any(|n| n.starts_with("romfs/") || n.starts_with("patches/")) {
+                    if !p
+                        .names()
+                        .iter()
+                        .any(|n| n.starts_with("romfs/") || n.starts_with("patches/") || n.starts_with(language::DIR))
+                    {
                         return None;
                     }
                     match self.unpack(c) {
@@ -3126,7 +3168,12 @@ fn add_patches(
         match e.kind {
             EntryKind::Dir => add_patches(disk, &dir.join(&name), &sub, layer, depth + 1, out),
             EntryKind::File if name.to_ascii_lowercase().ends_with(".json") => {
-                out.push(content::merge::PatchFile { layer, name: sub, host: disk.host_path(&dir.join(&name)) });
+                out.push(content::merge::PatchFile {
+                    layer,
+                    name: sub,
+                    host: disk.host_path(&dir.join(&name)),
+                    text: None,
+                });
             }
             _ => {}
         }

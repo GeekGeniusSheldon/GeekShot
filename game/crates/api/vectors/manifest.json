@@ -2137,6 +2137,94 @@
    }
   },
   {
+   "name": "a game language added (a file-only mod)",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/retold",
+    "name": "Retold",
+    "version": "1.0.0",
+    "gameLanguages": [
+     {
+      "id": "en-US-x-retold",
+      "name": "English (Retold)",
+      "base": "en-US"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a game language with one of the game's own codes",
+   "valid": false,
+   "field": "gameLanguages",
+   "manifest": {
+    "id": "mooki/retold",
+    "name": "Retold",
+    "version": "1.0.0",
+    "gameLanguages": [
+     {
+      "id": "en-US",
+      "name": "English",
+      "base": "en-US"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a game language played in a language the game has not",
+   "valid": false,
+   "field": "gameLanguages",
+   "manifest": {
+    "id": "mooki/retold",
+    "name": "Retold",
+    "version": "1.0.0",
+    "gameLanguages": [
+     {
+      "id": "sv",
+      "name": "Svenska",
+      "base": "sv"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a game language without a name",
+   "valid": false,
+   "field": "gameLanguages",
+   "manifest": {
+    "id": "mooki/retold",
+    "name": "Retold",
+    "version": "1.0.0",
+    "gameLanguages": [
+     {
+      "id": "sv",
+      "base": "en-GB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a game language twice",
+   "valid": false,
+   "field": "gameLanguages",
+   "manifest": {
+    "id": "mooki/retold",
+    "name": "Retold",
+    "version": "1.0.0",
+    "gameLanguages": [
+     {
+      "id": "sv",
+      "name": "Svenska",
+      "base": "en-GB"
+     },
+     {
+      "id": "sv",
+      "name": "Svenska",
+      "base": "en-GB"
+     }
+    ]
+   }
+  },
+  {
    "name": "a mod that replaces itself",
    "valid": false,
    "field": "replaces",

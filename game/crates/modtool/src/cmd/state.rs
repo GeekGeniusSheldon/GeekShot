@@ -1,4 +1,4 @@
-//! `mod installed`, `mod resolve`, `mod build-state` and `mod settings`: a profile's mods as the game's next start
+//! `mod installed`, `mod resolve`, `mod build-state`, `mod settings` and `mod languages`: a profile's mods as the game's next start
 //! makes them, read by the game's own loader ([`crate::mods_state`]), for a launcher that shows them and keeps no copy
 //! of the game's rules. Each result is a versioned document (`"format": 1`); within a format, keys are only ever
 //! added. The shapes are `docs/modding/tools.md`'s ("What the game will do").
@@ -492,6 +492,72 @@ pub(crate) fn build_state(cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
         out.line("the profile's code mods have no build yet: the next Play builds them in");
     }
     out.result(json!({"format": FORMAT, "game": st.places.json(), "rebuild": rebuild, "mods": mods}));
+    Ok(())
+}
+
+/// The `languages` document, `{format, game, chosen, languages, left_out}`: the choices of the Game language row at the
+/// profile's next start, for a launcher's own Game language (it keeps no list of its own). `languages`: the game's 16,
+/// then each game language a mod on adds (docs/modding/i18n.md#game-languages), each `{id, name, base, mod}` (`mod` null
+/// for the game's; `id` is what `game_language=` holds). `chosen`: the profile's settings' `game_language`, as written,
+/// null for none. `left_out`: a mod's language the game leaves out, `{id, mod, why}`.
+pub(crate) fn languages_document(st: &ModsState) -> Value {
+    use api::game_languages as gl;
+    let mut langs: Vec<Value> = gl::STOCK
+        .iter()
+        .zip(gl::STOCK_NAMES)
+        .map(|(id, name)| json!({"id": id, "name": name, "base": id, "mod": null}))
+        .collect();
+    let (kept, left) = gl::keep(st.loader.game_languages());
+    langs.extend(
+        kept.iter().map(|a| json!({"id": a.lang.id, "name": a.lang.name, "base": a.lang.base, "mod": a.mod_id})),
+    );
+    let left: Vec<Value> = left.iter().map(|(a, why)| json!({"id": a.lang.id, "mod": a.mod_id, "why": why})).collect();
+    let chosen = st.places.profile.as_deref().and_then(chosen_language);
+    json!({"format": FORMAT, "game": st.places.json(), "chosen": chosen, "languages": langs, "left_out": left})
+}
+
+/// The profile's settings' `game_language`, as written (`settings/settings.toml`'s, else an older `settings.ini`'s).
+fn chosen_language(profile: &Path) -> Option<String> {
+    let dir = profile.join(launcher_profile::SETTINGS_DIR);
+    for name in ["settings.toml", "settings.ini"] {
+        let Ok(text) = std::fs::read_to_string(dir.join(name)) else { continue };
+        let found = text.lines().rev().find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.trim() == "game_language").then(|| v.trim().trim_matches('"').to_owned())
+        });
+        if let Some(v) = found.filter(|v| !v.is_empty()) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// `mod languages`: the [`languages_document`] of the profile's next start, a line a language for a person.
+pub(crate) fn languages(cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
+    let st = mods_state::read(cx);
+    let doc = languages_document(&st);
+    for l in doc["languages"].as_array().into_iter().flatten() {
+        let from = l["mod"]
+            .as_str()
+            .map(|m| format!(" (from {m}, played in {})", l["base"].as_str().unwrap_or("")))
+            .unwrap_or_default();
+        let chosen =
+            if doc["chosen"].as_str().is_some_and(|c| l["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(c))) {
+                " [chosen]"
+            } else {
+                ""
+            };
+        out.line(format!("{}: {}{from}{chosen}", l["id"].as_str().unwrap_or(""), l["name"].as_str().unwrap_or("")));
+    }
+    for l in doc["left_out"].as_array().into_iter().flatten() {
+        out.line(format!(
+            "{} of {}: left out, {}",
+            l["id"].as_str().unwrap_or(""),
+            l["mod"].as_str().unwrap_or(""),
+            l["why"].as_str().unwrap_or("")
+        ));
+    }
+    out.result(doc);
     Ok(())
 }
 

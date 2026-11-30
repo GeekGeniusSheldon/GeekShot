@@ -533,6 +533,76 @@
       },
       "type": "object"
     },
+    "gameLanguages": {
+      "description": "Game languages the mod adds, at most 8: choices of the Game language row, each                        played in one of the game's languages with the texts of the mod's languages/<id>/",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "description": "The game's language it is played in: what the game is told, and whose texts its own change",
+            "enum": [
+              "en-US",
+              "en-GB",
+              "fr",
+              "fr-CA",
+              "de",
+              "it",
+              "es",
+              "es-419",
+              "pt-BR",
+              "nl",
+              "pl",
+              "ru",
+              "ja",
+              "ko",
+              "zh-Hans",
+              "zh-Hant"
+            ]
+          },
+          "id": {
+            "description": "Its id, a language code none of the game's languages has (\"sv\",                        \"en-US-x-retold\"): what the settings keep. Its texts are in languages/<id>/",
+            "maxLength": 35,
+            "not": {
+              "enum": [
+                "en-US",
+                "en-GB",
+                "fr",
+                "fr-CA",
+                "de",
+                "it",
+                "es",
+                "es-419",
+                "pt-BR",
+                "nl",
+                "pl",
+                "ru",
+                "ja",
+                "ko",
+                "zh-Hans",
+                "zh-Hant"
+              ]
+            },
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name on the Game language row (\"English (Retold)\")",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "base"
+        ],
+        "type": "object"
+      },
+      "maxItems": 8,
+      "type": "array",
+      "uniqueItems": true
+    },
     "id": {
       "description": "The mod's id, owner/name: each half 1 to 64 of a-z, 0-9, ., _ and -, starting and ending with a letter or a digit, no two of . _ - together. longshot/ and system/ are Longshot's own",
       "maxLength": 129,

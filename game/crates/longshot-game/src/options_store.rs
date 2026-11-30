@@ -172,22 +172,19 @@ pub enum Saved {
 }
 
 /// The game's languages in the Game language row's order after its Auto (`gpu/vk/vk_menu_i18n.cpp` `kGameLangs`,
-/// `host/nn_applet.c` `languages`): the [`Codec::Language`] value `k` is the `k - 1`-th, 0 none chosen.
-pub const GAME_LANGUAGES: [&str; 16] = [
-    "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "pt-BR", "nl", "pl", "ru", "ja", "ko", "zh-Hans",
-    "zh-Hant",
-];
+/// `host/nn_applet.c` `languages`): the [`Codec::Language`] value `k` is the `k - 1`-th, 0 none chosen; after them
+/// the game languages the mods add (`api::game_languages`).
+pub const GAME_LANGUAGES: [&str; 16] = api::game_languages::STOCK;
 
 /// The line the player's game language is kept in (#2794): `game_language=<code>` (`pt-BR`), the player's choice, which
 /// the host reads at the start (`host/nn_applet.c`) and the launcher's Game language writes for the profile too.
 pub const GAME_LANGUAGE_LINE: &str = "game_language";
 
 /// A `game_language=` line's language as the [`Codec::Language`] value: its code's place in [`GAME_LANGUAGES`] plus
-/// one, any case (`PT-br`), 0 for none or a code the game does not have.
+/// one, any case (`PT-br`), then the game languages the mods on add (17 the first), 0 for none or a code neither has.
 #[must_use]
 pub fn language_value(text: &str) -> i64 {
-    let code = text.split([' ', '\t']).next().unwrap_or("");
-    GAME_LANGUAGES.iter().position(|c| c.eq_ignore_ascii_case(code)).map_or(0, |i| i as i64 + 1)
+    api::game_languages::row_value(text)
 }
 
 /// The lines a device's codec keeps its id and its name in: (id's key, name's key or `None`).
@@ -310,9 +307,7 @@ pub fn write_values(doc: &mut OptionsDoc, decls: &[SettingDecl], values: &BTreeM
         }
         let line = match v {
             // (the game's language by its code; none chosen, 0, leaves a line there as it is)
-            Saved::Int(n) if d.native.codec == Codec::Language => {
-                usize::try_from(*n - 1).ok().and_then(|i| GAME_LANGUAGES.get(i)).map(|c| (*c).to_owned())
-            }
+            Saved::Int(n) if d.native.codec == Codec::Language => api::game_languages::row_code(*n),
             Saved::Int(n) => Some(n.to_string()),
             Saved::Size(w, h) => Some(format!("{w}x{h}")),
             Saved::Device(n, _) => d.native.codec.has_line().then(|| n.to_string()),

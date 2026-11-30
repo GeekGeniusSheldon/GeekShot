@@ -514,7 +514,7 @@ A repo's `longshot-repo.json` may give a release `dependencies` (as `mod.toml` w
 
 ### What the game will do
 
-`installed`, `resolve`, `build-state` and `settings` say what the profile's next start makes of its mods, read by the
+`installed`, `resolve`, `build-state`, `settings` and `languages` say what the profile's next start makes of its mods, read by the
 game's own loader (its manifest reader, resolver, trust and the build's lists) without the game, and they write nothing
 but what `settings --set` and `--reset` change. A launcher shows them and keeps no copy of the game's rules.
 
@@ -524,6 +524,7 @@ but what `settings --set` and `--reset` change. A launcher shows them and keeps 
 | `resolve [--on ID]... [--off ID]...` | The load order at the next start, why each mod that is on does not load, and where each one's dependencies stand; with `--on` and `--off`, as if those mods were switched so (a preview: nothing is written) |
 | `build-state` | The code and ExeFS patches the last build put into the game, against what the mods have now |
 | `settings <id> [--set KEY=VALUE]... [--reset [KEY]...] [--user DIR]` | A mod's declared settings with their values; `--set` and `--reset` (every key, or those named) change them as the Mods tab does |
+| `languages` | The Game language row's choices at the next start: `{format, game, chosen, languages, left_out}`, `languages` the game's 16 then each [game language](i18n.md#game-languages) a mod that is on adds, each `{id, name, base, mod}` (`mod` null for the game's; `id` is what the settings' `game_language` holds), `chosen` that line as written (null for none), `left_out` each mod's language the game leaves out with why. A launcher's own Game language lists these rather than a list of its own |
 
 They read the game folder the profile's next play uses: `builds/<stamp>` of the version folder for the profile's code
 mods, else `builds/default` (`game.built` is `false` when the code mods have no build yet: everything with code waits

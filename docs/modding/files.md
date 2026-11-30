@@ -231,7 +231,9 @@ game's control tags are written between braces, so a brace of the text is writte
 numbers, `{tag:<group>.<type>:<hex>}`, as `read.text` with `{ tags: true }` gives the game's, and the named ones
 (`{color:red}`...) once a build knows them ([control tags](content.md#control-tags)). An op whose text has an unknown
 tag does not apply, and the log names the tag. `"create": true` makes the message file when the archive has none of
-that name (a mod's own: [`messages`](content.md#new-message-files) writes these). One patch file is one language: a
+that name (a mod's own: [`messages`](content.md#new-message-files) writes these). `"replace": true` changes only the
+labels the file has: a set of a label it lacks does not apply (the log names it) rather than adding one, as a
+[game language](i18n.md#game-languages)'s texts are applied. One patch file is one language: a
 content module writes one for every language the game has. Where no mod serves the archive, the patch applies to the one Longshot's build reworded for
 the PC (the microphone hint), so that wording stays.
 

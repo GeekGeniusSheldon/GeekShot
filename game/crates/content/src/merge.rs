@@ -204,6 +204,9 @@ pub struct PatchFile {
     pub name: String,
     /// The file on this PC.
     pub host: PathBuf,
+    /// Its text when Longshot made it rather than read it from `host` (a mod's game language's texts,
+    /// api::loader's `language_patches`).
+    pub text: Option<Vec<u8>>,
 }
 
 /// A member file of a mod's (`romfs/<archive>/<member>`).
@@ -981,7 +984,11 @@ impl Step<'_, '_, '_> {
         let mut reads: Vec<Read> = Vec::new();
         for (i, f) in parts.patches.iter().enumerate() {
             self.count(f.layer).patch_files += 1;
-            let text = self.rom.host(&f.host, false).filter(|t| t.len() < PATCH_MAX);
+            let text = match &f.text {
+                Some(t) => Some(t.clone()),
+                None => self.rom.host(&f.host, false),
+            }
+            .filter(|t| t.len() < PATCH_MAX);
             match text.as_deref().map(Patch::parse) {
                 Some(Ok(patch)) => reads.push(Read { file: i, patch, text: text.unwrap_or_default() }),
                 Some(Err(e)) => {
@@ -1841,7 +1848,7 @@ mod tests {
     fn patch(rom: &MemRom, parts: &mut Parts, layer: usize, file: &str, text: &str) {
         let host = format!("/mods/{layer}/{file}");
         rom.put(&host, text.as_bytes());
-        parts.patches.push(PatchFile { layer, name: file.to_owned(), host: host.into() });
+        parts.patches.push(PatchFile { layer, name: file.to_owned(), host: host.into(), text: None });
     }
 
     /// One merge over a new table: the bytes served at each path asked for (`None`: the game's own).
@@ -2009,6 +2016,46 @@ mod tests {
             |label: &[u8]| crate::text::tags::tagged_text(&file.get(label).unwrap().text, file.encoding, Tags::game());
         assert_eq!(text(b"Boots_Name"), "Bottes de fer");
         assert_eq!(text(b"Boots_Caption"), "Heavy.", "the labels it does not name are the game's");
+    }
+
+    #[test]
+    fn a_made_replace_patch_changes_only_the_labels_the_archive_has() {
+        // (a mod's game language's texts, api::loader::language: a patch file's text made in memory, "replace": true; a
+        // mod lower in the list still wins a label)
+        let mals = "Mals/USen.Product.1.sarc.zs";
+        let mut m = Msbt::new(Encoding::Utf16);
+        m.set("Boots_Name", "Iron Boots", Tags::game()).unwrap();
+        m.set("Boots_Caption", "Heavy.", Tags::game()).unwrap();
+        let mut rom = MemRom::default();
+        rom.game.insert(mals.into(), sarc::build(&[("ActorMsg/Item.msbt", &m.write().unwrap())]).unwrap());
+        let mut parts = Parts::default();
+        parts.patches.push(PatchFile {
+            layer: 1,
+            name: "languages/en-US-x-retold/ActorMsg/Item.msbt.json#0".to_owned(),
+            host: "/mods/1/languages/en-US-x-retold/ActorMsg/Item.msbt.json".into(),
+            text: Some(
+                br#"{"target": "Mals/USen.Product.1.sarc.zs", "file": "ActorMsg/Item.msbt", "replace": true, "texts": [
+                    {"op": "set", "label": "Boots_Name", "text": "Boots of Iron"},
+                    {"op": "set", "label": "Boots_Caption", "text": "Very heavy."},
+                    {"op": "set", "label": "Typo_Name", "text": "never added"}]}"#
+                    .to_vec(),
+            ),
+        });
+        patch(
+            &rom,
+            &mut parts,
+            2,
+            "patches/caption.json",
+            r#"{"target": "Mals/USen.Product.1.sarc.zs", "file": "ActorMsg/Item.msbt", "texts": [{"op": "set", "label": "Boots_Caption", "text": "Lower wins."}]}"#,
+        );
+        let served = run(&rom, &parts, &[], &[mals]);
+        let arc = served[0].as_ref().expect("the archive is made");
+        let file = Msbt::read(sarc::find(arc, b"ActorMsg/Item.msbt").unwrap()[0]).unwrap();
+        let text =
+            |label: &[u8]| crate::text::tags::tagged_text(&file.get(label).unwrap().text, file.encoding, Tags::game());
+        assert_eq!(text(b"Boots_Name"), "Boots of Iron");
+        assert_eq!(text(b"Boots_Caption"), "Lower wins.");
+        assert!(file.get(b"Typo_Name").is_none(), "a label the file has not is not added");
     }
 
     #[test]

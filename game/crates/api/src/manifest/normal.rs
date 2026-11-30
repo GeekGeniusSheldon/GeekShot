@@ -115,7 +115,8 @@ pub fn setting(s: &SettingSpec) -> J {
 
 /// The manifest as JSON (format [`FORMAT`]): `{id, name, version, author, licence, runtime, entry, content, api,
 /// builds, permissions: {required, optional}, net, ipc, exports, dependencies: [{kind, id, range}], requires, claims,
-/// reads, replaces, multiplayer, saves, saveFlags: [{id, kind, default, min, max}], defaultLanguage, sites, settings, switch}`.
+/// reads, replaces, multiplayer, saves, saveFlags: [{id, kind, default, min, max}], defaultLanguage,
+/// gameLanguages: [{id, name, base}], sites, settings, switch}`.
 ///
 /// `switch` is how the player switches it: `{system, enabled, required}`, `enabled` `"always"` (a system
 /// mod that loads with no mod of the player's too), `"with-mods"` (a system mod that loads beside one) or `"player"`
@@ -170,6 +171,7 @@ pub fn to_json(m: &ModManifest) -> J {
         },
         "saveFlags": flags,
         "defaultLanguage": m.default_language,
+        "gameLanguages": m.game_languages.iter().map(|l| json!({"id": l.id, "name": l.name, "base": l.base})).collect::<Vec<J>>(),
         "sites": m.sites,
         "settings": m.settings.iter().map(setting).collect::<Vec<J>>(),
         "switch": switch,

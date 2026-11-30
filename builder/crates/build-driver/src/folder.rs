@@ -1377,6 +1377,18 @@ mod tests {
     }
 
     #[test]
+    fn a_game_language_a_mod_adds_is_kept_as_any_choice() {
+        // (docs/modding/i18n.md#game-languages: a mod's language's id, none of the game's codes, chosen in the game: the
+        // build asks for its own language, and the choice stays as written)
+        let d = scratch("mod-language");
+        let settings = d.join("settings.toml");
+        let text = format!("{LANGUAGE_TABLE}\ngame_language = \"en-US-x-retold\"\n");
+        std::fs::write(&settings, &text).unwrap();
+        assert_eq!(put_language(&settings, "en-US").unwrap(), Placed::Kept);
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), text);
+    }
+
+    #[test]
     fn an_update_keeps_the_language_chosen_in_the_game() {
         // (a folder whose language.txt the game's menu set to zh-Hans; the update is asked for en-US, the launcher's)
         let d = scratch("chosen-language");

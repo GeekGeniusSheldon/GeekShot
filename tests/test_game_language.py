@@ -72,12 +72,21 @@ static int hos_atomic_write(const char *path, const void *data, size_t size) {
     const int ok = fwrite(data, 1, size, f) == size;
     return fclose(f) == 0 && ok;
 }
+/* (the game side's game languages, game/crates/longshot-game game_language.rs: a mod on adds en-US-x-retold, played in
+   en-US, and sv, played in en-GB; any other code whose first part is the game's falls back to that) */
+static int hos_mod_language(const char *code, char *out, size_t cap) {
+    if (!strcasecmp(code, "en-US-x-retold")) return snprintf(out, cap, "en-US"), 1;
+    if (!strcasecmp(code, "sv")) return snprintf(out, cap, "en-GB"), 1;
+    if (!strncasecmp(code, "fr-", 3)) return snprintf(out, cap, "fr"), 2;
+    return 0;
+}
 @INI_TEXT@
 @DESIRED@
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     snprintf(exe, sizeof exe, "%s", argv[1]);
     printf("language: %s\n", desired_language());
+    printf("id: %s\n", hos_game_language_id());
     return 0;
 }
 '''
@@ -272,6 +281,16 @@ def main():
         expect(shown(None, language="fr")[0], "fr", "no settings file: language.txt's")
         expect(shown("game_language=xx\n", language="de")[0], "de", "a code the game does not have: passed over, language.txt's")
         expect(shown("game_language=zh-Hans\n", HOS_LANGUAGE="ja")[0], "ja", "HOS_LANGUAGE over the settings")
+        # (a game language a mod adds, docs/modding/i18n.md#game-languages: played in its base, its id kept)
+        got, out = shown("game_language=en-US-x-retold\n", language="de")
+        expect((got, line(out, "id")), ("en-US", "en-US-x-retold"), "a mod's game language: the game is told its base")
+        expect("a mod's" in out, True, "the log line says the language is a mod's")
+        expect(shown("game_language=SV\n")[0], "en-GB", "a mod's language of any case, its base not its code's")
+        got, out = shown("game_language=fr-x-gone\n", language="de")
+        expect((got, line(out, "id")), ("fr", "fr"), "a code no mod on adds: its first part, the game's")
+        got, out = shown("game_language=de\n", HOS_LANGUAGE="sv")
+        expect((got, line(out, "id")), ("en-GB", "sv"), "HOS_LANGUAGE naming a mod's language")
+        expect(line(shown("game_language=ja\n")[1], "id"), "ja", "the game's own language: its id is its code")
 
         # ---- gpu/vk/vk_menu_i18n.cpp: the Insert menu's Game language row
         (tmp / "menu.cpp").write_text(menu_program(), encoding="utf-8")
@@ -292,6 +311,10 @@ def main():
         expect(line(out, "index"), "zh-Hans", "the menu: the Game language row starts on the settings' language")
         expect(line(menu_run("fps=60\n", "fr"), "started"), "fr", "the menu: no game_language, language.txt's")
         expect(line(menu_run("game_language=zh-Hans\n", "en-US", HOS_LANGUAGE="ko"), "started"), "ko", "the menu: HOS_LANGUAGE first")
+        expect(line(menu_run("game_language=ja\n", "en-US", HOS_LANGUAGE="fr-x-retold"), "started"), "fr",
+               "the menu: HOS_LANGUAGE naming a mod's game language, as its code's first part the game has")
+        expect(line(menu_run("game_language=fr-CA-x-retold\n", "de"), "started"), "fr-CA",
+               "the menu: a mod's game language as its code's first part the game has (its Auto's language)")
         out = menu_run("fps=60\n", "en-US", "zh-Hans")
         expect(line(out, "set"), "1", "the menu: the row's choice is taken")
         expect(out.splitlines()[-1], "index: zh-Hans", "the menu: the row shows the choice after it")
