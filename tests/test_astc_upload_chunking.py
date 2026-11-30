@@ -377,13 +377,13 @@ static void vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer, VkImage dst, i
     last_barrier_cmd = VK_NULL_HANDLE;
 }
 
-bool replay_flush_upload(VkCommandBuffer cur);
+bool replay_flush_upload(VkCommandBuffer& cur);
 
 /* UPLOAD_STATE */
 /* HOOKS */
 /* PRODUCTION */
 
-bool replay_flush_upload(VkCommandBuffer cur) {
+bool replay_flush_upload(VkCommandBuffer& cur) {
     if (cur != active_cb) fail("replay_flush_upload handed stale command buffer");
     if (!up_used) fail("replay_flush_upload called with up_used == false");
     flushes++;
@@ -392,6 +392,9 @@ bool replay_flush_upload(VkCommandBuffer cur) {
     submits.push_back(cur_submit);
     bound_pipe = VK_NULL_HANDLE;
     bound_astc_view = VK_NULL_HANDLE;
+    cb_pool.push_back({(int)cb_pool.size() + 1});
+    active_cb = &cb_pool.back();
+    cur = active_cb;
     cur_submit = {active_cb, 0, 0, 0, 0, 0};
     return true;
 }

@@ -292,6 +292,8 @@ struct Recording {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandPool upload_pool = VK_NULL_HANDLE;   // (the upload command buffer's own pool)
     VkCommandBuffer cmd = VK_NULL_HANDLE, upload = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> upload_bufs;     // (reusable primary CBs in upload_pool for async chunk submits)
+    size_t upload_idx = 0;
     uint64_t value = 0;   // the timeline value its submit signals (reusable once reached)
     int slot = 0;         // its index: the draw path keeps a descriptor pool and stream per recording
     // (its slot comes round again once its own submit is done: a fence of its own. The timeline is signalled as far
@@ -997,6 +999,8 @@ Recording& begin_recording(uint64_t value) {
         rec::OwnSlot own;
         vkResetCommandPool(dev.device, r.pool, 0);
         vkResetCommandPool(dev.device, r.upload_pool, 0);
+        r.upload_idx = 0;
+        if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(r.cmd, &bi);
@@ -1043,7 +1047,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     occ_part_lo = UINT64_MAX, occ_part_hi = 0;   // (RX_VK_OCC_COPY: copied only if occ_copy_part did, else read from the pool)
     draw_flush_recording(r.slot);
     const bool uploads = texture_uploads_recorded();
-    gprof_submitted(r.slot, uploads);
+    gprof_submitted(r.slot, uploads || r.upload_idx > 0);
     gpu_time_end(r);
     host_read_barrier(r.cmd);
     if (!rec::parts_wanted()) {   // (RX_VK_RECORDER_PARTS: the recorder ends it instead, part_submit)
@@ -1135,6 +1139,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     static int failures;
     if (res != VK_SUCCESS && failures++ < 8) logf("vk: submit %llu failed (%d)", (unsigned long long)r.value, (int)res);
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
+    if (res != VK_SUCCESS && r.upload_idx > 0) vkQueueWaitIdle(dev.queue);
     if (res == VK_SUCCESS && signal_value) note_timeline_sent(signal.value);
 }
 /// (RX_VK_RECORDER_PARTS) A part's end and submit: on the recorder thread, in the ring's order after the part's packets
@@ -1190,6 +1195,7 @@ void part_submit(const PartSubmit& s) {
             static std::atomic<int> failures{0};
             if (res != VK_SUCCESS && failures++ < 8) logf("vk: submit %llu failed (%d)", (unsigned long long)r.value, (int)res);
             if (res == VK_ERROR_DEVICE_LOST) device_lost();   // (the recorder's too: the report, then the process ends)
+            if (res != VK_SUCCESS && r.upload_idx > 0) vkQueueWaitIdle(dev.queue);
             if (res == VK_SUCCESS && s.signal_value) note_timeline_sent(s.value);
         }
     }
@@ -8646,7 +8652,7 @@ void early_check_cpu_pages(const uint32_t* pages, int64_t n, bool full, uint32_t
 }
 uint32_t early_check_collect_begin() { return early_check_on() ? ++ec_full_begun : 0; }
 
-bool replay_flush_upload(VkCommandBuffer cur) {
+bool replay_flush_upload(VkCommandBuffer& cur) {
     if (!cur) return false;
     Recording* r = nullptr;
     if (rec_cur && rec_cur->upload == cur && !rec_cur->submitted) {
@@ -8661,12 +8667,36 @@ bool replay_flush_upload(VkCommandBuffer cur) {
     }
     if (!r) return false;
     full_barrier(cur, "barrier (upload chunk)");
+    bool need_queue_idle = false;
     const VkResult end_res = vkEndCommandBuffer(cur);
     if (end_res != VK_SUCCESS) {
         static int failures;
         if (failures++ < 8) logf("vk: upload chunk end failed (%d)", (int)end_res);
         if (end_res == VK_ERROR_DEVICE_LOST) device_lost();
+        if (r->upload_idx > 0) need_queue_idle = true;
     } else {
+        // Submit each bounded ASTC upload chunk asynchronously using a fresh command buffer from r->upload_pool so
+        // Presentation_Thread does not stall on vkWaitForFences mid-frame. Separate vkQueueSubmit2 calls still split
+        // WDDM DMA packets to prevent TDR, FIFO queue order + full_barrier serialize GPU access to bc_scratch/bc_out,
+        // and recording_wait(r) + vkResetCommandPool(r->upload_pool) retire all chunks on slot reuse.
+        constexpr size_t kMaxAsyncUploadChunks = 64;
+        VkCommandBuffer next = VK_NULL_HANDLE;
+        if (r->upload_idx + 1 < kMaxAsyncUploadChunks) {
+            if (r->upload_idx + 1 < r->upload_bufs.size()) {
+                next = r->upload_bufs[r->upload_idx + 1];
+            } else {
+                VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+                ai.commandPool = r->upload_pool;
+                ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                ai.commandBufferCount = 1;
+                VkCommandBuffer extra = VK_NULL_HANDLE;
+                if (vkAllocateCommandBuffers(dev.device, &ai, &extra) == VK_SUCCESS && extra) {
+                    r->upload_bufs.push_back(extra);
+                    next = extra;
+                }
+            }
+        }
+
         VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cbi.commandBuffer = cur;
         VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
@@ -8680,12 +8710,27 @@ bool replay_flush_upload(VkCommandBuffer cur) {
             si.pNext = reflex_submit_id(nullptr);
             VkSemaphoreSubmitInfo sparse_wait;
             if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;
-            sub_res = submit_or_retry(si, r->fence);
+            sub_res = submit_or_retry(si, next ? VK_NULL_HANDLE : r->fence);
         }
         if (sub_res != VK_SUCCESS) {
             static int failures;
             if (failures++ < 8) logf("vk: upload chunk submit failed (%d)", (int)sub_res);
             if (sub_res == VK_ERROR_DEVICE_LOST) device_lost();
+            if (r->upload_idx > 0) need_queue_idle = true;
+        } else if (next) {
+            r->upload_idx++;
+            r->upload = next;
+            cur = next;
+            gprof_rebind_upload(r->slot, r->upload);
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            const VkResult begin_res = vkBeginCommandBuffer(r->upload, &bi);
+            if (begin_res != VK_SUCCESS) {
+                logf("vk: upload chunk begin failed (%d)", (int)begin_res);
+                if (begin_res == VK_ERROR_DEVICE_LOST) device_lost();
+                replay_fatal("upload chunk vkBeginCommandBuffer failed");
+            }
+            return true;
         } else {
             FpsRtWait rt_wait(fps_stats::kRtGpu);
             const VkResult w = vkWaitForFences(dev.device, 1, &r->fence, VK_TRUE, UINT64_MAX);
@@ -8699,10 +8744,28 @@ bool replay_flush_upload(VkCommandBuffer cur) {
             if (vkResetFences(dev.device, 1, &r->fence) == VK_ERROR_DEVICE_LOST) device_lost();
         }
     }
-    if (vkResetCommandPool(dev.device, r->upload_pool, 0) == VK_ERROR_DEVICE_LOST) device_lost();
+    if (need_queue_idle) {
+        std::lock_guard lk(dev.present_mu);
+        vkQueueWaitIdle(dev.queue);
+    }
+    const VkResult reset_res = vkResetCommandPool(dev.device, r->upload_pool, 0);
+    if (reset_res != VK_SUCCESS) {
+        logf("vk: upload chunk pool reset failed (%d)", (int)reset_res);
+        if (reset_res == VK_ERROR_DEVICE_LOST) device_lost();
+        replay_fatal("upload chunk vkResetCommandPool failed");
+    }
+    r->upload_idx = 0;
+    if (!r->upload_bufs.empty()) r->upload = r->upload_bufs[0];
+    cur = r->upload;
+    gprof_rebind_upload(r->slot, r->upload);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (vkBeginCommandBuffer(r->upload, &bi) == VK_ERROR_DEVICE_LOST) device_lost();
+    const VkResult begin_res = vkBeginCommandBuffer(r->upload, &bi);
+    if (begin_res != VK_SUCCESS) {
+        logf("vk: upload chunk begin failed (%d)", (int)begin_res);
+        if (begin_res == VK_ERROR_DEVICE_LOST) device_lost();
+        replay_fatal("upload chunk vkBeginCommandBuffer failed");
+    }
     return true;
 }
 
@@ -8743,6 +8806,7 @@ bool replay_start() {
         vkAllocateCommandBuffers(dev.device, &ai, &r.cmd);
         ai.commandPool = r.upload_pool;
         vkAllocateCommandBuffers(dev.device, &ai, &r.upload);
+        r.upload_bufs.push_back(r.upload);
     }
     ai.commandBufferCount = 1;
     for (Frame& f : frames) {

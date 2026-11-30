@@ -1642,7 +1642,8 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
                 span.reset();
                 const int64_t flush_t0 = step_now();
                 if (replay_flush_upload(cmd)) {
-                    last_barrier_cmd = VK_NULL_HANDLE;   // (cmd was reset and re-begun in place with the same handle)
+                    up_cmd = cmd;   // (replay_flush_upload may advance to a fresh CB in upload_pool)
+                    last_barrier_cmd = VK_NULL_HANDLE;   // (new or reset CB: emit initial full barrier)
                     full_barrier(cmd);
                 }
                 if (flush_t0) {
