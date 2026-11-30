@@ -713,9 +713,9 @@ Shader::Profile make_profile() {
     // (device_policy.h frag_shuffle_fallback: AMD's Windows driver) fragment-stage subgroup shuffles through
     // broadcasts and selects
     p.has_broken_spirv_fragment_shuffle = dev.policy.frag_shuffle_fallback;
-    // (RX_VK_FRAG_SHUFFLE_FALLBACK=0 or 1, a test: the fragment stages' shuffles native or through broadcasts, whatever the
-    // driver; in the cache's stamp)
-    if (const char* e = getenv("RX_VK_FRAG_SHUFFLE_FALLBACK")) p.has_broken_spirv_fragment_shuffle = e[0] == '1';
+    // (the frag_shuffle_fallback setting's Off or On, RX_VK_FRAG_SHUFFLE_FALLBACK=0 or 1, a test: the fragment stages' shuffles
+    // native or through broadcasts, whatever the driver; in the cache's stamp)
+    if (const int set = settings_start().frag_shuffle_fallback; set == 1 || set == 2) p.has_broken_spirv_fragment_shuffle = set == 2;
     // Mesa encodes driverVersion with VK_MAKE_VERSION; an unknown version keeps the workaround on for RADV.
     p.need_mesh_num_workgroups = dev.driver_id == VK_DRIVER_ID_MESA_RADV &&
                                 dev.props.driverVersion < VK_MAKE_VERSION(26, 2, 5);
@@ -1548,6 +1548,11 @@ uint64_t translator_stamp() {
                                (staged_b ? 2097152u : 0u);
         add(&flags, sizeof flags);
         if (staged_b) add(&mma_software_staged_b, sizeof mma_software_staged_b);
+        // (and the task programs' mesh workgroup cap, the task_mesh_cap setting (RX_VK_TASK_CAP): only when set, so the default keeps one cache)
+        if (task_mesh_cap) {
+            const uint32_t cap[] = {0x74636170u, task_mesh_cap};   // ("tcap")
+            add(cap, sizeof cap);
+        }
         add(mma_order_a.data(), sizeof(uint32_t) * mma_order_a.size());
         add(mma_order_b.data(), sizeof(uint32_t) * mma_order_b.size());
         add(mma_order_c.data(), sizeof(uint32_t) * mma_order_c.size());
@@ -1601,7 +1606,7 @@ uint64_t translator_stamp() {
         // (RX_VK_GP_TABLE: what it does is graphics_table_loads, in the flags above; by its name too, setting it to the default
         // prepared every shader again)
         if (!strncmp(*e, "RX_VK_GP_TABLE=", 15)) continue;
-        for (const char* pre : {"RX_VK_MMA", "RX_VK_NATIVE", "RX_VK_NAN", "RX_VK_TASK_CAP", "RX_VK_NETWORK", "RX_VK_GP_", "RX_VK_FOLLOW", "RX_VK_NO_F16", "RX_VK_MESH", "RX_VK_MARKERS",
+        for (const char* pre : {"RX_VK_MMA", "RX_VK_NATIVE", "RX_VK_NAN", "RX_VK_NETWORK", "RX_VK_GP_", "RX_VK_FOLLOW", "RX_VK_NO_F16", "RX_VK_MESH", "RX_VK_MARKERS",
                                 "RX_VK_ALL_GLOBAL_PROGS", "RX_VK_MISS_LOG", "RX_VK_BLOCK_PROBE", "EDEN_"})
             if (!strncmp(*e, pre, strlen(pre))) add(*e, strlen(*e));
     }

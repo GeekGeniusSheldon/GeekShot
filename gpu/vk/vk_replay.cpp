@@ -73,6 +73,7 @@
 #include "frame_overlap.h"   // (longshot: when the game's frame wait is answered, and where the presents are made)
 #include "submit_retry.h"    // (longshot, #1879: a submit refused for want of memory made again)
 #include "shader_recompiler/backend/spirv/mma_layout.h"   // (graphics_table_loads, mesh_fallback_pages: replay_start)
+#include "menu/settings_apply.h"   // (settings_start: the hidden settings read once below)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -1843,7 +1844,8 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             // new set of ~20 render targets, re-registered textures, 20-25 ms of replay a frame) and kept low. The
             // GPU takes 6-7 ms a frame at the resolution it then holds. RX_VK_TS_SCALE=1: the real clock;
             // RX_VK_TS_GLOBAL=1: scaled from the start, not from each present.)
-            static const double ts_scale = getenv("RX_VK_TS_SCALE") ? atof(getenv("RX_VK_TS_SCALE")) : 0.1;
+            // (the timestamp_scale_milli setting, RX_VK_TS_SCALE in thousandths: 0 Auto, else n + 1)
+            static const double ts_scale = settings_start().timestamp_scale_milli > 0 ? (settings_start().timestamp_scale_milli - 1) / 1000.0 : 0.1;
             static const bool ts_global = env_on("RX_VK_TS_GLOBAL");
             static uint64_t ts_base = 0;
             uint64_t ns = host->ticks() * 32;
@@ -2276,7 +2278,8 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
         // waits for the GPU's work up to its writer, not for the draws a part runs on to. At least early_gap draws into
         // a part: writers in a row (four dispatches within ten draws) end one part, not four, each end a submit and barriers)
         if (early) {
-            static const int64_t early_gap = std::max<int64_t>(0, env_int("RX_VK_READBACK_EARLY_GAP", 16));
+            // (readback_early_gap, RX_VK_READBACK_EARLY_GAP: 0 Auto, else n + 1)
+            static const int64_t early_gap = settings_start().readback_early_gap > 0 ? settings_start().readback_early_gap - 1 : 16;
             if (split_after || memory_split_wanted()) early_split_pending = true;
             if (early_split_pending && part_work >= early_gap) early_split(cmd);
         }
@@ -2349,12 +2352,14 @@ struct {
     int64_t at_pass_end = 0, ceiling = 0;
 } part_st;
 void maybe_split(VkCommandBuffer& cmd) {
-    static const int64_t kPartMin = std::max<int64_t>(1, env_int("RX_VK_PART_MIN", 120)),
-                         kPartMax = std::max<int64_t>(kPartMin, env_int("RX_VK_PART_MAX", 512));
+    // (part_min_draws, part_max_draws and part_first_draws: RX_VK_PART_MIN, _MAX and _FIRST; 0 Auto, part_first_draws n + 1)
+    static const int64_t kPartMin = settings_start().part_min_draws > 0 ? settings_start().part_min_draws : 120,
+                         kPartMax = std::max<int64_t>(kPartMin, settings_start().part_max_draws > 0 ? settings_start().part_max_draws : 512);
     // (a submission's first part is shorter: the GPU has nothing of this submission until it ends, and on an RX 9070 XT it sat
     // idle ~4.9 ms a frame before a frame's first recording with a draw, against 3 ms of work. Ended at the first pass end
     // past RX_VK_PART_FIRST draws, so it costs no pass; 0: as long as any other. An RX 580 was even with it, 19 Nov)
-    static const int64_t kPartFirst = std::clamp<int64_t>(env_int("RX_VK_PART_FIRST", 32), 0, kPartMin);
+    static const int64_t kPartFirst =
+        std::clamp<int64_t>(settings_start().part_first_draws > 0 ? settings_start().part_first_draws - 1 : 32, 0, kPartMin);
     const int64_t need = rec_parts == 0 && kPartFirst ? kPartFirst : kPartMin;
     if (++part_work < need || !rec_cur || rec_parts + 1 >= kMaxParts || dump_on()) return;
     const bool ceiling = part_work >= kPartMax;
@@ -3083,7 +3088,9 @@ void sync_watch() {
         burst_end();
         update_blocked();
         // (longshot) held on while a thread of the game's waits for the GPU on older work, and for hold_ms after: hold_gpu.h
-        static const double most_ms = getenv("RX_VK_HOLD_GPU_MS") ? std::max(atof(getenv("RX_VK_HOLD_GPU_MS")), (double)hold_ms()) : 1000.0;
+        // (the hold_gpu_ms setting, RX_VK_HOLD_GPU_MS: 0 Auto, 1000 ms; else the ms plus one, never under hold_ms)
+        static const double most_ms =
+            settings_start().hold_gpu_ms > 0 ? std::max((double)(settings_start().hold_gpu_ms - 1), (double)hold_ms()) : 1000.0;
         static bool holding = false;
         static std::chrono::steady_clock::time_point gpu_wait_seen{};
         const auto now = std::chrono::steady_clock::now();
@@ -4589,17 +4596,17 @@ void fatal_end(const char* why) { replay_fatal(why); }
 /// kernel's Xid 109 (CTX SWITCH TIMEOUT) ended the game's GPU context, the timeline stopped 4 short of what was sent, and
 /// from then on every wait came back VK_TIMEOUT or never came back, none VK_ERROR_DEVICE_LOST: device_lost() did not run,
 /// the game froze, and the log had no report of what the GPU was running. A thread reads the timeline once a second from the first present: a lost device
-/// it sees goes to device_lost(), and work sent to the queue that makes no progress at all for RX_VK_GPU_HANG_SEC
-/// seconds (default 30) is taken as a hang and goes there too. A window the system stops presenting can hold the queue
-/// that long as well (the present waits for its image): RX_VK_GPU_HANG_SEC=0 logs the stall and lets the game wait.
+/// it sees goes to device_lost(), and work sent to the queue that makes no progress at all for the gpu_hang_seconds
+/// setting's seconds (RX_VK_GPU_HANG_SEC; Auto 30) is taken as a hang and goes there too. A window the system stops presenting
+/// can hold the queue that long as well (the present waits for its image): its 1 (the switch's 0) logs the stall and lets
+/// the game wait.
 void gpu_hang_watch_start() {
     static std::atomic<bool> started{false};
     if (!timeline || started.exchange(true)) return;
-    const char* e = getenv("RX_VK_GPU_HANG_SEC");
-    const int limit = e ? std::max(0, atoi(e)) : 30;
-    // (atoi reads a typo as 0, which turns the exit off: the value it settled on is logged)
-    if (limit) logf("vk: GPU hang watch: work that finishes nothing for %d s ends the game (RX_VK_GPU_HANG_SEC)", limit);
-    else logf("vk: GPU hang watch: a stall is only logged (RX_VK_GPU_HANG_SEC=%s)", e);
+    const int set = settings_start().gpu_hang_seconds;   // (0 Auto; else the seconds plus one)
+    const int limit = set > 0 ? set - 1 : 30;
+    if (limit) logf("vk: GPU hang watch: work that finishes nothing for %d s ends the game (gpu_hang_seconds)", limit);
+    else logf("vk: GPU hang watch: a stall is only logged (gpu_hang_seconds=1)");
     std::thread([limit] {
         SetThreadDescription(GetCurrentThread(), L"mkw_vk gpu hang watch");
         uint64_t last = 0;
@@ -4615,7 +4622,7 @@ void gpu_hang_watch_start() {
             }
             still++;
             if (still == 10 || still % 30 == 0)
-                logf("vk: the GPU has finished nothing for %d s: the timeline at %llu, %llu sent (RX_VK_GPU_HANG_SEC=%d)",
+                logf("vk: the GPU has finished nothing for %d s: the timeline at %llu, %llu sent (the hang watch's limit %d s)",
                      still, (unsigned long long)done, (unsigned long long)sent, limit);
             if (limit && still >= limit) {
                 static char why[256];
@@ -7767,7 +7774,8 @@ bool gate_on() {
     return on;
 }
 std::chrono::milliseconds gate_ms() {
-    static const int v = getenv("RX_VK_FRAME_GATE_MS") ? std::max(0, atoi(getenv("RX_VK_FRAME_GATE_MS"))) : 1000;
+    // (the frame_gate_ms setting, RX_VK_FRAME_GATE_MS: 0 Auto, 1000; else the ms plus one)
+    static const int v = settings_start().frame_gate_ms > 0 ? settings_start().frame_gate_ms - 1 : 1000;
     return std::chrono::milliseconds(v);
 }
 /// (q_mu) Whether the oldest job handed over may be replayed now

@@ -16,7 +16,11 @@ in CmdBound, as the fixture does: the structs are cut from it).
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -337,7 +341,7 @@ def main():
     cache = cache.replace("/* BIND_VERTICES */", source[start:end] + "    (void)vertex_complete;\n")
     with tempfile.TemporaryDirectory(prefix="longshot-fallback-pipeline-") as temp:
         cpp, exe = Path(temp) / "pipeline.cpp", Path(temp) / "pipeline.exe"
-        cpp.write_text(fixture + cache + MAIN, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + fixture + cache + MAIN, encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror",
                         "-Wno-missing-field-initializers", "-I", str(args.headers), "-I", str(ROOT / "gpu/vk"),
                         str(cpp), "-o", str(exe)], check=True)

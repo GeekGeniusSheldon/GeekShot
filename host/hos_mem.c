@@ -2,6 +2,7 @@
    The whole 4 GB window is committed up front (hos_main.c), so "mapping" here is only bookkeeping and zeroing. */
 #include "hos.h"
 #include "options_path.h"   /* (hos_options_run_set: the run's Output resolution) */
+#include "game_settings.h"   /* (HOS_SETTING_START: system/memory-settings:memory_mb) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -58,19 +59,19 @@ void hos_mem_init(uint64_t image_end) {
     hos_commit(HOS_SYSTEM_BASE, HOS_SYSTEM_END - HOS_SYSTEM_BASE);
     low_hole[0][0] = 0x00100000ULL, low_hole[0][1] = HOS_SYSTEM_BASE;
     low_hole[1][0] = (image_end + 0xFFFFFULL) & ~0xFFFFFULL, low_hole[1][1] = HOS_HEAP_BASE;
-    /* Retail Switch gives an application 3285 MB. HOS_MEMORY_MB overrides it: TOTK sizes its heap from this
-       (heap = total - used - 1080 MB), which is the lever for fitting the web build into wasm32. */
-    const char *mb = getenv("HOS_MEMORY_MB");
+    /* Retail Switch gives an application 3285 MB. system/memory-settings:memory_mb (HOS_MEMORY_MB's; 0 Auto) overrides it:
+       TOTK sizes its heap from this (heap = total - used - 1080 MB), which is the lever for fitting the web build into wasm32. */
+    const uint64_t mb = (uint64_t)HOS_SETTING_START(memory_mb, 0);
 #ifdef A64_MEM_ZERO
     /* (web: TOTK keeps 1080 MB of the total for address regions (its resource memory grows into them) and its heap
        must stay 2104 MB (a 1902 MB heap: an indirect call into nothing 4 s in), so the window must hold heap +
        regions; the holes below the heap help) */
-    hos_total_memory = (mb ? strtoull(mb, NULL, 0) : 3285ULL) << 20;
+    hos_total_memory = (mb ? mb : 3285ULL) << 20;
     hos_log("memory: %llu MB for the game (window %llu MB)", (unsigned long long)(hos_total_memory >> 20),
             (unsigned long long)(HOS_SPACE_END >> 20));
 #else
     /* mkw-recomp: a Switch 2 application gets 9809 MB (Eglantine's KSystemControl, 12 GB arrangement) */
-    hos_total_memory = (mb ? strtoull(mb, NULL, 0) : 9809ULL) << 20;
+    hos_total_memory = (mb ? mb : 9809ULL) << 20;
 #endif
 }
 

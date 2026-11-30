@@ -386,7 +386,7 @@ def check_wiring(c):
         first = (vk / "shaders" / header).read_text(encoding="utf-8").splitlines()[0]
         c.true("shaders: %s is made from %s as it is" % (header, src), digest in first, first)
     rows = (vk / "switches.def").read_text(encoding="utf-8")
-    c.true("switches: RX_VK_FX and RX_VK_FX_BUDGET_US have rows", "SW(RX_VK_FX, " in rows and "SW(RX_VK_FX_BUDGET_US, " in rows)
+    c.true("switches: RX_VK_FX and RX_VK_FX_BUDGET_US have rows", "SW(RX_VK_FX, " in rows and "SETTING(RX_VK_FX_BUDGET_US, " in rows)
     hosts = (ROOT / "game/crates/longshot-game/src/hosts.rs").read_text(encoding="utf-8")
     c.true("game side: the renderer is said to draw the effects (has(\"gfx.effect\") true)",
            re.search(r"Drawn \{[^}]*\beffects: true\b[^}]*\}", hosts) is not None)

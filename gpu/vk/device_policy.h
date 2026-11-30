@@ -862,11 +862,13 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     return p;
 }
 
-/// The system/developer mod's hidden settings over the defaults, read once (create_device) from the settings as the run
-/// started (settings_start: all 0 before the game's first snapshot, as in a prepare run with no game, so every one is
-/// Auto). Each yes/no one is a choice: 0 Auto (this PC's default), 1 Off, 2 On; fsr4_tune and position_invariant can
-/// only turn their rule off (0 Auto, 1 Off). A number is 0 Auto, else its value, held to the field's range.
-/// `LONGSHOT_SET=system/developer:<key>=<value>` sets one for a run (an A/B), `longshot --list-settings` names them all
+/// The system mods' hidden settings over the defaults (system/renderer-settings, memory-settings, thread-settings,
+/// upscaling-settings and developer; each once a switch, which still sets it: switches.def's SETTING rows), read once
+/// (create_device) from the settings as the run started (settings_start: all 0 before the game's first snapshot, as in a
+/// prepare run with no game, so every one is Auto). Each yes/no one is a choice: 0 Auto (this PC's default), 1 Off, 2 On;
+/// fsr4_tune and position_invariant can only turn their rule off (0 Auto, 1 Off). A number is 0 Auto, else its value,
+/// held to the field's range. `LONGSHOT_SET=system/<mod>:<key>=<value>` sets one for a run (an A/B), `longshot
+/// --list-settings` names them all
 inline void device_policy_settings(DevicePolicy& p, const DeviceFacts& f, const LsSettings& s) {
     const auto mark = [&](Sw w, const char* key, const char* value) {
         p.set_by_switch |= 1u << (unsigned)w;
@@ -914,6 +916,9 @@ inline void device_policy_settings(DevicePolicy& p, const DeviceFacts& f, const 
            [&](uint64_t n) { p.cap_spare_max = n == 1 ? ~0ull : (n - 1) << 20; });
     number(Sw::staging_keep, "staging_keep_mb", s.staging_keep_mb, 1, 8193, [&](uint64_t n) { p.staging_keep = (n - 1) << 20; });
     number(Sw::workers, "background_workers", s.background_workers, 1, 16, [&](uint64_t n) { p.workers = (unsigned)n; });
+    // (n + 1 whole depth units, so 0 can be chosen: 1 the switch's old 0, EQUAL as the game asks; RX_VK_EQ_BIAS's fraction is gone)
+    number(Sw::equal_depth_bias, "equal_depth_bias", s.equal_depth_bias, 1, 10000,
+           [&](uint64_t n) { p.equal_depth_bias = (float)(n - 1); });
     // (the translation's three fixes: they were vk_vendor.h's)
     choice(Sw::fetch_bounds, "fetch_bounds", s.fetch_bounds, p.fetch_bounds);
     choice(Sw::nan_bits, "nan_bits", s.nan_bits, p.nan_bits);
@@ -921,8 +926,7 @@ inline void device_policy_settings(DevicePolicy& p, const DeviceFacts& f, const 
 }
 
 /// The switches still over the defaults, read once (create_device) after device_policy_settings, by one rule: RX_VK_ASTC_CPU
-/// (a kill switch), RX_VK_QUEUE_PRIORITY (levels the Game queue priority row has not) and RX_VK_EQ_BIAS (a number with a
-/// fraction). A yes/no switch: unset or empty, the PC's default; 0, false, off or no (any case, spaces around them not
+/// (a kill switch) and RX_VK_QUEUE_PRIORITY (levels the Game queue priority row has not). A yes/no switch: unset or empty, the PC's default; 0, false, off or no (any case, spaces around them not
 /// counted), off; anything else, on. A number that is no number in its range is ignored, the default stays, and the log
 /// says so (switch_notes). get: getenv, or a test's
 template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& f, Get get) {
@@ -946,11 +950,6 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
             p.replay_queue_priority = level, mark(Sw::replay_queue_priority, "RX_VK_QUEUE_PRIORITY", e);
         else
             note("RX_VK_QUEUE_PRIORITY", e, " ignored (not low, medium, high, realtime or off)");
-    }
-    if (const char* e = get("RX_VK_EQ_BIAS"); e && *e) {
-        double v = 0;
-        if (policy_rule::parse_decimal(e, 65536, v)) p.equal_depth_bias = (float)v, mark(Sw::equal_depth_bias, "RX_VK_EQ_BIAS", e);
-        else note("RX_VK_EQ_BIAS", e, " ignored (not a number from 0 to 65536)");
     }
 }
 

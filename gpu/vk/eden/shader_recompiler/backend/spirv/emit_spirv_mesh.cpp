@@ -427,9 +427,8 @@ void StoreFallbackOutput(EmitContext& ctx, IR::Attribute attribute, Id value) {
     }
 }
 
-u32 task_cap(u32 threads) {   // (RX_VK_TASK_CAP=<n>: mesh workgroups a task may start; 0: one a thread)
-    static const char* e = getenv("RX_VK_TASK_CAP");
-    const u32 n = e ? static_cast<u32>(atoi(e)) : 0U;
+u32 task_cap(u32 threads) {   // (mma_layout.h task_mesh_cap, the task_mesh_cap setting: mesh workgroups a task may start; 0: one a thread)
+    const u32 n = task_mesh_cap;
     return n ? n : threads;
 }
 

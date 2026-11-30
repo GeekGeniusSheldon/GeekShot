@@ -23,13 +23,14 @@ inline bool same_word(const char* a, const char* b) {
     return !*a && !*b;
 }
 
-/// env: RX_VK_MESH_SHADERS's value or null (native or compute; anything else, Automatic). force_fallback:
-/// RX_VK_FORCE_MESH_FALLBACK's value or null, a test that is Compute over it when set and not 0, as it was over the row
+/// env: the mesh_program_path setting as RX_VK_MESH_SHADERS's text (vk_main.cpp, setting_text.h) or null (native or
+/// compute; anything else, Automatic). force_fallback: RX_VK_FORCE_MESH_FALLBACK's value or null, a test that is Compute over
+/// it when set and not 0, as it was over the row
 inline Choice choose(const char* env, const char* force_fallback) {
     if (force_fallback && std::atoi(force_fallback) != 0) return {2, "RX_VK_FORCE_MESH_FALLBACK"};
-    if (env && same_word(env, "native")) return {1, "RX_VK_MESH_SHADERS"};
-    if (env && same_word(env, "compute")) return {2, "RX_VK_MESH_SHADERS"};
-    if (env && *env) return {0, "the default (RX_VK_MESH_SHADERS is neither native nor compute)"};
+    if (env && same_word(env, "native")) return {1, "mesh_program_path (RX_VK_MESH_SHADERS)"};
+    if (env && same_word(env, "compute")) return {2, "mesh_program_path (RX_VK_MESH_SHADERS)"};
+    if (env && *env) return {0, "the default (mesh_program_path is neither native nor compute)"};
     return {0, "the default"};
 }
 

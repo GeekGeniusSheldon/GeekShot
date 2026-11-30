@@ -1022,8 +1022,6 @@ void fullscreen_tick() {
     static int applied = 0, settle = 0;
     const HWND main_window = app_window();
     if (!main_window) return;
-    static const bool env = getenv("HOS_FULLSCREEN") != nullptr;   // (a test's own choice: the row is left alone)
-    if (env) return;
     if (opts.fullscreen != applied) {
         applied = opts.fullscreen;
         settle = 60;

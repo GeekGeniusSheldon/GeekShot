@@ -39,7 +39,11 @@ static bool env_value_off(const char* e) {
     return !*e || !strcmp(e, "0") || !strcmp(e, "off") || !strcmp(e, "false") || !strcmp(e, "no");
 }
 [[maybe_unused]] static bool env_on(const char* n) { const char* e = getenv(n); return e && !env_value_off(e); }
-static int64_t env_int(const char* n, int64_t d) { const char* e = getenv(n); return e ? atoll(e) : d; }
+[[maybe_unused]] static int64_t env_int(const char* n, int64_t d) { const char* e = getenv(n); return e ? atoll(e) : d; }
+// (the game's settings as the start had them: every hidden one Auto, 0, as with no game. part_min_draws, part_max_draws,
+// part_first_draws and readback_early_gap: RX_VK_PART_MIN, _MAX, _FIRST and RX_VK_READBACK_EARLY_GAP before)
+struct FixtureSettings { int32_t part_min_draws = 0, part_max_draws = 0, part_first_draws = 0, readback_early_gap = 0; };
+static const FixtureSettings& settings_start() { static const FixtureSettings s; return s; }
 // (dev.policy's two fields that part_ends_before_draw and split_part read. gpu/vk/device_policy.h makes them, of the GPU
 // and the switches, and tests/test_device_policy.py checks that; this fixture's command buffers are not Vulkan's, so it
 // cannot take that header and says them itself: the part ends before a plain draw on Intel (VENDOR) or as
@@ -189,8 +193,8 @@ def main():
            .replace("/* SPLIT_PART */", block(replay, "void split_part(VkCommandBuffer& cmd) {"))
            .replace("/* EARLY_SPLIT */", block(replay, "void early_split(VkCommandBuffer& cmd) {"))
            .replace("/* REPLAY_BEFORE */", before).replace("/* REPLAY_AFTER */", after))
-    if 'env_int("RX_VK_PART_MAX", 512)' not in block(replay, "void maybe_split(VkCommandBuffer& cmd) {"):
-        raise SystemExit("FAIL: maybe_split's ceiling with RX_VK_PART_MAX unset is no longer 512 draws and dispatches (the fixture's kEvery)")
+    if "settings_start().part_max_draws > 0 ? settings_start().part_max_draws : 512" not in block(replay, "void maybe_split(VkCommandBuffer& cmd) {"):
+        raise SystemExit("FAIL: maybe_split's ceiling with part_max_draws Auto (RX_VK_PART_MAX unset) is no longer 512 draws and dispatches (the fixture's kEvery)")
     base = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_")}
     runs = (("before-draw", dict(base, VENDOR="0x8086")),                               # (Intel: the rule by default)
             ("before-draw", dict(base, VENDOR="0x1002", RX_VK_SPLIT_BEFORE_DRAW="1")),   # (asked for elsewhere)

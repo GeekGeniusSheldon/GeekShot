@@ -35,6 +35,7 @@ PREFIXES = {
 SKIP_DIRS = {"third_party", "tests", "build-linux", "build-windows"}
 
 ROW = re.compile(r'^SW\(((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+), (\w+), (\w+), "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)$')
+SETTING = re.compile(r'^SETTING\(((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+), "(system/[a-z0-9-]+):([a-z0-9_:]+)"\)$')
 GONE = re.compile(r'^GONE\(((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+), "(\d{4}-\d{2}-\d{2})", "((?:[^"\\]|\\.)*)"\)$')
 SWITCH_NAME = re.compile(r'(?:RX|HOS|LONGSHOT)_[A-Z0-9_]+')
 LITERAL = re.compile(r'"((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+)"')
@@ -56,6 +57,7 @@ def code_of(line):
 
 def table():
     rows, gone, bad = [], [], []
+    table.settings = []
     for n, line in enumerate((VK / "switches.def").read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("//"):
@@ -68,8 +70,27 @@ def table():
         if m:
             gone.append(m.groups())
             continue
-        bad.append("switches.def:%d is neither SW(name, kind, type, \"unset\", \"summary\") nor GONE(name, \"date\", \"became\")" % n)
+        m = SETTING.match(line)
+        if m:
+            table.settings.append(m.groups())
+            continue
+        bad.append("switches.def:%d is neither SW(name, kind, type, \"unset\", \"summary\"), GONE(name, \"date\", \"became\") nor "
+                   "SETTING(name, \"mod:key\")" % n)
     return rows, gone, bad
+
+
+def switch_settings():
+    """{switch name: [(mod id, key), ...]} of the system mods' settings that a switch sets (a setting's "switch")"""
+    found = {}
+    for toml in sorted((ROOT / "game" / "mods").glob("*/mod.toml")):
+        text = toml.read_text(encoding="utf-8")
+        mid = re.search(r'^id = "([^"]+)"', text, re.M).group(1)
+        for block in text.split("[[settings]]")[1:]:
+            sw = re.search(r'^switch = "([^"]+)"', block, re.M)
+            if sw:
+                key = re.search(r'^id = "([^"]+)"', block, re.M).group(1)
+                found.setdefault(sw.group(1), []).append((mid, key))
+    return found
 
 
 def literals():
@@ -151,6 +172,13 @@ int main() {
     need(lines.size() == 1 && lines[0] == "vk: switches set (1): " + first + "=<a path> (" + kind + ")", "a path is not said");
     lines = run({w.c_str()}, &strangers);
     need(lines.size() == 1 && lines[0] == "vk: switches set (1): " + first + "=<a path> (" + kind + ")", "a Windows path is not said");
+    if (settings[0].name) {
+        const std::string s = std::string(settings[0].name) + "=1";
+        lines = run({s.c_str()}, &strangers);
+        need(strangers == 0 && lines.size() == 1 && lines[0] == "vk: switches set (1): " + s + " (sets " + settings[0].setting + ")",
+             "a switch that sets a setting");
+        need(find_setting(settings[0].name) == &settings[0] && !find_setting("RX_VK_NO_SUCH_SWITCH"), "find_setting()");
+    }
     if (gone[0].name) {
         const std::string g = std::string(gone[0].name) + "=1";
         lines = run({g.c_str()}, &strangers);
@@ -186,6 +214,22 @@ def main():
     for name in gone_names:
         if name in names:
             bad.append("%s is both a switch and a removed one" % name)
+    # (a switch that sets a setting: its row and its setting's "switch" name each other, one setting each, and nothing
+    #  reads it where it is used: the game reads it for the setting)
+    set_rows = {s[0]: (s[1], s[2]) for s in table.settings}
+    set_names = [s[0] for s in table.settings]
+    declared = switch_settings()
+    for name in sorted({n for n in set_names if set_names.count(n) > 1}):
+        bad.append("%s has two SETTING rows" % name)
+    for name, (mid, key) in sorted(set_rows.items()):
+        if name in names or name in gone_names:
+            bad.append("%s is a SETTING row and a switch or a removed one" % name)
+        if declared.get(name) != [(mid, key)]:
+            bad.append("SETTING(%s, \"%s:%s\"): the system mods' settings with \"switch = \\\"%s\\\"\" are %s" % (
+                name, mid, key, name, declared.get(name, "none")))
+    for name in sorted(declared):
+        if name not in set_rows:
+            bad.append("%s sets %s (its \"switch\") and has no SETTING row in switches.def" % (name, declared[name]))
     for name in sorted({n for n in gone_names if gone_names.count(n) > 1}):
         bad.append("%s is removed twice (two GONE rows)" % name)
     read = literals()
@@ -194,6 +238,8 @@ def main():
             continue
         if name in gone_names:
             bad.append("%s was removed (GONE) and is still read: %s" % (name, ", ".join(read[name][:4])))
+        elif name in set_rows:
+            bad.append("%s sets a setting (SETTING) and is still read: %s: read the setting" % (name, ", ".join(read[name][:4])))
         elif name not in names:
             bad.append("%s is read (%s) and has no row in gpu/vk/switches.def" % (name, ", ".join(read[name][:4])))
     for name in names:
@@ -222,8 +268,8 @@ def main():
         if r.returncode:
             raise SystemExit("FAIL: switches.h's find() or report()")
     kinds = {k: sum(1 for r in rows if r[1] == k) for k in KINDS}
-    print("ok: %d switches (%s), %d removed, %d names read" % (len(rows), ", ".join("%s %d" % kv for kv in kinds.items()),
-                                                                len(gone), len(read)))
+    print("ok: %d switches (%s), %d setting a setting, %d removed, %d names read" % (
+        len(rows), ", ".join("%s %d" % kv for kv in kinds.items()), len(set_rows), len(gone), len(read)))
 
 
 if __name__ == "__main__":

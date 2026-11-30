@@ -68,6 +68,13 @@ constexpr uint64_t kPageShift = 12;
 static std::vector<uint8_t> guest(4096 * 4096);   // (16 MB of "guest memory")
 struct Host { void* guest_base() { return guest.data(); } uint64_t guest_size() { return guest.size(); } } host_obj, *host = &host_obj;
 static std::atomic<bool> hold_guest{false};   // (copy_pages' guest copies wait while it is set: the helpers kept busy)
+// (capture_threads as the game sets it from RX_VK_CAPTURE_THREADS: the count plus one; unset Auto)
+static struct { int capture_threads = 0; } fixture_settings;
+static const auto& settings_start() {
+    const char* e = std::getenv("RX_VK_CAPTURE_THREADS");
+    fixture_settings.capture_threads = e ? std::atoi(e) + 1 : 0;
+    return fixture_settings;
+}
 static std::atomic<int> held{0};
 static bool guarded_copy(void* dst, const void* src, size_t n) {
     if (hold_guest.load()) {

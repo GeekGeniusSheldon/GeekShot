@@ -154,7 +154,7 @@ def check_source(draw):
     prepare = block(draw, "bool prepare_run(void (*progress)(size_t done, size_t total), bool background, bool refresh_states) {")
     for needle, why in (
             (': dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;', "the pass apart is no longer Mesa's Intel driver's default"),
-            ('getenv("RX_VK_COMPUTE_WARM_APART")', "the switch is gone"),
+            ('settings_start().compute_warm_apart', "the setting (RX_VK_COMPUTE_WARM_APART) is gone"),
             ("(apart && !warming_apart)) return;", "the translation still compiles the variants where they are warmed apart"),
             ("if (!apart && only && !only->count(p.key)) return;", "inline driver compiles ignore the selection"),
             ("warm_computes_apart(apart_progress, warm_compute, only)", "prepare_run does not run the pass apart"),

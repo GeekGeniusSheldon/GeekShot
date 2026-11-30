@@ -53,8 +53,9 @@ def wiring():
     check("CreateProcessW" not in cpp and "posix_spawn" not in cpp and "perf_curl" not in cpp,
           "perf_report.cpp starts no process")
     check('"longshot_perf.ini"' in cpp and '"send="' in cpp, "the game reads the tick from longshot_perf.ini")
-    check('pr::summary_period(getenv("RX_VK_PERF_INTERVAL"))' in cpp and "since_summary >= period" in cpp,
-          "the game's interval is RX_VK_PERF_INTERVAL")
+    check("settings_start().perf_summary_seconds" in cpp and "pr::kPeriodMin, pr::kPeriodMax" in cpp
+          and "since_summary >= period" in cpp,
+          "the game's interval is the perf_summary_seconds setting (RX_VK_PERF_INTERVAL), held to summary_period's range")
     check('"perf_pending"' in cpp and "rename(" in cpp, "summaries are written whole into perf_pending")
     for f, use in (("vk_replay.cpp", "perf_report_final(perf_report::kDeviceLost)"), ("vk_replay.cpp", "kVramOverBudget"),
                    ("vk_replay.cpp", "kMovieUpscalerDropped"), ("vk_dlss.cpp", "kDlssRecreated")):

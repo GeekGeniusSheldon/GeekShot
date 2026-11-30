@@ -47,6 +47,16 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = r'''
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/readback_early.h"
+#include "gpu/vk/setting_text.h"
+using mkwvk::SettingText;
+using mkwvk::setting_choice;
+// (the late_defer setting as the game sets it from RX_VK_LATE_DEFER: unset Auto, an off word Off (1), another value On (2))
+struct { int late_defer = 0; } fixture_settings;
+static const auto& settings_start() {
+    const char* e = getenv("RX_VK_LATE_DEFER");
+    fixture_settings.late_defer = !e ? 0 : env_value_off(e) ? 1 : 2;
+    return fixture_settings;
+}
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

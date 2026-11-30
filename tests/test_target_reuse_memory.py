@@ -164,9 +164,13 @@ TAKE = r'''#include <vulkan/vulkan.h>
 #include <unordered_map>
 #include <vector>
 #include "target_pool.h"
+#include "setting_text.h"
 struct VmaAllocation_T { int id; };
 typedef VmaAllocation_T* VmaAllocation;
 namespace mkwvk {
+// (the game's settings as the start had them: target_pool_idle_presents Auto, 0, as with no game (RX_VK_POOL_IDLE unset))
+struct FixtureSettings { int32_t target_pool_idle_presents = 0; };
+const FixtureSettings& settings_start() { static const FixtureSettings s; return s; }
 namespace {
 struct {
     VkDevice device = (VkDevice)0x1;
@@ -484,8 +488,9 @@ class ReuseMemoryTests(unittest.TestCase):
         self.assertIn("x.pad = std::max(x.bytes, allocation_size(x.allocation)) - x.bytes;", after)
 
     def test_the_pool_reads_its_allocations_when_they_come_in_and_forgets_old_takes(self):
-        self.assertIn('target_pool::reuse_level(getenv("RX_VK_TARGET_REUSE_MEMORY"), '
-                      'dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)', self.tex)
+        self.assertIn('target_pool::reuse_level(setting_word(settings_start().target_reuse_memory, {nullptr, "0", "1", "2"}),',
+                      self.tex)
+        self.assertIn("dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);", block(self.tex, "int reuse_memory_level()"))
         put = block(self.tex, "void pool_put(Dead& d)")
         self.assertIn("allocation_fit_info(d.allocation, &fit.bytes, &fit.offset, &fit.memory_type, &fit.dedicated)", put)
         trim = block(self.tex, "size_t pool_trim()")
@@ -516,17 +521,18 @@ class ReuseMemoryTests(unittest.TestCase):
                      "(the largest %llu%% short on average), %llu with all bigger (over 1.5 times), %llu with some of each, %llu over ",
                      "a block, %llu refused by the driver, %llu not bound; the pool let go of %llu over its bound and %llu idle"):
             self.assertIn(part, self.tex)
-        self.assertIn("SW(RX_VK_TARGET_REUSE_MEMORY, hw, int,", switches(self))
+        self.assertIn('SETTING(RX_VK_TARGET_REUSE_MEMORY, "system/memory-settings:target_reuse_memory")', switches(self))
         for part in ("`RX_VK_TARGET_REUSE_MEMORY=1`, the default",
                      "what stays on is the check that the targets' pool's memory type suits an image"):
             self.assertIn(part, docs_row(self))
 
     def test_the_pool_holds_its_images_64_presents_on_an_integrated_gpu_while_the_take_is_on(self):
         trim = block(self.tex, "size_t pool_trim()")
-        self.assertIn('target_pool::idle_presents(getenv("RX_VK_POOL_IDLE"), reuse_memory_level(),', trim)
+        self.assertIn("target_pool::idle_presents(setting_number(settings_start().target_pool_idle_presents, 1).c_str(), reuse_memory_level(),", trim)
         self.assertIn("dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU", trim)
-        self.assertIn("SW(RX_VK_POOL_IDLE, hw, int, \"64 presents on an integrated GPU while render targets' memory is taken by size",
-                      switches(self))
+        self.assertIn('SETTING(RX_VK_POOL_IDLE, "system/memory-settings:target_pool_idle_presents")', switches(self))
+        self.assertIn("0 Auto: 64 on an integrated GPU while render targets' memory is taken by size, else 8",
+                      (ROOT / "game/mods/memory-settings/mod.toml").read_text(encoding="utf-8"))
         for part in ("64 presents", "integrated GPU"):
             self.assertIn(part, docs_row(self))
 
@@ -546,7 +552,7 @@ class ReuseMemoryTests(unittest.TestCase):
                      "vmaCreateAliasingImage(vma, allocation, need.ci, &image)", "vmaFreeMemory(vma, allocation)",
                      "image_bytes[allocation_in_vram(allocation) ? 0 : 1].fetch_add(allocation_size(allocation)"):
             self.assertIn(part, cls)
-        self.assertIn("SW(RX_VK_TARGET_REUSE_MEMORY, hw, int,", switches(self))
+        self.assertIn('SETTING(RX_VK_TARGET_REUSE_MEMORY, "system/memory-settings:target_reuse_memory")', switches(self))
         for part in ("`=2`, the default on an integrated GPU (measured on a Steam Deck OLED, Minimum, Render 50%",
                      "less measured, not shown worse", "or its size class", "`class_bytes`"):
             self.assertIn(part, docs_row(self))

@@ -18,8 +18,7 @@ void hos_monitor_load(void) {
         monitor_loaded=1;
         /* (the start's monitor and Fullscreen: the game's settings, host/game_settings.h) */
         hos_monitor_copy_id(monitor_want,sizeof monitor_want,HOS_SETTING_START(fullscreen_monitor_id,""));
-        monitor_start=HOS_SETTING_START(fullscreen,monitor_start)!=0;
-        monitor_start=env_on_or("HOS_FULLSCREEN",monitor_start);   /* (set: over the saved row, by the switches' one rule) */
+        monitor_start=HOS_SETTING_START(fullscreen,monitor_start)!=0;   /* (HOS_FULLSCREEN sets it for a run) */
     }
     ReleaseSRWLockExclusive(&monitor_lock);
 }

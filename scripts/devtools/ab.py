@@ -209,6 +209,10 @@ def menu_rows(names, root=common.ROOT):
             m = re.match(r"SW\(([A-Z0-9_]+),", line)
             if m and m.group(1) in names:
                 keys.update(k for found in MENU_KEY.findall(line) for k in found if k)
+            # (a switch that sets a setting for the run: SETTING(NAME, "system/<mod>:<key>"), the key its row saves)
+            s = re.match(r'SETTING\(([A-Z0-9_]+), "[^":]+:([a-z0-9_]+)"\)', line)
+            if s and s.group(1) in names:
+                keys.add(s.group(2))
     return keys
 
 

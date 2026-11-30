@@ -24,6 +24,8 @@ place = { tab = "audio" }
 
 [[settings]]
 id = "audio_output"
+switch = "HOS_AUDIO_CHANNELS"
+switchValues = ["", "2", "6", ""]
 type = "choice"
 options = ["Auto", "Stereo", "5.1", "Mono"]
 hints = [
@@ -82,6 +84,7 @@ place = { tab = "audio" }
 
 [[settings]]
 id = "pad_speaker_volume"
+switch = "HOS_PAD_SPEAKER_VOLUME"
 type = "slider"
 min = 0
 max = 200
@@ -114,6 +117,7 @@ place = { tab = "controller_speaker", order = 20 }
 
 [[settings]]
 id = "pad_speaker_headphones"
+switch = "HOS_PAD_SPEAKER_HEADPHONE_MODE"
 type = "choice"
 options = ["Off", "Controller sounds", "All sound"]
 default = 2

@@ -767,16 +767,16 @@ void hold_until(int64_t at) {
     while (hold_now() < at) YieldProcessor();
 }
 
-/// A pace switch (dlssg_pace.h): its microseconds, 0 off; its default unset, or when it is not a number from 0 to most.
-/// given: whether it gave its own value
-int64_t pace_switch(const char* name, int64_t def, int64_t most, bool* given = nullptr) {
-    const char* e = getenv(name);
+/// A pace setting (dlssg_pace.h; system/upscaling-settings, once a switch): set is its value, 0 Auto (the default), else its
+/// microseconds plus add (the grid's 1: 0, off); the default too when it is out of 0 to most. given: whether it gave its own
+/// value
+int64_t pace_setting(const char* name, int32_t set, int32_t add, int64_t def, int64_t most, bool* given = nullptr) {
     if (given) *given = false;
-    if (!e || !*e) return def;
-    char* end = nullptr;
-    const long long v = strtoll(e, &end, 10);
-    if (end == e || *end || v < 0 || v > most) {
-        logf("vk: %s=%s is not a number of microseconds from 0 to %lld: its default, %lld", name, e, (long long)most, (long long)def);
+    if (set <= 0) return def;
+    const long long v = (long long)set - add;
+    if (v < 0 || v > most) {
+        logf("vk: %s=%d is not a number of microseconds from 0 to %lld, plus %d: its default, %lld", name, (int)set,
+             (long long)most, (int)add, (long long)def);
         return def;
     }
     if (given) *given = true;
@@ -788,16 +788,19 @@ int64_t pace_switch(const char* name, int64_t def, int64_t most, bool* given = n
 struct Pace {
     dlssg_pace::Hold hold;
     std::atomic<int64_t> toggle{0};
-    bool from_screen = false;   // (RX_VK_DLSSG_TOGGLE unset or not valid, its default: the hold from the screen's VRR floor)
+    bool from_screen = false;   // (dlssg_toggle_us Auto or not valid, its default: the hold from the screen's VRR floor)
     int64_t toggled = 0;        // (when the last toggle's hold ended)
 };
 Pace& pace() {
     static Pace& p = *[] {
         auto* n = new Pace;
-        n->hold.hold = pace_switch("RX_VK_DLSSG_HOLD", dlssg_pace::kHoldUs, 16000) * 1000;
-        n->hold.grid_max = pace_switch("RX_VK_DLSSG_HOLD_GRID", dlssg_pace::kGridUs, 8000) * 1000;
+        const LsSettings& s = settings_start();
+        // (the hold and the toggle in microseconds, 0 Auto: a slider of 10 us steps, so the old switch's 0 is gone; the grid
+        // its microseconds plus one)
+        n->hold.hold = pace_setting("dlssg_hold_us", s.dlssg_hold_us, 0, dlssg_pace::kHoldUs, 16000) * 1000;
+        n->hold.grid_max = pace_setting("dlssg_hold_grid_us", s.dlssg_hold_grid_us, 1, dlssg_pace::kGridUs, 8000) * 1000;
         bool given = false;
-        n->toggle = pace_switch("RX_VK_DLSSG_TOGGLE", dlssg_pace::kToggleUs, 50000, &given) * 1000;
+        n->toggle = pace_setting("dlssg_toggle_us", s.dlssg_toggle_us, 0, dlssg_pace::kToggleUs, 50000, &given) * 1000;
         n->from_screen = !given;
         logf("vk: Streamline DLSS Frame Generation: a game frame's present held %.1f ms after the game's own (within %.1f ms "
              "of the line through its presents: from the line), and once for %.1f ms%s when the driver shows the frames unevenly",
@@ -881,7 +884,7 @@ std::string vrr_range(const edid_vrr::Range& v) {
 
 }  // namespace
 
-bool dlssg_toggles() { return pace().toggle > 0; }   // (0 only with RX_VK_DLSSG_TOGGLE=0: the screen's hold is never 0)
+bool dlssg_toggles() { return pace().toggle > 0; }   // (never 0 now: dlssg_toggle_us has no 0 of its own, and the screen's hold is never 0)
 
 void dlssg_swapchain_made() {
     if (!dlssg_active()) return;   // (given up: nothing is held, and the log says nothing of a hold)

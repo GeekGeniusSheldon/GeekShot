@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xbe8f69fa96427b69ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0xbd8746774377b015ull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -65,7 +65,6 @@ typedef struct LsSettings {
     int32_t bind_sprint;                     /* bind_sprint (controls: host) */
     int32_t autosave;                        /* autosave: (developer: renderer, host) */
     int32_t frame_pacing;                    /* frame_pacing (developer: renderer) */
-    int32_t robust_buffers;                  /* robust_buffers (developer: renderer, at the next start) */
     int32_t astc_as_rgba8;                   /* astc_as_rgba8 (developer: renderer, at the next start) */
     int32_t drift_correction;                /* drift_correction (developer: renderer, host) */
     int32_t intel_shader_compiles;           /* intel_shader_compiles (developer: renderer, at the next start) */
@@ -75,50 +74,7 @@ typedef struct LsSettings {
     int32_t threaded_rendering;              /* threaded_rendering (developer: renderer, at the next start) */
     int32_t present_queue;                   /* present_queue (developer: renderer, at the next start) */
     int32_t game_queue_priority;             /* game_queue_priority (developer: renderer, at the next start) */
-    int32_t buffer_mirrors;                  /* buffer_mirrors (developer: renderer, at the next start) */
-    int32_t split_ub_flush;                  /* split_ub_flush (developer: renderer, at the next start) */
-    int32_t ub_snapshot;                     /* ub_snapshot (developer: renderer, at the next start) */
-    int32_t batch_submits;                   /* batch_submits (developer: renderer, at the next start) */
-    int32_t compute_builds_serial;           /* compute_builds_serial (developer: renderer, at the next start) */
-    int32_t pcache_fetch_lock;               /* pcache_fetch_lock (developer: renderer, at the next start) */
-    int32_t split_before_draw;               /* split_before_draw (developer: renderer, at the next start) */
-    int32_t occlusion_copy;                  /* occlusion_copy (developer: renderer, at the next start) */
-    int32_t acquire_ahead;                   /* acquire_ahead (developer: renderer, at the next start) */
-    int32_t mesh_strict_fmul;                /* mesh_strict_fmul (developer: renderer, at the next start) */
-    int32_t bc_copy_per_layer;               /* bc_copy_per_layer (developer: renderer, at the next start) */
-    int32_t a2c_in_pipeline;                 /* a2c_in_pipeline (developer: renderer, at the next start) */
-    int32_t fsr4_tune;                       /* fsr4_tune (developer: renderer, at the next start) */
-    int32_t position_invariant;              /* position_invariant (developer: renderer, at the next start) */
-    int32_t capture_spare_mb;                /* capture_spare_mb (developer: renderer, at the next start) */
-    int32_t staging_keep_mb;                 /* staging_keep_mb (developer: renderer, at the next start) */
-    int32_t background_workers;              /* background_workers (developer: renderer, at the next start) */
-    int32_t fetch_bounds;                    /* fetch_bounds (developer: renderer, at the next start) */
-    int32_t nan_bits;                        /* nan_bits (developer: renderer, at the next start) */
-    int32_t gather_offset;                   /* gather_offset (developer: renderer, at the next start) */
-    int32_t batch_max;                       /* batch_max (developer: renderer, at the next start) */
-    int32_t evict_min_unused;                /* evict_min_unused (developer: renderer, at the next start) */
-    int32_t mirror_hot_mb;                   /* mirror_hot_mb (developer: renderer, at the next start) */
-    int32_t descriptor_pool_div;             /* descriptor_pool_div (developer: renderer, at the next start) */
-    int32_t framegen_radius;                 /* framegen_radius (developer: renderer, at the next start) */
-    int32_t capture_eager_captures;          /* capture_eager_captures (developer: renderer, at the next start) */
-    int32_t capture_pool_mb;                 /* capture_pool_mb (developer: renderer, at the next start) */
-    int32_t bc_idle_seconds;                 /* bc_idle_seconds (developer: renderer, at the next start) */
-    int32_t bare_read_mb;                    /* bare_read_mb (developer: renderer, at the next start) */
-    int32_t dmabuf_piece_mb;                 /* dmabuf_piece_mb (developer: renderer, at the next start) */
-    int32_t mirror_heat_cap_kb;              /* mirror_heat_cap_kb (developer: renderer, at the next start) */
-    int32_t mirror_small_pct;                /* mirror_small_pct (developer: renderer, at the next start) */
-    int32_t texture_capture_max_mb;          /* texture_capture_max_mb (developer: renderer, at the next start) */
-    int32_t load_workers_loading;            /* load_workers_loading (developer: renderer, at the next start) */
-    int32_t batch_poll_us;                   /* batch_poll_us (developer: renderer, at the next start) */
-    int32_t clear_cpu_max_bytes;             /* clear_cpu_max_bytes (developer: renderer, at the next start) */
-    int32_t queue_hold_ms;                   /* queue_hold_ms (developer: renderer, at the next start) */
-    int32_t malloc_trim_mb;                  /* malloc_trim_mb (developer: renderer, at the next start) */
-    int32_t keep_finalized_mb;               /* keep_finalized_mb (developer: renderer, at the next start) */
-    int32_t astc_bc_min_mb;                  /* astc_bc_min_mb (developer: renderer, at the next start) */
-    int32_t staging_idle_seconds;            /* staging_idle_seconds (developer: renderer, at the next start) */
-    int32_t wait_hold_us;                    /* wait_hold_us (developer: renderer, at the next start) */
-    int32_t play_save_start_mb;              /* play_save_start_mb (developer: renderer, at the next start) */
-    int32_t load_workers;                    /* load_workers (developer: renderer, at the next start) */
+    int32_t robust_buffers;                  /* robust_buffers (developer: renderer, at the next start) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
     int32_t nfc_tag;                         /* nfc_tag (gameplay: renderer, host) */
@@ -188,7 +144,136 @@ typedef struct LsSettings {
     int32_t hdr_peak_brightness;             /* hdr_peak_brightness (hdr: renderer) */
     int32_t hdr_contrast;                    /* hdr_contrast (hdr: renderer) */
     int32_t hdr_tone_mapper;                 /* hdr_tone_mapper (hdr: renderer) */
+    int32_t nvn_rec_shift;                   /* nvn_rec_shift (host-settings: host, at the next start) */
+    int32_t shadow_bucket;                   /* shadow_bucket (host-settings: host, at the next start) */
+    int32_t pad_speaker_buffer_ms;           /* pad_speaker_buffer_ms (host-settings: host) */
+    int32_t pad_speaker_gain;                /* pad_speaker_gain (host-settings: host) */
+    int32_t pad_speaker_path;                /* pad_speaker_path (host-settings: host) */
+    int32_t mouse_decay_pct;                 /* mouse_decay_pct (host-settings: host, at the next start) */
+    int32_t mouse_min_decay_pct;             /* mouse_min_decay_pct (host-settings: host, at the next start) */
+    int32_t mirror_heat_cap_kb;              /* mirror_heat_cap_kb (memory-settings: renderer, at the next start) */
+    int32_t mirror_hot_mb;                   /* mirror_hot_mb (memory-settings: renderer, at the next start) */
+    int32_t mirror_small_pct;                /* mirror_small_pct (memory-settings: renderer, at the next start) */
+    int32_t buffer_mirrors;                  /* buffer_mirrors (memory-settings: renderer, at the next start) */
+    int32_t texture_capture_max_mb;          /* texture_capture_max_mb (memory-settings: renderer, at the next start) */
+    int32_t staging_idle_seconds;            /* staging_idle_seconds (memory-settings: renderer, at the next start) */
+    int32_t staging_keep_mb;                 /* staging_keep_mb (memory-settings: renderer, at the next start) */
+    int32_t mirror_budget_mb;                /* mirror_budget_mb (memory-settings: renderer, at the next start) */
+    int32_t target_pool_idle_presents;       /* target_pool_idle_presents (memory-settings: renderer, at the next start) */
+    int32_t retire_min_seconds;              /* retire_min_seconds (memory-settings: renderer, at the next start) */
+    int32_t retire_seconds;                  /* retire_seconds (memory-settings: renderer, at the next start) */
+    int32_t sparse_spare_mb;                 /* sparse_spare_mb (memory-settings: renderer, at the next start) */
+    int32_t target_pool_mb;                  /* target_pool_mb (memory-settings: renderer, at the next start) */
+    int32_t target_reuse_memory;             /* target_reuse_memory (memory-settings: renderer, at the next start) */
+    int32_t texture_ahead_us;                /* texture_ahead_us (memory-settings: renderer, at the next start) */
+    int32_t upload_budget_us;                /* upload_budget_us (memory-settings: renderer, at the next start) */
+    int32_t texture_budget_mb;               /* texture_budget_mb (memory-settings: renderer, at the next start) */
+    int32_t writeback_max_kb;                /* writeback_max_kb (memory-settings: renderer, at the next start) */
+    int32_t writeback_probation;             /* writeback_probation (memory-settings: renderer, at the next start) */
+    int32_t writeback_shadow_mb;             /* writeback_shadow_mb (memory-settings: renderer, at the next start) */
+    int32_t astc_bc_min_mb;                  /* astc_bc_min_mb (memory-settings: renderer, at the next start) */
+    int32_t bc_idle_seconds;                 /* bc_idle_seconds (memory-settings: renderer, at the next start) */
+    int32_t capture_spare_mb;                /* capture_spare_mb (memory-settings: renderer, at the next start) */
+    int32_t capture_eager_captures;          /* capture_eager_captures (memory-settings: renderer, at the next start) */
+    int32_t capture_pool_mb;                 /* capture_pool_mb (memory-settings: renderer, at the next start) */
+    int32_t descriptor_pool_div;             /* descriptor_pool_div (memory-settings: renderer, at the next start) */
+    int32_t dmabuf_piece_mb;                 /* dmabuf_piece_mb (memory-settings: renderer, at the next start) */
+    int32_t evict_min_unused;                /* evict_min_unused (memory-settings: renderer, at the next start) */
+    int32_t keep_finalized_mb;               /* keep_finalized_mb (memory-settings: renderer, at the next start) */
+    int32_t malloc_trim_mb;                  /* malloc_trim_mb (memory-settings: renderer, at the next start) */
+    int32_t memory_mb;                       /* memory_mb (memory-settings: host, at the next start) */
+    int32_t guest_memfd;                     /* guest_memfd (memory-settings: host, at the next start) */
+    int32_t ws_floor_mb;                     /* ws_floor_mb (memory-settings: host, at the next start) */
+    int32_t astc_chunk_mpx;                  /* astc_chunk_mpx (memory-settings: renderer, at the next start) */
+    int32_t avail_reserve_mb;                /* avail_reserve_mb (memory-settings: renderer, at the next start) */
+    int32_t bc_layers;                       /* bc_layers (memory-settings: renderer, at the next start) */
+    int32_t bc_small_layers;                 /* bc_small_layers (memory-settings: renderer, at the next start) */
+    int32_t commit_reserve_mb;               /* commit_reserve_mb (memory-settings: renderer, at the next start) */
+    int32_t compact_min_free_mb;             /* compact_min_free_mb (memory-settings: renderer, at the next start) */
+    int32_t drop_shader_modules;             /* drop_shader_modules (memory-settings: renderer, at the next start) */
+    int32_t image_block_mb;                  /* image_block_mb (memory-settings: renderer, at the next start) */
+    int32_t image_prealloc_blocks;           /* image_prealloc_blocks (memory-settings: renderer, at the next start) */
+    int32_t import_cap_mb;                   /* import_cap_mb (memory-settings: renderer, at the next start) */
+    int32_t import_chunk_mb;                 /* import_chunk_mb (memory-settings: renderer, at the next start) */
+    int32_t import_high_pct;                 /* import_high_pct (memory-settings: renderer, at the next start) */
+    int32_t import_low_pct;                  /* import_low_pct (memory-settings: renderer, at the next start) */
+    int32_t import_span_mb;                  /* import_span_mb (memory-settings: renderer, at the next start) */
+    int32_t keep_shader_modules;             /* keep_shader_modules (memory-settings: renderer, at the next start) */
+    int32_t keep_retired_imports;            /* keep_retired_imports (memory-settings: renderer, at the next start) */
+    int32_t late_defer;                      /* late_defer (memory-settings: renderer, at the next start) */
+    int32_t low_vram_mips;                   /* low_vram_mips (memory-settings: renderer, at the next start) */
+    int32_t nan_bits;                        /* nan_bits (renderer-settings: renderer, at the next start) */
+    int32_t occlusion_copy;                  /* occlusion_copy (renderer-settings: renderer, at the next start) */
+    int32_t pcache_fetch_lock;               /* pcache_fetch_lock (renderer-settings: renderer, at the next start) */
+    int32_t split_before_draw;               /* split_before_draw (renderer-settings: renderer, at the next start) */
+    int32_t split_ub_flush;                  /* split_ub_flush (renderer-settings: renderer, at the next start) */
+    int32_t ub_snapshot;                     /* ub_snapshot (renderer-settings: renderer, at the next start) */
+    int32_t position_invariant;              /* position_invariant (renderer-settings: renderer, at the next start) */
+    int32_t play_save_start_mb;              /* play_save_start_mb (renderer-settings: renderer, at the next start) */
+    int32_t wait_hold_us;                    /* wait_hold_us (renderer-settings: renderer, at the next start) */
+    int32_t mesh_fallback_lanes;             /* mesh_fallback_lanes (renderer-settings: renderer, at the next start) */
+    int32_t mesh_optimizer;                  /* mesh_optimizer (renderer-settings: renderer, at the next start) */
+    int32_t mesh_fallback_pages;             /* mesh_fallback_pages (renderer-settings: renderer, at the next start) */
+    int32_t mesh_program_path;               /* mesh_program_path (renderer-settings: renderer, at the next start) */
+    int32_t mma_stage_b;                     /* mma_stage_b (renderer-settings: renderer, at the next start) */
+    int32_t mma_unroll;                      /* mma_unroll (renderer-settings: renderer, at the next start) */
+    int32_t native_float_add;                /* native_float_add (renderer-settings: renderer, at the next start) */
+    int32_t part_first_draws;                /* part_first_draws (renderer-settings: renderer, at the next start) */
+    int32_t part_max_draws;                  /* part_max_draws (renderer-settings: renderer, at the next start) */
+    int32_t part_min_draws;                  /* part_min_draws (renderer-settings: renderer, at the next start) */
+    int32_t perf_summary_seconds;            /* perf_summary_seconds (renderer-settings: renderer, at the next start) */
+    int32_t readback_early_gap;              /* readback_early_gap (renderer-settings: renderer, at the next start) */
+    int32_t task_mesh_cap;                   /* task_mesh_cap (renderer-settings: renderer, at the next start) */
+    int32_t task_mesh_fallback;              /* task_mesh_fallback (renderer-settings: renderer, at the next start) */
+    int32_t timestamp_scale_milli;           /* timestamp_scale_milli (renderer-settings: renderer, at the next start) */
+    int32_t a2c_in_pipeline;                 /* a2c_in_pipeline (renderer-settings: renderer, at the next start) */
+    int32_t acquire_ahead;                   /* acquire_ahead (renderer-settings: renderer, at the next start) */
+    int32_t bare_read_mb;                    /* bare_read_mb (renderer-settings: renderer, at the next start) */
+    int32_t batch_max;                       /* batch_max (renderer-settings: renderer, at the next start) */
+    int32_t batch_poll_us;                   /* batch_poll_us (renderer-settings: renderer, at the next start) */
+    int32_t batch_submits;                   /* batch_submits (renderer-settings: renderer, at the next start) */
+    int32_t bc_copy_per_layer;               /* bc_copy_per_layer (renderer-settings: renderer, at the next start) */
+    int32_t clear_cpu_max_bytes;             /* clear_cpu_max_bytes (renderer-settings: renderer, at the next start) */
+    int32_t compute_builds_serial;           /* compute_builds_serial (renderer-settings: renderer, at the next start) */
+    int32_t fetch_bounds;                    /* fetch_bounds (renderer-settings: renderer, at the next start) */
+    int32_t gather_offset;                   /* gather_offset (renderer-settings: renderer, at the next start) */
+    int32_t queue_hold_ms;                   /* queue_hold_ms (renderer-settings: renderer, at the next start) */
+    int32_t mesh_strict_fmul;                /* mesh_strict_fmul (renderer-settings: renderer, at the next start) */
+    int32_t compute_phi_limit;               /* compute_phi_limit (renderer-settings: renderer, at the next start) */
+    int32_t compute_pin;                     /* compute_pin (renderer-settings: renderer, at the next start) */
+    int32_t compute_warm_apart;              /* compute_warm_apart (renderer-settings: renderer, at the next start) */
+    int32_t equal_depth_bias;                /* equal_depth_bias (renderer-settings: renderer, at the next start) */
+    int32_t fallback_call_limit;             /* fallback_call_limit (renderer-settings: renderer, at the next start) */
+    int32_t fallback_phi_limit;              /* fallback_phi_limit (renderer-settings: renderer, at the next start) */
+    int32_t frag_shuffle_fallback;           /* frag_shuffle_fallback (renderer-settings: renderer, at the next start) */
+    int32_t frame_gate_ms;                   /* frame_gate_ms (renderer-settings: renderer, at the next start) */
+    int32_t fx_budget_us;                    /* fx_budget_us (renderer-settings: renderer, at the next start) */
+    int32_t global_table_loop;               /* global_table_loop (renderer-settings: renderer, at the next start) */
+    int32_t gpu_clock;                       /* gpu_clock (renderer-settings: renderer, at the next start) */
+    int32_t gpu_hang_seconds;                /* gpu_hang_seconds (renderer-settings: renderer, at the next start) */
+    int32_t hold_gpu_ms;                     /* hold_gpu_ms (renderer-settings: renderer, at the next start) */
+    int32_t program_load;                    /* program_load (renderer-settings: renderer, at the next start) */
+    int32_t mesh_count_word;                 /* mesh_count_word (renderer-settings: renderer, at the next start) */
+    int32_t mesh_first_word;                 /* mesh_first_word (renderer-settings: renderer, at the next start) */
+    int32_t mesh_global_attrs;               /* mesh_global_attrs (renderer-settings: renderer, at the next start) */
+    int32_t mesh_ind_count_word;             /* mesh_ind_count_word (renderer-settings: renderer, at the next start) */
     int32_t sprint;                          /* sprint (sprint-walk: renderer) */
+    int32_t background_workers;              /* background_workers (thread-settings: renderer, at the next start) */
+    int32_t load_workers_loading;            /* load_workers_loading (thread-settings: renderer, at the next start) */
+    int32_t load_workers;                    /* load_workers (thread-settings: renderer, at the next start) */
+    int32_t host_cores;                      /* host_cores (thread-settings: host, at the next start) */
+    int32_t capture_threads;                 /* capture_threads (thread-settings: renderer, at the next start) */
+    int32_t compute_compiles_at_once;        /* compute_compiles_at_once (thread-settings: renderer, at the next start) */
+    int32_t reactive_max_pct;                /* reactive_max_pct (upscaling-settings: renderer, at the next start) */
+    int32_t reactive_scale_pct;              /* reactive_scale_pct (upscaling-settings: renderer, at the next start) */
+    int32_t framegen_radius;                 /* framegen_radius (upscaling-settings: renderer, at the next start) */
+    int32_t fsr4_tune;                       /* fsr4_tune (upscaling-settings: renderer, at the next start) */
+    int32_t dlssg_hold_us;                   /* dlssg_hold_us (upscaling-settings: renderer, at the next start) */
+    int32_t dlssg_hold_grid_us;              /* dlssg_hold_grid_us (upscaling-settings: renderer, at the next start) */
+    int32_t dlssg_toggle_us;                 /* dlssg_toggle_us (upscaling-settings: renderer, at the next start) */
+    int32_t dlss_actor_reach;                /* dlss_actor_reach (upscaling-settings: renderer, at the next start) */
+    int32_t dlss_actor_tolerance;            /* dlss_actor_tolerance (upscaling-settings: renderer, at the next start) */
+    int32_t dlss_lod_offset_centi;           /* dlss_lod_offset_centi (upscaling-settings: renderer, at the next start) */
 } LsSettings;
 
 /* Every setting held as its whole number, as X(name, key) */
@@ -225,7 +310,6 @@ typedef struct LsSettings {
     X(motion_deadzone, "motion_deadzone") \
     X(autosave, "autosave:") \
     X(frame_pacing, "frame_pacing") \
-    X(robust_buffers, "robust_buffers") \
     X(astc_as_rgba8, "astc_as_rgba8") \
     X(drift_correction, "drift_correction") \
     X(intel_shader_compiles, "intel_shader_compiles") \
@@ -235,50 +319,7 @@ typedef struct LsSettings {
     X(threaded_rendering, "threaded_rendering") \
     X(present_queue, "present_queue") \
     X(game_queue_priority, "game_queue_priority") \
-    X(buffer_mirrors, "buffer_mirrors") \
-    X(split_ub_flush, "split_ub_flush") \
-    X(ub_snapshot, "ub_snapshot") \
-    X(batch_submits, "batch_submits") \
-    X(compute_builds_serial, "compute_builds_serial") \
-    X(pcache_fetch_lock, "pcache_fetch_lock") \
-    X(split_before_draw, "split_before_draw") \
-    X(occlusion_copy, "occlusion_copy") \
-    X(acquire_ahead, "acquire_ahead") \
-    X(mesh_strict_fmul, "mesh_strict_fmul") \
-    X(bc_copy_per_layer, "bc_copy_per_layer") \
-    X(a2c_in_pipeline, "a2c_in_pipeline") \
-    X(fsr4_tune, "fsr4_tune") \
-    X(position_invariant, "position_invariant") \
-    X(capture_spare_mb, "capture_spare_mb") \
-    X(staging_keep_mb, "staging_keep_mb") \
-    X(background_workers, "background_workers") \
-    X(fetch_bounds, "fetch_bounds") \
-    X(nan_bits, "nan_bits") \
-    X(gather_offset, "gather_offset") \
-    X(batch_max, "batch_max") \
-    X(evict_min_unused, "evict_min_unused") \
-    X(mirror_hot_mb, "mirror_hot_mb") \
-    X(descriptor_pool_div, "descriptor_pool_div") \
-    X(framegen_radius, "framegen_radius") \
-    X(capture_eager_captures, "capture_eager_captures") \
-    X(capture_pool_mb, "capture_pool_mb") \
-    X(bc_idle_seconds, "bc_idle_seconds") \
-    X(bare_read_mb, "bare_read_mb") \
-    X(dmabuf_piece_mb, "dmabuf_piece_mb") \
-    X(mirror_heat_cap_kb, "mirror_heat_cap_kb") \
-    X(mirror_small_pct, "mirror_small_pct") \
-    X(texture_capture_max_mb, "texture_capture_max_mb") \
-    X(load_workers_loading, "load_workers_loading") \
-    X(batch_poll_us, "batch_poll_us") \
-    X(clear_cpu_max_bytes, "clear_cpu_max_bytes") \
-    X(queue_hold_ms, "queue_hold_ms") \
-    X(malloc_trim_mb, "malloc_trim_mb") \
-    X(keep_finalized_mb, "keep_finalized_mb") \
-    X(astc_bc_min_mb, "astc_bc_min_mb") \
-    X(staging_idle_seconds, "staging_idle_seconds") \
-    X(wait_hold_us, "wait_hold_us") \
-    X(play_save_start_mb, "play_save_start_mb") \
-    X(load_workers, "load_workers") \
+    X(robust_buffers, "robust_buffers") \
     X(game_speed, "game_speed") \
     X(pause_in_background, "pause_in_background") \
     X(nfc_tag, "nfc_tag") \
@@ -341,7 +382,136 @@ typedef struct LsSettings {
     X(hdr_peak_brightness, "hdr_peak_brightness") \
     X(hdr_contrast, "hdr_contrast") \
     X(hdr_tone_mapper, "hdr_tone_mapper") \
+    X(nvn_rec_shift, "nvn_rec_shift") \
+    X(shadow_bucket, "shadow_bucket") \
+    X(pad_speaker_buffer_ms, "pad_speaker_buffer_ms") \
+    X(pad_speaker_gain, "pad_speaker_gain") \
+    X(pad_speaker_path, "pad_speaker_path") \
+    X(mouse_decay_pct, "mouse_decay_pct") \
+    X(mouse_min_decay_pct, "mouse_min_decay_pct") \
+    X(mirror_heat_cap_kb, "mirror_heat_cap_kb") \
+    X(mirror_hot_mb, "mirror_hot_mb") \
+    X(mirror_small_pct, "mirror_small_pct") \
+    X(buffer_mirrors, "buffer_mirrors") \
+    X(texture_capture_max_mb, "texture_capture_max_mb") \
+    X(staging_idle_seconds, "staging_idle_seconds") \
+    X(staging_keep_mb, "staging_keep_mb") \
+    X(mirror_budget_mb, "mirror_budget_mb") \
+    X(target_pool_idle_presents, "target_pool_idle_presents") \
+    X(retire_min_seconds, "retire_min_seconds") \
+    X(retire_seconds, "retire_seconds") \
+    X(sparse_spare_mb, "sparse_spare_mb") \
+    X(target_pool_mb, "target_pool_mb") \
+    X(target_reuse_memory, "target_reuse_memory") \
+    X(texture_ahead_us, "texture_ahead_us") \
+    X(upload_budget_us, "upload_budget_us") \
+    X(texture_budget_mb, "texture_budget_mb") \
+    X(writeback_max_kb, "writeback_max_kb") \
+    X(writeback_probation, "writeback_probation") \
+    X(writeback_shadow_mb, "writeback_shadow_mb") \
+    X(astc_bc_min_mb, "astc_bc_min_mb") \
+    X(bc_idle_seconds, "bc_idle_seconds") \
+    X(capture_spare_mb, "capture_spare_mb") \
+    X(capture_eager_captures, "capture_eager_captures") \
+    X(capture_pool_mb, "capture_pool_mb") \
+    X(descriptor_pool_div, "descriptor_pool_div") \
+    X(dmabuf_piece_mb, "dmabuf_piece_mb") \
+    X(evict_min_unused, "evict_min_unused") \
+    X(keep_finalized_mb, "keep_finalized_mb") \
+    X(malloc_trim_mb, "malloc_trim_mb") \
+    X(memory_mb, "memory_mb") \
+    X(guest_memfd, "guest_memfd") \
+    X(ws_floor_mb, "ws_floor_mb") \
+    X(astc_chunk_mpx, "astc_chunk_mpx") \
+    X(avail_reserve_mb, "avail_reserve_mb") \
+    X(bc_layers, "bc_layers") \
+    X(bc_small_layers, "bc_small_layers") \
+    X(commit_reserve_mb, "commit_reserve_mb") \
+    X(compact_min_free_mb, "compact_min_free_mb") \
+    X(drop_shader_modules, "drop_shader_modules") \
+    X(image_block_mb, "image_block_mb") \
+    X(image_prealloc_blocks, "image_prealloc_blocks") \
+    X(import_cap_mb, "import_cap_mb") \
+    X(import_chunk_mb, "import_chunk_mb") \
+    X(import_high_pct, "import_high_pct") \
+    X(import_low_pct, "import_low_pct") \
+    X(import_span_mb, "import_span_mb") \
+    X(keep_shader_modules, "keep_shader_modules") \
+    X(keep_retired_imports, "keep_retired_imports") \
+    X(late_defer, "late_defer") \
+    X(low_vram_mips, "low_vram_mips") \
+    X(nan_bits, "nan_bits") \
+    X(occlusion_copy, "occlusion_copy") \
+    X(pcache_fetch_lock, "pcache_fetch_lock") \
+    X(split_before_draw, "split_before_draw") \
+    X(split_ub_flush, "split_ub_flush") \
+    X(ub_snapshot, "ub_snapshot") \
+    X(position_invariant, "position_invariant") \
+    X(play_save_start_mb, "play_save_start_mb") \
+    X(wait_hold_us, "wait_hold_us") \
+    X(mesh_fallback_lanes, "mesh_fallback_lanes") \
+    X(mesh_optimizer, "mesh_optimizer") \
+    X(mesh_fallback_pages, "mesh_fallback_pages") \
+    X(mesh_program_path, "mesh_program_path") \
+    X(mma_stage_b, "mma_stage_b") \
+    X(mma_unroll, "mma_unroll") \
+    X(native_float_add, "native_float_add") \
+    X(part_first_draws, "part_first_draws") \
+    X(part_max_draws, "part_max_draws") \
+    X(part_min_draws, "part_min_draws") \
+    X(perf_summary_seconds, "perf_summary_seconds") \
+    X(readback_early_gap, "readback_early_gap") \
+    X(task_mesh_cap, "task_mesh_cap") \
+    X(task_mesh_fallback, "task_mesh_fallback") \
+    X(timestamp_scale_milli, "timestamp_scale_milli") \
+    X(a2c_in_pipeline, "a2c_in_pipeline") \
+    X(acquire_ahead, "acquire_ahead") \
+    X(bare_read_mb, "bare_read_mb") \
+    X(batch_max, "batch_max") \
+    X(batch_poll_us, "batch_poll_us") \
+    X(batch_submits, "batch_submits") \
+    X(bc_copy_per_layer, "bc_copy_per_layer") \
+    X(clear_cpu_max_bytes, "clear_cpu_max_bytes") \
+    X(compute_builds_serial, "compute_builds_serial") \
+    X(fetch_bounds, "fetch_bounds") \
+    X(gather_offset, "gather_offset") \
+    X(queue_hold_ms, "queue_hold_ms") \
+    X(mesh_strict_fmul, "mesh_strict_fmul") \
+    X(compute_phi_limit, "compute_phi_limit") \
+    X(compute_pin, "compute_pin") \
+    X(compute_warm_apart, "compute_warm_apart") \
+    X(equal_depth_bias, "equal_depth_bias") \
+    X(fallback_call_limit, "fallback_call_limit") \
+    X(fallback_phi_limit, "fallback_phi_limit") \
+    X(frag_shuffle_fallback, "frag_shuffle_fallback") \
+    X(frame_gate_ms, "frame_gate_ms") \
+    X(fx_budget_us, "fx_budget_us") \
+    X(global_table_loop, "global_table_loop") \
+    X(gpu_clock, "gpu_clock") \
+    X(gpu_hang_seconds, "gpu_hang_seconds") \
+    X(hold_gpu_ms, "hold_gpu_ms") \
+    X(program_load, "program_load") \
+    X(mesh_count_word, "mesh_count_word") \
+    X(mesh_first_word, "mesh_first_word") \
+    X(mesh_global_attrs, "mesh_global_attrs") \
+    X(mesh_ind_count_word, "mesh_ind_count_word") \
     X(sprint, "sprint") \
+    X(background_workers, "background_workers") \
+    X(load_workers_loading, "load_workers_loading") \
+    X(load_workers, "load_workers") \
+    X(host_cores, "host_cores") \
+    X(capture_threads, "capture_threads") \
+    X(compute_compiles_at_once, "compute_compiles_at_once") \
+    X(reactive_max_pct, "reactive_max_pct") \
+    X(reactive_scale_pct, "reactive_scale_pct") \
+    X(framegen_radius, "framegen_radius") \
+    X(fsr4_tune, "fsr4_tune") \
+    X(dlssg_hold_us, "dlssg_hold_us") \
+    X(dlssg_hold_grid_us, "dlssg_hold_grid_us") \
+    X(dlssg_toggle_us, "dlssg_toggle_us") \
+    X(dlss_actor_reach, "dlss_actor_reach") \
+    X(dlss_actor_tolerance, "dlss_actor_tolerance") \
+    X(dlss_lod_offset_centi, "dlss_lod_offset_centi") \
     /* (end) */
 
 /* Every size, its fields <name>_w and <name>_h, as X(name, key) */

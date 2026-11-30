@@ -106,7 +106,11 @@ static void no_power_throttling(void) {
 static void ws_floor(void) {
     uint64_t mb, ram_mb;
     unsigned long err;
-    const int r = ws_floor_apply(getenv("HOS_WS_FLOOR_MB"), &mb, &ram_mb, &err);
+    /* (system/memory-settings:ws_floor_mb, HOS_WS_FLOOR_MB's: 0 Auto, n + 1 n MB, as the switch's text ws_floor_mb reads) */
+    const int set = HOS_SETTING_START(ws_floor_mb, 0);
+    char asked[16];
+    if (set > 0) snprintf(asked, sizeof asked, "%d", set - 1);
+    const int r = ws_floor_apply(set > 0 ? asked : NULL, &mb, &ram_mb, &err);
     if (r > 0)
         hos_log("mem: the working set's minimum is %llu MB of the PC's %llu MB: Windows keeps that much of the game in RAM before "
                 "it trims below it (HOS_WS_FLOOR_MB=0: Windows' own)", (unsigned long long)mb, (unsigned long long)ram_mb);
@@ -186,8 +190,8 @@ static int reserve_guest(void) {
         /* (only where /dev/udmabuf can be opened: a shared mapping's pages cannot be host-pointer imports (RADV:
            VK_ERROR_INVALID_EXTERNAL_HANDLE), so a pool udmabuf refused would be no import at all. A pool larger than udmabuf's
            size_limit_mb (64 MB unless raised) is imported as several dma-bufs bound into one sparse buffer, so no setting is
-           needed. HOS_GUEST_MEMFD=1: the memfd all the same) */
-        const char *e = getenv("HOS_GUEST_MEMFD");
+           needed. system/memory-settings:guest_memfd On (HOS_GUEST_MEMFD=1): the memfd all the same; Off (=0): anonymous) */
+        const int asked = HOS_SETTING_START(guest_memfd, 0);   /* (0 Auto, 1 Off, 2 On) */
         int usable = 0;
         {
             const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
@@ -214,11 +218,11 @@ static int reserve_guest(void) {
                     hos_log("mem: udmabuf's size_limit_mb cannot be read (in a container?): its default, 64 MB, assumed");
                 usable = 1;
             }
-            if (!usable && !e)
+            if (!usable && !asked)
                 hos_log("mem: guest memory stays host-pointer imports for the GPU (slow submissions on AMD): "
                         "/dev/udmabuf cannot be opened");
         }
-        if (e ? !env_value_off(e) : usable) {
+        if (asked ? asked == 2 : usable) {
             const int fd = (int)syscall(SYS_memfd_create, "longshot-guest", 1u /* MFD_CLOEXEC */ | 2u /* MFD_ALLOW_SEALING */);
             if (fd >= 0 && ftruncate(fd, (off_t)GUEST_SPACE) == 0) {
                 fcntl(fd, 1033 /* F_ADD_SEALS */, 0x0002 /* F_SEAL_SHRINK */ | 0x0004 /* F_SEAL_GROW */);

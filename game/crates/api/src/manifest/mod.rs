@@ -667,7 +667,9 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
     let mut settings = Vec::new();
     if let Some(v) = root.get("settings") {
         let Some(a) = v.as_array() else { return bad("settings", "not an array") };
-        if a.len() > setting::SETTINGS_MAX {
+        // (a player's mod at most SETTINGS_MAX, a menu's worth; Longshot's own system mods hold the engine's, as many
+        // as it has)
+        if !system && a.len() > setting::SETTINGS_MAX {
             return bad("settings", format!("more than {} settings", setting::SETTINGS_MAX));
         }
         for x in a {
@@ -953,6 +955,26 @@ mod tests {
     fn m(extra: &str) -> Result<ModManifest, ManifestError> {
         let t = format!("{{\"id\":\"a/b\",\"name\":\"B\",\"version\":\"1.0.0\"{extra}}}");
         parse(t.as_bytes(), Reader::Player)
+    }
+
+    #[test]
+    fn a_players_mod_has_at_most_64_settings_and_a_system_mod_any_number() {
+        let settings = |n: usize| {
+            let list: Vec<String> =
+                (0..n).map(|i| format!("{{\"id\":\"s{i}\",\"type\":\"toggle\",\"label\":\"S\"}}")).collect();
+            format!(",\"settings\":[{}]", list.join(","))
+        };
+        assert!(m(&settings(setting::SETTINGS_MAX)).is_ok());
+        assert_eq!(m(&settings(setting::SETTINGS_MAX + 1)).unwrap_err().field, "settings", "a player's mod");
+        let t = format!(
+            "{{\"id\":\"system/b\",\"name\":\"B\",\"version\":\"1.0.0\"{}}}",
+            settings(setting::SETTINGS_MAX * 3)
+        );
+        assert!(
+            parse(t.as_bytes(), Reader::System).is_ok(),
+            "a system mod: {:?}",
+            parse(t.as_bytes(), Reader::System).err()
+        );
     }
 
     #[test]

@@ -37,7 +37,7 @@ def check_source():
     if '#include "texture_budget.h"' not in tex:
         fail.append("vk_texture.cpp no longer includes texture_budget.h")
     frame = block(tex, "void texture_frame(uint64_t completed)")
-    for needle in ['getenv("RX_VK_VRAM_MB")', "texture_rule::integrated_bytes(", "texture_rule::dedicated_bytes(",
+    for needle in ["settings_start().texture_budget_mb","texture_rule::integrated_bytes(", "texture_rule::dedicated_bytes(",
                    "uint64_t budget = own;"]:
         if needle not in frame:
             fail.append("texture_frame no longer has: " + needle)

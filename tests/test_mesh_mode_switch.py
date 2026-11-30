@@ -35,13 +35,13 @@ int main() {
     using mesh_rule::choose;
     // (the switch chooses; any other value, or none, is Automatic)
     CHECK(choose(nullptr, nullptr).mode == 0 && !strcmp(choose(nullptr, nullptr).why, "the default"));
-    CHECK(choose("native", nullptr).mode == 1 && !strcmp(choose("native", nullptr).why, "RX_VK_MESH_SHADERS"));
-    CHECK(choose("compute", nullptr).mode == 2 && !strcmp(choose("compute", nullptr).why, "RX_VK_MESH_SHADERS"));
+    CHECK(choose("native", nullptr).mode == 1 && !strcmp(choose("native", nullptr).why, "mesh_program_path (RX_VK_MESH_SHADERS)"));
+    CHECK(choose("compute", nullptr).mode == 2 && !strcmp(choose("compute", nullptr).why, "mesh_program_path (RX_VK_MESH_SHADERS)"));
     CHECK(choose("Native", nullptr).mode == 1 && choose("COMPUTE", nullptr).mode == 2);
     CHECK(choose("", nullptr).mode == 0 && !strcmp(choose("", nullptr).why, "the default"));
     for (const char* other : {"1", "2", "0", "automatic", "nativ", "compute2", " native", "fallback"}) {
         CHECK(choose(other, nullptr).mode == 0);
-        CHECK(strstr(choose(other, nullptr).why, "RX_VK_MESH_SHADERS"));
+        CHECK(strstr(choose(other, nullptr).why, "mesh_program_path"));
     }
     // (RX_VK_FORCE_MESH_FALLBACK, set and not 0, is Compute over it; 0 leaves the switch to choose)
     CHECK(choose("native", "1").mode == 2 && !strcmp(choose("native", "1").why, "RX_VK_FORCE_MESH_FALLBACK"));
@@ -85,8 +85,10 @@ def check_source():
     vk = ROOT / "gpu" / "vk"
     main_cpp = (vk / "vk_main.cpp").read_text(encoding="utf-8")
     device = block(main_cpp, "bool create_device() {")
-    if 'mesh_rule::choose(getenv("RX_VK_MESH_SHADERS"), getenv("RX_VK_FORCE_MESH_FALLBACK"))' not in device:
-        raise SystemExit("FAIL: create_device does not take the mode from RX_VK_MESH_SHADERS through mesh_mode.h's rule")
+    if ('mesh_rule::choose(setting_word(settings_start().mesh_program_path, {nullptr, "native", "compute"}),'
+            not in device or 'getenv("RX_VK_FORCE_MESH_FALLBACK"))' not in device):
+        raise SystemExit("FAIL: create_device does not take the mode from the mesh_program_path setting (RX_VK_MESH_SHADERS) "
+                         "through mesh_mode.h's rule")
     # (no line of the settings file reaches the choice: the old row's mesh_shaders= is no setting)
     if "mesh_shaders" in device.replace("mesh_shaders=native", ""):
         raise SystemExit("FAIL: create_device reads a mesh_shaders= line of the settings")

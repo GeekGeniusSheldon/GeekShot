@@ -51,6 +51,8 @@ place = { tab = "controls_page" }
 
 [[settings]]
 id = "mouse_camera"
+switch = "HOS_MOUSE_NATIVE"
+switchValues = ["0", "1", ""]
 type = "choice"
 options = ["As the stick", "Native", "Off"]
 hints = [
@@ -81,6 +83,7 @@ place = { tab = "controls", before = "controls_page", order = 130 }
 
 [[settings]]
 id = "invert_mouse_vertical"
+switch = "HOS_MOUSE_INVERT_Y"
 type = "toggle"
 label = "Invert mouse vertical"
 help = "Swaps up and down for the mouse."
@@ -91,6 +94,7 @@ place = { tab = "controls", before = "controls_page", order = 140 }
 
 [[settings]]
 id = "invert_mouse_horizontal"
+switch = "HOS_MOUSE_INVERT_X"
 type = "toggle"
 label = "Invert mouse horizontal"
 help = "Swaps left and right for the mouse."

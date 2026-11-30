@@ -167,15 +167,15 @@ static void mouse_sens_keys(void) {
    decay), at least min_decay a tick; the held length is cut to 1.5 (past the stick's edge, so a steady turn is easy
    to hold) and shown at most 1. A movement that leaves less than 20% is lifted to 20%, past the game's dead zone.
    MacNativeGames' decay (18%, at least 6%) suits a trackpad: with a mouse the camera drifted on for 0.4 s after it
-   stopped. Here 30%, at least 20% (HOS_MOUSE_DECAY / HOS_MOUSE_MIN_DECAY, percent): it stops within ~0.1 s, and one
+   stopped. Here 30%, at least 20% (system/host-settings mouse_decay_pct / mouse_min_decay_pct, HOS_MOUSE_DECAY / HOS_MOUSE_MIN_DECAY, percent): it stops within ~0.1 s, and one
    raw count moves the stick by sensitivity * 0.03, so at 1 the deflection follows 100-700 counts/s (0.2 to ~0.9)
    and is full from ~1000. */
 enum { MOUSE_TICK_NS = 10000000 };
 static double look_x, look_y;   /* (the held deflection, stick units, y up) */
 
-static double mouse_percent(const char *name, double fallback) {
-    const char *e = getenv(name);
-    return e && atof(e) >= 0 && atof(e) <= 100 ? atof(e) / 100 : fallback;
+/* A share from a percent setting of system/host-settings as the run started (`set`: 0 Auto, `fallback`; n + 1 n %) */
+static double mouse_percent(int set, double fallback) {
+    return set >= 1 && set <= 101 ? (set - 1) / 100.0 : fallback;
 }
 
 static void mouse_look_move(double dx, double dy) {
@@ -189,8 +189,8 @@ static void mouse_look_move(double dx, double dy) {
 static void mouse_look_tick(void) {
     static double decay_rate = -1, min_decay;
     if (decay_rate < 0) {
-        decay_rate = mouse_percent("HOS_MOUSE_DECAY", 0.30);
-        min_decay = mouse_percent("HOS_MOUSE_MIN_DECAY", 0.20);
+        decay_rate = mouse_percent(HOS_SETTING_START(mouse_decay_pct, 0), 0.30);
+        min_decay = mouse_percent(HOS_SETTING_START(mouse_min_decay_pct, 0), 0.20);
     }
     double length = sqrt(look_x * look_x + look_y * look_y);
     if (length > 1.5) look_x *= 1.5 / length, look_y *= 1.5 / length, length = 1.5;
@@ -247,7 +247,8 @@ static void host_drag_read(int32_t stick[4]) {
     if (ticks > 10) ticks = 10;
     next_tick = now + MOUSE_TICK_NS;
     static double decay_rate = -1, min_decay;
-    if (decay_rate < 0) decay_rate = mouse_percent("HOS_MOUSE_DECAY", 0.30), min_decay = mouse_percent("HOS_MOUSE_MIN_DECAY", 0.20);
+    if (decay_rate < 0) decay_rate = mouse_percent(HOS_SETTING_START(mouse_decay_pct, 0), 0.30),
+                          min_decay = mouse_percent(HOS_SETTING_START(mouse_min_decay_pct, 0), 0.20);
     for (int64_t t = 0; t < ticks; t++) {
         double length = sqrt(drag_x * drag_x + drag_y * drag_y);
         if (length > 1.5) drag_x *= 1.5 / length, drag_y *= 1.5 / length, length = 1.5;

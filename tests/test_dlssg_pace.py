@@ -48,25 +48,32 @@ def check_source():
     rules = (VK / "dlssg_rules.h").read_text(encoding="utf-8")
     dlssg = (VK / "vk_dlssg.cpp").read_text(encoding="utf-8")
     layer = (VK / "vk_dlssg_layer.cpp").read_text(encoding="utf-8")
-    rows = {m.group(1): m.group(2) for m in re.finditer(r'^SW\((RX_VK_DLSSG\w*), \w+, \w+, "([^"]*)"',
-                                                         (VK / "switches.def").read_text(encoding="utf-8"), re.M)}
+    # (the three are system/upscaling-settings' hidden settings, their switches' SETTING rows in switches.def: the help says
+    # the default)
+    toml = (ROOT / "game/mods/upscaling-settings/mod.toml").read_text(encoding="utf-8")
+    rows = {m.group(1): m.group(2) for m in re.finditer(r'id = "(dlssg_\w+_us)"\n(?:.*\n)*?help = "([^"]*)"', toml)}
+    defs = (VK / "switches.def").read_text(encoding="utf-8")
 
     # the three defaults: one constant each, the switch's row saying the same number, the switch read with it
     pace_fn = block(dlssg, "Pace& pace() {")
-    for const, switch, field in (("kHoldUs", "RX_VK_DLSSG_HOLD", "hold.hold"), ("kGridUs", "RX_VK_DLSSG_HOLD_GRID", "hold.grid_max"),
-                                 ("kToggleUs", "RX_VK_DLSSG_TOGGLE", "toggle")):
+    for const, switch, field, key, add in (("kHoldUs", "RX_VK_DLSSG_HOLD", "hold.hold", "dlssg_hold_us", 0),
+                                           ("kGridUs", "RX_VK_DLSSG_HOLD_GRID", "hold.grid_max", "dlssg_hold_grid_us", 1),
+                                           ("kToggleUs", "RX_VK_DLSSG_TOGGLE", "toggle", "dlssg_toggle_us", 0)):
         value = re.search(r"constexpr int64_t %s = (\d+);" % const, pace)
         need(value, "dlssg_pace.h: no %s, %s's default" % (const, switch))
-        says = rows.get(switch, "")
-        need(says.startswith(value.group(1) + " microseconds") if const != "kToggleUs" else "else %s microseconds" % value.group(1) in says,
-             "gpu/vk/switches.def: %s's row does not say its default, %s microseconds (dlssg_pace.h %s)" % (switch, value.group(1), const))
-        need(re.search(r'n->%s = pace_switch\("%s", dlssg_pace::%s, \d+(?:, &given)?\) \* 1000;' % (re.escape(field), switch, const), pace_fn),
-             "vk_dlssg.cpp pace(): %s is not read with dlssg_pace.h's %s as its default" % (switch, const))
+        says = rows.get(key, "")
+        need(("0 Auto: %s" % value.group(1)) in says if const != "kToggleUs" else "else %s." % value.group(1) in says,
+             "upscaling-settings: %s's help does not say its default, %s microseconds (dlssg_pace.h %s)" % (key, value.group(1), const))
+        need('SETTING(%s, "system/upscaling-settings:%s")' % (switch, key) in defs,
+             "gpu/vk/switches.def: %s does not set the %s setting" % (switch, key))
+        need(re.search(r'n->%s = pace_setting\("%s", s\.%s, %d, dlssg_pace::%s, \d+(?:, &given)?\) \* 1000;'
+                       % (re.escape(field), key, key, add, const), pace_fn),
+             "vk_dlssg.cpp pace(): %s is not read with dlssg_pace.h's %s as its default" % (key, const))
     need("int64_t hold = kHoldUs * 1000;" in pace and "int64_t grid_max = kGridUs * 1000;" in pace,
          "dlssg_pace.h: Hold's own defaults are not the switches'")
     # a value that is no number, or out of its range, is the default and not a hold of any length
-    sw = block(dlssg, "int64_t pace_switch(const char* name, int64_t def, int64_t most, bool* given = nullptr) {")
-    need("v < 0 || v > most" in sw and sw.count("return def;") == 2, "pace_switch: a value out of range is not the default")
+    sw = block(dlssg, "int64_t pace_setting(const char* name, int32_t set, int32_t add, int64_t def, int64_t most, bool* given = nullptr) {")
+    need("v < 0 || v > most" in sw and sw.count("return def;") == 2, "pace_setting: a value out of range is not the default")
 
     # the toggle's hold from the screen: unset or not valid (its default), at each swapchain made, from the HDMI Forum's block on HDMI alone, 22 ms
     # where not read; the row says the rule's numbers
@@ -81,9 +88,9 @@ def check_source():
     need(swap.index("dlssg_swapchain_made();") > swap.index("dev.swapchain = sc;"), "create_swapchain: the screen's floor is not read once the swapchain is made")
     over = re.search(r"constexpr int64_t kToggleOverFloorUs = kToggleUs - 1000000 / kFloorMeasuredHz;", pace)
     low_high = re.search(r"constexpr int kFloorLowHz = (\d+), kFloorHighHz = (\d+);", pace)
-    need(over and low_high and "floors of %s to %s Hz" % low_high.groups() in rows.get("RX_VK_DLSSG_TOGGLE", "") and
-         "+ %d microseconds" % (22000 - 1000000 // 48) in rows.get("RX_VK_DLSSG_TOGGLE", ""),
-         "gpu/vk/switches.def: RX_VK_DLSSG_TOGGLE's row does not say dlssg_pace.h's rule from the screen's floor")
+    need(over and low_high and "floors of %s to %s Hz" % low_high.groups() in rows.get("dlssg_toggle_us", "") and
+         "+ %d us" % (22000 - 1000000 // 48) in rows.get("dlssg_toggle_us", ""),
+         "upscaling-settings: dlssg_toggle_us's help does not say dlssg_pace.h's rule from the screen's floor")
 
     # the Upscaler row's values the start reads: the game's own and Off are the two that are not temporal, DLSS and DLAA the
     # two Streamline starts with; run_switches gives a switch's Upscaler by the same values

@@ -152,7 +152,7 @@ HLE(_ZN2nn2oe18GetDesiredLanguageEv) {
     memcpy(&v, desired_language(), strlen(desired_language()));
     RET(v);
 }
-/* HOS_HANDHELD=1: handheld (the 1080p screen: 1080p output and the game's handheld resolutions) instead of docked
+/* The Handheld profile (system/graphics:handheld_profile; HOS_HANDHELD=1 sets it for a run): handheld (the 1080p screen: 1080p output and the game's handheld resolutions) instead of docked
    (MKW docked composes 3840 x 2160) */
 /* (longshot) The Output resolution's line as the run has it (output_res=, the run's LONGSHOT_SET over the file's): whether
    there is one. A line, not the snapshot's size: "0x0", the game's own chosen, is no new install's none */
@@ -162,10 +162,7 @@ static int ini_text(const char *key, char *out, size_t size) {
 }
 static int handheld(void) {
     static int v = -1;
-    if (v < 0) {
-        const char *e = getenv("HOS_HANDHELD");
-        v = e ? !env_value_off(e) : HOS_SETTING_START(handheld_profile, 0) != 0;
-    }
+    if (v < 0) v = HOS_SETTING_START(handheld_profile, 0) != 0;   /* (HOS_HANDHELD=1 sets it for a run) */
     return v;
 }
 /* (longshot) The Insert menu's Output resolution (output_res=, the run's LONGSHOT_SET over it), docked only: a size, "<width>x<height>",

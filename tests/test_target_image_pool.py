@@ -38,7 +38,7 @@ class TargetImagePoolTests(unittest.TestCase):
                      "VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT", "VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT"):
             self.assertIn(part, rule, part)
         cap = block(self.tex, "uint64_t pool_cap()")
-        self.assertIn('getenv("RX_VK_TARGET_POOL_MB")', cap)
+        self.assertIn("settings_start().target_pool_mb", cap)
         self.assertIn("target_pool::default_mb(vram_usage(&used, &allowed) ? allowed : 0)", cap)
         self.assertIn("uint64_t pool_key = 0;", self.hdr)
 
@@ -53,7 +53,7 @@ class TargetImagePoolTests(unittest.TestCase):
         self.assertIn("target && target_images_pool() ? target_images_pool() : images_pool()", image)
         pool = block(vma, "VmaPool target_images_pool()")
         self.assertIn("pi.blockSize = block_size;", pool)
-        self.assertIn("std::min<uint64_t>(kImageBlock, 16ull << 20)", pool)
+        self.assertIn("std::min<uint64_t>(image_block(), 16ull << 20)", pool)
         self.assertIn("void vma_log_image_blocks()", vma)
 
     def test_the_dead_targets_are_swept_every_present_after_one_unused(self):

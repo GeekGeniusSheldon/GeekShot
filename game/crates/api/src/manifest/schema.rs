@@ -365,6 +365,26 @@ fn setting() -> J {
             json!({"type": "boolean", "description": "(Longshot's own area mods only) no row anywhere: kept, listed \
                    and set for a run, never shown"}),
         ),
+        (
+            "switch",
+            json!({"type": "string", "pattern": "^(RX|HOS|LONGSHOT)_[A-Z0-9_]+$", "description":
+                "(Longshot's own area mods only) the environment switch that sets it for a run, as LONGSHOT_SET would"}),
+        ),
+        (
+            "switchValues",
+            json!({"type": "array", "items": {"type": "string", "maxLength": 32}, "description":
+                "(Longshot's own area mods only; choice, with switch) the switch's value per option, \"\" for none"}),
+        ),
+        (
+            "switchScale",
+            json!({"type": "integer", "description":
+                "(Longshot's own area mods only; slider, with switch) the switch's value times this, then switchAdd"}),
+        ),
+        (
+            "switchAdd",
+            json!({"type": "integer", "minimum": 0, "maximum": 1, "description":
+                "(Longshot's own area mods only; slider, with switch) added to the switch's value: 1 where 0 is Auto"}),
+        ),
     ]);
     json!({"type": "object", "required": ["id", "type", "label"], "properties": properties, "allOf": all})
 }

@@ -83,8 +83,12 @@ inline bool global_table_loop = false;
 // Iris Xe the fallback's colour mesh stages are held to 32 lanes at the register file's limit, and each of their global loads,
 // inlined with its four buffers and three table entries, filled the program with spill code: 739acd67 (Hyrule Castle's) took
 // 12.3 ms a frame, 5.7 ms with its loads through the table, its 243 million loads the same words both ways. A storage buffer in a
-// virtual pool (from 1 TB) is not in the table and reads 0. On for Intel's Mesa driver (vk_coopmat.cpp); RX_VK_MESH_PAGES=0 or 1
+// virtual pool (from 1 TB) is not in the table and reads 0. On for Intel's Mesa driver (vk_coopmat.cpp); the mesh_fallback_pages
+// setting (RX_VK_MESH_PAGES) Off or On
 inline bool mesh_fallback_pages = false;
+// (longshot) The most mesh workgroups a task program may start (emit_spirv_mesh.cpp task_cap): the task_mesh_cap setting
+// (RX_VK_TASK_CAP), set by vk_coopmat.cpp coopmat_init; 0, one a task thread
+inline uint32_t task_mesh_cap = 0;
 // (longshot) Vertex, fragment, compute, task and mesh stages' global loads (native task and mesh stages and the mesh fallback's)
 // through the guest page table alone, as mesh_fallback_pages does. The search
 // over every bound storage buffer, inlined at each load, made a vertex stage with 61 loads 585 ms of RADV's compile (44 ms through

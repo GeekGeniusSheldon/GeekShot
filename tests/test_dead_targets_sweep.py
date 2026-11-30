@@ -130,8 +130,8 @@ def wiring():
     every = block(tex, "uint64_t dead_every_presents()")
     need('settings_start().dead_target_sweep_presents' in every and ": 1;" in every, "dead_target_sweep_presents defaults to 1")
     trim = block(tex, "size_t pool_trim()")
-    need('target_pool::idle_presents(getenv("RX_VK_POOL_IDLE"), reuse_memory_level(),' in trim,
-         "RX_VK_POOL_IDLE defaults to target_pool.h's (idle_presents: kIdlePresents, or kIdlePresentsReuse with the take by size)")
+    need("target_pool::idle_presents(setting_number(settings_start().target_pool_idle_presents, 1).c_str(), reuse_memory_level()," in trim,
+         "target_pool_idle_presents (RX_VK_POOL_IDLE) defaults to target_pool.h's (idle_presents: kIdlePresents, or kIdlePresentsReuse with the take by size)")
     need("!target_pool::idle_out(frame_no, oldest.since, idle)" in trim, "the trim uses target_pool::idle_out")
     return fails
 

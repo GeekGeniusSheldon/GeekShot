@@ -13,6 +13,9 @@
 //   hw      unset, it follows the PC: the GPU's vendor or driver, its VRAM, the CPU count, the OS
 //   player  a setting the player has (the Insert menu, longshot_options.ini), or one the launcher or the Builder sets
 //
+// A choice (tune, hw, player) is no switch read where it is used: it is a system mod's hidden setting, and its old name a
+// SETTING(name, "mod:key") row, which sets the setting for the run when the environment has it (run_set.rs switches).
+//
 // A new switch needs a row here. A switch that is done with goes: its reads are deleted and its row becomes GONE(name, since,
 // what became of it), so a run that still sets it is told. Plain code with no Vulkan calls: the test compiles it alone.
 #pragma once
@@ -36,6 +39,10 @@ struct Row {
     const char* unset;     // (what the renderer does with it unset; for hw, the rule)
     const char* summary;   // (what setting it does)
 };
+struct Setting {
+    const char* name;
+    const char* setting;   // (the system mod's id and the setting's key, "system/renderer-settings:mirrors")
+};
 struct Gone {
     const char* name;
     const char* since;     // (the day its reads were deleted, YYYY-MM-DD)
@@ -46,17 +53,31 @@ struct Gone {
 inline constexpr Row rows[] = {
 #define SW(name, kind, type, unset, summary) {#name, Kind::kind, #type, unset, summary},
 #define GONE(name, since, became)
+#define SETTING(name, setting)
 #include "switches.def"
 #undef SW
 #undef GONE
+#undef SETTING
 };
 inline constexpr Gone gone[] = {
 #define SW(name, kind, type, unset, summary)
 #define GONE(name, since, became) {#name, since, became},
+#define SETTING(name, setting)
 #include "switches.def"
 #undef SW
 #undef GONE
+#undef SETTING
     {nullptr, nullptr, nullptr},   // (the end; so the array is never empty)
+};
+inline constexpr Setting settings[] = {
+#define SW(name, kind, type, unset, summary)
+#define GONE(name, since, became)
+#define SETTING(name, setting) {#name, setting},
+#include "switches.def"
+#undef SW
+#undef GONE
+#undef SETTING
+    {nullptr, nullptr},   // (the end)
 };
 inline constexpr size_t row_count = sizeof rows / sizeof rows[0];
 
@@ -70,6 +91,12 @@ inline const Row* find(const char* name) {
         if (c < 0) lo = mid + 1;
         else hi = mid;
     }
+    return nullptr;
+}
+/// A switch that sets a setting; nullptr when the name is none
+inline const Setting* find_setting(const char* name) {
+    for (const Setting* s = settings; s->name; s++)
+        if (!std::strcmp(s->name, name)) return s;
     return nullptr;
 }
 /// A removed switch's entry; nullptr when the name is none
@@ -98,11 +125,13 @@ template <class Log> int report(const char* const* env, Log log) {
         const char* eq = std::strchr(*e, '=');
         if (!eq || !listed_family(*e, (size_t)(eq - *e))) continue;
         const std::string name(*e, (size_t)(eq - *e));
-        if (const Row* r = find(name.c_str())) {
+        const Row* r = find(name.c_str());
+        const Setting* st = r ? nullptr : find_setting(name.c_str());
+        if (r || st) {
             std::string value(eq + 1);
             if (value.find_first_of("/\\") != std::string::npos) value = "<a path>";   // (a log is shared: no folder names)
             else if (value.size() > 48) value = value.substr(0, 45) + "...";
-            set += (n_set++ ? ", " : "") + name + "=" + value + " (" + kind_name(r->kind) + ")";
+            set += (n_set++ ? ", " : "") + name + "=" + value + " (" + (r ? kind_name(r->kind) : std::string("sets ") + st->setting) + ")";
         } else if (!ours(name.c_str(), name.size())) {
             continue;   // (a LONGSHOT_ name that is no switch of the game's)
         } else if (const Gone* g = find_gone(name.c_str())) {

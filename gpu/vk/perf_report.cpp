@@ -415,7 +415,10 @@ bool perf_report_init() {
     // (send what a previous session left first, then clear the files a crash or an unstoppable close left behind; on one
     // thread so a curl that's still running never has its header/answer files removed under it, and never on a frame's)
     std::thread([] { send_pending(); clean_pending(); }).detach();
-    period = pr::summary_period(getenv("RX_VK_PERF_INTERVAL"));
+    // (the perf_summary_seconds setting, RX_VK_PERF_INTERVAL: 0 Auto, the default; else held to 60 to 840)
+    period = settings_start().perf_summary_seconds > 0
+                 ? std::clamp<int>(settings_start().perf_summary_seconds, pr::kPeriodMin, pr::kPeriodMax)
+                 : pr::kPeriodDefault;
     if (host->perf_tracking) host->perf_tracking(1);
     started_ns = fps_clock();
     int64_t translated = 0;

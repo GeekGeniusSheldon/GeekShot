@@ -17,19 +17,20 @@ def check_source():
     """vk_memory.cpp decides through the rule, reads its switches by the one rule for switches, and stamps a retirement"""
     src = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
     for needle in ('#include "retired_give_back.h"',
-                   # (the default is by OS and vendor; a value of the switch is read as every on/off switch is)
-                   'retired_give_back::mode(v && *v, env_on("RX_VK_KEEP_RETIRED"), windows, dev.props.vendorID == 0x10DE)',
+                   # (the default is by OS and vendor; the keep_retired_imports setting's Off or On, RX_VK_KEEP_RETIRED, over it)
+                   'retired_give_back::mode(v == 1 || v == 2, v == 2, windows, dev.props.vendorID == 0x10DE)',
                    "retired_give_back::due(mode, idle, idle_ms, floor_ms, want > 0)",
-                   'env_int("RX_VK_RETIRE_SECS", 30)', 'env_int("RX_VK_RETIRE_MIN_SECS", 2)',
-                   'env_int("RX_VK_IMPORT_HIGH", 85)', 'env_int("RX_VK_IMPORT_LOW", 75)',
+                   "settings_start().retire_seconds : 30)", "settings_start().retire_min_seconds - 1 : 2)",
+                   "settings_start().import_high_pct - 1 : 85, 0, 100)", "settings_start().import_low_pct : 75, 10, 95)",
                    # (the pressure is only asked about where retired imports wait: nowhere off Windows)
                    "if (mode == Mode::GRACE && high > 0) {",
                    "old->retired_ms = import_now_ms();",
                    # (what is queued is not asked for twice, by this valve or by imports_give_back's)
                    "retired_give_back::settled(used, dead_import_bytes), budget, high, low)",
                    "if (retired_mode() == retired_give_back::Mode::GRACE) used = retired_give_back::settled(used, dead_import_bytes);",
-                   'static const int cap_mb = env_int("RX_VK_IMPORT_CAP_MB", -1);',
-                   "const uint64_t cap = retired_give_back::live_budget(budget, (env_high && *env_high) || (env_low && *env_low), cap_mb);",
+                   "static const int cap_mb = settings_start().import_cap_mb > 0 ? settings_start().import_cap_mb - 1 : -1;",
+                   "settings_start().import_high_pct > 0 || settings_start().import_low_pct > 0;",
+                   "const uint64_t cap = retired_give_back::live_budget(budget, watermark_given, cap_mb);",
                    "const uint64_t want = retired_give_back::want(used, cap, high, low);",
                    "dead_import_bytes += p.hi - p.lo;",
                    "dead_import_bytes -= std::min(dead_import_bytes, dead_imports.front().bytes);"):

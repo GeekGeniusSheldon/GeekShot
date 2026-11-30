@@ -142,7 +142,7 @@ and the switch does nothing.
 Where AMD's library lists no FSR 4 for the GPU (its own `IsSupported` says no for every model: an NVIDIA or Intel GPU, a
 Radeon AMD names for none) and the Lite provider is hooked, `load` asks the list again with Lite answering and, when
 FSR 4 is listed then, runs every context on it (`g_standin`): FSR 4 is offered, the model row is not shown, AMD GPUs tune
-it (selective Wave64 and direct unrolling; `LONGSHOT_SET=system/developer:fsr4_tune=Off` disables tuning), non-AMD GPUs run AMD's own shaders, and the
+it (selective Wave64 and direct unrolling; `LONGSHOT_SET=system/upscaling-settings:fsr4_tune=Off` disables tuning), non-AMD GPUs run AMD's own shaders, and the
 log says `INT8 Lite stands in`. `RX_VK_FSR4_STANDIN=0` leaves FSR 4 off there, as it was.
 
 ### DLSS's log and memory

@@ -738,7 +738,9 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
     const uint64_t now = texture_frame_no();
     const State::PoseBuffer& here = s.pose_buffers[s.pose_at];
     const State::PoseBuffer& there = s.pose_buffers[s.pose_at ^ 1];
-    static const uint32_t tolerance = env_switch("RX_VK_DLSS_ACTOR_TOL") >= 0 ? (uint32_t)env_switch("RX_VK_DLSS_ACTOR_TOL") : 64;
+    // (the dlss_actor_tolerance setting, RX_VK_DLSS_ACTOR_TOL: 0 Auto, 64; else the steps plus one)
+    static const uint32_t tolerance =
+        settings_start().dlss_actor_tolerance > 0 ? (uint32_t)(settings_start().dlss_actor_tolerance - 1) : 64u;
     std::vector<ActorPush> draws;
     std::vector<uint32_t> counts;
     // (the poses read at the draws go through a host-visible stage, copied into the pose buffer in one go after the loop: the
@@ -765,15 +767,12 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
     // which wins whenever it pairs more copies, pairs a whole row with its neighbours (each stone's frame before the next
     // one's, once a stone changes model), and a lone stone takes its neighbour. The cost: across a gap longer than 1/30 s (a
     // hitch, a base under 30 fps) an actor that moved more than 2 units keeps only the camera's motion for that frame)
+    // (the dlss_actor_reach setting, RX_VK_DLSS_ACTOR_REACH in whole units: 0 Auto, 60; else the units plus one)
     static const float speed = [] {
-        const char* e = getenv("RX_VK_DLSS_ACTOR_REACH");
-        if (!e || !*e) return 60.0f;
-        char* end = nullptr;
-        const float v = strtof(e, &end);
-        const bool ok = end != e && !*end && std::isfinite(v) && v >= 0.0f;
-        logf("vk: actor motion: copies of a model pair within %g world units a second (RX_VK_DLSS_ACTOR_REACH=%s%s)",
-             ok ? (double)v : 60.0, e, ok ? "" : ": not a number of 0 or more, so the default");
-        return ok ? v : 60.0f;
+        const int set = settings_start().dlss_actor_reach;
+        if (set <= 0) return 60.0f;
+        logf("vk: actor motion: copies of a model pair within %d world units a second (dlss_actor_reach)", set - 1);
+        return (float)(set - 1);
     }();
     const std::chrono::steady_clock::time_point taken = std::chrono::steady_clock::now();
     const double between = s.poses_time == std::chrono::steady_clock::time_point{}

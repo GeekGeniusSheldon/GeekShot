@@ -2121,6 +2121,29 @@
               "run"
             ]
           },
+          "switch": {
+            "description": "(Longshot's own area mods only) the environment switch that sets it for a run, as LONGSHOT_SET would",
+            "pattern": "^(RX|HOS|LONGSHOT)_[A-Z0-9_]+$",
+            "type": "string"
+          },
+          "switchAdd": {
+            "description": "(Longshot's own area mods only; slider, with switch) added to the switch's value: 1 where 0 is Auto",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "switchScale": {
+            "description": "(Longshot's own area mods only; slider, with switch) the switch's value times this, then switchAdd",
+            "type": "integer"
+          },
+          "switchValues": {
+            "description": "(Longshot's own area mods only; choice, with switch) the switch's value per option, \"\" for none",
+            "items": {
+              "maxLength": 32,
+              "type": "string"
+            },
+            "type": "array"
+          },
           "toggle": {
             "description": "(binding; Longshot's own built-in mods only) the control has a Toggle column: its value",
             "type": "boolean"

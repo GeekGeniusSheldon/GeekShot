@@ -42,6 +42,7 @@
 #include "shaders/fx_store_rgba_comp_spv.h"
 #include "shaders/fx_vert_spv.h"
 #include "shaders/fx_copy_frag_spv.h"   // (an output effect's split: the picture as given, left of its line)
+#include "menu/settings_apply.h"   // (settings_start: fx_budget_us)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -273,7 +274,7 @@ bool make_shared(State& s) {
         vkDestroyShaderModule(dev.device, m, nullptr);
         if (!s.copy[0] || !s.copy[1] || !s.copy[2]) return s.made = false;
     }
-    if (const char* v = getenv("RX_VK_FX_BUDGET_US"); v && atoi(v) > 0) s.budget_us = (uint32_t)atoi(v);
+    if (const int us = settings_start().fx_budget_us; us > 0) s.budget_us = (uint32_t)us;   // (fx_budget_us, RX_VK_FX_BUDGET_US)
     s.made = true, s.make_failed = false;
     logf("vk: screen effects: ready (budget %u us an effect a frame%s)", s.budget_us,
          s.pool ? "" : "; no GPU timestamps here: not measured");

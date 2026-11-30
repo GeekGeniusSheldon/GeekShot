@@ -50,7 +50,7 @@ def check_source():
     need("vk_gpu_clock.cpp", clock, ["static_assert(sizeof(Ctx) == 16", "kOpAllocCtx = 1;", "kOpSetStablePstate = 6;",
                                      "_IOWR('d', 0x40 + 0x02, Ctx)", "O_RDWR | O_CLOEXEC"])
     need("gpu_clock_device_created", held, ["VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT", "power_dpm_force_performance_level",
-                                            'getenv("RX_VK_GPU_CLOCK")', 'getenv("SteamDeck")', "makedev("])
+                                            'settings_start().gpu_clock', 'getenv("SteamDeck")', "makedev("])
     # (the level read before the choice: a level someone chose stays theirs)
     if not held.index("f.level = read_line(") < held.index("gpu_clock::choose(f)"):
         raise SystemExit("gpu_clock_device_created: the power level must be read before the choice")
@@ -67,10 +67,15 @@ def check_source():
         raise SystemExit("gpu_clock_device_created: the Deck's APU must be known before the default is chosen")
     need("gpu_clock_device_created", held, ["VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU"])
     need("auto_profile", profile, ["hw.integrated"])
-    # (its documentation is its row in gpu/vk/switches.def, which names the value that holds the peak clock)
-    row = next((l for l in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8").splitlines()
-                if l.startswith("SW(RX_VK_GPU_CLOCK,")), "")
-    need("gpu/vk/switches.def: RX_VK_GPU_CLOCK's row", row, ["1, peak or standard"])
+    # (its documentation is the gpu_clock setting's help (system/renderer-settings, RX_VK_GPU_CLOCK's SETTING row in
+    # gpu/vk/switches.def), which names the values that hold a clock, and its switch values map to them)
+    toml = (ROOT / "game/mods/renderer-settings/mod.toml").read_text(encoding="utf-8")
+    setting = next((b for b in toml.split("[[settings]]") if 'id = "gpu_clock"' in b), "")
+    need("renderer-settings: the gpu_clock setting", setting,
+         ['switch = "RX_VK_GPU_CLOCK"', 'options = ["Auto", "Off", "Peak", "Standard"]',
+          'switchValues = ["", "0", "peak", "standard"]', "Peak or Standard"])
+    rows = (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
+    need("gpu/vk/switches.def", rows, ['SETTING(RX_VK_GPU_CLOCK, "system/renderer-settings:gpu_clock")'])
 
 
 STABLE_PSTATE_DEFINE = re.compile(r"^#define\s+AMDGPU_CTX_(?:OP_(?:GET|SET)_STABLE_PSTATE|STABLE_PSTATE_\w+)\b.*$",

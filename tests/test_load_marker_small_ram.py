@@ -27,6 +27,17 @@ ROOT = Path(__file__).resolve().parents[1]
 # a host of its own API version only, so no host stand-in: there is no version rule to play a part)
 PRELUDE = r"""
 #include "load_default.h"
+#include "setting_text.h"
+using mkwvk::setting_word;
+#include <cstdlib>
+#include <cstring>
+// (the program_load setting as the game sets it from RX_VK_LOAD: create its Create (1), start its Start (2), else Auto)
+struct { int program_load = 0; } g_settings;
+static const auto& settings_start() {
+    const char* e = std::getenv("RX_VK_LOAD");
+    g_settings.program_load = e && !std::strcmp(e, "create") ? 1 : e && !std::strcmp(e, "start") ? 2 : 0;
+    return g_settings;
+}
 #include <algorithm>
 #include <atomic>
 #include <cstdarg>

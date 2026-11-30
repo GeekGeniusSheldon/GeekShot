@@ -896,7 +896,10 @@ fn kind_of(
                 return Err("\"step\" is more than 0".into());
             }
             let step = step.unwrap_or(if slider { 1.0 } else { 0.0 });
-            if slider && (max.unwrap_or(0.0) - min.unwrap_or(0.0)) / step > STEPS_MAX {
+            // (a row's arrows and drag step through at most STEPS_MAX; a hidden setting has no row: a system mod's
+            // alone, native_of refuses it to a player's mod)
+            let hidden = f.get("hidden").and_then(J::as_bool) == Some(true);
+            if slider && !hidden && (max.unwrap_or(0.0) - min.unwrap_or(0.0)) / step > STEPS_MAX {
                 return Err(format!("more than {} steps from \"min\" to \"max\"", STEPS_MAX as i64));
             }
             if def.is_some_and(|d| !finite(d)) {
@@ -983,8 +986,12 @@ fn kind_of(
 
 /// The fields of [`NativeUse`] (Longshot's own system mods only: a player's mod refused any of them).
 fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, String> {
-    const FIELDS: [&str; 15] = [
+    const FIELDS: [&str; 19] = [
+        "switchScale",
         "hidden",
+        "switch",
+        "switchValues",
+        "switchAdd",
         "abi",
         "needs",
         "choiceNeeds",
@@ -1108,6 +1115,40 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
         return Err("\"choiceTop\" is for a choice or a slider".into());
     }
     n.choice_top = one_of("choiceTop", 32, crate::settings::decl::CHOICE_TOPS)?;
+    n.switch = f.short("switch", 64)?;
+    if let Some(name) = &n.switch {
+        let ok = ["RX_", "HOS_", "LONGSHOT_"].iter().any(|p| name.starts_with(p))
+            && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        if !ok {
+            return Err("\"switch\" is an environment switch's name (RX_..., HOS_... or LONGSHOT_...)".into());
+        }
+    }
+    if let Some(l) = f.get("switchValues") {
+        let SettingType::Choice { options } = &spec.kind else { return Err("\"switchValues\" is for a choice".into()) };
+        let list = l.as_array().filter(|l| l.len() == options.len());
+        let list = list.ok_or("\"switchValues\" is a text per option")?;
+        for v in list {
+            n.switch_values
+                .push(v.as_str().filter(|t| t.len() <= 32).ok_or("\"switchValues\" is a text per option")?.to_owned());
+        }
+    }
+    if let Some(v) = f.get("switchAdd") {
+        if !matches!(spec.kind, SettingType::Slider { .. }) {
+            return Err("\"switchAdd\" is for a slider".into());
+        }
+        n.switch_add = v.as_i64().filter(|v| (0..=1).contains(v)).ok_or("\"switchAdd\" is 0 or 1")?;
+    }
+    if let Some(v) = f.get("switchScale") {
+        if !matches!(spec.kind, SettingType::Slider { .. }) {
+            return Err("\"switchScale\" is for a slider".into());
+        }
+        n.switch_scale = Some(
+            v.as_i64().filter(|v| *v != 0 && v.abs() <= 1_000_000).ok_or("\"switchScale\" is a whole number, not 0")?,
+        );
+    }
+    if (!n.switch_values.is_empty() || n.switch_add != 0 || n.switch_scale.is_some()) && n.switch.is_none() {
+        return Err("\"switchValues\" and \"switchAdd\" go with a \"switch\"".into());
+    }
     n.hidden = f.flag("hidden")?;
     if n.hidden && (spec.place.is_some() || matches!(spec.kind, SettingType::Button)) {
         return Err("a hidden setting has no row: no \"place\", and no button".into());

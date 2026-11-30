@@ -115,7 +115,8 @@ def check_wired():
     src = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     ok = True
     for needle, what in (('#include "ws_floor.h"', "the header included"),
-                         ('ws_floor_apply(getenv("HOS_WS_FLOOR_MB")', "the call with the switch's value"),
+                         ("HOS_SETTING_START(ws_floor_mb, 0)", "the setting read (HOS_WS_FLOOR_MB's)"),
+                         ('ws_floor_apply(set > 0 ? asked : NULL', "the call with the setting's value"),
                          ("ws_floor();", "the call at start")):
         if needle not in src:
             print("FAIL: hos_main.c: %s (%s)" % (what, needle))

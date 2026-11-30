@@ -11,6 +11,8 @@ system = { enabled = "always", required = true }
 
 [[settings]]
 id = "anisotropic_filtering"
+switch = "RX_VK_ANISO"
+switchValues = ["0", "2", "4", "8", "16"]
 type = "choice"
 options = ["Game's", "2x", "4x", "8x", "16x"]
 default = 4
@@ -23,6 +25,7 @@ place = { tab = "graphics", section = "detail" }
 
 [[settings]]
 id = "fullscreen"
+switch = "HOS_FULLSCREEN"
 type = "toggle"
 label = "Fullscreen"
 help = "Fills the whole screen with the game, without the window's border. The same as F11."
@@ -250,6 +253,7 @@ place = { tab = "graphics", section = "resolution", order = 20 }
 
 [[settings]]
 id = "handheld_profile"
+switch = "HOS_HANDHELD"
 type = "choice"
 options = ["Docked", "Handheld"]
 hints = [
@@ -823,6 +827,7 @@ place = { tab = "sim_turf_settings", order = 4 }
 # (the renderer's texture and memory rules over this PC's defaults, each a switch before: hidden, set for a run with LONGSHOT_SET)
 [[settings]]
 id = "dead_target_sweep_presents"
+switch = "RX_VK_DEAD_EVERY"
 type = "slider"
 min = 0
 max = 600
@@ -838,6 +843,7 @@ abi = ["renderer"]
 
 [[settings]]
 id = "dead_target_unused_presents"
+switch = "RX_VK_DEAD_MIN_UNUSED"
 type = "slider"
 min = 0
 max = 600
@@ -853,6 +859,7 @@ abi = ["renderer"]
 
 [[settings]]
 id = "compact_pct"
+switch = "RX_VK_COMPACT_PCT"
 type = "slider"
 min = 0
 max = 90
@@ -868,6 +875,7 @@ abi = ["renderer"]
 
 [[settings]]
 id = "capture_min_mb"
+switch = "RX_VK_CAP_MIN_MB"
 type = "slider"
 min = 0
 max = 64
@@ -884,6 +892,7 @@ abi = ["renderer"]
 
 [[settings]]
 id = "astc_bc_all"
+switch = "RX_VK_ASTC_BC_ALL"
 type = "choice"
 options = ["Auto", "Off", "On"]
 label = "All big ASTC as BC3"
@@ -896,6 +905,7 @@ abi = ["renderer"]
 
 [[settings]]
 id = "mirror_heat"
+switch = "RX_VK_MIRROR_HEAT"
 type = "choice"
 options = ["Auto", "Off", "On"]
 label = "Hot pools first"

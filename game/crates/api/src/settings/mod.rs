@@ -11,8 +11,20 @@ pub mod sim_turf;
 
 /// Longshot's own area mods (`game/mods/<area>`): the declarations of the engine's settings, the renderer's and the
 /// host's, which the game owns (#2434). Each keeps its own keys.
-pub const AREA_MODS: &[&str] =
-    &["system/audio", "system/controls", "system/developer", "system/gameplay", "system/graphics", "system/interface"];
+pub const AREA_MODS: &[&str] = &[
+    "system/audio",
+    "system/controls",
+    "system/developer",
+    "system/gameplay",
+    "system/graphics",
+    "system/interface",
+    // (the hidden settings that were environment switches, by area)
+    "system/host-settings",
+    "system/memory-settings",
+    "system/renderer-settings",
+    "system/thread-settings",
+    "system/upscaling-settings",
+];
 
 /// The built-in native mods switched off now ([`service::Settings::set_shown`]): the game's settings snapshot gives
 /// their `"abi"` settings their declared defaults while they are off (an optional mod off is its feature off).

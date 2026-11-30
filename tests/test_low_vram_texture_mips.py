@@ -40,6 +40,7 @@ def main():
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vulkan/vulkan.h>
 #define _Static_assert static_assert
 #include "gpu/render/rx_nvn.h"
@@ -58,6 +59,9 @@ struct { int preset = 1; } opts;
 static void choose(int preset, int budget) {
     opts.preset = preset;
     mkwvk::test_settings().quality_preset = preset, mkwvk::test_settings().memory_budget = budget;
+    // (the low_vram_mips setting as the game sets it from RX_VK_LOW_VRAM_MIPS: its switch value "0" is Off, 1; else Auto)
+    const char* e = std::getenv("RX_VK_LOW_VRAM_MIPS");
+    mkwvk::test_settings().low_vram_mips = e && !std::strcmp(e, "0") ? 1 : 0;
 }
 constexpr int kAutoPreset = 6;   // (gpu/vk/vk_menu.h: the Quality preset Auto (this PC), its tier's budgets in budget)
 struct { int tier = 0; } auto_choice;   // (vk_menu.cpp: Auto (this PC)'s choice for this PC, made at the start)
@@ -187,10 +191,11 @@ int main(int argc, char** argv) {
         ("discrete-4gb-custom-no-budget", (0, 0), {}, minimum, (3674, 0, 16122, 1)),
         ("discrete-4gb-custom-after-low", (0, 2), {}, original, (3674, 0, 16122, 1)),
     ]
-    for value in ("0", "off", "false", "no", "OFF", "FaLsE", " no \t", ""):
+    # (low_vram_mips Off is the switch's 0 alone: switchValues ["", "0"]; another word is no value of the setting's)
+    for value in ("0",):
         cases.append(("disabled-" + repr(value), 1, 3674, 1,
                       {"RX_VK_LOW_VRAM_MIPS": value}, original, 0))
-    for value in ("1", "true", "on"):
+    for value in ("1", "true", "on", "off", ""):
         cases.append(("enabled-" + value, 1, 3674, 1,
                       {"RX_VK_LOW_VRAM_MIPS": value}, minimum, 0))
     with tempfile.TemporaryDirectory(prefix="low-vram-mips-") as tmp:

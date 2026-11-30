@@ -26,6 +26,12 @@ FIXTURE = r"""
 #include <cstdio>
 #include <cstdlib>
 constexpr uint32_t kBcDim = 2048, kBcLayers = 8;
+// (the bc_layers setting as the game sets it from RX_VK_BC_LAYERS: its whole number, 0 Auto)
+struct { int bc_layers = 0; } settings;
+static const auto& settings_start() {
+    settings.bc_layers = std::getenv("RX_VK_BC_LAYERS") ? std::atoi(std::getenv("RX_VK_BC_LAYERS")) : 0;
+    return settings;
+}
 #include "bc_layers.inc"
 int main() {
     const uint32_t n = bc_layers();

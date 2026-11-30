@@ -24,6 +24,7 @@
 #include "../gpu/render/rx_nvn.h"
 #include "../gpu/vk/vk_api.h"
 #include "../game/game.h"   /* (game_prompts_pool, game_prompts_pool_gone: the Button prompts system mod's events) */
+#include "game_settings.h"   /* (HOS_SETTING_START: system/host-settings' nvn_rec_shift, shadow_bucket) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -681,9 +682,8 @@ static int no_builder(Ctx *c, const char *what) {
 static int shadow_slot_layout(const nvn_texdesc *d, nvn_texlayout *out) {
     static int step = -1;
     if (step < 0) {
-        const char *e = getenv("HOS_SHADOW_BUCKET");
-        step = e ? atoi(e) : HOS_SHADOW_SLOT_STEP;
-        if (step < 0) step = 0;
+        const int set = HOS_SETTING_START(shadow_bucket, 0);   /* (system/host-settings, HOS_SHADOW_BUCKET's: 0 Auto, n + 1 n) */
+        step = set > 0 ? set - 1 : HOS_SHADOW_SLOT_STEP;
     }
     const uint32_t side = hos_shadow_slot_side(d->target == NVN_TEXTURE_TARGET_2D, d->format, d->levels, d->depth, d->width,
                                                d->height, (uint32_t)step);
@@ -1510,7 +1510,7 @@ NV(nvnCommandBufferAddCommandMemory) {
 /* live copies by the 64 KiB block of their control memory position: AddControlMemory releases a range's copies without
    looking at the others (a scan of every copy at each call was ~4% of TOTK's frame threads: ~22000 live copies). By
    4 KiB page a 2 MiB range walked ~500 buckets under the exclusive lock the recording threads also take
-   (totk-pc-recomp dc69797: 1.4.3 field walk 72-77 -> 78-80 fps with 64 KiB blocks). HOS_NVN_REC_SHIFT=12: by page. */
+   (totk-pc-recomp dc69797: 1.4.3 field walk 72-77 -> 78-80 fps with 64 KiB blocks). HOS_NVN_REC_SHIFT=12 (system/host-settings:nvn_rec_shift): by page. */
 typedef struct rec_node { uint64_t ctl; uint8_t *copy; struct rec_node *next; int marked; } rec_node;
 #define REC_BUCKETS 65536u
 static rec_node **rec_buckets;
@@ -1787,8 +1787,8 @@ NV(nvnCommandBufferEndRecording) {
     }
     AcquireSRWLockExclusive(&copy_lock);
     if (!rec_buckets) {
-        const char *e = getenv("HOS_NVN_REC_SHIFT");
-        if (e && atoi(e) >= 12 && atoi(e) <= 24) rec_shift = (unsigned)atoi(e);
+        const int shift = HOS_SETTING_START(nvn_rec_shift, 0);   /* (system/host-settings, HOS_NVN_REC_SHIFT's; 0 Auto: 16) */
+        if (shift >= 12 && shift <= 24) rec_shift = (unsigned)shift;
         rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
     }
     const unsigned b = rec_bucket(n->ctl);

@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "vk_internal.h"
+#include "setting_text.h"   // (the hidden settings as their old switches' text, for the rules below)
+#include "menu/settings_apply.h"   // (settings_start)
 #include "vk_draw.h"   // (extern_guarded_shader_module, extern_guarded_compute)
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 #include "shader_recompiler/backend/spirv/mma_software.h"
@@ -627,14 +629,14 @@ bool software_dot2_wanted(bool mixed_dot_f16, const char* env) {
     return mixed_dot_f16 && (!env || !env_value_off(env));
 }
 
-/// RX_VK_MMA_STAGE_B: 0, B through shuffles; 1, through workgroup memory on any GPU whose compute subgroups are pinned to 32 lanes;
+/// The mma_stage_b setting's text (RX_VK_MMA_STAGE_B, setting_text.h): 0, B through shuffles; 1, through workgroup memory on any GPU whose compute subgroups are pinned to 32 lanes;
 /// unset, on RADV, where the shuffles are ds_bpermute_b32 through the LDS anyway (the Steam Deck). Used only where the self-test
 /// gives the same words as through shuffles
 bool software_stage_b_wanted(VkDriverId driver, bool compute_pinned_32, const char* env) {
     return compute_pinned_32 && (env ? !env_value_off(env) : driver == VK_DRIVER_ID_MESA_RADV);
 }
 
-/// RX_VK_MMA_UNROLL=0: the loop; 1: the unrolled forms tried on any GPU; unset: on RADV and on AMD RDNA 4 (is_rdna4)
+/// The mma_unroll setting's text (RX_VK_MMA_UNROLL, setting_text.h) 0: the loop; 1: the unrolled forms tried on any GPU; unset: on RADV and on AMD RDNA 4 (is_rdna4)
 /// with AMD's proprietary driver, where they were measured (the Steam Deck and an RX 9060 XT)
 bool software_unroll_wanted(VkDriverId driver, bool rdna4, const char* env) {
     const bool def = driver == VK_DRIVER_ID_MESA_RADV || (rdna4 && driver == VK_DRIVER_ID_AMD_PROPRIETARY);
@@ -648,12 +650,13 @@ bool software_unroll_wanted(VkDriverId driver, bool rdna4, const char* env) {
 /// turned off
 void choose_staged_b(Shader::Backend::SPIRV::SoftwareMmaForm form, bool quad, const std::vector<uint32_t>& words) {
     namespace spirv = Shader::Backend::SPIRV;
-    const char* env = std::getenv("RX_VK_MMA_STAGE_B");
+    const SettingText stage_b = setting_choice(settings_start().mma_stage_b);   // (mma_stage_b, RX_VK_MMA_STAGE_B)
+    const char* env = stage_b.c_str();
     const bool pinned = dev.sg32_stages & VK_SHADER_STAGE_COMPUTE_BIT;
     if (!software_stage_b_wanted(dev.driver_id, pinned, env)) {
-        logf("vk: software matrix multiplies: B through shuffles (%s)", env && env_value_off(env) ? "RX_VK_MMA_STAGE_B=0"
+        logf("vk: software matrix multiplies: B through shuffles (%s)", env && env_value_off(env) ? "mma_stage_b Off"
                                                                        : !pinned ? "compute subgroups not pinned to 32 lanes"
-                                                                                 : "not RADV, RX_VK_MMA_STAGE_B=1 tries workgroup memory");
+                                                                                 : "not RADV, mma_stage_b On tries workgroup memory");
         return;
     }
     if (!dev.vk13.computeFullSubgroups) {   // (vk_draw.cpp pin_subgroup asks REQUIRE_FULL_SUBGROUPS only with it)
@@ -674,7 +677,7 @@ void choose_staged_b(Shader::Backend::SPIRV::SoftwareMmaForm form, bool quad, co
     spirv::mma_software_staged_b = dev.props.limits.maxComputeSharedMemorySize;
     spirv::mma_software_full_subgroups = true;
     logf("vk: software matrix multiplies: B through workgroup memory, 256 bytes a subgroup: the shuffles' words for %u lanes "
-         "(RX_VK_MMA_STAGE_B=0: through shuffles)", kSoftwareTestLanes);
+         "(mma_stage_b Off: through shuffles)", kSoftwareTestLanes);
 }
 
 void choose_software_form() {
@@ -683,10 +686,11 @@ void choose_software_form() {
     spirv::mma_software_form = (uint32_t)SoftwareMmaForm::Loop;
     spirv::mma_software_staged_b = 0;
     spirv::mma_software_full_subgroups = false;
-    const char* env = std::getenv("RX_VK_MMA_UNROLL");
+    const SettingText unroll = setting_choice(settings_start().mma_unroll);   // (mma_unroll, RX_VK_MMA_UNROLL)
+    const char* env = unroll.c_str();
     if (!software_unroll_wanted(dev.driver_id, is_rdna4(dev.props.vendorID, dev.props.deviceID, dev.props.deviceName), env)) {
         logf("vk: software matrix multiplies looped (%s)",
-             env ? "RX_VK_MMA_UNROLL=0" : "not RADV or RDNA 4 on AMD's proprietary driver, RX_VK_MMA_UNROLL=1 tries the unrolled form");
+             env ? "mma_unroll Off" : "not RADV or RDNA 4 on AMD's proprietary driver, mma_unroll On tries the unrolled form");
         return;
     }
     // (A through quad broadcasts where every stage has quad operations, as the translator may emit the function in any stage that
@@ -737,7 +741,7 @@ void choose_software_form() {
             else
                 snprintf(how, sizeof how, "%zu of %u words other than the loop's, all within 2 f16 ulps (RX_VK_MMA_DOT2=0: not tried)",
                          r.differ, 2 * kSoftwareTestLanes);
-            logf("vk: software matrix multiplies %s%s: %s (RX_VK_MMA_UNROLL=0: looped)", name,
+            logf("vk: software matrix multiplies %s%s: %s (mma_unroll Off: looped)", name,
                  quad ? ", A through quad broadcasts" : "", how);
             choose_staged_b(form, quad, words);
             return;
@@ -761,7 +765,7 @@ void software_multiplies(const char* why) {
     choose_software_form();
 }
 /// (longshot, mma_layout.h global_table_loop) Intel's Mesa driver only for now (Mesa inlines DontInline; Windows not tried); env is
-/// RX_VK_GM_LOOP, 0 or 1 over the default. A table indexed by the loop's counter needs dynamic indexing of storage buffer arrays
+/// the global_table_loop setting as RX_VK_GM_LOOP's text, 0 or 1 over the default. A table indexed by the loop's counter needs dynamic indexing of storage buffer arrays
 /// (tests/test_global_table_loop.py)
 bool table_loop_wanted(VkDriverId driver, bool dynamic_indexing, const char* env) {
     return (env ? !env_value_off(env) : driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) && dynamic_indexing;
@@ -826,7 +830,8 @@ bool shared_warp_wanted(bool by_policy, const char* env) {
 } // namespace
 
 bool software_dot2_extension_wanted(VkDriverId driver, const VkPhysicalDeviceProperties& props) {
-    return software_unroll_wanted(driver, is_rdna4(props.vendorID, props.deviceID, props.deviceName), std::getenv("RX_VK_MMA_UNROLL")) &&
+    return software_unroll_wanted(driver, is_rdna4(props.vendorID, props.deviceID, props.deviceName),
+                                  setting_choice(settings_start().mma_unroll).c_str()) &&
            software_dot2_wanted(true, std::getenv("RX_VK_MMA_DOT2"));
 }
 
@@ -843,8 +848,8 @@ void coopmat_init() {
     Shader::Backend::SPIRV::position_invariant = dev.policy.position_invariant;
     if (Shader::Backend::SPIRV::position_invariant) logf("vk: positions invariant (not an NVIDIA card)");
     Shader::Backend::SPIRV::global_table_loop = table_loop_wanted(dev.driver_id, dev.features.shaderStorageBufferArrayDynamicIndexing,
-                                                                  std::getenv("RX_VK_GM_LOOP"));
-    if (Shader::Backend::SPIRV::global_table_loop) logf("vk: storage buffer tables searched in loops (RX_VK_GM_LOOP=0: written out)");
+                                                                  setting_choice(settings_start().global_table_loop).c_str());
+    if (Shader::Backend::SPIRV::global_table_loop) logf("vk: storage buffer tables searched in loops (global_table_loop Off: written out)");
     {   // (mma_layout.h graphics_table_loads: on where the table can hold the pools, the guest's memory imported with device addresses;
         // elsewhere it stays empty and every load through it would read 0)
         const char* e = std::getenv("RX_VK_GP_TABLE");
@@ -859,12 +864,13 @@ void coopmat_init() {
              "they search the storage buffers)");
     else if (Shader::Backend::SPIRV::graphics_table_loads == 2)
         logf("vk: vertex, fragment, compute, task and mesh stages' global loads checked against the guest page table (RX_VK_GP_TABLE=2)");
-    Shader::Backend::SPIRV::mesh_fallback_pages = mesh_pages_wanted(dev.driver_id, std::getenv("RX_VK_MESH_PAGES"));
+    Shader::Backend::SPIRV::mesh_fallback_pages = mesh_pages_wanted(dev.driver_id, setting_choice(settings_start().mesh_fallback_pages).c_str());
     if (Shader::Backend::SPIRV::mesh_fallback_pages)
-        logf("vk: the mesh fallback's global loads read the guest page table (RX_VK_MESH_PAGES=0: they search the storage buffers)");
-    Shader::Backend::SPIRV::mesh_fallback_global_attributes = mesh_pages_wanted(dev.driver_id, std::getenv("RX_VK_MESH_GLOBAL_ATTRS"));
+        logf("vk: the mesh fallback's global loads read the guest page table (mesh_fallback_pages Off: they search the storage buffers)");
+    Shader::Backend::SPIRV::mesh_fallback_global_attributes = mesh_pages_wanted(dev.driver_id, setting_choice(settings_start().mesh_global_attrs).c_str());
     if (Shader::Backend::SPIRV::mesh_fallback_global_attributes)
-        logf("vk: the mesh fallback's attribute regions in a pool of the records buffer (RX_VK_MESH_GLOBAL_ATTRS=0: in workgroup memory)");
+        logf("vk: the mesh fallback's attribute regions in a pool of the records buffer (mesh_global_attrs Off: in workgroup memory)");
+    Shader::Backend::SPIRV::task_mesh_cap = (uint32_t)std::max(0, settings_start().task_mesh_cap);   // (task_mesh_cap, RX_VK_TASK_CAP)
     Shader::Backend::SPIRV::mesh_fallback_shared_warp = shared_warp_wanted(dev.policy.mesh_shared_warp, std::getenv("RX_VK_MESH_SHARED_WARP"));
     logf("vk: mesh_shared_warp=%d (effective, RX_VK_MESH_SHARED_WARP over the policy default)",
          Shader::Backend::SPIRV::mesh_fallback_shared_warp ? 1 : 0);

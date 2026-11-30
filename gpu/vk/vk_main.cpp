@@ -28,6 +28,7 @@
 #include "vk_framegen.h"
 #include "vk_internal.h"
 #include "vk_menu_i18n.h"   // (i18n::played_language: the host's game language)
+#include "setting_text.h"   // (mesh_shaders, native_float_add and task_mesh_fallback as their old switches' text)
 #include "vk_new.h"
 #include "cxx_escape.h"
 #include "renderer_guard.h"
@@ -434,10 +435,11 @@ bool create_device() {
         p2.pNext = &fadd_driver;
         vkGetPhysicalDeviceProperties2(dev.physical, &p2);
     }
-    // (how task and mesh programs run, mesh_mode.h: RX_VK_MESH_SHADERS=native or compute, a launch switch; unset,
-    // Automatic. RX_VK_FORCE_MESH_FALLBACK=1, a test, is Compute over it: mesh shaders not used where they are, so the no-mesh
+    // (how task and mesh programs run, mesh_mode.h: the mesh_program_path setting (RX_VK_MESH_SHADERS=native or compute),
+    // read at the start; Auto, Automatic. RX_VK_FORCE_MESH_FALLBACK=1, a test, is Compute over it: mesh shaders not used where they are, so the no-mesh
     // fallback the GTX 10xx and RX 5000 cards run can be tried on any GPU)
-    static const mesh_rule::Choice mesh_choice = mesh_rule::choose(getenv("RX_VK_MESH_SHADERS"), getenv("RX_VK_FORCE_MESH_FALLBACK"));
+    static const mesh_rule::Choice mesh_choice = mesh_rule::choose(setting_word(settings_start().mesh_program_path, {nullptr, "native", "compute"}),
+                                                                   getenv("RX_VK_FORCE_MESH_FALLBACK"));
     const int mesh_mode = mesh_choice.mode;
     // (longshot) RADV's native task/mesh path deadlocks the GPU: the gfx ring and RADV's gang compute ring
     // end up waiting on each other, and a mesh-only draw hangs with the compute queue empty (devcoredumps on an
@@ -504,9 +506,10 @@ bool create_device() {
     // (longshot) the GPU's own float add on storage buffers: the game's RED/ATOM.ADD.F32 become one OpAtomicFAddEXT instead
     // of a compare-exchange loop, which gives up after CAS_LOOP_MAX_TRIES attempts and loses that add (eden
     // spirv_emit_context.cpp DefineStorageBuffers). By default with NVIDIA's driver, AMD's Windows driver on 0x1114 from 0x8001a0, and Intel's Windows driver on the
-    // Meteor Lake, Arrow Lake, Panther Lake and Lunar Lake iGPUs and the Arc B-series (native_fadd_wanted); RX_VK_NATIVE_FADD=1 asks for it on any GPU, =0 keeps the loop
-    // on every one, the extension not even enabled
-    const char* const fadd_env = getenv("RX_VK_NATIVE_FADD");
+    // Meteor Lake, Arrow Lake, Panther Lake and Lunar Lake iGPUs and the Arc B-series (native_fadd_wanted); the native_float_add setting (RX_VK_NATIVE_FADD) On asks for it on any GPU,
+    // Off keeps the loop on every one, the extension not even enabled
+    const SettingText fadd_setting = setting_choice(settings_start().native_float_add);
+    const char* const fadd_env = fadd_setting.c_str();
 #ifdef _WIN32
     constexpr bool fadd_windows = true;
 #else
@@ -667,7 +670,7 @@ bool create_device() {
                                 : !fadd_wanted       ? "compare-exchange loop"
                                 : atomic_float       ? "compare-exchange loop (no shaderBufferFloat32AtomicAdd)"
                                                      : "compare-exchange loop (no VK_EXT_shader_atomic_float)";
-        if (fadd_env) logf("vk: float atomic add on storage buffers: %s, RX_VK_NATIVE_FADD=%s", how, fadd_env);
+        if (fadd_env) logf("vk: float atomic add on storage buffers: %s, native_float_add %s", how, fadd_env[0] == '1' ? "On" : "Off");
         else logf("vk: float atomic add on storage buffers: %s, %s", how,
                   !fadd_wanted ? "by default only with NVIDIA's driver, Intel's Windows driver on Meteor Lake, Arrow Lake, Panther Lake, Lunar Lake and Battlemage, "
                                  "and AMD's Windows driver on Radeon 860M/840M (RX_VK_NATIVE_FADD=1: native where the GPU has it)"
@@ -771,7 +774,8 @@ bool create_device() {
 #endif
     const bool rdna2_windows = task_mesh_fallback;
     if (mesh_mode == 1) task_mesh_fallback = false;   // (Native: the card's own mesh shaders for every draw)
-    if (const char* e = getenv("RX_VK_TASK_MESH_FALLBACK")) task_mesh_fallback = atoi(e) != 0;
+    // (the task_mesh_fallback setting, RX_VK_TASK_MESH_FALLBACK: Off or On over the rule; Auto, the rule)
+    if (const int32_t v = settings_start().task_mesh_fallback; v == 1 || v == 2) task_mesh_fallback = v == 2;
     dev.task_mesh_fallback = task_mesh_fallback && dev.mesh_shader && f12.bufferDeviceAddress && !env_on("RX_VK_NO_MESH_FALLBACK");
     dev.mesh_only_fallback = dev.task_mesh_fallback && rdna2_windows;
     if (dev.task_mesh_fallback)

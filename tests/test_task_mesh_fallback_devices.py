@@ -69,9 +69,9 @@ def check_source():
     assert line, "no default for task_mesh_fallback"
     assert line.group(1).strip() == "mesh_rule::task_mesh_fallback_default(dev.props.vendorID, dev.props.deviceID)", \
         "the Windows default does not come from mesh_mode.h's list: %s" % line.group(1)
-    # (the environment variable is read after the default, so it decides for any GPU)
-    override = block.index('getenv("RX_VK_TASK_MESH_FALLBACK")')
-    assert override > default.end(), "RX_VK_TASK_MESH_FALLBACK is read before the default and is overwritten by it"
+    # (the setting (RX_VK_TASK_MESH_FALLBACK) is read after the default, so it decides for any GPU)
+    override = block.index("settings_start().task_mesh_fallback")
+    assert override > default.end(), "task_mesh_fallback is read before the default and is overwritten by it"
 
 
 def main():

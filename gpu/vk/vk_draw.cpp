@@ -88,6 +88,7 @@
 #include "prepare_journal.h"   // (the --prepare-shaders run's journal of its driver calls)
 #include "fallback_size_policy.h"
 #include "fallback_lanes.h"
+#include "setting_text.h"   // (mesh_fallback_lanes as RX_VK_MESH_LANES's text, for fallback_lanes::parse_lanes)
 #include "translate_wait.h"
 #include "precompile_save.h"   // (the pipeline cache written before the title after a long precompile)
 #include "bounded_wait.h"   // (the load-at-create start's wait for its builds, bounded by their progress)
@@ -257,10 +258,11 @@ compute_pin::Uses compute_program_uses(const Program& p, const Stage& st) {
 }
 /// (longshot) Whether a game compute program's stage is held to 32 lanes: every one, but on Mesa's Intel driver only those that
 /// can tell their lanes (compute_pin.h: held to 32 lanes that compiler takes minutes and gigabytes over a large program, and
-/// the preparation never ended on an Iris Xe). RX_VK_COMPUTE_PIN=all or lanes says so on any GPU
+/// the preparation never ended on an Iris Xe). The compute_pin setting's All or Lanes (RX_VK_COMPUTE_PIN=all or lanes) says
+/// so on any GPU
 bool compute_pin_needed(const Program& p) {
-    static const compute_pin::Mode mode =
-        compute_pin::mode_for(dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, getenv("RX_VK_COMPUTE_PIN"));
+    static const compute_pin::Mode mode = compute_pin::mode_for(dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA,
+                                                                setting_word(settings_start().compute_pin, {nullptr, "all", "lanes"}));
     const bool known = !p.stages.empty();
     return compute_pin::needed(mode, known, known ? compute_program_uses(p, p.stages[0]) : compute_pin::Uses{});
 }
@@ -1931,12 +1933,12 @@ compute_gate::Gate& compute_compiles() {
     static compute_gate::Gate gate;
     static std::once_flag once;
     std::call_once(once, [] {
-        const char* e = getenv("RX_VK_COMPUTE_AT_ONCE");
-        if (e && *e) {
-            const unsigned n = (unsigned)std::clamp(atoi(e), 0, 64);
+        // (the compute_compiles_at_once setting, RX_VK_COMPUTE_AT_ONCE: 0 Auto; else the count plus one, 1 no limit)
+        if (const int set = settings_start().compute_compiles_at_once; set > 0) {
+            const unsigned n = (unsigned)std::clamp(set - 1, 0, 64);
             gate.set(n, false);
-            if (n) logf("vk: compute pipelines: at most %u compiled at once (RX_VK_COMPUTE_AT_ONCE)", n);
-            else logf("vk: compute pipelines: no limit on how many are compiled at once (RX_VK_COMPUTE_AT_ONCE=0)");
+            if (n) logf("vk: compute pipelines: at most %u compiled at once (compute_compiles_at_once)", n);
+            else logf("vk: compute pipelines: no limit on how many are compiled at once (compute_compiles_at_once=1)");
         } else if (dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {
             const uint64_t avail = memory_available_mb();
             const uint64_t budget = compute_gate::budget_for(avail);
@@ -2052,14 +2054,15 @@ void compute_compiles_log(int64_t over_s = 30) {
 }
 /// (longshot) Whether the compile described (compute_describe) is one the driver is not given: a game compute program held to
 /// 32 lanes on Mesa's Intel driver with more phis than its compiler finishes (compute_pin.h too_big). Named in the log, a few
-/// times. RX_VK_COMPUTE_PHI_LIMIT=<n>: another limit, 0 none
+/// times. The compute_phi_limit setting (RX_VK_COMPUTE_PHI_LIMIT=<n>): another limit, n + 1; its 1 none
 bool compute_refused(const ComputeDescribed& d, bool pinned) {
     static const uint32_t limit = [] {
         uint32_t v = compute_pin::kIntelPhiLimit;
-        const char* e = getenv("RX_VK_COMPUTE_PHI_LIMIT");
+        const SettingText set = setting_number(settings_start().compute_phi_limit, 1);
+        const char* e = set.c_str();
         if (e && !fallback_size::parse_limit(e, v)) {
             v = compute_pin::kIntelPhiLimit;
-            logf("vk: RX_VK_COMPUTE_PHI_LIMIT=%s is not a number from 0 to 4294967295: ignored", e);
+            logf("vk: compute_phi_limit=%s is not a number from 0 to 4294967295: ignored", e);
         }
         return v;
     }();
@@ -3530,11 +3533,11 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         if (noopt) ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
         // (on AMD's driver the task and mesh programs (the game's foliage culling, following pointers through its tables) hang the
         // GPU when its optimizer builds them, a device lost minutes into Kokiri; built without it they do not. They are built
-        // without it on AMD. RX_VK_MESH_OPT=1: with it, as the others)
+        // without it on AMD. The mesh_optimizer setting (RX_VK_MESH_OPT=1): with it, as the others)
         // (longshot) Not on Mesa's RADV: there the task programs built without it run long enough to reset the GPU while the
         // save loads at the Great Deku Tree; built with it, they do not.
         static const bool amd = dev.props.vendorID == 0x1002 && dev.driver_id != VK_DRIVER_ID_MESA_RADV;
-        static const bool mesh_opt = env_on("RX_VK_MESH_OPT");
+        static const bool mesh_opt = settings_start().mesh_optimizer != 0;
         if (amd && !mesh_opt) {
             bool mesh = false;
             for (const Stage& st : p.stages) mesh |= (st.vk_stage & (VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT)) != 0;
@@ -3865,10 +3868,10 @@ uint32_t aniso_override() { return anisotropy_row(); }
 float upscale_lod_bias() {
     static const bool off = getenv("RX_VK_UPSCALE_LOD_BIAS") && atoi(getenv("RX_VK_UPSCALE_LOD_BIAS")) == 0;
     if (off) return 0.0f;
+    // (the dlss_lod_offset_centi setting, once RX_VK_DLSS_LOD_OFFSET's steps: 0 Auto, -1; else n - 1 hundredths of a step below 0)
     static const float offset = [] {
-        const char* e = getenv("RX_VK_DLSS_LOD_OFFSET");
-        const float v = e && *e ? (float)atof(e) : -1.0f;
-        return std::isfinite(v) ? std::clamp(v, -3.0f, 0.0f) : -1.0f;
+        const int set = settings_start().dlss_lod_offset_centi;
+        return set > 0 ? std::clamp(-(float)(set - 1) / 100.0f, -3.0f, 0.0f) : -1.0f;
     }();
     const int up = fsr3_wanted() ? (int)upscaler_rows::FSR3 : temporal_mode();
     return upscaler_rows::upscale_lod_bias_for(up, effective_resolution_scale(), offset);   // (share in 1/10000 of the output; 0: Auto)
@@ -8287,7 +8290,7 @@ thread_local mesh_conv::Batch mesh_batch;   // (RX_VK_MESH_CONV=2: the draws con
 enum { kMcOne, kMcBatched, kMcBatches, kMcBatchItems, kMcDropped, kMcStale, kMcFallback, kMcCount };
 std::atomic<int64_t> st_mc[kMcCount];
 uint32_t mesh_count_word() {
-    static const uint32_t word = getenv("RX_VK_MESH_IND_COUNT_WORD") ? (uint32_t)atoi(getenv("RX_VK_MESH_IND_COUNT_WORD")) & 3 : 0;
+    static const uint32_t word = (uint32_t)settings_start().mesh_ind_count_word & 3;   // (RX_VK_MESH_IND_COUNT_WORD; 0 Auto, word 0)
     return word;
 }
 bool mesh_args_rewrite() {
@@ -8660,12 +8663,13 @@ bool fallback_compute_pipelines(Program& p) {
     // (longshot) none of its stages given to a compiler that would never finish one: RADV on GCN 1-4 grew past 25 GB on the two
     // biggest mesh programs and kept the memory on its thread (fallback_size_policy.h). Left out, as a refused one is below.
     // (longshot) Mesa's Intel compiler as well, with its own limit: alone it took the 80,000- and the 29,000-phi ones to 14 GB in
-    // minutes, unfinished. RX_VK_FALLBACK_PHI_LIMIT=<n>: another limit, 0 none
+    // minutes, unfinished. The fallback_phi_limit setting (RX_VK_FALLBACK_PHI_LIMIT=<n>, in hundreds): another limit
     const bool mesa_intel = dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
     static const uint32_t phi_limit = [mesa_intel] {
         const uint32_t standard = mesa_intel ? fallback_size::kIntelPhiLimit : fallback_size::kRadvGcnPhiLimit;
         uint32_t limit = standard;
-        const char* e = getenv("RX_VK_FALLBACK_PHI_LIMIT");
+        const SettingText set = setting_number(settings_start().fallback_phi_limit);
+        const char* e = set.c_str();
         if (e && !fallback_size::parse_limit(e, limit)) {
             limit = standard;
             logf("vk: RX_VK_FALLBACK_PHI_LIMIT=%s is not a number from 0 to 4294967295: ignored", e);
@@ -8692,10 +8696,12 @@ bool fallback_compute_pipelines(Program& p) {
         return false;
     }
     // (longshot) nor to Mesa's Intel compiler a stage of more calls than it finishes: one of the four took it to a 14 GB cap in 27
-    // minutes unfinished (fallback_size_policy.h). RX_VK_FALLBACK_CALL_LIMIT=<n>: another limit, 0 none
+    // minutes unfinished (fallback_size_policy.h). The fallback_call_limit setting (RX_VK_FALLBACK_CALL_LIMIT=<n>): another
+    // limit, n + 1; its 1 none
     static const uint32_t call_limit = [] {
         uint32_t limit = fallback_size::kIntelCallLimit;
-        const char* e = getenv("RX_VK_FALLBACK_CALL_LIMIT");
+        const SettingText set = setting_number(settings_start().fallback_call_limit, 1);
+        const char* e = set.c_str();
         if (e && !fallback_size::parse_limit(e, limit)) {
             limit = fallback_size::kIntelCallLimit;
             logf("vk: RX_VK_FALLBACK_CALL_LIMIT=%s is not a number from 0 to 4294967295: ignored", e);
@@ -8734,13 +8740,13 @@ bool fallback_compute_pipelines(Program& p) {
         pin_subgroup(si);
         // (longshot, fallback_lanes.h) a stage whose warp is in workgroup memory (mma_layout.h mesh_fallback_shared_warp) has
         // no subgroup instruction: it runs at 8 lanes on Mesa's Intel driver, where 32 lanes leave a lane too few registers.
-        // RX_VK_MESH_LANES=8, 16 or 32 (32: as every other stage)
+        // The mesh_fallback_lanes setting (RX_VK_MESH_LANES): 8, 16 or 32 (32: as every other stage)
         static const uint32_t lanes_wanted = [mesa_intel] {
-            const char* e = getenv("RX_VK_MESH_LANES");
+            const char* e = setting_word(settings_start().mesh_fallback_lanes, {nullptr, "8", "16", "32"});
             const uint32_t asked = fallback_lanes::parse_lanes(e);
-            if (e && !asked) logf("vk: RX_VK_MESH_LANES=%s is not 8, 16 or 32: ignored", e);
+            if (e && !asked) logf("vk: mesh_fallback_lanes=%s is not 8, 16 or 32: ignored", e);
             const uint32_t lanes = fallback_lanes::wanted(mesa_intel, asked, dev.subgroup_min, dev.subgroup_max);
-            if (lanes != 32) logf("vk: mesh fallback stages with no subgroup instruction run at %u lanes (RX_VK_MESH_LANES=32: at 32)", lanes);
+            if (lanes != 32) logf("vk: mesh fallback stages with no subgroup instruction run at %u lanes (mesh_fallback_lanes 32: at 32)", lanes);
             return lanes;
         }();
         static const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo lanes_size = [] {
@@ -9834,7 +9840,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         BufferRef src = gpu_buffer_bind(d.indirect, (uint64_t)n * stride, false);
         if (!src) SKIP_HERE();
         if (mesh_args_ready()) {
-            static const uint32_t word = getenv("RX_VK_MESH_COUNT_WORD") ? (uint32_t)atoi(getenv("RX_VK_MESH_COUNT_WORD")) : 0;
+            static const uint32_t word = (uint32_t)settings_start().mesh_count_word;   // (RX_VK_MESH_COUNT_WORD; 0 Auto, word 0)
             end_pass(cmd);
             full_barrier(cmd);
             static thread_local std::vector<VkBufferCopy> copies;
@@ -9879,7 +9885,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 copies.push_back({src.offset + i * stride + word * 4, (VkDeviceSize)(mesh_args_at + i) * 16, 4});
                 // (the first: NVN2's entry is {count, first}. Word 3 is the culling pass's own (an atomic max, read back as "70 0 0 70",
                 // "60 0 0 950"): taken as the first, it sent the draws past the records. RX_VK_MESH_FIRST_WORD=<n>)
-                static const uint32_t first_word = getenv("RX_VK_MESH_FIRST_WORD") ? (uint32_t)atoi(getenv("RX_VK_MESH_FIRST_WORD")) : 1u;
+                // (the mesh_first_word setting: 0 Auto, word 1; else the word plus one)
+                static const uint32_t first_word = settings_start().mesh_first_word > 0 ? (uint32_t)settings_start().mesh_first_word - 1 : 1u;
                 if (stride >= 8) copies.push_back({src.offset + i * stride + first_word * 4, (VkDeviceSize)(mesh_args_at + i) * 16 + 12, 4});
             }
             vkCmdCopyBuffer(cmd, src.buffer, mesh_args_buffer, (uint32_t)copies.size(), copies.data());
@@ -11441,10 +11448,11 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
     // (longshot) Where the driver's compute compiles are gated (Mesa's Intel driver, compute_gate.h), a program's variants are not
     // compiled here, one after the other on the worker that translated them (up to 64 of them, 15-25 s each for one held to 32
     // lanes: four such programs held four workers for half an hour), but after the translation, each variant its own item on
-    // every CPU (warm_computes_apart). RX_VK_COMPUTE_WARM_APART=0 or 1 says so on any GPU
+    // every CPU (warm_computes_apart). The compute_warm_apart setting's Off or On (RX_VK_COMPUTE_WARM_APART=0 or 1) says so on
+    // any GPU
     static const bool apart = [] {
-        const char* e = getenv("RX_VK_COMPUTE_WARM_APART");
-        return e ? !env_value_off(e) : dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
+        const int set = settings_start().compute_warm_apart;
+        return set == 1 || set == 2 ? set == 2 : dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
     }();
     // Use the same selection for a compile during translation and for the separate driver pass.
     const std::unordered_set<uint64_t> none;
@@ -13509,17 +13517,20 @@ void pipeline_cache_play() {
     // 32-64 GB Linux desktops keep their modules by default so new pipeline variants in play never touch the disk.
     // RX_VK_KEEP_MODULES=1 (or RX_VK_DROP_MODULES=0) keeps all
     if (!env_on("LONGSHOT_PREPARE_ONLY") && !prepare_left_workers()) {
+        const LsSettings& s = settings_start();
         uint64_t avail_bytes = 0, swap_free_bytes = 0, total_bytes = 0;
         bool has_swap = true;
         uint64_t over = 0;
         if (linux_pressure::read_meminfo(&avail_bytes, &swap_free_bytes, nullptr, &total_bytes, &has_swap)) {
             over = linux_pressure::shortfall(avail_bytes, swap_free_bytes,
-                                             linux_pressure::avail_reserve(getenv("RX_VK_AVAIL_RESERVE_MB")),
-                                             linux_pressure::commit_reserve(getenv("RX_VK_COMMIT_RESERVE_MB")),
+                                             linux_pressure::avail_reserve(setting_number(s.avail_reserve_mb, 1).c_str()),
+                                             linux_pressure::commit_reserve(setting_number(s.commit_reserve_mb, 1).c_str()),
                                              has_swap);
         }
         size_t dropped_modules = 0;
-        if (linux_pressure::should_drop_modules(total_bytes, over, getenv("RX_VK_KEEP_MODULES"), getenv("RX_VK_DROP_MODULES"))) {
+        // (the keep_shader_modules and drop_shader_modules settings, RX_VK_KEEP_MODULES and RX_VK_DROP_MODULES, as their text)
+        if (linux_pressure::should_drop_modules(total_bytes, over, setting_choice(s.keep_shader_modules).c_str(),
+                                                setting_choice(s.drop_shader_modules).c_str())) {
             dropped_modules = program_cache_drop_modules();
             if (dropped_modules)
                 logf("vk: programs: %zu shader modules let go after the precompile (RX_VK_KEEP_MODULES=1 keeps them)",

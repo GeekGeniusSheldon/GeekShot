@@ -42,8 +42,8 @@ def need(cond, why):
 
 def check_source():
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    row = next((l for l in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8").splitlines()
-                if l.startswith("SW(RX_VK_HOLD_GPU_MS,")), "")
+    toml = (ROOT / "game/mods/renderer-settings/mod.toml").read_text(encoding="utf-8")
+    row = next((b for b in toml.split("[[settings]]") if 'id = "hold_gpu_ms"' in b and 'switch = "RX_VK_HOLD_GPU_MS"' in b), "")
     need('#include "hold_gpu.h"' in replay, "vk_replay.cpp no longer includes hold_gpu.h")
 
     waiter = block(replay, "struct GpuWaiter {")
@@ -69,10 +69,11 @@ def check_source():
     force = watch[watch.index("case hold_gpu::Choice::Force:"):]
     need("drain(3);" in force and watch.count("drain(3);") == 1, "the stopped queues are made to go only where the rule says so")
     need(watch.index("schedule();") < watch.index("hold_gpu::choose("), "the look at the queues comes before the hold's question")
-    need('getenv("RX_VK_HOLD_GPU_MS")' in watch, "the bound's switch is read in sync_watch")
+    need("settings_start().hold_gpu_ms" in watch, "the bound's setting (hold_gpu_ms, RX_VK_HOLD_GPU_MS) is read in sync_watch")
     need("(double)hold_ms()" in watch, "the bound is never under hold_ms")
 
-    need("<ms>" in row, "gpu/vk/switches.def has no row for the hold's switch, or it does not say its value is <ms>")
+    need("in whole ms" in row and "switchAdd = 1" in row,
+         "renderer-settings has no hold_gpu_ms setting for the hold's switch, or it does not say its value is whole ms plus one")
 
 
 def main():

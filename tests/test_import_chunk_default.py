@@ -22,8 +22,8 @@ def block(text, marker):
 def main():
     mem = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
     chunk = block(mem, "uint64_t import_chunk()")
-    if 'getenv("RX_VK_IMPORT_CHUNK_MB")' not in chunk:
-        raise SystemExit("vk_memory.cpp: import_chunk() no longer reads RX_VK_IMPORT_CHUNK_MB")
+    if "settings_start().import_chunk_mb" not in chunk:
+        raise SystemExit("vk_memory.cpp: import_chunk() no longer reads the import_chunk_mb setting (RX_VK_IMPORT_CHUNK_MB)")
     if ": mirror_on() ? 4 : 16) << 20;" not in chunk:
         raise SystemExit("vk_memory.cpp: import_chunk()'s default is not 4 MB where the pools have VRAM mirrors and 16 where "
                          "they have none (16 left 28-39% of the mirrors outside the game's pools; without mirrors 4 only adds imports)")

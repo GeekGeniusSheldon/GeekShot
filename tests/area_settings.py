@@ -10,7 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from devtools import mod_manifest  # noqa: E402
-AREAS = ["audio", "controls", "developer", "gameplay", "graphics", "interface"]
+import re  # noqa: E402
+# (api::settings::AREA_MODS's folders, game/mods/<area> for its "system/<area>")
+AREAS = [i[len("system/"):] for i in re.findall(r'"(system/[a-z0-9-]+)"', re.search(
+    r"pub const AREA_MODS: &\[&str\] = &\[(.*?)\];",
+    (ROOT / "game/crates/api/src/settings/mod.rs").read_text(encoding="utf-8"), re.S).group(1))]
 
 
 def settings():

@@ -246,6 +246,94 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     # (renderer hw rules at their sites, hidden settings of the graphics mod since area 2 (2026-11-30))
     "astc_bc_all": "&env:RX_VK_ASTC_BC_ALL",
     "mirror_heat": "&env:RX_VK_MIRROR_HEAT",
+    # (host tuning switches, hidden settings of host-settings, thread-settings and memory-settings since area 2 (2026-11-30))
+    "host_cores": "&env:HOS_CORES",
+    "memory_mb": "&env:HOS_MEMORY_MB",
+    "guest_memfd": "&env:HOS_GUEST_MEMFD",
+    "ws_floor_mb": "&env:HOS_WS_FLOOR_MB",
+    "nvn_rec_shift": "&env:HOS_NVN_REC_SHIFT",
+    "shadow_bucket": "&env:HOS_SHADOW_BUCKET",
+    "pad_speaker_buffer_ms": "&env:HOS_PAD_SPEAKER_BUFFER_MS",
+    "pad_speaker_gain": "&env:HOS_PAD_SPEAKER_GAIN",
+    "pad_speaker_path": "&env:HOS_PAD_SPEAKER_PATH",
+    "mouse_decay_pct": "&env:HOS_MOUSE_DECAY",
+    "mouse_min_decay_pct": "&env:HOS_MOUSE_MIN_DECAY",
+    # (renderer tune and hw switches, hidden settings of renderer-settings, memory-settings, thread-settings and
+    # upscaling-settings since area 2b (2026-11-30))
+    "astc_chunk_mpx": "&env:RX_VK_ASTC_CHUNK_MPX",
+    "avail_reserve_mb": "&env:RX_VK_AVAIL_RESERVE_MB",
+    "bc_layers": "&env:RX_VK_BC_LAYERS",
+    "bc_small_layers": "&env:RX_VK_BC_SMALL_LAYERS",
+    "capture_threads": "&env:RX_VK_CAPTURE_THREADS",
+    "commit_reserve_mb": "&env:RX_VK_COMMIT_RESERVE_MB",
+    "compact_min_free_mb": "&env:RX_VK_COMPACT_MB",
+    "compute_compiles_at_once": "&env:RX_VK_COMPUTE_AT_ONCE",
+    "compute_phi_limit": "&env:RX_VK_COMPUTE_PHI_LIMIT",
+    "compute_pin": "&env:RX_VK_COMPUTE_PIN",
+    "compute_warm_apart": "&env:RX_VK_COMPUTE_WARM_APART",
+    "dlssg_hold_us": "&env:RX_VK_DLSSG_HOLD",
+    "dlssg_hold_grid_us": "&env:RX_VK_DLSSG_HOLD_GRID",
+    "dlssg_toggle_us": "&env:RX_VK_DLSSG_TOGGLE",
+    "dlss_actor_reach": "&env:RX_VK_DLSS_ACTOR_REACH",
+    "dlss_actor_tolerance": "&env:RX_VK_DLSS_ACTOR_TOL",
+    "dlss_lod_offset_centi": "&env:RX_VK_DLSS_LOD_OFFSET",
+    "drop_shader_modules": "&env:RX_VK_DROP_MODULES",
+    "equal_depth_bias": "&env:RX_VK_EQ_BIAS",
+    "fallback_call_limit": "&env:RX_VK_FALLBACK_CALL_LIMIT",
+    "fallback_phi_limit": "&env:RX_VK_FALLBACK_PHI_LIMIT",
+    "frag_shuffle_fallback": "&env:RX_VK_FRAG_SHUFFLE_FALLBACK",
+    "frame_gate_ms": "&env:RX_VK_FRAME_GATE_MS",
+    "fx_budget_us": "&env:RX_VK_FX_BUDGET_US",
+    "global_table_loop": "&env:RX_VK_GM_LOOP",
+    "gpu_clock": "&env:RX_VK_GPU_CLOCK",
+    "gpu_hang_seconds": "&env:RX_VK_GPU_HANG_SEC",
+    "hold_gpu_ms": "&env:RX_VK_HOLD_GPU_MS",
+    "image_block_mb": "&env:RX_VK_IMAGE_BLOCK_MB",
+    "image_prealloc_blocks": "&env:RX_VK_IMAGE_PREALLOC",
+    "import_cap_mb": "&env:RX_VK_IMPORT_CAP_MB",
+    "import_chunk_mb": "&env:RX_VK_IMPORT_CHUNK_MB",
+    "import_high_pct": "&env:RX_VK_IMPORT_HIGH",
+    "import_low_pct": "&env:RX_VK_IMPORT_LOW",
+    "import_span_mb": "&env:RX_VK_IMPORT_SPAN_MB",
+    "keep_retired_imports": "&env:RX_VK_KEEP_RETIRED",
+    "keep_shader_modules": "&env:RX_VK_KEEP_MODULES",
+    "late_defer": "&env:RX_VK_LATE_DEFER",
+    "low_vram_mips": "&env:RX_VK_LOW_VRAM_MIPS",
+    "mesh_count_word": "&env:RX_VK_MESH_COUNT_WORD",
+    "mesh_first_word": "&env:RX_VK_MESH_FIRST_WORD",
+    "mesh_global_attrs": "&env:RX_VK_MESH_GLOBAL_ATTRS",
+    "mesh_ind_count_word": "&env:RX_VK_MESH_IND_COUNT_WORD",
+    "program_load": "&env:RX_VK_LOAD",
+    "mesh_fallback_lanes": "&env:RX_VK_MESH_LANES",   # (a switch that became a hidden setting, 2026-11-30)
+    "mesh_fallback_pages": "&env:RX_VK_MESH_PAGES",   # (a switch that became a hidden setting, 2026-11-30)
+    "mesh_optimizer": "&env:RX_VK_MESH_OPT",   # (a switch that became a hidden setting, 2026-11-30)
+    "mesh_program_path": "&env:RX_VK_MESH_SHADERS",   # (a switch that became a hidden setting, 2026-11-30)
+    "mirror_budget_mb": "&env:RX_VK_MIRROR_MB",   # (a switch that became a hidden setting, 2026-11-30)
+    "mma_stage_b": "&env:RX_VK_MMA_STAGE_B",   # (a switch that became a hidden setting, 2026-11-30)
+    "mma_unroll": "&env:RX_VK_MMA_UNROLL",   # (a switch that became a hidden setting, 2026-11-30)
+    "native_float_add": "&env:RX_VK_NATIVE_FADD",   # (a switch that became a hidden setting, 2026-11-30)
+    "part_first_draws": "&env:RX_VK_PART_FIRST",   # (a switch that became a hidden setting, 2026-11-30)
+    "part_max_draws": "&env:RX_VK_PART_MAX",   # (a switch that became a hidden setting, 2026-11-30)
+    "part_min_draws": "&env:RX_VK_PART_MIN",   # (a switch that became a hidden setting, 2026-11-30)
+    "perf_summary_seconds": "&env:RX_VK_PERF_INTERVAL",   # (a switch that became a hidden setting, 2026-11-30)
+    "reactive_max_pct": "&env:RX_VK_REACTIVE_MAX",   # (a switch that became a hidden setting, 2026-11-30)
+    "reactive_scale_pct": "&env:RX_VK_REACTIVE_SCALE",   # (a switch that became a hidden setting, 2026-11-30)
+    "readback_early_gap": "&env:RX_VK_READBACK_EARLY_GAP",   # (a switch that became a hidden setting, 2026-11-30)
+    "retire_min_seconds": "&env:RX_VK_RETIRE_MIN_SECS",   # (a switch that became a hidden setting, 2026-11-30)
+    "retire_seconds": "&env:RX_VK_RETIRE_SECS",   # (a switch that became a hidden setting, 2026-11-30)
+    "sparse_spare_mb": "&env:RX_VK_SPARSE_SPARE_MB",   # (a switch that became a hidden setting, 2026-11-30)
+    "target_pool_idle_presents": "&env:RX_VK_POOL_IDLE",   # (a switch that became a hidden setting, 2026-11-30)
+    "target_pool_mb": "&env:RX_VK_TARGET_POOL_MB",   # (a switch that became a hidden setting, 2026-11-30)
+    "target_reuse_memory": "&env:RX_VK_TARGET_REUSE_MEMORY",   # (a switch that became a hidden setting, 2026-11-30)
+    "task_mesh_cap": "&env:RX_VK_TASK_CAP",   # (a switch that became a hidden setting, 2026-11-30)
+    "task_mesh_fallback": "&env:RX_VK_TASK_MESH_FALLBACK",   # (a switch that became a hidden setting, 2026-11-30)
+    "texture_ahead_us": "&env:RX_VK_TEX_AHEAD_MS",   # (a switch that became a hidden setting, 2026-11-30)
+    "texture_budget_mb": "&env:RX_VK_VRAM_MB",   # (a switch that became a hidden setting, 2026-11-30)
+    "timestamp_scale_milli": "&env:RX_VK_TS_SCALE",   # (a switch that became a hidden setting, 2026-11-30)
+    "upload_budget_us": "&env:RX_VK_UPLOAD_BUDGET_MS",   # (a switch that became a hidden setting, 2026-11-30)
+    "writeback_max_kb": "&env:RX_VK_WB_MAX_KB",   # (a switch that became a hidden setting, 2026-11-30)
+    "writeback_probation": "&env:RX_VK_WB_PROBATION",   # (a switch that became a hidden setting, 2026-11-30)
+    "writeback_shadow_mb": "&env:RX_VK_WB_SHADOW_MB",   # (a switch that became a hidden setting, 2026-11-30)
 }
 
 # (the rows that moved into system mods: the value FROZEN names is kept now by the owning mod's setting of the same key,
@@ -352,6 +440,9 @@ def declarations():
 
 # (the area mods: the renderer's rows' settings since the cutover, #2434 f; their keys' values in FROZEN are "&opts.x")
 AREAS = {"audio", "controls", "developer", "gameplay", "graphics", "interface"}
+# (the system mods of the switches' hidden settings since area 2 (2026-11-30): a key whose value in FROZEN is "&env:<switch>"
+# may be theirs)
+SWITCH_SETTINGS = {"renderer-settings", "memory-settings", "thread-settings", "upscaling-settings", "host-settings"}
 # (a saved setting that is no line of its own: Custom output size is a text view of output_res's line (codec outputText))
 VIEWS_OF_A_LINE = {"custom_output_size"}
 
@@ -380,7 +471,7 @@ def main():
         if held.startswith("game:"):
             if held != "game:" + owner:
                 fail("%s: declared by %s, where players' files hold it as %s's" % (key, folder, held[5:]))
-        elif folder not in AREAS:
+        elif folder not in AREAS and not (held.startswith("&env:") and folder in SWITCH_SETTINGS):
             fail("%s: declared by %s, where players' files hold the renderer's %s (an area mod's now)" % (key, folder, held))
     print("PASS: %d saved settings, each with its key; %d keys as players' files hold them" % (len(saved), len(FROZEN)))
     return 0

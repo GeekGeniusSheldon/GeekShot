@@ -21,7 +21,8 @@
 
    HOS_PAD_SPEAKER=0: never opened. HOS_PAD_SPEAKER=1: opened even with every route Off (testing).
    HOS_PAD_SPEAKER_GAIN=<0-7>: its preamp gain
-   (default 4). HOS_PAD_SPEAKER_BUFFER_MS=<5-100>: the ring's target before the sync (default 20).
+   (default 4). HOS_PAD_SPEAKER_BUFFER_MS=<5-100>: the ring's target before the sync (default 20). (Those two and
+   HOS_PAD_SPEAKER_PATH set system/host-settings' pad_speaker_gain, pad_speaker_buffer_ms and pad_speaker_path for a run.)
    Each of the crackle and delay fixes can be turned back for a run: HOS_PAD_SPEAKER_HPF=0 (the bass kept),
    HOS_PAD_SPEAKER_LIMITER=0 (the earlier sample-by-sample curve), HOS_PAD_SPEAKER_LOW_LATENCY=0 (the earlier 40 ms ring). HOS_PAD_SPEAKER_PATH=<0-3>: the pad's output path (default 3: the speaker alone; 2: speaker and jack).
    HOS_PAD_SPEAKER_TEST=1: a tone when the endpoint opens.
@@ -78,6 +79,14 @@ static int env_int(const char *name, int otherwise, int low, int high) {
     const int n = atoi(v);
     return n < low ? low : n > high ? high : n;
 }
+/* A hidden setting of system/host-settings as it is now (`set`: 0 Auto, `otherwise`; else set - add, held to [low, high]):
+   its old switch sets it for a run (HOS_PAD_SPEAKER_BUFFER_MS, _GAIN, _PATH) */
+static int setting_int(int set, int add, int otherwise, int low, int high) {
+    if (set <= 0) return otherwise;
+    const int n = set - add;
+    return n < low ? low : n > high ? high : n;
+}
+#define PAD_SETTING(field) __extension__({ const LsSettings *pad_s_ = game_settings(); pad_s_ ? pad_s_->field : 0; })
 
 /* ---- the routes' modes ---- */
 /* (game.h: the routes the mods made, each with its mode and its rumble) */
@@ -120,7 +129,7 @@ static void settings(void) {
     InterlockedExchange(&volume, v < 0 ? 0 : v > 200 ? 200 : v);
     int sync = HOS_SETTING(pad_speaker_sync, 0);
     sync = sync < -100 ? -100 : sync > 150 ? 150 : sync;   /* (below 0: the TV waits, above: the pad) */
-    const int ms = env_int("HOS_PAD_SPEAKER_BUFFER_MS", low_latency() ? 20 : 40, 5, 100) + (sync > 0 ? sync : 0);
+    const int ms = setting_int(PAD_SETTING(pad_speaker_buffer_ms), 0, low_latency() ? 20 : 40, 5, 100) + (sync > 0 ? sync : 0);
     InterlockedExchange(&target, HOS_PAD_SPEAKER_RATE / 1000 * ms);
     InterlockedExchange(&tv_delay, sync < 0 ? HOS_PAD_SPEAKER_RATE / 1000 * -sync : 0);
     const int hm = HOS_SETTING(pad_speaker_headphones, HOS_PAD_HEADPHONES_ALL);
@@ -345,7 +354,7 @@ static int pad_route(void *pad, int to) {
     }
     if (to == TO_JACK && stream_to == TO_HEADPHONES) pad_route_own(pad, TO_JACK);   /* (the headphones' route undone) */
     int sent = rh_usb_speaker(to == TO_SPEAKER ? RH_SPEAKER_GAME : to == TO_HEADPHONES ? RH_SPEAKER_JACK : RH_SPEAKER_NONE,
-                   env_int("HOS_PAD_SPEAKER_GAIN", 4, 0, 7));
+                   setting_int(PAD_SETTING(pad_speaker_gain), 1, 4, 0, 7));
     if (to == TO_HEADPHONES) sent = pad_route_own(pad, TO_HEADPHONES) && sent;
     else {
         InterlockedExchange(&route_hp, 0);
@@ -357,12 +366,12 @@ static int pad_route(void *pad, int to) {
 static int pad_route_own(void *pad, int to) {
     uint8_t e[DS_EFFECTS] = {0};
     e[DS_ENABLE1] = DS_E1_AUDIO_CONTROL;
-    e[DS_AUDIO_FLAGS] = (uint8_t)((to == TO_SPEAKER ? env_int("HOS_PAD_SPEAKER_PATH", 3, 0, 3) : 0) << 4);
+    e[DS_AUDIO_FLAGS] = (uint8_t)((to == TO_SPEAKER ? setting_int(PAD_SETTING(pad_speaker_path), 1, 3, 0, 3) : 0) << 4);
     if (to == TO_SPEAKER) {
         e[DS_ENABLE1] |= DS_E1_SPEAKER_VOLUME;
         e[DS_SPEAKER_VOLUME] = DS_SPEAKER_FULL;   /* (the pad at its loudest: the volume is ours, speaker_scale) */
         e[DS_ENABLE2] = DS_E2_AUDIO_CONTROL2;
-        e[DS_AUDIO_FLAGS2] = (uint8_t)env_int("HOS_PAD_SPEAKER_GAIN", 4, 0, 7);
+        e[DS_AUDIO_FLAGS2] = (uint8_t)setting_int(PAD_SETTING(pad_speaker_gain), 1, 4, 0, 7);
     } else if (to == TO_HEADPHONES) {   /* (path 0: both sides to the jack; their volume, the menu's) */
         e[DS_ENABLE1] |= DS_E1_HEADPHONE_VOLUME;
         e[DS_HEADPHONE_VOLUME] = (uint8_t)(DS_HEADPHONE_FULL * atomic_read(&hp_volume) / 100);

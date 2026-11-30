@@ -25,6 +25,8 @@
 #endif
 
 #include "gpu_clock.h"
+#include "menu/settings_apply.h"   // (settings_start: gpu_clock)
+#include "setting_text.h"
 #include "vk_internal.h"
 
 namespace mkwvk {
@@ -78,7 +80,8 @@ void gpu_clock_device_created(bool drm) {
     f.amd = p.vendorID == 0x1002;
     f.deck = gpu_clock::steam_deck(p.deviceName, getenv("SteamDeck"), p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
     f.deck_apu = gpu_clock::deck_apu(p.deviceName);
-    f.env = getenv("RX_VK_GPU_CLOCK");
+    // (the gpu_clock setting, RX_VK_GPU_CLOCK, as the switch's text: Auto none, Off "0", Peak "peak", Standard "standard")
+    f.env = setting_word(settings_start().gpu_clock, {nullptr, "0", "peak", "standard"});
     if (!gpu_clock::looked_at(f)) return;   // (no line: not the Deck and not asked, =0, or another vendor, with no such state)
     VkPhysicalDeviceDrmPropertiesEXT node{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT};
     if (drm) {

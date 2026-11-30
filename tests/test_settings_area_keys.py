@@ -11,6 +11,7 @@ system/controls. Each area mod's fields are the reader's: "abi" names
 """
 import os
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -20,7 +21,17 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a 
 from devtools import mod_manifest  # noqa: E402
 import test_menu_ini_keys as ini   # noqa: E402
 
-AREAS = ["audio", "controls", "developer", "gameplay", "graphics", "interface"]
+
+def area_mods():
+    """api::settings::AREA_MODS's folders (game/mods/<area> for its "system/<area>")"""
+    text = (ROOT / "game/crates/api/src/settings/mod.rs").read_text()
+    m = re.search(r"pub const AREA_MODS: &\[&str\] = &\[(.*?)\];", text, re.S)
+    if not m:
+        sys.exit("FAIL: game/crates/api/src/settings/mod.rs: AREA_MODS not found")
+    return [i[len("system/"):] for i in re.findall(r'"(system/[a-z0-9-]+)"', m.group(1))]
+
+
+AREAS = area_mods()
 CODECS = {"int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText"}
 # (the Controls page's controls, host/nn_hid.c bind_names: each a "binding" bind_<name>, its Toggle saved as toggle_<name>)
 BINDINGS = ["a", "b", "x", "y", "ls", "rs", "l", "r", "zl", "zr", "plus", "minus", "left", "up", "right", "down",

@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "vk_texture.h"
+#include "setting_text.h"   // (target_reuse_memory and target_pool_idle_presents as their old switches' text, for target_pool's rules)
 #include "vk_new.h"
 #include "cube_compat.h"
 #ifdef TRACY_ENABLE
@@ -86,6 +87,8 @@
 #include "longshot_env.h"
 #endif
 #include "cxx_escape.h"   // (fork_join: a helper that cannot be started at the commit limit leaves its part to the caller)
+#include "menu/settings_apply.h"   // (settings_start: the hidden settings read once)
+#include "setting_text.h"          // (a hidden setting as its old switch's text, for linux_pressure's rules)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -341,11 +344,12 @@ bool compact_on() {   // (longshot: the textures in a pool of their own, compact
     static const bool v = vram_compact::enabled(getenv("RX_VK_COMPACT"));
     return v;
 }
-// (longshot) the commit the textures leave free for the rest of the system: texture_frame's commit rule. RX_VK_COMMIT_RESERVE_MB
-// (default 2560, 0: off). Windows only: Linux overcommits, and its limit is not one commit can reach
+// (longshot) the commit the textures leave free for the rest of the system: texture_frame's commit rule. The commit_reserve_mb
+// setting (RX_VK_COMMIT_RESERVE_MB): 0 Auto, 2560 MB; else the MB plus one (1: off). Windows only: Linux overcommits, and
+// its limit is not one commit can reach
 static uint64_t commit_reserve() {
-    static const uint64_t v = getenv("RX_VK_COMMIT_RESERVE_MB") ? (uint64_t)std::max(0, atoi(getenv("RX_VK_COMMIT_RESERVE_MB"))) << 20
-                                                                : 2560ull << 20;
+    static const uint64_t v = settings_start().commit_reserve_mb > 0 ? (uint64_t)(settings_start().commit_reserve_mb - 1) << 20
+                                                                     : 2560ull << 20;
     return v;
 }
 #if defined(_WIN32)
@@ -402,7 +406,8 @@ static bool commit_headroom(uint64_t* free_bytes) {
 #endif
 }
 static uint64_t linux_avail_reserve() {
-    static const uint64_t v = linux_pressure::avail_reserve(getenv("RX_VK_AVAIL_RESERVE_MB"));
+    // (the avail_reserve_mb setting, RX_VK_AVAIL_RESERVE_MB, as the switch's text: 0 Auto; else the MB plus one)
+    static const uint64_t v = linux_pressure::avail_reserve(setting_number(settings_start().avail_reserve_mb, 1).c_str());
     return v;
 }
 static bool linux_pressed = false;
@@ -412,9 +417,10 @@ static bool linux_entered_pressure = false;
 static std::atomic<bool> memory_refused{false};
 static std::atomic<uint64_t> linux_shortfall_bytes{0}, linux_shortfall_seq{0};
 uint64_t pool_cap() {
-    // (longshot) RX_VK_TARGET_POOL_MB=<MB>, else a twelfth of what the driver allows, 256 to 768 MB (target_pool.h)
+    // (longshot) the target_pool_mb setting (RX_VK_TARGET_POOL_MB=<MB>, stored n + 1), else a twelfth of what the driver
+    // allows, 256 to 768 MB (target_pool.h)
     static const uint64_t mb = [] {
-        if (const char* e = getenv("RX_VK_TARGET_POOL_MB")) return (uint64_t)std::max(0, atoi(e));
+        if (const int32_t v = settings_start().target_pool_mb; v > 0) return (uint64_t)(v - 1);
         uint64_t used = 0, allowed = 0;
         const uint64_t v = target_pool::default_mb(vram_usage(&used, &allowed) ? allowed : 0);
         logf("vk: render target pool: up to %llu MB (RX_VK_TARGET_POOL_MB)", (unsigned long long)v);
@@ -481,11 +487,11 @@ void pool_put(Dead& d) {
     }
     pool_bytes += d.bytes, pool_n++;
 }
-// (longshot) RX_VK_TARGET_REUSE_MEMORY: 0 off, 1 a pooled image's memory taken by size, 2 also the size classes; unset, 2 on an
-// integrated GPU and 1 elsewhere (target_pool::reuse_level)
+// (longshot) the target_reuse_memory setting (RX_VK_TARGET_REUSE_MEMORY): 0 off, 1 a pooled image's memory taken by size, 2
+// also the size classes; Auto, 2 on an integrated GPU and 1 elsewhere (target_pool::reuse_level)
 int reuse_memory_level() {
-    static const int v =
-        target_pool::reuse_level(getenv("RX_VK_TARGET_REUSE_MEMORY"), dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+    static const int v = target_pool::reuse_level(setting_word(settings_start().target_reuse_memory, {nullptr, "0", "1", "2"}),
+                                                  dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
     return v;
 }
 bool reuse_memory_on() { return reuse_memory_level() >= 1; }
@@ -568,9 +574,9 @@ bool pool_take_memory(ImageNeed& need, VkImage& image, VmaAllocation& allocation
 /// (texture_frame, each present) the pool over its bound, or all of it while VRAM is short, and what waits in it unused for
 /// RX_VK_POOL_IDLE presents: destroyed, at most 16 a present (64 while VRAM is short). Returns how many
 size_t pool_trim() {
-    // (longshot) RX_VK_POOL_IDLE=<presents>; 64 on an integrated GPU while a pooled image's memory can be taken by size, else 8
-    // (120 before): target_pool::idle_presents
-    static const uint64_t idle = target_pool::idle_presents(getenv("RX_VK_POOL_IDLE"), reuse_memory_level(),
+    // (longshot) the target_pool_idle_presents setting (RX_VK_POOL_IDLE=<presents>, stored n + 1); Auto, 64 on an integrated
+    // GPU while a pooled image's memory can be taken by size, else 8 (120 before): target_pool::idle_presents
+    static const uint64_t idle = target_pool::idle_presents(setting_number(settings_start().target_pool_idle_presents, 1).c_str(), reuse_memory_level(),
                                                             dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
     std::lock_guard lk(pool_mu);
     const uint64_t full_cap = pool_cap();
@@ -875,10 +881,10 @@ VkPipeline bc_pipe = VK_NULL_HANDLE;
 VkPipeline bc7_pipe = VK_NULL_HANDLE;
 bool bc7_ok = true;   // (false once BC7 is unsupported or its pipeline could not be made: BC3 from then on)
 constexpr uint32_t kBcDim = 2048, kBcLayers = 8;   // the scratch: the largest level a BC texture may have
-/// The scratch's layers, which are the layers one run decodes and encodes: 1, or RX_VK_BC_LAYERS=<n> up to kBcLayers
-/// (upload_astc_gpu says why one). It had kBcLayers whatever the runs used: 140 of its 160 MB held and never written.
+/// The scratch's layers, which are the layers one run decodes and encodes: 1, or the bc_layers setting's n (RX_VK_BC_LAYERS)
+/// up to kBcLayers (upload_astc_gpu says why one). It had kBcLayers whatever the runs used: 140 of its 160 MB held and never written.
 uint32_t bc_layers() {
-    static const uint32_t n = getenv("RX_VK_BC_LAYERS") ? std::clamp<uint32_t>((uint32_t)atoi(getenv("RX_VK_BC_LAYERS")), 1u, kBcLayers) : 1u;
+    static const uint32_t n = settings_start().bc_layers > 0 ? std::clamp<uint32_t>((uint32_t)settings_start().bc_layers, 1u, kBcLayers) : 1u;
     return n;
 }
 /// (longshot) RX_VK_ASTC_BC7=1: big ASTC textures as BC7 instead of BC3. Both are 8 bits a texel; BC7's mode 6 keeps
@@ -890,7 +896,7 @@ uint32_t bc_layers() {
 /// image, 4 more of the output buffer), beside the 2048 x 2048 scratch's 20; on a card of small VRAM
 /// (low_vram_texture_mips) it is kBcTinyDim a side; not made where it would land in system memory. Its layers: 8 on
 /// RADV, NVIDIA's driver and AMD's Windows driver, 1 (no small scratch, every run one layer, and no groups of levels) on
-/// every other (device_policy.h bc_small_runs); RX_VK_BC_SMALL_LAYERS=<n> over that. On AMD's Windows driver (diagnosed
+/// every other (device_policy.h bc_small_runs); the bc_small_layers setting's n (RX_VK_BC_SMALL_LAYERS) over that. On AMD's Windows driver (diagnosed
 /// on RDNA 2: RX 6700 XT, RX 6600), a multi-layer VkBufferImageCopy into a non-4-aligned compressed mip tail (e.g. 5x5
 /// mip 8) truncates to floor(w/4) x floor(h/4) blocks, leaving edge blocks zeroed (Hyrule Field's grid lines: ec89f92e,
 /// #2006, #2107, #2110); dev.policy.bc_copy_per_layer splits those copies into one region per layer in bc_encode_into so
@@ -904,8 +910,9 @@ constexpr uint32_t kBcSmallDim = 1024;
 constexpr uint32_t kBcTinyDim = 256;
 uint32_t bc_small_px = kBcSmallDim;   // (the small scratch's side as it was made: bc_scratch_make, bc_mu held)
 uint32_t bc_small_layers() {
-    static const uint32_t n = getenv("RX_VK_BC_SMALL_LAYERS") ? std::clamp<uint32_t>((uint32_t)atoi(getenv("RX_VK_BC_SMALL_LAYERS")), 1u, kBcLayers)
-                                                              : dev.policy.bc_small_runs ? kBcLayers : 1u;
+    static const uint32_t n = settings_start().bc_small_layers > 0
+                                  ? std::clamp<uint32_t>((uint32_t)settings_start().bc_small_layers, 1u, kBcLayers)
+                                  : dev.policy.bc_small_runs ? kBcLayers : 1u;
     return n;
 }
 bool bc7_enabled() {
@@ -1419,18 +1426,14 @@ bool upload_never_put_off(const Texture& tex) {
     return tex.layers > 1 || (tex.width > 1024 && tex.height > 1024);
 }
 
-/// Decoded texels per GPU ASTC upload submission (RX_VK_ASTC_CHUNK_MPX, in millions of texels; 16 by default, 0: no split)
+/// Decoded texels per GPU ASTC upload submission (the astc_chunk_mpx setting, RX_VK_ASTC_CHUNK_MPX, in millions of texels:
+/// 0 Auto, 16; else the millions plus one, 1: no split)
 uint64_t astc_chunk_texels() {
     static const uint64_t v = []() -> uint64_t {
         constexpr uint64_t kDefault = 16ull * 1000000ull;
-        const char* e = getenv("RX_VK_ASTC_CHUNK_MPX");
-        if (!e || !*e) return kDefault;
-        char* end = nullptr;
-        const long long mpx = std::strtoll(e, &end, 10);
-        if (end == e || *end != '\0' || mpx < 0) return kDefault;
-        if (mpx == 0) return 0;
-        const uint64_t u = (uint64_t)mpx;
-        return u > UINT64_MAX / 1000000ull ? UINT64_MAX : u * 1000000ull;
+        const int set = settings_start().astc_chunk_mpx;
+        if (set <= 0) return kDefault;
+        return (uint64_t)(set - 1) * 1000000ull;
     }();
     return v;
 }
@@ -3325,10 +3328,7 @@ uint64_t system_ram_bytes() {
     return v;
 }
 bool low_vram_texture_mips() {
-    static const bool disabled = [] {
-        const char* e = getenv("RX_VK_LOW_VRAM_MIPS");
-        return e && env_value_off(e);
-    }();
+    static const bool disabled = settings_start().low_vram_mips == 1;   // (low_vram_mips Off, RX_VK_LOW_VRAM_MIPS=0)
     // A driver budget, sampled once, not the card's physical capacity. The
     // preset is checked for each texture so changing it in the menu still works.
     static const bool small = [] {
@@ -4075,7 +4075,9 @@ bool upload_defer(const Texture& tex) {
     if (upload_never_put_off(tex)) return false;
 
     // Limit NPC/prop ASTC upload stalls to 12 ms per frame to protect 60 fps frame pacing (16.6 ms target)
-    static const int64_t budget_ns = (int64_t)(getenv("RX_VK_UPLOAD_BUDGET_MS") ? atof(getenv("RX_VK_UPLOAD_BUDGET_MS")) : 12.0) * 1000000;
+    // (the upload_budget_us setting, RX_VK_UPLOAD_BUDGET_MS in microseconds: 0 Auto, else n + 1; 1, no deferral)
+    static const int64_t budget_ns =
+        settings_start().upload_budget_us > 0 ? (int64_t)(settings_start().upload_budget_us - 1) * 1000 : (int64_t)12 * 1000000;
     if (!budget_ns || !upload_defer_ok || tex.uploaded || !tex.astc || tex.gpu_written) return false;
     if (frame_upload_ns.load(std::memory_order_relaxed) < budget_ns) return false;
     st_deferred.fetch_add(1, std::memory_order_relaxed), st_deferred_frame.fetch_add(1, std::memory_order_relaxed);
@@ -4161,7 +4163,9 @@ void texture_ahead_gone(const nvn_tex* t) {
 }
 void texture_ahead_frame(int64_t draws) {
     if (!ahead_on()) return;
-    static const int64_t budget_ns = (int64_t)((getenv("RX_VK_TEX_AHEAD_MS") ? atof(getenv("RX_VK_TEX_AHEAD_MS")) : 12.0) * 1e6);
+    // (the texture_ahead_us setting, RX_VK_TEX_AHEAD_MS in microseconds: 0 Auto, else n + 1)
+    static const int64_t budget_ns =
+        settings_start().texture_ahead_us > 0 ? (int64_t)(settings_start().texture_ahead_us - 1) * 1000 : (int64_t)12 * 1000000;
     ahead_allow_ns = texture_ahead::allowance_ns(draws, budget_ns);
     ahead_spent_ns = 0;
     std::lock_guard lk(ahead_mu);
@@ -5920,10 +5924,10 @@ void compact_step(uint64_t completed) {
     if (!image_compact_active()) {
         if (frame_no < compact.next_check) return;
         compact.next_check = frame_no + 120;
-        static const char* compact_env = getenv("RX_VK_COMPACT_MB");
+        static const int compact_set = settings_start().compact_min_free_mb;   // (RX_VK_COMPACT_MB; 0 Auto)
         uint64_t min_free = 512ull << 20;
-        if (compact_env) {
-            min_free = (uint64_t)std::max(1, atoi(compact_env)) << 20;
+        if (compact_set > 0) {
+            min_free = (uint64_t)compact_set << 20;
         }
         else {
             uint64_t used_vram = 0, allowed_vram = 0;
@@ -6535,22 +6539,23 @@ void texture_frame(uint64_t completed) {
     }
     uint64_t used = 0, allowed = 0, block_free = 0;
     const bool known = vram_usage(&used, &allowed, &block_free);
-    // (longshot) RX_VK_VRAM_MB=<MB> for a test, else the one rule by what the driver allows at the first look: texture_budget.h.
-    // No menu row or Quality preset sets it
+    // (longshot) the texture_budget_mb setting (RX_VK_VRAM_MB=<MB>) for a test, else the one rule by what the driver allows at
+    // the first look: texture_budget.h. No menu row or Quality preset sets it
+    const int32_t budget_mb = settings_start().texture_budget_mb;
     if (!own) {
         const bool igpu = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
         const uint64_t a = known ? allowed : 0;
-        own = getenv("RX_VK_VRAM_MB") ? (uint64_t)atoi(getenv("RX_VK_VRAM_MB")) << 20
+        own = budget_mb > 0 ? (uint64_t)budget_mb << 20
               : igpu                 ? texture_rule::integrated_bytes(a, device_vram_bytes(), astc_on_cpu())
                                      : texture_rule::dedicated_bytes(a, device_vram_bytes(), system_ram_bytes());
         if (!igpu)   // (the integrated GPUs' own line follows, with their caps by the system's RAM)
             logf("vk: texture budget: %llu MB (driver allows %llu MB, the card has %llu MB, RAM %llu MB%s)",
                  (unsigned long long)(own >> 20), (unsigned long long)(a >> 20), (unsigned long long)(device_vram_bytes() >> 20),
-                 (unsigned long long)(system_ram_bytes() >> 20), getenv("RX_VK_VRAM_MB") ? ", RX_VK_VRAM_MB" : "");
+                 (unsigned long long)(system_ram_bytes() >> 20), budget_mb > 0 ? ", texture_budget_mb" : "");
     }
     {   // (longshot) an integrated GPU's "VRAM" is the system's RAM, dynamically calculated based on system RAM
         static bool told;
-        if (!getenv("RX_VK_VRAM_MB") && dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+        if (budget_mb <= 0 && dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
             // Get system RAM
             uint64_t system_ram = 0;
 #if defined(_WIN32)

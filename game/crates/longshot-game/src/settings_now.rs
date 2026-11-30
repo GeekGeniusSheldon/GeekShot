@@ -489,11 +489,8 @@ impl DocOptions {
         let mut changed = false;
         // (a new install's Output resolution: the size the host started at, the game's 2560x1440 or the screen's where
         // smaller, kept from now on so the two never part; the start's, not a change for the restart question. Not
-        // handheld, nor with a size the run sets)
-        let handheld = host_sys::paths::switch("HOS_HANDHELD").map_or_else(
-            || AT_START.get().is_some_and(|s| s.handheld_profile != 0),
-            |t| !matches!(t.trim(), "" | "0" | "off" | "false" | "no"),
-        );
+        // handheld, nor with a size the run sets; HOS_HANDHELD sets the Handheld profile for a run)
+        let handheld = AT_START.get().is_some_and(|s| s.handheld_profile != 0);
         let chosen = self.output_chosen || self.set_by_run("output_res");
         if !chosen && !handheld && caps.boot_output_w > 0 && caps.boot_output_h > 0 {
             let (w, h) = (caps.boot_output_w, caps.boot_output_h);

@@ -16,7 +16,7 @@ rules doubts another one, the PC's comment says so and the value is today's all 
 Then the settings over the defaults (device_policy_settings: the system/developer mod's hidden settings, each a choice,
 0 Auto, 1 Off, 2 On, or a number, 0 Auto, held to its range; the two that can only turn their rule off; what follows the
 mirrors follows the setting), and the three switches still over them (device_policy_env: RX_VK_ASTC_CPU,
-RX_VK_QUEUE_PRIORITY, RX_VK_EQ_BIAS) through their one rule, on made-up environments: unset or empty is the PC's default,
+RX_VK_QUEUE_PRIORITY) through their one rule, on made-up environments: unset or empty is the PC's default,
 0, off, false and no are off, any other value on; a number that is none in its range is ignored and named in the notes.
 
 Then the rules' edges (policy_rule), the log block (six "vk: policy:" lines a PC, each under 900 characters, whatever
@@ -344,8 +344,8 @@ SW = ["astc_on_cpu", "batch_submits", "compute_builds_serial", "pcache_fetch_loc
 SETTINGS = ["buffer_mirrors", "split_ub_flush", "ub_snapshot", "batch_submits", "compute_builds_serial", "pcache_fetch_lock",
             "split_before_draw", "occlusion_copy", "acquire_ahead", "mesh_strict_fmul", "bc_copy_per_layer", "a2c_in_pipeline",
             "fsr4_tune", "position_invariant", "capture_spare_mb", "staging_keep_mb", "background_workers", "fetch_bounds",
-            "nan_bits", "gather_offset"]
-NUMBER_SETTINGS = {"capture_spare_mb", "staging_keep_mb", "background_workers"}
+            "nan_bits", "gather_offset", "equal_depth_bias"]
+NUMBER_SETTINGS = {"capture_spare_mb", "staging_keep_mb", "background_workers", "equal_depth_bias"}
 ENV_FIELDS = SW + ["import_chunk_mb", "texture_budget"]
 
 
@@ -363,7 +363,7 @@ def shown(key, value):
     if not key.islower():
         return value
     if key in NUMBER_SETTINGS:
-        return str(max(1, min(value, 16 if key == "background_workers" else 8192)))
+        return str(max(1, min(value, 16 if key == "background_workers" else 10000 if key == "equal_depth_bias" else 8192)))
     return {1: "Off", 2: "On"}.get(value, "?")
 GCN_WIN = "RX 580 2048SP (8 GB), AMD's Windows driver (GCN)"
 NVIDIA, RADV, B580, UHD, AMD_WIN, RAPHAEL, SMALL = (
@@ -444,15 +444,13 @@ ENV = [
     (UHD, {"RX_VK_ASTC_CPU": "1"}, {"astc_on_cpu": 1}, ["astc_on_cpu"], []),           # (<= 16 GB RAM: budget cap stays 2560 MB)
     (NVIDIA, {"RX_VK_ASTC_CPU": "yes"}, {"astc_on_cpu": 1}, ["astc_on_cpu"], []),
     (NVIDIA, {"RX_VK_ASTC_CPU": " OFF "}, {}, ["astc_on_cpu"], []),
-    # a number with a fraction (RX_VK_EQ_BIAS): digits and one point, 0 to 65536; anything else ignored and named
-    (NVIDIA, {"RX_VK_EQ_BIAS": "32"}, {"equal_depth_bias": "32"}, ["equal_depth_bias"], []),
-    (UHD, {"RX_VK_EQ_BIAS": "0"}, {"equal_depth_bias": "0"}, ["equal_depth_bias"], []),
-    (UHD, {"RX_VK_EQ_BIAS": "12.5"}, {"equal_depth_bias": "12.5"}, ["equal_depth_bias"], []),
-    (UHD, {"RX_VK_EQ_BIAS": "-1"}, {}, [], ["RX_VK_EQ_BIAS"]),                         # (was off, as any value under 0)
-    (UHD, {"RX_VK_EQ_BIAS": "abc"}, {}, [], ["RX_VK_EQ_BIAS"]),                        # (was off: read as 0)
-    (UHD, {"RX_VK_EQ_BIAS": "1e2"}, {}, [], ["RX_VK_EQ_BIAS"]),                        # (was 100)
-    (UHD, {"RX_VK_EQ_BIAS": "64."}, {}, [], ["RX_VK_EQ_BIAS"]),
-    (UHD, {"RX_VK_EQ_BIAS": ""}, {}, [], []),                                          # (was off)
+    # the equal depth bias (equal_depth_bias, once RX_VK_EQ_BIAS): 0 Auto, else whole units plus one (1: off, the old 0)
+    (NVIDIA, {"equal_depth_bias": 33}, {"equal_depth_bias": "32"}, ["equal_depth_bias"], []),
+    (UHD, {"equal_depth_bias": 1}, {"equal_depth_bias": "0"}, ["equal_depth_bias"], []),
+    (UHD, {"equal_depth_bias": 10000}, {"equal_depth_bias": "9999"}, ["equal_depth_bias"], []),
+    (UHD, {"equal_depth_bias": 20000}, {"equal_depth_bias": "9999"}, ["equal_depth_bias"], []),   # (held to the range)
+    (UHD, {"equal_depth_bias": 0}, {}, [], []),
+    (UHD, {"equal_depth_bias": -1}, {}, [], []),
     # the replay's queue's global priority: none asked by default without frame generation at the start (FGENV below has
     # it); the off words ask none, a level's name (any case, spaces around it not counted) asks that level, anything else
     # is ignored
@@ -1020,18 +1018,22 @@ def check_source():
         raise SystemExit("FAIL: vk_main.cpp has the float add's families again: device_policy.h's list is the one")
     if "1536ull << 20" in sources["vk_texture.cpp"]:
         raise SystemExit("FAIL: vk_texture.cpp has the integrated GPUs' RAM table again: device_policy.h's is the one")
-    # (the settings device_policy_settings reads are the check's, each a hidden setting of the developer mod; a switch
-    # device_policy_env reads is read nowhere else: one rule for what its values mean; together they set every field of Sw)
+    # (the settings device_policy_settings reads are the check's, each a hidden setting of a system mod (the developer mod or
+    # an area's settings mod: renderer-, memory-, thread-settings, ...); a switch device_policy_env reads is read nowhere
+    # else: one rule for what its values mean; together they set every field of Sw)
     header = (VK / "device_policy.h").read_text(encoding="utf-8")
     by_settings = block(header, "inline void device_policy_settings(")
     keys = re.findall(r'\bs\.([a-z0-9_]+)\b', by_settings)
     if sorted(keys) != sorted(SETTINGS):
         raise SystemExit("FAIL: device_policy_settings reads %s, the check knows %s" % (sorted(keys), sorted(SETTINGS)))
-    developer = (ROOT / "game" / "mods" / "developer" / "mod.toml").read_text(encoding="utf-8")
+    system_mods = [(ROOT / "game" / "mods" / name / "mod.toml").read_text(encoding="utf-8")
+                   for name in ("developer", "renderer-settings", "memory-settings", "thread-settings", "upscaling-settings",
+                                "host-settings")]
     for key in keys:
-        decl = developer.split('id = "%s"' % key, 1)[1].split("[[settings]]", 1)[0] if 'id = "%s"' % key in developer else ""
+        decl = next((m.split('id = "%s"' % key, 1)[1].split("[[settings]]", 1)[0] for m in system_mods
+                     if 'id = "%s"\n' % key in m), "")
         if "hidden = true" not in decl or 'abi = ["renderer"]' not in decl:
-            raise SystemExit("FAIL: %s is no hidden setting of the developer mod for the renderer" % key)
+            raise SystemExit("FAIL: %s is no hidden setting of a system mod for the renderer" % key)
     env = block(header, "template <class Get> void device_policy_env(")
     switches = sorted(set(re.findall(r'"(RX_VK_[A-Z0-9_]+)"', env)))
     if len(switches) + len(keys) != len(SW):

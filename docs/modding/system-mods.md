@@ -435,12 +435,15 @@ core's site through its manifest's `sites`, and the shared game access stays in 
 | `camera.lens` | the camera API (Field of view, TypeScript, is its `setFovScale`) | The core's engine callback there is the camera API's lens (`game_core::camera::lens`): it applies every mod's field-of-view factor, tells a mod's camera the angle and puts an override's in place. No mod has a handler there |
 | `player.lifeHit`, `player.lifeWrite` | heart protection (the Cheats mod's Debug row, input movies, the test runs' switch); the mods' last damage rules (Damage taken, TypeScript, is one) | The core's engine callbacks there are heart protection, and at `player.lifeWrite` Link's last rules (`rules.damageTaken`'s `last`). `rules.lifeHit`, the mods' damage rules at the same instruction, is the core's too. No mod has a handler there |
 
-A built-in mod's settings are any mod's ([settings](settings.md)): `store` (`"options"`: kept in the player's `settings.toml`
+A built-in mod may declare as many settings as it has (a player's mod at most 64). A built-in mod's settings are any mod's ([settings](settings.md)): `store` (`"options"`: kept in the player's `settings.toml`
 under its id, which never changes; `"run"`: never kept), `place`, `presetExempt`, `shownIf`, `lockedBy`, `defaultText` and `hints`
 are fields every mod's setting may have, and a script mod's and a Rust mod's are read and kept by the same code. What a
 built-in mod's alone may have is a `"button"`, `hidden = true` (no row anywhere, neither in the Insert menu nor on the
 mod's page: a value the game keeps for itself, such as Auto (this PC)'s fingerprint, or a developer's choice that was
 an environment switch; kept, listed by `longshot --list-settings` and set for a run with `LONGSHOT_SET` like any other),
+`switch = "RX_VK_..."` (the environment switch that sets it for a run, as `LONGSHOT_SET` would: read from the game's process
+environment, which the builder makes with `longshot_env.txt` resolved, by `longshot-game` `run_set.rs` `switches`; with
+`switchValues`, a choice's switch value per option, `switchScale`, a slider's multiplier, and `switchAdd`, added to it; [switches](../dev/reference/switches.md#switches-that-set-a-setting)),
 and, until input movies name settings by key, a `legacyId` (its old option number).
 
 **The registry.** `longshot-game`'s `build.rs` walks `game/mods/*/` and makes the registry of the native mods

@@ -42,6 +42,13 @@ def main():
 #include "gpu/vk/import_hold.h"
 #include "gpu/vk/import_reach.h"
 using mkwvk::ImportHolds;   // (pool_lookup's held log names its kGapMs)
+// (import_chunk_mb as the game sets it from RX_VK_IMPORT_CHUNK_MB: the MB plus one; import_span_mb Auto)
+struct { int import_chunk_mb=0, import_span_mb=0; } fixture_settings;
+static const auto& settings_start() {
+    const char* e=std::getenv("RX_VK_IMPORT_CHUNK_MB");
+    fixture_settings.import_chunk_mb=e?std::atoi(e)+1:0;
+    return fixture_settings;
+}
 #define CHECK(x) do { if(!(x)){std::fprintf(stderr,"FAIL:%d %s\\n",__LINE__,#x);std::exit(1);} }while(0)
 struct Pool { uint64_t lo=0,hi=0,range_lo=0,range_hi=0,address=0; bool prefetched=false,gpu_only=false,gpu_written=false; uint8_t trims=0; uint64_t trim_epoch=0; };
 struct GuestPool { uint64_t lo,hi; };

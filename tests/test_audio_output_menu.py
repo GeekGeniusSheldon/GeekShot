@@ -9,7 +9,6 @@ a_restart_is_asked_for_what_the_renderer_asked_it_for checks it).
 python -I -B tests/test_audio_output_menu.py [--cxx clang++]
 """
 import argparse
-import os
 from pathlib import Path
 import sys
 
@@ -72,23 +71,19 @@ int main(int argc, char **argv) {
 }
 """
 
-# (saved audio_output or "-" for no longshot_options.ini, HOS_AUDIO_CHANNELS or None, the default output's channels,
+# (saved audio_output or "-" for no longshot_options.ini, the default output's channels,
 #  the speakers the game is told, whether the device was asked, what the log says)
 CASES = (
-    ("-", None, 6, 6, 1, "the selected/default output has 6 channels"),
-    ("-", None, 2, 2, 1, "the selected/default output has 2 channels"),
-    ("0", None, 8, 6, 1, "the selected/default output has 8 channels"),
-    ("0", None, 2, 2, 1, "the selected/default output has 2 channels"),
-    ("1", None, 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),
-    ("2", None, 2, 6, 0, "5.1 for the game (the Insert menu's Speaker layout)"),
-    ("3", None, 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),
-    ("4", None, 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),   # clamped to Mono
-    ("3", "6", 2, 6, 0, "5.1 for the game (HOS_AUDIO_CHANNELS)"),
-    ("missing", None, 6, 6, 1, "the selected/default output has 6 channels"),
-    ("-1", None, 6, 6, 1, "the selected/default output has 6 channels"),
-    ("2", "2", 6, 2, 0, "stereo for the game (HOS_AUDIO_CHANNELS)"),
-    ("1", "6", 2, 6, 0, "5.1 for the game (HOS_AUDIO_CHANNELS)"),
-    ("-", "6", 2, 6, 0, "5.1 for the game (HOS_AUDIO_CHANNELS)"),
+    ("-", 6, 6, 1, "the selected/default output has 6 channels"),
+    ("-", 2, 2, 1, "the selected/default output has 2 channels"),
+    ("0", 8, 6, 1, "the selected/default output has 8 channels"),
+    ("0", 2, 2, 1, "the selected/default output has 2 channels"),
+    ("1", 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),
+    ("2", 2, 6, 0, "5.1 for the game (the Insert menu's Speaker layout)"),
+    ("3", 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),
+    ("4", 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),   # clamped to Mono
+    ("missing", 6, 6, 1, "the selected/default output has 6 channels"),
+    ("-1", 6, 6, 1, "the selected/default output has 6 channels"),
 )
 
 
@@ -108,6 +103,9 @@ def main():
     assert row and row["place"]["tab"] == "audio" and row.get("options") == ["Auto", "Stereo", "5.1", "Mono"], row
     assert row.get("restart") is True and row.get("presetExempt") is True and row.get("store") == "options", row
     name = row["id"]
+    # (HOS_AUDIO_CHANNELS=2 or 6 sets this setting for a run, Stereo or 5.1: the host reads only the setting)
+    assert row.get("switch") == "HOS_AUDIO_CHANNELS" and row.get("switchValues") == ["", "2", "6", ""], row
+    assert "HOS_AUDIO_CHANNELS\")" not in audio, "the host reads HOS_AUDIO_CHANNELS itself again"
     now = (ROOT / "game/crates/longshot-game/src/settings_now.rs").read_text(encoding="utf-8")
     assert 'if key == "audio_output" && v == 3 { 1 } else { v }' in now, "Mono no longer restarts as Stereo"
     host = between(audio, "/* (longshot) The Insert menu's Audio output", "/* The device's format,")
@@ -116,17 +114,13 @@ def main():
         source, exe = work / "fixture.cpp", work / "fixture.exe"
         source.write_text(FIXTURE.replace("HOST", host), encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT), str(source), "-o", str(exe)], check=True)
-        for saved, env_channels, device, want, asked, log in CASES:
+        for saved, device, want, asked, log in CASES:
             ini = work / "longshot_options.ini"
             if ini.exists():
                 ini.unlink()
-            env = os.environ.copy()
-            env.pop("HOS_AUDIO_CHANNELS", None)
-            if env_channels is not None:
-                env["HOS_AUDIO_CHANNELS"] = env_channels
-            subprocess.run([str(exe), name, saved, str(device), str(want), str(asked), log], cwd=work, env=env, check=True)
+            subprocess.run([str(exe), name, saved, str(device), str(want), str(asked), log], cwd=work, check=True)
     print("PASS: Speaker layout: Auto follows the device, Stereo/Mono use two speakers, 5.1 uses six, HOS_AUDIO_CHANNELS "
-          "over them")
+          "sets the row")
 
 
 if __name__ == "__main__":

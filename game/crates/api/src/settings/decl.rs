@@ -271,6 +271,70 @@ pub struct NativeUse {
     /// fingerprint, the memory budget) or a developer's choice that was an environment switch. Kept, listed
     /// (`--list-settings`) and set for a run (`LONGSHOT_SET`, `--set`) like any other; never in the menu or a mod's page.
     pub hidden: bool,
+    /// The environment switch that sets it for a run (`"switch"`: `RX_VK_...`, `HOS_...`, in the game's process
+    /// environment, which the builder makes with `longshot_env.txt` resolved), as `LONGSHOT_SET` would ([`switch_value`]); `gpu/vk/switches.def`'s `SETTING` row names it.
+    pub switch: Option<String>,
+    /// A choice's switch value per option (`"switchValues"`, `""` for an option no value gives): with none, a choice
+    /// of Auto, Off, On takes a switch's off (`0`, `off`, `false`, `no`) as Off and any other value as On, and any
+    /// other choice its option's index.
+    pub switch_values: Vec<String>,
+    /// Added to a slider's switch value (`"switchAdd"`): 1 where the setting's 0 is Auto and the switch's 0 a value.
+    pub switch_add: i64,
+    /// A slider's switch value multiplied by this before `switch_add` (`"switchScale"`, 1 unless given): a switch in
+    /// milliseconds for a setting in microseconds (1000), a fraction for a percent (100), a negative one (-100).
+    pub switch_scale: Option<i64>,
+}
+
+/// A switch's off value (`0`, `off`, `false`, `no`, or empty).
+#[must_use]
+pub fn switch_off(text: &str) -> bool {
+    matches!(text.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false" | "no")
+}
+
+/// The value, as an options-file line writes it, that environment switch text `text` gives setting `d`
+/// ([`NativeUse::switch`]); `Err` says why it gives none.
+pub fn switch_value(d: &SettingDecl, text: &str) -> Result<String, String> {
+    let t = text.trim();
+    let n = &d.native;
+    match &d.kind {
+        SettingKind::Toggle => Ok(if switch_off(t) { "0" } else { "1" }.to_owned()),
+        SettingKind::Choice { choices, .. } => {
+            let index = if !n.switch_values.is_empty() {
+                n.switch_values.iter().position(|v| !v.is_empty() && v.eq_ignore_ascii_case(t))
+            } else if choices.len() == 3 && choices[0] == "Auto" && choices[1] == "Off" && choices[2] == "On" {
+                Some(if switch_off(t) { 1 } else { 2 })
+            } else {
+                t.parse::<usize>().ok().filter(|i| *i < choices.len())
+            };
+            let i = index.ok_or_else(|| format!("\"{t}\" is none of its values"))?;
+            Ok(n.saved(i64::try_from(i).unwrap_or(0)).to_string())
+        }
+        SettingKind::Slider { lo, hi, .. } => {
+            let scale = n.switch_scale.unwrap_or(1);
+            let x = t.parse::<f64>().map_err(|_| format!("\"{t}\" is no number"))?;
+            #[allow(clippy::cast_precision_loss)]
+            let scaled = x * scale as f64;
+            if !scaled.is_finite() || (scaled - scaled.round()).abs() > 1e-6 || scaled.abs() > 1e15 {
+                return Err(format!("\"{t}\" is not a whole number of its unit (x{scale})"));
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let v = (scaled.round() as i64).saturating_add(n.switch_add);
+            if v < *lo || v > *hi {
+                return Err(format!("{v} is outside {lo} to {hi}"));
+            }
+            Ok(v.to_string())
+        }
+        SettingKind::Number { lo, hi, .. } => {
+            let v = t.parse::<f64>().map_err(|_| format!("\"{t}\" is no number"))?;
+            if !(v >= *lo && v <= *hi) {
+                return Err(format!("{v} is outside {lo} to {hi}"));
+            }
+            Ok(v.to_string())
+        }
+        SettingKind::Text { max } if t.len() <= *max => Ok(t.to_owned()),
+        SettingKind::Text { max } => Err(format!("longer than {max} bytes")),
+        _ => Err("a switch sets a toggle, a choice, a slider, a number or a text".into()),
+    }
 }
 
 impl NativeUse {

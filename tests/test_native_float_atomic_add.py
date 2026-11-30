@@ -200,7 +200,7 @@ def check_source():
     for piece, why in (
         ("if (fadd_wanted) optional(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME, atomic_float);",
          "VK_EXT_shader_atomic_float is not asked for, or is asked for where the native add is not wanted"),
-        ('getenv("RX_VK_NATIVE_FADD")', "RX_VK_NATIVE_FADD is not read"),
+        ("setting_choice(settings_start().native_float_add)", "the native_float_add setting (RX_VK_NATIVE_FADD) is not read"),
         ("const bool fadd_wanted = native_fadd_wanted(fadd_env, fadd_driver.driverID, dev.props.deviceID, dev.props.driverVersion, fadd_windows);",
          "the native add is not decided by native_fadd_wanted from the switch, the driver, the GPU and its driver's version"),
         # (the driver is asked once, at the function's start, for the mesh mode too: the order is checked below)

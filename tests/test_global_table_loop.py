@@ -37,7 +37,7 @@ def switch(cxx):
     if not call:
         raise SystemExit("coopmat_init does not set global_table_loop from table_loop_wanted")
     args = " ".join(call.group(1).split())
-    for needed in ("dev.driver_id", "shaderStorageBufferArrayDynamicIndexing", '"RX_VK_GM_LOOP"'):
+    for needed in ("dev.driver_id", "shaderStorageBufferArrayDynamicIndexing", 'settings_start().global_table_loop'):
         if needed not in args:
             raise SystemExit(f"table_loop_wanted is not given {needed}")
     mesa, windows = "VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA", "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS"

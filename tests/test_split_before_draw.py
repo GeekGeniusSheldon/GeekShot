@@ -75,9 +75,9 @@ def main():
     if replay.count("rec_parts = 0, part_work = 0, part_end_wanted = false;") != 2:
         raise SystemExit("a submission's start no longer takes back the part's end asked for in the one before")
 
-    developer = (ROOT / "game/mods/developer/mod.toml").read_text(encoding="utf-8")
-    decl = developer.split('id = "split_before_draw"', 1)[-1].split("[[settings]]", 1)[0]
-    need("game/mods/developer/mod.toml: split_before_draw", decl,
+    renderer_settings = (ROOT / "game/mods/renderer-settings/mod.toml").read_text(encoding="utf-8")
+    decl = renderer_settings.split('id = "split_before_draw"', 1)[-1].split("[[settings]]", 1)[0]
+    need("game/mods/renderer-settings/mod.toml: split_before_draw", decl,
          ["ends only right before a plain draw (On), or after its 120th draw or dispatch (Off)", "hidden = true"])
     print("ok: a part ends right before a plain draw (split_before_draw), never before a mesh draw or a dispatch")
 

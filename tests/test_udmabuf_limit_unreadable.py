@@ -64,7 +64,7 @@ def main():
     src = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
     start = src.index('const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);')
     begin = src.index("if (u >= 0) {", start)
-    code = src[begin:src.index("if (!usable && !e)", begin)]
+    code = src[begin:src.index("if (!usable && !asked)", begin)]
     with tempfile.TemporaryDirectory(prefix="udmabuf-limit-") as tmp:
         c, exe = Path(tmp) / "fixture.c", Path(tmp) / "fixture"
         c.write_text(FIXTURE.replace("@@CODE@@", code), encoding="utf-8")

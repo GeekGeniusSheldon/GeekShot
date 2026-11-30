@@ -15,8 +15,7 @@
    frame, as the console's renderer does them (see "parameter updates").
    HOS_AUDIO_DUMP=<file.wav>: also write what is played (checking without speakers); HOS_AUDIO=0: silence;
    HOS_AUDIO_DEVICE=<n>: that waveOut device first; HOS_AUDIO_MUTE=1: the device fed at volume 0 (test runs);
-   HOS_AUDIO_CHANNELS=2 or 6: stereo or 5.1 whatever the default output has and the Insert menu's Audio output say
-   (see au_speakers). */
+   HOS_AUDIO_CHANNELS=2 or 6: the Speaker layout (system/audio:audio_output) Stereo or 5.1 for a run (see au_speakers). */
 #include "hos.h"
 #include "../gpu/vk/vk_api.h"
 #include "background_pause.h"   /* (Pause in background: the mixer holds with the game) */
@@ -965,7 +964,7 @@ static int au_menu_output(void) {
     const int v = HOS_SETTING_START(audio_output, 0);   /* (the start's: a change takes a restart) */
     return v < 1 ? 0 : v > 3 ? 3 : v;
 }
-/* The speakers the game mixes for: the Insert menu's Audio output, Stereo/Mono 2 or 5.1 6, HOS_AUDIO_CHANNELS=2 or 6 over it;
+/* The speakers the game mixes for: the Insert menu's Audio output, Stereo/Mono 2 or 5.1 6 (HOS_AUDIO_CHANNELS=2 or 6 sets it for a run);
    Auto: 6 when the default output has 5.1 or more speakers (au_layout_channels), else 2. The game asks once, at its start
    (GetActiveAudioDeviceChannelCountForOutput), and pans for that many, so a change takes a restart. Told 2 (always,
    before), it put nothing behind the player, and a 5.1 system played the whole game from the front speakers (issue
@@ -975,13 +974,9 @@ static int au_speakers(void) {
     if (!known) {
         au_lock();   /* (the game's thread and the mixer's ask at about the same time: one of them looks) */
         if (!known) {
-            const char *want = getenv("HOS_AUDIO_CHANNELS");
-            const int menu = want && *want ? 0 : au_menu_output();
+            const int menu = au_menu_output();
             int n;
-            if (want && *want) {
-                n = atoi(want) >= 6 ? 6 : 2;
-                hos_log("audio: %s for the game (HOS_AUDIO_CHANNELS)", n == 6 ? "5.1" : "stereo");
-            } else if (menu) {
+            if (menu) {
                 n = menu == 2 ? 6 : 2;
                 hos_log("audio: %s for the game (the Insert menu's Speaker layout)", n == 6 ? "5.1" : "stereo");
             } else {

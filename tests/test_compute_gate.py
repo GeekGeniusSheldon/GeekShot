@@ -129,7 +129,7 @@ def check_source():
         if needle not in cgroup:
             raise SystemExit("cgroup_available_mb does not read " + needle)
     gate = function(draw, "compute_gate::Gate& compute_compiles() {")
-    for needle, why in (('getenv("RX_VK_COMPUTE_AT_ONCE")', "the switch is gone"),
+    for needle, why in (('settings_start().compute_compiles_at_once', "the setting (RX_VK_COMPUTE_AT_ONCE) is gone"),
                         ("gate.set(n, false);", "an asked limit also looks at the memory"),
                         ("} else if (dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {",
                          "the gate's default is no longer Mesa's Intel driver's, where it was measured"),

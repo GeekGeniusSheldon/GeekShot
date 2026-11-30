@@ -724,8 +724,8 @@ def switch(cxx, folder):
     fn = block(coopmat, "bool software_unroll_wanted(")
     choose = block(coopmat, "void choose_software_form(")
     if ('software_unroll_wanted(dev.driver_id, is_rdna4(dev.props.vendorID, dev.props.deviceID, dev.props.deviceName), env)' not in choose
-            or 'std::getenv("RX_VK_MMA_UNROLL")' not in choose):
-        raise SystemExit("choose_software_form does not ask software_unroll_wanted with is_rdna4 and RX_VK_MMA_UNROLL")
+            or "setting_choice(settings_start().mma_unroll)" not in choose):
+        raise SystemExit("choose_software_form does not ask software_unroll_wanted with is_rdna4 and the mma_unroll setting")
     order = [choose.index(x) for x in ("software_form_words(SoftwareMmaForm::Loop", "software_words_compare(words, loop)",
                                          "if (r.ran() && (r.differ == 0 || within_rounding))",
                                          "mma_software_form = (uint32_t)form", "choose_staged_b(form, quad, words)")]

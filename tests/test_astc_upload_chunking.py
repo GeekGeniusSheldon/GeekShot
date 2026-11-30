@@ -379,6 +379,17 @@ static void vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer, VkImage dst, i
 
 bool replay_flush_upload(VkCommandBuffer& cur);
 
+// (the settings as the game sets them from their switches: astc_chunk_mpx is RX_VK_ASTC_CHUNK_MPX plus one where it is a
+// whole number from 0 to 4096, else Auto (a value the setting refuses); bc_layers its Auto)
+struct { int astc_chunk_mpx = 0, bc_layers = 0; } fixture_settings;
+static const auto& settings_start() {
+    const char* e = std::getenv("RX_VK_ASTC_CHUNK_MPX");
+    char* end = nullptr;
+    const long v = e && *e ? std::strtol(e, &end, 10) : -1;
+    fixture_settings.astc_chunk_mpx = e && *e && !*end && v >= 0 && v <= 4096 ? (int)v + 1 : 0;
+    return fixture_settings;
+}
+
 /* UPLOAD_STATE */
 /* HOOKS */
 /* PRODUCTION */

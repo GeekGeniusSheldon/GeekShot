@@ -33,6 +33,7 @@
 #include "vk_programs.h"
 #include "descriptor_array_census.h"
 #include "menu/settings_apply.h"   // (settings_start: the load workers' settings)
+#include "setting_text.h"          // (program_load as RX_VK_LOAD's text, for load_default::choose)
 
 namespace mkwvk {
 
@@ -384,14 +385,16 @@ void programs_load_decide(bool native_mesh) {
     const load_default::Marker kind = load_default::marker_kind(load_fallback_path());
     const uint32_t ram_mb = ram_total_mb();
     const bool marker = load_default::marker_counts(kind, ram_mb);
-    if (kind != load_default::Marker::kNone && !marker && !getenv("RX_VK_LOAD"))
+    // (the program_load setting, RX_VK_LOAD, as the switch's text: Auto none, Create "create", Start "start")
+    const char* asked = setting_word(settings_start().program_load, {nullptr, "create", "start"});
+    if (kind != load_default::Marker::kNone && !marker && !asked)
         logf("vk: longshot_load_start.txt (listed pipelines in no cache) not followed: %u MB of RAM, %u MB or less: every "
-             "listed program before the title would not fit (RX_VK_LOAD=start: before the title all the same)", ram_mb,
+             "listed program before the title would not fit (program_load Start: before the title all the same)", ram_mb,
              load_default::kStartRamMb);
-    const load_default::Choice c = load_default::choose(getenv("RX_VK_LOAD"), native_mesh, marker,
+    const load_default::Choice c = load_default::choose(asked, native_mesh, marker,
                                                         env_on("RX_VK_PROGRAM_CACHE_ZSTD"), precompile_wanted());
     load_mode.store(c.create ? 1 : 0, std::memory_order_release);
-    logf("vk: programs are loaded %s: %s (RX_VK_LOAD=create or start says which)",
+    logf("vk: programs are loaded %s: %s (program_load, RX_VK_LOAD=create or start, says which)",
          c.create ? "when the game makes them (create)" : "before the title (start)", c.why);
 }
 bool programs_load_at_create() { return load_mode.load(std::memory_order_acquire) == 1; }

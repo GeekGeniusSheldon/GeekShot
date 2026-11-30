@@ -47,7 +47,7 @@ def switch(cxx):
     if not call:
         raise SystemExit("coopmat_init does not set mesh_fallback_global_attributes from mesh_pages_wanted")
     args = " ".join(call.group(1).split())
-    for needed in ("dev.driver_id", '"RX_VK_MESH_GLOBAL_ATTRS"'):
+    for needed in ("dev.driver_id", 'settings_start().mesh_global_attrs'):
         if needed not in args:
             raise SystemExit(f"mesh_pages_wanted is not given {needed} for mesh_fallback_global_attributes")
     mesa, windows = "VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA", "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS"
