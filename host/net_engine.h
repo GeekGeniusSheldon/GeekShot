@@ -14,8 +14,8 @@
        game asks for a channel of its own (the builder's `net_channel`, game/game.h game_builder_net_channel) and the
        builder serves these messages on it, each grant held to what the mod's own manifest declares, which the builder
        reads itself: a grant wider than that, or for an id no manifest has, grants nothing;
-     - otherwise (a run with no builder's channel), on a thread of the game process (bnet_link_open's in-process engine),
-       over the same messages.
+     - otherwise (HOS_SANDBOX=0: a game the builder did not confine), on a thread of the game process (bnet_link_open's
+       in-process engine), over the same messages.
    docs/dev/reference/net-engine.md#what-runs-where.
 
    Plain C; every function is safe to call from the game's main thread at any time and never blocks on the network. */

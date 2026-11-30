@@ -84,12 +84,10 @@ def source(tour, a):
     for field in ('l.put_str(",\\"event\\":");', 'l.put_str(",\\"loading\\":");', 'l.put_str(",\\"age\\":");'):
         if field not in tap:
             fail("the state tap's sample no longer has %s, which status's game passes on" % field)
-    # (the presses: HOS_INPUT_SCRIPT's units, which scripts/longshot_bridge.py turns into the bridge's frame steps, as
-    # host/control.c's own script reading would)
-    ctl_py = text("scripts/longshot_bridge.py")
-    if 'strcmp(units, "hos")' not in ctl_c or 'args["steps"] = hos_steps(args.pop("script"))' not in ctl_py or \
-            'const JNode *list = j_get(d, req, "steps");' not in ctl_c:
-        fail("host/control.c's sequence or scripts/longshot_bridge.py no longer takes HOS_INPUT_SCRIPT's units (the tour's presses)")
+    # (the presses: HOS_INPUT_SCRIPT's units, which host/control.c's sequence reads itself, the client sending them as
+    # they are)
+    if 'strcmp(units, "hos")' not in ctl_c or 'const JNode *list = j_get(d, req, "steps");' not in ctl_c:
+        fail("host/control.c's sequence no longer takes HOS_INPUT_SCRIPT's units or steps (the tour's presses)")
     if '"refused"' not in ctl_c or '"cancelled"' not in ctl_c:
         fail("host/control.c no longer replies refused or cancelled")
     # the refusals asking again cannot change are named in the game's words
@@ -541,7 +539,7 @@ class FakeGame:
                 if req.get("buttons") == "A" and self.frame >= self.title_at:
                     self.a_presses += 1
                 r.update(queued=1, frames=req.get("frames", 8))
-            elif cmd == "sequence":   # (steps in frames, as scripts/longshot_bridge.py sends HOS units; or a script in them)
+            elif cmd == "sequence":   # (steps in frames, or a script in HOS units, as the tour sends it)
                 if isinstance(req.get("steps"), list) and req["steps"]:
                     self.inputs.append(req["steps"])
                     span = max(s["at"] + s["frames"] for s in req["steps"])
@@ -658,7 +656,7 @@ def bridge_driving(tour, a, states, rec):
         # the presses go as HOS_INPUT_SCRIPT's units, the reply once they are over
         before = fake.frame
         g.press(route.LOOK)
-        if fake.inputs[-1] not in (route.LOOK, bridge.hos_steps(route.LOOK)) or fake.frame - before < int((route.LOOK_SPAN - 0.2) * 60):
+        if fake.inputs[-1] != route.LOOK or fake.frame - before < int((route.LOOK_SPAN - 0.2) * 60):
             fail("the look around is not one sequence over its span")
         # the items: the Debug tab's actions in the live file, one a line
         before = fake.frame

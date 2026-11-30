@@ -37,7 +37,7 @@ int rx_start(void *hwnd);
 void rx_resize(int width, int height);
 void rx_close_asked(void);
 void hos_sdl_pads_pump(void);   /* host/pad_sdl.c: controllers, on this thread, as SDL's queue wants */
-void hos_relaunch_ask(void);        /* (host/hos_relaunch.c: the Insert menu's Restart now) */
+void hos_restart_ask(void);        /* (host/hos_close.c: the Insert menu's Restart now) */
 void hos_window_closed_exit(void);
 int hos_text_focus(void);           /* (host/rx_backend.c: the Insert menu's text fields, MkwVkHost.take_text) */
 void hos_text_put(uint32_t c);
@@ -541,7 +541,7 @@ void hos_display_start(void) {
    (WM_APP + 9, WM_CLOSE) still end the run as a window's do, so a scripted run can press them */
 void hos_display_wait_windowless(HANDLE game) {
     while (WaitForSingleObject(game, 50) != WAIT_OBJECT_0) {
-        if (__atomic_load_n(&restart_asked, __ATOMIC_ACQUIRE)) hos_relaunch_ask();
+        if (__atomic_load_n(&restart_asked, __ATOMIC_ACQUIRE)) hos_restart_ask();
         if (__atomic_load_n(&restart_asked, __ATOMIC_ACQUIRE) || __atomic_load_n(&close_asked, __ATOMIC_ACQUIRE)) {
             rx_close_asked();
             hos_window_closed_exit();
@@ -742,7 +742,7 @@ void hos_display_loop(void) {
         const int menu = __atomic_exchange_n(&menu_asked, -1, __ATOMIC_ACQ_REL);
         if (menu >= 0) menu_mouse(menu);
         if (__atomic_load_n(&restart_asked, __ATOMIC_ACQUIRE)) {
-            hos_relaunch_ask();
+            hos_restart_ask();
             rx_close_asked();
             hos_window_closed_exit();
         }

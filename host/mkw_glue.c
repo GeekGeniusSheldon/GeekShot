@@ -279,14 +279,14 @@ static uint64_t peek_guest(uint64_t a) {
     return G64(a);
 }
 
-/* The independent record is complete before the legacy logger/loader/CRT calls.
-   Those CRASH lines remain unchanged and are still useful when they can run. */
+/* The builder's record first (host/hos_crash_record.h: the numbers into its block, then the builder reads them), before the
+   CRASH lines below: those are the log's, still useful when they can run. */
 static void record_exception(EXCEPTION_POINTERS *info) {
     Ctx *c = hos_ctx();
     HosThread *thread = hos_self();
     const EXCEPTION_RECORD *rec = info->ExceptionRecord;
     HosCrashContext context = {0};
-    context.reason = "unhandled exception";
+    context.reason = HOS_CRASH_REASON_EXCEPTION;
     context.thread = thread ? hos_thread_name(thread) : "host";
     context.code = rec->ExceptionCode;
     context.pc = (uintptr_t)info->ContextRecord->Rip;
@@ -297,21 +297,18 @@ static void record_exception(EXCEPTION_POINTERS *info) {
     context.guest_size = HOS_GUEST_SPACE;
     context.guest_registers = c ? c->x : NULL;
 #ifdef _WIN32
+    context.native_exception = rec;
     context.native_context = info->ContextRecord;
     context.exception_filter = 1;
 #else
     context.signal_number = (int)rec->ExceptionInformation[13];
     context.signal_code = (int)(intptr_t)rec->ExceptionInformation[14];
-    if (context.signal_number) context.reason = "fatal signal";
+    if (context.signal_number) context.reason = HOS_CRASH_REASON_SIGNAL;
 #endif
-    if (hos_crash_record_write(&context)) {
-#ifdef _WIN32
-        hos_crash_record_dump(info);
-#endif
-    }
+    hos_crash_record_write(&context);
 }
 
-void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason) {
+void hos_crash_record_fatal(const uint64_t *guest_registers, int reason) {
     HosThread *thread = hos_self();
     HosCrashContext context = {0};
     context.reason = reason;
@@ -322,6 +319,10 @@ void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason)
 #ifdef _WIN32
     CONTEXT native;
     RtlCaptureContext(&native);
+    EXCEPTION_RECORD none = {0};
+    none.ExceptionCode = 0xE0000001;   /* (no exception: a fatal error the game itself raised; the minidump is not asked) */
+    none.ExceptionAddress = (void *)(uintptr_t)native.Rip;
+    context.native_exception = &none;
     context.native_context = &native;
     context.pc = (uintptr_t)native.Rip;
     context.sp = (uintptr_t)native.Rsp;
@@ -333,25 +334,6 @@ void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason)
 #endif
     hos_crash_record_write(&context);
 }
-
-/* hos_game_path_a also understands the installed bin/ layout. */
-static void crash_record_prepare(const char *log_path, int recover_only) {
-    char path[4096];
-    DWORD n = hos_game_path_a(path, sizeof path);
-    if (!n || n >= sizeof path) return;
-    while (n && path[n - 1] != '/' && path[n - 1] != '\\') --n;
-    if (!n) return;
-    path[n] = 0;
-    const char *hos_version(void);
-    if (hos_organized_build()) {
-        if (n + sizeof "diagnostics" > sizeof path) return;
-        memcpy(path+n, "diagnostics", sizeof "diagnostics");
-    }
-    if (recover_only) hos_crash_record_recover(path);
-    else hos_crash_record_start(path, hos_version(), log_path);
-}
-void hos_crash_record_recover_previous(void) { crash_record_prepare(NULL, 1); }
-void hos_crash_record_prepare(const char *log_path) { crash_record_prepare(log_path, 0); }
 
 #ifdef _WIN32
 /* (longshot) The x64 stack walks below (the crash report's, HOS_SAMPLE's and HOS_SAMPLE_ALL's) go one frame at a time

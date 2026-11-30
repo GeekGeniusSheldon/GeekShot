@@ -205,14 +205,14 @@ def main():
         ("host/nn_hid.c", "int " + "o" "ot_planted(void);\n", "a name after the title"),
         ("gpu/vk/menu/audio.cpp", '#include "../../game/phases.h"\n', "a game header through the renderer's -I gpu/vk"),
         ("game/crates/script/shim/qjs_shim.c", "#include <control.h>\n", "a host header through -I host, with <...>"),
-        ("game/crates/script/shim/qjs_shim.c", "void hos_relaunch_ask(void);\n",
+        ("game/crates/script/shim/qjs_shim.c", "void hos_restart_ask(void);\n",
          "a host symbol host/game_host.h does not give"),
         ("host/mark_bitmap.c", "uint8_t a64_gpu_pages[A64_DIRTY_PAGES / 8];\n", "the GPU page bitmap defined by the host"),
         ("host/game_call.c", "_Thread_local uint64_t hos_site_callee;\n", "the replace sites' callee defined by the host"),
     )
     given = "".join(comments_out(read(h)) for h in ("host/game_host.h", "host/hos.h", "host/romfs.h"))
-    if re.search(r"\bhos_relaunch_ask\b", given):
-        raise SystemExit("FAIL: the planted side door, hos_relaunch_ask, is given by host/game_host.h now: plant another")
+    if re.search(r"\bhos_restart_ask\b", given):
+        raise SystemExit("FAIL: the planted side door, hos_restart_ask, is given by host/game_host.h now: plant another")
     for at, line, what in planted:
         def read_planted(rel, at=at, line=line):
             return line + read(rel) if rel == at else read(rel)

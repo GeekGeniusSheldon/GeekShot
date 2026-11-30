@@ -25,7 +25,7 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
-#define MKWVK_API_VERSION 84   /* (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
+#define MKWVK_API_VERSION 85   /* (85, builder_bug_report last on MkwVkHost: the Bug report is the builder's) (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
                                   settings, options lines, Debug actions and post-process passes in its place; 50: the Mods
                                   tab's snapshot; 51: the sandbox broker's members; 52: the mods' UI, ui_snapshot and ui_post,
                                   after the mods_* and cheat_* members; 53: GameSettingRow's default_value; 54: texture packs,
@@ -317,10 +317,10 @@ typedef struct MkwVkHost {
     const char *(*nfc_name)(int index);
     int (*nfc_tap)(int index);
     int (*nfc_state)(void);
-    /* (version 33) a tag on the Switch 2 Pro Controller's reader copied into that folder (host/nn_nfp.c, host/pad_switch2.c):
+    /* (version 33) a tag on the Switch 2 Pro Controller's reader copied into that folder (host/nn_nfp.c, build_core::switch2):
        start 1 begins a scan; returns 0 none, 1 looking for a tag, 2 saved (nfc_scan_name: its file's name), 3 no tag in ten
        seconds, 4 the tag is not a figure's, 5 no such controller over USB, 6 it could not be read or written,
-       7 controller scanning is unavailable in the sandbox */
+       7 unavailable: the builder serves no pads, and the controller is the builder's */
     int (*nfc_scan)(int start);
     const char *(*nfc_scan_name)(void);
     /* (version 34, longshot): the A/B within one run (host/hos_ab.c, HOS_AB), for the frame trace's ab_side column: the side
@@ -451,6 +451,11 @@ typedef struct MkwVkHost {
        hos_game_language: HOS_LANGUAGE, the settings' Game language, a mod's game language's base, language.txt, else
        "en-US"), once the game chose it, NULL before: the renderer reads no settings line for it. Any thread */
     const char *(*game_language)(void);
+    /* (version 85, longshot) the builder's bug_report (game/game.h game_builder_bug_report): the Insert menu's Bug report
+       written and its folder opened by the builder from version, gpu, the options changed and the picture (size bytes of a
+       PNG, 0 none): 1 written, the folder in dir (cap bytes); 0 not, why in dir; -1 no builder. Any thread but a frame's */
+    int (*builder_bug_report)(const char *version, const char *gpu, const char *options, const void *picture, size_t size,
+                              char *dir, size_t cap);
 } MkwVkHost;
 
 /* One completed temporal-upscale sample; all zero while inactive. */

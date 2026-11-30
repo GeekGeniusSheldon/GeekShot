@@ -11,10 +11,11 @@ the one chosen in the game's menu.
 - gpu/vk/vk_menu_i18n.cpp (the Insert menu's Game language): the language the game started in by the same rule, the
   settings' value in the game's snapshot as the run started (settings_start()); a choice (set_game_language, the game's setting taken
   from its snapshot: gpu/vk/menu/language.cpp) is the row's, and language.txt is left as the build wrote it;
-- host/options_path.c: a profile's older settings file that holds only game_language= (a build's or the launcher's, written
-  before the game ever started with that profile) is not yet the player's settings: the game folder's file from before is
-  still copied in once, and the choice is kept in it; a read of the game folder's file that fails part way writes nothing
-  (copy_adding). No language.txt is written at the start.
+- a profile's older settings file that holds only game_language= (a build's or the launcher's, written before the game
+  ever started with that profile) is not yet the player's settings: the game folder's file from before is still copied in
+  once, and the choice is kept in it. The builder does that copy before the start (build_core::settings_folder::carry,
+  its Rust test a_game_folder_s_old_settings_are_carried_into_a_profile_once); host/options_path.c copies nothing, checked
+  here. No language.txt is written at the start.
 
 Cut out of the real sources (tests/srccut.py) and compiled with stand-ins. No game: authored placeholder files only.
 
@@ -190,51 +191,6 @@ int main(int argc, char** argv) {
 }
 '''
 
-CARRY = r'''
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "hos_paths.h"
-#include "options_path.h"
-const char *hos_user_dir;
-void hos_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); printf("log: "); vprintf(fmt, ap); printf("\n"); va_end(ap); }
-int main(void) {
-    hos_options_choose();
-    hos_options_carry();
-    printf("file: %s\n", hos_options_file());
-    return 0;
-}
-'''
-
-# (options_path.c's copy_adding, its reads failing after the first few bytes when T_READ_FAILS is set: a disk error part way)
-COPY = r'''
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-static int reads, read_failed;
-static size_t cut_fread(void *p, size_t size, size_t n, FILE *f) {
-    if (getenv("T_READ_FAILS") && reads++) { read_failed = 1; return 0; }
-    return fread(p, size, n > 4 ? 4 : n, f);
-}
-static int cut_ferror(FILE *f) { return read_failed || ferror(f); }
-static int hos_atomic_write(const char *path, const void *data, size_t size) {
-    FILE *f = fopen(path, "wb");
-    if (!f) return 0;
-    const int ok = fwrite(data, 1, size, f) == size;
-    return fclose(f) == 0 && ok;
-}
-#define fread cut_fread
-#define ferror cut_ferror
-@COPY@
-int main(int argc, char **argv) {
-    if (argc < 3) return 2;
-    printf("copied: %d\n", copy_adding(argv[1], argv[2], "game_language=zh-Hans"));
-    return 0;
-}
-'''
-
-
 def host_program():
     src = (ROOT / "host" / "nn_applet.c").read_text(encoding="utf-8")
     desired = between(src, "static const struct { const char *code, *name; } languages[] = {", "HLE(_ZN2nn2oe18GetDesiredLanguageEv)")
@@ -246,12 +202,6 @@ def menu_program():
     src = (ROOT / "gpu" / "vk" / "vk_menu_i18n.cpp").read_text(encoding="utf-8")
     cut = between(src, "namespace {\nstruct GameLang {", "\nint lang_now() {")
     return MENU.replace("@CUT@", cut).replace("@SETTINGS@", SETTINGS_ABI)
-
-
-def copy_program():
-    src = (ROOT / "host" / "options_path.c").read_text(encoding="utf-8")
-    marker = "static int copy_adding(const char *from, const char *to, const char *line) {"
-    return COPY.replace("@COPY@", block(src, marker)) if marker in src else None
 
 
 def run(exe, *args, **env):
@@ -365,58 +315,13 @@ def main():
         expect(line(menu_run("fps=60\n", "en-US", "--reread"), "reread"), "en-US", "the menu: with no choice, the row's "
                "language.txt fallback is read once, not at each change")
 
-        # ---- host/options_path.c: a profile's older file with only a build's game_language= is not yet the player's settings
-        (tmp / "carry.c").write_text(CARRY)
-        carry = tmp / ("carry" + (".exe" if WINDOWS else ""))
-        if WINDOWS:
-            subprocess.run(cc + ["-std=gnu11", "-I", str(ROOT / "host"), "-I", str(ROOT / "game"), str(ROOT / "host" / "options_path.c"),
-                            str(tmp / "carry.c"), "-o", str(carry)], check=True)
-        else:
-            inc = ["-std=gnu11", "-I", str(ROOT / "host" / "posix"), "-I", str(ROOT / "host"), "-I", str(ROOT / "game")]
-            subprocess.run(cc + [*inc, str(ROOT / "host" / "options_path.c"), str(ROOT / "host" / "posix" / "win32_posix.c"),
-                            str(tmp / "carry.c"), "-o", str(carry), "-lpthread", "-ldl"], check=True)
-        cgame = tmp / "carry-game"
-        cgame.mkdir()
-        shutil.copy2(carry, cgame / EXE)
-        (cgame / "longshot_options.ini").write_text("fps=60\nvsync=1\n")   # (a build's file from before profiles)
-        prof = tmp / "carry-profile"
-        (prof / "settings").mkdir(parents=True)
-        old = prof / "settings" / "settings.ini"   # (the profile's older file, which the game reads into settings.toml)
-        old.write_text("game_language=zh-Hans\n")   # (a build's or the launcher's choice, the game not started yet)
-        run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-        kept = old.read_text().splitlines()
-        expect("fps=60" in kept and "vsync=1" in kept, True, "the carry: the game folder's settings copied into a profile file "
-               "that held only game_language= (got %r)" % kept)
-        expect(kept.count("game_language=zh-Hans"), 1, "the carry: the game_language= kept, once (got %r)" % kept)
-        old.write_text("fps=30\n")
-        run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-        expect(old.read_text(), "fps=30\n", "the carry: a profile with the player's settings is not copied over")
-        # (a profile file that cannot be read, here a folder in its place: left as it is, never copied over)
-        old.unlink()
-        old.mkdir()
-        out = run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-        logs = [x for x in out.splitlines() if x.startswith("log: options:")]
-        expect(any("copied" in x for x in logs), False, "the carry: a profile file that cannot be read: no copy (log: %r)" % logs)
-        expect(old.is_dir(), True, "the carry: the unreadable profile file is still there")
-        old.rmdir()
-
-        # ---- host/options_path.c copy_adding: a read that fails part way leaves the profile's file as it was
-        copy = copy_program()
-        if copy is None:
-            bad.append("the carry: host/options_path.c has no copy_adding (the game folder's settings copied with the line kept)")
-        else:
-            (tmp / "copy.c").write_text(copy, encoding="utf-8")
-            copier = tmp / ("copy" + (".exe" if WINDOWS else ""))
-            subprocess.run(cc + ["-std=gnu11", "-Wall", "-Wextra", str(tmp / "copy.c"), "-o", str(copier)], check=True)
-            src, dst = tmp / "from.ini", tmp / "to.ini"
-            src.write_bytes(b"fps=60\nvsync=1\nhud=0\n")
-            dst.write_bytes(b"game_language=zh-Hans\n")
-            expect(line(run(copier, str(src), str(dst)), "copied"), "1", "the copy: copied")
-            expect(dst.read_bytes(), b"fps=60\nvsync=1\nhud=0\ngame_language=zh-Hans\n", "the copy: the settings, the line after")
-            dst.write_bytes(b"game_language=zh-Hans\n")
-            expect(line(run(copier, str(src), str(dst), T_READ_FAILS="1"), "copied"), "0", "a read failing part way: not copied")
-            expect(dst.read_bytes(), b"game_language=zh-Hans\n", "a read failing part way: the profile's file as it was, "
-                   "not a cut copy the next start would take for the player's settings")
+        # ---- the carry of a game folder's settings into a profile (#2794's game_language= line kept) is the builder's
+        opts = (ROOT / "host" / "options_path.c").read_text(encoding="utf-8")
+        folder = (ROOT / "builder/crates/build-core/src/settings_folder.rs").read_text(encoding="utf-8")
+        expect("copy_adding" not in opts and "longshot_options.ini" not in opts.split("*/", 1)[1], True,
+               "the carry: host/options_path.c copies no settings (the builder's build_core::settings_folder::carry does)")
+        expect("fn language_line(" in folder and "game_language=ja" in folder, True,
+               "the carry: the builder keeps the game_language= line and tests it")
 
     if bad:
         print("test_game_language: FAILED")

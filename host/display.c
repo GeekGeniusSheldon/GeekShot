@@ -30,7 +30,7 @@ void rx_close_asked(void);   /* host/rx_backend.c */
 #endif
 #include "game_settings.h"   /* the game's settings snapshot */
 
-void hos_relaunch_ask(void);        /* (host/hos_relaunch.c) */
+void hos_restart_ask(void);        /* (host/hos_close.c) */
 void hos_window_closed_exit(void);
 int hos_text_focus(void);          /* (host/rx_backend.c: the Insert menu's text fields, MkwVkHost.take_text) */
 void hos_text_put(uint32_t c);
@@ -792,8 +792,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (hos_monitor_start_fullscreen()) set_fullscreen(w, 1);
         launcher_game_ready();
         return 0;
-    case WM_APP + 9:   /* (the Insert menu's Restart now: closed as by the player, then started again: host/hos_relaunch.c) */
-        hos_relaunch_ask();
+    case WM_APP + 9:   /* (the Insert menu's Restart now: closed as by the player, then started again by the builder: host/hos_close.c) */
+        hos_restart_ask();
         /* fall through */
     case WM_CLOSE:
         rx_close_asked();   /* (a start still preparing the shaders keeps what it made) */

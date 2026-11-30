@@ -170,9 +170,8 @@ def report():
 
 def sources():
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
-    # (right after the file, or after the profile's start slot, which follows the file too: host/hos_main.c profile_start_slot)
-    need(len(re.findall(r"\n    load_longshot_env\(\);\n(?:    profile_start_slot\(\);[^\n]*\n)?    hos_profiling_env\(\);", main))
-         == 2, "HOS_PROFILE=1 is not read after longshot_env.txt in both mains")
+    # (in both mains: the environment the builder gives is finished, longshot_env.txt's lines in it, build_core::game_env)
+    need(len(re.findall(r"\n    hos_profiling_env\(\);", main)) == 2, "HOS_PROFILE=1 is not read in both mains")
     # (a switch done with is a GONE row of the switches' table, #1309: what a run that still sets it is told)
     gone = (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
     need(re.search(r'^GONE\(HOS_RECORD_STUTTERS, "[^"]*", "[^"]*HOS_PROFILE=1', gone, re.M),

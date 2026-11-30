@@ -1,4 +1,4 @@
-use super::testing::{all_ops, linked, pair, wait};
+use super::testing::{FakeBuilder, all_ops, linked, pair, wait};
 use super::*;
 
 #[test]
@@ -101,15 +101,70 @@ fn a_call_waits_for_its_own_answer() {
     let builder = std::thread::spawn(move || {
         b.next();
         let call = b.next();
-        assert_eq!(call["op"], "restart_to_apply");
+        assert_eq!(call["op"], "restart");
         b.say(&json!({"id": other, "ok": true, "result": []}));
         b.say(&json!({"id": call["id"], "ok": true, "result": {}}));
         b
     });
-    assert_eq!(link.call("restart_to_apply", json!({})), Ok(json!({})));
+    assert_eq!(link.call("restart", json!({"build": false})), Ok(json!({})));
     let _b = builder.join().unwrap();
     let left = link.take_answers();
     assert_eq!(left.iter().map(|a| a.id).collect::<Vec<_>>(), [other], "the page's answer is left for the page");
+}
+
+/// What the builder decided for this start (its hello's `start`) is what the host's C uses: each key in the C's form,
+/// nothing for a key not said, or not of its kind.
+#[test]
+fn the_game_uses_what_hello_says_the_builder_decided() {
+    let ((game_rd, game_wr), (builder_rd, builder_wr)) = pair();
+    let mut b = FakeBuilder { from_game: frame::MessageReader::new(builder_rd, false), to_game: builder_wr };
+    let builder = std::thread::spawn(move || {
+        assert_eq!(b.next()["op"], "hello");
+        let start = json!({
+            "settings": "/p/settings/settings.toml",
+            "user": r"C:\Users\a\AppData\Roaming\Longshot",
+            "note": ["sandbox: one", "sandbox: two"],
+            "needs": [r"C:\Games\Longshot", r"C:\Games\Longshot\data\image.bin"],
+            "landlock": 9,
+            "private": [6, 1],
+        });
+        b.say(&json!({"id": 1, "ok": true, "result": {"v": 2, "builder": "test", "ops": ["hello"], "start": start}}));
+        b
+    });
+    let link = Link::connect(game_rd, game_wr).expect("hello answered");
+    let _b = builder.join().unwrap();
+    let said = |k: &str| link.said(k).map(|b| String::from_utf8(b).unwrap());
+    assert_eq!(said("settings").as_deref(), Some("/p/settings/settings.toml"));
+    assert_eq!(said("user").as_deref(), Some(r"C:\Users\a\AppData\Roaming\Longshot"));
+    assert_eq!(said("note").as_deref(), Some("sandbox: one\nsandbox: two"));
+    assert_eq!(said("needs").as_deref(), Some(r"C:\Games\Longshot|C:\Games\Longshot\data\image.bin"));
+    assert_eq!(said("landlock").as_deref(), Some("9"));
+    assert_eq!(said("private").as_deref(), Some("6 1"));
+    assert_eq!(link.said("saves"), None, "a key the builder did not say");
+    // (one of another kind is none, and a hello with no start says nothing)
+    assert_eq!(super::said_text(&json!({"landlock": "9", "note": [1]}), "landlock"), None);
+    assert_eq!(super::said_text(&json!({"note": [1]}), "note"), None);
+    // (a path of bytes that are no UTF-8, as the builder says it on Linux: its bytes)
+    assert_eq!(super::said_text(&json!({"settings": [47, 255, 47]}), "settings"), Some(vec![47, 255, 47]));
+    assert_eq!(super::said_text(&json!({"settings": [256]}), "settings"), None);
+    // (the user and save folders, paths as the settings are; why the saves cannot be used, a sentence)
+    assert_eq!(super::said_text(&json!({"user": [47, 255]}), "user"), Some(vec![47, 255]));
+    assert_eq!(super::said_text(&json!({"saves": "/p/saves"}), "saves"), Some(b"/p/saves".to_vec()));
+    assert_eq!(super::said_text(&json!({"saves_refused": "no"}), "saves_refused"), Some(b"no".to_vec()));
+    assert_eq!(super::said_text(&json!({"saves_refused": 1}), "saves_refused"), None);
+    let (plain, _b) = linked(&["hello"]);
+    assert_eq!(plain.said("settings"), None);
+    // (a builder whose hello says no start, an older one, is refused: the game never plays on defaults it guessed)
+    let ((game_rd, game_wr), (builder_rd, builder_wr)) = pair();
+    let mut b = FakeBuilder { from_game: frame::MessageReader::new(builder_rd, false), to_game: builder_wr };
+    let builder = std::thread::spawn(move || {
+        b.next();
+        b.say(&json!({"id": 1, "ok": true, "result": {"v": 2, "builder": "test", "ops": ["hello"]}}));
+        b
+    });
+    let refused = Link::connect(game_rd, game_wr).unwrap_err();
+    assert!(refused.contains("said no start"), "{refused}");
+    let _b = builder.join().unwrap();
 }
 
 #[test]
@@ -181,19 +236,19 @@ fn the_settings_file_written_before_game_init_goes_through_the_builder() {
         super::testing::FakeBuilder { from_game: frame::MessageReader::new(builder_rd, false), to_game: builder_wr };
     let builder = std::thread::spawn(move || {
         assert_eq!(b.next()["op"], "hello");
-        b.say(&json!({"id": 1, "ok": true, "result": {"v": 1, "builder": "test", "ops": all_ops()}}));
+        // (the file the builder chose and writes: the one its hello said)
+        let start = json!({"settings": "/l87-no-such-profile/settings/settings.toml"});
+        b.say(&json!({"id": 1, "ok": true, "result": {"v": 2, "builder": "test", "ops": all_ops(), "start": start}}));
         let w = b.next();
         b.say(&json!({"id": w["id"], "ok": true, "result": {}}));
         w
     });
-    let profile = std::path::Path::new("/l87-no-such-profile");
-    // SAFETY: this process runs this test alone.
-    #[allow(unsafe_code)]
-    unsafe {
-        std::env::set_var("LONGSHOT_PROFILE", profile);
-    }
-    let file = profile.join("settings").join("settings.toml");
-    let got = settings_write(&file, "vsync = 1\n");
+    let file = std::path::Path::new("/l87-no-such-profile/settings/settings.toml");
+    assert!(
+        settings_write(std::path::Path::new("/l87-other/settings.toml"), "x").is_none(),
+        "another file: the game's"
+    );
+    let got = settings_write(file, "vsync = 1\n");
     assert!(matches!(got, Some(Ok(()))), "written by the game itself, not the builder: {got:?}");
     let w = builder.join().unwrap();
     assert_eq!((w["op"].as_str(), w["args"]["text"].as_str()), (Some("settings_write"), Some("vsync = 1\n")));
@@ -225,9 +280,10 @@ fn a_control_client_reaches_the_bridge_through_the_real_builder_channel() {
         confirm: Arc::new(|_| false),
         builder: "test-builder".into(),
         game: None,
-        restart: Arc::default(),
+        restart: Default::default(),
         passed: passed.clone(),
         control: Some(sock.clone()),
+        switches: Vec::new(),
         any_stamp: true,
     };
     let reader = build_core::channel::PassReader::new(server.reader, passed);
@@ -259,4 +315,41 @@ fn a_control_client_reaches_the_bridge_through_the_real_builder_channel() {
     assert_eq!(answer, "{\"id\":1,\"ok\":true}\n");
     drop(link);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Mods tab's "started by the builder" is the run's channel (`mods_host`'s `builder()`): none before it opens, the
+/// channel once it says hello (the host's own flag said none once the client had taken the ends).
+#[cfg(unix)]
+#[test]
+fn the_mods_tab_s_builder_is_the_run_s_channel() {
+    use api::services::host::ModsTabHost as _;
+    use std::os::fd::IntoRawFd as _;
+    // (in a process of its own: the run's channel it opens is the process's, which other tests look at)
+    const ALONE: &str = "LONGSHOT_TEST_MODS_TAB_BUILDER_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let name = "builder_link::tests::the_mods_tab_s_builder_is_the_run_s_channel";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--test-threads=1"])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    assert!(!crate::mods_host::Game.builder(), "no channel yet");
+    let ((game_rd, game_wr), (builder_rd, builder_wr)) = pair();
+    drop(game_wr);
+    let fd = i64::from(game_rd.into_raw_fd());
+    *super::testing::ENDS.lock().unwrap() = Some((fd, fd));
+    let mut b =
+        super::testing::FakeBuilder { from_game: frame::MessageReader::new(builder_rd, false), to_game: builder_wr };
+    let builder = std::thread::spawn(move || {
+        assert_eq!(b.next()["op"], "hello");
+        b.say(&json!({"id": 1, "ok": true, "result": {"v": 2, "builder": "test", "ops": all_ops(), "start": {}}}));
+        b
+    });
+    assert!(super::start().is_some(), "the channel opened");
+    let _b = builder.join().unwrap();
+    assert!(crate::mods_host::Game.builder(), "the channel the client holds");
 }

@@ -648,8 +648,8 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.key }}
           restore-keys: ${{ steps.ccache.outputs.prefix }}
-      # (the checks that run the release longshot-builder (test_lifter_semantics.py) or build-driver's redact example
-      # (test_log_redact.py) build it with cargo first: from cold, under this part's other checks, that took more than a
+      # (the checks that run the release longshot-builder (test_lifter_semantics.py) or crash's record_child example
+      # (test_crash_record.py) build it with cargo first: from cold, under this part's other checks, that took more than a
       # check's 600 s. Built here, before them, in the part that has them; their own cargo build then finds it made)
       - name: The release builds, for the checks that run them
         env:
@@ -670,8 +670,8 @@ jobs:
           if grep -qx 'tests/test_lifter.py' <<< "$checks"; then
             (cd builder && cargo clippy --locked -q --workspace --all-targets && cargo test --locked -q --release --workspace --no-run)
           fi
-          if grep -qx 'tests/test_log_redact.py' <<< "$checks"; then
-            (cd builder && cargo build -q --release -p build-driver --example redact)
+          if grep -qx 'tests/test_crash_record.py' <<< "$checks"; then
+            (cd builder && cargo build -q -p crash --example record_child)
           fi
       # (--strict: a check whose compiler, headers or package is missing here fails instead of being skipped. --timeout
       # 1200: tests/test_recorder_sync.py took 445 s on CircleCI and more than 900 s on a 10-core runner beside 9 others)

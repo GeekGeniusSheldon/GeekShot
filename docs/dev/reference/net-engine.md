@@ -32,7 +32,7 @@ local connections never initialise libcurl.
 **The builder's channel.** The sandbox's start (`host/sandbox_linux.c`; on Windows `hos_sandbox_start`) calls
 `bnet_use_builder(game_builder_net_running, game_builder_net_channel)` first thing: from then on every link is the
 builder's. `bnet_link_open` asks it for a net channel (the game channel's `net_channel` op, through
-`game_builder_net_channel`), and returns a link over it, or NULL when there is no builder, which the game side reports
+`game_builder_net_channel`), and returns a link over it, or NULL when the builder serves none, which the game side reports
 as `unavailable`. A run the sandbox set out to confine never falls back to the in-process engine: confined, it could not
 connect, and the network would be the game's own again. `bnet_available()` is then whether the builder serves the game;
 the builder's engine answers in its `HELLO_R`, and an open is refused with `unavailable` when it has none.

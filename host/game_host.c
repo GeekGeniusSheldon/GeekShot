@@ -33,8 +33,8 @@ const char *hos_game_folder(void) {
     return folder;
 }
 
-/* An environment switch's value (gpu/vk/switches.def, longshot_env.txt: the host has set them in the environment before
-   the game starts), NULL when it is not set: longshot_env.h's env_on reads it so, inline. The string is the C library's,
+/* An environment switch's value (gpu/vk/switches.def, longshot_env.txt: the builder has set them in the game's
+   environment, build_core::game_env), NULL when it is not set: longshot_env.h's env_on reads it so, inline. The string is the C library's,
    good until the environment changes */
 const char *hos_switch(const char *name) { return name ? getenv(name) : NULL; }
 

@@ -219,7 +219,7 @@ static DWORD WINAPI ab_main(void *arg) {
 void hos_ab_start(void) {
     if (!hos_ab_setup(getenv("HOS_AB"), hos_now_ns())) return;
     /* (1 MB: on Linux glibc takes the thread's static TLS, about 55 KB here, out of the stack asked for, so 64 KB left the
-       A/B's thread a few KB and its first log line (hos_vlog's 4 KB of buffers, the redaction) crashed the game at boot) */
+       A/B's thread a few KB and its first log line (hos_vlog's buffers) crashed the game at boot) */
     if (!CreateThread(NULL, 1u << 20, ab_main, NULL, 0, NULL)) {
         __atomic_store_n(&ab.on, 0, __ATOMIC_RELEASE);
         hos_log("ab: the A/B's thread did not start: no A/B in this run");

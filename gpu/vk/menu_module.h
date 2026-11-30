@@ -38,7 +38,7 @@ bool dlss5_offered();   // (DLSS 5 can run here: NVIDIA's nvngx_dlssnr.dll found
 bool dlss5_model_offered();   // (the DLSS 5 model row shows: an RTX 50 with both files, NVIDIA's and the FP16 one)
 void binds_moved();   // (the renderer moved the host's bindings: the game reads their lines back, LsRendererStatus.binds_serial)
 void bug_report_save();   // (the Bug report: gathered from the whole menu, written on a thread: vk_bug_report.h)
-void menu_restart_game();   // (the game started again: its window closes, host/hos_relaunch.c starts it; the menu saved first)
+void menu_restart_game();   // (the game started again: its window closes, and the builder starts it, host/hos_close.c; the menu saved first)
 void menu_quit_game();      // (the game's window closed, as the player would; the menu saved first)
 const char* menu_version();   // (this build's version: builder/crates/build-compile gives it to gpu/vk/vk_version.cpp alone)
 void menu_redraw();   // (the menu drawn again at its next frame: a list it shows changed)

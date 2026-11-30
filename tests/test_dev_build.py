@@ -312,6 +312,12 @@ class Windows(OnSystem):
         self.assertEqual(db.renderer_name(), "longshot_vk.dll")
         self.assertIn(os.path.expanduser(os.path.join("~", "Games", "Longshot")), db.game_roots())
 
+    def test_cross_built_renderer_is_the_dll(self):
+        # (RX_TARGET=windows on Linux: the renderer built is Windows', whatever the host)
+        from unittest import mock
+        with mock.patch.object(db.common, "WINDOWS", False), mock.patch.dict(os.environ, {"RX_TARGET": "windows"}):
+            self.assertEqual(db.renderer_name(), "longshot_vk.dll")
+
     def test_build_windows_ignored(self):
         with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
             self.assertIn("build-windows/", f.read().split())

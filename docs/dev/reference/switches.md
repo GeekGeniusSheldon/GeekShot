@@ -12,15 +12,24 @@ switches are in [profiling](profiling.md). When to add a switch and how to choos
 In confined Windows play, `HOS_HD_RUMBLE` and `HOS_RUMBLE_BACKEND` cannot enable HD rumble or RenHDrum:
 the controller broker supports ordinary motors only. This also excludes wired DualSense fine haptics and trigger motors.
 
-## How the game reads them
+## How the game gets them
 
-At start the game takes switches from, in order:
+The game reads its switches from its environment alone. The builder, which starts every run of it, finishes that
+environment first (`build_core::game_env`), from, in order:
 
-1. **The environment.** A name already set when the game starts wins.
-2. **One switches file.** An explicit `HOS_ENV_FILE` selects that file alone. Otherwise the game reads
-   `<profile>/longshot_env.txt` when present, falling back to `config/longshot_env.txt` in an organized build or
-   `longshot_env.txt` at the root of an older build when the profile has no file or the game starts without a profile. An empty profile file overrides the build file.
-   The log identifies lines skipped because the environment already set their values.
+1. **The environment.** A name already set when the builder starts the game wins.
+2. **One switches file.** An explicit `HOS_ENV_FILE` selects that file alone (a relative path is the game's working
+   folder's). Otherwise the builder reads `<profile>/longshot_env.txt` when present, falling back to the game folder's
+   `config/longshot_env.txt`, then `longshot_env.txt` at its root, when the profile has no file or the game starts
+   without a profile. An empty profile file overrides the build file.
+
+`HOS_START_SLOT` is the profile's `profile.json` `start_slot` alone: one the environment or the file brought is taken
+away. The builder's log says each line it left out and why.
+
+The file is the builder's as well as the game's. Its lines, taken by the same rules, answer the builder's own switches
+(the build's, `LONGSHOT_JOBS` and the like, through `build_driver::env`, and `HOS_CONTROL`, the bridge the builder
+serves) for a name the environment leaves unset: `HOS_ENV_FILE`'s, or the profile's `longshot_env.txt` (`play` reads
+it once the profile is known, before it builds), or the game folder's (`longshot-builder game`).
 
 Settings from the Insert menu live in a separate file, [`settings.toml`](#the-options-file). A setting is never a
 switch: `LONGSHOT_SET=<mod id>:<key>=<value>` (or the game's `--set`) sets any of them for one run, and the settings file
@@ -33,15 +42,25 @@ keeps the player's own value. The switches that only stood in for a setting are 
   `SDL_`) and **no paths**. Left out:
   - any value with a `/`, `\`, drive letter or `~`;
   - switches ending in `_FILE` or `_DIR`, and those that write files or press buttons on a timer (`HOS_INPUT_SCRIPT`,
-    `HOS_INPUT_LIVE`, `RX_VK_MENU_SCRIPT`, `RX_VK_SHOTS`, `RX_VK_DUMP`, `HOS_CRASH_TEST` and others: `env_line_allowed`
-    in `host/hos_main.c`);
-  - `HOS_ENV_FILE`, `HOS_CONTROL_PEER_SID` and SDL's library overrides.
+    `HOS_INPUT_LIVE`, `RX_VK_MENU_SCRIPT`, `RX_VK_SHOTS`, `RX_VK_DUMP`, `HOS_CRASH_TEST` and others:
+    `build_core::env_line` and `build_core::env_own`'s lists);
+  - `HOS_ENV_FILE`, `HOS_CONTROL_PEER_SID` and SDL's library overrides. (`HOS_CONTROL_PEER_SID` is the builder's own: it
+    reads it from its real environment alone when it makes the control bridge's pipe, so no file, `HOS_ENV_FILE`'s
+    either, lets another user in.)
 
-  The one path it takes is `RX_VK_DLSS_DIR`'s, a folder on this PC (not a network share).
+  `HOS_CONTROL` is taken as a bare name (no `/` or `\`): the builder listens there ([control bridge](control-bridge.md)).
 - The file `HOS_ENV_FILE` names has none of these limits: use it for a scripted or A/B run, so the player's file stays as
-  it is. Its settings come from the run's own profile (`LONGSHOT_PROFILE`'s `settings/settings.ini`), the only place the game
-  reads them from.
-- Lines left out are logged as `env: longshot_env.txt: <name> left out (...)`.
+  it is. Its settings come from the run's own profile (`LONGSHOT_PROFILE`'s `settings/settings.toml`), the only place the
+  game reads them from.
+- The sandbox's own switches (`HOS_SANDBOX`, the builder's pipes and notes: `build_core::env_own`) come from neither
+  file: from the real environment only.
+- Neither file gives the dynamic loader's names (`LD_PRELOAD`, `LD_LIBRARY_PATH` and every `LD_*`) or
+  `LONGSHOT_GAME_MODULE`: code loaded into the game comes from the real environment only. On Windows, whose names are
+  case-blind, a file gives names in capitals only (`hos_sandbox=0` is left out, not taken for `HOS_SANDBOX`).
+- A value that is not a number for a [row](#the-switch-table) that takes one is said and left out. Nothing in the file
+  stops the game starting.
+- The game's log (in play, the builder's lines copied into `longshot_log.txt`) says `env: longshot_env.txt: <name> left
+  out (...)` (or `env: HOS_ENV_FILE: ...`) for each line left out.
 
 ### On and off
 
@@ -52,8 +71,11 @@ only `0` is off. A switch that takes a number or a list reads its value as its r
 
 ### What the log says
 
-- `vk: switches set (n): NAME=value (kind), ...` lists every switch the run set. A set `RX_` or `HOS_` name that is no
-  switch (misspelt, from another build) gets a line of its own, and a removed one says what replaced it.
+- `vk: switches set (n): NAME=value (kind), ...` lists every switch the run set.
+- `env: NAME is set, and is not a switch of this build: ...` for a set `RX_` or `HOS_` name that is no switch (misspelt,
+  from another build), and `env: NAME is set, and is no longer a switch (since ...): ...` for a removed one (any family):
+  the builder says them, for every name the game is started with, the environment's and the file's
+  (`build_core::game_env`).
 - `vk: policy:` lines show the hardware rules and mark with `*` any value a switch set ([architecture](architecture.md)).
 
 ## The switch table
@@ -95,15 +117,17 @@ the translator doesn't read belongs elsewhere.
 ## The options file
 
 `settings.toml` holds the Insert menu's settings, one table per mod, only what differs from the defaults
-([the settings file](profiles.md#the-settings-file)). It lives in the profile the game plays, with its saves
-(`host/options_path.c`):
+([the settings file](profiles.md#the-settings-file)). It lives in the profile the game plays, with its saves; the
+builder chooses it (`build_core::settings_folder`) and tells the game in its channel's `hello` (`host/options_path.c`
+takes it, [build](build.md#the-games-channel-to-its-builder)):
 
 1. the profile's `settings/settings.toml` (`LONGSHOT_PROFILE`, [profiles](profiles.md));
 2. without a profile (a developer's game folder), the game folder's `settings/settings.toml`: a folder of its own, as a
    profile's, so the file is written beside itself and moved over (a `settings.toml` beside the game from before is moved
-   in once).
+   in once, by the builder).
 
-An older Longshot's file (the profile's `settings.ini`, a game folder's `longshot_options.ini`) is read once into it. No
+An older Longshot's file (the profile's `settings.ini`, a game folder's `longshot_options.ini`, which the builder moves or
+copies into the settings folder first) is read once into it. No
 switch and no command line names another file: a scripted or test run plays a profile of its own, with the settings it
 wants in its `settings/settings.toml` (`scripts/longshot_bridge.py` `start_session(options=...)`), or sets them for the
 run (`LONGSHOT_SET`, the game's `--set` and `--settings <file.toml>`, which are never written).
@@ -174,7 +198,7 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `LONGSHOT_PROFILE=<folder>` | Play that [profile](profiles.md) (longshot-builder's play sets it, and so does `longshot_bridge.start_session` for a developer's run): the run keeps its saves in its `saves/` and its settings in its `settings/settings.ini`, and starts on its `profile.json`'s `start_slot`. The one place of the three: no switch and no `--user` names another. A profile folder the game cannot write in is the builder's to say before the game starts ([an unusable profile folder](profiles.md#an-unusable-profile-folder)). Environment only (`longshot_env.txt` cannot name a folder). The game says it can (`longshot-builder info`'s `capabilities.game` lists `profile`) |
 | `LONGSHOT_SAFE_START=1` | Set by `longshot-builder play --safe-start` for that play. The builder only passes it on; the Mod API's game side is to read it (no mod starts, and the Mods tab says why): this release's game does not read it yet. Environment only |
 | `LONGSHOT_SHADER_CACHE=<folder>` | Keep the shader and pipeline caches (the prepared programs, the pipeline cache and its play files, the pipeline notes, the preparation's record, the driver's faults) in that folder instead of the game folder's `cache/`. longshot-builder sets it for the game it plays and for its shader preparation: `<the builder's cache>/shaders/<translator stamp>/<driver>/`, shared by every build of that translator on this driver ([where things are](build.md#where-things-are)). A whole path, made when missing. Environment only (`longshot_env.txt` cannot name a folder) |
-| `HOS_START_SLOT` | Not a switch to set: the game sets it at the start from the profile's `start_slot`, for its own side (the Skip title mod starts in it, past the title screen: the engine's title skip, `api::title_skip`), and takes away one the environment brought. A run that starts on a slot plays a profile whose `profile.json` names it |
+| `HOS_START_SLOT` | Not a switch to set: the builder sets it in the game's environment at every start from the profile's `start_slot` (`build_core::game_env`), for the game's side (the Skip title mod starts in it, past the title screen: the engine's title skip, `api::title_skip`), and takes away one the environment or a file brought. A run that starts on a slot plays a profile whose `profile.json` names it |
 | `HOS_FIXED_TIME=<POSIX seconds>` | The game's clock starts there, so runs compare |
 | `HOS_LANGUAGE=<code>` | The game's language for this run |
 | `HOS_DISPLAY_MODES=<w>x<h>,...` | Pretend the screen has these modes, to check the size rows for a screen you lack |

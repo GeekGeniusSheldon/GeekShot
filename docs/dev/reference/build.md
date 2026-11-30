@@ -464,11 +464,15 @@ it reads none, in one `info` event; a few file reads, no hashing, no network:
 
 ### Building again for the game
 
-A game that needs a build (the Mods tab turned on a mod with code) says `restart_to_apply` over
-[its channel](#the-games-channel-to-its-builder) and exits normally (0). The builder that started it, told so, then
-updates the game folder and starts the game again with the same arguments, at most 3 times in a row; the fourth ask is
-said and the game's exit status is the builder's. A game that asked and then ended with another status (a crash) is not
-started again. There is no exit code for it.
+A restart is the builder's: the game never starts a process of itself. The Insert menu's Restart now (and the control
+bridge's `relaunch`) says `restart` over [its channel](#the-games-channel-to-its-builder) and exits normally (0); the
+builder that started it, told so, starts the game again with the same arguments, through the fast check as any start.
+`args.build` true (the Mods tab turned on a mod with code, or the Get mods page changed one) has it update the game
+folder first, at most 3 builds in a row (a restart without a build starts the count again); the fourth ask is said and
+the game's exit status is the builder's. A game that asked and then ended with another status (a crash) is not started
+again. `longshot-builder game` builds nothing: it starts the game again as it is, and answers a build asked with
+`build: false`, so the game's log says the change waits for a play. A builder that does not take the restart (no
+answer, a refusal) leaves the game to exit. There is no exit code for it.
 
 ### The mod command
 
@@ -509,32 +513,48 @@ inherits (`build_core::channel`):
 
 The game's side is `host/builder_channel.{h,c}` (and the game's Rust client, `game/crates/longshot-game/src/builder_link.rs`,
 which `bc_take` hands the ends to): at its start, right after the hand-over has read the
-variable, `bc_claim` makes the ends non-inheritable (Linux: refusing anything that is not one `SOCK_SEQPACKET` socket) (so nothing the game starts has them, its own restart included)
-and takes the variable out of its environment; `bc_open` later says `hello` on them, skipping an event that comes before
-the answer. No game feature opens it yet. The builder serves it on a thread while the game runs
-(`build_driver::channel`); when the game exits, it reads whether the game asked for `restart_to_apply` at once, and
+variable, `bc_claim` makes the ends non-inheritable (Linux: refusing anything that is not one `SOCK_SEQPACKET` socket) (so nothing the game starts has them)
+and takes the variable out of its environment; `bc_take` later hands them to the Rust client, which says `hello` and
+holds the channel for the run. The builder serves it on a thread while the game runs
+(`build_driver::channel`); when the game exits, it reads whether the game asked for a `restart` at once, and
 waits at most half a second for the thread (a process the game started that kept an end would hold it). It serves
 nothing else and nobody else.
+
+Beside the channel the confined game has **slots**, connections of their own the builder made before the start and
+serves on threads of its own (the game's client `builder_link/slots.rs`; [the sandbox](sandbox.md#what-the-builder-does-for-the-game)).
+Each speaks the same frames, one message a datagram (Linux) or a pipe message (Windows; the channel's two pipes are
+byte streams). Each slot but the channel opens with a greeting (type 1) that says what the builder serves there; the
+channel opens with `hello`:
+
+| Slot | What it carries | Linux | Windows |
+|---|---|---|---|
+| the channel | the JSON ops below (type 14) | `LONGSHOT_BUILDER_CHANNEL`, one `SOCK_SEQPACKET` socket | `LONGSHOT_BUILDER_CHANNEL`, two anonymous pipes |
+| pads | the controllers: a bounded snapshot each poll, motion and rumble commands (type 12, `build_core::pads`); the Switch 2 Pro Controller's NFC reader (type 15, `build_core::switch2`) | `LONGSHOT_PADS_FD`, a `SOCK_SEQPACKET` pair | the first of `LONGSHOT_BUILDER_PIPES`' two message-mode pipes (`PADS_SLOT`) |
+| files | the player's files opened under the roots (type 13, `build_core::files_rules`; [the files slot](sandbox.md#the-files-slot)) | `LONGSHOT_FILES_FD`, a `SOCK_SEQPACKET` pair, a descriptor beside an `OPEN`'s or `LIST`'s reply | the second pipe (`FILES_SLOT`), a handle duplicated into the game |
+
+A pads or files connection that dropped is made again by the channel's `reconnect`, at most 64 a slot a run. Of the sandbox's
+own decisions, only these ends, the crash block and on Windows `LONGSHOT_NUP_HANDLE` are in the environment: the rest
+is in `hello`'s `start` (below).
 
 **Everything on it may be forged**: the game runs mod code, some native. So only typed ops, nothing generic (no
 fetching a URL, no adding a source), and trust is never granted over it: an op that needs the player's yes asks in a
 window of the builder's own (`ui::Ui::confirm`, `BuilderCx::confirm`: Enter, Escape, closing it and any key in its first
 0.4 s decline; only a click on Accept accepts; with no window possible it says so, `confirm_declined`, and declines).
 
-Every message is a frame of `build_core::frame`'s format (the game's side builds the same file: `builder_link.rs`'s `frame`;
-the C client `host/builder_channel.h` has its own copy, held to the same vectors): an 8-byte header (`u16` type, `u16` flags, `u32` the payload's length,
-little-endian), then at most 16 KiB. The channel takes one type, `BUILDER_JSON` (14, `BC_JSON`; outside the types of the builder's
-other connections, 1 to 13, which refuse it): the game's requests plain, the builder's replies and events with the reply bit (`0x8000`). Its
+Every message is a frame of `build_core::frame`'s format (the game's side builds the same file: `builder_link.rs`'s
+`frame`): an 8-byte header (`u16` type, `u16` flags, `u32` the payload's length,
+little-endian), then at most 16 KiB. The channel takes one type, `BUILDER_JSON` (14; outside the types of the builder's
+other connections, 1 to 13 and 15, which refuse it): the game's requests plain, the builder's replies and events with the reply bit (`0x8000`). Its
 payload is one JSON message (a line's text, with no newline). A message over 16 KiB goes as a run of frames, each but
-the last with the flag `MORE` (`0x0001`, `BC_MORE`; no other flag is taken), joined up to 1 MiB. On Linux a frame is one
+the last with the flag `MORE` (`0x0001`; no other flag is taken), joined up to 1 MiB. On Linux a frame is one
 datagram, and an fd may travel beside it (`SCM_RIGHTS`, at most one: `build_core::channel::send_with_fd` and
-`recv_with_fd`; nothing sends one yet, and the C client closes what comes); on Windows a frame is read off the byte
+`recv_with_fd`); on Windows a frame is read off the byte
 stream as its header then its payload. A frame that breaks the rules (another type, the reply bit the wrong way, another
 flag, a length that is not what came, a datagram cut) or a message over 1 MiB closes the channel. The messages:
 
 ```text
-game    {"id":1,"op":"hello","v":1}
-builder {"id":1,"ok":true,"result":{"v":1,"builder":"<stamp>","ops":["hello","profile","set_mods","restart_to_apply","cancel", ...]}}
+game    {"id":1,"op":"hello","v":2}
+builder {"id":1,"ok":true,"result":{"v":2,"builder":"<stamp>","ops":["hello","profile","set_mods","restart","cancel", ...],"start":{...}}}
 game    {"id":2,"op":"set_mods","args":{"mods":[{"id":"a","on":false}]}}
 builder {"id":2,"ok":true,"result":{}}
 builder {"id":3,"ok":false,"code":"refused","text":"..."}
@@ -542,26 +562,42 @@ builder {"event":"profile_changed"}
 builder {"event":"progress","id":7,"fraction":0.4,"text":"..."}
 ```
 
-- The first request is `hello` (`v` the version the game speaks, 1; `id` optional): its answer has the version, the
-  builder's stamp and `ops`, the built-in ops and the ones the hook serves.
-- Built in: `hello`; `profile` (the folder, and `name`, `color`, `version`, `game`, `start_slot`, `upscalers`, `mods`);
-  `set_mods`; `restart_to_apply` (the builder notes it; the game then exits normally and the builder builds again, [as above](#building-again-for-the-game); `longshot-builder game`, which builds nothing, refuses it); `cancel` (`args.id`: stops that
-  pending request, which answers `cancelled`; the answer says whether one was pending); `open` (`args.what` alone: a link
-  or a log or bug report's file or folder, opened on the desktop by the rule of
-  [sandbox.md](sandbox.md#what-the-builder-does-for-the-game), `build_driver::game_ops`: `refused`, `busy` within a second of the last, or
-  `failed`); `trust` (`args.id`, `args.key` and `args.value` alone: a change of the profile's `trust.json` kept only when
-  it narrows the file, a grant taken back, by `api::loader::trust::record` under the edit lock: a widening is `refused`,
-  a 257th change a run `busy`, [sandbox.md](sandbox.md#the-trust-file)); `perf_send` (`args.path` alone: a summary of the
-  game folder's `perf_pending/` posted to the stamp's `perf_reports=`, answering `{"status"}`; `none` without an address,
-  `busy` while one is in flight or past 64 a run; posted on a thread of its own); `save_download` (`args.name`,
-  `args.show`, and on Windows `args.handle`: a file of the game's, a memory file beside the frame on Linux, saved in the
-  Downloads folder, answering `{"where", "dir"}`, [sandbox.md](sandbox.md#what-the-builder-does-for-the-game)); `mods_watch` (no args: the
-  profile's `mods/` and `profile.json` walked every second from then on, each change told as a `mods_changed` event
-  `{"paths": [...], "list", "overflow"}`, [hot reload](../../modding/dev.md#what-a-reload-does)); `net_channel` (no args: a channel of mods' network engine, its end beside the reply on Linux, a pipe handle duplicated into the game on Windows, one at a time, [net-engine](net-engine.md)); `reconnect` (`args.slot` alone, `pads` or, on Windows, `files`: the confined game's connection made again, its new end beside the reply or duplicated in, 64 a slot a run); `settings_write` (`args.text` alone: the profile's `settings/settings.toml` written whole and durably, at most 512 KiB, no NUL; the builder's path, never the game's; or `args.keep` `"unreadable"` alone: the file copied as it is to `settings.toml.unreadable`); `message_box` (`args.title`, at most 128 bytes, and `args.text`, at most 4 KiB, no control character but a line's end or a tab: the game's warning shown by the builder's own SDL3, its title always `Longshot: ...`, three a run, answered `{"shown"}` once it is closed: the sandboxed game runs no program, and SDL's boxes on Wayland run zenity). `set_mods` takes `args.mods`, a
-  list of `{id, on}`: it changes the order of the profile's mod entries and each one's `on`, nothing else: every other
-  key of an entry (`granted`, `version`, `hash`, `path`, ...) stays as it is whatever the request carries, a mod that is
-  not in the profile is `not_found` (adding one is an install), and it never touches `trust.json`. It writes under the
-  profile's edit lock.
+- The first request is `hello` (`v` the version the game speaks, 2; `id` optional): its answer has the version, the
+  builder's stamp and `ops`, the built-in ops and the ones the hook serves, and `start`, what the builder decided for
+  this start (`build_core::channel::Start`), so the game works none of it out again: `settings` (the settings file,
+  `build_core::settings_folder`: the profile's `settings/settings.toml`, else the game folder's `settings/`, its folder
+  made and an older Longshot's files moved and copied in once, before the start; `host/options_path.c` takes it),
+  `user` (the user folder the builder chose and serves the confined game, an older build's `user/` kept where it is
+  while it holds saves, the move from an older place made or settled first: `build_core::user_folder`), `saves` (the
+  saves' folder: the profile's `saves/`, else the user folder's), `saves_refused` (why the profile's saves cannot be
+  used, a sentence), `note`
+  (the builder's sandbox lines for the game's log), `needs` (Windows: what the confined game must read before it
+  starts), `landlock` and `private` (Linux: the ABI the builder confined the game with and what became of the private
+  folders, which the game takes only with the kernel's word, [sandbox](sandbox.md)). A key the builder decided nothing
+  of is left out; a path that is no UTF-8 (Linux) is the array of its bytes. The game says `hello` first thing
+  (`host/hos_main.c` `started_by_builder`, game/game.h `game_builder_started`, `game_builder_said`): a refused one, or
+  an answer with no `start` (an older builder, version 1), ends the start, as no channel does; what it needs before `hello` (the channel's, the pads' and the files' ends, the crash block)
+  stays in its environment.
+- Built in (`build_driver::channel::BUILT_IN`; `open`, `trust`, `perf_send`, `save_download` and `bug_report` are
+  `build_driver::game_ops`'):
+
+  | Op | `args` | What the builder does | Answer, refusals |
+  |---|---|---|---|
+  | `hello` | none: `v` and `stamp` are keys of the request itself | the first request ([above](#the-games-channel-to-its-builder)) | `v`, `builder`, `ops`, `start`; `refused` for another builder's stamp, or none, in `play` |
+  | `profile` | none | | the folder, `name`, `color`, `version`, `game`, `start_slot`, `upscalers`, `mods` |
+  | `set_mods` | `mods`, a list of `{id, on}` | changes the order of the profile's mod entries and each one's `on`, nothing else: every other key of an entry (`granted`, `version`, `hash`, `path`, ...) stays as it is whatever the request carries; never touches `trust.json`; under the profile's edit lock | `not_found` for a mod not in the profile (adding one is an install); `busy` while the lock is held |
+  | `restart` | `build`, true or false | notes it; the game then exits normally and the builder starts it again ([as above](#building-again-for-the-game)) | `build`: whether it builds first |
+  | `cancel` | `id` | stops that pending request, which answers `cancelled` | whether one was pending |
+  | `open` | `what` alone | a link, or a log's or a bug report's file or folder, opened on the desktop by [the sandbox's rule](sandbox.md#what-the-builder-does-for-the-game) | `refused`, `busy` within a second of the last, `failed` |
+  | `trust` | `id`, `key`, `value` | a change of the profile's `trust.json` kept only when it narrows the file, a grant taken back (`api::loader::trust::record`, under the edit lock; [the trust file](sandbox.md#the-trust-file)) | a widening `refused`, a 257th change a run `busy` |
+  | `perf_send` | `path` alone | a summary in the game folder's `perf_pending/` posted to the stamp's `perf_reports=`, on a thread of its own | `{"status"}`; `none` without an address, `busy` while one is in flight or past 64 a run |
+  | `save_download` | `name`, `show`; Windows `handle` | a file of the game's (Linux: a memory file beside the frame) saved in the Downloads folder | `{"where", "dir"}`; `busy` within 2 s or past 16 a run |
+  | `bug_report` | `version`, `gpu`, `options` (each at most 16 KiB); the picture as `save_download`'s file, Windows `handle` | the Insert menu's Bug report written in `bug-reports/<date>_<time>/` and its folder opened (`build_driver::bug_report`), on a thread of its own | `{"dir"}`; `busy` within 2 s of the last or past 16 a run |
+  | `mods_watch` | none | the profile's `mods/` and `profile.json` walked every second from then on, each change told as a `mods_changed` event `{"paths": [...], "list", "overflow"}` ([hot reload](../../modding/dev.md#what-a-reload-does)) | `{}` |
+  | `net_channel` | none | a channel of mods' network engine, one at a time ([net-engine](net-engine.md)) | its end beside the reply (Linux) or `handle` (Windows); `busy` while one is served |
+  | `reconnect` | `slot`, `pads` or `files` | the game's connection made again (the pads': every start's; the files': a confined game's) | its end beside the reply (Linux) or `handle` (Windows); `refused` past 64 a slot a run |
+  | `settings_write` | `text` alone, or `keep` `"unreadable"` alone | the profile's `settings/settings.toml` written whole and durably (at most 512 KiB, no NUL; the builder's path, never the game's), or the file copied as it is to `settings.toml.unreadable` | `{}` |
+  | `message_box` | `title` (at most 128 bytes), `text` (at most 4 KiB, no control character but a line's end or a tab) | the game's warning shown by the builder's own SDL3, its title always `Longshot: ...`, on a thread of its own: the sandboxed game runs no program, and SDL's boxes on Wayland run zenity | `{"shown"}` once it is closed; `refused` past three a run |
 - Every other op goes to the hook (`build_driver::modhook::serve(req, cx, events)`), which the Mod API's crate fills; here
   it answers `mod_tooling_missing` to all. A name that can't be an op (`[a-z0-9_]`, up to 32) is `unknown_op`.
 - Codes: `unknown_op`, `bad_args` (not a JSON object, no op or id, `args` not an object), `refused` (no `hello` first, a
@@ -592,8 +628,8 @@ Every start of the game is the builder's, so every one has a channel:
 - `longshot-builder game`: a play's channel, every op served (`longshot-builder`'s `play::open_channel`, with
   `build_driver::channel::serve`) for the profile `LONGSHOT_PROFILE` names, which it needs, so a developer's run is
   served as a player's is.
-- The build's shader preparation (`--prepare-shaders`): a channel that answers `hello` and nothing else
-  (`build_core::channel::hello_only`).
+- The build's shader preparation (`--prepare-shaders`): a channel that answers `hello` (its `start` the settings file
+  alone, whose `compile_shaders=` the preparation reads) and nothing else (`build_core::channel::hello_only`).
 
 The game's `hello` carries the stamp of the builder that built it (`host/version.c`'s `LONGSHOT_BUILD_STAMP`, from the
 record's `stamp.builder`: the build compiles it into `version.c` alone). `play`'s channel refuses another builder's game,
@@ -602,9 +638,14 @@ builds such a folder again with its own stamp first), and the game then
 exits as with no channel. `game` and `hello_only` take any stamp (`Config::any_stamp`): a developer's tools start
 packs and runtimes with whichever builder they have.
 - `longshot-builder game [--wait-for-debugger] <game process> [<its arguments>...]` is how tools and tests start a game
-  folder's program with arguments of their own (`dev.py`, the checks). Its status is the game's.
-  `--wait-for-debugger` gives the game `LONGSHOT_WAIT_FOR_DEBUGGER=1`: it waits at its first line until a debugger is
-  attached, and the builder prints its process id.
+  folder's program with arguments of their own (`dev.py`, the checks). Its status is the game's. A crash is recorded as
+  a play's is ([crash window](crash-window.md#how-it-runs): the crash block, the record in the game folder's
+  `bug-reports/pending/`, an organized folder's `diagnostics/bug-reports/pending/`; a bare program name is found through
+  `PATH` first, so the folder is the program's), with no window and nothing sent: a line on stderr says where the
+  record is (or that none could be written, or that the crash block could not be made), and a crash ends its restart
+  loop. `--wait-for-debugger` gives the game `LONGSHOT_WAIT_FOR_DEBUGGER=1`: it waits at its first line
+  until a debugger is attached, and the builder prints its process id; that run gets no crash block (the debugger owns
+  the game's stops) and so no record.
 
 The game ends with the builder: on Linux `PR_SET_PDEATHSIG` (`SIGKILL`) is set between fork and exec, on Windows it is
 in the builder's kill-on-close job (it no longer breaks away). The builder's end of the channel closing ends the game

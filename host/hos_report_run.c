@@ -49,12 +49,3 @@ const char *hos_report_run_id(void) {
     }
     return id;
 }
-
-static int dbghelp_busy;
-int hos_report_dbghelp_try(void) {
-    int expected = 0;
-    return __atomic_compare_exchange_n(&dbghelp_busy, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
-}
-void hos_report_dbghelp_done(void) {
-    __atomic_store_n(&dbghelp_busy, 0, __ATOMIC_RELEASE);
-}

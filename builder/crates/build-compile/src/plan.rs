@@ -856,6 +856,17 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[Path
             cc,
             posix.join("win32_posix.c"),
             "vk_posix_win32_posix.o".into(),
+            f.clone(),
+            false,
+        ));
+        // (and of the confined game's file layer, its functions the module's own: the link wraps its file calls)
+        f.extend(["-fvisibility=hidden".into(), "-DHOS_FILE_RENDERER".into()]);
+        p.units.push(vu(
+            "hos_file_linux.c".into(),
+            Kind::Tree,
+            cc,
+            l.r("host/hos_file_linux.c"),
+            "vk_hos_file_linux.o".into(),
             f,
             false,
         ));

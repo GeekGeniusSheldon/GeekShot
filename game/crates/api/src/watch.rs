@@ -5,9 +5,9 @@
 //! written into `profile.json`, which is watched.
 //!
 //! `HOS_MODS_WATCH` is an A/B switch: `0` watches nothing (the inspector's Reload and Shift+F8 still reload), `poll`
-//! walks every [`POLL_MS`] instead of asking the system, anything else asks the system for its change notices
-//! (`host/mod_watch.c` through `host_sys::watch`: inotify, `ReadDirectoryChangesW`), or, when the builder that
-//! started the game watches the profile for it, its `mods_changed` events ([`Fed`], build_driver::mods_watch).
+//! walks every [`POLL_MS`] instead of being told, anything else takes the notices of the builder that started the
+//! game, which watches the profile for it: its `mods_changed` events ([`Fed`], build_driver::mods_watch). The game
+//! asks the system for no change notices; with no builder that watches, it walks as `poll` does.
 //!
 //! One thread, `lsmod-watch`, made at the loader's start ([`Watch::start`]), waits on the notices and sleeps while
 //! nothing changes. Each notice is placed by its path in a table of at most [`FOLDERS`] folders, under a lock:
@@ -25,8 +25,9 @@
 //!
 //! The development mods' folders are outside `mods/`: they are walked every [`POLL_MS`] (their scripts' and served
 //! files' hashes as above, and each one's shape, whose change is a look at the mods again). Lost notices are a look at
-//! everything once. Where notices cannot be had the thread walks what it would have been told of every [`POLL_MS`]
-//! (the folders' hashes, the mods folder's shape, the list's size and time), and a change counts once two walks agree.
+//! everything once. Where no notices come the thread walks what it would have been told of every [`POLL_MS`] (the
+//! folders' hashes with `host_sys::watch`'s walk, the mods folder's shape, the list's size and time), and a change
+//! counts once two walks agree.
 //!
 //! The main thread takes what is due at the acquire phase ([`Watch::frame`]); a co-op room that holds the mods
 //! ([`Watch::hold`]) keeps it waiting. [`Watch::request`] (the inspector's Reload, the control bridge's `mod_reload`)
@@ -37,12 +38,11 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use game_sites::MainThread;
-use host_sys::watch::{ModWatch, Notice, Stats};
+use host_sys::watch::Notice;
 
-/// The builder's notices (its `mods_watch`, build_driver::mods_watch): where the game is started by a builder that
-/// watches the profile for it, the notices come from its `mods_changed` events instead of the system's, which a
-/// confined game cannot always have (a Windows container cannot watch the player's folder). The game's link to its
-/// builder makes one ([`Fed::new`], [`FED`]) and hands it each event's notices ([`Fed::push`]).
+/// The builder's notices (its `mods_watch`, build_driver::mods_watch): the builder that started the game watches the
+/// profile for it, and its `mods_changed` events are the notices (a confined game asks the system for none). The
+/// game's link to its builder makes one ([`Fed::new`], [`FED`]) and hands it each event's notices ([`Fed::push`]).
 pub struct Fed {
     queue: Mutex<(std::collections::VecDeque<Notice>, bool)>,
     told: std::sync::Condvar,
@@ -106,31 +106,28 @@ impl Fed {
     }
 }
 
-/// Where the watch's notices come from: the system's ([`ModWatch`]) or the builder's ([`Fed`]).
-enum Source {
-    System(ModWatch),
-    Fed(Arc<Fed>),
+/// Where the watch's notices come from: the builder's queue ([`Fed`], `told`: of the mods folder and the list both),
+/// or none (a queue of the watch's own that only a wake ends: the thread walks every [`POLL_MS`]).
+struct Source {
+    queue: Arc<Fed>,
+    told: bool,
 }
 
 impl Source {
-    fn wait(&self, timeout_ms: i32, f: &mut dyn FnMut(Notice)) -> i32 {
-        match self {
-            Source::System(w) => w.wait(timeout_ms, f),
-            Source::Fed(q) => q.wait(timeout_ms, f),
+    /// The builder's notices (`fed`, when it says yes to watching) in `mode`'s default, else the walk (`poll`, or no
+    /// builder that watches).
+    fn choose(mode: Mode, fed: Option<&Arc<Fed>>) -> Source {
+        match fed.filter(|_| mode == Mode::Notices).filter(|f| (f.begin)()) {
+            Some(queue) => Source { queue: Arc::clone(queue), told: true },
+            None => Source { queue: Fed::new(Box::new(|| true)), told: false },
         }
+    }
+
+    fn wait(&self, timeout_ms: i32, f: &mut dyn FnMut(Notice)) -> i32 {
+        self.queue.wait(timeout_ms, f)
     }
     fn wake(&self) {
-        match self {
-            Source::System(w) => w.wake(),
-            Source::Fed(q) => q.wake(),
-        }
-    }
-    fn stats(&self) -> Stats {
-        match self {
-            Source::System(w) => w.stats(),
-            // (the builder tells of the folder and the list both)
-            Source::Fed(_) => Stats { root_notify: true, list_notify: true, ..Stats::default() },
-        }
+        self.queue.wake();
     }
 }
 
@@ -158,7 +155,7 @@ pub enum Mode {
     Off,
     /// `poll`: walked every [`POLL_MS`].
     Poll,
-    /// The system's change notices (the default).
+    /// The builder's change notices (the default).
     Notices,
 }
 
@@ -861,29 +858,15 @@ impl Watch {
         self.lock().started
     }
 
-    /// The watching started: the profile's `mods/` `root` and its `profile.json` `list` watched by the system's
+    /// The watching started: the profile's `mods/` `root` and its `profile.json` `list` told of by the builder's
     /// notices (walked where there are none), the development mods' folders `dev` walked, and the thread
-    /// `lsmod-watch` made. `false` (said in the log) with the watch off, started already, or when the notices or the
-    /// thread cannot be had: what changes then waits for the next start.
+    /// `lsmod-watch` made. `false` (said in the log) with the watch off, started already, or when the thread cannot
+    /// be had: what changes then waits for the next start.
     pub fn start(self: &Arc<Self>, root: &Path, list: Option<&Path>, dev: &[PathBuf]) -> bool {
         if !self.mode.on() || self.started() {
             return false;
         }
-        // (the builder's notices when it watches for the game, unless the walk is asked for; else the system's)
-        let fed = FED.get().filter(|_| self.mode == Mode::Notices).filter(|f| (f.begin)()).cloned();
-        let source = match fed {
-            Some(f) => Some(Source::Fed(f)),
-            None => ModWatch::open(root, list, host_sys::watch::MAX_DIRS, self.mode == Mode::Poll).map(Source::System),
-        };
-        let Some(host) = source else {
-            host_sys::log::warn(
-                "mods: the mods folder cannot be watched (out of memory): what changes there waits for the next start",
-            );
-            return false;
-        };
-        let by_builder = matches!(host, Source::Fed(_));
-        let host = Arc::new(host);
-        let st = host.stats();
+        let host = Arc::new(Source::choose(self.mode, FED.get()));
         let mut mods_root = slashes(&root.to_string_lossy());
         while mods_root.len() > 1 && mods_root.ends_with('/') {
             mods_root.pop();
@@ -925,17 +908,16 @@ impl Watch {
             return false;
         }
         host_sys::log::info(&format!(
-            "mods: watching {mods_root}{}{list_path}{} for changes while the game runs ({}{})",
+            "mods: watching {mods_root}{}{list_path}{} for changes while the game runs ({})",
             if list_path.is_empty() { "" } else { " and " },
             if dev.is_empty() { String::new() } else { format!(" and {} development mods' folders", dev.len()) },
-            if by_builder {
+            if host.told {
                 "the builder's notices"
-            } else if st.root_notify {
-                "the system's notices"
+            } else if self.mode == Mode::Poll {
+                "walked every 2 s: HOS_MODS_WATCH=poll"
             } else {
-                "walked every 2 s: the system gives no notices for it"
-            },
-            if st.root_notify && !st.list_notify && !list_path.is_empty() { "; the list walked every 2 s" } else { "" }
+                "walked every 2 s: no builder watches it for the game"
+            }
         ));
         true
     }
@@ -966,18 +948,13 @@ impl Watch {
     }
 
     fn needs_walk(&self, host: &Source) -> bool {
-        let st = host.stats();
         let t = self.lock();
-        !st.root_notify
-            || (!st.list_notify && !t.list_path.is_empty())
-            || !t.dev.is_empty()
-            || t.folders.iter().any(|f| f.outside)
+        !host.told || !t.dev.is_empty() || t.folders.iter().any(|f| f.outside)
     }
 
     /// One settle on the thread: planned under the lock, walked outside it, applied under it.
     fn settle(&self, host: &Source, walk_all: bool) -> i32 {
-        let st = host.stats();
-        self.settle_at(host_sys::time::now_ns(), walk_all, st.root_notify, st.list_notify)
+        self.settle_at(host_sys::time::now_ns(), walk_all, host.told, host.told)
     }
 
     /// One settle at `now`, with the notices the host has (`root_notify`, `list_notify`): the ms to the next look,
@@ -1355,6 +1332,40 @@ mod tests {
         walk.mod_shapes.lock().unwrap().insert("/dev/hud".into(), 5);
         w.settle_at(6000 * MS, true, true, true);
         assert!(due(&w).rescan, "the development mod's code changed");
+    }
+
+    /// The notices are the builder's, or none: `poll`, a builder that does not watch and no builder at all walk.
+    #[test]
+    fn the_notices_are_the_builders_or_the_folders_are_walked() {
+        let yes = Fed::new(Box::new(|| true));
+        let no = Fed::new(Box::new(|| false));
+        assert!(Source::choose(Mode::Notices, Some(&yes)).told);
+        assert!(!Source::choose(Mode::Poll, Some(&yes)).told, "poll: walked though the builder would tell");
+        assert!(!Source::choose(Mode::Notices, Some(&no)).told, "the builder said no");
+        assert!(!Source::choose(Mode::Notices, None).told, "no builder");
+        // (the builder's notices reach the thread's wait; the walk's own queue sleeps until a wake)
+        let told = Source::choose(Mode::Notices, Some(&yes));
+        yes.push([Notice::Root("a/main.js".into()), Notice::List]);
+        let mut got = Vec::new();
+        assert_eq!(told.wait(0, &mut |n| got.push(n)), 2);
+        assert_eq!(got, [Notice::Root("a/main.js".into()), Notice::List]);
+        let walked = Arc::new(Source::choose(Mode::Poll, Some(&yes)));
+        let w = Arc::clone(&walked);
+        let t = std::thread::spawn(move || w.wait(-1, &mut |_| {}));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        walked.wake();
+        assert_eq!(t.join().unwrap(), 0, "woken, with nothing told");
+        // (with no notices the thread walks the mods folder and the list too)
+        let (w, _) = watch();
+        assert!(w.needs_walk(&Source::choose(Mode::Notices, None)));
+        assert!(!w.needs_walk(&Source::choose(Mode::Notices, Some(&yes))));
+        // (end to end: a start with no builder's queue (FED, which no test of this crate sets) walks)
+        assert!(FED.get().is_none());
+        let walk = Arc::new(FakeWalk::default());
+        let w = Watch::with_walk(Mode::Notices, Arc::clone(&walk) as Arc<dyn Walk>);
+        assert!(w.start(Path::new("/p/mods"), Some(Path::new("/p/profile.json")), &[]));
+        let host = w.host.lock().unwrap().clone().expect("started");
+        assert!(!host.told && w.needs_walk(&host), "no builder: the mods folder and the list walked");
     }
 
     #[test]

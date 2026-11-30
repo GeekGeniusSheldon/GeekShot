@@ -12,7 +12,7 @@ kernel call:
   own (the builder confines it: build_core::sandbox_linux, whose Rust tests check the rules applied, the folders made and
   the private folders); it takes the builder's word only with the kernel's (the root folder refused), routes mods' network to the builder,
   closes the network with seccomp (not twice after a restart), holds a player's script below ABI 9 unless
-  /proc/self/mountinfo shows the private folders (with the builder's reason, LONGSHOT_SANDBOX_PRIVATE), and refuses to
+  /proc/self/mountinfo shows the private folders (with the builder's reason, its hello's "private"), and refuses to
   start under HOS_SANDBOX=strict when its files were not confined;
 - what the game reads of the private folders below ABI 9 (host/sandbox_plan.h sbx_private_*): /proc/self/mountinfo
   read for a restart, the gate (sbx_lets_scripts) for every combination and the held reason's text (AppArmor, the
@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "bpf")) {
         SbxBpf prog[64];
         const unsigned arch = (unsigned)strtoul(argv[2], NULL, 0);
-        const int n = sbx_seccomp_build(arch, prog, 64);
+        const int n = sbx_seccomp_build_for(arch, prog, 64, argc > 3 && atoi(argv[3]), argc > 4 && atoi(argv[4]));
         printf("n %d\n", n);
         for (int i = 0; i < n; i++) printf("insn %u %u %u %u\n", prog[i].code, prog[i].jt, prog[i].jf, prog[i].k);
         printf("small %d\n", sbx_seccomp_build(arch, prog, 4));
@@ -126,7 +126,6 @@ const char *hos_user_dir;   /* (host/nn_fs.c's: the user folder main() chose bef
 /* (host/nn_fs.c's: the profile's saves/, chosen and made before the sandbox; T_SAVE_DIR here, made by the case) */
 const char *hos_save_dir_chosen(void) { return getenv("T_SAVE_DIR") && *getenv("T_SAVE_DIR") ? getenv("T_SAVE_DIR") : NULL; }
 int hos_sandbox_confined(void);
-int hos_sandbox_network_closed(void);
 int hos_sandbox_lets_scripts(void);
 
 DWORD GetModuleFileNameA(HMODULE m, LPSTR out, DWORD cap) {
@@ -180,6 +179,13 @@ void hos_language_txt_ensure(void) {
 void bnet_use_builder(int (*running)(void), int (*channel)(void)) { (void)running, (void)channel; printf("builder net\n"); }
 int game_builder_net_running(void) { return 0; }
 int game_builder_net_channel(void) { return -1; }
+/* (what the builder's hello said: game/game.h's, the game side's Rust; T_SAID_LANDLOCK and T_SAID_PRIVATE here) */
+int game_builder_said(const char *key, char *out, size_t cap) {
+    const char *v = !strcmp(key, "landlock") ? getenv("T_SAID_LANDLOCK") : !strcmp(key, "private") ? getenv("T_SAID_PRIVATE") : NULL;
+    if (!v || !*v || strlen(v) >= cap) return -1;
+    snprintf(out, cap, "%s", v);
+    return (int)strlen(out);
+}
 int sbx_test_prctl(int op, unsigned long arg) { (void)op, (void)arg; return 0; }
 /* (a restart's look at the kernel: T_KERNEL_CONFINED, the run before confined this process whole, so a network socket and
    a write of the trust file are refused as seccomp and Landlock refuse them; else the real calls) */
@@ -248,7 +254,7 @@ long sbx_test_syscall(long nr, ...) {
 int main(int argc, char **argv) {
     hos_user_dir = getenv("T_USER_DIR");
     const int r = hos_sandbox_start(argc, argv);
-    printf("result %d confined %d net %d\n", r, hos_sandbox_confined(), hos_sandbox_network_closed());
+    printf("result %d confined %d\n", r, hos_sandbox_confined());
     printf("scripts %d\n", hos_sandbox_lets_scripts());
     printf("held %s\n", hos_sandbox_held_why());
     printf("mesa %s\n", getenv("MESA_SHADER_CACHE_DIR") ? getenv("MESA_SHADER_CACHE_DIR") : "-");
@@ -271,10 +277,10 @@ SOCKET = {X86_64: 41, AARCH64: 198}
 # (the kernel's numbers: arch/x86/entry/syscalls/syscall_64.tbl, include/uapi/asm-generic/unistd.h)
 CALLS = {X86_64: {"clone": 56, "clone3": 435, "unshare": 272, "setns": 308, "userfaultfd": 323, "keyctl": 250, "add_key": 248,
                   "request_key": 249, "perf_event_open": 298, "bpf": 321, "ptrace": 101, "execve": 59,
-                  "execveat": 322},
+                  "execveat": 322, "process_vm_readv": 310, "process_vm_writev": 311, "truncate": 76},
          AARCH64: {"clone": 220, "clone3": 435, "unshare": 97, "setns": 268, "userfaultfd": 282, "keyctl": 219, "add_key": 217,
                    "request_key": 218, "perf_event_open": 241, "bpf": 280, "ptrace": 117, "execve": 221,
-                   "execveat": 281}}
+                   "execveat": 281, "process_vm_readv": 270, "process_vm_writev": 271, "truncate": 45}}
 ALLOW, ERRNO = 0x7FFF0000, 0x00050000
 EPERM, EACCES, ENOSYS = 1, 13, 38
 SIGCHLD, CLONE_VM, CLONE_FS, CLONE_FILES, CLONE_VFORK = 17, 0x100, 0x200, 0x400, 0x4000
@@ -470,13 +476,30 @@ def test_bpf(exe):
         check(bpf_run(prog, arch, nr["unshare"], CLONE_FS | CLONE_FILES) == ALLOW, "unshare of the files or the cwd allowed")
         check(bpf_run(prog, arch, nr["clone"], (1 << 32) | SIGCHLD) == ALLOW, "clone's flags: the low 32 bits")
         for name in ("setns", "userfaultfd", "keyctl", "add_key", "request_key", "perf_event_open", "bpf", "ptrace",
-                     "execve", "execveat"):
+                     "execve", "execveat", "process_vm_readv", "process_vm_writev"):
             check(bpf_run(prog, arch, nr[name], 0) == ERRNO | EPERM, "%s refused on %#x" % (name, arch))
         check(bpf_run(prog, I386, 102, 2) == ERRNO | ENOSYS and bpf_run(prog, I386, 359, 2) == ERRNO | ENOSYS,
               "another architecture's socketcall and socket refused")
         if arch == X86_64:
             check(bpf_run(prog, arch, 0x40000000 | 41, 2) == ERRNO | ENOSYS, "x32's socket refused")
     check(run(exe, "bpf", I386)[0] == "n 0", "no filter for an architecture the game is not built for")
+    # (below Landlock ABI 3: truncate by path refused with EACCES, which the game's file layer asks the builder for)
+    for arch in (X86_64, AARCH64):
+        out = run(exe, "bpf", arch, 1)
+        n = int(out[0].split()[1])
+        prog = [tuple(map(int, line.split()[1:])) for line in out[1:1 + n]]
+        nr = CALLS[arch]
+        check(bpf_run(prog, arch, nr["truncate"], 0) == ERRNO | EACCES, "truncate refused below ABI 3 on %#x" % arch)
+        check(bpf_run(prog, arch, SOCKET[arch], 1) == ALLOW and bpf_run(prog, arch, nr["execve"]) == ERRNO | EPERM,
+              "the rest of the filter as without it on %#x" % arch)
+        plain = [tuple(map(int, line.split()[1:])) for line in run(exe, "bpf", arch)[1:-1]]
+        # (netlink: a game that reads its own pads alone; refused to one the builder confined, whose pads it reads)
+        out = run(exe, "bpf", arch, 0, 1)
+        confined = [tuple(map(int, line.split()[1:])) for line in out[1:1 + int(out[0].split()[1])]]
+        check(bpf_run(confined, arch, SOCKET[arch], 16) == ERRNO | EACCES and bpf_run(plain, arch, SOCKET[arch], 16) == ALLOW,
+              "netlink refused to a game the builder confined, allowed to one reading its own pads, on %#x" % arch)
+        check(bpf_run(confined, arch, SOCKET[arch], 1) == ALLOW, "UNIX sockets still allowed on %#x" % arch)
+        check(bpf_run(plain, arch, nr["truncate"], 0) == ALLOW, "truncate allowed from ABI 3 on %#x" % arch)
 
 
 def profile_of(home):
@@ -582,39 +605,37 @@ def test_apply(cc, tmp_root):
         d.mkdir()
         return d
 
-    by = {"LONGSHOT_SANDBOX_BY_BUILDER": "9", "T_BUILDER_CONFINED": "1"}
+    by = {"T_SAID_LANDLOCK": "9", "T_BUILDER_CONFINED": "1"}   # (the builder's hello's word, and the kernel's)
     # ABI 9, confined by the builder: seccomp alone, mods' network the builder's, scripts let
     rules, said, info, _ = apply(exe, fresh(), trust=True, extra=by)
     check(not rules and not info["ruleset"] and not info["restrict"], "the game adds no Landlock rule of its own: %r" % rules)
-    check(info["result"] == "0 confined 1 net 1" and info["scripts"] == ["1"] and info["seccomp"], "ABI 9: confined, scripts let")
+    check(info["result"] == "0 confined 1" and info["scripts"] == ["1"] and info["seccomp"], "ABI 9: confined, scripts let")
     check(any("confined by the builder (Landlock ABI 9)" in s for s in said), "said: the builder confined it")
     # the builder's word without the kernel's: files open, seccomp, scripts held
-    rules, said, info, _ = apply(exe, fresh(), trust=True, extra={"LONGSHOT_SANDBOX_BY_BUILDER": "9"})
-    check(info["result"] == "0 confined 0 net 1" and info["scripts"] == ["0"] and not info["restrict"],
+    rules, said, info, _ = apply(exe, fresh(), trust=True, extra={"T_SAID_LANDLOCK": "9"})
+    check(info["result"] == "0 confined 0" and info["scripts"] == ["0"] and not info["restrict"],
           "the builder's word alone is never taken: files open, the network closed, scripts held")
     # no word from the builder: the same, and strict refuses
     rules, said, info, _ = apply(exe, fresh(), trust=True)
-    check(info["result"] == "0 confined 0 net 1" and not rules, "not confined by the builder: files open, seccomp")
+    check(info["result"] == "0 confined 0" and not rules, "not confined by the builder: files open, seccomp")
     rules, said, info, _ = apply(exe, fresh(), trust=True, sandbox="strict")
     check(info["result"].startswith("-1"), "HOS_SANDBOX=strict refuses a game whose files the builder did not confine")
     # below ABI 9: scripts only with the private folders, as the kernel shows them
-    rules, said, info, _ = apply(exe, fresh(), abi=8, trust=True, extra=dict(by, LONGSHOT_SANDBOX_PRIVATE="6 1",
-                                                                             LONGSHOT_SANDBOX_BY_BUILDER="8"))
-    check(info["result"] == "0 confined 1 net 1" and info["scripts"] == ["0"] and info["held"] and info["held"][0],
+    rules, said, info, _ = apply(exe, fresh(), abi=8, trust=True, extra=dict(by, T_SAID_PRIVATE="6 1", T_SAID_LANDLOCK="8"))
+    check(info["result"] == "0 confined 1" and info["scripts"] == ["0"] and info["held"] and info["held"][0],
           "ABI 8 without the private folders: confined, a player's script held with the builder's reason (%r)" % info["held"])
     tmp = fresh()
     home, user, game, run_dir = layout(tmp, trust=True)
     lines = "".join("%d 1 0:%d / %s rw - tmpfs longshot-private rw\n" % (30 + i, 40 + i, d)
                     for i, d in enumerate(("/run", "/tmp", str(run_dir))))
     (tmp / "mountinfo").write_text(lines, encoding="utf-8")
-    rules, said, info, _ = apply(exe, tmp, abi=8, trust=True, extra=dict(by, LONGSHOT_SANDBOX_BY_BUILDER="8",
-                                                                         LONGSHOT_SANDBOX_PRIVATE="0 0",
+    rules, said, info, _ = apply(exe, tmp, abi=8, trust=True, extra=dict(by, T_SAID_LANDLOCK="8", T_SAID_PRIVATE="0 0",
                                                                          T_MOUNTINFO=str(tmp / "mountinfo")))
     check(info["scripts"] == ["1"] and any("private folders hold" in s for s in said),
           "ABI 8 with the private folders the kernel shows: scripts let (%r)" % said)
     # a restart: the network closed already, no second filter
     rules, said, info, _ = apply(exe, fresh(), trust=True, extra=dict(by, T_KERNEL_CONFINED="1"))
-    check(info["result"] == "0 confined 1 net 1" and not info["seccomp"], "a restart: the filter of the run before kept")
+    check(info["result"] == "0 confined 1" and not info["seccomp"], "a restart: the filter of the run before kept")
     # no Landlock, strict
     rules, said, info, _ = apply(exe, fresh(), abi=0, sandbox="strict")
     check(info["result"].startswith("-1"), "HOS_SANDBOX=strict without Landlock refuses to start")
@@ -637,7 +658,7 @@ def test_game_told():
           "const char *hos_sandbox_held_why(void) {" in windows, "the held reason given on both")
     check("int hos_sandbox_lets_scripts(void) { return confined && network_closed; }" in windows,
           "Windows: the container and no capability, never one of the two")
-    banner = between(main, '    hos_log("run_id: %s", hos_report_run_id());', "    removed_switch_notes();")
+    banner = between(main, '    hos_log("run_id: %s", hos_report_run_id());', "    void hos_control_start(const char *version);")
     check(banner.index("hos_sandbox_log();") < banner.index(told), "what the sandbox did, in the log's banner, then the game side told")
     check(main.index(told) < main.index("    game_init();"), "the game side told before game_init")
     plan = (ROOT / "host/sandbox_plan.h").read_text(encoding="utf-8")
@@ -658,21 +679,24 @@ def test_source():
     check("hos_broker_main" not in main and "--broker" not in main,
           "no broker process: the game's program is never started as one (the builder serves what it did)")
     start = linux_main.index("hos_sandbox_start(argc, argv) < 0")
-    check(linux_main.index("user_dir_early(argc, argv);") < start, "the user folder chosen (its move done) before the sandbox")
+    check(linux_main.index("user_dir_early();") < start, "the user folder taken (the builder's) before the sandbox")
     check(start < linux_main.index("hos_display_init();") and start < linux_main.index("CreateThread("),
           "the sandbox before SDL and the game's thread")
-    check(linux_main.index("load_longshot_env();") < start and linux_main.index("hos_options_choose();") < start,
-          "the sandbox after longshot_env.txt and the settings file are chosen")
-    allowed_fn = block(main, "static int env_line_allowed(const char *name, const char *value) {")
-    own = (ROOT / "host/env_own.h").read_text(encoding="utf-8")   # (build_core::env_own's list, checked equal by its test)
-    check("hos_env_own" in block(main, "static int env_sandbox_own(const char *name) {"), "env_sandbox_own reads host/env_own.h")
-    for name in ("HOS_SANDBOX", "LONGSHOT_BUILDER_PIPES", "LONGSHOT_PADS_FD",
-                 "LONGSHOT_SANDBOX_NOTE", "LONGSHOT_SANDBOX_USER", "LONGSHOT_SANDBOX_BY_BUILDER", "LONGSHOT_SANDBOX_PRIVATE", "LONGSHOT_LOG_PATH"):
+    check(linux_main.index("hos_options_choose();") < start, "the sandbox after the settings file is chosen")
+    src = ROOT / "builder/crates/build-core/src"
+    linux_src = (ROOT / "host/sandbox_linux.c").read_text(encoding="utf-8")
+    own = (src / "env_own.rs").read_text(encoding="utf-8")   # (the list build_core::game_env never takes from a file)
+    game_env = (src / "game_env.rs").read_text(encoding="utf-8")
+    for name in ("HOS_SANDBOX", "LONGSHOT_BUILDER_PIPES", "LONGSHOT_PADS_FD", "LONGSHOT_FILES_FD", "LONGSHOT_CRASH_BLOCK"):
         check('"%s",' % name in own, "%s is refused from longshot_env.txt and HOS_ENV_FILE's file" % name)
-    check("if (env_sandbox_own(name)) return 0;" in allowed_fn and
-          "if (other && *other && env_sandbox_own(s)) {" in block(main, "static void load_longshot_env(void) {"),
+    check('pub const OWN_PREFIX: &str = "LONGSHOT_SANDBOX_";' in own, "and every LONGSHOT_SANDBOX_ name, the sandbox's switches")
+    # (what the builder decided is said in its channel's hello, never handed in the environment: build_core::channel::Start)
+    for gone in ("LONGSHOT_SANDBOX_BY_BUILDER", "LONGSHOT_SANDBOX_PRIVATE"):
+        check(gone not in linux_src and gone not in (src / "sandbox_linux.rs").read_text(encoding="utf-8"),
+              "%s is gone: the ABI and the private folders' status are hello's (game_builder_said)" % gone)
+    check("if crate::env_own::own_on(name, case_blind) {" in game_env and "load_longshot_env" not in main,
           "the sandbox's switches come from the real environment only, never longshot_env.txt or HOS_ENV_FILE's file")
-    linux = (ROOT / "host/sandbox_linux.c").read_text(encoding="utf-8")
+    linux = linux_src
     check("landlock_add_rule" not in linux and "landlock_restrict_self" not in linux and "unshare(" not in linux,
           "the game never confines its own files nor makes the private folders: the builder does (build_core::sandbox_linux)")
     check(linux.index("confined_by_builder()") < linux.rindex("return builder_confined(mode, plan.abi, game, fs);"),

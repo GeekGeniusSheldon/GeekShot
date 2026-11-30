@@ -700,7 +700,8 @@ pub fn menu_language(out: &Path) -> Option<&'static str> {
 /// Whatever language the build asks for, the same one too: only the first build by a game that has game_language= can do
 /// this (a later one's folder has the feature in its record), and the next may ask for another one. Not when the file has a
 /// game_language= already (the player's choice since) or cannot be read. A profile with no settings.ini gets one with that
-/// line alone: the game still copies a game folder's settings into it once (host/options_path.c). Whether it was put there.
+/// line alone: the builder still copies a game folder's settings into it once before the start
+/// (build_core::settings_folder::carry, which keeps that line). Whether it was put there.
 pub fn keep_chosen_language(old: Option<&str>, profile: &Path) -> Result<bool> {
     let Some(chosen) = old else {
         return Ok(false);

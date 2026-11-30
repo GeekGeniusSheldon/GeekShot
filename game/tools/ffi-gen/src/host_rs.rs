@@ -37,9 +37,6 @@ const NAMED: &[(&str, &str, bool)] = &[
     ("HosRomfsVisit", "HosRomfsVisit", false),
     ("HosPad", "HosPad", false),
     ("HosNetEvent", "HosNetEvent", false),
-    ("ModWatch", "ModWatch", false),
-    ("ModWatchStats", "ModWatchStats", false),
-    ("ModWatchFn", "ModWatchFn", true),
 ];
 
 /// Rust's keywords a C parameter may be named: such a name gets a `_` after it.
@@ -508,7 +505,10 @@ mod tests {
             "pub fn s(rel: *const c_char, fn_: unsafe extern \"C\" fn(arg: *mut c_void, piece: *const u8, n: usize) \
              -> c_int, arg: *mut c_void) -> c_int;"
         );
-        assert_eq!(rust("int w(ModWatch *w, ModWatchFn *fn)"), "pub fn w(w: *mut ModWatch, fn_: ModWatchFn) -> c_int;");
+        assert_eq!(
+            rust("int w(HosPad *p, HosNetEvent *fn)"),
+            "pub fn w(p: *mut HosPad, fn_: *mut HosNetEvent) -> c_int;"
+        );
         assert_eq!(rust("void hos_wake_all(volatile uint32_t *word)"), "pub fn hos_wake_all(word: *mut u32);");
         assert_eq!(rust("int hos_control_adopt(intptr_t h)"), "pub fn hos_control_adopt(h: isize) -> c_int;");
         assert_eq!(

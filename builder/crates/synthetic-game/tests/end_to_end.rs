@@ -17,7 +17,7 @@
 //!
 //! Then the program players start, as `build_driver::play` plays it: a version folder whose profile names the .nup,
 //! built through the fast check's update into `builds/default/`, the game started with its profile; a stand-in for the
-//! Mods tab's ask (`restart_to_apply` over its channel, then a normal exit) built again and started again; then a second play that the fast
+//! Mods tab's ask (`restart` with `build` over its channel, then a normal exit) built again and started again; then a second play that the fast
 //! check lets start at once. The profile's mods are the manifest mods alone: one left in the emulators' layout in its
 //! `mods/` is said by the update (`mod_needs_import`) and not built in.
 //!
@@ -286,7 +286,7 @@ fn build_with(
 }
 
 /// play's host for the synthetic game: the update is the synthetic build, the game the real one, run; the first
-/// `asks` starts stand in for the Mods tab's ask, the game run, then its restart_to_apply.
+/// `asks` starts stand in for the Mods tab's ask, the game run, then its `restart` with `build`.
 struct Synthetic<'a> {
     d: &'a Path,
     events: Events,
@@ -308,6 +308,7 @@ impl build_driver::play::Host for Synthetic<'_> {
         program: &Path,
         args: &[String],
         profile: &Path,
+        _again: bool,
     ) -> std::io::Result<build_driver::play::Started> {
         let out = Command::new(program)
             .args(args)
@@ -319,9 +320,12 @@ impl build_driver::play::Host for Synthetic<'_> {
         self.results.push(result.and_then(|h| u64::from_str_radix(h.trim(), 16).ok()).expect("a result line"));
         if self.asks > 0 {
             self.asks -= 1;
-            return Ok(build_driver::play::Started { status: 0, restart: true });
+            return Ok(build_driver::play::Started { status: 0, restart: build_driver::channel::Restart::Build });
         }
-        Ok(build_driver::play::Started { status: out.status.code().unwrap_or(-1), restart: false })
+        Ok(build_driver::play::Started {
+            status: out.status.code().unwrap_or(-1),
+            restart: build_driver::channel::Restart::No,
+        })
     }
     fn too_many_restarts(&mut self) {
         panic!("one ask is no loop")

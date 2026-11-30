@@ -243,7 +243,7 @@ static void movie_finish(const char *how) {
     movie_reset();
 }
 
-/* (the game's close work, host/hos_relaunch.c hos_close_finish, and atexit for any other way out: ExitProcess runs no atexit
+/* (the game's close work, host/hos_close.c hos_close_finish, and atexit for any other way out: ExitProcess runs no atexit
    handler of the exe's. Once: the last run written, the file closed, the playback's count said) */
 void hos_input_movie_close(void) {
     AcquireSRWLockExclusive(&movie_lock);

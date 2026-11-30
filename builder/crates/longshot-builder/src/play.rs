@@ -10,8 +10,9 @@
 //!   resolved through `launcher-instance.json` beside this program ([`resolve_profile`]).
 //! - build_driver::play::ensure_built, as `build` runs it: current, the game at once; else a build first (its events
 //!   on stdout as `build`'s are), quietly when it is short, with a box while it goes on when it is not.
-//! - The game asks over its channel (`restart_to_apply`, build_driver::channel: it needs a build, a mod's code) and
-//!   exits normally: an update, then the game again with the same arguments, a few times in a row at most.
+//! - The game asks over its channel to be started again (`restart`, build_driver::channel: the menu's Restart now) and
+//!   exits normally: the game again with the same arguments, through the fast check; built first when it asked for a
+//!   build (a mod's code), a few builds in a row at most.
 //! - No copy in the profile: a message (run Easy Setup, or `build --profile <dir> --game <file>` once), exit status
 //!   [`NOT_BUILT`] (a file picker comes with the builder's own windows).
 //!
@@ -452,7 +453,13 @@ impl Host for Player<'_> {
         true
     }
 
-    fn start(&mut self, program: &Path, args: &[String], profile: &Path) -> std::io::Result<play::Started> {
+    fn start(
+        &mut self,
+        program: &Path,
+        args: &[String],
+        profile: &Path,
+        again: bool,
+    ) -> std::io::Result<play::Started> {
         let mut c = std::process::Command::new(program);
         let format = crate::output::chosen().format();
         let indexed = program.parent().and_then(|folder| {
@@ -474,6 +481,12 @@ impl Host for Player<'_> {
             // (the mod store: the profile's mods from sources, read through their records; the sandbox reads it)
             .env(play::MOD_STORE_VAR, build_driver::layout::cache_root(build_driver::env_os).join("mods"))
             .envs(self.env.iter().map(|(k, v)| (k, v)));
+        // (a restart the game asked for: not a Safe start again, nor --set's settings, which were the first start's)
+        if again {
+            for var in play::ONE_OFF_VARS {
+                c.env_remove(var);
+            }
+        }
         if managed {
             c.env("LONGSHOT_LAUNCHER_STARTUP", "1");
         } else {
@@ -492,25 +505,24 @@ impl Host for Player<'_> {
         crate::after::ui().done();
         let started = crash::store::now();
         // (the game's log file, the builder's at every start but a --prepare-shaders run: the runs before turned over,
-        // everything the game writes to its stderr copied into it and to the builder's own stderr; build_core::game_log)
+        // everything the game writes to its stderr copied into it and to the builder's own stderr, each line without
+        // the player's home folder and name: the game logs raw; build_core::game_log)
         let log_dir = build_core::game_layout::diagnostics(&crate::after::folder_of(program)).join("logs");
         // (its tail halves in the profile's builder/ folder, which nothing grants the game)
         let tails = launcher_profile::Layout::new(profile).builder_state().join("logs");
-        let who = crash::redact::Who::here();
         let log = (!args.iter().any(|a| a == "--prepare-shaders"))
-            .then(|| {
-                build_core::game_log::open(&log_dir, &tails, &|s| s.lines().map(|l| who.redact(l) + "\n").collect())
-            })
+            .then(|| build_core::game_log::open(&log_dir, &tails))
             .flatten();
         let nowhere = build_core::game_log::nowhere();
-        let _stderr_tee = log.and_then(|(path, file)| {
-            let tee = build_core::game_log::StderrTee::new(file, &tails, nowhere)?;
-            c.env(build_core::game_log::PATH_VAR, &path);
-            Some(tee)
-        });
-        // (the game's crash record published, and on Windows its minidump taken, by the builder once the run has ended:
-        // crash::store::recover; host/hos_crash_record.c only writes it)
-        c.env("LONGSHOT_CRASH_BY_BUILDER", "1");
+        // (with a log file or without one: every start's stderr goes through the redacting relay)
+        let _stderr_tee = redacting_tee(log.map(|(_, file)| file), &tails, nowhere);
+        // (the crash block: a crashing game writes its numbers there and waits; the builder reads the game from outside
+        // and writes the record after the run, build_core::crash_block, crash::record)
+        let block = build_core::crash_block::Block::new()
+            .map_err(|e| {
+                crate::output::log(format!("the crash block could not be made ({e}): a crash is not recorded"))
+            })
+            .ok();
         // (the channel to the builder: its game ends given to this one child, the builder's served on a thread)
         let mut channel = self.open_channel(&mut c, profile);
         let mut run = None;
@@ -523,20 +535,26 @@ impl Host for Player<'_> {
             // A child can report immediately, so establish the startup phase before spawn.
             reporter.send(build_core::report::Event::GameStarting);
         }
-        let status = build_core::run_game_with(&mut c, &mut |pid| {
-            // (started: the builder's copies of the game's ends close first, before the watch starts anything, so the
-            // game's closing is the end of the stream)
-            if let Some(ch) = &mut channel {
-                ch.child = None;
-                ch.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
-            }
-            reporter.send(build_core::report::Event::GameStarted);
-            run = Some((pid, crate::after::watch(pid)));
-            #[cfg(target_os = "linux")]
-            {
-                playing = build_core::session_bus::Playing::start(pid);
-            }
-        });
+        let start = channel.as_ref().map(|ch| ch.passed.start.clone());
+        let status = build_core::run_game_with(
+            &mut c,
+            &mut |pid| {
+                // (started: the builder's copies of the game's ends close first, before the watch starts anything, so the
+                // game's closing is the end of the stream)
+                if let Some(ch) = &mut channel {
+                    ch.child = None;
+                    ch.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+                }
+                reporter.send(build_core::report::Event::GameStarted);
+                run = Some((pid, crate::after::watch(pid)));
+                #[cfg(target_os = "linux")]
+                {
+                    playing = build_core::session_bus::Playing::start(pid);
+                }
+            },
+            block.as_ref(),
+            start.as_ref(),
+        );
         #[cfg(target_os = "linux")]
         drop(playing);
         drop(c);
@@ -552,10 +570,11 @@ impl Host for Player<'_> {
                 return Err(e);
             }
         };
-        let restart = channel.is_some_and(GameChannel::end);
+        let restart = channel.map_or(build_driver::channel::Restart::No, GameChannel::end);
         if let Some((pid, watch)) = run {
             let paths = crate::after::paths(&crate::after::folder_of(program), profile);
-            crate::after::after_game(&paths, pid, started, status, watch.oom());
+            let end = block.as_ref().map(build_core::crash_block::Block::end).unwrap_or_default();
+            crate::after::after_game(&paths, pid, started, status, watch.oom(), end);
         }
         Ok(play::Started { status: exit_status(status), restart })
     }
@@ -571,6 +590,18 @@ impl Host for Player<'_> {
             true,
         );
     }
+}
+
+/// The game's standard error relayed through the builder until dropped, each line without the player's home folder and
+/// name (the game logs raw: build_core::game_log::StderrTee, crash::redact), into `file` when there is one: every start
+/// of the game, `play`'s and `longshot-builder game`'s.
+pub(crate) fn redacting_tee(
+    file: Option<std::fs::File>,
+    tails: &Path,
+    nowhere: bool,
+) -> Option<build_core::game_log::StderrTee> {
+    let who = crash::redact::Who::here();
+    build_core::game_log::StderrTee::new(file, tails, nowhere, Box::new(move |l| who.redact_bytes(l)))
 }
 
 /// The one mod format: the mods left in an emulator's layout in profile `profile`'s `mods/`, said at each start until
@@ -638,24 +669,26 @@ pub(crate) struct GameChannel {
     /// The game's ends, until it is started.
     pub(crate) child: Option<build_core::channel::ChildEnd>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// Set by the serving thread at `restart_to_apply` (read here, not from its end, which may not come).
-    restart: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Set by the serving thread at `restart` (read here, not from its end, which may not come).
+    restart: build_driver::channel::RestartAsk,
     served: std::sync::mpsc::Receiver<build_driver::channel::Served>,
     /// The game's process id, set once it is started (the broker's `save_download` on Windows).
     pub(crate) passed: build_core::channel::Passed,
 }
 
 impl GameChannel {
-    /// The game ended: nothing more is served. Whether it asked to be built again (`restart_to_apply`).
-    pub(crate) fn end(self) -> bool {
+    /// The game ended: nothing more is served. What it asked of its next start (`restart`).
+    pub(crate) fn end(self) -> build_driver::channel::Restart {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
         drop(self.child);
         // (the thread ends with the game's end of the pipe, which closed with it; one that something else holds open is
         // left, not waited for long. The restart is the shared flag's either way)
         let _ = self.served.recv_timeout(std::time::Duration::from_millis(500));
-        let restart = self.restart.load(std::sync::atomic::Ordering::SeqCst);
-        if restart {
-            crate::output::log("the game asked to be built again");
+        let restart = self.restart.get();
+        match restart {
+            build_driver::channel::Restart::Build => crate::output::log("the game asked to be built again"),
+            build_driver::channel::Restart::Start => crate::output::log("the game asked to be started again"),
+            build_driver::channel::Restart::No => {}
         }
         restart
     }
@@ -689,6 +722,10 @@ pub(crate) fn open_channel(
         }
     };
     child.prepare(cmd);
+    // (the game's environment finished first: the file of switches' lines and the profile's start slot, from which the
+    // control bridge's endpoint is read; the game reads no file of switches itself. Its notes on the builder's stderr,
+    // which play's tee copies into the game's log)
+    build_core::game_env::apply_said(cmd);
     let output = crate::output::chosen();
     let cfg = build_driver::channel::Config {
         profile: profile.to_path_buf(),
@@ -701,13 +738,18 @@ pub(crate) fn open_channel(
         game: Path::new(cmd.get_program())
             .parent()
             .map(|d| if d.file_name().is_some_and(|n| n == "bin") { d.parent().unwrap_or(d) } else { d }.to_path_buf()),
-        restart: Arc::default(),
+        restart: build_driver::channel::RestartAsk::default(),
         passed: build_core::channel::Passed::default(),
-        // (the control bridge's endpoint, the builder's: HOS_CONTROL as the game would be given it; the game is told
-        // to take its clients from the channel and listen nowhere itself)
+        // (the control bridge's endpoint, the builder's: HOS_CONTROL as the game would be given it; the game takes
+        // its clients on the channel and listens nowhere itself)
         control: build_core::control::take_over(cmd),
+        // (what the game is started with, for the Bug report's switches: build_driver::bug_report)
+        switches: build_core::game_env::effective(cmd),
         any_stamp,
     };
+    // (what the builder decides before the sandbox, said in hello: the settings file; the sandbox adds its part when
+    // it starts the game, build_core::run_game_with)
+    *cfg.passed.start.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = build_core::channel::Start::of(cmd);
     let restart = cfg.restart.clone();
     let passed = cfg.passed.clone();
     let stop = Arc::new(AtomicBool::new(false));
@@ -811,6 +853,13 @@ pub fn run_with(
     let version = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
     let upscalers = resolved.upscalers(&version);
     let profile = resolved.dir;
+    // (the file of switches is the builder's too: HOS_ENV_FILE's, else the profile's longshot_env.txt, answers the
+    // builder's own switches, the build's included, as it answers the game's: build_driver::env)
+    let real = |k: &str| match k {
+        launcher_profile::SWITCH => Some(profile.clone().into_os_string()),
+        _ => env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var_os(k)),
+    };
+    build_driver::use_switches_file(&real, &std::env::current_dir().unwrap_or_default(), None);
     // (one copy per profile: held while it builds and while the game runs; a second start, or a build of it, stops
     // here: single.rs)
     let _held = match crate::single::hold(&profile) {

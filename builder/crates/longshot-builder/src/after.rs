@@ -115,9 +115,16 @@ pub fn at_start(paths: &crash::Paths) {
 
 /// The game the builder started has ended: a crash said, as the output asks. `pid`, `started` (seconds since 1970) and
 /// `oom` are the run's ([`watch`]).
-pub fn after_game(paths: &crash::Paths, pid: u32, started: i64, status: std::process::ExitStatus, oom: bool) {
+pub fn after_game(
+    paths: &crash::Paths,
+    pid: u32,
+    started: i64,
+    status: std::process::ExitStatus,
+    oom: bool,
+    end: build_core::crash_block::End,
+) {
     let exit = crash::Exit { code: status.code().map(|c| c as u32) };
-    let run = crash::Run { pid, started, exit, oom };
+    let run = crash::Run { pid, started, exit, oom, end };
     if let Some(s) = crash::after_run(paths, &run) {
         // (sent with no window (send=1) when it can be, whatever the output)
         if output() != crate::output::Output::User && crash::flow::send_quietly(&s, &mut crash::Desk::system()) {

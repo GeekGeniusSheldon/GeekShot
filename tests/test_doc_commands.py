@@ -35,8 +35,8 @@ MOD_COMMANDS = {
         "tags", "enable", "order", "disable", "unpin", "add", "import", "emulators", "gc",
     ],
     "game/crates/modtool/src/cmd/live.rs": [
-        "status", "log", "reload", "restart", "stop", "eval", "shot", "press", "stick", "sequence", "teleport", "wait",
-        "raw",
+        "status", "log", "reload", "restart", "relaunch", "eval", "shot", "press", "stick", "sequence", "release",
+        "wait", "teleport", "age", "option", "saves", "slots", "watch", "mem", "quit", "raw",
     ],
 }
 

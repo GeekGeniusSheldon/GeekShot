@@ -5,20 +5,20 @@
    and no_new_privs between its fork and the game's exec, and below Landlock ABI 9 first makes the private folders there (a
    user and mount namespace of the game's own whose /run, /tmp and $XDG_RUNTIME_DIR hold only what the rules name:
    builder/crates/build-core/src/private_folders.rs). It asks the builder for what they keep from it (LONGSHOT_PADS_FD,
-   LONGSHOT_BUS_DIR) and tells the game LONGSHOT_SANDBOX_BY_BUILDER=<ABI> and LONGSHOT_SANDBOX_PRIVATE=<status> <errno>.
-   The game takes neither word alone: it checks with the kernel that it is under Landlock (the root folder refused) and that
-   the private folders hold (/proc/self/mountinfo), then routes mods' network to the builder, puts the session bus through its filter, and
+   LONGSHOT_BUS_DIR) and tells the game the ABI and what became of the private folders in its channel's hello
+   (game_builder_said: "landlock", "private"). The game takes neither word alone: it checks with the kernel that it is
+   under Landlock (the root folder refused) and that the private folders hold (/proc/self/mountinfo), then routes mods' network to the builder, puts the session bus through its filter, and
    applies the seccomp filter that leaves it no network socket (Landlock has TCP from ABI 4 and nothing for UDP). The game
    never confines its own files any more: when the builder did not, they stay open, the log says so, and a player's script
    mod is held.
 
    When: every run of the game, by default (host/sandbox_plan.h sbx_mode_of): HOS_SANDBOX=0 turns it off, strict refuses to
-   start unconfined. HOS_SANDBOX comes from the real environment only: hos_main.c's env_line_allowed refuses it from
-   longshot_env.txt. What it did decides whether a player's script mod may start (game/game.h game_set_confined: files and
+   start unconfined. HOS_SANDBOX comes from the real environment only: the builder never takes it from a file of
+   switches (build_core::game_env). What it did decides whether a player's script mod may start (game/game.h game_set_confined: files and
    the network both confined, and the local services out of reach: ABI 9, or the private folders).
 
-   hos_sandbox_start runs in main() before SDL, the sound or Vulkan start a thread; seccomp's TSYNC covers every thread
-   anyway. What it did is kept and logged once the log is open (hos_sandbox_log).
+   hos_sandbox_start runs in main() before SDL, the sound or Vulkan start a thread (the builder's channel's reader has
+   started: its hello said the ABI); seccomp's TSYNC covers every thread. What it did is kept and logged once the log is open (hos_sandbox_log).
 
    tests/test_sandbox_linux.py builds this file with HOS_SANDBOX_TEST: the system calls go to the test's stand-ins. */
 #ifndef _GNU_SOURCE
@@ -113,7 +113,6 @@ static void say(const char *fmt, ...) {
 }
 
 int hos_sandbox_confined(void) { return confined; }
-int hos_sandbox_network_closed(void) { return network_closed; }
 int hos_sandbox_lets_scripts(void) { return lets_scripts; }
 const char *hos_sandbox_held_why(void) { return lets_scripts ? "" : held_why; }
 const char *hos_sandbox_note(void) {
@@ -209,14 +208,15 @@ static int private_already(const char *const *hidden, int nh) {
     return any && all;
 }
 
-static int apply_seccomp(int threads) {
+/* (deny_truncate: Landlock below ABI 3, sbx_truncate_nr; deny_netlink: the builder confined the game and reads its pads) */
+static int apply_seccomp(int threads, int deny_truncate, int deny_netlink) {
 #if defined(TRACY_ENABLE)
-    (void)threads;
+    (void)threads, (void)deny_truncate, (void)deny_netlink;
     say("sandbox: the network stays open: a LONGSHOT_TRACY build talks to the profiler over TCP");
     return 0;
 #else
     SbxBpf prog[64];
-    const int n = SBX_ARCH_NATIVE ? sbx_seccomp_build(SBX_ARCH_NATIVE, prog, 64) : 0;
+    const int n = SBX_ARCH_NATIVE ? sbx_seccomp_build_for(SBX_ARCH_NATIVE, prog, 64, deny_truncate, deny_netlink) : 0;
 #ifdef SYS_seccomp
     if (n) {
         struct sbx_fprog f = {(unsigned short)n, prog};
@@ -239,8 +239,8 @@ static int apply_seccomp(int threads) {
         if (r == 0) {
             char allowed[128] = "", refused[256] = "";
             for (int i = 0; i < SBX_FAMILIES; i++) {
-                char *to = sbx_families[i].allowed ? allowed : refused;
-                const size_t cap = sbx_families[i].allowed ? sizeof allowed : sizeof refused;
+                char *to = sbx_family_allowed(i, deny_netlink) ? allowed : refused;
+                const size_t cap = sbx_family_allowed(i, deny_netlink) ? sizeof allowed : sizeof refused;
                 snprintf(to + strlen(to), cap - strlen(to), "%s%s", *to ? ", " : "", sbx_families[i].name);
             }
             say("sandbox: the network closed (seccomp, %s): sockets %s only; %s and every other family refused, and io_uring; "
@@ -259,7 +259,7 @@ static int apply_seccomp(int threads) {
 }
 
 /* Whether this process is under a Landlock domain already, as the kernel says: the root folder, which no rule of the plan
-   lists, is refused (EACCES). The builder's word (LONGSHOT_SANDBOX_BY_BUILDER) is never taken alone */
+   lists, is refused (EACCES). The builder's word (hello's "landlock") is never taken alone */
 static int confined_by_builder(void) {
     const int fd = SBX_OPEN("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd >= 0) return close(fd), 0;
@@ -267,7 +267,7 @@ static int confined_by_builder(void) {
 }
 
 /* What became of the private folders: in place when the kernel shows their tmpfs on every hidden folder, else the
-   builder's reason (LONGSHOT_SANDBOX_PRIVATE, for the held reason alone), into priv */
+   builder's reason (hello's "private", for the held reason alone), into priv */
 static void private_status(int abi) {
     memset(&priv, 0, sizeof priv);
     long v;
@@ -288,16 +288,17 @@ static void private_status(int abi) {
         return;
     }
     int status = SBX_PRIVATE_STEP, err = 0;
-    const char *told = env("LONGSHOT_SANDBOX_PRIVATE");
-    if (!told || sscanf(told, "%d %d", &status, &err) < 1 || status == SBX_PRIVATE_OK || status == SBX_PRIVATE_NOT_NEEDED)
+    char told[64];
+    if (game_builder_said("private", told, sizeof told) <= 0 || sscanf(told, "%d %d", &status, &err) < 1 ||
+        status == SBX_PRIVATE_OK || status == SBX_PRIVATE_NOT_NEEDED)
         status = SBX_PRIVATE_STEP, err = 0;   /* (said in place, or not told, and the kernel shows none) */
     priv.status = status, priv.err = err;
     priv.step = status == SBX_PRIVATE_STEP ? "the builder's (its log says which)" : "";
 }
 
 /* Left to the game, whether or not the builder confined its files (fs: the kernel says it did, at Landlock ABI abi):
-   mods' network routed to the builder, the session bus's address unset behind the private folders, and the seccomp filter, which a restart
-   has already (a network socket refused) */
+   mods' network routed to the builder, the session bus's address unset behind the private folders, and the seccomp filter
+   (a restart keeps the one the run before added, so a network socket refused already means it is in place) */
 static int builder_confined(int mode, int abi, const char *game, int fs) {
     (void)game;
 #ifdef HOS_HAS_NET_ENGINE
@@ -319,7 +320,7 @@ static int builder_confined(int mode, int abi, const char *game, int fs) {
     }
     const int s = SBX_SOCKET(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s >= 0) close(s);
-    const int net = s < 0 ? 1 : apply_seccomp(task_count());
+    const int net = s < 0 ? 1 : apply_seccomp(task_count(), fs && abi < 3, fs);
     if (s < 0) say("sandbox: the network closed already (the run before this restart)");
     confined = fs, network_closed = net, lets_scripts = sbx_lets_scripts(fs, net, abi, hidden);
     if (mode == SBX_MODE_STRICT && (!fs || !net)) {
@@ -365,9 +366,10 @@ int hos_sandbox_start(int argc, char **argv) {
         say("sandbox: no Landlock in this kernel (%s): files and folders are not confined", abi_raw < 0 ? strerror(abi_err) : "ABI 0");
     /* (the builder's word taken only with the kernel's: build_core::sandbox_linux confined the game between its fork and
        the exec) */
-    const char *by = getenv("LONGSHOT_SANDBOX_BY_BUILDER");
-    const int fs = plan.abi >= 1 && by && *by && confined_by_builder();
-    if (by && *by && !fs) say("sandbox: the builder said it confined the game, but the kernel lets it list /");
+    char by[16];
+    const int told = game_builder_said("landlock", by, sizeof by) > 0 && atoi(by) > 0;
+    const int fs = plan.abi >= 1 && told && confined_by_builder();
+    if (told && !fs) say("sandbox: the builder said it confined the game, but the kernel lets it list /");
     return builder_confined(mode, plan.abi, game, fs);
 }
 #else

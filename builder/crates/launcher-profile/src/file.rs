@@ -334,8 +334,8 @@ impl Profile {
     }
 
     /// `"start_slot"` as a slot number: the slot's folder (`"slot_02"`), or its number (`"2"`, `2`), 0 to 99. `None`
-    /// when there is none; `Err` with why for a value that is no slot. The game reads it by the same rule
-    /// (host/longshot_profile.h's `longshot_profile_start_slot`).
+    /// when there is none; `Err` with why for a value that is no slot. The builder hands it to the game as
+    /// `HOS_START_SLOT` (build_core::game_env).
     #[must_use]
     pub fn start_slot(&self) -> Option<Result<u32, String>> {
         let v: serde_json::Value = serde_json::from_str(self.raw("start_slot")?.get()).ok()?;

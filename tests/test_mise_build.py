@@ -59,24 +59,13 @@ class MiseBuildTest(unittest.TestCase):
                       builder)
         self.assertIn("clippy", rust["components"])
 
-    def test_windows_tooling_and_graceful_launcher(self):
-        """pre-commit comes from PyPI (Aqua has no Windows build), and scripts/run-vk.ps1 -Graceful closes the game's window
-        before it stops it."""
+    def test_windows_tooling(self):
+        """pre-commit comes from PyPI (Aqua has no Windows build)."""
         with (ROOT / "mise.toml").open("rb") as f:
             config = tomllib.load(f)
         self.assertEqual(config["tools"]["pypi:pre-commit"], "4.0.1")
         self.assertNotIn("aqua:pre-commit/pre-commit", config["tools"])
         self.assertNotIn("aqua:pre-commit/pre-commit", (ROOT / "mise.lock").read_text(encoding="utf-8"))
-
-        launcher = (ROOT / "scripts" / "run-vk.ps1").read_text(encoding="utf-8")
-        self.assertIn("[switch]$Graceful", launcher)
-        self.assertIn("-Graceful requires -Window", launcher)
-        self.assertIn("if ($Graceful)", launcher)
-        self.assertIn("$p.CloseMainWindow()", launcher)
-        self.assertIn("$p.WaitForExit(10000)", launcher)
-        self.assertLess(launcher.index("$p.CloseMainWindow()"), launcher.index("Stop-Process -Id $p.Id"))
-        self.assertIn("if ($Graceful -and -not $exited) { exit 1 }", launcher)
-        self.assertIn("if ($Graceful) { exit $p.ExitCode }", launcher)
 
     @unittest.skipUnless(shutil.which("mise") and shutil.which("bash") and shutil.which("python3"),
                          "the mise build task needs mise, bash and python3")

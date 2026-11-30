@@ -64,6 +64,10 @@ image.workspace = true
 sites.workspace = true
 toml.workspace = true
 
+# (the shot a confined game staged, read through no link: O_NOFOLLOW)
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 content = { workspace = true, features = ["testkit"] }
 

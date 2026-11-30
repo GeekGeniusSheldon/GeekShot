@@ -135,16 +135,14 @@ def check_every_use():
 
 def check_not_from_a_shared_file():
     """longshot_env.txt is passed between players: a folder of shader code is not taken from it (its _DIR name)"""
-    main = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
-    rule = main[main.index("static int env_line_allowed("):]
-    rule = rule[:rule.index("\n}\n")]
-    # (the path names' list lives in host/env_own.h, written from build_core::env_own)
-    own = (ROOT / "host" / "env_own.h").read_text(encoding="utf-8")
-    tails = own[own.index("hos_env_path_tails[] = {"):]
-    tails = tails[:tails.index("};")]
-    if ('"_DIR",' not in tails or "for (const char *const *t = hos_env_path_tails; *t; t++)" not in rule
-            or "if (names_file) return 0;" not in rule):
-        raise SystemExit("env_line_allowed: a _DIR switch (RX_VK_SHADER_DIR) can be set from longshot_env.txt")
+    # (the builder gives the game the file's lines: build_core::env_line's rule, the path names' list build_core::env_own's)
+    src = ROOT / "builder" / "crates" / "build-core" / "src"
+    rule = (src / "env_line.rs").read_text(encoding="utf-8")
+    own = (src / "env_own.rs").read_text(encoding="utf-8")
+    tails = own[own.index("pub const PATH_TAILS"):]
+    tails = tails[:tails.index("];")]
+    if '"_DIR"' not in tails or "if crate::env_own::names_path(name) {" not in rule:
+        raise SystemExit("env_line: a _DIR switch (RX_VK_SHADER_DIR) can be set from longshot_env.txt")
     print("ok   RX_VK_SHADER_DIR is not taken from longshot_env.txt")
 
 

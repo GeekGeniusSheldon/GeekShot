@@ -355,7 +355,7 @@ means a guess, not a known virus.
    paste it into the form's `longshot_log.txt` box, then say what you were doing. The game sends nothing itself.
    **Open the log folder** shows the logs. The report is also saved in the game folder's `bug-reports/pending` folder.
 2. **Make a bug report.** Open the menu (<kbd>F1</kbd>), go to **Gameplay** and choose **Bug report**. It saves a folder
-   in `bug-reports` in the game folder with the log, a picture and `report.txt`, which ends with a link that opens the
+   in `bug-reports` in the game folder, and opens it, with the log, a picture and `report.txt`, which ends with a link that opens the
    report form already filled in. Your home folder and user name are taken out.
 3. **Or find the log yourself,** if the game doesn't get that far: `longshot_log.txt` in the game folder's `logs` folder is the last
    run, and `longshot_log.1.txt` to `.4.txt` the four before it. On Linux, `longshot_startup.log` has the startup

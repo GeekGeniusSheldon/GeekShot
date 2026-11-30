@@ -14,8 +14,8 @@
    3. takes the record's grants back at `longshot-builder sandbox-revoke`.
 
    Inside the container (the token says TokenIsAppContainer), hos_sandbox_start only connects to the builder's pipes (the
-   ends LONGSHOT_BUILDER_PIPES names), tells mods' network to use the builder's, checks it can read what it needs
-   (LONGSHOT_SANDBOX_NEEDS) and logs what the builder said (LONGSHOT_SANDBOX_NOTE). A process already in an AppContainer
+   ends LONGSHOT_BUILDER_PIPES names), tells mods' network to use the builder's, checks it can read what it needs and logs
+   what the builder said (both in its channel's hello: game_builder_said's "needs" and "note"). A process already in an AppContainer
    that is not ours (the Test Farm's) is confined and has no builder's pipes. Outside one, unless HOS_SANDBOX=0 or
    --prepare-shaders, the start ends: the builder did not confine it.
 
@@ -31,7 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../game/game.h"   /* (game_builder_connect, game_builder_net_*: the builder's pipes and channel) */
+#include "../game/game.h"   /* (game_builder_started, game_builder_said, game_builder_net_*: the builder's pipes and channel) */
 /* (mods' network: the engine's files come with it, game/DESIGN.md "The together step's network and IPC") */
 #if defined(__has_include)
 #if __has_include("net_engine.h")
@@ -51,7 +51,6 @@ static char said[SBXW_NOTE_MAX + 1024];
 static size_t said_n;
 
 int hos_sandbox_confined(void) { return confined; }
-int hos_sandbox_network_closed(void) { return network_closed; }
 int hos_sandbox_lets_scripts(void) { return confined && network_closed; }   /* (a container reaches no other process's service) */
 const char *hos_sandbox_held_why(void) {
     return confined && network_closed ? ""
@@ -93,9 +92,6 @@ static wchar_t *wide_of(const char *s) {
     if (w && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n) != n) free(w), w = NULL;
     return w;
 }
-static int utf8_into(const wchar_t *w, char *out, size_t cap) {
-    return w && WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL) > 0;
-}
 /* ---- the token ---- */
 static int in_app_container(void) {
     HANDLE t = NULL;
@@ -116,12 +112,12 @@ static int token_capabilities(void) {
     CloseHandle(t);
     return ok ? (int)((const TOKEN_GROUPS *)buf)->GroupCount : -1;
 }
-/* (inside the container) connected to the builder, mods' network told to use it, the outer process's lines kept for the log */
+/* (inside the container) connected to the builder, mods' network told to use it, the builder's lines kept for the log */
 static void inside(void) {
-    char note[SBXW_NOTE_MAX * 3 + 1];
-    static wchar_t w[SBXW_NOTE_MAX + 1];
-    const DWORD n = GetEnvironmentVariableW(L"LONGSHOT_SANDBOX_NOTE", w, SBXW_NOTE_MAX + 1);
-    if (n && n <= SBXW_NOTE_MAX && utf8_into(w, note, sizeof note))
+    static char note[SBXW_NOTE_MAX + 1];
+    const int noted = game_builder_said("note", note, sizeof note);
+    if (noted == -2) say("sandbox: the builder's lines did not fit here (over %u bytes): not logged", SBXW_NOTE_MAX);
+    if (noted > 0)
         for (char *line = note; line && *line;) {
             char *end = strchr(line, '\n');
             const size_t len = end ? (size_t)(end - line) : strlen(line);
@@ -133,16 +129,21 @@ static void inside(void) {
     confined = 1;
     const int caps = token_capabilities();
     network_closed = caps == 0;
-    const int builder = game_builder_connect();
+    const int builder = game_builder_started();
     /* (the game's file layer: a file of the player's folders Windows refuses the container is asked of the builder. Before
        anything opens a file of the game's: the log is opened after this) */
     const int layer = builder && hos_file_hooks_install();
     /* (what it must read, through the layer: one it cannot ends it, and the start with it) */
     static char list[SBXW_NEEDS_MAX];
-    const DWORD ln = GetEnvironmentVariableA(SBXW_NEEDS_ENV, list, sizeof list);
+    const int ln = game_builder_said("needs", list, sizeof list);
+    if (ln == -2) {   /* (the builder keeps it within SBXW_NEEDS_MAX: a longer list is not checked, and said) */
+        fprintf(stderr, "sandbox: the builder's list of what the confined game must read is over %u bytes: not checked\n",
+                SBXW_NEEDS_MAX);
+        say("sandbox: the builder's list of what the game must read did not fit (over %u bytes): not checked", SBXW_NEEDS_MAX);
+    }
     size_t at = 0;
     char need[SBXW_PATH_MAX];
-    while (ln && ln < sizeof list && sbxw_needs_next(list, &at, need, sizeof need)) {
+    while (ln > 0 && sbxw_needs_next(list, &at, need, sizeof need)) {
         wchar_t *w = wide_of(need);
         HANDLE h = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                                    FILE_FLAG_BACKUP_SEMANTICS, NULL)
@@ -157,7 +158,6 @@ static void inside(void) {
         fflush(stderr);
         TerminateProcess(GetCurrentProcess(), SBXW_NEED_EXIT);
     }
-    SetEnvironmentVariableA(SBXW_NEEDS_ENV, NULL);
 
 #if HOS_HAS_NET_ENGINE
     bnet_use_builder(game_builder_net_running, game_builder_net_channel);   /* (the builder's engine; no builder: no link) */

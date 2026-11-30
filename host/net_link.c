@@ -113,7 +113,7 @@ void hos_net_event_free(HosNetEvent *ev) {
     ev->len = 0;
 }
 
-/* (host/hos_relaunch.c hos_close_finish) The link let go and the engine's threads waited for, at most 2 s. Nothing when
+/* (host/hos_close.c hos_close_finish) The link let go and the engine's threads waited for, at most 2 s. Nothing when
    no mod used the network */
 void hos_net_finish(void) {
     AcquireSRWLockExclusive(&lock);

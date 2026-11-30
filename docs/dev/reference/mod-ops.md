@@ -31,7 +31,7 @@ JSON lines, UTF-8, one object per line:
 The channel starts with `{"op": "hello", "v": 1}`. A line over 1 MiB closes the transport; past the pending requests'
 cap the answer is `busy`. An op nobody knows is `unknown_op`; arguments an op does not take are `bad_args`.
 
-The builder (#2286) answers `hello`, `profile`, `restart_to_apply`, `cancel` and what it does for the confined game (`open`, `trust`, `perf_send`, `save_download`, `mods_watch`, `net_channel`, `reconnect`, `settings_write`, `message_box`: [sandbox.md](sandbox.md#what-the-builder-does-for-the-game)) itself, and holds the profile's edit
+The builder (#2286) answers `hello`, `profile`, `restart` (`args.build`: [build.md](build.md#building-again-for-the-game)), `cancel` and what it does for the confined game (`open`, `trust`, `perf_send`, `save_download`, `bug_report`, `mods_watch`, `net_channel`, `reconnect`, `settings_write`, `message_box`: [sandbox.md](sandbox.md#what-the-builder-does-for-the-game)) itself, and holds the profile's edit
 lock (`<profile>/.longshot-edit.lock`): every write below is made under it.
 
 ### Events
@@ -157,7 +157,7 @@ Accept"); only Accept writes it, an unsafe one into `trust.json`'s `granted`, a 
 
 The game holds its channel for the whole run ([`builder_link`](../../../game/crates/longshot-game/src/builder_link.rs)):
 the host claims the ends at the start (`bc_claim`) and hands them to that one client (`bc_take`), which says `hello`
-and sends every op below, the builder's `restart_to_apply` included. It keeps the game's limits itself first, so a
+and sends every op below, the builder's `restart` included. It keeps the game's limits itself first, so a
 refusal is shown at once: only the ops marked "Game", never a URL, and `install`/`update` only of a release (`id`,
 `source`, `version`, `sha256`) a `search` or `details` answer listed.
 
@@ -167,11 +167,11 @@ refusal is shown at once: only the ops marked "Game", never a URL, and `install`
   trust.
 - **Get mods** ([`mods_store`](../../../game/crates/longshot-game/src/mods_store.rs)): the page's model, its view to
   come on the mods' UI. `search` lists what the sources offer; install or update by the listed release; remove. On
-  `profile_changed` it asks again and offers Restart to apply: a build first (`restart_to_apply`) when `code_changed`
+  `profile_changed` it asks again and offers Restart to apply: a build first (`restart` with `build`) when `code_changed`
   or a result's `code` says so. A refusal's text is its status. Icons are the builder's local files; the game fetches
   nothing.
-- **Without a channel** (the game not started by the builder) Get mods is read only and nothing installs; the Mods
-  tab writes `profile.json` itself, as before.
+- **When the channel is closed** (the builder ended, or did not answer its `hello`) Get mods is read only and nothing
+  installs. Every game has a channel: only the builder starts it ([build](build.md#only-the-builder-starts-the-game)).
 
 The builder sends `profile_changed` with `code_changed` when a mod op made the change, without it when it only saw the
 file change.

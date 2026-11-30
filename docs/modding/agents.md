@@ -79,7 +79,7 @@ find the game `run` started by themselves ([the running game](tools.md#the-runni
 | `Longshot.exe mod reload [id]`, `restart [id]` | The mod loaded again, or started again from its entry |
 | `Longshot.exe mod eval <code>` | Code run in the mod's own runtime, its result printed. Only when the game was started with `mod run --eval` |
 | `Longshot.exe mod press`, `stick`, `sequence`, `teleport` | Drive the game: buttons, sticks, input scripts, a destination |
-| `Longshot.exe mod stop` | The game closed |
+| `Longshot.exe mod quit` | The game closed |
 
 `mod where` says where the profile, the game, its log and the bridge are; `mod doctor` says what is missing. With
 `--output json` each prints one JSON document.

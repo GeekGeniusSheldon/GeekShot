@@ -115,7 +115,7 @@ fn profile_changed_is_told_to_the_loader() {
 }
 
 /// A switch sent as `set_mods` is answered before the restart is asked: until the builder answers, the page says it
-/// waits (and a restart would not be asked); once it answered, `restart_to_apply` follows it on the channel.
+/// waits (and a restart would not be asked); once it answered, `restart` follows it on the channel.
 #[test]
 fn a_restart_waits_for_the_last_set_mods() {
     let (link, mut b) = linked(&all_ops());
@@ -130,9 +130,9 @@ fn a_restart_waits_for_the_last_set_mods() {
     assert!(p.settle_set_mods(&link, std::time::Duration::from_secs(5)));
     assert!(!p.set_mods_pending());
     std::thread::scope(|sc| {
-        let asked = sc.spawn(|| link.call("restart_to_apply", json!({})));
+        let asked = sc.spawn(|| link.call("restart", json!({"build": false})));
         let r = b.next();
-        assert_eq!(r["op"], "restart_to_apply", "after the switch was written");
+        assert_eq!(r["op"], "restart", "after the switch was written");
         b.say(&json!({"id": r["id"], "ok": true, "result": {}}));
         assert!(asked.join().unwrap().is_ok());
     });

@@ -44,7 +44,7 @@ def main():
     audio = (ROOT / "host/nn_audio.c").read_text(encoding="utf-8")
     loop = audio[audio.index("static DWORD WINAPI renderer_main"):]
     assert "if (speaker_on) {" in loop and "hos_pad_speaker_write(speaker_frame, FRAME);" in loop
-    for rel, before in (("host/hos_relaunch.c", 'hos_log("stop: close work done'), ("host/hos_main.c", "hos_crash_clean_end();\n    return 0;")):
+    for rel, before in (("host/hos_close.c", 'hos_log("stop: close work done'), ("host/hos_main.c", "hos_crash_clean_end();\n    return 0;")):
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert text.index("hos_pad_speaker_shutdown();") < text.index(before), rel
     assert "hos_pad_speaker_pad(dualsense," in (ROOT / "host/pad_sdl.c").read_text(encoding="utf-8")

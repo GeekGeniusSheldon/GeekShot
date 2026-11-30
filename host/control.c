@@ -2,11 +2,9 @@
    drive the running game and read its state over a local socket, instead of a file the game polls (HOS_INPUT_LIVE) and its
    log scraped for the frame rate and draw counts. docs/dev/reference/control-bridge.md has the protocol; scripts/longshot_ctl.py is a client.
 
-   Off unless HOS_CONTROL is set. Linux: a Unix domain socket at that path, made 0600 (the umask around bind too), never
-   over an existing file that is not a socket, and a client of another user is turned away (SO_PEERCRED). Windows: a named
-   pipe (\\.\pipe\<name>; a name without the prefix gets it), its DACL the current user's alone (and the game's
-   AppContainer's when it runs in one, and HOS_CONTROL_PEER_SID's user when that is set), remote clients refused.
-   There is no TCP. The guest's memory is read or written only with a second opt-in, HOS_CONTROL_MEM (ro, rw).
+   Off unless HOS_CONTROL is set. The game never listens: the builder does, at that path (build_core::control: the socket,
+   its folder and its peer's user on Linux, the pipe and its DACL on Windows), and hands each client's connection to the
+   game over its channel (hos_control_adopt: Linux the socket, Windows the pipe instance). There is no TCP. The guest's memory is read or written only with a second opt-in, HOS_CONTROL_MEM (ro, rw).
 
    Newline-delimited JSON: one request object a line ({"id": ..., "cmd": "status", ...}), one reply a line with the id
    given back, and the current frame (the game's presents so far) in every reply. A few clients at a time. A thread of its
@@ -22,7 +20,8 @@
    play) is a guess from the draws a frame, as test scripts made it from the log: ~2 draws at the intro, 15-70 in menus,
    ~5 while loading, hundreds in play.
 
-   tests/control_test.c builds this file with a fake game (HOS_CONTROL_NO_GAME) and drives it over a real socket. */
+   tests/control_test.c builds this file with a fake game (HOS_CONTROL_NO_GAME) and drives it through clients handed over as
+   the builder hands them. */
 #include "control.h"
 #include "control_menu_key.h"
 #include "../game/game.h"   /* (the game's hooks this file calls) */
@@ -39,7 +38,6 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <sddl.h>
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -48,7 +46,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -57,6 +54,7 @@
 #define CTL_OUT_MAX (8u << 20)        /* a client that reads nothing while this much waits for it is let go */
 #define CTL_CONNS HOS_CONTROL_GAME_CLIENTS
 #define CTL_PENDING 64
+#define CTL_HANDED 64                 /* clients handed and not yet taken by the bridge's thread (past CTL_CONNS: told busy) */
 #define CTL_INPUTS 256
 #define CTL_LOG_RING 256
 #define CTL_NODES 1024
@@ -1537,7 +1535,6 @@ static int teleport_done(Pending *p, Conn *c, int64_t now) {
 }
 
 static void conn_flush_now(Conn *c);
-static void transport_cleanup(void);
 /* ---- record and play: input recordings (longshot, issue 1113: host/input_movie.c) ---- */
 /* {"cmd":"record","action":"start","path":<file>,"route":true} or {"cmd":"record","action":"stop"}; the reply's "path" is
    the recording's file */
@@ -1610,21 +1607,23 @@ static void cmd_quit(int ci, const char *id) {
     reply_end(c, &b);
     conn_flush_now(c);
     ctl_log("control: quit asked by a client");
-    transport_cleanup();
     G.game->quit();
 }
-/* the game started again (the Insert menu's Restart now): the reply first, then the socket goes with this process, and
-   the new one serves it again under the same name (the client reconnects: scripts/longshot_ctl.py relaunch) */
+/* the game started again (the Insert menu's Restart now): the builder asked first (a refusal is the reply, and the game
+   goes on), then the reply, then the connection goes with this process, and the builder starts the game again and serves
+   the endpoint for it (the client reconnects: scripts/longshot_ctl.py relaunch) */
 static void cmd_relaunch(int ci, const char *id) {
     Conn *c = &G.conns[ci];
-    if (!G.game->relaunch) return reply_error(c, id, "unavailable", "this game cannot start again from the bridge");
+    if (!G.game->relaunch || !G.game->restart_ask)
+        return reply_error(c, id, "unavailable", "this game cannot start again from the bridge");
+    if (!G.game->restart_ask())
+        return reply_error(c, id, "refused", "the builder did not take the restart: the game goes on");
     Buf b = {0};
     reply_start(&b, id, 1);
     buf_puts(&b, ",\"relaunching\":true");
     reply_end(c, &b);
     conn_flush_now(c);
     ctl_log("control: relaunch asked by a client");
-    transport_cleanup();
     G.game->relaunch();
 }
 
@@ -2242,19 +2241,16 @@ static int conn_waiting(int ci) {
 }
 #endif
 
-/* ---- clients the builder hands over (LONGSHOT_CONTROL_BY_BUILDER: build_driver::control listens, the game never does) ---- */
-static int by_builder;
-static intptr_t handed[CTL_CONNS];
+/* ---- clients the builder hands over (build_core::control listens, the game never does) ---- */
+static intptr_t handed[CTL_HANDED];
 static int handed_n;
 static void conn_adopt(intptr_t h);   /* (the transport's: a handed client made a connection) */
 int hos_control_adopt(intptr_t h) {
     /* (the builder listens from the game's hello, well before the game starts its bridge: a client handed before then is
        kept for the bridge's thread, not closed, when the builder hands the clients. A bridge that then fails to start
        closes them, handed_drop) */
-    const char *bb = getenv("LONGSHOT_CONTROL_BY_BUILDER");
-    if (!G.game && !(bb && *bb && strcmp(bb, "0"))) return 0;
     ctl_lock(&G.mu);
-    const int taken = handed_n < CTL_CONNS;
+    const int taken = handed_n < CTL_HANDED;
     if (taken) handed[handed_n++] = h;
     ctl_unlock(&G.mu);
     if (!taken) ctl_log("control: a client the builder handed over refused (too many waiting)");
@@ -2262,7 +2258,7 @@ int hos_control_adopt(intptr_t h) {
 }
 /* (the bridge's thread) the clients handed since the last look, made connections */
 static void adopt_handed(void) {
-    intptr_t got[CTL_CONNS];
+    intptr_t got[CTL_HANDED];
     ctl_lock(&G.mu);
     const int n = handed_n;
     memcpy(got, handed, sizeof(intptr_t) * (size_t)n);
@@ -2284,60 +2280,8 @@ static void handle_close(intptr_t h) { CloseHandle((HANDLE)h); }
 static void handle_close(intptr_t h) { close((int)h); }
 #endif
 
-/* ---- the transport: a Unix domain socket (Linux), a named pipe (Windows) ---- */
+/* ---- the transport: the handed clients' Unix sockets (Linux), their named pipe instances (Windows) ---- */
 #ifndef _WIN32
-static int listen_fd = -1;
-
-/* The socket's folder: this user's, and writable by no one else (no other user can put a file, a link or a socket of their
-   own where the bridge binds, unlinks a stale socket or writes shots by a relative path). 0 when it is not (logged) */
-static int folder_private(const char *path) {
-    char dir[1100];
-    snprintf(dir, sizeof dir, "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (!slash) snprintf(dir, sizeof dir, ".");
-    else if (slash == dir) dir[1] = 0;   /* ("/x.sock": the root) */
-    else *slash = 0;
-    struct stat st;
-    if (stat(dir, &st) || !S_ISDIR(st.st_mode))
-        return ctl_log("control: %s: the socket's folder %s is not there", path, dir), 0;
-    if (st.st_uid != getuid() || (st.st_mode & (S_IWGRP | S_IWOTH)))
-        return ctl_log("control: %s: the socket's folder %s must be this user's and writable by no one else (mode %03o): "
-                       "use a folder of your own, as longshot_ctl.py launch makes (0700, in $XDG_RUNTIME_DIR)",
-                       path, dir, (unsigned)(st.st_mode & 0777)), 0;
-    return 1;
-}
-static int transport_open(const char *path) {
-    struct sockaddr_un a;
-    memset(&a, 0, sizeof a);
-    a.sun_family = AF_UNIX;
-    if (strlen(path) >= sizeof a.sun_path) return ctl_log("control: %s: the socket's path is too long", path), 0;
-    if (!folder_private(path)) return 0;
-    strcpy(a.sun_path, path);
-    struct stat st;
-    if (!lstat(path, &st)) {
-        if (!S_ISSOCK(st.st_mode)) return ctl_log("control: %s is there and is not a socket: not replaced", path), 0;
-        const int probe = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        const int live = probe >= 0 && connect(probe, (struct sockaddr *)&a, sizeof a) == 0;
-        if (probe >= 0) close(probe);
-        if (live) return ctl_log("control: %s: another game listens there", path), 0;
-        unlink(path);   /* (one left by a game that ended) */
-    }
-    listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (listen_fd < 0) return ctl_log("control: socket: %s", strerror(errno)), 0;
-    const mode_t old = umask(077);
-    const int bound = bind(listen_fd, (struct sockaddr *)&a, sizeof a);
-    umask(old);
-    if (bound || chmod(path, 0600) || listen(listen_fd, 4)) {
-        ctl_log("control: %s: %s", path, strerror(errno));
-        close(listen_fd);
-        listen_fd = -1;
-        return 0;
-    }
-    return 1;
-}
-static void transport_cleanup(void) {
-    if (listen_fd >= 0) close(listen_fd), listen_fd = -1, unlink(G.path);
-}
 static void conn_close(int ci) {
     Conn *c = &G.conns[ci];
     conn_gone(ci);
@@ -2366,16 +2310,15 @@ static void conn_flush_now(Conn *c) {   /* (quit: the reply out before the proce
     }
 }
 static void transport_wait(int ms) {
-    struct pollfd fds[CTL_CONNS + 1];
-    int idx[CTL_CONNS + 1], n = 0;
-    fds[n].fd = listen_fd, fds[n].events = POLLIN, idx[n++] = -1;
+    struct pollfd fds[CTL_CONNS];
+    int idx[CTL_CONNS], n = 0;
     for (int i = 0; i < CTL_CONNS; i++) {
         Conn *c = &G.conns[i];
         if (!c->used) continue;
         fds[n].fd = c->fd, fds[n].events = (short)((c->eof ? 0 : POLLIN) | (c->out.n ? POLLOUT : 0)), idx[n++] = i;
     }
     if (poll(fds, (nfds_t)n, ms) <= 0) return;
-    for (int k = 1; k < n; k++) {
+    for (int k = 0; k < n; k++) {
         Conn *c = &G.conns[idx[k]];
         if (fds[k].revents & POLLOUT) conn_write(c);
         if (c->eof) {   /* (only its replies left to send: gone altogether, they cannot be) */
@@ -2387,29 +2330,6 @@ static void transport_wait(int ms) {
             else if (r == 0) conn_eof(c);
             else if (errno != EAGAIN && errno != EINTR) c->closing = 1;
         }
-    }
-    if (fds[0].revents & POLLIN) {
-        const int fd = accept4(listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (fd < 0) return;
-        struct ucred cred;
-        socklen_t len = sizeof cred;
-        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) || cred.uid != getuid()) {
-            ctl_log("control: a client of another user turned away");
-            close(fd);
-            return;
-        }
-        int slot = -1;
-        for (int i = 0; i < CTL_CONNS && slot < 0; i++)
-            if (!G.conns[i].used) slot = i;
-        if (slot < 0) {
-            static const char full[] = "{\"id\":null,\"ok\":false,\"error\":\"busy\",\"message\":\"too many clients\"}\n";
-            (void)!send(fd, full, sizeof full - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
-            close(fd);
-            return;
-        }
-        Conn *c = &G.conns[slot];
-        conn_reset(c);
-        c->used = 1, c->fd = fd, c->gen = ++G.conn_gen;
     }
 }
 static void conn_adopt(intptr_t h) {
@@ -2441,14 +2361,9 @@ static void transport_flush(void) {
     }
 }
 #else
-/* Windows: overlapped pipe instances, one waiting for a client and one for each client, all on the bridge's thread */
-static char pipe_name[1100];
-static HANDLE listen_pipe = INVALID_HANDLE_VALUE;
-static OVERLAPPED listen_ov;
-static SECURITY_ATTRIBUTES pipe_sa;
-static int first_instance = 1, listen_connected;   /* listen_connected: the client came before ConnectNamedPipe was asked */
+/* Windows: the handed clients' overlapped pipe instances, all on the bridge's thread */
 /* (a refused client's instance, its "busy" reply written: closed a little later, so the reply is read before the instance
-   goes. The same for quit's reply below) */
+   goes) */
 static HANDLE lingering[CTL_CONNS];
 static int64_t linger_until[CTL_CONNS];
 static void linger(HANDLE h) {
@@ -2458,134 +2373,6 @@ static void linger(HANDLE h) {
             return;
         }
     CloseHandle(h);
-}
-
-/* HOS_CONTROL_PEER_SID: one more account the pipe lets in (read and write, as a client), for a game run as another
-   account than its driver's (the Beanstalk agent's runner account). Only a user's own SID: S-1-5-21-<3 numbers>-<RID>,
-   canonical (the string ConvertSidToStringSid gives back, nothing else), a RID of 1000 or more (the well-known
-   accounts and groups of a machine or a domain are below), and the account a user's (LookupAccountSid). Never a group:
-   the well-known ones below are named in the log line. 1 ok; 0 refused, why says so */
-static const char *const peer_sid_refused[][2] = {
-    {"S-1-1-0", "Everyone"}, {"S-1-5-11", "Authenticated Users"}, {"S-1-5-32-545", "Users"},
-    {"S-1-5-32-544", "Administrators"}, {"S-1-5-32-546", "Guests"}, {"S-1-5-4", "Interactive"},
-    {"S-1-5-7", "Anonymous Logon"}, {"S-1-5-18", "SYSTEM"}, {"S-1-2-0", "Local"}, {"S-1-15-2-1", "ALL APPLICATION PACKAGES"},
-};
-int hos_control_peer_sid_check(const char *s, char *why, size_t cap) {
-    if (!s || !*s || strlen(s) > 184) return snprintf(why, cap, "not a SID"), 0;
-    PSID sid = NULL;
-    if (!ConvertStringSidToSidA(s, &sid)) return snprintf(why, cap, "not a SID"), 0;
-    int ok = 0;
-    char *back = NULL;
-    if (!IsValidSid(sid)) {
-        snprintf(why, cap, "not a valid SID");
-        goto done;
-    }
-    for (size_t i = 0; i < sizeof peer_sid_refused / sizeof *peer_sid_refused; i++) {
-        PSID group = NULL;
-        const int same = ConvertStringSidToSidA(peer_sid_refused[i][0], &group) && EqualSid(sid, group);
-        if (group) LocalFree(group);
-        if (same) {
-            snprintf(why, cap, "%s (%s) is a group, not one user", peer_sid_refused[i][1], peer_sid_refused[i][0]);
-            goto done;
-        }
-    }
-    if (!ConvertSidToStringSidA(sid, &back) || strcmp(back, s)) {   /* (an SDDL alias, leading zeros, hex, spaces, ...) */
-        snprintf(why, cap, "not a SID written as Windows writes it");
-        goto done;
-    }
-    if (strncmp(s, "S-1-5-21-", 9) || *GetSidSubAuthorityCount(sid) != 5) {
-        snprintf(why, cap, "not a user's SID (S-1-5-21-...)");
-        goto done;
-    }
-    if (*GetSidSubAuthority(sid, 4) < 1000) {
-        snprintf(why, cap, "a well-known account or group (RID %lu), not a user of this PC", (unsigned long)*GetSidSubAuthority(sid, 4));
-        goto done;
-    }
-    char name[256], domain[256];
-    DWORD nn = sizeof name, dn = sizeof domain;
-    SID_NAME_USE use;
-    if (!LookupAccountSidA(NULL, sid, name, &nn, domain, &dn, &use)) {
-        snprintf(why, cap, "no such account here (%lu)", GetLastError());
-        goto done;
-    }
-    if (use != SidTypeUser) {
-        snprintf(why, cap, "a group or other non-user account (type %d)", (int)use);
-        goto done;
-    }
-    ok = 1;
-done:
-    if (back) LocalFree(back);
-    LocalFree(sid);
-    return ok;
-}
-
-/* The pipe's DACL: the current user (full); the game's AppContainer, when its token is one (full: a pipe's next instance
-   is checked against the pipe's DACL with the creator's token, and an AppContainer's access check needs its own SID
-   granted besides its user's); HOS_CONTROL_PEER_SID's account (GRGW: to connect as a client) */
-static int pipe_security(void) {
-    HANDLE token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
-    DWORD64 info[64];   /* (a SID is at most 68 bytes) */
-    DWORD len = 0;
-    char *user = NULL, *ac = NULL;
-    if (!GetTokenInformation(token, TokenUser, info, sizeof info, &len) ||
-        !ConvertSidToStringSidA(((TOKEN_USER *)info)->User.Sid, &user))
-        return CloseHandle(token), 0;
-    DWORD is_ac = 0;
-    if (GetTokenInformation(token, TokenIsAppContainer, &is_ac, sizeof is_ac, &len) && is_ac) {
-        const TOKEN_APPCONTAINER_INFORMATION *t = (const TOKEN_APPCONTAINER_INFORMATION *)info;
-        if (!GetTokenInformation(token, TokenAppContainerSid, info, sizeof info, &len) || !t->TokenAppContainer ||
-            !ConvertSidToStringSidA(t->TokenAppContainer, &ac)) {
-            ctl_log("control: an AppContainer token whose SID could not be read (%lu)", GetLastError());
-            CloseHandle(token), LocalFree(user);
-            return 0;
-        }
-    }
-    CloseHandle(token);
-    char sddl[700];
-    int n = snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;%s)", user);
-    if (ac) n += snprintf(sddl + n, sizeof sddl - n, "(A;;GA;;;%s)", ac), LocalFree(ac);
-    const char *peer = getenv("HOS_CONTROL_PEER_SID");
-    if (peer && *peer) {
-        char why[160];
-        if (!hos_control_peer_sid_check(peer, why, sizeof why))
-            ctl_log("control: HOS_CONTROL_PEER_SID refused: %s; the pipe stays this user's alone", why);
-        else if (strcmp(peer, user)) {
-            snprintf(sddl + n, sizeof sddl - n, "(A;;GRGW;;;%s)", peer);
-            ctl_log("control: the pipe lets in HOS_CONTROL_PEER_SID's account too");
-        }
-    }
-    LocalFree(user);
-    PSECURITY_DESCRIPTOR sd = NULL;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &sd, NULL)) return 0;
-    pipe_sa.nLength = sizeof pipe_sa, pipe_sa.lpSecurityDescriptor = sd, pipe_sa.bInheritHandle = FALSE;
-    return 1;
-}
-static int pipe_listen(void) {
-    listen_pipe = CreateNamedPipeA(pipe_name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first_instance ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
-                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                                   PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, &pipe_sa);
-    if (listen_pipe == INVALID_HANDLE_VALUE) return 0;
-    first_instance = 0;
-    if (!listen_ov.hEvent) listen_ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-    ResetEvent(listen_ov.hEvent);
-    listen_connected = 0;
-    if (!ConnectNamedPipe(listen_pipe, &listen_ov)) {
-        const DWORD e = GetLastError();
-        if (e == ERROR_PIPE_CONNECTED) listen_connected = 1, SetEvent(listen_ov.hEvent);
-        else if (e != ERROR_IO_PENDING) return CloseHandle(listen_pipe), listen_pipe = INVALID_HANDLE_VALUE, 0;
-    }
-    return 1;
-}
-static int transport_open(const char *path) {
-    if (!strncmp(path, "\\\\.\\pipe\\", 9)) snprintf(pipe_name, sizeof pipe_name, "%s", path);
-    else snprintf(pipe_name, sizeof pipe_name, "\\\\.\\pipe\\%s", path);
-    if (!pipe_security()) return ctl_log("control: the pipe's security could not be made (%lu)", GetLastError()), 0;
-    if (!pipe_listen()) return ctl_log("control: %s: %lu (another game listens there?)", pipe_name, GetLastError()), 0;
-    return 1;
-}
-static void transport_cleanup(void) {
-    if (listen_pipe != INVALID_HANDLE_VALUE) CloseHandle(listen_pipe), listen_pipe = INVALID_HANDLE_VALUE;
 }
 static void conn_read_start(int ci) {
     Conn *c = &G.conns[ci];
@@ -2630,47 +2417,14 @@ static void conn_flush_now(Conn *c) {   /* (quit: written, then read by the clie
     if (t) WaitForSingleObject(t, 1000), CloseHandle(t);
 }
 static void transport_wait(int ms) {
-    HANDLE events[CTL_CONNS + 1];
-    int idx[CTL_CONNS + 1], n = 0;
-    if (listen_pipe != INVALID_HANDLE_VALUE) events[n] = listen_ov.hEvent, idx[n++] = -1;
+    HANDLE events[CTL_CONNS];
+    int idx[CTL_CONNS], n = 0;
     for (int i = 0; i < CTL_CONNS; i++)
         if (G.conns[i].used && G.conns[i].reading) events[n] = G.conns[i].rov.hEvent, idx[n++] = i;
     if (!n) { Sleep((DWORD)ms); return; }
     const DWORD w = WaitForMultipleObjects((DWORD)n, events, FALSE, (DWORD)ms);
     if (w >= WAIT_OBJECT_0 + (DWORD)n) return;
     const int k = (int)(w - WAIT_OBJECT_0);
-    if (idx[k] < 0) {   /* a client: its own instance, and a new one to wait for the next */
-        DWORD unused;
-        const BOOL connected = listen_connected || GetOverlappedResult(listen_pipe, &listen_ov, &unused, FALSE);
-        int slot = -1;
-        for (int i = 0; i < CTL_CONNS && slot < 0; i++)
-            if (!G.conns[i].used) slot = i;
-        if (connected && slot < 0) {   /* (said, then closed: a closed server end keeps what it wrote readable) */
-            static const char full[] = "{\"id\":null,\"ok\":false,\"error\":\"busy\",\"message\":\"too many clients\"}\n";
-            OVERLAPPED ov;
-            memset(&ov, 0, sizeof ov);
-            ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-            DWORD wrote = 0;
-            if (!WriteFile(listen_pipe, full, sizeof full - 1, NULL, &ov) && GetLastError() == ERROR_IO_PENDING &&
-                WaitForSingleObject(ov.hEvent, 200) != WAIT_OBJECT_0)
-                CancelIoEx(listen_pipe, &ov);
-            GetOverlappedResult(listen_pipe, &ov, &wrote, TRUE);
-            CloseHandle(ov.hEvent);
-            linger(listen_pipe);
-        } else if (!connected) {
-            DisconnectNamedPipe(listen_pipe);
-            CloseHandle(listen_pipe);
-        } else {
-            Conn *c = &G.conns[slot];
-            conn_reset(c);
-            c->used = 1, c->pipe = listen_pipe, c->gen = ++G.conn_gen;
-            c->rov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-            conn_read_start(slot);
-        }
-        listen_pipe = INVALID_HANDLE_VALUE;
-        pipe_listen();
-        return;
-    }
     Conn *c = &G.conns[idx[k]];
     DWORD got = 0;
     c->reading = 0;
@@ -2686,9 +2440,19 @@ static void conn_adopt(intptr_t h) {
     int slot = -1;
     for (int i = 0; i < CTL_CONNS && slot < 0; i++)
         if (!G.conns[i].used) slot = i;
-    if (slot < 0) {
+    if (slot < 0) {   /* (said, then closed a little later, so the reply is read before the instance goes) */
+        static const char full[] = "{\"id\":null,\"ok\":false,\"error\":\"busy\",\"message\":\"too many clients\"}\n";
+        OVERLAPPED ov;
+        memset(&ov, 0, sizeof ov);
+        ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+        DWORD wrote = 0;
+        if (!WriteFile(pipe, full, sizeof full - 1, NULL, &ov) && GetLastError() == ERROR_IO_PENDING &&
+            WaitForSingleObject(ov.hEvent, 200) != WAIT_OBJECT_0)
+            CancelIoEx(pipe, &ov);
+        GetOverlappedResult(pipe, &ov, &wrote, TRUE);
+        CloseHandle(ov.hEvent);
         ctl_log("control: a client the builder handed over refused (too many clients)");
-        CloseHandle(pipe);
+        linger(pipe);
         return;
     }
     Conn *c = &G.conns[slot];
@@ -2708,7 +2472,6 @@ static void transport_flush(void) {
     const int64_t now = ctl_now_ns();
     for (int i = 0; i < CTL_CONNS; i++)
         if (lingering[i] && now >= linger_until[i]) CloseHandle(lingering[i]), lingering[i] = NULL;
-    if (listen_pipe == INVALID_HANDLE_VALUE && !by_builder) pipe_listen();
 }
 #endif
 
@@ -2769,21 +2532,14 @@ int hos_control_serve(const char *path, const HosControlGame *game) {
         ctl_log("control: guest memory %s (HOS_CONTROL_MEM): reads expose all game memory%s", G.mem_level == 2 ? "read and write" : "read only",
                 G.mem_level == 2 ? "; writes can corrupt the game and the runtime (use a throwaway save)" : "");
     }
-    /* (started by a builder that listens for it: no socket or pipe of the game's own, its clients handed over) */
-    const char *bb = getenv("LONGSHOT_CONTROL_BY_BUILDER");
-    by_builder = bb && *bb && strcmp(bb, "0");
-    if (by_builder) ctl_log("control: the builder listens at %s and hands the game its clients", path);
-    else if (!transport_open(path)) {
-        G.game = NULL;
-        return 0;
-    }
+    ctl_log("control: the builder listens at %s and hands the game its clients", path);
 #ifdef _WIN32
     HANDLE t = CreateThread(NULL, 0, serve_main, NULL, 0, NULL);
-    if (!t) return transport_cleanup(), handed_drop(), G.game = NULL, 0;
+    if (!t) return handed_drop(), G.game = NULL, 0;
     CloseHandle(t);
 #else
     pthread_t t;
-    if (pthread_create(&t, NULL, serve_main, NULL)) return transport_cleanup(), handed_drop(), G.game = NULL, 0;
+    if (pthread_create(&t, NULL, serve_main, NULL)) return handed_drop(), G.game = NULL, 0;
     pthread_detach(t);
 #endif
     hos_control_on = 1;
@@ -2832,18 +2588,17 @@ static int game_save_root(char *out, size_t cap) {
 static int64_t game_frame(void) { return __atomic_load_n(&hos_present_count, __ATOMIC_RELAXED); }
 static void game_log(const char *line) { hos_log("%s", line); }
 void rx_close_asked(void);   /* (rx_backend.c) */
-void hos_close_finish(void);   /* (hos_relaunch.c: the shared close tail, without a window message or restart) */
+void hos_close_finish(void);   /* (hos_close.c: the shared close tail, without a window message or restart) */
 static void game_quit(void) {   /* (as the window's close: the pipelines made since the last save kept, then out) */
     rx_close_asked();
     hos_log("control: exiting");
     hos_close_finish();
     ExitProcess(0);
 }
-void hos_relaunch_ask(void);         /* (hos_relaunch.c: the Insert menu's Restart now) */
-void hos_window_closed_exit(void);   /* (hos_relaunch.c: the exit, started again first when asked) */
-static void game_relaunch(void) {   /* (as quit, then started again with the command and environment it began with) */
+int hos_restart_now(void);           /* (hos_close.c: the builder asked to start the game again now) */
+void hos_window_closed_exit(void);   /* (hos_close.c: the exit, for the restart the builder took) */
+static void game_relaunch(void) {   /* (as quit, for the restart the builder took: the Insert menu's Restart now) */
     rx_close_asked();
-    hos_relaunch_ask();
     hos_window_closed_exit();
 }
 static const char *game_renderer(void) { return rx_describe(); }
@@ -2884,7 +2639,7 @@ static HosControlGame game = {
     .teleport_cancel = game_teleport_cancel, .age = game_age_ask, .game_state = game_state,
     .game_sample_ask = game_sample_ask, .game_sample_cancel = game_sample_cancel,
     .game_sample = game_sample, .game_watch = game_watch, .game_poll = game_poll,
-    .relaunch = game_relaunch, .picture = rx_control_picture, .overlays = rx_control_state,
+    .restart_ask = hos_restart_now, .relaunch = game_relaunch, .picture = rx_control_picture, .overlays = rx_control_state,
     .turf_stats = rx_control_turf_stats,
     .record_start = hos_input_record_start, .record_stop = hos_input_record_stop, .play_start = hos_input_play_start,
     .play_stop = hos_input_play_stop, .recorder = game_recorder, .mods = game_control_mods, .mods_free = game_free,
@@ -2900,7 +2655,7 @@ void hos_control_start(const char *version) {
     game.version = version;
 
     if (hos_control_serve(path, &game))
-        hos_log("control: listening on %s (HOS_CONTROL: this user only, no TCP; guest memory %s; docs/dev/reference/control-bridge.md)", path,
+        hos_log("control: on at %s (HOS_CONTROL: the builder listens, this user only, no TCP; guest memory %s; docs/dev/reference/control-bridge.md)", path,
                 G.mem_level == 2 ? "read and write" : G.mem_level == 1 ? "read only" : "off");
     else hos_log("control: off (HOS_CONTROL=%s could not be served)", path);
 }

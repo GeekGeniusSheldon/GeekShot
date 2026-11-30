@@ -1,5 +1,5 @@
-//! The game's controllers, read by the builder (docs/dev/reference/sandbox.md, "Windows"): the confined game cannot
-//! open a pad's device itself, so the builder holds SDL3 and serves the game one session of up to eight gamepads on
+//! The game's controllers, read by the builder for every start it makes, confined or not (docs/dev/reference/sandbox.md,
+//! "Windows"): a confined game cannot open a pad's device itself, and no pad is read twice, so the builder holds SDL3 and serves the game one session of up to eight gamepads on
 //! the pads connection (type 12; the game's client is game/crates/longshot-game/src/builder_link/pads.rs): a bounded snapshot each poll, and the ordinary
 //! motor and motion-sensor commands. No path, device handle, raw report, keyboard or mouse crosses it. The game keeps
 //! host/pad_sdl.c's mapping, dead zones, motion filtering and input merge.
@@ -11,15 +11,20 @@
 
 /// The most pads a snapshot holds.
 pub const PADS_MAX: usize = 8;
-/// A pad's state on the wire (`sizeof(BrokerPadState)`).
+/// A pad's state on the wire (the game's `builder_link::pads` state, 224 bytes).
 pub const STATE_BYTES: usize = 224;
-/// A request on the wire (`sizeof(BrokerPadRequest)`).
-pub const REQUEST_BYTES: usize = 196;
+/// A request on the wire: the version (2), eight commands, then whether the Steam Deck's own sensors are wanted.
+pub const REQUEST_BYTES: usize = 200;
+/// The request's version.
+pub const VERSION: u32 = 2;
+/// The snapshot's trailer: `u32` 1 when the Steam Deck's own sensors were read this poll, then their six `f32`
+/// ([`crate::deck_imu`]).
+pub const DECK_BYTES: usize = 28;
 /// A pad's buttons (SDL's gamepad buttons, 26) and axes (6).
 const BUTTONS: u32 = 26;
 const AXES: usize = 6;
 
-/// One pad's command (`BrokerPadCommand`): flags 1 the ordinary motors, 4 the accelerometer, 8 the gyroscope;
+/// One pad's command on the wire: flags 1 the ordinary motors, 4 the accelerometer, 8 the gyroscope;
 /// `enabled` bit 0 the accelerometer, bit 1 the gyroscope, changed only when its flag is set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Command {
@@ -37,11 +42,13 @@ pub struct Command {
     pub enabled: u32,
 }
 
-/// A poll's request (`BrokerPadRequest`).
+/// A poll's request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Request {
     /// The commands, one a pad.
     pub pads: [Command; PADS_MAX],
+    /// The Steam Deck's own sensors wanted (the game has no pad with sensors, and its Motion controls are on).
+    pub deck: bool,
 }
 
 impl Request {
@@ -53,7 +60,7 @@ impl Request {
             return None;
         }
         let u = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-        if u(0) != 1 {
+        if u(0) != VERSION || u(196) > 1 {
             return None;
         }
         let mut r = Request::default();
@@ -77,23 +84,25 @@ impl Request {
                 return None;
             }
         }
+        r.deck = u(196) == 1;
         Some(r)
     }
 
     /// Its bytes (the game's side's form; for tests).
     #[must_use]
     pub fn put(&self) -> Vec<u8> {
-        let mut out = 1u32.to_le_bytes().to_vec();
+        let mut out = VERSION.to_le_bytes().to_vec();
         for c in &self.pads {
             for v in [c.id, c.flags, c.low, c.high, c.ms, c.enabled] {
                 out.extend_from_slice(&v.to_le_bytes());
             }
         }
+        out.extend_from_slice(&u32::from(self.deck).to_le_bytes());
         out
     }
 }
 
-/// One pad's state (`BrokerPadState`).
+/// One pad's state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     /// Its wire id: SDL's instance id + 1 (0 is an empty slot).
@@ -173,12 +182,18 @@ fn cut(s: &str, max: usize) -> &str {
     &s[..n]
 }
 
-/// A snapshot's bytes, the reply's data: the count, then the pads (`BrokerPadSnapshot`, its populated slots alone).
+/// A snapshot's bytes, the reply's data: the count, then the pads (its populated slots alone), then the Steam Deck's
+/// own sensors ([`DECK_BYTES`]).
 #[must_use]
-pub fn snapshot(pads: &[State]) -> Vec<u8> {
-    let mut out = (pads.len() as u32).to_le_bytes().to_vec();
+pub fn snapshot(pads: &[State], deck: Option<[f32; 6]>) -> Vec<u8> {
+    let n = pads.len().min(PADS_MAX);
+    let mut out = (n as u32).to_le_bytes().to_vec();
     for p in pads.iter().take(PADS_MAX) {
         p.put(&mut out);
+    }
+    out.extend_from_slice(&u32::from(deck.is_some()).to_le_bytes());
+    for v in deck.unwrap_or_default() {
+        out.extend_from_slice(&v.to_le_bytes());
     }
     out
 }
@@ -206,6 +221,11 @@ pub struct Info {
 
 /// The pads' devices: SDL3 ([`Sdl`]) or a test's.
 pub trait Devices {
+    /// Whether their library is there at all (SDL3 found): without it the pads' greeting says the builder serves no
+    /// pads, and the game reads its own.
+    fn available(&self) -> bool {
+        true
+    }
     /// Their library started (once; later calls say whether it was).
     fn start(&self) -> bool;
     /// Their states read again.
@@ -232,6 +252,12 @@ pub trait Devices {
     fn sensor(&self, pad: usize, t: i32) -> Option<[f32; 3]>;
     /// What it says of itself.
     fn info(&self, pad: usize) -> Info;
+    /// The Steam Deck's own sensors (Linux, [`crate::deck_imu`]): their reading at `now_ms` while `want`, `None`
+    /// without one; not wanted, the reader stops (its setting put back). None by default.
+    fn deck(&self, want: bool, now_ms: u64) -> Option<[f32; 6]> {
+        let _ = (want, now_ms);
+        None
+    }
 }
 
 /// The one session at a time (`occupied`).
@@ -357,7 +383,8 @@ impl<'a, D: Devices> Session<'a, D> {
             }
             out.push(s);
         }
-        (OK, snapshot(&out))
+        let deck = dev.deck(req.deck, now_ms).filter(|m| m.iter().all(|x| x.is_finite()));
+        (OK, snapshot(&out, deck))
     }
 }
 
@@ -367,25 +394,49 @@ impl<D: Devices> Drop for Session<'_, D> {
             self.dev.close(*p);
         }
         if self.holds {
+            self.dev.deck(false, 0);
             OCCUPIED.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
 }
 
-/// SDL3 for the game's pads, loaded once a builder's life (the first confined run's game program folder its fallback,
+/// SDL3 for the game's pads, loaded once a builder's life (the first run's game program folder its fallback,
 /// its `SDL_*` switches set when it starts).
 pub fn shared(fallback: Option<&std::path::Path>, switches: impl FnOnce() -> Vec<(String, String)>) -> &'static Sdl {
     static SDL: std::sync::OnceLock<Sdl> = std::sync::OnceLock::new();
-    SDL.get_or_init(|| Sdl::load(fallback, switches()))
+    let mut game = None;
+    let sdl = SDL.get_or_init(|| {
+        let s = switches();
+        game = Some(s.clone());
+        Sdl::load(fallback, s)
+    });
+    // (the Switch 2 Pro Controller over USB, the builder's own driver: crate::switch2, which gives it to this SDL3
+    // as a virtual pad, so only with one that has the gamepads' and the virtual joysticks' calls)
+    #[cfg(windows)]
+    if let Some(g) = game
+        && sdl.available()
+        && sdl.has_virtual_pads()
+    {
+        crate::switch2::start_driver(sdl, &g);
+    }
+    #[cfg(not(windows))]
+    let _ = game;
+    sdl
 }
 
 /// One pads connection served until its peer goes (Linux's, a `SOCK_SEQPACKET` socket: one message a read and a
 /// write): its first message the pads' greeting (`HELLO` with `PADS`), every one after a `PADS`
 /// request; anything else ends it. `began` the clock of the device scans.
-pub fn serve_connection<C: std::io::Read + std::io::Write, D: Devices>(
+pub fn serve_connection<C: std::io::Read + std::io::Write, D: Devices>(conn: C, dev: &D, began: std::time::Instant) {
+    serve_connection_with(conn, dev, began, &mut crate::switch2::asker());
+}
+
+/// [`serve_connection`] with the Switch 2 reader's commands answered by `asker` (off this thread).
+pub fn serve_connection_with<C: std::io::Read + std::io::Write, D: Devices>(
     mut conn: C,
     dev: &D,
     began: std::time::Instant,
+    asker: &mut crate::switch2::Asker,
 ) {
     use crate::files_rules::result;
     use crate::frame;
@@ -393,7 +444,7 @@ pub fn serve_connection<C: std::io::Read + std::io::Write, D: Devices>(
     const T_PADS: u16 = 12;
     let mut buf = vec![0u8; frame::RECV_CAP];
     let mut session: Option<Session<'_, D>> = None;
-    let mut greeted = false;
+    let (mut greeted, mut served) = (false, false);
     loop {
         let n = match conn.read(&mut buf) {
             Ok(0) | Err(_) => break,
@@ -407,15 +458,25 @@ pub fn serve_connection<C: std::io::Read + std::io::Write, D: Devices>(
                 if p.len() != 8 || le(0) != 1 || le(4) != u32::from(T_PADS) {
                     (result::FRAME, Vec::new(), true)
                 } else {
+                    // (the pads served only with the builder's SDL there: else the game reads its own, as Windows'
+                    // greeting says too)
                     greeted = true;
+                    served = dev.available();
                     let mut back = 1u32.to_le_bytes().to_vec();
-                    back.extend_from_slice(&(1u32 << HELLO | 1 << T_PADS).to_le_bytes());
+                    let pads = if served { 1u32 << T_PADS } else { 0 };
+                    back.extend_from_slice(&(1u32 << HELLO | pads).to_le_bytes());
                     (result::OK, back, false)
                 }
             }
-            (T_PADS, true) => {
+            (T_PADS, true) if served => {
                 let ms = began.elapsed().as_millis() as u64;
                 let (r, d) = session.get_or_insert_with(|| Session::new(dev)).serve(f.payload, ms);
+                (r, d, false)
+            }
+            // (the Switch 2 Pro Controller's NFC reader, its read-only commands, answered at once and worked out off
+            // this thread: crate::switch2::Asker)
+            (crate::switch2::T_SWITCH2, true) if served => {
+                let (r, d) = asker.serve(f.payload);
                 (r, d, false)
             }
             _ => (result::POLICY, Vec::new(), true),
@@ -476,7 +537,7 @@ pub fn steam_pads_without_valve(list: &str) -> Option<(String, usize)> {
     Some((kept.join(","), dropped))
 }
 
-pub use sdl::Sdl;
+pub use sdl::{Sdl, VirtualPad};
 
 /// SDL3's simple message box, loaded as [`Sdl::load`] finds it ([`crate::message_box::show`]'s).
 pub(crate) fn sdl_message_box(title: &str, text: &str) -> bool {
@@ -596,17 +657,200 @@ mod sdl {
         sensor: "SDL_GetGamepadSensorData": fn(*mut c_void, c_int, *mut f32, c_int) -> bool;
     }
 
+    /// SDL3's virtual joysticks (the builder's own pads: crate::switch2's controller), when this SDL3 has them.
+    macro_rules! virtual_calls {
+        ($($field:ident : $name:literal : fn($($a:ty),*) $(-> $r:ty)?;)*) => {
+            /// SDL3's virtual joysticks (the builder's own pads: crate::switch2's controller), when this SDL3 has them.
+            struct Virtual { $($field: unsafe extern "C" fn($($a),*) $(-> $r)?,)* }
+            impl Virtual {
+                fn load(m: *mut c_void) -> Option<Self> {
+                    // SAFETY: NUL-ended names of SDL3's exports, each of the signature SDL3's headers give it.
+                    unsafe {
+                        Some(Self { $($field: std::mem::transmute::<*const c_void, unsafe extern "C" fn($($a),*) $(-> $r)?>(
+                            symbol(m, CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes()).ok()?)?),)* })
+                    }
+                }
+            }
+        };
+    }
+    virtual_calls! {
+        attach: "SDL_AttachVirtualJoystick": fn(*const VirtualDesc) -> u32;
+        detach: "SDL_DetachVirtualJoystick": fn(u32) -> bool;
+        open: "SDL_OpenJoystick": fn(u32) -> *mut c_void;
+        close: "SDL_CloseJoystick": fn(*mut c_void);
+        axis: "SDL_SetJoystickVirtualAxis": fn(*mut c_void, c_int, i16) -> bool;
+        button: "SDL_SetJoystickVirtualButton": fn(*mut c_void, c_int, bool) -> bool;
+        sensor: "SDL_SendJoystickVirtualSensorData": fn(*mut c_void, c_int, u64, *const f32, c_int) -> bool;
+        ticks: "SDL_GetTicksNS": fn() -> u64;
+    }
+
+    /// `SDL_VirtualJoystickSensorDesc`.
+    #[repr(C)]
+    struct SensorDesc {
+        ty: c_int,
+        rate: f32,
+    }
+    /// `SDL_VirtualJoystickDesc` (SDL 3.2, 136 bytes on 64 bits).
+    #[repr(C)]
+    #[allow(clippy::struct_field_names)]
+    struct VirtualDesc {
+        version: u32,
+        ty: u16,
+        padding: u16,
+        vendor_id: u16,
+        product_id: u16,
+        naxes: u16,
+        nbuttons: u16,
+        nballs: u16,
+        nhats: u16,
+        ntouchpads: u16,
+        nsensors: u16,
+        padding2: [u16; 2],
+        button_mask: u32,
+        axis_mask: u32,
+        name: *const c_char,
+        touchpads: *const c_void,
+        sensors: *const SensorDesc,
+        userdata: *mut c_void,
+        update: Option<extern "C" fn(*mut c_void)>,
+        set_player_index: Option<extern "C" fn(*mut c_void, c_int)>,
+        rumble: Option<extern "C" fn(*mut c_void, u16, u16) -> bool>,
+        rumble_triggers: Option<extern "C" fn(*mut c_void, u16, u16) -> bool>,
+        set_led: Option<extern "C" fn(*mut c_void, u8, u8, u8) -> bool>,
+        send_effect: Option<extern "C" fn(*mut c_void, *const c_void, c_int) -> bool>,
+        set_sensors_enabled: Option<extern "C" fn(*mut c_void, bool) -> bool>,
+        cleanup: Option<extern "C" fn(*mut c_void)>,
+    }
+    #[cfg(target_pointer_width = "64")]
+    const _: () = assert!(std::mem::size_of::<VirtualDesc>() == 136, "SDL_VirtualJoystickDesc is 136 bytes");
+
+    /// A virtual gamepad of the builder's in its SDL3 ([`Sdl::virtual_pad`]): set from its device's reports, detached
+    /// when dropped.
+    pub struct VirtualPad {
+        sdl: &'static Sdl,
+        id: u32,
+        joy: *mut c_void,
+        buttons: usize,
+    }
+    // SAFETY: SDL3's virtual joystick calls take its joystick lock.
+    unsafe impl Send for VirtualPad {}
+
+    impl VirtualPad {
+        /// The pad's state from its device (crate::switch2::State); its motion sent while the game has its sensors on.
+        pub fn set(&self, s: &crate::switch2::State, sensors: bool) {
+            let Some(v) = &self.sdl.virt else { return };
+            // SAFETY: an open virtual joystick; the values live across the calls.
+            unsafe {
+                for (k, on) in s.buttons.iter().enumerate().take(self.buttons) {
+                    (v.button)(self.joy, k as c_int, *on);
+                }
+                for (k, a) in s.axes.iter().enumerate() {
+                    (v.axis)(self.joy, k as c_int, *a);
+                }
+                if let (true, Some((accel, gyro))) = (sensors, &s.motion) {
+                    let t = (v.ticks)();
+                    (v.sensor)(self.joy, 1, t, accel.as_ptr(), 3);
+                    (v.sensor)(self.joy, 2, t, gyro.as_ptr(), 3);
+                }
+            }
+        }
+    }
+
+    impl Drop for VirtualPad {
+        fn drop(&mut self) {
+            if let Some(v) = &self.sdl.virt {
+                // SAFETY: the joystick opened and attached by virtual_pad, closed and detached once.
+                unsafe {
+                    (v.close)(self.joy);
+                    (v.detach)(self.id);
+                }
+            }
+        }
+    }
+
+    impl Sdl {
+        /// A virtual gamepad attached to this SDL3 (vendor and product ids, its name, `buttons` of SDL's gamepad
+        /// buttons and `axes` axes, an accelerometer and a gyroscope at 250 Hz; `rumble` and `sensors` its callbacks),
+        /// its triggers let go. `None` until SDL3's gamepads are started (the pads' first session), or without the calls.
+        #[allow(clippy::too_many_arguments)]
+        pub fn virtual_pad(
+            &'static self,
+            vendor: u16,
+            product: u16,
+            name: &'static CStr,
+            buttons: usize,
+            axes: usize,
+            rumble: extern "C" fn(*mut c_void, u16, u16) -> bool,
+            sensors: extern "C" fn(*mut c_void, bool) -> bool,
+        ) -> Option<VirtualPad> {
+            let v = self.virt.as_ref()?;
+            if !self.started_ok() {
+                return None;
+            }
+            static SENSORS: [SensorDesc; 2] = [SensorDesc { ty: 1, rate: 250.0 }, SensorDesc { ty: 2, rate: 250.0 }];
+            let desc = VirtualDesc {
+                version: std::mem::size_of::<VirtualDesc>() as u32,
+                ty: 1, // (SDL_JOYSTICK_TYPE_GAMEPAD)
+                padding: 0,
+                vendor_id: vendor,
+                product_id: product,
+                naxes: axes as u16,
+                nbuttons: buttons as u16,
+                nballs: 0,
+                nhats: 0,
+                ntouchpads: 0,
+                nsensors: 2,
+                padding2: [0; 2],
+                button_mask: ((1u64 << buttons) - 1) as u32,
+                axis_mask: ((1u64 << axes) - 1) as u32,
+                name: name.as_ptr(),
+                touchpads: std::ptr::null(),
+                sensors: SENSORS.as_ptr(),
+                userdata: std::ptr::null_mut(),
+                update: None,
+                set_player_index: None,
+                rumble: Some(rumble),
+                rumble_triggers: None,
+                set_led: None,
+                send_effect: None,
+                set_sensors_enabled: Some(sensors),
+                cleanup: None,
+            };
+            // SAFETY: a description of SDL3's layout whose pointers ('static) outlive the joystick.
+            let id = unsafe { (v.attach)(&raw const desc) };
+            if id == 0 {
+                return None;
+            }
+            // SAFETY: the id just attached.
+            let joy = unsafe { (v.open)(id) };
+            if joy.is_null() {
+                // SAFETY: as above.
+                unsafe { (v.detach)(id) };
+                return None;
+            }
+            for a in 4..axes.min(6) {
+                // SAFETY: the joystick opened above: a trigger let go is the axis's low end.
+                unsafe { (v.axis)(joy, a as c_int, -32768) };
+            }
+            Some(VirtualPad { sdl: self, id, joy, buttons })
+        }
+    }
+
     /// SDL3, loaded at run time: `SDL3.dll` (Linux `libSDL3.so.0`) beside the builder, else in `fallback` (the game's
     /// program folder); Windows never from the current folder or PATH, Linux then the system's.
     pub struct Sdl {
         calls: Option<Calls>,
+        virt: Option<Virtual>,
         started: std::sync::OnceLock<bool>,
         switches: Vec<(String, String)>,
+        /// The Steam Deck's own sensors, read beside SDL (it keeps the Deck's controls ignored under Steam).
+        #[cfg(target_os = "linux")]
+        deck: std::sync::Mutex<crate::deck_imu::Reader<crate::deck_imu::Sys>>,
     }
 
     impl Sdl {
         /// SDL3 found and its calls looked up (`None` inside when it is not there or lacks one); `switches` the
-        /// game's `SDL_*` ones (crate::control::sdl_switches), set as hints when it starts, over the builder's own.
+        /// game's `SDL_*` ones (crate::control::pad_switches), set as hints when it starts, over the builder's own.
         pub fn load(fallback: Option<&std::path::Path>, switches: Vec<(String, String)>) -> Self {
             let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_owned));
             let mut at: Vec<std::path::PathBuf> =
@@ -614,17 +858,40 @@ mod sdl {
             if cfg!(unix) {
                 at.push(FILE.into());
             }
-            let calls = at.iter().find_map(|p| open(p).and_then(Calls::load));
+            let module = at.iter().find_map(|p| open(p).filter(|m| Calls::load(*m).is_some()));
+            let calls = module.and_then(Calls::load);
+            let virt = module.and_then(Virtual::load);
             if calls.is_none() {
-                tracing::warn!("pads: no SDL3 beside the builder or the game: the confined game sees no controllers");
+                tracing::warn!(
+                    "pads: no SDL3 beside the builder or the game: the builder serves no pads (the game reads its own)"
+                );
             }
-            Self { calls, started: std::sync::OnceLock::new(), switches }
+            Self {
+                calls,
+                virt,
+                started: std::sync::OnceLock::new(),
+                switches,
+                #[cfg(target_os = "linux")]
+                deck: std::sync::Mutex::new(crate::deck_imu::Reader::new(crate::deck_imu::Sys)),
+            }
         }
 
         /// Whether SDL3 was found, with every call the builder makes.
         #[must_use]
         pub fn available(&self) -> bool {
             self.calls.is_some()
+        }
+
+        /// Whether this SDL3 has the gamepads' calls and the virtual joysticks' ([`Sdl::virtual_pad`]).
+        #[must_use]
+        pub fn has_virtual_pads(&self) -> bool {
+            self.calls.is_some() && self.virt.is_some()
+        }
+
+        /// Whether SDL3's gamepads were started, and started well (the pads' first session starts them).
+        #[must_use]
+        pub fn started_ok(&self) -> bool {
+            self.started.get() == Some(&true)
         }
 
         fn hint(&self, name: &str, value: &str, over: bool) {
@@ -650,6 +917,9 @@ mod sdl {
     }
 
     impl Devices for Sdl {
+        fn available(&self) -> bool {
+            Sdl::available(self)
+        }
         fn start(&self) -> bool {
             *self.started.get_or_init(|| {
                 let Some(c) = &self.calls else { return false };
@@ -665,13 +935,13 @@ mod sdl {
                 {
                     self.hint("SDL_GAMECONTROLLER_IGNORE_DEVICES", &kept, true);
                 }
-                for (k, v) in &self.switches {
+                for (k, v) in self.switches.iter().filter(|(k, _)| k.starts_with("SDL_")) {
                     self.hint(k, v, false);
                 }
                 // SAFETY: plain call.
                 let ok = unsafe { (c.init)(INIT_GAMEPAD) };
                 if !ok {
-                    tracing::warn!("pads: SDL3's gamepads could not be started: the confined game sees no controllers");
+                    tracing::warn!("pads: SDL3's gamepads could not be started: the game sees no controllers");
                 }
                 ok
             })
@@ -777,6 +1047,20 @@ mod sdl {
                 }
             }
         }
+        #[cfg(target_os = "linux")]
+        fn deck(&self, want: bool, _now_ms: u64) -> Option<[f32; 6]> {
+            // (the reader's clock the builder's life's, as the reader is: a run's own clock starts at its start)
+            static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            let now_ms =
+                u64::try_from(BEGAN.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX);
+            let mut r = self.deck.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if want {
+                r.poll(now_ms)
+            } else {
+                r.stop();
+                None
+            }
+        }
     }
 }
 
@@ -799,8 +1083,17 @@ mod tests {
         rumbles: RefCell<Vec<(u16, u16, u32)>>,
         sensors_on: RefCell<u32>,
         enable_ok: RefCell<bool>,
+        deck_asks: RefCell<Vec<bool>>,
+        no_sdl: bool,
     }
     impl Devices for Fake {
+        fn available(&self) -> bool {
+            !self.no_sdl
+        }
+        fn deck(&self, want: bool, _: u64) -> Option<[f32; 6]> {
+            self.deck_asks.borrow_mut().push(want);
+            want.then_some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+        }
         fn start(&self) -> bool {
             true
         }
@@ -869,8 +1162,8 @@ mod tests {
     #[test]
     fn the_wire_sizes_are_the_c_structures() {
         assert_eq!(Request::default().put().len(), REQUEST_BYTES);
-        assert_eq!(snapshot(&[State::default()]).len(), 4 + STATE_BYTES);
-        assert_eq!(snapshot(&[]).len(), 4);
+        assert_eq!(snapshot(&[State::default()], None).len(), 4 + STATE_BYTES + DECK_BYTES);
+        assert_eq!(snapshot(&[], None).len(), 4 + DECK_BYTES);
     }
 
     #[test]
@@ -879,8 +1172,11 @@ mod tests {
         assert!(Request::parse(&ok).is_some());
         assert!(Request::parse(&ok[..REQUEST_BYTES - 1]).is_none());
         let mut v2 = ok.clone();
-        v2[0] = 2;
-        assert!(Request::parse(&v2).is_none());
+        v2[0] = 1;
+        assert!(Request::parse(&v2).is_none(), "version 1");
+        let mut deck = ok.clone();
+        deck[196] = 2;
+        assert!(Request::parse(&deck).is_none(), "the Deck's word past 1");
         for bad in [
             Command { id: 1, flags: 2, ..Command::default() },
             Command { id: 0, flags: 1, ..Command::default() },
@@ -945,6 +1241,26 @@ mod tests {
         assert_eq!(Session::new(&fake).serve(&req, 5000).0, OK, "and lets another hold them");
     }
 
+    /// The Steam Deck's own sensors: read while the game asks, in the snapshot's trailer; not asked, stopped; the
+    /// session's end stops them too.
+    #[test]
+    fn the_deck_s_sensors_ride_the_snapshot_s_trailer() {
+        let _one = serial();
+        let fake = Fake::default();
+        {
+            let mut s = Session::new(&fake);
+            let r = Request { deck: true, ..Request::default() };
+            let (code, b) = s.serve(&r.put(), 1);
+            assert_eq!((code, count(&b), b.len()), (OK, 0, 4 + DECK_BYTES));
+            assert_eq!(u(&b, 4), 1, "a reading");
+            assert_eq!(f32::from_le_bytes(b[8..12].try_into().unwrap()), 1.0);
+            assert_eq!(f32::from_le_bytes(b[28..32].try_into().unwrap()), 6.0);
+            let (_, b) = s.serve(&Request::default().put(), 2);
+            assert_eq!((u(&b, 4), &b[8..]), (0, &[0u8; 24][..]), "not asked: none");
+        }
+        assert_eq!(*fake.deck_asks.borrow(), [true, false, false], "and stopped at the session's end");
+    }
+
     #[test]
     fn valve_s_pads_come_out_of_steam_s_ignore_list_but_the_deck_s() {
         assert_eq!(
@@ -1001,5 +1317,74 @@ mod tests {
         let mut c = Messages { to_read: [msg(12, &Request::default().put())].into(), written: Vec::new() };
         serve_connection(&mut c, &fake, std::time::Instant::now());
         assert_eq!(result(&c.written[0]), crate::files_rules::result::POLICY);
+        // (no SDL3 in the builder: greeted, no pads said served (the game reads its own), a pads request refused)
+        let none = Fake { no_sdl: true, ..Fake::default() };
+        let mut c =
+            Messages { to_read: [msg(1, &hello), msg(12, &Request::default().put())].into(), written: Vec::new() };
+        serve_connection(&mut c, &none, std::time::Instant::now());
+        assert_eq!(result(&c.written[0]), OK);
+        let caps = u32::from_le_bytes(c.written[0][16..20].try_into().unwrap());
+        assert_eq!(caps, 1 << 1, "the greeting alone, no pads");
+        assert_eq!(result(&c.written[1]), crate::files_rules::result::POLICY);
+        assert!(none.opened.borrow().is_empty(), "no pad opened");
+    }
+
+    #[test]
+    fn a_slow_switch_2_answer_does_not_hold_the_pads_back() {
+        let _one = serial();
+        let fake = Fake::default();
+        fake.present.borrow_mut().push(0);
+        let msg = |ty: u16, p: &[u8]| crate::frame::put(ty, 0, p).unwrap();
+        let mut hello = 1u32.to_le_bytes().to_vec();
+        hello.extend_from_slice(&12u32.to_le_bytes());
+        let result = |m: &Vec<u8>| i32::from_le_bytes(m[8..12].try_into().unwrap());
+        let state = [0x01, 0x91, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00];
+        let t2 = crate::switch2::T_SWITCH2;
+        // (a controller that takes two seconds to answer)
+        let mut asker = crate::switch2::Asker::new(|_| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            (OK, vec![9])
+        });
+        let mut c = Messages {
+            to_read: [msg(1, &hello), msg(t2, &state), msg(12, &Request::default().put()), msg(t2, &[])].into(),
+            written: Vec::new(),
+        };
+        let t = std::time::Instant::now();
+        serve_connection_with(&mut c, &fake, std::time::Instant::now(), &mut asker);
+        assert!(t.elapsed() < std::time::Duration::from_millis(1500), "served in {:?}", t.elapsed());
+        assert_eq!(c.written.len(), 4);
+        assert_eq!(result(&c.written[1]), OK, "the command taken");
+        assert_eq!(result(&c.written[2]), OK, "the pads' snapshot, not behind the controller's answer");
+        assert_eq!(result(&c.written[3]), crate::files_rules::result::BUSY, "its answer still worked out");
+    }
+
+    #[test]
+    fn the_switch_2_reader_s_commands_are_answered_on_the_pads_connection_and_nothing_else() {
+        let _one = serial();
+        let fake = Fake::default();
+        let msg = |ty: u16, p: &[u8]| crate::frame::put(ty, 0, p).unwrap();
+        let mut hello = 1u32.to_le_bytes().to_vec();
+        hello.extend_from_slice(&12u32.to_le_bytes());
+        let result = |m: &Vec<u8>| i32::from_le_bytes(m[8..12].try_into().unwrap());
+        let state = [0x01, 0x91, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00];
+        let flash = [0x02, 0x91, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
+        let mut c = Messages {
+            to_read: [msg(1, &hello), msg(crate::switch2::T_SWITCH2, &state), msg(crate::switch2::T_SWITCH2, &flash)]
+                .into(),
+            written: Vec::new(),
+        };
+        serve_connection(&mut c, &fake, std::time::Instant::now());
+        assert_eq!(c.written.len(), 3);
+        let ty = u16::from_le_bytes(c.written[1][..2].try_into().unwrap());
+        assert_eq!(ty & !crate::frame::REPLY, crate::switch2::T_SWITCH2, "answered as the reader's");
+        // (taken at once, to be worked out off this thread; a command not the reader's refused)
+        assert_eq!((result(&c.written[1]), c.written[1].len()), (OK, 12));
+        assert_eq!(result(&c.written[2]), crate::files_rules::result::POLICY);
+        // (before the greeting, or without the builder's pads: refused)
+        let none = Fake { no_sdl: true, ..Fake::default() };
+        let mut c =
+            Messages { to_read: [msg(1, &hello), msg(crate::switch2::T_SWITCH2, &state)].into(), written: Vec::new() };
+        serve_connection(&mut c, &none, std::time::Instant::now());
+        assert_eq!(result(&c.written[1]), crate::files_rules::result::POLICY);
     }
 }

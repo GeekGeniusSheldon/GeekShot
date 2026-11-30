@@ -51,6 +51,8 @@ const EXTRA: &[&str] = &[
     "docs/modding/template",
     "assets/longshot.png",
     "tests/mod_vectors",
+    // (build-core's build script reads the switch table: a build dependency of the game's)
+    "gpu/vk/switches.def",
     // (api's build script runs it; it writes nothing when gen/shaders/STAMP is current: STAMP's files, [`stamp_files`])
     "scripts/shaders.py",
     "scripts/helpers.py",
@@ -523,6 +525,7 @@ mod tests {
         write(&d, "gpu/vk/shaders/a.vert", "v");
         write(&d, "gpu/vk/shaders/a_spv.h", "h");
         write(&d, "gpu/vk/shaders/other.c", "not the Rust's");
+        write(&d, "gpu/vk/switches.def", "SW(A, keep, bool, \"x\", \"y\")\n");
         d
     }
 
@@ -533,6 +536,10 @@ mod tests {
         let names: Vec<&str> = i.files.keys().map(String::as_str).collect();
         assert!(names.contains(&"builder/crates/core/src/lib.rs"), "a build dependency's crate: {names:?}");
         assert!(names.contains(&"gpu/vk/shaders/a_spv.h") && names.contains(&"gpu/vk/shaders/a.vert"), "STAMP's");
+        assert!(
+            names.contains(&"gpu/vk/switches.def"),
+            "the switch table, build-core's build script's (in the key too)"
+        );
         assert!(
             !names.iter().any(|n| n.contains("lift") || n.contains("target") || n.ends_with("other.c")),
             "{names:?}"

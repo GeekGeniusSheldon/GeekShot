@@ -12,7 +12,7 @@
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
-#include "../game/game.h"   /* (game_builder_pad*: a confined game's pads are the builder's, builder_link/pads.rs) */
+#include "../game/game.h"   /* (game_builder_pad*: the pads are the builder's when it serves them, builder_link/pads.rs) */
 #define PAD_REMOTE(value) do { if (game_builder_pads_remote()) return (value); } while (0)
 #define PAD_REMOTE_VOID(action) do { if (game_builder_pads_remote()) { action; return; } } while (0)
 #define WIN32_LEAN_AND_MEAN

@@ -155,10 +155,10 @@ pub mod net;
 /// The run: switches set at the start, the game's quit, background threads (`host/game_host.h`).
 pub mod run;
 
-/// The mods folder's and `profile.json`'s change notices (`host/mod_watch.c`, re-exported by `game_host.h`), for hot
-/// reload: what the game side's watch thread (`api::watch`) waits in, and the walks it makes where no notice comes.
+/// The walks hot reload makes of the mods' folders (`host/mod_watch.c`, re-exported by `game_host.h`), for the game
+/// side's watch thread (`api::watch`) where no notice comes, and the notices' type (the builder's).
 ///
-/// The stand-in host (feature `fake`) has no notices: [`ModWatch::open`] gives `None`, and the walks' numbers are 0.
+/// The stand-in host (feature `fake`): the walks' numbers are 0.
 pub mod watch;
 
 // (kept for the stand-in host's own messages; the real host's strings are read with host_str)

@@ -18,6 +18,7 @@ pub struct Out {
     sink: Box<dyn Write>,
     notes: Vec<String>,
     result: Option<Value>,
+    streamed: bool,
 }
 
 impl std::fmt::Debug for Out {
@@ -36,7 +37,7 @@ impl Out {
     /// Output to `sink` (a test's buffer).
     #[must_use]
     pub fn to(mode: OutputMode, sink: Box<dyn Write>) -> Self {
-        Self { mode, sink, notes: Vec::new(), result: None }
+        Self { mode, sink, notes: Vec::new(), result: None, streamed: false }
     }
 
     /// The mode.
@@ -61,10 +62,19 @@ impl Out {
         self.result = Some(value);
     }
 
+    /// A line of a stream (`watch`'s events), on stdout as it comes, in JSON mode one JSON value; the document at the
+    /// end then says only a failure.
+    pub fn stream(&mut self, value: &Value) {
+        self.streamed = true;
+        let _ = writeln!(self.sink, "{value}");
+        let _ = self.sink.flush();
+    }
+
     /// The end of the command: the JSON document, or the failure on stderr.
     pub fn finish(mut self, command: &str, outcome: &Result<(), Error>) {
         match (self.mode, outcome) {
             (OutputMode::Text, Ok(())) => {}
+            (OutputMode::Json, Ok(())) if self.streamed => {}
             (OutputMode::Text, Err(e)) => eprintln!("mod {command}: {e}"),
             (OutputMode::Json, _) => {
                 let doc = match outcome {

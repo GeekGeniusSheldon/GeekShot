@@ -7,17 +7,17 @@ writes it), and nothing else of <p>.
 The game's loader reads the profile's profile.json, trust.json and mods/ from LONGSHOT_PROFILE alone
 (game/crates/api/src/loader), and so does the sandbox (builder/crates/build-core/src/sandbox_linux.rs, and
 sandbox_windows/gather.rs: profile_part, as host/longshot_profile.h), with each development mod's folder
-(LONGSHOT_DEV_MODS) read; the host chooses the settings file and the save folder from LONGSHOT_PROFILE (host/options_path.c,
-host/nn_fs.c), and the builder makes the same choice before it starts the game (build_core::settings_folder). This checks
-both halves:
+(LONGSHOT_DEV_MODS) read; the builder chooses the settings file (build_core::settings_folder) and says it in its hello
+(host/options_path.c takes it), the host the save folder from LONGSHOT_PROFILE (host/nn_fs.c), which the builder's plan
+takes too. This checks both halves:
 
 - the sources: the profile's names (launcher-profile's, profile-mods', the loader's trust file) are the ones the sandbox
   grants; both sandboxes take the list, the trust file and mods/ from the profile and read the development mods; the
   settings file's and the save folder's choices take the profile's settings.ini and saves/ from longshot_profile.h, and
   both come before the sandbox, which grants what they chose (hos_options_file, hos_save_dir_chosen);
-- the plans: Linux's rules are the builder's (build_core::sandbox_linux), whose unit test the_input_for_a_played_game
-  checks the above, which this reads; Windows' plan is the builder's (build_core::sandbox_windows::plan), and its unit
-  test a_profile_is_granted_what_it_needs_and_no_more checks the same table (cargo test -p build-core), which this reads.
+- the plans: one table of the profile's roots for both systems, held by the builder's unit tests (cargo test -p
+  build-core), which this reads: Linux's the_input_for_a_played_game (build_core::sandbox_linux served_roots, and no rule
+  of the fence in the profile), Windows' a_profile_is_granted_what_it_needs_and_no_more (build_core::sandbox_windows::plan).
 
     python -I -B tests/test_sandbox_profile.py
 """
@@ -55,15 +55,18 @@ def test_sources():
     for part in ("profile.json", "trust.json", "mods"):
         check('profile_part(&env, "%s", &cwd)' % part in win, "the builder's Windows plan no longer takes the profile's %s" % part)
     check('let dev_list = env.get("LONGSHOT_DEV_MODS");' in win and "dev_mods," in win, "the builder's Windows plan no longer reads the development mods' folders")
-    check("settings_folder_of(&options)" in win and "crate::settings_folder::choose(" in win,
-          "the builder's Windows plan no longer grants the settings' own folder the game chooses")
+    check("settings.and_then(settings_folder_of)" in win and "crate::settings_folder::choose(" not in win,
+          "the builder's Windows plan no longer grants the settings' own folder of the file the builder chose once "
+          "(crate::channel::Start's, crate::settings_folder::for_command)")
     check("let save_dir = saves_of(&env);" in win and "save_dir," in win,
           "the builder's Windows plan no longer grants the profile's saves folder")
     check("HOS_MODS" not in win and "-trust.json" not in win, "the Windows plan reads a list or trust file of before profiles")
-    check("longshot_profile_settings(getenv(LONGSHOT_PROFILE)" in (ROOT / "host/options_path.c").read_text(encoding="utf-8"),
-          "host/options_path.c no longer takes the profile's settings.ini")
-    check("longshot_profile_saves(getenv(LONGSHOT_PROFILE)" in (ROOT / "host/nn_fs.c").read_text(encoding="utf-8"),
-          "host/nn_fs.c no longer takes the profile's saves/")
+    check('game_builder_said("settings"' in (ROOT / "host/options_path.c").read_text(encoding="utf-8") and
+          "Start::of(cmd)" in (ROOT / "builder/crates/longshot-builder/src/play.rs").read_text(encoding="utf-8"),
+          "host/options_path.c no longer takes the settings file the builder chose (its hello's, build_core::settings_folder)")
+    check('game_builder_said("saves"' in (ROOT / "host/nn_fs.c").read_text(encoding="utf-8") and
+          "crate::user_folder::saves_of(" in (ROOT / "builder/crates/build-core/src/channel.rs").read_text(encoding="utf-8"),
+          "host/nn_fs.c no longer takes the profile's saves/ the builder chose (its hello's, build_core::user_folder)")
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
     for body in (main[main.rindex("int main(int argc, char **argv) {"):], main[main.index("static int game_main("):]):
         sandbox = body.index("hos_sandbox_start(argc, argv)")
@@ -74,20 +77,24 @@ def test_sources():
               "the settings file and the save folder are no longer chosen before the sandbox grants them")
 
 
+WANT = {"saves": "file-read", "saves/save": "write", "saves/save-work": "write", "saves/modstore": "write",
+        "settings": "read", "profile.json": "file-read", "trust.json": "file-read", "mods": "read"}
+
+
 def test_linux():
-    """Linux's rules for a profile are the builder's (build_core::sandbox_linux rules): its saves' folders written, and its
-    unit test the_input_for_a_played_game checks the rest (cargo test -p build-core), which this reads"""
+    """Linux's roots for a profile are the builder's (build_core::sandbox_linux served_roots; no rule of the fence in the
+    profile): its unit test the_input_for_a_played_game compares the profile's whole roots with the table, which this reads"""
     src = (ROOT / "builder/crates/build-core/src/sandbox_linux.rs").read_text(encoding="utf-8")
-    saves = set(re.findall(r'r\.add_in\(Some\(s\), b"([^"]+)", RW,', src))
-    check(saves == {"save", "save-work", "modstore"}, "Linux: the profile's saves/ grants are %s" % sorted(saves))
-    check('r.add_p(Some(s), FS_READ_DIR, "the save folder' in src, "Linux: the profile's saves/ itself no longer listed alone")
     test = src[src.index("fn the_input_for_a_played_game()"):]
     test = test[:test.index("\n    }\n")]
+    found = dict(re.findall(r'\("([^"]+)"(?:\.to_owned\(\)|\.into\(\)), "([a-z-]+)"\)', test))
+    check(found == WANT, "Linux: the builder's test of a profile's roots holds %s, not %s" % (found, WANT))
+    check("assert_eq!(mine, want" in test and "a rule in the profile" in test,
+          "Linux: the builder's test no longer compares the profile's whole roots, or lets a rule in it")
     for want in ('i.read_only.contains(&profile.join("profile.json"))', 'i.read_only.contains(&profile.join("trust.json"))',
-                 '!i.writable.contains(&profile.join("settings"))', '!allows(&r, &format!("{}/trust.json", profile.display()), W)',
-                 '!allows(&r, &format!("{}/settings/settings.toml", profile.display()), W)'):
+                 '!i.writable.contains(&profile.join("settings"))'):
         check(want in test, "Linux: the builder's test no longer checks %s" % want)
-    return len(saves) + 4
+    return len(found)
 
 
 def test_windows():
@@ -95,8 +102,7 @@ def test_windows():
     src = (ROOT / "builder/crates/build-core/src/sandbox_windows/plan.rs").read_text(encoding="utf-8")
     test = src[src.index("fn a_profile_is_granted_what_it_needs_and_no_more()"):]
     test = test[:test.index("\n    }\n")]
-    want = {"\\saves": "file-read", "\\saves\\save": "write", "\\saves\\save-work": "write", "\\saves\\modstore": "write",
-            "\\settings": "read", "\\profile.json": "file-read", "\\trust.json": "file-read", "\\mods": "read"}
+    want = {"\\" + k.replace("/", "\\"): v for k, v in WANT.items()}
     found = dict(re.findall(r'\(r"([^"]+)"(?:\.to_owned\(\)|\.into\(\)), "([a-z-]+)"\)', test))
     check(found == want, "Windows: the builder's test of a profile's grants holds %s, not %s" % (found, want))
     check("assert_eq!(mine, want" in test and "p.dropped.is_empty()" in test,

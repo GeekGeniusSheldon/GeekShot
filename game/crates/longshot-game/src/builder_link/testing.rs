@@ -64,10 +64,10 @@ pub(crate) fn linked(ops: &[&str]) -> (Link, FakeBuilder) {
     let ops: Vec<String> = ops.iter().map(|s| (*s).to_owned()).collect();
     let builder = std::thread::spawn(move || {
         let hello = b.next();
-        assert_eq!(hello, json!({"id": 1, "op": "hello", "v": 1, "stamp": ""}), "the fake host has no stamp");
+        assert_eq!(hello, json!({"id": 1, "op": "hello", "v": 2, "stamp": ""}), "the fake host has no stamp");
         // (an event before the answer is skipped)
         b.say(&json!({"event": "profile_changed"}));
-        b.say(&json!({"id": 1, "ok": true, "result": {"v": 1, "builder": "test", "ops": ops}}));
+        b.say(&json!({"id": 1, "ok": true, "result": {"v": 2, "builder": "test", "ops": ops, "start": {}}}));
         b
     });
     let link = Link::connect(game_rd, game_wr).expect("hello answered");

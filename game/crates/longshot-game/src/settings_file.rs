@@ -35,7 +35,8 @@ use toml::{Table, Value};
 use crate::engine_rules::{self, AutoChoice};
 use crate::options_store::{self, OptionsDoc};
 
-/// The file's name, in the profile's `settings/` folder (host/longshot_profile.h `LONGSHOT_PROFILE_SETTINGS`).
+/// The file's name, in the profile's `settings/` folder (launcher_profile::SETTINGS; the builder chooses the file,
+/// build_core::settings_folder, and says it in `hello`).
 pub const FILE: &str = "settings.toml";
 /// The files a Longshot before it kept the same lines in, beside it (the profile's `settings.ini`; without a profile
 /// the game folder's `longshot_options.ini`): read once, when there is no `settings.toml` yet, and left as they are.

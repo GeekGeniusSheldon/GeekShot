@@ -19,7 +19,7 @@ optionalPermissions = ["net:https://api.example.org"]
   manifest writes it).
 - Each origin is a permission, `net:<origin>`, that the player grants: the Mods tab says "Can talk to ap.example.org".
   It is required, unless the manifest lists it in `optionalPermissions` too (then the mod starts without it, and its
-  requests there are refused until it is granted). In a confined game (every game with a script mod on, unless
+  requests there are refused until it is granted). In a confined game (every game, unless
   `HOS_SANDBOX=0`) the network is the builder's, which takes only the required ones: an optional origin is
   refused there even when granted, as the builder cannot tell the player's yes from one a game taken over made up. A
   server the mod cannot work without is a required one.

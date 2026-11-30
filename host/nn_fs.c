@@ -98,19 +98,21 @@ static BOOL fs_FindNextFile(HANDLE h, WIN32_FIND_DATAA *fd) {
 
 const char *hos_romfs_dir, *hos_user_dir;
 
-/* (longshot) The run's save folder (host/save_dir.h): the profile's saves/; chosen once, at the start (hos_main.c) */
+/* (longshot) The run's save folder: the builder's choice, said in its hello (build_core::user_folder saves_of: the
+   profile's saves/, made and tried; "saves_refused" why it cannot be used). Taken once, at the start (hos_main.c) */
 static char save_dir_chosen[SAVE_DIR_MAX];
-static int save_dir_state;   /* (0 not chosen yet, 1 chosen: save_dir_chosen the folder, or empty for the user folder's; -1 refused) */
+static int save_dir_state;   /* (0 not taken yet, 1 taken: save_dir_chosen the folder, or empty for the user folder's; -1 refused) */
 static const char *save_dir_from;
 static char save_dir_why[SAVE_DIR_MAX + 256];
 int hos_save_dir_choose(void) {
     if (!save_dir_state) {
-        const char *value = NULL;
-        static char profile_saves[SAVE_DIR_MAX];
-        if (longshot_profile_saves(getenv(LONGSHOT_PROFILE), SAVE_DIR_SEP[0], profile_saves, sizeof profile_saves))
-            value = profile_saves, save_dir_from = LONGSHOT_PROFILE;
-        save_dir_state = hos_save_dir_check_from(value, "the profile's saves folder ", save_dir_chosen,
-                                                 sizeof save_dir_chosen, save_dir_why, sizeof save_dir_why) ? 1 : -1;
+        save_dir_chosen[0] = 0;
+        if (game_builder_said("saves_refused", save_dir_why, sizeof save_dir_why) > 0) save_dir_state = -1;
+        else {
+            if (game_builder_said("saves", save_dir_chosen, sizeof save_dir_chosen) > 0) save_dir_from = "the builder";
+            else save_dir_chosen[0] = 0;
+            save_dir_state = 1;
+        }
     }
     return save_dir_state > 0;
 }
@@ -322,7 +324,7 @@ static void free_handle(uint64_t id) {
 }
 
 /* (longshot, ported from Hookshot 7d22d4fb, pixl27) Whether the game is writing a file now: one is open for writing and
-   was written in the last second. Every close (hos_relaunch.c hos_close_finish) waits up to 3 s for such a write
+   was written in the last second. Every close (hos_close.c hos_close_finish) waits up to 3 s for such a write
    to end before the process exits. The game's threads go on meanwhile */
 static int writes_open;
 static int64_t last_write_ns;

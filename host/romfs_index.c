@@ -203,9 +203,8 @@ static int fold(HosRomfsIndex *ix) {
 }
 
 /* The .nup's handle: on Windows, the one the sandbox's outer process opened and passed (LONGSHOT_NUP_HANDLE, taken once
-   and cleared, so a restart of the game opens its own), when it is a disk file's; else the .nup opened by its path.
+   and cleared), when it is a disk file's; else the .nup opened by its path.
    *denied: it is there, and this process may not read it (an AppContainer's grant that failed), not gone */
-uint64_t hos_romfs_nup_passed;
 static RomfsFile nup_open(const char *path, int *denied, int *passed) {
     *denied = *passed = 0;
 #ifdef _WIN32
@@ -292,9 +291,6 @@ HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t ca
         same = romfs_os_size(ix->file) == (int64_t)rd64(r + 0x10) && romfs_os_read(ix->file, 0, head, sizeof head) == (int64_t)sizeof head &&
                !memcmp(head, "NUP\x01", 4) && !memcmp(head + 0x18, r + 0x18, 32);
     }
-#ifdef _WIN32
-    if (same && passed) hos_romfs_nup_passed = (uint64_t)(uintptr_t)ix->file;
-#endif
     if (!same) {
         fail(why, cap, "nup_moved: the game reads its files from your .nup %s, which is not the one it was built from: build the game again from your .nup", ix->nup);
         goto bad;

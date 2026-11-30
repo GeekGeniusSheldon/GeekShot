@@ -1,7 +1,7 @@
 //! The game's side of its channel to the builder that started it (docs/dev/reference/mod-ops.md, host/builder_channel.h):
 //! one client holds the channel for the whole run. It says `hello`, then sends the mod operations the Mods tab asks for
 //! (`set_mods`, `sources`, `search`, `details`, `installed`, `check_updates`, `install`, `update`, `remove`,
-//! `request_trust`, `resolve`) and the builder's own `restart_to_apply`, each `{"id", "op", "args"}`; a reader thread
+//! `request_trust`, `resolve`) and the builder's own `restart`, each `{"id", "op", "args"}`; a reader thread
 //! matches each answer to its request by id and keeps the events (`progress`, `done`, `profile_changed`) for the page
 //! to take.
 //!
@@ -22,7 +22,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 /// The protocol's version (`build_driver::channel::VERSION`).
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 /// The most bytes of a message either way (`build_driver::channel::LINE_MAX`): a longer answer closes the channel.
 pub const LINE_MAX: usize = frame::MESSAGE_MAX;
 
@@ -34,40 +34,81 @@ pub mod files;
 pub(crate) mod frame;
 /// The confined game's controllers through the builder.
 pub mod pads;
-/// The builder's connections beside the channel: the pads' and, on Windows, the files' and the main one.
+/// The builder's connections beside the channel: the pads' and the files'.
 pub mod slots;
 
-/// game/game.h `game_builder_connect`: (Windows) the builder's main connection made and greeted, what it serves kept
-/// for [`pads::game_builder_pads_remote`]: 1 the builder serves this game, 0 not (no pipes, or no answer). Linux: 1 (the
-/// pads' connection says itself whether the builder serves them). Once, at the sandbox's start; later calls give the
-/// first's answer.
-#[unsafe(no_mangle)]
-pub extern "C" fn game_builder_connect() -> core::ffi::c_int {
-    static DONE: OnceLock<bool> = OnceLock::new();
-    let ok = *DONE.get_or_init(|| {
-        if !cfg!(windows) {
-            return true;
-        }
-        // (the main connection is held for the run: the builder sees the game's end close when it ends)
-        static MAIN: Mutex<slots::Conn> = Mutex::new(slots::Conn::new());
-        let mut c = MAIN.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(raw) = slots::slot_end(slots::GAME_BUILDER_MAIN_SLOT) else { return false };
-        c.adopt(raw);
-        match c.hello(false, 3000) {
-            Some(serves) => {
-                pads::SERVES.store(serves, std::sync::atomic::Ordering::Release);
-                true
-            }
-            None => {
-                c.close();
-                false
-            }
-        }
-    });
-    core::ffi::c_int::from(ok)
+/// `key` of `hello`'s `start` (build_core::channel::Start) as the host's C takes it, bytes: `settings`, `user`,
+/// `saves` (paths: a string, or on Linux the array of a path's bytes that are no UTF-8), `saves_refused` (a
+/// sentence), `note` (its lines joined by `\n`), `needs`
+/// (its paths joined by `|`, host/sandbox_win_plan.h's form), `landlock` (the ABI's digits), `private` (`<status>
+/// <errno>`). `None` when it is not there or not of its kind.
+fn said_text(start: &Value, key: &str) -> Option<Vec<u8>> {
+    let v = start.get(key)?;
+    if matches!(key, "settings" | "user" | "saves") {
+        return match v {
+            Value::String(s) => Some(s.clone().into_bytes()),
+            Value::Array(a) => a.iter().map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok())).collect(),
+            _ => None,
+        };
+    }
+    let joined = |sep: &str| -> Option<String> {
+        let a = v.as_array()?;
+        let parts: Option<Vec<&str>> = a.iter().map(Value::as_str).collect();
+        Some(parts?.join(sep))
+    };
+    let text = match key {
+        "note" => joined("\n"),
+        "saves_refused" => v.as_str().map(str::to_owned),
+        "needs" => joined("|"),
+        "landlock" => v.as_u64().map(|n| n.to_string()),
+        "private" => match v.as_array().map(Vec::as_slice) {
+            Some([s, e]) => Some(format!("{} {}", s.as_i64()?, e.as_i64()?)),
+            _ => None,
+        },
+        _ => None,
+    };
+    text.map(String::into_bytes)
 }
-/// The ops the game may send (mod-ops.md, the "Game" column, and the builder's own `restart_to_apply` and `cancel`).
-pub const GAME_OPS: [&str; 22] = [
+
+/// game/game.h `game_builder_said`: what the builder decided for this start ([`said_text`]'s `key`), from its
+/// `hello` (the channel opened now when it is not yet: the host's C asks before `game_init`, its settings file
+/// first). Copied into `out` (`cap` bytes, NUL-ended): its length; -1 when the builder said nothing of it (no
+/// channel, no such key), -2 when it does not fit (or holds a NUL).
+///
+/// # Safety
+/// `key` is a NUL-ended string; `out` holds `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_builder_said(
+    key: *const core::ffi::c_char,
+    out: *mut core::ffi::c_char,
+    cap: usize,
+) -> core::ffi::c_int {
+    if key.is_null() || out.is_null() || cap == 0 {
+        return -1;
+    }
+    // SAFETY: the caller's NUL-ended key.
+    let Ok(key) = unsafe { core::ffi::CStr::from_ptr(key) }.to_str() else { return -1 };
+    let Some(text) = start().and_then(|l| l.said(key)) else { return -1 };
+    if text.len() >= cap || text.contains(&0) {
+        return -2;
+    }
+    // SAFETY: `out` holds `cap` bytes, more than the text and its NUL.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), out.cast::<u8>(), text.len());
+        *out.add(text.len()) = 0;
+    }
+    core::ffi::c_int::try_from(text.len()).unwrap_or(-1)
+}
+
+/// game/game.h `game_builder_started`: the channel opened and its `hello` answered with a start ([`start`]): 1, else
+/// 0 (why on stderr, by [`start`]'s log). The host refuses the start on 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_builder_started() -> core::ffi::c_int {
+    core::ffi::c_int::from(start().is_some())
+}
+
+/// The ops the game may send (mod-ops.md, the "Game" column, and the builder's own `restart` and `cancel`).
+pub const GAME_OPS: [&str; 23] = [
     "set_mods",
     "sources",
     "search",
@@ -79,12 +120,13 @@ pub const GAME_OPS: [&str; 22] = [
     "remove",
     "request_trust",
     "resolve",
-    "restart_to_apply",
+    "restart",
     "cancel",
     "open",
     "trust",
     "perf_send",
     "save_download",
+    "bug_report",
     "mods_watch",
     "net_channel",
     "reconnect",
@@ -186,6 +228,8 @@ pub struct Link {
     shared: Arc<Shared>,
     /// The ops the builder serves (its `hello`).
     ops: Arc<Vec<String>>,
+    /// What the builder decided for this start (its `hello`'s `start`: build_core::channel::Start), an object.
+    start: Arc<Value>,
 }
 
 impl std::fmt::Debug for Link {
@@ -224,7 +268,7 @@ impl Link {
         // (with the stamp of the builder that built this game: the one that starts it refuses another's)
         let hello = json!({"id": 1, "op": "hello", "v": VERSION, "stamp": host_sys::info::build_stamp()}).to_string();
         write_message(&mut *writer, &hello).map_err(|e| format!("hello: {e}"))?;
-        let ops = loop {
+        let (ops, start) = loop {
             let line = read_message(&mut reader).ok_or("the builder closed the channel before answering hello")?;
             let v: Value = serde_json::from_str(&line).map_err(|_| "the builder's answer to hello is no JSON")?;
             if v.get("event").is_some() {
@@ -233,10 +277,17 @@ impl Link {
             if v["id"] != 1 || v["ok"] != true || v["result"]["v"] != VERSION {
                 return Err(format!("the builder did not take hello: {line}"));
             }
-            break v["result"]["ops"]
+            let ops = v["result"]["ops"]
                 .as_array()
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
                 .unwrap_or_default();
+            // (what the builder decided for this start: the game works none of it out, so a builder that says none
+            // is not one this game can run with)
+            let start = v["result"]["start"].clone();
+            if !start.is_object() {
+                return Err("the builder said no start: an older builder".into());
+            }
+            break (ops, start);
         };
         let shared = Arc::new(Shared {
             writer: Mutex::new(writer),
@@ -255,7 +306,13 @@ impl Link {
                 closed();
             })
             .map_err(|e| format!("its reader thread: {e}"))?;
-        Ok(Link { shared, ops: Arc::new(ops) })
+        Ok(Link { shared, ops: Arc::new(ops), start: Arc::new(start) })
+    }
+
+    /// What the builder decided for this start of `key` ([`said_text`]): `None` when it said nothing of it.
+    #[must_use]
+    pub fn said(&self, key: &str) -> Option<Vec<u8>> {
+        said_text(&self.start, key)
     }
 
     /// Whether the builder serves `op` (its `hello` named it).
@@ -313,7 +370,7 @@ impl Link {
         Ok(id)
     }
 
-    /// Sends `op` and waits for its answer (at most half a minute): for the builder's own `restart_to_apply`.
+    /// Sends `op` and waits for its answer (at most half a minute): for the builder's own `restart`.
     pub fn call(&self, op: &str, args: Value) -> Result<Value, Refusal> {
         self.call_for(op, args, CALL_WAIT)
     }
@@ -664,6 +721,12 @@ pub fn check(op: &str, args: &Value, releases: &HashSet<Release>) -> Result<(), 
         {
             return refused("save_download takes name, show (and on Windows handle) alone".into());
         }
+        "bug_report"
+            if ["version", "gpu", "options"].iter().any(|k| !a.get(*k).is_some_and(Value::is_string))
+                || a.keys().any(|k| !["version", "gpu", "options", "handle"].contains(&k.as_str())) =>
+        {
+            return refused("bug_report takes version, gpu, options (and on Windows handle) alone".into());
+        }
         "settings_write"
             if a.len() != 1
                 || !(a.get("text").and_then(Value::as_str).is_some_and(|t| t.len() <= SETTINGS_MAX)
@@ -925,6 +988,82 @@ pub unsafe extern "C" fn game_builder_save_download(
     }
 }
 
+/// The builder's `bug_report` (build_driver::game_ops, build_driver::bug_report): the Insert menu's Bug report written by
+/// the builder from what only the game knows (`version`, `gpu`, `options`: NUL-terminated texts) and the picture
+/// (`size` bytes of a PNG at `picture`, none when `size` is 0), passed as `save_download`'s file is; the builder adds
+/// this PC, the switches and the logs, and opens the folder. 1 written (the folder, relative to the game folder's
+/// diagnostics, in `dir`, `cap` bytes), 0 not (why in `dir`), -1 no channel to a builder. The renderer's `MkwVkHost`,
+/// any thread but a frame's.
+///
+/// # Safety
+///
+/// `version`, `gpu` and `options` are null or NUL-terminated strings; `picture` points at `size` readable bytes (or
+/// `size` is 0); `dir` is null or points at `cap` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_builder_bug_report(
+    version: *const core::ffi::c_char,
+    gpu: *const core::ffi::c_char,
+    options: *const core::ffi::c_char,
+    picture: *const core::ffi::c_void,
+    size: usize,
+    dir: *mut core::ffi::c_char,
+    cap: usize,
+) -> core::ffi::c_int {
+    let Some(l) = link() else { return -1 };
+    let text = |p: *const core::ffi::c_char| {
+        if p.is_null() {
+            return String::new();
+        }
+        // SAFETY: the caller's contract.
+        unsafe { core::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    };
+    let put = |what: &str| {
+        if !dir.is_null() && cap > 0 {
+            let n = what.len().min(cap - 1);
+            // SAFETY: the caller's contract: cap writable bytes at dir; n + 1 <= cap.
+            unsafe {
+                core::ptr::copy_nonoverlapping(what.as_ptr(), dir.cast::<u8>(), n);
+                *dir.add(n) = 0;
+            }
+        }
+    };
+    let bytes: &[u8] = if size == 0 || picture.is_null() || size > 32 << 20 {
+        &[]
+    } else {
+        // SAFETY: the caller's contract: size readable bytes at picture.
+        unsafe { core::slice::from_raw_parts(picture.cast::<u8>(), size) }
+    };
+    let file = (!bytes.is_empty()).then(|| download_file(bytes)).flatten();
+    #[allow(unused_mut)]
+    let mut args = json!({ "version": text(version), "gpu": text(gpu), "options": text(options) });
+    #[cfg(windows)]
+    if let Some(f) = &file {
+        use std::os::windows::io::AsRawHandle;
+        args["handle"] = json!(f.as_raw_handle() as usize as u64);
+    }
+    #[cfg(unix)]
+    let fd = {
+        use std::os::fd::AsRawFd;
+        file.as_ref().map(AsRawFd::as_raw_fd)
+    };
+    #[cfg(not(unix))]
+    let fd = None;
+    let r = l.call_passing("bug_report", args, fd, CALL_WAIT);
+    drop(file);
+    match r {
+        Ok(v) => {
+            put(v.get("dir").and_then(Value::as_str).unwrap_or_default());
+            1
+        }
+        Err(r) if r.code == "mod_tooling_missing" => -1,
+        Err(r) => {
+            host_sys::log::info(&format!("bug report: not written ({}: {})", r.code, r.text));
+            put(&r.text);
+            0
+        }
+    }
+}
+
 /// The download's bytes in a file of the game's own: Linux a memory file; Windows a temporary file that goes when its
 /// last handle closes (the builder's copy included).
 #[cfg(unix)]
@@ -989,15 +1128,15 @@ pub extern "C" fn game_builder_net_channel() -> core::ffi::c_int {
 }
 
 /// The builder's `reconnect` (build_core::sandbox_windows, build_core::sandbox_linux): a new connection for `slot`
-/// ([`slots::GAME_BUILDER_PADS_SLOT`] 1 or, Windows alone, [`slots::GAME_BUILDER_FILES_SLOT`] 2) whose last one dropped: Windows its pipe
+/// ([`slots::GAME_BUILDER_PADS_SLOT`] or [`slots::GAME_BUILDER_FILES_SLOT`]) whose last one dropped: Windows its pipe
 /// end's handle value, duplicated into this process; Linux its socket's fd, beside the reply. -1 none (no builder, not
 /// one of those slots, or the builder made enough already). `game/game.h` `game_builder_reconnect`, any thread but a
 /// frame's.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_builder_reconnect(slot: core::ffi::c_int) -> core::ffi::c_longlong {
-    let name = match slot {
-        1 => "pads",
-        2 => "files",
+    let name = match usize::try_from(slot) {
+        Ok(slots::GAME_BUILDER_PADS_SLOT) => "pads",
+        Ok(slots::GAME_BUILDER_FILES_SLOT) => "files",
         _ => return -1,
     };
     let Some(l) = link() else { return -1 };
@@ -1052,8 +1191,9 @@ fn serving(op: &str) -> Option<&'static Link> {
     start().filter(|l| !l.closed() && l.serves(op))
 }
 
-/// The run's channel to its builder, opened once (`game_init`): the ends the host claimed at the start, `hello` said.
-/// `None` when the game has none, or it could not be used (said in the log).
+/// The run's channel to its builder, opened once, at its first use: the host's C asks what the builder decided
+/// ([`game_builder_said`], its settings file first) before `game_init`. The ends the host claimed at the start, `hello`
+/// said. `None` when the game has none, or it could not be used (said in the log).
 pub fn start() -> Option<&'static Link> {
     LINK.get_or_init(|| {
         let (rd, wr) = take_ends()?;
@@ -1084,12 +1224,23 @@ pub fn start() -> Option<&'static Link> {
                 Some(l)
             }
             Err(why) => {
-                host_sys::log::info(&format!("mods: the builder's channel cannot be used ({why}): mods are read only"));
+                host_sys::log::info(&format!("the builder's channel cannot be used ({why}): the game does not start"));
                 None
             }
         }
     })
     .as_ref()
+}
+
+/// The settings file the builder said in `hello` (the one its `settings_write` writes: a served channel's is its
+/// profile's).
+fn said_path(l: &Link) -> Option<std::path::PathBuf> {
+    let bytes = l.said("settings")?;
+    #[cfg(unix)]
+    let path = Some(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes).into());
+    #[cfg(not(unix))]
+    let path = String::from_utf8(bytes).ok().map(Into::into);
+    path
 }
 
 /// The most bytes of the settings file the builder writes (`settings_write`, build_driver::channel).
@@ -1101,8 +1252,7 @@ pub const SETTINGS_MAX: usize = 512 << 10;
 #[must_use]
 pub fn settings_write(path: &std::path::Path, text: &str) -> Option<std::io::Result<()>> {
     let l = serving("settings_write")?;
-    let profile = std::env::var_os("LONGSHOT_PROFILE")?;
-    let theirs = std::path::Path::new(&profile).join("settings").join("settings.toml");
+    let theirs = said_path(l)?;
     let same = |a: &std::path::Path, b: &std::path::Path| {
         a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
     };
@@ -1118,8 +1268,7 @@ pub fn settings_write(path: &std::path::Path, text: &str) -> Option<std::io::Res
 #[must_use]
 pub fn settings_keep_unreadable(path: &std::path::Path) -> Option<bool> {
     let l = serving("settings_write")?;
-    let profile = std::env::var_os("LONGSHOT_PROFILE")?;
-    let theirs = std::path::Path::new(&profile).join("settings").join("settings.toml");
+    let theirs = said_path(l)?;
     let same = |a: &std::path::Path, b: &std::path::Path| {
         a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
     };

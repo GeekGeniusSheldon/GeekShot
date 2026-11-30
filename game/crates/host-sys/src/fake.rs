@@ -68,10 +68,6 @@ struct Host {
     movie_menus: Vec<(u64, crate::movie::MenuChoice)>,
     mouse: MouseState,
     control_on: bool,
-    /// The builder's channel: `None` none, else whether the builder answers yes.
-    builder: Option<bool>,
-    /// The ops sent over it, in order.
-    builder_ops: Vec<String>,
     ab: HashMap<String, i32>,
     dirs: HashMap<crate::paths::Dir, PathBuf>,
     switches: HashMap<String, String>,
@@ -437,30 +433,6 @@ pub fn set_control_on(on: bool) {
 
 pub(crate) fn control_on() -> bool {
     with(|h| h.control_on)
-}
-
-/// Gives the run a channel to a builder (`None`: none), which answers yes or not.
-pub fn set_builder_channel(answers_yes: Option<bool>) {
-    with(|h| h.builder = answers_yes);
-}
-
-/// The ops the game sent over the builder's channel, in order.
-pub fn builder_ops() -> Vec<String> {
-    with(|h| h.builder_ops.clone())
-}
-
-pub(crate) fn builder_channel_on() -> bool {
-    with(|h| h.builder.is_some())
-}
-
-pub(crate) fn builder_request(op: &str) -> bool {
-    with(|h| match h.builder {
-        Some(yes) => {
-            h.builder_ops.push(op.to_owned());
-            yes
-        }
-        None => false,
-    })
 }
 
 /// Runs an A/B's side 1 for a switch: `paths::ab_value` of that name gives `value` (`None`: no A/B for it).

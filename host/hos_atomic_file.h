@@ -1,8 +1,8 @@
 /* (longshot) A settings file written whole or not at all: the one helper every write of a setting goes through.
 
    The settings (language.txt, mouse_sens.txt, saves-moved.txt) were written with fopen "w", which empties the file
-   before it writes it, and a settings file was put in place by a copy made at its final name (the options' one-time copy into
-   the user folder, host/options_path.c; the files the saves' move copies, host/hos_main.c): a kill, a crash or a power cut in
+   before it writes it, and a settings file was put in place by a copy made at its final name (the files the saves' move
+   copies, host/hos_main.c): a kill, a crash or a power cut in
    the middle left an empty file or a part of one, and the next start took it for the player's settings. Now the file is written
    beside itself as "<path>.hosnew", flushed to the disk, and moved over the old one in one step: a kill leaves the old file or
    the new one, never a mixture.
@@ -14,9 +14,10 @@
      hos_atomic_copy_file(from, to)      the same for a file copied: from's bytes as the whole of to.
      hos_atomic_remove_stale(path)       a leftover "<path>.hosnew" from a write that was killed: removed at the next start.
 
-   Where no stand-in can be made a setting is written in place, as it always was: a file that is a link (a file moved over it
-   would replace the link, not the file it names), and a folder that takes no new file though the file itself may be written
-   (hos_atomic_write only; a full disk is not that case: the file stays as it was).
+   A file that is a link is written in place, as it always was (a file moved over it would replace the link, not the file it
+   names; hos_atomic_write only). Anywhere else a write that cannot make its stand-in fails and leaves the file as it was: the
+   confined game's files written in place have their stand-in and its move served by the builder (build_core::files_rules
+   STAND_IN), so no folder of the game's refuses it.
 
    Tests: tests/test_settings_atomic.py kills a child at every HOS_AF_STEP; tests/test_options_path.py kills the options'
    one-time copy. Paths are UTF-8; / and \ are one separator. */
@@ -138,8 +139,8 @@ static inline int hos_af_is_link(const char *path) {
     const DWORD a = GetFileAttributesA(path);
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 }
-/* path itself rewritten and flushed: where no stand-in can be (a link; a folder that takes no new file). Not whole if killed: the
-   way a setting was always written. 1 when all of it was written */
+/* path itself rewritten and flushed: where no stand-in can be (a link). Not whole if killed: the way a setting was always
+   written. 1 when all of it was written */
 static inline int hos_af_write_in_place(const char *path, const void *data, size_t size) {
     HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, NULL);
@@ -149,14 +150,13 @@ static inline int hos_af_write_in_place(const char *path, const void *data, size
 }
 
 /* The whole file: <path>.hosnew written and flushed, then moved over <path>. 1 when <path> is the new file; 0 (and
-   <path> as it was) when anything failed. A link, or a folder that takes no new file though the file itself may be written
-   (not a full disk: that leaves the file as it was), has <path> itself rewritten and flushed, as a setting always was */
+   <path> as it was) when anything failed. A link has <path> itself rewritten and flushed, as a setting always was */
 static inline int hos_atomic_write(const char *path, const void *data, size_t size) {
     char temp[HOS_AF_PATH];
     if (!hos_af_name(temp, sizeof temp, path, HOS_AF_NEW)) return 0;
     if (hos_af_is_link(path)) return hos_af_write_in_place(path, data, size);
     HANDLE h = CreateFileA(temp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_ACCESS_DENIED ? hos_af_write_in_place(path, data, size) : 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
     HOS_AF_STEP("write: temp made");
     int ok = hos_af_write_all(h, data, size);
     HOS_AF_STEP("write: temp written");
@@ -182,7 +182,7 @@ static inline int hos_atomic_copy_file(const char *from, const char *to) {
     CloseHandle(in);
     ok = ok && hos_af_move(temp, to);
     if (!ok) {
-        const DWORD error = GetLastError();   /* (hos_options_carry logs it: not the clean-up's) */
+        const DWORD error = GetLastError();   /* (the caller's to say: not the clean-up's) */
         DeleteFileA(temp);
         SetLastError(error);
     }

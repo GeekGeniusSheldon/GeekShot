@@ -68,7 +68,7 @@ class RecompLauncherJsonTests(unittest.TestCase):
         # its saves in the profile's saves/save (LONGSHOT_PROFILE), and its mouse's sensitivity in its user folder, the
         # per-user place below, as a game started by itself has it. Started by itself, before the
         # instance, it kept them in <user>/save: on Windows %APPDATA%\Longshot ({config}/Longshot, RecompLauncher's AppData\Roaming), where
-        # hos_main.c's saves_dir moves <game folder>/user once, or <game folder>/user when that could not move;
+        # the builder (build_core::user_folder) moves <game folder>/user once, or <game folder>/user when that could not move;
         # $XDG_DATA_HOME/longshot ({local}/longshot) on Linux. That
         # Linux folder, and %LOCALAPPDATA%\Longshot on Windows, also hold the builder, the launcher, NVIDIA's DLSS files, the
         # NFC tags and the save backups, none of which a save copy may carry: so the save folder, never the whole data folder)
@@ -79,11 +79,10 @@ class RecompLauncherJsonTests(unittest.TestCase):
                                              linux + "/save", linux + "/mouse_sens.txt",
                                              roaming + "/save", roaming + "/mouse_sens.txt"])
         self.assertIn('"%s\\\\save\\\\%016llx%016llx"', (ROOT / "host" / "nn_fs.c").read_text(encoding="utf-8"))
-        main = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
-        self.assertIn('snprintf(beside_user, HOS_PATH_CAP, "%s" SEP_S "user", dir);', main)
-        self.assertIn('if (!hos_user_dir) hos_user_dir = saves_dir(beside_user);', main)
-        self.assertIn('"/longshot"', main)
-        self.assertIn('"%s\\\\Longshot", appdata', main)
+        chooser = (ROOT / "builder" / "crates" / "build-core" / "src" / "user_folder.rs").read_text(encoding="utf-8")
+        self.assertIn('let old = game.join("user");', chooser)
+        self.assertIn('Some(data.join("longshot"))', chooser)
+        self.assertIn('a.join("Longshot")', chooser)
         self.assertIn('"%s/mouse_sens.txt", hos_user_dir', (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8"))
 
     def test_old_save_copies_go_back_where_they_came_from(self):

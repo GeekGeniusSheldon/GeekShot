@@ -1,19 +1,19 @@
 //! The builder's connections beside the game's channel (docs/dev/reference/sandbox.md, "What the builder does for the
 //! game"): the slots the builder serves the confined game on, each its own connection made before the game started.
 //!
-//! - [`GAME_BUILDER_MAIN_SLOT`] (Windows): the greeting alone, which says what the builder serves (`1 << PADS`, `1 << FILE`);
 //! - [`GAME_BUILDER_PADS_SLOT`] (both systems): the pads, a bounded snapshot each poll ([`super::pads`]);
-//! - [`GAME_BUILDER_FILES_SLOT`] (Windows): a file of the sandbox's roots opened as the player ([`super::files`]).
+//! - [`GAME_BUILDER_FILES_SLOT`] (both systems): a file of the sandbox's roots opened as the player ([`super::files`]).
 //!
 //! Windows: message-mode pipe pairs the builder made (build_core::sandbox_windows), their game ends in
-//! [`PIPES_ENV`] (`"<main>,<pads>,<files>"`, each `0x<hex>`). Linux: the pads' SOCK_SEQPACKET socket in
-//! [`PADS_FD_ENV`]. A connection that dropped is made again by the builder's `reconnect` (at most 64 a slot a run, the
-//! builder's limit; its callers ask at most once a second).
+//! [`PIPES_ENV`] (`"<pads>,<files>"`, each `0x<hex>`). Linux: SOCK_SEQPACKET sockets, the pads' in
+//! [`PADS_FD_ENV`], the files' in [`FILES_FD_ENV`] (build_core::sandbox_linux; the files' only when the builder serves
+//! the player's folders). A connection that dropped is made again by the builder's `reconnect` (at most 64 a slot a
+//! run, the builder's limit; its callers ask at most once a second).
 //!
 //! A message is one frame of the channel's format ([`frame`]: an 8-byte header, at most [`frame::PAYLOAD_MAX`] bytes),
 //! one datagram (Linux) or one pipe message (Windows). A reply's payload starts with an i32 result ([`result`]), then
-//! what the request asked for. Nothing travels beside these messages: an fd that came with one is closed and the reply
-//! refused.
+//! what the request asked for. Nothing travels beside these messages but a file's descriptor beside the files' reply
+//! that gives one (Linux, [`Conn::ask_fd`]): any other fd that came with one is closed and the reply refused.
 //!
 //! Plain std (and libc on Linux): the Wine test's client (build-core's example `files_client_wine`) builds this same
 //! file. Its buffers are a [`Conn`]'s own, so a request allocates nothing.
@@ -29,6 +29,9 @@ pub const HELLO: u16 = 1;
 pub const PADS: u16 = 12;
 /// A file request ([`super::files`]).
 pub const FILE: u16 = 13;
+/// A Switch 2 Pro Controller NFC reader's command, on the pads' connection ([`super::pads`]
+/// `game_builder_switch2`; build_core::switch2).
+pub const SWITCH2: u16 = frame::SWITCH2;
 
 /// A reply's result (build_core::files_rules::result): done.
 pub const GAME_BUILDER_OK: i32 = 0;
@@ -43,19 +46,21 @@ pub const GAME_BUILDER_E_BUSY: i32 = 4;
 /// Tried, and it failed.
 pub const GAME_BUILDER_E_FAILED: i32 = 5;
 
-/// The slots, in [`PIPES_ENV`]'s order (build_core::sandbox_windows; the channel's `reconnect` names 1 and 2): the
-/// greeting's.
-pub const GAME_BUILDER_MAIN_SLOT: usize = 0;
-/// The pads' slot.
-pub const GAME_BUILDER_PADS_SLOT: usize = 1;
+/// The slots, in [`PIPES_ENV`]'s order (build_core::sandbox_windows; the channel's `reconnect` names them `pads` and
+/// `files`): the pads'.
+pub const GAME_BUILDER_PADS_SLOT: usize = 0;
 /// The files' slot.
-pub const GAME_BUILDER_FILES_SLOT: usize = 2;
+pub const GAME_BUILDER_FILES_SLOT: usize = 1;
 /// How many.
-pub const SLOTS: usize = 3;
+pub const SLOTS: usize = 2;
 /// (Windows) The game ends of the builder's pipes.
 pub const PIPES_ENV: &str = "LONGSHOT_BUILDER_PIPES";
 /// (Linux) The game end of the pads' socket pair.
 pub const PADS_FD_ENV: &str = "LONGSHOT_PADS_FD";
+/// (Linux) The game end of the files' socket pair.
+pub const FILES_FD_ENV: &str = "LONGSHOT_FILES_FD";
+/// (Linux) How long a file request waits for the builder's answer.
+pub const FILE_WAIT_MS: u32 = 10_000;
 
 /// A connection's end: Linux an fd, Windows a handle's value; [`NONE`] none.
 #[cfg(unix)]
@@ -136,8 +141,32 @@ impl Conn {
             return None;
         }
         let len = self.seal(ty, n)?;
-        let (got, truncated) = os::exchange(self.raw, &self.out[..len], &mut self.back, timeout_ms)?;
+        let (got, truncated) = os::exchange(self.raw, &self.out[..len], &mut self.back, timeout_ms, None)?;
         self.reply(ty, got, truncated)
+    }
+
+    /// (Linux) [`Conn::ask`] whose reply may carry one descriptor beside it (the files': an OK OPEN's or LIST's),
+    /// waiting at most [`FILE_WAIT_MS`] (the builder answers a file request at once, a slow disk's open taking a
+    /// moment; one past it leaves the connection out of step, and the caller drops it): the result, the data and the
+    /// descriptor (close-on-exec), [`NONE`] when none came. More than one closes them all and refuses the reply.
+    #[cfg(unix)]
+    pub fn ask_fd(&mut self, ty: u16, n: usize) -> Option<(i32, &[u8], Raw)> {
+        if !self.is_open() {
+            return None;
+        }
+        let len = self.seal(ty, n)?;
+        let mut fd = NONE;
+        let got = os::exchange(self.raw, &self.out[..len], &mut self.back, FILE_WAIT_MS, Some(&mut fd));
+        let reply = got.and_then(|(got, truncated)| self.reply(ty, got, truncated));
+        match reply {
+            Some((r, d)) => Some((r, d, fd)),
+            None => {
+                if fd != NONE {
+                    os::close(fd);
+                }
+                None
+            }
+        }
     }
 
     /// [`Conn::ask`] with `payload` copied in place first.
@@ -203,6 +232,20 @@ pub fn has_pipes() -> bool {
     pipes().is_some()
 }
 
+/// Whether the builder serves this run's files ([`GAME_BUILDER_FILES_SLOT`]): Windows the files' pipe listed (an unconfined game
+/// is given the pads' alone), Linux [`FILES_FD_ENV`] set. Read once (any thread).
+#[must_use]
+pub fn has_files() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        if cfg!(windows) {
+            pipes().is_some_and(|l| pipes_slot(l, GAME_BUILDER_FILES_SLOT).is_some())
+        } else {
+            std::env::var_os(FILES_FD_ENV).is_some()
+        }
+    })
+}
+
 /// [`PIPES_ENV`] as the start saw it, read once (any thread).
 fn pipes() -> Option<&'static str> {
     static P: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -210,7 +253,7 @@ fn pipes() -> Option<&'static str> {
 }
 
 /// The game end of `slot`'s connection: the first time, the one the builder gave at the start (Windows its pipe in
-/// [`PIPES_ENV`], Linux the pads' socket in [`PADS_FD_ENV`]); after, a new one from the builder's `reconnect` (the
+/// [`PIPES_ENV`], Linux the pads' socket in [`PADS_FD_ENV`], the files' in [`FILES_FD_ENV`]); after, a new one from the builder's `reconnect` (the
 /// connection dropped: the builder made a new pair and gave this process its end). Made private to this process
 /// (close-on-exec, not inherited) and, on Windows, read a message at a time. `None` when there is none.
 pub fn slot_end(slot: usize) -> Option<Raw> {
@@ -218,9 +261,6 @@ pub fn slot_end(slot: usize) -> Option<Raw> {
     static TAKEN: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
     let taken = TAKEN.get(slot)?.swap(true, Ordering::AcqRel);
     let raw = if taken {
-        if slot == GAME_BUILDER_MAIN_SLOT {
-            return None;
-        }
         let h = super::game_builder_reconnect(core::ffi::c_int::try_from(slot).ok()?);
         os::from_reconnect(h)?
     } else {
@@ -232,22 +272,27 @@ pub fn slot_end(slot: usize) -> Option<Raw> {
 #[cfg(unix)]
 #[allow(unsafe_code)]
 mod os {
-    use super::{GAME_BUILDER_PADS_SLOT, PADS_FD_ENV, Raw};
+    use super::{FILES_FD_ENV, GAME_BUILDER_FILES_SLOT, GAME_BUILDER_PADS_SLOT, NONE, PADS_FD_ENV, Raw};
 
     pub(super) fn close(raw: Raw) {
         // SAFETY: an fd this connection owned, closed once.
         unsafe { libc::close(raw) };
     }
 
-    /// The pads' socket the builder passed (Linux has no other slot), its variable taken out of the environment so
-    /// nothing this game starts is told it.
+    /// The pads' or the files' socket the builder passed . The pads' variable is taken out of
+    /// the environment so nothing this game starts is told it; the files' is left (its first request may come from
+    /// any thread, while another reads the environment: a removal then is not safe), its end private all the same.
     pub(super) fn first_end(slot: usize) -> Option<Raw> {
-        if slot != GAME_BUILDER_PADS_SLOT {
-            return None;
-        }
-        let v = std::env::var(PADS_FD_ENV).ok();
-        // SAFETY: read and removed once, at the pads' first poll; nothing else reads or writes this variable.
-        unsafe { std::env::remove_var(PADS_FD_ENV) };
+        let v = match slot {
+            GAME_BUILDER_PADS_SLOT => {
+                let v = std::env::var(PADS_FD_ENV).ok();
+                // SAFETY: read and removed once, at the pads' first poll; nothing else reads or writes this variable.
+                unsafe { std::env::remove_var(PADS_FD_ENV) };
+                v
+            }
+            GAME_BUILDER_FILES_SLOT => std::env::var(FILES_FD_ENV).ok(),
+            _ => return None,
+        };
         let n: i64 = v?.parse().ok()?;
         (n > 2 && n < 1 << 20).then_some(n as Raw)
     }
@@ -262,9 +307,17 @@ mod os {
         unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) == 0 }
     }
 
-    /// `frame` sent as one datagram, then the reply (within `timeout_ms`) into `back`: its bytes and whether it was
-    /// cut. `None`: the peer gone, no answer in time, or an fd beside the reply (closed).
-    pub(super) fn exchange(raw: Raw, frame: &[u8], back: &mut [u8], timeout_ms: u32) -> Option<(usize, bool)> {
+    /// `frame` sent as one datagram, then the reply (within `timeout_ms`; `u32::MAX` no limit) into `back`: its bytes
+    /// and whether it was cut. `None`: the peer gone, no answer in time, or an fd beside the reply (closed) where
+    /// `keep` takes none. With `keep`, one fd alone beside it is put there (the caller's to close; any more: all
+    /// closed, `None`).
+    pub(super) fn exchange(
+        raw: Raw,
+        frame: &[u8],
+        back: &mut [u8],
+        timeout_ms: u32,
+        mut keep: Option<&mut Raw>,
+    ) -> Option<(usize, bool)> {
         loop {
             // SAFETY: frame is readable for its length.
             let w = unsafe { libc::send(raw, frame.as_ptr().cast(), frame.len(), libc::MSG_NOSIGNAL) };
@@ -277,7 +330,7 @@ mod os {
             break;
         }
         let mut p = libc::pollfd { fd: raw, events: libc::POLLIN, revents: 0 };
-        let timeout = i32::try_from(timeout_ms).unwrap_or(i32::MAX);
+        let timeout = if timeout_ms == u32::MAX { -1 } else { i32::try_from(timeout_ms).unwrap_or(i32::MAX) };
         loop {
             // SAFETY: one pollfd.
             let r = unsafe { libc::poll(&raw mut p, 1, timeout) };
@@ -307,14 +360,27 @@ mod os {
                     let data = libc::CMSG_DATA(c).cast::<libc::c_int>();
                     let k = ((*c).cmsg_len as usize - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<libc::c_int>();
                     for i in 0..k {
-                        libc::close(std::ptr::read_unaligned(data.add(i)));
+                        let fd = std::ptr::read_unaligned(data.add(i));
+                        match keep.as_deref_mut() {
+                            Some(slot) if fds == 0 => *slot = fd,
+                            _ => {
+                                libc::close(fd);
+                            }
+                        }
                         fds += 1;
                     }
                 }
                 c = libc::CMSG_NXTHDR(&raw const m, c);
             }
-            // (0 bytes: the end; an fd beside a reply: none is ever sent on these connections)
-            let n = usize::try_from(n).ok().filter(|&n| n > 0 && fds == 0)?;
+            // (0 bytes: the end; an fd beside a reply: only the files' kept one, alone)
+            let allowed = if keep.is_some() { 1 } else { 0 };
+            if fds > allowed
+                && let Some(slot) = keep
+                && *slot != NONE
+            {
+                libc::close(std::mem::replace(slot, NONE));
+            }
+            let n = usize::try_from(n).ok().filter(|&n| n > 0 && fds <= allowed)?;
             let cut = m.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 || n >= back.len();
             Some((n, cut))
         }
@@ -388,8 +454,14 @@ mod os {
 
     /// `frame` written as one message, then the reply (within `timeout_ms`, the pipe polled every 2 ms) read into
     /// `back`: its bytes and whether it was cut. `None`: the peer gone, no answer in time, or a message longer than
-    /// `back` (ERROR_MORE_DATA).
-    pub(super) fn exchange(raw: Raw, frame: &[u8], back: &mut [u8], timeout_ms: u32) -> Option<(usize, bool)> {
+    /// `back` (ERROR_MORE_DATA). (Nothing travels beside a pipe's message: `_keep` is Linux's.)
+    pub(super) fn exchange(
+        raw: Raw,
+        frame: &[u8],
+        back: &mut [u8],
+        timeout_ms: u32,
+        _keep: Option<&mut Raw>,
+    ) -> Option<(usize, bool)> {
         let mut done = 0u32;
         // SAFETY: frame is readable for its length; done is written.
         if unsafe { WriteFile(raw, frame.as_ptr(), frame.len() as u32, &raw mut done, core::ptr::null_mut()) } == 0
@@ -460,10 +532,10 @@ pub(crate) mod tests {
         for bad in ["", "0x", "1a4", "0x1a5", "0x0", "0x123456780", "0x1g", "0x-4", " 0x4"] {
             assert_eq!(handle_parse(bad), None, "{bad}");
         }
-        assert_eq!(pipes_slot("0x10,0x20,0x30", GAME_BUILDER_FILES_SLOT), Some(0x30));
-        assert_eq!(pipes_slot("0x10,0x20", GAME_BUILDER_FILES_SLOT), None);
-        assert_eq!(pipes_slot(",,0x30", GAME_BUILDER_MAIN_SLOT), None);
-        assert_eq!(pipes_slot(",,0x30", GAME_BUILDER_FILES_SLOT), Some(0x30));
+        assert_eq!(pipes_slot("0x20,0x30", GAME_BUILDER_FILES_SLOT), Some(0x30));
+        assert_eq!(pipes_slot("0x20", GAME_BUILDER_FILES_SLOT), None);
+        assert_eq!(pipes_slot(",0x30", GAME_BUILDER_PADS_SLOT), None);
+        assert_eq!(pipes_slot(",0x30", GAME_BUILDER_FILES_SLOT), Some(0x30));
     }
 
     /// A socket pair: the game's end in a [`Conn`], the builder's to script.

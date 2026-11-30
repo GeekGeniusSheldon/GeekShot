@@ -81,9 +81,123 @@ pub fn open() -> std::io::Result<(ServerEnd, ChildEnd)> {
         ChildEnd { read: their_read.into(), write: their_write.into() },
     ))
 }
+/// What the builder decided for the game it starts, said in `hello`'s reply (`result.start`, [`Start::json`]): the
+/// game uses these and works none of them out again (docs/dev/reference/build.md, "The game's channel to its
+/// builder"). The settings file is filled when the channel is made ([`Start::of`]); the sandbox's parts when it starts
+/// the game (crate::sandbox_linux, crate::sandbox_windows), before the game can say `hello`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Start {
+    /// The settings file (crate::settings_folder, its folder made and its one-time moves and carry done; the sandbox's
+    /// plan takes it from here too); `None`: none could be chosen (no working folder).
+    pub settings: Option<std::path::PathBuf>,
+    /// The user folder (crate::user_folder: an older build's `user/` moved into it first), every start but the shader
+    /// preparation's; the sandbox's plans serve this one.
+    pub user: Option<std::path::PathBuf>,
+    /// The save folder: the profile's `saves/`, made and tried (crate::user_folder::saves_of); `None`: the user
+    /// folder's.
+    pub saves: Option<std::path::PathBuf>,
+    /// Why the profile's save folder cannot be used: the game says it and does not start (never the user folder's
+    /// saves, which may be another profile's).
+    pub saves_refused: Option<String>,
+    /// What the builder did choosing them (a move of the saves), for the game's log.
+    pub said: Vec<String>,
+    /// The builder's sandbox lines, for the game's log (Windows: what it did, and a partial confinement's warning).
+    pub note: Vec<String>,
+    /// Windows: what the confined game must read before it starts (each a folder, listed, or a file, read).
+    pub needs: Vec<String>,
+    /// Linux: the Landlock ABI the builder confined the game with (0: not confined by the builder). The game takes it
+    /// only with the kernel's word (the root folder refused, host/sandbox_linux.c).
+    pub landlock: i32,
+    /// Linux: what became of the private folders below ABI 9, `(status, errno)` (crate::private_folders; host/sandbox_plan.h
+    /// `SBX_PRIVATE_*`), for the held reason alone: the game reads /proc/self/mountinfo itself. `None`: not confined.
+    pub private: Option<(i32, i32)>,
+}
+
+impl Start {
+    /// The start of the game `cmd` starts as the channel knows it before the sandbox: its settings file chosen (its
+    /// folder made and its moves and carry done: crate::settings_folder::for_command), its user folder (an older
+    /// build's moved in) and its save folder (crate::user_folder).
+    #[must_use]
+    pub fn of(cmd: &std::process::Command) -> Start {
+        let builder_cwd = std::env::current_dir().unwrap_or_default();
+        let cwd = cmd.get_current_dir().map_or_else(|| builder_cwd.clone(), |d| builder_cwd.join(d));
+        let get = |k: &str| match cmd.get_envs().find(|(n, _)| *n == k) {
+            Some((_, v)) => v.map(std::ffi::OsStr::to_owned),
+            None => std::env::var_os(k),
+        };
+        let args: Vec<std::ffi::OsString> = cmd.get_args().map(std::ffi::OsStr::to_owned).collect();
+        let mut said = Vec::new();
+        let user =
+            crate::user_folder::user_of(std::path::Path::new(cmd.get_program()), &args, &cwd, &get, true, &mut said);
+        let prepare = user.is_none();
+        let (saves, saves_refused) = match crate::user_folder::saves_of(&get) {
+            _ if prepare => (None, None),
+            Ok(s) => (s, None),
+            Err(e) => (None, Some(e)),
+        };
+        Start {
+            settings: crate::settings_folder::for_command(cmd),
+            user,
+            saves,
+            saves_refused,
+            said,
+            ..Start::default()
+        }
+    }
+
+    /// `hello`'s `result.start`: the fields that say something (an empty list, a 0 ABI, a `None` left out).
+    #[must_use]
+    pub fn json(&self) -> serde_json::Value {
+        let mut o = serde_json::Map::new();
+        if let Some(s) = &self.settings {
+            o.insert("settings".into(), path_json(s));
+        }
+        if let Some(u) = &self.user {
+            o.insert("user".into(), path_json(u));
+        }
+        if let Some(s) = &self.saves {
+            o.insert("saves".into(), path_json(s));
+        }
+        if let Some(r) = &self.saves_refused {
+            o.insert("saves_refused".into(), r.clone().into());
+        }
+        let note: Vec<String> = self.said.iter().chain(&self.note).cloned().collect();
+        if !note.is_empty() {
+            o.insert("note".into(), note.into());
+        }
+        if !self.needs.is_empty() {
+            o.insert("needs".into(), self.needs.clone().into());
+        }
+        if self.landlock > 0 {
+            o.insert("landlock".into(), self.landlock.into());
+        }
+        if let Some((status, err)) = self.private {
+            o.insert("private".into(), serde_json::json!([status, err]));
+        }
+        serde_json::Value::Object(o)
+    }
+}
+
+/// A path as `hello` says it: a string when it is UTF-8, else (Linux, a path of other bytes) the array of its bytes,
+/// never left out.
+fn path_json(p: &std::path::Path) -> serde_json::Value {
+    if let Some(s) = p.to_str() {
+        return s.into();
+    }
+    #[cfg(unix)]
+    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()).to_vec();
+    #[cfg(not(unix))]
+    let bytes = p.to_string_lossy().into_owned().into_bytes();
+    bytes.into()
+}
+
+/// [`Start`] shared by the caller that starts the game (its sandbox fills its part) and the channel that says it.
+pub type SharedStart = std::sync::Arc<std::sync::Mutex<Start>>;
+
 /// A channel for a start of the game that asks the builder nothing (the build's shader preparation alone:
 /// `longshot-builder game` serves a play's channel): the game runs only with one (host/hos_main.c's
-/// `started_by_builder`). `hello` is answered, every other op is
+/// `started_by_builder`). `hello` is answered with the [`Start`] (the settings file: the preparation reads its
+/// `compile_shaders=`), every other op is
 /// `unknown_op`, on a thread of its own until the game's end closes. Drop the [`ChildEnd`] once the game is started.
 ///
 /// The control bridge's endpoint is the builder's here too ([`crate::control`]): with `HOS_CONTROL` the builder listens
@@ -92,6 +206,9 @@ pub fn open() -> std::io::Result<(ServerEnd, ChildEnd)> {
 pub fn hello_only(cmd: &mut std::process::Command, passed: &Passed) -> std::io::Result<ChildEnd> {
     let (server, child) = open()?;
     child.prepare(cmd);
+    // (the game's environment finished first: its switches, from which the bridge's endpoint is read)
+    crate::game_env::apply_said(cmd);
+    *passed.start.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Start::of(cmd);
     let control = crate::control::take_over(cmd);
     let passed = passed.clone();
     std::thread::Builder::new().name("game-channel".into()).spawn(move || answer_hello(server, control, passed))?;
@@ -143,7 +260,8 @@ fn answer_hello(server: ServerEnd, control: Option<std::path::PathBuf>, passed: 
             }
         }
         let reply = if hello {
-            serde_json::json!({"id": id, "ok": true, "result": {"v": VERSION, "ops": ["hello"]}})
+            let start = passed.start.lock().unwrap_or_else(std::sync::PoisonError::into_inner).json();
+            serde_json::json!({"id": id, "ok": true, "result": {"v": VERSION, "ops": ["hello"], "start": start}})
         } else {
             serde_json::json!({"id": id, "ok": false, "code": "unknown_op", "text": "this run of the game is served nothing"})
         };
@@ -157,7 +275,7 @@ fn answer_hello(server: ServerEnd, control: Option<std::path::PathBuf>, passed: 
 }
 
 /// The protocol's version (build_driver::channel::VERSION's).
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 
 /// One frame (a whole one, [`frame::put`]'s) sent on `sock` with `fd` beside it (`SCM_RIGHTS`) when there is one.
 #[cfg(unix)]
@@ -280,8 +398,12 @@ pub struct Passed {
     /// Linux: the builder's socket to the game (-1 none), for a message with an fd beside it ([`send_with_fd`]).
     #[cfg(unix)]
     pub out_fd: std::sync::Arc<std::sync::atomic::AtomicI32>,
+    /// What the builder decided for this start, said in `hello`'s reply ([`Start`]).
+    pub start: SharedStart,
 }
 
+// (derivable on Windows alone, where the descriptors are not there)
+#[cfg_attr(windows, allow(clippy::derivable_impls))]
 impl Default for Passed {
     fn default() -> Passed {
         Passed {
@@ -290,6 +412,7 @@ impl Default for Passed {
             pid: std::sync::Arc::default(),
             #[cfg(unix)]
             out_fd: std::sync::Arc::new(std::sync::atomic::AtomicI32::new(-1)),
+            start: SharedStart::default(),
         }
     }
 }
@@ -450,15 +573,55 @@ mod tests {
     }
 
     #[test]
+    fn a_start_says_only_what_was_decided() {
+        assert_eq!(Start::default().json(), serde_json::json!({}));
+        // (a path of bytes that are no UTF-8: its bytes, never dropped)
+        let odd = Start {
+            settings: Some(std::path::PathBuf::from(
+                <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(b"/p/\xff/s.toml".to_vec()),
+            )),
+            ..Start::default()
+        };
+        assert_eq!(odd.json()["settings"], serde_json::json!(b"/p/\xff/s.toml".to_vec()));
+        let s = Start {
+            settings: Some("/p/settings/settings.toml".into()),
+            user: Some(r"C:\Users\a\AppData\Roaming\Longshot".into()),
+            note: vec!["sandbox: confined".into()],
+            needs: vec![r"C:\Games\Longshot".into()],
+            landlock: 9,
+            private: Some((6, 1)),
+            ..Start::default()
+        };
+        assert_eq!(
+            s.json(),
+            serde_json::json!({
+                "settings": "/p/settings/settings.toml",
+                "user": r"C:\Users\a\AppData\Roaming\Longshot",
+                "note": ["sandbox: confined"],
+                "needs": [r"C:\Games\Longshot"],
+                "landlock": 9,
+                "private": [6, 1],
+            })
+        );
+    }
+
+    #[test]
     fn hello_only_answers_hello_in_frames() {
         let (server, child) = open().unwrap();
         let mut game = File::from(child.sock);
-        std::thread::spawn(move || answer_hello(server, None, Passed::default()));
-        let hello = br#"{"id":1,"op":"hello","v":1,"stamp":""}"#;
+        let passed = Passed::default();
+        passed.start.lock().unwrap().settings = Some("/p/settings/settings.toml".into());
+        std::thread::spawn(move || answer_hello(server, None, passed));
+        let hello = br#"{"id":1,"op":"hello","v":2,"stamp":""}"#;
         frame::write_message(&mut game, frame::BUILDER_JSON, hello).unwrap();
         let mut from = frame::MessageReader::new(game.try_clone().unwrap(), true);
         let v: serde_json::Value = serde_json::from_slice(&from.next_message().unwrap().unwrap()).unwrap();
-        assert_eq!((v["id"].as_u64(), v["ok"].as_bool(), v["result"]["v"].as_u64()), (Some(1), Some(true), Some(1)));
+        assert_eq!((v["id"].as_u64(), v["ok"].as_bool(), v["result"]["v"].as_u64()), (Some(1), Some(true), Some(2)));
+        assert_eq!(
+            v["result"]["start"],
+            serde_json::json!({"settings": "/p/settings/settings.toml"}),
+            "what it decided"
+        );
         frame::write_message(&mut game, frame::BUILDER_JSON, br#"{"id":2,"op":"profile"}"#).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&from.next_message().unwrap().unwrap()).unwrap();
         assert_eq!(v["code"], "unknown_op");

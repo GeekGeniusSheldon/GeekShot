@@ -2,7 +2,7 @@
 //! updated and removed over the builder's channel ([`crate::builder_link`]). The game never fetches anything: the
 //! builder searches its sources, installs by id, source, version and sha256 from what it listed, and says
 //! `profile_changed`; the page then asks again and offers Restart to apply (a build first when a code mod changed:
-//! `restart_to_apply`). A mod's code warning accepted with a channel is the builder's `request_trust` (its window asks
+//! `restart` with `build`). A mod's code warning accepted with a channel is the builder's `request_trust` (its window asks
 //! the player); a switch or a move of the list is `set_mods` ([`set_mods`], the loader's writer of the profile).
 //!
 //! Without a channel the page is read only: it says why, and nothing on it installs.
@@ -84,7 +84,7 @@ pub enum Restart {
     None,
     /// The mods changed: they load at the next start.
     Plain,
-    /// A code mod changed: the builder builds the game first (`restart_to_apply`).
+    /// A code mod changed: the builder builds the game first (`restart`, `args.build`).
     Build,
 }
 
@@ -342,7 +342,7 @@ impl Page {
 pub const SET_MODS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Every `set_mods` sent is answered (the builder wrote the switches into the profile) before the game asks it for
-/// `restart_to_apply`: a restart asked first would end the game before the switch reached the profile, and the game
+/// `restart`: a restart asked first would end the game before the switch reached the profile, and the game
 /// would come back with the mod as it was. Whether none waits now.
 pub fn set_mods_settled(link: &Link) -> bool {
     with(|p| p.settle_set_mods(link, SET_MODS_WAIT))

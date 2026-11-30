@@ -90,8 +90,9 @@ it. Longshot itself (the program you start) does for the game what the sandbox k
   `SDL3.dll` in the game's `bin\` folder or beside Longshot on Windows, `libSDL3.so.0` on Linux (beside Longshot, or the
   system's). The Vibration row's HD rumble and trigger motors are not available in the sandbox: pads use their ordinary
   motors. A Steam Deck's own motion sensors still work under Steam Input.
-- **Your files.** On Windows, Longshot opens the files in your folders for the game, so no permission is changed on
-  them; on Linux the kernel (Landlock) lets the game into its own folders alone.
+- **Your files.** Longshot opens the game's files in your folders (saves, settings, caches, mods) for the game, on
+  Windows and Linux alike: the system lets the game itself into none of your folders, and no permission is changed on
+  them.
 - **Settings, crash reports, links and downloads** are written, published or opened by Longshot.
 - **Mods' network** (a mod you allowed to reach a server) is Longshot's, held to what each mod's own manifest declares.
 

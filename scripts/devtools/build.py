@@ -81,8 +81,14 @@ def own_dir():
     return os.path.join(ROOT, "build-windows" if common.WINDOWS else "build-linux")
 
 
+def cross():
+    """Whether the build is Windows' cross-built on Linux (RX_TARGET=windows)"""
+    return not common.WINDOWS and os.environ.get("RX_TARGET", "").strip().lower() == "windows"
+
+
 def renderer_name():
-    return "longshot_vk.dll" if common.WINDOWS else "longshot_vk.so"
+    """The renderer's file for the target built (a Windows one cross-built on Linux too: RX_TARGET=windows)"""
+    return "longshot_vk.dll" if common.WINDOWS or cross() else "longshot_vk.so"
 
 
 def config():
@@ -509,7 +515,7 @@ def cmd_vk(a):
     queued("vk-" + pack_name(), "light", cmd, env)
     if not os.path.isfile(so):
         die("no %s after the build" % so)
-    if common.WINDOWS:
+    if common.WINDOWS or cross():
         check_dll_exports(so, env)
     else:
         # (a renderer function left in an anonymous namespace is an undefined symbol: the game finds no renderer, opens no window)
@@ -540,8 +546,9 @@ def check_dll_exports(dll, env):
     """(Windows) the DLL exports the renderer's entry points. An undefined symbol fails the link there, so nm's check has
     nothing to find; an entry point without __declspec(dllexport) is a DLL the game finds no renderer in"""
     mingw = env.get("LONGSHOT_MINGW", "")
-    objdump = os.path.join(mingw, "bin", "llvm-objdump.exe") if mingw else ""
-    objdump = objdump if os.path.isfile(objdump) else shutil.which("llvm-objdump")
+    # (LONGSHOT_MINGW's own: llvm-objdump.exe on Windows, llvm-objdump in a Linux build of it)
+    found = [os.path.join(mingw, "bin", n) for n in ("llvm-objdump.exe", "llvm-objdump")] if mingw else []
+    objdump = next((p for p in found if os.path.isfile(p)), None) or shutil.which("llvm-objdump")
     if not objdump:
         die("no llvm-objdump to check %s's exports with (LONGSHOT_MINGW's bin)" % dll)
     r = subprocess.run([objdump, "-p", dll], capture_output=True, text=True, encoding="utf-8", errors="replace")

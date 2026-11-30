@@ -11,12 +11,11 @@
 int hos_sandbox_start(int argc, char **argv);
 /* (game_main, once the log is open) what hos_sandbox_start did, into the log */
 void hos_sandbox_log(void);
-/* whether files and folders are confined (Linux: Landlock; Windows: the AppContainer), and whether the network is closed
-   (Linux: seccomp; Windows: a container with no capability). A player's script mod starts only with both: host/hos_main.c
-   tells the game side so (game/game.h game_set_confined) */
+/* whether files and folders are confined (Linux: Landlock; Windows: the AppContainer). A player's script mod starts only
+   with that and the network closed (Linux: seccomp; Windows: a container with no capability): hos_sandbox_lets_scripts,
+   which host/hos_main.c tells the game side (game/game.h game_set_confined) */
 int hos_sandbox_confined(void);
-int hos_sandbox_network_closed(void);
-/* whether a player's script mod may start: both of the above and, on Linux, the session bus and the user's other local
+/* whether a player's script mod may start: the files confined, the network closed and, on Linux, the session bus and the user's other local
    services out of reach: Landlock ABI 9 or later, or below it the private folders (a user and mount namespace of the
    game's own: host/sandbox_plan.h sbx_lets_scripts, host/sandbox_private.h). host/hos_main.c tells the game side (game/game.h
    game_set_confined) */

@@ -1,7 +1,7 @@
 //! A client of the running game's control bridge (docs/dev/reference/control-bridge.md): one JSON request a line, its
 //! reply matched by `id`, subscription events kept aside. A Unix socket on Linux, a named pipe on Windows.
 //!
-//! Where the game listens: `--socket ADDR` when a command is given one, else `HOS_CONTROL` in this shell, else the
+//! Where the builder listens for the game: `--socket ADDR` when a command is given one, else `HOS_CONTROL` in this shell, else the
 //! address `mod run` starts the game with ([`dev_address`]), one per profile, so the commands find the game `mod run`
 //! started without being told.
 //!
@@ -68,7 +68,7 @@ pub fn address(given: Option<&str>, cx: &BuilderCx<'_>) -> PathBuf {
 }
 
 /// A failure of the client or a refusal of the bridge, with its code.
-fn failure(code: &str, message: impl Into<String>) -> Error {
+pub(crate) fn failure(code: &str, message: impl Into<String>) -> Error {
     Error::Op(OpError::new(code, message))
 }
 

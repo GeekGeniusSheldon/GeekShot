@@ -14,9 +14,9 @@ fn main() {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn main() {
+    use build_core::files_rules::Access;
     use build_core::files_rules::result;
     use build_core::frame;
-    use build_core::sandbox_windows::Access;
     use std::io::{Read, Write};
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
@@ -49,7 +49,7 @@ fn main() {
     };
     // SAFETY: our handle, made inheritable for the child (nothing else is started while it runs).
     unsafe { SetHandleInformation(client.as_raw_handle() as HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
-    let handles = format!(",,{:#x}", client.as_raw_handle() as usize); // (the files' slot: the third)
+    let handles = format!(",{:#x}", client.as_raw_handle() as usize); // (the files' slot: the second)
     let mut child = match std::process::Command::new(&args[2]).arg(root).env("LONGSHOT_BUILDER_PIPES", handles).spawn()
     {
         Ok(c) => c,

@@ -323,12 +323,12 @@ bool bug_report_picture(const char* path, uint64_t ticket) {
                          (void*)(uintptr_t)ticket) != 0;
 }
 } // namespace   // (#1633: asked by the modules too, menu_module.h's "what modules ask the renderer")
-/// A or Enter on the Bug report: the report gathered here (the menu's part) and written on a thread of its own
+/// A or Enter on the Bug report: the game's part gathered here (the version, the device, the settings changed) and sent with the
+/// picture to the builder, which writes the report and opens its folder (vk_bug_report.h), on a thread of its own
 void bug_report_save() {
     if (bug_report::state() == bug_report::kSaving) return;
-    if (host && host->log_flush) host->log_flush();   // (the log's queued lines into the file first)
+    if (host && host->log_flush) host->log_flush();   // (the log's queued lines into the file first: the builder copies it)
     bug_report::Inputs in;
-    bug_report::fill_here(in);
     in.version = LONGSHOT_VERSION;
     in.gpu = device_report_text();
     if (host && host->game_settings_changed) {   // (#2434: the game's settings, every mod's: the game says which changed)
@@ -336,9 +336,9 @@ void bug_report_save() {
         host->game_settings_changed(changed, sizeof changed);
         in.options = changed;
     }
-    in.game_dir = game_folder_path() + (organized_game() ? "diagnostics/" : "");   // (its logs/ and bug-reports/: vk_paths.h)
     in.log = [](const char* line) { logf("%s", line); };
     in.ask_picture = bug_report_picture;
+    if (host) in.send = host->builder_bug_report;
     logf("menu: bug report asked for");
     bug_report::start(std::move(in));
 }
@@ -639,7 +639,7 @@ std::string startup_text(const ProgressText& t) {
 const char* menu_dlss_why_text(int why) { return dlss_why_text(why); }
 void menu_redraw() { menu_refresh = true; }
 const char* menu_version() { return LONGSHOT_VERSION; }
-/// (as the restart question's Restart now: the window closes, then the game starts again, host/hos_relaunch.c)
+/// (as the restart question's Restart now: the window closes, then the builder starts the game again, host/hos_close.c)
 void menu_restart_game() {
     logf("menu: restart");
     open_now = false;

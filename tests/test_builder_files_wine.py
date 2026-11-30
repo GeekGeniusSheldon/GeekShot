@@ -187,9 +187,10 @@ def main():
         for f in (server, client):
             if not f.exists():
                 raise SystemExit("FAIL: the built %s is not there" % f)
-        # (a Rust static library's system libraries: std's, on x86_64-pc-windows-gnullvm)
+        # (a Rust static library's system libraries: std's on x86_64-pc-windows-gnullvm, and build_core's Switch 2 driver's)
         cc("child.c", str(ROOT / "host/hos_file_windows.c"), str(client), "-o", "child.exe", "-lws2_32", "-lntdll",
-           "-luserenv", "-lbcrypt", "-ladvapi32", "-lsynchronization", "-ldbghelp", "-lunwind")
+           "-luserenv", "-lbcrypt", "-ladvapi32", "-lsynchronization", "-ldbghelp",
+           "-lsetupapi", "-lwinusb", "-lhid", "-lunwind")
         files = tmp / "files"
         (files / "game" / "cache").mkdir(parents=True)
         (files / "outside").mkdir()

@@ -3,7 +3,7 @@
 //!
 //! The builder's channel (#2286) carries JSON lines: the game sends `{"id": N, "op": "...", "args": {...}}`, the
 //! builder answers `{"id": N, "ok": true, "result": ...}` or `{"id": N, "ok": false, "code": "...", "text": "..."}`
-//! and sends events `{"event": "...", ...}`. The builder answers `hello`, `profile`, `restart_to_apply` and `cancel`
+//! and sends events `{"event": "...", ...}`. The builder answers `hello`, `profile`, `restart` and `cancel`
 //! itself; the ops here are the rest ([`Op`]). The game is untrusted on the channel ([`Caller::Game`]):
 //!
 //! - it installs, updates and removes only from the configured sources, by id, version and content hash: it never

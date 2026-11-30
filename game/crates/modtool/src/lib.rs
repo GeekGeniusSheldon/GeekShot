@@ -98,15 +98,7 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
 
   The running game (its control bridge; --socket ADDR, default HOS_CONTROL, else mod run's own):
     where | doctor                      the builder's paths, the bridge, the running game; doctor: as checks
-    status                              the game and its mods (state, faults), and a question that waits
-    log [id] [--lines N] [--follow]     a mod's last lines, then with --follow the new ones
-    reload [id]                         a folder mod loaded again (the game does it itself on a change)
-    restart [id] [--manifest]           a folder mod started again from its entry (--manifest: the game)
-    eval <code> | -f FILE [--id ID]     code run in the mod's own runtime (mod run --eval); its value printed
-    shot [PATH]                         a screenshot of the next frame
-    press <BUTTONS> [--frames N] [--exclusive] | stick <L|R> <X> <Y> | sequence <FILE> [--units frames|hos]
-    teleport [DESTINATION] | wait <STATE|EVENT> [ARG] [--timeout S] | raw <JSON> | stop
-    allow [id] [--grant PERMISSION]...  a mod of the profile trusted: the builder's window asks the player
+{RUNNING}    allow [id] [--grant PERMISSION]...  a mod of the profile trusted: the builder's window asks the player
     (id: a mod's id, owner/name; default the mod.toml of --mod DIR, else of the folder here)
 
   Mod sources and the store:
@@ -170,7 +162,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
     use cmd::install::Op;
     match command {
         "help" | "--help" | "-h" => {
-            out.line(USAGE);
+            out.line(USAGE.replace("{RUNNING}", &cmd::live::usage()));
             Ok(())
         }
         "init" => cmd::init::run(rest, cx, out),

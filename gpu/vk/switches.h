@@ -2,8 +2,8 @@
 // the environment, what kind of switch it is, what it does unset and what setting it does. The reads stay where they are used;
 // tests/test_switch_table.py fails on a name read in the source that the table does not have, on a row nothing reads, and on a
 // removed name that is still read. At the start the renderer says which switches the run has set (switches::report): a log
-// then shows how far a run is from the defaults, a name that is no switch (a typo, or one from another build) is said so
-// instead of doing nothing silently, and a removed one says what became of it.
+// then shows how far a run is from the defaults. A name that is no switch (a typo, or one from another build) and a removed
+// one are said by the builder, which gives the game its environment (build_core::game_env's strangers).
 //
 // The kinds:
 //   diag    logging, statistics, dumps, self-checks, fault injection: nothing for a run that does not set it
@@ -114,13 +114,13 @@ inline bool ours(const char* name, size_t len) {
 inline bool listed_family(const char* name, size_t len) { return ours(name, len) || (len > 9 && !std::strncmp(name, "LONGSHOT_", 9)); }
 
 /// What the run has set, said through log(const char* line): one line naming every switch set with its value and kind
-/// ("vk: switches set (2): RX_VK_ASYNC=0 (hw), RX_VK_DRAW_STATS=1 (diag)", or "vk: switches set: none"), then one line for
-/// each RX_ or HOS_ name that is set and is no switch: a removed one with what became of it, another as not a switch of this build.
-/// env: the environment's entries, "NAME=value", ended by a nullptr (environ). A value that names a file or folder is said as
-/// "<a path>", and another is cut at 48 characters. Returns how many names were set that are no switch.
+/// ("vk: switches set (2): RX_VK_ASYNC=0 (hw), RX_VK_DRAW_STATS=1 (diag)", or "vk: switches set: none"). A name that is no
+/// switch is the builder's to say (build_core::game_env). env: the environment's entries, "NAME=value", ended by a nullptr
+/// (environ). A value that names a file or folder is said as "<a path>", and another is cut at 48 characters. Returns how
+/// many switches were set.
 template <class Log> int report(const char* const* env, Log log) {
     std::string set;
-    int n_set = 0, strangers = 0;
+    int n_set = 0;
     for (const char* const* e = env; e && *e; e++) {
         const char* eq = std::strchr(*e, '=');
         if (!eq || !listed_family(*e, (size_t)(eq - *e))) continue;
@@ -132,19 +132,11 @@ template <class Log> int report(const char* const* env, Log log) {
             if (value.find_first_of("/\\") != std::string::npos) value = "<a path>";   // (a log is shared: no folder names)
             else if (value.size() > 48) value = value.substr(0, 45) + "...";
             set += (n_set++ ? ", " : "") + name + "=" + value + " (" + (r ? kind_name(r->kind) : std::string("sets ") + st->setting) + ")";
-        } else if (!ours(name.c_str(), name.size())) {
-            continue;   // (a LONGSHOT_ name that is no switch of the game's)
-        } else if (const Gone* g = find_gone(name.c_str())) {
-            strangers++;
-            log(("vk: " + name + " is set, and is no longer a switch (since " + g->since + "): " + g->became).c_str());
-        } else {
-            strangers++;
-            log(("vk: " + name + " is set, and is not a switch of this build: a misspelt name, or one from another build").c_str());
         }
     }
     if (n_set) log(("vk: switches set (" + std::to_string(n_set) + "): " + set).c_str());
     else log("vk: switches set: none");
-    return strangers;
+    return n_set;
 }
 
 } // namespace mkwvk::switches

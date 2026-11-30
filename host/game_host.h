@@ -11,8 +11,8 @@
    resource size tables (restbl.h); - the settings file's path (options_path.h); - the switches' one rule (env_on:
    gpu/vk/compat/longshot_env.h); - the widescreen picture's size (hos_wide_size.h), the sun shadows' size
    (shadow_res.h); - the input recording's clock and its menu choices (input_movie.h), the control bridge's watches
-   (control.h); - the profile's mods/ and profile.json's change notices, for hot reload (mod_watch.h). The hook sites'
-   flags and slots and the frame's phases (game/phases.h) are the game's own (game/crates/game-sites); the replace
+   (control.h); - the walks hot reload makes of the mods' folders (mod_watch.h: mod_watch_hash, mod_watch_file_sig).
+   The hook sites' flags and slots and the frame's phases (game/phases.h) are the game's own (game/crates/game-sites); the replace
    sites' callee is the host's thread-local, which the lifted code writes (host/game_call.c). */
 #ifndef LONGSHOT_GAME_HOST_H
 #define LONGSHOT_GAME_HOST_H
@@ -103,18 +103,9 @@ void hos_guest_wake32(uint64_t a, int all);
 uint64_t hos_sys_alloc(uint64_t size, uint64_t align);
 /* Frees what the host allocated and handed the game side (`hos_romfs_read`'s, `hos_zs_read_romfs`'s buffers). */
 void hos_free(void *p);
-/* Asks the builder over the channel the game claimed at its start for a build and a new start
-   (`restart_to_apply`, host/builder_channel.c): 1 when it answered yes, 0 with no channel, -1 otherwise. */
-int bc_restart_to_apply(void);
-/* 1 when the game holds a channel to the builder that started it (host/builder_channel.c). */
-int bc_has_channel(void);
 /* The claimed channel's ends handed to their one owner (host/builder_channel.c): 1 with `rd` and `wr` set, 0 none,
    -1 not a usable pair. */
 int bc_take(long long *rd, long long *wr);
-/* 1 when the sandbox confines this run (host/sandbox.h). */
-int hos_sandbox_confined(void);
-/* 1 when the sandbox's filter closed this run's network (host/sandbox.h): on Linux it refuses execve too. */
-int hos_sandbox_network_closed(void);
 
 /* ---- calling guest code (host/game_call.c) */
 /* 1 when this build has a game function at `fn_addr`. */
@@ -520,7 +511,7 @@ int hos_sdl_gyro_status(void);
 int hos_pad_device(void);
 
 /* ---- the run's switches, the quit and background threads, and the mods' network and local IPC (`host/game_host.h`:
-   `host/game_host.c`, `host/hos_relaunch.c`, `host/hos_thread.c`, `host/net_link.c`). */
+   `host/game_host.c`, `host/hos_close.c`, `host/hos_thread.c`, `host/net_link.c`). */
 /* An environment switch set for the rest of the run: the host's main thread at the start. 1 set, 0 refused. */
 int hos_switch_set(const char *name, const char *value);
 /* The game quits with `code`, on a thread of the host's (the close, then the exit); returns at once. Once. */
@@ -544,19 +535,8 @@ int hos_net_poll(HosNetEvent *ev);
 /* An event's strings and bytes given back. */
 void hos_net_event_free(HosNetEvent *ev);
 
-/* ---- the mods folder's change notices (`host/mod_watch.c`, re-exported by `game_host.h`). Paths are UTF-8, `/` or `\`
-   between names. `mod_watch_wait` is the waiting thread's alone; the others any thread's. */
-/* Watches `root` and `list_file` (null: none): null only when out of memory; what cannot be watched is said by
-   the stats. `max_dirs`: the most folders watched one by one; `force_poll`: no notices at all. */
-ModWatch *mod_watch_open(const char *root, const char *list_file, int max_dirs, int force_poll);
-/* Waits up to `timeout_ms` (-1: until a notice or a wake) and hands each notice to `f` on this thread: how many. */
-int mod_watch_wait(ModWatch *w, int timeout_ms, ModWatchFn *f, void *user);
-/* The wait that runs (or the next) returns at once. */
-void mod_watch_wake(ModWatch *w);
-/* What the watch has: its notices, its folders, its memory. */
-void mod_watch_stats(const ModWatch *w, ModWatchStats *out);
-/* The watch closed and freed. */
-void mod_watch_close(ModWatch *w);
+/* ---- the walks hot reload makes of the mods' folders (`host/mod_watch.c`, re-exported by `game_host.h`). Paths are
+   UTF-8, `/` or `\` between names. Any thread's. */
 /* A folder's files as one number (each file's path, size and time of writing): not `.` names or `node_modules`;
    with `entry_top` not null, not `src` or `test` at the top unless it is `entry_top`. At most `limit` files. */
 uint64_t mod_watch_hash(const char *dir, const char *entry_top, int limit);

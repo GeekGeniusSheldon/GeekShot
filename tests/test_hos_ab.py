@@ -398,9 +398,9 @@ def wiring_checks():
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     if "host->ab_frame ? host->ab_frame(l_at, at) : -1" not in replay:
         fail("gpu/vk/vk_replay.cpp: the frame trace does not ask the host for ab_side")
-    finish = block((ROOT / "host/hos_relaunch.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
+    finish = block((ROOT / "host/hos_close.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
     if not 0 <= finish.index("hos_ab_end();") < finish.index("hos_log_flush();"):
-        fail("host/hos_relaunch.c: hos_close_finish does not log the A/B's sums before the log's flush")
+        fail("host/hos_close.c: hos_close_finish does not log the A/B's sums before the log's flush")
     # (the wired switches: each one's safety under a flip is argued at its call and run below; a new one is added here)
     found = {}
     for path in sorted((ROOT / "host").rglob("*.c")) + sorted((ROOT / "game").rglob("*.c")):

@@ -49,8 +49,8 @@
    any word not below) and 1 are the same. A step the system refuses (no Landlock in the kernel, a rule refused, a drive
    with no ACLs) leaves the run unconfined with log lines saying why, and a player's script mod is then held
    (game/game.h game_set_confined). 0 turns it off (a player's script mods run unconfined then: for debugging), strict
-   refuses to start unconfined. Read from the real environment only (host/hos_main.c's env_sandbox_own refuses it from
-   longshot_env.txt and from HOS_ENV_FILE's file, either of which a confined run could write). The builder's --prepare-shaders run, which runs no game, is not
+   refuses to start unconfined. Read from the real environment only (the builder's build_core::game_env never takes it from
+   longshot_env.txt or HOS_ENV_FILE's file, either of which a confined run could write). The builder's --prepare-shaders run, which runs no game, is not
    confined */
 enum { SBX_MODE_OFF = 0, SBX_MODE_ON = 1, SBX_MODE_STRICT = 2, SBX_MODE_AUTO = 3 };
 static inline int sbx_mode_of(const char *v) {
@@ -184,8 +184,11 @@ typedef struct { uint16_t code; uint8_t jt, jf; uint32_t k; } SbxBpf;   /* (stru
 typedef struct { int family; const char *name; int allowed; const char *why; } SbxFamily;
 /* Every family named: the allowed ones are the filter's whole list, every other family is refused with EACCES */
 static const SbxFamily sbx_families[] = {
-    {1, "AF_UNIX", 1, "the window (Wayland, X11), the sound (PipeWire, PulseAudio), the builder's pads and the control bridge"},
-    {16, "AF_NETLINK", 1, "udev's events, for controllers plugged in while the game runs"},
+    {1, "AF_UNIX", 1, "the window (Wayland, X11), the sound (PipeWire, PulseAudio) and the builder's pads"},
+    /* (a game the builder confined opens no controller (its pads are the builder's: SDL's udev hotplug never starts) and
+       nothing else it loads asks udev for events on its path: Mesa's monitor is for display events the renderer never
+       registers. Allowed only to a game that reads its own pads, one the builder did not confine: deny_netlink) */
+    {16, "AF_NETLINK", 1, "udev's events, for controllers plugged in while a game that reads its own pads runs"},
     {2, "AF_INET", 0, "IPv4: TCP and UDP (Landlock has no UDP right yet)"},
     {10, "AF_INET6", 0, "IPv6: TCP and UDP"},
     {17, "AF_PACKET", 0, "raw packets"},
@@ -199,9 +202,10 @@ enum {
     SBX_CALL_UNSHARE = 3,   /* unshare(): EPERM with a namespace flag (SBX_UNSHARE_NS), else allowed */
     SBX_CALL_NOSYS = 4,     /* ENOSYS, as on a kernel without it: the caller falls back (glibc's clone3 to clone) */
     SBX_CALL_EPERM = 5,     /* EPERM */
+    SBX_CALL_EACCES = 6,    /* EACCES, as Landlock refuses: the game's file layer then asks the builder (host/hos_file_linux.c) */
 };
 typedef struct { uint32_t nr; int what; const char *name; } SbxCall;
-#define SBX_CALLS_MAX 16
+#define SBX_CALLS_MAX 20
 /* The calls the filter names on arch, into out (SBX_CALLS_MAX): their count, 0 when the architecture is not one the game is
    built for.
    - socket(): its family (the network: a UNIX or netlink socket only);
@@ -214,8 +218,9 @@ typedef struct { uint32_t nr; int what; const char *name; } SbxCall;
    - userfaultfd (stalls the kernel at a page fault of the caller's choosing, a race's best friend), keyctl, add_key and
      request_key (the user's keyrings: another process's secrets), perf_event_open (HOS_WATCH's breakpoints need
      HOS_SANDBOX=0), bpf and ptrace (Landlock scopes it to the game's own domain, but where Landlock is missing, with Yama's
-     ptrace_scope 0, the game could attach to any process of the user's): EPERM. The game uses none of them. process_vm_readv
-     stays: the crash recorder reads the game's own memory with it (Yama and the kernel's ptrace check still gate it);
+     ptrace_scope 0, the game could attach to any process of the user's), process_vm_readv and process_vm_writev (another process's
+     memory, gated by Yama alone: the crash record's reads are the builder's, from outside, host/hos_crash_record.h): EPERM. The game uses
+     none of them;
    - execve and execveat: EPERM. The game, once started, runs no program: its restart, its browser's opens and its
      performance summaries are the builder's (over the channel), its clipboard its window's. A library loaded later
      (dlopen of a driver) is mmap, not execve. */
@@ -227,6 +232,7 @@ static inline int sbx_arch_calls(uint32_t arch, SbxCall *out) {
                                      {250, SBX_CALL_EPERM, "keyctl"}, {248, SBX_CALL_EPERM, "add_key"},
                                      {249, SBX_CALL_EPERM, "request_key"}, {298, SBX_CALL_EPERM, "perf_event_open"},
                                      {321, SBX_CALL_EPERM, "bpf"}, {101, SBX_CALL_EPERM, "ptrace"},
+                                     {310, SBX_CALL_EPERM, "process_vm_readv"}, {311, SBX_CALL_EPERM, "process_vm_writev"},
                                      {59, SBX_CALL_EPERM, "execve"}, {322, SBX_CALL_EPERM, "execveat"}};
     static const SbxCall aarch64[] = {{198, SBX_CALL_SOCKET, "socket"}, {220, SBX_CALL_CLONE, "clone"}, {97, SBX_CALL_UNSHARE, "unshare"},
                                       {425, SBX_CALL_NOSYS, "io_uring_setup"}, {435, SBX_CALL_NOSYS, "clone3"},
@@ -234,6 +240,7 @@ static inline int sbx_arch_calls(uint32_t arch, SbxCall *out) {
                                       {219, SBX_CALL_EPERM, "keyctl"}, {217, SBX_CALL_EPERM, "add_key"},
                                       {218, SBX_CALL_EPERM, "request_key"}, {241, SBX_CALL_EPERM, "perf_event_open"},
                                       {280, SBX_CALL_EPERM, "bpf"}, {117, SBX_CALL_EPERM, "ptrace"},
+                                      {270, SBX_CALL_EPERM, "process_vm_readv"}, {271, SBX_CALL_EPERM, "process_vm_writev"},
                                       {221, SBX_CALL_EPERM, "execve"}, {281, SBX_CALL_EPERM, "execveat"}};
     const SbxCall *t = arch == SBX_ARCH_X86_64 ? x86_64 : arch == SBX_ARCH_AARCH64 ? aarch64 : NULL;
     if (!t) return 0;
@@ -246,25 +253,39 @@ static inline SbxBpf sbx_insn(uint16_t code, uint8_t jt, uint8_t jf, uint32_t k)
     SbxBpf b = {code, jt, jf, k};
     return b;
 }
+/* truncate(2)'s number on arch, 0 none: below Landlock ABI 3 (Linux 5.13 to 6.1) Landlock does not see a truncate by path,
+   so the filter refuses it (SBX_CALL_EACCES) and the builder serves it (an open for writing, then ftruncate) */
+static inline uint32_t sbx_truncate_nr(uint32_t arch) { return arch == SBX_ARCH_X86_64 ? 76 : arch == SBX_ARCH_AARCH64 ? 45 : 0; }
+
 /* The filter for arch, into out (cap instructions): its length, 0 when it does not fit or arch is unknown.
    - another architecture's call (i386's int 0x80 from this x86-64 process, which has socketcall): ENOSYS, every call;
    - x86-64's x32 calls (the X32 bit): ENOSYS;
    - socket() with a family that is not allowed: EACCES, so a library sees "not permitted" and gives up;
    - the calls sbx_arch_calls names, as it says;
+   - with deny_truncate (Landlock below ABI 3), truncate(2): EACCES;
+   - with deny_netlink (the builder confined the game and reads its pads), a netlink socket: EACCES too;
    - anything else: allowed. */
-static inline int sbx_seccomp_build(uint32_t arch, SbxBpf *out, int cap) {
+static inline int sbx_family_allowed(int i, int deny_netlink) {
+    return sbx_families[i].allowed && !(deny_netlink && sbx_families[i].family == 16);
+}
+static inline int sbx_seccomp_build_for(uint32_t arch, SbxBpf *out, int cap, int deny_truncate, int deny_netlink) {
     SbxCall calls[SBX_CALLS_MAX];
-    const int ncalls = sbx_arch_calls(arch, calls);
+    int ncalls = sbx_arch_calls(arch, calls);
     if (!ncalls) return 0;
+    if (deny_truncate && ncalls < SBX_CALLS_MAX) {
+        SbxCall t = {sbx_truncate_nr(arch), SBX_CALL_EACCES, "truncate"};
+        calls[ncalls++] = t;
+    }
     int allowed = 0;
-    for (int i = 0; i < SBX_FAMILIES; i++) allowed += sbx_families[i].allowed;
+    for (int i = 0; i < SBX_FAMILIES; i++) allowed += sbx_family_allowed(i, deny_netlink);
     const int x32 = arch == SBX_ARCH_X86_64;
     /* the layout: ld arch, jeq arch, ld nr, [jge x32], a jeq a call, ret allow; then the labels:
        L_SOCK ld arg0, jeq family x allowed, ret eacces; L_CLONE and L_UNSHARE ld arg0, and flags, jeq 0;
        L_ALLOW ret allow; L_EPERM ret eperm; L_NOSYS ret enosys */
     const int table = 3 + x32;
     const int l_sock = table + ncalls + 1;
-    const int l_clone = l_sock + 1 + allowed + 1;
+    const int l_eacces = l_sock + 1 + allowed;
+    const int l_clone = l_eacces + 1;
     const int l_unshare = l_clone + 3;
     const int l_allow = l_unshare + 3;
     const int l_eperm = l_allow + 1;
@@ -280,13 +301,13 @@ static inline int sbx_seccomp_build(uint32_t arch, SbxBpf *out, int cap) {
     for (int i = 0; i < ncalls; i++) {
         const int w = calls[i].what;
         const int to = w == SBX_CALL_SOCKET ? l_sock : w == SBX_CALL_CLONE ? l_clone : w == SBX_CALL_UNSHARE ? l_unshare
-                     : w == SBX_CALL_NOSYS ? l_nosys : l_eperm;
+                     : w == SBX_CALL_NOSYS ? l_nosys : w == SBX_CALL_EACCES ? l_eacces : l_eperm;
         out[at] = sbx_insn(SBX_BPF_JEQ, SBX_TO(to), 0, calls[i].nr), at++;
     }
     out[at++] = sbx_insn(SBX_BPF_RET, 0, 0, SBX_RET_ALLOW);
     out[at++] = sbx_insn(SBX_BPF_LD_ABS, 0, 0, SBX_DATA_ARG0);   /* L_SOCK */
     for (int i = 0; i < SBX_FAMILIES; i++)
-        if (sbx_families[i].allowed) out[at] = sbx_insn(SBX_BPF_JEQ, SBX_TO(l_allow), 0, (uint32_t)sbx_families[i].family), at++;
+        if (sbx_family_allowed(i, deny_netlink)) out[at] = sbx_insn(SBX_BPF_JEQ, SBX_TO(l_allow), 0, (uint32_t)sbx_families[i].family), at++;
     out[at++] = sbx_insn(SBX_BPF_RET, 0, 0, SBX_RET_ERRNO | SBX_EACCES);
     out[at++] = sbx_insn(SBX_BPF_LD_ABS, 0, 0, SBX_DATA_ARG0);   /* L_CLONE */
     out[at++] = sbx_insn(SBX_BPF_AND, 0, 0, SBX_CLONE_NS);
@@ -300,6 +321,7 @@ static inline int sbx_seccomp_build(uint32_t arch, SbxBpf *out, int cap) {
 #undef SBX_TO
     return at == n ? n : 0;
 }
+static inline int sbx_seccomp_build(uint32_t arch, SbxBpf *out, int cap) { return sbx_seccomp_build_for(arch, out, cap, 0, 0); }
 
 /* ---- the private folders: below Landlock ABI 9, the session bus and the user's other local services hidden ----
    Landlock has no right for a pathname socket before ABI 9 (RESOLVE_UNIX), so on an older kernel the game would reach

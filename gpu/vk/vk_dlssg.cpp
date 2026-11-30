@@ -580,7 +580,7 @@ bool dlssg_shutdown() {
     }
     const sl::Result r = s.shutdown();
     logf("vk: Streamline shut down for the exit (result %d)", (int)r);
-    // (present_image_mu and dev.present_mu stay held: the process ends next (host/hos_relaunch.c hos_window_closed_exit), and
+    // (present_image_mu and dev.present_mu stay held: the process ends next (host/hos_close.c hos_window_closed_exit), and
     // a present or a submit after this would go through Streamline's hooks, or use what it let go)
     return true;
 }

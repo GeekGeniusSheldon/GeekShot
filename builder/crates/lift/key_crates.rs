@@ -16,6 +16,7 @@ const NOT_IN_KEY: &[(&str, &str)] = &[
     ("sites", "EDITS_SOURCES, in the whole lift's key, and each function's edits in its own"),
     ("site-table", "EDITS_SOURCES (the tables' reader), in the whole lift's key; the tables themselves are in it too"),
     ("build-core", "the keys' hashing and the reports: neither is in the lifted code"),
+    ("launcher-profile", "build-core's: a profile's file names (the user and save folders' choice); not in the lifted code"),
     ("image", "its reader, lib.rs, is in FILES; its build (build.rs) makes image.bin and image.json, the lift's input, not its code"),
     ("game-files", "the image's build reads the exefs and the patches with it: the lift's input, not its code"),
 ];

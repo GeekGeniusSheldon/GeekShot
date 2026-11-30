@@ -9,11 +9,8 @@ access masks), the record of the grants and a grant that failed are the builder'
 - the start decision: HOS_SANDBOX's values (unset and 1: a game outside a container refuses to start, the builder starts it
   in one; 0: it runs; strict), a process already in an AppContainer (always INSIDE, whatever HOS_SANDBOX says), the
   builder's --prepare-shaders;
-- paths: a drive's whole path made the plan's form ('/' to '\\', \\\\?\\ dropped, the drive upper-cased, no '\\' at the end);
-  a share, a relative path, a "." or ".." part, an alternate stream and a name Windows takes otherwise refused (the
-  game's file layer asks the builder in this form);
-- the note's lines (LONGSHOT_SANDBOX_NOTE: sandbox lines only, no control characters), the .nup's handle text, the needs
-  list read back;
+- the note's lines (the builder's hello's note: sandbox lines only, no control characters), the .nup's handle text, the
+  needs list read back;
 - in the sources: the builder starts each process suspended with a handle list and the AppContainer with no capability,
   puts the game in its job before it runs, makes each of the game's pipes itself (one instance, its owner's DACL,
   connected by the builder) and serves them, works out the plan itself (no run of the game's program before the game's),
@@ -68,33 +65,6 @@ static void decide(void) {
     CHECK("an unknown value is unset's: refused", sbxw_decide(sbx_mode_of("maybe"), 0, 0) == SBXW_REFUSE);
 }
 
-static int norm_is(const char *in, const char *want) {
-    char out[SBXW_PATH_MAX];
-    const int ok = sbxw_path_norm(in, out, sizeof out);
-    return want ? ok && !strcmp(out, want) : !ok;
-}
-static void paths(void) {
-    CHECK("norm plain", norm_is("C:\\Games\\Longshot", "C:\\Games\\Longshot"));
-    CHECK("norm slashes and the end", norm_is("c:/Games/Longshot/", "C:\\Games\\Longshot"));
-    CHECK("norm doubled", norm_is("C:\\Games\\\\Longshot", "C:\\Games\\Longshot"));
-    CHECK("norm \\\\?\\", norm_is("\\\\?\\D:\\x", "D:\\x"));
-    CHECK("norm root kept", norm_is("C:\\", "C:\\"));
-    CHECK("norm UTF-8 kept", norm_is("C:\\Users\\J\xc3\xb6rg\\x", "C:\\Users\\J\xc3\xb6rg\\x"));
-    CHECK("norm share refused", norm_is("\\\\server\\share\\Longshot", NULL));
-    CHECK("norm relative refused", norm_is("Games\\Longshot", NULL));
-    CHECK("norm drive-relative refused", norm_is("C:Games", NULL));
-    CHECK("norm .. refused", norm_is("C:\\Games\\..\\Windows", NULL));
-    CHECK("norm . refused", norm_is("C:\\Games\\.\\x", NULL));
-    CHECK("norm stream refused", norm_is("C:\\Games\\a.txt:evil", NULL));
-    CHECK("norm wildcard refused", norm_is("C:\\Games\\*", NULL));
-    CHECK("norm trailing dot refused", norm_is("C:\\Games\\x.", NULL));
-    CHECK("norm trailing space refused", norm_is("C:\\Games\\x ", NULL));
-    CHECK("norm control refused", norm_is("C:\\Games\\a\nb", NULL));
-    CHECK("fold: ASCII alone", sbxw_fold('a') == 'A' && sbxw_fold('Z') == 'Z' && sbxw_fold((char)0xe4) == (char)0xe4);
-    CHECK("access names", !strcmp(sbxw_access_name(SBXW_FILE_RW), "file-write") && !sbxw_access_name(9) &&
-                          sbxw_access_is_file(SBXW_FILE_READ) && !sbxw_access_is_file(SBXW_WRITE));
-}
-
 static void note(void) {
     CHECK("note: a sandbox line", sbxw_note_line_ok("sandbox: confined", 17));
     CHECK("note: another line", !sbxw_note_line_ok("vk: hello there", 15));
@@ -104,12 +74,8 @@ static void note(void) {
 /* a player's report (Windows 11): the .nup's read grant failed with error 5, which ended the start with nup_moved: the
    builder opens the .nup and passes its handle */
 static void handles_and_failures(void) {
-    char t[24];
     uint64_t h = 0;
-    CHECK("nup handle: written", sbxw_handle_text(0x1a4, t, sizeof t) && !strcmp(t, "0x1a4"));
-    CHECK("nup handle: read back", sbxw_handle_parse(t, &h) && h == 0x1a4);
-    CHECK("nup handle: 0, a low bit, past 32 bits refused",
-          !sbxw_handle_text(0, t, sizeof t) && !sbxw_handle_text(0x1a5, t, sizeof t) && !sbxw_handle_text(1ull << 32, t, sizeof t));
+    CHECK("nup handle: read", sbxw_handle_parse("0x1a4", &h) && h == 0x1a4);
     CHECK("nup handle: not hex, empty, too long, a low bit refused",
           !sbxw_handle_parse("1a4", &h) && !sbxw_handle_parse("0x", &h) && !sbxw_handle_parse("0x1a4g", &h) &&
           !sbxw_handle_parse("0x100000000", &h) && !sbxw_handle_parse("0x1a6", &h) && !sbxw_handle_parse("0x0", &h) &&
@@ -127,7 +93,6 @@ static void handles_and_failures(void) {
 int main(void) {
     handles_and_failures();
     decide();
-    paths();
     note();
     printf("checks %d\n", checks);
     return failed;
@@ -159,11 +124,11 @@ def test_source():
           "a process is started suspended, inheriting its handle list alone, its standard handles the builder's")
     check("EXTENSION_POINT_DISABLE" in start and "if s.no_extensions" in start,
           "the second try turns Windows' legacy extension points off")
-    confined = between(rs, "    fn confined(", "    /// The connections the builder serves the confined game")
+    confined = between(rs, "    fn confined(", "    /// The connections the builder serves the game")
     check(confined.index("adopt(game.as_raw_handle())") < confined.index("serving.serve(slot, server)") <
           confined.index("ResumeThread(thread.as_raw_handle()"),
           "the game is put in the builder's job, its pipes served, then let go")
-    check(confined.index("gather::plan_for(cmd)") < confined.index("files.root(p, *a)") < confined.index("grant(p, *a, &sid)") <
+    check(confined.index("gather::plan_for(cmd, settings.as_deref())") < confined.index("files.root(p, *a)") < confined.index("grant(p, *a, &sid)") <
           confined.index("sid: Some(&sid)"), "the builder's plan, then the roots and the grants, then the game")
     check(confined.count("start(Start {") == 1 and "plan_only" not in rs and "LONGSHOT_SANDBOX_PLAN" not in rs,
           "no run of the game's program before the game's own: the builder works the plan out itself")
@@ -191,10 +156,20 @@ def test_source():
     check("CreateNamedPipe" not in client and "ConnectNamedPipe" not in client and "LONGSHOT_BROKER_PIPE" not in client + sbx,
           "the game makes, listens on and names no pipe")
     # (the .nup: opened by the builder and passed; a confined game that cannot read what it needs ends)
-    check("LONGSHOT_NUP_HANDLE" in confined and "LONGSHOT_SANDBOX_NEEDS" in confined and "code == 72" in confined,
-          "the .nup's handle and the needs list passed; a confined game that could not read what it needs is said")
+    check("LONGSHOT_NUP_HANDLE" in confined and "code == 72" in confined,
+          "the .nup's handle passed; a confined game that could not read what it needs is said")
+    # (what the builder decided: in the game's hello (build_core::channel::Start), before the start, never its environment)
+    said = between(confined, "// (what the builder decided, said in the game's hello", "let env = env_block(cmd, &set);")
+    check("s.needs = needs.split('|')" in said and "s.note.push(line.clone());" in said and
+          confined.index("start_said.lock()") < confined.index("start(Start {"),
+          "the builder says the needs and its notes in the game's hello, before the game starts (the user folder: every start's, crate::channel::Start::of)")
+    plan_h = (ROOT / "host/sandbox_win_plan.h").read_text(encoding="utf-8")
+    main_c = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
+    for gone in ("LONGSHOT_SANDBOX_NEEDS", "LONGSHOT_SANDBOX_NOTE", "LONGSHOT_SANDBOX_USER"):
+        check(gone not in rs + sbx + plan_h + main_c, "%s is gone: hello says it (game_builder_said)" % gone)
     inner = block(sbx, "static void inside(void) {")
-    check(inner.index("hos_file_hooks_install()") < inner.index("SBXW_NEEDS_ENV") < inner.index("bnet_use_builder") and
+    check('game_builder_said("note"' in inner and
+          inner.index("hos_file_hooks_install()") < inner.index('game_builder_said("needs"') < inner.index("bnet_use_builder") and
           "TerminateProcess(GetCurrentProcess(), SBXW_NEED_EXIT)" in inner,
           "the confined game installs its file layer, then probes what it needs (through the builder) before anything else")
     ix = (ROOT / "host/romfs_index.c").read_text(encoding="utf-8")
@@ -202,7 +177,7 @@ def test_source():
           "the .nup's reader takes the passed handle, and says denied apart from gone")
     # (a confined start Windows could not load: once more without extension points, never unconfined; the report)
     run = between(rs, "    pub fn run(", "    /// One confined start:")
-    check("confined(cmd, started, adopt, true)" in run and "report(cmd, code, what, &second)" in run and
+    check("confined(cmd, started, adopt, true, block, start)" in run and "report(cmd, code, what, &second)" in run and
           "longshot_sandbox.txt" in run, "a start Windows could not load: tried again confined, the report written")
     sandbox_start = block(sbx, "int hos_sandbox_start(int argc, char **argv) {")
     check("SBXW_REFUSE" in sandbox_start and "return -1;" in sandbox_start and 'getenv("HOS_SANDBOX")' in sandbox_start,
@@ -215,6 +190,9 @@ def test_source():
           "no process of the game's serves anything: the builder serves the game's pipes")
     check("ImpersonateLoggedOnUser(" not in client and "ImpersonateNamedPipeClient(" not in client,
           "nothing acts as the game: what the game names is the builder's (its save_download)")
+    # (two pipes, the pads' and the files': no main one, whose greeting only said what hello says)
+    check("pub const SLOTS: usize = 2;" in slots and "const SLOTS: usize = 2;" in rs and "MAIN" not in slots and
+          "game_builder_connect" not in client + sbx, "the builder's pipes are the pads' and the files' alone")
     slot = between(slots, "pub fn slot_end(slot: usize)", "#[cfg(unix)]")
     check("PIPES_ENV" in slots and "TAKEN" in slot and "swap(true" in slot and "game_builder_reconnect(" in slot,
           "the game takes each of its pipe ends once from the builder's list, then from the builder's reconnect")
@@ -236,29 +214,27 @@ def test_source():
     win_main = between(main, "int main(int argc, char **argv) {\n#else\nstatic int game_main(int argc, char **argv) {",
                        "longshot_log.txt")
     at = win_main.index("hos_sandbox_start(argc, argv)")
-    check(win_main.index("load_longshot_env();") < at and win_main.index("hos_options_choose();") < at,
-          "the sandbox after longshot_env.txt and the settings file are chosen")
+    check(win_main.index("hos_options_choose();") < at, "the sandbox after the settings file is chosen")
     check("hos_sandbox_exit_code" not in main and "sandbox > 0" not in win_main, "no plan-only run, and no exit code of one")
     check("hos_sandbox_probe" not in main, "no probe at main's first line: the builder only starts the game again")
     rest = main[main.index("hos_sandbox_start(argc, argv);\n        if (sandbox < 0)"):]
     check(rest.index("longshot_log.txt") < rest.index("    game_init();"), "the sandbox before the log and the game side's start")
-    allowed = (ROOT / "host/env_own.h").read_text(encoding="utf-8")   # (env_sandbox_own's list: env_line_allowed's and HOS_ENV_FILE's refusals)
+    # (build_core::env_own's list: never from longshot_env.txt or HOS_ENV_FILE's file, build_core::game_env)
+    allowed = (ROOT / "builder/crates/build-core/src/env_own.rs").read_text(encoding="utf-8")
     table = (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
-    for name in ("LONGSHOT_NUP_HANDLE", "LONGSHOT_SANDBOX_NEEDS", "LONGSHOT_BUILDER_PIPES",
-                 "LONGSHOT_SANDBOX_NOTE", "LONGSHOT_SANDBOX_USER"):
+    for name in ("LONGSHOT_NUP_HANDLE", "LONGSHOT_BUILDER_PIPES"):
         check('"%s"' % name in allowed and "SW(%s," % name in table,
               "%s is refused from longshot_env.txt and has its row" % name)
+    for name in ("LONGSHOT_SANDBOX_NEEDS", "LONGSHOT_SANDBOX_NOTE", "LONGSHOT_SANDBOX_USER"):
+        check("GONE(%s," % name in table and "SW(%s," % name not in table, "%s's row is a GONE one" % name)
     check("LONGSHOT_BROKER_PIPE" not in allowed + table and "LONGSHOT_SANDBOX_PROBE" not in allowed + table and
           "LONGSHOT_SANDBOX_PLAN" not in allowed + table, "the named pipe's, the probe's and the plan-only run's variables are gone")
     # (the saves' folder: chosen by the builder as the game would, the confined game told the one chosen)
-    check(win_main.index("user_dir_early(argc, argv);") < at, "the saves' folder is chosen before the sandbox")
-    early = block(main, "static void user_dir_early(int argc, char **argv) {")
-    check('getenv("LONGSHOT_SANDBOX_USER")' in early and "hos_sandbox_in_container()" in early,
-          "the confined game keeps the user folder the plan chose")
-    check("let early = user_early(&args, &game, &env, &mut notes);" in gather and
-          "let user_chosen = a.user.is_none() && beside;" in gather,
-          "the plan takes the user folder the game would choose (user_dir_early's rule)")
-    check('("LONGSHOT_SANDBOX_USER", plan.user.clone())' in confined, "the builder tells the confined game that user folder")
+    check(win_main.index("user_dir_early();") < at, "the user folder is taken before the sandbox")
+    early = block(main, "static void user_dir_early(void) {")
+    check('game_builder_said("user", said, sizeof said)' in early, "the game takes the user folder the builder chose, as its hello says")
+    check("crate::user_folder::user_of(" in gather and ", false, &mut notes)" in gather,
+          "the plan serves the user folder the builder chose (build_core::user_folder), moving nothing itself")
     if (ROOT / "host/net_engine.c").exists():   # (mods' network engine)
         net = (ROOT / "host/net_engine.c").read_text(encoding="utf-8")
         link = block(net, "BNetLink *bnet_link_open(void) {")
@@ -297,9 +273,10 @@ def main():
     bad = [l for l in lines if l.startswith("FAIL")]
     if bad or out.returncode:
         raise SystemExit("FAIL: " + "; ".join(bad or ["the driver ended with %d" % out.returncode]))
-    # (39 checks and the driver's last line now: the handle's text and the pipes' framing are the Rust builder link's, game/crates/longshot-game's
-    # builder_link/slots.rs and its unit tests, no longer this driver's C)
-    if len(lines) < 40:
+    # (37 checks and the driver's last line now: the pipes' framing is the Rust builder link's, game/crates/longshot-game's
+    # builder_link/slots.rs and its unit tests, and the .nup handle's text the builder's (sandbox_windows.rs handle_text),
+    # no longer this driver's C)
+    if len(lines) < 20:   # (the paths' form is the builder's, build_core::sandbox_windows path_norm's unit test)
         raise SystemExit("FAIL: only %d checks ran" % len(lines))
     test_source()
     syntax = test_mingw()

@@ -1,5 +1,5 @@
 //! The game's broker ops the builder serves itself on the game's channel ([`crate::channel`]; docs/dev/reference/
-//! sandbox.md, "The broker"): the builder runs unconfined, as the player, so each op holds to a rule of its own and
+//! sandbox.md, "What the builder does for the game"): the builder runs unconfined, as the player, so each op holds to a rule of its own and
 //! nothing the game says widens it.
 //!
 //! - `open` `{"what": "<a link or a path>"}`: an https link under Longshot's pages or the stamp's `crash_issue=`
@@ -27,6 +27,11 @@
 //!   request's frame; Windows, a handle the builder duplicates out of the game's process. A name of Longshot's only
 //!   ([`download_name_ok`]), at most 64 MiB, written to `<name>.new` made fresh (never through a link) then renamed;
 //!   one every 2 s and [`DOWNLOADS_MAX`] a run (`busy`). Answers `{"where": 0 | 1, "dir": "<folder>"}`.
+//! - `bug_report` `{"version", "gpu", "options"}` (strings; Windows: and `"handle"`, the picture's): the Insert menu's
+//!   Bug report written by the builder in the game folder's `bug-reports/<date>_<time>/` ([`crate::bug_report`]: what
+//!   the game sends, this PC, the game's switches, both logs redacted) and the folder opened. The picture comes as
+//!   `save_download`'s file does (none: a report without one). Each text at most [`REPORT_TEXT_MAX`]; one every 2 s and
+//!   [`REPORTS_MAX`] a run (`busy`). Answers `{"dir": "bug-reports/<date>_<time>"}`.
 
 use crate::channel::OpError;
 use serde_json::{Value, json};
@@ -62,6 +67,11 @@ const DOWNLOAD_MAX: u64 = 64 << 20;
 /// The least time between two downloads.
 const DOWNLOAD_EVERY: Duration = Duration::from_secs(2);
 
+/// The bug reports `bug_report` writes a run, at most.
+pub const REPORTS_MAX: usize = 16;
+/// The longest text of a `bug_report`'s.
+pub const REPORT_TEXT_MAX: usize = 16 << 10;
+
 /// A name `save_download` saves under: `longshot-`, then letters, digits, `-`, `_` and `.`, ending `.zip`, no `..`, at
 /// most 64 bytes.
 #[must_use]
@@ -82,6 +92,8 @@ pub struct GameOps {
     perf: Mutex<(bool, usize)>,
     /// (`save_download`: when the last was, and how many went)
     downloads: Mutex<(Option<Instant>, usize)>,
+    /// (`bug_report`: the same)
+    reports: Mutex<(Option<Instant>, usize)>,
     copies: Mutex<Copies>,
 }
 
@@ -449,6 +461,65 @@ impl GameOps {
         }
         let where_ = u8::from(home.is_some_and(|h| h == dir));
         Ok(json!({ "where": where_, "dir": shown(&dir) }))
+    }
+
+    /// `bug_report`: see the module's text. `game` the game folder, `switches` the game's environment's switches.
+    pub fn bug_report(
+        &self,
+        game: Option<&Path>,
+        switches: &[(String, String)],
+        passed: &build_core::channel::Passed,
+        args: &Value,
+    ) -> Result<Value, OpError> {
+        // (Linux: the picture beside this request's frame, taken whatever the answer)
+        #[cfg(unix)]
+        let picture = passed.take_fd().map(std::fs::File::from);
+        let text = |k: &str| args.get(k).and_then(Value::as_str).filter(|t| t.len() <= REPORT_TEXT_MAX);
+        let (Some(version), Some(gpu), Some(options)) = (text("version"), text("gpu"), text("options")) else {
+            return Err(OpError::new("bad_args", "bug_report takes version, gpu and options, each a short text"));
+        };
+        if args
+            .as_object()
+            .is_some_and(|a| a.keys().any(|k| !["version", "gpu", "options", "handle"].contains(&k.as_str())))
+        {
+            return Err(OpError::new(
+                "bad_args",
+                "bug_report takes version, gpu, options (and on Windows handle) alone",
+            ));
+        }
+        #[cfg(windows)]
+        let picture = args.get("handle").and_then(Value::as_u64).and_then(|h| handle_of_game(passed, h));
+        let Some(game) = game else { return Err(OpError::new("refused", "the builder does not know the game folder")) };
+        {
+            let mut d = self.reports.lock().unwrap_or_else(|p| p.into_inner());
+            if d.1 >= REPORTS_MAX || d.0.is_some_and(|t| t.elapsed() < DOWNLOAD_EVERY) {
+                return Err(OpError::new("busy", "one bug report every 2 s, 16 a run"));
+            }
+            *d = (Some(Instant::now()), d.1 + 1);
+        }
+        let (stamp, when) = crate::bug_report::local_now();
+        let here = crate::bug_report::Here {
+            system: crash::report::system_text(),
+            switches: switches.to_vec(),
+            who: crash::redact::Who::here(),
+            stamp,
+            when,
+        };
+        // (the game's texts redacted too: a settings value may name a folder of the player's)
+        let asked = crate::bug_report::Asked {
+            version: here.who.redact(version),
+            gpu: here.who.redact(gpu),
+            options: here.who.redact(options),
+        };
+        let mut picture = picture.filter(|f| f.metadata().is_ok_and(|m| m.is_file()));
+        let dir = crate::bug_report::write(game, &asked, picture.as_mut(), &here)
+            .map_err(|why| OpError::new("failed", format!("the bug report was not written: {why}")))?;
+        // (the folder it went into: a folder, so the file manager, never a program)
+        let _ = crash::desk::open(&shown(&dir));
+        let rel = dir
+            .strip_prefix(build_core::game_layout::diagnostics(game))
+            .map_or_else(|_| shown(&dir), |r| r.to_string_lossy().replace('\\', "/"));
+        Ok(json!({ "dir": rel }))
     }
 
     /// A new file's name in the builder's own folder (made at the first, private): `ext` its extension.

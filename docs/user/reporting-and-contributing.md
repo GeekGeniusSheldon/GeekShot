@@ -16,7 +16,7 @@ Open a [new report](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new) 
 - **`longshot_log.txt`** from the run, and a screenshot or a short video.
 
 **Gameplay → Bug report** in the in-game menu gathers all of it in one press, into a new folder
-`bug-reports/<date>_<time>` in the game folder:
+`bug-reports/<date>_<time>` in the game folder, and opens that folder:
 
 - `report.txt`, with the report form's answers (the version, where you are, your graphics card and driver, CPU, RAM and
   system, the menu options and switches you changed) and a link that opens the form with them filled in;

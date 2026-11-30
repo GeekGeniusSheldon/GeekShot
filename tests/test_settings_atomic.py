@@ -14,12 +14,13 @@ Windows), and looks at the folder:
 - copy: hos_atomic_copy_file over a settings file, and to a name that is not there (the options' one-time copy into the user
   folder, each file the saves' move copies): the old file or the copy, whole; absent or whole.
 - random kills: writes without end, killed at 60 random moments: every file whole.
-- in place: a settings file that is a link, or sits in a folder nobody can make a file in (the file itself still writable), is
-  written where it is, as before: the link stays a link, the setting is saved.
+- in place: a settings file that is a link is written where it is, as before: the link stays a link, the setting is saved.
+  One in a folder nobody can make a file in is not written at all (no write in place: the confined game's stand-ins are
+  served, build_core::files_rules STAND_IN): the old file stays, whole.
 - control: the old ways (fopen "w", a copy made at the final name) torn at some kill steps, so the checks can see a tear.
-- the sources: the writers of language.txt, mouse_sens.txt and saves-moved.txt, the options' one-time copy and the
-  saves' move go through the helper and not through fopen "w" or CopyFileA, and the start removes the stand-ins
-  (tests/test_options_path.py kills the options' copy at each of its steps and runs the start's clean-up).
+- the sources: the writers of language.txt, mouse_sens.txt and saves-moved.txt and the saves' move go through the
+  helper and not through fopen "w" or CopyFileA, the options' one-time copy is the builder's (whole, fsx::write_atomic),
+  and the start removes the stand-ins (tests/test_options_path.py runs the start's clean-up).
 
     python -I -B tests/test_settings_atomic.py [--cc gcc]
 """
@@ -167,9 +168,9 @@ def random_kills(r, report, count=60):
 
 
 def in_place(r, report):
-    """A settings file that is a link, or whose folder refuses a new file though the file itself is writable, is written where it is,
-    as fopen "w" did: a file moved over a link replaces the link (its target goes stale), and a folder that refuses the stand-in must
-    not lose the setting. A full disk is not this case (no fallback: the file stays as it was)."""
+    """A settings file that is a link is written where it is, as fopen "w" did: a file moved over a link replaces the link (its
+    target goes stale). One whose folder refuses a new file is not written in place: the old file stays, whole (the confined game's
+    stand-ins are served by the builder, so no folder of its own refuses one)."""
     if WINDOWS:   # (a link needs a privilege there; the folder's access rights are another matter)
         return
     d = r.folder()
@@ -188,13 +189,13 @@ def in_place(r, report):
         r.run("setup", 0, d)
         d.chmod(0o555)
         try:
-            assert r.run("write", 0, d)[2] == 0, "write in a folder that takes no new file failed: the setting is lost"
-            assert kind((d / SETTINGS).read_bytes()) == 2, "settings.ini is not the new one"
+            r.run("write", 0, d)
+            assert kind((d / SETTINGS).read_bytes()) == 1, "a folder that takes no new file: settings.ini not the old one, whole"
         finally:
             d.chmod(0o755)
         assert not state(d)[1], "stand-ins left"
-        lines.append("in a folder that takes no new file")
-    report.append("in place: " + ", ".join(lines) + ": written where the file is, the link kept")
+        lines.append("a folder that takes no new file keeps the old file")
+    report.append("in place: " + ", ".join(lines) + ": the link written where the file is, the link kept")
 
 
 def control(r, report):
@@ -236,10 +237,8 @@ def sources():
     need("MOVEFILE_WRITE_THROUGH" in header and "fsync(fd)" in header, "the helper moves with MOVEFILE_WRITE_THROUGH and flushes the folder on POSIX")
     sites = {
         "host/nn_hid.c": ("static void mouse_sens_save(void) {", "hos_atomic_write("),
-        "host/hos_main.c": ("static int copy_tree(const char *from, const char *to) {", "hos_atomic_copy_file("),
-        # (the game folder's settings from before into a profile's older file with the build's game_language= kept, whole:
-        # host/options_path.c; a leftover language.txt is the builder's to move, build-driver folder.rs settle_language)
-        "host/options_path.c": ("static int copy_adding(const char *from, const char *to, const char *line) {", "hos_atomic_write("),
+        # (the game folder's settings from before into a profile: the builder's, checked below; a leftover language.txt is
+        # the builder's to move too, build-driver folder.rs settle_language)
     }
     # (the game writes no language.txt now: desired_language only reads one a build from before left)
     need(not re.search(r'fopen\([^;]*"w[b+]?"\)|hos_atomic_write\(', body(text("host/nn_applet.c"), "static const char *desired_language(void) {")),
@@ -255,17 +254,18 @@ def sources():
         need(call in fn, "%s: %s writes through %s" % (rel, marker, call))
         need(not re.search(r'fopen\([^;]*"w[b+]?"\)', fn), "%s: %s still writes in place with fopen" % (rel, marker))
     main = text("host/hos_main.c")
-    moved = body(main, "static const char *saves_dir(const char *beside) {")
-    need("hos_atomic_write(" in moved and not re.search(r'fopen\([^;]*"w[b+]?"\)', moved), "hos_main.c: saves-moved.txt through the helper")
+    moved = text("builder/crates/build-core/src/user_folder.rs")
+    need('crate::fsx::write_atomic(&game.join("saves-moved.txt")' in moved, "the builder's move: saves-moved.txt written whole")
     recover = body(main, "static void recover_writes(void) {")
     need(recover and "hos_atomic_remove_stale(" in recover, "hos_main.c has recover_writes, which removes the stand-ins of the settings")
     need("hos_atomic_remove_stale(hos_options_file())" in recover, "recover_writes removes the stand-in of the settings file wherever it is (the profile's, the game folder's)")
     call = main.find("\n    recover_writes();")
-    need(call >= 0 and main.rfind('if (!hos_user_dir) hos_user_dir = "user";', 0, call) >= 0 and call < main.find("hos_options_carry();", call),
-         "the start calls recover_writes() after the user folder is chosen and before the options' one-time copy")
-    carry = body(text("host/options_path.c"), "void hos_options_carry(void) {")
-    need("hos_atomic_file.h" in text("host/options_path.c") and "hos_atomic_copy_file(" in carry and "CopyFileA(" not in carry,
-         "options_path.c: the one-time copy of the settings into the user folder goes through hos_atomic_copy_file, not CopyFileA")
+    need(call >= 0 and main.rfind('if (!hos_user_dir) hos_user_dir = "user";', 0, call) >= 0 and call < main.find("hos_options_log();", call),
+         "the start calls recover_writes() after the user folder is chosen and before the settings file is logged")
+    # (the one-time copy of the settings into a profile is the builder's, before the start, whole: build_core::fsx::write_atomic)
+    carry = body(text("builder/crates/build-core/src/settings_folder.rs"), "pub fn carry(file: &Path, profile: bool, game: &Path, organized: bool) {")
+    need("crate::fsx::write_atomic(&old, &text)" in carry and "hos_atomic_copy_file(" not in text("host/options_path.c"),
+         "the one-time copy of the settings into a profile is the builder's, whole (fsx::write_atomic); the game copies none")
     return bad
 
 

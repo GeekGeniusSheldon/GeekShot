@@ -1,11 +1,12 @@
 //! The builder's file service for the confined game on Windows (`FILE`, docs/dev/reference/sandbox.md,
 //! "Windows"): the game's open, stat, list, make, remove or rename of a path under one of the sandbox's roots, done
 //! here as the player and handed back as a handle duplicated into the game's process, with no ACL changed on the
-//! player's folders. Its rules are [`crate::files_rules`]'s (plain, tested on every system); this is the opening.
+//! player's folders. Its rules are [`crate::files_rules`]'s (plain, tested on every system;
+//! its Windows front [`windows`]); this is the opening.
 //!
 //! How a path is reached, so that nothing the confined game does between the check and the open can move it out of its
 //! root:
-//! - the path is checked as text first ([`files_rules::decide`]: its root, the op and the access that root allows);
+//! - the path is checked as text first ([`windows::decide`]: its root, the op and the access that root allows);
 //! - the root's own folder is opened by its path (links followed: a root may itself be a junction, as a game folder
 //!   moved to another drive) and its final path (`GetFinalPathNameByHandleW`) must be the root's real one; each folder
 //!   below it is opened relative to the one before (`NtCreateFile` with `RootDirectory`, `FILE_OPEN_REPARSE_POINT`),
@@ -16,14 +17,14 @@
 //!   `RootDirectory` the target's parent);
 //! - what was opened is checked again (its final path under its root's real one) before its handle is given;
 //! - the handle given carries no more than the decided access (a folder's only what listing it takes); never
-//!   `WRITE_DAC`, `WRITE_OWNER` or `FILE_EXECUTE` ([`files_rules::access_map`] refuses them).
+//!   `WRITE_DAC`, `WRITE_OWNER` or `FILE_EXECUTE` ([`windows::access_map`] refuses them).
 //!
 //! A request this service cannot parse is answered `FRAME` and its connection is dropped by the caller.
 
 #![allow(unsafe_code)]
 
-use crate::files_rules::{self, ACCESS_DELETE, ATTRS_OK, DIR_SET, Rate, Refused, Req, Root, Roots, result};
-use crate::sandbox_windows::Access;
+use crate::files_rules::windows::{self, ACCESS_DELETE, ATTRS_OK, DIR_SET, Windows};
+use crate::files_rules::{Access, Op, Rate, Refused, Roots, result};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use windows_sys::Win32::Foundation::{
     DUPLICATE_CLOSE_SOURCE, DuplicateHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
@@ -41,7 +42,6 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const ERROR_ACCESS_DENIED: u32 = 5;
-const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_INVALID_NAME: u32 = 123;
 const ERROR_BUSY: u32 = 170;
@@ -188,7 +188,7 @@ fn final_of(h: &OwnedHandle) -> Option<String> {
     if n == 0 || n >= FINAL_MAX {
         return None;
     }
-    files_rules::final_form(&String::from_utf16(&w[..n]).ok()?)
+    windows::final_form(&String::from_utf16(&w[..n]).ok()?)
 }
 
 fn tag_of(h: &OwnedHandle) -> Option<u32> {
@@ -275,7 +275,7 @@ fn real_of(norm: &str, access: Access) -> Option<String> {
     if !access.is_file() {
         return None;
     }
-    let k = files_rules::parent_len(norm);
+    let k = windows::parent_len(norm);
     if k == 0 {
         return None;
     }
@@ -285,18 +285,25 @@ fn real_of(norm: &str, access: Access) -> Option<String> {
     Some(format!("{preal}{sep}{}", &norm[k + 1..]))
 }
 
+/// A root as the opening takes it: its path, its real path and what it allows ([`Service::at`]).
+struct At<'a> {
+    path: &'a str,
+    real: &'a str,
+    access: Access,
+}
+
 /// The folder that holds `norm` (in root `r`), reached from the root a folder at a time (`open_parent`).
-fn open_parent(r: &Root, norm: &str) -> Result<OwnedHandle, u32> {
+fn open_parent(r: &At<'_>, norm: &str) -> Result<OwnedHandle, u32> {
     let file = r.access.is_file();
-    let k = files_rules::parent_len(norm);
-    let sk = if file { files_rules::parent_len(&r.path) } else { r.path.len() };
+    let k = windows::parent_len(norm);
+    let sk = if file { windows::parent_len(r.path) } else { r.path.len() };
     if k == 0 || sk == 0 || k < sk {
         return Err(ERROR_ACCESS_DENIED);
     }
     let start = &r.path[..sk];
-    let start_real = if file { &r.real[..files_rules::parent_len(&r.real)] } else { &r.real[..] };
+    let start_real = if file { &r.real[..windows::parent_len(r.real)] } else { r.real };
     let mut h = create(&long_form(start), WALK, FILE_FLAG_BACKUP_SEMANTICS)?;
-    let same = |f: &str, b: &str| files_rules::under(f, b) && files_rules::under(b, f);
+    let same = |f: &str, b: &str| windows::under(f, b) && windows::under(b, f);
     if !final_of(&h).is_some_and(|f| same(&f, start_real)) {
         return Err(ERROR_ACCESS_DENIED);
     }
@@ -317,7 +324,7 @@ fn open_parent(r: &Root, norm: &str) -> Result<OwnedHandle, u32> {
         h = next;
     }
     let fin = final_of(&h).ok_or(ERROR_ACCESS_DENIED)?;
-    let ok = if file { same(&fin, start_real) } else { files_rules::under(&fin, &r.real) };
+    let ok = if file { same(&fin, start_real) } else { windows::under(&fin, r.real) };
     if !ok {
         return Err(ERROR_ACCESS_DENIED);
     }
@@ -326,20 +333,20 @@ fn open_parent(r: &Root, norm: &str) -> Result<OwnedHandle, u32> {
 
 /// The leaf of `norm`.
 fn leaf_of(norm: &str) -> &str {
-    let rest = &norm[files_rules::parent_len(norm)..];
+    let rest = &norm[windows::parent_len(norm)..];
     rest.strip_prefix('\\').unwrap_or(rest)
 }
 
 /// What was opened in root `r` checked again: its final path, and no link (but where the op takes the link itself).
-fn opened_ok(r: &Root, h: &OwnedHandle, link_ok: bool) -> bool {
-    (link_ok || !is_reparse(h)) && final_of(h).is_some_and(|f| files_rules::final_ok(r, &f))
+fn opened_ok(r: &At<'_>, h: &OwnedHandle, link_ok: bool) -> bool {
+    (link_ok || !is_reparse(h)) && final_of(h).is_some_and(|f| windows::final_ok(r.access, r.real, &f))
 }
 
 /// `norm` (in root `r`) opened: the root itself by its path (it holds no link to swap: it is the root), anything below
 /// it by its parent and its leaf (`open_in`).
 #[allow(clippy::too_many_arguments)]
 fn open_in(
-    r: &Root,
+    r: &At<'_>,
     norm: &str,
     access: u32,
     share: u32,
@@ -348,7 +355,7 @@ fn open_in(
     attrs: u32,
     link_ok: bool,
 ) -> Result<(OwnedHandle, usize), u32> {
-    let (h, info) = if files_rules::under(&r.path, norm) && !r.access.is_file() {
+    let (h, info) = if windows::under(r.path, norm) && !r.access.is_file() {
         if disp != FILE_OPEN && disp != FILE_OPEN_IF {
             return Err(ERROR_ACCESS_DENIED);
         }
@@ -440,7 +447,9 @@ fn rename(h: &OwnedHandle, dir: Option<&OwnedHandle>, name: &str, replace: bool)
 /// The service: its roots, set before it serves and never changed while it does, and the whole game's rate.
 #[derive(Debug, Default)]
 pub struct Service {
-    roots: Roots,
+    roots: Roots<Windows>,
+    /// Each root's real path (GetFinalPathNameByHandleW's when it was added), for the check after an open.
+    real: Vec<String>,
     rate: std::sync::Mutex<Rate>,
     began: Option<std::time::Instant>,
 }
@@ -455,9 +464,19 @@ impl Service {
     /// A root added (`bfw_root`): `path` in the plan's form, its real path found (it, or a file root's folder, is
     /// there). `false` when it could not be.
     pub fn root(&mut self, path: &str, access: Access) -> bool {
-        let Some(n) = files_rules::norm(path) else { return false };
-        let Some(real) = real_of(&n, access) else { return false };
-        self.roots.add(&n, Some(&real), access)
+        let Some(n) = windows::norm(path) else { return false };
+        let Some(real) = real_of(&n, access).and_then(|r| windows::norm(&r)) else { return false };
+        if !self.roots.add(n, access) {
+            return false;
+        }
+        self.real.push(real);
+        true
+    }
+
+    /// Root `i` as the opening takes it.
+    fn at(&self, i: usize) -> At<'_> {
+        let r = &self.roots.0[i];
+        At { path: &r.path, real: &self.real[i], access: r.access }
     }
 
     /// How many roots it has.
@@ -482,29 +501,30 @@ impl Service {
     }
 
     fn serve_into(&self, game: HANDLE, payload: &[u8], out: &mut Vec<u8>) -> (i32, u32) {
-        let Some(q) = Req::parse(payload) else { return (result::FRAME, ERROR_INVALID_PARAMETER) };
+        let Some(q) = windows::parse(payload) else { return (result::FRAME, ERROR_INVALID_PARAMETER) };
         if !self.take() {
             return (result::BUSY, ERROR_BUSY);
         }
-        let d = match files_rules::decide(&self.roots, &q) {
+        let d = match windows::decide(&self.roots, &q) {
             Ok(d) => d,
             // (a request a Windows call could make: not the connection's end)
             Err(Refused::Frame) => return (result::POLICY, ERROR_INVALID_PARAMETER),
             Err(Refused::Policy) => return (result::POLICY, ERROR_ACCESS_DENIED),
         };
-        let root = &self.roots.0[d.root];
+        let root = &self.at(d.root);
+        let [access, share, disp, flags] = q.args;
         let failed = |e: u32| (result::FAILED, e);
         let sync_backup = FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT;
         match q.op {
-            1 => {
+            Op::Open => {
                 let (h, info) = match open_in(
                     root,
                     &d.norm,
                     d.access,
-                    q.share,
-                    nt_disp(q.disp),
-                    nt_options(q.flags),
-                    q.flags & ATTRS_OK,
+                    share,
+                    nt_disp(disp),
+                    nt_options(flags),
+                    flags & ATTRS_OK,
                     false,
                 ) {
                     Ok(o) => o,
@@ -519,7 +539,7 @@ impl Service {
                     Err(e) => return failed(e),
                 };
                 // (CreateFileW's own last error: ERROR_ALREADY_EXISTS when OPEN_ALWAYS or CREATE_ALWAYS found the file)
-                let err = if (q.disp == OPEN_ALWAYS || q.disp == CREATE_ALWAYS) && info != FILE_CREATED {
+                let err = if (disp == OPEN_ALWAYS || disp == CREATE_ALWAYS) && info != FILE_CREATED {
                     ERROR_ALREADY_EXISTS
                 } else {
                     0
@@ -527,7 +547,7 @@ impl Service {
                 out.extend_from_slice(&there.to_le_bytes());
                 (result::OK, err)
             }
-            7 => {
+            Op::List => {
                 let list = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
                 let opened = open_in(
                     root,
@@ -547,7 +567,7 @@ impl Service {
                     Err(e) => failed(e),
                 }
             }
-            2 => {
+            Op::Stat => {
                 let h = match open_in(
                     root,
                     &d.norm,
@@ -589,7 +609,7 @@ impl Service {
                 out.extend_from_slice(&size.to_le_bytes());
                 (result::OK, 0)
             }
-            3 => match open_in(
+            Op::Mkdir => match open_in(
                 root,
                 &d.norm,
                 FILE_LIST_DIRECTORY | SYNCHRONIZE,
@@ -602,8 +622,8 @@ impl Service {
                 Ok(_) => (result::OK, 0),
                 Err(e) => failed(e),
             },
-            4 | 5 => {
-                let kind = if q.op == 4 { FILE_NON_DIRECTORY_FILE } else { FILE_DIRECTORY_FILE };
+            Op::Delete | Op::Rmdir => {
+                let kind = if q.op == Op::Delete { FILE_NON_DIRECTORY_FILE } else { FILE_DIRECTORY_FILE };
                 let h = match open_in(
                     root,
                     &d.norm,
@@ -629,9 +649,9 @@ impl Service {
                 } != 0;
                 if ok { (result::OK, 0) } else { failed(last_error()) }
             }
-            6 => {
+            Op::Rename => {
                 let Some((n2, r2)) = &d.to else { return (result::POLICY, ERROR_ACCESS_DENIED) };
-                let to = &self.roots.0[*r2];
+                let to = &self.at(*r2);
                 let h = match open_in(
                     root,
                     &d.norm,
@@ -650,7 +670,7 @@ impl Service {
                     Err(e) => return failed(e),
                 };
                 let leaf = leaf_of(n2);
-                let replace = q.access == 1;
+                let replace = access == 1;
                 match rename(&h, Some(&dir), leaf, replace) {
                     Ok(()) => (result::OK, 0),
                     // (a system that takes no RootDirectory here, Wine: the checked folder's own path)
@@ -668,7 +688,6 @@ impl Service {
                     Err(e) => failed(e),
                 }
             }
-            _ => (result::FRAME, ERROR_NOT_ENOUGH_MEMORY),
         }
     }
 }
@@ -679,6 +698,7 @@ mod tests {
     //! checks of the file service, the game being this process. Wine has no junctions: the walk's
     //! refusal of one is the Test Farm's sandbox check)
     use super::*;
+    use crate::files_rules::Req;
     use std::os::windows::io::FromRawHandle;
 
     struct Dir(std::path::PathBuf);
@@ -698,7 +718,7 @@ mod tests {
         Dir(d)
     }
     fn p(d: &Dir, rel: &str) -> String {
-        files_rules::norm(&d.0.join(rel).to_string_lossy()).unwrap()
+        windows::norm(&d.0.join(rel).to_string_lossy()).unwrap()
     }
     fn service(d: &Dir) -> Service {
         let mut s = Service::new();
@@ -708,7 +728,8 @@ mod tests {
         s
     }
     fn req(op: u8, access: u32, disp: u32, flags: u32, path: &str, path2: &str) -> Vec<u8> {
-        Req { op, access, share: 7, disp, flags, path: path.into(), path2: path2.into() }.put().unwrap()
+        let op = Op::of(op).unwrap();
+        Req { op, args: [access, 7, disp, flags], path: path.into(), path2: path2.into() }.put().unwrap()
     }
     fn me() -> HANDLE {
         // SAFETY: the pseudo handle of this process.
@@ -793,7 +814,7 @@ mod tests {
     fn a_malformed_request_breaks_the_form() {
         let d = dir("frame");
         let s = service(&d);
-        let mut bad = vec![0u8; files_rules::HEAD + 4];
+        let mut bad = vec![0u8; crate::files_rules::HEAD + 4];
         bad[0] = 1;
         bad[1] = 1;
         assert_eq!(s.serve(me(), &bad).0, result::FRAME);

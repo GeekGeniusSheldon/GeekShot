@@ -159,7 +159,7 @@ fn the_crash_lines_as_the_relay_reads_them() {
 
 #[test]
 fn every_field_is_cleaned() {
-    let who = Who { home: "/home/alice".into(), user: "alice".into(), windows: false };
+    let who = Who { home: "/home/alice".into(), user: "alice".into(), ..Who::default() };
     let cleaned = clean(
         "  audio: output on Jane's AirPods (3 devices) /home/alice/x Alice's PC C:\\Users\\Bob\\y Z:\\home\\bob\\z deck My Mic\x01 ",
         300,
@@ -167,7 +167,7 @@ fn every_field_is_cleaned() {
         &["My Mic"],
     );
     assert_eq!(cleaned, "audio: output on <device> (3 devices) ~/x <user>'s PC %USERPROFILE%\\y ~\\z deck <device>");
-    let h = Who { home: "/h".into(), user: "u".into(), windows: false };
+    let h = Who { home: "/h".into(), user: "u".into(), ..Who::default() };
     assert_eq!(clean(&"é".repeat(10), 4, &h, &[]), "éééé", "a character is never cut in two");
     for dev in ["dev", "vice", "device"] {
         assert_eq!(clean(&format!("a {dev} b {dev}"), 300, &h, &[dev]), "a <device> b <device>", "{dev}");

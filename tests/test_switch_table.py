@@ -5,7 +5,9 @@ is read nowhere: a switch added without a row, a row left behind by a deleted re
 fail here. A read is a whole string literal "RX_...", "HOS_..." or "LONGSHOT_..." in code under gpu/, host/ or game/ (not in a comment, not part of a
 longer string), the like in the game's Rust (game/**/*.rs, outside its tests and host-sys's fake host), and a system mod's mod.toml
 switches: the reads go through getenv, env_on and helpers that are handed the name, so the literal is what they
-share. A name the builder (builder/crates/build-compile) hands a C file as a macro (-DNAME="RX_...") is a read too. PREFIXES are the literals that are no switch themselves: the start of a family, matched against the names the
+share. A name the builder (builder/crates/build-compile) hands a C file as a macro (-DNAME="RX_...") is a read too, and
+so is a row's name in the builder's code that gives the game its environment (build-core, build-driver: the file of
+switches, the sandbox's own switches), which needs no row of its own there. PREFIXES are the literals that are no switch themselves: the start of a family, matched against the names the
 environment holds.
 
 Then switches.h itself, compiled alone: find() on the sorted table, and report() on made-up environments (a switch set,
@@ -28,7 +30,7 @@ KINDS = ("diag", "tune", "kill", "attempt", "hw", "player")
 TYPES = ("bool", "int", "float", "string", "enum")
 # (literals that start a family of switches and are matched against the environment's names, not read themselves:
 #  the program cache's stamp in gpu/vk/vk_shader.cpp hashes every set switch that begins with one, and
-#  host/env_own.h's HOS_ENV_OWN_PREFIX names those only the real environment sets)
+#  build_core::env_own's OWN_PREFIX names those only the real environment sets)
 PREFIXES = {
     "LONGSHOT_SANDBOX_", "RX_VK_FOLLOW", "RX_VK_GP_", "RX_VK_MARKERS", "RX_VK_MESH", "RX_VK_MMA", "RX_VK_NAN", "RX_VK_NATIVE", "RX_VK_NETWORK",
 }
@@ -135,6 +137,27 @@ def literals():
     return found
 
 
+def builder_literals():
+    """{name: ["file:line", ...]} of the same literals in the builder's code that hands the game its environment
+    (build-core, build-driver: the file of switches' lines, build_core::game_env; the sandbox's own and the path names a
+    file never sets, build_core::env_own), outside its tests. A read of a row's switch, never a name that needs a row: the
+    builder has variables of its own"""
+    found = {}
+    for crate in ("build-core", "build-driver"):
+        for path in sorted((ROOT / "builder" / "crates" / crate / "src").rglob("*.rs")):
+            if path.name == "tests.rs" or "tests" in path.relative_to(ROOT).parts:
+                continue
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            for n, line in enumerate(lines, 1):
+                if line.startswith("#[cfg(test)]") and n < len(lines) and lines[n].startswith("mod "):
+                    break
+                if line.lstrip().startswith("//"):
+                    continue
+                for m in LITERAL.finditer(code_of(line)):
+                    found.setdefault(m.group(1), []).append("%s:%d" % (path.relative_to(ROOT).as_posix(), n))
+    return found
+
+
 FIXTURE = r"""
 #include <cstdio>
 #include <string>
@@ -143,10 +166,10 @@ FIXTURE = r"""
 using namespace mkwvk::switches;
 static int bad;
 static void need(bool ok, const char* what) { if (!ok) bad++, std::printf("FAIL: %s\n", what); }
-static std::vector<std::string> run(std::vector<const char*> env, int* strangers) {
+static std::vector<std::string> run(std::vector<const char*> env, int* n_set) {
     env.push_back(nullptr);
     std::vector<std::string> lines;
-    *strangers = report(env.data(), [&](const char* line) { lines.push_back(line); });
+    *n_set = report(env.data(), [&](const char* line) { lines.push_back(line); });
     return lines;
 }
 int main() {
@@ -154,37 +177,34 @@ int main() {
     need(!find("RX_VK_NO_SUCH_SWITCH") && !find("") && !find("RX_"), "a name the table lacks is found");
     need(ours("RX_VK_X", 7) && !ours("RX_", 3) && ours("HOS_X", 5) && !ours("HOS_", 4) && !ours("LONGSHOT_X", 10) && !ours("PATH", 4), "ours()");
     need(listed_family("LONGSHOT_X", 10) && listed_family("HOS_X", 5) && !listed_family("PATH", 4), "listed_family()");
-    int strangers = -1;
-    auto lines = run({"PATH=/usr/bin", "LONGSHOT_NOT_THE_GAMES=1", "RXVK=1", "HOSTNAME=pc"}, &strangers);
-    need(lines.size() == 1 && lines[0] == "vk: switches set: none" && strangers == 0, "nothing set");
+    int n_set = -1;
+    auto lines = run({"PATH=/usr/bin", "LONGSHOT_NOT_THE_GAMES=1", "RXVK=1", "HOSTNAME=pc"}, &n_set);
+    need(lines.size() == 1 && lines[0] == "vk: switches set: none" && n_set == 0, "nothing set");
     const std::string first = rows[0].name, kind = kind_name(rows[0].kind);
     const std::string a = first + "=1", b = "RX_VK_NO_SUCH_SWITCH=1", c = first + "=" + std::string(60, 'x');
-    lines = run({"PATH=/usr/bin", a.c_str(), b.c_str()}, &strangers);
-    need(strangers == 1 && lines.size() == 2, "a switch and a stranger: two lines");
-    need(lines.size() == 2 && lines[0] == "vk: RX_VK_NO_SUCH_SWITCH is set, and is not a switch of this build: a misspelt name, or one "
-                                          "from another build", "the stranger's line");
-    need(lines.size() == 2 && lines[1] == "vk: switches set (1): " + first + "=1 (" + kind + ")", "the set line");
-    lines = run({c.c_str()}, &strangers);
+    lines = run({"PATH=/usr/bin", a.c_str(), b.c_str()}, &n_set);
+    need(n_set == 1 && lines.size() == 1, "a switch and a stranger: one line (the stranger is the builder's to say)");
+    need(lines.size() == 1 && lines[0] == "vk: switches set (1): " + first + "=1 (" + kind + ")", "the set line");
+    lines = run({c.c_str()}, &n_set);
     need(lines.size() == 1 && lines[0] == "vk: switches set (1): " + first + "=" + std::string(45, 'x') + "... (" + kind + ")",
          "a long value is cut at 48");
     const std::string d = first + "=/home/someone/out.csv", w = first + "=C:\\Users\\someone\\out.csv";
-    lines = run({d.c_str()}, &strangers);
+    lines = run({d.c_str()}, &n_set);
     need(lines.size() == 1 && lines[0] == "vk: switches set (1): " + first + "=<a path> (" + kind + ")", "a path is not said");
-    lines = run({w.c_str()}, &strangers);
+    lines = run({w.c_str()}, &n_set);
     need(lines.size() == 1 && lines[0] == "vk: switches set (1): " + first + "=<a path> (" + kind + ")", "a Windows path is not said");
     if (settings[0].name) {
         const std::string s = std::string(settings[0].name) + "=1";
-        lines = run({s.c_str()}, &strangers);
-        need(strangers == 0 && lines.size() == 1 && lines[0] == "vk: switches set (1): " + s + " (sets " + settings[0].setting + ")",
+        lines = run({s.c_str()}, &n_set);
+        need(n_set == 1 && lines.size() == 1 && lines[0] == "vk: switches set (1): " + s + " (sets " + settings[0].setting + ")",
              "a switch that sets a setting");
         need(find_setting(settings[0].name) == &settings[0] && !find_setting("RX_VK_NO_SUCH_SWITCH"), "find_setting()");
     }
     if (gone[0].name) {
         const std::string g = std::string(gone[0].name) + "=1";
-        lines = run({g.c_str()}, &strangers);
-        need(strangers == 1 && lines.size() == 2 && lines[0] == std::string("vk: ") + gone[0].name +
-             " is set, and is no longer a switch (since " + gone[0].since + "): " + gone[0].became, "a removed switch's line");
-        need(lines.size() == 2 && lines[1] == "vk: switches set: none", "a removed switch is not counted as set");
+        lines = run({g.c_str()}, &n_set);
+        need(n_set == 0 && lines.size() == 1 && lines[0] == "vk: switches set: none",
+             "a removed switch is not counted as set, nor said here (the builder says it)");
     }
     std::printf("%zu rows\n", row_count);
     return bad ? 1 : 0;
@@ -242,11 +262,12 @@ def main():
             bad.append("%s sets a setting (SETTING) and is still read: %s: read the setting" % (name, ", ".join(read[name][:4])))
         elif name not in names:
             bad.append("%s is read (%s) and has no row in gpu/vk/switches.def" % (name, ", ".join(read[name][:4])))
+    by_builder = builder_literals()
     for name in names:
-        if name not in read:
+        if name not in read and name not in by_builder:
             bad.append("%s has a row and nothing reads it: delete the row, or make it GONE(...) if players set it" % name)
     for name in sorted(PREFIXES):
-        if name not in read:
+        if name not in read and name not in by_builder:
             bad.append("the test's PREFIXES names %s, which the source no longer has" % name)
         if name in names:
             bad.append("%s is in the test's PREFIXES and has a row: it is one or the other" % name)

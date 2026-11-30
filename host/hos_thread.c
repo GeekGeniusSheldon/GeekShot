@@ -9,7 +9,6 @@
 #include "game_settings.h"   /* (HOS_SETTING_START: the thread settings as the run started) */
 #include "hos_crash_record.h"
 #include "hos_report_prefixes.h"
-#include "log_redact.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -383,15 +382,15 @@ static const char *log_level_tag(int level) {
 }
 
 static void hos_vlog(int level, const char *fmt, va_list ap) {
-    char buf[1024], raw[1100], line[2200];
+    char buf[1024], line[1100];
     vsnprintf(buf, sizeof buf, fmt, ap);
     if (!strncmp(buf, HOS_REPORT_DEVICE_LOST_PREFIX, sizeof HOS_REPORT_DEVICE_LOST_PREFIX - 1))
-        hos_crash_record_fatal(NULL, "device lost");
+        hos_crash_record_fatal(NULL, HOS_CRASH_REASON_DEVICE_LOST);
     else if (!strncmp(buf, HOS_REPORT_FATAL_PREFIX, sizeof HOS_REPORT_FATAL_PREFIX - 1))
-        hos_crash_record_fatal(NULL, strstr(buf, "VK_ERROR_DEVICE_LOST") ? "device lost" : "Vulkan fatal");
-    snprintf(raw, sizeof raw, "[hos %s] %s%s\n", cur ? cur->name : "host", log_level_tag(level), buf);
-    /* (longshot) the player's user name out before anything has the line: players send their log in (host/log_redact.h) */
-    hos_log_redact(line, sizeof line, raw);
+        hos_crash_record_fatal(NULL, strstr(buf, "VK_ERROR_DEVICE_LOST") ? HOS_CRASH_REASON_DEVICE_LOST : HOS_CRASH_REASON_VULKAN);
+    /* (longshot) raw: the builder takes the player's home folder and name out of each line as it copies the game's stderr
+       into the log (build_core::game_log) */
+    snprintf(line, sizeof line, "[hos %s] %s%s\n", cur ? cur->name : "host", log_level_tag(level), buf);
     extern volatile int hos_control_on;   /* (control.c: log lines for its subscribers) */
     if (hos_control_on) {
         void hos_control_log(const char *line);
@@ -418,17 +417,15 @@ void hos_log_at(int level, const char *fmt, ...) {
 
 void hos_fatal(Ctx *c, const char *fmt, ...) {
     if (!c) c = hos_ctx();
-    hos_crash_record_fatal(c ? c->x : NULL, "hos_fatal");
+    hos_crash_record_fatal(c ? c->x : NULL, HOS_CRASH_REASON_FATAL);
     char buf[1024];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     log_flush();
-    char clean[2200];   /* (longshot) without the player's user name, as every other line (host/log_redact.h) */
-    hos_log_redact(clean, sizeof clean, buf);
-    char fatal[2400];
-    int fn = snprintf(fatal, sizeof fatal, "[hos %s] FATAL: %s", cur ? cur->name : "host", clean);
+    char fatal[1400];
+    int fn = snprintf(fatal, sizeof fatal, "[hos %s] FATAL: %s", cur ? cur->name : "host", buf);
     if (fn < 0 || fn >= (int)sizeof fatal - 64) fn = (int)sizeof fatal - 64;
     if (c) fn += snprintf(fatal + fn, sizeof fatal - fn, " (lr %#llx sp %#llx)", (unsigned long long)c->x[30], (unsigned long long)c->x[31]);
     fn += snprintf(fatal + fn, sizeof fatal - fn, "\n");

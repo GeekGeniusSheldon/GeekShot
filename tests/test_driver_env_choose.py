@@ -69,8 +69,8 @@ def main():
     main_fn = src[src.rindex("int main(int argc, char **argv) {"):]
     if "driver_env_choose();" not in main_fn:
         problems.append("the Linux main does not call driver_env_choose")
-    elif not (main_fn.index("load_longshot_env();") < main_fn.index("driver_env_choose();") < main_fn.index("hos_display_init()")):
-        problems.append("driver_env_choose runs before longshot_env.txt is read or after the window may have loaded Vulkan")
+    elif not main_fn.index("driver_env_choose();") < main_fn.index("hos_display_init()"):
+        problems.append("driver_env_choose runs after the window may have loaded Vulkan")
     game = function(src, "static int game_main(int argc, char **argv) {")
     # (the log is the builder's, the game's stderr copied into it: the line goes after the run's first lines, which say
     # which build and run a report is of)

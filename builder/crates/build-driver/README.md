@@ -29,8 +29,7 @@ folder; `longshot-builder` is a thin command over it.
   store and the release API read with curl (`store.rs`), for `longshot-builder dev tools` and `longshot-packager` (their command line:
   `cli.rs`);
   [`src/runtimes.rs`](src/runtimes.rs): the upscalers' vendor runtimes, pinned by SHA-256.
-- [`src/log.rs`](src/log.rs), [`src/redact.rs`](src/redact.rs): the run log, without the player's home folder and
-  name; [`src/times.rs`](src/times.rs): `build_times.json`; [`src/perf.rs`](src/perf.rs): `longshot-builder perf-report`.
+- [`src/log.rs`](src/log.rs): the run log, without the player's home folder and name (`crash::redact`); [`src/times.rs`](src/times.rs): `build_times.json`; [`src/perf.rs`](src/perf.rs): `longshot-builder perf-report`.
 
 ## Used by / uses
 
@@ -48,7 +47,7 @@ Used by `longshot-builder` and `longshot-packager` (and `synthetic-game`'s test)
 - One build at a time in a work folder, and none into a game folder that overlaps the dump, the work folder, the
   stores or the tools: refused before anything is touched.
 - The shader preparation never fails a build, and the build's times are taken before it.
-- The log is redacted by the game's own rule (`host/log_redact.c`); stdout, which a launcher reads, stays as it is.
+- The log is redacted by the one rule (`crash::redact`); stdout, which a launcher reads, stays as it is.
 - The work folder and everything in it are made from the game and stay on the PC.
 
 ## Tests
@@ -61,8 +60,7 @@ cargo test -p build-driver
 small image (instructions assembled here), the real lift lifts it, a stand-in compile links nothing but files; then an
 update (everything reused) and a failed link (what the next build is left); a build into the dump, or a second build
 into one game folder from another work folder, is refused. The unit tests cover the folder's swaps, the layout, the
-sources' pack, the tools, the runtimes, the times, the log and its redaction, and the perf report. The `redact`
-example is what `tests/test_log_redact.py` compares with the C rule.
+sources' pack, the tools, the runtimes, the times, the log and its redaction, and the perf report.
 
 See [a build](../../../docs/dev/reference/builder.md#a-build), [what a release carries](../../../docs/dev/reference/builder.md#what-a-release-carries),
 [the stores and the work folder](../../../docs/dev/reference/builder.md#the-stores-and-the-work-folder),

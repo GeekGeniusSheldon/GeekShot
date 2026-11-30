@@ -702,7 +702,7 @@ def wiring():
           "Link's position is read for a recording with none, or HOS_INPUT_SYNC does not put him back")
     check(debug.index("let mut tools = match TOOLS.try_lock() {") < debug.index("if host_sys::movie::active() {"),
           "Link's update does not give the recording his position under the tools' lock")
-    close = block((ROOT / "host" / "hos_relaunch.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
+    close = block((ROOT / "host" / "hos_close.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
     check("hos_input_movie_close();" in close, "the game's close work does not end the recording (ExitProcess runs no atexit)")
     for name in ("HOS_INPUT_RECORD", "HOS_INPUT_PLAY", "HOS_INPUT_FROM", "HOS_INPUT_SYNC", "HOS_INPUT_SYNC_MAX", "HOS_INPUT_ROUTE",
                  "HOS_INPUT_SAVE"):

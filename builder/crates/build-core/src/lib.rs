@@ -18,15 +18,20 @@
 pub mod channel;
 pub mod child;
 pub mod control;
+pub mod crash_block;
 pub mod curl;
+pub mod deck_imu;
 pub mod driver_caches;
 pub mod env_line;
 pub mod env_own;
+#[cfg(target_os = "linux")]
+pub mod files_linux;
 pub mod files_rules;
 #[cfg(windows)]
 pub mod files_windows;
 pub mod frame;
 pub mod fsx;
+pub mod game_env;
 pub mod game_layout;
 pub mod game_log;
 pub mod jobs;
@@ -45,6 +50,8 @@ pub mod sandbox_windows;
 #[cfg(target_os = "linux")]
 pub mod session_bus;
 pub mod settings_folder;
+pub mod switch2;
+pub mod user_folder;
 pub mod vulkan;
 
 mod error;

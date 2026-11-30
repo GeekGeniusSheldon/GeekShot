@@ -7,25 +7,28 @@
 //! builder owns.
 //!
 //! ```text
-//! game    {"id":1,"op":"hello","v":1,"stamp":"<the stamp of the builder that built it>"}   (another builder's: refused)
-//! builder {"id":1,"ok":true,"result":{"v":1,"builder":"<stamp>","ops":["hello","profile",...]}}
+//! game    {"id":1,"op":"hello","v":2,"stamp":"<the stamp of the builder that built it>"}   (another builder's: refused)
+//! builder {"id":1,"ok":true,"result":{"v":2,"builder":"<stamp>","ops":["hello","profile",...],"start":{...}}}
 //! game    {"id":2,"op":"profile","args":{}}
 //! builder {"id":2,"ok":true,"result":{"dir":"...","name":"Ann",...}}
 //! builder {"id":3,"ok":false,"code":"unknown_op","text":"..."}
 //! builder {"event":"profile_changed"}
 //! ```
 //!
-//! The built-in ops: `hello`, `profile`, `set_mods`, `restart_to_apply`, `cancel`, and the broker's `open`,
-//! `trust`, `perf_send` and `save_download` ([`crate::broker`]), and `mods_watch` (the profile's `mods/` and
+//! The built-in ops: `hello`, `profile`, `set_mods`, `restart`, `cancel`, and the broker's `open`,
+//! `trust`, `perf_send`, `save_download` and `bug_report` ([`crate::game_ops`]), and `mods_watch` (the profile's `mods/` and
 //! `profile.json` watched for the game: `mods_changed` events, [`crate::mods_watch`]), `net_channel` ([`crate::net`])
-//! `reconnect` (the confined game's pads connection made again, or on Windows its files') and `settings_write` (the
+//! `reconnect` (the game's pads or files connection made again: Linux's slots,
+//! build_core::sandbox_linux::reconnect) and `settings_write` (the
 //! profile's settings file written for the game).
 //! Every other op is the hook's
 //! ([`crate::modhook::serve`], which also names them in `hello`'s `ops`). A request that is not one of those, or a name
 //! that is none, is `unknown_op`. Rules: a message is at most [`LINE_MAX`] bytes (a longer one, or a frame that breaks
 //! the framing's rules, closes the channel), at
 //! most [`PENDING_MAX`] requests wait for an answer (more is `busy`), `cancel` stops a pending one by its id, the
-//! first request is `hello`. When `profile.json` has changed since the last thing said, a `profile_changed` event comes
+//! first request is `hello`, whose answer's `start` is what the builder decided for this start
+//! (build_core::channel::Start: the settings file, and the sandbox's user folder, notes, needs and confinement). When
+//! `profile.json` has changed since the last thing said, a `profile_changed` event comes
 //! before the next reply.
 
 use crate::modhook::{BuilderCx, Confirmation, Output};
@@ -54,16 +57,17 @@ pub fn stamp_matches(game: &str, builder: &str) -> bool {
 }
 
 /// The ops the builder answers itself.
-pub const BUILT_IN: [&str; 14] = [
+pub const BUILT_IN: [&str; 15] = [
     "hello",
     "profile",
     "set_mods",
-    "restart_to_apply",
+    "restart",
     "cancel",
     "open",
     "trust",
     "perf_send",
     "save_download",
+    "bug_report",
     "mods_watch",
     "net_channel",
     "reconnect",
@@ -213,17 +217,54 @@ pub struct Config {
     pub game: Option<PathBuf>,
     /// Asks the player in the builder's own window ([`BuilderCx::confirm`]).
     pub confirm: Arc<dyn Fn(&Confirmation) -> bool + Send + Sync>,
-    /// Set when the game asks to be built again (`restart_to_apply`): the caller reads it once the game has exited,
+    /// Set when the game asks to be started again (`restart`): the caller reads it once the game has exited,
     /// whether or not the serving thread has seen the stream's end (something the game started may hold its end).
-    pub restart: Arc<AtomicBool>,
+    pub restart: RestartAsk,
     /// What the game hands beside its requests (an fd, its process id): the broker's `save_download`.
     pub passed: build_core::channel::Passed,
     /// The control bridge's endpoint (`HOS_CONTROL`), served by the builder once the game said hello
     /// ([`crate::control`]); `None` none.
     pub control: Option<PathBuf>,
+    /// The game's switches as it was started (its resolved environment, build_core::game_env::switches): the Bug
+    /// report names them (`bug_report`).
+    pub switches: Vec<(String, String)>,
     /// Any game's `hello` taken, whatever builder's stamp it says (`longshot-builder game`: a developer's tools start
     /// packs and runtimes with whichever builder they have); `false`: only [`Self::builder`]'s ([`stamp_matches`]).
+    /// `longshot-builder game` builds nothing: a `restart` asking a build is a start again as it is there.
     pub any_stamp: bool,
+}
+
+/// What the game asked of its next start (`restart`), once it has exited normally.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Restart {
+    /// Nothing: the game's end is the play's.
+    #[default]
+    No,
+    /// Started again (after the fast check, as any start: `build: false`).
+    Start,
+    /// Built again first, then started (`build: true`: a mod's code waits for a build).
+    Build,
+}
+
+/// The game's `restart`, shared by the serving thread and the caller that waits for the game.
+#[derive(Clone, Debug, Default)]
+pub struct RestartAsk(Arc<std::sync::atomic::AtomicU8>);
+
+impl RestartAsk {
+    /// The game asked `r`.
+    pub fn set(&self, r: Restart) {
+        self.0.store(r as u8, Ordering::SeqCst);
+    }
+
+    /// What the game asked last.
+    #[must_use]
+    pub fn get(&self) -> Restart {
+        match self.0.load(Ordering::SeqCst) {
+            x if x == Restart::Build as u8 => Restart::Build,
+            x if x == Restart::Start as u8 => Restart::Start,
+            _ => Restart::No,
+        }
+    }
 }
 
 /// The hook's answer to one request: its result, or why not (`events` says progress as it goes).
@@ -232,9 +273,9 @@ pub type Hook = dyn Fn(&Request, &BuilderCx, &dyn Fn(Event)) -> Result<Value, Op
 /// What a served game asked of the builder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Served {
-    /// The game asked to be built again (`restart_to_apply`). The builder builds and starts it again when it then exits
-    /// with status 0 (no exit code of its own).
-    pub restart_requested: bool,
+    /// What the game asked of its next start (`restart`). The builder starts it again (built first for
+    /// [`Restart::Build`]) when it then exits with status 0.
+    pub restart: Restart,
     /// Requests answered.
     pub requests: u32,
 }
@@ -243,7 +284,7 @@ struct Shared {
     out: Mutex<Box<dyn Write + Send>>,
     closed: AtomicBool,
     pending: Mutex<HashMap<u64, Arc<AtomicBool>>>,
-    restart: Arc<AtomicBool>,
+    restart: RestartAsk,
     seen: Mutex<Option<(SystemTime, u64)>>,
     ops: crate::game_ops::GameOps,
     /// `mods_watch` started this run.
@@ -556,7 +597,9 @@ pub fn serve_with(
                 said_hello = true;
                 let mut ops: Vec<&str> = BUILT_IN.to_vec();
                 ops.extend(hook_ops.iter().map(String::as_str));
-                Reply::Ok(json!({"v": VERSION, "builder": shared.cfg.builder, "ops": ops}))
+                // (what the builder decided for this start: the game uses it and works none of it out again)
+                let start = shared.cfg.passed.start.lock().unwrap_or_else(|p| p.into_inner()).json();
+                Reply::Ok(json!({"v": VERSION, "builder": shared.cfg.builder, "ops": ops, "start": start}))
             } else {
                 Reply::err("refused", format!("this builder speaks version {VERSION}"))
             };
@@ -628,6 +671,25 @@ pub fn serve_with(
                 let r = Reply::of(shared.ops.save_download(&shared.cfg.passed, &args));
                 shared.send(&r.line(Some(id)));
             }
+            "bug_report" => {
+                // (copies of two logs of up to 10 MB each: on a thread of its own, the channel served meanwhile; the
+                // picture's fd taken now, before another request's could come)
+                #[cfg(unix)]
+                let fd = shared.cfg.passed.take_fd();
+                let s = shared.clone();
+                std::thread::spawn(move || {
+                    #[cfg(unix)]
+                    let passed = {
+                        let p = build_core::channel::Passed::default();
+                        *p.fd.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = fd;
+                        p
+                    };
+                    #[cfg(windows)]
+                    let passed = s.cfg.passed.clone();
+                    let r = s.ops.bug_report(s.cfg.game.as_deref(), &s.cfg.switches, &passed, &args);
+                    s.send(&Reply::of(r).line(Some(id)));
+                });
+            }
             "perf_send" => match shared.ops.perf_take(shared.cfg.game.as_deref(), &args) {
                 // (curl takes up to 30 s: posted on a thread of its own, the channel served meanwhile)
                 Ok((bytes, address)) => {
@@ -640,14 +702,22 @@ pub fn serve_with(
                 Err(e) => shared.send(&Reply::of(Err(e)).line(Some(id))),
             },
             "message_box" => message_box(&shared, id, &args),
-            "restart_to_apply" if shared.cfg.any_stamp => {
-                // (`longshot-builder game` builds nothing: refused, never taken and then dropped)
-                let why = "longshot-builder game builds nothing: start the game with play to apply the change";
-                shared.send(&Reply::err("refused", why).line(Some(id)));
-            }
-            "restart_to_apply" => {
-                shared.restart.store(true, Ordering::SeqCst);
-                shared.send(&Reply::Ok(json!({})).line(Some(id)));
+            "restart" => {
+                let Some(asked) = args.get("build").map_or(Some(false), Value::as_bool) else {
+                    shared.send(&Reply::err("bad_args", "restart's build is true or false").line(Some(id)));
+                    continue;
+                };
+                // (`longshot-builder game` builds nothing: a build asked there is a start again as it is, its answer
+                // `build: false` and said, so the game says the change waits for a play)
+                let build = asked && !shared.cfg.any_stamp;
+                if asked && !build {
+                    eprintln!(
+                        "longshot-builder: the game asked for a build: `game` builds nothing, so it starts again as it \
+                         is (start it with play to apply the change)"
+                    );
+                }
+                shared.restart.set(if build { Restart::Build } else { Restart::Start });
+                shared.send(&Reply::Ok(json!({ "build": build })).line(Some(id)));
             }
             "cancel" => {
                 let flag = args
@@ -699,7 +769,7 @@ pub fn serve_with(
     }
     shared.closed.store(true, Ordering::SeqCst);
     shared.settings.flush();
-    Served { restart_requested: shared.restart.load(Ordering::SeqCst), requests }
+    Served { restart: shared.restart.get(), requests }
 }
 
 /// The most bytes of the settings file `settings_write` takes (longshot-game builder_link.rs `SETTINGS_MAX`).
@@ -740,9 +810,9 @@ fn settings_put(profile: &std::path::Path, text: &str) -> Result<(), OpError> {
     build_core::fsx::write_atomic(&path, text.as_bytes()).map_err(|e| OpError::new("failed", e.to_string()))
 }
 
-/// `reconnect`: a new connection for the confined game's pads (or, on Windows, files: `args.slot`), whose last one
-/// dropped: Windows its pipe end duplicated into the game (`"handle"`; build_core::sandbox_windows), Linux its socket
-/// beside the reply (build_core::sandbox_linux, the pads alone).
+/// `reconnect`: a new connection for the game's pads (every start's) or files (a confined one's) (`args.slot`), whose last one dropped: Windows
+/// its pipe end duplicated into the game (`"handle"`; build_core::sandbox_windows), Linux its socket beside the reply
+/// (build_core::sandbox_linux).
 fn reconnect(shared: &Arc<Shared>, id: u64, args: &Value) {
     let slot = args.get("slot").and_then(Value::as_str).unwrap_or("");
     #[cfg(windows)]
@@ -755,7 +825,7 @@ fn reconnect(shared: &Arc<Shared>, id: u64, args: &Value) {
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsFd;
-        match build_core::sandbox_linux::pads_reconnect(slot) {
+        match build_core::sandbox_linux::reconnect(slot) {
             Ok(fd) => {
                 if !shared.send_passing(&Reply::Ok(json!({})).line(Some(id)), fd.as_fd()) {
                     shared.send(&Reply::err("failed", "the connection's end could not be sent").line(Some(id)));

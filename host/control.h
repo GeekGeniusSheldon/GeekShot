@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/* hos_main.c, at the start: listens when HOS_CONTROL is set (version: the build's, for status) */
+/* hos_main.c, at the start: serves the clients the builder hands over when HOS_CONTROL is set (version: the build's, for status) */
 void hos_control_start(const char *version);
 /* nn_hid.c, each read of the controller: the bridge's presses added to buttons and stick. 1 while one of them asked for
    the player's own devices to be left out (exclusive) */
@@ -110,8 +110,12 @@ typedef struct HosControlGame {
     void (*game_watch)(int slot, const HosControlGameWatch *watch);
     /* Consume the latest pending sample for that connection, 0 when none. No guest reads or socket I/O. */
     int (*game_poll)(int slot, char *out, size_t cap);
-    /* the game started again as the Insert menu's Restart now does it (host/hos_relaunch.c: the same command and the
-       environment it started with, so the bridge comes back on the same socket); does not return. NULL: no restart here */
+    /* asks the builder that started the game to start it again (host/hos_close.c hos_restart_now): 1 it took it, 0 not
+       (the game goes on). Asked before relaunch, so the reply says the outcome */
+    int (*restart_ask)(void);
+    /* the game closed as the Insert menu's Restart now closes it, once restart_ask said 1 (host/hos_close.c: this process
+       exits; the builder starts it again and serves the bridge's endpoint for it); does not return. NULL (or no
+       restart_ask): no restart here */
     void (*relaunch)(void);
     /* Copies the last observed source dimensions. 0 before a native game present. */
     int (*picture)(HosControlPicture *out);
@@ -148,9 +152,10 @@ typedef struct HosControlGame {
     int (*turf_stats)(struct MkwVkTurfStats *out);
 } HosControlGame;
 
-/* Listens on path and serves on a thread of its own. 0 when it could not (logged) */
+/* Serves the clients handed over (hos_control_adopt) on a thread of its own; path is where the builder listens (its
+   folder the run folder: relative shot paths and shots/). 0 when it could not (logged) */
 int hos_control_serve(const char *path, const HosControlGame *game);
-/* A client of the bridge's endpoint the builder listens on (LONGSHOT_CONTROL_BY_BUILDER: build_driver::control), handed to
+/* A client of the bridge's endpoint the builder listens on (build_core::control), handed to
    the game over its channel (game/crates/longshot-game builder_link.rs): Linux its socket's fd, Windows its pipe
    instance's handle, the bridge's from now on (closed by it). 1 taken, 0 not (no bridge, or too many waiting: the caller
    closes it). Any thread */

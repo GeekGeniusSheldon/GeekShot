@@ -2,8 +2,8 @@
 //! it starts the game, so the drivers inside the sandbox write under `$XDG_CACHE_HOME/longshot/` (`mesa/`, `nvidia/`)
 //! and never the shared `~/.cache/mesa_shader_cache` or `~/.cache/nvidia`, which the compositor's and the browsers'
 //! drivers read too (a game taken over could plant an entry there for them). A folder the player or Steam named
-//! (`MESA_SHADER_CACHE_DIR`, `MESA_GLSL_CACHE_DIR`, `__GL_SHADER_DISK_CACHE_PATH`) is kept. The game's sandbox grants
-//! whichever folder the variables name (host/sandbox_linux.c). Windows: the AppContainer's own folder (nothing here).
+//! (`MESA_SHADER_CACHE_DIR`, `MESA_GLSL_CACHE_DIR`, `__GL_SHADER_DISK_CACHE_PATH`) is kept. The builder's fence grants
+//! whichever folder the variables name (build_core::sandbox_linux rules, when it is narrow). Windows: the AppContainer's own folder (nothing here).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

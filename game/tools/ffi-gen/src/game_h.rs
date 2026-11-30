@@ -147,6 +147,8 @@ fn config(exclude: Vec<String>) -> Config {
     }
     c.defines.insert("windows".to_owned(), "_WIN32".to_owned());
     c.defines.insert("target_os = windows".to_owned(), "_WIN32".to_owned());
+    // (the game is built for Linux and Windows alone: a Unix one is Linux, which defines __unix__)
+    c.defines.insert("unix".to_owned(), "__unix__".to_owned());
     c
 }
 

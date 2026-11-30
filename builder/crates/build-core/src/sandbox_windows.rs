@@ -7,16 +7,15 @@
 //!   game writes at the top of folders made first). No run of the game's program comes before the game's own.
 //! - **The roots**: the player's folders and files the plan names (`@@plan root`) opened by the builder
 //!   ([`crate::files_windows::Service`]), no ACL changed on them.
-//! - **The grants**: the ACLs the plan keeps (the program's `bin\`, the shader store, the drivers' caches, DLSS's, the
-//!   env and controller files) granted to the container's SID ([`grant`]); each one added is written to the record,
+//! - **The grants**: the ACLs the plan keeps (the program's `bin\`, the drivers' caches, DLSS's) granted to the container's SID ([`grant`]); each one added is written to the record,
 //!   `%LOCALAPPDATA%\Longshot\sandbox\sandbox_grants.txt` ([`Record`]), and an older start's grant the plan no longer
 //!   keeps as an ACL (the builder serves it now) taken back. `longshot-builder sandbox-revoke` takes every recorded one
 //!   back ([`revoke_all`]).
 //! - **The game**: `CreateProcessW` with `STARTUPINFOEX`: `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the
 //!   container's SID, no capability: no network) and a handle list of exactly its standard handles (`NUL` and two
 //!   pipes the builder relays to its own stdout and stderr, never a console's: a caller's console handles are what
-//!   made Windows end a confined game with 0xc0000142), the builder's channel, the game ends of three message-mode
-//!   pipe pairs (builder_link's slots.rs `MAIN`, `PADS_SLOT`, `FILES_SLOT`: the main connection, the pads', the files'; `LONGSHOT_BUILDER_PIPES`)
+//!   made Windows end a confined game with 0xc0000142), the builder's channel, the game ends of two message-mode
+//!   pipe pairs (builder_link's slots.rs `PADS_SLOT`, `FILES_SLOT`: the pads', the files'; `LONGSHOT_BUILDER_PIPES`)
 //!   and the `.nup` the builder opened. Suspended, put in the builder's kill-on-close job, the pipes served (`serve`:
 //!   the files by [`crate::files_windows`], the pads by [`crate::pads`], SDL3 in the builder), then let go. A pads or
 //!   files connection that dropped is made again by the channel's `reconnect` ([`reconnect`]). One that Windows could
@@ -30,6 +29,8 @@
 mod gather;
 pub mod plan;
 
+use crate::files_rules::Access;
+
 /// The AppContainer's name (its profile is made once, its SID derived from the name after).
 pub const CONTAINER: &str = "Longshot.Game";
 
@@ -40,44 +41,16 @@ const RECORD_MAX: usize = 48 * 4;
 /// A path's longest (`SBXW_PATH_MAX`, with its NUL).
 const PATH_MAX: usize = 1024;
 
-/// What a grant allows (host/sandbox_win_plan.h `SBXW_READ`...).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    /// A folder: read, list and run, inherited by what is in it.
-    Read,
-    /// A folder: modify, inherited.
-    Write,
-    /// One file: read and write in place.
-    FileWrite,
-    /// One file: read.
-    FileRead,
-}
-
+/// A grant's ACE (a root's kind, [`crate::files_rules::Access`], as an ACL).
 impl Access {
-    /// Its name in the record and the plan.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Write => "write",
-            Self::FileWrite => "file-write",
-            Self::FileRead => "file-read",
-        }
-    }
-    /// The one `name` names.
-    pub fn of(name: &str) -> Option<Self> {
-        [Self::Read, Self::Write, Self::FileWrite, Self::FileRead].into_iter().find(|a| a.name() == name)
-    }
-    /// Whether it is a file's.
-    pub fn is_file(self) -> bool {
-        matches!(self, Self::FileWrite | Self::FileRead)
-    }
     /// The ACE's access mask.
     pub fn mask(self) -> u32 {
         match self {
             Self::Read => 0x1200a9,
             Self::Write => 0x1301bf,
             Self::FileWrite => 0x12019f,
-            Self::FileRead => 0x120089,
+            // (read and run: a file root's ACE is a program file's, the exe or a DLL the loader maps)
+            Self::FileRead => 0x1200a9,
         }
     }
     /// The ACE's inheritance: a folder's to all below it, a file's none.
@@ -86,7 +59,7 @@ impl Access {
     }
 }
 
-/// `p` in the plan's form (host/sandbox_win_plan.h `sbxw_path_norm`): a drive's whole path, `\` separators, one each, no trailing one but a
+/// `p` in the plan's form: a drive's whole path, `\` separators, one each, no trailing one but a
 /// root's, the drive letter upper case, no `.` or `..` part, no part ending in a dot or a space. `None` otherwise.
 pub fn path_norm(p: &str) -> Option<String> {
     let p = p.strip_prefix(r"\\?\").or_else(|| p.strip_prefix("//?/")).unwrap_or(p);
@@ -124,7 +97,7 @@ pub fn path_norm(p: &str) -> Option<String> {
 
 /// Whether (normalised) `a` is `b` or lies under it, ASCII letters alone folded. NTFS folds other letters too, so a
 /// name differing from `b` in a non-ASCII letter's case is not under it: that fails closed, a refusal and never a wider
-/// grant ([`crate::files_rules::under`], docs/dev/reference/sandbox.md, "Windows").
+/// grant ([`crate::files_rules::windows::under`], docs/dev/reference/sandbox.md, "Windows").
 pub fn under(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() < b.len() || !a[..b.len()].eq_ignore_ascii_case(b) {
@@ -200,10 +173,8 @@ pub struct Plan {
     pub roots: Vec<(Access, String, String)>,
     /// The player's `.nup` (`nup`).
     pub nup: Option<String>,
-    /// What the confined game must read (`needs`, `LONGSHOT_SANDBOX_NEEDS`).
+    /// What the confined game must read (`needs`, paths joined by `|`; said in `hello`, crate::channel::Start).
     pub needs: Option<String>,
-    /// The user folder the game chose itself (`user`, `LONGSHOT_SANDBOX_USER`).
-    pub user: Option<String>,
     /// TMP and TEMP (`temp`).
     pub temp: Option<String>,
     /// The record's file (`record`).
@@ -251,13 +222,12 @@ pub fn dump_dir_in(local_appdata: Option<&str>) -> Option<String> {
 /// What a grant that failed does to the start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrantFailed {
-    /// Said and left: a file's (that setting is not kept; the .nup is read through its handle), or a folder's that
-    /// is not there.
+    /// Said and left: a file written in place (that setting is not kept), or a file or folder that is not there.
     Say,
     /// A drive with no ACLs (FAT32, exFAT: ERROR_NOT_SUPPORTED): skipped, the drive noted as not protected from mods,
     /// and the confined game probes that it can read what it needs.
     NoAcls,
-    /// Any other folder's: the confined start ends (the game would not run, or not save).
+    /// Any other's (a folder's, a program file's): the confined start ends (the game would not run, or not save).
     Fail,
 }
 
@@ -265,7 +235,7 @@ pub enum GrantFailed {
 pub fn grant_failed(access: Access, there: bool, err: u32) -> GrantFailed {
     if err == 50 {
         GrantFailed::NoAcls
-    } else if access.is_file() || !there {
+    } else if access == Access::FileWrite || !there {
         GrantFailed::Say
     } else {
         GrantFailed::Fail
@@ -331,7 +301,9 @@ pub fn wanted(cmd: &std::process::Command) -> bool {
 }
 
 #[cfg(windows)]
-pub use os::{pipe_pair, revoke_all, run};
+pub(crate) use os::dump;
+#[cfg(windows)]
+pub use os::{UnconfinedPipes, pipe_pair, pipes_unconfined, revoke_all, run};
 
 /// The game's `reconnect` of a pads or files connection that dropped (the channel's op, build_driver::channel): the new
 /// end's handle value in the game.
@@ -391,7 +363,7 @@ mod os {
     /// A builder's pipe's buffers.
     const PIPE_BYTES: u32 = 64 << 10;
     /// The builder's pipes to the game (builder_link's slots.rs `SLOTS`).
-    const SLOTS: usize = 3;
+    const SLOTS: usize = 2;
 
     fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
         s.as_ref().encode_wide().chain([0]).collect()
@@ -815,9 +787,63 @@ mod os {
         }
     }
 
-    /// A handle's value in host/sandbox_win_plan.h `sbxw_handle_text`'s form.
+    /// A handle's value in the form host/sandbox_win_plan.h `sbxw_handle_parse` reads.
     fn handle_text(h: RawHandle) -> String {
         format!("{:#x}", h as usize)
+    }
+
+    /// The builder's pipe for a game it does not confine (`HOS_SANDBOX=0`): its pads served as a confined game's, the
+    /// Steam Deck's own sensors with them. The pads' alone: an unconfined game opens its own files, its file layer never
+    /// installed. Made before the start, the game's end named in `LONGSHOT_BUILDER_PIPES` and inheritable (std's spawn
+    /// takes no handle list, so a process another thread of the builder's starts in that moment could inherit it; it is
+    /// made not inheritable again right after the start); served once the game runs ([`UnconfinedPipes::started`]).
+    /// `None` for the shader preparation, or when none could be made (said).
+    pub fn pipes_unconfined(cmd: &mut std::process::Command) -> Option<UnconfinedPipes> {
+        if cmd.get_args().next().is_some_and(|a| a == "--prepare-shaders") {
+            return None;
+        }
+        let pads = match pipe_pair() {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("pads: the game's pads' pipe could not be made ({e}): it sees no controllers");
+                return None;
+            }
+        };
+        // (the pads' slot first, serve::PADS: the list's one entry)
+        cmd.env("LONGSHOT_BUILDER_PIPES", handle_text(inheritable(pads.1.as_raw_handle())));
+        Some(UnconfinedPipes { pairs: vec![pads] })
+    }
+
+    /// [`pipes_unconfined`]'s pipes, until the game runs.
+    pub struct UnconfinedPipes {
+        pairs: Vec<(OwnedHandle, OwnedHandle)>,
+    }
+
+    impl UnconfinedPipes {
+        /// The game `game` (its process) started from `cmd`: each pipe served on a thread of its own, the builder's
+        /// copies of the game's ends closed. The run's service, ended when the guard goes.
+        pub fn started(self, game: OwnedHandle, cmd: &std::process::Command) -> ServedRun {
+            let serving = serve::Serving::new(
+                crate::files_windows::Service::new(),
+                game,
+                cmd.get_program(),
+                crate::control::pad_switches(cmd),
+            );
+            for (slot, (server, client)) in self.pairs.into_iter().enumerate() {
+                uninherit(&[client.as_raw_handle()]);
+                serving.serve(slot, server);
+                drop(client);
+            }
+            ServedRun
+        }
+    }
+
+    /// A run's pipes served: no `reconnect` once it goes (the game ended).
+    pub struct ServedRun;
+    impl Drop for ServedRun {
+        fn drop(&mut self) {
+            serve::Serving::end();
+        }
     }
 
     /// A message-mode pipe pair, the first end the server's: a name no one knows, one instance, a DACL of its
@@ -1094,16 +1120,19 @@ mod os {
 
     /// The game started in its AppContainer, served by the builder, waited for: `None` when the command does not
     /// want it ([`super::wanted`]), else the game's status (an error: it could not be confined, and it never
-    /// starts unconfined: HOS_SANDBOX=0 does that).
+    /// starts unconfined: HOS_SANDBOX=0 does that). What the builder decided is said in `start` (the game's `hello`):
+    /// the user folder, the notes, what the game must read.
     pub fn run(
         cmd: &mut std::process::Command,
         started: &mut dyn FnMut(u32),
         adopt: &dyn Fn(RawHandle),
+        block: Option<&crate::crash_block::Block>,
+        start: &crate::channel::SharedStart,
     ) -> Option<std::io::Result<std::process::ExitStatus>> {
         if !super::wanted(cmd) {
             return None;
         }
-        let first = confined(cmd, started, adopt, false);
+        let first = confined(cmd, started, adopt, false, block, start);
         let outcome = match first {
             // (Windows could not load the confined game: once more with the legacy extension points off, other
             // programs' DLLs kept out)
@@ -1112,7 +1141,7 @@ mod os {
                     "sandbox: Windows ended the confined game with 0x{code:08x} ({what}) before it ran: starting it \
                      again, still confined, with Windows' legacy extension points off"
                 );
-                let second = confined(cmd, started, adopt, true);
+                let second = confined(cmd, started, adopt, true, block, start);
                 report(cmd, code, what, &second);
                 match second {
                     Ok(Err((code, what))) => {
@@ -1179,6 +1208,8 @@ mod os {
         started: &mut dyn FnMut(u32),
         adopt: &dyn Fn(RawHandle),
         no_extensions: bool,
+        block: Option<&crate::crash_block::Block>,
+        start_said: &crate::channel::SharedStart,
     ) -> Result<Result<u32, (u32, &'static str)>, String> {
         let program = cmd.get_program().to_owned();
         let mut line = String::new();
@@ -1191,7 +1222,9 @@ mod os {
 
         // the plan (the builder's own: no run of the game's program before the game's)
         let began = std::time::Instant::now();
-        let plan = super::gather::plan_for(cmd)?;
+        // (its settings file the channel's choice, made ready once: crate::settings_folder)
+        let settings = start_said.lock().unwrap_or_else(std::sync::PoisonError::into_inner).settings.clone();
+        let plan = super::gather::plan_for(cmd, settings.as_deref())?;
         if let Some(why) = &plan.fail {
             return Err(why.clone());
         }
@@ -1283,8 +1316,8 @@ mod os {
                     return Err(format!(
                         "{p} could not be granted to the AppContainer (error {e}{})",
                         if e == 5 {
-                            ": this account may not change the program folder's permissions, which Windows needs to load \
-                             the game in the container"
+                            ": this account may not change a program's own file's permissions, which Windows needs to \
+                             load the game in the container"
                         } else {
                             ""
                         }
@@ -1337,18 +1370,12 @@ mod os {
                 .into(),
         );
 
-        // the builder's pipes: the main connection, the pads', the files' (builder_link's slots.rs)
+        // the builder's pipes: the pads', the files' (builder_link's slots.rs; what the builder serves is said in the
+        // channel's hello and each connection's greeting)
         let mut pairs = Vec::new();
         for _ in 0..SLOTS {
             pairs.push(pipe_pair().map_err(|e| format!("the builder's pipes could not be made ({e})"))?);
         }
-
-        // the builder's minidump of the game as it crashes (HOS_CRASH_MINIDUMP: host/hos_crash_record.c)
-        // (the command's or the builder's, else the game's file of switches', which the game reads too)
-        let switch = var(cmd, "HOS_CRASH_MINIDUMP").map(|v| v.to_string_lossy().into_owned()).or_else(|| {
-            crate::control::env_file_lines(cmd)?.0.into_iter().find(|(k, _)| k == "HOS_CRASH_MINIDUMP").map(|(_, v)| v)
-        });
-        let minidump = switch.is_some_and(|v| !matches!(v.as_str(), "" | "0")).then(dump::Dump::new).flatten();
 
         // the game
         let (gout_read, gout_write) = std::io::pipe().map_err(|e| e.to_string())?;
@@ -1361,23 +1388,34 @@ mod os {
         ];
         let mut pass: Vec<RawHandle> = pairs.iter().map(|(_, c)| inheritable(c.as_raw_handle())).collect();
         pass.extend(nup.as_ref().map(|n| inheritable(n.as_raw_handle())));
-        pass.extend(minidump.iter().flat_map(|d| d.handles()).map(inheritable));
+        // (the crash block: its mapping and events, crate::crash_block)
+        pass.extend(block.iter().flat_map(|b| b.handles()).map(inheritable));
         // (the builder's channel: its ends inheritable already, crate::channel::ChildEnd::prepare)
         if let Some(v) = var(cmd, crate::channel::ENV) {
             pass.extend(v.to_string_lossy().split(',').filter_map(|h| h.parse::<usize>().ok()).map(|h| h as RawHandle));
         }
-        let note: String = said.join("\n");
-        let note = note.chars().take(6144).collect::<String>();
+        // (what the builder decided, said in the game's hello: before the start, as the game asks at once)
+        {
+            let mut s = start_said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // (at most host/sandbox_win_plan.h's SBXW_NOTE_MAX bytes of lines, as the game reads them)
+            s.note.clear();
+            let mut n = 0;
+            for line in &said {
+                n += line.len() + 1;
+                if n > 6144 {
+                    break;
+                }
+                s.note.push(line.clone());
+            }
+            s.needs = needs.split('|').filter(|n| !n.is_empty()).map(str::to_owned).collect();
+        }
         let handles = pairs.iter().map(|(_, c)| handle_text(c.as_raw_handle())).collect::<Vec<_>>().join(",");
         let set = [
             ("LONGSHOT_BUILDER_PIPES", Some(handles)),
-            ("LONGSHOT_SANDBOX_NOTE", Some(note)),
             ("LONGSHOT_NUP_HANDLE", nup.as_ref().map(|n| handle_text(n.as_raw_handle()))),
-            ("LONGSHOT_SANDBOX_NEEDS", (!needs.is_empty()).then_some(needs)),
-            ("LONGSHOT_SANDBOX_USER", plan.user.clone()),
             ("TMP", plan.temp.clone().filter(|t| std::path::Path::new(t).is_dir())),
             ("TEMP", plan.temp.clone().filter(|t| std::path::Path::new(t).is_dir())),
-            ("LONGSHOT_CRASH_DUMP", minidump.as_ref().map(|d| d.handles().map(handle_text).join(","))),
+            (crate::crash_block::ENV, block.map(crate::crash_block::Block::env_value)),
         ];
         let env = env_block(cmd, &set);
         let relays = [relay(gout_read, false), relay(gerr_read, true)];
@@ -1399,30 +1437,19 @@ mod os {
             files,
             game.try_clone().map_err(|e| e.to_string())?,
             &program,
-            crate::control::sdl_switches(cmd),
+            crate::control::pad_switches(cmd),
         );
         for (slot, (server, client)) in pairs.into_iter().enumerate() {
             serving.serve(slot, server);
             drop(client);
         }
-        let mut dumping = None;
-        if let Some(d) = minidump {
-            let game_dir = {
-                let dir = std::path::Path::new(&program).parent().unwrap_or(std::path::Path::new("."));
-                if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
-                    dir.parent().unwrap_or(dir)
-                } else {
-                    dir
-                }
-            };
-            let dir = crate::game_layout::diagnostics(game_dir).join("bug-reports").join("local-only");
-            match super::dump_dir_in(std::env::var("LOCALAPPDATA").ok().as_deref()) {
-                Some(work) => {
-                    let w = d.watch(game.try_clone().map_err(|e| e.to_string())?, pid, work.into());
-                    dumping = Some((w, dir));
-                }
-                None => eprintln!("sandbox: no %LOCALAPPDATA% for the builder's crash dump: none is taken"),
-            }
+        // (the crash block watched until the game ends: crate::crash_block; the minidump when HOS_CRASH_MINIDUMP asks, the
+        // game's environment's, crate::game_env)
+        if let Some(b) = block {
+            b.uninherit(); // (the game has them now: no later child of the builder's inherits them)
+            let switch = var(cmd, "HOS_CRASH_MINIDUMP").map(|v| v.to_string_lossy().into_owned());
+            let minidump = switch.is_some_and(|v| !matches!(v.as_str(), "" | "0"));
+            b.watch(game.try_clone().map_err(|e| e.to_string())?, pid, minidump, dump::game_dir(&program));
         }
         started(pid);
         // SAFETY: the game's thread, made suspended.
@@ -1434,9 +1461,6 @@ mod os {
         // SAFETY: as above.
         unsafe { GetExitCodeProcess(game.as_raw_handle() as HANDLE, &mut code) };
         serve::Serving::end();
-        if let Some((w, dir)) = dumping {
-            dump::Dump::publish(w.join().ok().flatten(), code, pid, &dir);
-        }
         // (only right after the start: a loader status later is a mod's or a driver's)
         let not_loaded = loader_status(code).filter(|_| began.elapsed() < std::time::Duration::from_secs(10));
         drop((nul, gout_write, gerr_write));
@@ -1457,8 +1481,8 @@ mod os {
         Ok(Ok(code))
     }
 
-    /// The connections the builder serves the confined game (builder_link's slots.rs): the main one (the
-    /// greeting alone), the pads' ([`crate::pads`]) and the files' ([`crate::files_windows`]), each on a thread of its
+    /// The connections the builder serves the game (builder_link's slots.rs): the pads' ([`crate::pads`], every start's)
+    /// and the files' ([`crate::files_windows`]), each on a thread of its
     /// own until the game's end of its pipe closes; and the game's `reconnect` of a pads or files connection that
     /// dropped.
     pub(crate) mod serve {
@@ -1472,10 +1496,10 @@ mod os {
         use windows_sys::Win32::Foundation::{DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-        /// The slots (builder_link's slots.rs `MAIN` 0, `PADS_SLOT`, `FILES_SLOT`): the pads'.
-        pub const PADS: usize = 1;
+        /// The slots (builder_link's slots.rs `PADS_SLOT`, `FILES_SLOT`): the pads'.
+        pub const PADS: usize = 0;
         /// The files'.
-        pub const FILES: usize = 2;
+        pub const FILES: usize = 1;
         /// How many times a run's game may have a slot's connection made again.
         const RECONNECTS_MAX: u32 = 64;
 
@@ -1490,7 +1514,7 @@ mod os {
             files: crate::files_windows::Service,
             game: OwnedHandle,
             program_dir: Option<std::path::PathBuf>,
-            sdl_switches: Vec<(String, String)>,
+            pad_switches: Vec<(String, String)>,
             made: [AtomicU32; SLOTS],
             began: std::time::Instant,
         }
@@ -1504,14 +1528,14 @@ mod os {
                 files: crate::files_windows::Service,
                 game: OwnedHandle,
                 program: &std::ffi::OsStr,
-                sdl_switches: Vec<(String, String)>,
+                pad_switches: Vec<(String, String)>,
             ) -> Arc<Self> {
                 let program_dir = std::path::Path::new(program).parent().map(std::path::Path::to_owned);
                 let s = Arc::new(Self {
                     files,
                     game,
                     program_dir,
-                    sdl_switches,
+                    pad_switches,
                     made: std::array::from_fn(|_| AtomicU32::new(0)),
                     began: std::time::Instant::now(),
                 });
@@ -1525,7 +1549,7 @@ mod os {
             }
 
             fn sdl(&self) -> &'static crate::pads::Sdl {
-                crate::pads::shared(self.program_dir.as_deref(), || self.sdl_switches.clone())
+                crate::pads::shared(self.program_dir.as_deref(), || self.pad_switches.clone())
             }
 
             /// `slot`'s server end served on a thread of its own.
@@ -1543,6 +1567,7 @@ mod os {
                 let mut buf = vec![0u8; frame::RECV_CAP];
                 let (mut first, mut dedicated) = (true, false);
                 let mut session: Option<crate::pads::Session<'static, crate::pads::Sdl>> = None;
+                let mut asker = crate::switch2::asker();
                 let reply = |pipe: &mut std::fs::File, ty: u16, r: i32, data: &[u8]| -> bool {
                     let mut payload = r.to_le_bytes().to_vec();
                     payload.extend_from_slice(&data[..data.len().min(frame::PAYLOAD_MAX - 4)]);
@@ -1557,7 +1582,8 @@ mod os {
                     };
                     let Ok(f) = frame::parse(&buf[..n], n >= buf.len(), false) else { break };
                     let (ty, p) = (f.ty, f.payload.to_vec());
-                    if dedicated != (ty == T_PADS) {
+                    // (the pads' connection: its requests and the Switch 2 reader's alone, nothing else)
+                    if dedicated != matches!(ty, T_PADS | crate::switch2::T_SWITCH2) {
                         reply(&mut pipe, ty, result::POLICY, &[]);
                         break;
                     }
@@ -1574,6 +1600,12 @@ mod os {
                             let ms = self.began.elapsed().as_millis() as u64;
                             let (r, data) =
                                 session.get_or_insert_with(|| crate::pads::Session::new(self.sdl())).serve(&p, ms);
+                            reply(&mut pipe, ty, r, &data)
+                        }
+                        // (the Switch 2 Pro Controller's NFC reader, its read-only commands, answered at once and
+                        // worked out off this thread: crate::switch2::Asker)
+                        crate::switch2::T_SWITCH2 if dedicated => {
+                            let (r, data) = asker.serve(&p);
                             reply(&mut pipe, ty, r, &data)
                         }
                         T_FILE if slot == FILES => {
@@ -1668,207 +1700,145 @@ mod os {
         }
     }
 
-    /// The builder's minidump of the confined game as it crashes (`HOS_CRASH_MINIDUMP`; host/hos_crash_record.c with
-    /// `LONGSHOT_CRASH_BY_BUILDER`): a 16-byte mapping and two events the game is passed (`LONGSHOT_CRASH_DUMP`). The
-    /// crashing game writes its thread's id and its `EXCEPTION_POINTERS`' address in the mapping and sets the request;
-    /// the builder, from outside, writes `bug-reports/local-only/<pid>.dmp` and its `.outcome.txt` (the game's filter:
-    /// no extra memory, no module's data, code, CodeView or misc records; paths filtered) and sets done. After the run
-    /// crash::store::recover names them after the record. Local only, never sent.
+    /// The builder's minidump of the game as it crashes (`HOS_CRASH_MINIDUMP`; crate::crash_block's watch, which read
+    /// the exception and its context out of the crash block): `bug-reports/local-only/<pid>.dmp` and its
+    /// `.outcome.txt` (no extra memory, no module's data, code, CodeView or misc records; paths filtered), written in
+    /// the builder's own folder first and copied there. crash::store names them after the record. Local only, never
+    /// sent.
     pub(crate) mod dump {
-        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+        use std::os::windows::io::{AsRawHandle, OwnedHandle};
         use std::path::{Path, PathBuf};
-        use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+        use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::Win32::System::Diagnostics::Debug::{
             CONTEXT, EXCEPTION_POINTERS, EXCEPTION_RECORD, IncludeThreadCallback, IoFinishCallback, IoStartCallback,
             IoWriteAllCallback, MINIDUMP_CALLBACK_INFORMATION, MINIDUMP_CALLBACK_INPUT, MINIDUMP_CALLBACK_OUTPUT,
             MINIDUMP_EXCEPTION_INFORMATION, MemoryCallback, MiniDumpFilterMemory, MiniDumpFilterModulePaths,
             MiniDumpNormal, MiniDumpWithoutAuxiliaryState, MiniDumpWithoutOptionalData, MiniDumpWriteDump,
             ModuleCallback, ModuleWriteCodeSegs, ModuleWriteCvRecord, ModuleWriteDataSeg, ModuleWriteMiscRecord,
-            ReadProcessMemory,
         };
-        use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READWRITE};
-        use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
-        /// A run's dump: its mapping and events (the game is passed them), and what it writes to.
-        pub struct Dump {
-            map: OwnedHandle,
-            go: OwnedHandle,
-            done: OwnedHandle,
+        /// The game folder of the game's program (its folder, or the one above its `bin\`).
+        pub fn game_dir(program: &std::ffi::OsStr) -> PathBuf {
+            let dir = Path::new(program).parent().unwrap_or(Path::new("."));
+            if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+                dir.parent().unwrap_or(dir).to_path_buf()
+            } else {
+                dir.to_path_buf()
+            }
         }
 
-        fn owned(h: HANDLE) -> Option<OwnedHandle> {
-            // SAFETY: a new handle, owned here.
-            (!h.is_null() && h != INVALID_HANDLE_VALUE).then(|| unsafe { OwnedHandle::from_raw_handle(h as RawHandle) })
+        /// The dump of `game` (process `pid`, crashing thread `tid`, its exception in `block`) taken and copied into
+        /// `game_dir`'s `bug-reports\local-only\`: what became of it, for the record.
+        pub fn take(game: &OwnedHandle, pid: u32, tid: u32, block: &[u8], game_dir: &Path) -> String {
+            let Some(work) = super::super::dump_dir_in(std::env::var("LOCALAPPDATA").ok().as_deref()) else {
+                return "failed; no %LOCALAPPDATA% for the builder's dump".into();
+            };
+            let (dump, outcome) = write(game, pid, tid, block, Path::new(&work));
+            let dir = crate::game_layout::diagnostics(game_dir).join("bug-reports").join("local-only");
+            let mut kept = false;
+            if std::fs::create_dir_all(&dir).is_ok() {
+                let real = dir.to_str().and_then(|d| super::real_path(d, false).ok());
+                if real.is_some_and(|r| dir.to_str().is_some_and(|d| crate::sandbox_windows::same(&r, d))) {
+                    if let Some(d) = &dump {
+                        kept = std::fs::read(d).is_ok_and(|b| new_file(&dir.join(format!("{pid}.dmp")), &b));
+                    }
+                    let _ = new_file(&dir.join(format!("{pid}.outcome.txt")), outcome.as_bytes());
+                }
+            }
+            if let Some(d) = dump {
+                let _ = std::fs::remove_file(d);
+            }
+            if kept { "written locally, not for sharing".into() } else { outcome.trim_end().to_string() }
         }
 
-        impl Dump {
-            /// The mapping and the events made.
-            pub fn new() -> Option<Self> {
-                // SAFETY: plain calls; the handles are owned below.
-                unsafe {
-                    let map = owned(CreateFileMappingW(
-                        INVALID_HANDLE_VALUE,
-                        std::ptr::null(),
-                        PAGE_READWRITE,
-                        0,
-                        16,
-                        std::ptr::null(),
-                    ))?;
-                    let go = owned(CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()))?;
-                    let done = owned(CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()))?;
-                    Some(Self { map, go, done })
-                }
+        fn write(game: &OwnedHandle, pid: u32, tid: u32, block: &[u8], work: &Path) -> (Option<PathBuf>, String) {
+            use crate::crash_block::{CONTEXT_AT, EXCEPTION_AT};
+            let fail = |why: &str| (None, format!("failed; {why}; not for sharing\n"));
+            // (the exception copied out of the block into the builder's own structures: dbghelp follows no pointer of
+            // the game's, and a request that is no crash's is refused)
+            // SAFETY: both are plain data; CONTEXT must be 16-aligned: a boxed one is (its type is align(16)).
+            let mut record: EXCEPTION_RECORD = unsafe { std::mem::zeroed() };
+            let mut context: Box<CONTEXT> = Box::new(unsafe { std::mem::zeroed() });
+            if tid == 0 || block.len() < CONTEXT_AT + size_of::<CONTEXT>() {
+                return fail("the game's exception could not be read");
             }
-
-            /// The handles the game is passed, in its handle list.
-            pub fn handles(&self) -> [RawHandle; 3] {
-                [self.map.as_raw_handle(), self.go.as_raw_handle(), self.done.as_raw_handle()]
+            // SAFETY: the sizes of both, within the block (checked above; EXCEPTION_RECORD's 152 bytes fit before CONTEXT_AT).
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    block[EXCEPTION_AT..].as_ptr(),
+                    std::ptr::addr_of_mut!(record).cast::<u8>(),
+                    size_of::<EXCEPTION_RECORD>(),
+                );
+                std::ptr::copy_nonoverlapping(
+                    block[CONTEXT_AT..].as_ptr(),
+                    std::ptr::addr_of_mut!(*context).cast::<u8>(),
+                    size_of::<CONTEXT>(),
+                );
             }
-
-            /// Waited for on a thread of its own until the game ends: one request (at most one a run) dumps `game`
-            /// (process `pid`) into `work`, the builder's own folder; the thread's answer is the dump's file and its
-            /// outcome, for [`Self::publish`] after the run.
-            pub fn watch(
-                self,
-                game: OwnedHandle,
-                pid: u32,
-                work: PathBuf,
-            ) -> std::thread::JoinHandle<Option<(Option<PathBuf>, String)>> {
-                std::thread::Builder::new()
-                    .name("game-dump".into())
-                    .spawn(move || {
-                        let waits = [self.go.as_raw_handle() as HANDLE, game.as_raw_handle() as HANDLE];
-                        // SAFETY: two open handles.
-                        if unsafe { WaitForMultipleObjects(2, waits.as_ptr(), 0, u32::MAX) } != WAIT_OBJECT_0 {
-                            return None; // (the game ended, or the wait failed: no dump)
-                        }
-                        let out = self.write(&game, pid, &work);
-                        // SAFETY: an open event.
-                        unsafe { SetEvent(self.done.as_raw_handle() as HANDLE) };
-                        Some(out)
-                    })
-                    .unwrap_or_else(|_| std::thread::spawn(|| None))
+            if !crate::sandbox_windows::dump_is_crash(record.ExceptionCode as u32) {
+                return fail("the game's request names no crash");
             }
-
-            /// After the run: the dump `watch` wrote (`answer`) copied into `dir` (`bug-reports\local-only`) with its
-            /// `.outcome.txt`, when the game ended as by a crash (`code` not 0); the builder's copy deleted. Each file
-            /// made new there (never one already there, nor through a link), the folder no link.
-            pub fn publish(answer: Option<(Option<PathBuf>, String)>, code: u32, pid: u32, dir: &Path) {
-                let Some((dump, outcome)) = answer else { return };
-                let crashed = code != 0;
-                if crashed && std::fs::create_dir_all(dir).is_ok() {
-                    let real = dir.to_str().and_then(|d| super::real_path(d, false).ok());
-                    if real.is_some_and(|r| dir.to_str().is_some_and(|d| crate::sandbox_windows::same(&r, d))) {
-                        if let Some(d) = &dump {
-                            let _ = std::fs::read(d).map(|b| new_file(&dir.join(format!("{pid}.dmp")), &b));
-                        }
-                        let _ = new_file(&dir.join(format!("{pid}.outcome.txt")), outcome.as_bytes());
-                    }
-                }
-                if let Some(d) = dump {
-                    let _ = std::fs::remove_file(d);
-                }
+            record.ExceptionRecord = std::ptr::null_mut();
+            record.NumberParameters = record.NumberParameters.min(15); // (EXCEPTION_MAXIMUM_PARAMETERS)
+            let mut local = EXCEPTION_POINTERS { ExceptionRecord: &mut record, ContextRecord: &mut *context };
+            if std::fs::create_dir_all(work).is_err()
+                || !work
+                    .to_str()
+                    .is_some_and(|w| super::real_path(w, false).is_ok_and(|r| crate::sandbox_windows::same(&r, w)))
+            {
+                return fail("no folder of the builder's for it");
             }
-
-            fn write(&self, game: &OwnedHandle, pid: u32, work: &Path) -> (Option<PathBuf>, String) {
-                let fail = |why: &str| (None, format!("failed; {why}; not for sharing\n"));
-                // SAFETY: a view of the 16 bytes mapped, read once; unmapped with the process (one per run).
-                let view = unsafe { MapViewOfFile(self.map.as_raw_handle() as HANDLE, FILE_MAP_READ, 0, 0, 16) };
-                if view.Value.is_null() {
-                    return fail("the game's request could not be read");
-                }
-                // SAFETY: the mapping's 16 bytes, written by the game before it set the request.
-                let (tid, at) = unsafe {
-                    let p = view.Value.cast::<u64>();
-                    (std::ptr::read_volatile(p) as u32, std::ptr::read_volatile(p.add(1)))
-                };
-                // (the exception read out of the game here, into the builder's own copies: dbghelp follows no pointer
-                // of the game's, and a request that is no crash's is refused)
-                let mut pointers = [0usize; 2];
-                let mut record: EXCEPTION_RECORD = unsafe { std::mem::zeroed() };
-                // SAFETY: CONTEXT must be 16-aligned: a boxed one is (its type is align(16)).
-                let mut context: Box<CONTEXT> = Box::new(unsafe { std::mem::zeroed() });
-                let read = |from: usize, to: *mut core::ffi::c_void, n: usize| {
-                    let mut got = 0usize;
-                    // SAFETY: the game's process (all access), a buffer of `n` bytes of the builder's.
-                    unsafe {
-                        ReadProcessMemory(game.as_raw_handle() as HANDLE, from as *const _, to, n, &mut got) != 0
-                            && got == n
-                    }
-                };
-                if tid == 0
-                    || at == 0
-                    || !read(at as usize, pointers.as_mut_ptr().cast(), size_of_val(&pointers))
-                    || !read(pointers[0], std::ptr::addr_of_mut!(record).cast(), size_of::<EXCEPTION_RECORD>())
-                    || !read(pointers[1], std::ptr::addr_of_mut!(*context).cast(), size_of::<CONTEXT>())
-                {
-                    return fail("the game's exception could not be read");
-                }
-                if !crate::sandbox_windows::dump_is_crash(record.ExceptionCode as u32) {
-                    return fail("the game's request names no crash");
-                }
-                record.ExceptionRecord = std::ptr::null_mut();
-                record.NumberParameters = record.NumberParameters.min(15); // (EXCEPTION_MAXIMUM_PARAMETERS)
-                let mut local = EXCEPTION_POINTERS { ExceptionRecord: &mut record, ContextRecord: &mut *context };
-                if std::fs::create_dir_all(work).is_err()
-                    || !work
-                        .to_str()
-                        .is_some_and(|w| super::real_path(w, false).is_ok_and(|r| crate::sandbox_windows::same(&r, w)))
-                {
-                    return fail("no folder of the builder's for it");
-                }
-                let path = work.join(format!("{pid}.dmp"));
-                let _ = std::fs::remove_file(&path); // (an older run's, the builder's own)
-                let Some(file) = create_new(&path) else {
-                    return fail("the dump's file could not be made");
-                };
-                let exception = MINIDUMP_EXCEPTION_INFORMATION {
-                    ThreadId: tid,
-                    ExceptionPointers: &mut local,
-                    ClientPointers: 0, // (the builder's own copies)
-                };
-                let mut filt = Filter { only: tid, file: &file, past: false };
-                let callback = MINIDUMP_CALLBACK_INFORMATION {
-                    CallbackRoutine: Some(filter),
-                    CallbackParam: std::ptr::addr_of_mut!(filt).cast(),
-                };
-                let ty = MiniDumpNormal
-                    | MiniDumpFilterMemory
-                    | MiniDumpFilterModulePaths
-                    | MiniDumpWithoutOptionalData
-                    | MiniDumpWithoutAuxiliaryState;
-                // SAFETY: the game's process handle (all access, the builder made it), its id, an open file; the
-                // structures live across the call.
-                let ok = unsafe {
-                    MiniDumpWriteDump(
-                        game.as_raw_handle() as HANDLE,
-                        pid,
-                        file.as_raw_handle() as HANDLE,
-                        ty,
-                        &exception,
-                        std::ptr::null(),
-                        &callback,
-                    )
-                } != 0;
-                let error = if ok { 0 } else { std::io::Error::last_os_error().raw_os_error().unwrap_or(0) };
-                let big = filt.past;
-                let bytes = file.metadata().map_or(0, |m| m.len());
-                drop(file);
-                if !ok || big {
-                    let _ = std::fs::remove_file(&path);
-                }
-                let what = if big {
-                    "failed (past the builder's cap)"
-                } else if ok {
-                    "written locally"
-                } else {
-                    "failed"
-                };
-                (
-                    (ok && !big).then_some(path),
-                    format!("{what} by the builder; bytes={bytes}; error={error}; not for sharing\n"),
+            let path = work.join(format!("{pid}.dmp"));
+            let _ = std::fs::remove_file(&path); // (an older run's, the builder's own)
+            let Some(file) = create_new(&path) else {
+                return fail("the dump's file could not be made");
+            };
+            let exception = MINIDUMP_EXCEPTION_INFORMATION {
+                ThreadId: tid,
+                ExceptionPointers: &mut local,
+                ClientPointers: 0, // (the builder's own copies)
+            };
+            let mut filt = Filter { only: tid, file: &file, past: false };
+            let callback = MINIDUMP_CALLBACK_INFORMATION {
+                CallbackRoutine: Some(filter),
+                CallbackParam: std::ptr::addr_of_mut!(filt).cast(),
+            };
+            let ty = MiniDumpNormal
+                | MiniDumpFilterMemory
+                | MiniDumpFilterModulePaths
+                | MiniDumpWithoutOptionalData
+                | MiniDumpWithoutAuxiliaryState;
+            // SAFETY: the game's process handle (all access, the builder made it), its id, an open file; the
+            // structures live across the call.
+            let ok = unsafe {
+                MiniDumpWriteDump(
+                    game.as_raw_handle() as HANDLE,
+                    pid,
+                    file.as_raw_handle() as HANDLE,
+                    ty,
+                    &exception,
+                    std::ptr::null(),
+                    &callback,
                 )
+            } != 0;
+            let error = if ok { 0 } else { std::io::Error::last_os_error().raw_os_error().unwrap_or(0) };
+            let big = filt.past;
+            let bytes = file.metadata().map_or(0, |m| m.len());
+            drop(file);
+            if !ok || big {
+                let _ = std::fs::remove_file(&path);
             }
+            let what = if big {
+                "failed (past the builder's cap)"
+            } else if ok {
+                "written locally"
+            } else {
+                "failed"
+            };
+            (
+                (ok && !big).then_some(path),
+                format!("{what} by the builder; bytes={bytes}; error={error}; not for sharing\n"),
+            )
         }
 
         /// `path` made new (`CREATE_NEW`: never one already there, a link's or a hard link's) and not through a link
@@ -1913,7 +1883,7 @@ mod os {
             past: bool,
         }
 
-        /// The game's own filter (host/hos_crash_record.c dump_filter): no extra memory; a module's data and code
+        /// The dump's filter: no extra memory; a module's data and code
         /// segments, CodeView and misc records left out. And the dump's writes, made here (`IoStartCallback` answered
         /// `S_FALSE`), each within [`crate::sandbox_windows::DUMP_MAX`]: the first that would pass it fails the dump.
         unsafe extern "system" fn filter(
@@ -2016,9 +1986,8 @@ mod tests {
     fn the_confined_game_starts_no_process() {
         assert_eq!(child_policy(true), Some(0x1), "PROCESS_CREATION_CHILD_PROCESS_RESTRICTED");
         assert_eq!(child_policy(false), None);
-        let host =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../host/hos_relaunch.c")).unwrap();
-        assert!(host.contains("hos_sandbox_in_container()"), "a confined game never starts itself again");
+        let host = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../host/hos_close.c")).unwrap();
+        assert!(!host.contains("CreateProcessW("), "the game never starts itself again: the builder does");
     }
 
     /// The builder dumps the game for a crash's code alone, in a folder of its own under the record's, never granted.
@@ -2044,7 +2013,23 @@ mod tests {
         assert_eq!(path_norm("c:/Games//Longshot/").as_deref(), Some(r"C:\Games\Longshot"));
         assert_eq!(path_norm(r"\\?\D:\x").as_deref(), Some(r"D:\x"));
         assert_eq!(path_norm(r"C:\").as_deref(), Some(r"C:\"));
-        for bad in [r"\\nas\share", "relative", r"C:\a\..\b", r"C:\a.\b", r"C:\a \b", r"C:\a:b", "C:\\a\"b"] {
+        assert_eq!(path_norm(r"C:\Games\Longshot").as_deref(), Some(r"C:\Games\Longshot"));
+        assert_eq!(path_norm("C:\\Users\\J\u{f6}rg\\x").as_deref(), Some("C:\\Users\\J\u{f6}rg\\x"), "UTF-8 kept");
+        for bad in [
+            r"\\nas\share",
+            "relative",
+            "C:Games",
+            r"C:\a\..\b",
+            r"C:\a\.\b",
+            r"C:\a.\b",
+            r"C:\a \b",
+            r"C:\a:b",
+            "C:\\a\"b",
+            r"C:\Games\*",
+            r"C:\Games\x.",
+            r"C:\Games\x ",
+            "C:\\Games\\a\nb",
+        ] {
             assert_eq!(path_norm(bad), None, "{bad}");
         }
         assert!(under(r"C:\Games\Longshot\bin", r"c:\games"));
@@ -2118,7 +2103,12 @@ mod tests {
         assert_eq!(r(Some(r"C:\Users\p\AppData\Local")).as_deref(), Some(r"C:\Users\p\AppData\Local\Longshot\sandbox"));
         assert_eq!(r(Some("c:/Users/p/AppData/Local/")).as_deref(), Some(r"C:\Users\p\AppData\Local\Longshot\sandbox"));
         assert!(r(None).is_none() && r(Some("")).is_none() && r(Some(r"\\nas\p")).is_none());
-        assert_eq!(grant_failed(Access::FileRead, true, 5), GrantFailed::Say, "the .nup's grant refused: said");
+        assert_eq!(
+            grant_failed(Access::FileRead, true, 5),
+            GrantFailed::Fail,
+            "a program file refused: the start ends"
+        );
+        assert_eq!(grant_failed(Access::FileRead, false, 5), GrantFailed::Say, "a program file not there: said");
         for a in [Access::Read, Access::Write, Access::FileRead] {
             assert_eq!(grant_failed(a, true, 50), GrantFailed::NoAcls, "FAT32/exFAT: skipped, confined anyway");
         }
@@ -2205,10 +2195,10 @@ mod tests {
         assert_eq!((r, dedicated), (0, true));
         assert_eq!(u32::from_le_bytes(back[4..8].try_into().unwrap()), 1 << 1 | 1 << 12 | 1 << 13);
         assert_eq!(hello(&pads, false, PADS, caps).0, 2, "not after the first message");
-        assert_eq!(hello(&pads, true, 2, caps).0, 2, "not on the files' slot");
-        let (r, _, dedicated) = hello(&1u32.to_le_bytes(), true, 0, Caps { pads: false, files: false });
+        assert_eq!(hello(&pads, true, 1, caps).0, 2, "not on the files' slot");
+        let (r, _, dedicated) = hello(&1u32.to_le_bytes(), true, 1, Caps { pads: false, files: false });
         assert_eq!((r, dedicated), (0, false));
-        assert_eq!(hello(&2u32.to_le_bytes(), true, 0, caps).0, 1, "another version breaks the form");
-        assert_eq!(hello(&[1, 0, 0, 0, 0], true, 0, caps).0, 1);
+        assert_eq!(hello(&2u32.to_le_bytes(), true, 1, caps).0, 1, "another version breaks the form");
+        assert_eq!(hello(&[1, 0, 0, 0, 0], true, 1, caps).0, 1);
     }
 }

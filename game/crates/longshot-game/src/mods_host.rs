@@ -124,7 +124,7 @@ impl ModsTabHost for Game {
     }
 
     fn builder(&self) -> bool {
-        host_sys::builder::has_channel()
+        crate::builder_link::link().is_some_and(|l| !l.closed())
     }
 
     fn safe_start(&self) -> u8 {

@@ -42,7 +42,7 @@ fn usage_event(why: String) -> ExitCode {
 /// A bug's panic said as an `error` event (`internal_error`), redacted as the logs are; exit status 1.
 fn panics_as_events() {
     std::panic::set_hook(Box::new(|info| {
-        let who = build_driver::redact::Who::here();
+        let who = crash::redact::Who::here();
         let text = build_driver::log::for_log(&who, &format!("longshot-packager stopped on an internal error: {info}"));
         Reporter::stdout(Format::Json).send(Event::Error { code: "internal_error", text });
         std::process::exit(1);

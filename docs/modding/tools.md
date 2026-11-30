@@ -51,7 +51,7 @@ are in).
 | [`installed`, `resolve`, `build-state`, `settings`](#what-the-game-will-do) | What the game's next start makes of the profile's mods, and a mod's settings |
 | [`serve`](#serve) | The mod operations as JSON lines, for a launcher |
 | [`where`, `doctor`](#where-and-doctor) | Where everything is, and what is missing |
-| [`status`, `log`, `reload`, `restart`, `eval`, `shot`, `press`, `stick`, `sequence`, `teleport`, `wait`, `raw`, `stop`](#the-running-game) | The running game, over its control bridge |
+| [`status`, `log`, `reload`, `restart`, `relaunch`, `eval`, `shot`, `press`, `stick`, `sequence`, `release`, `wait`, `teleport`, `age`, `option`, `saves`, `slots`, `watch`, `mem`, `quit`, `raw`](#the-running-game) | The running game, over its control bridge |
 | [`allow`](#allow) | A mod of the profile trusted, in the builder's own window |
 
 ## What the tools run on your PC
@@ -637,44 +637,62 @@ missing); a running game is a note. Its result adds `"checks": [{"what", "ok", "
 
 ## The running game
 
+<!-- the running game's commands -->
 ```text
 Longshot.exe mod status
 Longshot.exe mod log [id] [--lines N] [--follow]
 Longshot.exe mod reload [id]
-Longshot.exe mod restart [id] [--timeout S] | restart --manifest
+Longshot.exe mod restart [id] [--timeout S]
+Longshot.exe mod relaunch [--timeout S]
 Longshot.exe mod eval <code> | -f FILE [--id ID] [--timeout S]
-Longshot.exe mod shot [PATH] [--timeout S]
-Longshot.exe mod press <BUTTONS> [--frames N] [--exclusive]
-Longshot.exe mod stick <L|R> <X> <Y> [--frames N] [--exclusive]
-Longshot.exe mod sequence <FILE> [--units frames|hos] [--exclusive]
-Longshot.exe mod teleport [DESTINATION] [--timeout S]
-Longshot.exe mod wait <STATE|EVENT> [ARG] [--timeout S]
+Longshot.exe mod shot [PATH] [--after FRAME] [--timeout S]
+Longshot.exe mod press <BUTTONS> [--frames N] [--at N] [--exclusive | --no-exclusive] [--no-wait] [--timeout S]
+Longshot.exe mod stick <L|R> <X> <Y> [the same options]
+Longshot.exe mod sequence <SCRIPT|FILE> [--units frames|hos] [the same options]
+Longshot.exe mod release [--all]
+Longshot.exe mod wait <EVENT> [--frames N] [--frame N] [--state S] [--map NAME] [--timeout S]
+Longshot.exe mod teleport [INDEX|MAP] [--arrive S] [--no-wait] [--timeout S]
+Longshot.exe mod age [child|adult] [--arrive S] [--no-wait] [--timeout S]
+Longshot.exe mod option get [NAME] | option set NAME VALUE
+Longshot.exe mod saves
+Longshot.exe mod slots [--thumbs DIR]
+Longshot.exe mod watch [--events LIST] [--every N] [--log TEXT] [--flags LIST] [--changes] [--count N]
+Longshot.exe mod mem read ADDR SIZE [--format hex|base64|u8|u16|u32|u64|f32] | mem write ADDR HEX
+Longshot.exe mod quit
 Longshot.exe mod raw <JSON> [--timeout S]
-Longshot.exe mod stop
 ```
 
-These talk to the game [`run`](#run) started, over its control bridge (the game's local socket for tools; [the
-protocol](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/dev/reference/control-bridge.md)).
-Each takes `--socket ADDR` for another game's bridge (default `HOS_CONTROL`, else `run`'s own). A mod's `id` is the one
-given, else the `mod.toml` of `--mod DIR`, else of the folder you are in. With nothing answering they fail with
-`no_game`; a refusal of the game keeps its code (`refused`, `busy`, `timeout`...) as `--output json`'s `error.code`.
+These talk to the game [`run`](#run) started, over its control bridge (a local socket the builder listens on for the
+game; [the protocol](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/dev/reference/control-bridge.md)).
+They are the bridge's one command line: the developers' `scripts/longshot_ctl.py` hands its commands to these (the
+builder of its run, else on Linux the one listening at the socket, else `LONGSHOT_BUILD`'s, else `longshot-builder` on
+`PATH`). Each takes
+`--socket ADDR` for another game's bridge (default `HOS_CONTROL`, else `run`'s own). A mod's `id` is the one given, else
+the `mod.toml` of `--mod DIR`, else of the folder you are in. With nothing answering they fail with `no_game`; a refusal
+of the game keeps its code (`refused`, `busy`, `timeout`...) as `--output json`'s `error.code`. `mod help` lists them.
 
 | Command | What it does |
 |---|---|
-| `status` | The game (its state, frame rate, version, map) and each mod's state, faults and last fault, and a question of a mod's that waits for the player |
+| `status` | The game (frame, frame rate, state, window, map, version, its snapshot) and each mod's state, faults and last fault, and a question of a mod's that waits for the player |
 | `log` | A mod's last lines (50, `--lines`); `--follow` prints the new ones as they come until the game closes |
 | `reload` | A folder mod loaded again, at the game's next frame (the game does it by itself when a file changes); it keeps its `dev.keep` values |
-| `restart` | A folder mod started again from its entry, in a new runtime (its `dev.keep` values gone); `--manifest` starts the game itself again, which reads `mod.toml` |
+| `restart` | A folder mod started again from its entry, in a new runtime (its `dev.keep` values gone) |
+| `relaunch` | The game itself started again by its builder (it reads `mod.toml` again); waits until the game started again answers (`--timeout`, 120 s) |
 | `eval` | Code run in the mod's own runtime, with its grants and budgets, as a module whose imports are the mod's; its default export printed as JSON, then its log lines and its error. Only with `run --eval`, for a folder mod that is no system mod and is granted nothing of the unsafe tier |
-| `shot` | A PNG of the next frame: at `PATH`, else in the bridge's `shots/` folder |
-| `press`, `stick`, `sequence` | Buttons (`"A"`, `"A+B"`, `"ZL+LUP"`) or a stick (x and y from -1 to 1) held for N frames (8), or a file of steps: JSON (`[{"buttons": "A", "at": 0, "frames": 8}]`) or `HOS_INPUT_SCRIPT`'s text (`0:A,30:B/12`) |
-| `teleport` | to a destination's index or map; with none, the destinations |
-| `wait` | Until a state (`boot`, `intro`, `menu`, `loading`, `play`) or an event (`in_play`, `loading_start`, `loading_end`, `change`, `map [NAME]`, `frames N`); `--timeout` 60 s |
+| `shot` | A PNG of the next present (or the first after `--after`): at `PATH`, else in `shots/` beside the socket. The game writes it in its own `temp/` under a name of the command's, which moves it |
+| `press`, `stick`, `sequence` | Buttons (`"A"`, `"A+B"`, `"ZL+LUP"`) or a stick (x and y from -1 to 1) held for N frames (8), from `--at` frames on; or steps: `HOS_INPUT_SCRIPT`'s text (`0:A/8,60:A/8`, in seconds and milliseconds with `--units hos`), or a file of it or of JSON steps (`[{"buttons": "A", "at": 0, "frames": 8}]`). `--exclusive` leaves the player's own devices out meanwhile; `--no-wait` answers once queued |
+| `release` | This client's queued inputs let go; `--all`, everyone's |
+| `wait` | Until an event: `in_play`, `present` (`--frames`), `frame` (`--frame`), `state` (`--state boot\|intro\|menu\|loading\|play`), `loading_start`, `loading_end`, `change`, `map` (`--map`); `--timeout` 60 s |
+| `teleport`, `age` | The debug teleport to a destination's index or map (none: the destinations), the Debug tab's Switch age (none: the other age); `--arrive S` then waits for the map (`age`: the reload's end) |
+| `option` | The Insert menu's settings: all, one, or one set (`VALUE` a number, `on` or `off`) |
+| `saves`, `slots` | The save folder the game uses; its slots (`*` the newest, Continue's), `--thumbs` writing their pictures as `slot_NN.jpg` |
+| `watch` | Events as they come (`present`, `state`, `log` with `--log TEXT`, `map`, `game` with `--flags` and `--changes`), every `--every` presents, `--count` of them; with `--output json` one JSON line each |
+| `mem` | Guest memory read or written (the game started with `HOS_CONTROL_MEM=ro` or `rw`) |
+| `quit` | The game closed |
 | `raw` | One request of the bridge's protocol (`'{"cmd": "status"}'`), its reply printed |
-| `stop` | The game closed |
 
-Result: the bridge's reply (`status`: `{"status", "mods"}`; `shot` with a `PATH`: `path` is yours, `game_path` where
-the game wrote it).
+Result: the bridge's reply (`status`: its reply with `mods`, the mods' reply, beside its own fields; `shot`: `path` is
+where the picture is, `game_path` where the game wrote it; `slots`: the slots).
 
 ## allow
 

@@ -1,5 +1,5 @@
-//! Which of a player's `longshot_env.txt` lines the game takes (host/hos_main.c `env_line_allowed`, ported one for
-//! one): the game's own switches, and no path. A switch whose value is a path (a file, a folder, a store) is the real
+//! Which of a player's `longshot_env.txt` lines the builder gives the game (crate::game_env): the game's own
+//! switches, and no path. A switch whose value is a path (a file, a folder, a store) is the real
 //! environment's or the builder's alone: the plan grants what such a path names, so a shared file must not choose it
 //! (`LONGSHOT_SHADER_STORE=...` was the game folder, written: Windows' `GetFullPathNameW` drops a name's trailing dots).
 
@@ -8,14 +8,7 @@ pub fn sandbox_own(name: &str) -> bool {
     crate::env_own::own(name)
 }
 
-/// A line of the game's file of switches the game takes, so the one the builder's confinement makes rules from, on
-/// both OSes: `HOS_ENV_FILE`'s file (`any`) gives every name but the sandbox's own, a player's longshot_env.txt only
-/// what [`line_allowed`] takes (no path).
-pub fn taken_from_file(name: &str, value: &str, any: bool) -> bool {
-    if any { !sandbox_own(name) } else { line_allowed(name, value) }
-}
-
-/// A player's longshot_env.txt line the game takes (host/hos_main.c `env_line_allowed`).
+/// A player's longshot_env.txt line the game is given.
 pub fn line_allowed(name: &str, value: &str) -> bool {
     let ours = ["RX_", "HOS_", "LONGSHOT_", "EDEN_", "NVN_", "SDL_"].iter().any(|p| name.starts_with(p));
     if !ours

@@ -1,8 +1,8 @@
 //! The builder's watch of the playing profile's `mods/` and `profile.json` for the game (`docs/modding/dev.md`, hot
 //! reload): the game asks for it (`mods_watch`, when its `HOS_MODS_WATCH` is on) and is told what changed in
-//! `mods_changed` events, which its `api::watch` places as it placed the system's notices. A confined game cannot be
-//! given the system's notices on every OS (a Windows container cannot watch the player's folder), so the builder,
-//! which runs as the player, walks the folder every [`EVERY`] and says what differs from the walk before.
+//! `mods_changed` events, which its `api::watch` places (the game asks the system for no notices: a confined game
+//! cannot be given them on every OS, a Windows container cannot watch the player's folder). The builder, which runs
+//! as the player, walks the folder every [`EVERY`] and says what differs from the walk before.
 //!
 //! What a walk takes: every name under `mods/` down to [`DEPTH`] folders, at most [`FILES`] entries, each name's
 //! kind, size and modified time; a name beginning with `.` and `node_modules` are not walked into (a mod's build

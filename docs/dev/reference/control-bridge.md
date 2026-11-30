@@ -1,6 +1,6 @@
 # The control bridge
 
-The control bridge is a local socket inside the game process. Tools, tests and coding agents use it to drive a running
+The control bridge is a local socket the builder listens on and the game serves. Tools, tests and coding agents use it to drive a running
 game and read its state: presses timed in frames, screenshots, the Insert menu's settings, the game's debug teleport, save
 listings, game snapshots and, with a second opt-in, guest memory. Every reply carries the frame it was made at (except
 the `busy` sent to a client over the limit).
@@ -9,15 +9,17 @@ the `busy` sent to a client over the limit).
 
 | Tool | What it is |
 |---|---|
-| [`host/control.c`](../../../host/control.c) | The bridge, in the game. Its hooks live in `host/nn_hid.c` (controller read), `gpu/vk/vk_replay.cpp` (shots), `gpu/vk/vk_menu.cpp` (settings), `host/hos_main.c` (start), `game/crates/longshot-game/src/control.rs` (map, teleport, age), `game/crates/game-core/src/state_tap.rs` (game snapshots and flags), `host/hos_mem.c` (guest memory bounds), `host/nn_fs.c` (save folder), `host/hos_relaunch.c` (relaunch), `host/posix/display_sdl.c` (key, pointer) and `host/rx_backend.c` (renderer) |
-| [`scripts/longshot_ctl.py`](../../../scripts/longshot_ctl.py) | The command line: starts a game with the bridge on, sends commands, manages run folders |
-| [`scripts/longshot_bridge.py`](../../../scripts/longshot_bridge.py) | The client library the command line, the tours and the tests import: the connection, run folders and their supervisor. Standard library only |
+| [`host/control.c`](../../../host/control.c) | The bridge, in the game. Its hooks live in `host/nn_hid.c` (controller read), `gpu/vk/vk_replay.cpp` (shots), `gpu/vk/vk_menu.cpp` (settings), `host/hos_main.c` (start), `game/crates/longshot-game/src/control.rs` (map, teleport, age), `game/crates/game-core/src/state_tap.rs` (game snapshots and flags), `host/hos_mem.c` (guest memory bounds), `host/nn_fs.c` (save folder), `host/hos_close.c` (quit and relaunch), `host/posix/display_sdl.c` (key, pointer) and `host/rx_backend.c` (renderer) |
+| `Longshot.exe mod <command>` (`longshot-builder mod`, [`game/crates/modtool/src/cmd/live.rs`](../../../game/crates/modtool/src/cmd/live.rs) over its `bridge.rs`) | The command line: every command below, the one list of them ([the client](#the-client)) |
+| [`scripts/longshot_ctl.py`](../../../scripts/longshot_ctl.py) | The run harness: starts a game with the bridge on in a run folder and manages run folders; hands every bridge command to the builder's `mod` |
+| [`scripts/longshot_bridge.py`](../../../scripts/longshot_bridge.py) | The protocol's raw client for Python tools (`Bridge`: a connection, requests by the bridge's own command names, a staged shot taken), and the runs (`start_session`, `Session`, their supervisor). Standard library only |
 | [`scripts/memtour.py`](../../../scripts/memtour.py) | A memory tour built on the client (Linux): loads a save, teleports through areas and samples RAM, swap and the renderer's `vk: budget:` line |
 | [`scripts/pipeline_tour.py`](../../../scripts/pipeline_tour.py) | The pipeline tour, another client (its parts in `scripts/tours/`); see [pipeline states](pipeline-states.md#the-pipeline-tour) |
-| `tests/test_control.py`, `tests/control_test.c` | The bridge built with a fake game, driven over the real socket or pipe |
-| `tests/test_longshot_ctl.py` | The command line and the client library against a fake bridge, including run folders, readiness and stopping |
+| `tests/test_control.py`, `tests/control_test.c` | The bridge built with a fake game, driven over sockets (Linux) or pipe instances (Windows) handed to it as the builder hands them |
+| `builder/crates/build-core/src/control.rs` (its tests) | The builder's endpoint: the socket's mode and folder, the pipe's name and DACL, `HOS_CONTROL_PEER_SID`'s check |
+| `game/crates/modtool/src/cmd/live.rs` (its tests) | The command line against a fake bridge: each command's request, its printing, a staged shot, and the docs' lists held to its own |
+| `tests/test_longshot_ctl.py` | The run harness and the client library against a fake game, including run folders, readiness and stopping, and the commands handed to a stand-in builder |
 | `game/crates/game-core/src/state_tap.rs` (its tests) | Snapshots, flag watches and changes against fake guest memory |
-| `tests/test_control_pipe_security.py` | The Windows pipe's DACL in the source, and a Windows compile of the bridge when a compiler is present |
 
 ## Turning it on
 
@@ -25,44 +27,42 @@ the `busy` sent to a client over the limit).
 |---|---|
 | `HOS_CONTROL` | The socket path (Linux) or pipe name (Windows: `\\.\pipe\<name>`; a bare name gets the prefix). Off when unset |
 | `HOS_CONTROL_MEM` | Guest memory access: `ro` (aliases `r`, `read`) or `rw` (alias `readwrite`), any case. Unset or any other value: off |
-| `HOS_CONTROL_PEER_SID` | Windows only: one more user account allowed into the pipe. Environment only, never from `longshot_env.txt` |
+| `HOS_CONTROL_PEER_SID` | Windows only: one more user account allowed into the builder's pipe. Environment only, never from `longshot_env.txt` |
 
 ```sh
-HOS_CONTROL=$XDG_RUNTIME_DIR/longshot/control.sock ./Longshot
+HOS_CONTROL=$XDG_RUNTIME_DIR/longshot/control.sock longshot-builder game <game folder>
 ```
 
-Under `longshot-builder` (every player's start, and `longshot-builder game`), the **builder** listens at `HOS_CONTROL`
-(`build_core::control`) and hands each client's connection to the game over the game's channel (Linux the socket
-beside a `control_client` event, Windows the pipe instance's handle duplicated into the game); the game is told
-`LONGSHOT_CONTROL_BY_BUILDER=1` at every start through the builder and never listens itself, so a confined game needs
-no socket or pipe of its own. The builder takes `HOS_CONTROL` as the game would (its environment, else its file of
-switches: `HOS_ENV_FILE`'s or `longshot_env.txt`, `build_core::control::path_for`), and its stderr says `control: the
-builder listens at <path> for the game`. The builder then sets `HOS_CONTROL` in the game's environment; the game takes it from no
-`longshot_env.txt` itself, and the sandbox gives the game no right at the socket's folder. `longshot-builder game` (the tools' start) does the same. A game started
-without a builder listens itself, as below.
+The **builder** listens at `HOS_CONTROL` (`build_core::control`; every player's start, and `longshot-builder game`, the
+tools' start) and hands each client's connection to the game over the game's channel (Linux the socket beside a
+`control_client` event, Windows the pipe instance's handle duplicated into the game). The game never listens, so a
+confined game needs no socket or pipe of its own and the sandbox gives it no right at the socket's folder. The builder
+takes `HOS_CONTROL` from the game's environment as it finishes it (the real environment, else the file of switches:
+`HOS_ENV_FILE`'s, or a bare name from `longshot_env.txt`, `build_core::game_env`; `build_core::control::path_for`),
+its stderr says `control: the builder listens at <path> for the game`, and it sets `HOS_CONTROL` in the game's
+environment, the whole path; the game reads no file of switches.
 
-The log says `control: listening on <path> (...)` once it serves, or `control: off (...)` and why it could not. The
-easiest way to get a correctly set-up socket is `longshot_ctl.py launch` ([below](#the-client)).
+The game's log says `control: on at <path> (...)` once it serves the clients handed to it, or `control: off (...)` and
+why it could not; the builder's stderr says why its endpoint could not be made. The easiest way to get a correctly
+set-up socket is `longshot_ctl.py launch` ([below](#the-client)).
 
 See [switches](switches.md) for how switches are set.
 
 ## Security
 
-- **Local and this user only.** A Unix socket on Linux, a named pipe on Windows, never TCP. The socket is mode 0600 and
-  clients of another user are refused (`SO_PEERCRED`). The pipe refuses remote clients (`PIPE_REJECT_REMOTE_CLIENTS`),
-  claims its name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`), and has a protected DACL for the current user, plus:
-  - the game's AppContainer SID, when the game itself listens in one (each new pipe instance is checked with the game's
-    token); the builder's pipe needs none, its owner being you;
-  - `HOS_CONTROL_PEER_SID`'s account, read and write. It must be a real user's SID (`S-1-5-21-…` with a RID of 1000 or
-    more, resolvable on this PC, not a group or well-known SID; the builder's pipe checks the form and the RID, not
-    the account's lookup). A refused value is logged
-    (`control: HOS_CONTROL_PEER_SID refused: ...`) and the pipe stays yours alone. Write access lets that account
-    create pipe instances too, so set it only to an account at least as trusted as the game's.
+- **Local and this user only.** The builder's endpoint: a Unix socket on Linux, a named pipe on Windows, never TCP. The
+  socket is mode 0600 and clients of another user are refused (`SO_PEERCRED`). The pipe refuses remote clients
+  (`PIPE_REJECT_REMOTE_CLIENTS`), claims its name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`), and has a protected DACL for
+  its owner (you), plus `HOS_CONTROL_PEER_SID`'s account, read and write. That must be one user's SID as Windows writes
+  it (`S-1-5-21-` and four numbers, the last, the RID, 1000 or more: never a group or a well-known SID). A refused value
+  is logged (`control: HOS_CONTROL_PEER_SID refused: ...`) and the pipe stays yours alone. Write access lets that
+  account create pipe instances too, so set it only to an account at least as trusted as the game's.
 - **A private folder.** On Linux the socket's folder must be owned by you and not group- or world-writable (so not a
-  shared `/tmp`); otherwise the bridge stays off and logs why. A non-socket file at the path is never replaced, nor is a
+  shared `/tmp`); otherwise the bridge stays off and the builder says why. A non-socket file at the path is never replaced, nor is a
   socket a live game answers on; a stale socket is removed.
 - **What a client can do:** anything the player can do with a controller and the Insert menu's settings, plus the
-  teleport and age switch, writing a PNG anywhere you can write, listing the save folder, reading every GameDataMgr
+  teleport and age switch, a screenshot written as a PNG (where the game may write: a confined game its user folder's
+  `temp/`, which the tools then move; see [shot](#shot)), listing the save folder, reading every GameDataMgr
   flag through `subscribe` (no `HOS_CONTROL_MEM` needed), and quitting or relaunching the game.
 - **Guest memory is a second opt-in** (`HOS_CONTROL_MEM`). `ro` exposes all game and runtime memory; `rw` can corrupt
   or crash the game, and the corruption can be saved. Use a throwaway save. Any same-user process could already reach
@@ -181,9 +181,9 @@ listed.
 | `mem_read_many` | `ranges` (list of `{addr, size}`), `format`, `timeout` (10) | `format`, `ranges` (each `addr`, `size`, `data`); a single range replies like `mem_read` |
 | `mem_write` | `addr`, `hex` or `base64`, `timeout` (10) | `wrote`, `addr` |
 
-A shot to a `path`: the client library (`longshot_bridge.py`) asks the game to write it into the control socket's own
-folder, the one folder a confined game may write besides its own ([sandbox](sandbox.md)), under a name of the client's,
-then moves it to the path, reading it through no link; its reply's `path` is the asked one, `game_path` where the game
+A shot to a `path`: the clients (`Longshot.exe mod shot`, `longshot_bridge.py`) ask the game to stage it under a name of
+the client's in its user folder's `temp/`, the folder a confined game may write ([sandbox](sandbox.md)), then move it to
+the path, reading it through no link ([shot](#shot)); the reply's `path` is the asked one, `game_path` where the game
 wrote it. A client of its own that asks the game for a path elsewhere gets a shot the sandbox refuses.
 
 `symbols` and any other `mem_*` name reply `unavailable`.
@@ -267,9 +267,9 @@ written under another name and renamed, so the reply's path is complete.
 - No `path`: `shots/shot_<n>_f<frame>.png` in the socket's folder (made 0700).
 - A relative `path` is taken from the socket's folder; on Windows from `%TEMP%\longshot-control-<pipe name>\`.
 - `stage` (`shot-<32 lowercase hex>.png`, instead of `path`): the game writes the shot under that name in its user
-  folder's `temp/` and answers with its whole path. `longshot_bridge.py` stages every shot this way on Linux (a confined
-  game writes nothing beside the socket), refuses an answer that is not that name in a `temp/` folder, and moves the
-  file to the path asked, or `shots/` beside the socket.
+  folder's `temp/` and answers with its whole path. `Longshot.exe mod shot` and `longshot_bridge.py` stage every shot
+  this way on Linux (a confined game writes nothing beside the socket), refuse an answer that is not that name in a
+  `temp/` folder, and move the file to the path asked, or `shots/` beside the socket.
 
 ### option_get and option_set
 
@@ -331,6 +331,11 @@ Events carry `sub`, the subscribe request's `id`:
 < {"event":"game","sub":11,"frame":6002,"game":{...,"flags":{"PlayerStatus.Life":12},"changed":{}}}
 ```
 
+A `log` event's line is the game's line as it wrote it, raw: the home folder and the user's name are not taken out.
+The game logs raw and the builder redacts each line as it copies the game's output into the log file
+(`build_core::game_log`); the bridge's connection is handed to the game and its events do not pass through the
+builder. A client that keeps or shares the lines redacts them itself.
+
 About `game` events:
 
 - The first sample comes at the next Link update, then no sooner than `every` presents after the last. `game.frame` dates
@@ -383,16 +388,19 @@ mounted in place. Other programs reading the save folder can observe intermediat
 - `quit` replies, closes the bridge, runs the renderer's close hooks and the shared close path (which waits up to 3 s
   for a file the game is still writing), and exits with code 0. It never restarts and does not ask the game to save: a
   save the game has not started writing is lost. Watch the process exit separately.
-- `relaunch` replies, releases the socket and restarts the game with its original command and environment, as the
-  Insert menu's Restart now does. Linux: same process (`execve`). Windows: a new process that waits for the old one.
-  The new game serves the same `HOS_CONTROL`. If restarting fails, the game stays exited.
+- `relaunch` restarts the game as the Insert menu's Restart now does. The game asks the builder that started it first
+  (the channel's `restart`, [build](build.md#building-again-for-the-game)): a refusal is the reply (`refused`) and the
+  game goes on. Taken, it replies, releases its connection and exits; the builder starts it again with the same
+  arguments, a new process, and serves the same `HOS_CONTROL` for it. The process that started the builder sees no
+  change. `longshot_ctl.py relaunch` refuses a run whose game starts itself (an older build's `longshot` run with no
+  builder's `game`): it would come back as a process the run does not watch.
 
 ### mods
 
 The mods' commands are the game's (`game_control_mods`, `game/crates/longshot-game/src/control_mods.rs`); the bridge
 passes the request on from its own thread and replies with the game's answer's fields, or with a refusal
 (`{"code", "why"}`) as its error of that code. `Longshot.exe mod status`, `log`, `reload`, `restart`, `eval` and
-`test --live` use them.
+`test --live` use them ([the client](#the-client)).
 
 | `cmd` | Arguments | Reply fields |
 |---|---|---|
@@ -477,10 +485,57 @@ For Link's position, life, rupees and flags, use `status` and `subscribe` instea
 
 ## The client
 
-`longshot_ctl.py` maps each command to a subcommand. `--sock` names the socket (default `$HOS_CONTROL`; with `launch`,
-the socket to start the game on), `--run DIR`
-attaches to a run folder instead, and `--json` prints raw replies. Exit status: 0 done, 1 an error reply, 2 no game or
-bad usage, 3 a timeout. `python -I scripts/longshot_ctl.py --help` lists everything.
+The bridge's command line is the builder's: `Longshot.exe mod <command>` (`longshot-builder mod <command>` in a
+checkout), one command for each request above. The list below is the one it has (`mod help`; a test holds this page and
+[the modders' tools page](../../modding/tools.md#the-running-game) to it). `--socket ADDR` names the bridge (default
+`HOS_CONTROL`), `--output json` prints one document whose `result` is the reply. Exit status 0, 1 (an error reply), 2
+(usage).
+
+<!-- the running game's commands -->
+```text
+Longshot.exe mod status
+Longshot.exe mod log [id] [--lines N] [--follow]
+Longshot.exe mod reload [id]
+Longshot.exe mod restart [id] [--timeout S]
+Longshot.exe mod relaunch [--timeout S]
+Longshot.exe mod eval <code> | -f FILE [--id ID] [--timeout S]
+Longshot.exe mod shot [PATH] [--after FRAME] [--timeout S]
+Longshot.exe mod press <BUTTONS> [--frames N] [--at N] [--exclusive | --no-exclusive] [--no-wait] [--timeout S]
+Longshot.exe mod stick <L|R> <X> <Y> [the same options]
+Longshot.exe mod sequence <SCRIPT|FILE> [--units frames|hos] [the same options]
+Longshot.exe mod release [--all]
+Longshot.exe mod wait <EVENT> [--frames N] [--frame N] [--state S] [--map NAME] [--timeout S]
+Longshot.exe mod teleport [INDEX|MAP] [--arrive S] [--no-wait] [--timeout S]
+Longshot.exe mod age [child|adult] [--arrive S] [--no-wait] [--timeout S]
+Longshot.exe mod option get [NAME] | option set NAME VALUE
+Longshot.exe mod saves
+Longshot.exe mod slots [--thumbs DIR]
+Longshot.exe mod watch [--events LIST] [--every N] [--log TEXT] [--flags LIST] [--changes] [--count N]
+Longshot.exe mod mem read ADDR SIZE [--format hex|base64|u8|u16|u32|u64|f32] | mem write ADDR HEX
+Longshot.exe mod quit
+Longshot.exe mod raw <JSON> [--timeout S]
+```
+
+What each does is [the tools page's](../../modding/tools.md#the-running-game). A few points for tools:
+
+- `sequence` sends `HOS_INPUT_SCRIPT`'s text as it is (`units: "hos"` with `--units hos`): the bridge converts seconds
+  and milliseconds to frames itself.
+- `shot` on Linux asks the game to stage the picture under a name of the client's (`stage`, `shot-<32 hex>.png`) in
+  its user folder's `temp/`, the folder a confined game may write, takes only a plain file of that name there (no
+  link, at most 256 MiB) and moves it to `PATH` or to `shots/` beside the socket. On Windows the game writes `PATH`.
+- `relaunch` asks for the builder's restart, then waits until a `status` answers from the game started again (its
+  `uptime` shorter than the wait).
+- `watch` prints events as they come; with `--output json`, one JSON line each, and no document after them but a
+  failure's.
+
+**Run harness.** `scripts/longshot_ctl.py` starts games in run folders ([launching](#launching), [runs](#runs)) and
+hands every other command to the builder as it is (`longshot_ctl.py [--sock S | --run DIR] [--json] <command> ...`
+runs `longshot-builder mod --output json <command> ... --socket S`). The builder is the run's (`--run DIR`: the one
+that started its game, its manifest's `builder`), else `LONGSHOT_BUILD`'s, else `longshot-builder` on `PATH`; with a bare
+`--sock` (or `HOS_CONTROL`), on Linux the builder listening at that socket (its process's program, a builder's name
+alone), else `LONGSHOT_BUILD`'s or `PATH`'s. It prints the builder's lines, with `--json` the reply alone; its exit status is 0, 1 (an error reply), 2 (no
+game, bad usage) or 3 (a timeout). In a run (`--run DIR`), a shot without a path goes to the run's `shots/` and is
+recorded in its manifest, and a test run's inputs are exclusive unless told.
 
 ```sh
 CTL="python -I scripts/longshot_ctl.py"
@@ -490,34 +545,12 @@ until [ "$($CTL --json status | jq -r .state)" = play ]; do
     $CTL press A --frames 8; $CTL wait present --frames 60
 done
 $CTL stick L 0 1 --frames 90 --exclusive
-$CTL sequence '0:A/8,60:A/8'
-$CTL sequence '0:LUP/2000,2:A' --hos            # seconds and milliseconds, as HOS_INPUT_LIVE takes them
+$CTL sequence '0:LUP/2000,2:A' --units hos     # seconds and milliseconds, as HOS_INPUT_SCRIPT takes them
 $CTL shot out.png
-$CTL option set text_speed 3
 $CTL teleport 1 --arrive 30                     # no argument lists the destinations
-$CTL age adult --arrive 30
-$CTL watch --events game --every 6 --flags PlayerStatus.Life,0x31ab5580 --changes
 $CTL raw '{"cmd": "wait", "event": "frame", "frame": 9000}'
-$CTL mem read 0x1000000000 16 --format u32      # needs HOS_CONTROL_MEM=ro or rw
-$CTL relaunch --timeout 120
 $CTL quit
 ```
-
-| Subcommand | Notes |
-|---|---|
-| `status` | |
-| `press`, `stick` | `--frames` (8), `--at`, `--[no-]exclusive`, `--no-wait`, `--timeout` |
-| `sequence SCRIPT` | `<at>:<names>[/<held>],...` in frames (8 held by default). `--hos` takes seconds and milliseconds (200 ms default) and converts them to frames at 60 a second, nearest frame with halves up, at least one frame |
-| `release [--all]` | This client's inputs and those of clients gone; `--all`, everyone's |
-| `shot [PATH] [--after F]` | Prints the path |
-| `wait EVENT` | `--frames`, `--frame`, `--state`, `--map`, `--timeout` (60) |
-| `option get [NAME]`, `option set NAME VALUE` | `VALUE` is a number, or `on`, `off`, `true`, `false` |
-| `teleport [INDEX\|MAP]`, `age [child\|adult]` | `--timeout` (10), `--no-wait`, `--arrive SECS` (then waits for `map`, or `loading_end` for `age`) |
-| `watch` | `--events`, `--every`, `--log TEXT`, `--count N`, `--flags`, `--changes` |
-| `mem read ADDR SIZE`, `mem write ADDR HEX` | `--format hex\|base64\|u8\|u16\|u32\|u64\|f32` for reads |
-| `saves`, `slots [--thumbs DIR]` | `slots` prints one line a slot (`*` newest); `--thumbs` writes `slot_NN.jpg` pictures. `saves --repo [DIR]` lists the repository's saves without a game |
-| `relaunch [--timeout 120]` | Waits until a `status` answers from the new process (its `uptime` shorter than the wait), then prints `relaunched: ...`; exit 3 if it does not come back |
-| `quit`, `raw JSON` | |
 
 ### Launching
 
@@ -581,14 +614,14 @@ $CTL --run work/my-run stop --timeout 10
 | `stop` | Asks the owner to send `quit` and waits for the game and supervisor. On timeout exits 3 with the game still running; `--terminate` lets the owner terminate, then kill, it |
 | `finish` | Marks a run finished whose game and owner are both gone (exit code unknown) |
 
-`--run DIR` checks the game's pid and start time before connecting, and never signals a pid read from disk. Shots
-taken through a run without a path go to its `shots/`. After `relaunch`, the run follows the game (on Windows, the new
-process) so `show`, `stop`, `log` and later requests keep working.
+`--run DIR` checks the game's pid and start time before a command, and never signals a pid read from disk. Shots
+taken through a run without a path go to its `shots/`. After `relaunch`, the run's process is the same (the builder,
+which started the game again), so `show`, `stop`, `log` and later requests keep working.
 
 `manifest.json` (schema version 1) is replaced atomically under `manifest.lock`; readers reject other versions. It
 records the run, game, executable, command, explicit environment changes, profile, user and save source, socket, pid
 and start identity, owner, times, `state` (`queued`, `starting`, `running`, `stopping`, `finished`, `failed`), readiness,
-exit code and stop method, acknowledged shots in `artifacts`, and the last `relaunch` ticket. `save_drain` is never
+exit code and stop method, and acknowledged shots in `artifacts`. `save_drain` is never
 `clean`: `quit` has no save barrier, so a copied save is not a verified checkpoint.
 
 A run folder is not a sandbox: do not load manifests, wrapper commands or executable paths from an untrusted caller.
@@ -598,8 +631,9 @@ A run folder is not a sandbox: do not load manifests, wrapper commands or execut
 Import `scripts/longshot_bridge.py`: `start_session(...)`, `list_runs(root)`, `Session.attach(folder)`, `Session.info()`,
 `Session.request(cmd, timeout=None, **args)`, `Session.log(...)`, `Session.expect_log(...)`,
 `Session.stop(timeout=10, terminate=False)`, `Session.finish()`, and `Session.connect()` for a separate `Bridge`
-connection (keep subscriptions on their own connection). Errors raise `Failed` with `code` 1 (an error reply),
-2 (usage, files) or 3 (timeout).
+connection (keep subscriptions on their own connection). `Bridge.request(cmd, **args)` sends the bridge's own command
+and fields as they are (`None` ones left out); the one thing it does for a command is take a staged shot, as the
+builder's `shot` does. Errors raise `Failed` with `code` 1 (an error reply), 2 (usage, files) or 3 (timeout).
 
 ## Known limits
 

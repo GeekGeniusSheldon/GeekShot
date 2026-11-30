@@ -8,11 +8,10 @@ The folders are read from host/nn_fs.c's and host/input_movie.c's sources, so a 
 here until the sandbox has it: each "%s\\<folder>..." or "%s/<folder>..." path made from hos_user_dir, and each folder
 user_mount mounts by name. Then:
 
-- Linux (the builder's rules, builder/crates/build-core/src/sandbox_linux.rs): USER_SUBDIRS, which rules() grants RW and
-  gather() makes first, names each of them;
-- Windows (the builder's plan, builder/crates/build-core/src/sandbox_windows/plan.rs): USER_SUBDIRS, which plan() grants
-  Access::Write and makes first, names each of them;
-- docs/dev/reference/sandbox.md's tables name each of them, for both systems.
+- both systems (the builder's roots): build_core::files_rules USER_SUBDIRS names each of them, and both sandboxes serve
+  each written (Linux: sandbox_linux.rs served_roots, gather() makes them first; Windows: sandbox_windows/plan.rs plan(),
+  made first);
+- docs/dev/reference/sandbox.md's roots' table (one for both systems, "Files") names each of them.
 
     python -I -B tests/test_sandbox_save_folders.py
 """
@@ -24,7 +23,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 USER = "/home/p/.local/share/longshot"
-LINUX_RULES = "builder/crates/build-core/src/sandbox_linux.rs"   # (the builder's Linux rules; its Rust tests run them)
+RULES = "builder/crates/build-core/src/files_rules.rs"   # (the roots' one list, both systems')
+LINUX_RULES = "builder/crates/build-core/src/sandbox_linux.rs"   # (the builder's Linux roots; its Rust tests run them)
 WIN_PLAN = "builder/crates/build-core/src/sandbox_windows/plan.rs"   # (the builder's Windows plan)
 
 def check(cond, why):
@@ -45,8 +45,8 @@ def save_dir_rules():
     check('saves.join("modstore")' in runtime, "longshot-game's runtime no longer keeps the mods' per-save data in the profile's saves/modstore/")
     want = SAVES | {"modstore"}
     linux = (ROOT / LINUX_RULES).read_text(encoding="utf-8")
-    granted = set(re.findall(r'r\.add_in\(Some\(s\), b"([^"]+)", RW,', linux))
-    check(granted == want, "Linux: the profile saves' rules (%s) grant %s, the game writes %s" % (LINUX_RULES, sorted(granted), sorted(want)))
+    granted = set(re.findall(r'root\(Some\(&s\.join\("([^"]+)"\)\), Access::Write,', linux))
+    check(granted == want, "Linux: the profile saves' roots (%s) are %s, the game writes %s" % (LINUX_RULES, sorted(granted), sorted(want)))
     win = (ROOT / WIN_PLAN).read_text(encoding="utf-8")
     # (a call rustfmt wraps over several lines counts too)
     granted = set(re.findall(r'p\.add_in\(\s*i,\s*saves\.as_deref\(\),\s*"([^"]+)",\s*Access::Write,\s*true,', win))
@@ -72,35 +72,48 @@ def nn_fs_folders():
     return sorted(found | recorded)
 
 
-def linux(folders):
-    src = (ROOT / LINUX_RULES).read_text(encoding="utf-8")
-    m = re.search(r'pub const USER_SUBDIRS: \[&str; \d+\] = \[([^\]]*)\]', src)
-    check(m, "%s has no USER_SUBDIRS" % LINUX_RULES)
-    listed = set(re.findall(r'"([^"]+)"', m.group(1)))
-    check(re.search(r'for sub in USER_SUBDIRS \{\s*r\.add_in\(Some\(u\), sub\.as_bytes\(\), RW,', src),
-          "%s: rules() no longer grants each of USER_SUBDIRS RW" % LINUX_RULES)
-    missing = [f for f in folders if f not in listed]
-    check(not missing, "Linux: USER_SUBDIRS (%s) lacks %s, which host/nn_fs.c writes in the user folder" %
-          (LINUX_RULES, ", ".join(f + "/" for f in missing)))
-
-
-def windows(folders):
-    src = (ROOT / WIN_PLAN).read_text(encoding="utf-8")
+def roots(folders):
+    """One list of the user folder's written roots for both systems (build_core::files_rules USER_SUBDIRS), each served
+    written by both sandboxes"""
+    src = (ROOT / RULES).read_text(encoding="utf-8")
     m = re.search(r'pub const USER_SUBDIRS: \[&str; \d+\] =\s*\[([^\]]*)\]', src)
-    check(m, "%s has no USER_SUBDIRS" % WIN_PLAN)
+    check(m, "%s has no USER_SUBDIRS" % RULES)
     listed = set(re.findall(r'"([^"]+)"', m.group(1)))
-    check(re.search(r'for sub in USER_SUBDIRS \{\s*p\.add_in\(i, user\.as_deref\(\), sub, Access::Write, true,', src),
-          "%s: plan() no longer grants each of USER_SUBDIRS Access::Write, made first" % WIN_PLAN)
     missing = [f for f in folders if f not in listed]
-    check(not missing, "Windows: USER_SUBDIRS (%s) lacks %s, which host/nn_fs.c writes in the user "
-          "folder" % (WIN_PLAN, ", ".join(f + "\\" for f in missing)))
+    check(not missing, "USER_SUBDIRS (%s) lacks %s, which host/nn_fs.c writes in the user folder" %
+          (RULES, ", ".join(f + "/" for f in missing)))
+    linux = (ROOT / LINUX_RULES).read_text(encoding="utf-8")
+    check("pub use crate::files_rules::{GAME_SUBDIRS, USER_SUBDIRS};" in linux and
+          re.search(r'for sub in USER_SUBDIRS \{\s*root\(Some\(&u\.join\(sub\)\), Access::Write,', linux),
+          "%s: served_roots() no longer serves each of USER_SUBDIRS written" % LINUX_RULES)
+    win = (ROOT / WIN_PLAN).read_text(encoding="utf-8")
+    check("pub use crate::files_rules::{GAME_SUBDIRS, USER_SUBDIRS};" in win and
+          re.search(r'for sub in USER_SUBDIRS \{\s*p\.add_in\(i, user\.as_deref\(\), sub, Access::Write, true,', win),
+          "%s: plan() no longer serves each of USER_SUBDIRS written, made first" % WIN_PLAN)
 
 
 def docs(folders):
     text = (ROOT / "docs/dev/reference/sandbox.md").read_text(encoding="utf-8")
-    for slash in ("/", "\\"):
-        missing = [f for f in folders if "`%s%s`" % (f, slash) not in text]
-        check(not missing, "docs/dev/reference/sandbox.md does not list the user folder's %s" % ", ".join(f + slash for f in missing))
+    m = re.search(r"\n### Files\n(.*?)\n#", text, re.S)
+    check(m, "docs/dev/reference/sandbox.md has no Files section (the roots' one table for both systems)")
+    row = next((line for line in m.group(1).splitlines() if "USER_SUBDIRS" in line and line.startswith("|")), "")
+    missing = [f for f in folders if "`%s/`" % f not in row]
+    check(not missing, "docs/dev/reference/sandbox.md's roots' table does not list the user folder's %s" %
+          ", ".join(f + "/" for f in missing))
+
+
+def shared_lists():
+    """The diagnostic switches' folders, the builder's shader caches and the user folder's single files: one list in
+    files_rules for both systems, each read by both (Linux's gather, Windows' gather and plan)"""
+    linux = (ROOT / LINUX_RULES).read_text(encoding="utf-8")
+    win = (ROOT / WIN_PLAN).read_text(encoding="utf-8") + (ROOT / WIN_PLAN).with_name("gather.rs").read_text(encoding="utf-8")
+    rules = (ROOT / RULES).read_text(encoding="utf-8")
+    for name in ("SWITCH_DIRS", "SWITCH_FILES", "SHADER_CACHE", "USER_FILES"):
+        check(re.search(r"pub const %s\b" % name, rules), "%s has no %s" % (RULES, name))
+        for system, src in (("Linux", linux), ("Windows", win)):
+            check("files_rules::%s" % name in src, "%s does not take files_rules::%s: the systems' lists drift" % (system, name))
+    check('"language.txt"' not in rules.split("pub const USER_FILES")[1].split(";")[0],
+          "USER_FILES names language.txt: the game writes none")
 
 
 def main():
@@ -108,11 +121,11 @@ def main():
     parser.parse_args()
     folders = nn_fs_folders()
     save_dir_rules()
-    linux(folders)
-    windows(folders)
+    roots(folders)
     docs(folders)
+    shared_lists()
     print("PASS: the sandbox grants the user folder's %s, every folder host/nn_fs.c and host/input_movie.c write there, on "
-          "Linux and Windows, and the docs list them" % ", ".join(f + "/" for f in folders))
+          "Linux and Windows (one list of roots), and the docs list them" % ", ".join(f + "/" for f in folders))
 
 
 if __name__ == "__main__":

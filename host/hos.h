@@ -184,8 +184,8 @@ int hos_ab_frame(int64_t from_ns, int64_t to_ns);
 void hos_ab_start(void);     /* (hos_main.c, before the game's threads) */
 void hos_ab_present(void);   /* (rx_nvn_present: the host's per-side sums) */
 void hos_ab_end(void);       /* (hos_close_finish: their line in the log) */
-/* (longshot) the profiling mode (host/profiling.c, HOS_PROFILE=1): its folder (NULL: off), its switches set (after
-   longshot_env.txt), its threads started (hos_prof_start), a timed event into its events.txt, and a sampler's line written
+/* (longshot) the profiling mode (host/profiling.c, HOS_PROFILE=1): its folder (NULL: off), its switches set (over
+   none the environment set), its threads started (hos_prof_start), a timed event into its events.txt, and a sampler's line written
    (packed with HOS_SAMPLE_PACKED) */
 const char *hos_profiling_dir(void);
 void hos_profiling_env(void);

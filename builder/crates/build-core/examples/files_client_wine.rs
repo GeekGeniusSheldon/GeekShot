@@ -40,7 +40,7 @@ pub unsafe extern "C" fn files_test_raw(
 ) -> i32 {
     // SAFETY: the caller's contract.
     let (p, o) = unsafe { (core::slice::from_raw_parts(payload, n), core::slice::from_raw_parts_mut(out, cap)) };
-    let (r, got) = files::ask(|b| b.get_mut(..n).map(|to| to.copy_from_slice(p)).map(|()| n), o);
+    let (r, got, _) = files::ask(|b| b.get_mut(..n).map(|to| to.copy_from_slice(p)).map(|()| n), o);
     // SAFETY: the caller's contract.
     unsafe { *out_n = got };
     r

@@ -1,17 +1,16 @@
 //! What the plan is made from, found on the PC for a game started as a command ([`plan_for`]), and the files and
 //! folders the game would make at its start made first (the plan's grants name them). Ported from host/sandbox_windows.c's
 //! plan-only run (the plan-only run that was and the game's start before it: host/hos_main.c `user_dir_early`,
-//! `load_longshot_env`, host/options_path.c `hos_options_choose`, host/nn_fs.c `hos_save_dir_choose`), which the
-//! builder no longer runs: the builder works the plan out itself, as the game would have, from the game's command, its
-//! environment and its file of switches.
+//! host/options_path.c `hos_options_choose`, host/nn_fs.c `hos_save_dir_choose`), which the builder no longer runs: the
+//! builder works the plan out itself, as the game would have, from the game's command and its environment (finished
+//! by crate::game_env: the file of switches' lines in it).
 
 use super::plan::{self, Grants, Input};
 use super::{Plan, path_norm};
-use crate::env_line::taken_from_file;
 use std::path::{Path, PathBuf};
 
-/// The game's environment as the game will have it (`load_longshot_env` done): the builder's, the command's changes,
-/// then the file of switches' lines the environment does not set. Windows' names are case-blind: kept upper-cased.
+/// The game's environment as the game will have it: the builder's, then the command's changes (crate::game_env's
+/// among them). Windows' names are case-blind: kept upper-cased.
 struct Env(std::collections::BTreeMap<String, String>);
 
 impl Env {
@@ -19,7 +18,7 @@ impl Env {
         self.0.get(&name.to_ascii_uppercase()).map(String::as_str).filter(|v| !v.is_empty())
     }
 
-    fn of(cmd: &std::process::Command, game: &Path, organized: bool) -> Self {
+    fn of(cmd: &std::process::Command) -> Self {
         let mut env: std::collections::BTreeMap<String, String> = std::env::vars_os()
             .map(|(k, v)| (k.to_string_lossy().to_ascii_uppercase(), v.to_string_lossy().into_owned()))
             .collect();
@@ -34,60 +33,7 @@ impl Env {
                 }
             }
         }
-        let mut e = Self(env);
-        e.overlay(game, organized);
-        e
-    }
-
-    /// The file of switches' lines (host/hos_main.c `load_longshot_env`): `HOS_ENV_FILE`'s (any name but the sandbox's
-    /// own), else the profile's `longshot_env.txt`, else the game folder's (`config\` organized): the game's switches
-    /// alone and no paths ([`crate::env_line::line_allowed`]). A name the environment sets is the environment's.
-    fn overlay(&mut self, game: &Path, organized: bool) {
-        let other = self.get("HOS_ENV_FILE").map(PathBuf::from);
-        let any = other.is_some();
-        let file = other.or_else(|| {
-            let in_profile = self
-                .get("LONGSHOT_PROFILE")
-                .map(|p| Path::new(p.trim_end_matches(['\\', '/'])).join("longshot_env.txt"));
-            in_profile
-                .filter(|p| p.exists())
-                .or_else(|| Some(game.join(if organized { "config\\longshot_env.txt" } else { "longshot_env.txt" })))
-        });
-        let Some(text) = file.and_then(|f| std::fs::read(f).ok()) else { return };
-        let text = String::from_utf8_lossy(&text);
-        let mut from_file: Vec<String> = Vec::new();
-        for line in text.split('\n') {
-            let s = line.strip_prefix('\u{feff}').unwrap_or(line).trim_start_matches([' ', '\t']);
-            let s = s.trim_end_matches(['\n', '\r', ' ', '\t']);
-            if s.is_empty() || s.starts_with('#') {
-                continue;
-            }
-            let Some((name, value)) = s.split_once('=') else { continue };
-            // (a note after the value: cut at a '#' that follows a space or a tab, and the spaces before it)
-            let value = match value
-                .char_indices()
-                .find(|&(i, c)| c == '#' && i > 0 && matches!(value.as_bytes()[i - 1], b' ' | b'\t'))
-            {
-                Some((i, _)) => value[..i].trim_end_matches([' ', '\t']),
-                None => value,
-            };
-            if !taken_from_file(name, value, any) {
-                continue;
-            }
-            let key = name.to_ascii_uppercase();
-            let ours = from_file.contains(&key);
-            if !ours && self.0.contains_key(&key) {
-                continue; // (the environment goes first)
-            }
-            if !ours {
-                from_file.push(key.clone());
-            }
-            if value.is_empty() {
-                self.0.remove(&key);
-            } else {
-                self.0.insert(key, value.to_owned());
-            }
-        }
+        Self(env)
     }
 }
 
@@ -144,6 +90,21 @@ fn game_of(program: &Path) -> (Option<String>, Option<String>) {
     (game.to_str().map(str::to_owned), dir.to_str().map(str::to_owned))
 }
 
+/// The program's own files: the exe and the DLLs in its folder.
+fn program_files(program: &std::ffi::OsStr, dir: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> =
+        std::path::absolute(program).ok().and_then(|p| p.to_str().map(str::to_owned)).into_iter().collect();
+    for e in dir.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if n.ends_with(".dll") && e.file_type().is_ok_and(|t| t.is_file()) {
+            out.extend(e.path().to_str().map(str::to_owned));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The game's arguments as host/sandbox_windows.c `found_of` read them: `--user`, `--romfs`, the image.
 #[derive(Default)]
 struct Args {
@@ -168,128 +129,6 @@ fn args_of(args: &[String]) -> Args {
         }
     }
     a
-}
-
-/// The user folder the game chooses itself when it is started with nothing beside its image.bin (host/hos_main.c
-/// `user_dir_early`, `saves_dir`): `None` when the game leaves the choice to later (`--user`, an image named,
-/// `--prepare-shaders`, no image.bin at the game folder's top), else `%APPDATA%\Longshot` (made), or the game folder's
-/// `user\` when that is a link, holds a save's journal not finished, or `%APPDATA%` is no whole path. An older build's
-/// `user\` the game would move into `%APPDATA%\Longshot` is kept where it is (a cut move the game left is finished or
-/// undone first, as its start would): the builder moves no saves, and the game, confined, cannot.
-fn user_early(args: &[String], game: &str, env: &Env, notes: &mut Vec<String>) -> Option<String> {
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let takes = matches!(
-            a.as_str(),
-            "--romfs"
-                | "--compile-shaders"
-                | "--prepare-journal"
-                | "--prepare-from"
-                | "--prepare-skip"
-                | "--prepare-entry-limit"
-                | "--set"
-                | "--settings"
-        );
-        if a == "--user" || a == "--prepare-shaders" {
-            return None;
-        }
-        if takes && it.len() > 0 {
-            it.next();
-            continue;
-        }
-        let settings_arg =
-            matches!(a.as_str(), "--set" | "--settings") || a.starts_with("--set=") || a.starts_with("--settings=");
-        if a != "--trace" && !settings_arg {
-            return None; // (an image named: the game's later choice)
-        }
-    }
-    if !Path::new(game).join("image.bin").exists() {
-        return None;
-    }
-    let beside = format!("{game}\\user");
-    let b = Path::new(&beside);
-    let reparse = std::fs::symlink_metadata(b).is_ok_and(|m| {
-        use std::os::windows::fs::MetadataExt;
-        m.file_attributes() & 0x400 != 0
-    });
-    if reparse || journal_pending(b) {
-        return Some(beside);
-    }
-    let Some(appdata) = env.get("APPDATA").filter(|a| a.as_bytes().get(1) == Some(&b':') || a.starts_with(r"\\"))
-    else {
-        return Some(beside);
-    };
-    let dir = format!("{appdata}\\Longshot");
-    let d = Path::new(&dir);
-    let _ = std::fs::create_dir(d);
-    if !d.exists() {
-        return Some(beside);
-    }
-    let listed = |list: &Path| -> Vec<String> {
-        std::fs::read_to_string(list)
-            .map(|t| {
-                t.lines()
-                    .map(|l| l.trim_end_matches('\r').to_owned())
-                    .filter(|l| !l.is_empty() && l != "." && l != ".." && !l.contains(['/', '\\']))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let gone = |p: &Path| {
-        if p.is_dir() && !p.is_symlink() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }
-    };
-    let clear_moving = || {
-        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().starts_with(".moving-") {
-                let _ = gone(&e.path());
-            }
-        }
-    };
-    // (a move that committed, cut before the old place's entries were all deleted: the new place is the saves' place)
-    let moved = d.join(".moved-names");
-    if moved.exists() {
-        let mut left = 0;
-        for name in listed(&moved) {
-            let old = b.join(&name);
-            let _ = gone(&old);
-            left += usize::from(old.exists() || old.is_symlink());
-        }
-        if left == 0 {
-            let _ = std::fs::remove_file(&moved);
-            let _ = std::fs::remove_dir(b);
-        }
-        clear_moving();
-        return Some(dir);
-    }
-    // (a move cut before its commit: its copies out of the new place, the old place has every entry)
-    let moving = d.join(".moving-names");
-    if moving.exists() {
-        for name in listed(&moving) {
-            if b.join(&name).exists() {
-                let _ = gone(&d.join(&name));
-            }
-        }
-        let _ = std::fs::remove_file(&moving);
-    }
-    clear_moving();
-    let entries: Vec<_> =
-        std::fs::read_dir(b).into_iter().flatten().flatten().filter(|e| e.file_name() != "save-work").collect();
-    if entries.is_empty() {
-        let _ = std::fs::remove_dir(b);
-        return Some(dir);
-    }
-    notes.push(format!(
-        "sandbox: the saves in {beside} stay there (the game's move of them to {dir} runs only unconfined, HOS_SANDBOX=0)"
-    ));
-    Some(beside)
-}
-
-/// Whether a save's journal is not finished in the user folder `beside` (host/hos_main.c `save_work_pending`).
-fn journal_pending(beside: &Path) -> bool {
-    match std::fs::read_dir(beside.join("save-work")) {
-        Ok(rd) => rd.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".journal")),
-        Err(e) => !matches!(e.kind(), std::io::ErrorKind::NotFound),
-    }
 }
 
 /// The profile's saves folder made and tried (host/save_dir.h `hos_save_dir_check_from`): `None` when there is no
@@ -375,8 +214,8 @@ fn nup_of(image: Option<&str>, game: &str, cwd: &Path) -> Option<String> {
     exists(&index).then(|| nup_named(Path::new(&index))).flatten().and_then(|n| whole(Some(&n), cwd))
 }
 
-/// The settings' own folder (host/longshot_profile.h `longshot_settings_folder_of`): the file's parent when that is
-/// named `settings`, else none (no folder of its own: nothing granted).
+/// The settings' own folder: the file's parent when that is named `settings`, else none (no folder of its own:
+/// nothing granted).
 fn settings_folder_of(file: &Path) -> Option<String> {
     let dir = file.parent()?;
     (dir.file_name()? == "settings").then(|| dir.to_str().map(str::to_owned)).flatten()
@@ -405,15 +244,18 @@ fn never_of(env: &Env) -> Vec<String> {
     .collect()
 }
 
-/// The plan for the game `cmd` starts: what it is given and how, the folders and files the game would make at its
-/// start made first. `Err` why the game cannot be confined.
-pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
+/// The plan for the game `cmd` starts, its settings file `settings` (the builder's choice, crate::channel::Start's,
+/// made ready once by crate::settings_folder; `None` none): what it is given and how, the folders and files the game
+/// would make at its start made first. `Err` why the game cannot be confined.
+pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> Result<Plan, String> {
     let builder_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cmd.get_current_dir().map_or_else(|| builder_cwd.clone(), |d| builder_cwd.join(d));
     let (game, program_dir) = game_of(Path::new(cmd.get_program()));
+    // (the program's own files: the exe and the DLLs beside it, each its own ACE (plan::Input::program_files))
+    let program_files = program_files(cmd.get_program(), program_dir.as_deref());
     let game = game.unwrap_or_else(|| ".".into());
     let organized = Path::new(&game).join("data\\image.bin").exists();
-    let env = Env::of(cmd, Path::new(&game), organized);
+    let env = Env::of(cmd);
     let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     let mut notes = Vec::new();
 
@@ -421,13 +263,12 @@ pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
     let a = args_of(&args);
     let beside = a.image.is_none()
         && (Path::new(&game).join("image.bin").exists() || Path::new(&game).join("data\\image.bin").exists());
-    let early = user_early(&args, &game, &env, &mut notes);
-    let user = match &a.user {
-        Some(u) => whole(Some(u), &cwd),
-        None if beside => early.as_deref().map_or_else(|| Some(format!("{game}\\user")), |e| whole(Some(e), &cwd)),
-        None => whole(Some("user"), &cwd),
-    };
-    let user_chosen = a.user.is_none() && beside;
+    // (the user folder: the builder's choice, crate::user_folder, an older build's user\ moved in already by the
+    // channel's start, crate::channel::Start::of, which says it in hello)
+    let get = |k: &str| env.get(k).map(std::ffi::OsString::from);
+    let os_args: Vec<std::ffi::OsString> = cmd.get_args().map(std::ffi::OsStr::to_owned).collect();
+    let user = crate::user_folder::user_of(Path::new(cmd.get_program()), &os_args, &cwd, &get, false, &mut notes)
+        .and_then(|u| u.to_str().map(str::to_owned));
     let romfs = match &a.romfs {
         Some(r) => whole(Some(r), &cwd),
         None if beside => Some(format!("{game}\\romfs")),
@@ -437,11 +278,8 @@ pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
 
     // (the files the game writes at the top of folders it may not write, made first: the settings, the profile's
     // profile.json, the items journal; and the profile's trust.json, which it reads)
-    let profile = env.get("LONGSHOT_PROFILE").map(PathBuf::from);
-    let options = crate::settings_folder::choose(profile.as_deref(), Path::new(&game), organized, &cwd);
-    crate::settings_folder::carry(&options, profile.is_some(), Path::new(&game), organized);
     // (settings.toml made empty: the game reads an empty one as none, and an older Longshot's file beside it into it)
-    prepare_file(options.to_str(), "");
+    prepare_file(settings.and_then(Path::to_str), "");
     let mods_list = profile_part(&env, "profile.json", &cwd);
     let trust = profile_part(&env, "trust.json", &cwd);
     if let Some(u) = &user {
@@ -460,7 +298,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
         );
     }
     let local = env.get("LOCALAPPDATA").map(str::to_owned);
-    let settings_dir = settings_folder_of(&options).filter(|d| is_dir(Some(d)));
+    let settings_dir = settings.and_then(settings_folder_of).filter(|d| is_dir(Some(d)));
     let mods_dir = profile_part(&env, "mods", &cwd).filter(|d| is_dir(Some(d)));
     let dev_list = env.get("LONGSHOT_DEV_MODS"); // (the development mods' folders, read: four at most)
     let dev_mods = dev_list
@@ -482,6 +320,14 @@ pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
         Some(s) => whole(Some(s), &cwd),
         None => local.as_ref().map(|l| format!("{l}\\Longshot\\shaders")),
     };
+    let shader_cache = whole(env.get(crate::files_rules::SHADER_CACHE), &cwd);
+    // (the diagnostic switches' folders, and the folders of the files they name: the plan guards them as the store)
+    let mut switch_dirs: Vec<String> =
+        crate::files_rules::SWITCH_DIRS.iter().filter_map(|v| whole(env.get(v), &cwd)).collect();
+    for v in crate::files_rules::SWITCH_FILES {
+        let parent = whole(env.get(v), &cwd).and_then(|f| Some(f.rsplit_once('\\')?.0.to_owned()));
+        switch_dirs.extend(parent.filter(|d| !switch_dirs.contains(d)));
+    }
     let nfc_dir = match env.get("LONGSHOT_NFC_DIR") {
         Some(d) => whole(Some(d), &cwd),
         None => whole(Some(&format!("{}\\Longshot\\nfc", local.as_deref().unwrap_or("."))), &cwd),
@@ -493,11 +339,10 @@ pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
         game_dir: Some(game.clone()),
         organized,
         program_dir,
+        program_files,
         user_dir: user.clone(),
         save_dir,
-        // (a profile's settings folder read alone: its file is the builder's to write, the channel's settings_write;
-        // without one the game writes the game folder's file itself)
-        settings_written: profile.is_none(),
+        // (the settings folder read alone: its file is the builder's to write, the channel's settings_write)
         settings_dir,
         mods_list: mods_list.filter(|p| exists(p)),
         mods_trust: trust.filter(|p| exists(p)),
@@ -510,14 +355,11 @@ pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
         local_appdata: local.clone(),
         nfc_dir,
         shader_store,
+        shader_cache,
+        switch_dirs,
         dlss_dirs: [ngx, dlss].into_iter().flatten().filter(|d| is_dir(Some(d))).collect(),
         never: never_of(&env),
         record_dir: record.as_ref().map(|(_, d)| d.clone()),
-        extra_read: [whole(env.get("HOS_ENV_FILE"), &cwd), whole(env.get("SDL_GAMECONTROLLERCONFIG_FILE"), &cwd)]
-            .into_iter()
-            .flatten()
-            .filter(|f| exists(f))
-            .collect(),
     };
     let (ok, mut grants) = plan::plan(&input);
     grants.recheck(&input, super::os::real_path);
@@ -527,7 +369,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command) -> Result<Plan, String> {
                 .into(),
         );
     }
-    Ok(finish(&input, &grants, user, user_chosen, record.map(|(f, _)| f), notes))
+    Ok(finish(&input, &grants, user, record.map(|(f, _)| f), notes))
 }
 
 /// The image named on the command line, made whole (the index beside it names the .nup).
@@ -536,15 +378,8 @@ fn image_arg(a: &Args, cwd: &Path) -> Option<String> {
 }
 
 /// The plan the builder acts on: the lines for the log (what was not granted), the roots made first and served, the
-/// ACLs, what the confined game must read, the .nup, the user folder it chose, TMP, the record.
-fn finish(
-    input: &Input,
-    grants: &Grants,
-    user: Option<String>,
-    user_chosen: bool,
-    record: Option<String>,
-    notes: Vec<String>,
-) -> Plan {
+/// ACLs, what the confined game must read, the .nup, TMP, the record.
+fn finish(input: &Input, grants: &Grants, user: Option<String>, record: Option<String>, notes: Vec<String>) -> Plan {
     let mut plan = Plan { said: notes, ..Plan::default() };
     for (path, why) in &grants.dropped {
         plan.said.push(format!("sandbox: not granted: {path} ({why})"));
@@ -574,7 +409,6 @@ fn finish(
     plan.grants = grants.live().filter(|g| !g.served).map(|g| (g.access, g.make, g.path.clone())).collect();
     plan.nup = clean(input.nup.clone());
     plan.needs = clean(Some(needs).filter(|n| !n.is_empty()));
-    plan.user = clean(user.clone().filter(|_| user_chosen));
     plan.temp = clean(user.map(|u| format!("{u}\\temp")));
     plan.record = clean(record);
     plan

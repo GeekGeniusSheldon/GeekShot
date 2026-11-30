@@ -79,7 +79,7 @@ static void json_string(FILE *f, const char *s) {
     fputc('"', f);
 }
 
-/* (hos_main.c, after longshot_env.txt and hos_game_layout: logs/ is made) the folder chosen and the switches set, before
+/* (hos_main.c, after hos_game_layout: logs/ is made; longshot_env.txt's lines are in the environment the builder gave) the folder chosen and the switches set, before
    anything reads them */
 void hos_profiling_env(void) {
     if (!env_on("HOS_PROFILE")) return;

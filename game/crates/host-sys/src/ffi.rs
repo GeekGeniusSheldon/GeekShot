@@ -36,18 +36,9 @@ unsafe extern "C" {
     pub fn hos_sys_alloc(size: u64, align: u64) -> u64;
     /// Frees what the host allocated and handed the game side (`hos_romfs_read`'s, `hos_zs_read_romfs`'s buffers).
     pub fn hos_free(p: *mut c_void);
-    /// Asks the builder over the channel the game claimed at its start for a build and a new start
-    /// (`restart_to_apply`, host/builder_channel.c): 1 when it answered yes, 0 with no channel, -1 otherwise.
-    pub fn bc_restart_to_apply() -> c_int;
-    /// 1 when the game holds a channel to the builder that started it (host/builder_channel.c).
-    pub fn bc_has_channel() -> c_int;
     /// The claimed channel's ends handed to their one owner (host/builder_channel.c): 1 with `rd` and `wr` set, 0 none,
     /// -1 not a usable pair.
     pub fn bc_take(rd: *mut i64, wr: *mut i64) -> c_int;
-    /// 1 when the sandbox confines this run (host/sandbox.h).
-    pub fn hos_sandbox_confined() -> c_int;
-    /// 1 when the sandbox's filter closed this run's network (host/sandbox.h): on Linux it refuses execve too.
-    pub fn hos_sandbox_network_closed() -> c_int;
 
     // ---- calling guest code (host/game_call.c) ----
     /// 1 when this build has a game function at `fn_addr`.
@@ -449,7 +440,7 @@ unsafe extern "C" {
     /// 2 PlayStation 4, 3 PlayStation 5, 4 Steam Deck, 5 keyboard.
     pub fn hos_pad_device() -> c_int;
 
-    // ---- the run's switches, the quit and background threads, and the mods' network and local IPC (`host/game_host.h`: `host/game_host.c`, `host/hos_relaunch.c`, `host/hos_thread.c`, `host/net_link.c`). ----
+    // ---- the run's switches, the quit and background threads, and the mods' network and local IPC (`host/game_host.h`: `host/game_host.c`, `host/hos_close.c`, `host/hos_thread.c`, `host/net_link.c`). ----
     /// An environment switch set for the rest of the run: the host's main thread at the start. 1 set, 0 refused.
     pub fn hos_switch_set(name: *const c_char, value: *const c_char) -> c_int;
     /// The game quits with `code`, on a thread of the host's (the close, then the exit); returns at once. Once.
@@ -471,18 +462,7 @@ unsafe extern "C" {
     /// An event's strings and bytes given back.
     pub fn hos_net_event_free(ev: *mut HosNetEvent);
 
-    // ---- the mods folder's change notices (`host/mod_watch.c`, re-exported by `game_host.h`). Paths are UTF-8, `/` or `\` between names. `mod_watch_wait` is the waiting thread's alone; the others any thread's. ----
-    /// Watches `root` and `list_file` (null: none): null only when out of memory; what cannot be watched is said by
-    /// the stats. `max_dirs`: the most folders watched one by one; `force_poll`: no notices at all.
-    pub fn mod_watch_open(root: *const c_char, list_file: *const c_char, max_dirs: c_int, force_poll: c_int) -> *mut ModWatch;
-    /// Waits up to `timeout_ms` (-1: until a notice or a wake) and hands each notice to `f` on this thread: how many.
-    pub fn mod_watch_wait(w: *mut ModWatch, timeout_ms: c_int, f: ModWatchFn, user: *mut c_void) -> c_int;
-    /// The wait that runs (or the next) returns at once.
-    pub fn mod_watch_wake(w: *mut ModWatch);
-    /// What the watch has: its notices, its folders, its memory.
-    pub fn mod_watch_stats(w: *const ModWatch, out: *mut ModWatchStats);
-    /// The watch closed and freed.
-    pub fn mod_watch_close(w: *mut ModWatch);
+    // ---- the walks hot reload makes of the mods' folders (`host/mod_watch.c`, re-exported by `game_host.h`). Paths are UTF-8, `/` or `\` between names. Any thread's. ----
     /// A folder's files as one number (each file's path, size and time of writing): not `.` names or `node_modules`;
     /// with `entry_top` not null, not `src` or `test` at the top unless it is `entry_top`. At most `limit` files.
     pub fn mod_watch_hash(dir: *const c_char, entry_top: *const c_char, limit: c_int) -> u64;

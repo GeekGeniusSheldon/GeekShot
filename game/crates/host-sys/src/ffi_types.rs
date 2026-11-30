@@ -126,39 +126,3 @@ pub struct HosNetEvent {
     /// Their length.
     pub len: usize,
 }
-
-/// `ModWatch` of `host/mod_watch.h`: the mods folder's and `profile.json`'s change notices, opaque.
-#[repr(C)]
-pub struct ModWatch {
-    _private: [u8; 0],
-}
-
-/// `MOD_WATCH_ROOT`: something under the mods folder changed; `rel` is its path under it, `/` between names.
-pub const MOD_WATCH_ROOT: c_int = 0;
-/// `MOD_WATCH_LIST`: the list file changed (made, written, moved over, deleted).
-pub const MOD_WATCH_LIST: c_int = 1;
-/// `MOD_WATCH_OVERFLOW`: notices were lost; everything is to be looked at again.
-pub const MOD_WATCH_OVERFLOW: c_int = 2;
-
-/// `ModWatchFn`: one notice, handed on the thread that waits.
-pub type ModWatchFn = unsafe extern "C" fn(user: *mut c_void, what: c_int, rel: *const c_char);
-
-/// `ModWatchStats` of `host/mod_watch.h`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ModWatchStats {
-    /// The root is watched by notices (else the caller walks it).
-    pub root_notify: c_int,
-    /// The list's folder is.
-    pub list_notify: c_int,
-    /// Folders the system watches for us.
-    pub dirs: c_int,
-    /// Times notices were lost.
-    pub overflows: c_int,
-    /// Notices read.
-    pub notices: i64,
-    /// Returns from the system's wait.
-    pub wakeups: i64,
-    /// The memory the watch holds.
-    pub bytes: usize,
-}

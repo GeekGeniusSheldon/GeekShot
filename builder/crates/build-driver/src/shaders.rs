@@ -731,51 +731,18 @@ fn scene_preparation_mode(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
         Err(_) => None,
     };
-    let custom = get("HOS_ENV_FILE").filter(|v| !v.is_empty());
-    let env_file = if let Some(path) = &custom {
-        let path = Path::new(path);
-        read(&if path.is_absolute() { path.to_path_buf() } else { folder.join(path) })?
-    } else {
-        let profile_file = match profile {
-            Some(p) => read(&p.join("longshot_env.txt"))?,
-            None => None,
-        };
-        match profile_file {
-            Some(bytes) => Some(bytes),
-            None => read(&build_core::game_layout::config(folder).join("longshot_env.txt"))?,
+    // (the switch as the preparation child gets it: the environment's, else its file of switches', as
+    // build_core::game_env gives it the child, with the profile it is given)
+    let real = |k: &str| {
+        if k == launcher_profile::SWITCH {
+            profile.map(|p| p.as_os_str().to_owned())
+        } else {
+            get(k).map(std::ffi::OsString::from)
         }
     };
-    let mut switch = get("HOS_SCENE_RGBA16F");
-    if switch.is_none()
-        && let Some(bytes) = env_file
-    {
-        // Match load_longshot_env's 511-byte fgets chunks, trimming and inline comments.
-        for line in bytes.split_inclusive(|b| *b == b'\n').flat_map(|line| line.chunks(511)) {
-            let line = String::from_utf8_lossy(line);
-            let line = line.trim_start_matches('\u{feff}').trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
-            let Some((name, value)) = line.split_once('=') else { continue };
-            if name != "HOS_SCENE_RGBA16F" {
-                continue;
-            }
-            let end = value
-                .as_bytes()
-                .windows(2)
-                .position(|p| (p[0] == b' ' || p[0] == b'\t') && p[1] == b'#')
-                .unwrap_or(value.len());
-            let value = value[..end].trim_end_matches([' ', '\t']);
-            if custom.is_none()
-                && (value.contains(['/', '\\'])
-                    || value.starts_with('~')
-                    || value == "."
-                    || value == ".."
-                    || value.as_bytes().get(1) == Some(&b':'))
-            {
-                continue;
-            }
-            // On Windows _putenv removes an empty value from the environment.
-            switch = if cfg!(windows) && value.is_empty() { None } else { Some(value.to_owned()) };
-        }
-    }
+    let switch = get("HOS_SCENE_RGBA16F").or_else(|| {
+        build_core::game_env::resolve(&real, folder, Some(folder)).get("HOS_SCENE_RGBA16F").map(str::to_owned)
+    });
     let enabled = switch.is_none_or(|v| {
         !matches!(
             v.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n')).to_ascii_lowercase().as_str(),

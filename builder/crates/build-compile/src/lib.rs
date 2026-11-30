@@ -1012,7 +1012,7 @@ fn links(
     let host_libs: Vec<String> = if linux {
         ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec()
     } else {
-        // (the last three: host/pad_switch2.c, the Switch 2 Pro Controller over USB)
+        // (setupapi: host/hos_sdl.c's pads' containers)
         [
             "-lwinhttp",
             "-luser32",
@@ -1023,6 +1023,8 @@ fn links(
             "-lgdi32",
             "-ldbghelp",
             "-lsetupapi",
+            // (build_core's Switch 2 Pro driver, in the builder's pads: the game links build_core, whose objects name
+            // WinUSB's and HID's calls)
             "-lwinusb",
             "-lhid",
         ]
@@ -1069,8 +1071,11 @@ fn links(
                 "-Wl,--gc-sections".into(),
                 "-Wl,--call-graph-profile-sort=hfsort".into(),
                 "-Wl,--export-dynamic-symbol=hos_posix_*".into(),
+                // (the file layer's client, which the renderer's own copy of host/hos_file_linux.c finds by name)
+                "-Wl,--export-dynamic-symbol=game_builder_file_fd".into(),
                 format!("@{}", rsp.display()),
             ]);
+            cmd.extend(linux_file_wraps());
             cmd.extend(rust_link.iter().cloned());
             cmd.extend(import_files.iter().cloned());
             if s.tracy {
@@ -1189,6 +1194,49 @@ fn links(
     Ok(Ok(Linked { game, game_module, renderer: module }))
 }
 
+/// The file calls the confined game's file layer wraps (host/hos_file_linux.c), at the executable's link and the
+/// renderer's (Linux): every call of these in the link (the host's C, the renderer's C++ and its static libstdc++, the
+/// game's Rust std) goes to its `__wrap_` function, which calls the real one first and asks the builder on `EACCES`.
+pub const LINUX_FILE_WRAPS: [&str; 30] = [
+    "open",
+    "open64",
+    "openat",
+    "openat64",
+    "creat",
+    "creat64",
+    "fopen",
+    "fopen64",
+    "freopen",
+    "freopen64",
+    "opendir",
+    "mkdir",
+    "mkdirat",
+    "rmdir",
+    "unlink",
+    "unlinkat",
+    "remove",
+    "rename",
+    "renameat",
+    "renameat2",
+    "truncate",
+    "truncate64",
+    "mkstemp",
+    "mkstemp64",
+    "mkostemp",
+    "mkostemp64",
+    // (_FORTIFY_SOURCE's opens: libstdc++.a's std::filesystem calls __openat_2)
+    "__open_2",
+    "__open64_2",
+    "__openat_2",
+    "__openat64_2",
+];
+
+/// [`LINUX_FILE_WRAPS`] as the link's arguments.
+#[must_use]
+pub fn linux_file_wraps() -> Vec<String> {
+    LINUX_FILE_WRAPS.iter().map(|n| format!("-Wl,--wrap={n}")).collect()
+}
+
 /// The game module's file, beside the game's executable (host/game_module.c looks there).
 pub const GAME_MODULE_SO: &str = "game.so";
 
@@ -1279,6 +1327,7 @@ fn link_renderer(
         cmd.extend(["-fuse-ld=lld".into(), "-shared".into(), "-o".into(), vdll.display().to_string()]);
         cmd.extend(tc.linker(&[format!("-Map={}.map", vdll.display())]));
         cmd.extend(["-Wl,-Bsymbolic", "-Wl,--gc-sections", "-static-libstdc++", "-static-libgcc"].map(String::from));
+        cmd.extend(linux_file_wraps());
         cmd.push(format!("@{}", vrsp.display()));
         if let Some(sdk) = &p.ngx {
             cmd.push(packages::ngx_library(sdk, true).display().to_string());

@@ -46,8 +46,8 @@ def main():
     main_c = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
     if not main_c.index("if (!reserve_guest()) {") < main_c.index("hos_crash_test_arm();"):
         problems.append("host/hos_main.c: HOS_CRASH_TEST is armed before the crash handlers are set up (reserve_guest)")
-    if "hos_crash_record_start(" not in (ROOT / "host/mkw_glue.c").read_text(encoding="utf-8"):
-        problems.append("host/mkw_glue.c: the game no longer starts its crash records, which the builder reads")
+    if "hos_crash_record_start(LONGSHOT_VERSION);" not in main_c:
+        problems.append("host/hos_main.c: the game no longer maps the builder's crash block (host/hos_crash_record.h)")
     if problems:
         raise SystemExit("FAIL:\n  " + "\n  ".join(problems))
     print("PASS: the game has no crash helper or window; HOS_CRASH_WATCH is gone, HOS_CRASH_TEST and the records stay")

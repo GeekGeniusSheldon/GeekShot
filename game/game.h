@@ -25,25 +25,25 @@ struct MkwUiFrame;            /* (gpu/vk/ui_draw.h) */
 struct MkwUiInput;
 struct MkwUiOutput;
 
-// The file service's ops (build_core::files_rules::Op): CreateFileW, a handle.
+// The file service's ops (build_core::files_rules::Op): open, a handle (Windows) or a descriptor (Linux).
 #define GAME_FILE_OPEN 1
 
-// GetFileAttributesExW: what it is.
+// What it is.
 #define GAME_FILE_STAT 2
 
-// CreateDirectoryW.
+// A folder made.
 #define GAME_FILE_MKDIR 3
 
-// DeleteFileW: a file, never a folder.
+// A file deleted, never a folder.
 #define GAME_FILE_DELETE 4
 
-// RemoveDirectoryW: an empty folder.
+// An empty folder removed.
 #define GAME_FILE_RMDIR 5
 
-// MoveFileExW within the roots (access 1: MOVEFILE_REPLACE_EXISTING).
+// A move within the roots (Windows access 1: MOVEFILE_REPLACE_EXISTING; Linux renameat2's flags).
 #define GAME_FILE_RENAME 6
 
-// A folder's handle, opened to list it only.
+// A folder opened to list it only.
 #define GAME_FILE_LIST 7
 
 // A reply's result (build_core::files_rules::result): done.
@@ -64,15 +64,12 @@ struct MkwUiOutput;
 // Tried, and it failed.
 #define GAME_BUILDER_E_FAILED 5
 
-// The slots, in [`PIPES_ENV`]'s order (build_core::sandbox_windows; the channel's `reconnect` names 1 and 2): the
-// greeting's.
-#define GAME_BUILDER_MAIN_SLOT 0
-
-// The pads' slot.
-#define GAME_BUILDER_PADS_SLOT 1
+// The slots, in [`PIPES_ENV`]'s order (build_core::sandbox_windows; the channel's `reconnect` names them `pads` and
+// `files`): the pads'.
+#define GAME_BUILDER_PADS_SLOT 0
 
 // The files' slot.
-#define GAME_BUILDER_FILES_SLOT 2
+#define GAME_BUILDER_FILES_SLOT 1
 
 // A row's kind (`GameSettingRow.kind`): on or off.
 #define GAME_SETTING_TOGGLE 0
@@ -585,11 +582,18 @@ void game_shutdown(void);
 // `p` must be null or a pointer this crate returned as one to free with `game_free`, not freed before.
 void game_free(void *p);
 
-// game/game.h `game_builder_connect`: (Windows) the builder's main connection made and greeted, what it serves kept
-// for [`pads::game_builder_pads_remote`]: 1 the builder serves this game, 0 not (no pipes, or no answer). Linux: 1 (the
-// pads' connection says itself whether the builder serves them). Once, at the sandbox's start; later calls give the
-// first's answer.
-int game_builder_connect(void);
+// game/game.h `game_builder_said`: what the builder decided for this start ([`said_text`]'s `key`), from its
+// `hello` (the channel opened now when it is not yet: the host's C asks before `game_init`, its settings file
+// first). Copied into `out` (`cap` bytes, NUL-ended): its length; -1 when the builder said nothing of it (no
+// channel, no such key), -2 when it does not fit (or holds a NUL).
+//
+// # Safety
+// `key` is a NUL-ended string; `out` holds `cap` bytes.
+int game_builder_said(const char *key, char *out, size_t cap);
+
+// game/game.h `game_builder_started`: the channel opened and its `hello` answered with a start ([`start`]): 1, else
+// 0 (why on stderr, by [`start`]'s log). The host refuses the start on 0.
+int game_builder_started(void);
 
 // The builder's `open` (a link under Longshot's pages, or a log or bug report's file or folder; the builder's rule,
 // build_driver::game_ops): 1 opened, 0 not (refused, busy or failed), -1 when the game has no channel to a builder.
@@ -647,13 +651,32 @@ int game_builder_save_download(const char *name,
                                size_t cap,
                                int *where_);
 
+// The builder's `bug_report` (build_driver::game_ops, build_driver::bug_report): the Insert menu's Bug report written by
+// the builder from what only the game knows (`version`, `gpu`, `options`: NUL-terminated texts) and the picture
+// (`size` bytes of a PNG at `picture`, none when `size` is 0), passed as `save_download`'s file is; the builder adds
+// this PC, the switches and the logs, and opens the folder. 1 written (the folder, relative to the game folder's
+// diagnostics, in `dir`, `cap` bytes), 0 not (why in `dir`), -1 no channel to a builder. The renderer's `MkwVkHost`,
+// any thread but a frame's.
+//
+// # Safety
+//
+// `version`, `gpu` and `options` are null or NUL-terminated strings; `picture` points at `size` readable bytes (or
+// `size` is 0); `dir` is null or points at `cap` writable bytes.
+int game_builder_bug_report(const char *version,
+                            const char *gpu,
+                            const char *options,
+                            const void *picture,
+                            size_t size,
+                            char *dir,
+                            size_t cap);
+
 // The builder's `net_channel` (build_driver::net): a channel of mods' network engine, the builder's, for host/net_engine.c's
 // link: Linux its fd (the fd beside the reply), Windows its pipe handle's value; -1 none (no builder, one served
 // already, or it failed). host/net_engine.c's link (`bnet_use_builder`), any thread but a frame's.
 int game_builder_net_channel(void);
 
 // The builder's `reconnect` (build_core::sandbox_windows, build_core::sandbox_linux): a new connection for `slot`
-// ([`slots::GAME_BUILDER_PADS_SLOT`] 1 or, Windows alone, [`slots::GAME_BUILDER_FILES_SLOT`] 2) whose last one dropped: Windows its pipe
+// ([`slots::GAME_BUILDER_PADS_SLOT`] or [`slots::GAME_BUILDER_FILES_SLOT`]) whose last one dropped: Windows its pipe
 // end's handle value, duplicated into this process; Linux its socket's fd, beside the reply. -1 none (no builder, not
 // one of those slots, or the builder made enough already). `game/game.h` `game_builder_reconnect`, any thread but a
 // frame's.
@@ -690,10 +713,32 @@ int game_builder_file(int op,
                       size_t *out_n);
 #endif
 
-// game/game.h `game_builder_pads_remote`: whether the pads are the builder's (the game confined, and the builder
-// serves them: Windows its main connection's greeting, Linux the pads connection's). Decided at the first ask and
-// kept. Any thread.
+#if defined(__unix__)
+// game/game.h `game_builder_file_fd` (Linux): one request with `open`'s flags and mode (MKDIR: 0 and the mode;
+// RENAME: `renameat2`'s flags and 0) on `path` (`path2` RENAME's target, else null): the result, -1 no builder or
+// no answer; `*err` the errno the game's call sets, `*fd` the descriptor an OK OPEN or LIST gives (close-on-exec;
+// -1 none: one that came beside any other reply is closed). Any thread.
+//
+// # Safety
+//
+// `path` is a NUL-terminated string, `path2` null or one; `err` and `fd` point at writable ints.
+int game_builder_file_fd(int op, uint32_t flags, uint32_t mode, const char *path, const char *path2, int *err, int *fd);
+#endif
+
+// game/game.h `game_builder_pads_remote`: whether the pads are the builder's: its pads slot is there and the
+// connection's greeting says the builder serves them, confined or not (the builder gives every start it makes the
+// slot, build_core::sandbox_linux pads_slot, sandbox_windows pipes_unconfined). Then the game's own SDL opens no
+// controller, so none is read twice. Decided at the first ask and kept. Any thread.
 int game_builder_pads_remote(void);
+
+// game/game.h `game_builder_switch2`: a command of the Switch 2 Pro Controller's NFC reader (host/nn_nfp.c), asked
+// of the builder, which holds the controller (build_core::switch2): the answer's length in `inp` (at most `cap`), -2
+// no controller (or the builder serves no pads), -1 refused or no answer. Any thread but the pads' poll: it waits
+// for the controller's answer, the pads' lock taken only for each message.
+//
+// # Safety
+// `out` holds `n` bytes and `inp` has room for `cap` (either may be null when its count is 0).
+int game_builder_switch2(const uint8_t *out, size_t n, uint8_t *inp, size_t cap);
 
 // game/game.h `game_builder_pads_update`: the poll. The poll thread alone, as every pad call below.
 void game_builder_pads_update(void);
@@ -761,6 +806,15 @@ uint64_t game_builder_pad_steam_handle(void *pad);
 
 // game/game.h `game_builder_pad_wireless`.
 int game_builder_pad_wireless(void *pad);
+
+// game/game.h `game_builder_deck_imu`: the Steam Deck's own sensors wanted from the next poll on (`want`: no pad
+// with sensors of its own and Motion controls on; 0 stops the builder's reader, its setting put back), and the last
+// poll's reading into `accel` and `gyro` (SDL's frame and units: m/s², rad/s): 1, or 0 with none. The poll thread.
+//
+// # Safety
+//
+// `accel` and `gyro` are each null or point at three writable floats.
+int game_builder_deck_imu(int want, float *accel, float *gyro);
 
 // The live input file's `"!cheat <action>"` (test runs, `host/nn_hid.c`): kept, and taken at the next acquire phase
 // ([`take_live`]); a later one before then takes its place. Any thread.
@@ -1257,8 +1311,8 @@ int game_prompts_font_write(uint8_t *otf, size_t n);
 // `otf` writable for `n` bytes; `bind` readable for `GAME_PROMPTS_BINDS` ints.
 int game_prompts_font_bind(uint8_t *otf, size_t n, int face, const int *bind);
 
-// 1 when the builder builds and starts the game again (the host then exits with 0), else 0 (the host starts the game
-// again as before). The host's close of the window for a restart (`host/hos_relaunch.c`), any thread.
+// 1 when the builder starts the game again (the host then exits with 0), else 0 (the host only exits). The host's
+// close of the window for a restart (`host/hos_close.c`), any thread.
 int game_restart_via_builder(void);
 
 // The host file the mods serve for the RomFS path `rel` (`"UI/x.zs"`: no mount, no leading slash; what the game

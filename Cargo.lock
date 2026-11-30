@@ -544,6 +544,7 @@ dependencies = [
 name = "build-core"
 version = "0.1.0"
 dependencies = [
+ "launcher-profile",
  "libc",
  "serde",
  "serde_json",
@@ -3236,6 +3237,7 @@ dependencies = [
  "build-compile",
  "build-core",
  "build-driver",
+ "crash",
  "crc32fast",
  "release",
  "ruzstd",
@@ -3458,6 +3460,7 @@ dependencies = [
  "host-sys",
  "image 0.1.0",
  "launcher-profile",
+ "libc",
  "miniz_oxide 0.8.9",
  "mod-format",
  "mod-store",

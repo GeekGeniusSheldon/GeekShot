@@ -27,8 +27,9 @@ In these docs "profile" means this alone. A mod that keeps saves of its own play
                         (a mod's own save folder's in slot_NN/.profiles/<name>/)
 ```
 
-When the profile has no `longshot_env.txt`, the game reads the build's `config/longshot_env.txt`
-(or `longshot_env.txt` at the build root in older layouts). See [switch precedence](switches.md#how-the-game-reads-them).
+When the profile has no `longshot_env.txt`, the builder takes the build's `config/longshot_env.txt`
+(or `longshot_env.txt` at the build root in older layouts) for the game's environment. See
+[switch precedence](switches.md#how-the-game-gets-them).
 
 The launcher keeps the start-up and current profile IDs in its settings. When a version in its library
 starts without an explicit profile, the builder tries the start-up profile, the last selected profile, then
@@ -70,7 +71,7 @@ One JSON object, UTF-8 (a byte order mark before it is read and not written):
 | `name` | The profile's name, as the launcher shows it |
 | `color` | Its colour, `"#rrggbb"` |
 | `version` | The Longshot version it plays (the launcher's name for it); none, the launcher's default |
-| `start_slot` | The save it starts on: a slot folder's name, `"slot_00"` to `"slot_99"` (its number alone, `"2"` or `2`, is read too). The game hands it to its own side as `HOS_START_SLOT` ([below](#playing-a-profile-longshot_profile)) |
+| `start_slot` | The save it starts on: a slot folder's name, `"slot_00"` to `"slot_99"` (its number alone, `"2"` or `2`, is read too). The builder hands it to the game as `HOS_START_SLOT` ([below](#playing-a-profile-longshot_profile)) |
 | `last_played` | When it last played, ISO 8601 |
 | `copy_of` | The profile it was copied from |
 | `game` | The game copy its builds are made from: a `.nup`, or a dump folder (its `romfs` and `exefs`). A relative path is the profile folder's |
@@ -95,9 +96,9 @@ the profile. The game takes from it, and from nowhere else:
 | What | From the profile |
 |---|---|
 | The saves | `<folder>/saves/`, made with its `save/` and `save-work/` (`host/save_dir.h`, `host/nn_fs.c`) |
-| The settings | `<folder>/settings/settings.toml` (`host/options_path.c`, [The settings file](#the-settings-file)), in a folder of its own, which the confined game only reads: the builder writes the file whole for it (`settings_write`, beside itself, then moved over) and makes the moves and the copy below before the start (`build_core::settings_folder`); an older Longshot's `settings.ini` (in `settings/`, or at the profile's top, which is moved in first) is read once into it, and a game folder's `longshot_options.ini` from before is copied in as `settings/settings.ini` once when the profile has no settings (a file with only `game_language=` is none: that line is kept in the copy) |
+| The settings | `<folder>/settings/settings.toml` (chosen by the builder, `build_core::settings_folder`, and said in the game's `hello`: `host/options_path.c`, [The settings file](#the-settings-file)), in a folder of its own, which the confined game only reads: the builder writes the file whole for it (`settings_write`, beside itself, then moved over) and makes the moves and the copy below before the start (`build_core::settings_folder`); an older Longshot's `settings.ini` (in `settings/`, or at the profile's top, which is moved in first) is read once into it, and a game folder's `longshot_options.ini` from before is copied in as `settings/settings.ini` once when the profile has no settings (a file with only `game_language=` is none: that line is kept in the copy) |
 | The game's language | the settings' `game_language=<code>` (the builder's `--language` codes, any case; in `settings.toml` under `["system/interface"]`, `game/crates/longshot-game/src/options_store.rs` `Codec::Language`): the player's choice, which the Insert menu's Game language row and the launcher's both write; a build puts the profile's `language` there only when it has none (`settings.toml`, else the older file the game reads into it: build-driver `folder::settings_path`), so an update or a rebuild never writes over a choice. `host/nn_applet.c` reads it; `HOS_LANGUAGE` over it. No `language.txt`: one a build from before left in the game folder is removed by the next build once its language is in the settings, and read (by the host and the menu) only while the settings hold none. The log says which: `oe: language zh-Hans (game_language in the settings)` |
-| The start slot | `profile.json`'s `start_slot`, handed to the game's side as `HOS_START_SLOT=<0-99>` at the start, right after `longshot_env.txt` is read, before anything reads the switches. A `HOS_START_SLOT` the environment or `longshot_env.txt` brought is taken away first. A value that is no slot, or a file it can't read, is a log line and no slot |
+| The start slot | `profile.json`'s `start_slot`, which the builder hands to the game as `HOS_START_SLOT=<0-99>` in the environment it starts it with (`build_core::game_env`, by `launcher_profile`'s `Profile::start_slot`). A `HOS_START_SLOT` the environment or `longshot_env.txt` brought is taken away. A value that is no slot, or a file it can't read, is a log line and no slot |
 
 No switch and no command line names another place for these three: a run is started with a profile, the way it
 plays. A developer's or a test's run plays a throwaway profile of its own, made per run (`scripts/longshot_bridge.py`
@@ -158,8 +159,9 @@ The profile needs no rule of its own ([the sandbox](sandbox.md)): `mods/` is rea
 is read (the builder takes a grant back in it). The settings file is written by the builder for a confined game (`settings_write`). Each `LONGSHOT_DEV_MODS` folder is read (on Windows, up to 4). Nothing
 else of the folder is granted, on Linux and on Windows (`tests/test_sandbox_profile.py`). Without a profile there is no
 list, trust file or mods folder to grant. The builder cache's `mods/` (the source mods' store) has no switch naming it
-yet, so the sandbox grants it nothing. The sandbox grants the settings file and the save folder the host chose from
-`LONGSHOT_PROFILE` before it starts (`host/options_path.c`, `host/nn_fs.c`).
+yet, so the sandbox grants it nothing. The sandbox grants the settings file the builder chose (and tells the game in
+`hello`, `host/options_path.c`) and the save folder the host chooses from `LONGSHOT_PROFILE` (`host/nn_fs.c`), which the
+builder's plan takes alike.
 
 ### The build: the mods stamp
 
@@ -169,11 +171,9 @@ profile's **mods stamp** (`build_driver::play::mods_stamp`) is its mods with cod
 acceptances (`profile_mods::stamp`, over [`mods-stamp`](../../../game/crates/mods-stamp): the stamp the game checks
 too, [mods](mods.md)). Only the mods and the
 trust: a mod switched that a build takes either way, or mods whose order does not matter moved, changes nothing; no
-mod with code is `builds/default`. When the Mods tab changes a mod whose code waits for a build, the menu's restart, in
-a game the builder started (it has its channel, `LONGSHOT_BUILDER_CHANNEL`), asks the builder for a build over the
-channel (`restart_to_apply`) and exits 0, and the builder builds and starts it again
-([using mods](../../user/using-mods.md)). A game without a channel cannot ask: its Mods tab says a restart through the
-builder is needed.
+mod with code is `builds/default`. When the Mods tab changes a mod whose code waits for a build, the menu's restart
+asks the builder over the game's channel to build first (`restart` with `build`, [build](build.md#building-again-for-the-game))
+and exits 0, and the builder builds and starts it again ([using mods](../../user/using-mods.md)).
 
 ## The settings file
 

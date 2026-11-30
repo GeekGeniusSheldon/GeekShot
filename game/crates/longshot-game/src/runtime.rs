@@ -511,18 +511,45 @@ pub fn frame(main: &MainThread, frame: u64) {
 }
 
 /// The start-up timeline's last marks: the runtime made and its mods started (its first frame), and the first frame in
-/// play, which writes the timeline's line (`host/start_timeline.h`).
+/// play, which writes the timeline's line (`host/start_timeline.h`). And the files the builder served
+/// (builder_link::files::counts) logged when the title is left for a load, at the first frame in play and after 60 s
+/// of play: the start's opens, and none in play.
 fn start_marks() {
+    use game_core::state::Mode;
     use std::sync::atomic::{AtomicBool, Ordering};
     static STARTED: AtomicBool = AtomicBool::new(false);
+    static LOADING: AtomicBool = AtomicBool::new(false);
     static PLAY: AtomicBool = AtomicBool::new(false);
+    static PLAYED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static PLAYED_LOGGED: AtomicBool = AtomicBool::new(false);
     if !STARTED.swap(true, Ordering::Relaxed) {
         host_sys::start::mark(c"mods_started");
     }
-    if !PLAY.load(Ordering::Relaxed) && game_core::state::read().is_some_and(|s| s.mode == game_core::state::Mode::Play)
-    {
+    let mode = game_core::state::read().map(|s| s.mode);
+    if !LOADING.load(Ordering::Relaxed) && mode == Some(Mode::Loading) {
+        LOADING.store(true, Ordering::Relaxed);
+        log_files("the title left for a load");
+    }
+    if !PLAY.load(Ordering::Relaxed) && mode == Some(Mode::Play) {
         PLAY.store(true, Ordering::Relaxed);
         host_sys::start::mark(c"play");
+        log_files("the first frame in play");
+        let _ = PLAYED.set(std::time::Instant::now());
+    }
+    if let Some(t) = PLAYED.get()
+        && !PLAYED_LOGGED.load(Ordering::Relaxed)
+        && t.elapsed() >= std::time::Duration::from_secs(60)
+    {
+        PLAYED_LOGGED.store(true, Ordering::Relaxed);
+        log_files("60 s after the first frame in play");
+    }
+}
+
+/// `files: <n> served by the builder, <k> refused (<at>)`, when the builder serves this run's files.
+fn log_files(at: &str) {
+    if crate::builder_link::slots::has_files() {
+        let (n, k) = crate::builder_link::files::counts();
+        host_sys::log::info(&format!("files: {n} served by the builder, {k} refused ({at})"));
     }
 }
 

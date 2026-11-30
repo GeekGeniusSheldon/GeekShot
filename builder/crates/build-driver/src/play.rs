@@ -43,7 +43,7 @@ pub use game_files::code_mods::{BUILDS, DEFAULT_BUILD, mods_stamp};
 pub const PROFILE: &str = "profile";
 /// The profile's saves folder, save/ and save-work/ alone (host/longshot_profile.h's `longshot_profile_saves`).
 pub const SAVES: &str = launcher_profile::SAVES;
-/// The profile's settings file (host/longshot_profile.h's `longshot_profile_settings`).
+/// The profile's settings file (build_core::settings_folder's choice for a profile).
 pub const SETTINGS: &str = launcher_profile::SETTINGS;
 /// The profile's mods folder: manifest mods alone (docs/dev/reference/mods.md).
 pub const MODS: &str = launcher_profile::MODS;
@@ -61,8 +61,11 @@ pub const DEV_MODS_VAR: &str = "LONGSHOT_DEV_MODS";
 pub const SAFE_START_VAR: &str = "LONGSHOT_SAFE_START";
 /// The variable `play --set` sets: the mods' settings for that play alone (the game's `run_set.rs`).
 pub const SET_VAR: &str = "LONGSHOT_SET";
-/// How many times in a row the game is built and started again after it asked for it over its channel
-/// (`restart_to_apply`, [`crate::channel`]) and exited normally.
+/// The switches of a play's first start alone ([`Host::start`]'s `again`): `--safe-start` and `--set`.
+pub const ONE_OFF_VARS: [&str; 2] = [SAFE_START_VAR, SET_VAR];
+/// How many times in a row the game is built and started again after it asked for a build over its channel
+/// (`restart` with `build`, [`crate::channel`]) and exited normally. A restart without a build is not counted, and
+/// starts the count again.
 pub const MAX_RESTARTS: u32 = 3;
 
 /// profile.json, as far as this builder plays it: the copy and the upscalers. Read and written by the one reader and
@@ -655,7 +658,7 @@ pub enum RebuildReason {
     Mods,
     /// The shaders are to be prepared again (a new driver, another GPU: crate::shaders::would_prepare).
     Shaders,
-    /// The game asked for it (`restart_to_apply` over its channel, [`crate::channel`]) and exited normally.
+    /// The game asked for it (`restart` with `build` over its channel, [`crate::channel`]) and exited normally.
     GameRequested,
     /// `verify --repair` found files the work folder has no copy of: built again to put them back.
     Repair,
@@ -775,7 +778,7 @@ pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Re
 
 /// [`ensure_built`]'s routine, shared by `longshot-builder build` and `play`: profile `p` (at `profile`, absolute) in
 /// the version folder at `version` for builder `builder`, checked (the fast check, `checked` told its answer and how
-/// long it took; `force`: a reason given instead of checking, the game's `restart_to_apply`), then built by `build`
+/// long it took; `force`: a reason given instead of checking, the game's `restart` with `build`), then built by `build`
 /// with the options and the reason when it is not current: a build or a rebuild, or for [`RebuildReason::Shaders`]
 /// alone the shaders' preparation (BuildOptions::shaders_only), or nothing. The reason it built for, `None` when it
 /// was current; the error's text when the build stopped.
@@ -842,9 +845,12 @@ pub trait Host {
     /// An update that stopped, the game folder's game still there: whether to start it anyway (said to the player).
     fn play_anyway(&mut self, text: &str) -> bool;
     /// The game's program started with `args`, its environment with [`PROFILE_VAR`] (`profile`, absolute) and its
-    /// channel to this builder ([`crate::channel`]), waited for: how it ended.
-    fn start(&mut self, program: &Path, args: &[String], profile: &Path) -> std::io::Result<Started>;
-    /// Said to the player: the game asked for a build [`MAX_RESTARTS`] times in a row, and is not started again.
+    /// channel to this builder ([`crate::channel`]), waited for: how it ended. `again`: a start after the game asked
+    /// for a restart, without this play's one-off switches ([`ONE_OFF_VARS`]: a Safe start's restart has the mods
+    /// again).
+    fn start(&mut self, program: &Path, args: &[String], profile: &Path, again: bool) -> std::io::Result<Started>;
+    /// Said to the player: the game asked for a build more than [`MAX_RESTARTS`] times in a row, and is not started
+    /// again.
     fn too_many_restarts(&mut self);
 }
 
@@ -881,8 +887,8 @@ pub fn prepare_profile(profile: &Path) -> std::result::Result<(), String> {
 pub struct Started {
     /// Its exit status.
     pub status: i32,
-    /// It asked over its channel to be built again (`restart_to_apply`).
-    pub restart: bool,
+    /// What it asked of its next start over its channel (`restart`).
+    pub restart: crate::channel::Restart,
 }
 
 /// How a [`play`] ended.
@@ -902,8 +908,9 @@ pub enum Played {
 /// `args`: the fast check, the update only when it says so, the game (given the profile in [`PROFILE_VAR`] alone: the
 /// game keeps its saves in `<profile>/saves` and its settings in `<profile>/settings/settings.toml`; the player's earlier saves
 /// copied in first, [`carry_saves`]);
-/// after the game asked for a build (`restart_to_apply`) and exited normally (0), an update and the game again with the
-/// same arguments, at most [`MAX_RESTARTS`] times in a row. `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
+/// after the game asked to be started again (`restart`) and exited normally (0), the game again with the same
+/// arguments, through the fast check as any start, and built first when it asked for a build (at most
+/// [`MAX_RESTARTS`] builds in a row). `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
 /// each fast check's answer and how long it took.
 #[allow(clippy::too_many_arguments)]
 pub fn play(
@@ -916,7 +923,7 @@ pub fn play(
     host: &mut dyn Host,
     checked: &mut dyn FnMut(Option<RebuildReason>, std::time::Duration),
 ) -> Played {
-    let (mut asked, mut restarts) = (false, 0);
+    let (mut asked, mut builds, mut restarts_asked) = (false, 0, 0u32);
     let profile = std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf());
     // (the profile's saves (host/longshot_profile.h, longshot_profile_saves): made, as the game makes only its last
     // folder; a player's earlier saves copied in, once)
@@ -952,26 +959,33 @@ pub fn play(
             }
         }
         let program = game_program(&folder);
-        let Started { status, restart } = match host.start(&program, &game_args, &profile) {
+        let again = restarts_asked > 0;
+        let Started { status, restart } = match host.start(&program, &game_args, &profile, again) {
             Ok(s) => s,
             Err(e) => return Played::StartFailed(format!("{}: {e}", program.display())),
         };
         // (a game that asked and then crashed is not started again)
-        if !(restart && status == 0) {
+        if restart == crate::channel::Restart::No || status != 0 {
             return Played::Exited(status);
         }
-        if restarts == MAX_RESTARTS {
-            host.too_many_restarts();
-            return Played::Exited(status);
+        restarts_asked += 1;
+        asked = restart == crate::channel::Restart::Build;
+        if asked {
+            if builds == MAX_RESTARTS {
+                host.too_many_restarts();
+                return Played::Exited(status);
+            }
+            builds += 1;
+        } else {
+            builds = 0;
         }
-        restarts += 1;
-        asked = true;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::channel::Restart;
     use crate::scratch;
 
     #[test]
@@ -1635,9 +1649,10 @@ mod tests {
     /// A host that records what it was asked, the game's statuses given in turn.
     #[derive(Default)]
     struct Fake {
-        statuses: Vec<(i32, bool)>,
+        statuses: Vec<(i32, Restart)>,
         updates: Vec<RebuildReason>,
         starts: Vec<(Vec<String>, PathBuf)>,
+        again: Vec<bool>,
         fail_update: bool,
         too_many: bool,
     }
@@ -1659,9 +1674,10 @@ mod tests {
         fn play_anyway(&mut self, _: &str) -> bool {
             true
         }
-        fn start(&mut self, _: &Path, args: &[String], profile: &Path) -> std::io::Result<Started> {
+        fn start(&mut self, _: &Path, args: &[String], profile: &Path, again: bool) -> std::io::Result<Started> {
             self.starts.push((args.to_vec(), profile.to_path_buf()));
-            let (status, restart) = if self.statuses.is_empty() { (0, false) } else { self.statuses.remove(0) };
+            self.again.push(again);
+            let (status, restart) = if self.statuses.is_empty() { (0, Restart::No) } else { self.statuses.remove(0) };
             Ok(Started { status, restart })
         }
         fn too_many_restarts(&mut self) {
@@ -1669,7 +1685,7 @@ mod tests {
         }
     }
 
-    fn fake(statuses: &[(i32, bool)]) -> Fake {
+    fn fake(statuses: &[(i32, Restart)]) -> Fake {
         Fake { statuses: statuses.to_vec(), ..Fake::default() }
     }
 
@@ -1709,18 +1725,32 @@ mod tests {
         assert_eq!(h.starts[0], (game_args.clone(), prof.clone()));
         assert!(saves(&prof).is_dir());
         // (again: up to date, started at once)
-        let mut h = fake(&[(3, false)]);
+        let mut h = fake(&[(3, Restart::No)]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
         assert_eq!((r, h.updates.len()), (Played::Exited(3), 0), "its status, nothing built");
         // (the game asks for a build twice: built and started again with the same arguments each time)
-        let mut h = fake(&[(0, true), (0, true), (0, false)]);
+        let mut h = fake(&[(0, Restart::Build), (0, Restart::Build), (0, Restart::No)]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
         assert_eq!(r, Played::Exited(0));
         assert_eq!(h.updates, [RebuildReason::GameRequested, RebuildReason::GameRequested]);
         assert!(h.starts.iter().all(|(a, _)| *a == game_args) && h.starts.len() == 3);
         assert!(!h.too_many);
+        // (a restart without a build: started again, nothing built, and the builds' count starts again)
+        let mut h = fake(&[(0, Restart::Start), (0, Restart::Start), (0, Restart::No)]);
+        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
+        assert_eq!((r, h.updates.len(), h.starts.len()), (Played::Exited(0), 0, 3));
+        assert_eq!(
+            h.again,
+            [false, true, true],
+            "a restart's start leaves the one-off switches (Safe start, --set) out"
+        );
+        let mut builds = [(0, Restart::Build); 6];
+        builds[3].1 = Restart::Start;
+        let mut h = fake(&builds);
+        play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!((h.updates.len(), h.too_many), (5, false), "three builds, a start, two builds, then the end");
         // (the guard: three in a row, then the game's status is the end)
-        let mut h = fake(&[(0, true); 10]);
+        let mut h = fake(&[(0, Restart::Build); 10]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
         assert_eq!(r, Played::Exited(0));
         assert_eq!(h.updates.len() as u32, MAX_RESTARTS);
@@ -1728,7 +1758,7 @@ mod tests {
         assert!(h.too_many);
         assert_eq!(said[..2], [Some(RebuildReason::NotBuilt), None]);
         // (a game that asked and then crashed is not started again)
-        let mut h = fake(&[(139, true)]);
+        let mut h = fake(&[(139, Restart::Build)]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
         assert_eq!((r, h.starts.len(), h.updates.len()), (Played::Exited(139), 1, 0));
         // (the profile's folders are made before the game starts: its saves, mods and settings' folder)

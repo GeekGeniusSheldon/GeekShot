@@ -70,7 +70,7 @@ def check_manifest(res):
 def check_start_up():
     src = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     main = src.index("int main(int argc, char **argv) {\n#else")
-    first = src[main:src.index("load_longshot_env();", main)]
+    first = src[main:src.index("hos_game_layout();", main)]
     assert "narrow_paths_ok(argc, argv)" in first, "host/hos_main.c's main checks its folder's path before anything opens a file"
 
 

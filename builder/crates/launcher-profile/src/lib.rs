@@ -37,11 +37,11 @@ pub const SWITCH: &str = "LONGSHOT_PROFILE";
 
 /// The profile's own file.
 pub const FILE: &str = "profile.json";
-/// The game's settings' folder, its own (host/longshot_profile.h's `longshot_profile_settings_dir`): the confined game
-/// writes in it alone.
+/// The game's settings' folder, its own (build_core::settings_folder makes it and tells the game its file): the
+/// confined game reads it alone, the builder writes its file.
 pub const SETTINGS_DIR: &str = "settings";
-/// The game's settings file, in [`SETTINGS_DIR`] (host/longshot_profile.h's `longshot_profile_settings`): TOML, one
-/// table per mod, written by the game alone.
+/// The game's settings file, in [`SETTINGS_DIR`] (build_core::settings_folder's choice, said in the game's `hello`):
+/// TOML, one table per mod, written for the game alone.
 pub const SETTINGS: &str = "settings.toml";
 /// An older Longshot's settings file, `longshot_options.ini`'s `key=value` lines, in [`SETTINGS_DIR`] (at the profile's
 /// top before that): the game reads it once into [`SETTINGS`] when that is not there, and leaves it as it is.

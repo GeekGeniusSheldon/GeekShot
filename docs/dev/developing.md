@@ -357,7 +357,7 @@ the order of the work is the [fix-with-test skill](../../.claude/skills/fix-with
   ```python
   sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the test's folder off the path)
   from srccut import block, between
-  body = block(text, "static int env_line_allowed(")          # the marker to the brace that closes it
+  body = block(text, "static int started_by_builder(")        # the marker to the brace that closes it
   part = between(text, "// begin", "// end")                  # start up to, not including, end
   ```
 
@@ -379,16 +379,14 @@ the queue (`--mode shared`, or `--mode timing` for numbers). Ways to drive a run
   status and quit, from a script or an agent. Prefer it for anything automated: [control bridge](reference/control-bridge.md).
   `longshot_ctl.py launch <game folder> --profile test --repo-save <name>` starts a headless run from one of the
   repository's scrubbed saves ([saves](reference/saves.md#saves-in-the-repository)).
-- **`scripts/run-vk.ps1 -Window -Graceful`** (Windows, through PowerShell): a muted windowed run with a screenshot every 300 presents in
-  `work/runs/<name>/shots`, closed gracefully at the end. Parameters: `-Seconds`, `-Name`, `-BuildName "what this tests"`,
-  `-Sound`, `-ShotEvery`.
 - **A mod's own tests** (its `test/` folder, or every mod of a folder of mods): `dev.py game-tests <mod folder>` runs
   them in the game's test mode, headless from a repository save (`--save`, default `kokiri-start`) in the runtime
   (`--runtime`, default `rt-<checkout>` else `rt-base`), as one job of the queue in shared mode, and prints the results
   (`--json` for the results' JSON; `--dry-run` for the plan). The builder's `mod test` runs the same files over a fake
   game, with no game run.
   Each run's reports, the game's log and its user folder are in the development folder's `runs/game-tests/`.
-- **Switches** in the environment, or in a test's own file named by `HOS_ENV_FILE`, with its settings in its own
+- **Switches** in the environment, or in a test's own file named by `HOS_ENV_FILE` (read by the builder for its own
+  switches too, [switches](reference/switches.md#how-the-game-gets-them)), with its settings in its own
   profile's `settings/settings.ini` (the control bridge makes one per run: `longshot_ctl.py launch --options FILE`), so the
   player's files stay as they are. The game takes its settings, saves and start slot from a profile alone
   ([profiles](reference/profiles.md#playing-a-profile-longshot_profile)): a run of your own plays one of its own. The switches for test runs (headless, window size, build
@@ -525,8 +523,9 @@ launcher's shortcut), each log line goes there as well; a `--prepare-shaders` st
 pipe.
 
 - The first line is the version; the next names the run's random `run_id`, which its crash records repeat.
-- `vk: switches set (n): ...` lists every switch the run set, and names any `RX_` or `HOS_` name that is no switch
-  (misspelt, removed, or from another build). `env: ... left out` says a line of `longshot_env.txt` was not applied.
+- `vk: switches set (n): ...` lists every switch the run set; the builder's `env: NAME is set, and is ...` lines name
+  any `RX_` or `HOS_` name that is no switch (misspelt, removed, or from another build). `env: ... left out` says a
+  line of `longshot_env.txt` was not applied.
 - `vk: policy:` lines say what the renderer learned of the PC and which hardware rules apply
   ([device policy](reference/architecture.md#device-policy)).
 - `vk: driver shader cache:` lines (Linux, `gpu/vk/driver_cache_env.h`) give the size of the driver's own shader cache,
@@ -542,16 +541,17 @@ What the renderer's frame and timing lines mean: [profiling](reference/profiling
 
 ### Crash records
 
-After a crash the game writes `bug-reports/pending/crash-<UTC time>.txt` beside the log: version, time, exception or
-signal, thread, module offsets (the same numbers as the log's `CRASH:` lines) and bounded host and guest backtraces. A
-run that ended without a record (killed, power cut, out of memory) leaves an `unclean-<UTC time>.txt` at the next
-start. The newest 15 are kept. The builder that started the game (`longshot-builder play`) reads them once the game has
-ended and shows the [crash window](reference/crash-window.md); a game started on its own writes them with no window.
+After a crash the builder that started the game (`longshot-builder play`) writes `bug-reports/pending/crash-<UTC
+time>.txt` beside the log: version, time, exception or signal, thread, module offsets (the same numbers as the log's
+`CRASH:` lines) and bounded host and guest backtraces, which it read from the crashing game while the game waited for
+it. A run that ended neither cleanly nor through its crash handler (killed, out of memory) gets an
+`unclean-<UTC time>.txt`. The newest 15 are kept. The builder then shows the
+[crash window](reference/crash-window.md).
 
 | Switch | What it does |
 |---|---|
 | `HOS_CRASH_TEST=start` or `<seconds>` | Crash on purpose at the start or after that many seconds (environment only) |
-| `HOS_CRASH_MINIDUMP=1` | Windows: also a minidump in `bug-reports/local-only/`. It holds game and private data: **never share it** |
+| `HOS_CRASH_MINIDUMP=1` | Windows: the builder also takes a minidump, in `bug-reports/local-only/`. It holds game and private data: **never share it** |
 
 ### Scripted input
 
@@ -850,8 +850,7 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 | `scripts/dev.py paths`, `migrate` | The development folder and its parts; the once-per-PC move into it ([where dev data lives](reference/build.md#where-dev-data-lives)) |
 | `tests/run_all.py` (`mise run test`) | Every game-free check; `tests/srccut.py` cuts source for a check |
 | `tests/run_vulkan_fixtures.py` | Software-Vulkan fixture cases |
-| `scripts/longshot_ctl.py` | The control bridge's command line; its client library is `scripts/longshot_bridge.py` ([control bridge](reference/control-bridge.md)) |
-| `scripts/run-vk.ps1` | A Windows test run with screenshots |
+| `scripts/longshot_ctl.py` | The control bridge's run harness (launch, runs); hands the bridge's commands to the builder's `mod` (its command line). Its client library is `scripts/longshot_bridge.py` ([control bridge](reference/control-bridge.md)) |
 | `scripts/memtour.py` | Memory tour |
 | `scripts/flash.py framelog\|probe` | Find a flash in a frame log; name the pass from a texel probe |
 | `scripts/perf.py report\|threads\|renderer\|stacks\|chain\|cpu\|ab` | Read profiles, samples, recordings and A/B traces ([profiling](reference/profiling.md#tools)) |

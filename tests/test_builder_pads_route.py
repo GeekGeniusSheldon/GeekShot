@@ -1,4 +1,5 @@
-"""A confined game's controller reads go to the builder's pads; ordinary SDL reads stay local.
+"""A game's controller reads go to the builder's pads whenever the builder serves them (every start it makes, confined
+or not); ordinary SDL reads stay local.
 
 Cuts host/hos_sdl.c's real axis wrapper and its PAD_REMOTE macro, with a native backend that sees no input and the
 builder's client (game/game.h game_builder_pad_axis, builder_link/pads.rs; its own logic is that module's Rust unit
@@ -22,6 +23,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cc', default=os.environ.get('CC') or shutil.which('clang') or 'cc')
     args = parser.parse_args()
+    # (the pads are the builder's whenever it gives the game the slot, confined or not: every start it makes; the game's
+    # own SDL then opens no controller, so none is read twice)
+    pads_rs = (ROOT / 'game/crates/longshot-game/src/builder_link/pads.rs').read_text(encoding='utf-8')
+    remote = block(pads_rs, 'pub extern "C" fn game_builder_pads_remote() -> c_int {')
+    if 'confined()' in remote or 's = if serves { 2 } else { 1 };' not in remote:
+        raise SystemExit('FAIL: game_builder_pads_remote hinges on confinement, not on the builder serving the slot')
+    pad_sdl = (ROOT / 'host/pad_sdl.c').read_text(encoding='utf-8')
+    start = block(pad_sdl, 'static int pads_start(void) {')
+    if start.index('if (game_builder_pads_remote())') > start.index('hos_sdl_hint('):
+        raise SystemExit('FAIL: pad_sdl.c sets its SDL controller up before it asks whether the builder reads the pads')
+    # (the Switch 2 Pro Controller's reader is the builder's: a scan is unavailable only without the builder's pads)
+    nfp = (ROOT / 'host/nn_nfp.c').read_text(encoding='utf-8')
+    scan = block(nfp, 'int hos_nfc_scan(int start) {\n    if (!game_builder_pads_remote())')
+    if 'if (!game_builder_pads_remote()) return 7;' not in scan:
+        raise SystemExit('FAIL: nn_nfp.c hos_nfc_scan is not unavailable (7) exactly when the builder serves no pads')
+    sys_rs = (ROOT / 'builder/crates/build-core/src/sys.rs').read_text(encoding='utf-8')
+    if 'crate::sandbox_linux::pads_slot(cmd)' not in sys_rs or 'crate::sandbox_windows::pipes_unconfined(cmd)' not in sys_rs:
+        raise SystemExit('FAIL: the builder does not give every start it makes the pads slot (Linux and Windows)')
     text = (ROOT / 'host/hos_sdl.c').read_text(encoding='utf-8')
     source = block(text, 'int16_t hos_sdl_pad_axis(')
     macro = next(line for line in text.splitlines() if line.startswith('#define PAD_REMOTE(value)'))
