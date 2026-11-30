@@ -41,9 +41,14 @@ lists every function.
 - **`longshot/settings-host`** (`api::services::settings_host`): the declarations (`decls(keys, pages)`), the rows'
   states (`rows`), the values' texts (`texts`), the renderer's `status`, the changes (`set`, `press`, `putText`,
   `answer`) and the Controls grid's bindings (`binding`, `bindQuestion`, `bind`). Every text is in the menu's language.
-  The engine keeps what each mod read and, at each acquire phase, fires `changed` (the generation, the menu's open state
-  or the renderer's status moved on: the Output resolution preview's countdown is one) or `rowsChanged` (a row it read
-  moved on) to that mod alone. The mod reads with `useHost` (`longshot/ui`) and never polls. `state()` also gives the
+  The engine pushes, it never polls (`api::services::settings_push`): each mod watches the rows it read with `rows`
+  until the generation moves on. At each acquire phase a row is *dirty* when its setting changed, a setting it reads
+  changed, a renderer or start fact it reads moved on, or it joined or left the settings a restart applies; per-frame
+  fields (the dynamic resolution's scale, the jitter, the microphone's levels) dirty no row, and the Play recording rows
+  are dirty each step only while the menu is open. Only dirty watched rows are built again (once for every mod),
+  compared with what each watching mod last read or was sent, and sent in `rowsChanged { rows: { key: row } }` only when
+  changed. What a row reads follows from its data (A row's sentences as data, below). `changed { generation, menuOpen,
+  status }` fires to a mod when any of the three moved on (the Output resolution preview's countdown is one). `state()` also gives the
   declarations' `generation`, `menuOpen` and `upscaler` (`dlss`, `fsr`, `xess` or null: the About page's trademark line
   goes by it); `decls` returns `{ generation, decls }`. Codes: `closed` (no renderer), `unknown_row`, `fixed`,
   `off_step`, `taken`, `locked`.
@@ -94,17 +99,63 @@ engine draws itself (the menu frame's prompts, the start-up screen, the fallback
 `MkwVkHost.engine_text`. A new engine text needs a line in every language's file: `cargo test -p longshot-game`
 checks it.
 
+### A row's sentences as data
+
+What a row says beyond its declaration (why HDR stays SDR, who makes Frame generation's frames, the NFC scan's
+result, a gyro found) is data in its area mod's `mod.toml`, resolved by the settings service over named facts
+(`api::settings::when`, `api::settings::facts`). No key has code of its own in `api`. These fields are for
+Longshot's own area mods only (`[[settings]]`, beside `needs`, `shownIn` and the rest):
+
+| Field | |
+|---|---|
+| `hintWhen` | its line: a list of rules, the first that holds over the row's own line |
+| `textWhen` | its value's text, likewise (a slider with one has its values' texts from it: `texts()` reads them, `unit` is none) |
+| `lockedWhen` | why it is locked, likewise, over its mod's reason |
+| `hideWhen` | an expression: the row is hidden while it holds |
+| `valueFrom` | a fact the row shows as its value (DLSS 5's and the turf's presets, Dynamic resolution's run value) |
+| `restartWhen` | an expression: a restart applies the row while it holds, whatever its value (the renderer's Frame generation restarts) |
+| `restartLabel` | its name in the restart question when not its label |
+
+A rule is `{ when = "<expression>", text = "<English>", vars = [...] }`, or `{ when, from = "<text fact>" }`, or
+`{ when }` alone (the row's own: the rules after it are skipped). `when` left out always holds. `text` is the English,
+letter for letter: the menu's strings files are keyed by it, so a sentence moved into the data keeps its translations
+(`settings::rows_data_tests` checks each has one in `game/mods/menu/strings/de.json`, or is on its `UNTRANSLATED`
+list). Each of `vars` is an expression (`"-value"`, `"status.nfcScanName"`, `"'RX_VK_ASYNC'"`) or a text of its own
+(`{ text, vars }`, translated on its own).
+
+An expression: whole numbers, strings in quotes, names, `( )`, `!`, unary `-`, `* / %`, `+ -`, `== != < <= > >=`,
+`&&`, `||`, and `bit(a, mask)` (`a & mask` not 0), `min`, `max`. A name with no value is 0. The names
+(`settings::facts`):
+
+- `value`, the row's own (a choice's `first` plus its index); another setting by its key (`dlss`, `frame_generation`);
+- `status.<field>`: the renderer's status (`vibration`, `pipelineList`, `fgMaker`, `fgUnavailable`, `fgSkip`,
+  `fgMost`, `fgBits`, `fgRunning`, `dlssWhy`, `hdrSdrWhy`, `nfcScan`, `nfcScanName`, `rowBits`, `dlssEnvPreset`,
+  `micTesting`); the numbers are the C side's enums, written beside their sentence;
+- `caps` (the capabilities came), `caps.<capability>`, `env.<NAME>` (set), `start.laptopApplied`,
+  `start.dynamicResolution`, `gyro`, `missing` (the row's chosen device is not connected);
+- the computed facts, each with the names it reads (`settings::facts::COMPUTED`): `fg.running` (Frame generation as it
+  runs while a change waits for a restart), `dlss.envPresetLetter`, `aspect.compare` and `output.compare` (a listed shape
+  or size against 16:9 or the screen), `dlss5.preset`, `dlss5.noCustom`, `simTurf.preset`, and the text fact
+  `upscalers.whyLine` (the row's own line with why DLSS, FSR 4 and XeSS are not offered).
+
+What stays code: a binding's inputs (by its kind), a device list's missing device (by its `choicesFrom`), the Play
+recording rows (`services::recordings`), and the computed facts above.
+
+A row's dependencies follow from its data: the facts and settings its rules name, a computed fact by its inputs
+(`services::settings_push::row_deps`), so the engine builds a watched row again only when one of them moved on.
+
 ## The menu system mod
 
 `system/menu` (`game/mods/menu`) lays the menu out: its tabs, the pages their links open, and their headings and own
 lines (`src/layout.ts`). Every row goes where its declaration's place says, as a player's mod's row does (`view.ts`
 `laidOut`). A link may show only with a row (`shownWith`). It keeps each page's declarations, laid out, until the
-generation moves on (`main.tsx` `declsOf`): the generation covers every field a declaration gives the menu
+generation moves on (`longshot/settings-host/store` `decls`): the generation covers every field a declaration gives the menu
 (`generation_of`), so a mod started, stopped or declared again, the language or the renderer's lists moving lays the
 pages out again. A page shown again has its rows read in the frame that takes its kept declarations, the one before it
 is drawn; a page's first showing reads its declarations in one frame and its rows with its first drawing. It reads its
-rows and the status with `useHost`: while nothing changes, the menu is not updated (the engine still reads the menu's
-open state and the status each frame, and compares the rows read every quarter second). It draws `Tabs` of the tabs, a
+rows in one `rows` call through `longshot/settings-host/store` (`useDecls`) and keeps them for the generation: the game
+pushes a row it read when it changes (`rowsChanged`) and the status with `changed`, so an open menu nothing changes
+costs nothing a frame. Each line draws its own row (`useRow`), so only a changed row's line is drawn again. It draws `Tabs` of the tabs, a
 `Section` for each heading, and for each row a `Toggle`, `Choice`, `Slider`, `Button`, `TextInput` or `Text`; a slider
 whose values are words (Native, Auto) is a `Choice`, and a choice with a `verb` a `Choice` and a `Button` on one line; a
 binding is a line of `Choice`s, `Keybind`s, a `Toggle` and a Reset button. A row with a `confirm` asks first; the

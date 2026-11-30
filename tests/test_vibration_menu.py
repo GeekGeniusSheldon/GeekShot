@@ -2,9 +2,9 @@
 
 The rows are system/controls' declarations (game/mods/controls/mod.toml, #2434): Vibration's three choices (Auto, Basic,
 Off), saved as vibration=; Test vibration a button labelled Test, whose cell and help say, for each of host/vibration.h's
-VIB_SAY_* the host can report, what plays the controller used last: the game makes them (api settings_host.rs
-VIBRATION_CELLS and VIBRATION_WHY, a table one short would show the wrong line for the last ones) from the renderer's
-status. Only host/pad_sdl.c reads the rows and sets the status, option 64, that it reports; the Test vibration
+VIB_SAY_* the host can report, what plays the controller used last: its textWhen and hintWhen, one rule for each (a
+list one short would show the wrong line for the last ones), over the renderer's status. Only host/pad_sdl.c reads the
+rows and sets the status, option 64, that it reports; the Test vibration
 press (gpu/vk/menu/controller.cpp's MENU_PRESS) is checked to ask the host's rumble_test, as a strength change does;
 host/pad_sdl.c is checked to read the rows, choose each pad's backend with host/vibration.h and report what plays the pad
 used last. tests/test_rumble_menu.py checks the Vibration strength row; tests/test_vibration_pick.py host/vibration.h
@@ -63,16 +63,15 @@ def texts():
     """the game's cell and line for Test vibration: one for each VIB_SAY_* the host reports"""
     says = re.findall(r"^\s*(VIB_SAY_\w+)", read("host", "vibration.h"), re.M)
     check(says[:1] == ["VIB_SAY_NO_PAD"] and len(says) >= 13, "host/vibration.h: VIB_SAY_* not as this check reads them")
-    host = read("game", "crates", "api", "src", "services", "settings_host.rs")
-    for table in ("VIBRATION_CELLS", "VIBRATION_WHY"):
-        found = re.search(r"const %s: \[&str; (\d+)\]" % table, host)
-        check(found is not None and int(found.group(1)) == len(says),
-              "settings_host.rs: %s has not one line for each of host/vibration.h's %d VIB_SAY_*" % (table, len(says)))
-    check('"test_vibration" => vibration_state(' in host, "settings_host.rs: Test vibration's state is not vibration_state's")
-    state = host[host.index("fn vibration_state("):]
-    state = state[:state.index("\n}")]
-    check("s.vibration % 16" in state and "VIBRATION_CELLS" in state and "VIBRATION_WHY" in state,
-          "Test vibration's cell and line are not made from the renderer's vibration status")
+    test = setting("test_vibration")
+    for field in ("textWhen", "hintWhen"):
+        rules = test.get(field, [])
+        said = [r.get("when") for r in rules]
+        check(all("status.vibration %% 16 == %d" % i in said for i in range(len(says))),
+              "system/controls: Test vibration's %s has not one rule for each of host/vibration.h's %d VIB_SAY_*"
+              % (field, len(says)))
+        check(rules and "when" not in rules[-1], "Test vibration's %s has no last rule for a VIB_SAY_* it does not know"
+              % field)
 
 
 def presses(menu):

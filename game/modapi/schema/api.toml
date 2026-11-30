@@ -228,6 +228,15 @@ doc = """The Insert menu's settings as the renderer declares them, and the playe
 menu, a system mod (`settings.host`, which a player's mod cannot hold)."""
 
 [[module]]
+name = "longshot/settings-host/store"
+js = "modapi/settings-host/store.ts"
+types = "modapi/ui/longshot-ui.d.ts"
+guide = "ui.md"
+doc = """The settings host's rows, declarations and status kept for the mod, pushed by the game (`rowsChanged`, \
+`changed`), and hooks over them: useRow, useDecls, useRows, useStatus, useMenu. TypeScript Longshot ships, compiled by \
+the game at its first import."""
+
+[[module]]
 name = "longshot/mods-host"
 doc = """The Mods tab's data and edits: for Longshot's own Mods tab, a system mod (`mods.host`, which a player's mod \
 cannot hold)."""

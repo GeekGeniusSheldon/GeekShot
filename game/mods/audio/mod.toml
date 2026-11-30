@@ -11,6 +11,12 @@ system = { enabled = "always", required = true }
 
 [[settings]]
 id = "output_device"
+hintWhen = [
+  { text = "Where the game plays sound. A change briefly restarts only the audio stream." },
+]
+textWhen = [
+  { when = "bit(status.rowBits, 8)", text = "Overridden by HOS_AUDIO_DEVICE" },
+]
 type = "choice"
 options = ["Default"]
 choicesFrom = "audioOutputs"
@@ -44,6 +50,10 @@ place = { tab = "audio" }
 
 [[settings]]
 id = "microphone"
+hintWhen = [
+  { when = "missing", text = "Not plugged in: Default stands in until it is back." },
+  { when = "value >= 2", text = "This microphone, by its name. A change applies at once." },
+]
 type = "choice"
 options = ["Off", "Default"]
 hints = [
@@ -77,6 +87,12 @@ place = { tab = "audio" }
 
 [[settings]]
 id = "test_microphone"
+textWhen = [
+  { when = "caps && !caps.microphone", text = "Unavailable" },
+  { when = "microphone == 0", text = "Microphone Off" },
+  { when = "status.micTesting", text = "Stop test" },
+  { text = "Start test" },
+]
 type = "button"
 label = "Test microphone"
 help = "Start or stop microphone capture. No playback or audio files. You can adjust Microphone gain while testing. Leaving Audio, closing the menu or selecting Off stops the test; the game can still use the mic."
@@ -101,6 +117,11 @@ place = { tab = "controller_speaker", order = 10 }
 
 [[settings]]
 id = "pad_speaker_sync"
+textWhen = [
+  { when = "value < 0", text = "TV waits %d ms", vars = ["-value"] },
+  { when = "value == 0", text = "%d ms", vars = ["0"] },
+  { text = "Controller waits %d ms", vars = ["value"] },
+]
 type = "slider"
 min = -100
 max = 150

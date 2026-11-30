@@ -533,6 +533,15 @@ impl Services {
 impl Services {
     /// `key` filled from `vars` in mod `id`'s strings, in the menu's language: `t`'s lookup, for a service that gives a
     /// mod finished words (`longshot/settings-host`). Kept by its key and values until the language changes.
+    /// Mod `id`'s word for `key` in the menu's language now, as if its strings said `text` (a test's).
+    #[cfg(test)]
+    pub(crate) fn word_for_tests(&self, id: &ModId, key: &str, text: &str) {
+        let lang = self.lang_now();
+        let mut i = self.i18n.borrow_mut();
+        let _ = i.kept(&lang, id, key);
+        i.keep(id, key.to_owned(), text);
+    }
+
     pub(crate) fn text_for(&self, id: &ModId, key: &str, vars: Option<&serde_json::Value>) -> String {
         if key.is_empty() || key.len() > KEY_MAX {
             return key.to_owned();

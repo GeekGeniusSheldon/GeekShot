@@ -1457,6 +1457,41 @@
     return hk.value;
   }
 
+  /** getSnapshot()'s value, read in every render (no frame late); the component renders again when a store it subscribed
+   *  to (subscribe(notify), which returns its unsubscribe) notifies and getSnapshot() is then not Object.is the value it
+   *  drew. Subscribed after the commit, again when `subscribe` is another function, and unsubscribed at the unmount; a
+   *  change between the render and the subscription is seen as it subscribes */
+  function useSyncExternalStore(subscribe, getSnapshot) {
+    const [hk, first] = hook("useSyncExternalStore", "useSyncExternalStore");
+    if (typeof subscribe !== "function" || typeof getSnapshot !== "function")
+      throw new TypeErrorC("useSyncExternalStore takes subscribe(notify) => unsubscribe and getSnapshot()");
+    hk.get = getSnapshot;
+    hk.value = getSnapshot();
+    if (first || subscribe !== hk.subscribe) {
+      hk.subscribe = subscribe;
+      hk.pending = () => {
+        const notify = () => {
+          if (!hk.f.alive || (hk.f.root && hk.f.root.dead))
+            return;
+          let next;
+          try {
+            next = hk.get();
+          } catch (e) {   // (its render reads it again, and says where)
+            markDirty(hk.f);
+            return;
+          }
+          if (!is(next, hk.value))
+            markDirty(hk.f);
+        };
+        const off = subscribe(notify);
+        notify();   // (what changed before it listened)
+        return typeof off === "function" ? off : null;
+      };
+      current.effects = true;
+    }
+    return hk.value;
+  }
+
   /** [value, set] of one of the mod's declared settings (its manifest's "settings", spec 11.5) */
   function useSetting(id) {
     const [hk, first] = hook("useSetting", "useSetting");
@@ -2439,7 +2474,7 @@
   // (UI's: docs/modding/ui.md; its kit is longshot/ui/kit, TypeScript over these)
   const ui = {
     h, Fragment, mount, memo, share: shareValue, styles, measure, settingSpec,
-    useState, useReducer, useRef, useMemo, useEffect, useGame, useSetting, useEvent, useHost, useFrame,
+    useState, useReducer, useRef, useMemo, useEffect, useGame, useSetting, useEvent, useHost, useSyncExternalStore, useFrame,
     Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     Slider: E.Slider, Choice: E.Choice, Keybind: E.Keybind, TextInput: E.TextInput, Scroll: E.Scroll, Canvas,
     ButtonPrompt: E.ButtonPrompt, Window: E.Window, Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,

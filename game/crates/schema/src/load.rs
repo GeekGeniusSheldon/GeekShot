@@ -603,8 +603,13 @@ fn s(t: &Table, k: &str) -> String {
 
 /// The shipped JavaScript modules generate.py knew (`JS_SOURCES`), with the UI kit, TypeScript the game compiles at its
 /// first import (`script::modules`' shipped TypeScript), and the declarations (`JS_TYPES`).
-const JS_SOURCES: [&str; 4] =
-    ["modapi/ui/runtime.js", "modapi/together/runtime.js", "modapi/behaviour/runtime.js", "modapi/ui/kit.tsx"];
+const JS_SOURCES: [&str; 5] = [
+    "modapi/ui/runtime.js",
+    "modapi/together/runtime.js",
+    "modapi/behaviour/runtime.js",
+    "modapi/ui/kit.tsx",
+    "modapi/settings-host/store.ts",
+];
 const JS_TYPES: [&str; 3] = [
     "modapi/ui/longshot-ui.d.ts",
     "modapi/together/longshot-together.d.ts",

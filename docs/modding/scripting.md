@@ -12,7 +12,7 @@
 > Mods that replace the game's files work today: see [Using mods](../user/using-mods.md).
 
 <!-- generated:version -->
-This guide describes API **0.1** (schema sha256 `54ec3ef2d59fb243`).
+This guide describes API **0.1** (schema sha256 `9e37faf334dcb6ef`).
 <!-- /generated:version -->
 The tables marked *from the schema* below are written by the API's generator, as are the [reference](reference.md)
 and the [permission table](permissions.md), so they always say what the API really has.
@@ -417,6 +417,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/worker` | Workers (spec 7.4): a mod starts an interpreter of its own on a host thread for heavy work, and the two talk by messages. | [workers.md](workers.md) | (none) | [longshot/worker](reference.md#longshotworker) |
 | `longshot/behaviour` | Scripted components (the actor kit): a mod's own behaviour, attached to actor types (its new actors' `scripts`, or `attach()` for the game's), run from the actors' events and the frame's snapshot at the rate the component asks, each actor with a state of its own. | [behaviour.md](behaviour.md) | `actors.read` | [longshot/behaviour](reference.md#longshotbehaviour) |
 | `longshot/settings-host` | The Insert menu's settings as the renderer declares them, and the player's changes to them: for Longshot's own menu, a system mod (`settings.host`, which a player's mod cannot hold). | `state`, `decls`, `rows`, `texts`, `set`, `press`, `putText`, `status`, `answer`, `binding`, `bindQuestion`, `bind`, `changed`, `rowsChanged` | `settings.host` | [longshot/settings-host](reference.md#longshotsettings-host) |
+| `longshot/settings-host/store` | The settings host's rows, declarations and status kept for the mod, pushed by the game (`rowsChanged`, `changed`), and hooks over them: useRow, useDecls, useRows, useStatus, useMenu. | [ui.md](ui.md) | (none) | [longshot/settings-host/store](reference.md#longshotsettings-hoststore) |
 | `longshot/mods-host` | The Mods tab's data and edits: for Longshot's own Mods tab, a system mod (`mods.host`, which a player's mod cannot hold). | `state`, `tab`, `setMods`, `edit`, `restartToApply`, `profileChanged`, `stateChanged` | `mods.host` | [longshot/mods-host](reference.md#longshotmods-host) |
 | `longshot/stats` | The renderer's frame statistics, read only (`stats.read`): the frame rate, the frame time, the graph's columns, where the time goes, the renderer's counters; and what this PC renders with (`stats.system`). | `frame`, `graph`, `system` | `stats.read`, `stats.system` | [longshot/stats](reference.md#longshotstats) |
 <!-- /generated:modules -->

@@ -11,9 +11,10 @@
 //! Play recording page is the host's recordings (`super::recordings`), the Controls grid the host's bindings.
 //!
 //! Every text the mod reads is in the menu's language, looked up in the mod's own strings (its i18n, `text_for`). A
-//! change settles its Promise at once; the engine hands it to the mod at the next acquire phase. Each frame the engine
-//! compares what each mod read (the generation, the menu's state, the status, the rows it read) with the game now, and
-//! fires `changed` to that mod only when something moved on: the mod never polls.
+//! change settles its Promise at once; the engine hands it to the mod at the next acquire phase. The engine pushes:
+//! `changed` (the generation, the menu's state, the status, worded) when one of them moved on for that mod, and
+//! `rowsChanged` with the rows it watches (read with `rows`) whose state really changed, each built again only when its
+//! setting or something it reads moved on (`settings_push`): the mod never polls.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,7 +37,6 @@ use crate::script::ScriptHost;
 use crate::value::{Json, ToValue, Value};
 
 use super::Services;
-use super::renderer_lines as lines;
 
 /// The renderer's option that says the Insert menu is open (`MkwVkRenderer.option` 1).
 pub const MENU_OPEN: i32 = 1;
@@ -45,19 +45,18 @@ pub const KEYS_MAX: usize = 4096;
 /// A text row's text, at most.
 pub const TEXT_MAX: usize = 4096;
 
-/// Game seconds between two compares of the rows a mod read, while no change of the menu's settled.
-const REREAD_S: f64 = 0.25;
-
-/// What the service remembers between frames: what each mod read and was told, the Play recording page's state and
+/// What the service remembers between frames: what each mod watches and was told, the Play recording page's state and
 /// the menu's questions.
 #[derive(Debug, Default)]
 pub(crate) struct SettingsHostService {
-    /// Each mod's view, by mod.
-    watch: BTreeMap<ModId, Watch>,
-    /// A change the menu made since the last step: the rows read are compared again at once.
-    settled: bool,
-    /// Game seconds since the rows read were last compared.
-    since: f64,
+    /// The rows each mod watches and their states as last sent (`rowsChanged`).
+    push: super::settings_push::Push,
+    /// The generation, the menu's state and the status (raw) as each mod was last told (`changed`).
+    told: BTreeMap<ModId, J>,
+    /// The menu's binds made (`bind`): a fact the bindings' rows read.
+    binds: u8,
+    /// The steps made: [`super::settings_push::Fact::Live`]'s value.
+    steps: u64,
     /// The page last told to the renderer ([`tell_page`]).
     page_told: Option<String>,
     /// The Play recording page's (the host's input recordings).
@@ -67,12 +66,15 @@ pub(crate) struct SettingsHostService {
     /// The restart settings changed since the start as last worked out (`restart_pending`), with what they were worked
     /// out from: the settings' revision and the rows' list. Worked out again only when either moved on.
     changed_memo: Option<((u64, SameRows), Vec<String>)>,
-    /// What the last step was worked out from ([`StepInputs`]): a step from the same, with no rows' compare due,
-    /// changes nothing and is skipped. (A holder's told state is never reset, a mod restarted under its id included:
-    /// the step only tells a mod of a change since what it was told, so one with the same inputs tells none either way;
-    /// a mod that stopped or started between two steps changes the holders, in the inputs.)
-    last_inputs: Option<StepInputs>,
+    /// `restart_pending`'s answer kept for its frame, the settings' revision and the menu's questions: a step asks it
+    /// three or four times.
+    pending_kept: Option<(PendingKey, Vec<String>)>,
+    /// `prompt_face`'s answer kept for its frame.
+    face_kept: Option<(u64, i32)>,
 }
+
+/// What `restart_pending`'s kept answer was worked out at: the frame, the settings' revision, the menu's questions.
+type PendingKey = (u64, Option<u64>, super::menu_flow::MenuFlow);
 
 /// The rows' list as one value: equal to another only when it is the same list (its `Arc` held, so the address is
 /// never another list's after this one is freed).
@@ -82,57 +84,6 @@ struct SameRows(Arc<Vec<MenuRow>>);
 impl PartialEq for SameRows {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-/// Everything a settings-host step reads that can change: the settings' revision (each setting changed), the rows'
-/// list (each row or declaration changed), the menu's state, the renderer's status, the menu's questions, Auto's sets
-/// and the mods told. Equal, the step would tell no mod anything, so it is not run. Only with a revision: a host that
-/// gives none is stepped each frame.
-#[derive(Debug, Clone, PartialEq)]
-struct StepInputs {
-    revision: u64,
-    rows: SameRows,
-    menu_open: bool,
-    status: Option<host_sys::settings_link::LsRendererStatus>,
-    flow: super::menu_flow::MenuFlow,
-    auto_count: u32,
-    mods_changed: bool,
-    output_sizes: Option<((u32, u32), (u32, u32))>,
-    holders: Vec<ModId>,
-}
-
-/// What a mod read and was last told: `changed` or `rowsChanged` fires when the game no longer matches it.
-#[derive(Debug, Default)]
-struct Watch {
-    /// The rows it read (`rows`), as the game gave them (before their words were looked up).
-    rows: BTreeMap<String, J>,
-    /// The generation, whether the menu is open and the status, as last told.
-    told: Option<J>,
-}
-
-impl Watch {
-    /// The game now (`told`, and the rows it read when they were read again, in their keys' order) taken in: whether
-    /// `told` differs from what the mod was told, and the keys of the rows that moved on. A new generation forgets the
-    /// rows read (the mod reads its page again).
-    fn update(&mut self, told: &J, rows: Option<Vec<J>>) -> (bool, Vec<String>) {
-        let changed = self.told.as_ref() != Some(told);
-        if self.told.as_ref().is_some_and(|t| t["generation"] != told["generation"]) {
-            self.rows.clear();
-        }
-        let mut moved = Vec::new();
-        if let Some(rows) = rows {
-            for ((k, j), now) in self.rows.iter_mut().zip(rows) {
-                if *j != now {
-                    *j = now;
-                    moved.push(k.clone());
-                }
-            }
-        }
-        if changed {
-            self.told = Some(told.clone());
-        }
-        (changed, moved)
     }
 }
 
@@ -150,6 +101,8 @@ struct RowIndex {
     placed: std::collections::HashMap<String, usize>,
     text: std::collections::HashSet<String>,
     restart: Vec<String>,
+    /// The placed rows with a `restartWhen`, by their place in `rows`.
+    restart_when: Vec<usize>,
 }
 
 impl RowIndex {
@@ -170,6 +123,9 @@ impl RowIndex {
                 placed: placed_at,
                 text: rows.iter().filter(|r| kind_name_of(&r.kind) == "text").map(|r| r.key.clone()).collect(),
                 restart: rows.iter().filter(|r| r.restart && placed(r)).map(|r| r.key.clone()).collect(),
+                restart_when: (0..rows.len())
+                    .filter(|&i| placed(&rows[i]) && rows[i].native.restart_when.is_some())
+                    .collect(),
             });
             *kept.borrow_mut() = Some(std::rc::Rc::clone(&i));
             i
@@ -274,48 +230,8 @@ fn read_count(which: usize, n: usize) {
     });
 }
 
-/// The sliders whose values' texts are words of the game's (`service_text`), not the number and its unit.
-const VALUE_TEXT_ROWS: [&str; 2] = ["pad_speaker_sync", "dlss5_skin"];
-
 /// Dynamic resolution's key: a view of the Render resolution and the Upscaler, set through the options file.
 const DYNAMIC_RESOLUTION: &str = "dynamic_resolution";
-
-/// Test vibration's cell by the renderer's vibration status (`LsRendererStatus.vibration`, `host/vibration.h`).
-const VIBRATION_CELLS: [&str; 13] = [
-    "No controller",
-    "Off",
-    "Motors",
-    "HD rumble",
-    "Fine haptics (cable)",
-    "Fine haptics (Bluetooth)",
-    "Four motors",
-    "HD rumble (RenHDrum)",
-    "Motors: no sound card",
-    "Motors: no RenHDrum",
-    "Motors (Bluetooth)",
-    "Grips (RenHDrum)",
-    "Motors: sandbox",
-];
-
-/// Its line, the same in words.
-const VIBRATION_WHY: [&str; 13] = [
-    "No controller is connected.",
-    "Vibration is Off.",
-    "Its two motors play the game's vibration.",
-    "Its own HD rumble plays the game's vibration as it is.",
-    "Its voice coils play the game's fine vibration, through its USB cable.",
-    "Its voice coils play the game's fine vibration over Bluetooth.",
-    "All four of its motors play, the triggers' too.",
-    "RenHDrum makes its HD rumble.",
-    "Its fine haptics play through the sound card it has on a USB cable, which was not found: its motors play \
-     meanwhile.",
-    "Its fine haptics need RenHDrum beside the game (renhdrum.dll, or renhdrum.so on Linux), which is not there: its \
-     motors play.",
-    "Its Bluetooth connection can't be written to here, so its motors play; on a USB cable, its voice coils play the \
-     game's fine vibration.",
-    "Its grips play the game's fine vibration. Experimental: made from one person's measurements of the controller.",
-    "The Windows sandbox supports ordinary motor vibration only.",
-];
 
 /// A literal text (`{ key, vars }` with no values): its own key, translated by the menu mod.
 #[must_use]
@@ -348,7 +264,7 @@ fn list_choices(list: &str, caps: Option<&LsCapabilities>) -> Vec<J> {
     match list {
         "outputSizes" => c.sizes().iter().map(size_json).collect(),
         "monitors" => c.monitors().iter().map(|n| name_json(n)).collect(),
-        "gpus" => c.gpus().iter().enumerate().map(|(i, n)| lines::gpu_choice(i, n)).collect(),
+        "gpus" => c.gpus().iter().enumerate().map(|(i, n)| gpu_choice(i, n)).collect(),
         "audioOutputs" => c.outputs().iter().map(|n| name_json(n)).collect(),
         "microphones" => c.mics().iter().map(|n| name_json(n)).collect(),
         "reshadePresets" => c.reshade_files().iter().map(|n| name_json(n)).collect(),
@@ -440,9 +356,27 @@ fn missing_choice(list: &str, s: &link::LsRendererStatus) -> Option<J> {
         "microphones" => (link::ROW_MIC_MISSING, "microphone_device", None),
         _ => return None,
     };
-    (s.row_bits & bit != 0).then(|| {
-        lines::not_connected(crate::settings::service::options_line(name).unwrap_or_default().trim_end(), fallback)
-    })
+    (s.row_bits & bit != 0)
+        .then(|| not_connected(crate::settings::service::options_line(name).unwrap_or_default().trim_end(), fallback))
+}
+
+/// A chosen device that is not connected, as its row's last entry: its saved name (else `fallback`, "Selected
+/// output"), then " (not connected)".
+fn not_connected(name: &str, fallback: Option<&str>) -> J {
+    let name = match (name.is_empty(), fallback) {
+        (true, Some(f)) => text_json(f),
+        _ => json!({ "key": "%s", "vars": [name] }),
+    };
+    json!({ "key": "%s%s", "vars": [name, text_json(" (not connected)")] })
+}
+
+/// A GPU of the list by its index and name (`"0: NVIDIA GeForce RTX 3090"`), `Device N` when it has none.
+fn gpu_choice(i: usize, name: &str) -> J {
+    if name.is_empty() {
+        json!({ "key": "%d: Device %d", "vars": [i, i] })
+    } else {
+        json!({ "key": "%d: %s", "vars": [i, name] })
+    }
 }
 
 /// A row's whole number as the options file and the menu hold it.
@@ -486,7 +420,7 @@ pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
     let hi = top_in(r, caps).map_or(hi, |t| hi.min(t).max(lo));
     let unit = match &r.kind {
         // (a row whose values' texts are the game's own words: none, so the menu asks for them, `texts`)
-        SettingKind::Slider { .. } if VALUE_TEXT_ROWS.contains(&r.key.as_str()) => None,
+        SettingKind::Slider { .. } if !r.native.text_when.is_empty() => None,
         SettingKind::Slider { .. } | SettingKind::Number { .. } => Some(r.format.unit.to_string()),
         _ => None,
     };
@@ -755,7 +689,8 @@ fn service_value(r: &MenuRow, v: i64) -> Option<SettingValue> {
     })
 }
 
-/// The text of a settings service's row's value `v` (as the options file holds it), as its row shows it.
+/// The text of a settings service's row's value `v` (as the options file holds it), as its row shows it before its
+/// `textWhen` (`Services::rules_text`).
 fn service_text(r: &MenuRow, v: i64, caps: Option<&LsCapabilities>) -> J {
     match &r.kind {
         SettingKind::Toggle | SettingKind::Binding { .. } => text_json(if v != 0 { "On" } else { "Off" }),
@@ -763,8 +698,6 @@ fn service_text(r: &MenuRow, v: i64, caps: Option<&LsCapabilities>) -> J {
             .ok()
             .and_then(|i| choices_of(r, caps).get(i).cloned())
             .unwrap_or_else(|| text_json("")),
-        SettingKind::Slider { .. } if r.key == "pad_speaker_sync" => lines::sync_text(v),
-        SettingKind::Slider { .. } if r.key == "dlss5_skin" => lines::dlss5_skin_text(v),
         #[allow(clippy::cast_precision_loss, reason = "a whole number the menu set, far within f64's")]
         SettingKind::Slider { .. } | SettingKind::Number { .. } => {
             text_json(&r.format.value_text(v as f64, SettingValue::Int(v) == r.default))
@@ -825,6 +758,19 @@ impl Services {
 
     /// The controller the gamepad's inputs are named on: the Button prompts setting's, Auto the host's face.
     fn prompt_face(&self) -> i32 {
+        let frame = self.frame_no.get();
+        if let Some((f, face)) = self.settings_host.borrow().face_kept
+            && f == frame
+        {
+            return face;
+        }
+        let face = self.prompt_face_now();
+        self.settings_host.borrow_mut().face_kept = Some((frame, face));
+        face
+    }
+
+    /// [`Self::prompt_face`] worked out.
+    fn prompt_face_now(&self) -> i32 {
         // (Button prompts applies at the next start: the face this run shows is the start's choice)
         let at_start = self.hosts().at_start.and_then(|a| a.int_at_start("button_prompts"));
         let prompts = at_start.unwrap_or_else(|| {
@@ -839,6 +785,23 @@ impl Services {
     /// The settings a restart applies (`status().restart`): the keys of the placed native settings that take a restart
     /// and hold another value than at the start, in the menu's order, then `"mods"` when the mods changed.
     fn restart_pending(&self) -> Vec<String> {
+        let key = (
+            self.frame_no.get(),
+            self.hosts().at_start.and_then(|a| a.revision()),
+            self.settings_host.borrow().flow.clone(),
+        );
+        if let Some((k, v)) = self.settings_host.borrow().pending_kept.as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let out = self.restart_pending_now();
+        self.settings_host.borrow_mut().pending_kept = Some((key, out.clone()));
+        out
+    }
+
+    /// [`Self::restart_pending`] worked out.
+    fn restart_pending_now(&self) -> Vec<String> {
         let Some(at) = self.hosts().at_start else { return Vec::new() };
         // (every placed setting that takes a restart, a mod's too (Skip title screen), as the renderer's question asked
         // for each of its rows that did)
@@ -867,14 +830,18 @@ impl Services {
         {
             out.retain(|k| k != "output_res");
         }
-        // (the Frame generation rows' restarts the renderer says, #2748: Frame generation where the replay's queue's
-        // priority follows it, Frame generation by where NVIDIA Streamline would start or stop, which it does before
-        // Vulkan)
-        if let Some(s) = link::status() {
-            for key in lines::renderer_restarts(s.fg_bits) {
-                if !out.iter().any(|k| k == key) {
-                    out.push(key.to_owned());
-                }
+        // (the rows whose restart the renderer says (`restartWhen`), #2748: Frame generation where the replay's queue's
+        // priority follows it, Frame generation by where NVIDIA Streamline would start or stop, before Vulkan)
+        let index = RowIndex::of(&rows);
+        let status = link::status();
+        let caps = link::capabilities();
+        for r in index.restart_when.iter().filter_map(|&i| index.rows.get(i)) {
+            let value = int_of_value(&r.value) + r.native.first;
+            let holds = r.native.restart_when.as_ref().is_some_and(|e| {
+                self.with_facts(value, J::Null, false, status.as_ref(), caps.as_ref(), |n| e.eval(n).truth())
+            });
+            if holds && !out.contains(&r.key) {
+                out.push(r.key.clone());
             }
         }
         if at.mods_changed() {
@@ -970,213 +937,120 @@ impl Services {
         }
     }
 
-    /// What the game makes of a row's state beyond its setting's: Dynamic resolution's value (a view of the Render
-    /// resolution), Test vibration's cell and line (the renderer's vibration status), Save my pipeline list's cell, and the rows'
-    /// lines worded from the renderer's state (`renderer_lines`).
-    fn game_state(&self, key: &str, j: &mut J, status: Option<&link::LsRendererStatus>) {
-        if let Some(button) = hb::button_of(key).filter(|_| self.is_binding(key)) {
+    /// The facts of a row at `value` ([`crate::settings::facts`]) handed to `f`: `hint` its own line, `missing` its
+    /// chosen device not connected.
+    #[allow(clippy::too_many_arguments, reason = "each fact's source, as the caller has it")]
+    fn with_facts<R>(
+        &self,
+        value: i64,
+        hint: J,
+        missing: bool,
+        status: Option<&link::LsRendererStatus>,
+        caps: Option<&LsCapabilities>,
+        f: impl FnOnce(&mut crate::settings::facts::Ctx<'_>) -> R,
+    ) -> R {
+        let rows = self.menu_rows();
+        let index = RowIndex::of(&rows);
+        let setting = |k: &str| index.placed(k).map(|r| int_of_value(&r.value) + r.native.first);
+        let setting_text = |k: &str| {
+            rows.iter().find(|r| r.key == k).and_then(|r| match &r.value {
+                SettingValue::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+        };
+        let at = self.hosts().at_start;
+        let mut ctx = crate::settings::facts::Ctx {
+            value,
+            status,
+            caps,
+            laptop: at.as_ref().is_some_and(|a| a.laptop_applied()),
+            dynamic_resolution: at.as_ref().and_then(|a| a.dynamic_resolution()),
+            gyro: host_sys::input::gyro_status(),
+            missing,
+            hint,
+            setting: &setting,
+            setting_text: &setting_text,
+        };
+        f(&mut ctx)
+    }
+
+    /// What the game makes of a row's state beyond its setting's: a binding's inputs, a device row's missing device,
+    /// and its declaration's data (`valueFrom`, `textWhen`, `hintWhen`, `lockedWhen`, `hideWhen`) over the facts now.
+    fn rules_state(
+        &self,
+        r: &MenuRow,
+        j: &mut J,
+        status: Option<&link::LsRendererStatus>,
+        caps: Option<&LsCapabilities>,
+    ) {
+        use crate::settings::when::{Names, Rule, Val};
+        if matches!(r.kind, SettingKind::Binding { .. })
+            && let Some(button) = hb::button_of(&r.key)
+        {
             j["text"] = text_json(&binding_text(button, self.prompt_face()));
             return;
         }
+        let missing = self.missing_now(r, j, status, caps);
+        let n = &r.native;
+        if n.hint_when.is_empty()
+            && n.text_when.is_empty()
+            && n.locked_when.is_empty()
+            && n.hide_when.is_none()
+            && n.value_from.is_none()
+        {
+            return;
+        }
         let value = int_of(&j["value"]).map_or(0, i64::from);
-        if key.starts_with("dlss5") {
-            self.dlss5_state(key, value, j);
-        }
-        // (the simulated turf's preset: the one its rows match, else Custom, #2772: settings/sim_turf.rs)
-        if key == crate::settings::sim_turf::PRESET {
-            use crate::settings::sim_turf;
-            let preset = sim_turf::preset_of(&sim_turf::values(|k| self.row_value(k)));
-            j["value"] = json!(preset);
-            let name = usize::try_from(preset).ok().and_then(|p| sim_turf::PRESETS.get(p)).map_or("Custom", |p| p.0);
-            j["text"] = text_json(name);
-        }
-        match key {
-            DYNAMIC_RESOLUTION => self.dynamic_resolution_state(key, j),
-            "test_vibration" => vibration_state(j, status),
-            "hdr" => {
-                if let Some(h) = status.and_then(|s| lines::hdr_hint(value, s)) {
-                    j["hint"] = h;
-                }
+        self.with_facts(value, j["hint"].clone(), missing, status, caps, |ctx| {
+            if let Some(v) = n.value_from.as_deref().and_then(|f| ctx.get(f)) {
+                let v = match v {
+                    Val::Int(i) => i,
+                    Val::Str(_) => 0,
+                };
+                j["value"] = json!(v);
+                ctx.value = v;
             }
-            "frame_generation" => {
-                if let Some(t) = status.and_then(|s| lines::framegen_text(value, s)) {
-                    j["text"] = t;
-                }
+            if let Some(t) = Rule::first(&n.text_when, &*ctx) {
+                j["text"] = t;
             }
-            "frame_generation_by" => {
-                let mode = self.row_value("frame_generation").unwrap_or(0);
-                let by = value;
-                if let Some(t) = status.and_then(|s| lines::framegen_by_text(by, s)) {
-                    j["text"] = t;
-                }
-                if let Some(h) = status.and_then(|s| lines::framegen_by_hint(by, mode, s)) {
-                    j["hint"] = h;
-                }
-            }
-            "nvidia_reflex" => {
-                if let Some(h) = status.and_then(|s| lines::reflex_hint(value, s)) {
-                    j["hint"] = h;
-                }
-            }
-            "scan_tag" => {
-                if let Some(h) = status.and_then(lines::nfc_scan_hint) {
-                    j["hint"] = h;
-                }
-            }
-            "weak_laptop" => {
-                if let Some(t) = lines::laptop_text(self.hosts().at_start.is_some_and(|a| a.laptop_applied())) {
-                    j["text"] = t;
-                }
-            }
-            // (the game's own network: why DLSS, FSR 4 and XeSS are not offered)
-            "dlss" if self.service_row(key).is_some_and(|r| int_of_value(&r.value) == 0) => {
-                if let Some(c) = link::capabilities() {
-                    j["hint"] = lines::game_upscaler_hint(j["hint"].take(), &c);
-                }
-            }
-            "dlss_pre_bloom" | "frame_pacing" | "controller_in_background" | "invert_mouse_vertical" => {
-                if let Some(h) = lines::toggle_hint(key, value != 0) {
-                    j["hint"] = h;
-                }
-            }
-            "sharpness" => {
-                if let Some(h) = lines::sharpness_hint(value, self.row_value("dlss").unwrap_or(0)) {
-                    j["hint"] = h;
-                }
-            }
-            "resolution" => {
-                if let Some(h) = lines::resolution_hint(value, self.row_value("dlss").unwrap_or(0)) {
-                    j["hint"] = h;
-                }
-            }
-            "frame_generation_multiplier" => {
-                j["hint"] = lines::multiplier_hint(value, status.is_some_and(|s| s.fg_maker == 3));
-            }
-            "output_device" => self.output_device_state(key, j, status),
-            "fullscreen_monitor" => {
-                self.missing_now(key, j);
-            }
-            "microphone" => self.microphone_state(key, value, j),
-            "test_microphone" => self.test_microphone_state(j, status),
-            // (a shape or a size of the list: how it compares, as the old rows said)
-            "ultrawide" if value >= 2 => aspect_state(value, j),
-            "output_res" if value >= 1 => output_size_state(value, j),
-            "motion_controls" => {
-                if let Some(t) = lines::gyro_text(value != 0, host_sys::input::gyro_status()) {
-                    j["text"] = t;
-                }
-            }
-            "upscaling" if status.is_some_and(|s| s.row_bits & link::ROW_FILTER_UNNEEDED != 0) => {
-                j["text"] = text_json("Not needed (window = output)");
-            }
-            "dlss_model" => dlss_model_state(value, j, status),
-            "pad_speaker_sync" => j["text"] = lines::sync_text(value),
-            "threaded_rendering" => {
-                if let Some(h) = lines::threaded_env_hint(|k| std::env::var_os(k).is_some()) {
-                    j["hint"] = h;
-                }
-            }
-            "save_pipeline_list" => pipeline_list_state(j, status),
-            _ => {}
-        }
-    }
-
-    /// Dynamic resolution's value, cell and line: a view of the Render resolution at start.
-    fn dynamic_resolution_state(&self, key: &str, j: &mut J) {
-        if let Some(on) = self.hosts().at_start.and_then(|a| a.dynamic_resolution()) {
-            j["value"] = json!(i64::from(on));
-            j["text"] = text_json(if on { "On" } else { "Off" });
-            if let Some(h) = lines::toggle_hint(key, on) {
+            if let Some(h) = Rule::first(&n.hint_when, &*ctx) {
                 j["hint"] = h;
             }
-        }
-    }
-
-    /// Output device's line, and its cell when HOS_AUDIO_DEVICE overrides it or the device is missing.
-    fn output_device_state(&self, key: &str, j: &mut J, status: Option<&link::LsRendererStatus>) {
-        j["hint"] = text_json(lines::OUTPUT_DEVICE_LINE);
-        if status.is_some_and(|s| s.row_bits & link::ROW_OUTPUT_FORCED != 0) {
-            j["text"] = text_json("Overridden by HOS_AUDIO_DEVICE");
-        } else {
-            self.missing_now(key, j);
-        }
-    }
-
-    /// Microphone's line: missing, or what a chosen device means.
-    fn microphone_state(&self, key: &str, value: i64, j: &mut J) {
-        if self.missing_now(key, j) {
-            j["hint"] = text_json(lines::MIC_MISSING_LINE);
-        } else if value >= 2 {
-            j["hint"] = text_json(lines::MICROPHONE_LINE);
-        }
-    }
-
-    /// Test microphone's cell: unavailable, or whether a test runs.
-    fn test_microphone_state(&self, j: &mut J, status: Option<&link::LsRendererStatus>) {
-        let testing = status.is_some_and(|s| s.mic_state & 1 != 0);
-        j["text"] = if link::capabilities().is_some_and(|c| !c.has("microphone")) {
-            text_json("Unavailable")
-        } else {
-            lines::mic_test_text(self.row_value("microphone").unwrap_or(0), testing)
-        };
-    }
-
-    /// DLSS 5's rows beyond their settings' (main's gpu/vk/menu/dlss5.cpp): none shows behind an Upscaler it does not run
-    /// behind; the preset row says Default or Custom from the rows it sets and waits (locked) while there is no Custom
-    /// set; the four strengths wait for Model strengths at Applied; Skin structure's value in words.
-    fn dlss5_state(&self, key: &str, value: i64, j: &mut J) {
-        use crate::settings::dlss5;
-        if !lines::dlss5_upscaler(self.row_value("dlss").unwrap_or(0)) {
-            j["shown"] = json!(false);
-        }
-        match key {
-            dlss5::PRESET => {
-                let rows = dlss5::values(|k| self.row_value(k));
-                // (the Custom set's line: the graphics mod's, placed nowhere)
-                let rows_now = self.menu_rows();
-                let custom = rows_now
-                    .iter()
-                    .find(|r| r.key == dlss5::CUSTOM && r.mod_id == "system/graphics")
-                    .and_then(|r| match &r.value {
-                        SettingValue::Text(t) => Some(t.as_str()),
-                        _ => None,
-                    })
-                    .unwrap_or("");
-                let preset = dlss5::preset_of(&rows);
-                j["value"] = json!(preset);
-                j["text"] = text_json(if preset == 0 { "Default" } else { "Custom" });
-                if let Some(why) = dlss5::no_custom(&rows, custom) {
-                    j["locked"] = text_json(why);
-                }
+            if let Some(l) = Rule::first(&n.locked_when, &*ctx) {
+                j["locked"] = l;
             }
-            k if dlss5::STRENGTH_ROWS.contains(&k) => {
-                if self.row_value("dlss5_strengths").unwrap_or(dlss5::APPLIED) != dlss5::APPLIED {
-                    j["locked"] = text_json(dlss5::STRENGTHS_LOCKED);
-                }
-                if k == "dlss5_skin" {
-                    j["text"] = lines::dlss5_skin_text(value);
-                }
+            if n.hide_when.as_ref().is_some_and(|e| e.eval(&*ctx).truth()) {
+                j["shown"] = json!(false);
             }
-            _ => {}
+        });
+    }
+
+    /// Row `r`'s value `v`'s text by its `textWhen` (a slider whose values are words), `None` for none.
+    fn rules_text(&self, r: &MenuRow, v: i64) -> Option<J> {
+        if r.native.text_when.is_empty() {
+            return None;
         }
+        let (status, caps) = (link::status(), link::capabilities());
+        self.with_facts(v, J::Null, false, status.as_ref(), caps.as_ref(), |ctx| {
+            crate::settings::when::Rule::first(&r.native.text_when, &*ctx)
+        })
     }
 
     /// A device row on its chosen device while that is not connected (its last entry, [`missing_choice`]): its value
     /// and text the entry's; true when it is.
-    fn missing_now(&self, key: &str, j: &mut J) -> bool {
-        let Some(r) = self.service_row(key) else { return false };
-        let caps = link::capabilities();
+    fn missing_now(
+        &self,
+        r: &MenuRow,
+        j: &mut J,
+        status: Option<&link::LsRendererStatus>,
+        caps: Option<&LsCapabilities>,
+    ) -> bool {
         let Some(list) = r.native.choices_from.as_deref() else { return false };
-        let Some(entry) = link::status().as_ref().and_then(|s| missing_choice(list, s)) else { return false };
-        let n = choices_of(&r, caps.as_ref()).len();
+        let Some(entry) = status.and_then(|s| missing_choice(list, s)) else { return false };
+        let n = choices_of(r, caps).len();
         j["value"] = json!(i64::try_from(n).unwrap_or(1).saturating_sub(1).saturating_add(r.native.first));
         j["text"] = entry;
         true
-    }
-
-    /// A placed row's value as the options file holds it (a choice's `first` plus its index), `None` for none.
-    fn row_value(&self, key: &str) -> Option<i64> {
-        self.service_row(key).map(|r| int_of_value(&r.value) + r.native.first)
     }
 
     /// Whether `key` is a binding (the Controls grid's).
@@ -1206,11 +1080,31 @@ impl Services {
         RowIndex::of(&self.menu_rows()).placed(key).cloned()
     }
 
+    /// The facts the rows read now ([`super::settings_push::Fact`]): plain copies of the renderer's status and the
+    /// start's values.
+    fn row_facts(&self) -> super::settings_push::Facts {
+        use super::settings_push::{FACTS, Fact, status_facts};
+        let mut f = [0; FACTS];
+        status_facts(link::status().as_ref(), &mut f);
+        let at = self.hosts().at_start;
+        let sv = self.settings_host.borrow();
+        f[Fact::Bindings as usize] |= i64::from(sv.binds) << 8;
+        // (the Play recording rows: read live only while the menu shows them)
+        f[Fact::Live as usize] = if link::menu_open() { i64::try_from(sv.steps).unwrap_or(0) } else { 0 };
+        drop(sv);
+        f[Fact::Laptop as usize] = i64::from(at.as_ref().is_some_and(|a| a.laptop_applied()));
+        f[Fact::DynamicResolution as usize] = at.and_then(|a| a.dynamic_resolution()).map_or(-1, i64::from);
+        f[Fact::PromptFace as usize] = i64::from(self.prompt_face());
+        f[Fact::Gyro as usize] = i64::from(host_sys::input::gyro_status());
+        f
+    }
+
     /// `settingsHost.changed` to each mod holding `settings.host` that was told another generation, menu state or
-    /// status than the game's now, and `rowsChanged` for the rows it read that moved on (compared at once after a change
-    /// the menu made, else every [`REREAD_S`] of game time). The acquire phase, after the game's moments; nothing is read while no mod
-    /// holds `settings.host`.
-    pub(crate) fn settings_host_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost, dt: f64) {
+    /// status than the game's now, and `rowsChanged` with the rows it watches (read with `rows`) whose state really
+    /// changed: only rows whose setting, a setting they read or a fact they read moved on are built again
+    /// (`settings_push`). The acquire phase, after the game's moments; nothing is read while no mod holds
+    /// `settings.host`.
+    pub(crate) fn settings_host_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
         if !self.held_by_any_p(Permission::SettingsHost) {
             return;
         }
@@ -1223,79 +1117,69 @@ impl Services {
                 .cloned()
                 .collect()
         };
-        // (nothing it reads moved since the last step, and no rows' compare due: nothing to tell, the step skipped)
-        let inputs = self.hosts().at_start.and_then(|a| a.revision()).map(|revision| StepInputs {
-            revision,
-            rows: SameRows(self.menu_rows()),
-            menu_open: host_sys::settings_link::menu_open(),
-            status: host_sys::settings_link::status(),
-            flow: self.settings_host.borrow().flow.clone(),
-            auto_count: self.hosts().at_start.map_or(0, |a| a.auto_count()),
-            mods_changed: self.hosts().at_start.is_some_and(|a| a.mods_changed()),
-            output_sizes: self.hosts().at_start.and_then(|a| a.output_sizes()),
-            holders: holders.clone(),
-        });
-        let inputs_now = inputs.clone();
-        {
-            let mut sv = self.settings_host.borrow_mut();
-            let due = sv.settled || sv.since + if dt.is_finite() && dt > 0.0 { dt } else { 0.0 } >= REREAD_S;
-            if !due && !sv.flow.previewing() && inputs.is_some() && sv.last_inputs == inputs {
-                sv.since += if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
-                return;
-            }
-        }
         self.menu_flow_step();
         self.dynamic_resolution_follow();
-        let generation = generation_of(&self.settings.borrow().menu().rows());
+        let rows = self.menu_rows();
+        let generation = generation_of(&rows);
         let menu_open = host_sys::settings_link::menu_open();
-        let told = json!({ "generation": generation, "menuOpen": menu_open, "status": self.status_raw() });
-        let rows_due = {
+        let status = self.status_raw();
+        let told = json!({ "generation": generation, "menuOpen": menu_open, "status": status });
+        let mut tell = Vec::new();
+        {
             let mut sv = self.settings_host.borrow_mut();
-            sv.since += if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
-            let due = sv.settled || sv.since >= REREAD_S;
-            if due {
-                sv.settled = false;
-                sv.since = 0.0;
+            sv.steps = sv.steps.wrapping_add(1);
+            // (the menu closed: the page shown is told again at its next open, as the renderer's own page goes with it)
+            if !menu_open {
+                sv.page_told = None;
             }
-            due
-        };
-        let mut fire = Vec::new();
-        for id in holders {
-            let (was_told, keys) = {
-                let sv = self.settings_host.borrow();
-                let w = sv.watch.get(&id);
-                (
-                    w.and_then(|w| w.told.clone()),
-                    w.map(|w| w.rows.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
-                )
-            };
-            let fresh = was_told.as_ref().is_some_and(|t| t["generation"] != told["generation"]);
-            let now = (rows_due && !fresh && !keys.is_empty()).then(|| self.rows_raw(&keys));
-            let (changed, moved) =
-                self.settings_host.borrow_mut().watch.entry(id.clone()).or_default().update(&told, now);
-            fire.push((id, changed, moved));
+            sv.told.retain(|id, _| holders.contains(id));
+            for id in &holders {
+                if sv.told.get(id) != Some(&told) {
+                    sv.told.insert(id.clone(), told.clone());
+                    tell.push(id.clone());
+                }
+            }
         }
-        let payload = SettingsHostChanged { generation: i64::try_from(generation).unwrap_or(i64::MAX), menu_open };
-        for (id, changed, keys) in fire {
-            if changed && let Some(n) = super::event_number("settingsHost.changed") {
+        let facts = self.row_facts();
+        let pending = self.restart_pending();
+        // (taken out while the rows are built: a recording row's state is the service's too)
+        let mut push = std::mem::take(&mut self.settings_host.borrow_mut().push);
+        let pushed = push.step(generation, &holders, &rows, facts, &pending, |keys| self.rows_raw(keys));
+        self.settings_host.borrow_mut().push = push;
+        let generation = i64::try_from(generation).unwrap_or(i64::MAX);
+        for id in tell {
+            if let Some(n) = super::event_number("settingsHost.changed") {
+                let status = Json::from_value(&self.status_said(&id, status.clone())).unwrap_or_else(|_| Json::null());
+                let payload = SettingsHostChanged { generation, menu_open, status };
                 scripts.fire(main, self, n, &payload.to_value(), Some(&id));
             }
-            if !keys.is_empty()
-                && let Some(n) = super::event_number("settingsHost.rowsChanged")
-            {
-                scripts.fire(
-                    main,
-                    self,
-                    n,
-                    &SettingsHostRowsChanged { keys: Json::from_value(&json!(keys)).unwrap_or_else(|_| Json::null()) }
-                        .to_value(),
-                    Some(&id),
-                );
-            }
         }
-        // (what this step was worked out from, as it began: a change made during it (a listener's, a follow's) moves
-        // them on, so the next step runs too)
-        self.settings_host.borrow_mut().last_inputs = inputs_now;
+        if pushed.is_empty() {
+            return;
+        }
+        let index = RowIndex::of(&rows);
+        for (id, list) in pushed {
+            let Some(n) = super::event_number("settingsHost.rowsChanged") else { break };
+            let said: serde_json::Map<String, J> =
+                list.into_iter().map(|(k, j)| (k.clone(), self.said_row(&id, index.text.contains(&k), j))).collect();
+            let rows = Json::from_value(&J::Object(said)).unwrap_or_else(|_| Json::null());
+            scripts.fire(main, self, n, &SettingsHostRowsChanged { rows }.to_value(), Some(&id));
+        }
+    }
+
+    /// The status (as [`Self::status_raw`] gives it) in mod `id`'s words: a restart's settings by their labels.
+    fn status_said(&self, id: &ModId, mut j: J) -> J {
+        let label = |k: &str| match self.service_row(k) {
+            _ if k == "mods" => self.text_for(id, "the mods", None),
+            // (its `restartLabel` when it has one: Frame generation by's is NVIDIA Streamline's, which Frame generation
+            // and the Upscaler change too)
+            Some(r) => self.text_for(id, r.native.restart_label.as_deref().unwrap_or(&r.label), None),
+            None => k.to_owned(),
+        };
+        let restart: Vec<String> =
+            j["restart"].as_array().map_or_else(Vec::new, |ks| ks.iter().filter_map(J::as_str).map(label).collect());
+        j["restart"] = json!(restart);
+        j
     }
 
     /// The renderer's status as `status` gives it, before its words are looked up: `restart` the keys.
@@ -1326,7 +1210,7 @@ impl Services {
                 }
                 let Some(r) = index.placed(k) else { return J::Null };
                 let mut j = service_state_json(r, caps.as_ref(), pending.iter().any(|p| p == k));
-                self.game_state(k, &mut j, status.as_ref());
+                self.rules_state(r, &mut j, status.as_ref(), caps.as_ref());
                 j
             })
             .collect()
@@ -1369,57 +1253,6 @@ impl Services {
         j["text"] = J::String(text);
         self.said(id, j, &["hint", "locked"])
     }
-}
-
-/// Test vibration's cell and line, from the renderer's vibration status.
-fn vibration_state(j: &mut J, status: Option<&link::LsRendererStatus>) {
-    let s = status.map_or(0, |s| usize::from(s.vibration % 16));
-    j["text"] = text_json(VIBRATION_CELLS.get(s).copied().unwrap_or(VIBRATION_CELLS[2]));
-    j["hint"] = text_json(VIBRATION_WHY.get(s).copied().unwrap_or(""));
-}
-
-/// Ultrawide's line for a listed shape (`value` 2 and up): how it compares.
-fn aspect_state(value: i64, j: &mut J) {
-    let caps = link::capabilities();
-    let shape = caps.as_ref().and_then(|c| usize::try_from(value - 2).ok().and_then(|i| c.aspects().get(i).cloned()));
-    if let Some(h) = shape.and_then(|(shape, own)| lines::aspect_hint(&shape, own)) {
-        j["hint"] = h;
-    }
-}
-
-/// Output resolution's line for a listed size (`value` 1 and up): how it compares with the native one.
-fn output_size_state(value: i64, j: &mut J) {
-    if let Some(c) = link::capabilities() {
-        let sizes = c.sizes();
-        let native = sizes.iter().find(|z| z.native != 0);
-        if let Some(h) =
-            usize::try_from(value - 1).ok().and_then(|i| sizes.get(i)).and_then(|z| lines::output_size_hint(z, native))
-        {
-            j["hint"] = h;
-        }
-    }
-}
-
-/// DLSS model's cell, and the CNN line when a small card's default picks it.
-fn dlss_model_state(value: i64, j: &mut J, status: Option<&link::LsRendererStatus>) {
-    let (preset, small) =
-        status.map_or((0, false), |s| (s.dlss_env_preset, s.row_bits & link::ROW_DLSS_SMALL_VRAM != 0));
-    if let Some(t) = lines::dlss_model_text(value, preset, small) {
-        j["text"] = t;
-    }
-    if preset == 0 && small && value == 0 {
-        j["hint"] = text_json(lines::DLSS_CNN_LINE);
-    }
-}
-
-/// Save my pipeline list's cell, from the renderer's pipeline-list status.
-fn pipeline_list_state(j: &mut J, status: Option<&link::LsRendererStatus>) {
-    let said = match status.map_or(0, |s| s.pipeline_list) {
-        2 => "Saved",
-        3 => "Not saved",
-        _ => "Save",
-    };
-    j["text"] = text_json(said);
 }
 
 impl SettingsHostApi for Services {
@@ -1472,17 +1305,8 @@ impl SettingsHostApi for Services {
             let _ = link::action(a);
         });
         let now = self.rows_raw(&keys);
-        // (what it read is what it is told about: `changed` when one of them moves on)
-        {
-            let mut sv = self.settings_host.borrow_mut();
-            let w = sv.watch.entry(cx.mod_id.clone()).or_default();
-            if w.rows.len() + keys.len() > KEYS_MAX {
-                w.rows.clear();
-            }
-            for (k, j) in keys.iter().zip(&now) {
-                w.rows.insert((*k).to_owned(), j.clone());
-            }
-        }
+        // (what it read is watched: `rowsChanged` when one of them really changes)
+        self.settings_host.borrow_mut().push.watch(cx.mod_id, generation_of(&rows), &keys, &now);
         let index = RowIndex::of(&rows);
         let typed = |k: &str| index.text.contains(k);
         let out = keys.iter().zip(now).map(|(k, j)| self.said_row(cx.mod_id, typed(k), j)).collect();
@@ -1496,15 +1320,16 @@ impl SettingsHostApi for Services {
         for v in &values {
             let v = int_of(v).ok_or_else(|| ApiError::argument("values: each a whole number"))?;
             let caps = link::capabilities();
-            let t =
-                self.service_row(key).map_or_else(|| text_json(""), |r| service_text(&r, i64::from(v), caps.as_ref()));
+            let t = self.service_row(key).map_or_else(
+                || text_json(""),
+                |r| self.rules_text(&r, i64::from(v)).unwrap_or_else(|| service_text(&r, i64::from(v), caps.as_ref())),
+            );
             out.push(J::String(self.say(cx.mod_id, &t)));
         }
         Json::from_value(&J::Array(out))
     }
 
     fn set(&self, _cx: &mut CallCx<'_>, key: &str, value: i64, promise: Promise) -> ApiResult<()> {
-        self.settings_host.borrow_mut().settled = true;
         let Ok(v) = i32::try_from(value) else {
             promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
             return Ok(());
@@ -1550,7 +1375,6 @@ impl SettingsHostApi for Services {
     }
 
     fn press(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {
-        self.settings_host.borrow_mut().settled = true;
         let lock = self.service_row(key).filter(|r| !r.locked.is_empty());
         if let Some(row) = lock {
             promise.reject(locked(&row));
@@ -1577,7 +1401,6 @@ impl SettingsHostApi for Services {
     }
 
     fn put_text(&self, _cx: &mut CallCx<'_>, key: &str, text: &str, promise: Promise) -> ApiResult<()> {
-        self.settings_host.borrow_mut().settled = true;
         if text.len() > TEXT_MAX {
             return Err(ApiError::argument(format!("text: {} bytes, at most {TEXT_MAX}", text.len())));
         }
@@ -1597,23 +1420,10 @@ impl SettingsHostApi for Services {
     }
 
     fn status(&self, cx: &mut CallCx<'_>) -> ApiResult<Json> {
-        let mut j = self.status_raw();
-        // (a restart's settings by their labels: "the mods" for the mods')
-        let label = |k: &str| match self.service_row(k) {
-            _ if k == "mods" => self.text_for(cx.mod_id, "the mods", None),
-            // (NVIDIA Streamline's: Frame generation and the Upscaler change it too, not this row alone)
-            _ if k == "frame_generation_by" => self.text_for(cx.mod_id, "Frame generation (Streamline)", None),
-            Some(r) => self.text_for(cx.mod_id, &r.label, None),
-            None => k.to_owned(),
-        };
-        let restart: Vec<String> =
-            j["restart"].as_array().map_or_else(Vec::new, |ks| ks.iter().filter_map(J::as_str).map(label).collect());
-        j["restart"] = json!(restart);
-        Json::from_value(&j)
+        Json::from_value(&self.status_said(cx.mod_id, self.status_raw()))
     }
 
     fn answer(&self, _cx: &mut CallCx<'_>, yes: bool, promise: Promise) -> ApiResult<()> {
-        self.settings_host.borrow_mut().settled = true;
         let pending = self.restart_pending();
         let close_asked = host_sys::settings_link::status().is_some_and(|s| s.close_asked != 0);
         let effect = self.settings_host.borrow_mut().flow.answer(yes, close_asked, &pending);
@@ -1653,7 +1463,6 @@ impl SettingsHostApi for Services {
         promise: Promise,
     ) -> ApiResult<()> {
         let (slot, code) = input_code(slot, input)?;
-        self.settings_host.borrow_mut().settled = true;
         if slot == bind::TOGGLE {
             // (a control's Toggle is its bind_* setting)
             if self.set_service(key, i64::from(code.unwrap_or(0) != 0)) {
@@ -1674,6 +1483,10 @@ impl SettingsHostApi for Services {
         }
         match hb::bind(set, button, i32::from(at), code.map(i32::from), swap) {
             hb::Bound::Done => {
+                // (a swap moves another control's inputs too: every binding's row is built again)
+                let mut sv = self.settings_host.borrow_mut();
+                sv.binds = sv.binds.wrapping_add(1);
+                drop(sv);
                 // (the controls' lines and the Layout preset written as the host now holds them)
                 if let Some(a) = self.hosts().at_start {
                     a.controls_changed();
@@ -1774,29 +1587,6 @@ mod tests {
 
     use super::*;
 
-    /// `changed` is told only what moved on: the first look, a row read that changed, the status, a new generation
-    /// (which forgets the rows read).
-    #[test]
-    fn a_mod_is_told_only_what_moved_on() {
-        let told = |generation: u64, question: &str| {
-            json!({ "generation": generation, "menuOpen": true,
-            "status": { "question": question } })
-        };
-        let none: Vec<String> = Vec::new();
-        let mut w = Watch::default();
-        assert_eq!(w.update(&told(1, ""), None), (true, none.clone()), "the first look");
-        assert_eq!(w.update(&told(1, ""), None), (false, none.clone()), "nothing moved");
-        w.rows.insert("vsync".into(), json!({ "value": 0 }));
-        w.rows.insert("fov".into(), json!({ "value": 70 }));
-        let rows = |fov: i64, vsync: i64| Some(vec![json!({ "value": fov }), json!({ "value": vsync })]);
-        assert_eq!(w.update(&told(1, ""), rows(70, 0)), (false, none.clone()), "the rows as read");
-        assert_eq!(w.update(&told(1, ""), rows(70, 1)), (false, vec!["vsync".to_owned()]), "VSync on");
-        assert_eq!(w.rows["vsync"], json!({ "value": 1 }));
-        assert_eq!(w.update(&told(1, "restart"), rows(70, 1)), (true, none.clone()), "a question");
-        assert_eq!(w.update(&told(2, "restart"), None), (true, none), "a new generation");
-        assert!(w.rows.is_empty(), "its page read again");
-    }
-
     /// The texts a mod reads are its words: each looked up (a key its strings lack is itself, filled), a binding's
     /// inputs each, a text row's the player's as typed.
     #[test]
@@ -1820,6 +1610,18 @@ mod tests {
             &["label", "choices", "verb"],
         );
         assert_eq!(d, json!({ "label": "VSync", "choices": ["Off", "HDMI-1"], "verb": "" }));
+    }
+
+    /// A pushed row is worded for each mod that watches it in its own strings (`rowsChanged` as `rows` gives it).
+    #[test]
+    fn two_mods_each_get_their_own_words() {
+        host_sys::fake::reset();
+        let s = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
+        let (menu, other) = (ModId::new("system/menu"), ModId::new("system/overlay"));
+        s.word_for_tests(&menu, "Off", "Aus");
+        let row = json!({ "value": 0, "text": text_json("Off"), "hint": text_json(""), "locked": text_json("") });
+        assert_eq!(s.said_row(&menu, false, row.clone())["text"], "Aus");
+        assert_eq!(s.said_row(&other, false, row)["text"], "Off");
     }
 
     #[test]

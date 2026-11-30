@@ -13,9 +13,9 @@ doc = """The game's settings as the Insert menu shows them: each setting's decla
 `putText`, `bind`), and what the renderer does now (`status`: the question it waits on, the microphone test). For \
 Longshot's own menu (the system mod `system/menu`), which lays them out (its tabs, pages and headings its own, each row \
 where its declaration's place says) and draws all of it with `longshot/ui`. Every text comes in the menu's language, looked up in the calling \
-mod's own strings (`longshot/i18n`'s `t` of the renderer's English key and its values). The engine compares what the mod \
-read with the game each frame and fires `changed` or `rowsChanged` only when something it shows moved: a mod reads again from \
-`useHost` (`longshot/ui`), and never polls. Needs `settings.host`, which only Longshot's own system mods may hold. Each \
+mod's own strings (`longshot/i18n`'s `t` of the renderer's English key and its values). The engine pushes what moved: \
+`changed` carries the generation, the menu's state and the status, `rowsChanged` the rows the mod watches whose state \
+changed, so a mod never polls. Needs `settings.host`, which only Longshot's own system mods may hold. Each \
 asynchronous call's Promise carries its `call` number and settles at the next acquire phase."""
 ts_types = """
 /** What a declaration is (docs/dev/reference/settings-declarations.md). */
@@ -144,8 +144,7 @@ permission = "settings.host"
 contexts = ["mod"]
 doc = """The rows of `keys` as they are now, in the same order: each its value, whether it is shown, fixed on this PC, \
 its value's text, its hint and why it is locked (`""` for none), or null for a key the renderer has no row of. The rows \
-read are watched: `rowsChanged` fires when one of them moves on (a change settled, else compared every quarter second of \
-game time)."""
+read are watched until the generation moves on: `rowsChanged` carries each one whose state changed."""
 params = [{ name = "keys", type = "value", doc = "The rows' keys (at most 4096)." }]
 returns = { type = "value", doc = "One state or null for each key." }
 ts = "rows(keys: readonly string[]): (SettingsHostRow | null)[]"
@@ -284,8 +283,8 @@ phase = "acquire"
 order = 25
 payload = "SettingsHostChanged"
 doc = """The declarations' generation moved on (a mod started or stopped, the menu's language changed, this PC's lists \
-changed: read `decls` again), the Insert menu opened or closed, or the status moved on. Compared by the engine each \
-frame: an idle menu hears nothing. Delivered at the acquire phase, only to mods holding `settings.host`."""
+changed: read `decls` again; the rows read before are no longer watched), the Insert menu opened or closed, or the \
+status moved on: it carries all three, the status as `status()` returns it. An idle menu hears nothing. Delivered at the acquire phase, only to mods holding `settings.host`."""
 
 [[event]]
 name = "rowsChanged"
@@ -294,5 +293,6 @@ permission = "settings.host"
 phase = "acquire"
 order = 26
 payload = "SettingsHostRowsChanged"
-doc = """A row the mod read (`rows`) moved on: compared by the engine at once after a change the mod made, else every \
-quarter second of game time. Delivered at the acquire phase, only to the mod that read it."""
+doc = """Rows the mod watches (read with `rows` since the generation last moved on) changed: each one by its key, worded as \
+`rows` returns it. A row is worked out again only when its setting, a setting it reads or a renderer fact it reads moved \
+on, and sent only when its state really changed. Delivered at the acquire phase, only to the mod that read it."""

@@ -72,6 +72,14 @@ place = { tab = "nfc" }
 
 [[settings]]
 id = "scan_tag"
+hintWhen = [
+  { when = "status.nfcScan == 1", text = "Hold the tag to the controller: on the logo in the middle of a Switch 2 Pro Controller, for up to ten seconds." },
+  { when = "status.nfcScan == 2", text = "Saved as \"%s\": it is in the NFC tag row's list now. The launcher's NFC page renames it.", vars = ["status.nfcScanName"] },
+  { when = "status.nfcScan == 3", text = "No tag was found in ten seconds. Hold it flat on the controller's logo and scan again." },
+  { when = "status.nfcScan == 4", text = "That tag was read, but it is not a figure's tag: nothing was saved." },
+  { when = "status.nfcScan == 5", text = "No Switch 2 Pro Controller over USB: plug it in, with Steam and any bridge program closed." },
+  { when = "status.nfcScan == 6", text = "The tag could not be read, or its file could not be written. Scan again." },
+]
 type = "button"
 label = "Scan tag on controller"
 help = "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed."

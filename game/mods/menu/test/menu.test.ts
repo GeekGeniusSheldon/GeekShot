@@ -163,11 +163,8 @@ async function started(game: Game, decls: readonly Record<string, unknown>[]) {
   await drawn(game);
 }
 
-/** The game seconds after which the game compares the rows the menu read (settings_host.rs's REREAD_S). */
-const REREAD_S = 0.25;
-
-/** Frames enough for the menu to read its rows again by itself (a change it did not make: the renderer's own). */
-const reread = (game: Game) => game.frames(3, { dt: REREAD_S });
+/** Frames enough for a change the menu did not make (the renderer's own) to be pushed and drawn. */
+const reread = (game: Game) => game.frames(3);
 
 /** The layout's tab `key` shown (the menu opens on its first, Graphics). */
 const showTabOf = (game: Game, key: string) => showTab(game, TABS.findIndex((t) => t.key === key));
@@ -390,7 +387,7 @@ export default {
         continue;
       }
       const own = tab.key === "debug" ? ["@about"] : [];   // (the menu mod's own About page, the Debug tab's last line)
-      assert.deepEqual(drawnKeys(game), [...wantKeys(tab.key), ...own], `the ${tab.key} tab's inputs and their order`);
+      assert.deepEqual(drawnKeys(game), [...wantKeys(tab.key), ...own], `the ${tab.key} tab's inputs and their order: ${JSON.stringify(drawnKeys(game))}`);
       assert.ok(inOrder(texts(game), wantSections(tab.key)), `the ${tab.key} tab's sections`);
       for (const e of panelOf(tab.key).entries) {
         const d = typeof e === "string" ? declOf(e) : undefined;
@@ -569,14 +566,14 @@ export default {
     const boot = Math.min(...opens);
     await showTab(game, 0);
     await game.frames(5);
-    // (steady: the shown tab's rows read again each frame (REREAD_S each), one row changed each time, drawn again)
+    // (steady: one row changed each frame, pushed and drawn again)
     const toggle = decls.find((d) => d.page === "graphics" && d.kind === "toggle");
     assert.ok(toggle, "the Graphics tab has a toggle");
     game.menu.status({ micState: 0 });
     const steadyFrom = game.scriptTime.frames.length;
     for (let i = 0; i < STEADY_FRAMES; i++) {
       game.menu.setRow(toggle!.key, { value: i % 2 });
-      await game.frames(1, { dt: REREAD_S });
+      await game.frames(1);
     }
     const steady = medianSince(game, steadyFrom);
     // (idle: the menu open on the same page, nothing changed)
@@ -699,7 +696,7 @@ export default {
       "the preset first, the model last");
     assert.equal(input(game, "dlss5_preset").props.disabled, true, "no Custom set: the preset waits");
     assert.equal(input(game, "dlss5_intensity").props.disabled, true,
-      "Model strengths away from Applied (the game's lock): the strengths wait");
+      `Model strengths away from Applied (the game's lock): the strengths wait: ${JSON.stringify(input(game, "dlss5_intensity").props)}`);
     assert.notEqual(input(game, "dlss5_detail").props.disabled, true);
     await press(game, "@back");
     game.menu.setRow("dlss5_strengths", { value: 2 });
@@ -791,7 +788,7 @@ export default {
         await game.frames(1);
         const drawn = drawnKeys(game);
         if (JSON.stringify(drawn) !== JSON.stringify(before))
-          assert.deepEqual(drawn, after.slice(0, drawn.length), `${what}, frame ${f}: the new page, from its top`);
+          assert.deepEqual(drawn, after.slice(0, drawn.length), `${what}, frame ${f}: the new page, from its top: ${JSON.stringify(drawn)}`);
       }
       assert.deepEqual(drawnKeys(game), after, `${what}: drawn`);
     };
@@ -1074,29 +1071,55 @@ export default {
     assert.equal(first.decls, 1, "the Audio tab's declarations read when it is first shown");
     assert.ok(drawnKeys(game).includes("mute_in_background"), "the Audio tab drawn");
     await switchTo("graphics");
-    // (shown again, frame by frame: its rows read in a frame before the one that first draws it)
+    // (shown again: its declarations and rows as kept by the store, the rows' changes pushed by the game: nothing read,
+    //  and drawn in the first frame)
     const before = game.menu.reads;
     game.ui.change(game.ui.find({ kind: "Tabs" }), TABS.findIndex((t) => t.key === "audio"));
-    let rowsAtFirstDraw = -1, rowsBeforeIt = -1;
-    for (let f = 0; f < 10 && rowsAtFirstDraw < 0; f++) {
-      const readBefore = game.menu.reads.rows - before.rows;
-      await game.frames(1);
-      if (drawnKeys(game).includes("mute_in_background")) {
-        rowsBeforeIt = readBefore;
-        rowsAtFirstDraw = game.menu.reads.rows - before.rows - readBefore;
-      }
-    }
-    assert.ok(rowsAtFirstDraw >= 0, "the Audio tab drawn again");
-    assert.ok(rowsBeforeIt > 0, "its rows read in a frame before its drawing frame");
-    assert.equal(rowsAtFirstDraw, 0, "none read in the frame that draws it");
+    await game.frames(1);
+    assert.ok(drawnKeys(game).includes("mute_in_background"), "the Audio tab drawn again in the first frame");
     await drawn(game);
     assert.equal(game.menu.reads.decls - before.decls, 0, "shown again: its declarations as laid out before");
+    assert.ok(game.menu.reads.rows - before.rows <= 1, "shown again: one row read at most (the renderer told the page)");
+    // (a row of a tab not shown changed meanwhile: pushed, so drawn as it is now with no read)
+    await switchTo("graphics");
+    game.menu.setRow("mute_in_background", { value: 1 });
+    await reread(game);
+    const pushed = await switchTo("audio");
+    assert.equal(pushed.decls, 0, "a row changed while its tab was hidden: no declarations read");
+    assert.ok(pushed.rows <= 1, "and one row at most (the renderer told the page)");
+    assert.equal(input(game, "mute_in_background").props.selected, true, "drawn with its new value");
     // (the declarations changed: their generation moved on, the page read and laid out again)
     game.menu.declare([...decls, { page: "audio", kind: "toggle", key: "audio_output", label: "Audio output", opens: "" }]);
     await switchTo("graphics");
     const changed = await switchTo("audio");
-    assert.equal(changed.decls, 1, "a new generation: read again");
+    assert.equal(changed.decls, 1, `a new generation: read again: ${JSON.stringify(changed)}`);
+    assert.ok(changed.rows > 0, "a new generation: its rows read again");
     assert.ok(drawnKeys(game).includes("audio_output"), "the new row drawn");
+  },
+
+  "the renderer is told the page shown at each switch back and each open, its rows kept": async (game: Game,
+    assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
+      { page: "graphics", kind: "toggle", key: "vsync", label: "VSync", opens: "" },
+      { page: "", kind: "tab", key: "audio", label: "Audio", opens: "" },
+      { page: "audio", kind: "toggle", key: "mute_in_background", label: "Mute in background", opens: "" },
+    ]);
+    const last = () => (game.menu.pagesTold as string[]).at(-1);
+    await showTabOf(game, "audio");
+    assert.equal(last(), "audio", "Audio first shown: told");
+    await showTabOf(game, "graphics");
+    assert.equal(last(), "graphics", "Graphics again: told");
+    await showTabOf(game, "audio");
+    assert.equal(last(), "audio", "back to Audio, its rows kept: told Audio");
+    const before = (game.menu.pagesTold as string[]).length;
+    game.menu.open(false);
+    await game.frames(2);
+    game.menu.open(true);
+    game.ui.host(MENU);
+    await drawn(game);
+    assert.ok((game.menu.pagesTold as string[]).length > before, "opened again: the page told again");
+    assert.equal(last(), "audio", "opened again on Audio: told");
   },
 
   "nothing is read while the menu is closed": async (game: Game, assert: Assert) => {
@@ -1132,7 +1155,7 @@ export default {
     const steady = game.menu.reads;
     assert.equal(steady.decls, open.decls, "the declarations once a generation");
     assert.equal(steady.texts, open.texts, "no row drawn again while nothing changed");
-    assert.equal(steady.rows, open.rows, "an idle frame reads no row (REREAD_S not passed)");
+    assert.equal(steady.rows, open.rows, "an idle frame reads no row");
     // (a row changed is drawn again with its value; its value texts are not a measure of that: a slider's are asked
     // once a generation, all its values together, so a value changed asks none again)
     game.menu.setRow("sharp", { value: 1, shown: true });
@@ -1157,9 +1180,9 @@ export default {
     await game.frames(30, { dt: 0 });
     assert.deepEqual(game.menu.reads, reads, "idle: no read of the renderer");
     assert.equal(game.ui.commits, commits, "idle: no UI batch");
-    // (the game compares the rows the menu read every REREAD_S: as they were, the menu hears nothing)
+    // (frames pass with the rows as they were: nothing is pushed, the menu hears nothing)
     await reread(game);
-    assert.deepEqual(game.menu.reads, reads, "REREAD_S passed, the rows as they were: no read");
+    assert.deepEqual(game.menu.reads, reads, "frames passed, the rows as they were: no read");
     assert.equal(game.ui.commits, commits, "the rows as they were: nothing drawn again");
   },
 
@@ -1210,10 +1233,15 @@ export default {
       const under = new Set<number>();
       const walk = (n: Node) => { under.add(n.id); for (const c of n.children ?? []) walk(c); };
       walk(line);
+      // (the other row's change is pushed: its own line is drawn again too, and nothing else)
+      const byId = new Map(page(game).map((n) => [n.id, n]));
+      let other = input(game, "mute_in_background");
+      while (other.parent !== line.parent && byId.has(other.parent)) other = byId.get(other.parent);
+      walk(other);
       for (const op of game.ui.lastBatch ?? [])
-        assert.ok(op[0] === "style" || op[0] === "unstyle" || typeof op[1] !== "number" || under.has(op[1]), `${JSON.stringify(op)}: on the meter's line alone`);
+        assert.ok(op[0] === "style" || op[0] === "unstyle" || typeof op[1] !== "number" || under.has(op[1]), `${JSON.stringify(op)}: on the meter's line or the changed row's alone`);
     }
-    assert.equal(input(game, "mute_in_background").props.selected, undefined, "the other row as it was read before");
+    assert.equal(input(game, "mute_in_background").props.selected, undefined, "the other row as the game pushed it last (0)");
   },
 
   "a tab switched to keeps the page before whole for three frames, then is drawn whole": async (game: Game, assert: Assert) => {

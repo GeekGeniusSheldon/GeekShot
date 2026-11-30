@@ -1,4 +1,4 @@
-// The types of "longshot/ui", "longshot/ui/jsx-runtime" and "longshot/ui/kit", written by hand (game/DESIGN.md, "The
+// The types of "longshot/ui", "longshot/ui/jsx-runtime", "longshot/ui/kit" and "longshot/settings-host/store", written by hand (game/DESIGN.md, "The
 // mods' UI in Rust"): the first two are modapi/ui/runtime.js, the kit modapi/ui/kit.tsx; schema-gen includes this file
 // in the API's declarations. The elements are components (JSX.IntrinsicElements is empty), their props the wire
 // format's (game/DESIGN.md), and the guide is docs/modding/ui.md. A tsconfig.json says "jsxImportSource": "longshot/ui".
@@ -411,6 +411,10 @@ declare module "longshot/ui" {
   /** read()'s value; `undefined` in a render whose `deps` changed, until the next frame's read (never the old deps' value) */
   export function useHost<T>(read: () => T, events: Event<any> | readonly Event<any>[]): T;
   export function useHost<T>(read: () => T, events: Event<any> | readonly Event<any>[], deps: readonly unknown[]): T | undefined;
+  /** getSnapshot()'s value, read in each render; drawn again when the store notifies (subscribe's callback) and
+   *  getSnapshot() is then not Object.is the value drawn. Subscribed after the commit (again when `subscribe` is another
+   *  function), unsubscribed at the unmount. getSnapshot must give the same value while the store has not changed. */
+  export function useSyncExternalStore<T>(subscribe: (notify: () => void) => () => void, getSnapshot: () => T): T;
   export function useFrame(fn: (frame: Frame) => void): void;
 }
 
@@ -475,4 +479,38 @@ declare module "longshot/ui/kit" {
   export function Field(props: { label: string; style?: StyleRef; children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
+}
+
+declare module "longshot/settings-host/store" {
+  import type { SettingsHostDecl, SettingsHostRow, SettingsHostStatus } from "longshot/settings-host";
+
+  /** A page's declarations as the mod lays them out, from the game's for that page. */
+  export type Lay = (decls: SettingsHostDecl[], page: string) => SettingsHostDecl[];
+  /** The keys of a laid-out page whose rows the game answers. */
+  export type KeysOf = (laid: readonly SettingsHostDecl[], page: string) => string[];
+  export interface MenuState {
+    readonly generation: number;
+    readonly menuOpen: boolean;
+  }
+  /** A row as kept (pushed by rowsChanged), read now when it is not. */
+  export function row(key: string): SettingsHostRow | null;
+  /** A row as kept, even from a generation before: read now only when never read. */
+  export function keptRow(key: string): SettingsHostRow | null;
+  /** A page's declarations laid out, once read for this generation; undefined until then (read over the next frames). */
+  export function decls(page: string, lay?: Lay, keysOf?: KeysOf): SettingsHostDecl[] | undefined;
+  /** The page shown is the one whose rows are `keys`: the renderer told by a read of its first row, unless told already. */
+  export function showing(keys: readonly string[]): void;
+  /** The status the game last gave. */
+  export function currentStatus(): SettingsHostStatus;
+  /** A row, drawn again only when that row changes. */
+  export function useRow(key: string): SettingsHostRow | null;
+  /** A page's declarations laid out by `lay`, read once a generation a page (its rows read with it, one `rows` call):
+   *  undefined until read; `page` null reads nothing. */
+  export function useDecls(page: string | null, lay?: Lay, keysOf?: KeysOf): SettingsHostDecl[] | undefined;
+  /** The menu's generation and whether it is open. */
+  export function useMenu(): MenuState;
+  /** The game's status, pushed with `changed`. */
+  export function useStatus(): SettingsHostStatus;
+  /** select(the rows of `keys`), drawn again only when its result changes (shallowly). */
+  export function useRows<T>(keys: readonly string[], select: (rows: readonly (SettingsHostRow | null)[]) => T): T;
 }

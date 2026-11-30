@@ -22,6 +22,10 @@ place = { tab = "debug" }
 
 [[settings]]
 id = "frame_pacing"
+hintWhen = [
+  { when = "value != 0", text = "At an even interval: less stutter, at up to one frame of delay. Frame generation's fixed multipliers show each frame at its own time." },
+  { when = "value == 0", text = "As soon as it is ready. Frame generation's fixed multipliers show each frame at its own time." },
+]
 type = "toggle"
 label = "Frame pacing"
 help = "When each frame is shown."
@@ -109,6 +113,11 @@ place = { tab = "debug", after = "save_pipeline_list", order = 90 }
 
 [[settings]]
 id = "save_pipeline_list"
+textWhen = [
+  { when = "status.pipelineList == 2", text = "Saved" },
+  { when = "status.pipelineList == 3", text = "Not saved" },
+  { text = "Save" },
+]
 type = "button"
 label = "Save my pipeline list"
 help = "Helps remove first-load stutter for everyone: saves the pipelines your play built (shader hashes and draw state, no game data) with a filled-in report as a zip in Downloads, copies the report and opens the \"Submit your pipelines\" issue. Attach the zip there and paste the report. Nothing is uploaded for you."
@@ -117,6 +126,9 @@ place = { tab = "debug", section = "developer" }
 
 [[settings]]
 id = "weak_laptop"
+textWhen = [
+  { when = "start.laptopApplied", text = "Applied" },
+]
 type = "button"
 label = "Set up for a weak laptop"
 help = "For integrated graphics with 4 CPU threads or fewer (an i3 laptop's UHD Graphics): Render resolution 33% with the game's own upscaler, the plain window scale without sharpening, the handheld profile, smaller textures, Intel's shaders one at a time and quick compute builds. The handheld profile applies after a restart."
@@ -147,6 +159,10 @@ place = { tab = "debug", after = "save_pipeline_list", order = 40 }
 
 [[settings]]
 id = "threaded_rendering"
+hintWhen = [
+  { when = "env.RX_VK_ASYNC", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_ASYNC'"] },
+  { when = "env.RX_VK_RECORDER", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_RECORDER'"] },
+]
 type = "choice"
 options = ["Auto", "On", "Off"]
 hints = [

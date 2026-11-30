@@ -84,6 +84,9 @@ place = { tab = "controls", before = "controls_page", order = 130 }
 [[settings]]
 id = "invert_mouse_vertical"
 switch = "HOS_MOUSE_INVERT_Y"
+hintWhen = [
+  { when = "value != 0", text = "Moving the mouse forward tilts the camera down." },
+]
 type = "toggle"
 label = "Invert mouse vertical"
 help = "Swaps up and down for the mouse."
@@ -140,6 +143,10 @@ place = { tab = "controls", before = "controls_page", order = 180 }
 
 [[settings]]
 id = "controller_in_background"
+hintWhen = [
+  { when = "value != 0", text = "Also behind other windows, for streaming or other apps. The keyboard and mouse still need the game's window." },
+  { when = "value == 0", text = "Only while the game's window has the focus." },
+]
 type = "toggle"
 label = "Controller in background"
 help = "Whether the controller plays the game while another window has the focus."
@@ -217,6 +224,38 @@ place = { tab = "controls", before = "controls_page", order = 201 }
 
 [[settings]]
 id = "test_vibration"
+textWhen = [
+  { when = "status.vibration % 16 == 0", text = "No controller" },
+  { when = "status.vibration % 16 == 1", text = "Off" },
+  { when = "status.vibration % 16 == 2", text = "Motors" },
+  { when = "status.vibration % 16 == 3", text = "HD rumble" },
+  { when = "status.vibration % 16 == 4", text = "Fine haptics (cable)" },
+  { when = "status.vibration % 16 == 5", text = "Fine haptics (Bluetooth)" },
+  { when = "status.vibration % 16 == 6", text = "Four motors" },
+  { when = "status.vibration % 16 == 7", text = "HD rumble (RenHDrum)" },
+  { when = "status.vibration % 16 == 8", text = "Motors: no sound card" },
+  { when = "status.vibration % 16 == 9", text = "Motors: no RenHDrum" },
+  { when = "status.vibration % 16 == 10", text = "Motors (Bluetooth)" },
+  { when = "status.vibration % 16 == 11", text = "Grips (RenHDrum)" },
+  { when = "status.vibration % 16 == 12", text = "Motors: sandbox" },
+  { text = "Motors" },
+]
+hintWhen = [
+  { when = "status.vibration % 16 == 0", text = "No controller is connected." },
+  { when = "status.vibration % 16 == 1", text = "Vibration is Off." },
+  { when = "status.vibration % 16 == 2", text = "Its two motors play the game's vibration." },
+  { when = "status.vibration % 16 == 3", text = "Its own HD rumble plays the game's vibration as it is." },
+  { when = "status.vibration % 16 == 4", text = "Its voice coils play the game's fine vibration, through its USB cable." },
+  { when = "status.vibration % 16 == 5", text = "Its voice coils play the game's fine vibration over Bluetooth." },
+  { when = "status.vibration % 16 == 6", text = "All four of its motors play, the triggers' too." },
+  { when = "status.vibration % 16 == 7", text = "RenHDrum makes its HD rumble." },
+  { when = "status.vibration % 16 == 8", text = "Its fine haptics play through the sound card it has on a USB cable, which was not found: its motors play meanwhile." },
+  { when = "status.vibration % 16 == 9", text = "Its fine haptics need RenHDrum beside the game (renhdrum.dll, or renhdrum.so on Linux), which is not there: its motors play." },
+  { when = "status.vibration % 16 == 10", text = "Its Bluetooth connection can't be written to here, so its motors play; on a USB cable, its voice coils play the game's fine vibration." },
+  { when = "status.vibration % 16 == 11", text = "Its grips play the game's fine vibration. Experimental: made from one person's measurements of the controller." },
+  { when = "status.vibration % 16 == 12", text = "The Windows sandbox supports ordinary motor vibration only." },
+  { text = "" },
+]
 type = "button"
 label = "Test vibration"
 help = "A short buzz on the controller used last. The value says what plays its vibration now."
@@ -236,6 +275,14 @@ place = { tab = "controls", before = "controls_page", order = 203 }
 
 [[settings]]
 id = "motion_controls"
+textWhen = [
+  { when = "gyro == 2 && value != 0", text = "On (gyro found)" },
+  { when = "gyro == 2", text = "Off (gyro found)" },
+  { when = "gyro == 1 && value != 0", text = "On (no gyro on this pad)" },
+  { when = "gyro == 1", text = "Off (no gyro on this pad)" },
+  { when = "gyro == 0 && value != 0", text = "On (no controller)" },
+  { when = "gyro == 0", text = "Off (no controller)" },
+]
 type = "choice"
 options = ["Off", "On"]
 hints = [

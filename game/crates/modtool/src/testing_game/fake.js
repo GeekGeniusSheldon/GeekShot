@@ -715,6 +715,8 @@
       /** The vendor's upscaler the renderer runs: "dlss", "fsr", "xess" or null (none) */
       upscaler(id) { call("menuUpscaler", id ?? null); return menu; },
       get asked() { return call("menuAsked"); },
+      /** The pages the renderer was told the menu shows, in order (settingsHost's rows tells it by the first key) */
+      get pagesTold() { return call("menuPagesTold"); },
       /** How often the mod read the settings: { decls, rows, texts } */
       get reads() { return call("menuReads"); },
     });

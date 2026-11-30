@@ -391,18 +391,19 @@ fields = [
 [[record]]
 name = "SettingsHostChanged"
 since = "0.1"
-doc = "What `settingsHost.changed` carries: the declarations' generation and whether the Insert menu is open."
+doc = "What `settingsHost.changed` carries: the declarations' generation, whether the Insert menu is open, and the status."
 fields = [
   { name = "generation", type = "int", doc = "The declarations' generation now (`state().generation`)." },
   { name = "menuOpen", type = "bool", doc = "The Insert menu is open." },
+  { name = "status", type = "value", doc = "The status now, as `status()` returns it (a `SettingsHostStatus`)." },
 ]
 
 [[record]]
 name = "SettingsHostRowsChanged"
 since = "0.1"
-doc = "What `settingsHost.rowsChanged` carries: the rows read (`rows`) that moved on."
+doc = "What `settingsHost.rowsChanged` carries: the watched rows (read with `rows`) whose state changed."
 fields = [
-  { name = "keys", type = "value", doc = "Their keys, a list of strings." },
+  { name = "rows", type = "value", doc = "Each changed row by its key, as `rows([key])[0]` returns it now (a `SettingsHostRow`, or null)." },
 ]
 
 [[record]]

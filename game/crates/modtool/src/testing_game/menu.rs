@@ -109,6 +109,12 @@ fn setting_of(d: &J) -> Result<J, String> {
             x[k] = json!(v);
         }
     }
+    // (the row's sentences and views as data, as the area mods declare them: settings-declarations.md)
+    for k in DATA_FIELDS {
+        if let Some(v) = d.get(k) {
+            x[k] = v.clone();
+        }
+    }
     // (a codec is how a line of the options file is written: such a setting is kept there, as the area mods' are)
     if x.get("codec").is_some() {
         x["store"] = json!("options");
@@ -116,17 +122,36 @@ fn setting_of(d: &J) -> Result<J, String> {
     Ok(x)
 }
 
-/// `game.menu.declare(decls)`: the test's settings from now on, each at its default (a native mod's, [`TEST_MOD`]).
-pub fn declare(services: &Services, a: &J) -> Result<J, String> {
+/// The fields of a row's data (`hintWhen` and the like) a declaration carries as the area mods' do.
+const DATA_FIELDS: [&str; 7] =
+    ["hintWhen", "textWhen", "lockedWhen", "hideWhen", "valueFrom", "restartWhen", "restartLabel"];
+
+/// `game.menu.declare(decls)`: the test's settings from now on, each at its default (a native mod's, [`TEST_MOD`]); a
+/// row an area mod beside the tested one declares takes its data (`hintWhen` and the like) unless the test gives some.
+pub fn declare(services: &Services, root: &std::path::Path, a: &J) -> Result<J, String> {
     bump();
     let list = a.as_array().ok_or("declare(decls): a list of declarations")?;
+    // (a row the area mods declare says what the game's does: its data (hintWhen, lockedWhen, hideWhen...) is theirs
+    // unless the test gives its own)
+    let system = system_settings(root, false).unwrap_or(J::Null);
+    let data_of = |key: &str| system.as_array().and_then(|l| l.iter().find(|s| text(s, "key") == key)).cloned();
     let mut decls = Vec::with_capacity(list.len());
     for d in list {
         // (the menu's own: its tabs, pages, headings, links, lines and questions are its layout's, never settings)
         if matches!(text(d, "kind").as_str(), "tab" | "page" | "heading" | "link" | "line" | "question") {
             continue;
         }
-        let spec = api::manifest::setting::read(&setting_of(d)?, true).map_err(|e| format!("declare: {e}"))?;
+        let mut d = d.clone();
+        if DATA_FIELDS.iter().all(|k| d.get(k).is_none())
+            && let Some(sys) = data_of(&text(&d, "key"))
+        {
+            for k in DATA_FIELDS {
+                if let Some(v) = sys.get(k) {
+                    d[k] = v.clone();
+                }
+            }
+        }
+        let spec = api::manifest::setting::read(&setting_of(&d)?, true).map_err(|e| format!("declare: {e}"))?;
         decls.push(api::settings::decl::decl_of(&spec));
     }
     let mut settings = services.settings.borrow_mut();
@@ -188,6 +213,11 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
             ] {
                 if let Some(v) = s.get(from) {
                     d[to] = v.clone();
+                }
+            }
+            for k in DATA_FIELDS {
+                if let Some(v) = s.get(k) {
+                    d[k] = v.clone();
                 }
             }
             out.push(d);
@@ -287,6 +317,8 @@ pub fn set_binding(a: &J) -> Result<J, String> {
         }
     }
     fake::set_default(button, b.get("isDefault").and_then(J::as_bool).unwrap_or(true));
+    // (the renderer's move of the host's bindings, as the game's: the bindings' rows are built again)
+    with_status(|st| st.binds_serial = st.binds_serial.wrapping_add(1));
     Ok(J::Null)
 }
 
@@ -425,6 +457,33 @@ pub fn with_status(f: impl FnOnce(&mut host_sys::settings_link::LsRendererStatus
 
 /// The renderer's question's answers the mod gave (`settingsHost.answer`), in order: `"answer 0"`, `"answer 1"`.
 static ANSWERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The pages the renderer was told the menu shows (`Action::Page`), in order.
+static PAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The renderer's actions taken so far, each kept where it belongs: a press in `sets`, an answer in ANSWERS, a page told
+/// in PAGES.
+fn take_actions(sets: &mut Vec<String>) {
+    let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    for a in host_sys::settings_link::fake_take_actions() {
+        if let Some(v) = a.strip_prefix("Answer(").and_then(|v| v.strip_suffix(')')) {
+            answers.push(format!("answer {v}"));
+        } else if let Some(k) = a.strip_prefix("Press(\"").and_then(|v| v.strip_suffix("\")")) {
+            sets.push(format!("press {k}"));
+        } else if let Some(k) = a.strip_prefix("Page(\"").and_then(|v| v.strip_suffix("\")")) {
+            PAGES.lock().unwrap_or_else(PoisonError::into_inner).push(k.to_owned());
+        } else if a == "Close" {
+            sets.push("close".to_owned());
+        }
+    }
+}
+
+/// `game.menu.pagesTold`: the pages the renderer was told the menu shows, in order (it runs the microphone test while
+/// Audio is).
+#[must_use]
+pub fn pages_told() -> J {
+    take_actions(&mut SETS.lock().unwrap_or_else(PoisonError::into_inner));
+    json!(*PAGES.lock().unwrap_or_else(PoisonError::into_inner))
+}
 /// What the mod asked of the host's recordings, in order.
 static MOVIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -459,16 +518,8 @@ pub fn asked(services: Option<&Services>) -> J {
             sets.push(format!("set {key} {}", v.unwrap_or_default()));
         }
     }
-    let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
-    for a in host_sys::settings_link::fake_take_actions() {
-        if let Some(v) = a.strip_prefix("Answer(").and_then(|v| v.strip_suffix(')')) {
-            answers.push(format!("answer {v}"));
-        } else if let Some(k) = a.strip_prefix("Press(\"").and_then(|v| v.strip_suffix("\")")) {
-            sets.push(format!("press {k}"));
-        } else if a == "Close" {
-            sets.push("close".to_owned());
-        }
-    }
+    take_actions(&mut sets);
+    let answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
     // (the Output resolution's preview kept or put back)
     for op in host_sys::settings_link::fake_take_preview_ops() {
         match op {
@@ -511,6 +562,7 @@ pub fn reset() {
     RESTART.lock().unwrap_or_else(PoisonError::into_inner).clear();
     LANG.lock().unwrap_or_else(PoisonError::into_inner).clear();
     ANSWERS.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    PAGES.lock().unwrap_or_else(PoisonError::into_inner).clear();
     MOVIES.lock().unwrap_or_else(PoisonError::into_inner).clear();
     SETS.lock().unwrap_or_else(PoisonError::into_inner).clear();
     *PREVIEW.lock().unwrap_or_else(PoisonError::into_inner) = false;

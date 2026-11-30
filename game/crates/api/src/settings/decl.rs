@@ -283,6 +283,20 @@ pub struct NativeUse {
     /// A slider's switch value multiplied by this before `switch_add` (`"switchScale"`, 1 unless given): a switch in
     /// milliseconds for a setting in microseconds (1000), a fraction for a percent (100), a negative one (-100).
     pub switch_scale: Option<i64>,
+    /// Its line by the facts now (`"hintWhen"`, [`super::when`]): the first rule that holds, over its own.
+    pub hint_when: Vec<super::when::Rule>,
+    /// Its value's text by the facts now (`"textWhen"`): the first rule that holds, over its own.
+    pub text_when: Vec<super::when::Rule>,
+    /// Why it is locked by the facts now (`"lockedWhen"`): the first rule that holds, over its mod's reason.
+    pub locked_when: Vec<super::when::Rule>,
+    /// Its row hidden while this holds (`"hideWhen"`).
+    pub hide_when: Option<super::when::Expr>,
+    /// The fact its row shows as its value (`"valueFrom"`), when that has one: a view of others.
+    pub value_from: Option<String>,
+    /// A restart applies it while this holds, whatever its value (`"restartWhen"`: the renderer says so).
+    pub restart_when: Option<super::when::Expr>,
+    /// Its name in the restart question, when not its label (`"restartLabel"`).
+    pub restart_label: Option<String>,
 }
 
 /// A switch's off value (`0`, `off`, `false`, `no`, or empty).

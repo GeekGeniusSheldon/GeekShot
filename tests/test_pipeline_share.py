@@ -220,8 +220,9 @@ def check_sources():
     assert 'MENU_PRESS(save_pipeline_list, "save_pipeline_list", false) { share_pipeline_list(); }' in menu, \
         "a press of the row does not save the list"
     assert 'return share_value.empty() ? 0 : share_value == "Saved" ? 2 : 3;' in menu, "the row says nothing after a save"
-    host = (ROOT / "game" / "crates" / "api" / "src" / "services" / "settings_host.rs").read_text(encoding="utf-8")
-    assert '2 => "Saved",' in host and '3 => "Not saved",' in host and '_ => "Save",' in host
+    said = [(r.get("when"), r.get("text")) for r in row.get("textWhen", [])]
+    assert said == [("status.pipelineList == 2", "Saved"), ("status.pipelineList == 3", "Not saved"), (None, "Save")], \
+        "the row's text is not Save, Saved or Not saved by the renderer's status"
     body = menu[menu.find("void share_pipeline_list() {"):]
     body = body[:body.index("\n}\n")]
     assert "ps::share_zip(" in body and "state_list_snapshot(" in body and "ps::check_list(" in body

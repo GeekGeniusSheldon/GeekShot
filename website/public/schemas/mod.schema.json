@@ -1861,6 +1861,50 @@
             "description": "(Longshot's own area mods only) no row anywhere: kept, listed and set for a run, never shown",
             "type": "boolean"
           },
+          "hideWhen": {
+            "description": "(Longshot's own area mods only) an expression over the facts: its row hidden while it holds",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "hintWhen": {
+            "description": "(Longshot's own area mods only) its line by the facts now: the first rule that holds, over its own (a list of { when, text, vars } or { when, from })",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "a text fact, in place of text",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "the English text, letter-exact: the menu's strings are keyed by it",
+                  "type": "string"
+                },
+                "vars": {
+                  "description": "its values: expressions, or texts of their own",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "when": {
+                  "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
           "hints": {
             "description": "(choice) a line of help an option, shown under its row; settings.setHints changes them",
             "items": {
@@ -1916,6 +1960,45 @@
               "why"
             ],
             "type": "object"
+          },
+          "lockedWhen": {
+            "description": "(Longshot's own area mods only) why it is locked by the facts now: the first rule that holds (a list of { when, text, vars } or { when, from })",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "a text fact, in place of text",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "the English text, letter-exact: the menu's strings are keyed by it",
+                  "type": "string"
+                },
+                "vars": {
+                  "description": "its values: expressions, or texts of their own",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "when": {
+                  "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
           },
           "max": {
             "description": "(slider, number) Its highest; a slider's is required",
@@ -2078,6 +2161,18 @@
             "description": "true: it applies at the next start, and its row says so (the mod still reads the new value at once)",
             "type": "boolean"
           },
+          "restartLabel": {
+            "description": "(Longshot's own area mods only) its name in the restart question",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "restartWhen": {
+            "description": "(Longshot's own area mods only) an expression over the facts: a restart applies it while it holds",
+            "maxLength": 512,
+            "type": "string"
+          },
           "scope": {
             "description": "Where its value is kept: global (once on this PC), profile (the default: with the mod list) or save (with the save slot)",
             "enum": [
@@ -2144,6 +2239,45 @@
             },
             "type": "array"
           },
+          "textWhen": {
+            "description": "(Longshot's own area mods only) its value's text by the facts now: the first rule that holds, over its own (a list of { when, text, vars } or { when, from })",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "a text fact, in place of text",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "the English text, letter-exact: the menu's strings are keyed by it",
+                  "type": "string"
+                },
+                "vars": {
+                  "description": "its values: expressions, or texts of their own",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "when": {
+                  "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
           "toggle": {
             "description": "(binding; Longshot's own built-in mods only) the control has a Toggle column: its value",
             "type": "boolean"
@@ -2167,6 +2301,11 @@
             "maxLength": 16,
             "minLength": 1,
             "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "valueFrom": {
+            "description": "(Longshot's own area mods only) the fact its row shows as its value (a view of other settings)",
+            "maxLength": 64,
             "type": "string"
           },
           "verb": {

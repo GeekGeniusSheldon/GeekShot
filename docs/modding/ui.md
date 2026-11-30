@@ -396,5 +396,31 @@ reads the game once a frame and renders again only when the value changed (shall
 module's `changed`) or `deps` changed, once however many, never polled (until then the value read before, but
 `undefined` once `deps` changed: never the old deps' value, and the read kept out of that render): what did not change keeps its objects, so a `memo` line given it is not drawn again, and
 a read that changed nothing draws nothing;
+`useSyncExternalStore(subscribe, getSnapshot)` reads a store of the mod's own in every render, and draws again when
+`subscribe`'s callback fires and `getSnapshot()` is then not `Object.is` the value drawn (subscribed after the commit,
+again when `subscribe` is another function, unsubscribed at the unmount; `getSnapshot` gives the same value while the
+store is unchanged);
 `useFrame(fn)` runs each frame (the one hook that costs every frame). Hooks only while a component renders, in the same
 order every time.
+
+## Settings store
+
+`longshot/settings-host/store` (TypeScript Longshot ships, for a mod holding `settings.host`, such as the Insert menu)
+keeps what `longshot/settings-host` gives, one store a mod, fed by what the game pushes: each row the mod read is
+given again by `rowsChanged` when it changes, and `changed` gives the declarations' generation, whether the menu is
+open and the status. A new generation forgets the declarations and rows kept (the game forgets what the mod watched).
+
+- `useRow(key)`: a row, drawn again only when that row changes.
+- `useDecls(page, lay?, keysOf?)`: a page's declarations, laid out by `lay` (kept with them), read once a generation a
+  page: the declarations in one frame, the page's rows (`keysOf`, by default its rows' keys) in one `rows` call the
+  next, then drawn; `undefined` until then. `page` null reads nothing.
+- `useRows(keys, select)`: `select` of those rows as kept, drawn again only when its result changes (shallowly). After
+  a new generation it gives the rows kept from before until the page is read again (a row never read is read then).
+- `useStatus()`, `useMenu()`: the status, and `{ generation, menuOpen }`.
+- `row(key)`, `decls(...)`, `currentStatus()`: the same outside a component; `keptRow(key)` a row as kept, from the
+  generation before too (read only when never read); `showing(keys)` tells the game the page shown is the one of those
+  rows (a read of its first, unless the last read told it already): the renderer runs page-bound work, such as the
+  microphone test on Audio, by it.
+- A row's `useRow` reads it by itself when it was not read with its page (the tune bar's row); while a page's read is
+  pending, a line draws the row it had.
+

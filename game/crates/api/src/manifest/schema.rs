@@ -385,6 +385,25 @@ fn setting() -> J {
             json!({"type": "integer", "minimum": 0, "maximum": 1, "description":
                 "(Longshot's own area mods only; slider, with switch) added to the switch's value: 1 where 0 is Auto"}),
         ),
+        ("hintWhen", rules_schema("its line by the facts now: the first rule that holds, over its own")),
+        ("textWhen", rules_schema("its value's text by the facts now: the first rule that holds, over its own")),
+        ("lockedWhen", rules_schema("why it is locked by the facts now: the first rule that holds")),
+        (
+            "hideWhen",
+            json!({"type": "string", "maxLength": crate::settings::when::WHEN_MAX, "description":
+                "(Longshot's own area mods only) an expression over the facts: its row hidden while it holds"}),
+        ),
+        (
+            "valueFrom",
+            json!({"type": "string", "maxLength": 64, "description":
+                "(Longshot's own area mods only) the fact its row shows as its value (a view of other settings)"}),
+        ),
+        (
+            "restartWhen",
+            json!({"type": "string", "maxLength": crate::settings::when::WHEN_MAX, "description":
+                "(Longshot's own area mods only) an expression over the facts: a restart applies it while it holds"}),
+        ),
+        ("restartLabel", bounded(LABEL_MAX, "(Longshot's own area mods only) its name in the restart question")),
     ]);
     json!({"type": "object", "required": ["id", "type", "label"], "properties": properties, "allOf": all})
 }
@@ -749,3 +768,17 @@ pub fn toml_with_ref(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+/// A `hintWhen`-style list's schema (`settings::when`).
+fn rules_schema(what: &str) -> J {
+    let var = json!({"oneOf": [{"type": "string"}, {"type": "object"}]});
+    json!({"type": "array", "minItems": 1, "maxItems": crate::settings::when::RULES_MAX, "items": {
+        "type": "object", "additionalProperties": false, "properties": {
+            "when": {"type": "string", "maxLength": crate::settings::when::WHEN_MAX,
+                     "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always"},
+            "text": {"type": "string", "description": "the English text, letter-exact: the menu's strings are keyed by it"},
+            "vars": {"type": "array", "items": var, "description": "its values: expressions, or texts of their own"},
+            "from": {"type": "string", "description": "a text fact, in place of text"},
+        }},
+        "description": format!("(Longshot's own area mods only) {what} (a list of {{ when, text, vars }} or {{ when, from }})")})
+}

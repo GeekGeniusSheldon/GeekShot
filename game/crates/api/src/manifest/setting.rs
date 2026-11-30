@@ -986,12 +986,19 @@ fn kind_of(
 
 /// The fields of [`NativeUse`] (Longshot's own system mods only: a player's mod refused any of them).
 fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, String> {
-    const FIELDS: [&str; 19] = [
+    const FIELDS: [&str; 26] = [
         "switchScale",
         "hidden",
         "switch",
         "switchValues",
         "switchAdd",
+        "hintWhen",
+        "textWhen",
+        "lockedWhen",
+        "hideWhen",
+        "valueFrom",
+        "restartWhen",
+        "restartLabel",
         "abi",
         "needs",
         "choiceNeeds",
@@ -1158,6 +1165,24 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
             "a hidden setting is kept in the options file or for the run (store = \"options\" or \"run\")".into()
         );
     }
+    use crate::settings::when::{Expr, Rule};
+    let rules = |field: &str| -> Result<Vec<Rule>, String> {
+        f.get(field).map_or(Ok(Vec::new()), |v| Rule::list(v).map_err(|m| format!("\"{field}\": {m}")))
+    };
+    n.hint_when = rules("hintWhen")?;
+    n.text_when = rules("textWhen")?;
+    n.locked_when = rules("lockedWhen")?;
+    let expr = |field: &str| -> Result<Option<Expr>, String> {
+        match f.get(field) {
+            None => Ok(None),
+            Some(J::String(e)) => Expr::parse(e).map(Some).map_err(|m| format!("\"{field}\": {m}")),
+            Some(_) => Err(format!("\"{field}\" is an expression, a string")),
+        }
+    };
+    n.hide_when = expr("hideWhen")?;
+    n.restart_when = expr("restartWhen")?;
+    n.value_from = f.short("valueFrom", 64)?;
+    n.restart_label = f.short("restartLabel", LABEL_MAX)?;
     Ok(n)
 }
 

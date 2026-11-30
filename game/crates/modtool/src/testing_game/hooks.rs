@@ -753,7 +753,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "paused" => Ok(json!(game_core::pause::held())),
         "hudHidden" => Ok(json!(!g.world.hud_shown())),
         // (the Insert menu: the renderer's declarations and the Mods tab a test gives, testing_game::menu)
-        "menuDeclare" => super::menu::declare(services.ok_or("menu.declare: no game")?, a),
+        "menuDeclare" => super::menu::declare(services.ok_or("menu.declare: no game")?, &g.root, a),
         "menuSystemSettings" => super::menu::system_settings(&g.root, false),
         "menuUnplacedSettings" => super::menu::system_settings(&g.root, true),
         "menuSettingsTable" => super::menu::settings_table(&g.root),
@@ -766,6 +766,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "menuSetRecordings" => super::menu::set_recordings(a),
         "menuStatus" => super::menu::status(a),
         "menuAsked" => Ok(super::menu::asked(services)),
+        "menuPagesTold" => Ok(super::menu::pages_told()),
         "uiPending" => {
             let id = api::call::ModId::new(a.as_str().unwrap_or_default());
             Ok(J::Bool(services.is_some_and(|s| s.ui_flush_pending(&id))))

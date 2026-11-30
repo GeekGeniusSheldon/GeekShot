@@ -11,6 +11,12 @@ system = { enabled = "always" }
 
 [[settings]]
 id = "hdr"
+hintWhen = [
+  { when = "value != 0 && status.hdrSdrWhy == 1", text = "The picture stays SDR: the graphics driver offers no HDR output (no VK_EXT_swapchain_colorspace)." },
+  { when = "value != 0 && status.hdrSdrWhy == 2", text = "The picture stays SDR: HDR is off for this display in Windows' display settings." },
+  { when = "value != 0 && status.hdrSdrWhy == 3", text = "The picture stays SDR: Windows has HDR on, but the graphics driver offers the game no HDR output. Reinstall the driver with a clean install, then restart the PC (longshot.magicbean.dev/help)." },
+  { when = "value != 0 && status.hdrSdrWhy >= 4", text = "The picture stays SDR: the display offers no HDR output. Is HDR on in the display settings?" },
+]
 type = "choice"
 options = ["Off", "Expanded", "Native (the game's)"]
 label = "HDR"

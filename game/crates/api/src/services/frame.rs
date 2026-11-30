@@ -73,7 +73,7 @@ impl Services {
         game_sites::cost_step!("services.input", self.input_step(main, scripts));
         game_sites::cost_step!("services.game_events", self.game_events_step(main, scripts));
         // (the system modules' events: the Insert menu's settings, the Mods tab; orders 25 to 28)
-        game_sites::cost_step!("services.settings_host", self.settings_host_step(main, scripts, dt));
+        game_sites::cost_step!("services.settings_host", self.settings_host_step(main, scripts));
         game_sites::cost_step!("services.mods_host", self.mods_host_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
