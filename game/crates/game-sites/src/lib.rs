@@ -19,6 +19,8 @@
 //! - [`capture`]: what hits send back to the mod's script, per site and per thread, bounded;
 //! - [`scratch`]: the few values a mod's handler keeps between hits on one thread;
 //! - [`stats`]: each site's hits and time, counted in each thread's own [`lane`], read once a frame;
+//! - [`cost`]: the frame's cost for a measurement (`HOS_FRAME_COST=1`): the acquire phase's steps and every site's hits,
+//!   logged every 10 s;
 //! - [`modsite`]: the pool of slots for the mods' own sites;
 //! - [`vslot`]: the `vslot` sites, a host thunk put in a vtable's slot at the start;
 //! - [`phase`]: the frame phases, and the [`MainThread`] token only the acquire phase makes (and `phase::in_place`, for
@@ -31,6 +33,7 @@
 
 pub mod capture;
 pub mod chain;
+pub mod cost;
 mod ffi;
 pub mod lane;
 pub mod modsite;

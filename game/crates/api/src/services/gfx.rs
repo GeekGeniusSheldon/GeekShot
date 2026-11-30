@@ -20,6 +20,7 @@
 //! Each effect, pass and shape is a live effect in the journal: a stopped mod's are taken off.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -638,7 +639,7 @@ impl Services {
         let markers_moved = self.markers_step();
         let markers = self.marker_shapes_now();
         self.models_step();
-        let order = self.load_order.get_mut().clone();
+        let order = Rc::clone(self.load_order.get_mut());
         let place = |id: &ModId| order.iter().position(|o| o == id).unwrap_or(order.len());
         let g = self.gfx.get_mut();
         if g.dirty {

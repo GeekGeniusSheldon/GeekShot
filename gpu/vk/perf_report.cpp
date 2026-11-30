@@ -444,11 +444,11 @@ void perf_frame(const fs::Frame& f, double wait_ms, int64_t pipe_waits) {
     const double translate = shader_translate_wait_ms();   // (only what a draw waited for: the jobs' run behind the game)
     const int64_t readback = texture_readback_wait_ns();
     // (the per-cause counters, all cumulative: their differences are this frame's, as the profiler's columns are)
-    static int64_t l_late, l_tex, l_uploads, l_upload_bytes, l_gone, l_pipe_waits, l_main[3];
+    static int64_t l_late, l_tex, l_uploads, l_upload_bytes, l_gone, l_pipe_waits, l_main[4];
     const int64_t late = memory_late_wait_ns(), tex = texture_frame_ns(), gone = (int64_t)texture_destroy_generation();
     int64_t uploads = 0, astc = 0, upload_bytes = 0;
     texture_stats(&uploads, &astc, &upload_bytes);
-    int64_t main[3] = {0, 0, 0};
+    int64_t main[4] = {0, 0, 0, 0};   // ([3], the acquire phase's, is the frame trace's alone)
     if (host->main_thread_times) host->main_thread_times(main);
     const auto delta = [](int64_t a, int64_t b) { return std::max<int64_t>(a - b, 0); };
     const int64_t d_late = delta(late, l_late), d_tex = delta(tex, l_tex), d_gone = delta(gone, l_gone),

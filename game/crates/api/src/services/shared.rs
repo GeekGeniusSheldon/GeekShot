@@ -20,6 +20,7 @@
 //! that adds one still sees it in `list()`, as any other mod's entry.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use game_sites::MainThread;
@@ -526,7 +527,7 @@ impl Services {
     /// The bindings of every running mod: its keybind settings (and its debug page's key), then its `keybinds`
     /// entries, with their clashes found. `refused`: the entries left out.
     fn keybinds(&self, refused: &mut usize) -> Vec<KeyBinding> {
-        let order = self.load_order.borrow().clone();
+        let order = Rc::clone(&self.load_order.borrow());
         let entries = self.builtin_entries("keybinds");
         let mut out = Vec::new();
         for id in order.iter().filter(|id| self.runs(id)) {
@@ -676,7 +677,7 @@ impl Services {
 
     /// The mods' HUD roots, as the HUD page lists them.
     fn hud_roots(&self, refused: &mut usize) -> Vec<HudRoot> {
-        let order = self.load_order.borrow().clone();
+        let order = Rc::clone(&self.load_order.borrow());
         let entries = self.builtin_entries("hud");
         let mut out = Vec::new();
         for id in order.iter().filter(|id| self.runs(id)) {

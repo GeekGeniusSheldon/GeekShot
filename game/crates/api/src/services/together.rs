@@ -13,6 +13,7 @@
 //! takes what it runs out of the queue first.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use game_sites::MainThread;
@@ -165,6 +166,9 @@ pub(crate) struct TogetherService {
     next_key: u64,
     mods: BTreeMap<ModId, ModTogether>,
     resolved: BTreeMap<ModId, Arc<ModManifest>>,
+    /// The same manifests in the order they were set: the frame's check walks it beside the loader's rows, with no
+    /// look-up by id.
+    resolved_order: Vec<Arc<ModManifest>>,
 }
 
 impl Default for TogetherService {
@@ -178,6 +182,7 @@ impl Default for TogetherService {
             next_key: 0,
             mods: BTreeMap::new(),
             resolved: BTreeMap::new(),
+            resolved_order: Vec::new(),
         }
     }
 }
@@ -287,6 +292,7 @@ impl Services {
     /// or a call links against (the loader's view, set after each resolve; the same set again changes nothing).
     pub fn set_resolved(&self, mods: Vec<(ModId, Arc<ModManifest>)>) {
         let mut t = self.together.borrow_mut();
+        t.resolved_order = mods.iter().map(|(_, m)| Arc::clone(m)).collect();
         let same = t.resolved.len() == mods.len()
             && mods.iter().all(|(id, m)| t.resolved.get(id).is_some_and(|o| Arc::ptr_eq(o, m)));
         if !same {
@@ -294,19 +300,19 @@ impl Services {
         }
     }
 
-    /// Whether the manifests linked against are these already (each the same manifest): the frame's check, with no
-    /// list made; [`Services::set_resolved`] only when not.
+    /// Whether the manifests linked against are these already, in the order last set (each the same manifest, so
+    /// the same mod's): the frame's check, with no list made and no look-up; [`Services::set_resolved`] only when not.
     #[must_use]
     pub fn resolved_is<'a>(&self, mods: impl Iterator<Item = (&'a str, Arc<ModManifest>)>) -> bool {
         let t = self.together.borrow();
         let mut n = 0;
-        for (id, m) in mods {
-            if !t.resolved.get(id).is_some_and(|o| Arc::ptr_eq(o, &m)) {
+        for (_, m) in mods {
+            if !t.resolved_order.get(n).is_some_and(|o| Arc::ptr_eq(o, &m)) {
                 return false;
             }
             n += 1;
         }
-        n == t.resolved.len()
+        n == t.resolved_order.len()
     }
 
     /// The manifest an import or a call of `id` links against.
@@ -741,14 +747,14 @@ impl Services {
                 self.deliver_emit(main, scripts, &e);
             }
             for name in dirty {
-                let mods = self.load_order.borrow().clone();
-                for m in mods {
+                let mods = Rc::clone(&self.load_order.borrow());
+                for m in mods.iter() {
                     let watches = {
                         let t = self.together.get_mut();
-                        t.registry(&name).is_some_and(|i| t.registries[i].watchers.iter().any(|(w, _)| w == &m))
+                        t.registry(&name).is_some_and(|i| t.registries[i].watchers.iter().any(|(w, _)| w == m))
                     };
-                    if watches && self.runs(&m) {
-                        scripts.deliver(main, self, &m, "registry", &[Value::String(name.clone())]);
+                    if watches && self.runs(m) {
+                        scripts.deliver(main, self, m, "registry", &[Value::String(name.clone())]);
                     }
                 }
             }
@@ -774,17 +780,17 @@ impl Services {
     }
 
     fn deliver_emit(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost, e: &Emit) {
-        let mods = self.load_order.borrow().clone();
-        for m in mods {
-            if !self.runs(&m) || !self.together.get_mut().listens(&m, &e.name) {
+        let mods = Rc::clone(&self.load_order.borrow());
+        for m in mods.iter() {
+            if !self.runs(m) || !self.together.get_mut().listens(m, &e.name) {
                 continue;
             }
-            if e.raw && self.has_net(&m) {
+            if e.raw && self.has_net(m) {
                 continue; // (spec 12.5: not delivered)
             }
             let t0 = host_sys::time::thread_user_ns();
             let args = [Value::String(e.name.clone()), Value::Json(e.data.clone()), Value::String(e.from.to_string())];
-            scripts.deliver(main, self, &m, "event", &args);
+            scripts.deliver(main, self, m, "event", &args);
             // (copying it to each listener is the emitter's cost)
             scripts.charge_ns(&e.from, host_sys::time::thread_user_ns() - t0);
         }

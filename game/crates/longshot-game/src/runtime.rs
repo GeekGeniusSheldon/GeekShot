@@ -388,6 +388,11 @@ impl api::loader::LayersHost for HotLayers {
 }
 
 fn make(main: &MainThread, start: Start) -> Option<Runtime> {
+    // (HOS_FRAME_COST=1: the acquire phase's steps and every site's hits, in the log every 10 s: game_sites::cost)
+    if switch_on("HOS_FRAME_COST") {
+        game_sites::cost::set_on(true);
+        host_sys::log::info("game: HOS_FRAME_COST: the frame's cost counted, a report every 10 s");
+    }
     let user = paths::dir(Dir::User).unwrap_or_else(|| PathBuf::from("user"));
     let services = Services::new(services_config());
     services.set_hosts(start.hosts);
@@ -461,7 +466,9 @@ fn resolved(loader: &Loader, services: &Services) {
 /// frames), the services' frame (every event in its order, the together step with the workers' messages), and the
 /// control bridge's jobs.
 pub fn frame(main: &MainThread, frame: u64) {
-    crate::settings_now::frame(); // (a snapshot the game owes the renderer: before the mods' frame)
+    let t = game_sites::cost::begin();
+    // (a snapshot the game owes the renderer: before the mods' frame)
+    game_sites::cost_step!("settings_now", crate::settings_now::frame());
     with(main, |main, rt| {
         let now = host_sys::time::now_ns();
         // (the frame's seconds as the game counts them, else the wall clock's, at most a tenth of a second)
@@ -471,27 +478,32 @@ pub fn frame(main: &MainThread, frame: u64) {
         );
         rt.last_ns = now;
         // (what a mod: import or a call links against, before the loader starts a script this frame)
-        resolved(&rt.loader, &rt.services);
-        rt.loader.frame(main, &mut rt.services, &mut rt.scripts);
+        game_sites::cost_step!("resolved", resolved(&rt.loader, &rt.services));
+        game_sites::cost_step!("loader", rt.loader.frame(main, &mut rt.services, &mut rt.scripts));
         crate::mod_tests::frame(main, rt);
         // (what inspect() reads, made only while a mod that may read it runs)
         if rt.services.inspect_wanted() {
-            let view = crate::inspect::view(&rt.loader, &rt.scripts);
+            let view = game_sites::cost_step!("inspect", crate::inspect::view(&rt.loader, &rt.scripts));
             rt.services.inspect_set_view(view);
         }
         // (the workers' messages are delivered at the services' together step)
-        rt.services.frame(main, Phase::Acquire, frame, dt, &mut rt.scripts);
+        game_sites::cost_step!("services", rt.services.frame(main, Phase::Acquire, frame, dt, &mut rt.scripts));
         // (the Insert menu's fallback, engine code: shown only while the menu's system mods do not run)
-        let down = crate::menu_fallback::down(&rt.loader, &|m| rt.services.runs(&api::ModId::new(m)));
-        crate::menu_fallback::frame(main, &rt.services, down);
+        let t = game_sites::cost::begin();
+        crate::menu_fallback::frame(main, &rt.services, || {
+            crate::menu_fallback::down(&rt.loader, &|m| rt.services.runs_id(m))
+        });
+        game_sites::cost::end("menu_fallback", t);
         // (what a system mod asked of the loader: restart, setEnabled, reload)
         for ask in rt.services.inspect_take_asks() {
             crate::inspect::apply(main, ask, &mut rt.loader, &mut rt.services);
         }
         let Runtime { services, loader, scripts, control, .. } = rt;
-        control.frame(main, frame, services, loader, scripts);
+        game_sites::cost_step!("control", control.frame(main, frame, services, loader, scripts));
     });
     start_marks();
+    game_sites::cost::end("acquire", t);
+    game_sites::cost::frame();
     // (the game's test mode ended: the game quits with its exit code, the runtime let go)
     if let Some(code) = crate::mod_tests::take_exit() {
         host_sys::run::quit(code);

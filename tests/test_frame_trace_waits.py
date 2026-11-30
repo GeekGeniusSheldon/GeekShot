@@ -22,7 +22,9 @@ NEW = ["late_wait_ms", "readback_wait_ms", "tex_frame_ms",
        # (longshot: the frame's side in an A/B within the run, HOS_AB, host/hos_ab.c; scripts/perf.py ab)
        "ab_side", "create_ms", "reuse_ms", "astc_stage_ms", "astc_record_ms", "astc_view_ms", "astc_flush_ms",
        "astc_flushes", "create_n", "pool_reused", "pool_new", "pool_put", "pool_idle", "pool_destroyed", "pool_holds",
-       "dead_waiting", "compact_pass", "pool_resized"]
+       "dead_waiting", "compact_pass", "pool_resized",
+       # (the main thread's CPU time in the acquire phase: the game side's frame of the mods, host/nn_vi.c)
+       "acquire_cpu_ms"]
 
 
 def block(text, marker):

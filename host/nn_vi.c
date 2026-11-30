@@ -256,10 +256,18 @@ static volatile LONG64 shown_count;
    With nothing added it costs one relaxed load.
    (longshot) Pause in background holds the game here first, for the same reasons, before the frame's phase and its
    pacing (host/background_pause.c): the frame after a hold is paced from its end. */
+volatile int64_t hos_acquire_cpu_ns;   /* (the frame trace's acquire_cpu_ms: host/rx_backend.c main_thread_times) */
 void hos_vi_native_acquire(int active) {
     hos_background_pause_point();
     static uint64_t acquired;   /* (the main thread's alone) */
+    /* (longshot) the phase's CPU time on this thread while the FPS counter's Breakdown or the frame trace times the
+       frame: the game side's whole frame of the mods, what the mod runtime adds to the main thread */
+    extern volatile int hos_fps_timing;
+    int64_t hos_thread_cpu_ns(void);   /* (host/hos_thread.c) */
+    const int timed = __atomic_load_n(&hos_fps_timing, __ATOMIC_RELAXED);
+    const int64_t cpu0 = timed ? hos_thread_cpu_ns() : 0;
     game_phase_run(GAME_PHASE_ACQUIRE, acquired++);
+    if (timed) InterlockedAdd64(&hos_acquire_cpu_ns, hos_thread_cpu_ns() - cpu0);
     static int no_pacing = -1, double_buffered = -1;
     if (no_pacing < 0) no_pacing = env_on("HOS_NO_PACING");
     if (double_buffered < 0) double_buffered = env_on("HOS_VI_DOUBLE");

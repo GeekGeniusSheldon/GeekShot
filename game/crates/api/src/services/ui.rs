@@ -621,7 +621,7 @@ impl Services {
                 }
             }
         }
-        let order = self.load_order.borrow().clone();
+        let order = Rc::clone(&self.load_order.borrow());
         let calls: Vec<(ModId, CallbackId, Vec<Value>)> = {
             let g = self.ui.borrow();
             order
@@ -651,22 +651,22 @@ impl Services {
 
     /// After the together step: each mod's `requestFlush` function once, in load order.
     pub fn ui_update_end(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
-        let order = self.load_order.borrow().clone();
-        for id in order {
+        let order = Rc::clone(&self.load_order.borrow());
+        for id in order.iter() {
             let (cb, first) = {
                 let mut g = self.ui.borrow_mut();
-                let Some(u) = g.mods.get_mut(&id) else { continue };
+                let Some(u) = g.mods.get_mut(id) else { continue };
                 let Some(cb) = u.flush.take() else { continue };
                 let first = !u.flushed;
                 u.flushed = true;
                 (cb, first)
             };
             if first {
-                scripts.call_kept_long(main, self, &id, cb, &[], "longshot/ui flush", FIRST_FLUSH_NS);
+                scripts.call_kept_long(main, self, id, cb, &[], "longshot/ui flush", FIRST_FLUSH_NS);
             } else {
-                scripts.call_kept(main, self, &id, cb, &[], "longshot/ui flush");
+                scripts.call_kept(main, self, id, cb, &[], "longshot/ui flush");
             }
-            scripts.release_callback(&id, cb);
+            scripts.release_callback(id, cb);
         }
     }
 

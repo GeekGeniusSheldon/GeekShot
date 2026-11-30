@@ -5,7 +5,8 @@
 //! no contention. One hit in [`SAMPLE`] a thread is timed and counts for the others, so the time costs a clock read a
 //! sixteenth of the hits. The main thread reads the totals once a frame ([`Frames::step`]): each site's hits and time
 //! in the last frame, and whether its time is over [`BUDGET_NS`] a frame, said once a site in the log while it stays
-//! over. A site with no hook in a dispatcher (nothing on it, or its owner alone in its slot) counts nothing.
+//! over. A site with no hook in a dispatcher (nothing on it, or its owner alone in its slot) counts nothing, except a
+//! plain site's while [`crate::cost`] counts (`HOS_FRAME_COST=1`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,7 +30,7 @@ pub enum Counted {
     Slot(usize),
 }
 
-const PLACES: usize = SITE_COUNT + modsite::SLOTS;
+pub(crate) const PLACES: usize = SITE_COUNT + modsite::SLOTS;
 
 impl Counted {
     fn index(self) -> usize {
@@ -77,6 +78,28 @@ pub fn totals(at: Counted) -> (u64, u64) {
     COUNTERS.iter().fold((0u64, 0u64), |(h, t), l| {
         (h.wrapping_add(l.hits[i].load(Ordering::Relaxed)), t.wrapping_add(l.ns[i].load(Ordering::Relaxed)))
     })
+}
+
+/// A place's totals by its index (the sites', then the mods' slots'), the lane `mine` apart from the others: what
+/// [`crate::cost`] reports.
+pub(crate) fn split_totals(i: usize, mine: Option<usize>) -> crate::cost::SiteCost {
+    let mut c = crate::cost::SiteCost::default();
+    for (l, lane) in COUNTERS.iter().enumerate() {
+        let (h, t) = (lane.hits[i].load(Ordering::Relaxed), lane.ns[i].load(Ordering::Relaxed));
+        if Some(l) == mine {
+            c.main_hits = c.main_hits.wrapping_add(h);
+            c.main_ns = c.main_ns.wrapping_add(t);
+        } else {
+            c.other_hits = c.other_hits.wrapping_add(h);
+            c.other_ns = c.other_ns.wrapping_add(t);
+        }
+    }
+    c
+}
+
+/// A place's name by its index: the site's, or `slot <n>` for a mods' own site's slot.
+pub(crate) fn place_name(i: usize) -> std::borrow::Cow<'static, str> {
+    if i < SITE_COUNT { crate::table::SITES[i].name.into() } else { format!("slot {}", i - SITE_COUNT).into() }
 }
 
 /// One place's last frame, as [`Frames::step`] measured it.

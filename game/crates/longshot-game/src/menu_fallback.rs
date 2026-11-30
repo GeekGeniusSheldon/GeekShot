@@ -400,11 +400,16 @@ impl Fallback {
 }
 
 /// The fallback's frame (the acquire phase, after the services'): its events, then its page mounted while it is
-/// [`wanted`] and the menu is open, taken down once it is not.
-pub fn frame(main: &MainThread, services: &Services, down: Down) {
-    let id = ModId::new(ID);
+/// [`wanted`] and the menu is open, taken down once it is not. `down` (what is down, and why) is asked only then.
+pub fn frame(main: &MainThread, services: &Services, down: impl FnOnce() -> Down) {
+    let want = wanted(&|m| services.runs_id(m));
     let mut guard = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     let st = guard.get_or_insert_with(Fallback::default);
+    // (the usual frame: the menu's mods run and the fallback is not shown, so it has no events either)
+    if !want && !st.shown {
+        return;
+    }
+    let id = ModId::new(ID);
     for e in services.engine_ui_take_events(&id) {
         let n = match e.payload {
             Payload::Number(n) => Some(n),
@@ -412,7 +417,6 @@ pub fn frame(main: &MainThread, services: &Services, down: Down) {
         };
         st.apply(services, e.node, e.kind, n);
     }
-    let want = wanted(&|m| services.runs(&ModId::new(m)));
     if !want {
         if st.shown {
             let _ = services.engine_ui_commit(main, &id, "[[\"reset\"]]");
@@ -423,7 +427,7 @@ pub fn frame(main: &MainThread, services: &Services, down: Down) {
     if !host_sys::settings_link::menu_open() && st.shown {
         return;
     }
-    let b = build(&facts(down, services), st.asking, st.turned_off);
+    let b = build(&facts(down(), services), st.asking, st.turned_off);
     if b.ops != st.built.ops {
         st.built = b;
         st.shown = true;
@@ -555,7 +559,7 @@ mod tests {
         // (the Insert menu open, as when the player presses: closed, a page once shown is not built again)
         host_sys::fake::set_renderer_option(MENU_OPEN, 1);
         // (no script engine here: system/menu and system/mods-tab never started, as when theirs failed)
-        frame(&main, &s, Down::default());
+        frame(&main, &s, Down::default);
         let (serial, mounted) = last_batch(&sink).expect("its batch sent to the UI thread");
         assert!(mounted, "its settings page, which the menu hosts in system/menu's place");
         let built = STATE.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|f| f.built.clone()).unwrap();
@@ -568,7 +572,7 @@ mod tests {
             payload: Payload::None,
         });
         s.ui_frame_begin(&main, &mut NoScripts);
-        frame(&main, &s, Down::default());
+        frame(&main, &s, Down::default);
         let st = STATE.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(st.as_ref().is_some_and(|f| f.asking && f.built.ops.contains("\"@yes\"")), "Quit asks first");
     }

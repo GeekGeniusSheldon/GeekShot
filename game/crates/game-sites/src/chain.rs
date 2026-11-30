@@ -13,7 +13,7 @@
 //!
 //! - nothing: the flag off and the slot `hos_site_none`;
 //! - no handler and the owner alone: the owner in the slot itself (a C owner directly; a Rust function through the
-//!   site's plain trampoline), as cheap as the C was;
+//!   site's plain trampoline), as cheap as the C was; the same for one Rust function's handler around an empty core;
 //! - otherwise: the site's dispatcher, which counts itself in, loads the chain and runs it.
 //!
 //! A chain is never written once published. The one it replaces is retired with the site's readers and dropped once
@@ -258,17 +258,42 @@ pub fn fake_hit(site: SiteId, c: &mut Ctx) -> c_int {
     if CHAINS[site.0].load(Ordering::SeqCst).is_null() { plain(site.0, c) } else { dispatch(site.0, c) }
 }
 
-/// The plain trampoline: a site whose only callback is a Rust owner, called with no chain to count.
+/// The plain trampoline: a site whose only callback is a Rust function (its owner, or one handler around an empty
+/// core), called with no chain to walk. An owner is called uncounted, as cheap as the C was; a handler (its pointer
+/// tagged in PLAIN) is counted in the site's readers as the dispatcher is, so that its removal's grace still holds.
 pub(crate) fn plain(i: usize, c: *mut Ctx) -> c_int {
-    let p = PLAIN[i].load(Ordering::Acquire);
+    let p = PLAIN[i].load(Ordering::SeqCst);
     if p.is_null() {
-        return 0;
+        // (the slot was read before a publish took the site off plain: the dispatcher has what runs now)
+        return dispatch(i, c);
     }
-    // SAFETY: PLAIN holds only SiteFn pointers (publish stores them), which live for the whole run.
+    if p as usize & COUNTED == 0 {
+        return plain_call(i, p, c);
+    }
+    // (in, then the function again, as the dispatcher loads its chain: the one loaded before may be removed by now)
+    let e = READERS[i].enter();
+    let p = PLAIN[i].load(Ordering::SeqCst);
+    let r = if p.is_null() { 0 } else { plain_call(i, (p as usize & !COUNTED) as *mut (), c) };
+    READERS[i].leave(e);
+    r
+}
+
+/// PLAIN's tag on a handler's function: called counted in the site's readers.
+const COUNTED: usize = 1;
+
+fn plain_call(i: usize, p: *mut (), c: *mut Ctx) -> c_int {
+    // SAFETY: PLAIN holds only SiteFn pointers (publish stores them, a handler's tagged), which live for the whole run.
     let f: SiteFn = unsafe { core::mem::transmute::<*mut (), SiteFn>(p) };
     // SAFETY: c is the context the lifted code handed this hook.
     let Some(guest) = (unsafe { GuestCtx::from_raw(c) }) else { return 0 };
     let mut cx = SiteCx { guest, site: i, chain: &EMPTY_CHAIN, at: 0, answers: true, callee: hit_callee(i) };
+    // (counted only for a measurement, HOS_FRAME_COST: a plain site is meant to be as cheap as the C was)
+    if crate::cost::on() {
+        let timed = crate::stats::begin(crate::stats::Counted::Site(i));
+        let r = f(&mut cx);
+        crate::stats::end(crate::stats::Counted::Site(i), timed);
+        return r;
+    }
     f(&mut cx)
 }
 
@@ -469,8 +494,15 @@ fn publish(reg: &mut Registry, i: usize) {
 
     let def = &SITES[i];
     let live = !wraps.is_empty() || !core.is_empty();
-    let plain_owner =
-        if wraps.is_empty() && core.len() == 1 && core[0].answers { Some(core[0].handler.clone()) } else { None };
+    // (plain: the owner alone, or one Rust function's handler around an empty core (a system mod's on a site of its
+    // own: widescreen's, sprint-walk's), whose `next` answers 0 either way. Only what lives for the run: a C function,
+    // a `SiteFn`, never a closure. The handler's pointer is tagged, so plain counts it in the readers; one that cannot
+    // take the tag goes through the dispatcher)
+    let plain_owner = match (wraps.as_slice(), core.as_slice()) {
+        ([], [only]) if only.answers => Some((only.handler.clone(), 0)),
+        ([h @ Handler::Fn(f)], []) if *f as usize & COUNTED == 0 => Some((h.clone(), COUNTED)),
+        _ => None,
+    };
     let chain = live.then(|| Box::new(Chain { wraps, core }));
     let new_ptr = chain.map_or(core::ptr::null_mut(), Box::into_raw);
     // (the chain first, then the slot, then the flag: a hook that sees the flag calls a callback that has what it
@@ -478,18 +510,23 @@ fn publish(reg: &mut Registry, i: usize) {
     let old = CHAINS[i].swap(new_ptr, Ordering::SeqCst);
     if live {
         let slot: *mut () = match plain_owner {
-            Some(Handler::C(f)) => f as *mut (),
-            Some(Handler::Fn(f)) => {
-                PLAIN[i].store(f as *mut (), Ordering::Release);
+            Some((Handler::C(f), _)) => f as *mut (),
+            Some((Handler::Fn(f), tag)) => {
+                PLAIN[i].store((f as usize | tag) as *mut (), Ordering::SeqCst);
                 def.plain as *mut ()
             }
             _ => def.dispatch as *mut (),
         };
+        if !matches!(plain_owner, Some((Handler::Fn(_), _))) {
+            // (a hook that read the plain slot before this finds no function: it goes to the dispatcher, counted)
+            PLAIN[i].store(core::ptr::null_mut(), Ordering::SeqCst);
+        }
         def.slot.store(slot, Ordering::Release);
         def.on.store(1, Ordering::Release);
     } else {
         def.on.store(0, Ordering::Release);
         def.slot.store(crate::slot::NONE, Ordering::Release);
+        PLAIN[i].store(core::ptr::null_mut(), Ordering::SeqCst);
     }
     if !old.is_null() {
         // SAFETY: old came from Box::into_raw in an earlier publish and was just taken out of CHAINS; this is its
@@ -710,6 +747,30 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_function_handler_around_no_core_is_plain_too() {
+        fn wrap(cx: &mut SiteCx<'_, '_>) -> i32 {
+            cx.next() + 7
+        }
+        let s = site("camera.yawSpeedLevel2");
+        let h = add(s, 0, Handler::Fn(wrap)).unwrap();
+        assert_eq!(SITES[s.0].slot.load(Ordering::Acquire), SITES[s.0].plain as *mut (), "no dispatcher");
+        assert_eq!(run(s), 7, "its next is the chain's end, 0");
+        let shared = add(s, 1, Handler::Fn(answer_one)).unwrap();
+        assert_eq!(SITES[s.0].slot.load(Ordering::Acquire), SITES[s.0].dispatch as *mut (), "two: the dispatcher");
+        assert!(remove(shared));
+        let closure = add(s, 1, Handler::Shared(Arc::new(|_: &mut SiteCx<'_, '_>| 3))).unwrap();
+        assert!(remove(h));
+        assert_eq!(
+            SITES[s.0].slot.load(Ordering::Acquire),
+            SITES[s.0].dispatch as *mut (),
+            "a closure: counted readers"
+        );
+        assert_eq!(run(s), 3);
+        assert!(remove(closure));
+        assert_eq!(run(s), -1, "off");
+    }
+
+    #[test]
     fn handlers_wrap_the_core_lowest_priority_first() {
         static LOG: Mutex<Vec<&str>> = Mutex::new(Vec::new());
         fn outer(cx: &mut SiteCx<'_, '_>) -> i32 {
@@ -844,6 +905,30 @@ mod tests {
         retire::reclaim();
         retire::reclaim();
         assert!(g.passed());
+    }
+
+    #[test]
+    fn a_lone_function_handler_removed_while_running_waits_for_it() {
+        static GUARD: Mutex<Option<Retired>> = Mutex::new(None);
+        static HANDLE: Mutex<Option<HandlerHandle>> = Mutex::new(None);
+        fn removes_itself(_: &mut SiteCx<'_, '_>) -> i32 {
+            let h = HANDLE.lock().unwrap().take().expect("added");
+            let g = remove_retired(h).expect("there was one");
+            retire::reclaim();
+            retire::reclaim();
+            assert!(!g.passed(), "this hook is still in the handler");
+            *GUARD.lock().unwrap() = Some(g);
+            5
+        }
+        let s = site("camera.pitchSpeedLevel2");
+        let h = add(s, 0, Handler::Fn(removes_itself)).unwrap();
+        assert_eq!(SITES[s.0].slot.load(Ordering::Acquire), SITES[s.0].plain as *mut (), "plain");
+        *HANDLE.lock().unwrap() = Some(h);
+        assert_eq!(run(s), 5);
+        retire::reclaim();
+        retire::reclaim();
+        assert!(GUARD.lock().unwrap().take().expect("set").passed(), "out of the handler: the grace is over");
+        assert_eq!(run(s), -1, "off");
     }
 
     #[test]

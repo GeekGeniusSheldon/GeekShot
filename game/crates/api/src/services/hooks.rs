@@ -33,6 +33,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -1279,7 +1280,7 @@ impl Services {
     /// Every site's program made again from the running mods' rules, in load order, and swapped into its chain (the
     /// one before retired once no hit runs it). A kept field that no rule keeps any more gets the game's value back.
     fn rules_publish(&self) -> Result<(), String> {
-        let order = self.load_order.borrow().clone();
+        let order = Rc::clone(&self.load_order.borrow());
         let mut h = self.hooks.borrow_mut();
         let mut by_site: BTreeMap<usize, (SiteId, Vec<Arc<program::Compiled>>)> = BTreeMap::new();
         let ranked = h.rules.iter().map(|(m, r)| (order.iter().position(|o| o == m).unwrap_or(usize::MAX), m, r));

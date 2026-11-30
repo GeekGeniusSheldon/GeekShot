@@ -111,7 +111,15 @@ impl Services {
             t.round
         };
         let now = real_now();
-        for id in self.load_order.get_mut().clone() {
+        // (the mods with timers alone, in load order: most frames have none, and most mods never set one)
+        let ids: Vec<ModId> = {
+            let t = self.timers.get_mut();
+            if t.by_mod.is_empty() {
+                return;
+            }
+            self.load_order.get_mut().iter().filter(|id| t.by_mod.contains_key(*id)).cloned().collect()
+        };
+        for id in ids {
             let n = self.timers.get_mut().by_mod.get(&id).map_or(0, Vec::len);
             for i in 0..n {
                 // (by index: a callback may add timers, which wait for the next round)
@@ -149,13 +157,17 @@ impl Services {
             let live: Vec<CallbackId> =
                 self.timers.get_mut().by_mod.get(&id).map(|v| v.iter().map(|t| t.cb).collect()).unwrap_or_default();
             let alive: Vec<bool> = live.iter().map(|cb| scripts.callback_live(&id, *cb)).collect();
-            if let Some(v) = self.timers.get_mut().by_mod.get_mut(&id) {
+            let by_mod = &mut self.timers.get_mut().by_mod;
+            if let Some(v) = by_mod.get_mut(&id) {
                 let mut k = 0;
                 v.retain(|t| {
                     let keep = !t.done && alive.get(k).copied().unwrap_or(false);
                     k += 1;
                     keep
                 });
+                if v.is_empty() {
+                    by_mod.remove(&id);
+                }
             }
         }
     }

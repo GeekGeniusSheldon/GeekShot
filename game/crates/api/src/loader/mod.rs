@@ -2126,9 +2126,9 @@ impl Loader {
             self.want_start = self.start_pending(main, services, scripts);
             self.tab_dirty = true;
         }
-        self.native_frames(main, services);
+        game_sites::cost_step!("loader.natives", self.native_frames(main, services));
         // (dev.reloading, order 18, and the reloads, before stopping, 19: stopped here, started next frame)
-        self.watch_frame(main, services, scripts);
+        game_sites::cost_step!("loader.watch", self.watch_frame(main, services, scripts));
         self.auto_restart_frame();
         if std::mem::take(&mut self.switch_dirty) {
             self.switch_frame(main, services, scripts);
@@ -2146,7 +2146,7 @@ impl Loader {
             self.tab_dirty = true;
         }
         if self.tab_dirty || self.tab.wants_refresh() {
-            self.publish(services);
+            game_sites::cost_step!("loader.publish", self.publish(services));
         }
     }
 
@@ -2257,11 +2257,13 @@ impl Loader {
             let changed = services.settings.get_mut().take_native_changes(&id);
             let grants = services.perms.borrow().running_grants(id.as_str());
             if let Some(inst) = self.natives[k].instance.as_mut() {
+                let t = game_sites::cost::begin();
                 let mut cx = services.cx(main, &id, grants);
                 for key in changed {
                     inst.setting_changed(&mut cx, &key);
                 }
                 inst.frame(&mut cx);
+                game_sites::cost::end(id.as_str(), t);
             }
         }
     }

@@ -10,6 +10,8 @@
 //!
 //! Every rule is a live effect in the journal: a stopped mod's are removed and the tables made again.
 
+use std::rc::Rc;
+
 use game_sites::MainThread;
 
 use crate::bindings::{
@@ -301,10 +303,10 @@ impl Services {
 
     /// The rules of a kind, running mods in load order, each mod's in the order added.
     fn rules_of(&self, kind: Kind) -> Vec<Rule> {
-        let order = self.load_order.borrow().clone();
+        let order = Rc::clone(&self.load_order.borrow());
         let r = self.rules.borrow();
         let mut out = Vec::new();
-        for id in &order {
+        for id in order.iter() {
             let mut mine: Vec<&Entry> =
                 r.rules.iter().filter(|(_, o, e)| *o == id && e.rule.kind() == kind).map(|(_, _, e)| e).collect();
             mine.sort_by_key(|e| e.order);

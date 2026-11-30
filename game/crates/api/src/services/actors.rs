@@ -14,6 +14,7 @@
 //! ones are dropped. Attachments, spawned actors and answer hooks are live effects in the journal.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use game_sites::MainThread;
 
@@ -574,7 +575,7 @@ impl Services {
             })
             .collect();
         self.actors.get_mut().hooks = keep;
-        let order = self.load_order.get_mut().clone();
+        let order = Rc::clone(self.load_order.get_mut());
         let n = game_core::actors::count(main);
         let mut any = false;
         for q in game_core::queries::Query::ALL {

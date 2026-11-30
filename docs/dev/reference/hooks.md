@@ -339,7 +339,10 @@ wrap handlers do where a replacement would shut every other out:
   done, user)` calls `done(user)` once no hook that was in the chain at the removal is left (the site's readers, below), at the acquire phase's reclaim: where what the handler used may go.
 
 While no handler is added, nothing changes: the hook calls the site's own callback, and a dormant site costs its flag's
-load and a predicted branch (a C owner sits in the slot itself, a Rust owner behind the site's plain trampoline). With
+load and a predicted branch (a C owner sits in the slot itself, a Rust owner behind the site's plain trampoline). One
+Rust function's handler around an empty core (a system mod's on a site of its own, as widescreen's and sprint-walk's)
+takes the plain trampoline too, counted in the site's readers as the dispatcher counts (its removal still waits for a
+hook in it), but with no chain to load or walk. Otherwise, with
 handlers or subscribers, the hook calls the site's dispatcher (`chain::dispatch`), one more call, and each `next`
 another, and the dispatcher counts the hooks in it. A chain is published whole, so a hook that loaded the old one runs
 the old one, and a replaced chain is retired with the site's readers and dropped once every hook that could have loaded it has
@@ -629,7 +632,15 @@ Hot is measured, not declared. Every hit of a site's dispatcher (a site whose ch
 mod's listener, rules, a handler) and of a mod's own site's slot is counted in the hitting thread's own lane
 (`game_sites::stats`, over `game_sites::lane`: 32 live threads, a thread that ends gives its lane back), with no lock
 and no contention; one hit in 16 a thread is timed and counts for the others. A site with only its owner in its slot
-(the plain trampoline) counts nothing, so the game's own callbacks cost what they did.
+(the plain trampoline) counts nothing, so the game's own callbacks cost what they did; `HOS_FRAME_COST=1` counts
+those too, for a measurement.
+
+`HOS_FRAME_COST=1` (`game_sites::cost`) logs every 10 s what the game side's frame costs: each named step of the
+acquire phase on the main thread's CPU clock (the loader's, each native mod's frame, each services step), then every
+site's hits and time a frame, the main thread's apart from the other threads'. Its clock reads are a system call each
+on Linux, about 0.5 us a step, and are in what it reports. The frame trace's `acquire_cpu_ms` is the whole phase,
+theirs included while it is on: read it with the switch off for the phase's own cost
+([profiling](profiling.md#the-frame-trace)).
 
 The hooks service reads the totals once a frame (`stats::Frames`, at the hooks step): each site its mods' rows and
 rules use gets its last frame's hits and time, and a site whose time stays over 0.5 ms a frame for 30 frames in a row

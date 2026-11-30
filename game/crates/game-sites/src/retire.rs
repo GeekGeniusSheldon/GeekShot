@@ -310,6 +310,7 @@ mod tests {
         static SITE: SiteReaders = SiteReaders::new();
         static CUR: AtomicPtr<u64> = AtomicPtr::new(core::ptr::null_mut());
         static STOP: AtomicBool = AtomicBool::new(false);
+        static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         CUR.store(Box::into_raw(Box::new(42u64)), Ordering::SeqCst);
         let readers: Vec<_> = (0..4)
             .map(|_| {
@@ -323,11 +324,18 @@ mod tests {
                         assert_eq!(v, 42, "read after it was freed");
                         n += 1;
                         SITE.leave(e);
+                        if n == 1 {
+                            STARTED.fetch_add(1, Ordering::SeqCst);
+                        }
                     }
                     n
                 })
             })
             .collect();
+        // (every reader in its loop before the retirements: else one the system starts late reads nothing)
+        while STARTED.load(Ordering::SeqCst) < 4 {
+            std::thread::yield_now();
+        }
         for _ in 0..2000 {
             let old = CUR.swap(Box::into_raw(Box::new(42u64)), Ordering::SeqCst);
             // SAFETY: old came from Box::into_raw and was just taken out; retired, never used here again.

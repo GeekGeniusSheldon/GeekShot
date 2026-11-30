@@ -20,6 +20,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use game_sites::MainThread;
@@ -140,8 +141,9 @@ pub struct Services {
     manifests: RefCell<BTreeMap<ModId, Arc<ModManifest>>>,
     running: RefCell<BTreeMap<ModId, bool>>,
     log: RefCell<longshot::LogState>,
-    /// The running mods in the order they started (the load order): timers and events go in it.
-    load_order: RefCell<Vec<ModId>>,
+    /// The running mods in the order they started (the load order): timers and events go in it. Shared, so that a
+    /// step that walks it while it calls the mods (who may start or stop one) takes it for one count, not a copy.
+    load_order: RefCell<Rc<Vec<ModId>>>,
     frame_no: Cell<u64>,
     game_events: RefCell<game::GameEvents>,
     writes: RefCell<writes::Writes>,
@@ -320,6 +322,12 @@ impl Services {
         self.running.borrow().contains_key(id)
     }
 
+    /// [`Self::runs`] by the id's text, with no id made.
+    #[must_use]
+    pub fn runs_id(&self, id: &str) -> bool {
+        self.running.borrow().contains_key(id)
+    }
+
     /// The ids of the mods that run now, in id order.
     #[must_use]
     pub fn running_ids(&self) -> Vec<ModId> {
@@ -359,7 +367,7 @@ impl Services {
         settings.attach(main, storage, id.as_str(), m);
         self.running.get_mut().insert(id.clone(), system);
         self.hooks_starting(id, m);
-        let order = self.load_order.get_mut();
+        let order = Rc::make_mut(self.load_order.get_mut());
         order.retain(|o| o != id);
         order.push(id.clone());
     }
@@ -378,7 +386,7 @@ impl Services {
         self.perms.get_mut().gone(id.as_str());
         self.settings.get_mut().detach(id.as_str());
         self.running.get_mut().remove(id);
-        self.load_order.get_mut().retain(|o| o != id);
+        Rc::make_mut(self.load_order.get_mut()).retain(|o| o != id);
         self.log.get_mut().gone(id);
         self.writes.get_mut().gone(id);
         self.timers.get_mut().gone(id);

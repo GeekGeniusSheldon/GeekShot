@@ -50,6 +50,7 @@ SW(HOS_FPS_LOG, diag, bool, "off", "Logs the game's frame limiter, VRR flags, no
 SW(HOS_FPS_MAX, player, int, "the Game frame rate cap row (frame_rate_cap in the options file)", "Sets the game's frame rate cap for a run (30, 45 or 61-1000), over the menu's Game frame rate cap row.")
 SW(HOS_FPS_STEP, kill, bool, "on: above/below a 60 cap the game steps by the frames' own time", "=0: every frame steps 1/60 s and the rate goes up to the cap, as before.")
 SW(HOS_FPS_TARGET, attempt, int, "0: the game's frame limiter left alone", "Holds the engine's frame limiter (+0xfc) at the given fps.")
+SW(HOS_FRAME_COST, diag, bool, "off: not counted", "=1 counts the game side's frame: each step of the acquire phase on the main thread's CPU clock, and every hook site's hits and time, the main thread's apart, logged every 10 s (frame cost: lines). Its own clock reads are in what it reports.")
 SW(HOS_FRAME_SLEEP_MS, diag, int, "0: no sleep", "Sleeps <ms> after every present, to test game speed against frame rate.")
 SW(HOS_FS_DELAY_MS, diag, string, "0: no delay", "Sleeps <ms> in every file read, optionally only after <after s> (value is ms[,seconds]).")
 SW(HOS_FS_OVERLAY, diag, string, "no overlay", "A test: a game data file found in the named folder is read in place of the game's own.")

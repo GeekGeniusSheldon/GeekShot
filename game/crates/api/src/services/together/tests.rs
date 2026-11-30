@@ -402,3 +402,21 @@ fn nothing_crosses_from_a_raw_mod_to_one_with_the_network() {
     let e = engine.settled[0].2.clone().unwrap_err();
     assert_eq!(e.fields[1].as_deref(), Some("refused"));
 }
+
+#[test]
+fn the_frames_check_of_the_linked_manifests_is_the_same_list_in_order() {
+    let s = Services::for_tests(Arc::new(MemDisk::new()));
+    let m = |id: &str| manifest(&format!(r#"{{"id":"{id}","name":"N","version":"1.0.0"}}"#), Reader::Player);
+    let (a, b) = (m("app/a"), m("app/b"));
+    s.set_resolved(vec![(ModId::new("app/a"), Arc::clone(&a)), (ModId::new("app/b"), Arc::clone(&b))]);
+    let list = |l: &[(&'static str, &Arc<ModManifest>)]| l.iter().map(|(i, m)| (*i, Arc::clone(m))).collect::<Vec<_>>();
+    assert!(s.resolved_is(list(&[("app/a", &a), ("app/b", &b)]).into_iter()), "the same");
+    assert!(!s.resolved_is(list(&[("app/a", &a)]).into_iter()), "one fewer");
+    assert!(!s.resolved_is(list(&[("app/a", &a), ("app/b", &b), ("app/b", &b)]).into_iter()), "one more");
+    let b2 = m("app/b");
+    assert!(!s.resolved_is(list(&[("app/a", &a), ("app/b", &b2)]).into_iter()), "another manifest of the same id");
+    // (another order: not the same list, though the same set; set again, it is)
+    assert!(!s.resolved_is(list(&[("app/b", &b), ("app/a", &a)]).into_iter()));
+    s.set_resolved(vec![(ModId::new("app/b"), Arc::clone(&b)), (ModId::new("app/a"), Arc::clone(&a))]);
+    assert!(s.resolved_is(list(&[("app/b", &b), ("app/a", &a)]).into_iter()));
+}
