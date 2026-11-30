@@ -8,9 +8,12 @@
 // <channel> is stable or nightly (rc, the channel there was, goes to stable: old pages link it); <os> is windows (the setup), windows-portable (the zip) or linux (the AppImage).
 // The channels follow the launcher's rules (Core/ReleaseManifest.cs, Newest; scripts/release.py, newest): drafts never;
 // stable the newest vX.Y.Z that is not a pre-release; nightly the newest nightly-<count>-<8 hex> by its count.
-// An old vX.Y.Z-rc.N is on no channel. The release list is read from git.magicbean.dev and kept 60 seconds.
+// An old vX.Y.Z-rc.N is on no channel. The release list is read through git-cdn.magicbean.dev and kept 60 seconds.
 
 const FORGE = "https://git.magicbean.dev";
+// The release list is read through git-cdn.magicbean.dev (the same API path), which keeps it at Cloudflare's edge: each
+// location of this Worker asking git.magicbean.dev itself every minute was ~40 requests a minute to Forgejo (2026-11-30).
+const FORGE_API = "https://git-cdn.magicbean.dev";
 const REPO = "MagicBeanDev/LongshotLauncher";
 const FIRST_MAJOR = 1;
 const CACHE_SECONDS = 60;
@@ -119,7 +122,7 @@ async function fetchReleases(ctx) {
   if (hit) return hit.json();
   const all = [];
   for (let page = 1; page <= 5; page++) {
-    const r = await fetch(`${FORGE}/api/v1/repos/${REPO}/releases?limit=50&page=${page}`, {
+    const r = await fetch(`${FORGE_API}/api/v1/repos/${REPO}/releases?limit=50&page=${page}`, {
       // (Cloudflare refuses requests with no browser or tool User-Agent)
       headers: { "User-Agent": "longshot-website (+https://longshot.magicbean.dev)", Accept: "application/json" },
     });
