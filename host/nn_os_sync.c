@@ -1154,13 +1154,16 @@ static int wake_lat_on(void) {
 }
 static void wake_lat_note(int how, int64_t lat_ns) {   /* how: 0 ready, 1 spun, 2 slept */
     static SRWLOCK lk = SRWLOCK_INIT;
-    static struct { const char *thread; int64_t n[3], lat, max; } tab[32];
+    /* (the row keeps its own copy of the name for the report: the thread's HosThread may be freed before it, #2544;
+       the pointer only tells the rows apart, and is never read) */
+    static struct { const HosThread *thread; char name[48]; int64_t n[3], lat, max; } tab[32];
     static int64_t last;
-    const char *thread = hos_thread_name(hos_self());
+    HosThread *thread = hos_self();
     AcquireSRWLockExclusive(&lk);
     int i = 0;
     while (i < 32 && tab[i].thread && tab[i].thread != thread) i++;
     if (i < 32) {
+        if (!tab[i].thread) hos_thread_name_copy(thread, tab[i].name, sizeof tab[i].name);
         tab[i].thread = thread;
         tab[i].n[how]++;
         if (how == 2) {
@@ -1174,7 +1177,7 @@ static void wake_lat_note(int how, int64_t lat_ns) {   /* how: 0 ready, 1 spun, 
         for (int k = 0; k < 32 && tab[k].thread; k++)
             if (tab[k].n[2] > 100)
                 hos_log("wake: %s: %lld ready, %lld after spinning, %lld after sleeping (signal to running %.1f us average, "
-                        "%.0f us longest)", tab[k].thread, (long long)tab[k].n[0], (long long)tab[k].n[1],
+                        "%.0f us longest)", tab[k].name, (long long)tab[k].n[0], (long long)tab[k].n[1],
                         (long long)tab[k].n[2], tab[k].lat / 1e3 / (double)tab[k].n[2], tab[k].max / 1e3);
         memset(tab, 0, sizeof tab);
     }

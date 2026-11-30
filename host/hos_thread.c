@@ -95,6 +95,7 @@ int hos_trace;
 extern const uint64_t hos_thread_start_hook, hos_thread_exit_hook;   /* gen/image.c */
 static _Thread_local HosThread *cur;
 static SRWLOCK threads_lock = SRWLOCK_INIT;
+static SRWLOCK thread_name_lock = SRWLOCK_INIT;
 static HosThread *threads[1024];
 static int nthreads;
 static volatile LONG64 next_id = 0x50;
@@ -104,6 +105,11 @@ Ctx *hos_ctx(void) { return cur ? (cur->run_ctx ? cur->run_ctx : &cur->ctx) : NU
 uint64_t hos_thread_guest(HosThread *t) { return t->guest_tt; }
 uint64_t hos_thread_id(HosThread *t) { return t->id; }
 const char *hos_thread_name(HosThread *t) { return t->name; }
+void hos_thread_name_copy(HosThread *t, char *out, size_t cap) {
+    AcquireSRWLockShared(&thread_name_lock);
+    snprintf(out, cap, "%s", t->name);
+    ReleaseSRWLockShared(&thread_name_lock);
+}
 uint64_t *hos_tls_slots(HosThread *t) { return t->tls_slots; }
 /* The core a thread runs on. Most of TOTK's threads have no ideal core (-2, "use default") and a one-core affinity
    mask, so the mask decides; the engine keys per-core resources (its command memory arenas, for one) on
@@ -779,16 +785,20 @@ int64_t hos_spin_ns(void) {
 }
 
 void hos_thread_set_name(HosThread *t, const char *name) {
-    snprintf(t->name, sizeof t->name, "%s", name);
-    __atomic_store_n(&t->serial, serial_name(t->name), __ATOMIC_RELAXED);   /* (atomic: SetThreadName may name another thread) */
+    char copy[sizeof t->name];
+    snprintf(copy, sizeof copy, "%s", name);
+    AcquireSRWLockExclusive(&thread_name_lock);
+    snprintf(t->name, sizeof t->name, "%s", copy);
+    __atomic_store_n(&t->serial, serial_name(copy), __ATOMIC_RELAXED);   /* (atomic: SetThreadName may name another thread) */
+    ReleaseSRWLockExclusive(&thread_name_lock);
 #ifdef TRACY_ENABLE
-    if (t == cur) HT_THREAD_NAME(t->name);   /* (another thread's: Tracy shows the system's name, set below) */
+    if (t == cur) HT_THREAD_NAME(copy);   /* (another thread's: Tracy shows the system's name, set below) */
 #endif
     if (t->handle) {
         wchar_t w[48];
-        MultiByteToWideChar(CP_UTF8, 0, t->name, -1, w, 48);
+        MultiByteToWideChar(CP_UTF8, 0, copy, -1, w, 48);
         SetThreadDescription(t->handle, w);
-        hos_thread_pin(t->handle, t->name);
+        hos_thread_pin(t->handle, copy);
     }
 }
 

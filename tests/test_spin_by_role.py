@@ -97,7 +97,13 @@ def main():
     parts = {"@NAMES@": block(src, NAMES), "@SERIAL@": block(src, SERIAL), "@SPIN@": block(src, SPIN), "@LIMIT@": LIMIT}
     check("const int threads = process_threads();" in src, "sleep_ns no longer counts the processors with process_threads")
     # (wired: a thread's flag follows its name, and every spin asks hos_spin_ns)
-    check("__atomic_store_n(&t->serial, serial_name(t->name), __ATOMIC_RELAXED);" in src, "hos_thread_set_name no longer sets the thread's serial flag")
+    set_name = block(src, "void hos_thread_set_name(HosThread *t, const char *name) {")
+    check(re.search(r'char copy\[sizeof t->name\];\s*snprintf\(copy, sizeof copy, "%s", name\);\s*'
+                    r'AcquireSRWLockExclusive\(&thread_name_lock\);\s*'
+                    r'snprintf\(t->name, sizeof t->name, "%s", copy\);\s*'
+                    r'__atomic_store_n\(&t->serial, serial_name\(copy\), __ATOMIC_RELAXED\);[^\n]*\n\s*'
+                    r'ReleaseSRWLockExclusive\(&thread_name_lock\);', set_name),
+          "hos_thread_set_name no longer sets the name and serial flag from the same copy under the lock")
     sync = (ROOT / "host" / "nn_os_sync.c").read_text(encoding="utf-8")
     svc = (ROOT / "host" / "hos_svc.c").read_text(encoding="utf-8")
     check(sync.count("hos_now_ns() + hos_spin_ns()") == 2 and "if (hos_spin_ns() <= 0) return 0;" in sync,
