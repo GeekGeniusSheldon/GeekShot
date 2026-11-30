@@ -17,16 +17,11 @@ static inline int hos_input_held(void) {
     return s ? s->input_held : 0;
 }
 
-/* The setting `field` (its .ini key), else `otherwise` before the game's first snapshot. `id`, its old HOS_OPT_* number,
-   is kept for the input movies' and the tests' reading of the sites; nothing answers by it */
-static inline int hos_setting_or(const LsSettings *s, int field_value, int id, int otherwise) {
-    (void)id;
-    return s ? field_value : otherwise;
-}
-#define HOS_SETTING(field, id, otherwise)                                                                           \
+/* The setting `field` (its .ini key), else `otherwise` before the game's first snapshot */
+#define HOS_SETTING(field, otherwise)                                                                               \
     __extension__({                                                                                                 \
         const LsSettings *hos_s_ = game_settings();                                                                 \
-        hos_setting_or(hos_s_, hos_s_ ? hos_s_->field : 0, (id), (otherwise));                                      \
+        hos_s_ ? hos_s_->field : (otherwise);                                                                       \
     })
 
 /* The Controls page's Toggle column as the hold mask host/nn_hid.c reads: bit n the Switch button n (HOS_SW_*, its

@@ -25,7 +25,7 @@
 //! | `oc_notes`' stale wait and its log line | [`note_wait_poll`] |
 //!
 //! **Knobs.** What the C read from the renderer's numbered options at each present is read the same way by
-//! [`presented`] into atomics: the Camera speed row (`HOS_OPT_CAMERA_SPEED`, 48: percent, 100 the game's own) into
+//! [`presented`] into atomics: the Camera speed row (its old option number 48: percent, 100 the game's own) into
 //! [`camera_scale`], and Game speed's Real time (option 0: 1 Real time, the default; 0 Per frame) into
 //! [`real_time`]. The environment switches (gpu/vk/switches.def) are read once, as the C did: [`Switches`].
 

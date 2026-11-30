@@ -1,23 +1,19 @@
-// Sprint's controls (thegrandao's #196): the Sprint row is the sprint-walk system mod's setting now (game/mods/sprint-walk,
-// drawn by gpu/vk/menu/game_rows.cpp), and turning it on gives Sprint Shift and the left stick's press, where they are still
+// Sprint's controls (thegrandao's #196): the Sprint row is the sprint-walk system mod's setting now (game/mods/sprint-walk),
+// and turning it on gives Sprint Shift and the left stick's press, where they are still
 // the defaults'; off puts them back (its applier, MENU_SETTINGS(sprint), calls apply_sprint_layout when the game's snapshot moves it). Sprint's
-// own controls are the Controls page's Sprint line (vk_menu.cpp's grid, pad_sprint and key_sprint in the options file). The
-// parts that ask the host are fenced from a layout-only build (MENU_LAYOUT_ONLY).
+// own controls are the Controls page's Sprint line (vk_menu.cpp's grid, pad_sprint and key_sprint in the options file).
 #include "menu_module.h"
 
 #include "menu/sprint.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/bindings.h"   // (can_bind)
 #include "vk_internal.h"     // (host: the bindings, hos_bind)
 #include "menu/settings_apply.h"
-#endif
 
 #include <string>
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 /// The Sprint row turned on: Sprint gets Shift and the left stick's press where they are still the defaults' (Shift on B,
 /// which moves to V when no control has V; the press on LS, which keeps its other input), and only when Sprint has none of
 /// its own. Off: those go back to B and LS. A control the player rebound is left as it is
@@ -86,6 +82,5 @@ MENU_SETTINGS(sprint, "sprint") {
     held = on;
     apply_sprint_layout(on != 0);
 }
-#endif
 
 } // namespace mkwvk

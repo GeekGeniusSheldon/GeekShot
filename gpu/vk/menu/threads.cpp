@@ -7,24 +7,18 @@
 // (game/mods/developer/mod.toml).
 #include "menu_module.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "device_policy.h"   // (queue_priority_switch_row: RX_VK_QUEUE_PRIORITY read as the device reads it)
-#endif
 
 #include "threaded_rendering.h"
 #include <string>
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
-#endif
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: these rows' values from the game's snapshot, a restart row's from the start's; they have no effect of their own, the renderer reads them where it uses them)
-MENU_SETTINGS(threads_rows, "threaded_rendering", "present_queue", "game_queue_priority") {
+MENU_SETTINGS(threads_rows, "threaded_rendering", "game_queue_priority") {
     take_setting(opts.threaded_rendering, at_start.threaded_rendering, 0, 2);
-    take_setting(opts.present_queue, at_start.present_queue, 0, 1);
     take_setting(opts.game_queue_priority, at_start.game_queue_priority, 0, 1);
 }
 
@@ -38,6 +32,5 @@ const char* lock_game_queue_priority() {
 }
 } // namespace
 MENU_LOCK(lock_game_queue_priority, "game_queue_priority")
-#endif
 
 } // namespace mkwvk

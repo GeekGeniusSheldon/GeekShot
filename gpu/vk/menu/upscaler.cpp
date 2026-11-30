@@ -3,14 +3,12 @@
 // none: upscaler_rows.h; each shown only where it runs, and the row shows what runs), NVIDIA's DLSS model, AMD's FSR 4
 // model, DLAA before the bloom, the Render resolution (the 3D's share of the output, on the upscaler's own steps) and
 // Sharpness. What runs is the renderer's (vk_menu.cpp upscaler, upscalers_available: menu_module.h); a row with nothing
-// to choose is locked, its line saying why. The parts that ask the renderer are fenced from a layout-only build
-// (MENU_LAYOUT_ONLY, MENU_HOOK).
+// to choose is locked, its line saying why.
 #include "menu_module.h"
 
 #include "upscaler_rows.h"
 #include "vk_menu_hit.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/output.h"     // (game_size: the 3D's size at a share of the output)
 #include "menu/upscaler.h"
 #include "vk_dlss.h"       // (dlss_why, dlss_built)
@@ -20,7 +18,6 @@
 #include "vk_state.h"      // (samplers_changed)
 #include "vk_temporal.h"   // (temporal_reset_failure)
 #include "menu/settings_apply.h"
-#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -31,17 +28,14 @@ namespace mkwvk {
 
 namespace ur = upscaler_rows;
 
-#ifndef MENU_LAYOUT_ONLY
 /// The DLSS model row (opts.dlss_model): NVIDIA's network by its preset (the K row's E on a card with less than 7 GB of video
 /// memory: upscaler_rows.h cnn_for_vram, as DLSS is made), or RX_VK_DLSS_PRESET's for this run
 const char* dlss_preset_env() {
     static const char* const e = getenv("RX_VK_DLSS_PRESET");
     return ur::preset_env(e) ? e : nullptr;
 }
-#endif
 
 namespace {
-#ifndef MENU_LAYOUT_ONLY
 int last_fixed_resolution = 3; // (remembered fixed resolution ID across Dynamic resolution On/Off; default 67% Quality)
 /// Why AMD FSR 4 and Intel XeSS do not run here, by their FsrWhy and XessWhy (nullptr: they run)
 const char* const fsr_no[FSR_WHY_COUNT] = {
@@ -209,42 +203,30 @@ const char* hn_resolution(int v, int variant) {
 }
 /// (a row with nothing to choose here: its line now says why)
 const char* fixed_by_line(bool fixed, const char* line) { return fixed ? (line ? line : "") : nullptr; }
-#endif
 } // namespace
 
-#ifndef MENU_LAYOUT_ONLY
 /// Why dlss cannot change here now (a text key), nullptr when it can: its row's locked() and the capabilities'
 static const char* lock_dlss() { return fixed_by_line(ur::upscaler_fixed(upscalers_available()), hn_upscaler(opts.dlss, -1)); }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// Why dlss_model cannot change here now (a text key), nullptr when it can: its row's locked() and the capabilities'
 static const char* lock_dlss_model() {
     return fixed_by_line(ur::model_fixed(upscaler(), dlss_preset_env() != nullptr), hn_dlss_model(opts.dlss_model, -1));
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// Why fsr4_model cannot change here now (a text key), nullptr when it can: its row's locked() and the capabilities'
 static const char* lock_fsr4_model() {
     return fixed_by_line(ur::fsr4_model_fixed(upscaler()), hn_fsr4_model(opts.fsr4_model, -1));
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// Why dlss_pre_bloom cannot change here now (a text key), nullptr when it can: its row's locked() and the capabilities'
 static const char* lock_dlss_pre_bloom() {
     return fixed_by_line(ur::pre_bloom_fixed(upscaler()), hn_dlss_pre_bloom(opts.dlss_pre_bloom, -1));
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// Why resolution cannot change here now (a text key), nullptr when it can: its row's locked() and the capabilities'
 static const char* lock_resolution() { return fixed_by_line(ur::render_fixed(upscaler()), hn_resolution(opts.resolution, -1)); }
-#endif
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: from the game's snapshot. The FSR 4 network chosen again; a Render resolution kept as the last fixed one, the
 // samplers' LOD bias made again and the temporal upscaler's failure forgotten, as a change from the menu makes them)
 MENU_SETTINGS(upscaler, "dlss", "dlss_model", "fsr4_model", "resolution") {
@@ -263,17 +245,13 @@ MENU_SETTINGS(upscaler, "dlss", "dlss_model", "fsr4_model", "resolution") {
         temporal_reset_failure();
     }
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: these rows' values from the game's snapshot; they have no effect of their own, the renderer reads them where it uses them)
 MENU_SETTINGS(upscaler_rows, "dlss_pre_bloom", "sharpness") {
     take_setting(opts.dlss_pre_bloom, now.dlss_pre_bloom, 0, 1, lock_dlss_pre_bloom);
     take_setting(opts.sharpness, now.sharpness, 0, 100);
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// Why DLSS, FSR and XeSS are not offered here, as the Upscaler's line says it: each a text key, "" when
 /// it runs (or is not in the build, where the line says nothing of it)
 void menu_caps_upscaler(LsCapabilities* out) {
@@ -282,15 +260,12 @@ void menu_caps_upscaler(LsCapabilities* out) {
                                 fsr4_built() ? fsr_no[f] : nullptr, xess_built() ? xess_no[x] : nullptr};
     for (int i = 0; i < 3; i++) snprintf(out->upscaler_why[i], sizeof out->upscaler_why[i], "%s", why[i] ? why[i] : "");
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the locks above, by their keys, for the capabilities' locked list apart from the rows)
 MENU_LOCK(lock_dlss, "dlss")
 MENU_LOCK(lock_dlss_model, "dlss_model")
 MENU_LOCK(lock_fsr4_model, "fsr4_model")
 MENU_LOCK(lock_dlss_pre_bloom, "dlss_pre_bloom")
 MENU_LOCK(lock_resolution, "resolution")
-#endif
 
 } // namespace mkwvk

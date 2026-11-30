@@ -322,8 +322,7 @@ pub struct PassReport {
     pub gpu_ms: Option<f64>,
 }
 
-/// The renderer's state now, as `gfx.renderer()` reads it (`rx_option`'s `HOS_OPT_RENDER_STATE` and
-/// `HOS_OPT_MEMORY_TIER`).
+/// The renderer's state now, as `gfx.renderer()` reads it (`LsRendererStatus.render_state` and `memory_tier`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RendererFacts {
     /// The memory and quality tier the Quality preset or Auto picked, 1 Minimum to 5 Ultra (`None`: not known yet).

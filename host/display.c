@@ -282,7 +282,7 @@ static void gm_mouse_moved(HWND w) {
 }
 
 static void mouse_capture(HWND w, int on) {
-    if (on && HOS_SETTING(mouse_camera, 6, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
+    if (on && HOS_SETTING(mouse_camera, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
     if (on == (int)mouse_captured) return;
     mouse_captured = on;
     InterlockedExchange(&mouse_dx, 0);

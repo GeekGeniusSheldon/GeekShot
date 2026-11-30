@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
-from vk_host_members import api_version, host_members, host_table, in_order  # noqa: E402
+from vk_host_members import api_version, host_members, host_sets, host_table, in_order  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -105,7 +105,7 @@ def check_wiring(c):
     for wait in ("vkWaitForFences", "vkWaitSemaphores", "vkQueueWaitIdle", "vkDeviceWaitIdle", "vk_timeline_wait"):
         c.true("renderer: the world layer never waits on the GPU (%s)" % wait, wait not in layer)
     poll = block(layer, "void world_layer_poll() {")
-    c.true("renderer: the poll asks version 55's game_world_draws", "host->version < 55 || !host->game_world_draws" in poll, poll)
+    c.true("renderer: the poll asks for game_world_draws", "if (!host || !host->game_world_draws) return;" in poll, poll)
     c.true("renderer: while no list with a shape was ever taken (nor a labels' atlas made), the poll compares a generation "
            "before its lock", poll.index("if (gen == seen_gen.load(std::memory_order_relaxed)) return;") <
            poll.index("std::lock_guard"), poll)
@@ -146,10 +146,11 @@ def check_wiring(c):
            in_order(host_members(api), ["game_texture_replacement_free"] + world))
     c.true("vk_api.h: MKWVK_API_VERSION 56 or later", api_version(api) >= 56)
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
-    c.true("host/rx_backend.c: vk_host has them in the same place", in_order(host_table(backend), ["game_texture_replacement_free"] + world))
+    c.true("host/rx_backend.c: vk_host sets them to the game side's functions",
+           not host_sets(host_table(backend), [(m, m) for m in world]), host_sets(host_table(backend), [(m, m) for m in world]))
     # the models
-    c.true("renderer: the models are taken with the shapes' list, from version 56's game_world_models",
-           "world_models::make(host->version >= 56 && host->game_world_models ? host->game_world_models() : nullptr, s.mstore, s.mlist);"
+    c.true("renderer: the models are taken with the shapes' list, from game_world_models",
+           "world_models::make(host->game_world_models ? host->game_world_models() : nullptr, s.mstore, s.mlist);"
            in poll and poll.index("world_list::make(g, ++s.serial") < poll.index("world_models::make("), poll)
     c.true("renderer: the models are drawn first, their own pass, then the shapes and labels over them",
            run.index("draw_models(s, cmd, picture, target, depth_view, pc)") < run.index("vkCmdBeginRendering(cmd, &ri);"), run)

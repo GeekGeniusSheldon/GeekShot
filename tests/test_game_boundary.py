@@ -1,6 +1,6 @@
 """The line between the generic Switch emulation (host/, gpu/) and the game (game/), in the source, without a game.
 
-- host/ and gpu/ include nothing of game/ but game/game.h (what the game gives them) and game/options.h (its option ids);
+- host/ and gpu/ include nothing of game/ but game/game.h (what the game gives them);
 - game/ includes nothing of host/ or gpu/ but host/game_host.h (what the host gives the game) and the lift's runtime
   (a64.h, gen/rt: Ctx, the guest's registers and memory); a <...> system header Linux finds in host/posix (<windows.h>:
   the Win32 API's stand-in there) is the system's; a crate that compiles vendored C may include it, from the folder its
@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (".c", ".cc", ".cpp", ".h", ".hh", ".hpp", ".inc", ".inl", ".def")
 # (third-party code the renderer compiles: not Longshot's, and none of it is the game's)
 NOT_OURS = ("gpu/vk/eden/", "gpu/vk/sirit/", "third_party/")
-GAME_FOR_THE_HOST = {"game/game.h", "game/options.h"}
+GAME_FOR_THE_HOST = {"game/game.h"}
 HOST_FOR_THE_GAME = {"host/game_host.h"}
 RUNTIME = {"a64.h", "a64_config.h"}   # (gen/rt: the lift's runtime headers, builder/rt in the repository)
 # (the Win32 API's headers on Linux, <windows.h> and its kin: host/posix stands in for the system's, which Windows' own
@@ -195,7 +195,7 @@ def main():
         raise SystemExit("FAIL: only %(files)d files and %(includes)d includes read: the check reads the wrong tree" % SEEN)
     if found:
         raise SystemExit("FAIL: the game's line is crossed:\n  " + "\n  ".join(found))
-    print("PASS: host/ and gpu/ reach game/ through game.h and options.h, game/ the host through game_host.h, "
+    print("PASS: host/ and gpu/ reach game/ through game.h, game/ the host through game_host.h, "
           "no generic file names a symbol after the game's title, and the game module's data is the lift runtime's alone "
           "(%(files)d files, %(includes)d includes)" % SEEN)
 

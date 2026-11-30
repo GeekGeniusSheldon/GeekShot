@@ -4,7 +4,7 @@
 text (MkwVkHost.take_text); what the field takes (Custom output size's rules) is settings-host's
 (settings_host::tests::a_custom_output_size_is_checked_as_its_field_did). Checked here: the host's side, cut out of
 host/rx_backend.c, compiled as C (the bounded queue, focus, UTF-8 and first-line paste); the Windows focused key branch,
-run with key-state stubs (paste repeats); and the wiring: take_text in its slot (later API members may follow it),
+run with key-state stubs (paste repeats); and the wiring: vk_host setting take_text to the host's taker,
 WM_CHAR, SDL's text input, the UI's field taking and giving back the keyboard. No GPU, game or window.
 
 Each generated source opts out of Microsoft's secure-CRT deprecation annotations before any header, as the other
@@ -23,6 +23,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 import sys  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
+from vk_host_members import host_members, host_table  # noqa: E402
 
 
 def block(text, marker):
@@ -144,11 +145,13 @@ int main(void) {
 
 
 def check_host_table(fields, table):
-    if "take_text" not in fields or len(table) != len(fields) or table[fields.index("take_text")] != "host_take_text":
-        raise SystemExit("FAIL: vk_api.h / rx_backend.c: vk_host does not give host_take_text in take_text's place (%d members, "
-                         "%d values)" % (len(fields), len(table)))
-    if fields.index("take_text") <= fields.index("screen_size") or table[fields.index("screen_size")] != "host_screen_size":
-        raise SystemExit("FAIL: take_text must follow screen_size, with both callbacks in their interface slots")
+    """vk_host sets take_text to host_take_text and screen_size to host_screen_size, members both of MkwVkHost"""
+    if "take_text" not in fields or table.get("take_text") != "host_take_text":
+        raise SystemExit("FAIL: vk_api.h / rx_backend.c: vk_host does not set take_text to host_take_text (%r)"
+                         % table.get("take_text"))
+    if "screen_size" not in fields or table.get("screen_size") != "host_screen_size":
+        raise SystemExit("FAIL: vk_api.h / rx_backend.c: vk_host does not set screen_size to host_screen_size (%r)"
+                         % table.get("screen_size"))
 
 
 def compile_run(cxx, lang, std, source, name, tmp):
@@ -188,33 +191,21 @@ def main():
     version = int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1))
     if version < 22:
         raise SystemExit("FAIL: vk_api.h: MkwVkHost grew without an MKWVK_API_VERSION bump")
-    # (host/rx_backend.c fills MkwVkHost by position: take_text's place in the struct is host_take_text's in vk_host)
-    def code(text):   # (comments out: they hold ; and ,)
-        return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
-    decls = [d.strip() for d in code(between(api, "typedef struct MkwVkHost {", "} MkwVkHost;")).split("{", 1)[1].split(";")]
-    fields = [re.search(r"\(\*(\w+)\)", d).group(1) if "(*" in d else d.split()[-1] for d in decls if d]
-    body = code(between(backend, "static const MkwVkHost vk_host = {", "};")).split("{", 1)[1]
-    before = fields.index("take_text")
-    for windows in (True, False):
-        initializer = re.sub(r"#ifdef _WIN32\s*([^#]*)#else\s*([^#]*)#endif",
-                             lambda match: match.group(1 if windows else 2), body)
-        table = [value.strip() for value in initializer.split(",") if value.strip()]
-        check_host_table(fields, table)
-        check_host_table(fields + ["later_callback"], table + ["host_later_callback"])
-        check_host_table(fields[:before] + ["main_callback"] + fields[before:],
-                         table[:before] + ["host_main_callback"] + table[before:])
-        wrong = table.copy()
-        wrong[before] = "host_screen_size"
+    # (host/rx_backend.c's vk_host sets each MkwVkHost member by name: take_text is host_take_text's)
+    fields = host_members(api)
+    table = host_table(backend)
+    check_host_table(fields, table)
+    for member, other in (("take_text", "host_screen_size"), ("screen_size", "host_take_text")):
         try:
-            check_host_table(fields, wrong)
+            check_host_table(fields, dict(table, **{member: other}))
         except SystemExit:
             pass
         else:
-            raise SystemExit("FAIL: test_api_append: misplaced host_take_text was accepted")
+            raise SystemExit("FAIL: test_api_append: vk_host's %s set to %s was accepted" % (member, other))
     comment_version = re.search(r"/\* \(longshot, version (\d+)\) typed text", api)
     if not comment_version or int(comment_version.group(1)) != 22:
         raise SystemExit("FAIL: text API comment must name its introduction at version 22")
-    print("PASS: test_api_append: members may follow screen_size or take_text; positional wiring still required")
+    print("PASS: test_api_append: vk_host sets take_text and screen_size to the host's own")
     need(win, r"case WM_CHAR: \{.*?hos_text_put\(c\);.*?return 0;", "display.c: WM_CHAR does not reach the menu's text field")
     need(win, r"case WM_KEYDOWN: \{.*?if \(hos_text_focus\(\)\) \{.*?paste_clipboard\(w\);.*?hos_text_put\(HOS_TEXT_KEY \| \(uint32_t\)wp\);",
          "display.c: the editing keys and Ctrl+V do not reach the menu's text field")

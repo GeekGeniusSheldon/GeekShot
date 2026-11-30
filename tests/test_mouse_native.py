@@ -56,8 +56,9 @@ void hos_log(const char *fmt, ...) { va_list a; va_start(a, fmt); vfprintf(stder
 int64_t hos_now_ns(void) { return clock_ns; }
 static int32_t move_x, move_y, script_x, script_y;
 static int captured = 1, scripted, pointer_held, menu_invert, menu_invert_x, menu_native = 1;
-int rx_option(int id, int otherwise) {
-    return id == 8 ? menu_invert : id == 61 ? menu_invert_x : id == 6 ? menu_native : otherwise;
+int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "invert_mouse_vertical") ? menu_invert : !strcmp(field, "invert_mouse_horizontal") ? menu_invert_x
+         : !strcmp(field, "mouse_camera") ? menu_native : otherwise;
 }
 int hos_mouse_take(int32_t *dx, int32_t *dy) { *dx = move_x, *dy = move_y; move_x = move_y = 0; return captured; }
 void hos_mouse_give_back(int32_t dx, int32_t dy) { move_x += dx, move_y += dy; }
@@ -158,8 +159,8 @@ class MouseNativeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="longshot-mouse-native-") as tmp:
             tmp = Path(tmp)
             (tmp / "hos.h").write_text(HOS_H, encoding="utf-8")
-            # (#2434: a stand-in host/game_settings.h: the game's snapshot by field, the fixture's rows by number)
-            (tmp / "game_settings.h").write_text("#pragma once\nint rx_option(int id, int otherwise);\n" + HOS_SETTING_C,
+            # (#2434: a stand-in host/game_settings.h: the game's snapshot by field, the fixture's settings by key)
+            (tmp / "game_settings.h").write_text("#pragma once\n" + HOS_SETTING_C,
                                                  encoding="utf-8")
             # (beside the stand-in hos.h, so its #include "hos.h" finds that one)
             shutil.copy(ROOT / "host" / "mouse_native.c", tmp / "mouse_native.c")

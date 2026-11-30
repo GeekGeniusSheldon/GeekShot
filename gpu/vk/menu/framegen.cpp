@@ -1,13 +1,11 @@
 // The Insert menu's frame generation and latency rows (#1633): the Graphics tab's section after Resolution and upscaling.
 // Frame generation and who makes the frames (NVIDIA DLSS FG, the built-in one, AMD FSR 3.1: vk_framegen.h, vk_dlss.h), the
-// game's frame rate cap, and NVIDIA Reflex and AMD Anti-Lag 2 where they run (vk_reflex.h, vk_antilag.h). The parts that ask
-// the renderer are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK: menu_module.h). On the Debug tab, for
-// testing and not a player's choice: Frame pacing, when each made frame is shown (vk_framegen.cpp).
+// game's frame rate cap, and NVIDIA Reflex and AMD Anti-Lag 2 where they run (vk_reflex.h, vk_antilag.h).
+// On the Debug tab, for testing and not a player's choice: Frame pacing, when each made frame is shown (vk_framegen.cpp).
 #include "menu_module.h"
 
 #include "framegen_rows.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include <atomic>
 #include "menu/framegen.h"
 #include "vk_antilag.h"
@@ -17,7 +15,6 @@
 #include "vk_fsr3fi.h"
 #include "vk_reflex.h"
 #include "menu/settings_apply.h"
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -28,7 +25,6 @@ namespace mkwvk {
 
 namespace fgr = framegen_rows;
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2704: Anti-Lag 2's choice as the presentation threads read it, vk_antilag.cpp; set from the game's snapshot)
 namespace {
 std::atomic<int> live_antilag{0};
@@ -43,21 +39,15 @@ int menu_antilag() { return live_antilag.load(std::memory_order_relaxed); }
 bool framegen_by_dlss_offered() { return dlss_fg_unavailable() == FG_SKIP_NONE; }
 /// Frame generation by with nothing to choose: RX_VK_DLSS_FG=1 chooses DLSS FG for the run (vk_dlss.cpp dlss_fg_forced)
 bool framegen_by_fixed() { return dlss_fg_forced(); }
-#endif
 
 namespace {
-#ifndef MENU_LAYOUT_ONLY
 int fg_last_fixed = 2; // (remembered fixed multiplier across Off/Auto/Fixed mode switches)
 std::atomic<int> framegen_target_now{0}; // (synchronized Visual FPS target snapshot for vk_framegen.cpp)
-#endif
 } // namespace
 
-#ifndef MENU_LAYOUT_ONLY
 /// Why frame_generation_multiplier cannot change here now (a text key), nullptr when it can: its row's locked() and the capabilities'
 static const char* lock_frame_generation_multiplier() { return fgr::fixed_top(dlss_fg_most()) <= 2 ? "DLSS Frame Generation runs at 2x on this GPU." : nullptr; }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 int menu_framegen_target() { return framegen_target_now.load(std::memory_order_relaxed); }
 void sync_framegen_target() { framegen_target_now.store(std::clamp(opts.framegen_target, 0, 4), std::memory_order_relaxed); }
 // (#2434: Frame generation from the game's snapshot: Off, Auto, or Fixed at its own multiplier's line)
@@ -66,9 +56,7 @@ MENU_SETTINGS(framegen, "frame_generation", "frame_generation_multiplier") {
     const int v = mode < 2 ? mode : std::clamp(now.frame_generation_multiplier, 2, fgr::fixed_top(dlss_fg_most()));
     if (take_setting(opts.framegen, v, 0, 8) && opts.framegen >= 2) fg_last_fixed = opts.framegen;
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: these rows' values from the game's snapshot; they have no effect of their own, the renderer reads them where it uses them)
 MENU_SETTINGS(framegen_rows, "frame_generation_target", "frame_generation_by", "frame_rate_cap", "nvidia_reflex", "amd_anti-lag_2", "frame_pacing") {
     take_setting(opts.framegen_target, now.frame_generation_target, 0, 4);
@@ -80,9 +68,7 @@ MENU_SETTINGS(framegen_rows, "frame_generation_target", "frame_generation_by", "
     menu_antilag_changed(opts.antilag);
     take_setting(opts.pace, now.frame_pacing, 0, 1);
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 namespace {
 /// (Frame generation's value as a restart compares it at the start, once its row takes a restart: menu_row_takes_restart;
 /// -1 it takes none, the default)
@@ -105,12 +91,9 @@ unsigned framegen_status_bits() {
            (dlssg_upscaler_keeps_out() ? LS_FG_UPSCALER_KEEPS_OUT : 0u) |
            (start >= 0 && framegen_restart_now(opts.framegen) != start ? LS_FG_WAITS_RESTART : 0u);
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the locks above, by their keys, for the capabilities' locked list apart from the rows)
 MENU_LOCK(lock_frame_generation_multiplier, "frame_generation_multiplier")
-#endif
 
 /// (Frame generation's value as a restart compares it, where the row takes one: 1 at a fixed multiplier, 2x and up, else 0.
 /// The replay's queue's global priority follows it at the start with the Debug tab's Game queue priority row at Low and

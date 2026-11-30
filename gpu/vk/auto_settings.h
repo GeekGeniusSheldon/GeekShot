@@ -48,7 +48,7 @@ struct Choice {
 enum { GAME = 0, DLSS = 1, FSR4 = 4 };
 enum { RES_QUALITY = 3, RES_PERFORMANCE = 4, RES_BALANCED = 5, RES_ULTRA_PERFORMANCE = 6 };
 
-// The Render resolution each preset sets (vk_menu.cpp apply_preset; tests/test_auto_settings.py checks they agree): the tier's
+// The Render resolution each preset sets (the game's engine_rules PRESETS, whose test holds the two the same): the tier's
 // own, with the game's own upscaler
 constexpr int kTierResolution[] = {0, 4, 2, 1, 1, 1};
 

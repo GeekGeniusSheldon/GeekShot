@@ -9,11 +9,14 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from vk_host_members import host_table  # noqa: E402
 
 
 def block(text, marker):
@@ -41,8 +44,7 @@ def main():
     backend = (ROOT / 'host/rx_backend.c').read_text()
     assert 'int (*keyboard_counts)(int key);' in api
     assert 'int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }' in hid
-    assert 'hos_keyboard_counts,' in backend, 'the host table must wire the policy'
-    assert backend.index('hos_binding_is_default,') < backend.index('hos_keyboard_counts,')
+    assert host_table(backend).get('keyboard_counts') == 'hos_keyboard_counts', 'the host table must wire the policy'
     assert '(keyboard_enabled[i] && held[i] && held_ok[i])' in tick, 'suppressed arrows must not repeat'
     # the window records a press only when the row allowed it at that moment (the race fix this test runs)
     win = disp[disp.index('case WM_KEYDOWN: {'):disp.index('case WM_SYSKEYDOWN:')]
@@ -59,8 +61,7 @@ using HWND = int;
 using DWORD = unsigned;
 enum { VK_INSERT=45, VK_UP=38, VK_DOWN=40, VK_LEFT=37, VK_RIGHT=39,
        VK_ESCAPE=27, VK_F1=112, VK_RETURN=13, VK_DELETE=46, VK_BACK=8,
-       VK_TAB=9, VK_PRIOR=33, VK_NEXT=34, VK_HOME=36, VK_END=35, VK_F10=121,
-       HOS_OPT_KEYBOARD=54 };
+       VK_TAB=9, VK_PRIOR=33, VK_NEXT=34, VK_HOME=36, VK_END=35, VK_F10=121 };
 static LONG pad_count_now;
 enum { HOS_PAD_UP=11, HOS_PAD_DOWN=12, HOS_PAD_LEFT=13, HOS_PAD_RIGHT=14 };
 
@@ -73,7 +74,7 @@ static uint64_t raw=0;
 static int64_t fake_t=1000000000LL; static int64_t prof_now() { return fake_t; }   // (never 0: held_since's sentinel)
 // (host/game_settings.h: the game's snapshot's keyboard row; the menu holds the input while it is open)
 static int row_mode() { return mode; }
-#define HOS_SETTING(field, id, otherwise) ((void)(id), row_mode())
+#define HOS_SETTING(field, otherwise) ((void)sizeof #field, (void)(otherwise), row_mode())
 static int hos_input_held() { return 0; }   // (as main's fixture: the policy sees no menu holding the input)
 // (gpu/vk/vk_api.h: a queued press counts while the window has the focus, the control bridge's always)
 static int mkw_vk_key_press_counts(int taken, int focused) { return taken == 2 || (taken != 0 && focused); }

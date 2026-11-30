@@ -151,7 +151,7 @@ events reach only the permission's holders.
   capabilities and status, `host_sys::settings_link`): `decls(keys, pages)`, `rows(keys)`, `texts(key, values)`,
   `status()`, `set`, `press`, `putText`, `answer`, a binding's `binding(key)`, `bindQuestion` and
   `bind(key, slot, input, swap)` (a key by its name); `state()` adds the generation, whether the menu is open and the
-  vendor's upscaler that runs (`upscaler`: `dlss`, `fsr`, `xess` or null, the renderer's `HOS_OPT_UPSCALER`; the About
+  vendor's upscaler that runs (`upscaler`: `dlss`, `fsr`, `xess` or null, the renderer's `LsRendererStatus.upscaler`; the About
   page's trademark line goes by it, never by the Upscaler row's text). `decls(keys, pages)` is `{ generation, decls }`:
   the declarations of `keys` and of the rows placed on `pages` (a page at a time), every field given. Every text is in
   the menu's language. The engine keeps what each holder read (the rows of its `rows` calls) and what it was told, and

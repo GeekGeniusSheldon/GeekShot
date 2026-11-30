@@ -136,11 +136,6 @@ def main():
     assert decl and decl.get("type") == "toggle" and not decl.get("default") and decl.get("restart") and \
         decl.get("presetExempt") and decl["place"]["tab"] == "debug", \
         "the Debug tab's Present queue row: Off or On, applied after a restart, the Quality preset left alone"
-    module = (ROOT / "gpu" / "vk" / "menu" / "threads.cpp").read_text(encoding="utf-8")
-    assert "take_setting(opts.present_queue, at_start.present_queue, 0, 1);" in module, \
-        "gpu/vk/menu/threads.cpp: the row taken as the run started"
-    assert "int present_queue = 0;" in (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8"), \
-        "vk_menu.h: Options::present_queue, 0 Off by default"
     arch = (ROOT / "docs" / "dev" / "reference" / "architecture.md").read_text(encoding="utf-8")
     rule = arch[arch.find("5. **A present waits on the queue it is made on.**"):]
     rule = " ".join(rule[:rule.find("\n6. ")].split())

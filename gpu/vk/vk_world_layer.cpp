@@ -732,14 +732,14 @@ bool draw_models(State& s, VkCommandBuffer cmd, const Texture* picture, VkImageV
 bool world_layer_any() { return any_on.load(std::memory_order_relaxed) != 0; }
 
 void world_layer_poll() {
-    if (!host || host->version < 55 || !host->game_world_draws) return;
+    if (!host || !host->game_world_draws) return;
     const GameWorldList* g = host->game_world_draws();
     const uint64_t gen = g ? g->generation : 0;
     if (!polled.load(std::memory_order_relaxed) && !labels_made.load(std::memory_order_relaxed)) {
         // (no mod ever drew in the world: the game side's list is its first, empty one)
         if (gen == seen_gen.load(std::memory_order_relaxed)) return;
         seen_gen.store(gen, std::memory_order_relaxed);
-        const GameWorldModelList* mg = host->version >= 56 && host->game_world_models ? host->game_world_models() : nullptr;
+        const GameWorldModelList* mg = host->game_world_models ? host->game_world_models() : nullptr;
         if ((!g || !g->count) && (!mg || !mg->count)) return;
     }
     State& s = st();
@@ -754,7 +754,7 @@ void world_layer_poll() {
     s.held = &s.list.l, s.have = gen;
     // (the models, published with the shapes: the same generation. The meshes no list names any more: their buffers and
     // textures dropped, later, past the timeline's value now)
-    world_models::make(host->version >= 56 && host->game_world_models ? host->game_world_models() : nullptr, s.mstore, s.mlist);
+    world_models::make(host->game_world_models ? host->game_world_models() : nullptr, s.mstore, s.mlist);
     for (auto it = s.gpu.begin(); it != s.gpu.end();) {
         if (s.mstore.meshes.count(it->first)) {
             ++it;

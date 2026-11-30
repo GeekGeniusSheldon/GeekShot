@@ -38,7 +38,7 @@
 #include "audio_source.h"   /* (AUDIO_SOURCE_ROUTES) */
 #include "hos_sdl.h"
 #include "rumble_renhdrum.h"   /* (the vibration's stream on a cabled DualSense, which carries ours when it plays) */
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_PAD_SPEAKER_*) */
+#include "../gpu/vk/vk_api.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,16 +116,16 @@ static void settings(void) {
         InterlockedExchange(&rumbles[i], rumble < 0 ? 0 : rumble > 100 ? 100 : rumble);
         any |= value != HOS_PAD_SPEAKER_OFF;
     }
-    const int v = HOS_SETTING(pad_speaker_volume, HOS_OPT_PAD_SPEAKER_VOLUME, 100);
+    const int v = HOS_SETTING(pad_speaker_volume, 100);
     InterlockedExchange(&volume, env_int("HOS_PAD_SPEAKER_VOLUME", v < 0 ? 0 : v > 200 ? 200 : v, 0, 200));
-    int sync = HOS_SETTING(pad_speaker_sync, HOS_OPT_PAD_SPEAKER_SYNC, 0);
+    int sync = HOS_SETTING(pad_speaker_sync, 0);
     sync = sync < -100 ? -100 : sync > 150 ? 150 : sync;   /* (below 0: the TV waits, above: the pad) */
     const int ms = env_int("HOS_PAD_SPEAKER_BUFFER_MS", low_latency() ? 20 : 40, 5, 100) + (sync > 0 ? sync : 0);
     InterlockedExchange(&target, HOS_PAD_SPEAKER_RATE / 1000 * ms);
     InterlockedExchange(&tv_delay, sync < 0 ? HOS_PAD_SPEAKER_RATE / 1000 * -sync : 0);
-    const int hm = HOS_SETTING(pad_speaker_headphones, HOS_OPT_PAD_SPEAKER_HEADPHONES, HOS_PAD_HEADPHONES_ALL);
+    const int hm = HOS_SETTING(pad_speaker_headphones, HOS_PAD_HEADPHONES_ALL);
     InterlockedExchange(&hp_mode, env_int("HOS_PAD_SPEAKER_HEADPHONE_MODE", hm < 0 ? 0 : hm > 2 ? 2 : hm, 0, 2));
-    const int hv = HOS_SETTING(pad_speaker_headphone_volume, HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME, 80);
+    const int hv = HOS_SETTING(pad_speaker_headphone_volume, 80);
     InterlockedExchange(&hp_volume, hv < 0 ? 0 : hv > 100 ? 100 : hv);
     InterlockedExchange(&any_route, any);
 }

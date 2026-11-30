@@ -17,13 +17,4 @@ inline std::string fmt_text(const char* fmt, ...) {
     va_end(a);
     return b;
 }
-/// The format filled into out (cap bytes): out
-inline const char* fmt_into(char* out, size_t cap, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
-inline const char* fmt_into(char* out, size_t cap, const char* fmt, ...) {
-    va_list a;
-    va_start(a, fmt);
-    vsnprintf(out, cap, fmt, a);
-    va_end(a);
-    return out;
-}
 } // namespace mkwvk

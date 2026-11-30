@@ -3,18 +3,15 @@
 // shapes, or the player's own, typed in Custom output size, vk_menu.cpp's text field) and the console's Profile. The output
 // engine with them: the screen's sizes, the sizes offered, the shapes, the picture each choice makes and the size shown
 // (gpu/vk/menu/output.h: what the menu's options file, the bug report, the pipeline share and the upscaler rows use of it).
-// The engine asks the host and the window: fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK: menu_module.h).
 #include "menu_module.h"
 
 #include "menu/output.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
 #include "vk_internal.h"   // (host: its screen)
 #ifdef _WIN32
 #include <windows.h>
-#endif
 #endif
 
 #include <algorithm>
@@ -25,7 +22,6 @@
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 #ifdef _WIN32
 HWND app_window();   // (vk_main.cpp: the game's window)
 #endif
@@ -185,8 +181,6 @@ const std::vector<dm::Shape>& output_shapes() {
         v = dm::shapes(output_sizes()), made_for = custom_output, extras = output_extras.size();
     return v;
 }
-/// The shape (a place in output_shapes) of choice v
-int output_shape_of(int v) { return dm::shape_index(output_shapes(), size_of(output_at(v))); }
 /// The monitor's shape: the main screen's (as host/hos_main.c takes it), when it is one of output_shapes; "" where the screen's
 /// size is not known (Linux) or its shape is not offered (a portrait screen): the row then has a Monitor's shape value of its own
 std::string monitor_shape() {
@@ -246,53 +240,7 @@ int aspect_of_choice(int v, int ultrawide) {
     const std::string h = host_shape(), m = monitor_shape();   // (the shape the host gives it: its screen's)
     return !h.empty() ? aspect_index(h) : m.empty() ? aspect_monitor_value() : aspect_index(m);
 }
-/// The Aspect ratio row's value that choice v needs (the control bridge, before it walks the Output resolution to a size of
-/// another shape): its own shape; a 16:9 size, 16:9 itself, not the monitor's shape the row may be at
-int aspect_for_choice(int v) { return aspect_of_choice(v, 0); }
-/// The shape the Output resolution's arrows walk from choice id: its own; but a 16:9 size kept from before at the host's
-/// shape (ultrawide=1, the host widening it) walks into that shape's own sizes, the list the Aspect ratio row names
-std::string step_shape(int id) {
-    const std::string own = dm::ratio_name(size_of(output_at(id))), h = aspect_shape(opts.ultrawide);
-    return own == "16:9" && h != own && opts.ultrawide != aspect_monitor_value() && aspect_follows_host(opts.ultrawide) ? h : own;
-}
-Out picture_for(int v, bool* native);
-// (the choices of id's shape (step_shape), from smallest to largest by the size each shows (picture_for), width then height:
-// 1920x1080, 2048x1152, 2560x1440, 3840x2160 at 16:9, the player's own in its place; id itself among them. A 16:9 size walked
-// at the host's wider shape is where its picture is: the game's own 2048x1152 at a 5120x2160 screen's 21:9 draws 2728x1152,
-// between 2560x1080 and 3008x1264, not before them, and reached from either. What is saved is the choice, as before)
-int step_output_choice(int id, int dir) {
-    const std::string shape = step_shape(id);
-    std::vector<std::pair<Out, int>> order;
-    for (int i = 0; i <= last_choice(); i++) {
-        if (output_choice(i) != i) continue;
-        const Out shown = picture_for(i, nullptr);
-        // (the game's own is in the walk of the shape it is drawn at, as its row shows it)
-        if (i == output_choice(id) || dm::ratio_name(size_of(output_at(i))) == shape || (i == 0 && dm::ratio_name(size_of(shown)) == shape))
-            order.push_back({shown, i});
-    }
-    std::stable_sort(order.begin(), order.end(), [](const std::pair<Out, int>& a, const std::pair<Out, int>& b) {
-        return a.first.w != b.first.w ? a.first.w < b.first.w : a.first.h < b.first.h;
-    });
-    int at = 0;
-    while (at < (int)order.size() && order[at].second != output_choice(id)) at++;
-    return order[std::clamp(at + dir, 0, (int)order.size() - 1)].second;
-}
-/// The Output resolution the Aspect ratio row's value v takes: the one the game started with at its shape; the one chosen when
-/// it has that shape; else the screen's own size when it has it; else the one whose height is nearest the screen's
-/// (display_modes.h pick)
 int aspect_started = -1;   // (the Aspect ratio row's value at the start, from the size the run started with: outputs_sync)
-int output_started = 0;    // (the Output resolution the run started with)
-int output_for_aspect(int v) {
-    // (back at the shape the game started with: the size it started with, so nothing is left to restart for. A first start on a
-    // 21:9 screen is 21:9 with the game's own size, which ultrawide=1 widens: stepping away and back took 5120x2160 (native))
-    if (v == aspect_started && output_choice(output_started) == output_started) return output_started;
-    const std::string name = aspect_shape(v);
-    if (dm::ratio_name(size_of(output_at(opts.output_res))) == name) return opts.output_res;
-    uint32_t sw = 0, sh = 0;
-    screen_size(&sw, &sh);
-    const int i = dm::pick(output_sizes(), name, {sw & ~7u, sh & ~7u});
-    return i < 0 ? opts.output_res : output_ids()[i];
-}
 /// The picture an Output resolution choice makes: a size not 16:9 (the Aspect ratio row's 21:9, 16:10, 4:3...) takes its own
 /// shape; a 16:9 one, at the monitor's own Aspect ratio, the screen's. Both keep at most hos_wide_max_px() pixels, unless the
 /// choice is already that shape and a size the game accepts (7680x2160), matching host/hos_main.c at startup
@@ -331,21 +279,17 @@ void game_size(float scale, uint32_t& w, uint32_t& h) {
     const int k = twelfths(scale);
     w = (o.w * k + 11) / 12, h = o.h * k / 12;
 }
-#endif
 
 namespace {
 } // namespace
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: these rows' values from the game's snapshot, a restart row's from the start's; they have no effect of their own, the renderer reads them where it uses them)
 MENU_SETTINGS(output_rows, "ultrawide", "handheld_profile") {
     take_setting(opts.ultrawide, at_start.ultrawide, 0, 1);
     take_setting(opts.handheld, at_start.handheld_profile, 0, 1);
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// The Aspect ratio's values for the capabilities: each its shape, and which is the monitor's own
 void menu_caps_output(LsCapabilities* out) {
     out->n_aspects = 0, out->aspect_monitors = 0;
@@ -356,6 +300,5 @@ void menu_caps_output(LsCapabilities* out) {
         out->n_aspects++;
     }
 }
-#endif
 
 } // namespace mkwvk

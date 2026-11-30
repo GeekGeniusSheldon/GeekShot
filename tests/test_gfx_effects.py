@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+from vk_host_members import host_table  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--glslang", "{glslang}"]
 
@@ -326,8 +327,8 @@ def check_wiring(c):
     vk = ROOT / "gpu/vk"
     fx = (vk / "vk_effects.cpp").read_text(encoding="utf-8")
     poll = block(fx, "void fx_poll() {")
-    c.true("renderer: fx_poll asks version 55's game_post_passes and game_post_report",
-           "host->version < 55 || !host->game_post_passes || !host->game_post_report" in poll, poll[:300])
+    c.true("renderer: fx_poll asks for game_post_passes and game_post_report",
+           "if (!host || !host->game_post_passes || !host->game_post_report) return;" in poll, poll[:300])
     c.true("renderer: with no mod's effect ever listed, fx_poll compares a generation, before its lock or anything else",
            poll.index("if (gen == seen_gen.load(std::memory_order_relaxed)) return;") <
            poll.index("if (!fx_list::any_shader(l)) return;") < poll.index("std::lock_guard"), poll)
@@ -371,11 +372,8 @@ def check_wiring(c):
     c.true("vk_api.h: game_post_report in MkwVkHost, after version 54's", "game_post_report" in fns and
            fns.index("game_post_report") > fns.index("game_texture_replacement_free"))
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
-    table = re.sub(r"/\*.*?\*/", "", block(backend, "static const MkwVkHost vk_host = {"), flags=re.S)
-    names = [v.strip() for v in table.split(",") if re.fullmatch(r"\w+", v.strip())]
-    c.eq("host/rx_backend.c: vk_host holds game_post_report where MkwVkHost has it",
-         names.index("game_post_report") - names.index("game_texture_replacement_free"),
-         fns.index("game_post_report") - fns.index("game_texture_replacement_free"))
+    c.eq("host/rx_backend.c: vk_host sets game_post_report to the game side's", host_table(backend).get("game_post_report"),
+         "game_post_report")
     menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
     tab = (ROOT / "game/mods/mods-tab/src/main.tsx").read_text(encoding="utf-8")
     c.true("Mods tab: a mod's page lists its screen effects, each with the player's switch (the renderer's fx_player_set)",

@@ -30,7 +30,7 @@ pub const MOVEMENT_SPEED: &str = "movement_speed";
 /// The cheat rows, which hold only for the run.
 pub const PER_RUN: [&str; 4] = [HEART_PROTECTION, NO_CLIP_FLIGHT, MOVEMENT_SPEED, FREE_CAMERA];
 
-/// The old option numbers (`gpu/vk/vk_api.h`'s `HOS_OPT_CHEAT_*`).
+/// The old option numbers (`HOS_OPT_CHEAT_*` once, now the declarations' `legacyId`s), which input recordings name.
 pub mod legacy {
     /// `HOS_OPT_CHEAT_HEARTS`.
     pub const HEARTS: u16 = 32;

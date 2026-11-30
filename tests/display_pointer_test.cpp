@@ -3,8 +3,8 @@
 #include "host/hos_sdl.h"
 #include "game/settings_abi.h"
 // (#2434: host/game_settings.h's HOS_SETTING as the cut code reads it: the field must be the game's snapshot's, the value
-// the fixture's rx_option stub's for the row's number)
-#define HOS_SETTING(field, id, otherwise) ((void)sizeof(((const LsSettings *)0)->field), rx_option((id), (otherwise)))
+// the fixture's setting_value stub's for the field's name)
+#define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
 static int toggle_clears;
 static void hos_input_clear_toggles(void) { ++toggle_clears; }
 #include <atomic>
@@ -95,7 +95,7 @@ static int show(BOOL){return 0;}
 #define IsIconic minimized
 #define GetCapture capture
 #define WindowFromPoint under_cursor
-int rx_option(int, int otherwise) { return otherwise; }   // (the menu's options: defaults; mouse_capture asks Mouse camera, 6)
+int setting_value(const char*, int otherwise) { return otherwise; }   // (the game's settings: defaults; mouse_capture asks mouse_camera)
 /* ACTUAL_WINDOWS */
 /* ACTUAL_MOVE */
 /* ACTUAL_WHEEL */
@@ -142,7 +142,7 @@ constexpr uint32_t WM_APP=0x8000;
 #ifndef WM_CLOSE
 constexpr uint32_t WM_CLOSE=0x0010;
 #endif
-int rx_option(int, int otherwise) { return otherwise; }   // (the menu's options: defaults; mouse_capture asks Mouse camera, 6)
+int setting_value(const char*, int otherwise) { return otherwise; }   // (the game's settings: defaults; mouse_capture asks mouse_camera)
 /* ACTUAL_SDL */
 static void request_menu(bool open, bool escape) {
     hos_posix_post_message(WM_APP+8,open,escape);

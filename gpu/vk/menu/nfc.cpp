@@ -2,16 +2,14 @@
 // them there), one chosen and held to the game's reader or taken away, and a tag scanned with a Switch 2 Pro Controller's
 // reader into the folder. The list is the host's, asked again each time the menu opens (refresh_nfc, by vk_menu.cpp:
 // menu/nfc.h); the choice is kept in the options file as any row's, by its place in the list, which refresh_nfc keeps
-// within the list. The parts that ask the host are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK).
+// within the list.
 #include "menu/caps_name.h"   // (a name cut on a UTF-8 character's boundary)
 #include "menu_module.h"
 
 #include "menu/nfc.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "vk_internal.h"   // (host: the tags, the reader, the scan)
 #include "menu/settings_apply.h"
-#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -21,7 +19,6 @@ namespace mkwvk {
 
 int nfc_choice = 0;   // (the NFC tag row: the chosen tag's place in the host's list)
 
-#ifndef MENU_LAYOUT_ONLY
 // (longshot) the NFC tab: the NFC tags in the player's folder (host/nn_nfp.c: the Longshot Launcher's NFC page puts them there),
 // one chosen and held to the game's reader. The list is the host's, asked again each time the menu opens (refresh_nfc)
 constexpr int kMaxNfc = 256;
@@ -65,36 +62,27 @@ bool nfc_scan_moved() {
     scan_was = scan;
     return true;
 }
-#endif
 
 namespace {
-#ifndef MENU_LAYOUT_ONLY
 void nfc_scan_start() {
     if (host && host->nfc_scan) host->nfc_scan(1);
 }
-#endif
 } // namespace
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the NFC tag from the game's snapshot, held to the tags listed now: its place in the host's list)
 MENU_SETTINGS(nfc, "nfc_tag") { take_setting(nfc_choice, now.nfc_tag, 0, std::max(0, nfc_listed - 1)); }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: its buttons by their keys, apart from the rows: the game's typed press)
 MENU_PRESS(tap_tag, "tap_tag", false) { nfc_press(true); }
 MENU_PRESS(remove_tag, "remove_tag", false) { nfc_press(false); }
 MENU_PRESS(scan_tag, "scan_tag", false) { nfc_scan_start(); }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// The NFC folder's tags for the capabilities, in the NFC tag's order
 void menu_caps_nfc(LsCapabilities* out) {
     out->n_nfc_tags = 0;
     for (int i = 0; can_nfc() && i < nfc_listed && out->n_nfc_tags < LS_CAPS_LIST; i++)
         caps_name(out->nfc_tags[out->n_nfc_tags++], LS_CAPS_NAME_BYTES, host->nfc_name(i));
 }
-#endif
 
 } // namespace mkwvk

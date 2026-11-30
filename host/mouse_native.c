@@ -61,19 +61,19 @@ static int native_on(void) {
     static const char *env;
     static int looked;
     if (!looked) looked = 1, env = getenv("HOS_MOUSE_NATIVE");
-    return env ? !env_value_off(env) : HOS_SETTING(mouse_camera, 6, 0) == 1;   /* (2: Off) */
+    return env ? !env_value_off(env) : HOS_SETTING(mouse_camera, 0) == 1;   /* (2: Off) */
 }
 
 static int invert_y(void) {
     static int env = -1;
     if (env < 0) env = env_on("HOS_MOUSE_INVERT_Y");
-    return env || HOS_SETTING(invert_mouse_vertical, 8, 0);   /* (the menu's Invert mouse vertical) */
+    return env || HOS_SETTING(invert_mouse_vertical, 0);   /* (the menu's Invert mouse vertical) */
 }
 
 static int invert_x(void) {
     static int env = -1;
     if (env < 0) env = env_on("HOS_MOUSE_INVERT_X");
-    return env || HOS_SETTING(invert_mouse_horizontal, 61, 0);   /* (the menu's Invert mouse horizontal, HOS_OPT_MOUSE_INVERT_X) */
+    return env || HOS_SETTING(invert_mouse_horizontal, 0);   /* (Controls' Invert mouse horizontal) */
 }
 
 /* Whether the game gives the camera to the player now: its update ran within the last 150 ms, its state is one the

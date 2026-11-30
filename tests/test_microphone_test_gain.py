@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import block, between
 from menu_model_fixture import menu_sources  # noqa: E402
 from area_settings import setting  # noqa: E402
+from vk_host_members import host_table  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_ALL_ARGS = ['--cc', 'clang', '--cxx', '{cxx}']
@@ -36,8 +37,9 @@ def main():
     header = (ROOT/'gpu/vk/vk_menu.h').read_text(encoding='utf-8')
     assert int(re.search(r'#define MKWVK_API_VERSION (\d+)', api).group(1)) >= 25   # (25: the microphone test; later versions append)
     assert api.index('int (*take_text)') < api.index('int (*audio_output_state)') < api.index('int (*mic_test)')
-    initializer = block(backend, 'static const MkwVkHost vk_host =')
-    assert initializer.index('host_take_text,') < initializer.index('hos_audio_output_state,') < initializer.index('hos_mic_test,')
+    table = host_table(backend)
+    assert (table.get('take_text'), table.get('audio_output_state'), table.get('mic_test')) == \
+        ('host_take_text', 'hos_audio_output_state', 'hos_mic_test')
     assert 'int microphone_gain = 100;' in header
     # (#2434 f: the rows are system/audio's declarations; the live meter is the renderer's status, mic_state and
     # mic_levels, which settings-host hands the menu mod (status_json's "mic") to draw as a bar: nothing saved)

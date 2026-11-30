@@ -248,7 +248,6 @@
  "How large the text of dialogue, Navi and signs is drawn.": "Jak duży jest tekst dialogów, Navi i tabliczek.",
  "How large this menu, the FPS counter and the start-up screen are drawn.": "Jak duże są to menu, licznik FPS i ekran startowy.",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "Jak głośno gra głośnik kontrolera. Po zmianie odtwarzany jest na nim krótki sygnał.",
- "How loud the game plays. The game's own sound settings and Windows' volume still apply.": "Głośność gry. Ustawienia dźwięku gry i głośność Windows nadal obowiązują.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Głośność gry. Ustawienia dźwięku gry i głośność systemu nadal obowiązują.",
  "How loud the headphones in the controller's jack play.": "Jak głośno grają słuchawki w gnieździe kontrolera.",
  "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Łączna liczba klatek wyświetlanych na każdą klatkę gry, gdy Generowanie klatek jest ustawione na Stały. W NVIDIA DLSS Frame Generation ogranicza się do maksimum środowiska NVIDIA na tej GPU: 6x na RTX 50, 2x na RTX 40.",

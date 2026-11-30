@@ -2027,7 +2027,7 @@ void framegen_queue(uint64_t value) {
 /// Each present (vk_replay.cpp): the game side's tick, and the menu sides and world it tells
 void wide_sides_tick() {
     MkwVkWideSides g{0.0f, 0, 0, 1};
-    if (host && host->version >= 73 && host->wide_sides) host->wide_sides(&g);
+    if (host && host->wide_sides) host->wide_sides(&g);
     WideSides w;
     if (g.side == 1 || g.side == 2) w.x0 = std::clamp(g.x0, 0.0f, 0.5f), w.side = g.side;
     wide_now = w;

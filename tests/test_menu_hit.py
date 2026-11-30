@@ -1,5 +1,5 @@
 """The Insert menu's mouse: the hit-test (gpu/vk/vk_menu_hit.h) compiled and run against positions over the controls as drawn
-(tests/test_menu_hit.cpp: the options, the Controls page, a list, the restart question), and the sources checked for the rest of
+(tests/test_menu_hit.cpp: the ReShade comparison's bar, the restart question), and the sources checked for the rest of
 the path: the window lets the mouse go while the menu is open and takes it back after (WM_APP + 8, host/display.c and
 host/posix/display_sdl.c), the free mouse reaches the menu (MkwVkHost.pointer, host/rx_backend.c), and the menu records each
 control it draws and tests the mouse against that record, so its picture and its hit-test cannot drift apart (the menu's
@@ -9,8 +9,12 @@ rows are the menu system mod's now, through the mods' UI, which records its cont
 """
 import argparse
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
+from vk_host_members import host_table  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "g++"]
 
@@ -28,7 +32,7 @@ def sources():
     # draws only its frame, so it records no control of its own)
     if "PostMessageA(app_window(), WM_APP + 8" not in menu:
         raise SystemExit("the menu does not tell the window it opened or closed")
-    if "int (*pointer)(MkwVkPointer *out);" not in api or "hos_mouse_pointer," not in backend:
+    if "int (*pointer)(MkwVkPointer *out);" not in api or host_table(backend).get("pointer") != "hos_mouse_pointer":
         raise SystemExit("the free mouse does not reach the renderer")
     for name, src in (("display.c", win), ("display_sdl.c", sdl)):
         if "int hos_mouse_pointer(MkwVkPointer *out)" not in src:

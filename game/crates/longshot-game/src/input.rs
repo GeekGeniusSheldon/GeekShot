@@ -2,7 +2,7 @@
 //! frame's numbers and the input movie's game hooks. (The input channel's `!cheat <n>` is `game_live_action`,
 //! [`crate::cheats`].)
 
-use core::ffi::{c_char, c_int};
+use core::ffi::c_int;
 use game_core::debug::{self, movie, movie::Knob};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -66,12 +66,6 @@ pub extern "C" fn game_movie_seen_ns() -> i64 {
     game_core::video::movie_seen_ns().unwrap_or(0)
 }
 
-/// The camera's turn speed scale for this frame (Controls' Camera speed): 1 the game's own.
-#[unsafe(no_mangle)]
-pub extern "C" fn game_camera_scale() -> f32 {
-    game_core::video::camera_scale()
-}
-
 /// The game presented a frame, at `now_ns` on the host's clock, the host pacing at `cap` frames a second (after its
 /// own `fps_refresh`): the real-time step's game part (`realtime_step`: the Camera and Game speed rows read, the
 /// limiter, the engine's rate and the frame's seconds). The present's thread.
@@ -81,16 +75,6 @@ pub extern "C" fn game_presented(now_ns: i64, cap: u32) {
 }
 
 // ---- the input movie (host/input_movie.c) ----
-
-/// Link's age now, `"child"` or `"adult"` (`""` when not known), for a movie's header. Static text.
-#[unsafe(no_mangle)]
-pub extern "C" fn game_movie_age() -> *const c_char {
-    match game_core::bridge::state() {
-        Some(s) if s.child => c"child".as_ptr(),
-        Some(_) => c"adult".as_ptr(),
-        None => c"".as_ptr(),
-    }
-}
 
 /// The settings an input movie may name by their old `HOS_OPT_*` number: the number to the setting's key, from the
 /// native system mods' declarations.

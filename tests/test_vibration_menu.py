@@ -4,7 +4,7 @@ The rows are system/controls' declarations (game/mods/controls/mod.toml, #2434):
 Off), saved as vibration=; Test vibration a button labelled Test, whose cell and help say, for each of host/vibration.h's
 VIB_SAY_* the host can report, what plays the controller used last: the game makes them (api settings_host.rs
 VIBRATION_CELLS and VIBRATION_WHY, a table one short would show the wrong line for the last ones) from the renderer's
-status. The option ids the host reads them by (host/pad_sdl.c) are checked against the other ids; the Test vibration
+status. Only host/pad_sdl.c reads the rows and sets the status, option 64, that it reports; the Test vibration
 press (gpu/vk/menu/controller.cpp's MENU_PRESS) is checked to ask the host's rumble_test, as a strength change does;
 host/pad_sdl.c is checked to read the rows, choose each pad's backend with host/vibration.h and report what plays the pad
 used last. tests/test_rumble_menu.py checks the Vibration strength row; tests/test_vibration_pick.py host/vibration.h
@@ -88,17 +88,16 @@ def presses(menu):
 
 
 def option_ids():
-    """63 is the Vibration row, 64 what the host reports plays the pad; both read by host/pad_sdl.c alone"""
-    replay, api = read("gpu", "vk", "vk_replay.cpp"), read("gpu", "vk", "vk_api.h") + read("game", "options.h")
+    """64 is what the host reports plays the pad; the Vibration row read and the report set by host/pad_sdl.c alone"""
+    replay, api = read("gpu", "vk", "vk_replay.cpp"), read("gpu", "vk", "vk_api.h")
     value = {}
     for first, start, rest in re.findall(r"enum \{ (HOS_OPT_\w+) = (\d+)([^}]*)\}", api):
         at = int(start) - 1
         for n in [first + " = " + start] + [n.strip() for n in rest.split(",") if n.strip()]:
-            name, _, given = n.partition("=")   # (a later name's own value: game/options.h's HOS_OPT_SKIP_TITLE = 44)
+            name, _, given = n.partition("=")   # (a later name's own value: HOS_OPT_VIBRATION_STATUS = 64 after 171)
             at = int(given) if given.strip() else at + 1
             value[name.strip()] = at
-    check(value.get("HOS_OPT_VIBRATION") == 63 and value.get("HOS_OPT_VIBRATION_STATUS") == 64,
-          "gpu/vk/vk_api.h: the Vibration options are not 63 and 64")
+    check(value.get("HOS_OPT_VIBRATION_STATUS") == 64, "gpu/vk/vk_api.h: the Vibration status is not option 64")
     check(not any(n.startswith("HOS_OPT_HAPTIC") for n in value), "gpu/vk/vk_api.h still has the haptics options")
     check("t.option = " not in replay, "vk_replay.cpp: the renderer still answers settings by number (t.option, #2434 f)")
     menu_cpp = read("gpu", "vk", "vk_menu.cpp")
@@ -109,9 +108,10 @@ def option_ids():
     for folder in ("host", "gpu", "game"):
         for path in (ROOT / folder).rglob("*.c*"):
             text = path.read_text(encoding="utf-8", errors="replace")
-            if re.search(r"\b(?:rx_option(?:_set)?\(\s*|HOS_SETTING\(\w+,\s*)HOS_OPT_VIBRATION", text):
+            if re.search(r"\brx_option(?:_set)?\(\s*HOS_OPT_VIBRATION|\bHOS_SETTING\(\s*(?:vibration|dualsense_hd_haptics)\s*,",
+                         text):
                 users.append(path.relative_to(ROOT).as_posix())
-    check(users == ["host/pad_sdl.c"], "the Vibration options are read outside host/pad_sdl.c: %s" % users)
+    check(users == ["host/pad_sdl.c"], "the Vibration settings are read, or its status set, outside host/pad_sdl.c: %s" % users)
 
 
 def host():
@@ -119,10 +119,10 @@ def host():
     host/nn_hid.c hands RenHDrum the game's own values, and the game's end lets it go"""
     pads = read("host", "pad_sdl.c")
     poll = definition(pads, "static void pads_poll")
-    for need, why in (("HOS_SETTING(vibration, HOS_OPT_VIBRATION, VIB_MODE_AUTO)", "the Vibration row does not reach the pads"),
+    for need, why in (("HOS_SETTING(vibration, VIB_MODE_AUTO)", "the Vibration row does not reach the pads"),
                       ("if (strength <= 0) mode = VIB_MODE_OFF", "an options file's Rumble strength Off is not Off"),
                       ("rh_tick(now, testing, strength, strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,\n"
-                       "                HOS_SETTING(dualsense_hd_haptics, HOS_OPT_DS_HD_HAPTICS, 1) != 0);",
+                       "                HOS_SETTING(dualsense_hd_haptics, 1) != 0);",
                        "RenHDrum's backends do not get the test, the strength and DualSense HD Haptics"),
                       ("vib_choose(i, mode, now);", "the pads' backends are not chosen each poll"),
                       ("if (pads[i].vib == VIB_NONE) continue;", "Off still plays"),

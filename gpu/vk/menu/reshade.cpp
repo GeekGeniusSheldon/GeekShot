@@ -2,13 +2,11 @@
 #include "menu_module.h"
 #include "reshade/fx_builtin.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/reshade.h"
 #include "reshade/fx_runtime.h"
 #include "vk_menu_hit.h"
 #include "vk_ui_theme.h"
 #include "menu/settings_apply.h"
-#endif
 
 namespace mkwvk {
 namespace {
@@ -28,7 +26,6 @@ const std::vector<const char*>& preset_choices() {
     return choices;
 }
 
-#ifndef MENU_LAYOUT_ONLY
 std::vector<std::string> user_names;
 enum CompareControl { Enabled, Back, Preset, UserFile };
 struct Comparison {
@@ -93,11 +90,8 @@ void user_picked(int choice) {
 }
 
 
-#endif
-
 }  // namespace
 
-#ifndef MENU_LAYOUT_ONLY
 namespace reshade_menu {
 
 bool comparing() { return comparison.open; }
@@ -174,8 +168,8 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
             const float mid = (a.y + b.y) * 0.5f;
             ui::text_mid_centre(c, c.f.strong, 18 * s, a.x + arrow * 0.5f, mid, ink, "<");
             ui::text_mid_centre(c, c.f.strong, 18 * s, b.x - arrow * 0.5f, mid, ink, ">");
-            hits.add(a.x, a.y, a.x + arrow, b.y, menu_hit::kButton, id, 0, 0, 0, 0, -1);
-            hits.add(b.x - arrow, a.y, b.x, b.y, menu_hit::kButton, id, 0, 0, 0, 0, 1);
+            hits.add(a.x, a.y, a.x + arrow, b.y, menu_hit::kButton, id, -1);
+            hits.add(b.x - arrow, a.y, b.x, b.y, menu_hit::kButton, id, 1);
         }
     };
     const float top = y + gap, middle = x + width * 0.5f;
@@ -204,24 +198,18 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
 }
 
 }  // namespace reshade_menu
-#endif
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the preset, then the user's file, from the game's snapshot, in that order as the rows had them)
 MENU_SETTINGS(reshade, "reshade_preset", "reshade_user_pick") {
     if (take_setting(opts.reshade, now.reshade_preset, 0, reshade::last_builtin_preset)) reshade::select(opts.reshade);
     if (take_setting(user_pick, now.reshade_user_pick, 0, static_cast<int>(user_names.size()))) user_picked(user_pick);
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: its buttons by their keys, apart from the rows: the game's typed press)
 MENU_PRESS(reshade_compare, "reshade_compare", false) { start_comparison(); }
 MENU_PRESS(reshade_rescan, "reshade_rescan", false) { scan_presets(); }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// The User preset file's files, in its order, for the capabilities
 void menu_caps_reshade(LsCapabilities* out) {
     if (!user_listed) list_user_presets();
@@ -231,6 +219,5 @@ void menu_caps_reshade(LsCapabilities* out) {
         caps_name(out->reshade_files[out->n_reshade_files++], LS_CAPS_NAME_BYTES, n.c_str());
     }
 }
-#endif
 
 }  // namespace mkwvk

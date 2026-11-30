@@ -11,6 +11,7 @@ RUN_ALL_ARGS = ["--cc", "clang", "--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from area_settings import setting  # noqa: E402
+from vk_host_members import host_table  # noqa: E402
 
 
 def source_contracts():
@@ -39,7 +40,7 @@ def source_contracts():
     assert '#include "options_path.h"' in devices and 'hos_options_file()' in devices
     assert 'hos_game_path_a' not in devices
     assert setting('audio_output')['options'] == ['Auto', 'Stereo', '5.1', 'Mono']
-    assert 'audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, HOS_OPT_AUDIO_OUTPUT, 0) == 3);' in audio
+    assert 'audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, 0) == 3);' in audio
     # (#2434: the game owns the Output device: system/audio declares it, its choices the host's outputs, saved as the
     # device's id and name lines; the renderer applies a change the game makes, once, when it differs)
     device = setting('output_device')
@@ -65,13 +66,12 @@ def source_contracts():
 
 
 def check_host_callbacks(api, backend):
-    """Match callback slots, including the two callbacks predating this feature."""
+    """The callbacks in MkwVkHost's order, the two predating this feature first, and vk_host setting each to the host's"""
     def code(text):
         return re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', text, flags=re.S))
     body = code(api.split('typedef struct MkwVkHost {', 1)[1].split('} MkwVkHost;', 1)[0])
     fields = [re.search(r'\(\*(\w+)\)', d).group(1) if '(*' in d else d.split()[-1]
               for d in body.split(';') if d.strip()]
-    body = code(backend.split('static const MkwVkHost vk_host = {', 1)[1].split('};', 1)[0])
     expected = {'take_text': 'host_take_text', 'options_path': 'hos_options_file',
                 'audio_output_count': 'hos_audio_output_count', 'audio_output_info': 'hos_audio_output_info',
                 'audio_output_select': 'hos_audio_output_select', 'audio_output_state': 'hos_audio_output_state',
@@ -83,14 +83,12 @@ def check_host_callbacks(api, backend):
     start = fields.index('take_text')   # (later versions append their own after these)
     assert fields[start:start + len(expected)] == list(expected), 'Append monitor callbacks after out-of-memory without shifting earlier callbacks'
     for windows in (True, False):
-        initializer = re.sub(r'#ifdef _WIN32\s*([^#]*)#else\s*([^#]*)#endif',
-                             lambda match: match.group(1 if windows else 2), body)
-        table = [value.strip() for value in initializer.split(',') if value.strip()]
-        assert len(fields) == len(table), 'Host interface/initializer lengths differ'
+        table = host_table(backend, windows)
+        assert set(table) - {'version'} <= set(fields), 'vk_host sets a member MkwVkHost lacks'
         for field, value in expected.items():
-            assert table[fields.index(field)] == value, 'Wrong host callback slot: ' + field
+            assert table.get(field) == value, 'Wrong host callback: ' + field
         if 'vulkan_loader_proc' in fields:
-            assert table[fields.index('vulkan_loader_proc')] == ('host_vulkan_loader_proc' if windows else 'NULL')
+            assert table.get('vulkan_loader_proc') == ('host_vulkan_loader_proc' if windows else 'NULL')
 
 PARSER = r'''
 #include <assert.h>

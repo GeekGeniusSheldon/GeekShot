@@ -1,6 +1,6 @@
 // The Insert menu's upscaler and Quality preset modules (gpu/vk/menu/upscaler.cpp, preset.cpp) built as the renderer builds
-// them, without MENU_LAYOUT_ONLY, over stand-ins for what they ask the renderer (below): the rows' help lines, their locks
-// (MENU_LOCK) and appliers (MENU_SETTINGS), and the preset engine (apply_preset, apply_auto, auto_chosen). No game or GPU.
+// them, over stand-ins for what they ask the renderer (below): the rows' help lines, their locks (MENU_LOCK) and appliers
+// (MENU_SETTINGS), and Auto (this PC)'s renderer part (auto_chosen). No game or GPU.
 // Built and run by tests/test_menu_hooks.py; preset.cpp is its own translation unit, upscaler.cpp is included here for its
 // file-local hn_* and lock_* functions.
 #include "../../gpu/vk/menu/upscaler.cpp"
@@ -233,51 +233,8 @@ void check_appliers() {
     need(opts.dlss == ur::DLSS && hooks::drs_resets == 0, "the start pass runs the upscaler applier's effects");
 }
 
-// The Quality preset engine: each tier's rows (its Render resolution kTierResolution's, on the upscaler's steps), Auto (this
-// PC)'s from the profile (its upscaler first, never the Output resolution), and Auto chosen again
+// Auto (this PC) chosen: its tier kept as the budget, this PC's fingerprint, the tuning begun again
 void check_presets() {
-    namespace as = ::auto_settings;
-    for (int p = 1; p <= 5; p++) {
-        hooks::reset();
-        apply_preset(p);
-        need(opts.resolution == as::kTierResolution[p], "apply_preset: a tier's Render resolution is not auto_settings.h kTierResolution's");
-        need(opts.budget == p && hooks::snapshots == 1, "apply_preset: the tier is not kept as the budget, or not published");
-        need(hooks::game_sets.size() == 1 && hooks::game_sets[0].first == "shadow_resolution" && hooks::game_sets[0].second == 0,
-             "apply_preset: Shadow resolution is not set back to Auto");
-        need(opts.dlss == 0, "apply_preset: a preset changes the Upscaler");
-    }
-    hooks::reset();
-    opts.dlss = ur::DLSS;
-    apply_preset(3);
-    need(opts.resolution == ur::snap_render(ur::DLSS, as::kTierResolution[3]) && opts.dlss == ur::DLSS,
-         "apply_preset: with DLSS the Render resolution is not on DLSS's steps");
-    hooks::reset();
-    apply_preset(0);
-    need(opts.budget == 0 && hooks::game_sets.empty() && opts.resolution == 0, "apply_preset: Custom sets rows");
-
-    hooks::reset();
-    auto_choice = {};
-    apply_auto();
-    need(opts.preset == 0 && hooks::snapshots == 0, "apply_auto: no profile yet sets rows");
-    hooks::reset();
-    auto_choice = {};
-    auto_choice.tier = 3, auto_choice.upscaler = ur::DLSS;
-    auto_fp = 42, auto_for = 0, auto_tuned = 7, auto_tuning.steps = 3;
-    opts.output_res = 5, opts.handheld = 1;
-    apply_auto();
-    need(opts.dlss == ur::DLSS, "apply_auto: the profile's Upscaler is not set");
-    need(opts.resolution == ur::snap_render(ur::DLSS, as::kTierResolution[3]),
-         "apply_auto: the Render resolution is not on the profile's upscaler's steps (opts.dlss set before apply_preset)");
-    need(opts.output_res == 5, "apply_auto: Auto sets the Output resolution (a new install's first menu close asks to restart)");
-    need(opts.preset == kAutoPreset && opts.handheld == 0, "apply_auto: not Auto (this PC), or the handheld profile kept");
-    need(auto_for == 42 && auto_tuned == 0 && auto_tuning.steps == 0, "apply_auto: not chosen for this PC, or the tuning kept");
-    hooks::reset();
-    auto_choice.tier = 1, auto_choice.upscaler = ur::GAME, auto_choice.resolution = 5;
-    apply_preset(kAutoPreset);
-    need(opts.preset == kAutoPreset, "apply_preset: Auto (this PC) chosen on the row is not apply_auto");
-    need(opts.upscale == 0 && opts.sharpness == 0, "apply_auto: Minimum's Auto is not the plain scale");
-    need(opts.resolution == ur::snap_render(ur::GAME, 5), "apply_auto: the profile's own Render resolution is not taken");
-
     hooks::reset();
     auto_choice = {};
     auto_choice.tier = 2;

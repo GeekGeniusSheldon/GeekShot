@@ -2240,7 +2240,7 @@ void pack_decode_thread() {
 bool pack_on() {
     static const bool on = [] {
         GameTextureReplacement r{};
-        if (host->version < 54 || !host->game_texture_replacement || !host->game_texture_replacement_image ||
+        if (!host->game_texture_replacement || !host->game_texture_replacement_image ||
             !host->game_texture_replacement_free || !host->game_texture_replacement(0, &r))
             return false;
         if (const char* e = getenv("RX_VK_TEX_PACKS"); e && env_value_off(e)) {

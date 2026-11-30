@@ -50,14 +50,13 @@ def check_source():
                                # kept across restarts)
                                "::auto_settings::tune(tuning,", 'if (!strcmp(line, "auto_steps"))',
                                # (the hardware changed: the renderer's part, gpu/vk/menu/preset.cpp auto_chosen, checked
-                               # by behaviour with apply_preset and apply_auto in test_menu_hooks.py)
+                               # by behaviour in test_menu_hooks.py)
                                "auto_chosen();   // (the hardware changed"])
     need("vk_menu.h", (ROOT / "gpu/vk/vk_menu.h").read_text(encoding="utf-8"), ["constexpr int kAutoPreset = 6;"])
     if "constexpr int kAutoPreset" in menu:
         raise SystemExit("vk_menu.cpp defines kAutoPreset again: vk_menu.h has it")
     # (Auto never sets the Output resolution: host/hos_main.c reads it at boot, before the card is known, so a size chosen here
-    # only applied at the next start, and a new install's first close of the menu asked to restart for it. apply_auto's own
-    # rows, its upscaler before the tier's: test_menu_hooks.py)
+    # only applied at the next start, and a new install's first close of the menu asked to restart for it)
     if "output_w" in (ROOT / "gpu/vk/auto_settings.h").read_text(encoding="utf-8"):
         raise SystemExit("auto_settings.h: Auto sets the Output resolution (a new install's first menu close asks to restart)")
     if "auto_output" in menu:
@@ -69,7 +68,7 @@ def check_source():
     cpu = cpu[:cpu.index("} else {")]
     if "auto_tuned" in cpu or "return;" not in cpu:
         raise SystemExit("menu_auto_tune: the CPU-bound verdict must end this run's tuning without auto_tuned")
-    # (the tiers' own Render resolution in auto_settings.h is apply_preset's: test_menu_hooks.py)
+    # (the tiers' own Render resolution in auto_settings.h: test_auto_settings.cpp)
     # (a preset chosen through the game, the bridge or a mod runs the game's copy of these rules: longshot-game
     # engine_rules.rs preset_lines, whose tests check the Upscaler comes first and the Output resolution never)
     main = (ROOT / "gpu/vk/vk_main.cpp").read_text(encoding="utf-8")

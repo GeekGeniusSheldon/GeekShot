@@ -128,8 +128,8 @@ static int64_t pause_total_ns, pause_from_ns;
 
 
 def option_values():
-    """every HOS_OPT_* enum value, by name, from gpu/vk/vk_api.h and game/options.h"""
-    api = read("gpu", "vk", "vk_api.h") + read("game", "options.h")
+    """every HOS_OPT_* enum value, by name, from gpu/vk/vk_api.h"""
+    api = read("gpu", "vk", "vk_api.h")
     value = {}
     for first, start, rest in re.findall(r"enum \{ (HOS_OPT_\w+) = (\d+)([^}]*)\}", api):
         at = int(start) - 1
@@ -161,7 +161,7 @@ def source_checks():
                                                      "__atomic_store_n(&pause_held, 0", "SetEvent(pause_resumed)"))
     if not (0 <= told < held_off < woken):
         raise SystemExit("background_pause.c: the renderer is not told of the hold before the game and its sound go on")
-    if "!HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0)" not in point:
+    if "!HOS_SETTING(pause_in_background, 0)" not in point:
         raise SystemExit("background_pause.c: the row off does not leave the frame alone")
 
     menu = read("gpu", "vk", "vk_menu.cpp")
@@ -208,8 +208,6 @@ def source_checks():
             raise SystemExit("system/gameplay: the Pause in background setting lacks %s" % want)
     if re.search(r"^default = 1", row, re.M):
         raise SystemExit("system/gameplay: Pause in background is not off out of the box")
-    if "take_setting(opts.pause_background, now.pause_in_background, 0, 1);" not in read("gpu", "vk", "menu", "gameplay.cpp"):
-        raise SystemExit("gameplay.cpp: the renderer does not take Pause in background from the game's settings")
     # (the two rows locked, greyed out and showing the value it gives them, saying why, while it is on: "lockedBy")
     for mod, key, value, why in (("audio", "mute_in_background", "true", "On while Pause in background (Gameplay tab) is on."),
                                  ("controls", "controller_in_background", "false",
@@ -223,12 +221,12 @@ def source_checks():
                              % (mod, key, value))
     audio = read("host", "nn_audio.c")
     gain = block(audio, audio.index("static float audio_player_gain(void) {"))
-    if "HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0)" not in gain:
+    if "HOS_SETTING(pause_in_background, 0)" not in gain:
         raise SystemExit("nn_audio.c: the sound is not off behind other windows while Pause in background is on")
     hid = read("host", "nn_hid.c")
-    if not re.search(r"#define PADS_IN_BACKGROUND_SETTING \\\n\s*\(HOS_SETTING\(controller_in_background, 4, 0\) && "
-                     r"!HOS_SETTING\(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0\)\)", hid) or \
-            "HOS_SETTING(controller_in_background, 4, 0)" in hid.replace("#define PADS_IN_BACKGROUND_SETTING", "", 1).split(
+    if not re.search(r"#define PADS_IN_BACKGROUND_SETTING \\\n\s*\(HOS_SETTING\(controller_in_background, 0\) && "
+                     r"!HOS_SETTING\(pause_in_background, 0\)\)", hid) or \
+            "HOS_SETTING(controller_in_background, 0)" in hid.replace("#define PADS_IN_BACKGROUND_SETTING", "", 1).split(
                 "PADS_IN_BACKGROUND_SETTING", 1)[1]:
         raise SystemExit("nn_hid.c: Controller in background is read on while Pause in background is on")
     video = read("host", "nn_video.c")
@@ -244,13 +242,11 @@ def source_checks():
     held_on, waits = pause_body.find("__atomic_store_n(&pause_held, 1"), pause_body.find("while (pause_now_wanted(")
     if not (0 <= begin < held_on < waits < end):
         raise SystemExit("background_pause.c: a hold's time is not counted from its start to its end (hos_background_held_ns)")
-    if "int pause_background = 0;" not in read("gpu", "vk", "vk_menu.h"):
-        raise SystemExit("vk_menu.h: Pause in background is not off out of the box")
     value = option_values()
     ids = {}
     for name, v in value.items():
         ids.setdefault(v, []).append(name)
-    for name in ("HOS_OPT_PAUSE_BACKGROUND", "HOS_OPT_BACKGROUND_PAUSED"):
+    for name in ("HOS_OPT_BACKGROUND_PAUSED",):
         if name not in value or len(ids[value[name]]) != 1:
             raise SystemExit("%s: no option id of its own (%s)" % (name, ids.get(value.get(name))))
 

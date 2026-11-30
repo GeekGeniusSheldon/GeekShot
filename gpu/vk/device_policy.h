@@ -738,7 +738,7 @@ struct DevicePolicy {
     // then does the same on any PC, at the site. RX_VK_DROP_MODULES, RX_VK_KEEP_MODULES. Site (vk_draw.cpp), step 2
     bool drop_modules_small_ram = false;
     // An unset HOS_NATIVE_ZSTD keeps the zstd decode's virtual core on an Intel integrated GPU (#1632's load freezes) and gives
-    // it up elsewhere. Site (host/hos_zstd.c, through HOS_OPT_NATIVE_ZSTD)
+    // it up elsewhere. Site (host/hos_zstd.c, through LsRendererStatus.native_zstd)
     bool native_zstd_keep_core = false;
 };
 

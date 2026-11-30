@@ -249,7 +249,6 @@
  "How large the text of dialogue, Navi and signs is drawn.": "대화, 나비, 표지판의 글자를 그리는 크기입니다.",
  "How large this menu, the FPS counter and the start-up screen are drawn.": "이 메뉴, FPS 카운터, 시작 화면을 그리는 크기입니다.",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "컨트롤러 스피커의 음량입니다. 값을 바꾸면 짧은 확인음이 납니다.",
- "How loud the game plays. The game's own sound settings and Windows' volume still apply.": "게임의 음량입니다. 게임 자체의 사운드 설정과 Windows 음량도 적용됩니다.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "게임의 음량입니다. 게임 자체의 사운드 설정과 시스템 음량도 적용됩니다.",
  "How loud the headphones in the controller's jack play.": "컨트롤러 단자에 꽂은 헤드폰의 음량.",
  "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "프레임 생성이 고정일 때 게임 프레임당 표시되는 총 프레임 수입니다. NVIDIA DLSS Frame Generation에서는 이 GPU의 NVIDIA 런타임 한도(RTX 50은 6x, RTX 40은 2x)까지 설정됩니다.",

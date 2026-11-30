@@ -1,17 +1,14 @@
 // The Insert menu's display rows (#1633), the Graphics tab's Screen section: fullscreen or a window, the monitor fullscreen
 // uses (the host's monitors listed, the choice kept by its ID and name and told to the host; vk_menu.cpp keeps its lines in
 // the options file and follows the window's screen: menu/display.h), V-Sync, and the filter the picture is scaled to the
-// window with. V-Sync's text is also Threaded rendering's (tx_vsync, menu_module.h). The parts that ask the host are fenced
-// from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK: menu_module.h).
+// window with. V-Sync's text is also Threaded rendering's (tx_vsync, menu_module.h).
 #include "menu_module.h"
 
 #include "menu/display.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/audio.h"     // (output_name_key: a monitor's name on one line, as a device's)
 #include "vk_internal.h"    // (host: the host's monitors)
 #include "menu/settings_apply.h"
-#endif
 
 #include <algorithm>
 #include <string>
@@ -20,7 +17,6 @@ namespace mkwvk {
 
 int monitor_pick = 0;   // (the Fullscreen monitor row: 0 Auto, then fullscreen_monitors from 1; past them, the saved one unplugged)
 
-#ifndef MENU_LAYOUT_ONLY
 std::vector<monitor_choice::Choice> fullscreen_monitors;
 std::string monitor_want, monitor_saved_name;
 bool monitor_missing = false;
@@ -48,14 +44,12 @@ void refresh_monitors() {
     if (old_count != (int)fullscreen_monitors.size() || old_pick != monitor_pick ||
         old_missing != monitor_missing || old_name != monitor_saved_name) menu_redraw();
 }
-#endif
 
 
 namespace {
 } // namespace
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the Fullscreen monitor from the game's snapshot, by its id, as menu_init chose it from the lines: the row's
 // place follows the id (refresh_monitors), never the other way round. Fullscreen and the window's rows as they are)
 MENU_SETTINGS(display, "fullscreen", "fullscreen_monitor", "vsync", "upscaling") {
@@ -71,6 +65,5 @@ MENU_SETTINGS(display, "fullscreen", "fullscreen_monitor", "vsync", "upscaling")
         refresh_monitors();
     }
 }
-#endif
 
 } // namespace mkwvk

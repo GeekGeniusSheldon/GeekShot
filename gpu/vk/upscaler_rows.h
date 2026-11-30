@@ -45,7 +45,7 @@ inline bool scales_by_mode(int upscaler) { return upscaler == DLSS || upscaler =
 /// opts.resolution: 0 Auto (the game's dynamic resolution), else a share of the output in percent. 1 to 4 are the values from
 /// before (100, 75, 67, 50: saved options keep their meaning); 5 and 6 came with DLSS's Balanced and Ultra Performance. Each
 /// is a twelfth of the output (vk_menu.cpp twelfths): 8/12, 7/12, 6/12 and 4/12 are DLSS's own ratios. 7 to 9
-/// came with the render-resolution slider (step_render): 5/12, 10/12 and 11/12
+/// came with the render-resolution slider (kSlider): 5/12, 10/12 and 11/12
 constexpr int kPercent[] = {0, 100, 75, 67, 50, 58, 33, 42, 83, 92};
 constexpr int kValues = sizeof kPercent / sizeof kPercent[0];
 inline int percent(int v) { return v > 0 && v < kValues ? kPercent[v] : 0; }
@@ -56,7 +56,7 @@ inline int percent(int v) { return v > 0 && v < kValues ? kPercent[v] : 0; }
 /// full size)
 /// Off: the game's and 33% (no network to have one for each share: any size is stretched the same way), Auto too (the game's
 /// dynamic size, stretched as it comes)
-/// FSR 3.1 (no Native of its own, so not on step_render's slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
+/// FSR 3.1 (no Native of its own, so not on the slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
 /// output), then the slider's stops, 92 % down to 33 % (players asked for sharper than Quality without going to full size)
 constexpr int kGameSteps[] = {0, 1, 2, 3, 4};
 constexpr int kDlssSteps[] = {0, 3, 5, 4, 6};
@@ -125,20 +125,6 @@ inline int snap(int upscaler, int v) {
     return best;
 }
 
-/// The Upscaler row's next value from v (dir +1 / -1), wrapping over the choices there are (available: bit() of each that
-/// runs here). A value that cannot run here steps as the game's own does
-inline int step_upscaler(int v, int dir, unsigned available) {
-    available |= bit(GAME);
-    int at = v < 0 || v >= kUpscalers || !(available & bit(v)) ? GAME : v;
-    for (int i = 0; i < kUpscalers; i++) {
-        at = (at + (dir > 0 ? 1 : kUpscalers - 1)) % kUpscalers;
-        if (available & bit(at)) return at;
-    }
-    return GAME;
-}
-/// The same, where the choices are DLSS and DLAA only when dlss_ok (a build with NVIDIA's SDK, on a GPU DLSS runs on)
-inline int step_upscaler(int v, int dir, bool dlss_ok) { return step_upscaler(v, dir, bit(GAME) | dlss_bits(dlss_ok)); }
-
 // ---- Native under its engine. The menu's Upscaler row chooses the engine (the game's own, NVIDIA DLSS,
 // AMD FSR 3.1, AMD FSR 4, or Off: none); DLAA is DLSS's Native and FSR 4's native AA FSR 4's, the Render resolution row's first step after
 // Auto where the engine has one: Auto, Native, then the engine's modes. The saved values keep their meaning (opts.dlss 2 is
@@ -147,8 +133,8 @@ inline int step_upscaler(int v, int dir, bool dlss_ok) { return step_upscaler(v,
 inline int engine(int upscaler) {
     return upscaler == DLAA ? DLSS : upscaler == FSR4_AA ? FSR4 : upscaler == XESS_AA ? XESS : upscaler;
 }
-/// The vendor's upscaler an Upscaler value runs, for what names it (the About page's trademark line: the renderer's
-/// HOS_OPT_UPSCALER, vk_api.h's HOS_UPSCALER_*, the same numbers): NVIDIA DLSS (DLAA too), AMD FSR (3.1 and 4), Intel XeSS,
+/// The vendor's upscaler an Upscaler value runs, for what names it (the About page's trademark line: LsRendererStatus.upscaler,
+/// vk_api.h's HOS_UPSCALER_*, the same numbers): NVIDIA DLSS (DLAA too), AMD FSR (3.1 and 4), Intel XeSS,
 /// or none (the game's own network, Off, a value out of range)
 enum { FAMILY_NONE = 0, FAMILY_DLSS = 1, FAMILY_FSR = 2, FAMILY_XESS = 3 };
 inline int family(int upscaler) {
@@ -162,33 +148,6 @@ inline int family(int upscaler) {
 }
 /// An engine's Native (its anti-aliasing at full size), or -1 where it has none (the game's own, FSR 3.1)
 inline int native_of(int engine) { return engine == DLSS ? DLAA : engine == FSR4 ? FSR4_AA : engine == XESS ? XESS_AA : -1; }
-
-/// The Upscaler row's next value by engine (dir +1 / -1), wrapping over the engines that run here (available: bit() of each
-/// value that runs). From a Native to an engine that has one: its Native; else the engine's scaled form. A value that
-/// cannot run here steps as the game's own does
-inline int step_engine(int upscaler, int dir, unsigned available) {
-    constexpr int kEngines[] = {GAME, DLSS, FSR3, FSR4, XESS, OFF};   // (Off: no upscaler, last)
-    constexpr int n = sizeof kEngines / sizeof kEngines[0];
-    available |= bit(GAME);
-    const bool native = full_scale(upscaler);
-    const auto runs = [&](int e) {   // (the value e is chosen as here, or -1 when it does not run)
-        const int nat = native_of(e);
-        if (native && nat >= 0 && (available & bit(nat))) return nat;
-        if (available & bit(e)) return e;
-        if (nat >= 0 && (available & bit(nat))) return nat;
-        return -1;
-    };
-    int at = 0;
-    for (int i = 0; i < n; i++)
-        if (kEngines[i] == engine(upscaler)) at = i;
-    if (upscaler < 0 || upscaler >= kUpscalers || !(available & bit(upscaler))) at = 0;
-    for (int i = 0; i < n; i++) {
-        at = (at + (dir > 0 ? 1 : n - 1)) % n;
-        const int v = runs(kEngines[at]);
-        if (v >= 0) return v;
-    }
-    return GAME;
-}
 
 /// The render-resolution slider of the engines with a Native (DLSS, FSR 4, XeSS), as a PC game's render
 /// scale: the twelfths from 11/12 down to 4/12 that DLSS takes, after Auto and Native. DLSS's modes fall on it (Quality 8/12,
@@ -211,110 +170,9 @@ inline int slider_snap(int v) {
 /// must not save this over the player's choice, so a scale missing on another engine comes back on return.
 inline int snap_render(int upscaler, int v) { return native_of(engine(upscaler)) >= 0 ? slider_snap(v) : snap(upscaler, v); }
 
-/// The Render resolution row's next step from (upscaler, v), dir +1 Right / -1 Left, wrapping: with an engine that has a
-/// Native, Auto, Native, then the slider (Native: *up the engine's Native, *res v unchanged; a stop or Auto: *up the engine's
-/// scaled form). A value that is not a stop counts as its nearest. Engines without a Native: step() as before, *up unchanged
-inline void step_render(int upscaler, int v, int dir, int* up, int* res) {
-    *up = upscaler, *res = v;
-    const int e = engine(upscaler), nat = native_of(e);
-    if (nat < 0) {
-        *res = step(upscaler, v, dir);
-        return;
-    }
-    const int count = kSliderN + 2;   // (Auto, Native, then the stops)
-    int pos = 0;
-    if (upscaler == nat) {
-        pos = 1;
-    } else if (percent(v)) {
-        const int sv = slider_snap(v);
-        for (int i = 0; i < kSliderN; i++)
-            if (kSlider[i] == sv) pos = i + 2;
-    }
-    pos = (pos + (dir > 0 ? 1 : count - 1)) % count;
-    if (pos == 1) {
-        *up = nat;
-        return;
-    }
-    *up = e;
-    *res = pos == 0 ? 0 : kSlider[pos - 2];
-}
 /// The Render resolution row has nothing to choose only for a full-size upscaler whose engine has no Native step (none now:
 /// DLAA and FSR 4's native AA are their engines' Native)
 inline bool render_fixed(int upscaler) { return full_scale(upscaler) && native_of(engine(upscaler)) < 0; }
-
-// ---- Option C: Dynamic resolution toggle + monotonic ascending fixed Render resolution slider ----
-/// Sentinel stop ID representing an engine's Native full-scale mode (DLAA / FSR 4 Native AA / XeSS Native AA) on the
-/// Render resolution slider. Distinct from 1 (100% numeric) so saved 100% under DLSS still snaps to 92% as before.
-constexpr int kNativeStop = -1;
-constexpr int kGameFixedSteps[] = {4, 3, 2, 1};                            // (50, 67, 75, 100 %)
-constexpr int kOffFixedSteps[] = {6, 4, 3, 2, 1};                          // (33, 50, 67, 75, 100 %)
-constexpr int kFsr3FixedSteps[] = {6, 4, 5, 3, 2, 8, 9, 1};                // (33, 50, 58, 67, 75, 83, 92, 100 %)
-constexpr int kNativeFixedSteps[] = {6, 4, 5, 3, 2, 8, 9, kNativeStop};    // (33, 50, 58, 67, 75, 83, 92 %, Native)
-
-/// Ascending fixed stops for the Render resolution slider (lowest % -> highest %, never containing 0 Auto).
-inline const int* fixed_steps(int upscaler, int& n) {
-    const int e = engine(upscaler);
-    if (native_of(e) >= 0) return n = (int)(sizeof kNativeFixedSteps / sizeof kNativeFixedSteps[0]), kNativeFixedSteps;
-    if (e == FSR3) return n = (int)(sizeof kFsr3FixedSteps / sizeof kFsr3FixedSteps[0]), kFsr3FixedSteps;
-    if (e == OFF) return n = (int)(sizeof kOffFixedSteps / sizeof kOffFixedSteps[0]), kOffFixedSteps;
-    return n = (int)(sizeof kGameFixedSteps / sizeof kGameFixedSteps[0]), kGameFixedSteps;
-}
-/// Whether Dynamic resolution (Auto scaling) is currently active: opts.resolution == 0 and not in a full-scale Native mode.
-inline bool dynamic_resolution_on(int upscaler, int res) { return !full_scale(upscaler) && percent(res) == 0; }
-/// Toggle Dynamic resolution on/off while preserving 100% longshot_options.ini compatibility (resolution=0 <-> On).
-/// Remembers last_fixed (defaulting to Quality 67% = 3) across On/Off toggles, and leaves Native mode when enabling dynamic.
-inline int toggle_dynamic_resolution(int upscaler, int res, bool enable, int* last_fixed, int* out_up) {
-    const int e = engine(upscaler);
-    if (out_up) *out_up = e;
-    if (enable) {
-        if (last_fixed) {
-            if (full_scale(upscaler) && native_of(e) >= 0) *last_fixed = kNativeStop;
-            else if (percent(res)) *last_fixed = res;
-        }
-        return 0;
-    }
-    if (last_fixed && *last_fixed == kNativeStop && native_of(e) >= 0) {
-        if (out_up) *out_up = native_of(e);
-        return res;
-    }
-    const int pick = (last_fixed && percent(*last_fixed)) ? *last_fixed : 3;
-    const int snapped = snap_render(e, pick);
-    return percent(snapped) ? snapped : 3;
-}
-/// Current fixed slider stop ID for (upscaler, res): kNativeStop when full-scale Native, else snapped numeric stop (fallback 3).
-inline int active_fixed_stop(int upscaler, int res) {
-    if (full_scale(upscaler) && native_of(engine(upscaler)) >= 0) return kNativeStop;
-    const int sv = snap_render(upscaler, res);
-    return percent(sv) ? sv : 3;
-}
-/// Index of stop_v inside fixed_steps(upscaler), or 0 if not found.
-inline int fixed_stop_index(int upscaler, int stop_v) {
-    int n = 0;
-    const int* s = fixed_steps(upscaler, n);
-    for (int i = 0; i < n; i++)
-        if (s[i] == stop_v) return i;
-    return 0;
-}
-/// Apply a target fixed stop ID from fixed_steps(upscaler) to (out_up, out_res).
-/// Entering Native preserves current_res (the player's saved numeric scale) just like step_render.
-inline void apply_fixed_stop(int upscaler, int current_res, int target_stop, int* out_up, int* out_res) {
-    const int e = engine(upscaler), nat = native_of(e);
-    if (nat >= 0 && target_stop == kNativeStop) {
-        *out_up = nat;
-        *out_res = current_res;
-        return;
-    }
-    *out_up = e;
-    *out_res = target_stop;
-}
-/// Monotonic Left (-1) / Right (+1) step along fixed_steps(upscaler), clamped at ends (never wraps to Auto).
-inline void step_fixed_render(int upscaler, int current_res, int dir, int* out_up, int* out_res) {
-    int n = 0;
-    const int* s = fixed_steps(upscaler, n);
-    const int cur = fixed_stop_index(upscaler, active_fixed_stop(upscaler, current_res));
-    const int next = std::clamp(cur + (dir > 0 ? 1 : dir < 0 ? -1 : 0), 0, n - 1);
-    apply_fixed_stop(upscaler, current_res, s[next], out_up, out_res);
-}
 
 /// The texture LOD bias the upscalers add to the game's world materials (the samplers it biases below 0: -0.5 everywhere, for
 /// its network's 3/4 share, about log2(0.75)). share: the Render resolution's in 1/10000 of the output, 0 at Auto (the
@@ -338,10 +196,8 @@ inline float upscale_lod_bias_for(int upscaler, int share, float offset) {
 }
 
 /// The FSR 4 model row (opts.fsr4_model, saved as fsr4_model): 0 Auto (AMD's own pick for this GPU), 1 Lite (the faster
-/// INT8 network, ffxProvider_FSR4Lite_Int8). The row is shown only where FSR 4 runs and the loaded library has a Lite
-/// provider with the hook installed; it has nothing to choose while the Upscaler is not FSR 4
+/// INT8 network, ffxProvider_FSR4Lite_Int8); it has nothing to choose while the Upscaler is not FSR 4
 enum { FSR4_MODEL_AUTO = 0, FSR4_MODEL_LITE = 1, kFsr4Models = 2 };
-inline bool fsr4_model_shown(bool fsr4_ok, bool lite_available) { return fsr4_ok && lite_available; }
 inline bool fsr4_model_fixed(int upscaler) { return !is_fsr4(upscaler); }
 
 /// The DLSS model row (opts.dlss_model, saved as dlss_model): which of NVIDIA's networks DLSS and DLAA draw with, by its
@@ -380,28 +236,14 @@ inline unsigned dlss_preset(int model, const char* env, uint64_t vram = 0) {
 /// A preset's letter for the log ('A' + preset - 1), or '0' for NVIDIA's default
 inline char preset_letter(unsigned preset) { return preset ? (char)('A' + preset - 1) : '0'; }
 
-/// Rows with nothing else to choose here (shown without arrows; Left and Right leave the saved value alone): the Upscaler
-/// where DLSS cannot run (dlss_ok: dlss_why() == DLSS_OK), the Render resolution with DLAA or FSR 4's native AA (the 3D at
-/// full size), the DLSS model while DLSS and DLAA are not drawing
-inline bool upscaler_fixed(bool dlss_ok) { return !dlss_ok; }
-/// The same, from the mask of what can run: fixed when only the game's own can (the menu's mask always has Off too, so there
-/// the row is never fixed)
+/// Rows with nothing else to choose here (their value locked): the Upscaler where only the game's own runs (available:
+/// one bit per upscaler that runs, the menu's upscalers_available(); the mask always has Off too, so it is never fixed
+/// there), the DLSS model while DLSS and DLAA are not drawing
 inline bool upscaler_fixed(unsigned available) { return (available & ~bit(GAME)) == 0; }
-/// The Upscaler row is there only where something besides the game's own runs on this PC (available: one bit per upscaler
-/// that runs, the menu's upscalers_available()): a build without DLSS or FSR 4 on a GPU FSR 3.1 does not run on, or DLSS
-/// built for a GPU it cannot run on, has the game's own alone, and the row is hidden rather than shown fixed on it. Off runs
-/// everywhere (the menu's mask has it), so the menu always shows the row
-inline bool upscaler_shown(unsigned available) { return !upscaler_fixed(available); }
-inline bool resolution_fixed(int upscaler) { return full_scale(upscaler); }
-/// The DLSS model row: shown only with NVIDIA DLSS chosen (DLSS or DLAA) where it runs (dlss_ok: dlss_why() == DLSS_OK; a
-/// build without DLSS, or a GPU or driver it cannot run on, hides it), as the model picks nothing for another upscaler
-inline bool model_shown(bool dlss_ok, int upscaler) { return dlss_ok && is_dlss(upscaler); }
-/// (env_set: RX_VK_DLSS_PRESET names a preset, which wins over the row for this run)
+/// The DLSS model row: nothing to choose while DLSS and DLAA are not drawing (env_set: RX_VK_DLSS_PRESET names a preset, which wins over the row for this run)
 inline bool model_fixed(int upscaler, bool env_set) { return !is_dlss(upscaler) || env_set; }
-/// (longshot) The DLAA before the bloom row (opts.dlss_pre_bloom): shown with NVIDIA DLSS chosen where it runs (DLSS or
-/// DLAA), and changeable with DLAA alone: in DLSS's other modes the scene, the bloom and the tone map are drawn smaller than
+/// (longshot) The DLAA before the bloom row (opts.dlss_pre_bloom): changeable with DLAA alone: in DLSS's other modes the scene, the bloom and the tone map are drawn smaller than
 /// the output DLSS draws, so its picture cannot go back into the scene (vk_temporal.cpp temporal_pre_bloom)
-inline bool pre_bloom_shown(bool dlss_ok, int upscaler) { return dlss_ok && is_dlss(upscaler); }
 inline bool pre_bloom_fixed(int upscaler) { return upscaler != DLAA; }
 /// The Window scaling filter does something only when the window's size is not the game's picture's (the Output resolution);
 /// a size not known yet (0) counts as different

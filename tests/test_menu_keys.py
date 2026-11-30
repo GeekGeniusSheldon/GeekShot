@@ -101,7 +101,7 @@ def main():
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
     # The public header pulls in C-only NVN assertions; use its real enums as test_pad_layout does.
     enums = [re.search(r"enum \{ " + first + r"\b.*?\};", api, re.S).group(0)
-             for first in ("HOS_SW_A", "HOS_KEY_MOVE_UP", "HOS_OPT_HOLD_TOGGLE", "HOS_OPT_SPRINT_TOGGLE", "HOS_BIND_PAD",
+             for first in ("HOS_SW_A", "HOS_KEY_MOVE_UP", "HOS_BIND_PAD",
                            "HOS_MOUSE_LEFT")]
     enums.append(re.search(r"typedef struct MkwVkPointer \{.*?\} MkwVkPointer;", api, re.S).group(0))
     # (what take_key_press gives, and whether a press counts: the control bridge's whatever has the focus)

@@ -9,7 +9,6 @@ Measurements section, the runtime's freshness against its base and pack, the pin
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -129,13 +128,11 @@ class Scenes(unittest.TestCase):
         for path in mod_manifest.folders(os.path.join(ROOT, "game", "mods")):
             for s in mod_manifest.read(path).get("settings", []):
                 rows[s["id"]] = (s["label"], s, path)
-        with open(os.path.join(ROOT, "game", "options.h"), encoding="utf-8") as f:
-            skip_title_id = re.search(r"\bHOS_OPT_SKIP_TITLE = (\d+)", f.read()).group(1)
-        # (Skip title screen: the skip-title system mod's toggle, its old number HOS_OPT_SKIP_TITLE's)
+        # (Skip title screen: the skip-title system mod's toggle, its old number 44 its legacyId: tests/test_option_ids.py)
         self.assertIn(ab.SKIP_TITLE[0], rows)
         self.assertEqual(rows[ab.SKIP_TITLE[0]][0], "Skip title screen")
         self.assertEqual(rows[ab.SKIP_TITLE[0]][1]["type"], "toggle")
-        self.assertEqual(str(rows[ab.SKIP_TITLE[0]][1]["legacyId"]), skip_title_id)
+        self.assertEqual(rows[ab.SKIP_TITLE[0]][1]["legacyId"], 44)
         self.assertEqual(ab.SKIP_TITLE[1], 1)
         # (Frame generation Off and V-Sync Off by their choices' places, saved in the options file)
         for (key, value), label, choice in ((ab.FRAMEGEN_OFF, "Frame generation", "Off"), (ab.VSYNC_OFF, "V-Sync", "Off")):

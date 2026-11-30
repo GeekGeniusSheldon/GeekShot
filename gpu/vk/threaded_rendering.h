@@ -1,7 +1,7 @@
 // (longshot) Threaded rendering, the Insert menu's row (vk_menu.cpp, threaded_rendering= in longshot_options.ini): Auto, On or
 // Off, as one rule every reader shares: the menu (vk_menu.cpp threaded_choice resolves it once, at the start, and hands each
 // reader its half: menu_render_thread, menu_recorder_thread), the replay (vk_replay.cpp render_thread_mode), the recorder
-// (vk_recorder.h mode_from_env), the host's present poll (HOS_OPT_RENDER_THREAD, host/nvn_native.c, through async_on) and the
+// (vk_recorder.h mode_from_env), the host's present poll (LsRendererStatus.render_thread, host/nvn_native.c, through async_on) and the
 // checks (tests/test_threaded_rendering.py compiles this file alone).
 //
 //   Off    the replay on the game's submitting thread, the recorder as RX_VK_RECORDER chooses it: as before the row

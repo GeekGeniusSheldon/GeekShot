@@ -79,8 +79,9 @@ Some pages get a presentation of their own, from their source text, keeping its 
 
 - **Install** (`docs/user/getting-started.md`): each section a card, with the launcher's channel picker.
 - **Settings** (`docs/user/graphics-and-controls.md`): its table of every menu row (choices and defaults) becomes a
-  card a setting, with the help, sections, order and restart flags from `gpu/vk/vk_menu.cpp`. A row missing, extra,
-  out of order or without the condition the menu shows it under stops the build. Search and section filters enhance
+  card a setting, with the help, sections and restart flags of the menu's rows: the system mods' settings
+  (`game/mods/*/mod.toml`) laid out as the menu mod lays them out (`game/mods/menu/src/layout.ts`, `view.ts`). A row
+  missing, extra, out of order or without the condition the menu shows it under stops the build. Search and section filters enhance
   native disclosures; without JavaScript every card is there, and printing includes the whole catalogue.
 - **Help** (`docs/user/common-issues.md`): a `##` group for each moment a problem shows up, each `###` problem ending in
   a line of report searches, then "Still stuck?". `format-common-issues.ts` adds presentation labels only; the old

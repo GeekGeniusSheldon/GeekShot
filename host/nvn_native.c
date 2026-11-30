@@ -22,7 +22,7 @@
 #include "shadow_slot.h"   /* (the storage a character's shadow map reserves) */
 #include "scene_format.h"   /* (the scene's light in RGBA16F with PsychoV35) */
 #include "../gpu/render/rx_nvn.h"
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_RENDER_THREAD: the present poll, nvnEventGetValue) */
+#include "../gpu/vk/vk_api.h"
 #include "../game/game.h"   /* (game_prompts_pool, game_prompts_pool_gone: the Button prompts system mod's events) */
 #include <stdio.h>
 #include <stdlib.h>
@@ -1238,7 +1238,7 @@ NV(nvnEventGetValue) {
 }
 /* (longshot) Whether the game's present poll is answered 1 at once (1), read from the GPU (0), or not known yet (-1): the
    switch HOS_PRESENT_NOWAIT when set (env, any value but an off one), else the renderer's answer for its render thread
-   (option: HOS_OPT_RENDER_THREAD, -1 while no renderer has answered). */
+   (option: LsRendererStatus.render_thread, -1 while no renderer has answered). */
 int nvn_present_nowait(const char *env, int option) {
     if (env) return !env_value_off(env);
     return option < 0 ? -1 : option != 0;
@@ -1250,7 +1250,7 @@ int nvn_present_nowait(const char *env, int option) {
    goes on to its present, where the render thread holds it while the present before is not replayed
    (RX_VK_PRESENTS_AHEAD), and holds the present itself until the main thread's signal for the frame (rx_release_due);
    the replay reads memory as submitted. Whether the render thread runs is the renderer's to say, once
-   (HOS_OPT_RENDER_THREAD: vk_replay.cpp async_on), so the Insert menu's Threaded rendering turns it on as RX_VK_ASYNC=1
+   (LsRendererStatus.render_thread: vk_replay.cpp async_on), so the Insert menu's Threaded rendering turns it on as RX_VK_ASYNC=1
    does. Kept once the renderer has answered; HOS_PRESENT_NOWAIT=0 with the render thread (a test): polled. Otherwise
    the call is made as the game made it. */
 int hos_site_present_event_poll(Ctx *A64_NOESC c) {

@@ -73,7 +73,11 @@ static void hos_log(const char *format, ...) { (void)format; }
 static int64_t now_ns = 1000000000LL;
 static int64_t hos_now_ns(void) { return now_ns; }
 static int menu_open;
-int rx_option(int id, int otherwise) { return id == 1 ? menu_open : id == 11 || id == 16 || id == 17 ? 0 : otherwise; }
+int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "input_held") ? menu_open
+         : !strcmp(field, "stick_dead_zone") || !strcmp(field, "invert_camera_x") || !strcmp(field, "invert_camera_y") ? 0
+         : otherwise;
+}
 static uint64_t pads_down;      /* (by position, 1 << HOS_PAD_*: every pad SDL has, merged as pad_sdl.c merges them) */
 static int32_t pads_stick[4];
 int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) { (void)deck_builtin_input; *buttons |= pads_down; memcpy(stick, pads_stick, sizeof pads_stick); return 2; }

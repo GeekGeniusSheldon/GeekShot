@@ -40,7 +40,7 @@ In the sandbox (Windows and Linux) the builder reads the controllers and sends o
 fine haptics, including a wired DualSense's voice coils, are unavailable. `HOS_HD_RUMBLE` and
 `HOS_RUMBLE_BACKEND` cannot enable those backends there; the Vibration row can still turn motors off.
 
-DualSense HD Haptics (`dualsense_hd_haptics=`, on by default, `HOS_OPT_DS_HD_HAPTICS`) is RenHDrum's for a DualSense
+DualSense HD Haptics (`dualsense_hd_haptics=`, on by default) is RenHDrum's for a DualSense
 it plays: its speaker taps (channel 1 of the cable's sound card, or Opus inside Bluetooth report `0x36`) and a held L2 or
 R2 kicks back (`rh_ds_triggers`, effects blocks through SDL's `SendGamepadEffect` on the cable, inside `0x36` over
 Bluetooth), the motors' heavy hits a little deeper. Off: the speaker at 0, the triggers released and Bluetooth's plain

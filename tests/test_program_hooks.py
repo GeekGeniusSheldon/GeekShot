@@ -17,7 +17,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from vk_host_members import api_version, host_members, host_table, in_order  # noqa: E402
+from vk_host_members import api_version, host_members, host_sets, host_table, in_order  # noqa: E402
 
 VK = ROOT / "gpu" / "vk"
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
@@ -44,8 +44,9 @@ class ProgramHooks(unittest.TestCase):
         # (later versions' members after them: the game's settings, #2434 f)
         self.assertEqual(members[members.index("scene_rgba16f"):],
                          ["scene_rgba16f", "game_settings_changed", "keyboard_counts", "turf_actor_position"])
-        self.assertTrue(in_order(host_table(read(ROOT / "host" / "rx_backend.c")),
-                                 ["host_clipboard_put", "game_program_hooks", "game_programs_seen", "host_scene_rgba16f"]))
+        self.assertEqual(host_sets(host_table(read(ROOT / "host" / "rx_backend.c")),
+                                   [("clipboard_put", "host_clipboard_put"), ("game_program_hooks", "game_program_hooks"),
+                                    ("game_programs_seen", "game_programs_seen"), ("scene_rgba16f", "host_scene_rgba16f")]), [])
         game = read(ROOT / "game" / "game.h")
         for name in ("GAME_HOOK_WATCH = 1", "GAME_HOOK_PIPELINE = 2", "GAME_HOOK_CURVE = 3", "GAME_HOOK_CONSTANT = 4", "GAME_HOOK_HISTORY = 5",
                      "GAME_PASS_AFTER_DRAW = 4", "const GameProgramHookList *game_program_hooks(void);"):

@@ -29,6 +29,8 @@ const AREAS = new Set(["audio", "controls", "developer", "gameplay", "graphics",
 /** Keys no strings file has, and why: each looked at when it is added. */
 const UNTRANSLATED: Record<string, string> = {
   "Headset": "the OpenXR headset row (#2595): English until it is translated",
+  "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades.":
+    "the Simulated turf link's help (#2772): English until it is translated, as the page's rows",
   "DLSS 5": "DLSS 5 (experimental, #2503): English until it is translated",
   "A": "a button",
   "B": "a button",

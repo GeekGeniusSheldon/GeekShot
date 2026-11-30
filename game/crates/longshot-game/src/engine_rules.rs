@@ -1,8 +1,8 @@
 //! What the engine's settings do to each other, the game's now that it owns them: the Quality preset's
 //! tables and Auto (this PC), the Render resolution held to the Upscaler's stops, and the run's environment switches
-//! over the saved values. Each was the renderer's (`gpu/vk/menu/preset.cpp` `apply_preset` and `apply_auto`,
-//! `gpu/vk/upscaler_rows.h` `snap_render`, `gpu/vk/vk_menu.cpp` `menu_init`'s `env_override`s); the tests below hold
-//! the tables to the C they came from.
+//! over the saved values. Each was the renderer's (the Quality presets were `gpu/vk/menu/preset.cpp`'s, the Render
+//! resolution's stops are still `gpu/vk/upscaler_rows.h`'s, which the renderer snaps to); a test below holds the stops'
+//! tables to the renderer's.
 //!
 //! Values here are the options file's (a choice's `first` plus its index), as [`crate::options_store`] reads them.
 
@@ -204,7 +204,7 @@ pub fn running_upscaler(u: i64, has: impl Fn(&str) -> bool) -> i64 {
     }
 }
 
-/// The Quality preset's tiers' rows (`apply_preset`'s switch), Minimum to Ultra: Render resolution, Window scaling
+/// The Quality preset's tiers' rows (the renderer's `apply_preset` once), Minimum to Ultra: Render resolution, Window scaling
 /// filter, Sharpness, Frame pacing, Game speed and Profile.
 pub const PRESETS: [[i64; 6]; 5] = [
     [4, 2, 30, 1, 1, 1], // Minimum (4GB VRAM / iGPU)
@@ -231,7 +231,7 @@ pub struct AutoChoice {
     pub resolution: i64,
 }
 
-/// The lines a Quality preset `p` sets (`apply_preset`, `apply_auto`), given the Upscaler row's value now and whether
+/// The lines a Quality preset `p` sets (the renderer's `apply_preset` and `apply_auto` once), given the Upscaler row's value now and whether
 /// an upscaler runs here. Custom (0) sets `memory_budget` alone; Auto (6) with no choice yet sets nothing. The preset
 /// itself is not among them (the caller set it); the Shadow resolution's Auto is [`SHADOW_RESOLUTION`]'s.
 #[must_use]
@@ -324,24 +324,12 @@ mod tests {
     }
 
     #[test]
-    fn the_presets_tables_are_the_renderers() {
-        let src = repo_file("gpu/vk/menu/preset.cpp");
-        let names = ["resolution", "upscale", "sharpness", "pace", "realtime", "handheld"];
-        for (tier, row) in PRESETS.iter().enumerate() {
-            let case = format!("case {}:", tier + 1);
-            let at = src.find(&case).unwrap_or_else(|| panic!("{case}"));
-            let body = &src[at..at + src[at..].find("break;").unwrap_or(0)];
-            for (name, want) in names.iter().zip(row) {
-                let pat = format!("opts.{name} = ");
-                let p = body.find(&pat).unwrap_or_else(|| panic!("{case} {name}")) + pat.len();
-                let got: i64 = body[p..].split(';').next().unwrap_or("").trim().parse().unwrap_or(-1);
-                assert_eq!(got, *want, "{case} opts.{name}");
-            }
-        }
-        assert!(src.contains("opts.budget = p;"), "memory_budget is the tier");
-        assert!(src.contains("if (c.tier == 1) opts.upscale = 0, opts.sharpness = 0;"));
-        assert!(src.contains("opts.handheld = 0;"));
-        assert!(src.contains("menu_game_set(\"shadow_resolution\", 0)"));
+    fn the_tiers_render_resolution_is_auto_settings() {
+        // (Auto (this PC)'s tuning starts from its tier's Render resolution, gpu/vk/auto_settings.h kTierResolution,
+        // index 0 none; the presets' column is the same)
+        let tiers = c_array(&repo_file("gpu/vk/auto_settings.h"), "kTierResolution");
+        assert_eq!(tiers[0], 0);
+        assert_eq!(tiers[1..], PRESETS.map(|r| r[0]));
     }
 
     #[test]

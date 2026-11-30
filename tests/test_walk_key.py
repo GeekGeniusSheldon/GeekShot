@@ -115,10 +115,10 @@ static const char *hos_options_file(void) {   /* (host/options_path.c: here, bes
     return p;
 }
 #include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
-/* the keys held, the Insert menu (option 1), the Walk mode and Walk speed rows, the window in front */
+/* the keys held, the Insert menu (its hold of the input), the Walk mode and Walk speed rows, the window in front */
 static int held[256], menu_open, walk_mode, walk_speed, front = 1;
-int rx_option(int id, int otherwise) {
-    return id == 1 ? menu_open : otherwise;
+int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "input_held") ? menu_open : otherwise;
 }
 /* (the ocarina's note wait, game.h: none here) */
 int game_note_wait(void) { return 0; }

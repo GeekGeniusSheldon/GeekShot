@@ -8433,7 +8433,7 @@ bool bh_cpu_wait_open() {
 TurfActorSnapshot capture_turf_actor() {
     TurfActorSnapshot snapshot;
     snapshot.actor_turf = sim_turf_pools_on();
-    if (snapshot.actor_turf && host->version >= 81 && host->turf_actor_position)
+    if (snapshot.actor_turf && host->turf_actor_position)
         snapshot.valid = host->turf_actor_position(snapshot.position) != 0;
     return snapshot;
 }

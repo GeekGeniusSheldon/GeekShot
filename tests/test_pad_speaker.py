@@ -5,7 +5,7 @@ device and no game file. Checked: it stays shut without a wired DualSense or whe
 the pad's sound to its speaker and the one that gives the jack back; the mixer's mono samples on the endpoint's first
 two channels and silence on the voice coils' two; the 40 ms start, the under-run and the trim; the test tone; a pad
 that changes, dies or leaves; the game closing; each route's mode and rumble from the game side; the menu's Controller
-speaker page (its rows' keys and the host's answers for them).
+speaker page (its rows' keys, as the game declares them and the host reads them).
 
 python -I -B tests/test_pad_speaker.py [--cc gcc]
 """
@@ -49,15 +49,15 @@ def main():
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert text.index("hos_pad_speaker_shutdown();") < text.index(before), rel
     assert "hos_pad_speaker_pad(dualsense," in (ROOT / "host/pad_sdl.c").read_text(encoding="utf-8")
-    # the menu's page (gpu/vk/menu/controller_speaker.cpp): the speaker's own rows; the kinds of sound's rows are the
-    # controller-speaker system mod's (game/mods/controller-speaker), and the host knows no kind of sound
+    # the menu's Controller speaker page: the speaker's own rows; the kinds of sound's rows are the controller-speaker
+    # system mod's (game/mods/controller-speaker), and the host knows no kind of sound
     speaker = (ROOT / "host/pad_speaker.c").read_text(encoding="utf-8")
-    module = (ROOT / "gpu/vk/menu/controller_speaker.cpp").read_text(encoding="utf-8")
     keys = ["pad_speaker_volume", "pad_speaker_sync", "pad_speaker_headphones", "pad_speaker_headphone_volume"]
-    # (#2434 f: the renderer's module takes the four from the game's snapshot; the menu mod's layout has the page and
-    # the Audio tab's link to it)
-    assert 'MENU_SETTINGS(controller_speaker_rows, "%s") {' % '", "'.join(keys) in module
-    assert "take_setting(opts.pad_speaker_sync, now.pad_speaker_sync, -100, 150);" in module
+    # (#2434 f: the host reads the four from the game's snapshot, the sync held to -100..150 ms as its row; the menu
+    # mod's layout has the page and the Audio tab's link to it)
+    for key in keys:
+        assert "HOS_SETTING(%s, " % key in speaker, key
+    assert "sync = sync < -100 ? -100 : sync > 150 ? 150 : sync;" in speaker
     layout = (ROOT / "game/mods/menu/src/layout.ts").read_text(encoding="utf-8")
     assert '{ link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker",' in layout
     assert '{ key: "controller_speaker", label: "Controller speaker", entries: [' in layout

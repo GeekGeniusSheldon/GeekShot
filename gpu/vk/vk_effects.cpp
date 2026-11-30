@@ -628,7 +628,7 @@ bool fx_output_ran_of(const char* mod) {
 }
 
 void fx_poll() {
-    if (!host || host->version < 55 || !host->game_post_passes || !host->game_post_report) return;
+    if (!host || !host->game_post_passes || !host->game_post_report) return;
     const GamePassList* l = host->game_post_passes();
     const uint64_t gen = l ? l->generation : 0;
     if (!ever.load(std::memory_order_relaxed)) {   // (no mod's effect ever: the list is the CRT filter's at most)

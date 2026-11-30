@@ -14,7 +14,7 @@
 #include <iterator>
 #include <string>
 
-#include "menu/fmt_text.h"   // (a text from a format: fmt_text, fmt_into)
+#include "menu/fmt_text.h"   // (a text from a format: fmt_text)
 
 
 namespace mkwvk {
@@ -39,7 +39,6 @@ void hand_line(const char* key, const char* text);
 void hand_line(const char* key, int value);
 bool dlss5_offered();   // (DLSS 5 can run here: NVIDIA's nvngx_dlssnr.dll found, an NVIDIA GPU, a build with DLSS)
 bool dlss5_model_offered();   // (the DLSS 5 model row shows: an RTX 50 with both files, NVIDIA's and the FP16 one)
-void env_release(const int* value);   // (a row the environment held for the run, set by the menu: saved from now on)
 void weak_laptop_apply();   // (Set up for a weak laptop: Minimum's rows and lighter still, the restart asked, saved)
 extern bool laptop_applied;   // (it was, this run)
 void bug_report_save();   // (the Bug report: gathered from the whole menu, written on a thread: vk_bug_report.h)

@@ -5,14 +5,12 @@
 //! here. (They are not #2411's `GameMenuRow`s, `game/menu/rows.c`'s static data: a setting is its mod's, declared by
 //! it and gone with it, so the two kinds of row have names of their own.)
 //!
-//! The C list is made again from the service's snapshot when that changes (a value, a row shown or hidden), under a
-//! new generation; the list before it is kept alongside, so a pointer the renderer holds stays valid until the
-//! generation has changed twice. Any thread: the snapshot is an `Arc` swapped whole, and a set is queued for the next
+//! The C list is made again from the service's snapshot when that changes (a value, a row shown or hidden); the list
+//! before it is kept alongside, so a pointer the renderer holds stays valid until the list has been made again twice. Any thread: the snapshot is an `Arc` swapped whole, and a set is queued for the next
 //! acquire phase.
 
 use core::ffi::{c_char, c_int};
 use std::ffi::CString;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use api::settings::{MenuHandle, MenuRow, SettingKind, SettingValue};
@@ -66,7 +64,6 @@ pub struct GameSettingRow {
 
 /// One list made for the C, and the memory its pointers point into.
 struct Built {
-    generation: u64,
     from: Arc<Vec<MenuRow>>,
     rows: Vec<GameSettingRow>,
     _texts: Vec<CString>,
@@ -82,7 +79,7 @@ struct Lists {
     current: Arc<Built>,
     /// The renderer's capabilities' generation `current` was made with: its rows' listed choices (`choicesFrom`).
     caps: u64,
-    /// The list before `current`, only held: a pointer the renderer took from it stays valid one generation more.
+    /// The list before `current`, only held: a pointer the renderer took from it stays valid one list more.
     _before: Option<Arc<Built>>,
 }
 
@@ -91,7 +88,6 @@ static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
 /// The control bridge's list: every setting, the area mods' too (#2434: the bridge sets them through the settings
 /// service, not the renderer's rows).
 static CONTROL_LISTS: Mutex<Option<Lists>> = Mutex::new(None);
-static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The settings service's menu handle, given once at start (`game_init`).
 pub fn set_handle(h: MenuHandle) {
@@ -183,7 +179,7 @@ fn kind_of(k: &SettingKind) -> (i32, i32, i32, i32) {
     }
 }
 
-fn build(generation: u64, from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
+fn build(from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
     let mut texts: Vec<CString> = Vec::new();
     let mut choices: Vec<Vec<*const c_char>> = Vec::new();
     // (a CString's buffer does not move when the Vec holding it grows: the pointer taken here stays valid)
@@ -241,7 +237,7 @@ fn build(generation: u64, from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
         });
         choices.push(choice_ptrs);
     }
-    Arc::new(Built { generation, from, rows, _texts: texts, _choices: choices })
+    Arc::new(Built { from, rows, _texts: texts, _choices: choices })
 }
 
 /// The list for the service's snapshot now, made again when the snapshot changed.
@@ -260,8 +256,7 @@ fn current_of(lists: &Mutex<Option<Lists>>, every: bool) -> Arc<Built> {
     {
         return Arc::clone(&l.current);
     }
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-    let new = build(generation, snap, every);
+    let new = build(snap, every);
     let before = g.take().map(|l| l.current);
     *g = Some(Lists { current: Arc::clone(&new), caps, _before: before });
     new
@@ -326,12 +321,6 @@ pub fn set(key: &str, v: i32) -> bool {
 #[must_use]
 pub fn get(key: &str) -> Option<i32> {
     row_of(&snapshot(), key).map(|r| int_of(&r.value))
-}
-
-/// The rows' generation: it moves on when the rows change (a value, a row shown or hidden). Any thread.
-#[unsafe(no_mangle)]
-pub extern "C" fn game_settings_generation() -> u64 {
-    current().generation
 }
 
 /// How many rows.
@@ -461,26 +450,6 @@ pub unsafe extern "C" fn game_settings_changed(out: *mut c_char, cap: usize) {
     unsafe { put_text(&text, out, cap) };
 }
 
-/// A row's hint for `value` (a choice's line of help under the row), into `out` (`""` for none).
-///
-/// # Safety
-///
-/// As `game_setting_text`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_setting_hint(key: *const c_char, value: c_int, out: *mut c_char, cap: usize) {
-    // SAFETY: the caller's contract.
-    let hint = unsafe { c_str(key) }
-        .and_then(|k| {
-            let snap = snapshot();
-            let r = row_of(&snap, k)?;
-            let SettingKind::Choice { hints, .. } = &r.kind else { return None };
-            usize::try_from(value).ok().and_then(|i| hints.get(i)).map(|h| (*h).to_owned())
-        })
-        .unwrap_or_default();
-    // SAFETY: the caller's contract.
-    unsafe { put_text(&hint, out, cap) };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,7 +567,7 @@ mod tests {
             SettingValue::Int(0),
         );
         r.native.choices_from = Some("outputSizes".into());
-        let b = build(1, Arc::new(vec![r]), false);
+        let b = build(Arc::new(vec![r]), false);
         fake_set(None, None);
         assert_eq!(b.rows[0].nchoices, 3);
         assert_eq!((b.rows[0].lo, b.rows[0].hi), (0, 2), "the range reaches the listed sizes");
@@ -625,7 +594,7 @@ mod tests {
                 SettingValue::Int(0),
             ),
         ]);
-        let b = build(1, rows, false);
+        let b = build(rows, false);
         assert_eq!(b.rows.len(), 2);
         assert_eq!(b.rows[1].nchoices, 2);
         // SAFETY: test: the built list owns what its pointers point at.

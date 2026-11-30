@@ -49,9 +49,9 @@ void hos_background_pause_point() {}   // (host/background_pause.c: Pause in bac
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 int hos_ini_option(const char*, int fallback) { return fallback; }
 bool per_frame = false;
-int rx_option(int id, int fallback) {
-    if (id == HOS_OPT_FPS_CAP) return opts.fps_cap;
-    if (id == 0) return !per_frame;
+int setting_value(const char* field, int fallback) {
+    if (!std::strcmp(field, "frame_rate_cap")) return opts.fps_cap;
+    if (!std::strcmp(field, "game_speed")) return !per_frame;
     return fallback;
 }
 const LsRendererStatus* rx_status() { return nullptr; }   // (no renderer status: dynamic resolution, SDR)

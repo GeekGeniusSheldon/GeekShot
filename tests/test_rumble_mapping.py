@@ -178,8 +178,8 @@ int main(void) {
 class RumbleMappingTests(unittest.TestCase):
     def test_the_poll_scales_both_motors_by_the_menu(self):
         poll = re.sub(r"\s+", " ", function(PAD, "static void pads_poll"))
-        # (#2434: the game's settings snapshot, by the row's field; its number until step f)
-        self.assertRegex(poll, r"\bHOS_SETTING\(\s*rumble_strength\s*,\s*9\s*,\s*100\s*\)")
+        # (#2434: the game's settings snapshot, by the row's field)
+        self.assertRegex(poll, r"\bHOS_SETTING\(\s*rumble_strength\s*,\s*100\s*\)")
         call = re.search(r"\brumble_strength\(([^;]*)\);", poll)
         self.assertIsNotNone(call, "the poll does not scale the rumble by the menu's strength")
         self.assertRegex(call.group(1), r"rumble_low\b.*rumble_high\b")   # (heavy first, light second)

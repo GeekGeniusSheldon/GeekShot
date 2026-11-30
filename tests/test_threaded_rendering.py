@@ -27,7 +27,7 @@ Checked:
    RX_VK_RECORDER, when set, are over their halves;
  - the source: the gate is the only one and on; the row is Auto by default and takes a restart; the menu resolves the row
    once, from usable_cores, asks the pools' mirrors where Auto picked the threads and logs describe's line; RX_VK_ASYNC is
-   read in one place; the host's present poll asks the renderer (HOS_OPT_RENDER_THREAD); the device policy and the facts
+   read in one place; the host's present poll asks the renderer (its status's render_thread); the device policy and the facts
    count cores; the row's help, the settings page, the developer docs and the switch table say the tiers, and nothing names
    the render thread's tier that was taken out;
  - the menu's threaded_choice, compiled from its source on stand-ins and run in made-up environments: Auto is off with the
@@ -575,8 +575,6 @@ def check_sources(s):
                    "menu_recorder_thread)")
 
     # (the host: the present poll asks the renderer, which answers async_on(), the render thread's half)
-    if "enum { HOS_OPT_RENDER_THREAD = 58 };" not in s["api"]:
-        bad.append("vk_api.h: HOS_OPT_RENDER_THREAD is not option 58")
     if "menu_render_thread() ? 1 : 0" not in block(s["menu"], "int menu_renderer_status(LsRendererStatus* out) {"):
         bad.append("vk_menu.cpp: the renderer's status no longer says whether the render thread runs (render_thread bit 0)")
     poll = block(s["native"], "int hos_site_present_event_poll(")

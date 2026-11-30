@@ -39,7 +39,10 @@ static int64_t clock_ns = 1000000000LL;
 static int64_t hos_now_ns(void) { return clock_ns; }
 static int32_t move_x, move_y;
 static int captured = 1, menu_invert, menu_invert_x;
-static int rx_option(int id, int otherwise) { return id == 8 ? menu_invert : id == 61 ? menu_invert_x : otherwise; }
+static int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "invert_mouse_vertical") ? menu_invert : !strcmp(field, "invert_mouse_horizontal") ? menu_invert_x
+         : otherwise;
+}
 static int hos_mouse_take(int32_t *dx, int32_t *dy) { *dx = move_x, *dy = move_y; move_x = move_y = 0; return captured; }
 static int pointer_held;   /* (host/pad_mods.c: a mod's pointer capture has the mouse) */
 static int hos_pointer_held(void) { return pointer_held; }

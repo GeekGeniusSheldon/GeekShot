@@ -240,7 +240,7 @@ pr::SendResult send_summary(const std::string& name) {
     fsys::remove(headers, ec), fsys::remove(answer, ec);
     // (the builder posts it, to the same address, read by itself from the stamp; -1 when no builder serves the game: left)
     int status = -1;
-    if (host && host->version >= 51 && host->builder_perf_send) {   // (both systems; the path as UTF-8, never the ANSI code page)
+    if (host && host->builder_perf_send) {   // (both systems; the path as UTF-8, never the ANSI code page)
         const auto u8 = path.u8string();
         status = host->builder_perf_send(std::string(u8.begin(), u8.end()).c_str());
     }

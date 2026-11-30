@@ -248,7 +248,6 @@
  "How large the text of dialogue, Navi and signs is drawn.": "對話、納維和告示牌文字的顯示大小。",
  "How large this menu, the FPS counter and the start-up screen are drawn.": "此選單、FPS計數器和啟動畫面的顯示尺寸。",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "手把揚聲器的音量。變更時手把會播放一聲短促的提示音。",
- "How loud the game plays. The game's own sound settings and Windows' volume still apply.": "遊戲的音量。遊戲本身的聲音設定與Windows音量仍然有效。",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "遊戲的音量。遊戲本身的聲音設定與系統音量仍然有效。",
  "How loud the headphones in the controller's jack play.": "插在手把上的耳機的音量。",
  "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "當幀產生設為固定時，每幀遊戲畫面總共顯示的幀數。使用 NVIDIA DLSS 幀產生時上限取決於此 GPU 上 NVIDIA 執行階段的支援：RTX 50 為 6x，RTX 40 為 2x。",

@@ -34,10 +34,9 @@ def main():
 #include <assert.h>
 #include <string.h>
 FUNCTION
-enum { HOS_OPT_AUDIO_OUTPUT = 57 };
 static int output_choice;
-static int rx_option(int id, int otherwise) {
-    assert(id == HOS_OPT_AUDIO_OUTPUT && otherwise == 0);
+static int setting_value(const char *field, int otherwise) {
+    assert(strcmp(field, "audio_output") == 0 && otherwise == 0);
     return output_choice;
 }
 HOS_SETTING_H
@@ -75,22 +74,17 @@ int main(void) {
 }
 """.replace("FUNCTION", function).replace("MIX_CALL", mix_call).replace("HOS_SETTING_H", HOS_SETTING_C)
     # (#2434: the game's settings snapshot, read at each frame: Mono and back with no restart)
-    mix = loop.index("audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, HOS_OPT_AUDIO_OUTPUT, 0) == 3)")
+    mix = loop.index("audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, 0) == 3)")
     layout = setting("audio_output")
     assert layout and layout.get("options") == ["Auto", "Stereo", "5.1", "Mono"] and layout.get("default", 0) == 0, layout
     assert "host" in layout.get("abi", []) and layout.get("presetExempt") is True, layout
     assert loop.index("audio_apply_gain(pcm") < mix < loop.index("output_frame(pcm)")
     assert "t.option = " not in read("gpu/vk/vk_replay.cpp")   # (#2434 f: the host reads the game's snapshot, not the renderer)
-    assert re.search(r"int audio_output\s*=\s*0;", read("gpu/vk/vk_menu.h"))
     # (the Speaker layout row: system/audio's, on the Audio tab, its channel layout taking a restart)
     assert layout.get("label") == "Speaker layout" and layout.get("restart") is True and layout["place"]["tab"] == "audio", layout
     assert "mono_audio" not in read("gpu/vk/vk_menu.h")
     assert '"Mono audio"' not in read("gpu/vk/vk_menu.cpp")
     assert "HOS_OPT_MONO_AUDIO" not in read("gpu/vk/vk_api.h")
-    # Main has assigned the fork's original id 46 to Button prompts.
-    ids = re.findall(r"(HOS_OPT_\w+)\s*=\s*(\d+)", read("gpu/vk/vk_api.h"))
-    mono_id = dict(ids)["HOS_OPT_AUDIO_OUTPUT"]
-    assert [name for name, value in ids if value == mono_id] == ["HOS_OPT_AUDIO_OUTPUT"]
     with tempfile.TemporaryDirectory() as directory:
         c = Path(directory) / "mono.c"
         c.write_text(fixture, encoding="utf-8")

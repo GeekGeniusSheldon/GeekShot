@@ -40,11 +40,11 @@ def main():
     pads = block(hid, "static int xinput_poll(")   # (it returns the count: the keyboard policy's Auto)
     check("hos_stick_range(" not in block(hid, "static void pads_read(") and pads.count("hos_stick_range(") == 1 and
           pads.index("hos_filter_stick(thumb[2], thumb[3], zone, v + 2)") <
-          pads.index("hos_stick_range(HOS_SETTING(stick_range, 77, 100), v)"),
+          pads.index("hos_stick_range(HOS_SETTING(stick_range, 100), v)"),
           "XInput must scale both sticks once with the menu's range, after the dead zone")
     poll = block(sdl, "static void pads_poll")
     check(poll.count("hos_stick_range(") == 1 and
-          poll.rindex("hos_filter_stick(") < poll.index("hos_stick_range(HOS_SETTING(stick_range, 77, 100), v)"),
+          poll.rindex("hos_filter_stick(") < poll.index("hos_stick_range(HOS_SETTING(stick_range, 100), v)"),
           "SDL must scale both sticks once with the menu's range, after the dead zone")
     # (#2434: the game owns the setting; system/controls declares it, the host reads the game's snapshot)
     decl = setting("stick_range")

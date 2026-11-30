@@ -78,49 +78,18 @@ struct Options {
                           // 16:9 and the monitor's is output_res's own (outputs_sync, save)
     int menu_shortcut = 2;   // 0 Insert or F1, 1 F1 only, 2 Insert, F1 or Esc (F1 always opens the menu). 2 by default, as a PC
                              // game's pause menu; an older file's 0, the default it then was, moves to 2 (options_version 5)
-    int compact_menu_key = 0; // 0 Right Shift, 1 Right Ctrl (key to switch to or open the compact menu)
-    int palette_key = 0;   // (longshot) the key that opens the mods' command palette in play: 0 none, 1..8 F2..F9 (palette_key_vk)
     int menu_theme = 0;   // (longshot) the overlays' look: 0 Modern dark, 1 Classic (the game's tan and gold; gpu/vk/vk_ui_theme.h set_theme)
     int menu_size = 2;   // (longshot) the overlays' size: 1 Small, 2 Medium, 3 Large (gpu/vk/vk_ui_theme.h unit; an older file's 0 Auto: Medium)
     int fullscreen = 0;   // borderless, at the monitor's size: F11 is the same setting
     int gpu_device = 0;   // graphics card index: 0 Auto, 1..N device 0..N-1 (gpu/vk/vk_main.cpp; RX_VK_DEVICE)
-    int pad_background = 0;   // the controllers count while another window has the focus (host/nn_hid.c; HOS_INPUT_BACKGROUND)
-    int mouse_native = 0; // the mouse turns the camera's own angles (host/mouse_native.c); 0: as the right stick; 2: off (never captured)
-    int sprint_toggle = 1; // the Controls page's Toggle for Sprint (toggle_sprint=, HOS_OPT_SPRINT_TOGGLE): 1, the default, a
+    int sprint_toggle = 1; // the Controls page's Toggle for Sprint (toggle_sprint=): 1, the default, a
                            // press turns it on and the next or Link's state off; 0: Sprint while its key or button is held
-    int mouse_sens = 100; // the mouse's sensitivity in percent: 0.1 degrees a count at 100 with native look (host/nn_hid.c)
-    int mouse_invert = 0; // the mouse's up and down swapped
-    int mouse_invert_x = 0; // the mouse's left and right swapped (HOS_OPT_MOUSE_INVERT_X, 61)
-    int transition_autosave = 1;
     int input_replay_sync = 1;   // Drift correction (menu/input_recording.cpp): 0 Off, 1 every update, 2 every second, 3 every 5 s
-    int camera_speed = 100;   // (longshot) the right stick's camera turn in percent of the game's, 50 to 400 (host/nn_vi.c, the hook sites camera.*Speed*: HOS_OPT_CAMERA_SPEED, 48)
-    int invert_cam_x = 0; // right-stick camera horizontal inversion: 0 normal, 1 inverted
-    int invert_cam_y = 0; // right-stick camera vertical inversion: 0 normal, 1 inverted
     int rumble = 100;     // Vibration strength: percent of what the game asks for, 25 to 200 (host/pad_sdl.c; rumble_strength=)
-    int vibration = 0;    // (longshot) Vibration: 0 Auto, 1 Basic (the motors), 2 Off (host/vibration.h)
-    int ds_hd_haptics = 1;   // (longshot) DualSense HD Haptics: its speaker and triggers too, 1 on (HOS_OPT_DS_HD_HAPTICS)
-    int stick_dead_zone = 0;  // circular stick cutoff: 0 XInput's 7849 (~24%), 1..5 5% to 30% (host/nn_hid.c)
-    int stick_range = 100;    // a pad's stick counts as fully tilted at this percent of its own range, 70 to 100 (100: as the
-                              // pad reports it; host/nn_hid.c hos_stick_range: HOS_OPT_STICK_RANGE, 77)
     int hold_toggle = 0;  // enabled Switch buttons (1 << HOS_SW_*); persisted as toggle_<button>, not one mask entry
     int pad_layout = 0;   // 0 Nintendo (default), 1 Xbox / PC, 2 Swap Face Buttons, 3 Switch 2 Pro (every button the pad's own), 4 Custom
     int pad_menu = 1;     // the controller's button that opens and closes the Insert menu: 0 none, 1 Home, 2 GL, 3 GR (the back buttons)
-    int gyro = 1;         // motion controls from a pad's gyroscope (host/pad_sdl.c, host/hos_motion.h); on by default
-    int gyro_sens_x = 100;   // the motion aim's horizontal sensitivity in percent
-    int gyro_sens_y = 100;   // the motion aim's vertical sensitivity in percent
-    int gyro_inv_x = 0;   // the motion aim's horizontal turned around
-    int gyro_inv_y = 0;   // the motion aim's vertical turned around
-    int gyro_deadzone = 1;   // the motion's deadzone: 0 tight, 1 standard (the console's default), 2 loose
-    // (longshot) the Controller speaker page: a DualSense's own speaker (host/pad_speaker.c; HOS_OPT_PAD_SPEAKER_*)
-    int pad_speaker_sync = 0;   // -100 to 150 ms: above 0 the controller waits (a later TV), below 0 the TV's copy of the Controller + TV sounds does
-    int pad_speaker_volume = 100;   // its volume in percent, 0 to 200: 100 is twice the mixer's level (a small speaker)
-    int pad_speaker_headphones = 2;   // headphones in its jack: 0 left out, 1 the controller's sounds there, 2 all sound there (the TV silent)
-    int pad_speaker_headphone_volume = 80;   // their volume in percent, 0 to 100 (the pad's own headphone volume)
     int prompts = 0;      // the button icons: 0 Auto (the controller), 1 Switch, 2 Xbox, 3 PS4, 4 PS5, 5 Steam Deck (host/prompts.c)
-    int robust = 0;       // bounds-checked buffer access: 0 Auto (on), 1 Off, 2 On (gpu/vk/vk_main.cpp; RX_VK_ROBUST)
-    int headset = 0;      // (longshot) Headset: 0 Off, 1 On, the game in an OpenXR headset; read at the start (vk_headset.cpp asked)
-    int present_queue = 0;   // (longshot) Present queue (Debug tab): 0 Off, 1 On, the presents on a compute family's queue of
-                             // their own (gpu/vk/vk_main.cpp create_device). Read once, at the start
     int game_queue_priority = 0;   // (longshot) Game queue priority (Debug tab): 0 Off, none asked; 1 Low, the replay's queue at
                                    // global priority low with NVIDIA's driver on Windows and a fixed frame generation multiplier
                                    // at the start (device_policy.h replay_queue_priority; RX_VK_QUEUE_PRIORITY over it). Read
@@ -140,11 +109,6 @@ struct Options {
                           // trims the textures' mips on a small card (vk_texture.cpp low_vram_texture_mips). Saved as memory_budget;
                           // 0: none, and Custom goes by Auto (this PC)'s tier (menu_memory_tier). No preset or row sets the
                           // VRAM budgets: one rule by the card (texture_budget.h, mirror_budget.h)
-    int audio_output = 0; // (longshot) the speakers the game mixes for: 0 Auto (the default output's), 1 Stereo, 2 5.1, 3 Mono; layout read at the start (host/nn_audio.c; HOS_AUDIO_CHANNELS)
-    int volume = 100;     // (longshot) the game's sound in percent, 0 to 100 (host/nn_audio.c: HOS_OPT_VOLUME, 27)
-    int mute_background = 0;   // (longshot) no sound while another window has the focus (host/nn_audio.c: HOS_OPT_MUTE_BACKGROUND, 28)
-    int pause_background = 0;  // (longshot) the game held while another window has the focus or it is minimised (system/gameplay's
-                               // pause_in_background; host/background_pause.c, HOS_OPT_PAUSE_BACKGROUND 170)
     int game_lang = 0;    // the game's language at the next start (vk_menu_i18n.h game_lang_code): the settings' game_language (menu/language.cpp)
     int menu_lang = 0;    // this menu's language: 0 Auto (the game's own), else the menu's languages[menu_lang - 1]
                           // (vk_menu_i18n.cpp). Saved as menu_language
@@ -207,12 +171,10 @@ int menu_control_state(char* out, size_t cap);
 /// hos_scene_rgba16f, the hook site render.sceneFormat; MkwVkHost.scene_rgba16f, version 73). The upscalers take it then
 bool scene_rgba16f();
 int menu_framegen_target();   // renderer's atomic snapshot of the Visual FPS target row
-bool resolution_auto();       // (the game's dynamic resolution: Resolution Auto)
 int resolution_scale();       // (the fixed path's scale in 1/10000: the Resolution row's, as a twelfth of the output)
-bool effective_resolution_auto();   // (runtime resolution Auto after host DRS, RX_VK_DRS=0 restores resolution_auto())
+bool effective_resolution_auto();   // (runtime resolution Auto after host DRS)
 int effective_resolution_scale();   // (runtime scale in 1/10000 after host DRS, RX_VK_DRS=0 restores resolution_scale())
-void menu_option_set(int id, int value);   // (from the game's side: 7 the mouse's sensitivity, the - and = keys)
-int menu_transition_autosave();
+void menu_option_set(int id, int value);   // (from the game's side: the host's HOS_OPT_* notices, vk_api.h)
 /// (version 71, #2434) The game's settings as it holds them: each row set as the snapshot says (one that takes a restart from
 /// at_start's), without a save. 1 taken; 0 a snapshot of another layout. Any thread
 int menu_settings_apply(const LsSettings* now, const LsSettings* at_start);
@@ -228,7 +190,7 @@ int menu_renderer_effects(const char* mod_id, LsEffectStatus* out, int cap);
 /// else, for Custom with none (Custom chosen on the preset row, or an options file from before memory_budget), Auto (this PC)'s
 /// tier for this PC; 0 before the card is known
 int menu_memory_tier();
-int menu_upscaler_family();   // (the vendor's upscaler that runs now, HOS_UPSCALER_*: HOS_OPT_UPSCALER)
+int menu_upscaler_family();   // (the vendor's upscaler that runs now, HOS_UPSCALER_*: LsRendererStatus.upscaler)
 int menu_vibration_status_option();   // (longshot) what plays the controller used last (HOS_OPT_VIBRATION_STATUS)
 void menu_note_frame(bool game_frame, int shown = 1);   // (the frame rates the FPS counter shows)
 /// The game's picture's size (the Output resolution, its crop) and the window's, at each present: the Window scaling filter

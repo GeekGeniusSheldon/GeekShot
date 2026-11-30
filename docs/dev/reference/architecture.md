@@ -52,8 +52,8 @@ about the game is in `game/` ([its README](../../../game/README.md)). The line b
   `gpu/` (bar the lift's runtime, `a64.h`).
 - [`game/game.h`](../../../game/game.h): what the game gives the host and the renderer. Its start (`game_init`), the
   frame's hooks, the input hooks, the control bridge's game commands, the Mods and Cheats pages, the performance
-  summary, the files mods replace, the game's settings for the Insert menu and its post-process passes. With [`game/options.h`](../../../game/options.h), the game's option ids, it is
-  all `host/` and `gpu/` include of `game/`. Its names are generic (`game_*`): no file of `host/` or `gpu/` names an
+  summary, the files mods replace, the game's settings for the Insert menu and its post-process passes. It is all
+  `host/` and `gpu/` include of `game/`. Its names are generic (`game_*`): no file of `host/` or `gpu/` names an
   `game_` symbol.
 
 `tests/test_game_boundary.py` checks both sides. Each hook is a plain C function; a table of function pointers is used
@@ -711,7 +711,7 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
    bytes count in the texture cache's (`total_bytes`), and the ones no texture uses are kept up to `kPackKeep` (512 MB), then
    let go oldest first, once the GPU is done with them. The pack image's layout change, copy and blits go on the upload
    command buffer, submitted before the recording that samples it.
-6. **No pack, nothing runs.** `pack_on()` asks the game side once (`MkwVkHost` version 54: `host->version >= 54` and the three
+6. **No pack, nothing runs.** `pack_on()` asks the game side once (`MkwVkHost`'s three texture-pack
    members set, then `game_texture_replacement(0, ...)`); with no replacement nothing is hashed beyond what the ASTC reuse
    does and no thread is made. `RX_VK_TEX_PACKS=0` draws the game's own textures with packs on, for an A/B.
 7. **Unverified (S5): the uploaded storage is the BRTI's data byte for byte**, including the padding of its levels. The check
@@ -945,78 +945,31 @@ reads it at the game side's start (`content::textures::recipe` checks it), befor
 
 ## The Insert menu
 
-Every renderer row of the Insert (F1) menu belongs to a feature module: one feature's rows in a file of `gpu/vk/menu/`,
-with the code that is theirs (state, texts, hints, actions), placed by the module itself. A row that changes the game,
-not the picture, is the game's: see [the game's rows](#the-games-rows). `gpu/vk/menu_model.h` is the model (no
-drawing or Vulkan in it), `gpu/vk/menu_module.h` what a module includes, and `vk_menu.cpp` declares what the model builds
-to the menu system mod, which draws it ([settings declarations](settings-declarations.md)). The
-build compiles every `gpu/vk/menu/*.cpp`, so a new feature is a new file. A section and its rows (`gpu/vk/menu/hdr.cpp`):
+The game owns every setting of the Insert (F1) menu. Each is a `[[settings]]` table of a system mod's `mod.toml`: the
+area mods (`game/mods/graphics`, `audio`, `controls`, `gameplay`, `interface`, `developer`) for what the renderer and
+the host act on, and the feature's own mod for a row that changes the game (Field of view, Sprint, the HUD's layout,
+the cheats...). The menu system mod (`game/mods/menu`, TypeScript) draws them on the mods' UI: `src/layout.ts` keeps the tabs, pages, headings and links,
+and each setting goes where its declaration's `place` says (`view.ts` `laidOut`). The renderer hosts that tree as the menu's body and gives it the keys (`menu_host_ask`,
+`vk_ui.cpp` `ui_tick`; [settings declarations](settings-declarations.md#hosting-the-menus-frame)).
 
-```cpp
-MENU_MODULE(hdr) {
-    menu::tab("graphics")
-        .heading("hdr", "HDR", menu::after("screen"))
-        .row({.key = "hdr", .label = "HDR", .help = "...", .value = &opts.hdr, .lo = 0, .hi = 2, .preset_exempt = true,
-              .text = [](int v) { return std::string(tx_hdr(v)); }, .hint = hdr_sdr_hint});
-}
-```
-
-- **Its key is its line** in `longshot_options.ini` and its name over the control bridge. Every saved key is in FROZEN in
-  `tests/test_menu_ini_keys.py`: a new row's key goes there, and a row renamed or moved keeps its key, or players lose
-  that setting.
-- **Its texts are the translations' keys**: a row moved keeps its label, help and choices to the character.
-- **Where it goes**: `after(key)` / `before(key)` beside a row, `first()`, `last()`, `order(n)`, `at(n)` within its
-  section; a section (`heading(id, label, place)`) is placed among its tab's the same way. The tabs are `graphics`,
-  `audio`, `gameplay`, `controls`, `nfc`, `mods`, `debug` and the pages `motion`, `fps_details`, `recordings`, `controls_page`. The
-  order is worked out once, whatever order the modules register in.
-- **Kinds**: Choice, Toggle, Slider, headings, Action (a button: `on_activate`, `verb`, `confirm`) and Page (`opens`).
-- **Hooks** instead of checks by label elsewhere: `shown`, `locked`, `text`, `hint`, `step_fn`, `on_change`,
-  `on_activate`, `restart_value`, `restart_name` (what the restart line and question call its restart, when not its
-  label), `stops_at_ends`, `restart`, `preset_exempt`.
-- **What needs the renderer is fenced**: such code goes under `#ifndef MENU_LAYOUT_ONLY` and its hooks are
-  `MENU_HOOK(...)`. What a module asks of the renderer is declared in `menu_module.h`'s "what modules ask the renderer"
-  section. `tests/test_menu_hooks.py` builds the upscaler and Quality preset modules without `MENU_LAYOUT_ONLY`, over
-  stand-ins for those calls (`tests/menu_hooks/`), and checks their help, locks, appliers and preset engine by behaviour.
-- **Room for 256** module rows and headings (`kModuleRowsMax`, `tests/test_menu_module_slots.py`).
-
-### The game's rows
-
-A row is the game's when it changes the game, not the picture: Field of view, Text speed and size, Skip title screen,
-Skip opening, Sprint, Walk mode and speed, Ultrawide menus, the HUD's layout and placement, the CRT
-filter, Colour vision, Shadow resolution, Damage taken and the Debug tools' cheat rows. Each is a setting of the system
-mod that owns the feature (`game/mods/<name>`, a `SettingDecl` with the row's key: [game/DESIGN.md](../../../game/DESIGN.md),
-"Settings"), whose `section` says where it goes: its tab, section, `after` or `before` a key, and its `order`
-(the menu mod's test holds every row where it is: `PLACED` in `game/mods/menu/test/menu.test.ts`). The game side keeps the value and writes the line of `longshot_options.ini`. A slider's
-value reads in the setting's `Format`: its unit (`"%"`), and the default's own text where it has one (Field of view's
-`"100% (original)"`), which `game_setting_text` gives the menu. Discord's old `discord_status` is no row and is not read:
-the mod is switched in the Mods tab.
-
-The renderer's module reaches the game side only through `MkwVkHost` (version 49: `game_setting_count`, `_row`, `_get`,
-`_set`, `_text`, `_hint` over [`game/game.h`](../../../game/game.h)'s `GameSettingRow`). One generic module,
-`gpu/vk/menu/game_rows.cpp`, adds every game setting to the menu in place, as any module adds its own: an unsaved row
-(the game side writes its line) that reads the game's value before it is drawn (`sync`) and sets it as the player does
-(`on_change`). The renderer only draws them. The bug report lists a game setting away from its default as any row
-(`menu_game_row_values`: the game side's value now and its default, version 53's `GameSettingRow.default_value`). Its own
-reactions to a game setting stay its own: Sprint's controls laid out when the Sprint setting changes
-(`apply_sprint_layout`). The Debug tools (the cheats mod's rows: Mark position, Teleport, the inventory...) and Damage
-taken are game rows like the others. Every row, the Controls page's grid too, is declared to the menu system mod
-(`system/menu`) as a generic row ([settings declarations](settings-declarations.md)), which draws them all. The menu's options file hands the game side every line
-it reads and writes back the game's own lines (`game_options_*`). What the game decides about the picture comes as
-post-process passes (`game_post_passes`): the CRT filter and Colour vision are the CRT and colour-vision system mods'
-output effects ([screen effects](#screen-effects)); the menu's own palette follows the colour-vision mod's setting
-(`menu_colour_vision_mode`) while its effect runs.
-
-### The core's rows and the checks
-
-`vk_menu.cpp`'s own table keeps only the core's three section headings (`resolution`, `screen`, `developer`) and the
-rows declared with kinds of their own (Custom output size's text field, the Controls row's bindings grid: `Custom` items
-in the model, `bespoke_row`). The renderer draws no row: the menu hosts the menu system mod's (`system/menu`) tree as its
-body, the Mods tab mod's in its Mods tab, and UI gives it the keys (`menu_host_draw`, `vk_ui.cpp` `ui_tick`;
-[settings declarations](settings-declarations.md#hosting-the-menus-frame)). Checks:
-`tests/test_menu_modules.py` builds every module (no game) and fails on a missing anchor, a cycle or a doubled key; a
-check that reads rows uses `tests/menu_model_fixture.py` (`menu_text()`, `built_menu()`; the game's settings are not
-built there, no game side), `tests/test_menu_ini_keys.py` holds the system mods' saved keys, and the menu mod's test (`game/mods/menu/test/menu.test.ts`) compares its layout with the settings table in
-[graphics and controls](../../user/graphics-and-controls.md).
+- **A setting's key is its line** in the options file and its name over the control bridge. Every saved key is in
+  FROZEN in `tests/test_menu_ini_keys.py`: a new setting's key goes there, and a setting renamed or moved keeps its key,
+  or players lose that value. The menu mod's test holds every row where it is (`PLACED` in
+  `game/mods/menu/test/menu.test.ts`).
+- **Its texts are the translations' keys**: a setting moved keeps its label, help and choices to the character.
+- **The game hands its values over as a typed snapshot** (`LsSettings`, [`game/settings_abi.h`](../../../game/settings_abi.h),
+  generated from the declarations). The host reads a field per use (`HOS_SETTING(field, otherwise)`,
+  `host/game_settings.h`). The renderer takes them in `menu_settings_apply` (`MkwVkRenderer.settings_apply`): each
+  feature's file of `gpu/vk/menu/` registers an applier for the fields it acts on (`MENU_SETTINGS`,
+  `gpu/vk/menu/settings_apply.h`), which keeps them in `opts` (`vk_menu.h` `Options`) and runs the feature's effect when one
+  moved. A field the renderer never reads has no applier and no place in `Options`.
+- **What only the renderer knows goes back** as its capabilities (`LsCapabilities`: the devices, the upscalers that run,
+  each setting it locks and why, `MENU_LOCK`) and its status (`LsRendererStatus`, [`game/settings_caps.h`](../../../game/settings_caps.h)).
+  A button of the renderer's (Test vibration, Restart...) is pressed by its key (`MENU_PRESS`).
+- What a feature's file asks of the rest of the renderer is declared in `gpu/vk/menu_module.h`'s "what modules ask the
+  renderer" section. The build compiles every `gpu/vk/menu/*.cpp`.
+- What the game decides about the picture comes as post-process passes (`game_post_passes`): the CRT filter and Colour
+  vision are the CRT and colour-vision system mods' output effects ([screen effects](#screen-effects)).
 
 ## Tools
 

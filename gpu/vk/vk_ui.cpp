@@ -51,9 +51,9 @@ using paint::Col;
 using paint::Vec2;
 using paint::Vec4;
 
-bool usable() { return host && host->version >= 64 && host->ui_present; }
+bool usable() { return host && host->ui_present; }
 /// The host's input method and clipboard (version 66): the composition, the caret's place, a copy
-bool ime_usable() { return host && host->version >= 66 && host->text_compose && host->text_area && host->clipboard_put; }
+bool ime_usable() { return host && host->text_compose && host->text_area && host->clipboard_put; }
 
 // ---- the frame of this present, and what the UI asked ----
 

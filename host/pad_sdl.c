@@ -240,12 +240,12 @@ static int hd_poll(int i, const uint8_t side[3][4], long long now) {
     return 1;
 }
 
-/* (motion) the sensors on while Motion controls is on (HOS_OPT_GYRO, on without the menu), off otherwise; the pad with
+/* (motion) the sensors on while Motion controls is on (motion_controls, on without the game's settings), off otherwise; the pad with
    them that was used last read into the filter. count: the pads open */
 static void motion_poll(int64_t now, int count) {
     static int debug = -1;   /* (HOS_MOTION_DEBUG, read once) */
     if (debug < 0) debug = env_on("HOS_MOTION_DEBUG");
-    const int want = HOS_SETTING(motion_controls, HOS_OPT_GYRO, 1) != 0;
+    const int want = HOS_SETTING(motion_controls, 1) != 0;
     int pick = -1, any = 0;
     for (int i = 0; i < MAX_PADS; i++) {
         if (!pads[i].gc || !pads[i].motion) continue;
@@ -345,13 +345,13 @@ static void motion_poll(int64_t now, int count) {
     motion_ns = now;
     {   /* (the Motion deadzone row: the console's tight, standard and loose zero-drift thresholds, turns a second) */
         static const float zone[3] = {HOS_MOTION_THRESHOLD_TIGHT, HOS_MOTION_THRESHOLD, HOS_MOTION_THRESHOLD_LOOSE};
-        const int z = HOS_SETTING(motion_deadzone, HOS_OPT_GYRO_DEADZONE, 1);
+        const int z = HOS_SETTING(motion_deadzone, 1);
         motion.threshold = zone[z < 0 ? 0 : z > 2 ? 2 : z];
     }
     const float *ma = deck_read ? deck_a : a, *mg = deck_read ? deck_g : g;
-    if (!hos_motion_update(&motion, ma, mg, (float)(dt_ns / 1e9), HOS_SETTING(motion_sensitivity_x, HOS_OPT_GYRO_SENS_X, 100) / 100.0f,
-                           HOS_SETTING(motion_sensitivity_y, HOS_OPT_GYRO_SENS_Y, 100) / 100.0f, HOS_SETTING(invert_motion_x, HOS_OPT_GYRO_INV_X, 0),
-                           HOS_SETTING(invert_motion_y, HOS_OPT_GYRO_INV_Y, 0)) && !fresh)
+    if (!hos_motion_update(&motion, ma, mg, (float)(dt_ns / 1e9), HOS_SETTING(motion_sensitivity_x, 100) / 100.0f,
+                           HOS_SETTING(motion_sensitivity_y, 100) / 100.0f, HOS_SETTING(invert_motion_x, 0),
+                           HOS_SETTING(invert_motion_y, 0)) && !fresh)
         return;
     if (!motion_warned && motion.learned_t <= 0 && now - motion_start_ns > 30000000000LL) {
         motion_warned = 1;   /* (a pad noisier than the stillness test allows: its drift is never taken off) */
@@ -388,7 +388,7 @@ static void motion_poll(int64_t now, int count) {
 /* (longshot) a motion-only pad's own presses (host/steam_pads.h): they are not the game's input, but they still mark it
    the pad used last, which motion_poll reads motion from */
 static void motion_only_used(int i, int64_t now) {
-    const int z = HOS_SETTING(stick_dead_zone, 11, 0);   /* (the menu's Stick dead zone) */
+    const int z = HOS_SETTING(stick_dead_zone, 0);   /* (the menu's Stick dead zone) */
     uint64_t sig = 0;
     for (int k = BTN_A; k <= BTN_RIGHT; k++)
         if (hos_sdl_pad_button(pads[i].gc, k)) sig |= 1ULL << k;
@@ -687,8 +687,8 @@ static void pads_poll(void) {
         int count = 0;
         /* (longshot) the Controls page's Vibration (Auto, Basic, Off) and Vibration strength (percent of the game's, every
            backend's: host/vibration.h). An options file's Rumble strength of 0 is Off */
-        int strength = HOS_SETTING(rumble_strength, 9, 100);
-        int mode = HOS_SETTING(vibration, HOS_OPT_VIBRATION, VIB_MODE_AUTO);
+        int strength = HOS_SETTING(rumble_strength, 100);
+        int mode = HOS_SETTING(vibration, VIB_MODE_AUTO);
         if (mode < VIB_MODE_AUTO || mode > VIB_MODE_OFF) mode = VIB_MODE_AUTO;
         if (strength <= 0) mode = VIB_MODE_OFF, strength = 100;
         uint16_t motors[2];
@@ -696,7 +696,7 @@ static void pads_poll(void) {
         const int testing = now < __atomic_load_n(&rumble_test_until, __ATOMIC_RELAXED);
         /* (RenHDrum's backends: the test, a side gone quiet, the strength, and the Controls page's DualSense HD Haptics) */
         rh_tick(now, testing, strength, strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,
-                HOS_SETTING(dualsense_hd_haptics, HOS_OPT_DS_HD_HAPTICS, 1) != 0);
+                HOS_SETTING(dualsense_hd_haptics, 1) != 0);
         /* (a mod's rumble, while it lasts and no test plays: both motors at its level, over the game's) */
         const uint64_t mod_word = __atomic_load_n(&rumble_mod, __ATOMIC_RELAXED);
         const int modding = !testing && mod_word && now / 1000000LL < (int64_t)(mod_word >> 16);
@@ -766,9 +766,9 @@ static void pads_poll(void) {
                 pull[t] = trigger_pull(i, t, hos_sdl_pad_axis(gc, AX_LT + t), now);
                 if (pull[t] > 8000) b |= 1ULL << (t ? HOS_PAD_RTRIGGER : HOS_PAD_LTRIGGER);
             }
-            const int inv_x = HOS_SETTING(invert_camera_x, 16, 0);
-            const int inv_y = HOS_SETTING(invert_camera_y, 17, 0);
-            const int z = HOS_SETTING(stick_dead_zone, 11, 0);   /* (the menu's Stick dead zone) */
+            const int inv_x = HOS_SETTING(invert_camera_x, 0);
+            const int inv_y = HOS_SETTING(invert_camera_y, 0);
+            const int z = HOS_SETTING(stick_dead_zone, 0);   /* (the menu's Stick dead zone) */
             int32_t v[4];
             hos_filter_stick(hos_sdl_pad_axis(gc, AX_LX), hos_sdl_pad_axis(gc, AX_LY), z, v);
             hos_filter_stick(hos_sdl_pad_axis(gc, AX_RX), hos_sdl_pad_axis(gc, AX_RY), z, v + 2);
@@ -793,7 +793,7 @@ static void pads_poll(void) {
                the dead zone. Values are already clamped and the circle keeps them, so this changes nothing otherwise. */
             hos_filter_stick((int16_t)v[0], (int16_t)v[1], z, v);
             hos_filter_stick((int16_t)v[2], (int16_t)v[3], z, v + 2);
-            hos_stick_range(HOS_SETTING(stick_range, 77, 100), v);   /* (the menu's Stick range: once, after the dead zone) */
+            hos_stick_range(HOS_SETTING(stick_range, 100), v);   /* (the menu's Stick range: once, after the dead zone) */
             /* Camera inversion changes output, not whether the physical stick crossed its rest position. Otherwise
                toggling the setting admits a held phantom axis, which stays admitted after the setting is restored. */
             if (inv_x) v[2] = -v[2];

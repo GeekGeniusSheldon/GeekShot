@@ -18,7 +18,7 @@
    HOS_AUDIO_CHANNELS=2 or 6: stereo or 5.1 whatever the default output has and the Insert menu's Audio output say
    (see au_speakers). */
 #include "hos.h"
-#include "../gpu/vk/vk_api.h"   /* (the Audio tab's options: HOS_OPT_VOLUME, HOS_OPT_MUTE_BACKGROUND) */
+#include "../gpu/vk/vk_api.h"
 #include "background_pause.h"   /* (Pause in background: the mixer holds with the game) */
 #include <math.h>
 #include <stdio.h>
@@ -1525,7 +1525,7 @@ static int64_t audio_mix_deadline(int64_t now, int64_t next, int64_t period) {
     return next;
 }
 
-/* ---- the player's volume (the Insert menu's Audio tab, gpu/vk/menu/volume.cpp) --------------------------------- */
+/* ---- the player's volume (system/audio's volume and mute_in_background, from the game's snapshot) --------------- */
 /* The frame's samples (frames x channels, interleaved) scaled from `from`, the gain the last frame ended at, to `want`,
    step by step over the frame, so a change does not click. The gains are 0 to 1: nothing clips. Returns the gain the
    frame ended at. tests/test_audio_volume.py */
@@ -1575,11 +1575,11 @@ static float audio_volume_curve(int percent) {
 /* The gain the menu asks for: Volume and Mute in background. With no menu (no renderer) the game plays at full
    volume. */
 static float audio_player_gain(void) {
-    int volume = HOS_SETTING(volume, HOS_OPT_VOLUME, 100);
+    int volume = HOS_SETTING(volume, 100);
     if (volume < 0) volume = 0;
     if (volume > 100) volume = 100;
     /* (Pause in background, system/gameplay: the sound off behind other windows while it is on, whatever Mute in background says) */
-    if (volume && (HOS_SETTING(mute_in_background, HOS_OPT_MUTE_BACKGROUND, 0) || HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0)) &&
+    if (volume && (HOS_SETTING(mute_in_background, 0) || HOS_SETTING(pause_in_background, 0)) &&
         !audio_window_in_front()) volume = 0;
     return audio_volume_curve(volume);
 }
@@ -1637,7 +1637,7 @@ static DWORD WINAPI renderer_main(void *p) {
             audio_apply_gain_mono(speaker_frame, FRAME, gain_from, gain_want);
             hos_pad_speaker_write(speaker_frame, FRAME);
         }
-        audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, HOS_OPT_AUDIO_OUTPUT, 0) == 3);
+        audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, 0) == 3);
         if (hos_pad_speaker_headphones_all()) {   /* (headphones in the pad's jack take all the sound, as on the console: the TV is silent) */
             hos_pad_speaker_write_stereo(pcm, FRAME, out_channels);
             memset(pcm, 0, sizeof(int16_t) * FRAME * (size_t)out_channels);

@@ -2,22 +2,19 @@
 // presets bound through the host, host/nn_hid.c hos_bind, and read back: Custom when one could not be had whole, or when a
 // button was bound by hand on the grid) and Button prompts, the button icons the game shows (host/prompts.c). The grid, the
 // Controls row that opens the page and the options file's pad_/key_ lines are vk_menu.cpp's (gpu/vk/menu/bindings.h: what
-// it uses of this). The parts that ask the host are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK).
+// it uses of this).
 #include "menu_module.h"
 
 #include "menu/bindings.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "vk_internal.h"   // (host: the bindings, hos_bind)
 #include "menu/settings_apply.h"
-#endif
 
 #include <algorithm>
 #include <string>
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 static_assert(HOS_PROMPT_N == 6, "the Button prompts row's top (its .hi below) is HOS_PROMPT_N, vk_api.h");
 bool can_bind() { return host && host->binding && host->bind && host->pad_raw; }
 // (the Switch's buttons on a Switch pad's own: host/nn_hid.c pad_default, in HOS_SW_*'s order)
@@ -75,24 +72,19 @@ int detect_pad_layout() {
     if (a == HOS_PAD_SOUTH && b == HOS_PAD_EAST && x == HOS_PAD_NORTH && y == HOS_PAD_WEST) return 2;
     return 4;
 }
-#endif
 
 namespace {
-#ifndef MENU_LAYOUT_ONLY
 /// (the preset chosen: bound, then read back, Custom when it could not be had whole)
 void pad_layout_chosen(int v) {
     apply_pad_layout(v);
     opts.pad_layout = detect_pad_layout();
 }
-#endif
 } // namespace
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the Layout preset from the game's snapshot: bound, then read back, Custom when it could not be had whole)
 MENU_SETTINGS(bindings, "layout_preset") {
     if (take_setting(opts.pad_layout, now.layout_preset, 0, 4)) pad_layout_chosen(opts.pad_layout);
 }
-#endif
 
 } // namespace mkwvk

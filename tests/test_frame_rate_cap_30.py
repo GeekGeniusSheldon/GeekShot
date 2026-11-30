@@ -27,15 +27,12 @@ def main():
     selection = vi[vi.index("enum { FPS_UNCAPPED"):]
     selection = selection[:selection.index(block(vi, "static int fps_max(void) {")) + len(block(vi, "static int fps_max(void) {"))]
     interval = block(vi, "int hos_vi_native_interval(")
-    api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
-    cap_enum = block(api, "enum { HOS_OPT_FPS_CAP") + ";"
     fixture = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 typedef void Ctx;
-CAP_ENUM
 static int chosen, env_reads, movie_reads, ini_reads, per_frame = 1;
 static int64_t now = 1000000000LL;
 int64_t hos_now_ns(void) { return now; }
@@ -49,7 +46,9 @@ static char *fake_getenv(const char *name) {
 #include "ENV_ON_H"   /* (env_on_or, the switches' rule, reading through the fake) */
 #define hos_log(...) ((void)0)
 int hos_ini_option(const char *key, int other) { ++ini_reads; return !strcmp(key,"frame_rate_cap") ? chosen : other; }
-int rx_option(int id, int other) { return id == HOS_OPT_FPS_CAP ? chosen : id == 0 ? !per_frame : other; }
+int setting_value(const char *field, int other) {
+    return !strcmp(field, "frame_rate_cap") ? chosen : !strcmp(field, "game_speed") ? !per_frame : other;
+}
 HOS_SETTING_H
 static int64_t movie_seen;   /* (game/game.h game_movie_seen_ns: a movie player's last update, the game side's) */
 int64_t game_movie_seen_ns(void) { return movie_seen; }
@@ -89,7 +88,7 @@ int main(int argc, char **argv) {
     }
     assert(env_reads == 1 && ini_reads == 1 && movie_reads == 1);
 }
-'''.replace("ENV_ON_H", (ROOT / "gpu/vk/compat/longshot_env.h").as_posix()).replace("CAP_ENUM", cap_enum).replace("SELECTION", selection).replace("INTERVAL", interval).replace("HOS_SETTING_H", HOS_SETTING_C)
+'''.replace("ENV_ON_H", (ROOT / "gpu/vk/compat/longshot_env.h").as_posix()).replace("SELECTION", selection).replace("INTERVAL", interval).replace("HOS_SETTING_H", HOS_SETTING_C)
     with tempfile.TemporaryDirectory(prefix="cap-30-") as tmp:
         source = Path(tmp) / "fixture.c"
         exe = Path(tmp) / "fixture.exe"

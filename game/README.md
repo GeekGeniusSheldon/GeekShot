@@ -12,7 +12,7 @@ The line is two headers, one each way. `tests/test_game_boundary.py` checks it.
 | Header | What it is | Who includes it |
 |---|---|---|
 | [`host/game_host.h`](../host/game_host.h) | What the host gives the game: guest memory and `Ctx`, calling guest code (`game_call`), the RomFS and the file readers, logging, the settings (`game_settings()`, `rx_status`), input, the frame's clock, the input recordings, the button prompts, the mods' network engine (`hos_net_*`), the run's switches and quit | `game/` only (with the lift's runtime, `a64.h`) |
-| [`game/game.h`](game.h) | What the game gives the host and the renderer: its start (`game_init`), the frame's hooks, input hooks, the control bridge's game commands, the Mods and Cheats pages, the performance summary, the files mods replace, the game's rows of the Insert menu, the system mods' IPC endpoints the network engine opens (`game_system_ipc`) | `host/` and `gpu/` (with [`game/options.h`](options.h), the game's option ids) |
+| [`game/game.h`](game.h) | What the game gives the host and the renderer: its start (`game_init`), the frame's hooks, input hooks, the control bridge's game commands, the Mods and Cheats pages, the performance summary, the files mods replace, the game's rows of the Insert menu, the system mods' IPC endpoints the network engine opens (`game_system_ipc`) | `host/` and `gpu/` |
 
 A file of `host/` or `gpu/` names no `game_` or `hos_game_` symbol: the game's hooks go by `game.h`'s generic names.
 
@@ -26,11 +26,10 @@ A file of `host/` or `gpu/` names no `game_` or `hos_game_` symbol: the game's h
 - **The game side, in Rust** (`crates/`, `mods/`): the game's services, the core fixes, the system mods, the mod API and
   the game's settings; the table below says where each is.
 - **No C of the game's own:** the Insert menu's Mods tab is the mods-tab system mod's, over the loader's rows (`crates/api`'s
-  `loader`: the profile's `mods/` and `profile.json`, the ExeFS patches' state) through `longshot/mods-host`. The game's rows of the Insert menu are the system mods' settings, which the renderer draws
-  from `game_setting_*` (`gpu/vk/menu/game_rows.cpp`). What the mods serve is the Rust's (`content::layers`, published
+  `loader`: the profile's `mods/` and `profile.json`, the ExeFS patches' state) through `longshot/mods-host`. The Insert menu's rows are the system mods' settings, which the
+  menu system mod draws (`game/mods/menu`). What the mods serve is the Rust's (`content::layers`, published
   by the loader at `game_init`).
-- **The headers:** `game.h` (what the game gives the host and the renderer), `options.h` (the game's option ids the
-  renderer still keeps), `phases.h` (the frame phases' C names).
+- **The headers:** `game.h` (what the game gives the host and the renderer), `phases.h` (the frame phases' C names).
 
 ## What does not belong here
 

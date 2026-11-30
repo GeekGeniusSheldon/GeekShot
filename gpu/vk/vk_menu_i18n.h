@@ -13,8 +13,6 @@ namespace mkwvk::i18n {
 int lang_now();
 /// Its code ("pt-BR", "ja", "en")
 const char* lang_code();
-/// The plural form a count takes in it: 0 one, 1 more than one, 2 many (Russian and Polish only: 5 and up, 11 to 14, ...)
-int plural(int n);
 /// The Menu language row's choices: 0 Auto, then each of the menu's languages by its own name
 int lang_count();
 const char* lang_name(int index);

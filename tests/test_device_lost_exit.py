@@ -15,7 +15,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
+from vk_host_members import host_table  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -85,8 +89,7 @@ def main():
     if "host->log_flush()" not in fatal or fatal.index("host->log_flush()") > fatal.index("std::_Exit("):
         raise SystemExit("FAIL: replay_fatal ends the process without writing out the host's queued log")
     backend = (ROOT / "host" / "rx_backend.c").read_text(encoding="utf-8")
-    # (in MkwVkHost's order, right after gyro_status; later fields may follow it)
-    if not re.search(r"hos_sdl_gyro_status,\s*hos_log_flush,", backend):
+    if host_table(backend).get("log_flush") != "hos_log_flush":
         raise SystemExit("FAIL: host/rx_backend.c does not give the back end hos_log_flush (MkwVkHost.log_flush)")
     with tempfile.TemporaryDirectory(prefix="device-lost-") as tmp:
         src, exe = Path(tmp) / "fixture.cpp", Path(tmp) / "fixture.exe"

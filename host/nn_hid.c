@@ -53,7 +53,7 @@ _Static_assert(sizeof(HosMotionState) == sizeof(((MovieMotion *)0)->v), "a motio
 /* Controller in background (system/controls), off while Pause in background (system/gameplay) is on: a held game is not
    played from behind (host/background_pause.c) */
 #define PADS_IN_BACKGROUND_SETTING \
-    (HOS_SETTING(controller_in_background, 4, 0) && !HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0))
+    (HOS_SETTING(controller_in_background, 0) && !HOS_SETTING(pause_in_background, 0))
 
 enum { B_A = 0, B_B, B_X, B_Y, B_LS, B_RS, B_L, B_R, B_ZL, B_ZR, B_PLUS, B_MINUS, B_LEFT, B_UP, B_RIGHT, B_DOWN };
 /* (a script's or the control bridge's SPRINT, host/control.c: Sprint's key held, for test runs; npad_states takes it out
@@ -69,7 +69,7 @@ static XInputGetStateFn xinput_get;
 static int64_t sampling;
 
 static volatile LONG pad_count_now;   /* (the controllers connected at the last read: pads_read) */
-/* (hookshot) Whether the keyboard's bindings count: the Insert menu's Keyboard row (HOS_OPT_KEYBOARD), 1 On (the
+/* (hookshot) Whether the keyboard's bindings count: the Controls' Keyboard setting (keyboard), 1 On (the
    default), 0 Auto (they count only while no controller is connected), 2 Off. Steam Input's Desktop layout sends a pad's
    stick and buttons to the window in front as key presses (the left stick the arrow keys, A Enter, View Tab, Menu Esc),
    and those reached the game's camera and Plus when they were read as the keyboard's: walking moved the camera, and View
@@ -80,7 +80,7 @@ static volatile LONG keyboard_dropped_noted;   /* (Auto's note said once a run) 
 
 static int keyboard_counts(int vk) {
     if (vk >= 0x01 && vk <= 0x06 && vk != 0x03) return 1;   /* (VK_LBUTTON to VK_XBUTTON2 but VK_CANCEL: the mouse's buttons) */
-    const int mode = HOS_SETTING(keyboard, HOS_OPT_KEYBOARD, 1);   /* (On before the game's snapshot: the row's default) */
+    const int mode = HOS_SETTING(keyboard, 1);   /* (On before the game's snapshot: the row's default) */
     const int no_pad = __atomic_load_n(&pad_count_now, __ATOMIC_ACQUIRE) == 0;   /* (pads_read stores it atomically) */
     /* (no controller and the menu open: the keyboard drives the menu whatever the row says, or Off would leave a player
        without a mouse unable to set it back to On. Gameplay's key() refuses the keyboard while the menu is open, so this
@@ -91,7 +91,7 @@ static int keyboard_counts(int vk) {
 /* (the row is dropping the keyboard's keys: say so once a run, where a press arrives, so a bug report shows why the
    keyboard stopped working. Off is the player's own choice and says nothing) */
 void hos_keyboard_note_dropped(void) {
-    if (HOS_SETTING(keyboard, HOS_OPT_KEYBOARD, 1) != 0) return;
+    if (HOS_SETTING(keyboard, 1) != 0) return;
     if (InterlockedExchange(&keyboard_dropped_noted, 1) != 0) return;
     hos_log("hid: Controls > Keyboard is Auto and a controller is connected: the keyboard's keys are ignored, Steam's "
             "Desktop layout's too. Set Controls > Keyboard to On to use a keyboard beside a controller");
@@ -115,34 +115,46 @@ static void mouse_sens_save(void) {
     if (n > 0) hos_atomic_write(path, text, (size_t)n);
 }
 
-/* The Insert menu keeps the sensitivity (its Mouse sensitivity row, option 7, in percent), read with each read; - and =
-   change it there. HOS_MOUSE_SENS still wins, and then - and = keep it in <user>/mouse_sens.txt as before. A value in
-   mouse_sens.txt from before is moved into the menu once, while the menu's is still its default; the file is renamed
-   mouse_sens.txt.moved then, so the menu's value is not replaced by it again at a later start */
-void rx_option_set(int id, int value);
+/* The game keeps the sensitivity (system/controls' mouse_sensitivity, in percent), read with each read; - and = set it
+   there, as the menu's row does (game_setting_set, made at the game's next frame). HOS_MOUSE_SENS still wins, and then
+   - and = keep it in <user>/mouse_sens.txt as before. A value in mouse_sens.txt from before is moved into the game's
+   setting once, while it is still its default; the file is renamed mouse_sens.txt.moved then, so the setting is not
+   replaced by it again at a later start */
+static void mouse_sens_set(double sens) {
+    /* (on the setting's steps, 10 to 500 in tens: game/mods/controls/mod.toml; the game refuses a value off them) */
+    const long percent = lround(sens * 10) * 10;
+    game_setting_set("mouse_sensitivity", percent < 10 ? 10 : percent > 500 ? 500 : (int)percent);
+}
 static int sens_from_file;   /* (mouse_setup: <user>/mouse_sens.txt was there) */
 static void mouse_sens_keys(void) {
     static int prev_minus, prev_plus, from_env = -1;
     if (from_env < 0) {
         from_env = getenv("HOS_MOUSE_SENS") && atof(getenv("HOS_MOUSE_SENS")) > 0;
-        if (!from_env && sens_from_file && HOS_SETTING(mouse_sensitivity, 7, -1) >= 0) {   /* (the menu is there to take it) */
-            if (hos_mouse_sens > 0 && fabs(hos_mouse_sens - 1.0) > 0.01 && HOS_SETTING(mouse_sensitivity, 7, 100) == 100)
-                rx_option_set(7, (int)lround(hos_mouse_sens * 100));
+        if (!from_env && sens_from_file && HOS_SETTING(mouse_sensitivity, -1) >= 0) {   /* (the game is there to take it) */
+            if (hos_mouse_sens > 0 && fabs(hos_mouse_sens - 1.0) > 0.01 && HOS_SETTING(mouse_sensitivity, 100) == 100)
+                mouse_sens_set(hos_mouse_sens);
             char from[512], to[520];
             snprintf(from, sizeof from, "%s/mouse_sens.txt", hos_user_dir ? hos_user_dir : "user");
             snprintf(to, sizeof to, "%s.moved", from);
             remove(to);
-            if (rename(from, to)) hos_log("hid: %s could not be renamed after its move into the menu", from);
+            if (rename(from, to)) hos_log("hid: %s could not be renamed after its move into the settings", from);
         }
     }
-    if (!from_env) hos_mouse_sens = HOS_SETTING(mouse_sensitivity, 7, 100) / 100.0;
+    if (!from_env) hos_mouse_sens = HOS_SETTING(mouse_sensitivity, 100) / 100.0;
     const int minus = key(VK_OEM_MINUS) || key(VK_SUBTRACT), plus = key(VK_OEM_PLUS) || key(VK_ADD);
     if ((minus && !prev_minus) || (plus && !prev_plus)) {
-        hos_mouse_sens *= minus && !prev_minus ? 0.8 : 1.25;
+        const int down = minus && !prev_minus;
+        hos_mouse_sens *= down ? 0.8 : 1.25;
         if (hos_mouse_sens < 0.1) hos_mouse_sens = 0.1;
         if (hos_mouse_sens > 5) hos_mouse_sens = 5;
         if (from_env) mouse_sens_save();
-        else rx_option_set(7, (int)lround(hos_mouse_sens * 100));
+        else {
+            /* (on the setting's steps a press moves at least one, unless at its end: 125% of 10 rounds back to 10) */
+            const int was = HOS_SETTING(mouse_sensitivity, 100);
+            long percent = lround(hos_mouse_sens * 10) * 10;
+            if (down ? percent >= was : percent <= was) percent = was + (down ? -10 : 10);
+            mouse_sens_set(percent / 100.0);
+        }
     }
     prev_minus = minus;
     prev_plus = plus;
@@ -279,7 +291,7 @@ double hos_mouse_sensitivity(void) {
     double s = hos_mouse_sens;
     if (s > 0) return s;
     const char *e = getenv("HOS_MOUSE_SENS");
-    s = e && atof(e) > 0 ? atof(e) : HOS_SETTING(mouse_sensitivity, 7, 100) / 100.0;
+    s = e && atof(e) > 0 ? atof(e) : HOS_SETTING(mouse_sensitivity, 100) / 100.0;
     return s < 0.1 ? 0.1 : s > 5 ? 5 : s;
 }
 
@@ -289,14 +301,14 @@ static int mouse_stick(int32_t *rx, int32_t *ry, int pointing) {
     static int captured, was_pointing;
     mouse_setup();
     mouse_sens_keys();
-    static int env_invert = -1;   /* (HOS_MOUSE_INVERT_Y, or the menu's Invert mouse vertical, option 8) */
+    static int env_invert = -1;   /* (HOS_MOUSE_INVERT_Y, or Controls' Invert mouse vertical) */
     if (env_invert < 0) env_invert = invert;
-    invert = env_invert || HOS_SETTING(invert_mouse_vertical, 8, 0);
-    /* (HOS_MOUSE_INVERT_X, or the menu's Invert mouse horizontal, option 61, HOS_OPT_MOUSE_INVERT_X: left and right, as
+    invert = env_invert || HOS_SETTING(invert_mouse_vertical, 0);
+    /* (HOS_MOUSE_INVERT_X, or Controls' Invert mouse horizontal: left and right, as
        the camera's own angles take it in mouse_native.c) */
     static int env_invert_x = -1;
     if (env_invert_x < 0) env_invert_x = env_on("HOS_MOUSE_INVERT_X");
-    const int invert_x = env_invert_x || HOS_SETTING(invert_mouse_horizontal, 61, 0);
+    const int invert_x = env_invert_x || HOS_SETTING(invert_mouse_horizontal, 0);
     const int64_t now = hos_now_ns();
     if (now >= next_tick) {
         int32_t dx, dy;
@@ -968,51 +980,6 @@ int hos_binding_is_default(int button) {
     return is_default;
 }
 
-int hos_reset_binding(int button) {
-    if (button < 0 || button >= HOS_KEY_N) return 0;
-    binds_load();
-    AcquireSRWLockExclusive(&input_bind_lock);
-    int flags = sprint_auto_valid((int)sprint_auto);
-    AcquireSRWLockExclusive(&pad_bind_lock);
-    int primary, first, second;
-    binding_defaults(button, flags, &primary, &first, &second);
-
-    /* A reset owns just this row. Check all defaults before writing any slot. Notes and HUD shortcuts intentionally share inputs. */
-    for (int i = 0; i < HOS_KEY_N; i++) {
-        if (i == button) continue;
-        for (int slot = 0; slot < 2; slot++) {
-            const int key = key_bind[i][slot];
-            if ((primary >= 0 && pad_swaps(i) && pad_bind[i][slot] == primary) ||
-                (key && (key == first || key == second) && !is_note_row(i) && i != HOS_KEY_TOGGLE_HUD)) {
-                ReleaseSRWLockExclusive(&pad_bind_lock);
-                ReleaseSRWLockExclusive(&input_bind_lock);
-                return 0;
-            }
-        }
-    }
-    pad_bind[button][0] = primary;
-    pad_bind[button][1] = -1;
-    InterlockedExchange(&key_bind[button][0], first);
-    InterlockedExchange(&key_bind[button][1], second);
-    if (button == HOS_SW_LS && (flags & HOS_SPRINT_AUTO_PAD))
-        flags &= HOS_SPRINT_AUTO_KEY | HOS_SPRINT_AUTO_B | HOS_SPRINT_AUTO_PAD;   /* LS no longer has an alternate to restore */
-    if (button == HOS_KEY_SPRINT) {
-        flags &= HOS_SPRINT_AUTO_B;
-        if (sprint_on) {
-            flags |= HOS_SPRINT_AUTO_KEY;
-            if (pad_bind[HOS_SW_LS][1] < 0)
-                flags |= HOS_SPRINT_AUTO_PAD | ((pad_bind[HOS_SW_LS][0] + 1) << HOS_SPRINT_AUTO_LS_SHIFT);
-        }
-        InterlockedExchange(&sprint_reset_pending, 1);
-    }
-    ReleaseSRWLockExclusive(&pad_bind_lock);
-    InterlockedExchange(&sprint_auto, sprint_auto_valid(flags));
-    if (button == HOS_KEY_TOGGLE_HUD) __atomic_add_fetch(&hud_bind_generation, 1, __ATOMIC_RELEASE);
-    hos_input_clear_toggles();
-    ReleaseSRWLockExclusive(&input_bind_lock);
-    return 1;
-}
-
 /* The shortcut owns its physical inputs. Keep the other assignments so clearing the shortcut restores them.
    Call with pad_bind_lock held. */
 static uint64_t hud_pad_mask(void) {
@@ -1085,7 +1052,7 @@ static void stick_witness(uint64_t buttons, const int32_t stick[4]) {
     logged++;
     hos_log("hid: Action pressed with the left stick at %d, %d (%.0f%% of the way); the pad gave %d, %d (%.0f%%), Stick range %d%%",
             stick[0], stick[1], sqrt((double)stick[0] * stick[0] + (double)stick[1] * stick[1]) * 100 / 32767, (int)rx, (int)ry,
-            sqrt((double)rx * rx + (double)ry * ry) * 100 / 32767, HOS_SETTING(stick_range, 77, 100));
+            sqrt((double)rx * rx + (double)ry * ry) * 100 / 32767, HOS_SETTING(stick_range, 100));
 }
 
 
@@ -1144,12 +1111,12 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
         if (xs.Gamepad.bRightTrigger > 64) raw |= 1ULL << HOS_PAD_RTRIGGER;
         const int16_t thumb[4] = {xs.Gamepad.sThumbLX, xs.Gamepad.sThumbLY, xs.Gamepad.sThumbRX, xs.Gamepad.sThumbRY};
         int32_t v[4];
-        const int zone = HOS_SETTING(stick_dead_zone, 11, 0);   /* (the menu's Stick dead zone) */
+        const int zone = HOS_SETTING(stick_dead_zone, 0);   /* (the menu's Stick dead zone) */
         hos_filter_stick(thumb[0], thumb[1], zone, v);
         hos_filter_stick(thumb[2], thumb[3], zone, v + 2);
-        hos_stick_range(HOS_SETTING(stick_range, 77, 100), v);
-        if (HOS_SETTING(invert_camera_x, 16, 0)) v[2] = -v[2];
-        if (HOS_SETTING(invert_camera_y, 17, 0)) v[3] = -v[3];
+        hos_stick_range(HOS_SETTING(stick_range, 100), v);
+        if (HOS_SETTING(invert_camera_x, 0)) v[2] = -v[2];
+        if (HOS_SETTING(invert_camera_y, 0)) v[3] = -v[3];
         stick_max(s, v);
     }
     int live = 0;
@@ -1592,7 +1559,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
     static const char *native_env;
     static int native_looked;
     if (!native_looked) native_looked = 1, native_env = getenv("HOS_MOUSE_NATIVE");
-    const int mode = native_env ? !env_value_off(native_env) : HOS_SETTING(mouse_camera, 6, 0);   /* (2: Off, the mouse never captured) */
+    const int mode = native_env ? !env_value_off(native_env) : HOS_SETTING(mouse_camera, 0);   /* (2: Off, the mouse never captured) */
     /* (longshot) The Deck's built-in controls expose a mouse as well as a pad, and Steam's Desktop layout drives it
        with their right stick too, so while those controls give gameplay input the mouse's motion must steer nothing:
        Native's camera hook is not asked for, and the stick path's motion is dropped below. The mouse is still taken

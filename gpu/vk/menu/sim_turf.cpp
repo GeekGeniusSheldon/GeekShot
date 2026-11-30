@@ -10,10 +10,8 @@
 #include <algorithm>
 #include <atomic>
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
 #include "vk_internal.h"
-#endif
 
 namespace mkwvk {
 namespace {
@@ -41,7 +39,6 @@ void sim_turf_init_options() {
 
 bool sim_turf_actor_selected() { return turf_actor_selected.load(std::memory_order_relaxed); }
 
-#ifndef MENU_LAYOUT_ONLY
 // (the game's snapshot: the renderer chosen and the three values the turf is drawn with, each kept in its range; they apply
 // live, the renderer's first switch to Longshot's preparing the turf's shaders)
 MENU_SETTINGS(sim_turf, "sim_turf_actor_renderer", "sim_turf_actor_blades", "sim_turf_actor_reach",
@@ -53,5 +50,4 @@ MENU_SETTINGS(sim_turf, "sim_turf_actor_renderer", "sim_turf_actor_blades", "sim
     select_turf_renderer(turf_renderer);
     sim_turf_sync_options();
 }
-#endif
 } // namespace mkwvk

@@ -110,7 +110,7 @@ const char* mkwvk_version();   // (vk_version.cpp: the one renderer file builder
 namespace mkwvk {
 namespace i18n {
 const char* engine(const char* english) {
-    if (!english || !host || host->version < 65 || !host->engine_text) return english;   // (version 65's member)
+    if (!english || !host || !host->engine_text) return english;
     const char* t = host->engine_text(lang_code(), english);
     return t ? t : english;
 }
@@ -165,11 +165,6 @@ const char* dlss_why_text(int why) {
     };
     return why > 0 && why < DLSS_WHY_COUNT ? t[why] : nullptr;
 }
-constexpr const char* kMicLevelHelp =
-    "Shows microphone signal strength, not note recognition.\n\n"
-    "- First percentage: incoming peak before gain.\n"
-    "- Second percentage: peak after Microphone gain, also shown by the bar.\n\n"
-    "At 100% gain they match. Increasing gain also raises noise and can clip the signal.";
 namespace dm = display_modes;
 /// The Output resolution's live preview under way: the game asked the renderer for it (MkwVkRenderer.
 /// output_preview) and has not answered or seen it end. The rows that change the output's shape or the preview's path
@@ -210,11 +205,7 @@ const char* framegen_maker_name() {
     }
 }
 
-std::atomic<bool> transition_autosave_enabled{true};
 std::atomic<bool> drs_probe_dirty{false};
-void sync_transition_autosave() {
-    transition_autosave_enabled.store(opts.transition_autosave != 0, std::memory_order_relaxed);
-}
 int ultrawide_read = 1;   // (ultrawide= as read: the Aspect ratio the Output resolution read with)
 /// (longshot) The Aspect ratio and Output resolution rows' ends from the screen's sizes and the player's own (known once the
 /// options are read), and the Aspect ratio of the size chosen: a size of a shape of its own is that shape,
@@ -223,7 +214,6 @@ void outputs_sync() {
     const std::vector<dm::Shape> shapes = output_shapes();
     ultrawide_read = std::clamp(opts.ultrawide, 0, 1);
     opts.ultrawide = aspect_started = aspect_of_choice(opts.output_res, ultrawide_read);
-    output_started = opts.output_res;
     std::string list;
     for (const dm::Shape& s : shapes) list += (list.empty() ? "" : ", ") + s.name;
     logf("vk: the Output resolution's sizes: %d (%s, with the common sizes of their shapes, and the game's own)%s; shapes %s",
@@ -440,7 +430,6 @@ namespace {   // (#1633: the anonymous namespace again, after what the modules a
 // ---- (longshot) the mods in play: what the menu keeps of them now that the Mods tab is the mods-tab system mod's
 // (game/mods/mods-tab): each mod's keys (game.h game_mod_keys: a debug page's key opens it, a mod's keys close its focused
 // window) and the permission prompt, which opens the menu for the hosted tree to show (game_mod_prompt) ----
-int64_t mods_now_ns() { return prof_now(); }
 /// The page the menu system mod shows, as the game told it (LS_ACTION_PAGE: the page of the rows it read last; it reads a
 /// page's rows as it shows it, and only then): menu_on_tab's. (It was the rows' reads themselves, timed, until MKWVK 77
 /// took the rows off the API: never told since, so the microphone test stopped at once)
@@ -991,7 +980,6 @@ void menu_init() {
     if (have_first) apply_first_snapshot();
     first_start = !has_options;
     sim_turf_init_options();   // (#2772: the turf around Link's renderer and values, menu/sim_turf.cpp)
-    sync_transition_autosave();
     const char* handheld_env = getenv("HOS_HANDHELD");   // (host/nn_applet.c handheld(): the environment over the file's)
     if (!has_output && !(handheld_env ? !env_value_off(handheld_env) : opts.handheld != 0)) {
         // (none chosen, a new install: the size host/nn_applet.c took at boot, the game's 2560x1440 or the main screen's where
@@ -1107,7 +1095,6 @@ static const threaded::Choice& threaded_choice() {
 }
 bool menu_render_thread() { return threaded_choice().render_thread; }
 bool menu_recorder_thread() { return threaded_choice().recorder_thread; }
-bool resolution_auto() { return opts.resolution == 0; }
 int resolution_scale() {
     const float s = upscaler_rows::percent(ur::snap_render(upscaler(), opts.resolution)) / 100.0f;
     return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;   // (the twelfth game_size labels)
@@ -1183,7 +1170,7 @@ void menu_set_gpu_count(int count) {
 bool menu_is_open() { return open_now.load(std::memory_order_relaxed); }
 double menu_target_ms() { return fps_target_ms(); }   // (the performance summary's: perf_report.cpp)
 int menu_fps_cap() { return fps_cap_now(); }          // (likewise: its fps_cap label)
-bool scene_rgba16f() { return host && host->version >= 73 && host->scene_rgba16f && host->scene_rgba16f() != 0; }
+bool scene_rgba16f() { return host && host->scene_rgba16f && host->scene_rgba16f() != 0; }
 int menu_memory_tier() {
     if (opts.budget > 0) return opts.budget;
     if (opts.preset > 0 && opts.preset < kAutoPreset) return opts.preset;   // (a file with a preset and memory_budget=0)
@@ -1194,7 +1181,6 @@ int menu_upscaler_family() {
                   ur::FAMILY_FSR == HOS_UPSCALER_FSR && ur::FAMILY_XESS == HOS_UPSCALER_XESS, "upscaler_rows.h family: vk_api.h's numbers");
     return ur::family(upscaler());
 }
-int menu_transition_autosave() { return transition_autosave_enabled.load(std::memory_order_relaxed); }
 // (longshot) what plays the controller used last, as the host wrote it back (menu_option_set)
 int menu_vibration_status_option() { return vibration_status_cache.load(std::memory_order_relaxed); }
 
@@ -1435,11 +1421,9 @@ bool fps_take(int64_t now, int64_t shown, int64_t game, int64_t* next, int64_t* 
 // The native window was rebuilt after Yes. The next valid stock frame supplies the running size.
 static void menu_output_rebuilt(uint32_t width, uint32_t height) {
     const Out saved_custom = custom_output;
-    output_started = output_choice_of(width, height);
-    if (output_started == custom_index() && (saved_custom.w != width || saved_custom.h != height)) {
+    if (output_choice_of(width, height) == custom_index() && (saved_custom.w != width || saved_custom.h != height)) {
         output_extras.push_back({width, height});
         custom_output = saved_custom;
-        output_started = last_choice();
     }
     menu_refresh = true;
 }
@@ -1462,10 +1446,6 @@ void menu_option_set(int id, int value) {
         fps_hold_gap();
         return;
     }
-    if (id != 7) return;
-    std::lock_guard lk(menu_mu);   // (the counts above are atomics: the game's thread waits for no menu frame for them)
-    opts.mouse_sens = std::min(std::max(value, 10), 500);   // (the keys work while the menu is closed: it shows it when opened)
-    save();
 }
 
 /// (the upscalers' answers asked for first: the capabilities say what runs)
@@ -1743,7 +1723,7 @@ void menu_tick() {
         // the same Auto/On/Off rule as gameplay's key(); F1 and the enabled Insert shortcut stay exempt.
         const bool emergency = keys[i] == VK_INSERT || keys[i] == VK_F1;
         const bool enabled = (keys[i] != VK_INSERT || opts.menu_shortcut != 1) &&
-                             (emergency || !host || host->version < 81 || !host->keyboard_counts || host->keyboard_counts(keys[i]));
+                             (emergency || !host || !host->keyboard_counts || host->keyboard_counts(keys[i]));
         keyboard_enabled[i] = enabled;
         // A queued press carries the verdict of the moment the window made it: the window's thread records a press
         // only when the row allowed it then (host/display.c WM_KEYDOWN), so the drain does not ask the row again: a
@@ -2056,7 +2036,7 @@ const Press* find_press(const char* key) {
 bool menu_value_held(const int* value) { return held_now(value); }
 // The core's settings from the game's snapshot: the HDR values the renderer presents with (the hdr system mod's,
 // which has no row of the renderer's), and the rows whose effects are the core's own: the samplers made again for the
-// filtering and the preset, the transition autosave told to the host, the Button prompts' restart value when the host
+// filtering and the preset, the Button prompts' restart value when the host
 // takes them live (a restart row: the start's)
 // (#2434: the controls' Toggle column from the game's binding settings, each its toggle_<name> line)
 MENU_SETTINGS(toggles, "bind_a", "bind_b", "bind_x", "bind_y", "bind_l", "bind_r", "bind_zl", "bind_zr", "bind_ls", "bind_rs",
@@ -2087,7 +2067,7 @@ MENU_SETTINGS(output_size, "output_res") {
     if (!menu::starting()) outputs_sync();   // (after menu_init: the size the run started with and its shape, as menu_init's)
 }
 MENU_SETTINGS(core, "hdr", "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "anisotropic_filtering",
-              "quality_preset", "autosave:", "button_prompts") {
+              "quality_preset", "button_prompts") {
     take_setting(opts.hdr, now.hdr, 0, 2);   // (held while an Output resolution preview is under way: held_now)
     opts.hdr_white = std::clamp(now.hdr_paper_white, 80, 400);
     opts.hdr_peak = std::clamp(now.hdr_peak_brightness, 400, 4000);
@@ -2099,7 +2079,6 @@ MENU_SETTINGS(core, "hdr", "hdr_paper_white", "hdr_peak_brightness", "hdr_contra
     if (preset && opts.preset == kAutoPreset) auto_chosen();
     if (preset) drs_reset();
     if (aniso || preset) samplers_changed();
-    if (take_setting(opts.transition_autosave, now.autosave, 0, 1)) sync_transition_autosave();
     // (Button prompts take a restart, unless the host has every part of the prompts live: host/prompts.c)
     const bool prompts_live = host && host->prompts_live && (host->prompts_live() & HOS_PROMPTS_LIVE_ALL) == HOS_PROMPTS_LIVE_ALL;
     take_setting(opts.prompts, prompts_live ? now.button_prompts : at_start.button_prompts, 0, 6);

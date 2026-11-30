@@ -645,7 +645,7 @@ volatile int hos_prompts_row = -1;   /* nn_hid.c's live input ("!prompts <row>")
 
 /* the face the Button prompts row chooses now: Auto, the first controller's (none: the Switch's, as at the start) */
 static int live_face(void) {
-    const int choice = hos_prompts_row >= 0 ? hos_prompts_row : HOS_SETTING(button_prompts, HOS_OPT_PROMPTS, -1);
+    const int choice = hos_prompts_row >= 0 ? hos_prompts_row : HOS_SETTING(button_prompts, -1);
     if (choice >= 1 && choice <= HOS_PROMPT_N) return choice - 1;
     if (choice < 0) return live_face_now;   /* (no menu: the start's) */
     char name[128] = "";

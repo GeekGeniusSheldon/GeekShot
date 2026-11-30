@@ -1,7 +1,7 @@
 // A module's settings applied from the game's snapshot (game/settings_abi.h), not from its rows: the game owns
 // every setting, and a module reads the fields it acts on and runs its own effects when one is not what the renderer
 // holds. A module registers its applier with MENU_SETTINGS(name, "key", ...): the keys are the fields it takes, which
-// menu_settings_apply then leaves to it. Renderer code: a module's applier goes under #ifndef MENU_LAYOUT_ONLY.
+// menu_settings_apply then leaves to it.
 #pragma once
 
 #include "../../../game/game.h"   // (LsSettings, game/settings_abi.h)
@@ -75,8 +75,7 @@ inline bool take_setting(int& held, int v, int lo, int hi, const char* (*lock)()
         ::mkwvk::menu::add_settings_applier(#name, {__VA_ARGS__}, menu_settings_##name);                                     \
     static void menu_settings_##name([[maybe_unused]] const LsSettings& now, [[maybe_unused]] const LsSettings& at_start)
 
-/// MENU_PRESS(name, "key", confirm) { ... }: a module's button, pressed by its key (renderer code: under
-/// #ifndef MENU_LAYOUT_ONLY)
+/// MENU_PRESS(name, "key", confirm) { ... }: a module's button, pressed by its key
 #define MENU_PRESS(name, key, confirm)                                                                                       \
     static void menu_press_##name();                                                                                         \
     [[maybe_unused]] static const int menu_press_registered_##name =                                                        \

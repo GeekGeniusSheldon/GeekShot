@@ -6,14 +6,11 @@
 #include "vk_menu_i18n.h"
 #include <string>
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
 #include "vk_internal.h"   // (logf)
-#endif
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the menu's language from the game's snapshot: the renderer reads it where it draws)
 MENU_SETTINGS(language_rows, "menu_language") {
     take_setting(opts.menu_lang, now.menu_language, 0, i18n::lang_count());
@@ -33,6 +30,5 @@ MENU_SETTINGS(game_language, "game_language") {
     }
     opts.game_lang = i18n::game_lang_index();
 }
-#endif
 
 } // namespace mkwvk

@@ -32,7 +32,7 @@ use crate::mem;
 
 // ---- the knobs longshot-game sets from the game's settings ----
 
-/// Gameplay's Transition autosave (the C's `HOS_OPT_TRANSITION_AUTOSAVE`, 59). On by default: the game's own
+/// Gameplay's Transition autosave (its old option number 59). On by default: the game's own
 /// autosave as Link crosses between maps, as shipped.
 static TRANSITION_AUTOSAVE: AtomicBool = AtomicBool::new(true);
 

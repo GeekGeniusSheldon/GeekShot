@@ -41,7 +41,8 @@ export const TABS: readonly Panel[] = [
     { heading: "accessibility", label: "Accessibility" },
     { heading: "post_processing", label: "Post-processing" },
     { heading: "detail", label: "Detail" },
-    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", order: 1000 },
+    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", order: 1000,
+      help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
     { heading: "gpu", label: "GPU and memory" },
   ] },
   { key: "audio", label: "Audio", entries: [

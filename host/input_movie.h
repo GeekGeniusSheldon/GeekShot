@@ -87,8 +87,8 @@
 #define MOVIE_ANCHOR_GAP 10      /* (frames without one of Link's updates that make the next an anchor: a load) */
 #define MOVIE_ANCHOR_SHIFT 900   /* (frames a replay's anchor may be from the recording's and still be it: 15 s of load) */
 #define MOVIE_ANCHOR_WAIT 900    /* (frames a replay waits at an anchor's frame for its own load to end) */
-/* (the game's settings a recording holds, by the old numbers the file names them by (the menu's HOS_OPT_CHEAT_HEARTS 32,
-   _FLIGHT 33, _CAMERA 35, _SPEED 36 and HOS_OPT_DAMAGE_TAKEN 55): the game side knows each by its key, game_movie_setting) */
+/* (the game's settings a recording holds, by the old numbers the file names them by (the cheats' 32,
+   33, 35, 36 and Damage taken's 55: their declarations' legacyId): the game side knows each by its key, game_movie_setting) */
 #define MOVIE_OPTION_IDS {32, 33, 35, 36, 55}
 #define MOVIE_OPTIONS 5
 

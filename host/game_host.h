@@ -1,7 +1,7 @@
 /* What the host gives the game: the one header of host/ (and gpu/) that the game's C (game/) includes. The lift's runtime
    (a64.h: Ctx, the guest's registers and memory) is the other. tests/test_game_boundary.py checks both sides of the line:
-   game/ includes nothing else of host/ or gpu/, and host/ and gpu/ reach the game only through game/game.h and
-   game/options.h. game/README.md says what belongs on which side.
+   game/ includes nothing else of host/ or gpu/, and host/ and gpu/ reach the game only through game/game.h.
+   game/README.md says what belongs on which side.
 
    It is what the game's code called before it moved out of host/, and nothing more. Each part stays the host's own
    header, re-exported here:
@@ -9,8 +9,7 @@
    - guest memory and Ctx, the guest window, logging, the clock, the host's allocations and its chains (hos.h);
    - calling the game's own functions (game_call.h: game_call, game_call_more);
    - the RomFS and its file readers (romfs.h), the resource size tables (restbl.h);
-   - the settings file's path (options_path.h) and the options' old ids (the game's in
-     game/options.h, the others in gpu/vk/vk_api.h with HOS_MOUSE_*);
+   - the settings file's path (options_path.h);
    - the switches' one rule (env_on: gpu/vk/compat/longshot_env.h);
    - the widescreen picture's size (hos_wide_size.h);
    - the input recording's clock and its menu choices (input_movie.h), the control bridge's watches (control.h);
@@ -47,7 +46,7 @@
 extern "C" {
 #endif
 /* ---- the options (host/rx_backend.c) */
-void rx_option_set(int id, int value);  /* the game's change of one, which the menu shows */
+void rx_option_set(int id, int value);  /* a host notice to the renderer (vk_api.h HOS_OPT_*) */
 /* (version 71, #2434) the game's settings to the renderer as a typed snapshot (game/settings_abi.h): 1 taken, 0 none or
    refused; and what only the renderer knows (game/settings_caps.h): 1 filled, 0 none yet */
 int rx_settings_apply(const LsSettings *now, const LsSettings *at_start);

@@ -5,23 +5,19 @@
 // page: Stop while one plays, the last recording, then the recordings folder's, newest first (an empty state, which records,
 // when there is none). A recording plays from where it started: Link is taken to its age and map first (the Debug tab's age switch and
 // teleport) and put at its start, with Drift correction's choice (HOS_INPUT_SYNC's, the switch's for a playback from the
-// switches). Recordings go to the player's folder, recordings/. The rows work with the Debug tools on or off. Fenced from a
-// layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK).
+// switches). Recordings go to the player's folder, recordings/. The rows work with the Debug tools on or off.
 #include "menu_module.h"
 
 #include <functional>
 #include <string>
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
-#endif
 
 namespace mkwvk {
 
 namespace {
 
 
-#ifndef MENU_LAYOUT_ONLY
 int pressed = -2;   // (the recording row pressed last: -1 Last recording, else its index; -2 none)
 bool playing() { return menu_input_status().mode == 2; }
 /// A recording row pressed: played, or while one plays, that one stopped (whichever row the selection is on)
@@ -35,24 +31,19 @@ void play_or_stop(int index) {
     else menu_input_play_file(index);
 }
 void record_press() { menu_input_record(menu_input_status().mode != 1); }
-#endif
 
 } // namespace
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: these rows' values from the game's snapshot; they have no effect of their own, the renderer reads them where it uses them)
 MENU_SETTINGS(input_recording_rows, "drift_correction") {
     take_setting(opts.input_replay_sync, now.drift_correction, 0, 3);
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: its buttons by their keys, apart from the rows: the game's typed press)
 MENU_PRESS(record_input, "record_input", false) { record_press(); }
 MENU_PRESS(stop_playback, "stop_playback", false) { menu_input_play(0); }
 MENU_PRESS(last_recording, "last_recording", false) { play_or_stop(-1); }
 MENU_PRESS(no_recordings, "no_recordings", false) { menu_input_record(menu_input_status().mode != 1); }
-#endif
 
 } // namespace mkwvk

@@ -51,7 +51,7 @@
 #include "hos.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_NATIVE_ZSTD; the check -includes both) */
+#include "../gpu/vk/vk_api.h"   /* (the check -includes both) */
 #endif
 #define ZSTD_STATIC_LINKING_ONLY
 #include "zstd.h"

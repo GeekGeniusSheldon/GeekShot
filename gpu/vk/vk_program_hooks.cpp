@@ -37,7 +37,7 @@ void program_hooks_drawn(uint64_t key) {
 }
 
 void program_hooks_poll() {
-    if (!host || host->version < 73 || !host->game_program_hooks) return;
+    if (!host || !host->game_program_hooks) return;
     std::lock_guard lk(mu);
     if (program_hooks::Seen* s = now_seen.load(std::memory_order_relaxed); s && host->game_programs_seen) {
         static thread_local std::vector<int64_t> ago;

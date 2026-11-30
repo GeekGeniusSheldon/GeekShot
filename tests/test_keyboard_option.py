@@ -12,7 +12,6 @@ fakes. No device, desktop or game is accessed.
 python -I -B tests/test_keyboard_option.py [--cc gcc]
 """
 import argparse
-import re
 import subprocess
 import sys
 import tempfile
@@ -68,7 +67,6 @@ def main():
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
-    api = (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")
     # (#2434) the row is the controls system mod's setting, kept as keyboard=, which the host reads from the game's snapshot
     sys.path.insert(0, str(ROOT / "scripts"))
     from devtools import mod_manifest
@@ -76,33 +74,33 @@ def main():
                None)
     if not row or row.get("options") != ["Auto", "On", "Off"] or row.get("default") != 1 or "host" not in row.get("abi", []):
         raise SystemExit("the Insert menu has no Keyboard row (game/mods/controls: Auto, On, Off; On the default; the host's)")
-    if "HOS_OPT_KEYBOARD" not in api:
-        raise SystemExit("HOS_OPT_KEYBOARD is not declared")
 
     key = block(hid, "static int key(")
     counts = block(hid, "static int keyboard_counts(")
     if "pad_count_now" not in counts:
         raise SystemExit("Auto does not look at whether a controller is connected")
-    if "HOS_OPT_KEYBOARD" not in counts:
+    if "HOS_SETTING(keyboard," not in counts:
         raise SystemExit("the keyboard's controls do not consult the Keyboard row")
     if "VK_LBUTTON" not in counts and "0x01" not in counts:
         raise SystemExit("a mouse button is treated as the keyboard's")
 
     constants = """\
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 typedef int LONG;
 typedef short SHORT;
-enum { HOS_OPT_KEYBOARD = %s };
 static volatile LONG pad_count_now;
 static int menu_open, keyboard_mode, key_down, mouse_button;
 /* (host/game_settings.h: the game's snapshot's keyboard, else the default before the game's first; the menu holds the input) */
-#define HOS_SETTING(field, id, otherwise) ((void)(id), keyboard_mode < 0 ? (otherwise) : keyboard_mode)
+#define HOS_SETTING(field, otherwise) \\
+    (strcmp(#field, "keyboard") ? (abort(), 0) : keyboard_mode < 0 ? (otherwise) : keyboard_mode)
 static int hos_input_held(void) { return menu_open; }
 SHORT GetAsyncKeyState(int vk) {
     const int button = vk >= 0x01 && vk <= 0x06 && vk != 0x03;
     return (button ? mouse_button : key_down) ? (SHORT)0x8000 : 0;
 }
-""" % re.search(r"HOS_OPT_KEYBOARD\s*=\s*(\d+)", api).group(1)
+"""
 
     body = constants + counts + "\n" + key + """
 #include <stdio.h>

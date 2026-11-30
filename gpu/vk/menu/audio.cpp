@@ -1,18 +1,15 @@
-// The Insert menu's Audio tab (#1633), after the game volume rows (menu/volume.cpp): where the game plays sound (the host's
+// The Insert menu's Audio tab (#1633), after the game volume rows (system/audio, the host's): where the game plays sound (the host's
 // playback devices, host/audio_output_devices.h), the speakers it mixes for (host/nn_audio.c au_menu_output), and the
 // microphone the ocarina hears (host/nn_audio_in.c), its gain and a live test of it. The device lists and the choices are this
-// module's; vk_menu.cpp keeps their lines in the options file and draws the test's meter (menu/audio.h). The parts that ask
-// the host are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK: menu_module.h).
+// module's; vk_menu.cpp keeps their lines in the options file and draws the test's meter (menu/audio.h).
 #include "menu/caps_name.h"   // (a name cut on a UTF-8 character's boundary)
 #include "menu_module.h"
 
 #include "menu/audio.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "../../../host/audio_output_devices.h"
 #include "vk_internal.h"    // (host: the host's devices and microphones)
 #include "menu/settings_apply.h"
-#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -25,7 +22,6 @@ namespace mkwvk {
 int output_pick = 0;   // (the Output device row: 0 Default, then output_devices from 1; past them, the saved one unplugged)
 constexpr int kMaxMics = 64;   // (the Microphone row: Off, Default, then at most this many of the host's)
 
-#ifndef MENU_LAYOUT_ONLY
 // The playback row stores an endpoint ID, never its position or possibly duplicated display name.
 // Menu state uses menu_mu, shared by menu_tick and the control bridge (vk_menu.cpp); the host mailbox has its own lock.
 struct OutputChoice { std::string id, name; };
@@ -136,24 +132,19 @@ void mic_test_tick(bool focused) {
     mic_test_state = host && host->mic_test ? host->mic_test(mic_testing, opts.microphone_gain, mic_levels) : 0;
     if (!(mic_test_state & 1)) mic_testing = false;
 }
-#endif
 
 
 namespace {
-#ifndef MENU_LAYOUT_ONLY
 /// (a press starts or stops the test; with the Microphone Off, or no test on this host, nothing)
 void mic_test_press() {
     if (opts.mic != 0 && host && host->mic_test) mic_testing = !mic_testing;
 }
-#endif
 } // namespace
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: the devices from the game's snapshot by their ids, as menu_init chose them from the lines, the rows' places
-// following them (refresh_outputs, refresh_mics). The Speaker layout takes a restart: the start's value)
-MENU_SETTINGS(audio, "output_device", "audio_output", "microphone", "microphone_gain") {
-    take_setting(opts.audio_output, at_start.audio_output, 0, 3);
+// following them (refresh_outputs, refresh_mics))
+MENU_SETTINGS(audio, "output_device", "microphone", "microphone_gain") {
     take_setting(opts.microphone_gain, now.microphone_gain, 0, 400);
     if (menu::starting()) return;   // (the start pass: the devices are menu_init's, from the same lines)
     {
@@ -176,14 +167,10 @@ MENU_SETTINGS(audio, "output_device", "audio_output", "microphone", "microphone_
         }
     }
 }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: its buttons by their keys, apart from the rows: the game's typed press)
 MENU_PRESS(test_microphone, "test_microphone", false) { mic_test_press(); }
-#endif
 
-#ifndef MENU_LAYOUT_ONLY
 /// The output devices' and the microphones' names, in their rows' orders, for the capabilities
 void menu_caps_audio(LsCapabilities* out) {
     out->n_outputs = 0;
@@ -195,6 +182,5 @@ void menu_caps_audio(LsCapabilities* out) {
     for (int i = 0; can_mic() && i < mic_listed && out->n_mics < LS_CAPS_NAMES; i++)
         caps_name(out->mics[out->n_mics++], LS_CAPS_NAME_BYTES, host->mic_name(i));
 }
-#endif
 
 } // namespace mkwvk

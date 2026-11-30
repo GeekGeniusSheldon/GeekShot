@@ -34,10 +34,9 @@ def main():
     source = source.replace("int hos_keyboard_counts(int key) { (void)key; return 1; }", "")
     source = source.replace("@@TEXT_ENUMS@@", enums).replace("@@CUT@@", """
 static int mode, pad_count_now;
-enum { HOS_OPT_KEYBOARD = 62 };
 /* (#2434, host/game_settings.h: the game's snapshot's keyboard row; no menu holds the input here) */
 static int row_mode() { return mode; }
-#define HOS_SETTING(field, id, otherwise) ((void)(id), row_mode())
+#define HOS_SETTING(field, otherwise) ((void)sizeof #field, (void)(otherwise), row_mode())
 static int hos_input_held(void) { return 0; }
 /* (the window's input method and clipboard, version 66: nothing to place here) */
 void hos_display_text_area(void) {}

@@ -187,14 +187,7 @@ int lang_now() {
     return started;
 }
 const char* lang_code() { return kLangs[lang_now()].code; }
-int plural(int n) {
-    const std::string code = lang_code();
-    const int ten = n % 10, hundred = n % 100;
-    const bool few = ten >= 2 && ten <= 4 && !(hundred >= 12 && hundred <= 14);
-    if (code == "ru") return ten == 1 && hundred != 11 ? 0 : few ? 1 : 2;   // (1, 21: параметр; 2-4: параметра; 5, 11: параметров)
-    if (code == "pl") return n == 1 ? 0 : few ? 1 : 2;                      // (1: ustawienie; 2-4, 22: ustawienia; 5, 12: ustawień)
-    return n == 1 ? 0 : 1;
-}
+
 int lang_count() { return kLangCount; }
 const char* lang_name(int index) {
     const Lang& l = kLangs[std::clamp(index, 0, kLangCount - 1)];

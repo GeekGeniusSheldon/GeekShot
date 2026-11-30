@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
-from vk_host_members import api_version, host_members, host_table, in_order  # noqa: E402
+from vk_host_members import api_version, host_members, host_sets, host_table, in_order  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -93,10 +93,12 @@ def check_wiring(c):
     c.true("vk_api.h: version 66's input method and clipboard together, after version 65's",
            in_order(host_members(api), ["engine_text", "text_compose", "text_area", "clipboard_put"]))
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
-    c.true("host/rx_backend.c: vk_host has them in the same place",
-           in_order(host_table(backend), ["game_world_models", "game_ui_present", "game_ui_theme", "game_ui_font"]))
-    c.true("host/rx_backend.c: version 66's in the same place",
-           in_order(host_table(backend), ["game_engine_text", "host_text_compose", "host_text_area", "host_clipboard_put"]))
+    c.true("host/rx_backend.c: vk_host sets them to the game side's",
+           not host_sets(host_table(backend), [("ui_present", "game_ui_present"), ("ui_theme", "game_ui_theme"),
+                                               ("ui_font", "game_ui_font")]))
+    c.true("host/rx_backend.c: and version 65's and 66's to theirs",
+           not host_sets(host_table(backend), [("engine_text", "game_engine_text"), ("text_compose", "host_text_compose"),
+                                               ("text_area", "host_text_area"), ("clipboard_put", "host_clipboard_put")]))
     game = (ROOT / "game/game.h").read_text(encoding="utf-8")
     for decl in ("const struct MkwUiFrame *game_ui_present(", "void game_ui_theme(int theme);",
                  "void game_ui_font(const unsigned char *data, size_t len);"):

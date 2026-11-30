@@ -57,7 +57,6 @@ uint64_t nvn_gpu_guest(uint64_t gpu);
 int nvn_gpu_read(uint64_t gpu, void *dst, uint64_t n);
 int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n);
 uint32_t *rx_collect_written(int64_t *count);   /* gpu/render/rx_core.cpp: the soft write watch's pages */
-void nvn_tex_layout(const nvn_texdesc *d, nvn_texlayout *o);
 uint64_t nvn_tex_level_offset(const nvn_texdesc *d, unsigned level);
 int nvn_fmt_bpb(int format, int *bw, int *bh);
 int nvn_depth_minus_w(void);
@@ -77,16 +76,12 @@ int hos_nfc_count(void);            /* nn_nfp.c: the player's NFC tags, for the 
 const char *hos_nfc_name(int index);
 int hos_nfc_tap(int index);
 int hos_nfc_state(void);
-const char *hos_nfc_dir(void);
 int game_builder_perf_send(const char *path);   /* (game/game.h: the builder's ops, over the game's channel) */
 int game_builder_save_download(const char *name, const void *data, size_t size, int show, char *dir, size_t cap, int *where);
 int game_builder_open(const char *what);
 int hos_nfc_scan(int start);
 const char *hos_nfc_scan_name(void);
 void hos_bind(int set, int button, int slot, int code);
-int hos_reset_binding(int button);
-int hos_binding_is_default(int button);
-int hos_rebind_control(int set, int button, int slot, int code, uint64_t approved, uint64_t *conflicts);
 int hos_prompts_face(void);         /* prompts.c */
 int hos_prompts_live_parts(void);   /* prompts.c */
 #if defined(A64_WRITE_TRACK) && !defined(__EMSCRIPTEN__)
@@ -333,16 +328,6 @@ static void host_mark_written(const void *p, uint64_t n) {
 #endif
 }
 
-/* (the renderer's own guest memory: the address space above the heap, as the game's own regions, committed and
-   zeroed; the region allocator never hands it to the game) */
-static uint64_t host_guest_alloc(uint64_t size) {
-    const uint64_t a = hos_region_alloc(size, 0x10000);
-    /* (marked written after the zeros: the region may lie where a freed one did, under an import the renderer still
-       holds with its copies of the old bytes) */
-    if (a) memset(hos_guest_base() + a, 0, size), host_mark_written(hos_guest_base() + a, size);
-    return a;
-}
-
 void hos_watch_guest_writes(const uint8_t *data, uint64_t size);   /* nvn_native.c */
 static void host_watch_guest_writes(uint64_t guest, uint64_t size) { hos_watch_guest_writes(hos_guest_base() + guest, size); }
 static float host_aspect_ratio(void) { return hos_aspect_ratio; }
@@ -368,7 +353,6 @@ static void host_wide_sides(MkwVkWideSides *out) {   /* (MkwVkHost.wide_sides: t
     out->x0 = g.x0, out->side = g.side, out->possible = g.possible, out->world = g.world;
 }
 int hos_mouse_pointer(MkwVkPointer *out);   /* display.c, posix/display_sdl.c */
-int hos_sdl_gyro_status(void);   /* pad_sdl.c */
 int hos_keyboard_counts(int key);   /* nn_hid.c: shared menu/gameplay keyboard policy */
 static uint8_t *host_romfs_read(const char *rel, size_t *n, size_t limit) { return hos_romfs_read(rel, n, limit); }
 static void host_romfs_free(void *p) { free(p); }
@@ -599,51 +583,116 @@ static uintptr_t host_vulkan_loader_proc(void) {
 #endif
 
 static const MkwVkHost vk_host = {
-    MKWVK_API_VERSION, host_log, hos_guest_base, hos_guest_size, hos_gpu_ptr, nvn_gpu_guest, nvn_gpu_read,
-    nvn_gpu_write, host_collect, host_free_pages, host_mark_written, hos_ticks, hos_now_ns, nvn_tex_layout,
-    nvn_tex_level_offset, nvn_fmt_bpb, nvn_tex_level_tiles, nvn_tex_linear_stride, nvn_depth_minus_w, hos_gpu_pools,
-    hos_gpu_maps_generation, nvn_vmap_generation, hos_reserved_cpus, host_collect_in, host_guest_alloc,
-    host_watch_guest_writes, hos_pad_raw, hos_binding, hos_bind, host_aspect_ratio, host_take_key_press,
-    hos_mouse_pointer, hos_mic_count, hos_mic_name, hos_mic_select, hos_sdl_gyro_status, hos_log_flush, hos_prompts_face,
-    host_wide_sides, host_slept_ns, host_fps_timing, hos_prompts_live_parts, host_screen_size,
-    host_take_text, hos_options_file,
-    hos_audio_output_count, hos_audio_output_info, hos_audio_output_select, hos_audio_output_state,
-    hos_mic_test, hos_perf_info, host_main_thread_times, host_out_of_memory,
-    hos_monitor_count, hos_monitor_info, hos_monitor_select, hos_perf_tracking,
-    hos_sdl_rumble_test,
-    hos_nfc_count, hos_nfc_name, hos_nfc_tap, hos_nfc_state, hos_nfc_dir, hos_nfc_scan, hos_nfc_scan_name,
-    hos_ab_frame,   /* (version 34, longshot: the frame trace's ab_side, host/hos_ab.c) */
-    game_mod_keys, game_mods_state,   /* (version 63: the mods' keys and the permission prompt, game/game.h) */
-    host_ab_value,  /* (version 36, longshot: a renderer switch's A/B value, host/hos_ab.c) */
-    nvn_output_preview_request,
-    host_input_record, host_input_play, host_input_status,   /* (version 42, longshot: input recordings, host/input_movie.c) */
-    hos_input_recording_at,
-    hos_reset_binding,
-    hos_rebind_control,
-    hos_binding_is_default,
+    .version = MKWVK_API_VERSION,
+    .log = host_log,
+    .guest_base = hos_guest_base,
+    .guest_size = hos_guest_size,
+    .gpu_ptr = hos_gpu_ptr,
+    .gpu_guest = nvn_gpu_guest,
+    .gpu_read = nvn_gpu_read,
+    .gpu_write = nvn_gpu_write,
+    .collect_written = host_collect,
+    .free_pages = host_free_pages,
+    .mark_written = host_mark_written,
+    .ticks = hos_ticks,
+    .now_ns = hos_now_ns,
+    .tex_level_offset = nvn_tex_level_offset,
+    .fmt_bpb = nvn_fmt_bpb,
+    .tex_level_tiles = nvn_tex_level_tiles,
+    .tex_linear_stride = nvn_tex_linear_stride,
+    .depth_minus_w = nvn_depth_minus_w,
+    .gpu_pools = hos_gpu_pools,
+    .maps_generation = hos_gpu_maps_generation,
+    .vmap_generation = nvn_vmap_generation,
+    .reserved_cpus = hos_reserved_cpus,
+    .collect_written_in = host_collect_in,
+    .watch_guest_writes = host_watch_guest_writes,
+    .pad_raw = hos_pad_raw,
+    .binding = hos_binding,
+    .bind = hos_bind,
+    .aspect_ratio = host_aspect_ratio,
+    .take_key_press = host_take_key_press,
+    .pointer = hos_mouse_pointer,
+    .mic_count = hos_mic_count,
+    .mic_name = hos_mic_name,
+    .mic_select = hos_mic_select,
+    .log_flush = hos_log_flush,
+    .prompt_face = hos_prompts_face,
+    .wide_sides = host_wide_sides,
+    .slept_ns = host_slept_ns,
+    .fps_timing = host_fps_timing,
+    .prompts_live = hos_prompts_live_parts,
+    .screen_size = host_screen_size,
+    .take_text = host_take_text,
+    .options_path = hos_options_file,
+    .audio_output_count = hos_audio_output_count,
+    .audio_output_info = hos_audio_output_info,
+    .audio_output_select = hos_audio_output_select,
+    .audio_output_state = hos_audio_output_state,
+    .mic_test = hos_mic_test,
+    .perf_info = hos_perf_info,
+    .main_thread_times = host_main_thread_times,
+    .out_of_memory = host_out_of_memory,
+    .monitor_count = hos_monitor_count,
+    .monitor_info = hos_monitor_info,
+    .monitor_select = hos_monitor_select,
+    .perf_tracking = hos_perf_tracking,
+    .rumble_test = hos_sdl_rumble_test,
+    .nfc_count = hos_nfc_count,
+    .nfc_name = hos_nfc_name,
+    .nfc_tap = hos_nfc_tap,
+    .nfc_state = hos_nfc_state,
+    .nfc_scan = hos_nfc_scan,
+    .nfc_scan_name = hos_nfc_scan_name,
+    .ab_frame = hos_ab_frame,   /* (version 34, longshot: the frame trace's ab_side, host/hos_ab.c) */
+    .mod_keys = game_mod_keys,
+    .mods_state = game_mods_state,   /* (version 63: the mods' keys and the permission prompt, game/game.h) */
+    .ab_value = host_ab_value,   /* (version 36, longshot: a renderer switch's A/B value, host/hos_ab.c) */
+    .output_preview_request = nvn_output_preview_request,
+    .input_record = host_input_record,
+    .input_play = host_input_play,
+    .input_status = host_input_status,   /* (version 42, longshot: input recordings, host/input_movie.c) */
+    .input_recording = hos_input_recording_at,
 #ifdef _WIN32
-    host_vulkan_loader_proc,
+    .vulkan_loader_proc = host_vulkan_loader_proc,
 #else
-    NULL,
+    .vulkan_loader_proc = NULL,
 #endif
-    host_romfs_read, host_romfs_free,   /* (version 46, longshot: the RomFS through host/romfs.h; 47: its only way) */
+    .romfs_read = host_romfs_read,
+    .romfs_free = host_romfs_free,   /* (version 46, longshot: the RomFS through host/romfs.h; 47: its only way) */
     /* (version 49, longshot: the game side, game/game.h: its settings, its options-file lines, the post-process passes;
        version 48's game_menu_rows is gone with game/menu/rows.c) */
-    game_settings_generation, game_setting_count, game_setting_row, game_setting_get, game_setting_set, game_setting_text,
-    game_setting_hint, game_options_load, game_options_key, game_options_value, game_options_has, game_post_passes,
-    game_builder_perf_send, game_builder_save_download, game_builder_open,   /* (version 51, longshot: the builder's ops, game/game.h) */
-    game_texture_replacement, game_texture_replacement_image, game_texture_replacement_free,   /* (version 54, longshot: texture
-                                                                                                  packs, game/game.h) */
-    game_post_report, game_world_draws,   /* (version 55, longshot: the mods' screen effects' reports and world layer) */
-    game_world_models,                    /* (version 56, longshot: the world layer's models) */
-    game_ui_present, game_ui_theme, game_ui_font,   /* (version 64, longshot: UI, game/game.h over game/crates/ui) */
-    game_engine_text,                     /* (version 65, longshot: the engine's own texts, game/game.h) */
-    host_text_compose, host_text_area, host_clipboard_put,   /* (version 66, longshot: UI's input method and clipboard) */
-    game_program_hooks, game_programs_seen,   /* (version 72, longshot: the mods' program hooks, game/game.h) */
-    host_scene_rgba16f,                       /* (version 73, longshot: the scene buffer RGBA16F, host/nn_vi.c) */
-    game_settings_changed,                    /* (version 77, #2434: the bug report's changed settings, game/game.h) */
-    hos_keyboard_counts,   /* (version 81, longshot: the Keyboard Auto/On/Off policy, host/nn_hid.c, issue #1563) */
-    game_turf_actor_position,   /* (version 81, longshot: Link's place for the simulated turf, game/game.h, #2772) */
+    .game_setting_count = game_setting_count,
+    .game_setting_row = game_setting_row,
+    .game_setting_get = game_setting_get,
+    .game_setting_set = game_setting_set,
+    .game_options_load = game_options_load,
+    .game_options_key = game_options_key,
+    .game_options_value = game_options_value,
+    .game_options_has = game_options_has,
+    .game_post_passes = game_post_passes,
+    .builder_perf_send = game_builder_perf_send,
+    .builder_save_download = game_builder_save_download,
+    .builder_open = game_builder_open,   /* (version 51, longshot: the builder's ops, game/game.h) */
+    .game_texture_replacement = game_texture_replacement,
+    .game_texture_replacement_image = game_texture_replacement_image,
+    .game_texture_replacement_free = game_texture_replacement_free,   /* (version 54, longshot: texture packs, game/game.h) */
+    .game_post_report = game_post_report,
+    .game_world_draws = game_world_draws,   /* (version 55, longshot: the mods' screen effects' reports and world layer) */
+    .game_world_models = game_world_models,   /* (version 56, longshot: the world layer's models) */
+    .ui_present = game_ui_present,
+    .ui_theme = game_ui_theme,
+    .ui_font = game_ui_font,   /* (version 64, longshot: UI, game/game.h over game/crates/ui) */
+    .engine_text = game_engine_text,   /* (version 65, longshot: the engine's own texts, game/game.h) */
+    .text_compose = host_text_compose,
+    .text_area = host_text_area,
+    .clipboard_put = host_clipboard_put,   /* (version 66, longshot: UI's input method and clipboard) */
+    .game_program_hooks = game_program_hooks,
+    .game_programs_seen = game_programs_seen,   /* (version 72, longshot: the mods' program hooks, game/game.h) */
+    .scene_rgba16f = host_scene_rgba16f,   /* (version 73, longshot: the scene buffer RGBA16F, host/nn_vi.c) */
+    .game_settings_changed = game_settings_changed,   /* (version 77, #2434: the bug report's changed settings, game/game.h) */
+    .keyboard_counts = hos_keyboard_counts,   /* (version 81, longshot: the Keyboard Auto/On/Off policy, host/nn_hid.c, issue #1563) */
+    .turf_actor_position = game_turf_actor_position,   /* (version 81, longshot: Link's place for the simulated turf, game/game.h, #2772) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

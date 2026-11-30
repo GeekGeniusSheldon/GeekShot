@@ -35,18 +35,18 @@ def abi_field(key):
     return key if f" {key};" in text or f" {key}[" in text else None
 
 
-# HOS_SETTING(field, id, otherwise) as a check's cut of host code reads it: the field must be one of the game's snapshot
-# (LsSettings: a misspelt or missing field does not compile) and the value is the check's own stand-in's for the old
-# row number, named rx_option after the renderer's call that once answered it (gone, #2434 f: the host reads the
-# snapshot), so a check that sets a setting by its number keeps doing so.
+# HOS_SETTING(field, otherwise) as a check's cut of host code reads it: the field must be one of the game's snapshot
+# (LsSettings: a misspelt or missing field does not compile) and the value is the check's own stand-in's,
+# setting_value("field", otherwise), keyed by the field's name (its .ini key), so a check sets a setting by its key.
 HOS_SETTING_C = (
     '#include "%s"\n' % (ROOT / "game" / "settings_abi.h").as_posix()
-    + "#define HOS_SETTING(field, id, otherwise) \\\n"
-    "    ((void)sizeof(((const LsSettings *)0)->field), rx_option((id), (otherwise)))\n"
-    # (host/game_settings.h's other readers, as a fixture has them: the menu's hold its rx_option(1), no snapshot, the
-    # Controls page's Toggle column its rx_option(HOS_OPT_HOLD_TOGGLE, 54))
-    "int rx_option(int id, int otherwise);\n"
-    "int hos_input_held(void) { return rx_option(1, 0); }\n"
+    + "#include <string.h>\n"
+    + "#define HOS_SETTING(field, otherwise) \\\n"
+    "    ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))\n"
+    # (host/game_settings.h's other readers, as a fixture has them: the menu's hold setting_value("input_held"), no
+    # snapshot, the Controls page's Toggle column setting_value("hold_toggles"))
+    "int setting_value(const char *field, int otherwise);\n"
+    "int hos_input_held(void) { return setting_value(\"input_held\", 0); }\n"
     "const LsSettings *game_settings(void) { return 0; }\n"
-    "uint32_t hos_hold_toggles(const LsSettings *s) { (void)s; return (uint32_t)rx_option(54, 0); }\n"
+    "uint32_t hos_hold_toggles(const LsSettings *s) { (void)s; return (uint32_t)setting_value(\"hold_toggles\", 0); }\n"
 )

@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
     # Auto (this PC)'s tier for this PC, which Custom with no memory_budget goes by: (name, preset, overrides, expected,
     # (driver budget, integrated, RAM in MB, Auto's tier)). A Steam Deck OLED: 14798 MB of RAM, the driver allowed 5872 MB,
     # Auto's tier Minimum (an integrated GPU is always Minimum: auto_settings.h tier_of). Every preset saves its own number as
-    # memory_budget (apply_preset), so only Custom chosen on the row, or a file from before memory_budget, has 0.
+    # memory_budget, so only Custom chosen on the row, or a file from before memory_budget, has 0.
     deck = (5872, 1, 14798, 1)
     tiers = [
         ("deck-custom-no-budget", (0, 0), {}, minimum, deck),

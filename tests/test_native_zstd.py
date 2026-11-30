@@ -50,7 +50,7 @@ SOURCES = ["common/debug.c", "common/entropy_common.c", "common/error_private.c"
            "common/zstd_common.c", "decompress/huf_decompress.c", "decompress/zstd_ddict.c", "decompress/zstd_decompress.c",
            "decompress/zstd_decompress_block.c"]
 ENV_ON_H = ROOT / "gpu/vk/compat/longshot_env.h"
-VK_API_H = ROOT / "gpu/vk/vk_api.h"   # (HOS_OPT_NATIVE_ZSTD; hos_zstd.c includes it beside longshot_env.h, which the copy cannot reach)
+VK_API_H = ROOT / "gpu/vk/vk_api.h"   # (hos_zstd.c includes it beside longshot_env.h, which the copy cannot reach)
 BROKEN = ("                S_STAGED(g) = (uint32_t)staged;\n", "")   # (the staging fill never stored)
 BROKEN_F = ("ZSTD_decompress_usingDDict(z, GP(dst), room, GP(src), n, d->dd)",   # (the whole-buffer decode's DDict not passed)
             "ZSTD_decompress_usingDDict(z, GP(dst), room, GP(src), n, NULL)")
@@ -401,7 +401,7 @@ def run(exe, tmp, ops, mode="1", pre=(), renderer=None):
     env = {k: v for k, v in os.environ.items() if k not in ("HOS_NATIVE_ZSTD", "HOS_NATIVE_ZSTD_FRAMES", "ZS_RENDERER_ZSTD")}
     if mode is not None:   # (None: both switches unset, the default)
         env.update(HOS_NATIVE_ZSTD=mode, HOS_NATIVE_ZSTD_FRAMES=mode)
-    if renderer is not None:   # (the renderer's default for this GPU, as HOS_OPT_NATIVE_ZSTD answers; None: no renderer)
+    if renderer is not None:   # (the renderer's default for this GPU, its status's native_zstd; None: no renderer)
         env.update(ZS_RENDERER_ZSTD=renderer)
     r = subprocess.run([str(exe), str(case), str(res)], env=env)
     if r.returncode:
@@ -557,7 +557,7 @@ def checks(exe, tmp, quick=False):
     # the default: unset or empty, done on the host and the core kept, as with =2
     good(chk, exe, tmp, "the switch unset", text, compress(text), 4096, mode=None)
     good(chk, exe, tmp, "the switch empty", text, compress(text), 4096, mode="")
-    # the default by the GPU (gpu/vk/device_policy.h native_zstd_mode, asked through HOS_OPT_NATIVE_ZSTD): unset or empty, the core
+    # the default by the GPU (gpu/vk/device_policy.h native_zstd_mode, the renderer status's native_zstd): unset or empty, the core
     # given up where the renderer says 1 and kept where it says 2; kept while it cannot answer yet (0); a value set wins
     good(chk, exe, tmp, "unset, the renderer says 1", text, compress(text), 4096, mode=None, renderer="1", expect="1")
     good(chk, exe, tmp, "empty, the renderer says 1", text, compress(text), 4096, mode="", renderer="1", expect="1")

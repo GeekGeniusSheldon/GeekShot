@@ -1,5 +1,4 @@
-/* What the game gives the host and the renderer: the one header of game/ that host/ and gpu/ include (with
-   game/options.h, the game's option ids). The other side of the line is host/game_host.h, what the host gives the game;
+/* What the game gives the host and the renderer: the one header of game/ that host/ and gpu/ include. The other side of the line is host/game_host.h, what the host gives the game;
    tests/test_game_boundary.py checks both, and game/README.md says what belongs on which side.
 
    Each hook is a plain C function, called where the host called the game's code before it moved to game/. Names that
@@ -14,7 +13,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "options.h"   /* (the game's option ids) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -87,7 +85,6 @@ void hos_wide_ui_tick(GameWideSides *out);
    fps_refresh): realtime_step's game part (the Camera and Game speed rows read, the limiter, the engine's rate, the
    frame's seconds). The present's thread */
 void game_presented(int64_t now_ns, uint32_t cap);
-float game_camera_scale(void);              /* (host/nn_vi.c) the camera's turn speed scale this frame: 1 the game's own */
 /* (host/hos_thread.c, each GetSystemTick) the clock was read by the guest code returning to lr, with x19 as it left it:
    the game side finds its graphics module there (its frame-end clock read), for the real-time step. Any game thread */
 void game_clock_read(uint64_t lr, uint64_t x19);
@@ -148,8 +145,6 @@ int game_poll(int slot, char *out, size_t cap);
      {"cmd":"mod_job","ticket":t}                       {"state":"waiting"}, the reply with "state":"done", or {"code","why"}
      {"cmd":"mod_drop","ticket":t}                      {} */
 char *game_control_mods(const char *request_json);
-/* Link's age now, "child" or "adult" ("" when not known), for a movie's header. Static text */
-const char *game_movie_age(void);
 /* A setting a movie recorded by its old number (HOS_OPT_*), set by key as the menu sets it (at the next acquire
    phase): 1 set, 0 no such setting */
 int game_movie_setting(int legacy_id, int value);
@@ -254,8 +249,7 @@ typedef struct GameSettingRow {
     const char *unit;          /* (MKWVK_API_VERSION 70) a slider's unit when every value's text is its number and this
                                   ("%", "°"; "" the number alone); NULL when some have texts of their own */
 } GameSettingRow;
-/* The rows: valid until game_settings_generation has changed twice. Any thread */
-uint64_t game_settings_generation(void);
+/* The rows: a row stays valid until the rows have changed twice (a value, a row shown or hidden). Any thread */
 int game_setting_count(void);
 const GameSettingRow *game_setting_row(int i);   /* NULL past the last */
 /* the control bridge's settings: every one, the area mods' too, as game_setting_row's (the menu's list leaves
@@ -267,7 +261,6 @@ int game_setting_get(const char *key);
 void game_setting_set(const char *key, int value);
 /* (into out, cap bytes; "" none) */
 void game_setting_text(const char *key, int value, char *out, size_t cap);
-void game_setting_hint(const char *key, int value, char *out, size_t cap);
 /* The game's settings as the native sides read them (game/settings_abi.h): the latest snapshot, NULL before
    game_init. Each snapshot handed out stays valid for the run (never freed); read the pointer again for the values now
    (host/game_settings.h). Any thread */

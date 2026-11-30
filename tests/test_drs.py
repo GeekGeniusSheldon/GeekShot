@@ -727,8 +727,8 @@ def check_wiring():
         if "opts.resolution =" in tick or "save();" in tick:
             print("FAIL: menu_drs_tick must never mutate opts.resolution or call save()", file=sys.stderr)
             ok = False
-    preset = (ROOT / "gpu/vk/menu/preset.cpp").read_text(encoding="utf-8")
-    need("gpu/vk/menu/preset.cpp", preset, "drs_publish_snapshot();")
+    # (a Quality preset chosen: the game sets its rows, the renderer's core applier starts the controller again)
+    need("gpu/vk/vk_menu.cpp core applier", block(menu, "MENU_SETTINGS(core,"), "if (preset) drs_reset();")
 
     upscaler = (ROOT / "gpu/vk/menu/upscaler.cpp").read_text(encoding="utf-8")
     need("gpu/vk/menu/upscaler.cpp", upscaler, "drs_reset();")

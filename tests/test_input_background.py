@@ -67,8 +67,8 @@ def main():
     if "t.option = " in replay:   # (#2434 f, MKWVK 75: the host reads the game's snapshot, below)
         raise SystemExit("vk_replay.cpp: the renderer still answers settings by number (t.option)")
     # (read_input reads it through PADS_IN_BACKGROUND_SETTING: Controller in background, off while Pause in background is on)
-    reads = "HOS_SETTING(controller_in_background, 4, 0)" in read or (
-        "PADS_IN_BACKGROUND_SETTING" in read and "HOS_SETTING(controller_in_background, 4, 0)" in hid)
+    reads = "HOS_SETTING(controller_in_background, 0)" in read or (
+        "PADS_IN_BACKGROUND_SETTING" in read and "HOS_SETTING(controller_in_background, 0)" in hid)
     if not reads:
         raise SystemExit("read_input does not read Controller in background from the game's settings (#2434)")
     decl = setting("controller_in_background")
@@ -76,20 +76,14 @@ def main():
         raise SystemExit("system/controls declares no Controller in background toggle, off, for the host")
 
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
-    options = (ROOT / "game/options.h").read_text(encoding="utf-8")   # (the game's option ids: the cheats')
     constants = block(hid, "enum { B_A") + ";\n" + block(api, "enum { HOS_SW_A") + ";\n"
     constants += block(hid, "enum { B_SPRINT") + ";\n"   # (a script's SPRINT: Sprint's key)
     constants += block(hid, "enum { SPRINT_BLOCKED") + ";\n"   # (why Sprint takes no press: the sprint-walk mod's, game.h)
     constants += block(api, "enum { HOS_PAD_SOUTH") + ";\n"   # (Sprint's gamepad input)
     constants += block(api, "enum { HOS_KEY_MOVE_UP") + ";\n"   # (the keys-only controls, and Sprint)
-    constants += block(options, "enum { HOS_OPT_CHEAT_HEARTS") + ";\n"
-    constants += block(api, "enum { HOS_OPT_HOLD_TOGGLE") + ";\n"
-    constants += block(api, "enum { HOS_OPT_SPRINT_TOGGLE") + ";\n"   # (Sprint's Toggle: the fixture's rx_option says off)
-    constants += block(api, "enum { HOS_OPT_KEYBOARD") + ";\n"
-    constants += block(api, "enum { HOS_OPT_PAUSE_BACKGROUND") + ";\n"   # (Pause in background turns it off)
     constants += "static volatile long pad_count_now;\n"
     constants += block(api, "enum { HOS_BIND_PAD") + ";\n"   # (the live input's !bind)
-    constants += "int rx_option(int id, int otherwise);\n" + HOS_SETTING_C   # (the game's settings, by the rows' numbers)
+    constants += HOS_SETTING_C   # (the game's settings, by their keys: the fixture's setting_value)
     # (Controller in background as read_input reads it: host/nn_hid.c's macro, as written there)
     at = hid.index("#define PADS_IN_BACKGROUND_SETTING")
     constants += hid[at:hid.index(")\n", hid.index("pause_in_background", at)) + 2]
@@ -104,7 +98,7 @@ def main():
                             r"static int move_stick_held;[^\n]*\nstatic int sprint_now;", hid, re.M).group(0)
     cheat_state += "\n" + block(hid, "enum { SPRINT_KEY") + ";\n"   # (Sprint; its gamepad input leaves the HUD shortcut's out)
     cheat_state += "static uint64_t hud_pad_mask(void);\n" + block(hid, "static int pad_sprint_down(")
-    # (Sprint on for the input, as the row's layout publishes it: the fixture's rx_option says the row is on)
+    # (Sprint on for the input, as the row's layout publishes it: the fixture's setting_value says the row is on)
     cheat_state += "\nstatic volatile LONG sprint_on = 1, sprint_toggle_mode;\n"
     # (npad_states hands Sprint's input to game.h's hos_sprint_input, the sprint-walk system mod's, which the game's
     # buttons pass through (its own tests: game/mods/sprint-walk's machine.rs); here a spy notes what it is handed)

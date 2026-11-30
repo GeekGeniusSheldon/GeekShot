@@ -249,7 +249,6 @@
  "How large the text of dialogue, Navi and signs is drawn.": "Размер текста диалогов, Navi и табличек.",
  "How large this menu, the FPS counter and the start-up screen are drawn.": "Размер этого меню, счётчика FPS и экрана запуска.",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "Громкость динамика контроллера. При изменении на нём звучит короткий сигнал.",
- "How loud the game plays. The game's own sound settings and Windows' volume still apply.": "Громкость игры. Звуковые настройки самой игры и громкость Windows по-прежнему действуют.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Громкость игры. Звуковые настройки самой игры и системная громкость по-прежнему действуют.",
  "How loud the headphones in the controller's jack play.": "Громкость наушников в разъёме контроллера.",
  "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40.": "Сколько всего кадров выводится на каждый кадр игры при фиксированной генерации кадров. Для NVIDIA DLSS Frame Generation предел зависит от среды NVIDIA на этой видеокарте: 6x на RTX 50, 2x на RTX 40.",

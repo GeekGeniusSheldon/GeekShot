@@ -21,6 +21,7 @@ RUN_ALL_ARGS = ["--cc", "gcc", "--cxx", "g++"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from area_settings import setting  # noqa: E402
+from vk_host_members import host_sets, host_table  # noqa: E402
 
 
 HOS_H = r'''
@@ -465,7 +466,8 @@ def main():
     mic = setting('microphone')
     check(mic is not None and mic.get('type') == 'choice' and mic.get('options', [])[:2] == ['Off', 'Default'],
           'the Insert menu has no Microphone row (Off, Default, then the microphones)')
-    check(re.search(r'hos_mic_count,\s*hos_mic_name,\s*hos_mic_select', (ROOT / 'host' / 'rx_backend.c').read_text(encoding='utf-8')),
+    check(not host_sets(host_table((ROOT / 'host' / 'rx_backend.c').read_text(encoding='utf-8')),
+                        [('mic_count', 'hos_mic_count'), ('mic_name', 'hos_mic_name'), ('mic_select', 'hos_mic_select')]),
           'the menu is not given the microphones')
     audio = (ROOT / 'gpu' / 'vk' / 'menu' / 'audio.cpp').read_text(encoding='utf-8')
     applier = audio[audio.index('MENU_SETTINGS(audio,'):]

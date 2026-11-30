@@ -3,7 +3,7 @@
 //! `HOS_OPT_*` number for input movies recorded before.
 //!
 //! Sprint's Toggle is no row of the Insert menu: it is the Controls page's Toggle cell (the options file's
-//! `toggle_sprint` line, `HOS_OPT_SPRINT_TOGGLE` 98), drawn and kept with the bindings by the renderer and the host.
+//! `toggle_sprint` line, the old option number 98), drawn and kept with the bindings by the renderer and the host.
 //! The host hands it to the sprint with each read of the controllers ([`crate::InputRead::toggle`]).
 
 /// Sprint's key (the Controls tab's Sprint row).
@@ -17,7 +17,7 @@ pub const WALK_SPEED: &str = "walk_speed";
 pub mod legacy {
     /// `HOS_OPT_SPRINT`.
     pub const SPRINT: u16 = 97;
-    /// `HOS_OPT_SPRINT_TOGGLE`: the Controls page's Toggle cell, not a row of this mod (see the module's docs).
+    /// The old option number 98: the Controls page's Toggle cell, not a row of this mod (see the module's docs).
     pub const SPRINT_TOGGLE: u16 = 98;
     /// `HOS_OPT_WALK_MODE`.
     pub const WALK_MODE: u16 = 49;

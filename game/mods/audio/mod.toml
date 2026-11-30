@@ -149,6 +149,7 @@ step = 5
 default = 100
 unit = "%"
 label = "Volume"
+help = "How loud the game plays. The game's own sound settings and the system's volume still apply."
 store = "options"
 presetExempt = true
 abi = ["renderer", "host"]

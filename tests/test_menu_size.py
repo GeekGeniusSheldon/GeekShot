@@ -3,9 +3,9 @@
     python -I -B tests/test_menu_size.py [--cxx g++]
 
 It was Auto by default, Large in fullscreen at 1080 lines and up while a controller opened the menu: the menu changed size
-with the input that opened it. And the banner's version (at its right; the logo and the name at its left), too long beside
-five tabs for a source build, shrinks to fit at Small and Medium (vk_ui_theme.h fit_px) instead of going. gpu/vk/vk_ui_theme.h's unit and fit_px cut out
-and compiled; the rest read from the source and the interface area mod's declaration. Game-free.
+with the input that opened it. The banner (the logo and the name at its left, the version at its right) is the game
+side's menu frame, laid out at the menu's unit. gpu/vk/vk_ui_theme.h's unit cut out and compiled; the rest read from the
+source and the interface area mod's declaration. Game-free.
 """
 import argparse
 from pathlib import Path
@@ -55,35 +55,16 @@ def main():
     check("menu_unit_now(th, &in.menu_unit, &in.menu_safe)" in (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8"),
           "the menu's frame is not laid out at the Menu size's unit")
 
-    src = "#include <cmath>\n#include <cstdio>\n#include <cstring>\n" + block(ui, "inline float unit(") + "\n" + \
-          "template <class Width>\n" + block(ui, "float fit_px(") + r'''
+    src = "#include <cmath>\n#include <cstdio>\n#include <cstring>\n" + block(ui, "inline float unit(") + r'''
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
-// (a stand-in font: a text n characters long, 0.5 em a character, its glyphs rounded up to whole pixels as an atlas's are)
-static float width_of(int n, float px) { return n * std::ceil(px * 0.5f); }
 int main() {
-    {   // (shrink to fit: at its size when it fits; else the largest half-point step that fits; 0 below the least)
-        const float s = 1.5f, px = 15 * s;   // (Medium at 1080 lines)
-        auto release = [](float p) { return width_of(16, p); };   // ("Hookshot v2.0.12": as it was)
-        CHECK(fit_px(px, 10 * s, 0.5f * s, 317, release) == px);
-        auto source = [](float p) { return width_of(35, p); };    // ("Hookshot v2.0.11-821-g7b81752-dirty")
-        const float f = fit_px(px, 10 * s, 0.5f * s, 317, source);
-        CHECK(f > 0 && f < px && source(f) <= 317 && source(f + 0.5f * s) > 317);   // (the largest step that fits)
-        CHECK(std::fabs(f / (0.5f * s) - std::round(f / (0.5f * s))) < 1e-3f);    // (on a step)
-        CHECK(fit_px(px, 10 * s, 0.5f * s, 100, source) == 0);   // (it would be under 10 points: not drawn)
-        CHECK(fit_px(px, px, 0.5f * s, 317, source) == 0);        // (Large: at its size or not at all)
-        CHECK(fit_px(px, px, 0.5f * s, 317, release) == px);
-        CHECK(fit_px(px, 10 * s, 0.5f * s, 0, source) == 0 && fit_px(px, 10 * s, 0, 317, source) == 0);
-        auto rounding = [](float p) { return 8 * std::ceil(p * 0.5f) + 3; };   // (rounding past the first guess: steps on down)
-        const float g = fit_px(px, 10 * s, 0.5f * s, 70, rounding);
-        CHECK(g > 0 && rounding(g) <= 70);
-    }
     float m = 0;
     CHECK(unit(1080, 2, &m) == 1080 / 720.0f * 0.9f && m == 1080 * 0.025f);    // (Medium)
     CHECK(unit(1080, 0, &m) == 1080 / 720.0f * 0.9f && m == 1080 * 0.025f);    // (an older file's Auto, or anything else: Medium)
     CHECK(unit(1080, 7, &m) == 1080 / 720.0f * 0.9f);
     CHECK(unit(2160, 3, &m) == 2160 / 720.0f * 1.2f && m == 2160 * 0.05f);   // (Large)
     CHECK(unit(720, 1, &m) == 720 / 720.0f * 0.78f);   // (Small)
-    printf("menu size: Small, Medium, Large; Medium otherwise, whatever the input; the version shrinks to fit but at Large\n");
+    printf("menu size: Small, Medium, Large; Medium otherwise, whatever the input\n");
     return 0;
 }
 '''

@@ -91,8 +91,10 @@ static void *hos_guest_range(uint64_t a, uint64_t n) { return a <= 512 && n <= 5
 #define ARG(n) (c->x[n])
 #define RET(value) (c->x[0] = (uint64_t)(value))
 
-int rx_option(int id, int otherwise) {
-    return id == HOS_OPT_HOLD_TOGGLE ? toggle_flags : id == 6 ? mouse_mode : id == 4 ? menu_background : id == 1 ? menu_open : otherwise;
+int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "hold_toggles") ? toggle_flags : !strcmp(field, "mouse_camera") ? mouse_mode
+         : !strcmp(field, "controller_in_background") ? menu_background : !strcmp(field, "input_held") ? menu_open
+         : otherwise;
 }
 int64_t hos_now_ns(void) { return now_ns; }
 void hos_prompts_live(void) {}   /* (host/prompts.c: the button prompts follow the controls) */

@@ -1,5 +1,5 @@
 /* (longshot) Pause in background: the Gameplay tab's row, system/gameplay's pause_in_background (game/mods/gameplay
-   mod.toml), read from the game's settings (host/game_settings.h; HOS_OPT_PAUSE_BACKGROUND only names it); off by default.
+   mod.toml), read from the game's settings (host/game_settings.h); off by default.
    While another window has the focus, or the game's window is minimised, the game holds at the start of its next frame and
    stays held until its window is in front again: no game logic, no frames rendered or presented, no sound, and the CPU and
    the GPU all but idle.
@@ -33,7 +33,7 @@
    the window in front), an input recording played back (HOS_INPUT_PLAY). tests/test_pause_background.py */
 #include "hos.h"
 #include "background_pause.h"
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_PAUSE_BACKGROUND, HOS_OPT_BACKGROUND_PAUSED) */
+#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_BACKGROUND_PAUSED) */
 #include "game_settings.h"     /* (system/gameplay's pause_in_background, from the game's settings) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -106,7 +106,7 @@ static int pause_now_wanted(int *minimized) {
     static int was_front;
     *minimized = hos_window_minimized();
     const int front = game_window_in_front() && !*minimized;
-    const int wanted = pause_wanted(HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0), was_front, front, *minimized);
+    const int wanted = pause_wanted(HOS_SETTING(pause_in_background, 0), was_front, front, *minimized);
     was_front |= front;
     return wanted;
 }
@@ -134,11 +134,11 @@ void hos_background_pause_point(void) {
     if (never < 0) {
         const char *play = getenv("HOS_INPUT_PLAY");
         never = env_on("HOS_HEADLESS") || env_on("HOS_WINDOW_NOACTIVATE") || (play && *play);
-        if (never == 1 && HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0))
+        if (never == 1 && HOS_SETTING(pause_in_background, 0))
             hos_log("pause: Pause in background is on, but not in this run (no window to come back to: HOS_HEADLESS, "
                     "HOS_WINDOW_NOACTIVATE or HOS_INPUT_PLAY)");
     }
-    if (never || !HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0)) {   /* (the row off: one call a frame, nothing else) */
+    if (never || !HOS_SETTING(pause_in_background, 0)) {   /* (the row off: one call a frame, nothing else) */
         since = 0;
         return;
     }

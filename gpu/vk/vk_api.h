@@ -25,7 +25,7 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
-#define MKWVK_API_VERSION 81   /* (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
+#define MKWVK_API_VERSION 82   /* (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
                                   settings, options lines, Debug actions and post-process passes in its place; 50: the Mods
                                   tab's snapshot; 51: the sandbox broker's members; 52: the mods' UI, ui_snapshot and ui_post,
                                   after the mods_* and cheat_* members; 53: GameSettingRow's default_value; 54: texture packs,
@@ -81,110 +81,28 @@ typedef struct MkwVkMonitor {
     int width, height;        /* desktop pixels, not DPI-scaled window coordinates */
     int flags;                /* HOS_MONITOR_* */
 } MkwVkMonitor;
-/* The option ids of the game's own features (Field of view, Damage taken, the cheats, the HUD's layout...) are the game's:
-   game/options.h. The ones here are the renderer's and the host's. Every id is answered by the one option callback. */
-#include "../../game/game.h"   /* (and game/options.h, which it includes: the option ids; GameSettingRow, GamePassList) */
-/* (longshot) the Motion page's rows (host/pad_sdl.c reads them, vk_replay.cpp's option answers them): Motion controls on
-   or off, the horizontal's and the vertical's sensitivity in percent, each turned around, and the deadzone (0 to 2) */
-enum { HOS_OPT_GYRO = 18, HOS_OPT_GYRO_SENS_X, HOS_OPT_GYRO_INV_X, HOS_OPT_GYRO_INV_Y, HOS_OPT_GYRO_SENS_Y, HOS_OPT_GYRO_DEADZONE };
+#include "../../game/game.h"   /* (GameSettingRow, GamePassList, LsSettings: the game's side of the line) */
 /* (longshot) NVIDIA DLSS's camera jitter (host/rx_backend.c, gpu/vk/vk_dlss.cpp): the scene's width and height while DLSS
-   draws, 0 when there is to be no jitter, and the jitter sequence's length. 24 on: 18 to 23 are the motion rows' */
+   draws, 0 when there is to be no jitter, and the jitter sequence's length (vk_replay.cpp jitter_option) */
 enum { HOS_OPT_DLSS_JITTER_W = 24, HOS_OPT_DLSS_JITTER_H, HOS_OPT_DLSS_JITTER_PHASES };
-/* (longshot) the Audio tab's rows (host/nn_audio.c reads them every 100 ms): the volume in percent, and no sound while
-   another window has the focus */
-enum { HOS_OPT_VOLUME = 27, HOS_OPT_MUTE_BACKGROUND };
-/* (longshot) Pause in background, HOS_OPT_PAUSE_BACKGROUND, 170 (host/background_pause.c: system/gameplay's
-   pause_in_background, read from the game's settings; the number only names it): 1 the game held while its window is
-   behind another one or minimised. While it is on, the host keeps the sound off and the controller from playing behind
-   other windows (host/nn_audio.c, host/nn_hid.c). HOS_OPT_BACKGROUND_PAUSED, 171: set by the host (rx_option_set), never
-   read: the game was held and goes on, so the present after it ends no frame (gpu/vk/vk_fps.cpp). */
-enum { HOS_OPT_PAUSE_BACKGROUND = 170, HOS_OPT_BACKGROUND_PAUSED = 171 };
-/* (49 and 50 were Walk mode and Walk speed, 97 the Sprint row: the sprint-walk system mod's settings now (game/mods/sprint-walk),
-   which keep the numbers only as their legacy ids, for input recordings made before. Not reused) */
-/* (longshot) the HDR setting set to Native (host/nn_vi.c QueryDisplayHdrStatus and QueryDisplayHdrPaperWhite; the renderer
-   answers from the HDR values it is given): whether the game is told its display is HDR10 (the swapchain is one), and the peak and paper white it is told, in nits */
-enum { HOS_OPT_HDR_NATIVE = 40, HOS_OPT_HDR_PEAK, HOS_OPT_HDR_WHITE };   /* (43 and 44 are the game's: game/options.h) */
-/* (longshot) the Insert menu's Camera speed: the right stick's camera turn in percent of the game's, 50 to 400 (host/nn_vi.c
-   hos_camera_scale, the hook sites camera.*Speed*). 48: after the HDR and Discord rows' 40 to 43, Skip title's 44 and camera centering's 45 */
-enum { HOS_OPT_CAMERA_SPEED = 48 };
-/* (HOS_OPT_PROMPTS, 46: the Button prompts row, host/prompts.c: 0 Auto, else HOS_PROMPT_* + 1; a change shows at once) */
-enum { HOS_OPT_PROMPTS = 46 };
-/* (47 was HOS_OPT_HDR_TONEMAP, the renderer's Tone mapper row: the hdr system mod's setting now (game/mods/hdr), which asks
-   for the RGBA16F scene itself, MkwVkHost.scene_rgba16f. Not reused) */
-/* (HOS_OPT_FPS_CAP, 53: the Game frame rate cap row, host/nn_vi.c fps_refresh reads it at each present:
-   -2: 45, -1: 30, 0: 60, 1–5: 90–240, 6: Uncapped; a change applies in play) */
-enum { HOS_OPT_FPS_CAP = 53 };
-/* Hold-to-toggle's enabled Switch buttons, 1 << HOS_SW_*. Off (zero) by default; the existing option callback. */
-enum { HOS_OPT_HOLD_TOGGLE = 54 };
-/* (HOS_OPT_KEYBOARD, 99: Controls' Keyboard row, host/nn_hid.c keyboard_counts: 1 On (the default, a keyboard beside a
-   controller), 0 Auto (the keyboard's controls and the Insert menu's keys count only while no controller is connected,
-   which stops Steam Input's Desktop layout doubling them on a Steam Deck in Desktop Mode), 2 Off. With no controller
-   connected the open menu keeps the keyboard whatever the row says, so Off can be undone without a mouse; mouse buttons
-   stay independent, and F1 and the enabled Insert shortcut always answer. The renderer's key intake asks the same member,
-   so gameplay and the menu answer by one rule (issue #1563). The existing option callback: no new member. 99 because 62 to
-   70, 80, 88 and 90 are taken by open pull requests and 93, 97 and 98 are main's) */
-enum { HOS_OPT_KEYBOARD = 99 };
-/* Audio output: 0 Auto, 1 Stereo, 2 5.1, 3 Mono. Only Mono averages final stereo output live. */
-enum { HOS_OPT_AUDIO_OUTPUT = 57 };
-/* (HOS_OPT_SPRINT_TOGGLE, 98: the Controls page's Toggle for Sprint, toggle_sprint=: 1, a press of Sprint's key or button
-   turns it on and the next or Link's state turns it off (game/mods/sprint-walk); 0, the default: Sprint while held) */
-enum { HOS_OPT_SPRINT_TOGGLE = 98 };
-/* (HOS_OPT_RENDER_THREAD, 58: whether the render thread runs on this run, 1 or 0, as the renderer resolved it once at the
-   start (gpu/vk/vk_replay.cpp async_on: RX_VK_ASYNC=1, or unset and the Insert menu's Threaded rendering On, or its Auto's
-   choice). host/nvn_native.c answers the game's present poll at once with it. The existing option callback: no new member.) */
-enum { HOS_OPT_RENDER_THREAD = 58 };
-/* (HOS_OPT_MOUSE_INVERT_X, 61: Controls' Invert mouse horizontal, 1 on: the mouse's left and right swapped, as option
-   8, Invert mouse vertical, swaps its up and down. host/mouse_native.c (the camera's yaw) and host/nn_hid.c (the mouse
-   as the right stick) read it by its number, as they read 8. The existing option callback: no new member. 59 is the
-   transition autosave's and 60 stays the item wheel's.) */
-enum { HOS_OPT_MOUSE_INVERT_X = 61 };
-/* (longshot) Vibration: 0 Auto, 1 Basic, 2 Off (host/vibration.h). Auto plays the best each controller can do (a
-   DualSense on a cable its voice coils through RenHDrum, a Switch controller its own HD rumble, the others their motors),
-   Basic every controller's motors, Off nothing. The strength is option 9, every backend's. 63 and 64: 58 is the render
-   thread's, 59 transition autosave, 60 reserved for the item wheel, 61 mouse invert X, 65 native zstd's default; 62 and 66 are free */
-enum { HOS_OPT_VIBRATION = 63 };
-/* (longshot) What plays the controller used last, written back by the host each poll (host/pad_sdl.c): its kind times 16
-   plus what it says (host/vibration.h's VIB_PAD_*, VIB_SAY_*); Test vibration's cell and help read it. */
-enum { HOS_OPT_VIBRATION_STATUS = 64 };
-/* (HOS_OPT_NATIVE_ZSTD, 65: an unset HOS_NATIVE_ZSTD on this GPU, host/hos_zstd.c: 1 or 2; 0 until the device is made) */
-enum { HOS_OPT_NATIVE_ZSTD = 65 };
-/* (longshot) Controls' DualSense HD Haptics, 1 on (the default): a DualSense that RenHDrum plays (host/rumble_renhdrum.c)
-   taps its speaker and kicks back its held L2/R2 from the game's vibration, the motors' heavy hits a little deeper; 0
-   its voice coils only, as before. host/pad_sdl.c reads it by its number each poll. The existing option callback: no new
-   member. 93: 62 to 70, 80, 88 and 90 are taken by open pull requests */
-enum { HOS_OPT_DS_HD_HAPTICS = 93 };
-/* (longshot) the Controller speaker page (host/pad_speaker.c), a block of its own from 140 (the numbers below are taken by
-   main or by open pull requests). HOS_OPT_PAD_SPEAKER_VOLUME, 140: its volume in percent. 141 to 152 were the kinds of
-   sound's rows, the controller-speaker system mod's settings now (game/mods/controller-speaker): never used again */
-enum { HOS_OPT_PAD_SPEAKER_VOLUME = 140 };
-/* (HOS_OPT_PAD_SPEAKER_SYNC, 153: the Controller speaker page's Controller sync, -100 to 150 ms: above 0 the pad's sound
-   held back by that much more, for a TV that plays later than the pad; below 0 the TV's copy of the Controller + TV
-   sounds held back instead, for a pad that plays later than the TV. host/pad_speaker.c, host/nn_audio.c) */
-enum { HOS_OPT_PAD_SPEAKER_SYNC = 153 };
-/* (HOS_OPT_PAD_SPEAKER_HEADPHONES, 154: Headphones on the controller, 0 Off, 1 the controller's sounds, 2 all sound;
-   HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME, 155: their volume in percent. host/pad_speaker.c) */
-enum { HOS_OPT_PAD_SPEAKER_HEADPHONES = 154 };
-enum { HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME = 155 };
-/* (longshot) not a row: rx_option_set(HOS_OPT_OPTIONS_SAVE, 1) asks the menu to write longshot_options.ini again, as a row's
-   change does, when the game side changed one of its own lines in it without the menu (a mod set a setting kept there:
-   host/game_host.c hos_options_save). Far past the rows' numbers */
-enum { HOS_OPT_OPTIONS_SAVE = 3999 };
-/* (longshot) not a row: LsRendererStatus.memory_tier (HOS_OPT_MEMORY_TIER the old id) is the memory tier the Quality preset and Auto picked
-   (1 Minimum ... 5 Ultra; 0 not known yet), for the game side's choices made by it (Shadow resolution's Auto) */
-enum { HOS_OPT_MEMORY_TIER = 3998 };
-/* (longshot) not a row: LsRendererStatus.render_state (HOS_OPT_RENDER_STATE the old id) is the renderer's state now, for longshot/gfx's
-   gfx.renderer(): bit 0 an HDR10 swapchain (the Insert menu's HDR presenting), bit 1 the game's own HDR10 picture presented
-   (Native HDR: present_native_pq), bit 2 the Insert menu open. Its tier is HOS_OPT_MEMORY_TIER's */
-enum { HOS_OPT_RENDER_STATE = 3997 };
+/* (longshot) the host's notices to the renderer, rx_option_set(id, value) (MkwVkRenderer.option_set; no setting is
+   answered or set by number, the game owns them): HOS_OPT_BACKGROUND_PAUSED, the game held by Pause in background goes
+   on, so the present after it ends no frame (host/background_pause.c, gpu/vk/vk_fps.cpp); HOS_OPT_VIBRATION_STATUS,
+   what plays the controller used last, written back each poll (host/pad_sdl.c): its kind times 16 plus what it says
+   (host/vibration.h's VIB_PAD_*, VIB_SAY_*), which Test vibration's cell and help read; HOS_OPT_OPTIONS_SAVE, the
+   menu's options file written again, as a row's change does, when the game side changed one of its own lines in it
+   (host/game_host.c hos_options_save); HOS_OPT_RESHADE_SPLIT, the ReShade preset's before/after line, the value
+   ten-thousandths of the width from the left (0 to 10000; -1 none), for longshot/gfx's gfx.setReShadeSplit
+   (reshade::set_split) */
+enum { HOS_OPT_BACKGROUND_PAUSED = 171, HOS_OPT_VIBRATION_STATUS = 64, HOS_OPT_OPTIONS_SAVE = 3999,
+       HOS_OPT_RESHADE_SPLIT = 3996 };
+/* (longshot) LsRendererStatus.render_state, the renderer's state now, for longshot/gfx's gfx.renderer(): an HDR10
+   swapchain (the Insert menu's HDR presenting), the game's own HDR10 picture presented (Native HDR: present_native_pq),
+   the Insert menu open */
 enum { HOS_RENDER_HDR = 1, HOS_RENDER_NATIVE_HDR = 2, HOS_RENDER_MENU_OPEN = 4 };
-/* (longshot) not a row: LsRendererStatus.upscaler (HOS_OPT_UPSCALER the old id) is the vendor's upscaler that runs now, one of HOS_UPSCALER_*
-   (DLAA is DLSS's, FSR 3.1 and FSR 4 are FSR; the game's own network and Off are NONE), for longshot/settings-host's
-   state().upscaler: the About page's trademark line */
-enum { HOS_OPT_UPSCALER = 3995 };
+/* (longshot) LsRendererStatus.upscaler, the vendor's upscaler that runs now (DLAA is DLSS's, FSR 3.1 and FSR 4 are FSR;
+   the game's own network and Off are NONE), for longshot/settings-host's state().upscaler: the About page's trademark line */
 enum { HOS_UPSCALER_NONE = 0, HOS_UPSCALER_DLSS = 1, HOS_UPSCALER_FSR = 2, HOS_UPSCALER_XESS = 3 };
-/* (longshot) not a row: rx_option_set(HOS_OPT_RESHADE_SPLIT, v) sets the ReShade preset's before/after line, v ten-thousandths
-   of the width from the left (0 to 10000; -1 none), for longshot/gfx's gfx.setReShadeSplit (reshade::set_split) */
-enum { HOS_OPT_RESHADE_SPLIT = 3996 };
 
 /* (longshot) the controls' names (host/nn_hid.c, host/pad_sdl.c, the pad_ and key_ lines of longshot_options.ini):
    the Switch's buttons in nn::hid's bit order, and a gamepad's inputs by position (the bottom face button first:
@@ -207,8 +125,12 @@ enum { HOS_PAD_TOUCHPAD = 31 };
    (button and slot unused). */
 enum { HOS_BIND_PAD, HOS_BIND_KEY, HOS_BIND_SPRINT_AUTO, HOS_BIND_SPRINT_ON, HOS_BIND_SPRINT_BEGIN, HOS_BIND_SPRINT_TOGGLE };
 enum { HOS_SPRINT_AUTO_KEY = 1, HOS_SPRINT_AUTO_B = 2, HOS_SPRINT_AUTO_PAD = 4, HOS_SPRINT_AUTO_LS_SHIFT = 3 };
-/* rebind_control's approved flags, above every row's bit (HOS_REBIND_ONE_KEY: a key binds that slot alone, else slot 0
-   with the second key cleared, as the Controls grid's one key cell) */
+/* host/nn_hid.c hos_rebind_control's approved flags (the controls' rebinds, game/crates/host-sys bindings.rs), above
+   every row's bit: a rebind applies only if the conflicting rows match approved; on a conflict it returns 0 and reports a
+   bit per affected HOS_KEY_* or HOS_SW_* row. HOS_REBIND_PROBE: only report the conflicts (1 none, 0 some), change
+   nothing. HOS_REBIND_SWAP: each conflicting row gets the slot's old input where it had the new one (cleared when the
+   slot had none). HOS_REBIND_ONE_KEY: a key binds that slot alone, else slot 0 with the second key cleared, as the
+   Controls grid's one key cell */
 #define HOS_REBIND_ONE_KEY (UINT64_C(1) << 61)
 #define HOS_REBIND_PROBE (UINT64_C(1) << 62)
 #define HOS_REBIND_SWAP (UINT64_C(1) << 63)
@@ -268,7 +190,6 @@ typedef struct MkwVkHost {
     uint64_t (*ticks)(void);
     int64_t (*now_ns)(void);
     /* NVN texture layouts (nvn_tex.c) */
-    void (*tex_layout)(const nvn_texdesc *d, nvn_texlayout *o);
     uint64_t (*tex_level_offset)(const nvn_texdesc *d, unsigned level);
     int (*fmt_bpb)(int format, int *bw, int *bh);
     void (*tex_level_tiles)(const nvn_texdesc *d, unsigned level, unsigned *tile_h, unsigned *tile_d);
@@ -284,9 +205,6 @@ typedef struct MkwVkHost {
     uint64_t (*reserved_cpus)(void);
     /// The soft write watch's marks within [ranges[i][0], ranges[i][1]) only, read and cleared (free with free_pages)
     int64_t (*collect_written_in)(const uint64_t (*ranges)[2], int n, uint32_t **pages);
-    /// Zeroed guest memory of the renderer's own (address space above the heap, never freed; 0 when none is left):
-    /// what the NVN driver keeps in GPU memory of its own, such as its constant banks
-    uint64_t (*guest_alloc)(uint64_t size);
     /// (debugging) CPU writes to [guest, guest + size) logged with the writer's guest call stack (a page watch)
     void (*watch_guest_writes)(uint64_t guest, uint64_t size);
     /* (longshot) the gamepads' inputs held now (1 << HOS_PAD_*), whatever they are bound to: the Insert menu's
@@ -316,9 +234,6 @@ typedef struct MkwVkHost {
     int (*mic_count)(void);
     const char *(*mic_name)(int index);
     void (*mic_select)(int mode, const char *name, int index);
-    /* (longshot) the controllers' motion sensors, for the Insert menu's Motion controls row (host/pad_sdl.c): 0 no
-       controller, 1 controllers with no gyroscope, 2 one with a gyroscope */
-    int (*gyro_status)(void);
     /* (longshot) the log lines queued so far written out now (host/hos_thread.c log_queue): before the back end ends
        the process itself (replay_fatal), so a device lost's report is not lost with it */
     void (*log_flush)(void);
@@ -402,7 +317,6 @@ typedef struct MkwVkHost {
     const char *(*nfc_name)(int index);
     int (*nfc_tap)(int index);
     int (*nfc_state)(void);
-    const char *(*nfc_dir)(void);
     /* (version 33) a tag on the Switch 2 Pro Controller's reader copied into that folder (host/nn_nfp.c, host/pad_switch2.c):
        start 1 begins a scan; returns 0 none, 1 looking for a tag, 2 saved (nfc_scan_name: its file's name), 3 no tag in ten
        seconds, 4 the tag is not a figure's, 5 no such controller over USB, 6 it could not be read or written,
@@ -438,16 +352,6 @@ typedef struct MkwVkHost {
     int (*input_play)(int start, int sync, const char *path);
     void (*input_status)(MkwVkInputStatus *out);
     int (*input_recording)(int i, char *out, size_t cap);
-    /* Version 43: restore one control's default bindings. Returns 0 if another row owns a needed input. */
-    int (*reset_binding)(int button);
-    /* Version 43: apply the Controls menu's rebind only if the conflicting rows match approved.
-       On conflict, return 0 and report a bit per affected HOS_KEY_* or HOS_SW_* row.
-       HOS_REBIND_PROBE in approved: only report the conflicts (1 none, 0 some), change nothing. HOS_REBIND_SWAP: each
-       conflicting row gets the slot's old input where it had the new one (cleared when the slot had none).
-       HOS_REBIND_ONE_KEY: HOS_BIND_KEY sets that slot alone. */
-    int (*rebind_control)(int set, int button, int slot, int code, uint64_t approved, uint64_t *conflicts);
-    /* Version 44: whether the row's bindings match its current reset defaults. */
-    int (*binding_is_default)(int button);
     /* (version 45) Resolve vkGetInstanceProcAddr through the executable on Windows. */
     uintptr_t (*vulkan_loader_proc)(void);
     /* (version 46, longshot) a whole file of the game's RomFS (host/romfs.h: the .nup's index, or a romfs folder), by its
@@ -457,19 +361,16 @@ typedef struct MkwVkHost {
     void (*romfs_free)(void *p);
     /* (version 49, longshot) the game side (game/game.h, the game's Rust in the executable), which the renderer's module
        reaches only through this table. The game's settings, every system mod's (GameSettingRow), which the renderer reads by
-       key (gpu/vk/vk_menu.cpp menu_game_setting, menu_game_set): their rows (valid until settings_generation has changed twice), a value
-       by key as an int, a set as the player's, a value's text and its hint. The options file's lines: each line read handed
+       key (gpu/vk/vk_menu.cpp menu_game_setting, menu_game_set): their rows (each valid until the rows have changed twice), a value
+       by key as an int, a set as the player's. The options file's lines: each line read handed
        over, and the game's own lines to write back (gpu/vk/vk_menu.cpp's load and save). (Version 63: no Debug tab action:
        those are the cheats mod's rows.) The post-process passes to draw this frame (the mods' screen and output effects:
        game_post_passes).
        Any thread. Version 48's game_menu_rows (game/menu/rows.c) is gone: those rows are system mods' settings */
-    uint64_t (*game_settings_generation)(void);
     int (*game_setting_count)(void);
     const struct GameSettingRow *(*game_setting_row)(int i);
     int (*game_setting_get)(const char *key);
     void (*game_setting_set)(const char *key, int value);
-    void (*game_setting_text)(const char *key, int value, char *out, size_t cap);
-    void (*game_setting_hint)(const char *key, int value, char *out, size_t cap);
     void (*game_options_load)(const char *key, const char *value);
     const char *(*game_options_key)(int i);
     void (*game_options_value)(const char *key, char *out, size_t cap);
@@ -538,7 +439,7 @@ typedef struct MkwVkHost {
     void (*game_programs_seen)(const uint64_t *programs, const int64_t *ago, uint32_t n);
     /* (version 73, longshot) whether the scene buffer is RGBA16F now, not the game's R11G11B10F (host/nn_vi.c
        hos_scene_rgba16f, the hook site render.sceneFormat): a mod asks for it, and the host takes it with Native HDR
-       alone (HOS_OPT_HDR_NATIVE). The upscalers take that scene then. Any thread */
+       alone (HDR on Native). The upscalers take that scene then. Any thread */
     int (*scene_rgba16f)(void);
     /* (version 77, #2434) the game's settings not at their defaults, a line each, into out (cap bytes, NUL-ended): the bug
        report's "Changes from the defaults" (game/game.h game_settings_changed) */
@@ -604,8 +505,7 @@ typedef struct MkwVkRenderer {
     void (*nvn_submit_q)(const uint64_t *handles, int n, uint64_t queue);
     /* (longshot) a fence of one queue: the value its own last submission signals (nvnQueueFenceSync) */
     uint64_t (*nvn_fence_q)(uint64_t queue);
-    /* (longshot, the Insert menu) a setting changed from the game's side, kept in the options file: 7 the mouse's sensitivity
-       in percent (the - and = keys, host/nn_hid.c) */
+    /* (longshot) the host's notices (HOS_OPT_BACKGROUND_PAUSED, _VIBRATION_STATUS, _OPTIONS_SAVE, _RESHADE_SPLIT) */
     void (*option_set)(int id, int value);
     /* (version 14) one coherent camera-jitter sample, without per-axis queries */
     void (*jitter_sample)(MkwVkJitter *out);

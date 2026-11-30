@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "scripts"))
 from devtools import mod_manifest  # noqa: E402
+from vk_host_members import host_sets, host_table  # noqa: E402
 
 
 def setting(key):
@@ -104,7 +105,8 @@ def main():
     ver = int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1))
     need(ver >= 15 and "slept_ns" in api, "MkwVkHost has no slept_ns (API version 15)")
     backend = (ROOT / "host" / "rx_backend.c").read_text(encoding="utf-8")
-    need(re.search(r"host_wide_sides,\s*host_slept_ns,\s*host_fps_timing", backend), "host/rx_backend.c does not give the back end its sleeps")
+    need(not host_sets(host_table(backend), [("slept_ns", "host_slept_ns"), ("fps_timing", "host_fps_timing")]),
+         "host/rx_backend.c does not give the back end its sleeps")
     need("host->fps_timing(" in pres, "the host is not told when to time its sleeps")
     threads = (ROOT / "host" / "hos_thread.c").read_text(encoding="utf-8")
     need("present_poll_next = 1;" in body(threads, "int hos_site_present_poll_sleep(")

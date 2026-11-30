@@ -8,7 +8,6 @@ The filter is compiled alone (gcc); the row is system/controls' declaration, its
 python -I -B tests/test_stick_dead_zone.py [--cc gcc]
 """
 import argparse
-import re
 import subprocess
 import sys
 import tempfile
@@ -47,23 +46,19 @@ def main():
     a = p.parse_args()
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
     sdl = (ROOT / "host" / "pad_sdl.c").read_text(encoding="utf-8")
-    api = (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")
     replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
-    header = (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8")
     settings = (ROOT / "docs" / "user" / "graphics-and-controls.md").read_text(encoding="utf-8")
 
-    check(not re.search(r"HOS_OPT_\w+ = 11\b", api), "a HOS_OPT_ enum also takes option 11")
     pads = block(hid, "static int xinput_poll(")   # (XInput's pads, read off the game's thread)
-    check("HOS_SETTING(stick_dead_zone, 11, 0)" in pads and "hos_filter_stick(thumb[0], thumb[1], zone, v)" in pads and
+    check("HOS_SETTING(stick_dead_zone, 0)" in pads and "hos_filter_stick(thumb[0], thumb[1], zone, v)" in pads and
           "hos_filter_stick(thumb[2], thumb[3], zone, v + 2)" in pads,
           "XInput must filter both sticks with the menu's dead zone")
     poll = block(sdl, "static void pads_poll")
-    check("HOS_SETTING(stick_dead_zone, 11, 0)" in poll and
+    check("HOS_SETTING(stick_dead_zone, 0)" in poll and
           "hos_filter_stick(hos_sdl_pad_axis(gc, AX_LX), hos_sdl_pad_axis(gc, AX_LY), z, v)" in poll and
           "hos_filter_stick(hos_sdl_pad_axis(gc, AX_RX), hos_sdl_pad_axis(gc, AX_RY), z, v + 2)" in poll,
           "SDL must filter both sticks with the menu's dead zone")
     check("t.option = " not in replay, "vk_replay.cpp: the renderer still answers settings by number (t.option, #2434 f)")
-    check("int stick_dead_zone = 0;" in header, "the option's default is not 0 (Default)")
     # (#2434: the game owns the setting; system/controls declares it, the host reads the game's snapshot)
     decl = setting("stick_dead_zone")
     check(decl is not None and decl.get("type") == "choice" and decl.get("store") == "options",

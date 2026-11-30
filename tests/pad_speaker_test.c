@@ -12,16 +12,10 @@ static int64_t now_ns;
 int64_t hos_now_ns(void) { return now_ns; }
 void hos_log(const char *fmt, ...) { (void)fmt; }
 
-/* the menu's Controller speaker page: its rows' values, or -1 where the renderer has none yet */
+/* the menu's Controller speaker page: its rows' values as the player picked them, or -1 (the sync -1000: it goes below
+   0) where they are the declaration's default (game_settings below) */
 static int menu_volume = -1, menu_sync = -1000;
 static int menu_headphones = -1, menu_headphone_volume = -1;
-int rx_option(int id, int otherwise) {
-    /* (gpu/vk/vk_api.h's numbers: the volume 140, the sync 153, the headphones 154 and 155) */
-    if (id == 153) return menu_sync == -1000 ? otherwise : menu_sync;   /* (the sync goes below 0: -1000 is "no renderer yet") */
-    const int v = id == 140 ? menu_volume : id == 154 ? menu_headphones : id == 155 ? menu_headphone_volume : -2;
-    CHECK(v != -2);
-    return v < 0 ? otherwise : v;
-}
 /* the mods' routes (game.h game_pad_route_mode and _rumble): 1 to 12 as the controller-speaker mod's rows' defaults
    make them, the rest standing nowhere */
 static int route_mode[66], route_rumble[66];

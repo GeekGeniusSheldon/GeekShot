@@ -11,18 +11,15 @@
 
 #include "menu/dlss5.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "dlss_nr_settings.h"
 #include "menu/settings_apply.h"
 #include "vk_dlss.h"   // (dlss_nr_publish)
-#endif
 
 #include <algorithm>
 #include <cstdlib>
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 namespace {
 int model_at_start = 0;   // (the DLSS 5 model setting as the run started)
 }
@@ -72,6 +69,5 @@ MENU_SETTINGS(dlss5, "dlss5", "dlss5_resolution", "dlss5_detail", "dlss5_colour"
     if (opts.dlss5 && !was_on) dlss_nr_retry();   // (On: NGX is asked again, a failure before forgotten)
     dlss5_publish();
 }
-#endif
 
 } // namespace mkwvk

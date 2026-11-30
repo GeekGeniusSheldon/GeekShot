@@ -432,7 +432,7 @@ static void movie_options_play(uint32_t fr) {
 static void movie_start(double clock) {
     S.started = 1, S.reads = 0, S.k0 = S.updates, S.cams = S.gyros = 0;
     const double clock_from = clock - S.link_clock;
-    const int realtime = HOS_SETTING(game_speed, 0, 1) != 0, timed = __atomic_load_n(&hos_frame_seconds_bits, __ATOMIC_RELAXED) != 0;
+    const int realtime = HOS_SETTING(game_speed, 1) != 0, timed = __atomic_load_n(&hos_frame_seconds_bits, __ATOMIC_RELAXED) != 0;
     /* (frames are the game clock's sixtieths of a second, whatever the step: at the 60 cap's Per frame step one a frame; at
        a cap above 60 or Real time several of the game's frames share one, so a route recorded at 60 plays at its own speed
        in a run measured uncapped (dev.py ab --route), Link and the camera put back at each update. No clock: each change

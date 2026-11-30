@@ -3,7 +3,7 @@
    so the game takes its SDR path. Frames are paced at the native NVN layer's window acquire (the end of this file). */
 #include "hos.h"
 #include "../game/game.h"   /* (the game's hooks: GAME_PHASE_ACQUIRE at the window acquire, hos_vi_native_acquire) */
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_HDR_*: the Insert menu's HDR, answered by the renderer) */
+#include "../gpu/vk/vk_api.h"
 #include "background_pause.h"   /* (Pause in background: the game held at its frame's acquire) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -107,7 +107,7 @@ HLE(_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE)
     const int native = st ? st->hdr_native : 0;
     *(uint8_t *)GP(ARG(0)) = (uint8_t)native;
     if (ARG(1)) G32(ARG(1)) = native ? 1 : 0;
-    if (ARG(2)) *(uint16_t *)GP(ARG(2)) = native ? (uint16_t)hos_setting_clamp(HOS_SETTING(hdr_peak_brightness, HOS_OPT_HDR_PEAK, 1000), 400, 4000) : 0;
+    if (ARG(2)) *(uint16_t *)GP(ARG(2)) = native ? (uint16_t)hos_setting_clamp(HOS_SETTING(hdr_peak_brightness, 1000), 400, 4000) : 0;
     static int logged = -1;
     if (logged != native) logged = native, hos_log("vi: QueryDisplayHdrStatus -> %s", native ? "HDR10 (the game's native HDR)" : "SDR");
     RET(0);
@@ -115,7 +115,7 @@ HLE(_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE)
 /* nn::vi::QueryDisplayHdrPaperWhite(unsigned short*, Display const*) -> Result */
 HLE(_ZN2nn2vi25QueryDisplayHdrPaperWhiteEPtPKNS0_7DisplayE) {
     const LsRendererStatus *st = rx_status();
-    *(uint16_t *)GP(ARG(0)) = (st && st->hdr_native) ? (uint16_t)hos_setting_clamp(HOS_SETTING(hdr_paper_white, HOS_OPT_HDR_WHITE, 203), 80, 400) : 203;
+    *(uint16_t *)GP(ARG(0)) = (st && st->hdr_native) ? (uint16_t)hos_setting_clamp(HOS_SETTING(hdr_paper_white, 203), 80, 400) : 203;
     RET(0);
 }
 /* nn::vi::QueryDisplayVrrSupported(bool*, Display const*) -> Result */
@@ -147,7 +147,7 @@ static volatile int present_interval = 1;
    interval, the game's own limiter (+0xfc) and the vsync event go up to it, and the game's time step is the frames' own time
    (realtime_step), so the game is not sped up. Uncapped is a cap of 1000 (FPS_UNCAPPED), the pacing's 1 ms: the frames
    come as fast as the PC makes them (a display that waits for its refresh, V-Sync On, still holds them to its rate).
-   The row applies in play: fps_refresh reads it (HOS_OPT_FPS_CAP) at each present, and realtime_step gives the game back its
+   The row applies in play: fps_refresh reads it (frame_rate_cap) at each present, and realtime_step gives the game back its
    own limiter and step when the cap returns to 60. HOS_FPS_MAX=30, 45 or <61-1000> goes over the row for a run.
    No row selection or override: 60, as on the console. */
 int hos_ini_option(const char *key, int otherwise);   /* (nn_applet.c) */
@@ -185,7 +185,7 @@ static void fps_refresh(void) {
             hos_log("vi: no movie pacing in a run that records or plays an input recording (HOS_INPUT_RECORD, HOS_INPUT_PLAY)");
         }
     }
-    const int i = env ? 0 : HOS_SETTING(frame_rate_cap, HOS_OPT_FPS_CAP, start);
+    const int i = env ? 0 : HOS_SETTING(frame_rate_cap, start);
     const int row = env ? env : i >= FIRST_CAP && i <= LAST_CAP ? caps[i - FIRST_CAP] : 60;
     int v = row;
     /* (issue #73: while a movie's player is updating, pace at FPS_MOVIE even at the console's cap: its pictures come one
@@ -228,7 +228,7 @@ int hos_vi_native_interval(Ctx *c, int requested) {
     /* (longshot) A cap below 60 has its own display period; applying the game's interval would divide that rate again.
        Lower caps keep real time even when the saved Game speed is Per frame. */
     fps_refresh();
-    present_interval = fps_max() < 60 ? 1 : game_interval || !HOS_SETTING(game_speed, 0, 1) ? clamped : 1;
+    present_interval = fps_max() < 60 ? 1 : game_interval || !HOS_SETTING(game_speed, 1) ? clamped : 1;
     return requested;
 }
 /* (longshot) The window's textures as the console's display queue has them: each present is shown at its display

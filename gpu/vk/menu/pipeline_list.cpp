@@ -4,12 +4,11 @@
 // folder; then the report on the clipboard, the folder shown and the issue opened in the browser, on a worker so the present
 // is not held (vk_menu.cpp's menu_tick finishes it: menu/pipeline_list.h). In a run the sandbox confines the builder saves the
 // zip and opens the folder and the issue (MkwVkHost.builder_save_download, builder_open: the game can write neither Downloads
-// nor start a browser of the desktop's). Fenced from a layout-only build (MENU_LAYOUT_ONLY).
+// nor start a browser of the desktop's).
 #include "menu_module.h"
 
 #include "menu/pipeline_list.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/settings_apply.h"   // (#2434: MENU_PRESS)
 #include "menu/output.h"     // (the template's output)
 #include "menu/upscaler.h"
@@ -31,7 +30,6 @@
 #include <unistd.h>
 extern char** environ;
 #endif
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -44,7 +42,6 @@ extern char** environ;
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 #ifdef _WIN32
 HWND app_window();   // (vk_main.cpp: the game's window)
 #endif
@@ -231,7 +228,7 @@ bool share_clipboard(const std::string& text) {
 #else
     // (the game's own window writes it, SDL's clipboard: the game starts no program for it, which the sandbox refuses a
     // confined one)
-    if (!host || host->version < 66 || !host->clipboard_put) return false;
+    if (!host || !host->clipboard_put) return false;
     host->clipboard_put(text.data(), text.size());
     return true;
 #endif
@@ -374,7 +371,7 @@ void share_pipeline_list() {
     // (both systems: Linux's builder takes the bytes as a memory file, Windows' as a file of the game's own temp folder)
     int via_builder = -1;
     bool written = false;
-    if (host && host->version >= 51 && host->builder_save_download && host->builder_open) {
+    if (host && host->builder_save_download && host->builder_open) {
         char d[4096] = "";
         int wh = 0;
         via_builder = host->builder_save_download(name.c_str(), zip.data(), zip.size(), env_on("HOS_HEADLESS") ? 0 : 1, d, sizeof d, &wh);
@@ -435,15 +432,11 @@ void share_pipeline_list() {
 
 /// A row's new value v, as the arrows set it (dir: 1 up, -1 down, for the rows that skip or wrap), saved unless !keep
 /// (a slider's drag: saved once it is let go)
-#endif
 
 namespace {
-#ifndef MENU_LAYOUT_ONLY
-#endif
 } // namespace
 
 
-#ifndef MENU_LAYOUT_ONLY
 // (#2434: its buttons by their keys, apart from the rows: the game's typed press)
 MENU_PRESS(save_pipeline_list, "save_pipeline_list", false) { share_pipeline_list(); }
 /// (#2434: its press's result for the renderer's status: 0 none this run, 1 saving, 2 saved, 3 not saved)
@@ -451,6 +444,5 @@ int menu_pipeline_list_state() {
     if (share_busy.load(std::memory_order_acquire)) return 1;
     return share_value.empty() ? 0 : share_value == "Saved" ? 2 : 3;
 }
-#endif
 
 } // namespace mkwvk

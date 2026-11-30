@@ -40,7 +40,6 @@ std::vector<display_modes::Size> output_sizes();
 
 // (the Aspect ratio's values: the shapes of the sizes offered, the monitor's own)
 const std::vector<display_modes::Shape>& output_shapes();
-int output_shape_of(int v);
 std::string monitor_shape();
 int aspect_monitor_value();
 int aspect_last();
@@ -50,11 +49,7 @@ bool aspect_is_monitors(int v);
 std::string host_shape();
 bool aspect_follows_host(int v);
 int aspect_of_choice(int v, int ultrawide);
-int aspect_for_choice(int v);
-std::string step_shape(int id);
-int step_output_choice(int id, int dir);
-extern int aspect_started, output_started;   // (the rows' values at the start: outputs_sync)
-int output_for_aspect(int v);
+extern int aspect_started;   // (the Aspect ratio row's value at the start: outputs_sync)
 
 // (the picture: a choice's, and the one shown; the 3D's size at a share of it, in its twelfths)
 Out picture_for(int v, bool* native = nullptr);

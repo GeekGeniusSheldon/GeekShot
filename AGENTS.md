@@ -39,12 +39,10 @@ everyone. This page is what an agent does on top.
 - **Settle every checklist box yourself** from the diff, the checks and the runs. Ask the person you work for at once
   about a box you can't settle: name it, what you found, what you need. Until then it stays unticked with the reason
   beside it, and the pull request stays WIP.
-- **A menu row goes in a module, with a key.** A row that changes the game, not the picture, and is plain data goes in
-  `game/menu/` as a `GameMenuRow` (`game/game.h`): key, texts, kind, range, option id and place. Any other row goes in a
-  file of `gpu/vk/menu/` with its code, hooks and place (`MENU_MODULE`, `after`/`before`), never into `vk_menu.cpp`'s
-  table. A saved row's `.key` is its
-  line in `longshot_options.ini`: a new key goes in `tests/test_menu_ini_keys.py`'s FROZEN, and a row renamed or moved
-  keeps its key. Code that needs the renderer goes under `#ifndef MENU_LAYOUT_ONLY`, its hooks as `MENU_HOOK(...)`
+- **A setting goes in a system mod, with a key.** A menu row is a `[[settings]]` table in a system mod's `mod.toml`
+  (`game/mods/<mod>/`), placed by its own `place` (`game/mods/menu/src/layout.ts` keeps the tabs, pages and headings); the renderer or the host reads it
+  from the game's snapshot (`LsSettings`), never from a row of its own. A saved setting's key is its line in the options
+  file: a new key goes in `tests/test_menu_ini_keys.py`'s FROZEN, and a setting renamed or moved keeps its key
   ([the Insert menu](docs/dev/reference/architecture.md#the-insert-menu)).
 - **Mark your pull request ready yourself** (`pr ready`), in the same session, once `pr status` passes and
   [Ready for review](docs/dev/standards.md#ready-for-review-out-of-wip) holds. Leave `pr ready --force` unused.
