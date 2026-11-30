@@ -21,6 +21,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../gpu/vk/evict_retire.h"
 #include "../gpu/vk/keep_rendered.h"
 #include "../gpu/vk/target_overlap.h"
 #include "../gpu/vk/vram_compact.h"
@@ -31,11 +32,12 @@ struct Texture {   // (the fields the pass and finalized_obsolete read)
     uint64_t bytes = 0, pad = 0;
     uint32_t levels = 1, layers = 1, depth = 1, width = 0, height = 0, id = 0, release_gen = 0;
     int nvn_format = 0;
-    bool gpu_written = false, released = false;
+    bool gpu_written = false, released = false, retiring = false;
     bool flush_ok = true;   // (flushable(): its texels can be written back)
 };
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
 uint64_t frame_no = 1, total_bytes = 0;
+uint64_t retiring_bytes = 0;   // (none retire here: the pass's choice alone)
 std::map<uint64_t, std::unique_ptr<Texture>> textures;
 std::unordered_multimap<uint64_t, Texture*> by_gpu;
 std::map<uint64_t, std::pair<uint64_t, uint32_t>> gpu_owned;
