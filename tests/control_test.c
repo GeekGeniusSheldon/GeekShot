@@ -263,7 +263,22 @@ static void fake_teleport_cancel(int ticket) {
     if (tp_ticket == ticket) __atomic_store_n(&teleport_asked, -1, __ATOMIC_RELAXED);
     log_unlock();
 }
+/* (the development build's trace and watch: what the bridge asks of them, and what it sends back) */
+static char re_last[1200];
+static int fake_trace(const char *stop_path, char *out, size_t cap) {
+    snprintf(re_last, sizeof re_last, "trace %s", stop_path ? stop_path : "start");
+    snprintf(out, cap, "\"units\":3");
+    return 1;
+}
+static int fake_watch(uint64_t addr, uint64_t size, const char *stop_path, char *out, size_t cap) {
+    snprintf(re_last, sizeof re_last, "watch %llx %llx %s", (unsigned long long)addr, (unsigned long long)size,
+             stop_path ? stop_path : "start");
+    if (!stop_path && size > 4096) return snprintf(out, cap, "watch: too wide"), 0;
+    snprintf(out, cap, "\"hits\":0");
+    return 1;
+}
 static HosControlGame game = {
+    .trace = fake_trace, .watch = fake_watch,
     .frame = fake_frame, .frame_info = fake_frame_info, .shot = fake_shot,
     .game_setting = fake_game_setting, .game_setting_set = fake_game_setting_set,
     .mem_region = fake_mem_region, .mem_read = fake_mem_read,
@@ -678,6 +693,15 @@ static void mem_case(const char *folder) {
     ask(c, "{\"id\":8,\"cmd\":\"mem_read_many\",\"ranges\":[{\"addr\":65536,\"size\":2},{\"addr\":65792,\"size\":2}]}\n",
         "8", line, sizeof line, 2000);
     CHECK(strstr(line, "\"ranges\":[") && strstr(line, "\"addr\":65536") && strstr(line, "\"addr\":65792"));
+    /* watch: allowed with reads on; its range checked as an address and a size */
+    ask(c, "{\"id\":80,\"cmd\":\"watch\",\"addr\":\"0x10000\",\"size\":4}\n", "80", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && !strcmp(re_last, "watch 10000 4 start"));
+    ask(c, "{\"id\":81,\"cmd\":\"watch\",\"addr\":\"-1\",\"size\":4}\n", "81", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\""));
+    ask(c, "{\"id\":82,\"cmd\":\"watch\",\"addr\":65536,\"size\":100000}\n", "82", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"unavailable\"") && strstr(line, "too wide"));
+    ask(c, "{\"id\":83,\"cmd\":\"watch\",\"action\":\"stop\",\"name\":\"w1\"}\n", "83", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"hits\":0") && strstr(line, "re-w1.watch"));
     if (level < 2) {   /* ro: writes refused */
         ask(c, "{\"id\":9,\"cmd\":\"mem_write\",\"addr\":65536,\"hex\":\"ff\"}\n", "9", line, sizeof line, 2000);
         CHECK(strstr(line, "\"error\":\"forbidden\"") && strstr(line, "rw"));
@@ -1096,6 +1120,22 @@ int main(int argc, char **argv) {
     ask(c, "{\"id\":261,\"cmd\":\"symbols\"}\n", "261", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"unavailable\""));
     puts("PASS: memory off without HOS_CONTROL_MEM; symbols not served");
+
+    /* trace and watch (docs/dev/reference/reverse-engineering.md) */
+    ask(c, "{\"id\":270,\"cmd\":\"trace\",\"action\":\"start\"}\n", "270", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && strstr(line, "\"units\":3") && !strcmp(re_last, "trace start"));
+    ask(c, "{\"id\":271,\"cmd\":\"trace\",\"action\":\"stop\",\"name\":\"../up\"}\n", "271", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\""));   /* (no folder in a name) */
+    ask(c, "{\"id\":272,\"cmd\":\"trace\",\"action\":\"stop\"}\n", "272", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\""));   /* (a stop names its window) */
+    ask(c, "{\"id\":273,\"cmd\":\"trace\",\"action\":\"stop\",\"name\":\"roll_a\"}\n", "273", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && strstr(line, "\"game_path\":") && strstr(line, "re-roll_a.trace") &&
+          strstr(re_last, "re-roll_a.trace"));
+    ask(c, "{\"id\":274,\"cmd\":\"trace\",\"action\":\"pause\"}\n", "274", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\""));
+    ask(c, "{\"id\":275,\"cmd\":\"watch\",\"addr\":4096,\"size\":4}\n", "275", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"forbidden\""));   /* (what wrote guest memory, with which values: a read of it) */
+    puts("PASS: trace: a window started and ended, its file staged by name; watch: forbidden without guest memory");
 
     /* subscribe: presents, state changes, log lines with a filter */
     {

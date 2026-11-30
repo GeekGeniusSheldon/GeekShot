@@ -1788,6 +1788,53 @@ static uint64_t mem_u64(const JDoc *d, int obj, const char *key, int *bad) {
     return *bad = 1, 0;
 }
 
+/* trace and watch (docs/dev/reference/reverse-engineering.md): a window's start, or its end with its file staged as
+   re-<name>.trace or .watch in the user folder's temp/ (the folder a confined game may write; the client moves it).
+   watch tells what wrote guest memory, and with which values: it needs guest memory reads on, as mem_read does */
+static int re_name_ok(const char *name) {
+    const size_t n = strlen(name);
+    return n && n <= 64 && name[0] != '.' &&
+           strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == n;
+}
+static void cmd_re(int ci, const JDoc *d, int req, const char *id, const char *cmd) {
+    Conn *c = &G.conns[ci];
+    const int watch = !strcmp(cmd, "watch");
+    if (watch && !G.mem_level)
+        return reply_error(c, id, "forbidden", "watch reads guest memory's writes: set HOS_CONTROL_MEM=ro (or rw)");
+    if (watch ? !G.game->watch : !G.game->trace) return reply_error(c, id, "unavailable", "this game has no %s", cmd);
+    const char *action = str_arg(d, req, "action");
+    const int stop = action && !strcmp(action, "stop");
+    if (action && !stop && strcmp(action, "start")) return reply_error(c, id, "bad_request", "%s: action, start or stop", cmd);
+    char path[1200];
+    const char *at = NULL;
+    uint64_t addr = 0, size = 0;
+    if (stop) {
+        const char *name = str_arg(d, req, "name");
+        if (!name || !re_name_ok(name))
+            return reply_error(c, id, "bad_request", "name: 1 to 64 of A-Z, a-z, 0-9, _, . and -, not first a .");
+        const char *dir = G.game->stage_dir ? G.game->stage_dir() : NULL;
+        if (dir && *dir) snprintf(path, sizeof path, "%.1000s%cre-%s.%s", dir, CTL_SEP, name, cmd);
+        else snprintf(path, sizeof path, "%.1000sre-%s.%s", G.base_dir, name, cmd);
+        at = path;
+    } else if (watch) {
+        int bad = 0;
+        addr = mem_u64(d, req, "addr", &bad);
+        size = mem_u64(d, req, "size", &bad);
+        if (bad) return reply_error(c, id, "bad_request", "watch: addr and size");
+    }
+    char out[600] = "";
+    const int ok = watch ? G.game->watch(addr, size, at, out, sizeof out) : G.game->trace(at, out, sizeof out);
+    if (!ok) return reply_error(c, id, "unavailable", "%s", out);
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    if (*out) buf_printf(&b, ",%s", out);
+    if (at) {
+        buf_puts(&b, ",\"game_path\":");
+        buf_str(&b, at);
+    }
+    reply_end(c, &b);
+}
+
 /* a request made whole (its buffer malloc'd) to the game thread, and a pending reply for it; the buffer freed when it is
    not taken */
 static void mem_submit(Conn *c, int ci, const char *id, MemReq *req, int64_t deadline) {
@@ -2143,6 +2190,7 @@ static void request(int ci, const char *line, size_t len) {
     else if (!strcmp(cmd, "pointer")) cmd_pointer(ci, &d, req, id);
     else if (!strcmp(cmd, "record")) cmd_record(ci, &d, req, id);
     else if (!strcmp(cmd, "play")) cmd_play(ci, &d, req, id);
+    else if (!strcmp(cmd, "trace") || !strcmp(cmd, "watch")) cmd_re(ci, &d, req, id, cmd);
     else if (!strncmp(cmd, "mem_", 4) || !strcmp(cmd, "symbols")) cmd_mem(ci, &d, req, id, cmd);
     else if (!strcmp(cmd, "mods") || !strncmp(cmd, "mod_", 4)) cmd_mods(ci, line + skip, len - skip, id, cmd);
     else reply_error(c, id, "unknown_cmd", "no command %.60s", cmd);
@@ -2629,6 +2677,8 @@ static const char *game_stage_dir(void) {
     snprintf(dir, sizeof dir, "%s%ctemp", hos_user_dir, CTL_SEP);
     return dir;
 }
+int hos_re_trace(const char *stop_path, char *out, size_t cap);   /* (guest_profile.c) */
+int hos_re_watch(uint64_t addr, uint64_t size, const char *stop_path, char *out, size_t cap);   /* (re_watch.c) */
 static HosControlGame game = {
     .frame = game_frame, .frame_info = rx_control_frame_info, .shot = rx_control_shot,
     .game_setting = rx_control_game_setting,
@@ -2646,7 +2696,8 @@ static HosControlGame game = {
 #ifndef _WIN32
     .key = hos_display_push_key, .pointer = hos_display_pointer,
 #endif
-    .menu_key = hos_vk_note_bridge_key_press, .stage_dir = game_stage_dir,
+    .menu_key = hos_vk_note_bridge_key_press, .stage_dir = game_stage_dir, .trace = hos_re_trace,
+    .watch = hos_re_watch,
 };
 
 void hos_control_start(const char *version) {

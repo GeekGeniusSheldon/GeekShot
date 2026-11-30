@@ -150,6 +150,12 @@ typedef struct HosControlGame {
        headless run's menu is driven as RX_VK_MENU_SCRIPT drives it, but now. NULL: none here */
     void (*menu_key)(unsigned vk);
     int (*turf_stats)(struct MkwVkTurfStats *out);
+    /* A development build's function-hit trace and write-watch (`trace`, `watch`: host/guest_profile.c's
+       hos_re_trace, host/re_watch.c's hos_re_watch; docs/dev/reference/reverse-engineering.md): stop_path NULL starts
+       a window (watch: of [addr, addr + size)), else ends it, its file written at stop_path. 1 done, the reply's
+       fields in out ("\"k\":v,..."); 0 not, why in out. NULL: none here */
+    int (*trace)(const char *stop_path, char *out, size_t cap);
+    int (*watch)(uint64_t addr, uint64_t size, const char *stop_path, char *out, size_t cap);
 } HosControlGame;
 
 /* Serves the clients handed over (hos_control_adopt) on a thread of its own; path is where the builder listens (its

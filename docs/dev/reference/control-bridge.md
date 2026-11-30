@@ -13,6 +13,7 @@ the `busy` sent to a client over the limit).
 | `Longshot.exe mod <command>` (`longshot-builder mod`, [`game/crates/modtool/src/cmd/live.rs`](../../../game/crates/modtool/src/cmd/live.rs) over its `bridge.rs`) | The command line: every command below, the one list of them ([the client](#the-client)) |
 | [`scripts/longshot_ctl.py`](../../../scripts/longshot_ctl.py) | The run harness: starts a game with the bridge on in a run folder and manages run folders; hands every bridge command to the builder's `mod` |
 | [`scripts/longshot_bridge.py`](../../../scripts/longshot_bridge.py) | The protocol's raw client for Python tools (`Bridge`: a connection, requests by the bridge's own command names, a staged shot taken), and the runs (`start_session`, `Session`, their supervisor). Standard library only |
+| [`scripts/re.py`](../../../scripts/re.py) | The reverse-engineering tools' client: `trace` and `watch` windows over a run folder, their files moved out of the game's ([reverse engineering](reverse-engineering.md)) |
 | [`scripts/memtour.py`](../../../scripts/memtour.py) | A memory tour built on the client (Linux): loads a save, teleports through areas and samples RAM, swap and the renderer's `vk: budget:` line |
 | [`scripts/pipeline_tour.py`](../../../scripts/pipeline_tour.py) | The pipeline tour, another client (its parts in `scripts/tours/`); see [pipeline states](pipeline-states.md#the-pipeline-tour) |
 | `tests/test_control.py`, `tests/control_test.c` | The bridge built with a fake game, driven over sockets (Linux) or pipe instances (Windows) handed to it as the builder hands them |
@@ -180,6 +181,8 @@ listed.
 | `mem_read` | `addr`, `size`, `format` (`hex` or `base64`), `timeout` (10) | `format`, `addr`, `size`, `data` |
 | `mem_read_many` | `ranges` (list of `{addr, size}`), `format`, `timeout` (10) | `format`, `ranges` (each `addr`, `size`, `data`); a single range replies like `mem_read` |
 | `mem_write` | `addr`, `hex` or `base64`, `timeout` (10) | `wrote`, `addr` |
+| `trace` | `action` (`start` default, or `stop`); `name` with `stop` (1 to 64 of letters, digits, `_`, `.`, `-`) | `units`; with `stop`, `counters` and `game_path` (the window's counts, staged as `re-<name>.trace` in the user folder's `temp/`). `unavailable` in a build that counts nothing ([reverse engineering](reverse-engineering.md#the-function-hit-trace)) |
+| `watch` | `action` (`start` default, or `stop`); `addr` and `size` (1 to 1 MiB) with `start`, `name` with `stop`. Needs `HOS_CONTROL_MEM` | `addr`, `size`, `units`; with `stop`, `hits`, `kept` and `game_path` (`re-<name>.watch`). `unavailable` in a build without `LONGSHOT_WATCH_STORES=1` ([reverse engineering](reverse-engineering.md#the-write-watch)) |
 
 A shot to a `path`: the clients (`Longshot.exe mod shot`, `longshot_bridge.py`) ask the game to stage it under a name of
 the client's in its user folder's `temp/`, the folder a confined game may write ([sandbox](sandbox.md)), then move it to

@@ -314,6 +314,9 @@ fn lift_options_from(ask: &LiftAsk, env: &dyn Fn(&str) -> Option<String>) -> Res
     // (the units' texts, 5.7 GB on the game, are made as the compile needs them and not kept; LONGSHOT_KEEP_IR=1 keeps
     // them in gen/ to read or compare)
     o.keep_text = env("LONGSHOT_KEEP_IR").is_some_and(|v| v == "1");
+    // (a development build's write-watch, LONGSHOT_WATCH_STORES=1: every guest store tests the watched range
+    // (docs/dev/reference/reverse-engineering.md). Off, the IR and every key as without it)
+    o.codegen.watch_stores = env("LONGSHOT_WATCH_STORES").is_some_and(|v| v == "1");
     o.fp_nan_mid = fp_nan_mid(env("LONGSHOT_FP_NAN_MID").as_deref(), env("LONGSHOT_FP_NAN_MID_SKIP").as_deref())?;
     // (a bad skip list stops the lift first: lift())
     o.hot_split =
@@ -591,6 +594,9 @@ mod tests {
         };
         let unset = lift_options_from(&ask, &only(None, None)).unwrap();
         assert_eq!(unset.fp_nan_mid, Some(BTreeSet::new()), "unset: on");
+        assert!(!unset.codegen.watch_stores, "the write-watch is off unless asked for");
+        let watch = |name: &str| (name == "LONGSHOT_WATCH_STORES").then(|| "1".to_string());
+        assert!(lift_options_from(&ask, &watch).unwrap().codegen.watch_stores, "LONGSHOT_WATCH_STORES=1: on");
         assert_eq!(unset.fp_nan_mid, lift_options_from(&ask, &only(Some("1"), None)).unwrap().fp_nan_mid);
         assert_eq!(
             lift_options_from(&ask, &only(None, Some("f_81c7f880"))).unwrap().fp_nan_mid,

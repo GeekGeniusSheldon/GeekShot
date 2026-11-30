@@ -13,7 +13,7 @@
 //! longshot-builder info [--profile <id | dir>]             (info.rs: its protocol among it)
 //! longshot-builder mod [--profile <id | dir>] <command> ...   (modhook.rs)
 //! longshot-builder dev build|runtime|image|index|compile|prepare|share|sources|stamps|storage ...   (developers: here)
-//! longshot-builder dev discover|sites|lift|profile|site-hooks|words|decode|tools ...   (developers: dev/)
+//! longshot-builder dev discover|sites|lift|profile|site-hooks|words|decode|facts|disasm|tools ...   (developers: dev/)
 //! longshot-builder sandbox-revoke                    (Windows: the sandbox's recorded ACL grants taken back)
 //! ```
 //!

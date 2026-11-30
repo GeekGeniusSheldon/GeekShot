@@ -112,6 +112,67 @@ fn an_instrumented_module_counts_each_block_and_branch_and_registers_them() {
 }
 
 #[test]
+fn a_watched_store_calls_the_hit_only_inside_the_range_and_registers_the_unit() {
+    // (a guest store of 8 bytes, a float store of 4, a stack store, and another store in the next block)
+    let mut f = Function::new(0x8000_5000);
+    let b0 = f.start;
+    let b1 = f.add_block(0x8000_5010);
+    let x0 = f.push(b0, Op::Get(Loc::X(0)));
+    let x1 = f.push(b0, Op::Get(Loc::X(1)));
+    f.push(b0, Op::Store { addr: x0, value: x1, space: Space::Guest, order: None });
+    let w = f.push(b0, Op::Cast(mir::Cast::Trunc, Type::I32, x1));
+    let fl = f.push(b0, Op::Bitcast(Type::F32, w));
+    f.push(b0, Op::Store { addr: x0, value: fl, space: Space::Guest, order: None });
+    let sp = f.push(b0, Op::Get(Loc::Sp));
+    f.push(b0, Op::Store { addr: sp, value: x1, space: Space::Stack, order: None });
+    f.terminate(b0, Term::Jump(Edge::new(Dest::Block(b1), false)));
+    let (y0, y1) = (f.push(b1, Op::Get(Loc::X(0))), f.push(b1, Op::Get(Loc::X(1))));
+    let b = f.push(b1, Op::Cast(mir::Cast::Trunc, Type::I8, y1));
+    f.push(b1, Op::Store { addr: y0, value: b, space: Space::Guest, order: None });
+    f.terminate(b1, Term::Return);
+    f.verify().unwrap();
+
+    let mut plain = Module::new(Options::default());
+    plain.add(&f, Runs::default());
+    let plain = plain.finish();
+    assert!(!plain.contains("watch"), "off, nothing of it:\n{plain}");
+
+    let mut m = Module::new(Options { watch_stores: true, ..Options::default() });
+    m.add(&f, Runs::default());
+    let text = m.finish();
+    let hits: Vec<&str> = text.lines().filter(|l| l.contains("call void @hos_watch_hit(")).collect();
+    assert_eq!(hits.len(), 3, "the guest stores alone, not the stack's:\n{text}");
+    let (e, b0pc, b1pc) = (0x8000_5000u64, 0x8000_5000u64, 0x8000_5010u64);
+    assert!(
+        hits[0].contains(&format!("(i64 {e}, i64 {b0pc}, i32 0, ")) && hits[0].contains(", i32 8, "),
+        "{}",
+        hits[0]
+    );
+    assert!(
+        hits[1].contains(&format!("(i64 {e}, i64 {b0pc}, i32 1, ")) && hits[1].contains(", i32 4, "),
+        "{}",
+        hits[1]
+    );
+    assert!(
+        hits[2].contains(&format!("(i64 {e}, i64 {b1pc}, i32 0, ")) && hits[2].contains(", i32 1, "),
+        "{}",
+        hits[2]
+    );
+    assert!(text.contains("@watch.range = internal global [2 x i64] zeroinitializer"), "{text}");
+    assert!(text.contains("call void @hos_watch_register(ptr @watch.range)"), "{text}");
+    assert!(text.contains("@llvm.global_ctors = appending global [1 x"), "{text}");
+    compiles(&text);
+
+    // (with the profile's counters too: one list of constructors)
+    let mut both = Module::instrumented(Options { watch_stores: true, ..Options::default() }, "lifted_001");
+    both.add(&f, Runs::default());
+    let both = both.finish();
+    assert!(both.contains("@llvm.global_ctors = appending global [2 x"), "{both}");
+    assert_eq!(both.matches("@llvm.global_ctors").count(), 1, "{both}");
+    compiles(&both);
+}
+
+#[test]
 fn a_profile_gives_the_branch_its_weights_and_the_function_its_entries() {
     let mut counts = profile::Function { hash: 1, entries: 40, ..profile::Function::default() };
     counts.blocks.insert(0x8000_1004, 100);

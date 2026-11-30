@@ -3,7 +3,7 @@ Windows. docs/dev/developing.md, *Test a change against a base* and *Share a PC:
 
 This checkout on the PC's shared bases, every step through the queue (scripts/devtools/build.py):
     dev.py base [REV]                       the shared base where this checkout left main (or of REV), built once
-    dev.py rt [--empty]                     build-linux/rt-<checkout>/ to play: this checkout built over the base, what
+    dev.py rt [--empty | --re]              build-linux/rt-<checkout>/ to play: this checkout built over the base, what
                                             it shares with it hard-linked (--empty: build-linux/rt-base/, the base alone)
     dev.py game [--quick | --timing] [--fsr]   a whole game folder, build-linux/game/
     dev.py vk                               the renderer alone, its exports checked

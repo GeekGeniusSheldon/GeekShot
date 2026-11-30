@@ -766,7 +766,8 @@ build that names neither leaves the turf as the game has it.
 
 ## Adding a site
 
-1. Find the function and the point, and the instructions there: `gen/functions.txt` in your work folder names each
+1. Find the function and the point, and the instructions there ([reverse engineering](reverse-engineering.md): the code
+   index, the function-hit trace and the write-watch take a behaviour to its function and instruction): `gen/functions.txt` in your work folder names each
    function's unit, the unit's `.ll` holds `f_<entry>`, and `longshot-builder dev decode <hex word>` prints an instruction as
    the decoder reads it (the words from `image/image.bin`). All of it is made from your dump: it stays on your PC.
 2. Write its row in `game/sites/sites.toml`, or its built-in mod's `game/mods/<name>/sites.toml`, with its line in
