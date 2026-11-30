@@ -10,6 +10,7 @@
 //! - [`layout`]: the per-user cache, a work folder per game folder, the stores every work folder shares;
 //! - [`folder`]: the game folder's checks, the files swapped in, its own files and its record for `update`;
 //! - [`play`]: the version folder players start Longshot from, a profile's profile.json, the fast check and play;
+//! - [`dev_runtime`]: `dev runtime`, a developer's game folder sharing a base game folder's files and caches;
 //! - [`verify`]: a game folder checked against what the builder put there, and repaired;
 //! - [`sdk`]: the SDK tools' old place in the game folder (`sdk/tools/`), which the finish empties;
 //! - [`times`], [`log`]: the builds' times and the run log.
@@ -21,6 +22,7 @@ pub mod assets;
 pub mod build;
 pub mod channel;
 pub mod clashes;
+pub mod dev_runtime;
 pub mod folder;
 pub mod game_ops;
 pub mod hle;

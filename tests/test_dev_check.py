@@ -9,14 +9,16 @@ of a launch (done, crashed, left for the launch's next start).
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-from devtools import checks  # noqa: E402
+from devtools import checks, vcs  # noqa: E402
 
 MOD = {"id": "system/fov", "name": "Field of view", "api": "0.1", "runtime": "js", "entry": "src/main.ts",
        "permissions": ["state.read"], "settings": [{"id": "fov", "label": "Field of view"}]}
@@ -127,6 +129,30 @@ SPEC = {"name": "t", "driver": ["drv"], "groups": {
     "buttons": {"launch": "menu", "steps": ["gen", "buttons"]},
     "keys": {"run": ["keys.sh"]},
     "alone": {"steps": ["gen", "alone"]}}}
+
+
+class Built(unittest.TestCase):
+    def test_what_a_build_reads(self):
+        b = vcs.built_paths
+        self.assertEqual(b(["docs/dev/x.md", "host/README.md", ".forgejo/workflows/ci.yml", "scripts/dev.py", "mise.toml",
+                            "tools.lock", "assets/routes/a.route", "assets/saves/x/save.bin"]), [])
+        self.assertEqual(b(["gpu/vk/vk_draw.cpp", "host/nvn_native.c", "builder/Cargo.toml"]),
+                         ["gpu/vk/vk_draw.cpp", "host/nvn_native.c", "builder/Cargo.toml"])
+
+    def test_covers_what_the_builder_reads(self):
+        """Every path of the tree that longshot-builder's sources name (builder/crates' root.join("...")) is one BUILT
+        covers: a change there is a build"""
+        named = set()
+        for top, _, files in os.walk(os.path.join(ROOT, "builder", "crates")):
+            for f in files:
+                path = os.path.join(top, f)
+                if not f.endswith(".rs") or "/tests/" in path.replace(os.sep, "/") or f == "tests.rs" or f.endswith("_tests.rs"):
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as h:
+                    named |= set(re.findall(r'root\.join\("([^"]+)"\)', h.read()))
+        named = {n for n in named if n.split("/")[0] in ("host", "game", "gpu", "third_party", "assets")}
+        self.assertTrue(named)
+        self.assertEqual(sorted(n for n in named if not vcs.built_paths([n + "/x.c"])), [])
 
 
 class Groups(unittest.TestCase):
@@ -295,17 +321,17 @@ class Limits(unittest.TestCase):
         d = tempfile.mkdtemp()
         out, game = os.path.join(d, "launch"), os.path.join(d, "build")
         os.makedirs(os.path.join(game, "cache"))
-        with open(os.path.join(game, "cache", "longshot_vk_pipelines.bin"), "wb") as f:
+        with open(os.path.join(game, "cache", "longshot_programs.bin"), "wb") as f:
             f.write(b"for another driver")
-        os.utime(os.path.join(game, "cache", "longshot_vk_pipelines.bin"), (1000, 1000))
+        os.utime(os.path.join(game, "cache", "longshot_programs.bin"), (1000, 1000))
         now = [5000.0]
 
         def tick(s):
             now[0] += s
             if now[0] > 5010 and not os.path.isdir(os.path.join(out, "game")):   # (the job's copy appears)
                 os.makedirs(os.path.join(out, "game", "cache"))
-            if now[0] > 5030 and not os.path.exists(os.path.join(out, "game", "cache", "longshot_vk_pipelines.bin")):
-                p = os.path.join(out, "game", "cache", "longshot_vk_pipelines.bin")
+            if now[0] > 5030 and not os.path.exists(os.path.join(out, "game", "cache", "longshot_programs.bin")):
+                p = os.path.join(out, "game", "cache", "longshot_programs.bin")
                 with open(p, "wb") as f:
                     f.write(b"made again")
                 os.utime(p, (now[0], now[0]))
@@ -313,21 +339,23 @@ class Limits(unittest.TestCase):
         class Running:
             def poll(self):
                 return None
+        given = []
         real = checks.time.time
         checks.time.time = lambda: now[0]
         try:
-            n = checks.warm_up(out, game, Running(), sleep=tick, clock=lambda: now[0])
+            with mock.patch.object(checks, "harvest", lambda copy, g, builder: given.append((copy, g, builder)) or True):
+                n = checks.warm_up(out, game, Running(), "lb", sleep=tick, clock=lambda: now[0])
         finally:
             checks.time.time = real
         self.assertEqual(n, 1)
-        with open(os.path.join(game, "cache", "longshot_vk_pipelines.bin"), "rb") as f:
-            self.assertEqual(f.read(), b"made again")
+        self.assertEqual(given, [(os.path.join(out, "game"), game, "lb")], "the first boot's caches given back to the build")
+        self.assertTrue(os.path.isfile(os.path.join(game, "cache", checks.WARM_STAMP)))
 
     def test_warm_up_stamp(self):
         d = tempfile.mkdtemp()
         out, game = os.path.join(d, "launch"), os.path.join(d, "build")
         os.makedirs(os.path.join(game, "cache"))
-        with open(os.path.join(game, "cache", "longshot_vk_pipelines.bin"), "wb") as f:
+        with open(os.path.join(game, "cache", "longshot_programs.bin"), "wb") as f:
             f.write(b"warm already")
         now = [5000.0]
 
@@ -348,6 +376,61 @@ class Limits(unittest.TestCase):
             self.assertEqual(now[0], waited)
         finally:
             checks.time.time = real
+
+    def test_warm_up_waits_on_the_program_cache(self):
+        """The warm-up is done once the program cache was written and settled, whatever else the game wrote in cache/"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        with open(os.path.join(d, "longshot_vk_pipelines.bin"), "w") as f:
+            f.write("x")
+        self.assertFalse(checks.caches_written(d, 0))
+        for name in ("longshot_programs.zst.bin", "longshot_programs.bin"):
+            p = os.path.join(d, name)
+            with open(p, "w") as f:
+                f.write("x")
+            os.utime(p, (1000, 1000))
+            self.assertTrue(checks.caches_written(d, 500), name)
+            self.assertFalse(checks.caches_written(d, 2000))
+            os.remove(p)
+
+    def test_harvest_gives_back(self):
+        """A launch's grown caches go back to the check's build through longshot-builder's `dev runtime --give-back`
+        (its cache files, its translator's), never copied here; nothing without a builder or a cache/"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        copy, game = os.path.join(d, "copy"), os.path.join(d, "game")
+        self.assertFalse(checks.harvest(copy, game, None))
+        os.makedirs(os.path.join(copy, "cache"))
+        ran = []
+        with mock.patch.object(checks.subprocess, "run",
+                               lambda cmd, **k: ran.append((cmd, k["env"])) or __import__("subprocess").CompletedProcess(cmd, 0, "")), \
+                mock.patch.object(checks.os.path, "isfile", lambda p: True):
+            self.assertTrue(checks.harvest(copy, game, "lb"))
+        cmd, env = ran[0]
+        self.assertEqual(cmd, ["lb", "dev", "runtime", copy, "--base", game, "--give-back", "--output", "text"])
+        self.assertIn("LONGSHOT_CACHE", env)
+
+    def test_full_build_then_prepare(self):
+        """A whole build: the build job (build mode, its shaders left), then their preparation (shared mode), over the
+        checks file's seed_game when its game folder is new"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        seed = os.path.join(d, "seed")
+        os.makedirs(seed)
+        from devtools import build
+        jobs = []
+        with mock.patch.object(build, "queued", lambda name, mode, cmd, env, cwd=None: jobs.append((mode, cmd))), \
+                mock.patch.object(build, "environment", return_value={}), mock.patch.object(build, "not_on_ram"), \
+                mock.patch.object(build, "game_source", return_value="G.nup"), mock.patch.object(build, "config", return_value={}), \
+                mock.patch.object(checks.common, "work_dir", return_value=os.path.join(d, "work")):
+            plan = checks.do_build("full", {"seed_game": seed}, d, "r")
+        (mode, cmd), (pmode, pcmd) = jobs
+        game = os.path.join(d, "game")
+        self.assertEqual((mode, pmode), ("build", "shared"))
+        self.assertIn("--no-prepare-shaders", cmd)
+        self.assertEqual(cmd[cmd.index("--base") + 1], seed)
+        self.assertEqual(pcmd[pcmd.index("--") + 1:], ["dev", "runtime", game, "--prepare-only", "--base", seed])
+        self.assertEqual(plan["game"], game)
 
     def test_memory(self):
         reads = iter([1.0, 3.0, 6.5])

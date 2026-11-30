@@ -8,8 +8,8 @@ Safe to run again: each step does only what is missing, then a summary says what
     - the pre-commit and commit-msg hooks (pre-commit install)
     - Claude Code's magicbean plugin, when Claude Code is installed: the commands to install it when it is missing
     - Rust, which a build compiles longshot-builder with
-    - tools.lock's build tools in the checkout's tools/: `mise run tools` when they are missing (dev.py's builds install
-      their own into the development folder)
+    - tools.lock's build tools behind the checkout's tools/: `mise run tools` when they are missing (one install in the
+      PC's shared tools-store, which dev.py's builds use too; tools/ links to it)
 
 It never signs in and never reads or writes a token: sign in yourself, `python -I ../Tooling/scripts/forge.py login`.
 Standard library only.
@@ -128,13 +128,15 @@ def toolchain(done, todo):
 
 
 def build_tools(done, todo):
-    """tools.lock's build tools in the checkout (`mise run tools`: longshot-builder dev tools install, each tool's stamp in
-    .tools/), which `longshot-builder --root .` compiles with as a player's build does"""
+    """tools.lock's build tools for the checkout (`mise run tools`, `dev.py tools`: installed once into the PC's shared
+    tools-store, the checkout's tools/ and .tools/ links to it), which `longshot-builder --root .` compiles with as a
+    player's build does"""
     installed = sorted(p.name for p in (ROOT / ".tools").glob("*")) if (ROOT / ".tools").is_dir() else []
     if installed:
         done.append("build tools: tools.lock's in tools/ (%s)" % ", ".join(installed))
     else:
-        todo.append("build tools: `mise run tools` puts tools.lock's in tools/ (%s)" % SETUP_DOC)
+        todo.append("build tools: `mise run tools` links tools.lock's from the PC's shared tools-store into tools/ (%s)"
+                    % SETUP_DOC)
 
 
 def main():

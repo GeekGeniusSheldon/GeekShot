@@ -1,6 +1,6 @@
 min_version = "2026.11.3"
 
-# The front door: `mise tasks` lists these. setup once per clone; build or build-dev to build; dev for the base/pack A/B loop
+# The front door: `mise tasks` lists these. setup once per clone; build or build-dev to build; dev for the base/runtime A/B loop
 # and the PC's job queue; test and lint before you push.
 
 [tasks.setup]
@@ -73,25 +73,21 @@ fi
 [tasks.build]
 description = "Build a game folder from your own dump with this checkout's longshot-builder, through the PC's job queue (its arguments: dev build --game <.nup> --out <folder> ...; work folder: this checkout's in the development folder's work/ unless --work)"
 shell = "bash -c"
-# (`dev.py packs run` gives longshot-builder this checkout's work folder in the development folder's work/ when no --work
+# (`dev.py builder` gives longshot-builder this checkout's work folder in the development folder's work/ when no --work
 # is given, and the development folder's builder-cache/ as its cache: not a player's work folder or cache,
 # ~/.cache/longshot-builder or %LOCALAPPDATA%\\Longshot\\Builder. It runs as a job of the PC's queue. mise puts the task's
 # arguments after the line)
-run = "python3 -I scripts/dev.py packs run --"
+run = "python3 -I scripts/dev.py builder --"
 
 [tasks.build-dev]
 description = "Compile the game again in this checkout's work folder (lifted before by `mise run build`), with this checkout's sources, through the PC's job queue (LONGSHOT_JOBS; RX_HOT_OPT=O1: a quicker build, never measured)"
 shell = "bash -c"
-run = "python3 -I scripts/dev.py packs run -- compile"
+run = "python3 -I scripts/dev.py builder -- compile"
 
 [tasks.tools]
-description = "tools.lock's build tools for this system into the checkout's tools/ (longshot-builder dev tools install; its arguments after: --only <name> ...), where longshot-builder --root . takes them"
+description = "tools.lock's build tools for this system, installed once into the PC's shared tools-store and linked from this checkout's tools/ (dev.py tools), where longshot-builder --root . takes them"
 shell = "bash -c"
-run = """
-set -euo pipefail
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) system=windows-x64 ;; *) system=linux-x64 ;; esac
-cargo run --release --locked -q -p longshot-builder -- dev tools install . --system "$system"
-"""
+run = "python3 -I scripts/dev.py tools"
 
 [tasks.rust]
 description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, cargo test"
@@ -109,7 +105,7 @@ cargo test -p modtool --locked
 """
 
 [tasks.dev]
-description = "scripts/dev.py: shared bases, packs and runtimes through the PC's job queue (base, pack, rt, game, queue, paths; --help lists all)"
+description = "scripts/dev.py: shared bases and runtimes through the PC's job queue (base, rt, game, builder, queue, paths; --help lists all)"
 shell = "bash -c"
 run = 'python3 -I scripts/dev.py "$@"'
 

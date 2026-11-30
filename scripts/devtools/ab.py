@@ -3,15 +3,16 @@
 
     dev.py ab --env NAME=VALUE [...]            a switch, set against unset, on one runtime (no build)
     dev.py ab --a NAME=VALUE --b NAME=VALUE     a switch, two values
-    dev.py ab                                   this checkout's committed change (its pack) against its base (main)
+    dev.py ab                                   this checkout's committed change against its base (main)
        [--scene NAME | --save FOLDER [--slot NN] | --route ROUTE [--sync N]] [--seconds 60] [--runs 3] [--warmup 10]
        [--options FILE] [--dynamic]
        [--set NAME=VALUE] [--framegen] [--vsync] [--headless] [--runtime DIR] [--separate] [--allow KEY] [--dirty]
        [--threads] [--dry-run] [--scenes]
 
 What it does:
-  - builds (a change): `dev.py base` (only when missing), `dev.py pack` (the pack layer builds only what changed), and the
-    two runtimes (rt-<checkout>, rt-base), each refreshed in place only when it no longer matches its base and pack;
+  - builds (a change): `dev.py base` (only when missing) and the two runtimes, `dev.py rt` (rt-<checkout>: this checkout
+    built over the base, incrementally) and `dev.py rt --empty` (rt-base), each refreshed in place unless it is current,
+    its caches kept;
   - each game run is one job of the PC's queue in timing mode (the control bridge's supervisor started through
     `dev.py queue run --mode timing`), started once, from a save in a user folder of the run's own, the title skipped by
     the game's Skip title screen row, the scene reached with the Debug tab's teleport and age switch, then a warm-up
@@ -555,58 +556,26 @@ def noisy_suffix(r):
 
 # ---- runtimes and commits ----
 
-def runtime_current(d, rt, pack):
-    """The runtime rt is what `dev.py packs rt d rt [pack]` would make now: the same base, the same pack, the same modules
-    and generated files (pack.json); a stale one is made again"""
-    try:
-        with open(os.path.join(rt, "dev_packs.json"), encoding="utf-8") as f:
-            made = json.load(f)
-        b = packs.read_base(d)
-        meta = {"files": {}, "generated": [], "deleted": []}
-        if pack:
-            with open(os.path.join(d, "packs", pack, "pack.json"), encoding="utf-8") as f:
-                meta = json.load(f)
-    except (OSError, ValueError):
-        return False
-    if made.get("base") != b["commit"] or made.get("packs") != ([pack] if pack else []):
-        return False
-    for m in packs.MODULES:   # (the pack's module, else the base's: base.json's hash of it)
-        want = meta["files"].get(m[0]) or b.get("modules", {}).get(m[0])
-        if not want or made.get("modules", {}).get(m[0]) != want:
-            return False
-    return all(os.path.isfile(os.path.join(rt, rel)) and packs.same_file(os.path.join(d, "packs", pack, "files", rel),
-                                                                         os.path.join(rt, rel))
-               for rel in meta["generated"]) and not any(os.path.lexists(os.path.join(rt, rel)) for rel in meta["deleted"])
-
-
 def fresh_runtime(empty):
-    """build-linux/rt-<checkout> (or rt-base), refreshed in place when stale (build.cmd_rt, `packs rt`): its caches stay, the
-    pipelines and programs a run built, stamped, and the renderer leaves out a stale one"""
-    d, pack = build.base_for(), None if empty else build.pack_name()
-    rt = os.path.join(build.own_dir(), "rt-" + (pack or "base"))
-    if runtime_current(d, rt, pack):
+    """build-linux/rt-<checkout> (or rt-base): kept when it is current (build.runtime_current: the nearest base, and the
+    commit, changed files and build switches it was made from), else refreshed in place (build.cmd_rt: longshot-builder
+    builds or copies only what changed); its caches stay, the pipelines and programs a run built"""
+    rt = build.runtime_dir(empty)
+    if build.runtime_current(empty):
         say("%s is current: kept, warm" % rt)
-        return rt
-    build.cmd_rt(argparse.Namespace(empty=empty))
+    else:
+        build.cmd_rt(argparse.Namespace(empty=empty))
     return rt
 
 
 def checkout_commit(dirty_ok):
-    """This checkout's commit, as the After column names it; uncommitted files stop it (a pack counts them, so the hash
+    """This checkout's commit, as the After column names it; uncommitted files stop it (the runtime builds them, so the hash
     would not name what ran) unless dirty_ok"""
     commit, _ = vcs.commit(common.ROOT)
     dirty = not vcs.clean(common.ROOT)
     if dirty and not dirty_ok:
         die("uncommitted changes: commit them first, so the After column's hash names what ran (--dirty: measure anyway)")
     return commit + ("+uncommitted" if dirty else "")
-
-
-def default_runtime():
-    for name in ("rt-" + build.pack_name(), "rt-base"):
-        rt = os.path.join(build.own_dir(), name)
-        if os.path.isdir(rt):
-            return rt
-    return os.path.join(build.own_dir(), "rt-" + build.pack_name())
 
 
 # ---- a run ----
@@ -901,17 +870,15 @@ def cmd_ab(a):
     folder = os.path.join(common.dev_path("runs"), "ab", time.strftime("%Y%m%d-%H%M%S-") + label + "-" + scene["name"])
     if change:
         if a.dry_run:
-            hashes, rts = {"A": "<base>", "B": "<this checkout>"}, {
-                "A": os.path.join(build.own_dir(), "rt-base"), "B": os.path.join(build.own_dir(), "rt-" + build.pack_name())}
-            say("would build: dev.py base (when missing), dev.py pack, and each runtime when stale")
+            hashes, rts = {"A": "<base>", "B": "<this checkout>"}, {"A": build.runtime_dir(True), "B": build.runtime_dir()}
+            say("would build: dev.py base (when missing), dev.py rt and dev.py rt --empty")
         else:
             hashes = {"B": checkout_commit(a.dirty)}
             build.cmd_base(argparse.Namespace(rev=None))
-            build.cmd_pack(argparse.Namespace())
             rts = {"B": fresh_runtime(False), "A": fresh_runtime(True)}
             hashes["A"] = packs.read_base(build.base_for())["commit"]
     else:
-        rt = os.path.abspath(a.runtime) if a.runtime else default_runtime()
+        rt = os.path.abspath(a.runtime) if a.runtime else build.default_runtime()
         if not os.path.isdir(rt):
             (say if a.dry_run else die)("no runtime at %s: dev.py rt makes one, or name one with --runtime" % rt)
         rts, hashes = {"A": rt, "B": rt}, {}

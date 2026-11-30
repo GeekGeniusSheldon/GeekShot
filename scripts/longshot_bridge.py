@@ -329,19 +329,18 @@ GAME_NAMES = (GAME_EXE, OLD_GAME_EXE)
 
 
 def program_name(game):
-    """The name of game folder game's own program, GAME_EXE or an older build's OLD_GAME_EXE: the one its dev_packs.json
-    names among its modules (dev.py rt's runtime), else the one its longshot_build.json lists among its files (the
-    builder's record), else the one there (GAME_EXE first); GAME_EXE when none says"""
-    for record, key in (("dev_packs.json", "modules"), ("longshot_build.json", "files")):
-        try:
-            with open(os.path.join(game, record), encoding="utf-8") as f:
-                listed = json.load(f).get(key)
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(listed, dict):
-            for name in GAME_NAMES:
-                if name in listed:
-                    return name
+    """The name of game folder game's own program, GAME_EXE or an older build's OLD_GAME_EXE: the one its longshot_build.json
+    lists among its files (the builder's record, a dev.py runtime's too), else the one there (GAME_EXE first); GAME_EXE when
+    none says"""
+    try:
+        with open(os.path.join(game, "longshot_build.json"), encoding="utf-8") as f:
+            listed = json.load(f).get("files")
+    except (OSError, ValueError, AttributeError):
+        listed = None
+    if isinstance(listed, dict):
+        for name in GAME_NAMES:
+            if name in listed:
+                return name
     for name in GAME_NAMES:
         if os.path.isfile(os.path.join(game, name)):
             return name
@@ -1213,7 +1212,7 @@ BUILDER_NAMES = (("longshot-builder.exe", "Longshot.exe") if WINDOWS else
 
 def builder_for(game, environ=None):
     """The longshot-builder that starts game folder game's GAME_EXE (`longshot-builder game <program> [args]`: the game
-    refuses any other start): LONGSHOT_BUILD's program; else the one a runtime's dev_packs.json names (dev.py rt's base);
+    refuses any other start): LONGSHOT_BUILD's program; else the one a runtime's dev_packs.json names (dev.py rt's);
     else one beside the folder or up to two folders above it (a base's or pack's longshot-builder beside game/, a version
     folder's Longshot above builds/<build>/); else longshot-builder on PATH. Failed when there is none"""
     env = os.environ if environ is None else environ
@@ -1230,7 +1229,7 @@ def builder_for(game, environ=None):
 
 
 def own_builder(game):
-    """The longshot-builder game folder game carries itself: the one its dev_packs.json names (dev.py rt's base), else
+    """The longshot-builder game folder game carries itself: the one its dev_packs.json names (dev.py rt's), else
     one beside it or up to two folders above it. None when it has none"""
     try:
         with open(os.path.join(game, "dev_packs.json"), encoding="utf-8") as f:

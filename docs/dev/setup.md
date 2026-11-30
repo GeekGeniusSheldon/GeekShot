@@ -20,9 +20,9 @@ build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOC
    ```
 
    `git fetch --unshallow --tags` once gives you the history (`git log`, `git blame`, version names, and Tooling's `scripts/release.py`).
-3. In the checkout, run `mise install`, then `mise run tools` and `mise run setup`. `mise run tools` puts the build
-   tools `tools.lock` pins (the compiler, the sysroot, FFmpeg, SDL and the headers, made by CI from their pins) in the
-   checkout's `tools/`, as a release's `longshot-builder` carries them ([section 3](#3-set-up-the-compiler)): with
+3. In the checkout, run `mise install`, then `mise run tools` and `mise run setup`. `mise run tools` installs the build
+   tools `tools.lock` pins (the compiler, the sysroot, FFmpeg, SDL and the headers, made by CI from their pins) once
+   into the PC's shared tools-store and links the checkout's `tools/` to them, as a release's `longshot-builder` carries them ([section 3](#3-set-up-the-compiler)): with
    mise.toml's tools, that is everything a build needs. `mise run setup` does what it can without an account,
    ends with a list of what it did and what is left for you, and is safe to run again:
 
@@ -33,7 +33,7 @@ build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOC
    | Checks' tools | On Linux, fetches the pinned Vulkan and SPIR-V headers and glslang that the game-free checks use, and installs their pinned Python packages into mise's Python (the same pins as `requirements.txt`) |
    | Claude Code | If `claude` is installed and the `magicbean` plugin isn't, prints the two commands to install it |
    | Rust | Checks that `cargo` is mise.toml's pinned Rust, which compiles longshot-builder and, in a developer's game build, the game's Rust (`longshot-rs`, for Linux or `x86_64-pc-windows-gnullvm`; a player's build links the library its release's builder carries) |
-   | Build tools | Says whether `tools.lock`'s build tools are in the checkout's `tools/`, and `mise run tools` when they aren't |
+   | Build tools | Says whether the checkout's `tools/` has `tools.lock`'s build tools, and `mise run tools` when it hasn't |
 
 4. **Sign in** once, from this checkout: `python -I ../Tooling/scripts/forge.py login`. Click **Sign in with Discord**
    and approve. The one sign-in covers git on every repository (the remote `forge` points at Longshot), the team chat
@@ -125,12 +125,14 @@ same in their jobs, so they share one cache.
 - Incremental builds (the `dev` profile) are compiled as usual: sccache leaves them alone and caches the rest.
 - The game's C and C++ are not cargo's: the builder's content-addressed compile cache keeps them.
 
-**The quickest way to get exactly a player's tools** is to install `tools.lock`'s build tools into the checkout:
-`mise run tools` (`cargo run --release -p longshot-builder -- dev tools install . --system linux-x64`, or `windows-x64`) unpacks each at `tools/<name>`
-(git-ignored), where a release's `longshot-builder` unpacks its own, and `longshot-builder --root .` then compiles with them as a player's
-build does ([the build tools](reference/build.md#the-build-tools)). Or `python -I scripts/dev.py env`: it installs
-them once in your development folder's `tools-store/`, shared by every checkout, and prints the environment that names
-them (`LONGSHOT_OWN_TOOLS=1` with each tool's variable), for your shell to apply. `dev.py`'s builds (`base`, `pack`, `rt`,
+**The quickest way to get exactly a player's tools** is `mise run tools` (`dev.py tools`): it installs `tools.lock`'s
+build tools once into your development folder's `tools-store/` (`longshot-builder dev tools install`, one folder per
+`tools.lock`, shared by every checkout and agent on the PC) and makes the checkout's `tools/` and `.tools/` links to
+it (git-ignored; a junction on Windows), where a release's `longshot-builder` unpacks its own, so `longshot-builder
+--root .` compiles with them as a player's build does ([the build tools](reference/build.md#the-build-tools)). A
+`tools/` folder an older `mise run tools` unpacked into the checkout is left alone: delete it to share the store's. Or
+`python -I scripts/dev.py env`: it installs them the same way and prints the environment that names
+them (`LONGSHOT_OWN_TOOLS=1` with each tool's variable), for your shell to apply. `dev.py`'s builds (`base`, `rt`, `builder`,
 `game`, `vk`) set that environment up for you ([developing](developing.md#test-a-change-against-a-base)); a variable you
 set yourself (such as `RX_CPM`) wins over it.
 
@@ -139,9 +141,9 @@ set yourself (such as `RX_CPM`) wins over it.
 1. Install Python 3 from [python.org](https://www.python.org/downloads/), not the Microsoft Store build (`python -I`
    doesn't see packages installed there), then `python -m pip install -r requirements.txt`: for the development tools
    and the checks, not the build.
-2. The build tools: `mise run tools` (`cargo run --release -p longshot-builder -- dev tools install . --system windows-x64`) puts `tools.lock`'s trimmed llvm-mingw
+2. The build tools: `mise run tools` (`dev.py tools`) links `tools.lock`'s trimmed llvm-mingw
    (clang, lld and the x86-64 MinGW-w64 headers and libraries), its `cpm` (the Vulkan, SPIR-V and VMA headers, FFmpeg,
-   dav1d) and `sdl` (`SDL2.dll`, `SDL3.dll`) in the checkout's `tools\`, where `longshot-builder --root .` takes them. Your
+   dav1d) and `sdl` (`SDL2.dll`, `SDL3.dll`) from the shared tools-store into the checkout's `tools\`, where `longshot-builder --root .` takes them. Your
    own llvm-mingw instead: `LONGSHOT_OWN_TOOLS=1` with `LONGSHOT_MINGW`, `RX_CPM` and `LONGSHOT_SDL_DIR`; without
    `LONGSHOT_MINGW` the build takes clang from the PATH or emsdk (`C:\emsdk`, or `EMSDK`), with Visual Studio's C++
    tools and the Windows SDK (the MSVC target).
@@ -151,9 +153,8 @@ set yourself (such as `RX_CPM`) wins over it.
 
 ### Linux
 
-The build needs clang and lld, the Vulkan, SPIR-V and VMA headers and FFmpeg: `mise run tools` (`cargo run --release -p longshot-builder -- dev tools install . --system
-linux-x64`) puts `tools.lock`'s (the trimmed LLVM 23.1.5, the glibc 2.35 sysroot, FFmpeg with dav1d, SDL2, the
-headers) in the checkout's `tools/`, as longshot-builder carries them. Without them, the PC's: clang from `LONGSHOT_LLVM`,
+The build needs clang and lld, the Vulkan, SPIR-V and VMA headers and FFmpeg: `mise run tools` (`dev.py tools`) links `tools.lock`'s (the trimmed LLVM 23.1.5, the glibc 2.35 sysroot, FFmpeg with dav1d, SDL2, the
+headers) from the shared tools-store into the checkout's `tools/`, as longshot-builder carries them. Without them, the PC's: clang from `LONGSHOT_LLVM`,
 `EMSDK` or the PATH, the headers from `RX_CPM`, else `LONGSHOT_VULKAN_HEADERS` / `LONGSHOT_SPIRV_HEADERS` /
 `LONGSHOT_VMA_HEADERS`, else `/usr/local` and `/usr`, and FFmpeg from `LONGSHOT_FFMPEG` with `lib/libavcodec.a`, else
 `pkg-config`. A missing one stops the build with its code
@@ -211,7 +212,7 @@ longshot-builder build --profile <dir> --game "path/game.nup"                   
 Run again into the same folder, `dev build` builds only what changed.
 
 `mise run build -- build --game ... --out ...` compiles this checkout's `longshot-builder` and runs it with the tree, your
-development folder's store and its `work/` as the work folder (`dev.py packs run --`, which puts the `dev` in). Useful options of `dev build`: `--work
+development folder's store and its `work/` as the work folder (`dev.py builder --`, which puts the `dev` in). Useful options of `dev build`: `--work
 <folder>`, `--jobs N`, `--compile-shaders most|all`, `--no-prepare-shaders`, `--upscaler dlss,fsr4,xess` with
 `--accept-licenses nvidia,amd,intel`; all of them, the switches and the errors are in [the build](reference/build.md). How long a first build
 takes: [build times](reference/build.md#build-times). The built game's own arguments are in [advanced

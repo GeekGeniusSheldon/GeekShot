@@ -90,15 +90,6 @@ def test_files(mod):
     return sorted(out)
 
 
-def default_runtime():
-    """rt-<checkout>, else rt-base (`dev.py rt` makes them), as `dev.py ab` and `dev.py route` take"""
-    for name in ("rt-" + build.pack_name(), "rt-base"):
-        rt = os.path.join(build.own_dir(), name)
-        if os.path.isdir(rt):
-            return rt
-    return os.path.join(build.own_dir(), "rt-" + build.pack_name())
-
-
 def longshot_exe(runtime):
     """The game in a runtime: its longshot-game (common.GAME_EXE, longshot_bridge.game_exe)"""
     return os.path.join(runtime, common.GAME_EXE)
@@ -107,7 +98,7 @@ def longshot_exe(runtime):
 def plan_of(a):
     target = os.path.abspath(a.target)
     mods = mods_of(target)
-    runtime = os.path.abspath(a.runtime or default_runtime())
+    runtime = os.path.abspath(a.runtime or build.default_runtime())
     # (a folder of the run's own, its name the time and the target: run_game makes it new, so two runs never share one)
     folder = os.path.join(common.dev_path("runs"), "game-tests", time.strftime("%Y%m%d-%H%M%S-")
                           + os.path.basename(target.rstrip(os.sep)))
@@ -188,9 +179,10 @@ def without_switches():
         os.environ.update(out)
 
 
-def queue_wrapper(desc):
-    """The game's start as one job of the PC's queue, shared mode (docs/dev/developing.md, *Share a PC: the job queue*)"""
-    return [sys.executable, "-I", os.path.join(common.SCRIPTS, "dev.py"), "queue", "run", "game-tests",
+def queue_wrapper(desc, name="game-tests"):
+    """The game's start as one job of the PC's queue named name, shared mode (docs/dev/developing.md, *Share a PC: the job
+    queue*)"""
+    return [sys.executable, "-I", os.path.join(common.SCRIPTS, "dev.py"), "queue", "run", name,
             "--mode", "shared", "--desc", desc, "--"]
 
 

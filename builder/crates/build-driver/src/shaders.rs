@@ -20,7 +20,7 @@ use std::time::Duration;
 
 #[path = "shader_cache.rs"]
 mod shader_cache;
-pub use shader_cache::cache_for;
+pub use shader_cache::{LEGACY_STORE, cache_for};
 #[path = "shader_receipt.rs"]
 mod shader_receipt;
 pub(crate) use shader_receipt::{preparation_lease, preparation_lock_path};
@@ -49,6 +49,13 @@ pub fn cache_dir(cache: &Path, translator: &str, driver: &str) -> Option<PathBuf
 pub fn translator_of(folder: &Path) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("longshot_version.txt")).ok()?;
     text.lines().find_map(|l| l.trim().strip_prefix("translator_stamp=")).map(|v| v.trim().to_string())
+}
+
+/// The program cache format a build wrote in game folder `folder`'s `longshot_version.txt` (`program_cache_format=`,
+/// crate::tools::program_cache_format): `None` for a folder built before it was written, or from a tree without one.
+pub fn program_cache_format_of(folder: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(folder.join("longshot_version.txt")).ok()?;
+    text.lines().find_map(|l| l.trim().strip_prefix("program_cache_format=")).and_then(|v| v.trim().parse().ok())
 }
 
 /// The shader cache folder of the game in `dir` (its game folder, or the `bin/` in it an old build has), shared by
@@ -1050,9 +1057,10 @@ pub fn key_files(windows: bool) -> [&'static str; 3] {
 
 /// The caches a preparation leaves in the shader cache folder ([`cache_of`]; gpu/vk: the program cache and its record,
 /// the pipeline cache): with one of them gone, the record says nothing.
-const LEFT: [&str; 3] = ["longshot_prepared.bin", "longshot_programs.bin", "longshot_vk_pipelines.bin"];
+pub(crate) const LEFT: [&str; 3] = ["longshot_prepared.bin", "longshot_programs.bin", "longshot_vk_pipelines.bin"];
 
-pub(super) fn has_prepared_outputs(cache: &Path) -> bool {
+/// Whether shader cache folder `cache` holds what a preparation leaves there ([`LEFT`]).
+pub fn has_prepared_outputs(cache: &Path) -> bool {
     LEFT.iter().all(|file| cache.join(file).is_file())
 }
 

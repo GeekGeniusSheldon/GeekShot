@@ -24,7 +24,7 @@ COMMANDS = {
 }
 DEV_COMMANDS = {
     # (the build's stages: main.rs's DEV_COMMANDS, taken only after `dev`)
-    f"{BUILDER}/main.rs": ["build", "image", "index", "compile", "prepare", "share", "sources", "stamps", "storage"],
+    f"{BUILDER}/main.rs": ["build", "runtime", "image", "index", "compile", "prepare", "share", "sources", "stamps", "storage"],
     f"{BUILDER}/dev/mod.rs": ["discover", "sites", "site-hooks", "lift", "words", "profile", "decode", "tools"],
 }
 MOD_COMMANDS = {

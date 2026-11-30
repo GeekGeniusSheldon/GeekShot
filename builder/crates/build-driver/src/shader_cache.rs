@@ -4,7 +4,9 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-const LEGACY_STORE: &str = "longshot_legacy_shader_store.txt";
+/// The shared shader cache folder's hint of the SPIR-V store an older builder keyed it by (a folder's own: never
+/// copied into another).
+pub const LEGACY_STORE: &str = "longshot_legacy_shader_store.txt";
 
 fn opened(path: &Path, magic: &[u8; 4]) -> Option<(File, [u8; 16])> {
     if !path.metadata().ok()?.is_file() {

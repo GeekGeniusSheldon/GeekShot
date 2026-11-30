@@ -125,6 +125,7 @@ class GameTests(unittest.TestCase):
         w = gametests.queue_wrapper("mod tests: m")
         self.assertEqual(w[1:3], ["-I", os.path.join(ROOT, "scripts", "dev.py")])
         self.assertEqual(w[3:], ["queue", "run", "game-tests", "--mode", "shared", "--desc", "mod tests: m", "--"])
+        self.assertEqual(gametests.queue_wrapper("s", "smoke")[3:6], ["queue", "run", "smoke"])   # (dev.py smoke's job)
 
     def test_results_printed(self):
         results = {"passed": 1, "failed": 2, "skipped": 1, "mods": [

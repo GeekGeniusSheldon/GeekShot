@@ -24,7 +24,7 @@ environment a job gets.
 - Windows protects a player as Linux does: a longshot-game.exe with no LONGSHOT_JOB is someone playing (a timed job waits,
   status names it), one under a job or preparing shaders is not, one whose memory can't be read counts as nobody's;
   a build outside the queue is a longshot-builder (LONGSHOT_QUEUE_HEAVY: a release's longshot-builder-<v>-<p> too), any
-  case, or the cargo `dev.py packs run` marks with LONGSHOT_HEAVY, that is not a job's. Checked on a made-up
+  case, or the cargo `dev.py builder` marks with LONGSHOT_HEAVY, that is not a job's. Checked on a made-up
   process table on any OS (the Windows code, its process reads stood in for), and on Windows with real processes.
 - Windows: procs.proc_start sends no Ctrl+C, with common.WINDOWS patched off too, as Environment's test does (os.kill(pid,
   0) there is a Ctrl+C to the whole console: it ended run_all.py and the shell around it at once, without a word).
@@ -431,7 +431,7 @@ class Environment(unittest.TestCase):
 class InsideAJob(unittest.TestCase):
     """A process inside a job never queues again, whatever reached it: a ticket of its own would wait for jobs that wait for
     the job around it. On 2026-11-24 a build job ran `dev.py vk`, whose build environment dropped LONGSHOT_JOB on its way to
-    `dev.py packs run`; that queued longshot-builder's compile as a ticket, which waited behind a queued timed run, which
+    `dev.py builder`; that queued longshot-builder's compile as a ticket, which waited behind a queued timed run, which
     waited for the build job to end: neither went on. Any queue's marker (main's, scripts/job_queue.py's GAME_STATUS_LOCK)
     says so, and so does a running job's ticket, any version's, whose runner or command is above the process"""
     CHAIN = [(300, 30), (200, 20), (100, 10), (1, 1)]   # (this process, its parent, ...: (pid, start))
@@ -588,7 +588,7 @@ class WindowsPlayers(unittest.TestCase):
         52: (4, "python.exe", "python.exe -c pass", "PATH=C:\\x\0"),
         53: (60, "Longshot-Builder.exe", "longshot-builder.exe compile", "PATH=C:\\x\0"),
         54: (4, "longshot-builder-nightly-80-ab12-windows-x64.exe", "x build", "PATH=C:\\x\0"),   # (a release's name)
-        55: (4, "cargo.exe", "cargo build -p longshot-builder", "LONGSHOT_HEAVY=cargo\0"),   # (dev.py packs run's)
+        55: (4, "cargo.exe", "cargo build -p longshot-builder", "LONGSHOT_HEAVY=cargo\0"),   # (dev.py builder's)
         56: (4, "cargo.exe", "cargo test", "PATH=C:\\x\0"),   # (anyone else's cargo: no build of ours)
         60: (4, "cmd.exe", "cmd /c x", "PATH=C:\\x\0"),
         61: (60, "notepad.exe", "notepad", "PATH=C:\\x\0"),

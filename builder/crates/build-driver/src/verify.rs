@@ -260,7 +260,7 @@ mod tests {
         }
         let files: Vec<(PathBuf, PathBuf)> =
             ["longshot-game", "texts/en.txt", "libSDL2-2.0.so.0"].iter().map(|r| (src.join(r), out.join(r))).collect();
-        folder::install(&out, &files, &[], &[]).unwrap();
+        folder::install(&out, &files, &[], &[], None).unwrap();
         Record::new("v1", &crate::GameSource::Nup(d.join("g.nup")), &[]).write(&out).unwrap();
         // (the player's: a save, the settings, the game's caches and logs)
         for (rel, bytes) in [

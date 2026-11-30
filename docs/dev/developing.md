@@ -12,7 +12,7 @@ fine.
 
 | Build | How | Use it for |
 |---|---|---|
-| Against a base | `dev.py pack` ([below](#test-a-change-against-a-base)) | Any change you want to run in the game |
+| Against a base | `dev.py rt` ([below](#test-a-change-against-a-base)) | Any change you want to run in the game |
 | Renderer only | `dev.py vk` | A change under `gpu/vk/` that the game isn't built from |
 | Again, in place | `longshot-builder dev build --game <file.nup> --out <game folder>` again | Your own game folder after a change: only the units and files the change touched compile |
 | Fast | `dev.py game --quick`, or `RX_HOT_OPT=O1` | Checking that something works: a start, a menu, a log, a screenshot |
@@ -59,76 +59,99 @@ Build switches, the compile levels and the compiler memory gate: [the build](ref
 ## Test a change against a base
 
 A full build of a new game folder takes a while, much of it the shader preparation
-([build times](reference/build.md#build-times)). A **base** is the game built once; a **pack** is a change built as only
-what differs from it; a **runtime** is a game folder to run, a copy of the base with packs over it. `longshot-builder`
-runs as it is, so what players build is unchanged. `dev.py` keeps one shared base per commit of `main`,
-builds this checkout as a pack over the nearest one, and puts each step through the [job
-queue](#share-a-pc-the-job-queue):
+([build times](reference/build.md#build-times)). A **base** is `main` built once; a **runtime** is a game folder to run,
+this checkout built over the base by `longshot-builder dev runtime` ([a runtime for
+development](reference/build.md#a-runtime-for-development-dev-runtime)): the builder is incremental by content (its
+object, Rust and lift stores, shared by every checkout and agent on the PC), so only what the change reaches compiles;
+every file the runtime has with the base's bytes is a hard link of the base's, so a runtime costs the disk only what
+the change made; its shader caches are copy-on-write clones of the base's and of the builder's shared shader cache, so it
+prepares only when neither has caches for its shader translator. `dev.py` keeps one shared base per commit of `main` and
+puts each step through the [job queue](#share-a-pc-the-job-queue):
 
 ```sh
 python -I scripts/dev.py base             # the shared base where this checkout left main (built once per commit)
-python -I scripts/dev.py pack             # this checkout as a pack over it
-python -I scripts/dev.py rt               # build-linux/rt-<checkout>/, the base with the pack (build-windows\ on Windows)
-python -I scripts/dev.py rt --empty       # build-linux/rt-base/, the base alone: the other half of an A/B
-python -I scripts/dev.py bases            # the bases, their packs, when each was last used
+python -I scripts/dev.py rt               # build-linux/rt-<checkout>/: this checkout over the nearest base (build-windows\ on Windows)
+python -I scripts/dev.py rt --empty       # build-linux/rt-base/: the base alone, the other half of an A/B
+python -I scripts/dev.py smoke            # does it start and play? one headless run of rt-<checkout> ([below](#a-smoke-run))
+python -I scripts/dev.py bases            # the bases and when each was last used
 ```
 
 | `dev.py` | What it does |
 |---|---|
-| `base [REV]` | Build `REV`'s base (default: where this checkout left `main`) unless someone has: one per commit, in the development folder's `bases/` |
-| `pack [--own-work]` | Build this checkout as a pack over the nearest base in its history. Renderer-only changes build the renderer alone; docs, checks, CI files and developer tools nothing (`NOT_BUILT` in `scripts/devtools/packs.py`); anything else builds the game, without the renderer when only `host/` C files or the lift changed |
-| `rt [--empty]` | A game folder to run: the base's files copied (copy-on-write clones on btrfs or XFS), its romfs index with them, so it reads the same .nup; the pack over it. Run again, it refreshes the runtime in place: only files that differ are replaced, and its caches, logs, saves and settings stay |
-| `bases` | The shared bases, their packs and when each was last used |
+| `base [REV]` | Build `REV`'s base (default: where this checkout left `main`) unless someone has: one per commit, in the development folder's `bases/`. Agree with the PC's other users before anyone builds a newer one |
+| `rt [--empty]` | This checkout's runtime: `dev runtime build-linux/rt-<checkout> --base <base>/game`, built in this checkout's own work folder (`work/<checkout>` in the development folder, seeded once from the base's as copy-on-write clones), refreshed in place every time: its caches, logs, saves and settings stay. Two jobs under the base's lock: the build (`build` mode, `--no-prepare-shaders`), then `dev runtime --prepare-only` (`shared` mode: the GPU), which prepares only when the caches it took are not this translator's. `--empty`: a copy of the base, every build file hard-linked, one `shared` job |
+| `builder [--tree T] -- ARGS` | This checkout's `longshot-builder` (or T's) with `ARGS`, the tree as its `--root`, the PC's stores as its `--store` and the tree's own work folder, a build as a job of the queue (`mise run build` and `build-dev` are this) |
+| `bases` | The shared bases and when each was last used |
 | `game [--quick \| --timing] [--fsr]` | A whole game folder, `build-linux/game/` (`--quick`: `-O1` hot code; `--timing`: a measured build) |
 | `vk` | The renderer alone (`longshot-builder dev compile --only renderer`), its exports checked |
 | `env` | The build environment as shell lines, for a build of your own |
+| `disk [--prune]` | What the development data uses on the disk, and what is safe to remove ([below](#disk-what-uses-it-and-what-goes)) |
 | `update ...` | A game folder of yours kept on main ([below](#keep-a-game-on-main)) |
 
-`dev.py packs` does the same on a base folder you name, without the queue: what `base`, `pack` and `rt` run inside their
-job, and what the Test Farm runs.
+- A checkout far past its base builds much of what lies between: `dev.py rt` says when.
+- A base built from a .nup has no `romfs` folder: it and its runtimes read the romfs from the .nup through
+  `longshot_romfs.idx`, so keep the .nup where it is while you use them (`nup_moved` otherwise).
+- Upscalers: the base's (DLSS when an NGX SDK is found, FSR 4 with `"fsr"` in `dev_build.json`); a runtime is built with
+  its base's, so build a new base to change them.
+- **For numbers**, compare the change's runtime with `rt --empty`'s: same base, same caches, one difference. `dev.py ab`
+  does it all ([measure a change](#measure-a-change)).
+
+`dev.py packs` is the same on a base folder you name, without the queue: what `dev.py base` runs inside its job, and
+what the Test Farm runs. Its JSON (`base.json`, `pack.json`, a runtime's `dev_packs.json`) is for the Test Farm:
 
 ```sh
 python -I scripts/dev.py packs base ../base-main --game <file.nup> [--tree <checkout>] [--seed <older game folder>] [--upscaler dlss,fsr4]
-python -I scripts/dev.py packs pack ../base-main my-fix [--tree <the change's checkout>]
+python -I scripts/dev.py packs pack ../base-main my-fix [--tree <the change's checkout>] [--own-work]
 python -I scripts/dev.py packs rt   ../base-main ../rt-main                   # no pack: main, the other side of an A/B
 python -I scripts/dev.py packs rt   ../base-main ../rt-my-fix my-fix
 python -I scripts/dev.py packs warm ../base-main --run "<command that plays {runtime}>"
-python -I scripts/dev.py packs run [--tree <checkout>] -- <longshot-builder args>  # that checkout's longshot-builder, with the tree and the store
 ```
 
+- A pack is a game folder of its own, `<base>/packs/<name>/game`, built in the base's `pack-work` (`--own-work`: its own
+  `pack-work.d/<name>/work`), its files the base has hard-linked; `rt` copies it (or the base) into a runtime.
+- `--seed` copies an older game folder's shader caches into a new base first, so the preparation redoes only what changed
+  (it always runs over seeded caches: their translator is not known until it has).
+- `warm` plays a runtime of the base and gives the caches it grew back to the base and to the PC's shared shader cache
+  (`dev runtime --give-back`), so no later runtime compiles pipelines for those scenes again.
 - `dev.py packs --json <subcommand> ...` (or `LONGSHOT_BUILD_JSON=1`) runs longshot-builder with `--output json`: its
-  [events](reference/build-events.md) are stdout as it wrote them, error codes and all (what the Test Farm reads);
-  everything else goes to stderr. Without it, dev.py runs longshot-builder with `--output text`: never a window or a
-  message box ([output](reference/build.md#output)).
-- `--game` is a .nup, or a dump folder with `romfs/` and `exefs/`. A pack is built in one work folder the base keeps,
-  `<base>/pack-work`; its objects come from the store, so a pack compiles only what its change touched.
-  `--own-work` (`dev.py pack --own-work`, `dev.py packs pack ... --own-work`) builds in the pack's own
-  `<base>/pack-work.d/<name>/` instead, seeded once from `pack-work` without its `rust-target/`: a checkout that packs
-  again and again keeps its lift and its game Rust warm whatever other checkouts build, and never takes another tree's
-  Rust for its own. A checkout far past its base (`dev.py pack` says when) builds much of what lies between: agree
-  with the PC's other users before anyone builds a newer base.
+  [events](reference/build-events.md) are stdout as it wrote them; everything else goes to stderr. Without it, dev.py
+  runs longshot-builder with `--output text`: never a window or a message box ([output](reference/build.md#output)).
+- Upscalers with no `--upscaler`: the ones the environment names (as the Test Farm sets them): `LONGSHOT_NGX_SDK` (DLSS),
+  `LONGSHOT_FSR=1` (FSR 4, with `LONGSHOT_FFX_SDK`: AMD's license accepted), `LONGSHOT_XESS_SDK` (XeSS, Intel's license
+  accepted) ([upscalers](reference/upscalers.md)).
+- One job at a time per base: `base`, `pack`, `rt` and `warm` hold `<dir>/dev_packs.busy` (`dev.py base` and `rt` wait
+  for the base's lock instead).
 
-- `--seed` copies an older game folder's shader caches into a new base first, so the preparation redoes only what changed.
-- A base built from a .nup has no `romfs` folder: it and its runtimes read the romfs from the .nup through
-  `longshot_romfs.idx`, so keep the .nup where it is while you use them (`nup_moved` otherwise). Nothing of the romfs
-  is copied or compared.
-- Upscalers: `--upscaler`, or with none, the ones the environment names (as the Test Farm sets them): `LONGSHOT_NGX_SDK`
-  (DLSS, from that SDK), `LONGSHOT_FSR=1` (FSR 4), `LONGSHOT_XESS_SDK` (XeSS). `LONGSHOT_FFX_SDK` beside `LONGSHOT_FSR=1`,
-  and `LONGSHOT_XESS_SDK`, say the vendor's license was accepted when `scripts/fetch.py` fetched it: the base passes
-  `--accept-licenses amd` or `intel`, and longshot-builder puts its own pinned copy of the runtime in the game folder;
-  `LONGSHOT_NGX_SDK` goes to it as `--ngx-sdk`. A Windows build with DLSS compiles DLSS Frame Generation through
-  Streamline from its MIT headers in `third_party/streamline`, or from `LONGSHOT_SL_SDK` (NVIDIA Streamline,
-  `scripts/fetch.py streamline`) when it is set ([upscalers](reference/upscalers.md#dlss-fg-through-streamline)).
-  A base's packs build with the base's, so build a new base to change them.
-- A pack makes a runtime prepare its shaders again when its build's `translator_stamp` (in the game folder's
-  `longshot_version.txt`, written by longshot-builder) is not its base's.
-- `warm` plays a pack-less runtime and copies the caches it grew back into the base, so no runtime compiles pipelines
-  for those scenes again.
-- One job at a time per base: `base`, `pack`, `rt` and `warm` hold `<dir>/dev_packs.busy` (`dev.py pack` and `rt` wait for the base instead).
-- Packs that bring the same file, or a pack from another base, are refused, so the game and the renderer always match
-  (`MKWVK_API_VERSION`).
-- **For numbers**, compare the change's runtime with one made by `rt` from no pack: same base, same caches, one
-  difference. Warm the base for your scenes first, so neither side compiles pipelines while it is measured.
+### A smoke run
+
+`dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window]` is the check every change the game runs gets before
+its pull request: one game run as a `shared` job of the queue, headless, from a repository save (`kokiri-start`) with
+the title skipped. It waits until the game is in play, lets it present `--frames` frames (900), opens the Insert menu,
+takes a screenshot and quits, then says PASS, or FAIL with why: no play, not playing or stalled after the frames, no menu
+or a menu without its page, a `FATAL:` line, an unhandled exception or a system mod that did not start in the log. The
+replies, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit status 0 PASS, 1
+FAIL, 2 the game did not start.
+
+### Disk: what uses it and what goes
+
+One set of stores per PC serves every checkout and agent: the object store, the game's Rust by key, the lifts (`store/`),
+the builder's cache with its shared shader cache (`builder-cache/`), the compiler cache (`sccache/`). Runtimes
+hard-link what they share with their base and clone their caches, so they cost only their change. What still grows is
+one folder per checkout: its cargo target folders, its work folder, its runtimes.
+
+`dev.py disk` lists each of them with its size and last use, the total and the free space (`--btrfs`: also each
+folder's exclusive bytes, `btrfs filesystem du`, slow on a big store; without it a hard-linked file counts once).
+`dev.py disk --prune [--older-than DAYS]` says what is safe to remove and why, and `--yes` removes it (refused while the
+job queue has a job); nothing else is ever touched, and nothing outside the development folder and the checkouts'
+`build-linux/` (`build-windows\`):
+
+- what older tools left (`builder/`, `stores/`, the old `~/.cache` places: those it names for you to delete);
+- the target and work folders of a checkout that is gone (idle a day: a checkout is looked for beside this one);
+- a base not used for `--older-than` days (14) that is not the newest, that no runtime names and that no job holds;
+- a checkout's runtime, work or target folder not used for `--older-than` days and that no process has open, runs
+  from or works in: never a warm runtime someone is using (where it can't see other processes, as in a sandbox, it
+  lists none of these);
+- never a store: `--yes` runs the builder's own `dev storage --prune`, which keeps them within the cache's budget.
 
 ## Keep a game on main
 
@@ -171,7 +194,7 @@ python -I scripts/dev.py update --gui               # all of it in a window: mer
 ## Share a PC: the job queue
 
 On a PC that several people or agents share, every build and game run goes through `scripts/dev.py queue`. It runs each
-job when it fits and keeps measurements apart from everything else. `dev.py base`, `pack`, `rt`, `game` and `vk` put
+job when it fits and keeps measurements apart from everything else. `dev.py base`, `rt`, `builder`, `game` and `vk` put
 their own steps through it:
 
 ```sh
@@ -190,9 +213,9 @@ setting).
 
 | Mode | For | Runs beside |
 |---|---|---|
-| `build` | `longshot-builder`, `dev.py packs base` / `pack`, the test suites (`mise run test`, `tests/run_all.py`) and any compile-and-run check | 2 at once; never a timed run |
+| `build` | `longshot-builder`, `dev.py rt`'s build, `dev.py packs base` / `pack`, the test suites (`mise run test`, `tests/run_all.py`) and any compile-and-run check | 2 at once; never a timed run |
 | `light` | Small game-free work: a copy, one quick check, `dev.py vk` | 4 at once; never a timed run |
-| `shared` | A game run that is not a number: screenshots, logs, checks | 3 at once, each with its own game and data folder (1 with `LONGSHOT_QUEUE_ONE_GAME`) |
+| `shared` | A game run that is not a number: screenshots, logs, checks; `dev.py rt`'s shader preparation | 3 at once, each with its own game and data folder (1 with `LONGSHOT_QUEUE_ONE_GAME`) |
 | `gpu` | The game alone on the GPU, not a measurement | Builds |
 | `timing` | fps, frame times, hitches | Nothing heavy; own CPUs; memory not swapped; not while you play |
 | `timing-cpu` | A measured build | GPU runs on the other CPUs |
@@ -235,9 +258,8 @@ your sandboxed game uses.
 
 | What | How | Saves |
 |---|---|---|
-| A shared shader cache | `dev.py packs base` without `--seed`, and `rt` for what a runtime lacks, start from the development folder's `stores/shaders/<translator stamp>/<driver and GPU key>/`. A prepared or warmed base writes its caches there. `LONGSHOT_SHADER_STORE_DEV=0` turns it off | A new base of the same translator prepares only what changed |
+| One set of stores | Every checkout's builds share the development folder's `store/` (objects, the game's Rust by key, the lifts) and the builder's shared shader cache (`builder-cache/shaders/<translator stamp>/<drivers>/`): a runtime seeds its caches from its base and from it, and a preparation writes back into it | A runtime builds and prepares only what no one on the PC did yet |
 | One compiler cache | With `sccache` installed, `dev.py`'s cargo (`longshot-builder`'s compile, the game's Rust in a build) uses it (`sccache/`). Each checkout keeps its own target folder under `cargo/`. `LONGSHOT_SCCACHE=0` turns it off | Another checkout compiles only its own crates |
-| One build per head | `dev.py packs head --game <G> [--tree <T>] --into <new folder>` builds the checkout's clean commit once into `heads/<commit>-<os>/`, then gives the run copy-on-write clones of its `game/` and `work/` (never `work/rust-target/`). A second job for the same commit waits for the first and takes its build | Each game-run job of a pushed head copies instead of building |
 | Warm cargo in build jobs | A `dev.py queue run --mode build` job's cargo gets its checkout's own target folder, `target-shared/<checkout>-<hash>/` in the development folder (`LONGSHOT_CARGO_TARGET_ROOT` moves the root), every profile side by side, and the PC's `sccache`, unless the job's environment sets `CARGO_TARGET_DIR` or `RUSTC_WRAPPER` (`scripts/devtools/cargoenv.py`). cargo's lock on the folder makes two jobs of one checkout at once safe; they wait for each other | Each job of a checkout starts from its last build |
 | Several scenarios a start | `python -I scripts/scenarios.py <game folder> a.json b.json ...` ([below](#several-scenarios-in-one-start)) | One start per save, not per check |
 | Runs side by side | Only the real game goes under gamescope: a windowed run of a built game folder's `longshot-game` executable, inside a `--mode shared` job, plays under `gamescope --backend headless`, on no desktop, so the queue's shared slots run 2 or 3 at once. A fake game, a test harness's process or a headless run never does, whatever its environment, and neither does a run in `timing`, `timing-cpu` or `profile`. Without gamescope, or when gamescope exits or shows no present within `LONGSHOT_GAMESCOPE_TIMEOUT` seconds (60), the run starts again windowed, with one `longshot_bridge:` line in its log saying why. Only the run under gamescope gets SDL on X11 and no desktop Wayland socket (the bridge sets both; a caller sets neither): the windowed restart starts in the caller's environment as it came. gamescope headless does not present with NVIDIA's Linux driver (seen on an RTX 3090: the game's `vkCreateComputePipelines` returns -13 under it), so runs on such a PC always fall back to windowed after the wait. `LONGSHOT_GAMESCOPE=0` turns it off (your job's runs then play windowed as before), `=1` asks for it outside a job; `LONGSHOT_GAMESCOPE_SIZE=1280x720` | No waiting on the GPU for runs that are not numbers |
@@ -403,7 +425,7 @@ build (`--build` overrides it):
 | Nothing a build reads (docs, checks, developer tools) | none: the last build |
 | Only TypeScript system mods: `game/mods/<m>/src/**` and `mod.toml` of a mod with no `Cargo.toml`, with no `abi`, `api`, `hooks`, `sites`, `permissions`, `id`, `runtime` or `system` change in its `mod.json` (compared parsed) | none: the last build, with `HOS_SYSTEM_MODS_DIR` set to a copy of the checkout's `game/mods` |
 | The lifter's or the builder's crates, the hook sites (`game/sites/`, `site-table`, `game-sites`, any `sites.toml`), `gen/`, a `Cargo.lock` | a whole build into the check's own game folder, its shaders prepared from the PC's shared cache |
-| Anything else | `dev.py pack --own-work` and `dev.py rt`: a pack on the PC's shared base, in its own warm work folder |
+| Anything else | `dev.py rt`: this checkout's runtime over the PC's shared base, in its own warm work folder |
 
 The first launch starts alone until its game has written its caches (the driver's pipelines a first boot makes
 again: minutes), which go into the build for the other launches (`"warm_up": false` turns it off). At most `--jobs`
@@ -631,7 +653,7 @@ python -I scripts/dev.py ab --env RX_VK_ASYNC=0 --dry-run      # the plan, nothi
 
 | Step | What `dev.py ab` does |
 |---|---|
-| Build | A change: `dev.py base` when missing, `dev.py pack` (only what changed), `rt` and `rt --empty`, each runtime kept while it matches its base and pack. A switch: no build, `rt-<checkout>` (else `rt-base`, or `--runtime`) |
+| Build | A change: `dev.py base` when missing, then `rt` and `rt --empty` when they are not current (each is kept while its base, the checkout's commit and sources and the build switches are the ones it was made from: `dev_packs.json`'s `head`; else refreshed in place, only what changed builds). A switch: no build, `rt-<checkout>` (else `rt-base`, or `--runtime`) |
 | Start | Each run is one `timing` job of the queue; the game starts once, from the scene's save in a user folder of the run's own, with the title skipped (the Skip title screen row) |
 | Scene | `--scene`: a repository save, then the Debug tab's age switch and teleport (and the hour); `--save FOLDER` starts from your own save |
 | Settings | One pinned options file (`--options FILE`, else the defaults) copied for every run; `HOS_FPS_MAX=1000`, V-Sync and frame generation off unless `--vsync` / `--framegen`; the Render resolution at 67 % where the file leaves it at Auto, unless `--dynamic`; `--set NAME=VALUE` for both sides |
@@ -645,8 +667,8 @@ A route that moves: `dev.py ab --route <route>` plays a route of `assets/routes/
 (`--sync N`, 1 by default), from the route's save; a run whose replay diverged or missed a load is refused
 ([replay a recording](#replay-a-recording)).
 
-What it can't do, by hand: frame pacing on the screen (PresentMon during the same route), a profiled run first ([profile](#profile)), and an older base (build the merge base
-as a pack and compare the two packs). Run each side as `dev.py queue run NAME --mode timing -- <your run>`, with
+What it can't do, by hand: frame pacing on the screen (PresentMon during the same route), a profiled run first ([profile](#profile)), and an older base (a `dev.py base` of the merge base and
+a runtime of each side over it). Run each side as `dev.py queue run NAME --mode timing -- <your run>`, with
 the settings pinned (`--options`, the run's profile's `settings/settings.ini`) and each log's `vk: switches set` line read back.
 
 ### Several changes against one baseline
@@ -732,12 +754,11 @@ answers which question, the switches and the readers: [profiling](reference/prof
 1. Build with Tracy over your base:
 
    ```sh
-   LONGSHOT_TRACY=1 python -I scripts/dev.py pack
-   python -I scripts/dev.py rt
+   LONGSHOT_TRACY=1 python -I scripts/dev.py rt
    ```
 
-   or a whole game folder with `LONGSHOT_TRACY=1 python -I scripts/dev.py game`. A Tracy pack always builds the
-   game, where Tracy's client is, also from an unchanged tree. The lifted game code is not recompiled.
+   or a whole game folder with `LONGSHOT_TRACY=1 python -I scripts/dev.py game`. Only the objects Tracy's
+   client reaches compile again; the lifted game code is not recompiled. The next `rt` without it builds them back.
 2. Get the Tracy 0.15.0 tools; the protocol is locked to the version. On Linux, `mise run tracy-tools` builds
    `tracy-capture` and `tracy-csvexport` into your development folder's `tools/tracy-0.15.0/bin` (needs cmake, ninja, a
    C++ compiler; `python -I scripts/dev.py paths tools` prints the folder). Build or install the viewer yourself, at
@@ -760,7 +781,7 @@ The zones and how to add one: [profiling](reference/profiling.md#tracy).
 Every build compiles the renderer with `assets/profiles/longshot_vk.profdata.xz`. Record a new one before a minor's
 stable when the renderer changed much, so the nightly testers play has it:
 
-1. Build a counting renderer: `RX_VK_PGO=gen python -I scripts/dev.py packs pack <base> vk-count`. It is slower: never
+1. Build a counting renderer: `RX_VK_PGO=gen python -I scripts/dev.py rt`. It is slower: never
    measure it.
 2. Record: run the game with `RX_VK_PGO_FILE=<file>`; create `<file>.reset` once the place has loaded and `<file>.dump`
    when done. Or let the pipeline tour play the route: `pipeline_tour.py tour ... --vk-profile <dir>`
@@ -818,12 +839,14 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 | Tool | What it does |
 |---|---|
 | `longshot-builder`, `longshot-builder dev` | The builder, and the lifter's own parts ([the build](reference/build.md)) |
-| `scripts/dev.py base`, `pack`, `rt`, `bases`, `game`, `vk`, `env` | Shared bases, packs, runtimes and builds through the queue; `env` prints a player's build environment |
+| `scripts/dev.py base`, `rt`, `builder`, `bases`, `game`, `vk`, `env` | Shared bases, runtimes and builds through the queue; `env` prints a player's build environment |
+| `scripts/dev.py smoke` | Does a runtime start and play: one headless run, PASS or FAIL ([a smoke run](#a-smoke-run)) |
+| `scripts/dev.py disk` | What the development data uses on the disk; `--prune` what is safe to remove ([disk](#disk-what-uses-it-and-what-goes)) |
 | `scripts/dev.py ab` | A switch or this checkout's change against main in the game, written up ([measure a change](#measure-a-change)) |
 | `scripts/dev.py game-tests` | A mod's own tests in the game's test mode, through the queue ([run the game for a test](#run-the-game-for-a-test)) |
 | `scripts/dev.py queue` | The PC's job queue: `run`, `status`, `history`, `cancel` |
 | `scripts/dev.py update` | A game folder you play kept on main's newest commit, `--gui` in a window ([keep a game on main](#keep-a-game-on-main)) |
-| `scripts/dev.py packs` | A base folder of your own: `base`, `pack`, `rt`, `warm` |
+| `scripts/dev.py packs` | A base folder of your own, the Test Farm's: `base`, `pack`, `rt`, `warm` |
 | `scripts/dev.py paths`, `migrate` | The development folder and its parts; the once-per-PC move into it ([where dev data lives](reference/build.md#where-dev-data-lives)) |
 | `tests/run_all.py` (`mise run test`) | Every game-free check; `tests/srccut.py` cuts source for a check |
 | `tests/run_vulkan_fixtures.py` | Software-Vulkan fixture cases |

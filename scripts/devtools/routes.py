@@ -196,7 +196,7 @@ def cmd_record(a):
     """The game started from the repository save through the queue (shared), recording a route from its load until it is
     closed; the file checked and put in assets/routes/"""
     import longshot_bridge
-    from devtools import ab
+    from devtools import ab, build
     if not SAVE_NAME.match(a.save) or not os.path.isdir(os.path.join(SAVES, a.save)):
         die("no repository save %r in assets/saves/" % a.save)
     if not re.match(r"^[a-z0-9-]+$", a.name):
@@ -204,7 +204,7 @@ def cmd_record(a):
     out = os.path.join(ROUTES, a.name + ".jsonl")
     if os.path.exists(out) and not a.replace:
         die("%s exists: --replace to record it again" % os.path.relpath(out, common.ROOT))
-    rt = os.path.abspath(a.runtime) if a.runtime else ab.default_runtime()
+    rt = os.path.abspath(a.runtime) if a.runtime else build.default_runtime()
     if not os.path.isdir(rt):
         die("no runtime at %s: dev.py rt makes one, or name one with --runtime" % rt)
     d = tempfile.mkdtemp(prefix="route-", dir=common.dev_path("runs"))

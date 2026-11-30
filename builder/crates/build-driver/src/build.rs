@@ -435,16 +435,16 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let mut clock = Clock::new();
     build_core::stay_awake(); // (a build is the best part of an hour, and sleep stopped it)
     // (before anything is made: a refused place gets no folder and no lock file)
-    folder::check_places(
-        &p.out,
-        &p.work.dir,
-        &[("work folder", &p.work.dir), ("store", &p.stores.root), (folder::TOOLS, &p.root)],
-        &o.game,
-    )?;
+    let base = o.runtime.as_ref().and_then(|rt| rt.base.as_deref());
+    let mut apart = vec![("work folder", p.work.dir.as_path()), ("store", &p.stores.root), (folder::TOOLS, &p.root)];
+    apart.extend(base.map(|b| ("base game folder", b)));
+    folder::check_places(&p.out, &p.work.dir, &apart, &o.game)?;
     std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
     let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
     let _game_lock = build_core::lock::GameLock::take(&p.out)?;
     fsx::write_if_changed(&p.work.dir.join(layout::GAME_NOTE), p.out.display().to_string().as_bytes())?;
+    // (`dev runtime`: its caches seeded before anything reads them, the early preparation's choice among them)
+    let seeded = o.runtime.as_ref().map(|rt| rt.seed(&p.out, &p.root, r));
     let language = language(o, &p.out)?;
     // (the language an older game's menu may have chosen, read now: the install below can move a flat folder's layout)
     let menu_language = folder::menu_language(&p.out);
@@ -715,7 +715,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         }
         std::fs::create_dir_all(&dir).at(&dir)?;
     }
-    let n = folder::install(&p.out, &files, &fetched.pins, &remove)?;
+    let n = folder::install(&p.out, &files, &fetched.pins, &remove, base)?;
     // (the swap went in: what the game folder has of the builder's that this build is not, out now, never before)
     let gone = folder::after_swap(&p.out, &romfs.remove, romfs.romfs_dir);
     if !gone.is_empty() {
@@ -732,8 +732,9 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         );
     }
     r.log(format!(
-        "the game folder: {} files copied in, {} already there{}",
+        "the game folder: {} files copied in{}, {} already there{}",
         n.copied,
+        if base.is_some() { format!(" ({} of them linked from the base)", n.linked) } else { String::new() },
         n.kept,
         if n.removed.is_empty() { String::new() } else { format!(", {} removed", n.removed.join(", ")) }
     ));
@@ -845,6 +846,10 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     if let Ok((compiler, translator)) = crate::tools::stamps(&p.root) {
         version.push_str(&format!("compiler_stamp={compiler}\ntranslator_stamp={translator}\n"));
     }
+    // (and the program cache's format, which with the translator stamp says what the caches are good for: dev_runtime)
+    if let Some(format) = crate::tools::program_cache_format(&p.root) {
+        version.push_str(&format!("program_cache_format={format}\n"));
+    }
     // (what the game built from this tree can do that a launcher may ask: game/features.txt, in the record, which
     // `longshot-builder info` says)
     let features = std::fs::read_to_string(p.root.join("game/features.txt")).unwrap_or_default();
@@ -888,9 +893,21 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
 
     // ---- the shaders (after the times: they stay comparable, without a GPU's minutes that can be switched off)
     let shader_start = Instant::now();
-    let prepared = match shaders::skipped(o.prepare_shaders, windows, env) {
-        Some(why) => shaders::not_prepared(r, why),
-        None => early.as_ref().and_then(|e| e.finish(r)).unwrap_or_else(|| {
+    let skipped = shaders::skipped(o.prepare_shaders, windows, env);
+    // (`dev runtime`: its caches stand for a preparation when they are known to be the tree's and prepared for this
+    // shader list (dev_runtime::kept). The early preparation keeps to it by itself: it starts only when the caches have
+    // no program cache, which caches that stand have)
+    let kept = match (&seeded, skipped) {
+        (Some(s), None) => crate::dev_runtime::kept(&p.out, s.stamp.as_ref()),
+        _ => None,
+    };
+    if let Some(why) = &kept {
+        r.log(format!("shaders: not prepared: {why}"));
+    }
+    let prepared = match (skipped, &kept) {
+        (Some(why), _) => shaders::not_prepared(r, why),
+        (None, Some(_)) => false,
+        (None, None) => early.as_ref().and_then(|e| e.finish(r)).unwrap_or_else(|| {
             shaders::prepare_unless_kept(
                 &exe,
                 exe.parent().unwrap_or(&p.out),
@@ -903,9 +920,16 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             )
         }),
     };
-    if !prepared && shaders::skipped(o.prepare_shaders, windows, env).is_none() {
+    if !prepared && skipped.is_none() && kept.is_none() {
         // (tried and failed for these inputs: noted, so the next start does not build again to fail again)
         shaders::note_failed(exe.parent().unwrap_or(&p.out), o.profile.as_deref(), windows, level, env);
+    }
+    // (`dev runtime`: a preparation that got to its end, noted with its caches and shared with the PC's other runtimes)
+    if prepared && let Some(s) = &seeded {
+        crate::dev_runtime::prepared(&p.out, s.stamp.as_ref());
+        if let Some(shared) = &s.shared {
+            crate::dev_runtime::publish(&p.out.join("cache"), shared, r);
+        }
     }
     if prepared && shader_start.elapsed().as_secs_f64() >= 1.0 {
         clock.stages.insert("shaders".into(), shader_start.elapsed().as_secs_f64());

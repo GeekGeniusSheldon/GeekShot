@@ -269,7 +269,7 @@ def foreign_game(s, qdir):
 
 def heavy_procs(s, skip=()):
     """Builds running outside the queue, not a job's: a program LONGSHOT_QUEUE_HEAVY names (longshot-builder, a release's
-    longshot-builder-<version>-<platform>), or the cargo `dev.py packs run` builds longshot-builder with (LONGSHOT_HEAVY in
+    longshot-builder-<version>-<platform>), or the cargo `dev.py builder` builds longshot-builder with (LONGSHOT_HEAVY in
     its environment)"""
     import fnmatch
     pats = [p.strip().lower() for p in s["LONGSHOT_QUEUE_HEAVY"].split(",") if p.strip()]

@@ -1,9 +1,26 @@
 //! What only the system can tell or do: the memory free, what a process tree holds, keeping the PC awake, a file
 //! removed when the PC restarts (Windows, for an administrator), the registry, a hidden console, a message box, a
-//! game's window brought to the front, and the children tied to the builder ([`crate::child`]).
+//! game's window brought to the front, a file's copy-on-write clone, and the children tied to the builder
+//! ([`crate::child`]).
 //!
 //! Linux reads `/proc` and asks `prctl` for a child's end; Windows calls the Win32 functions through `windows-sys`.
 //! This is the builder's one place with `unsafe` (each call is a plain query on memory this module owns).
+
+/// `to` (an empty file) made a copy-on-write clone of `from` (Linux's FICLONE: Btrfs, XFS, bcachefs): whether it was.
+/// Elsewhere false (the caller copies the bytes).
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(crate) fn reflink(from: &std::fs::File, to: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: both are open files of this process; FICLONE reads the source's descriptor and nothing else.
+    unsafe { libc::ioctl(to.as_raw_fd(), libc::FICLONE, from.as_raw_fd()) == 0 }
+}
+
+/// `to` made a copy-on-write clone of `from`: not on this system (false).
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn reflink(_: &std::fs::File, _: &std::fs::File) -> bool {
+    false
+}
 
 /// The memory available now, in bytes.
 pub(crate) fn available_memory() -> Option<u64> {

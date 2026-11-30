@@ -23,7 +23,7 @@ An update:
   2. backs up the folder's build files (the game, the renderer, image.bin, longshot_env.txt, longshot_options.ini, the
      texts...) into update/backups/, the last three kept; saves and mods are not touched by a build;
   3. builds that tree into the folder with its own dev.py when it has this command (so its own tools.lock and builder),
-     through the job queue, with its own longshot-builder (`dev.py packs run`) in the player's build environment, sharing
+     through the job queue, with its own longshot-builder (`dev.py builder --tree`) in the player's build environment, sharing
      the development folder's stores: only the units and objects that changed are lifted and compiled. A folder
      longshot-builder made is built again from the game its longshot_build.json names (longshot-builder dev build); another
      from the game dev.py finds (LONGSHOT_DEV_GAME, dev_build.json's "game", the newest .nup in ~/Games);
@@ -444,7 +444,7 @@ def open_folder(path):
 
 # ---- the build ----
 def build_cmd(tree, game, log):
-    """(env, the command) of the folder's build: `dev.py packs run` of the tree, longshot-builder's `dev build` of a folder
+    """(env, the command) of the folder's build: `dev.py builder --tree` (the tree's own longshot-builder), longshot-builder's `dev build` of a folder
     it built again from the game and upscalers its longshot_build.json names (an old name of it in a folder an earlier
     builder made; its language kept), else its build from the game dev.py finds"""
     env = build.environment()
@@ -455,8 +455,7 @@ def build_cmd(tree, game, log):
     else:
         args = ["dev", "build", "--game", build.game_source(build.config()), "--out", game, "--language", "en-US",
                 "--upscaler", build.upscalers(env)]
-    cmd = [sys.executable, "-I", os.path.join(tree, "scripts", "dev.py"), "packs", "run", "--tree", tree, "--"] + args + \
-        ["--work", part("work"), "--log", log]
+    cmd = build.builder_cmd(tree, *args, "--work", part("work"), "--log", log)
     return env, cmd
 
 

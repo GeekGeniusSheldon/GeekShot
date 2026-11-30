@@ -961,7 +961,7 @@ mod tests {
                 (f, dst.clone())
             })
             .collect();
-        crate::folder::install(&out, &files, &[], &[]).unwrap();
+        crate::folder::install(&out, &files, &[], &[], None).unwrap();
         // (cached already, so nothing is downloaded: the test sees which files the build would install)
         let cache = d.join("cache");
         for file in XESS_FILES {
@@ -1164,7 +1164,7 @@ mod tests {
         let mut got = Fetched::default();
         let state = sl_runtime(&cache, &out, &mut got, files, zip, good_zip, stand_in_unzip(&bytes, &asked), &r);
         assert_eq!(state, SL_PLACED);
-        crate::folder::install(&out, &got.files, &got.pins, &[]).unwrap();
+        crate::folder::install(&out, &got.files, &got.pins, &[], None).unwrap();
         for (src, _) in &got.files {
             std::fs::remove_file(src).unwrap();
         }
@@ -1177,7 +1177,7 @@ mod tests {
         assert!(again.kept.is_empty() && !said.text().contains("streamline_skipped"), "{}", said.text());
         let dests = streamline_files_of(files, &out);
         assert_eq!(again.files.iter().map(|f| f.1.clone()).collect::<Vec<_>>(), dests, "each from where it is");
-        let count = crate::folder::install(&out, &again.files, &again.pins, &[]).unwrap();
+        let count = crate::folder::install(&out, &again.files, &again.pins, &[], None).unwrap();
         assert_eq!(count.kept, dests.len(), "left as they are: nothing copied");
         assert!(crate::folder::ours_of(&out, dests.iter().cloned()).iter().all(|(_, o)| *o), "still noted as its own");
         // (the note lost, as a note unwritten or a crash before it: the pinned files there noted as the builder's
@@ -1186,10 +1186,10 @@ mod tests {
         let mut lost = Fetched::default();
         let state = sl_runtime(&cache, &out, &mut lost, files, zip, offline, stand_in_unzip(&bytes, &asked), &r);
         assert_eq!(state, SL_PLACED);
-        crate::folder::install(&out, &lost.files, &lost.pins, &[]).unwrap();
+        crate::folder::install(&out, &lost.files, &lost.pins, &[], None).unwrap();
         assert!(crate::folder::ours_of(&out, dests.iter().cloned()).iter().all(|(_, o)| *o), "noted again");
         assert!(dests.iter().all(|d| d.is_file()));
-        crate::folder::install(&out, &[], &[], &dests).unwrap();
+        crate::folder::install(&out, &[], &[], &dests, None).unwrap();
         assert!(dests.iter().all(|d| !d.exists()), "taken out once Streamline is not wanted");
         // (gone: from the cache, which has none, and offline: left out)
         let state =

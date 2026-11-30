@@ -12,9 +12,10 @@ What it does, each time:
      Cargo.toml, and no mod.toml key in RESTART_KEYS changed, compared parsed); the lift's inputs, the hook sites
      or the builder (full: FULL_PATHS); anything else (pack). The first run, with no build yet, compares with the base.
   2. none and ts build nothing: the groups run on the last build, ts with HOS_SYSTEM_MODS_DIR set to a copy of the
-     checkout's game/mods. pack is `dev.py pack --own-work` and `dev.py rt` on the PC's shared base (never moved); full is
-     a whole build of the checkout into the check's own game folder, its shaders prepared from the PC's shared cache. The
-     build runs through the queue in build mode (preparing: shared).
+     checkout's game/mods. pack is `dev.py rt`, this checkout built over the PC's shared base (never moved); full is a whole
+     build of the checkout into the check's own game folder (`longshot-builder dev runtime`: its shader caches seeded from
+     the PC's shared cache). The build runs through the queue in build mode, the shaders' preparation after it in
+     shared mode (none when the caches seeded hold it).
   3. The groups, merged into launches (the groups that name the same "launch" share one game launch, one queue job),
      each launch a job of the queue in shared mode, side by side as the queue's shared slots allow. A crash in one group
      is recorded as that group's failure; the launch starts again with the groups after it.
@@ -105,6 +106,7 @@ def die(text):
 
 # ---- what changed, and what to build ----
 
+
 def manifest_text(text_of, folder):
     """The text of the mod `folder`'s mod.toml through text_of, None when it has none"""
     return text_of("%s/%s" % (folder, mod_manifest.NAME))
@@ -128,7 +130,7 @@ def manifest_change(old, new):
 def classify(changed, old_text, new_text):
     """(kind, why) for the files changed since the last build: KINDS' none, ts, pack or full. old_text(path) and
     new_text(path) give a file's text at the last build and now (None: not there)"""
-    built = packs.built_paths(sorted(changed))
+    built = vcs.built_paths(sorted(changed))
     if not built:
         return "none", "no file a build reads changed"
     full = [p for p in built if FULL_PATHS.match(p)]
@@ -232,7 +234,7 @@ def reads(group, changed):
     pats = group.get("paths")
     if pats:
         return any(re.search(p, f) for p in pats for f in changed)
-    return bool(packs.built_paths(sorted(changed)))
+    return bool(vcs.built_paths(sorted(changed)))
 
 
 def noise(spec, g):
@@ -443,44 +445,56 @@ def run_limited(items, jobs, start, sleep=time.sleep, every=2.0, after_first=Non
     return started
 
 
+CACHE_DIR = "cache"   # (the game's caches in its game folder, gpu/vk/vk_paths.h cache_path)
 WARM_STAMP = ".check-warm"   # (in the build's cache/: its first launch's caches were taken in once)
 WARM_S = 600   # (the longest a warm-up waits for the first launch's caches: l8-3's first boots took 180 to 430 s)
 
 
+# (the renderer's program cache, plain or compressed (gpu/vk/vk_progcache.cpp): the one cache every first boot writes,
+# so the warm-up waits on it)
+PROGRAM_CACHES = ("longshot_programs.bin", "longshot_programs.zst.bin")
+
+
+def program_cache_times(cache):
+    times = []
+    for name in PROGRAM_CACHES:
+        try:
+            times.append(os.path.getmtime(os.path.join(cache, name)))
+        except OSError:
+            pass
+    return times
+
+
 def caches_written(cache, since):
-    """Whether a cache file in cache/ was written after since and has not changed for 10 s"""
-    try:
-        times = [os.path.getmtime(os.path.join(cache, f)) for f in os.listdir(cache) if packs.is_cache(f)]
-    except OSError:
-        return False
-    newest = max(times, default=0)
+    """Whether the program cache in cache/ was written after since and has not changed for 10 s"""
+    newest = max(program_cache_times(cache), default=0)
     return newest > since and time.time() - newest >= 10
 
 
-def warm_up(out, game, proc, timeout=WARM_S, sleep=time.sleep, clock=time.time):
+def warm_up(out, game, proc, builder=None, timeout=WARM_S, sleep=time.sleep, clock=time.time):
     """The first launch's first caches (the driver's pipelines, made again at its first boot when the build's were made
     for other settings) taken into the build as soon as its game wrote them, before the other launches start: each of
     them would otherwise make them again (minutes a launch). Gives up after timeout, or when the launch ends"""
-    stamp = os.path.join(game, packs.CACHE_DIR, WARM_STAMP)
+    stamp = os.path.join(game, CACHE_DIR, WARM_STAMP)
     if os.path.isfile(stamp):   # (an earlier run's first boot already gave this build its caches: nothing to wait for)
         say("warm-up: the build is warm from an earlier run: the others start at once")
         return 0
-    t0, cache = clock(), os.path.join(out, "game", packs.CACHE_DIR)
+    t0, cache = clock(), os.path.join(out, "game", CACHE_DIR)
     copied = False   # (the clock runs from the launch's copy of the build: its job may wait in the queue first)
     while clock() - t0 < timeout and proc.poll() is None:
         if not copied:
             copied = os.path.isdir(os.path.join(out, "game"))
             t0 = clock()
         elif caches_written(cache, t0):
-            n = harvest(os.path.join(out, "game"), game)
-            say("warm-up: %d cache files from the first launch's first boot, for the others" % n)
+            if harvest(os.path.join(out, "game"), game, builder):
+                say("warm-up: the first launch's first boot gave its caches to the build, for the others")
             with open(stamp, "w", encoding="ascii") as f:
                 f.write("warm\n")
-            return n
+            return 1
         sleep(5)
     say("warm-up: no caches from the first launch within %d s: the others start without them" % (clock() - t0))
-    own = os.path.join(game, packs.CACHE_DIR)
-    if proc.poll() is None and os.path.isdir(own) and any(packs.is_cache(f) for f in os.listdir(own)):
+    own = os.path.join(game, CACHE_DIR)
+    if proc.poll() is None and program_cache_times(own):
         with open(stamp, "w", encoding="ascii") as f:   # (it had its caches already: the next run doesn't wait)
             f.write("warm\n")
     return 0
@@ -492,35 +506,26 @@ def do_build(kind, spec, d, rev):
     from types import SimpleNamespace
     gate(spec)
     if kind == "pack":
-        build.cmd_pack(SimpleNamespace(own_work=True))
-        gate(spec)
         build.cmd_rt(SimpleNamespace(empty=False))
-        base = build.base_for()
-        own = os.path.join(base, "packs", build.pack_name(), "longshot-builder")
-        return {"kind": kind, "rev": rev, "game": os.path.join(build.own_dir(), "rt-" + build.pack_name()),
-                "builder": own if os.path.isfile(own) else os.path.join(base, "longshot-builder")}
+        return {"kind": kind, "rev": rev, "game": build.runtime_dir(), "builder": build.builder_program()}
     game, work = os.path.join(d, "game"), common.work_dir(ROOT)
     build.not_on_ram(game, "the check's game folder")
     seed = spec.get("seed_work")
-    if seed and not os.path.isdir(work) and os.path.isdir(seed):   # (a warm first build: never its cargo target)
+    if seed and os.path.isdir(seed) and packs.seed_work(work, [seed]):   # (a warm first build: never its cargo target)
         say("the work folder %s seeded from %s (without rust-target/)" % (work, seed))
-        packs.copy_build(seed, work + ".new", packs.HEAD_SKIP)
-        os.replace(work + ".new", work)
+    # (a first build over seed_game, an earlier game folder: its shader caches taken when its translator is this one's,
+    # its files of the same bytes hard-linked; then the PC's shared shader cache's)
     seed = spec.get("seed_game")
-    if seed and not os.path.isdir(os.path.join(game, packs.CACHE_DIR)) and os.path.isdir(os.path.join(seed, packs.CACHE_DIR)):
-        n = harvest(seed, game)
-        say("%d shader cache files from %s" % (n, seed))
+    over = ["--base", seed] if seed and os.path.isdir(seed) and not os.path.isdir(game) else []
     env = build.environment()
-    exe = os.path.join(build.own_dir(), "longshot-builder" + (".exe" if common.WINDOWS else ""))
-    build.queued("check-build-" + build.pack_name(), "build", build.packs_cmd(ROOT, "run", "--") + [
-        "build", "--game", build.game_source(build.config()), "--out", game, "--work", work, "--language", "en-US",
-        "--upscaler", build.upscalers(env), "--no-prepare-shaders"], env)
-    packs.seed_shared(game)   # (the PC's shared shader cache for its translator: the preparation does only what is new)
+    build.queued("check-build-" + build.pack_name(), "build", build.builder_cmd(
+        ROOT, "dev", "runtime", game, *over, "--game", build.game_source(build.config()), "--work", work, "--language",
+        packs.LANGUAGE, "--upscaler", build.upscalers(env), "--no-prepare-shaders"), env)
     gate(spec)
-    build.queued("check-prepare-" + build.pack_name(), "shared",
-                 build.packs_cmd(ROOT, "run", "--") + ["prepare", game, "--compile-shaders", "most"], env)
-    packs.publish_shared(game)
-    return {"kind": kind, "rev": rev, "game": game, "builder": exe}
+    # (the preparation in shared mode, which takes the GPU: none when the caches seeded hold it)
+    build.queued("check-prepare-" + build.pack_name(), "shared", build.builder_cmd(
+        ROOT, "dev", "runtime", game, "--prepare-only", *over), env)
+    return {"kind": kind, "rev": rev, "game": game, "builder": build.builder_program()}
 
 
 # ---- a launch (inside its queue job) ----
@@ -540,26 +545,20 @@ def run_cmd(cmd, env, log, cwd=None, timeout=None):
         return rc, f.read()
 
 
-def harvest(copy, game):
-    """The caches a launch's copy of the build grew or made again (cache/, bigger or newer than the build's own) cloned back into the build's
-    folder, under its lock: the next launch starts warm. Never the shared base: game is the check's own build"""
-    src, dst = os.path.join(copy, packs.CACHE_DIR), os.path.join(game, packs.CACHE_DIR)
-    if not os.path.isdir(src):
-        return 0
-    n = 0
+def harvest(copy, game, builder):
+    """The caches a launch's copy of the build grew or made again given back to the build, under its lock (`longshot-builder
+    dev runtime <copy> --base <build> --give-back`: only the game's cache files, the ones of another translator never):
+    the next launch starts warm. Never the shared base: game is the check's own build. Whether they were"""
+    if not builder or not os.path.isfile(builder) or not os.path.isdir(os.path.join(copy, CACHE_DIR)):
+        return False
     with common.Lock(game.rstrip("/" + os.sep) + ".caches.lock"):
-        for name in sorted(os.listdir(src)):
-            s, t = os.path.join(src, name), os.path.join(dst, name)
-            if not (packs.is_cache(name) and os.path.isfile(s)):
-                continue
-            if os.path.isfile(t) and (os.path.getsize(t) >= os.path.getsize(s) and
-                                      os.path.getmtime(t) >= os.path.getmtime(s) or packs.same_file(s, t)):
-                continue   # (kept: as big and as new; a cache the game made again for this driver is newer)
-            os.makedirs(dst, exist_ok=True)
-            packs.clone(s, t + ".new")
-            os.replace(t + ".new", t)
-            n += 1
-    return n
+        env = dict(os.environ)
+        env.setdefault("LONGSHOT_CACHE", common.dev_path("builder-cache"))
+        r = subprocess.run([builder, "dev", "runtime", copy, "--base", game, "--give-back", "--output", "text"], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    if r.returncode:
+        say("the caches of %s were not given back to %s: %s" % (copy, game, r.stdout.strip()[-300:]))
+    return r.returncode == 0
 
 
 def launch_env(plan, spec, launch, ph):
@@ -607,7 +606,7 @@ def run_launch(run_dir, launch):
     out = os.path.join(run_dir, launch)
     shutil.rmtree(out, ignore_errors=True)
     copy = os.path.join(out, "game")
-    packs.copy_build(plan["game"], copy)
+    common.copy_tree(plan["game"], copy)
     ph = {"checks": plan["checks"], "tree": ROOT, "game": copy, "builder": plan["builder"], "out": out, "run": run_dir}
     spec["_set"] = plan.get("set") or []   # (dev.py check --set: over a group's settings too, group_env)
     env = launch_env(plan, spec, launch, ph)
@@ -630,9 +629,8 @@ def run_launch(run_dir, launch):
     finally:
         if ls.get("teardown"):
             run_cmd(fill(ls["teardown"], ph), env, os.path.join(out, "teardown.log"))
-        n = harvest(copy, plan["game"])
-        if n:
-            say("%s: %d grown cache files kept in %s" % (launch, n, plan["game"]))
+        if harvest(copy, plan["game"], plan.get("builder")):
+            say("%s: its grown caches given back to %s" % (launch, plan["game"]))
         shutil.rmtree(copy, ignore_errors=True)
     for g, r in results.items():
         with open(os.path.join(out, g, "result.json"), "w", encoding="utf-8") as f:
@@ -811,7 +809,7 @@ def cmd_check(a):
     env = {}
     if kind == "ts":
         mods = os.path.join(run_dir, "mods")   # (a copy: an edit made while the launches run is not half taken)
-        packs.copy_build(os.path.join(ROOT, "game", "mods"), mods)
+        common.copy_tree(os.path.join(ROOT, "game", "mods"), mods)
         env["HOS_SYSTEM_MODS_DIR"] = mods
     with open(os.path.join(run_dir, "plan.json"), "w", encoding="utf-8") as f:
         json.dump({"checks": os.path.abspath(os.path.expanduser(a.checks)), "rev": rev,
@@ -837,7 +835,7 @@ def cmd_check(a):
 
     def first(launch, proc):
         if spec.get("warm_up", True) and len(launches) > 1:
-            warm_up(os.path.join(run_dir, launch), b["game"], proc)
+            warm_up(os.path.join(run_dir, launch), b["game"], proc, b.get("builder"))
 
     run_limited(list(launches), a.jobs, start, after_first=first)
     for log in logs:

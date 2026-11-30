@@ -43,7 +43,8 @@ fn compared(p: &Path) -> PathBuf {
     if cfg!(windows) { PathBuf::from(p.to_string_lossy().to_lowercase()) } else { p }
 }
 
-fn overlap(a: &Path, b: &Path) -> bool {
+/// Whether `a` and `b` are one folder, or one is inside the other.
+pub(crate) fn overlap(a: &Path, b: &Path) -> bool {
     let (a, b) = (compared(a), compared(b));
     a.starts_with(&b) || b.starts_with(&a)
 }
@@ -114,13 +115,14 @@ pub const INSTALLED_NOTE: &str = ".longshot_installed.json";
 pub const FILES_KEY: &str = "files";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Installed {
+pub(crate) struct Installed {
     /// The file's SHA-256, lower-case hex, as it was copied in ([`TREE`] for a folder's entry). A builder before
     /// wrote a SHA-1 under `sha1`: read here, it matches no file, so the next finish copies each once again, and
     /// `verify` says it can't check it until then.
     #[serde(alias = "sha1")]
-    sha256: String,
-    stat: (u64, u128, u64),
+    pub(crate) sha256: String,
+    /// Its size, write time (ns) and file id ([`stat_of`]) as it was put there.
+    pub(crate) stat: (u64, u128, u64),
 }
 
 /// Whether `h` is a SHA-256's hex (not an older note's SHA-1, nor [`TREE`]).
@@ -130,7 +132,7 @@ fn is_sha256(h: &str) -> bool {
 
 /// What says a file in the game folder is still the one the finish put there: nothing but a write that keeps its size
 /// and time, in place, changes all three.
-fn stat_of(path: &Path) -> Option<(u64, u128, u64)> {
+pub(crate) fn stat_of(path: &Path) -> Option<(u64, u128, u64)> {
     let m = std::fs::metadata(path).ok()?;
     let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
     #[cfg(unix)]
@@ -144,7 +146,8 @@ fn rel_name(out: &Path, dst: &Path) -> String {
     dst.strip_prefix(out).unwrap_or(dst).to_string_lossy().replace('\\', "/")
 }
 
-fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+/// `p` with `suffix` after its name (`<name>.new`).
+pub(crate) fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     let mut s = p.as_os_str().to_os_string();
     s.push(suffix);
     PathBuf::from(s)
@@ -152,12 +155,12 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 
 /// The installed note's entry for a folder the builder made whole (`romfs/`, a dump's linked or copied in): a name
 /// ending in `/`, no file's hash or stat.
-const TREE: &str = "tree";
+pub(crate) const TREE: &str = "tree";
 
 /// The installed note: the record's `files` ([`FILES_KEY`]), else (a folder an earlier builder made) its own file
 /// ([`INSTALLED_NOTE`]); each name checked to be a file inside the game folder ([`fsx::relative_ok`]; a folder's entry
 /// ends in `/`): a note written by hand or copied in names nothing outside it for a sweep or a removal to touch.
-fn read_note(out: &Path) -> BTreeMap<String, Installed> {
+pub(crate) fn read_note(out: &Path) -> BTreeMap<String, Installed> {
     let note: BTreeMap<String, Installed> = match record_object(out).remove(FILES_KEY) {
         Some(files) => serde_json::from_value(files).unwrap_or_default(),
         None => std::fs::read(out.join(INSTALLED_NOTE))
@@ -431,8 +434,10 @@ fn sweep(dst: &Path) {
 /// What [`install`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InstallCount {
-    /// Files copied in.
+    /// Files copied in ([`InstallCount::linked`] of them as hard links).
     pub copied: usize,
+    /// Of those, the files hard-linked from the base game folder ([`install`]'s `base`).
+    pub linked: usize,
     /// Files already there as they would be.
     pub kept: usize,
     /// The files of `remove` the builder had put there, removed (by name).
@@ -473,13 +478,21 @@ fn locked(dst: &Path, e: &std::io::Error) -> Error {
 /// the new one; the note of what was installed written after. First, what a swap stopped part way left is made
 /// whole ([`sweep`]). A file of `remove` that is not the builder's (the player's own) stays. A destination of `pins`
 /// (a vendor's file) is checked on its staged copy, the bytes swapped in, against its SHA-256.
+///
+/// With `base` (`dev runtime --base`: another game folder the builder made), a file whose bytes are the ones `base`'s
+/// note lists for the same name, and whose file there is still the one noted (its stat), is staged as a hard link of
+/// that file instead of a copy (a copy where it can't be linked: another drive). The note entry made for it is valid
+/// as it is (the base's file: its inode, size and time); a later build swaps a new file in by rename, never writing
+/// through the link.
 pub fn install(
     out: &Path,
     files: &[(PathBuf, PathBuf)],
     pins: &[(PathBuf, &str)],
     remove: &[PathBuf],
+    base: Option<&Path>,
 ) -> Result<InstallCount> {
     let mut note = read_note(out);
+    let base_note = base.map(read_note).unwrap_or_default();
     for rel in note.keys().filter(|r| !r.ends_with('/')) {
         sweep(&out.join(rel));
     }
@@ -503,30 +516,48 @@ pub fn install(
             continue;
         }
         let new = with_suffix(dst, ".new");
-        // (a file of its own: create_new refuses whatever is at that name, a link put there among them)
-        let copied = new.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
-            let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(&new)?;
-            let mut from = std::fs::File::open(src)?;
-            std::io::copy(&mut from, &mut to)?;
-            // (the source's permissions as fs::copy kept them, the game's executable executable, but writable by
-            // the player: a read-only source, a Nix store or a packaged install, gave read-only files)
-            to.set_permissions(writable(from.metadata()?.permissions()))
-        });
-        if let Err(e) = copied {
-            unstage(&staged);
-            let _ = std::fs::remove_file(&new);
-            if build_core::is_disk_full(&e) {
-                return Err(build_core::disk_full(&new));
+        let rel = rel_name(out, dst);
+        // (a link of the base's file only while it is still the file its note lists, inode and all, checked on the link
+        // itself: one the base's own build swapped out meanwhile is copied instead)
+        let noted = base.and_then(|b| base_note.get(&rel).filter(|h| h.sha256 == sha).map(|h| (b.join(&rel), h.stat)));
+        let linked = noted.is_some_and(|(at, stat)| {
+            let made =
+                new.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::hard_link(&at, &new));
+            if made.is_ok() && stat_of(&new) != Some(stat) {
+                let _ = std::fs::remove_file(&new);
+                return false;
             }
-            return Err(Error::player(
-                "stage_failed",
-                format!(
-                    "Could not put the new build at {} ({e}). Check that the game folder is writable and has room, then \
-                     build again. Nothing of the game there was replaced.",
-                    new.display()
-                ),
-            ));
+            made.is_ok()
+        });
+        if linked {
+            count.linked += 1;
+        } else {
+            // (a file of its own: create_new refuses whatever is at that name, a link put there among them)
+            let copied = new.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
+                let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(&new)?;
+                let mut from = std::fs::File::open(src)?;
+                std::io::copy(&mut from, &mut to)?;
+                // (the source's permissions as fs::copy kept them, the game's executable executable, but writable by
+                // the player: a read-only source, a Nix store or a packaged install, gave read-only files)
+                to.set_permissions(writable(from.metadata()?.permissions()))
+            });
+            if let Err(e) = copied {
+                unstage(&staged);
+                let _ = std::fs::remove_file(&new);
+                if build_core::is_disk_full(&e) {
+                    return Err(build_core::disk_full(&new));
+                }
+                return Err(Error::player(
+                    "stage_failed",
+                    format!(
+                        "Could not put the new build at {} ({e}). Check that the game folder is writable and has room, \
+                         then build again. Nothing of the game there was replaced.",
+                        new.display()
+                    ),
+                ));
+            }
         }
+        // (a link's bytes checked too: the pin is of what the game folder gets)
         if let Some((_, want)) = pins.iter().find(|(p, _)| p == dst) {
             let got = sha256_file(&new);
             if got.as_deref() != Some(*want) {
@@ -1040,17 +1071,71 @@ mod tests {
         std::fs::write(src.join("b"), b"two").unwrap();
         let files = vec![(src.join("a"), out.join("a")), (src.join("b"), out.join("bin/b"))];
         let count = |c: InstallCount| (c.copied, c.kept);
-        assert_eq!(count(install(&out, &files, &[], &[]).unwrap()), (2, 0));
+        assert_eq!(count(install(&out, &files, &[], &[], None).unwrap()), (2, 0));
         assert_eq!(std::fs::read(out.join("bin/b")).unwrap(), b"two");
-        assert_eq!(count(install(&out, &files, &[], &[]).unwrap()), (0, 2));
+        assert_eq!(count(install(&out, &files, &[], &[], None).unwrap()), (0, 2));
         std::fs::write(src.join("a"), b"three").unwrap();
-        assert_eq!(count(install(&out, &files, &[], &[]).unwrap()), (1, 1));
+        assert_eq!(count(install(&out, &files, &[], &[], None).unwrap()), (1, 1));
         assert_eq!(std::fs::read(out.join("a")).unwrap(), b"three");
         // (a file changed in the folder since is copied again)
         std::fs::write(out.join("bin/b"), b"twO").unwrap();
-        assert_eq!(install(&out, &files, &[], &[]).unwrap().copied, 1);
+        assert_eq!(install(&out, &files, &[], &[], None).unwrap().copied, 1);
         assert_eq!(std::fs::read(out.join("bin/b")).unwrap(), b"two");
         assert!(!out.join("a.new").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_install_with_a_base_links_the_files_that_are_the_bases() {
+        let d = scratch("install-base");
+        let (src, base, out) = (d.join("src"), d.join("base"), d.join("out"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a"), b"one").unwrap();
+        std::fs::write(src.join("b"), b"two").unwrap();
+        let files = |to: &Path| vec![(src.join("a"), to.join("a")), (src.join("b"), to.join("data/b"))];
+        install(&base, &files(&base), &[], &[], None).unwrap();
+        // (a folder of nothing but caches, seeded before (dev.py's packs base --seed): built into, the caches kept)
+        std::fs::create_dir_all(out.join("cache")).unwrap();
+        std::fs::write(out.join("cache/seeded.bin"), b"seed").unwrap();
+        // (a file the base has changed since its note: copied, not linked)
+        std::fs::write(base.join("data/b"), b"twO").unwrap();
+        let c = install(&out, &files(&out), &[], &[], Some(&base)).unwrap();
+        assert_eq!((c.copied, c.linked), (2, 1));
+        assert!(fsx::same_file(&out.join("a"), &base.join("a")));
+        assert!(!fsx::same_file(&out.join("data/b"), &base.join("data/b")));
+        assert_eq!(std::fs::read(out.join("data/b")).unwrap(), b"two");
+        // (the link's note is good as it is: the next install keeps it)
+        assert!(ours(&out, &out.join("a")));
+        assert_eq!(install(&out, &files(&out), &[], &[], Some(&base)).unwrap().kept, 2);
+        // (a new build swaps a new file in beside the link: the base's is never written through it)
+        std::fs::write(src.join("a"), b"three").unwrap();
+        let c = install(&out, &files(&out), &[], &[], Some(&base)).unwrap();
+        assert_eq!((c.copied, c.linked), (1, 0));
+        assert_eq!(std::fs::read(out.join("a")).unwrap(), b"three");
+        assert_eq!(std::fs::read(base.join("a")).unwrap(), b"one");
+        assert_eq!(std::fs::read(out.join("cache/seeded.bin")).unwrap(), b"seed");
+        // (a vendor's pin is checked on a link too: the base's file is what the game folder gets)
+        std::fs::write(src.join("a"), b"one").unwrap();
+        let pinned = d.join("pinned");
+        let wrong = [(pinned.join("a"), "0".repeat(64))];
+        let wrong: Vec<(PathBuf, &str)> = wrong.iter().map(|(p, h)| (p.clone(), h.as_str())).collect();
+        assert!(install(&pinned, &files(&pinned), &wrong, &[], Some(&base)).is_err(), "a link not of its pin");
+        // (a base file no longer the one its note lists (another inode, the same bytes): copied, not linked)
+        std::fs::copy(base.join("a"), d.join("a.copy")).unwrap();
+        std::fs::rename(d.join("a.copy"), base.join("a")).unwrap();
+        let c = install(&d.join("fresh"), &files(&d.join("fresh")), &[], &[], Some(&base)).unwrap();
+        assert!(!fsx::same_file(&d.join("fresh/a"), &base.join("a")));
+        assert_eq!(c.linked, 0);
+        // (a folder the old packs made: the base's record and note copied, its files clones: the clones made links)
+        let old = d.join("old");
+        std::fs::create_dir_all(old.join("data")).unwrap();
+        for rel in ["a", "data/b", RECORD_FILE] {
+            std::fs::copy(base.join(rel), old.join(rel)).unwrap();
+        }
+        install(&base, &files(&base), &[], &[], None).unwrap();
+        let c = install(&old, &files(&old), &[], &[], Some(&base)).unwrap();
+        assert_eq!((c.copied, c.linked), (2, 2));
+        assert!(fsx::same_file(&old.join("data/b"), &base.join("data/b")));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1063,14 +1148,14 @@ mod tests {
             std::fs::write(src.join(n), t).unwrap();
         }
         let files = vec![(src.join("a"), out.join("a")), (src.join("b"), out.join("b"))];
-        install(&out, &files, &[], &[]).unwrap();
+        install(&out, &files, &[], &[], None).unwrap();
         std::fs::write(src.join("a"), "new a").unwrap();
         std::fs::write(src.join("b"), "new b").unwrap();
         // (b cannot be moved aside, as a file held open on Windows: a folder in its place, and one where it would go)
         std::fs::remove_file(out.join("b")).unwrap();
         std::fs::create_dir_all(out.join("b/held")).unwrap();
         std::fs::create_dir_all(out.join("b.old/held")).unwrap();
-        assert!(matches!(install(&out, &files, &[], &[]), Err(Error::Player { code: "game_running", .. })));
+        assert!(matches!(install(&out, &files, &[], &[], None), Err(Error::Player { code: "game_running", .. })));
         assert_eq!(std::fs::read_to_string(out.join("a")).unwrap(), "old a", "the first swap was undone");
         let left: Vec<PathBuf> = fsx::files_under(&out).unwrap();
         assert!(
@@ -1087,14 +1172,20 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("lib.dll"), "pinned 1").unwrap();
         let ngx = out.join("ngx/x.dll");
-        install(&out, &[(src.join("lib.dll"), out.join("lib.dll")), (src.join("lib.dll"), ngx.clone())], &[], &[])
-            .unwrap();
+        install(
+            &out,
+            &[(src.join("lib.dll"), out.join("lib.dll")), (src.join("lib.dll"), ngx.clone())],
+            &[],
+            &[],
+            None,
+        )
+        .unwrap();
         assert!(ours(&out, &out.join("lib.dll")));
         std::fs::write(out.join("theirs.dll"), "the player's").unwrap();
         assert!(!ours(&out, &out.join("theirs.dll")));
         std::fs::write(out.join("lib.dll"), "the player's newer").unwrap();
         assert!(!ours(&out, &out.join("lib.dll")), "changed since: the player's");
-        let gone = install(&out, &[], &[], &[out.join("lib.dll"), out.join("theirs.dll"), ngx.clone()]).unwrap();
+        let gone = install(&out, &[], &[], &[out.join("lib.dll"), out.join("theirs.dll"), ngx.clone()], None).unwrap();
         assert_eq!(gone.removed, ["ngx/x.dll"]);
         assert!(out.join("lib.dll").is_file() && out.join("theirs.dll").is_file() && !out.join("ngx").exists());
         std::fs::remove_dir_all(&d).unwrap();
@@ -1107,14 +1198,14 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("dll"), "a vendor's").unwrap();
         std::fs::write(src.join("exe"), "old exe").unwrap();
-        install(&out, &[(src.join("dll"), out.join("ngx/x.dll")), (src.join("exe"), out.join("exe"))], &[], &[])
+        install(&out, &[(src.join("dll"), out.join("ngx/x.dll")), (src.join("exe"), out.join("exe"))], &[], &[], None)
             .unwrap();
         // (DLSS no longer asked for, and the new exe cannot go in: the DLL is back as it was)
         std::fs::write(src.join("exe"), "new exe").unwrap();
         std::fs::remove_file(out.join("exe")).unwrap();
         std::fs::create_dir_all(out.join("exe/held")).unwrap();
         std::fs::create_dir_all(out.join("exe.old/held")).unwrap();
-        let e = install(&out, &[(src.join("exe"), out.join("exe"))], &[], &[out.join("ngx/x.dll")]);
+        let e = install(&out, &[(src.join("exe"), out.join("exe"))], &[], &[out.join("ngx/x.dll")], None);
         assert!(matches!(e, Err(Error::Player { code: "game_running", .. })), "{e:?}");
         assert_eq!(std::fs::read_to_string(out.join("ngx/x.dll")).unwrap(), "a vendor's");
         assert!(ours(&out, &out.join("ngx/x.dll")));
@@ -1130,11 +1221,11 @@ mod tests {
             std::fs::write(src.join(n), t).unwrap();
         }
         let files = vec![(src.join("a"), out.join("a")), (src.join("b"), out.join("b"))];
-        install(&out, &files, &[], &[]).unwrap();
+        install(&out, &files, &[], &[], None).unwrap();
         // (stopped between moving b aside and putting its new one in; a's new one staged and never swapped)
         std::fs::rename(out.join("b"), out.join("b.old")).unwrap();
         std::fs::write(out.join("a.new"), "a2").unwrap();
-        let c = install(&out, &files, &[], &[]).unwrap();
+        let c = install(&out, &files, &[], &[], None).unwrap();
         assert_eq!((c.copied, c.kept), (0, 2), "b is back as it was");
         assert_eq!(std::fs::read_to_string(out.join("b")).unwrap(), "b1");
         assert!(!out.join("a.new").exists() && !out.join("b.old").exists());
@@ -1214,7 +1305,7 @@ mod tests {
         note_romfs_made(&out);
         assert!(romfs_made_here(&out));
         // (the note's folder entry is no file a sweep touches: an install keeps it)
-        install(&out, &[], &[], &[]).unwrap();
+        install(&out, &[], &[], &[], None).unwrap();
         assert!(romfs_made_here(&out) && out.join("romfs/a/f.bin").is_file());
         assert_eq!(after_swap(&out, &[], crate::stages::RomfsDir::Remove), ["romfs/"]);
         assert!(!out.join("romfs").exists() && std::fs::read(dump.join("a/f.bin")).unwrap() == b"game");
@@ -1267,7 +1358,7 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(src.join("longshot-game"), b"game").unwrap();
-        install(&out, &[(src.join("longshot-game"), out.join("longshot-game"))], &[], &[]).unwrap();
+        install(&out, &[(src.join("longshot-game"), out.join("longshot-game"))], &[], &[], None).unwrap();
         let rec = Record::new("v1", &GameSource::Nup("/g/x.nup".into()), &[]);
         rec.write(&out).unwrap();
         let text = std::fs::read_to_string(out.join(RECORD_FILE)).unwrap();
@@ -1304,7 +1395,7 @@ mod tests {
         let note = format!(r#"{{"../victim":{entry},"/etc/x":{entry},"a/./b":{entry},"ok/file":{entry}}}"#);
         std::fs::write(out.join(INSTALLED_NOTE), note).unwrap();
         assert_eq!(installed(&out), ["ok/file"]);
-        install(&out, &[], &[], &[]).unwrap();
+        install(&out, &[], &[], &[], None).unwrap();
         assert!(d.join("victim.old").is_file(), "a sweep outside the game folder");
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -1317,11 +1408,11 @@ mod tests {
         std::fs::write(src.join("x.dll"), "bytes").unwrap();
         let files = [(src.join("x.dll"), out.join("x.dll"))];
         let wrong = [(out.join("x.dll"), "00")];
-        assert!(install(&out, &files, &wrong, &[]).is_err());
+        assert!(install(&out, &files, &wrong, &[], None).is_err());
         assert!(!out.join("x.dll").exists() && !out.join("x.dll.new").exists());
         let right = [(out.join("x.dll"), sha256_file(&src.join("x.dll")).unwrap())];
         let right: Vec<(PathBuf, &str)> = right.iter().map(|(p, h)| (p.clone(), h.as_str())).collect();
-        assert_eq!(install(&out, &files, &right, &[]).unwrap().copied, 1);
+        assert_eq!(install(&out, &files, &right, &[], None).unwrap().copied, 1);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

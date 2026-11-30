@@ -122,9 +122,35 @@ pub fn stamps(root: &Path) -> Result<(String, String)> {
     Ok((compiler, translator))
 }
 
+/// The renderer's program cache format of the tree at `root` (`kProgramCacheFormat` in gpu/vk/vk_progcache.cpp): what,
+/// beside the translator stamp, says whether a program cache is good for it (a cache of another format is not read).
+/// `None` when the tree has no such line.
+pub fn program_cache_format(root: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(root.join("gpu/vk/vk_progcache.cpp")).ok()?;
+    program_cache_format_in(&text)
+}
+
+/// [`program_cache_format`] of the source `text`.
+fn program_cache_format_in(text: &str) -> Option<u32> {
+    let rest = text.split("constexpr uint32_t kProgramCacheFormat = ").nth(1)?;
+    rest.split(';').next()?.trim().parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_program_cache_format_is_the_renderer_s_constant() {
+        assert_eq!(
+            program_cache_format_in("x\nconstexpr uint32_t kProgramCacheFormat = 3;\n// kProgramCacheFormat"),
+            Some(3)
+        );
+        assert_eq!(program_cache_format_in("constexpr uint32_t kOther = 3;"), None);
+        // (the tree's own: the renderer keeps one)
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        assert!(program_cache_format(&root).is_some());
+    }
 
     fn lock_of(c: char) -> Vec<lock::Tool> {
         let l = |n: &str, s: &str, x: char| lock::tests::line(n, "1", s, &x.to_string().repeat(64), 5);

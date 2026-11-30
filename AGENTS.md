@@ -29,8 +29,8 @@ everyone. This page is what an agent does on top.
 - **Builds and game runs go through the PC's job queue**, `python -I scripts/dev.py queue run <name> --mode ... --desc
   "<what it tests, in a few words>" -- <cmd>`: `--mode timing` for numbers, `--mode shared` for every other game run. The
   description shows under the version in the menu (F1) and on the start-up screen, so a screenshot says which change it is. Never on a RAM file system (`/tmp` is often
-  one). Test a change against the shared base (`dev.py pack`, `dev.py rt`), not a new full build; agents
-  sharing a PC agree before moving the base ([share a PC](docs/dev/developing.md#share-a-pc-the-job-queue)). The
+  one). Test a change in this checkout's runtime over the shared base (`dev.py rt`, then `dev.py smoke`), not a new full
+  build; one runtime per checkout, reused for every run; agents sharing a PC agree before moving the base ([share a PC](docs/dev/developing.md#share-a-pc-the-job-queue)). The
   builder is `longshot-builder` ([the build](docs/dev/reference/build.md)); keep the .nup a base was built from where it
   is, since its game folders read the romfs from it.
 - **A change the game runs has run in the game before its pull request opens** (its area, your GPU, driver and OS):

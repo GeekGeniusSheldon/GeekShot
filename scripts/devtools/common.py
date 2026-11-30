@@ -52,13 +52,13 @@ LAYOUT = (
     ("bases", "the shared bases, one per commit of main (`dev.py base`)"),
     ("tools-store", "tools.lock's build tools, one folder per tools.lock, and their downloads (`longshot-builder dev tools install`)"),
     ("store", "longshot-builder's stores every base and pack shares: compile/ (the objects), lifts/ (LONGSHOT_STORE)"),
-    ("cargo", "the cargo target folders longshot-builder is compiled in, one per checkout (`dev.py packs run`)"),
+    ("cargo", "the cargo target folders longshot-builder is compiled in, one per checkout (`dev.py builder`)"),
     ("target-shared", "the cargo target folders of build jobs and `dev.py test-changed`, one per checkout (cargoenv.py)"),
     ("sccache", "the compiler cache every checkout's cargo shares (SCCACHE_DIR, when sccache is installed)"),
     ("queue", "the job queue's history.jsonl, jobs' tmp/ and NVIDIA shader cache nvcache/ (LONGSHOT_QUEUE_STATE)"),
     ("config", "dev_build.json and job_queue.json: your settings for dev.py's builds and the queue"),
     ("builder-cache", "longshot-builder's per-user cache for every dev build (LONGSHOT_CACHE: runtimes, sources, tools), not a player's"),
-    ("work", "`mise run build`'s work folders, one per checkout (work-windows: the Windows game built on Linux)"),
+    ("work", "`mise run build`'s and `dev.py rt`'s work folders, one per checkout (work-windows: the Windows game built on Linux)"),
     ("sdk", "the vendors' SDKs scripts/fetch.py downloads: ngx-linux, ngx-windows, ffx, xess, sl"),
     ("runs", "game runs' output: longshot_ctl.py's control runs, memtour.py's, cover.py's"),
     ("update", "`dev.py update`'s worktree, work folder, backups of the game folder and history"),
@@ -102,7 +102,7 @@ def dev_path(rel):
 
 
 def work_dir(tree, windows=None):
-    """A checkout's own work folder for `mise run build` and `dev.py packs run` (longshot-builder's --work): work/<checkout>
+    """A checkout's own work folder for `mise run build`, `dev.py builder` and `dev.py rt` (longshot-builder's --work): work/<checkout>
     (work-windows/ for the Windows game built on Linux, RX_TARGET=windows), keyed by the checkout's folder, so two checkouts
     (two agents) never build in one"""
     if windows is None:
@@ -111,39 +111,6 @@ def work_dir(tree, windows=None):
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(tree)) or "tree"
     key = "%s-%s" % (name, hashlib.sha1(os.path.normcase(tree).encode("utf-8")).hexdigest()[:8])
     return os.path.join(dev_home(), "work-windows" if windows else "work", key)
-
-
-def old_data():
-    """[(path, what)]: data the tools of before kept and nothing reads now, there on this PC: the development folder's
-    builder/ (the build tools before tools-store/) and stores/ (the objects and lifts before store/), and the stores' older
-    places outside it (`dev.py bases --prune` lists and removes them)"""
-    home = dev_home()
-    found = [(os.path.join(home, "builder"), "the build tools before tools-store/"),
-             (os.path.join(home, "stores"), "the compiled objects and lifts before store/")]
-    if WINDOWS:
-        local = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Longshot")
-        found += [(os.path.join(local, "objects"), "the compiled objects of dev.py before the development folder"),
-                  (os.path.join(local, "lifts"), "the lifts of dev.py before the development folder")]
-    else:
-        cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-        found += [(os.path.join(cache, "longshot-objects"), "the compiled objects of dev.py before the development folder"),
-                  (os.path.join(cache, "longshot-lifts"), "the lifts of dev.py before the development folder")]
-    return [(p, what) for p, what in found if os.path.isdir(p) and not os.path.islink(p)]
-
-
-def tree_size(path):
-    """Bytes under path, each file once (hard links counted once), links not followed"""
-    seen, n = set(), 0
-    for top, _, files in os.walk(path):
-        for f in files:
-            try:
-                st = os.lstat(os.path.join(top, f))
-            except OSError:
-                continue
-            if (st.st_dev, st.st_ino) not in seen:
-                seen.add((st.st_dev, st.st_ino))
-                n += st.st_size
-    return n
 
 
 def config_file(name):
@@ -196,6 +163,56 @@ def ensure_dir(d):
     """
     if not os.path.isdir(d):
         os.makedirs(d, exist_ok=True)
+
+
+FICLONE = 0x40049409   # (Linux's ioctl: dst shares src's blocks until either is written)
+
+
+def clone(src, dst):
+    """A copy of src at dst with its times and mode (shutil.copy2), made a copy-on-write clone where the file system has them
+    (btrfs, XFS): a game folder or a work folder is copied in no time, and a write to the copy never touches the original. A
+    plain copy elsewhere. Returns dst, as shutil's copy functions do"""
+    if fcntl and not os.path.islink(src):
+        try:
+            with open(src, "rb") as s, open(dst, "wb") as d:
+                fcntl.ioctl(d.fileno(), FICLONE, s.fileno())
+            shutil.copystat(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
+
+
+# (a work folder's top-level folder never copied into another: an older builder's game Rust, whose freshness cargo judges
+# by paths. The builder now keeps the game's Rust in the store by its inputs' key and links it into work/rust/)
+RUST_TARGET = ("rust-target",)
+
+
+def copy_tree(src, dst, skip=()):
+    """src's tree copied into dst (a new folder): copy-on-write clones of its files, its links as links, the top-level
+    names in skip left out. The number of files"""
+    n = 0
+    for top, dirs, files in os.walk(src):
+        rel = os.path.relpath(top, src)
+        if rel == ".":
+            dirs[:] = [x for x in dirs if x not in skip]
+            files = [f for f in files if f not in skip]
+        out = os.path.join(dst, rel) if rel != "." else dst
+        os.makedirs(out, exist_ok=True)
+        for x in list(dirs):
+            p = os.path.join(top, x)
+            if os.path.islink(p):   # (a link to a folder: a link, never walked)
+                os.symlink(os.readlink(p), os.path.join(out, x))
+                dirs.remove(x)
+        for f in files:
+            p, t = os.path.join(top, f), os.path.join(out, f)
+            if os.path.islink(p):
+                os.symlink(os.readlink(p), t)
+            else:
+                clone(p, t)
+            n += 1
+    return n
+
 
 
 def organized_game(game):

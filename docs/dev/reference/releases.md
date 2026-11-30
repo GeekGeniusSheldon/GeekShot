@@ -298,9 +298,8 @@ its own. At the first use each is unpacked once into `<cache>/tools/<name>-<hash
 `tools/<name>` (build-driver's `sources.rs`), so a release with the same tool unpacks nothing of it, and its delta
 carries nothing of it. The compile takes them from there (build-driver's `tools/`; [build.md](build.md#the-build-tools)):
 nothing of the player's PC stands in for them, not even its own `RX_CPM` or `LONGSHOT_MINGW`. A developer installs them
-into a checkout the same way (`mise run tools`, or `cargo run --release -p longshot-builder -- dev tools install .
---system linux-x64`: `tools/`, git-ignored), or lets `dev.py` install
-them into its `tools-store/`, shared by every checkout (named with `LONGSHOT_OWN_TOOLS=1`). `longshot-builder dev stamps
+once per PC into `dev.py`'s `tools-store/`, shared by every checkout: `mise run tools` (`dev.py tools`) links a
+checkout's `tools/` to them (git-ignored), and `dev.py`'s builds name them with `LONGSHOT_OWN_TOOLS=1`. `longshot-builder dev stamps
 [--output json]` prints the compiler's stamp (of the compiler, sysroot and `cpm` lines) and the shader translator's, which a
 launcher keys shader caches by (the [`stamps` event](build-events.md#the-events)); a build writes both into the game
 folder's `longshot_version.txt`.
@@ -555,7 +554,7 @@ What a repository needs before its first release (the organization's secret is s
 | Tool | What it does |
 |---|---|
 | `python -I ../Tooling/scripts/release.py` | versions (`next`, `check-tag`, `nightly-name`), notes, sums and signatures (`sums`, `sign`, `verify`, `keygen`), publishing (`publish`, `prune`, `released-as`, `channels`); `--help` lists all |
-| `longshot-builder dev tools` | `tools.lock`: `check`, `install`, `add`, `make` (`cargo run --release -p longshot-builder -- dev tools ...`; `mise run tools` installs this system's into the checkout) |
+| `longshot-builder dev tools` | `tools.lock`: `check`, `install`, `add`, `make` (`cargo run --release -p longshot-builder -- dev tools ...`; `mise run tools` installs this system's into the PC's shared tools-store and links the checkout's `tools/` to it) |
 | `python -I scripts/longshot_builder.py` | what builds the release's programs with the pinned Rust: `longshot-builder` per platform (`build`), its headers checked (`check`), `longshot-packager` for the Linux system that runs it (`packager`), the pinned llvm-mingw that links the Windows builder (`llvm-mingw`) |
 | `longshot-packager release` | the release's packaging, never shipped ([longshot-packager](../../../builder/crates/longshot-packager/README.md)): the last release's third-party objects (`last-objects`), the pack the program carries (`sources`, `unpack`: build-driver's `sources.rs` writes and reads it; `attach`, which appends it to a linked program and reads it back), a player's build's dry run (`dry-run`), the earlier releases' files (`fetch-bases`), the deltas and the manifest (`deltas`; `files`: the stamps, `fetch-bases` and `deltas` together), RecompLauncher's zip (`recomplauncher`); `longshot-packager release --help`. Beside it `longshot-packager compile` (the third-party objects, a dry run) |
 | `builder/tools/make.sh`, `docker.sh` | the build tools' archives, each made from its pins by its recipe (`make.sh linux-x64/sdl2 ...`, `all`; `--check` makes each twice); `docker.sh` in an Ubuntu 22.04 container |

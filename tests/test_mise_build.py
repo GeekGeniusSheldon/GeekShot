@@ -25,16 +25,16 @@ class MiseBuildTest(unittest.TestCase):
         t = tasks()
         build = t["build"]
         self.assertEqual(build["shell"], "bash -c")
-        self.assertEqual(build["run"], "python3 -I scripts/dev.py packs run --")
+        self.assertEqual(build["run"], "python3 -I scripts/dev.py builder --")
         self.assertIn("longshot-builder", build["description"])
-        self.assertIn("packs run -- compile", t["build-dev"]["run"])
+        self.assertIn("dev.py builder -- compile", t["build-dev"]["run"])
         self.assertIn("never measured", t["build-dev"]["description"])
         self.assertEqual(t["dev"]["run"], 'python3 -I scripts/dev.py "$@"')
         for name in ("build", "build-dev", "dev", "setup"):
             self.assertNotIn("build-deps", t[name].get("depends", []), name)   # (no Python packages for a build)
         self.assertNotIn("build-deps", t)
         self.assertEqual(t["setup"]["run"], "python3 -I scripts/setup.py")
-        self.assertIn("dev tools install . --system", t["tools"]["run"])
+        self.assertEqual(t["tools"]["run"], "python3 -I scripts/dev.py tools")   # (the PC's shared tools-store, linked)
         for check in ("cargo fmt --all --check",
                       "cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings",
                       "cargo clippy -p modtool --all-targets --locked -- -D warnings",
@@ -43,7 +43,7 @@ class MiseBuildTest(unittest.TestCase):
         # (a non-Linux setup goes on without the checks' Linux tools)
         self.assertIn("exit 0", t["test-deps"]["run"].split("fi", 1)[0])
         shown = sorted(n for n, task in t.items() if not task.get("hide"))
-        # (tools: setup's step that puts tools.lock's build tools in the checkout, as a player's build has them; setup.md)
+        # (tools: setup's step that links tools.lock's build tools into the checkout, as a player's build has them; setup.md)
         self.assertEqual(shown, ["build", "build-dev", "ci", "dev", "lint", "rust", "setup", "test", "test-changed",
                                  "tools", "tracy-tools"],
                          "a new task is one more thing to learn: fold it into one of these, or hide a helper")
@@ -82,7 +82,7 @@ class MiseBuildTest(unittest.TestCase):
                          "the mise build task needs mise, bash and python3")
     def test_arguments_arrive_unchanged(self):
         """`mise run build` with a fake dev.py, with no dump or real build, covering spaces and a trailing backslash: the
-        arguments arrive at `dev.py packs run --` as given (which adds the development folder's work/ when they name none:
+        arguments arrive at `dev.py builder --` as given (which adds the development folder's work/ when they name none:
         test_dev_packs)"""
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -92,7 +92,7 @@ class MiseBuildTest(unittest.TestCase):
                 '[tasks.build]\ndescription = "argv recorder"\nshell = "bash -c"\nrun = %s\n' % json.dumps(tasks()["build"]["run"]),
                 encoding="utf-8")
             (root / "scripts" / "dev.py").write_text(
-                "import json, sys\nassert sys.argv[1:4] == ['packs', 'run', '--'], sys.argv\nprint(json.dumps(sys.argv[4:]))\n",
+                "import json, sys\nassert sys.argv[1:3] == ['builder', '--'], sys.argv\nprint(json.dumps(sys.argv[3:]))\n",
                 encoding="utf-8")
             args = ["build", "--game", "Game [v131072] with spaces.nup", "--out", "C:\\Fake Folder\\", "--language", "en-US"]
             for given, expected in ((args, args), (args + ["--work", "my work"], args + ["--work", "my work"])):

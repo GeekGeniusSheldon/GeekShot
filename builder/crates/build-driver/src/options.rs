@@ -267,6 +267,9 @@ pub struct BuildOptions {
     /// Only the shaders prepared again in the built folder (crate::play::ensure_built for
     /// crate::play::RebuildReason::Shaders): no read, lift, compile or swap.
     pub shaders_only: bool,
+    /// `dev runtime`'s build (crate::dev_runtime): the base's files linked where they are the same, the caches seeded
+    /// before and published after a preparation. `None`: an ordinary build.
+    pub runtime: Option<crate::dev_runtime::Runtime>,
 }
 
 impl BuildOptions {
@@ -291,6 +294,7 @@ impl BuildOptions {
             guest_profile: GuestProfile::Shipped,
             stamp: None,
             shaders_only: false,
+            runtime: None,
         }
     }
 }

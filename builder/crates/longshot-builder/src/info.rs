@@ -34,8 +34,21 @@ pub const PROTOCOL: u32 = 2;
 /// What this builder can do that a launcher may ask of it, a name a capability (never reused for something else).
 /// `streamline`: `build --streamline on|off` writes the profile's choice of NVIDIA Streamline, and a build of a profile
 /// that takes it (its licenses' receipt at this builder's pin, DLSS, Windows) puts Streamline's runtime beside the game.
-pub const BUILDER_CAPABILITIES: [&str; 11] =
-    ["play", "profiles", "fetch", "from_source", "info", "verify", "doctor", "mod", "channel", "storage", "streamline"];
+/// `dev_runtime`: `dev runtime` (a build, a copy, `--prepare-only`, `--give-back`: docs/dev/reference/build.md).
+pub const BUILDER_CAPABILITIES: [&str; 12] = [
+    "play",
+    "profiles",
+    "fetch",
+    "from_source",
+    "info",
+    "verify",
+    "doctor",
+    "mod",
+    "channel",
+    "storage",
+    "streamline",
+    "dev_runtime",
+];
 
 /// Who is asked: this program and what it carries.
 pub struct Me<'a> {
@@ -211,6 +224,7 @@ mod tests {
         assert_eq!(m["protocol"], 2, "the one number a launcher checks");
         assert_eq!(m["capabilities"]["game"], json!(["save_dir", "profile"]));
         assert!(m["capabilities"]["builder"].as_array().unwrap().contains(&json!("fetch")));
+        assert!(m["capabilities"]["builder"].as_array().unwrap().contains(&json!("dev_runtime")));
         assert_eq!(m["profile"]["name"], "Ann");
         assert_eq!(m["profile"]["start_slot"], 2);
         assert_eq!(m["profile"]["keys"], json!(["v", "name", "game", "upscalers", "start_slot", "mods"]));

@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
 from devtools import mod_manifest  # noqa: E402
-from devtools import ab, packs  # noqa: E402
+from devtools import ab  # noqa: E402
 from tours import route  # noqa: E402
 
 HEAD = ("frame,ms,pipe_waits,pipe_wait_ms,left_out,translate_ms,uploads,upload_mb,textures,memsync_ms,pipelines_ms,uploads_ms,"
@@ -632,31 +632,16 @@ class Files(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d, True)
 
-    def test_runtime_current(self):
-        base, rt = os.path.join(self.d, "base"), os.path.join(self.d, "rt")
-        game = os.path.join(base, "game")
-        os.makedirs(game)
-        os.makedirs(rt)
-        for m in packs.MODULES:
-            with open(os.path.join(game, m[0]), "w") as f:
-                f.write("base " + m[0])
-        with open(os.path.join(base, "base.json"), "w") as f:
-            json.dump({"commit": "c0ffee", "game": game, "work": os.path.join(base, "work"),
-                       "modules": {m[0]: packs.sha(os.path.join(game, m[0])) for m in packs.MODULES}}, f)
-        pack = os.path.join(base, "packs", "me")
-        os.makedirs(os.path.join(pack, "files"))
-        with open(os.path.join(pack, "pack.json"), "w") as f:
-            json.dump({"base": "c0ffee", "files": {packs.RENDERER: "newsha"}, "generated": [], "deleted": []}, f)
-        made = {"base": "c0ffee", "packs": ["me"], "modules": {packs.GAME: packs.sha(os.path.join(game, packs.GAME)),
-                                                               packs.RENDERER: "newsha"}}
-        with open(os.path.join(rt, "dev_packs.json"), "w") as f:
-            json.dump(made, f)
-        self.assertTrue(ab.runtime_current(base, rt, "me"))
-        self.assertFalse(ab.runtime_current(base, rt, None))   # (a runtime with a pack is not the base's)
-        with open(os.path.join(pack, "pack.json"), "w") as f:
-            json.dump({"base": "c0ffee", "files": {packs.RENDERER: "newer"}, "generated": [], "deleted": []}, f)
-        self.assertFalse(ab.runtime_current(base, rt, "me"))   # (the pack built again with another renderer)
-        self.assertFalse(ab.runtime_current(base, os.path.join(self.d, "none"), "me"))
+    def test_fresh_runtime(self):
+        """A change's two runtimes: kept when current (build.runtime_current), else `dev.py rt` / `dev.py rt --empty`"""
+        ran, current = [], {False: True, True: False}
+        with mock.patch.object(ab.build, "cmd_rt", lambda a: ran.append(a.empty)), \
+                mock.patch.object(ab.build, "runtime_current", lambda empty: current[empty]), \
+                mock.patch.object(ab.build, "own_dir", return_value=self.d), \
+                mock.patch.object(ab.build, "pack_name", return_value="me"):
+            self.assertEqual(ab.fresh_runtime(False), os.path.join(self.d, "rt-me"))
+            self.assertEqual(ab.fresh_runtime(True), os.path.join(self.d, "rt-base"))
+        self.assertEqual(ran, [True])
 
     def test_pin_options(self):
         mine = os.path.join(self.d, "mine.ini")

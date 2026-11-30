@@ -1,28 +1,33 @@
-"""This checkout's development builds on a PC that several agents share: one shared base per commit of main, this checkout
-as a pack over it, a runtime to play, every step through the job queue (jobqueue.py) in the build environment a player's
-build has: longshot-builder (docs/dev/reference/builder.md) and tools.lock's build tools. Linux and Windows; Python's
-standard library only.
+"""This checkout's development builds on a PC that several agents share: one shared base per commit of main, a runtime of
+this checkout built over it, every step through the job queue (jobqueue.py) in the build environment a player's build
+has: longshot-builder (docs/dev/reference/builder.md) and tools.lock's build tools. Linux and Windows; Python's standard
+library only.
 docs/dev/developing.md, *Test a change against a base*.
 
     dev.py base [REV]           the shared base of REV (default: where this checkout left main), built once by whoever
                                 asks first (`dev.py packs base`, run by a checkout of that commit)
-    dev.py pack [--own-work]    this checkout as a pack over the nearest base in its history (`dev.py packs pack`;
-                                --own-work: in the pack's own warm work folder on the base)
-    dev.py rt [--empty]         build-linux/rt-<checkout>/, a game folder to run: the base with that pack (--empty: none,
-                                build-linux/rt-base/, the other half of an A/B)
+    dev.py rt [--empty]         build-linux/rt-<checkout>/, a game folder to run: this checkout built over the nearest base
+                                in its history (`longshot-builder dev runtime --base`: what it shares with the base's
+                                game folder hard-linked, its shader caches seeded from it), in this checkout's own work
+                                folder; --empty: build-linux/rt-base/, a copy of the base, the other half of an A/B
     dev.py game [--quick | --timing] [--fsr]
                                 a whole game folder, build-linux/game/ (--quick: -O1 hot units, never measured;
                                 --timing: a measured build)
     dev.py vk                   the renderer alone, its exports checked
     dev.py env                  the build environment as shell lines, for builds of your own
     dev.py bases                the shared bases, their packs and when each was last used
+    dev.py builder [--tree T] -- ARGS
+                                this checkout's longshot-builder (or T's) with ARGS: its build, compile or runtime with
+                                the tree as its --root, the PC's stores as its --store and the tree's own work folder in
+                                the development folder's work/, unless ARGS name others, the development folder's
+                                builder-cache/ as its cache, a build as a job of the PC's queue (`mise run build`)
 
 (build-windows\\ instead of build-linux/ on Windows; both git-ignored.) Nothing goes on a RAM file system (tmpfs): a build
 there fills the memory, so this refuses one.
 
 The environment:
   - longshot-builder: the checkout's own, compiled with cargo (mise.toml pins Rust) into the development folder's cargo/
-    target folder (`dev.py packs run`); LONGSHOT_BUILD names a program to use instead
+    target folder (`dev.py builder`); LONGSHOT_BUILD names a program to use instead
   - the build tools a player's build uses: tools.lock's lines for this system, installed once per tools.lock into the
     development folder's tools-store/ (`longshot-builder dev tools install`), shared by every checkout, and named to longshot-builder
     by their variables (TOOL_ENV) with LONGSHOT_OWN_TOOLS=1 (a checkout carries no tools/ of its own: build-driver's
@@ -155,12 +160,12 @@ def tool_dirs(tree=ROOT):
 
 
 def toolchain(tree=ROOT):
-    """tree's tools.lock's tools for this system (this checkout's, or the tree `dev.py packs run --tree` builds with),
+    """tree's tools.lock's tools for this system (this checkout's, or the tree `dev.py builder --tree` builds with),
     installed once (`longshot-builder dev tools install`, by this checkout's own builder: downloaded on first use,
     checked by size and SHA-256), as {variable: path}"""
     b = builder_dir(tree)
     with contextlib.redirect_stdout(sys.stderr):   # (on stderr: `env` prints the environment alone)
-        exe = packs.builder(ROOT, os.path.join(own_dir(), "longshot-builder-tools" + (".exe" if common.WINDOWS else "")))
+        exe = packs.builder(ROOT, os.path.join(own_dir(), "longshot-builder-tools" + packs.EXE))
     with common.Lock(b + ".lock"):   # (two checkouts at once: the second waits, then finds them there)
         r = subprocess.run([exe, "dev", "tools", "--lock", os.path.join(tree, "tools.lock"), "install", b, "--system",
                             system(), "--cache", os.path.join(common.dev_path("tools-store"), "downloads")],
@@ -292,18 +297,17 @@ def packs_cmd(tree, *args):
     return [sys.executable, "-I", os.path.join(tree, "scripts", "dev.py"), "packs"] + list(args)
 
 
+def builder_cmd(tree, *args):
+    """`dev.py builder -- ARGS` of this checkout, for the tree"""
+    return [sys.executable, "-I", os.path.join(ROOT, "scripts", "dev.py"), "builder"] + \
+        (["--tree", tree] if tree != ROOT else []) + ["--"] + list(args)
+
+
 def queued(name, mode, cmd, env, cwd=ROOT):
     """cmd through the job queue (directly when this runs inside a job already); a failure stops"""
     rc = jobqueue.run(name, mode, cmd, environ=env, cwd=cwd)
     if rc:
         die("%s failed (exit status %d)" % (name, rc))
-
-
-def on_base(d, name, mode, cmd, env):
-    """A `dev.py packs` step on the shared base d through the queue, holding the base's lock"""
-    with base_lock(d):
-        touch(d)
-        queued(name, mode, cmd, env)
 
 
 def pack_name():
@@ -336,13 +340,10 @@ def cmd_base(a):
         else:
             out(["git", "worktree", "add", "--detach", src, commit])
         try:
-            # (the shader caches of the newest base: the preparation then redoes only what changed)
-            seed = [g for g in (os.path.join(p, "game") for p, _ in sorted(bases(), key=lambda x: -os.path.getmtime(x[0])))
-                    if os.path.isdir(g)][:1]
-            cmd = packs_cmd(src, "base", d, "--game", game, "--tree", src, "--upscaler", upscalers(env)) + \
-                (["--seed", seed[0]] if seed else [])
-            say("building the base of %s in %s%s" % (short(commit), d, " (shader caches from %s)" % seed[0] if seed else ""))
-            queued("base-" + short(commit)[:8], "build", cmd, env, cwd=src)
+            # (its shader caches: the PC's shared shader cache's for its translator, which longshot-builder seeds)
+            say("building the base of %s in %s" % (short(commit), d))
+            queued("base-" + short(commit)[:8], "build",
+                   packs_cmd(src, "base", d, "--game", game, "--tree", src, "--upscaler", upscalers(env)), env, cwd=src)
         finally:
             if jj_repo():
                 subprocess.run(["jj", "workspace", "forget", ws], cwd=ROOT, capture_output=True)
@@ -354,33 +355,130 @@ def cmd_base(a):
     return 0
 
 
-FAR = 200   # (commits past the base after which a pack is said to rebuild much: `dev.py base` of a newer main helps)
+FAR = 200   # (commits past the base after which a runtime is said to rebuild much: `dev.py base` of a newer main helps)
 
 
-def cmd_pack(a):
-    d, name = base_for(), pack_name()
-    ahead = distance(packs.read_base(d)["commit"])
-    if ahead > FAR:
-        say("this checkout is %d commits past the base %s: the pack builds most of what those commits touched (a base "
-            "nearer, `dev.py base` of a newer main, makes packs smaller; agree with the PC's other users first)" %
-            (ahead, os.path.basename(d)))
-    env = environment()
-    own = ["--own-work"] if getattr(a, "own_work", False) else []
-    on_base(d, "pack-" + name, "build", packs_cmd(ROOT, "pack", d, name, "--tree", ROOT, *own), env)
-    say("pack %s on the base %s" % (name, d))
-    return 0
+def runtime_dir(empty=False):
+    """This checkout's runtime, build-linux/rt-<checkout>, or the base's copy, build-linux/rt-base (--empty)"""
+    return os.path.join(own_dir(), "rt-" + ("base" if empty else pack_name()))
+
+
+def default_runtime():
+    """The runtime a game run takes when none is named: rt-<checkout>, else rt-base (`dev.py rt` makes them)"""
+    for rt in (runtime_dir(), runtime_dir(empty=True)):
+        if os.path.isdir(rt):
+            return rt
+    return runtime_dir()
+
+
+def builder_program():
+    """Where `dev.py builder` keeps this checkout's longshot-builder: build-linux/longshot-builder"""
+    return os.path.join(own_dir(), packs.BUILDER_NAME)
+
+
+def build_switches():
+    """The build switches a runtime is built with: the RX_ variables and LONGSHOT_TRACY of this environment and of
+    dev_build.json's "env" (a switch set for a build builds it again even when no file changed: RX_VK_PGO, Tracy)"""
+    env = dict({k: str(v) for k, v in (config().get("env") or {}).items()}, **os.environ)
+    return {k: v for k, v in env.items() if k.startswith("RX_") or k == "LONGSHOT_TRACY"}
+
+
+def runtime_stamp(empty, d, b):
+    """What a runtime was made from, as a short key: rt-base, the base's base.json (a warm-up changes it); this checkout's,
+    its commit, the bytes of the files it changed since that a build reads, the build switches and the base's upscalers.
+    The runtime's dev_packs.json "head" holds it once a `dev.py rt` made it"""
+    h = hashlib.sha256()
+    if empty:
+        with open(os.path.join(d, "base.json"), "rb") as f:
+            h.update(f.read())
+        return h.hexdigest()[:16]
+    commit, _ = vcs.commit(ROOT)
+    h.update(commit.encode())
+    for rel in vcs.built_paths(sorted(vcs.changed_files(ROOT, commit))):
+        h.update(b"\0" + rel.encode("utf-8", "surrogateescape") + b"\0")
+        try:
+            with open(os.path.join(ROOT, rel), "rb") as f:
+                h.update(hashlib.sha256(f.read()).digest())
+        except OSError:
+            h.update(b"gone")
+    h.update(repr((sorted(build_switches().items()), b.get("upscalers"))).encode())
+    return h.hexdigest()[:16]
+
+
+def runtime_current(empty):
+    """Whether the runtime is what `dev.py rt [--empty]` would make now: its dev_packs.json names the nearest base and the
+    runtime_stamp it was made from"""
+    d = base_for()
+    made = packs.read_json(os.path.join(runtime_dir(empty), "dev_packs.json")) or {}
+    try:
+        b = packs.read_base(d)
+        return made.get("base") == b["commit"] and made.get("head") == runtime_stamp(empty, d, b)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
 
 
 def cmd_rt(a):
     d = base_for()
-    pack = [] if a.empty else [pack_name()]
-    rt = os.path.join(own_dir(), "rt-" + (pack[0] if pack else "base"))
+    b = packs.read_base(d)
+    rt = runtime_dir(a.empty)
     not_on_ram(rt, "the runtime")
-    env = environment(quiet=True)
-    # (shared: rt may prepare the shaders again, which takes the GPU, when a pack changed the translator or the shader seed)
-    on_base(d, "rt-" + os.path.basename(rt), "shared", packs_cmd(ROOT, "rt", d, rt, *pack), env)
-    say("runtime: %s" % rt)
+    existed = os.path.isdir(rt)
+    stamp = runtime_stamp(a.empty, d, b)   # (before the build: what it was made from, an edit during it is not)
+    if a.empty:
+        # (this checkout's longshot-builder copies and starts it, compiled first as a build job of its own: a base's own
+        # may be older than `dev runtime`. One shared job: the copy is light, and it prepares the shaders only when
+        # neither the base nor the runtime has any, which takes the GPU)
+        env = dict(environment(quiet=True), LONGSHOT_BUILD=packs.builder(ROOT, builder_program()))
+        with base_lock(d):
+            touch(d)
+            made(jobqueue.run("rt-base", "shared", packs_cmd(ROOT, "rt", d, rt), environ=env, cwd=ROOT), rt, existed)
+        made_from(rt, b, [], stamp, merge=True)
+        return 0
+    ahead = distance(b["commit"])
+    if ahead > FAR:
+        say("this checkout is %d commits past the base %s: the runtime builds most of what those commits touched (a base "
+            "nearer, `dev.py base` of a newer main, shares more; agree with the PC's other users first)" %
+            (ahead, os.path.basename(d)))
+    work = common.work_dir(ROOT)
+    not_on_ram(work, "the work folder")
+    env = environment()
+    # (a first build in this checkout's work folder starts from the base's: it lifts and compiles only what changed)
+    seeded = packs.seed_work(work, [b["work"]])
+    if seeded:
+        say("the work folder %s seeded from %s (without rust-target/)" % (work, seeded))
+    with base_lock(d):
+        touch(d)
+        # (the build in build mode, its shaders left; then their preparation in shared mode, which takes the GPU: kept as
+        # they are when the base's or the PC's shared caches hold them)
+        made(jobqueue.run("rt-" + pack_name(), "build", builder_cmd(
+            ROOT, "dev", "runtime", rt, "--base", b["game"], "--work", work, *packs.build_args(b), "--no-prepare-shaders"),
+            environ=env, cwd=ROOT), rt, existed)
+        made(jobqueue.run("rt-prepare-" + pack_name(), "shared", builder_cmd(
+            ROOT, "dev", "runtime", rt, "--prepare-only", "--base", b["game"]), environ=env, cwd=ROOT), rt, existed)
+    # (the builder that starts it: never the one an older dev.py's runtime named)
+    made_from(rt, b, [pack_name()], stamp, builder=os.environ.get("LONGSHOT_BUILD") or builder_program())
     return 0
+
+
+def made(rc, rt, existed):
+    """A runtime's job done, or its failure said: a runtime there before may be one longshot-builder will not refresh (an
+    older dev.py's), which is never deleted for you"""
+    if rc:
+        die("the runtime %s was not made (exit status %d)%s" % (rt, rc, (
+            "; if longshot-builder refused it as a folder it can't refresh (an older dev.py made it), delete it (its "
+            "caches, saves and settings go with it) and run again") if existed else ""))
+
+
+def made_from(rt, b, names, stamp, builder=None, merge=False):
+    """The runtime's dev_packs.json: its base, its pack, the builder that starts it (merge: the one `packs rt` wrote) and
+    what it was made from (runtime_stamp: `dev.py ab` keeps a runtime that is current)"""
+    path = os.path.join(rt, "dev_packs.json")
+    made = (packs.read_json(path) or {}) if merge else {}
+    made.update({"base": b["commit"], "packs": names, "head": stamp})
+    if builder:
+        made["builder"] = builder
+    packs.write_json(path, made)
+    say("runtime: %s" % rt)
 
 
 def cmd_game(a):
@@ -392,8 +490,8 @@ def cmd_game(a):
         env.update(HOT_QUICK)
     # (its first start prepares the shaders; LONGSHOT_NO_PREPARE=0 prepares them now)
     now = env.get("LONGSHOT_NO_PREPARE", "1") == "0"
-    cmd = packs_cmd(ROOT, "run", "--") + ["dev", "build", "--game", game_source(config()), "--out", out_dir, "--work", work,
-                                          "--language", "en-US", "--upscaler", upscalers(env, a.fsr)]
+    cmd = builder_cmd(ROOT, "dev", "build", "--game", game_source(config()), "--out", out_dir, "--work", work,
+                      "--language", packs.LANGUAGE, "--upscaler", upscalers(env, a.fsr))
     queued("build-" + pack_name(), "timing-cpu" if a.timing else "build", cmd + ([] if now else ["--no-prepare-shaders"]), env)
     say("game folder: %s" % out_dir)
     return 0
@@ -407,7 +505,7 @@ def cmd_vk(a):
     so = os.path.join(work, "build", renderer_name())
     if os.path.exists(so):
         os.remove(so)
-    cmd = packs_cmd(ROOT, "run", "--") + ["dev", "compile", "--only", "renderer", "--work", work, "--upscaler", upscalers(env)]
+    cmd = builder_cmd(ROOT, "dev", "compile", "--only", "renderer", "--work", work, "--upscaler", upscalers(env))
     queued("vk-" + pack_name(), "light", cmd, env)
     if not os.path.isfile(so):
         die("no %s after the build" % so)
@@ -454,6 +552,49 @@ def check_dll_exports(dll, env):
             " (%s)" % r.stderr.strip()[-300:] if r.returncode else ""))
 
 
+def link_dir(link, target):
+    """link made to name the folder target: a symbolic link (Windows: a junction, which needs no administrator), an
+    earlier link replaced. False, with nothing changed, when link is a real folder or file (one of its own)"""
+    if os.path.lexists(link) and not (os.path.islink(link) or is_junction(link)):
+        return False
+    if os.path.lexists(link):
+        os.rmdir(link) if is_junction(link) else os.remove(link)
+    if common.WINDOWS:
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        if r.returncode:
+            die("%s could not be linked to %s: %s" % (link, target, (r.stdout + r.stderr).strip()))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+    return True
+
+
+def is_junction(p):
+    return bool(getattr(os.path, "isjunction", lambda _: False)(p))
+
+
+# (where a checkout's longshot-builder takes tools.lock's tools with --root: <root>/tools/<name>, their stamps in
+# <root>/.tools/, build-driver's tools/mod.rs)
+TOOL_LINKS = ("tools", ".tools")
+
+
+def cmd_tools(a):
+    """tools.lock's build tools for this system installed once into the PC's shared tools-store (toolchain), and this
+    checkout's tools/ and .tools/ made links to them: `longshot-builder --root .` compiles with them as a player's build
+    does, and no checkout downloads or unpacks its own copy"""
+    toolchain(ROOT)
+    store = builder_dir(ROOT)
+    for name in TOOL_LINKS:
+        link, target = os.path.join(ROOT, name), os.path.join(store, name)
+        if not os.path.isdir(target):
+            die("the tools-store has no %s after the install" % target)
+        if link_dir(link, target):
+            say("%s -> %s" % (link, target))
+        else:
+            say("%s is a folder of this checkout's own (an older `mise run tools`): delete it to share the PC's tools-store "
+                "(%s)" % (link, target))
+    return 0
+
+
 def cmd_env(a):
     env = environment()
     for k in sorted(env):
@@ -462,82 +603,105 @@ def cmd_env(a):
     return 0
 
 
-def prunable():
-    """[(path, what)]: what nothing reads any more: the bases an older dev.py made (no game_source; base_for skips them),
-    and common.old_data()'s folders"""
-    old = [(p, "a base of an older dev.py (%s), never used now" % short(b.get("commit", "?")))
-           for p, b in bases() if "game_source" not in b]
-    return old + common.old_data()
-
-
-def cmd_prune(a):
-    found = prunable()
-    if not found:
-        print("nothing to prune")
-        return 0
-    total = 0
-    for p, what in found:
-        n = common.tree_size(p)
-        total += n
-        print("%s  %.1f GB  %s" % (p, n / common.GB, what))
-    if not a.yes:
-        print("%.1f GB in all: `dev.py bases --prune --yes` removes them" % (total / common.GB))
-        return 0
-    s = jobqueue.settings()
-    qdir = jobqueue.queue_dir(s)
-    with common.Lock(os.path.join(qdir, ".lock"), waiting="dev.py bases: waiting for the job queue's lock"):
-        jobs = jobqueue.read_tickets(qdir, clean=False)
-        if jobs:
-            die("the job queue has %d job(s): prune when `dev.py queue status` shows none" % len(jobs))
-        for p, _ in found:
-            if os.path.dirname(p) == common.dev_path("bases"):
-                try:
-                    with common.Lock(p + ".lock", wait=False):
-                        shutil.rmtree(p)
-                except BlockingIOError:
-                    say("%s is in use: left" % p)
-                    continue
-                try:
-                    os.remove(p + ".lock")
-                except OSError:
-                    pass
-            else:
-                shutil.rmtree(p)
-            say("removed %s" % p)
-    return 0
-
-
 def cmd_bases(a):
-    if a.prune:
-        return cmd_prune(a)
     now = time.time()
     found = bases()
     if not found:
         print("no bases in %s" % common.dev_path("bases"))
+    nearest = None
+    try:
+        nearest = base_for()
+    except SystemExit:   # (none in this checkout's history)
+        pass
     for p, b in found:
-        print("%s  %s  used %s ago%s%s%s" % (short(b["commit"]), p, common.ago(now - os.path.getmtime(p)),
-                                           "  (not prepared: %s)" % b["not_prepared"] if b.get("not_prepared") else "",
-                                           "  (an older dev.py's: not used)" if "game_source" not in b else "",
-                                           "  in this checkout's history" if is_ancestor(b["commit"]) else ""))
+        notes = (["this checkout's base (dev.py rt builds over it)"] if p == nearest else
+                 ["in this checkout's history"] if is_ancestor(b["commit"]) else [])
+        if b.get("not_prepared"):
+            notes.append("shaders not prepared: %s" % b["not_prepared"])
+        if "game_source" not in b:
+            notes.append("an older dev.py's, never used now")
+        print("%s  %s  used %s ago%s" % (short(b["commit"]), p, common.ago(now - os.path.getmtime(p)),
+                                        "".join("  (%s)" % n for n in notes)))
         kept = os.path.join(p, "packs")
-        for k in sorted(os.listdir(kept)) if os.path.isdir(kept) else ():
-            print("    pack %s" % k)
+        old = sorted(os.listdir(kept)) if os.path.isdir(kept) else []
+        if old:   # (the packs an older `dev.py pack` made there: a main checkout's dev.py still makes and reads them)
+            print("    packs of an older dev.py: %s" % ", ".join(old))
     return 0
 
 
+# (longshot-builder's `dev` commands that take --root, --store and --work: a runtime's only when it builds, with --game)
+RUNS_IN_TREE = ("build", "compile", "runtime")
+# (longshot-builder's developer commands, which it takes after `dev`: `build` among them when it names no --profile)
+DEV_COMMANDS = ("build", "image", "index", "compile", "prepare", "runtime", "share", "sources", "stamps", "storage")
+
+
+def builder_args(args):
+    """args as longshot-builder takes them: a developer's command (DEV_COMMANDS; a build of no --profile) after `dev`,
+    so `dev.py builder -- build --game ... --out ...` and `-- compile ...` keep working"""
+    profile = any(x == "--profile" or x.startswith("--profile=") for x in args)
+    if args and args[0] in DEV_COMMANDS and not (args[0] == "build" and profile):
+        return ["dev"] + list(args)
+    return list(args)
+
+
+def named(args, flag):
+    return any(x == flag or x.startswith(flag + "=") for x in args)
+
+
+def cmd_builder(a):
+    """`dev.py builder [--tree T] -- ARGS`: longshot-builder of the checkout T with ARGS (its --root the checkout, its
+    --store the PC's stores, its --work T's own work folder, unless ARGS name them), its exit status; the program kept in
+    T's build-<system>/"""
+    tree = os.path.abspath(a.tree)
+    args = builder_args(a.command)
+    if not args:
+        die("longshot-builder's arguments after --")
+    packs.JSON = packs.json_wanted(a)
+    program = packs.builder(tree, os.path.join(tree, os.path.basename(own_dir()), packs.BUILDER_NAME))
+    dev = args[0] == "dev"
+    word = args[1] if dev and len(args) > 1 else args[0]
+    # (a build or a compile, a profile's build among them, a runtime that builds: the build's environment, a job)
+    heavy = word in RUNS_IN_TREE and (word != "runtime" or named(args, "--game"))
+    if dev and heavy:
+        args += (["--root", tree] if not named(args, "--root") else []) + \
+            (["--store", packs.store()] if not named(args, "--store") else [])
+        # (the tree's own work folder in the development folder (common.work_dir: one per checkout), not a player's
+        # work folder in the per-user cache, unless --work names one)
+        if not named(args, "--work"):
+            args += ["--work", common.work_dir(tree)]
+    # (every command, a check, stamps, prepare or index too: the development folder's builder-cache/, never the player's)
+    env = dict(os.environ)
+    env.setdefault("LONGSHOT_CACHE", common.dev_path("builder-cache"))
+    if heavy:
+        # (the tools of the tree's own tools.lock, which its builder reads with --root tree: not this checkout's when
+        # --tree names another; the NGX SDK, dev_build.json's "env" and the store)
+        env = environment(quiet=True, tree=tree)
+        if dev:
+            args += packs.setting_flags(env, args)
+        else:
+            # (a profile's build takes its places from the environment alone: the tree, the PC's stores)
+            env.setdefault("LONGSHOT_ROOT", tree)
+            env.setdefault("LONGSHOT_STORE", packs.store())
+    if word in packs.OUTPUT_COMMANDS and not named(args, "--output"):
+        args += packs.output_args()
+    packs.say("+ " + " ".join([program] + args), flush=True)
+    if heavy:
+        # (a build through the PC's job queue, `mise run build` and `build-dev` too; directly inside a job already)
+        return packs.build_job("longshot-builder-" + word, [program] + args, dict(env, **packs.rust_cache_env(env)), tree,
+                               "longshot-builder %s of %s" % (word, os.path.basename(tree)))
+    return subprocess.run([program] + args, cwd=tree, env=env).returncode
+
+
 def add_commands(sub):
-    """dev.py's build commands: base, pack, rt, game, vk, env, bases"""
+    """dev.py's build commands: base, rt, game, vk, env, bases, builder"""
     def add(name, func, text):
         p = sub.add_parser(name, help=text, description=text)
         p.set_defaults(func=func)
         return p
     s = add("base", cmd_base, "the shared base of REV, built when no one has")
     s.add_argument("rev", nargs="?", help="a revision of main (default: where this checkout left main)")
-    add("pack", cmd_pack, "this checkout as a pack over the nearest base in its history").add_argument(
-        "--own-work", action="store_true", help="in this pack's own work folder on the base, kept warm between its builds "
-        "(`dev.py packs pack --own-work`)")
-    add("rt", cmd_rt, "a game folder to run: the base with this checkout's pack").add_argument(
-        "--empty", action="store_true", help="the base alone, the other half of an A/B")
+    add("rt", cmd_rt, "a game folder to run: this checkout built over the nearest base in its history").add_argument(
+        "--empty", action="store_true", help="a copy of the base alone, the other half of an A/B")
     s = add("game", cmd_game, "a whole game folder from this checkout (longshot-builder)")
     speed = s.add_mutually_exclusive_group()
     speed.add_argument("--quick", action="store_true", help="-O1 hot units: faster to build, slower to run; never measure it")
@@ -545,7 +709,9 @@ def add_commands(sub):
     s.add_argument("--fsr", action="store_true", help="with AMD FSR 4 (\"fsr\": true in dev_build.json: always)")
     add("vk", cmd_vk, "the renderer alone, its exports checked")
     add("env", cmd_env, "the build environment, as shell lines")
-    s = add("bases", cmd_bases, "the shared bases, their packs and when each was last used")
-    s.add_argument("--prune", action="store_true", help="list what nothing reads any more (an older dev.py's bases, builder/, "
-                   "stores/, ~/.cache/longshot-objects and -lifts) and its size; with --yes, remove it")
-    s.add_argument("--yes", action="store_true", help="with --prune: remove what it lists")
+    add("tools", cmd_tools, "tools.lock's build tools into the PC's shared tools-store, linked from this checkout's tools/")
+    add("bases", cmd_bases, "the shared bases, their packs and when each was last used (`dev.py disk --prune` removes "
+        "the unused ones)")
+    s = add("builder", cmd_builder, "this checkout's longshot-builder with the arguments after -- (`mise run build`)")
+    s.add_argument("--tree", default=ROOT, help="the checkout whose longshot-builder, tools and sources (default this one)")
+    s.set_defaults(takes_command=True)

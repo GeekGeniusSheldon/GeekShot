@@ -313,6 +313,12 @@ pub fn link_count(p: &Path, m: &fs::Metadata) -> u64 {
     }
 }
 
+/// `to` (an empty file) made a copy-on-write clone of `from` where the file system has them (Linux's FICLONE: Btrfs,
+/// XFS, bcachefs): whether it was. Elsewhere false, and the caller copies the bytes.
+pub fn reflink(from: &std::fs::File, to: &std::fs::File) -> bool {
+    crate::sys::reflink(from, to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,7 +12,7 @@
 //! longshot-builder fetch <tag | stable | nightly> --out <version folder>   (fetch_cmd.rs)
 //! longshot-builder info [--profile <id | dir>]             (info.rs: its protocol among it)
 //! longshot-builder mod [--profile <id | dir>] <command> ...   (modhook.rs)
-//! longshot-builder dev build|image|index|compile|prepare|share|sources|stamps|storage ...   (developers: here)
+//! longshot-builder dev build|runtime|image|index|compile|prepare|share|sources|stamps|storage ...   (developers: here)
 //! longshot-builder dev discover|sites|lift|profile|site-hooks|words|decode|tools ...   (developers: dev/)
 //! longshot-builder sandbox-revoke                    (Windows: the sandbox's recorded ACL grants taken back)
 //! ```
@@ -104,6 +104,20 @@ const DEV_USAGE: &str =
                             [--compile-shaders most|all] [--no-prepare-shaders] [--log <file>]
                             [--accept-licenses ..] [--guest-profile <file> | generate]
                             (a game folder for no profile, as a developer's tools make one)
+       longshot-builder dev runtime <dir> --game <file.nup | dump folder> [--base <game folder>] [dev build's flags]
+                            (dev build --out <dir>, its files that are the base's hard links of them, its shader
+                            caches seeded from the base and the PC's shared shader cache, prepared only when they
+                            hold no preparation (or the shader list is not the base's), and published after one)
+       longshot-builder dev runtime <dir> --base <game folder> [--no-prepare-shaders] [--compile-shaders most|all]
+                            [--jobs N]
+                            (no build: <dir> made or refreshed as a copy of the base, the builder's files linked,
+                            the rest cloned, none of its play state; its caches seeded and prepared as above)
+       longshot-builder dev runtime <dir> --prepare-only [--compile-shaders most|all] [--jobs N]
+                            (nothing built or copied: <dir>'s shaders prepared unless its caches are known to be
+                            its translator's and prepared for its shader list, then published)
+       longshot-builder dev runtime <dir> --base <game folder> --give-back
+                            (the caches a run of <dir> made or grew, copied into the base's (of the same
+                            translator and program cache format alone) and published)
        longshot-builder dev image --game <...> --work <dir> [--out <folder>] [--root <tools>]
        longshot-builder dev index --game <file.nup | dump folder> --out <folder>
        longshot-builder dev compile --work <dir> [--root <tools>] [--store <dir>] [--jobs N] [--upscaler ..]
@@ -117,8 +131,8 @@ The developer's commands also take --ngx-sdk <folder> and --builder-exe <file> (
 and --cache <folder> (LONGSHOT_CACHE), and --output as the others do.";
 
 /// The build's stages and tools under `dev` (main.rs parses them; dev/mod.rs has the lifter's).
-const DEV_COMMANDS: [&str; 9] =
-    ["build", "image", "index", "compile", "prepare", "share", "sources", "stamps", "storage"];
+const DEV_COMMANDS: [&str; 10] =
+    ["build", "runtime", "image", "index", "compile", "prepare", "share", "sources", "stamps", "storage"];
 
 /// The command line, read.
 #[derive(Debug, Default)]
@@ -141,6 +155,12 @@ struct Args {
     compile_shaders: Option<CompileShaders>,
     /// `dev build --no-prepare-shaders`.
     no_prepare: bool,
+    /// `dev runtime --base <game folder>`: the game folder it shares files and caches with.
+    base: Option<PathBuf>,
+    /// `dev runtime --give-back`: its caches copied into the base's.
+    give_back: bool,
+    /// `dev runtime --prepare-only`: its shaders prepared when its caches don't stand for it, nothing built or copied.
+    prepare_only: bool,
     /// `build --prepare-shaders on|off`: the profile's setting, written.
     prepare_shaders: Option<bool>,
     /// `build --streamline on|off`: the profile's choice of NVIDIA Streamline, written.
@@ -195,7 +215,8 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
     let mut it = args.iter().skip(1);
     let player = |e: Error| Usage(e.to_string());
     let c = a.command.clone();
-    let (cmd, building) = (c.as_str(), c == "build");
+    // (`dev runtime` takes `dev build`'s flags: a runtime with `--game` is that build)
+    let (cmd, building) = (c.as_str(), c == "build" || (dev && c == "runtime"));
     // (a developer's command without `dev`: said as such before its flags, which a player's command line never takes)
     if !dev && cmd != "build" && DEV_COMMANDS.contains(&cmd) {
         return Err(Usage(format!("{cmd} is a developer's command: longshot-builder dev {cmd}")));
@@ -208,7 +229,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             other => Err(Usage(format!("{arg}: {other:?} is not on or off"))),
         };
         match arg.as_str() {
-            "--game" if matches!(cmd, "build" | "check" | "image" | "index" | "extract-romfs" | "panic-test") => {
+            "--game" if building || matches!(cmd, "check" | "image" | "index" | "extract-romfs" | "panic-test") => {
                 a.game = Some(value()?.into())
             }
             "--out"
@@ -217,9 +238,9 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             {
                 a.out = Some(value()?.into())
             }
-            "--work" if dev && matches!(cmd, "build" | "image" | "compile") => a.work = Some(value()?.into()),
-            "--store" if dev && matches!(cmd, "build" | "compile" | "storage") => a.store = Some(value()?.into()),
-            "--root" if dev && matches!(cmd, "build" | "image" | "compile" | "stamps") => {
+            "--work" if dev && (building || matches!(cmd, "image" | "compile")) => a.work = Some(value()?.into()),
+            "--store" if dev && (building || matches!(cmd, "compile" | "storage")) => a.store = Some(value()?.into()),
+            "--root" if dev && (building || matches!(cmd, "image" | "compile" | "stamps")) => {
                 a.root = Some(value()?.into())
             }
             "--log" if (dev && building) || cmd == "panic-test" => a.log = Some(value()?.into()),
@@ -250,6 +271,9 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
                 a.compile_shaders = Some(CompileShaders::parse(&value()?).map_err(player)?)
             }
             "--no-prepare-shaders" if dev && building => a.no_prepare = true,
+            "--base" if dev && cmd == "runtime" => a.base = Some(value()?.into()),
+            "--give-back" if dev && cmd == "runtime" => a.give_back = true,
+            "--prepare-only" if dev && cmd == "runtime" => a.prepare_only = true,
             "--prepare-shaders" if !dev && building => a.prepare_shaders = Some(on_off(value()?)?),
             "--streamline" if !dev && building => a.streamline = Some(on_off(value()?)?),
             "--accept-licenses" if building => {
@@ -318,7 +342,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             }
             other
                 if !other.starts_with("--")
-                    && matches!(cmd, "share" | "perf-report" | "prepare")
+                    && matches!(cmd, "share" | "perf-report" | "prepare" | "runtime")
                     && a.folder.is_none() =>
             {
                 a.folder = Some(other.into())
@@ -332,6 +356,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
         match cmd {
             "build" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
             "share" | "prepare" => need(&a.folder, "a game folder"),
+            "runtime" => need(&a.folder, "a folder (<dir>)").or_else(|| runtime_missing(&a)),
             "image" => need(&a.game, "--game").or_else(|| need(&a.work, "--work")),
             "index" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
             "compile" => need(&a.work, "--work"),
@@ -381,6 +406,41 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
     match missing {
         Some(u) => Err(u),
         None => Ok(a),
+    }
+}
+
+/// What `dev runtime`'s command line lacks or has too many of: a build (`--game`), a copy (`--base`, no `--game`),
+/// `--give-back` (with `--base`) or `--prepare-only`; the last three take none of a build's own flags, `--give-back`
+/// none of a preparation's either.
+fn runtime_missing(a: &Args) -> Option<Usage> {
+    let built = a.work.is_some()
+        || a.store.is_some()
+        || a.root.is_some()
+        || a.log.is_some()
+        || a.language.is_some()
+        || a.upscalers.is_some()
+        || a.licenses.is_some()
+        || a.guest_profile.is_some();
+    let preparing = a.compile_shaders.is_some() || a.no_prepare || a.jobs.is_some();
+    let no = |text: &str| Some(Usage(text.into()));
+    match (a.give_back, a.prepare_only) {
+        (true, true) => no("runtime: --give-back or --prepare-only, not both"),
+        (true, _) if a.game.is_some() || built || preparing => {
+            no("runtime --give-back builds and prepares nothing: no --game, no build's flags, no --compile-shaders, \
+             --no-prepare-shaders or --jobs")
+        }
+        (true, _) if a.base.is_none() => no("runtime --give-back needs --base <game folder>"),
+        (_, true) if a.game.is_some() || built || a.no_prepare => {
+            no("runtime --prepare-only builds nothing: no --game, no build's flags, no --no-prepare-shaders")
+        }
+        (false, false) if a.game.is_none() && a.base.is_none() => {
+            no("runtime needs --game (a build), --base (a copy, or --give-back) or --prepare-only")
+        }
+        (false, false) if a.game.is_none() && built => {
+            no("runtime without --game copies the base: --work, --store, --root, --log, --language, --upscaler, \
+             --accept-licenses and --guest-profile are a build's")
+        }
+        _ => None,
     }
 }
 
@@ -438,10 +498,14 @@ fn format(a: &Args) -> Format {
     a.output.map_or(Format::Text, |o| o.format())
 }
 
-/// `dev build`'s options: a game folder for no profile, everything on its command line.
+/// `dev build`'s options (and `dev runtime --game`'s: into its `<dir>`, with its base): a game folder for no profile,
+/// everything on its command line.
 fn dev_build_options(a: &Args) -> Result<BuildOptions> {
     let game = GameSource::from_path(a.game.as_deref().unwrap_or(Path::new("")))?;
-    let mut o = BuildOptions::new(game, a.out.clone().unwrap_or_default());
+    let mut o = BuildOptions::new(game, a.out.clone().or_else(|| a.folder.clone()).unwrap_or_default());
+    if a.command == "runtime" {
+        o.runtime = Some(build_driver::dev_runtime::Runtime { base: a.base.as_deref().map(layout::game_folder) });
+    }
     o.language = a.language.clone();
     o.upscalers = a.upscalers.clone().unwrap_or_default();
     o.licenses = a.licenses.clone().unwrap_or_default();
@@ -488,7 +552,7 @@ fn profile_of(a: &Args, exe: &Path) -> std::result::Result<(PathBuf, PathBuf, bu
     Ok((version, r.dir, p))
 }
 
-/// `build --profile` (`ensure_built`, play's routine) or `dev build`, by the builder of stamp `builder` (play's fast
+/// `build --profile` (`ensure_built`, play's routine) or `dev build` (and `dev runtime --game`), by the builder of stamp `builder` (play's fast
 /// check's) run as `exe`.
 fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> ExitCode {
     let fail = |text: String| {
@@ -873,6 +937,24 @@ fn run(a: &Args, r: &Reporter) -> Result<bool> {
             let dir = exe.parent().unwrap_or(&folder);
             return Ok(build_driver::shaders::prepare(&exe, dir, level, jobs, r));
         }
+        "runtime" => {
+            // (no build: a copy of the base, or its caches given back; with --game it is build_cmd's)
+            use build_driver::dev_runtime;
+            let (dir, base) =
+                (a.folder.as_deref().unwrap_or(Path::new(".")), a.base.as_deref().unwrap_or(Path::new(".")));
+            if a.give_back {
+                let shared = dev_runtime::CacheStamp::of_folder(dir).and_then(|s| s.shared());
+                dev_runtime::give_back(dir, base, shared.as_deref(), r)?;
+            } else {
+                let jobs = build_core::jobs::chosen(a.jobs, env("LONGSHOT_JOBS").as_deref())?;
+                if a.prepare_only {
+                    dev_runtime::prepare_only(dir, a.compile_shaders, jobs, r)?;
+                } else {
+                    dev_runtime::copy_runtime(base, dir, !a.no_prepare, a.compile_shaders, jobs, r)?;
+                }
+                return Ok(true);
+            }
+        }
         "share" => {
             // (the zip a player attaches to the "Submit your pipelines" issue; its path, then the lines to paste)
             let folder = a.folder.as_deref().unwrap_or(Path::new("."));
@@ -1254,7 +1336,7 @@ fn main() -> ExitCode {
     {
         Reporter::stdout(format(&a)).stage(Stage::Tools, "Unpacking the builder's tools (once for this release)");
     }
-    if a.command == "build" {
+    if a.command == "build" || (a.command == "runtime" && a.game.is_some()) {
         let release = build_driver::sources::carried_release(carried).map(|(release, _)| release);
         let builder = builder_stamp(&exe, carried);
         return build_cmd(&a, &exe, release.as_deref(), &builder);
@@ -1354,6 +1436,46 @@ mod tests {
         let bad = vec!["build".into(), "--out".into(), std::ffi::OsString::from_vec(b"/g/\xff".to_vec())];
         assert!(unicode_args(bad.into_iter()).unwrap_err().contains("not valid Unicode"));
         assert_eq!(unicode_args(["build".into()].into_iter()).unwrap(), ["build"]);
+    }
+
+    #[test]
+    fn dev_runtime_takes_dev_builds_flags_with_a_game_and_a_base_without() {
+        // (a file for the game: the options read it as a .nup)
+        let nup = std::env::current_exe().unwrap().display().to_string();
+        let line = format!("dev runtime /rt --game {nup} --work w --base /b --root /src --jobs 2 --no-prepare-shaders");
+        let a = args(&line).ok().unwrap();
+        assert_eq!((a.folder.as_deref(), a.base.as_deref()), (Some(Path::new("/rt")), Some(Path::new("/b"))));
+        let o = dev_build_options(&a).unwrap();
+        assert_eq!(o.out, Path::new("/rt"));
+        assert!(!o.prepare_shaders);
+        assert_eq!(
+            o.runtime,
+            Some(build_driver::dev_runtime::Runtime { base: Some(layout::game_folder(Path::new("/b"))) })
+        );
+        let built = dev_build_options(&args(&format!("dev build --game {nup} --out o")).ok().unwrap()).unwrap();
+        assert_eq!(built.runtime, None);
+        assert!(args("dev runtime /rt --game g.nup").is_ok(), "a build needs no base");
+        assert!(args("dev runtime /rt --base /b --compile-shaders all").is_ok(), "a copy");
+        assert!(args("dev runtime /rt --base /b --give-back").is_ok());
+        assert!(args("dev runtime /rt --prepare-only --compile-shaders all --jobs 2").is_ok());
+        assert!(args("dev runtime /rt --prepare-only --base /b").is_ok(), "the copy's line, its base not needed");
+        for bad in [
+            "dev runtime --game g.nup",
+            "dev runtime /rt",
+            "dev runtime /rt --give-back",
+            "dev runtime /rt --base /b --give-back --game g.nup",
+            "dev runtime /rt --base /b --give-back --jobs 2",
+            "dev runtime /rt --base /b --give-back --compile-shaders all",
+            "dev runtime /rt --base /b --give-back --no-prepare-shaders",
+            "dev runtime /rt --prepare-only --give-back --base /b",
+            "dev runtime /rt --prepare-only --work w",
+            "dev runtime /rt --prepare-only --no-prepare-shaders",
+            "dev runtime /rt --base /b --work w",
+            "dev build --game g.nup --out o --base /b",
+            "runtime /rt --base /b",
+        ] {
+            assert!(args(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
