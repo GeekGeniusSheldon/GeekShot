@@ -66,7 +66,7 @@ def caption(jpeg, scene=b"KokiriForest", year=2026, second=7):
 
 
 PROGRESS = bytes(range(256)) * 4
-NONE = "[hos main] mods: none in /x/run/no-mods (a mod: <name>\\romfs)\n[hos main] vk: 10 presents\n"
+NONE = "[hos main] mods: none in /x/run/profile/mods (a mod: <name>\\romfs)\n[hos main] vk: 10 presents\n"
 GOOD = {"read": True, "threads": ["Game", "sead::MainThread"], "children": []}
 
 
@@ -333,7 +333,11 @@ class NothingStarted(unittest.TestCase):
 
     def test_threads_and_children(self):
         self.assertEqual(self.check(NONE, threads=("Game", "lsmod-rt"))[0], "fail")
-        self.assertEqual(self.check(NONE, children=({"pid": 9, "name": "longshot-broker"},))[0], "fail")
+        self.assertEqual(self.check(NONE, children=({"pid": 9, "name": "lsmod-net"},))[0], "fail")
+        # (the sandbox's broker starts in every confined run, mods or none: listed, not a fail)
+        verdict, lines = self.check(NONE, children=({"pid": 9, "name": "longshot-broker"},))
+        self.assertEqual(verdict, "pass")
+        self.assertIn("the sandbox's broker", "\n".join(lines))
         verdict, lines = self.check(NONE, children=({"pid": 9, "name": "something"},))
         self.assertEqual(verdict, "pass")
         self.assertIn("not the mod system's", "\n".join(lines))
@@ -538,10 +542,10 @@ class Queue(unittest.TestCase):
         self.assertNotIn("HOS_FPS_STEP=1", runs[0] + runs[2])
 
     def test_the_callers_switches_are_dropped(self):
-        with mock.patch.dict(os.environ, {"RX_VK_SOMETHING": "1", "HOS_FPS_MAX": "60", "OOT_X": "1", "PATH_X": "1"}):
+        with mock.patch.dict(os.environ, {"RX_VK_SOMETHING": "1", "HOS_FPS_MAX": "60", "GAME_X": "1", "PATH_X": "1"}):
             gone = pg.drop_callers_switches({"HOS_FPS_MAX": "1000"})
             self.assertIn("RX_VK_SOMETHING", gone)
-            self.assertIn("OOT_X", gone)
+            self.assertIn("GAME_X", gone)
             self.assertNotIn("RX_VK_SOMETHING", os.environ)
             self.assertIn("HOS_FPS_MAX", os.environ)
             self.assertIn("PATH_X", os.environ)
@@ -561,19 +565,26 @@ class Scenario(unittest.TestCase):
 
     def test_the_runs_settings_are_per_frame_game_time(self):
         self.assertEqual(pg.BASE_ENV["HOS_FPS_STEP"], "0")
-        self.assertEqual(pg.BASE_ENV["HOS_REALTIME_STEP"], "0")
+        self.assertIn("system/gameplay:game_speed=0", pg.BASE_ENV["LONGSHOT_SET"].split(","))   # (Per frame)
         # the 60 cap: at any other the game's rate follows the frames' own, and a frame under 60 fps steps more than a
         # 60th (two runs of main walked 0.3 m and 4.7 m on the same presses, Uncapped on a busy PC)
         self.assertEqual(pg.BASE_ENV["HOS_FPS_MAX"], "60")
-        vi = (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8")
-        self.assertIn("if (!rx_option(0, 1) && fps_max() == 60) {", vi)   # (Per frame at the 60 cap: a 60th, then return)
-        self.assertIn("const int timed = fps_max() != 60 && timed_step && hos_step_probe;", vi)   # (the self-check's B)
+        # (the real-time step is the game side's now: game/crates/game-core video.rs, handed the host's cap by game_presented)
+        self.assertIn("game_presented(now, (uint32_t)fps_max());", (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8"))
+        video = (ROOT / "game" / "crates" / "game-core" / "src" / "video.rs").read_text(encoding="utf-8")
+        # (Game speed, the game's game_speed setting from its snapshot: Real time without one)
+        self.assertIn("REAL_TIME.store(now.as_ref().is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);", video)
+        self.assertIn("per_frame: !real_time()", video)
+        self.assertIn("if p.per_frame && p.cap == CAP_CONSOLE {", video)   # (Per frame at the 60 cap: a 60th, then return)
+        self.assertIn("pub const CAP_CONSOLE: u32 = 60;", video)
+        # (the self-check's B: HOS_FPS_STEP's timed step only off the 60 cap)
+        self.assertIn("let timed = p.cap != CAP_CONSOLE && sw.fps_step && p.step_object.is_some();", video)
 
     def test_the_lines_relied_on_are_the_sources(self):
-        mods = (ROOT / "game" / "mods.c").read_text(encoding="utf-8")
-        self.assertIn('hos_log("mods: none in %s', mods)
-        self.assertIn('hos_log("mods: %d mods from %s', mods)
-        self.assertIn('"save trace: reason=', (ROOT / "game" / "oot_tools.c").read_text(encoding="utf-8"))
+        loader = (ROOT / "game" / "crates" / "api" / "src" / "loader" / "mod.rs").read_text(encoding="utf-8")
+        self.assertIn('"mods: none in {}', loader)
+        self.assertIn('"mods: {} mods from the profile ({})"', loader)
+        self.assertIn('"save trace: reason=', (ROOT / "game" / "crates" / "game-core" / "src" / "session.rs").read_text(encoding="utf-8"))
 
 
 class FakeGame:

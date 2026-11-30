@@ -5,6 +5,7 @@
    there. TPIDRRO_EL0 (thread-local region): 0x200 bytes; the SDK's nn::os keeps the current ThreadType* at
    +0x1F8, so lifted SDK code that reads it inline finds the same thread the HLE knows. */
 #include "hos.h"
+#include "../game/game.h"   /* (game_clock_read: the game side's look at who reads the clock) */
 #include "hos_crash_record.h"
 #include "hos_report_prefixes.h"
 #include "log_redact.h"
@@ -18,6 +19,7 @@
 #endif
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdbool.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -92,7 +94,6 @@ void hos_thread_adopt_guest(HosThread *t) {
 int hos_thread_prio(HosThread *t) { return t->priority; }
 
 int hos_trace;
-extern const uint64_t hos_thread_start_hook, hos_thread_exit_hook;   /* gen/image.c */
 static _Thread_local HosThread *cur;
 static SRWLOCK threads_lock = SRWLOCK_INIT;
 static HosThread *threads[1024];
@@ -139,8 +140,29 @@ void hos_thread_affinity(HosThread *t, int ideal, uint64_t mask) {
 #endif
 }
 uint64_t hos_thread_mask(HosThread *t) { return t->core_mask; }
+/* The game's thread-wrapper and core-cache addresses, the named locations thread.* (game/sites/sites.toml, through
+   hos_locations_resolved): each 0 in a build that names none, and what needs it is inert there. Looked up once the game
+   module answers (its table is fixed for the run, so a racing first look finds the same values). */
+static struct {
+    uint64_t wrapper_entry, core_tls_key, core_tls_owner;
+    volatile int ready;
+} thread_loc;
+static void thread_locations(void) {
+    if (__atomic_load_n(&thread_loc.ready, __ATOMIC_ACQUIRE)) return;
+    const char *const *hos_locations_resolved(const uint64_t **at);
+    const uint64_t *at = NULL;
+    const char *const *names = hos_locations_resolved(&at);
+    if (!names || !at) return;   /* (no table yet, or this build names none: everything stays 0) */
+    for (size_t i = 0; names[i]; ++i) {
+        if (!strcmp(names[i], "thread.wrapperEntry")) thread_loc.wrapper_entry = at[i];
+        else if (!strcmp(names[i], "thread.coreTlsKey")) thread_loc.core_tls_key = at[i];
+        else if (!strcmp(names[i], "thread.coreTlsOwner")) thread_loc.core_tls_owner = at[i];
+    }
+    __atomic_store_n(&thread_loc.ready, 1, __ATOMIC_RELEASE);
+}
 static int hos_thread_wrapper_mask(HosThread *t, uint32_t *out) {
-    if (!t || t->entry != 0x834a2e50ULL || !t->arg) return 0;
+    thread_locations();
+    if (!t || !thread_loc.wrapper_entry || t->entry != thread_loc.wrapper_entry || !t->arg) return 0;
     uint64_t *tt = (uint64_t *)hos_guest_range(t->arg + 0xb8, 8);
     if (!tt || *tt != t->guest_tt) return 0;
     uint32_t *m = (uint32_t *)hos_guest_range(t->arg + 0xb0, 4);
@@ -184,36 +206,6 @@ int hos_thread_priority(HosThread *t, int set, int value) {
     return old;
 }
 
-/* (longshot) The game's log is always its own longshot_log.txt (host/log_gate.h); the stderr it was started with, if it was
-   given one (a terminal, longshot-builder's relay, the launcher's file, a pipe or file a player chose), gets a copy of each
-   line as well, so what read the game's output before still does. Set by hos_main.c once the log is open: a handle (Windows)
-   or a descriptor (Linux), duplicated before the log took stderr's place (host/hos_relaunch.c, hos_relaunch_start_stderr).
-   A write that fails leaves it off for the rest of the run: a reader that went away costs the game nothing */
-#ifdef _WIN32
-static HANDLE log_tee_h;
-#else
-static int log_tee_fd = -1;
-#endif
-void hos_log_tee_set(intptr_t h) {
-#ifdef _WIN32
-    log_tee_h = (HANDLE)h;
-#else
-    log_tee_fd = (int)h;
-#endif
-}
-static void log_tee_write(const char *s, size_t n) {
-#ifdef _WIN32
-    const HANDLE h = log_tee_h;
-    DWORD written;
-    if (!h || h == INVALID_HANDLE_VALUE || !n) return;
-    if (!WriteFile(h, s, (DWORD)n, &written, NULL)) log_tee_h = NULL;
-#else
-    const int fd = log_tee_fd;
-    if (fd < 0 || !n) return;
-    if (write(fd, s, n) < 0 && errno != EINTR && errno != EAGAIN) log_tee_fd = -1;
-#endif
-}
-
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
 static SRWLOCK log_lock = SRWLOCK_INIT, log_write_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE log_cv = CONDITION_VARIABLE_INIT;
@@ -249,12 +241,10 @@ static void log_write(char **lines, int n) {
             free(lines[i]);
         }
         fwrite(all, 1, total, stderr);
-        log_tee_write(all, total);
         free(all);
     } else {   /* (one line, or no memory for the batch: line by line) */
         for (int i = 0; i < n; i++) {
             fputs(lines[i], stderr);
-            log_tee_write(lines[i], strlen(lines[i]));
             free(lines[i]);
         }
     }
@@ -304,7 +294,6 @@ static void log_drain_raw(void) {
         const char *line = log_q[log_head];
         DWORD written;
         WriteFile(err, line, (DWORD)strlen(line), &written, NULL);
-        log_tee_write(line, strlen(line));
         log_head = (log_head + 1) % 2048;
         log_count--;
     }
@@ -409,7 +398,6 @@ static void hos_vlog(int level, const char *fmt, va_list ap) {
     if (log_queue(line)) return;
     fputs(line, stderr);
     fflush(stderr);
-    log_tee_write(line, strlen(line));
 }
 
 void hos_log(const char *fmt, ...) {
@@ -444,7 +432,6 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     fn += snprintf(fatal + fn, sizeof fatal - fn, "\n");
     fputs(fatal, stderr);
     fflush(stderr);
-    log_tee_write(fatal, strlen(fatal));
     void hos_backtrace(void), hos_hostcall_stats(void);
     hos_backtrace();
     hos_hostcall_stats();
@@ -619,17 +606,18 @@ static DWORD WINAPI thread_main(void *p) {
     c->x[0] = t->arg;
     c->x[30] = 0;
     c->x[31] = (t->stack + t->stack_size) & ~15ULL;
-    A64Fn f = a64_lookup(t->entry);
+    A64Fn f = hos_game_lookup(t->entry);
     if (!f) hos_fatal(c, "thread %s: entry %#llx is not a function", t->name, (unsigned long long)t->entry);
     hos_vcore_back();   /* (virtual cores: before any guest code) */
     if (hos_trace) hos_log("thread start: entry %#llx arg %#llx", (unsigned long long)t->entry, (unsigned long long)t->arg);
     /* What the SDK's own thread entry does before the thread function (see build.py thread_hooks): nnmusl's start
        hook gives the thread its TLS (thread pointer with the DTV at TP+8, every module's TLS block) and leaves the
        thread pointer at TLR+0x1F0. Without it every thread would share one DTV, and so every thread_local. */
-    uint64_t hook = hos_thread_start_hook ? G64(hos_thread_start_hook) : 0;
+    const A64Image *im = hos_game_image();
+    uint64_t hook = im->thread_start_hook ? G64(im->thread_start_hook) : 0;
     if (hook) {
         c->x[0] = t->guest_tt;
-        a64_icall(c, hook);
+        hos_game_icall(c, hook);
         if (G64(t->tlr + 0x1F0)) c->tpidr_el0 = G64(t->tlr + 0x1F0);
         if (hos_trace || env_on("HOS_TLS_TRACE"))
             hos_log("thread %s: TLS hook gave TP %#llx, DTV %#llx; ideal core %d mask %#llx priority %d", t->name,
@@ -640,10 +628,10 @@ static DWORD WINAPI thread_main(void *p) {
     c->x[0] = t->arg;
     c->x[30] = 0;
     f(c);
-    hook = hos_thread_exit_hook ? G64(hos_thread_exit_hook) : 0;
+    hook = im->thread_exit_hook ? G64(im->thread_exit_hook) : 0;
     if (hook) {
         c->x[0] = t->guest_tt;
-        a64_icall(c, hook);
+        hos_game_icall(c, hook);
     }
     if (hos_trace) hos_log("thread exit");
     hos_vcore_away();
@@ -732,7 +720,7 @@ void hos_thread_destroy(HosThread *t) {
     free(t);
 }
 
-/* The frame's serial threads: OoT's game thread (sead::MainThread, the boot thread's MainThread before the game names
+/* The frame's serial threads: the game's game thread (sead::MainThread, the boot thread's MainThread before the game names
    it) and its Presentation Thread. A frame waits on each in turn, so a wait of theirs that ends late ends the frame late;
    the host keeps their short waits short (sleep_ns's pollers, the spin before a wait sleeps: hos_spin_ns). By name, as
    the game names them: kept in the thread's record when it is named, not read from the name while it may change. */
@@ -1216,7 +1204,7 @@ void hos_thread_pin(void *h, const char *name) {
     if ((p = match_name_spec(prios, nprios, name)) && p->value >= -2 && p->value <= 2)
         SetThreadPriority(h, levels[p->value + 2]);
     else if (strstr(name, "OptimizeChange") && !env_on("HOS_OCB_NORMAL")) {
-        /* (OoT's OptimizeChangeBank (guest priority 27, a background thread) walks every placed object of the
+        /* (the game's OptimizeChangeBank (guest priority 27, a background thread) walks every placed object of the
            area by name, again and again (Kokiri: ~344 names, ~250k lookups a second). On the console it only gets the
            time nothing more important wants; at the host's normal priority it took the renderer's and the driver's
            cores and the frame waited (Kokiri, RX 6600 + 5600G: 17-20 fps; lowest: 21-28). HOS_OCB_NORMAL=1: as before) */
@@ -1225,7 +1213,7 @@ void hos_thread_pin(void *h, const char *name) {
 }
 
 /* ---- time ------------------------------------------------------------------------------------------------ */
-uint64_t hos_ticks(void) { return recomp_cntpct(NULL); }
+uint64_t hos_ticks(void) { return a64_cntpct_host(); }
 
 int64_t hos_now_ns(void) {
     static LARGE_INTEGER freq;
@@ -1248,7 +1236,7 @@ static void sleep_ns(int64_t ns, int guest);
    asked: the value of HOS_SHORT_SLEEP_TIMER, NULL when it is not set; set, it is read by env_on's rule (on: the timer for
    all, 2; off: yielding for all, 0). threads: the logical processors this process may run on, 0 when not known. Not set:
    1 with SHORT_SLEEP_TIMER_THREADS of them or fewer, which is no more than the game's six cores, else 0.
-   OoT's idle job workers sleep 20 us and look again, about 7,600 times a second, and a yielding loop keeps a processor
+   the game's idle job workers sleep 20 us and look again, about 7,600 times a second, and a yielding loop keeps a processor
    busy for each: with so few processors that is time the frame's threads need. Measured with the game held to part of a
    5700X3D: on 4 threads Hyrule Field went from 47 to 51 fps and lost its long frames (over 250 ms in 2 of 4 runs
    yielding, in none with the timer), Kokiri's worst frame went from 53-422 ms to 30 ms; on 6 the frame rate stayed and a
@@ -1261,7 +1249,7 @@ static int hos_short_sleep_timer(const char *asked, int threads) {
 }
 /* Where the game's short sleeps yield (more than SHORT_SLEEP_TIMER_THREADS processors), at most this many of its
    threads yield through one at the same time; the game's next short sleep then waits on the timer until one is back.
-   OoT's idle job workers all poll their queues in 20 us steps: the first few notice new work within ~20 us, the rest
+   the game's idle job workers all poll their queues in 20 us steps: the first few notice new work within ~20 us, the rest
    stop keeping a processor busy each (as Go's scheduler keeps at most half of its idle threads looking for work, and
    RPCS3 yields below its host quantum only on CPUs with few threads). The frame's serial threads (hos_thread_serial:
    the game thread's wait for its own batch of jobs) and the host's sleeps always yield and are not counted.
@@ -1333,7 +1321,7 @@ static void sleep_ns(int64_t ns, int guest) {
         int how = hos_short_sleep_timer(getenv("HOS_SHORT_SLEEP_TIMER"), threads);
 #if !defined(_WIN32)
         /* (longshot) Linux: the game's own sleeps wait on the timer whatever the processors, the host's still yield (1).
-           Yielding, OoT's five idle job workers and sead::MainThread take 3.3-3.6 ms a frame each in Hyrule Field,
+           Yielding, the game's five idle job workers and sead::MainThread take 3.3-3.6 ms a frame each in Hyrule Field,
            ~9 ms of CPU a frame in all, while one of them waits on a GPU readback. With the timer for all sleeps the
            frame's CPU falls 44.8 -> 35.4 ms at the same median frame.
            The job workers are not on the frame's critical path there (HOS_CHAIN), so their ~0.5 ms later wake costs
@@ -1402,7 +1390,7 @@ HLE(_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi) {
 }
 
 /* nn::os::CreateThread(ThreadType*, void (*)(void*), void* arg, void* stack, unsigned long size, int prio,
-   int idealCore) (longshot: OoT's Porter thread pool uses this overload; left to the guest SDK it reached
+   int idealCore) (longshot: the game's Porter thread pool uses this overload; left to the guest SDK it reached
    ThreadManagerImplByHorizon::MapAliasStack, which needs svcMapMemory, and aborted) */
 HLE(_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mii) {
     HOS_TRACE_CALL("CreateThread");
@@ -1455,7 +1443,7 @@ HLE(_ZN2nn2os19GetCurrentStackInfoEPmS1_) {
 }
 
 /* (longshot) nn::os::YieldThread gives up the virtual core only, not the processor (HOS_OS_YIELD=1: SwitchToThread as
-   well, as before; HOS_AB may flip it, each yield deciding alone). OoT yields after every job and actor callback. On a
+   well, as before; HOS_AB may flip it, each yield deciding alone). The game yields after every job and actor callback. On a
    PC of 4 cores in Castle Town's market the job threads' CPU time was about their running time plus their time inside
    SwitchToThread (the six BaseProc executors 107 % of a core measured, 45.5 % of it running, 51.6 % in SwitchToThread):
    kernel time handing the processor to another thread and taking it back, about 0.75 of the four processors over the
@@ -1520,76 +1508,245 @@ void hos_sleep_logged(int64_t ns, uint64_t lr) {
     ReleaseSRWLockExclusive(&lk);
 }
 
-/* (longshot) OoT's present waits for its frame's GPU work by polling an NVN event, sleeping ~1.6 ms between looks
-   (0x80590500: `while (nvnEventGetValue(e) != 1) SleepThread(...)`, ~3.5 sleeps a frame, 2 ms each on Windows): the
-   frame noticed the GPU's signal late, ~7 ms of the 25 ms frame asleep on its critical path. The GPU writes the event
-   into guest memory itself, so the sleep looks at it between yields (its virtual core given up) and ends once it is
-   1, at the latest when the asked time is up. Only where the poll is nvnEventGetValue. HOS_PRESENT_POLL=1 (an
-   experiment: no fps change measured, and it keeps a core busy while it looks) */
-static int present_poll(Ctx *c, int64_t ns) {
-    static int on = -1;
-    static uint64_t fn_ok, fn_bad;
-    if (on < 0) on = env_on("HOS_PRESENT_POLL");
-    if (!on || c->x[30] != 0x80590520 || ns <= 0 || ns > 20000000) return 0;
-    const uint64_t fp = G64(c->x[24]);
-    if (fp != fn_ok) {
-        if (fp == fn_bad) return 0;
-        const char *hos_hostcall_name(uint64_t addr);
-        const char *n = hos_hostcall_name(fp);
-        if (!n || strcmp(n, "nvnEventGetValue")) { fn_bad = fp; return 0; }
-        fn_ok = fp;
-        hos_log("sleep: OoT's present poll looks at its event between yields (HOS_PRESENT_POLL)");
-    }
-    int hos_nvn_event_value(uint64_t guest_event, uint32_t *v);
-    const uint64_t ev = c->x[23] + (uint64_t)G32(c->x[22] + 0x164) * 64;
-    uint32_t v = 0;
-    if (!hos_nvn_event_value(ev, &v)) return 0;
-    const int away = hos_vcore_away();
-    const int64_t end = hos_now_ns() + ns;
-    while (v != 1 && hos_now_ns() < end) {
-        SwitchToThread();
-        for (int i = 0; i < 64; i++) _mm_pause();
-        hos_nvn_event_value(ev, &v);
-    }
-    if (away) hos_vcore_back();
-    return 1;
-}
-/* (longshot) The FPS counter's Breakdown (gpu/vk/vk_fps.cpp, through MkwVkHost slept_ns): the time slept in OoT's present poll
-   (0x80590520 above: waiting for its frame's GPU work) and in the window's acquire (host/nn_vi.c: the frame pacing), whichever
-   thread they are on (OoT simulates on its main thread and records on its presentation thread, which waits for it), and each
+/* (longshot) The FPS counter's Breakdown (gpu/vk/vk_fps.cpp, through MkwVkHost slept_ns): the time slept in the game's present poll
+   (present.pollSleep below: waiting for its frame's GPU work) and in the window's acquire (host/nn_vi.c: the frame pacing), whichever
+   thread they are on (the game simulates on its main thread and records on its presentation thread, which waits for it), and each
    thread's other guest sleeps. A clock read before and after a sleep, only while the Breakdown shows (hos_fps_timing, set by the
    back end through MkwVkHost fps_timing): off, a load of that flag */
 volatile int hos_fps_timing;
 volatile int64_t hos_poll_slept_ns, hos_acquire_slept_ns;
 _Thread_local int64_t hos_slept_ns[2];
-static void slept_since(uint64_t lr, int64_t t0) {
+/* (the game side's sched::note_slept: a guest sleep of the calling thread that the host did not make, a job barrier's wait) */
+void hos_note_slept(int64_t ns) {
+    if (hos_fps_timing && ns > 0) hos_slept_ns[1] += ns;
+}
+
+/* (game_host.h, the game side's time::thread_cpu_ns and time::major_faults: the mods' time budgets and the slow calls'
+   notes) The calling thread's CPU time in ns: Windows' count of the thread's cycles (below), elsewhere the thread's CPU
+   clock; the monotonic clock when neither answers. And its page faults that waited for the disk so far, -1 where they are
+   not counted (Windows, the web) */
+#if !defined(_WIN32) && defined(__linux__)
+#include <sys/resource.h>
+#include <time.h>
+#endif
+#ifdef _WIN32
+/* Windows: QueryThreadCycleTime, the timestamp counter's ticks the thread ran (kernel and user, none while it waits for a
+   core). Not GetThreadTimes: its times step by the scheduler's tick, so a 0.2 ms callback that ran across one read as
+   15.6 ms and the mods' budgets faulted it. A tick's length is measured once, over 1 ms of the monotonic clock: the
+   x86-64 processors the game runs on count at one rate whatever the core's clock does (Microsoft's warning against
+   converting the count is of processors that do not). Not asked of CPUID's invariant bit, which virtual machines hide. */
+#ifndef HOS_RDTSC   /* (the clock's test gives its own) */
+#include <x86intrin.h>
+#define HOS_RDTSC() __rdtsc()
+#endif
+/* the counter and the monotonic clock, read as nearly at once as 5 tries get (a preemption between them left out) */
+static void cycle_pair(uint64_t *tsc, int64_t *ns) {
+    uint64_t best = UINT64_MAX;
+    for (int i = 0; i < 5; i++) {
+        const uint64_t a = HOS_RDTSC();
+        const int64_t n = hos_now_ns();
+        const uint64_t b = HOS_RDTSC();
+        if (b - a < best) best = b - a, *tsc = a + (b - a) / 2, *ns = n;
+    }
+}
+/* The ns of one cycle of a thread's count, negative when the system keeps no count that goes with the timestamp counter.
+   Measured by the first thread to ask; every thread then uses the one that was published first, so no thread's reads
+   change scale between two of them */
+static double thread_cycle_ns(void) {
+    static double published;   /* 0: not measured yet */
+    double per;
+    __atomic_load(&published, &per, __ATOMIC_RELAXED);
+    if (per != 0) return per;
+    double mine = -1;
+    uint64_t t0 = 0, t1 = 0;
+    int64_t n0 = 0, n1 = 0;
+    unsigned long long c0, c1;
+    cycle_pair(&t0, &n0);
+    if (QueryThreadCycleTime(GetCurrentThread(), &c0)) {
+        while (hos_now_ns() - n0 < 1000000) {}
+        if (QueryThreadCycleTime(GetCurrentThread(), &c1)) {
+            cycle_pair(&t1, &n1);
+            /* (the thread's count moved, and no further than the counter did: they count the same cycles) */
+            if (c1 > c0 && t1 > t0 && c1 - c0 <= (t1 - t0) + (t1 - t0) / 8) mine = (double)(n1 - n0) / (double)(t1 - t0);
+        }
+    }
+    if (!__atomic_compare_exchange(&published, &per, &mine, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return per;
+    if (mine < 0) hos_log("clock: no count of a thread's cycles here: the mods' time budgets go by the monotonic clock");
+    return mine;
+}
+/* (measured at start on a thread of its own: the 1 ms it spins is never the main thread's) */
+static DWORD WINAPI cycle_calibrate(void *unused) {
+    (void)unused;
+    thread_cycle_ns();
+    return 0;
+}
+__attribute__((constructor)) static void cycle_calibrate_start(void) {
+    HANDLE t = CreateThread(NULL, 0, cycle_calibrate, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+}
+#endif
+/* One time base a thread, never mixed: when a read of the thread's count fails after one worked, its last value again
+   (no time passes for that read), so a budget's delta is never across two clocks */
+int64_t hos_thread_cpu_ns(void) {
+#ifdef _WIN32
+    static __thread int64_t last = -1;
+    const double per = thread_cycle_ns();
+    unsigned long long cycles;
+    if (per > 0 && QueryThreadCycleTime(GetCurrentThread(), &cycles)) return last = (int64_t)((double)cycles * per);
+    return per > 0 && last >= 0 ? last : hos_now_ns();
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
+    static __thread int64_t last = -1;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)) return last >= 0 ? last : hos_now_ns();
+    return last = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+#else
+    return hos_now_ns();
+#endif
+}
+int64_t hos_thread_user_ns(void) {
+#if !defined(_WIN32) && defined(__linux__) && defined(RUSAGE_THREAD)
+    struct rusage u;
+    if (getrusage(RUSAGE_THREAD, &u)) return hos_thread_cpu_ns();
+    return (int64_t)u.ru_utime.tv_sec * 1000000000LL + (int64_t)u.ru_utime.tv_usec * 1000LL;
+#else
+    return hos_thread_cpu_ns();
+#endif
+}
+int64_t hos_thread_major_faults(void) {
+#if !defined(_WIN32) && defined(__linux__) && defined(RUSAGE_THREAD)
+    struct rusage u;
+    return getrusage(RUSAGE_THREAD, &u) == 0 ? (int64_t)u.ru_majflt : -1;
+#else
+    return -1;
+#endif
+}
+/* The three at once, as a script call's start and end read them: [0] user ns, [1] CPU ns (user and kernel), [2] major page
+   faults (-1 where not counted). Linux: one getrusage for all three instead of a system call each */
+void hos_thread_usage(int64_t out[3]) {
+#if !defined(_WIN32) && defined(__linux__) && defined(RUSAGE_THREAD)
+    struct rusage u;
+    if (!getrusage(RUSAGE_THREAD, &u)) {
+        out[0] = (int64_t)u.ru_utime.tv_sec * 1000000000LL + (int64_t)u.ru_utime.tv_usec * 1000LL;
+        out[1] = out[0] + (int64_t)u.ru_stime.tv_sec * 1000000000LL + (int64_t)u.ru_stime.tv_usec * 1000LL;
+        out[2] = (int64_t)u.ru_majflt;
+        return;
+    }
+#endif
+    out[1] = hos_thread_cpu_ns();
+    out[0] = hos_thread_user_ns();
+    out[2] = hos_thread_major_faults();
+}
+
+/* (game_host.h) The calling thread runs below the game's: below normal priority on Windows, nice 10 on Linux (the mods'
+   image decoder, game/DESIGN.md "Still to port", 3). Once, at the thread's start */
+#if !defined(_WIN32) && defined(__linux__)
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+void hos_thread_background(void) {
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__linux__)
+    /* (on Linux a thread's nice is its own: PRIO_PROCESS with its thread id) */
+    (void)setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+#endif
+}
+
+/* (the game side's sync: a wait on a 32-bit word until another thread changes it and wakes it, at most ms; what
+   game-core's fixes/barrier.rs bound for itself) Windows: WaitOnAddress from kernelbase.dll, without linking Synchronization.lib, as
+   gpu/vk/vk_replay.cpp's recorder waits; none there on an old system (hos_wait_bound 0: every wait returns at once).
+   Elsewhere: host/posix's, a futex. Two kinds of word: one in host memory (hos_wait_on, hos_wake_all: the job barriers'
+   own slots, game/crates/game-core's fixes::barrier) and one in the guest window (hos_guest_wait32, hos_guest_wake32: the
+   SDK's sync words, game/crates/guest's GuestPtr<u32>::wait); both on the same bound functions. */
+static uint32_t *guest_word32(uint64_t a) {   /* (the aligned 32-bit word at guest address a, NULL outside the window) */
+    return a % 4 ? NULL : (uint32_t *)hos_guest_range(a, 4);
+}
+#ifdef _WIN32
+typedef BOOL(WINAPI *HosWaitFn)(volatile VOID *, PVOID, SIZE_T, DWORD);
+typedef VOID(WINAPI *HosWakeFn)(PVOID);
+static HosWaitFn hos_wait_fn;
+static HosWakeFn hos_wake_fn, hos_wake_one_fn;
+int hos_wait_bound(void) {
+    static volatile LONG state;   /* (0 not looked up, 1 found, 2 none) */
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (!s) {
+        const HMODULE k = GetModuleHandleA("kernelbase.dll");
+        HosWaitFn w = k ? (HosWaitFn)(void *)GetProcAddress(k, "WaitOnAddress") : NULL;
+        HosWakeFn a = k ? (HosWakeFn)(void *)GetProcAddress(k, "WakeByAddressAll") : NULL;
+        HosWakeFn o = k ? (HosWakeFn)(void *)GetProcAddress(k, "WakeByAddressSingle") : NULL;
+        if (w && a && o) hos_wait_fn = w, hos_wake_fn = a, hos_wake_one_fn = o;
+        s = w && a && o ? 1 : 2;
+        InterlockedExchange(&state, s);
+    }
+    return s == 1;
+}
+/* (1 when woken or the word was not expected, 0 when the time ran out or there is no wait) */
+static int wait_word(volatile uint32_t *word, uint32_t expected, uint32_t ms) {
+    return hos_wait_bound() && hos_wait_fn((volatile VOID *)word, &expected, 4, ms == UINT32_MAX ? INFINITE : (DWORD)ms);
+}
+static void wake_word(volatile uint32_t *word, int all) {
+    if (hos_wait_bound()) (all ? hos_wake_fn : hos_wake_one_fn)((PVOID)word);
+}
+#else
+int hos_wait_bound(void) { return 1; }
+/* (host/posix's futex on the word itself: the kernel compares it, no plain read here, and a wake reaches one sleeper
+   or all of them) */
+static int wait_word(volatile uint32_t *word, uint32_t expected, uint32_t ms) {
+    return hos_posix_wait_atomic32(word, expected, ms == UINT32_MAX ? INFINITE : (DWORD)ms);
+}
+static void wake_word(volatile uint32_t *word, int all) { hos_posix_wake_atomic32(word, all); }
+#endif
+void hos_wait_on(volatile uint32_t *word, uint32_t expected, uint32_t ms) { (void)wait_word(word, expected, ms); }
+void hos_wake_all(volatile uint32_t *word) { wake_word(word, 1); }
+/* (game_host.h) the same on a word of the guest window: 0 at once for an address that is no aligned word of it */
+int hos_guest_wait32(uint64_t a, uint32_t expected, uint32_t ms) {
+    uint32_t *const w = guest_word32(a);
+    return w ? wait_word(w, expected, ms) : 0;
+}
+void hos_guest_wake32(uint64_t a, int all) {
+    uint32_t *const w = guest_word32(a);
+    if (w) wake_word(w, all);
+}
+
+/* (longshot) present.pollSleep (before the bl SleepThread of the game's present poll, f_805902c0: `while
+   (nvnEventGetValue(e) != 1) SleepThread(ConvertToTimeSpan(frequency / 1000))`, ~1.6 ms a step): the sleep this thread
+   makes next is the present poll's, counted apart for the Breakdown. HOS_SLEEP_LOG=1 (a diagnostic) logs its first three:
+   the poll's function, its event and the step. */
+static _Thread_local int present_poll_next;
+int hos_site_present_poll_sleep(Ctx *A64_NOESC c) {
+    present_poll_next = 1;
+    if (env_on("HOS_SLEEP_LOG")) {
+        static volatile LONG logged;
+        if (InterlockedIncrement(&logged) <= 3) {
+            const char *hos_hostcall_name(uint64_t addr);
+            const uint64_t fp = G64(c->x[24]), sync = c->x[23] + (uint64_t)G32(c->x[22] + 0x164) * 64;
+            const char *n = hos_hostcall_name(fp);
+            hos_log("sleep: the game's present poll: fn %#llx (%s), arg %#llx, sleep %lld ns", (unsigned long long)fp,
+                    n ? n : "guest code", (unsigned long long)sync, (long long)c->x[0]);
+        }
+    }
+    return 0;
+}
+static void slept_since(int present_poll, int64_t t0) {
     if (!t0) return;
     const int64_t d = hos_now_ns() - t0;
-    if ((lr & ~1ull) == 0x80590520) InterlockedAdd64(&hos_poll_slept_ns, d);
+    if (present_poll) InterlockedAdd64(&hos_poll_slept_ns, d);
     else hos_slept_ns[1] += d;
 }
 HLE(_ZN2nn2os11SleepThreadENS_8TimeSpanE) {
     const int64_t t0 = hos_fps_timing ? hos_now_ns() : 0;
-    if (present_poll(c, (int64_t)ARG(0))) { slept_since(c->x[30], t0); return; }
-    if (c->x[30] == 0x80590520 && env_on("HOS_SLEEP_LOG")) {   /* (longshot, diagnostic: OoT's present poll) */
-        static int logged;
-        if (logged++ < 3) {
-            const char *hos_hostcall_name(uint64_t addr);
-            const uint64_t fp = G64(c->x[24]), sync = c->x[23] + (uint64_t)G32(c->x[22] + 0x164) * 64;
-            const char *n = hos_hostcall_name(fp);
-            hos_log("sleep: OoT's present poll: fn %#llx (%s), arg %#llx, sleep %lld ns", (unsigned long long)fp,
-                    n ? n : "guest code", (unsigned long long)sync, (long long)ARG(0));
-        }
-    }
+    const int present_poll = present_poll_next;   /* (present.pollSleep's mark, taken) */
+    present_poll_next = 0;
     hos_sleep_logged((int64_t)ARG(0), c->x[30]);
-    slept_since(c->x[30], t0);
+    slept_since(present_poll, t0);
 }
 
 /* ---- TLS slots --------------------------------------------------------------------------------------------- */
 static volatile LONG slot_used[HOS_TLS_SLOTS];
-/* the guest's core-cache key: f_834aa7e0 allocates 0x84e9f7ac; its slot is where the trampoline writes core+1.
-   The key, the wrapper entry 0x834a2e50 and its +0xb0/+0xb8 fields are this build's addresses: another build
-   matches nothing, core_tls_slot stays -1 and core_tls_alias_now() returns 1, so the code is inert. */
+/* the guest's core-cache key (the named location thread.coreTlsKey, which the game allocates); its slot is where the
+   trampoline writes core+1. The key, its owner (thread.coreTlsOwner, whose object's +0x48 is the slot), the wrapper
+   entry (thread.wrapperEntry) and its +0xb0/+0xb8 fields are per build: a build that names none matches nothing,
+   core_tls_slot stays -1 and core_tls_alias_now() returns 1, so the code is inert. */
 static volatile int core_tls_slot = -1;
 /* vc_sync_tls writes the slot on the scheduler's thread; allocation and freeing run on the game's. A free clears the
    slot before it is published as reusable, and a write keeps the validated slot it checked, so neither a freed slot
@@ -1598,7 +1755,9 @@ static volatile int core_tls_slot = -1;
 static SRWLOCK tls_slot_lock = SRWLOCK_INIT;
 static int core_tls_alias_now(void) {
     if (core_tls_slot < 0) return 1;
-    void *dp = hos_guest_range(0x84e9f668ULL, 8);
+    thread_locations();
+    if (!thread_loc.core_tls_owner) return 1;
+    void *dp = hos_guest_range(thread_loc.core_tls_owner, 8);
     if (!dp) return 0;
     const uint64_t d = *(const uint64_t *)dp;
     if (!d) return 0;
@@ -1612,7 +1771,8 @@ HLE(_ZN2nn2os15AllocateTlsSlotEPNS0_7TlsSlotEPFvmE) {
     for (int i = 0; i < HOS_TLS_SLOTS; i++) {
         if (!InterlockedCompareExchange(&slot_used[i], 1, 0)) {
             G32(ARG(0)) = (uint32_t)i;
-            if (ARG(0) == 0x84e9f7acULL) {
+            thread_locations();
+            if (thread_loc.core_tls_key && ARG(0) == thread_loc.core_tls_key) {
                 AcquireSRWLockExclusive(&tls_slot_lock);
                 core_tls_slot = i;   /* (in use before the scheduler can see it) */
                 ReleaseSRWLockExclusive(&tls_slot_lock);
@@ -1636,7 +1796,6 @@ HLE(_ZN2nn2os11GetTlsValueENS0_7TlsSlotE) { RET((uint32_t)ARG(0) < HOS_TLS_SLOTS
 HLE(_ZN2nn2os11SetTlsValueENS0_7TlsSlotEm) { if ((uint32_t)ARG(0) < HOS_TLS_SLOTS) cur->tls_slots[(uint32_t)ARG(0)] = ARG(1); }
 
 /* ---- ticks ------------------------------------------------------------------------------------------------- */
-volatile uint64_t hos_gfx_module;
 /* HOS_TICK_LOG=1 (diagnostic): who reads the clock, by caller (LR), every 5 s */
 static void tick_log(uint64_t lr) {
     static CRITICAL_SECTION cs; static volatile LONG once; static uint64_t lrs[512]; static uint32_t counts[512]; static int64_t next;
@@ -1664,14 +1823,17 @@ HLE(_ZN2nn2os13GetSystemTickEv) {
     static int on = -1;
     if (on < 0) on = env_on("HOS_TICK_LOG");
     if (on) tick_log(c->x[30]);
-    /* (longshot) The graphics module: x19 at its frame-end clock read (main+0x346c770 is after the bl), for nn_vi.c's
-       real-time step */
-    if (c->x[30] == 0x8348c770) hos_gfx_module = c->x[19];
+    /* (longshot) the game side looks for its graphics module's frame-end clock read (for its real-time step) by the caller:
+       compared here, inline, so the other reads (most of them) make no call into the game side */
+    static uint64_t clock_lr = ~0ull;
+    uint64_t lr = __atomic_load_n(&clock_lr, __ATOMIC_RELAXED);
+    if (lr == ~0ull) __atomic_store_n(&clock_lr, lr = game_clock_read_lr(), __ATOMIC_RELAXED);
+    if (c->x[30] == lr) game_clock_read(c->x[30], c->x[19]);
     RET(hos_ticks());
 }
 HLE(_ZN2nn2os22GetSystemTickFrequencyEv) { RET(HOS_TICK_HZ); }
 /* (longshot) At the counter's own rate, HOS_TICK_HZ (31.25 MHz: 32 ns a tick). These converted at the Switch 1's
-   19.2 MHz (ticks = ns * 12 / 625) while GetSystemTick counts 31.25 MHz, so a tick span came out 1.63x too long: OoT's
+   19.2 MHz (ticks = ns * 12 / 625) while GetSystemTick counts 31.25 MHz, so a tick span came out 1.63x too long: the game's
    present slept 1.63 ms for its 1 ms poll step (0x80590500: SleepThread(ConvertToTimeSpan(frequency / 1000))), and
    any of its timing through these was off by as much. HOS_TICK_CONVERT_192=1: as before */
 static int tick_convert_192(void) {
@@ -1690,7 +1852,7 @@ HLE(_ZN2nn2os17ConvertToTimeSpanENS0_4TickE) {
     RET(t * (int64_t)(1000000000ULL / HOS_TICK_HZ));
 }
 
-/* ---- fibers (longshot: nn::async's FiberTaskCoordinator, on OoT's nn.npln threads) ----------------------------
+/* ---- fibers (longshot: nn::async's FiberTaskCoordinator, on the game's nn.npln threads) ----------------------------
    A guest fiber is a Win32 fiber with its own guest context: the lifted frames on its host stack keep using that
    context wherever it runs, so a fiber may resume on another thread. Switching in, it takes the running thread's
    identity (TLS registers, host thread object); the thread's own context stays in HosThread.ctx. The fiber function
@@ -1730,7 +1892,7 @@ static void WINAPI fiber_main(void *p) {
     c->x[0] = f->arg;
     c->x[30] = 0;
     c->x[31] = (f->stack + f->size) & ~15ULL;
-    a64_icall(c, f->fn);   /* FiberType* (*)(void*) */
+    hos_game_icall(c, f->fn);   /* FiberType* (*)(void*) */
     const uint64_t next = c->x[0];
     f->done = 1;
     HosFiber *to = next ? fiber_of_ft(next) : NULL;   /* (NULL: back to the thread's own context, as nn::os does) */

@@ -3,10 +3,12 @@
 //! instruction words in a made-up image, the functions a plan.
 
 use super::*;
-use crate::table::tests::{SIG_F, SITE, VSLOT, one, read, rule, site, table};
 use cfg::plan::Function as PlanFunction;
 use image::{Module, Segment};
+use site_table::fixtures::{BUILD, SIG_F, SITE, VSLOT, one, read, rule, site, table};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod modsites;
 
 const F: u64 = 0x8000_1000;
 const G: u64 = 0x8000_2000;
@@ -121,7 +123,7 @@ impl Fx {
             name: "main".into(),
             base: F,
             size: HI - F,
-            build_id: crate::table::tests::BUILD.into(),
+            build_id: BUILD.into(),
             segments: vec![Segment { name: ".text".into(), addr: F, size: HI - F }],
         };
         Image::new(F, mem, vec![module]).unwrap()
@@ -243,7 +245,7 @@ fn a_site_in_another_sites_function_at_an_offset() {
             F,
             "after",
             &[
-                ("in", "\"test.a\""),
+                ("within", "\"test.a\""),
                 ("offset", "4"),
                 ("guards", &format!("[{{ offset = {off}, signature = \"b9421279\" }}]")),
             ],
@@ -349,7 +351,7 @@ fn a_string() {
 fn a_slice() {
     let fx = anchor_fx();
     let sp = space(&fx, &[], &[]);
-    let mark = one("test.mark", F, "after", &[("in", "\"test.site\""), ("offset", "0xc")]);
+    let mark = one("test.mark", F, "after", &[("within", "\"test.site\""), ("offset", "0xc")]);
     assert_eq!(point("{ words = \"d503201f\", from = \"test.mark\", ordinal = 0 }", &[&mark], &fx, &sp), Ok(0x1c));
     assert_eq!(point("{ words = \"d503201f\", to = \"test.mark\" }", &[&mark], &fx, &sp), Ok(0x4));
     let both = "{ words = \"d503201f\", from = { vcall = 0x190 }, to = { call = \"f_80002000\", ordinal = 1 } }";
@@ -363,12 +365,12 @@ fn a_slice() {
 fn waits_cycles_and_failures() {
     let fx = anchor_fx();
     let sp = space(&fx, &[], &[]);
-    let a = one("test.a", F, "after", &[("in", "\"test.b\""), ("point", "{ words = \"d503201f\", ordinal = 0 }")]);
-    let b = one("test.b", F, "after", &[("in", "\"test.a\""), ("point", "{ words = \"d503201f\", ordinal = 0 }")]);
+    let a = one("test.a", F, "after", &[("within", "\"test.b\""), ("point", "{ words = \"d503201f\", ordinal = 0 }")]);
+    let b = one("test.b", F, "after", &[("within", "\"test.a\""), ("point", "{ words = \"d503201f\", ordinal = 0 }")]);
     let e = locate_all(&[&a, &b], &fx, &sp).unwrap_err().to_string();
     assert!(e.contains("a cycle"), "{e}");
     let broken = one("test.broken", F, "after", &[("signature", SIG_F), ("point", "{ words = \"12345678\" }")]);
-    let uses = one("test.uses", F, "after", &[("in", "\"test.broken\""), ("offset", "4")]);
+    let uses = one("test.uses", F, "after", &[("within", "\"test.broken\""), ("offset", "4")]);
     let later = one(
         "test.later",
         F,
@@ -402,7 +404,7 @@ fn the_shape_of_jump_takeoff_velocity() {
         "test.takeoff",
         F,
         "before",
-        &[("in", "\"test.drive\""), ("point", "{ from = \"test.drive\", vcall = 0x190, ordinal = 1, of = 2 }")],
+        &[("within", "\"test.drive\""), ("point", "{ from = \"test.drive\", vcall = 0x190, ordinal = 1, of = 2 }")],
     );
     let (s, found) = locate_all(&[drive, &takeoff], &fx, &sp).unwrap();
     let at = &found["test.takeoff"];
@@ -581,8 +583,13 @@ fn code_shared_with_another_function_is_said() {
     assert_eq!(p.sites[0].holders, [F, G]);
 }
 
-const VALUES: &str = "HOS_VALUE(frame_seconds, \"frame.seconds\", uint32_t, hos_frame_seconds_bits)\n\
-                      HOS_VALUE(frame_probe, \"frame.probe\", uint64_t, hos_step_probe)\n";
+const VALUES: &str = "[[value]]\nname = \"frame.seconds\"\ntype = \"uint32_t\"\nsymbol = \"hos_frame_seconds_bits\"\n\
+                      [[value]]\nname = \"frame.probe\"\ntype = \"uint64_t\"\nsymbol = \"hos_step_probe\"\n";
+
+/// What the host gives the sites with these values and no site.
+fn with_values(text: &str) -> HostList {
+    HostList::new(&[], site_table::host::values_of(&text.parse().unwrap(), "x").unwrap())
+}
 
 #[test]
 fn each_form_is_placed() {
@@ -615,7 +622,7 @@ fn each_form_is_placed() {
     let s = sites(&texts);
     let found: Found = s.iter().map(|x| (x.name.clone(), Location { addr: F, ..Location::default() })).collect();
     let image = fx.image();
-    let p = place(&s, &Lift::new(&image, &fx.plan), &found, &HostList::parse(VALUES)).unwrap();
+    let p = place(&s, &Lift::new(&image, &fx.plan), &found, &with_values(VALUES)).unwrap();
     let points: Vec<Point> = p.sites.iter().map(|x| x.point).collect();
     assert_eq!(
         points,
@@ -637,6 +644,36 @@ fn each_form_is_placed() {
         p.sites[6].hook,
         Hook::Rule { rule: Rule::NoteU64, value: "frame.probe".into(), symbol: "hos_step_probe".into() }
     );
+}
+
+#[test]
+fn a_wrap_site_goes_around_its_function_with_its_wrapper() {
+    // (the gameplay HUD's: no instruction, no flag or slot; its wrapper, the host function the lift names; within
+    // another site's function, as hud.screenUpdate is in menu.update's)
+    let fx = Fx::new().func(F, &straight(F, 8));
+    let wrap = site(&[
+        ("name", Some("\"t.wrap\"")),
+        ("at", Some("\"wrap\"")),
+        ("offset", None),
+        ("wrapper", Some("\"hos_test_wrap\"")),
+    ]);
+    let found = found_at(&[("t.wrap", F)]);
+    let p = placed(&[wrap.as_str()], &fx, &found).unwrap();
+    assert_eq!(p.sites[0].point, Point::Wrap);
+    assert_eq!(p.sites[0].point.pc(), None);
+    assert_eq!(p.sites[0].hook, Hook::Wrapper { host: "hos_test_wrap".into() });
+    assert_eq!(p.sites[0].functions(), [F], "its own function alone");
+    assert!(p.log.iter().any(|l| l.contains("t.wrap at f_") && l.contains("'s wrap")), "{:?}", p.log);
+    let inside = site(&[
+        ("name", Some("\"t.inside\"")),
+        ("at", Some("\"wrap\"")),
+        ("offset", None),
+        ("wrapper", Some("\"hos_test_wrap\"")),
+        ("signature", None),
+        ("within", Some("\"test.step\"")),
+    ]);
+    let s = sites(&[SITE, &inside]);
+    assert_eq!(s[1].code().unwrap().inside.as_deref(), Some("test.step"));
 }
 
 #[test]
@@ -763,147 +800,265 @@ fn a_jump_back_is_a_loop_and_a_label_after_a_call_warns() {
     assert!(!placed(&[&before], &Fx::new().func(F, &body), &found).unwrap().log[0].contains("WARNING"));
 }
 
-// ---- apply: the tables' folder, the host's list
+// ---- apply: the tables' folder, what the host gives the sites
 
-/// A folder of tables, as game/ holds them, under the build's target directory (on disk).
+/// A folder of tables, as game/ holds them, under the build's target directory (on disk): the core's sites file, its
+/// sites then `values` (its `[[value]]`s and `[[table]]`s).
 struct TempTables(std::path::PathBuf);
 
 impl TempTables {
-    fn new(name: &str, defs: &str, locs: &str, host: &str) -> TempTables {
+    fn new(name: &str, sites: &str, values: &str) -> TempTables {
         let root = target_dir().join("sites-tests").join(name);
         let game = root.join("game");
-        let build = game.join("sites").join(crate::table::tests::BUILD);
-        std::fs::create_dir_all(&build).unwrap();
-        std::fs::write(game.join("sites").join("sites.toml"), defs).unwrap();
-        std::fs::write(build.join("locations.toml"), locs).unwrap();
-        std::fs::write(game.join("sites.def"), host).unwrap();
+        let _ = std::fs::remove_dir_all(&game);
+        std::fs::create_dir_all(game.join("sites")).unwrap();
+        std::fs::write(game.join("sites").join("sites.toml"), format!("{sites}{values}")).unwrap();
         TempTables(game)
     }
 }
 
-/// A one-file table split as the repository keeps it: (definitions, locations).
-fn split(text: &str) -> (String, String) {
-    let defs_keys = [
-        "name",
-        "kind",
-        "doc",
-        "at",
-        "shape",
-        "thread",
-        "args",
-        "returns",
-        "module",
-        "can_return",
-        "rule",
-        "value",
-        "require",
-    ];
-    let (mut defs, mut locs) = (Vec::new(), Vec::new());
+/// A one-file test table (each `[[site]]` with its `function`) as a sites file has it: each site's function its entry
+/// for the made-up build (`builds.<id> = { fn = ... }`; a site with none, an empty entry), the rest as it is.
+fn rows(text: &str) -> String {
+    let key = &BUILD[..8];
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    let mut located = false;
+    let close = |out: &mut Vec<String>, open: bool, located: bool| {
+        if open && !located {
+            out.push(format!("builds.{key} = {{}}"));
+        }
+    };
     for l in text.lines() {
-        let key = l.split_once(" = ").map_or(l.trim(), |(k, _)| k);
-        match key {
-            "format" => {
-                defs.push("format = 2".to_string());
-                locs.push("format = 2".to_string());
+        let key_of = l.split_once(" = ").map_or(l.trim(), |(k, _)| k);
+        match key_of {
+            "format" => out.push("format = 1".to_string()),
+            "build" => {}
+            "[[site]]" => {
+                close(&mut out, open, located);
+                (open, located) = (true, false);
+                out.push(l.to_string());
             }
-            "build" => locs.push(l.to_string()),
-            "[[site]]" | "name" | "" => {
-                defs.push(l.to_string());
-                locs.push(l.to_string());
+            "function" => {
+                let v = l.split_once(" = ").map(|(_, v)| v).unwrap_or_default();
+                out.push(format!("builds.{key} = {{ fn = {v} }}"));
+                located = true;
             }
-            k if defs_keys.contains(&k) => defs.push(l.to_string()),
-            _ => locs.push(l.to_string()),
+            _ => out.push(l.to_string()),
         }
     }
-    (defs.join("\n") + "\n", locs.join("\n") + "\n")
+    close(&mut out, open, located);
+    out.join("\n") + "\n"
 }
 
 #[test]
 fn apply_resolves_and_places_and_checks_the_host() {
     let fx = Fx::new().func(F, &[NOP, NOP, 0xd100_43ff, 0x9100_43fd, 0xf940_0c08, RET]);
     let image = fx.image();
-    let (defs, locs) = split(&table(&[&site(&[("signature_offset", Some("0x8"))])]));
-    let t = TempTables::new("apply-ok", &defs, &locs, "/* x */\nHOS_SITE_ENGINE(test_step, \"test.step\", fn)\n");
+    let defs = rows(&table(&[&site(&[("signature_offset", Some("0x8"))])]));
+    let t = TempTables::new("apply-ok", &defs, "");
     let (s, p) = apply(&Tables::new(&t.0), &image, &fx.plan).unwrap().unwrap();
     assert_eq!(s.len(), 1);
     assert_eq!(p.sites[0].point, Point::After { pc: F + 8 });
     assert!(p.log[0].contains("hooks: test.step after f_80001000+0x8"), "{}", p.log[0]);
-    let t = TempTables::new("apply-no-slot", &defs, &locs, "");
+    let bad = rows(&table(&[&site(&[("signature_offset", Some("0x8")), ("engine", Some("\"not a name\""))])]));
+    let t = TempTables::new("apply-bad-engine", &bad, "");
     let e = apply(&Tables::new(&t.0), &image, &fx.plan).unwrap_err().to_string();
-    assert!(e.contains("game/sites.def has no HOS_SITE line for test.step"), "{e}");
-    let (defs2, locs2) = split(&table(&[&site(&[("shape", Some("\"filter\""))])]));
-    let t = TempTables::new("apply-bad-table", &defs2, &locs2, "");
+    assert!(e.contains("engine: the C name"), "{e}");
+    let defs2 = rows(&table(&[&site(&[("shape", Some("\"filter\""))])]));
+    let t = TempTables::new("apply-bad-table", &defs2, "");
     let e = apply(&Tables::new(&t.0), &image, &fx.plan).unwrap_err().to_string();
     assert!(e.contains("serial"), "a table that does not read stops the lift as well: {e}");
 }
 
 #[test]
-fn the_outcome_lines_are_the_worker_sites_that_change_the_outcome() {
-    // (a branch site on a worker thread: an engine feature's, and the host's HOS_SITE_OUTCOME lines must name exactly it,
-    // so the host refuses it a callback set at run time)
+fn a_site_only_a_built_in_mod_defines_is_read_and_placed() {
+    // (the read stage's hook check, build-driver's clashes::refuse, and the lift all read the tables through
+    // site_table::load: a site defined in game/mods/<name>/sites.toml alone, not the core's file, is the game's all the
+    // same, located by its own builds entry)
+    let fx = Fx::new().func(F, &[NOP, NOP, 0xd100_43ff, 0x9100_43fd, 0xf940_0c08, RET]);
+    let image = fx.image();
+    let defs = rows(&table(&[&site(&[("signature_offset", Some("0x8"))])]));
+    let t = TempTables::new("mod-only", "format = 1\n", "");
+    let own = t.0.join("mods").join("skip");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("sites.toml"), &defs).unwrap();
+    let tables = Tables::new(&t.0);
+    let host = tables.host().unwrap();
+    let loaded = load(&tables, BUILD, host.as_ref()).unwrap().unwrap();
+    assert_eq!(loaded.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["test.step"]);
+    assert_eq!(loaded.owners, ["system/skip"]);
+    let (s, _) = apply(&tables, &image, &fx.plan).unwrap().unwrap();
+    assert_eq!(s[0].name, "test.step");
+    // (the same site in the core's file too: a site has one owner)
+    std::fs::write(t.0.join("sites").join("sites.toml"), &defs).unwrap();
+    let e = load(&tables, BUILD, host.as_ref()).unwrap_err().to_string();
+    assert!(e.contains("defined by core already: a site has one owner"), "{e}");
+}
+
+#[test]
+fn a_built_in_mod_with_no_place_in_the_build_is_left_out_and_the_rest_goes_on() {
+    // (a mod's required site with no builds entry for this build and no signature: its whole mod left out, with why,
+    // and the lift goes on with the others; with a signature, found by it alone, its function set)
+    let fx = Fx::new().func(F, &[NOP, NOP, 0xd100_43ff, 0x9100_43fd, 0xf940_0c08, RET]);
+    let image = fx.image();
+    let core = rows(&table(&[&site(&[("signature_offset", Some("0x8"))])]));
+    let t = TempTables::new("mod-left-out", &core, "");
+    let own = t.0.join("mods").join("m");
+    std::fs::create_dir_all(&own).unwrap();
+    let elsewhere = |name: &str| {
+        site(&[
+            ("name", Some(&format!("\"{name}\""))),
+            ("function", None),
+            ("signature_offset", Some("0x8")),
+            ("builds.fedcba98", Some("{ fn = \"f_80001000\" }")),
+        ])
+    };
+    let two = format!("format = 1\n{}{}", elsewhere("m.a"), elsewhere("m.b").replace("signature = ", "#"));
+    std::fs::write(own.join("sites.toml"), &two).unwrap();
+    let tables = Tables::new(&t.0);
+    let loaded = load(&tables, BUILD, tables.host().unwrap().as_ref()).unwrap().unwrap();
+    assert_eq!(loaded.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["test.step"]);
+    assert_eq!(loaded.left_out.len(), 1);
+    assert!(loaded.left_out[0].owner == "system/m" && loaded.left_out[0].why.contains("m.b"), "{:?}", loaded.left_out);
+    let (s, p) = apply(&tables, &image, &fx.plan).unwrap().unwrap();
+    assert_eq!(s.len(), 1, "the core's site placed, the mod's left out");
+    assert!(p.log.iter().any(|l| l.contains("system/m: left out of this build, the mod held back")), "{:?}", p.log);
+    // (with both found by their signature: placed where it finds them; one it does not find: the mod left out)
+    std::fs::write(own.join("sites.toml"), format!("format = 1\n{}", elsewhere("m.a"))).unwrap();
+    let loaded = load(&tables, BUILD, tables.host().unwrap().as_ref()).unwrap().unwrap();
+    assert!(!loaded.sites[1].located, "no entry for this build: its signature is to find it");
+    let found = find_unlocated(loaded.clone(), &image).unwrap();
+    assert!(found.sites[1].located && found.sites[1].code().unwrap().function == F, "{:?}", found.sites[1]);
+    let none = find_unlocated(loaded, &Fx::new().func(F, &straight(F, 6)).image()).unwrap();
+    assert!(none.sites.iter().all(|s| s.name != "m.a") && none.left_out[0].why.contains("not found"), "{none:?}");
+}
+
+#[test]
+fn a_core_site_with_no_place_stops_a_named_build_and_leaves_another_unsupported() {
+    let other = site(&[
+        ("name", Some("\"test.other\"")),
+        ("function", None),
+        ("signature", None),
+        ("within", Some("\"test.step\"")),
+    ]);
+    let core = rows(&table(&[&site(&[])])) + &other;
+    let t = TempTables::new("core-unlocated", &core, "");
+    let tables = Tables::new(&t.0);
+    // (the made-up build: test.step's entry names it, test.other has none and no signature)
+    let e = load(&tables, BUILD, None).unwrap_err().to_string();
+    assert!(e.contains("test.other") && e.contains("no place in build"), "{e}");
+    // (another build: no site of the core's names it, so the tables do not support it)
+    assert_eq!(load(&tables, "fedcba9876543210fedcba9876543210fedcba98", None).unwrap(), None);
+}
+
+#[test]
+fn a_worker_site_that_changes_the_outcome_is_an_engine_feature_s() {
+    // (a branch site on a worker thread: an engine feature's, its row naming the callback, and an outcome site, so the
+    // host refuses it a callback set at run time)
     let fx = Fx::new().func(F, &straight(F, 6));
     let image = fx.image();
-    let (defs, locs) = split(&table(&[&site(&[("at", Some("\"branch\""))])]));
-    let engine = "HOS_SITE_ENGINE(test_step, \"test.step\", fn)\n";
-    for (i, (host, stops)) in [
-        (engine.to_string(), true),
-        (format!("{engine}HOS_SITE_OUTCOME(test_step, \"test.step\")\n"), false),
-        (
-            format!(
-                "{engine}HOS_SITE_OUTCOME(test_step, \"test.step\")\nHOS_SITE_OUTCOME(test_other, \"test.other\")\n"
-            ),
-            true,
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let t = TempTables::new(&format!("outcome-{i}"), &defs, &locs, &host);
-        // (past this check the made-up code has no conditional branch there: what stops it then is not this rule)
-        let said = apply(&Tables::new(&t.0), &image, &fx.plan).err().map(|e| e.to_string()).unwrap_or_default();
-        assert_eq!(said.contains("HOS_SITE_OUTCOME"), stops, "{host}: {said}");
-    }
-    // (who may change a worker thread's outcome: the engine sites of the list apply's tables hold)
-    let t = TempTables::new("outcome-plain", &defs, &locs, "HOS_SITE(test_step, \"test.step\")\n");
+    let plain = rows(&table(&[&site(&[("at", Some("\"branch\""))])]));
+    let t = TempTables::new("outcome-plain", &plain, "");
     let e = apply(&Tables::new(&t.0), &image, &fx.plan).unwrap_err().to_string();
     assert!(e.contains("changes the game's outcome"), "{e}");
-    let t = TempTables::new("outcome-engine", &defs, &locs, engine);
+    let engine = rows(&table(&[&site(&[("at", Some("\"branch\"")), ("engine", Some("\"hos_site_test_step\""))])]));
+    let t = TempTables::new("outcome-engine", &engine, "");
+    // (past this check the made-up code has no conditional branch there: what stops it then is not this rule)
     let e = apply(&Tables::new(&t.0), &image, &fx.plan).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(!e.contains("changes the game's outcome on a worker thread: such a site"), "{e}");
+    let host = Tables::new(&t.0).host().unwrap().unwrap();
+    assert_eq!(host.outcome, [("test_step".to_string(), "test.step".to_string())].into());
+    assert_eq!(host.engine, ["test.step".to_string()].into());
 }
 
 #[test]
 fn a_rule_needs_its_value_on_the_host() {
     let fx = Fx::new().func(F, &[0xd100_43ff, 0x9100_43fd, 0xf940_0c08, NOP]);
     let image = fx.image();
-    let (defs, locs) = split(&table(&[&rule(&[])]));
+    let defs = rows(&table(&[&rule(&[])]));
     for (i, (host, ok)) in [
         ("", false),
-        ("HOS_VALUE(frame_seconds, \"frame.seconds\", uint64_t, sym)\n", false),
-        ("HOS_VALUE(frame_seconds, \"frame.seconds\", uint32_t, hos_frame_seconds_bits)\n", true),
+        ("[[value]]\nname = \"frame.seconds\"\ntype = \"uint64_t\"\nsymbol = \"sym\"\n", false),
+        ("[[value]]\nname = \"frame.seconds\"\ntype = \"uint32_t\"\nsymbol = \"hos_frame_seconds_bits\"\n", true),
     ]
     .into_iter()
     .enumerate()
     {
-        let t = TempTables::new(&format!("rule-{i}"), &defs, &locs, host);
+        let t = TempTables::new(&format!("rule-{i}"), &defs, host);
         let got = apply(&Tables::new(&t.0), &image, &fx.plan);
         if ok {
             let (_, p) = got.unwrap().unwrap();
             assert!(matches!(&p.sites[0].hook, Hook::Rule { symbol, .. } if symbol == "hos_frame_seconds_bits"));
         } else {
             let e = got.unwrap_err().to_string();
-            assert!(e.contains("HOS_VALUE"), "{e}");
+            assert!(e.contains("[[value]]"), "{e}");
         }
     }
 }
 
 #[test]
-fn a_vslot_site_is_not_placed_yet() {
-    let fx = Fx::new();
-    let (defs, locs) = split(&table(&[VSLOT]));
-    let t = TempTables::new("vslot", &defs, &locs, "HOS_SITE(actor_update, \"actor.update\")\n");
-    let e = apply(&Tables::new(&t.0), &fx.image(), &fx.plan).unwrap_err().to_string();
-    assert!(e.contains("actor.update") && e.contains("not implemented"), "{e}");
+fn a_rule_over_a_table_needs_its_table() {
+    let fx = Fx::new().func(F, &[0xd100_43ff, 0x9100_43fd, 0xf940_0c08, NOP]);
+    let image = fx.image();
+    let bottles = rule(&[
+        ("rule", Some("\"bottle_rules\"")),
+        ("value", Some("\"rules.bottles\"")),
+        ("args", Some("[\"w2:u32:content\"]")),
+    ]);
+    let defs = rows(&table(&[&bottles]));
+    for (i, (host, ok)) in [
+        ("", false),
+        // (a value, not a table)
+        ("[[value]]\nname = \"rules.bottles\"\ntype = \"uint64_t\"\nsymbol = \"hos_rules_bottles_table\"\n", false),
+        ("[[table]]\nname = \"rules.bottles\"\nsymbol = \"hos_rules_bottles_table\"\n", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let t = TempTables::new(&format!("table-rule-{i}"), &defs, host);
+        let got = apply(&Tables::new(&t.0), &image, &fx.plan);
+        if ok {
+            let (_, p) = got.unwrap().unwrap();
+            assert!(
+                matches!(&p.sites[0].hook, Hook::Rule { rule: Rule::BottleRules, value, symbol }
+                    if value == "rules.bottles" && symbol == "hos_rules_bottles_table"),
+                "{:?}",
+                p.sites[0].hook
+            );
+        } else {
+            let e = got.unwrap_err().to_string();
+            assert!(e.contains("[[table]]") && e.contains("test.step (rules.bottles)"), "{e}");
+        }
+    }
+}
+
+#[test]
+fn a_vslot_sites_slot_is_checked_and_named_for_the_game() {
+    // (main from 0x80000000: its data before the code at F, the vtable at 0x80000100, slot 5 holding G)
+    let fx = Fx::new().func(G, &straight(G, 2));
+    let base = 0x8000_0000u64;
+    let at = base + 0x100 + 5 * 8;
+    let mut mem = vec![0u8; (F - base) as usize];
+    mem[(at - base) as usize..(at - base) as usize + 8].copy_from_slice(&G.to_le_bytes());
+    mem.extend(fx.code().iter().flat_map(|w| w.to_le_bytes()));
+    let module = image::Module {
+        name: "main".into(),
+        base,
+        size: HI - base,
+        build_id: BUILD.into(),
+        segments: vec![image::Segment { name: ".text".into(), addr: F, size: HI - F }],
+    };
+    let image = Image::new(base, mem, vec![module]).unwrap();
+    let defs = rows(&table(&[&VSLOT.replace("vtable = 0x84000000", "vtable = 0x80000100")]));
+    let t = TempTables::new("vslot", &defs, "");
+    let placed = apply(&Tables::new(&t.0), &image, &fx.plan).unwrap().unwrap();
+    assert!(placed.1.sites.is_empty(), "nothing in the code");
+    let named = crate::named(&Tables::new(&t.0), &image, &fx.plan).unwrap();
+    assert_eq!(named, [Named { name: "vslot.actor.update".into(), kind: NamedKind::Data, address: at }]);
+    // (a slot that holds no function of the lift's stops the lift, naming the site)
+    let e = apply(&Tables::new(&t.0), &image, &Fx::new().plan).unwrap_err().to_string();
+    assert!(e.contains("actor.update") && e.contains("not a function the lift found"), "{e}");
 }
 
 #[test]

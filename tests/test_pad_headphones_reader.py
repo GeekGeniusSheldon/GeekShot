@@ -40,6 +40,9 @@ static void pad_close(void *pad) { (void)pad; pad_closes++; }
 static struct { void *HidReadTimeout, *HidOpenPath, *HidClose, *PadClose; } f = {
     (void *)read_timeout, (void *)open_path, (void *)hid_close, (void *)pad_close};
 #define CALL(type, fn) ((type)f.fn)
+/* (host/hos_sdl.c's PAD_REMOTE with no builder: the pads are this process's own) */
+#define PAD_REMOTE(value) do {} while (0)
+#define PAD_REMOTE_VOID(action) do {} while (0)
 static const char *hos_sdl_pad_path(void *pad) { (void)pad; return "pad path"; }
 static void *hos_sdl_hid_open(const char *path) {
     CHECK(!strcmp(path, "pad path"));

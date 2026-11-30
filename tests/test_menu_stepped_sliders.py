@@ -1,7 +1,7 @@
-"""Stepped slider mapping, commit-on-release drag deferral, Dynamic resolution toggle, and Frame generation mode split.
+"""Stepped slider mapping, commit-on-release rows, Dynamic resolution toggle, and Frame generation mode split.
 
 Checks the pure C++ helpers in gpu/vk/vk_menu_hit.h, gpu/vk/upscaler_rows.h, and gpu/vk/framegen_rows.h
-plus the menu module row declarations in gpu/vk/menu/upscaler.cpp and gpu/vk/menu/framegen.cpp.
+plus the rows' declarations (system/graphics, tests/area_settings.py).
 No game, no Vulkan device.
 
     python -I -B tests/test_menu_stepped_sliders.py [--cxx g++]
@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from menu_model_fixture import module_rows  # noqa: E402
+from area_settings import setting  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,13 +30,11 @@ CPP_TEST = r'''
 static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, msg); failures++; } } while (0)
 
-/* DRAG_INTEGRATION */
 
 int main() {
     namespace mh = mkwvk::menu_hit;
     namespace ur = mkwvk::upscaler_rows;
     namespace fgr = mkwvk::framegen_rows;
-    drag_integration::test();
 
     // 1. Stop-index <-> permille mapping: 1-stop, 2-stop, 5-stop, 8-stop, 9-stop, clamping, round-trips
     CHECK(mh::slider_stop_permille(0, 1) == 0, "1-stop permille is 0 (no div-by-zero)");
@@ -209,58 +207,6 @@ int main() {
 }
 '''
 
-DRAG_INTEGRATION = r'''
-namespace drag_integration {
-namespace ur = mkwvk::upscaler_rows;
-int cur_tab = 0, drag_tab = 0, drag_visible_row = 0;
-int resolution = 3, sharpness = 40, up = ur::FSR3, last_fixed = 3;
-struct Row { int* value; };
-Row rows[] = {{&resolution}, {&sharpness}};
-mkwvk::menu_hit::DragState drag_state;
-bool row_shown(int i) { return i != 0 || !ur::dynamic_resolution_on(up, resolution); }
-int tab_row_count(int) { return row_shown(0) ? 2 : 1; }
-int tab_row_to_global(int, int local) { return row_shown(0) ? local : 1; }
-/* VALID */
-struct Pointer { int held = 0, pressed = 0; } ptr;
-enum { HOS_MOUSE_LEFT = 1, HOS_MOUSE_RIGHT = 2 };
-bool tab_left = false, tab_right = false, press[6] = {}, changed = false;
-int mx = 0, commits = 0, saves = 0;
-struct Hits { int drag(float, int) { return 1000; } } hits;
-void save() { ++saves; }
-void row_sync(Row&) {}
-int slider_current_value(Row& r) { return *r.value; }
-int slider_value_for(Row&, int) { return 9; }
-void set_row(Row& r, int v, int, bool) { *r.value = v; ++commits; }
-void tick() {
-    /* GUARD */
-    /* DRAG */
-}
-void test() {
-    drag_state.begin(0, 9, resolution, true);
-    ptr.held = HOS_MOUSE_LEFT;
-    tick();
-    CHECK(drag_state.active() && resolution == 3 && commits == 0, "drag previews without committing");
-    // The bridge enables Dynamic resolution between the mouse press and release.
-    resolution = ur::toggle_dynamic_resolution(up, resolution, true, &last_fixed, &up);
-    ptr.held = 0;
-    tick();
-    CHECK(!drag_state.active() && resolution == 0 && sharpness == 40 && commits == 0 && saves == 0,
-          "hiding the dragged row cancels instead of committing to the next row");
-    resolution = 3;
-    drag_state.begin(0, 9, resolution, true);
-    cur_tab = 1;
-    tick();
-    CHECK(!drag_state.active() && commits == 0, "changing tabs cancels the drag");
-    cur_tab = 0;
-    drag_state.begin(0, 9, resolution, true);
-    tick();
-    CHECK(!drag_state.active() && resolution == 9 && sharpness == 40 && commits == 1,
-          "a visible dragged row commits on release");
-}
-}
-'''
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="g++")
@@ -271,43 +217,26 @@ def main():
         if not (ROOT / rel).is_file():
             raise SystemExit("FAIL: missing %s (PR B stepped-slider helpers not implemented)" % rel)
 
-    # Check menu module row declarations
-    rows = {r["key"].strip('"'): r for r in module_rows(ROOT) if "key" in r}
+    # Check the rows' declarations (#2434 f: system/graphics'): Dynamic resolution a toggle, Render resolution and the
+    # Frame generation multiplier set on release
     for key, kind, commit in (
-        ("dynamic_resolution", "menu::Kind::Toggle", None),
-        ("resolution", "menu::Kind::Slider", "true"),
-        ("frame_generation_multiplier", "menu::Kind::Slider", "true"),
+        ("dynamic_resolution", "toggle", None),
+        ("resolution", "choice", True),
+        ("frame_generation_multiplier", "slider", True),
     ):
-        row = rows.get(key)
+        row = setting(key)
         if not row:
             raise SystemExit("FAIL: missing menu row %r" % key)
-        if row.get("kind") != kind:
-            raise SystemExit("FAIL: row %r kind is %r, expected %r" % (key, row.get("kind"), kind))
-        if commit is not None and row.get("commit_on_release") != commit:
-            raise SystemExit("FAIL: row %r commit_on_release is %r, expected %r" % (key, row.get("commit_on_release"), commit))
+        if row.get("type") != kind:
+            raise SystemExit("FAIL: row %r type is %r, expected %r" % (key, row.get("type"), kind))
+        if commit is not None and row.get("commitOnRelease") is not commit:
+            raise SystemExit("FAIL: row %r commitOnRelease is %r, expected %r" % (key, row.get("commitOnRelease"), commit))
 
-    # Check vk_menu.cpp wiring regressions: slider_cell text fitting, row_sync in bridge/options, drag cancel on Esc
-    vk_menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-    from srccut import block  # noqa: E402
-    slider_cell_fn = block(vk_menu, "void slider_cell(", where="gpu/vk/vk_menu.cpp")
-    if "fit(" not in slider_cell_fn:
-        raise SystemExit("FAIL: slider_cell() does not call fit() (long Render resolution labels would overflow)")
-    for fn_sig in ("void bridge_fill(", "int menu_setting_set(", "void draw_options("):
-        if "row_sync(" not in block(vk_menu, fn_sig, where="gpu/vk/vk_menu.cpp"):
-            raise SystemExit("FAIL: %s does not call row_sync() (UI mirror rows would be stale)" % fn_sig)
-    if "drag_state.cancel()" not in block(vk_menu, "void menu_tick(", where="gpu/vk/vk_menu.cpp"):
-        raise SystemExit("FAIL: menu_tick() does not cancel drag_state")
-
-    # Compile the real drag validation and mouse handling with changing row visibility.
-    tick = block(vk_menu, "void menu_tick(", where="gpu/vk/vk_menu.cpp")
-    integration = DRAG_INTEGRATION.replace("/* VALID */", block(vk_menu, "bool drag_row_valid(", where="gpu/vk/vk_menu.cpp"))
-    integration = integration.replace("/* GUARD */", block(tick, "if (drag_state.active() && (!drag_row_valid()", where="menu_tick"))
-    integration = integration.replace("/* DRAG */", block(tick, "if (drag_state.active()) {   // (a slider held", where="menu_tick"))
-
+    # (a slider's cell, its label fitted, is the menu mod's now: game/mods/menu, its own tests)
     with tempfile.TemporaryDirectory(prefix="menu-stepped-sliders-") as tmp:
         src = Path(tmp) / "stepped_sliders.cpp"
         exe = Path(tmp) / ("stepped_sliders.exe" if os.name == "nt" else "stepped_sliders")
-        src.write_text(CPP_TEST.replace("/* DRAG_INTEGRATION */", integration), encoding="utf-8")
+        src.write_text(CPP_TEST, encoding="utf-8")
         if Path(args.cxx).name.lower() in ("cl", "cl.exe", "clang-cl", "clang-cl.exe"):
             cmd = [args.cxx, "/nologo", "/std:c++20", "/EHsc", "/I" + str(ROOT), str(src),
                    "/Fo" + str(Path(tmp) / "stepped_sliders.obj"), "/Fe" + str(exe)]

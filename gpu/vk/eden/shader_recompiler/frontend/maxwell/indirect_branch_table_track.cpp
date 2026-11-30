@@ -102,8 +102,8 @@ std::optional<IndirectBranchTableInfo> TrackIndirectBranchTable(Environment& env
         max_index = static_cast<u32>(imnmx.immediate.Value());
     } else {
         // (amd-fix) NVN2 programs lowered to Maxwell clamp the index with ISETP + SEL against a register a MOV32I set
-        // (SEL R, idx, Rbound, P), not with an IMNMX: OoT's 30 foliage mesh programs were rejected here
-        // A bound read from a constant buffer (MOV from cbuf) is data, not code: OoT's 2 remaining foliage mesh
+        // (SEL R, idx, Rbound, P), not with an IMNMX: the game's 30 foliage mesh programs were rejected here
+        // A bound read from a constant buffer (MOV from cbuf) is data, not code: the game's 2 remaining foliage mesh
         // programs clamp so. The table is then measured by reading it until an entry is not a plausible target, and
         // capped by the bound when its constant is known at translation time.
         const auto table_count{[&](std::optional<u64> movc, u32 extra) -> u32 {

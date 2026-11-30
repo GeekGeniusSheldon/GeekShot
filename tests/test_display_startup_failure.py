@@ -52,7 +52,8 @@ def main():
     actual = "\n\n".join([function(display, "static int hos_env_set("),
                              function(display, "static const char *window_title("),
                              function(display, "int hos_display_init(void)"),
-                             function(display, "void hos_display_start(void)"), loop, app_main])
+                             function(display, "void hos_display_start(void)"),
+                             function(display, "void hos_display_wait_windowless(HANDLE game)"), loop, app_main])
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
     env = dict(os.environ)
     env["PATH"] = str(Path(cxx).parent) + os.pathsep + env.get("PATH", "")

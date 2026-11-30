@@ -40,14 +40,13 @@ address, the transfers in `vk/vk_xfer.cpp`) and Eden's `renderer_vulkan`; the fi
 is Eden's shader recompiler as Eglantine carries it (with its SPIR-V back end and NVN2 task and mesh support;
 GPL-3.0-or-later), with Longshot's changes; `vk/sirit/` is sirit v1.0.5 with Eden's mesh shader ops patch (`LICENSE`).
 
-Hookshot's AMD FSR 4 (`vk/vk_fsr4.cpp`) was first written for Lichii's OoT branch (madebyjordan/Lichii-Hyrule,
+Hookshot's AMD FSR 4 (`vk/vk_fsr4.cpp`) was first written for Lichii's branch for the game (madebyjordan/Lichii-Hyrule,
 `renderer_vulkan/vk_fsr4_upscaler.cpp`; GPL-3.0-or-later), with its Linux path (a Vulkan FSR 4 library through dlopen) by
 N3oTraX. It draws with the frame chain of hckrman101's NVIDIA DLSS (#841), moved into `vk/vk_temporal.cpp` so both
 upscalers share it. `third_party/fidelityfx/` is AMD's FSR API headers from FidelityFX SDK v2.4.0 (MIT, `LICENSE.md`);
 AMD's signed DLLs are loaded from the user's PC at run time and are not vendored.
 
-The HDR tone mapper's PsychoV35 (`vk/eden/shader_recompiler/ir_opt/psychov35.h`) is the scene tone map of ShortFuse's RenoDX
-mod for this game (clshortfuse/renodx, `src/games/zelda-oot-oz/scene_tonemap.slangi`, and Carlos Lopez's
-`src/shaders/tonemap/psychov/test35.hlsl`; MIT, `ir_opt/LICENSE-renodx.md`; `tests/test_psychov35.py`'s reference is a
-port of the same files under it), reduced to the path the mod takes at its defaults and written over the IR
-emitter. `ir_opt/scene_tonemap_pass.h`, which finds the game's fit in the IR and puts it there, is Hookshot's.
+The HDR tone mapper's PsychoV35 is the hdr system mod's now (`game/mods/hdr/src/psychov35.rs`, ShortFuse's RenoDX scene
+tone map, MIT, `game/mods/hdr/LICENSE-renodx.md`). `ir_opt/curve_pass.h`, which finds a tone map fit's shape in the IR
+and emits a mod's curve there (the mods' CURVE program hooks), is Hookshot's: it was `scene_tonemap_pass.h`, the fit
+and the curve now the mod's.

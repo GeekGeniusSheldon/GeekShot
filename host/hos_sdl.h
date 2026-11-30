@@ -44,27 +44,39 @@ void hos_sdl_text_input(void *window, int on);
    SDL_ShowCursor(1 or 0); nothing in an SDL without them). Main thread */
 void hos_sdl_cursor(int shown);
 char *hos_sdl_clipboard(void);
+/* (longshot) the input method's windows placed by a field's caret (left, top, right, bottom as fractions of the window), and
+   the clipboard's text set (UTF-8); nothing on an SDL without them */
+void hos_sdl_text_area(void *window, const float frac[4]);
+void hos_sdl_set_clipboard(const char *utf8);
 void hos_sdl_free(void *p);
 
 /* ---- events, as the window's loop wants them ---- */
 enum {
     HOS_SDL_EV_OTHER, HOS_SDL_EV_QUIT, HOS_SDL_EV_CLOSE, HOS_SDL_EV_RESIZED, HOS_SDL_EV_FOCUS_GAINED,
     HOS_SDL_EV_FOCUS_LOST, HOS_SDL_EV_MOUSE_LEAVE, HOS_SDL_EV_KEY_DOWN, HOS_SDL_EV_MOUSE_DOWN, HOS_SDL_EV_MOUSE_MOTION,
-    HOS_SDL_EV_MOUSE_UP, HOS_SDL_EV_MOUSE_WHEEL, HOS_SDL_EV_MOUSE_ENTER, HOS_SDL_EV_TEXT
+    HOS_SDL_EV_MOUSE_UP, HOS_SDL_EV_MOUSE_WHEEL, HOS_SDL_EV_MOUSE_ENTER, HOS_SDL_EV_TEXT, HOS_SDL_EV_EDIT
 };
 typedef struct {
     int type;
     int scancode, repeat;   /* (key down) */
+    int bridge;             /* (key down: pushed by hos_sdl_push_key, the control bridge's key command; not the keyboard) */
     int key;                /* (key down: SDL's keycode, by the keyboard's layout: a letter's lower case) */
     uint16_t mod;           /* (key down: 0x300 an Alt key, 0xC0 a Ctrl key, 3 a Shift key) */
     float dx, dy;           /* (mouse motion, relative) */
     float x, y;             /* (mouse motion, down and up: the cursor in the window, hos_sdl_window_size's units) */
     int button;             /* (mouse down and up: 1 left, 2 middle, 3 right, as SDL numbers them) */
     float wheel;            /* (mouse wheel: notches, up or away from the player positive) */
-    char text[32];          /* (text: what was typed, UTF-8, cut at a character's end to fit) */
+    char text[32];          /* (text: what was typed, UTF-8, cut at a character's end to fit; edit: the composition) */
+    int edit_start;         /* (edit: the composition's caret, characters in; -1 not given) */
 } HosSdlEvent;
 int hos_sdl_wait_event(HosSdlEvent *e, int timeout_ms);   /* 1 when there was one */
 int hos_sdl_poll_event(HosSdlEvent *e);
+int hos_sdl_push_key(int scancode, int down);   /* (longshot: the control bridge's key command) 1 when queued; its
+                                                  key down reads back with bridge set */
+/* (longshot) the mark hos_sdl_push_key puts on its key events: SDL3's keyboard id ("which", at 20), SDL2's last
+   padding byte (at 15); no keyboard SDL knows has it */
+#define HOS_SDL_BRIDGE_WHICH 0x4C53484Bu   /* ("LSHK") */
+#define HOS_SDL_BRIDGE_PAD2 0xB7u
 
 /* Playback tokens are process-local, never saved or reused for another endpoint. UINT32_MAX means Default.
    Saved identities are backend-qualified names; ambiguous duplicate names are not offered. Discovery opens no stream. */

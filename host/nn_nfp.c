@@ -18,6 +18,9 @@
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
 #include "hos_paths.h"
+#ifdef _WIN32
+#include "sandbox.h"
+#endif
 
 #include <ctype.h>
 #include <stdio.h>
@@ -506,8 +509,10 @@ static void reader_start(void) {
     if (!InterlockedExchange(&started, 1)) CreateThread(NULL, 0, reader_main, NULL, 0, NULL);
 }
 /* The Insert menu's Scan row (MkwVkHost.nfc_scan): start 1 begins a scan; returns its state (SCAN_*: 0 none, 1 looking for a
-   tag, 2 saved, 3 no tag in ten seconds, 4 the tag is no figure's, 5 no controller, 6 failed). The saved file's name: hos_nfc_scan_name */
+   tag, 2 saved, 3 no tag in ten seconds, 4 the tag is no figure's, 5 no controller, 6 failed, 7 sandbox unavailable).
+   The saved file's name: hos_nfc_scan_name */
 int hos_nfc_scan(int start) {
+    if (hos_sandbox_confined()) return 7;
     if (start && scan_state != SCAN_LOOKING) {
         reader_start();
         InterlockedExchange(&scan_state, SCAN_LOOKING);

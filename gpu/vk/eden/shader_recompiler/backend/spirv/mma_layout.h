@@ -48,7 +48,7 @@ inline uint32_t mma_software_staged_b = 0;
 // and no lane of a subgroup is missing at its barriers; without it no program stages B
 inline bool mma_software_full_subgroups = false;
 // (amd-fix) float colour outputs carry no NaN or infinity to their target (EmitSetFragColor): one NaN texel spreads
-// through bloom/blur/downsample averages into glowing blocks (OoT's flowers on AMD, Longshot issue 606). On for every
+// through bloom/blur/downsample averages into glowing blocks (the game's flowers on AMD, Longshot issue 606). On for every
 // card since v2.0.6 (vk_coopmat.cpp coopmat_init); RX_VK_NAN_GUARD=0 turns it off. Idea from NX2navi patch 0027.
 inline bool frag_nan_guard = false;
 // (amd-fix) gl_Position decorated Invariant (vertex and mesh outputs): the game draws a depth pre-pass, then the colour
@@ -73,7 +73,7 @@ inline bool nan_bits = false;
 // OpFma(a, b, -0.0f) is IEEE-754 bit-exact with a * b and blocks the reassociation; RX_VK_MESH_STRICT_FMUL=0 or 1
 inline bool mesh_fallback_strict_fmul = false;
 // (longshot) a storage buffer table's entries searched in a loop the driver is asked not to unroll (DefineGlobalMemoryFunctions),
-// not one test an entry written out sixteen times. Mesa inlines every function, DontInline or not: OoT's foliage culling
+// not one test an entry written out sixteen times. Mesa inlines every function, DontInline or not: the game's foliage culling
 // (53caac5f) has 46 global accesses, each with its ~70 table entries written out, over 100k instructions that Intel's
 // compiler did not finish in minutes, and every compute pipeline queued behind it on Intel's one build thread waited:
 // mesh-drawn rocks and doors white, the forest grey. In a loop: 12 s. On for Intel's Mesa driver (vk_coopmat.cpp); RX_VK_GM_LOOP=0 or 1

@@ -93,7 +93,7 @@ the folder is written, not even its lock. Exit status 0 when every file is as th
 - **Extra**: a file neither the build's nor the game's or the player's data (a `<name>.old` a stopped swap left, a
   ReShade preset): listed, never touched.
 - **Excluded**: what the game and the player write there, never read nor touched: the saves (`user/`), the mods
-  (`mods/`, `mods.json`, `modcache/`), the settings (`longshot_options.ini`, `longshot_env.txt`,
+  (`mods/`, `modcache/`), the settings (`longshot_options.ini`, `longshot_env.txt`,
   `mouse_sens.txt`), the caches and logs the game makes (`cache/`, `logs/`, `bug-reports/`, `saves-moved.txt`), the
   performance statistics (`longshot_perf.ini`, `perf_pending/`, `perf_sent/`), and any `<name>.hosnew`
   (`build_driver::verify::USER_DATA`).
@@ -175,12 +175,12 @@ folder of the player's), given a **profile** (the player's folder: their copy of
 later their mods: [profiles](profiles.md)).
 
 ```text
-<version>/Longshot.exe | Longshot.x86_64   the builder (a release's longshot-builder): the program players start
+<version>/Longshot.exe | Longshot   the builder (a release's longshot-builder): the program players start
 <version>/builds/default/                  the game folder it builds (its record, longshot_build.json, inside)
 <version>/builds/<stamp>/                  (the Mod API) the game folder of a profile's code mods, by their stamp
 <version>/profile/                         the existing portable profile, or the default on Windows
 <profile>/profile.json                     the profile (below)
-<profile>/settings.ini                     the game's settings (longshot_options.ini's lines)
+<profile>/settings/settings.ini            the game's settings (longshot_options.ini's lines)
 <profile>/saves/                           the saves alone: save/, save-work/
 ```
 
@@ -210,7 +210,7 @@ launcher, and the mods are the profile's (a build or an update without one takes
 ### Play
 
 Started with no arguments in a version folder (a `builds/` or `profile/` beside the program, by any name), as
-`longshot-builder play`, with `--profile <id | dir>` first, or as `Longshot.exe` or `Longshot.x86_64` with no builder
+`longshot-builder play`, with `--profile <id | dir>` first, or as `Longshot.exe` or `Longshot` with no builder
 command first, the builder plays:
 
 1. The builder reads `profile.json` from `--profile` when supplied (an id resolved through
@@ -240,7 +240,7 @@ command first, the builder plays:
    while it goes on with `--output user` ([output](#output)). A rebuild that fails leaves the game it had, which is
    started.
 4. The profile's folders made and tried for writing (`build_driver::play::prepare_profile`: the profile itself, where
-   `settings.ini` goes, `mods/`, and `saves/save` and `saves/save-work`). One that can't be used is said by the builder
+   `settings/` (where `settings.ini` goes), `mods/`, and `saves/save` and `saves/save-work`). One that can't be used is said by the builder
    (`profile_unwritable`: an `error` event, and a message box with `--output user`; exit status 121), and the game is
    not started.
 5. The game, in its folder, with the player's arguments (all after a `--`), `LONGSHOT_PROFILE=<profile>` (absolute),
@@ -255,7 +255,7 @@ game folder's record has the `launcher_startup` feature and `HOS_HEADLESS` is no
 variable of its own.
 
 The game takes three things from `LONGSHOT_PROFILE` (`host/longshot_profile.h`, [profiles](profiles.md#playing-a-profile-longshot_profile)):
-its saves in `<profile>/saves/` (`save/`, `save-work/`), its settings in `<profile>/settings.ini`, and the save slot it
+its saves in `<profile>/saves/` (`save/`, `save-work/`), its settings in `<profile>/settings/settings.ini`, and the save slot it
 starts on, `profile.json`'s `start_slot`. These three come from the profile alone: no switch and no command line
 names another place (a developer's or a test's run plays a throwaway profile of its own). The builder makes and tries the profile's folders before it starts the game (step 4 above); a saves folder the
 game cannot make or write after all is a plain fatal error of the game's. The
@@ -268,7 +268,7 @@ The profile and its `saves/` are made when missing. The first play of a profile 
 player's earlier saves into it, once, and keeps them where they were: `save/` of the first that has a save of an
 earlier game folder's `user/` in the version folder (`Longshot/`, `game/`, `builds/default/`), then of the per-user
 place the game moved them to on its own (`%APPDATA%\Longshot`, `~/.local/share/longshot`), and its
-`longshot_options.ini` as the profile's `settings.ini` when the profile has none. A game started without a profile (a
+`longshot_options.ini` as the profile's `settings/settings.ini` when the profile has none. A game started without a profile (a
 developer's game folder) keeps its saves as before, moved once to the per-user place; the development tools and the
 Test Farm start it with a profile of their own.
 
@@ -283,6 +283,10 @@ is playing or building: exit status 123 ([one copy per profile](#one-copy-per-pr
 With `--safe-start` (before a `--`), the game of that play (and its restarts) is given **`LONGSHOT_SAFE_START=1`**
 (`build_driver::play::SAFE_START_VAR`), for a launcher's "Play without mods". The builder only passes it on: the Mod
 API's game side reads it (no mod starts, and the Mods tab says why); this release's game does not read it yet.
+
+With `--set <mod id>:<key>=<value>` (before a `--`, as many as wanted), the game of that play is given **`LONGSHOT_SET`**
+(`build_driver::play::SET_VAR`), those settings joined with `,` (a comma of a value as `\,`): each holds for that play
+alone, over the player's, and is never written ([system mods](../../modding/system-mods.md#a-setting-for-one-run-longshot_set)).
 
 ### One copy per profile
 
@@ -331,7 +335,7 @@ On this PC (Ryzen 9 7900X, RTX 3090, Linux) every check is `ok` with a profile n
 
 `longshot-builder fetch <tag | stable | nightly> --out <version folder> [--from <version folder> ...] [--platform
 linux-x64|windows-x64] [--output json|text|user]` installs a release's `longshot-builder` into a version folder, as
-`<out>/Longshot.x86_64` (Linux) or `<out>/Longshot.exe` (Windows, made a windowed program: play's names), with
+`<out>/Longshot` (Linux) or `<out>/Longshot.exe` (Windows, made a windowed program: play's names), with
 `longshot_release.json` beside it (the release, its channel and platform, the full file's name, size and SHA-256, the
 manifest's stamps). The launcher calls it for every version it installs; the steps and the delta rules are
 [releases](releases.md#deltas-applied)'s:
@@ -407,13 +411,21 @@ folder's mod in beside the profile's, for that run alone.
 
 ### The game's channel to its builder
 
-Play gives the game it starts **one channel back to the builder** that started it: two anonymous pipes (one each way) whose
-game ends only that child inherits (`build_core::channel`: Linux, close-on-exec in the builder and cleared in the child
-after the fork alone; Windows, inheritable only while the game is started, because std's `Command` has no handle list on
-a stable compiler: the builder starts nothing else then, and drops its copies of the game's ends as soon as the game
-has started). `LONGSHOT_BUILDER_CHANNEL=<read>,<write>` names the game's two ends (descriptors, or handle values on
-Windows). The game's side is `host/builder_channel.{h,c}`: at its start, right after the hand-over has read the
-variable, `bc_claim` makes both ends non-inheritable (so nothing the game starts has them, its own restart included)
+Play gives the game it starts **one channel back to the builder** that started it, whose game end only that child
+inherits (`build_core::channel`):
+
+- Linux: one `AF_UNIX` `SOCK_SEQPACKET` socket pair, close-on-exec in the builder and cleared in the child after the fork
+  alone. `LONGSHOT_BUILDER_CHANNEL=<fd>` names the game's socket.
+- Windows: two anonymous pipes, one each way, inheritable only while the game is started, because std's `Command` has no
+  handle list on a stable compiler: the builder starts nothing else then, and drops its copies of the game's ends as
+  soon as the game has started. `LONGSHOT_BUILDER_CHANNEL=<read>,<write>` names the game's two handle values. Not one
+  duplex pipe: a synchronous handle serialises its reads and writes, so the reader thread waiting on it would hold back
+  every write, and a duplex pipe would need overlapped I/O in all three ends; handles reach the game by
+  `DuplicateHandle` from the builder, not beside a message, so one pipe would carry nothing two do not.
+
+The game's side is `host/builder_channel.{h,c}` (and the game's Rust client, `game/crates/longshot-game/src/builder_link.rs`,
+which `bc_take` hands the ends to): at its start, right after the hand-over has read the
+variable, `bc_claim` makes the ends non-inheritable (Linux: refusing anything that is not one `SOCK_SEQPACKET` socket) (so nothing the game starts has them, its own restart included)
 and takes the variable out of its environment; `bc_open` later says `hello` on them, skipping an event that comes before
 the answer. No game feature opens it yet. The builder serves it on a thread while the game runs
 (`build_driver::channel`); when the game exits, it reads whether the game asked for `restart_to_apply` at once, and
@@ -425,7 +437,16 @@ fetching a URL, no adding a source), and trust is never granted over it: an op t
 window of the builder's own (`ui::Ui::confirm`, `BuilderCx::confirm`: Enter, Escape, closing it and any key in its first
 0.4 s decline; only a click on Accept accepts; with no window possible it says so, `confirm_declined`, and declines).
 
-JSON lines both ways, a line at most 1 MiB (a longer one closes the channel):
+Every message is a frame of `build_core::frame`'s format (the game's side builds the same file: `builder_link.rs`'s `frame`;
+the C client `host/builder_channel.h` has its own copy, held to the same vectors): an 8-byte header (`u16` type, `u16` flags, `u32` the payload's length,
+little-endian), then at most 16 KiB. The channel takes one type, `BUILDER_JSON` (14, `BC_JSON`; outside the types of the builder's
+other connections, 1 to 13, which refuse it): the game's requests plain, the builder's replies and events with the reply bit (`0x8000`). Its
+payload is one JSON message (a line's text, with no newline). A message over 16 KiB goes as a run of frames, each but
+the last with the flag `MORE` (`0x0001`, `BC_MORE`; no other flag is taken), joined up to 1 MiB. On Linux a frame is one
+datagram, and an fd may travel beside it (`SCM_RIGHTS`, at most one: `build_core::channel::send_with_fd` and
+`recv_with_fd`; nothing sends one yet, and the C client closes what comes); on Windows a frame is read off the byte
+stream as its header then its payload. A frame that breaks the rules (another type, the reply bit the wrong way, another
+flag, a length that is not what came, a datagram cut) or a message over 1 MiB closes the channel. The messages:
 
 ```text
 game    {"id":1,"op":"hello","v":1}
@@ -440,8 +461,19 @@ builder {"event":"progress","id":7,"fraction":0.4,"text":"..."}
 - The first request is `hello` (`v` the version the game speaks, 1; `id` optional): its answer has the version, the
   builder's stamp and `ops`, the built-in ops and the ones the hook serves.
 - Built in: `hello`; `profile` (the folder, and `name`, `color`, `version`, `game`, `start_slot`, `upscalers`, `mods`);
-  `set_mods`; `restart_to_apply` (the builder notes it; the game then exits normally and the builder builds again, [as above](#building-again-for-the-game)); `cancel` (`args.id`: stops that
-  pending request, which answers `cancelled`; the answer says whether one was pending). `set_mods` takes `args.mods`, a
+  `set_mods`; `restart_to_apply` (the builder notes it; the game then exits normally and the builder builds again, [as above](#building-again-for-the-game); `longshot-builder game`, which builds nothing, refuses it); `cancel` (`args.id`: stops that
+  pending request, which answers `cancelled`; the answer says whether one was pending); `open` (`args.what` alone: a link
+  or a log or bug report's file or folder, opened on the desktop by the rule of
+  [sandbox.md](sandbox.md#what-the-builder-does-for-the-game), `build_driver::game_ops`: `refused`, `busy` within a second of the last, or
+  `failed`); `trust` (`args.id`, `args.key` and `args.value` alone: a change of the profile's `trust.json` kept only when
+  it narrows the file, a grant taken back, by `api::loader::trust::record` under the edit lock: a widening is `refused`,
+  a 257th change a run `busy`, [sandbox.md](sandbox.md#the-trust-file)); `perf_send` (`args.path` alone: a summary of the
+  game folder's `perf_pending/` posted to the stamp's `perf_reports=`, answering `{"status"}`; `none` without an address,
+  `busy` while one is in flight or past 64 a run; posted on a thread of its own); `save_download` (`args.name`,
+  `args.show`, and on Windows `args.handle`: a file of the game's, a memory file beside the frame on Linux, saved in the
+  Downloads folder, answering `{"where", "dir"}`, [sandbox.md](sandbox.md#what-the-builder-does-for-the-game)); `mods_watch` (no args: the
+  profile's `mods/` and `profile.json` walked every second from then on, each change told as a `mods_changed` event
+  `{"paths": [...], "list", "overflow"}`, [hot reload](../../modding/dev.md#what-a-reload-does)); `net_channel` (no args: a channel of mods' network engine, its end beside the reply on Linux, a pipe handle duplicated into the game on Windows, one at a time, [net-engine](net-engine.md)); `reconnect` (`args.slot` alone, `pads` or, on Windows, `files`: the confined game's connection made again, its new end beside the reply or duplicated in, 64 a slot a run); `settings_write` (`args.text` alone: the profile's `settings/settings.toml` written whole and durably, at most 512 KiB, no NUL; the builder's path, never the game's; or `args.keep` `"unreadable"` alone: the file copied as it is to `settings.toml.unreadable`); `message_box` (`args.title`, at most 128 bytes, and `args.text`, at most 4 KiB, no control character but a line's end or a tab: the game's warning shown by the builder's own SDL3, its title always `Longshot: ...`, three a run, answered `{"shown"}` once it is closed: the sandboxed game runs no program, and SDL's boxes on Wayland run zenity). `set_mods` takes `args.mods`, a
   list of `{id, on}`: it changes the order of the profile's mod entries and each one's `on`, nothing else: every other
   key of an entry (`granted`, `version`, `hash`, `path`, ...) stays as it is whatever the request carries, a mod that is
   not in the profile is `not_found` (adding one is an install), and it never touches `trust.json`. It writes under the
@@ -449,7 +481,7 @@ builder {"event":"progress","id":7,"fraction":0.4,"text":"..."}
 - Every other op goes to the hook (`build_driver::modhook::serve(req, cx, events)`), which the Mod API's crate fills; here
   it answers `mod_tooling_missing` to all. A name that can't be an op (`[a-z0-9_]`, up to 32) is `unknown_op`.
 - Codes: `unknown_op`, `bad_args` (not a JSON object, no op or id, `args` not an object), `refused` (no `hello` first, a
-  version it does not speak, a line over the limit: then the channel closes), `busy` (16 requests wait for answers: more
+  version it does not speak, a message over the limit or a broken frame: then the channel closes), `busy` (16 requests wait for answers: more
   is `busy`; the edit lock held), `cancelled`, `not_found`, `mod_tooling_missing`.
 - Events, unasked: `profile_changed` (profile.json changed since the builder last said anything: checked on each request,
   and not told for the game's own `set_mods`), `progress` and `done` (with the request's `id`).
@@ -460,14 +492,39 @@ builder {"event":"progress","id":7,"fraction":0.4,"text":"..."}
 (`.longshot.lock`, held while the game runs). The file holds its holder's pid and when it was taken; a lock whose holder
 is dead (Linux) or older than 30 s (everywhere) is stale and taken by the next edit; waiting for it is 2 s, then `busy`.
 
-### The game started by itself
+### Only the builder starts the game
 
-`builds/<build>/longshot` (or `longshot.exe`) started directly, the builder (`Longshot.x86_64`, `Longshot.exe`) two
-folders up and no `LONGSHOT_BUILDER_CHANNEL` in its environment, hands over to the builder at its first line: `<builder>
-play -- <its arguments>` (Linux: `exec`; Windows: started, then the game exits), so the folder is checked and the
-default profile used. A game folder with no builder two folders up (a developer's, `dev.py`'s, the Test Farm's), a
-`--prepare-shaders` run, or a game the builder started, runs as it always did (`host/longshot_exit.h`,
-`tests/test_longshot_exit.py`). A game the builder started has its channel, which is what stops it handing over.
+The builder is Longshot: the program a player starts is the builder (`Longshot.exe`, `Longshot`), and the game
+process it builds is `builds/<build>/longshot-game` (`longshot-game.exe`), a name nobody takes for the
+game (`build_core::game_layout::program_name`). The game process runs only as the builder's child: started without the
+builder's channel (`LONGSHOT_BUILDER_CHANNEL`, below), it says "Start Longshot with Longshot.exe" (a message box on
+Windows; SDL's on Linux, stderr only with `HOS_HEADLESS`) and ends with 1, before anything of the game runs
+(`host/hos_main.c`'s `started_by_builder`, `tests/test_game_start.py`). `--version`, `--help` and `longshot mod` still
+answer. On Windows the builder works the sandbox's plan out itself before it starts the game ([sandbox](sandbox.md#windows)):
+no run of the game's program comes first.
+
+Every start of the game is the builder's, so every one has a channel:
+- `play`: the full channel, served by `build_driver::channel::serve`.
+- `longshot-builder game`: a play's channel, every op served (`longshot-builder`'s `play::open_channel`, with
+  `build_driver::channel::serve`) for the profile `LONGSHOT_PROFILE` names, which it needs, so a developer's run is
+  served as a player's is.
+- The build's shader preparation (`--prepare-shaders`): a channel that answers `hello` and nothing else
+  (`build_core::channel::hello_only`).
+
+The game's `hello` carries the stamp of the builder that built it (`host/version.c`'s `LONGSHOT_BUILD_STAMP`, from the
+record's `stamp.builder`: the build compiles it into `version.c` alone). `play`'s channel refuses another builder's game,
+and a game with no stamp, a build for no profile (`build_driver::channel::stamp_matches`: one stamp, never empty; `play`
+builds such a folder again with its own stamp first), and the game then
+exits as with no channel. `game` and `hello_only` take any stamp (`Config::any_stamp`): a developer's tools start
+packs and runtimes with whichever builder they have.
+- `longshot-builder game [--wait-for-debugger] <game process> [<its arguments>...]` is how tools and tests start a game
+  folder's program with arguments of their own (`dev.py`, the checks). Its status is the game's.
+  `--wait-for-debugger` gives the game `LONGSHOT_WAIT_FOR_DEBUGGER=1`: it waits at its first line until a debugger is
+  attached, and the builder prints its process id.
+
+The game ends with the builder: on Linux `PR_SET_PDEATHSIG` (`SIGKILL`) is set between fork and exec, on Windows it is
+in the builder's kill-on-close job (it no longer breaks away). The builder's end of the channel closing ends the game
+too (`builder_link.rs`'s reader: `hos_quit`), its saves already written.
 
 ## A builder from source
 
@@ -487,7 +544,7 @@ longshot-builder from-source --archive <file.tar.gz> [--commit <40 hex>] --out <
 | `--commit <40 hex>` | The commit, by its full hash: its archive is downloaded from `<--url>/archive/<commit>.tar.gz`. With `--archive`, the commit the archive must name |
 | `--url <base>` | The repository, as Forgejo's API names it (https only). Default `https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot` (the web page's own `/archive/` is not served for a commit) |
 | `--archive <file>` | The commit's archive (git archive's `.tar.gz`, the commit in its pax header), given instead |
-| `--out <folder>` | The version folder: its `Longshot.x86_64` (Linux) or `Longshot.exe` (Windows, a windowed program) and `source.json`; anything else in it (`builds/`, `profile/`, `cache/`) is kept |
+| `--out <folder>` | The version folder: its `Longshot` (Linux) or `Longshot.exe` (Windows, a windowed program) and `source.json`; anything else in it (`builds/`, `profile/`, `cache/`) is kept |
 | `--name <version>` | The version's name the program carries (`--version`, the game's version line, the fast check's stamp): 1 to 64 of `[A-Za-z0-9._-]`. Default `source-<commit's first 8>`; the launcher passes its own (`pr-<number>-<commit's first 8>`) |
 | `--jobs N`, `--output` | As for a build. The cache (`LONGSHOT_CACHE`) holds everything it keeps ([below](#what-it-keeps)) |
 
@@ -517,15 +574,15 @@ It goes as the release's builds do (MagicBeanAdmin/Release's `longshot.yml`,
    `scripts/renhdrum.py` builds it (kept by the hash of what it is made from); the third-party objects
    (`dev compile --third-party-objects`, by the running builder, from the source's tree and its tools, into an object
    store kept in the cache: a player's build takes each object by its key, so one the source's own compile would key
-   otherwise is compiled at that build). Sources with Rust game code also get a `liblongshot_rs.a` built with the
-   pinned toolchain and its source key. Build these commits with a version of `from-source` that can package the archive.
-   The pack writer (`sources::write`) combines these artifacts with the source's `TREE` and `LEFT_OUT` file selection,
-   `VERSION` and the tools. Each member is compressed quickly (zstd `-3`, else ruzstd's fastest).
+   otherwise is compiled at that build). The pack writer (`sources::write`) puts these with the source's `TREE` and
+   `LEFT_OUT` file selection, `VERSION` and the tools; each member is compressed quickly (zstd `-3`, else ruzstd's
+   fastest). Sources with Rust game code also get a `liblongshot_rs.a` for this system, built with the pinned
+   toolchain (`--profile game`), which the builder carries beside the pack.
 6. **The builder** (`builder`): `cargo build --profile dist -p longshot-builder --target <triple> --locked --offline`
    with the release's flags (no path of this PC in it; Linux: linked by the tools' clang against their sysroot, glibc 2.35, with lld; Windows: by their llvm-mingw, the C runtime linked in).
-   Then the pack is appended to it (`sources::attach`, as a release's; a source from before the pack was appended
+   Then the pack, the game's Rust built from the source in its tree, is appended to it (`sources::attach`, as a release's; a source from before the pack was appended
    embeds it as it compiles, `LONGSHOT_SOURCES`, and is taken as it is). Its `--version` must name the pack (`pack_failed` otherwise: a source whose pack format changed needs a newer
-   builder). Then `<out>/Longshot.x86_64` (`Longshot.exe`) through a `.new` file, and `source.json`.
+   builder). Then `<out>/Longshot` (`Longshot.exe`) through a `.new` file, and `source.json`.
 
 Cargo and every compiler run at a low priority (nice 10; Windows' below-normal class), with as many cargo jobs as the
 memory free holds at about 1 GB each (`--jobs` the most: [the memory gate](#the-compiler-memory-gate)). None of the
@@ -543,7 +600,7 @@ running builder's own library goes in (`renhdrum_not_built`, a warning), or none
 ```json
 {"v": 1, "commit": "<40 hex>", "version": "<name>", "signed": false, "from": "<the archive's URL, or archive>",
  "archive_sha256": "...", "rust": "1.99.1", "built_by": "longshot-builder <the running builder's version>",
- "program": "Longshot.x86_64", "program_sha256": "...", "made": <Unix seconds>}
+ "program": "Longshot", "program_sha256": "...", "made": <Unix seconds>}
 ```
 
 Run again for the same commit and name with the program still the bytes `source.json` names, it does nothing but its
@@ -619,6 +676,60 @@ Everything is cached by exactly what makes it ([the builder](builder.md#the-lift
   `host/version.c` and `gpu/vk/vk_version.cpp` carry the version line, so they compile again when the version or the
   sources' fingerprint changes.
 - **A link** is skipped when nothing it reads changed.
+- **The game's Rust** (`liblongshot_rs.a`, `longshot-rs/` over `game/crates/`) is never compiled in a player's build: a
+  release's `longshot-builder` carries the library for its own platform, built from the tree it carries, and links a
+  build of that tree with it (`builder/crates/build-compile/src/rust.rs`). A build of any other tree (a checkout, or
+  `--root`), or for another platform, takes it from the object store by its inputs' key, or builds it there once with
+  cargo ([the game's Rust in the store](#the-games-rust-in-the-store)): mise.toml's Rust, or `LONGSHOT_CARGO`'s. A
+  tree without `builder/` (a release's, named with `--root`) can't be built by cargo, and stops with `rust_missing`.
+
+### The game's Rust in the store
+
+A checkout's build gets `liblongshot_rs.a` from the object store (`builder/crates/build-compile/src/rust_store.rs`),
+the same one every work folder on the PC shares (`--store`, `LONGSHOT_STORE`; `dev.py` gives every checkout the
+development folder's `store/`):
+
+```
+<store>/compile/v1/rust/libs/<key>/liblongshot_rs.a   a built library by its key; .used its last use, key.txt what the key hashed
+<store>/compile/v1/rust/work/<tl>/src/                the one copy of the Rust's sources cargo builds
+<store>/compile/v1/rust/work/<tl>/target/             cargo's one target folder for it
+<store>/compile/v1/rust/work/<tl>.lock                held while a build copies into src/ and runs cargo
+```
+
+- **The key** hashes every file the library is built from: the crates longshot-rs needs (it and its path dependencies,
+  a test's too, read from their Cargo.toml: no cargo runs), the workspace's Cargo.toml (trimmed to those crates)
+  and Cargo.lock, what their build scripts and `include_*!` read (`game/`, `third_party/quickjs-ng`,
+  `third_party/fonts`, `third_party/oxc-runtime`, `docs/modding/template`, `assets/longshot.png`,
+  `tests/mod_vectors`, `scripts/shaders.py` and `scripts/helpers.py`, `gen/shaders/` and every file its `STAMP` names), the toolchain
+  (`rustc -vV`, `cargo -V`), the target, the C compilers cargo is given, and the variables that change a Rust build
+  (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_PROFILE_*`, `CARGO_TARGET_*` but `CARGO_TARGET_DIR`, `LONGSHOT_GLSLANG`,
+  `LONGSHOT_REQUIRE_SHADERS`). It names no folder: any checkout, any commit, whose Rust is the same links the stored
+  library, and no cargo runs (`the game's Rust: from the store, <key>` in the log).
+- **A miss** copies the inputs into `work/<tl>/src/` (`<tl>`: one for each toolchain and Cargo.lock), only the files
+  whose bytes changed (an unchanged file keeps its time), removes what an earlier copy put there that the tree no
+  longer has, and runs `cargo build --profile game -p longshot-rs` there under the lock, with
+  `--remap-path-prefix=<src>=/longshot`. Every checkout then looks the same to cargo: the ~190 crates from crates.io
+  and git compile once for the PC, and a change builds only its crate and those that depend on it. Builds of two
+  checkouts never share a stale build script's output, as one target folder shared between checkouts did. A second
+  build that waits on the lock finds the first's library when their keys are the same. A file of the inputs the list
+  misses is not in `src/`, so cargo's build fails; it never links a wrong library.
+- **Its size** is kept to 30 GB (`LONGSHOT_RUST_STORE_MB`): after each cargo build the least recently used libraries
+  and target folders go until it fits, never the ones just used nor a target folder another build holds. It is apart
+  from [the cache's budget](#the-caches-budget): one warm target folder would be most of that budget. A work
+  folder's old `rust-target/` (from before the store) is left as it is (a work folder may be shared, as a base's
+  `pack-work` is): delete it by hand when nothing uses it.
+- **A release** is as before: a player's build of the tree its program carries links the carried library, and the
+  release's own library is built by `scripts/longshot_builder.py game-rust` in a folder of its own.
+
+**CI publishing the store's entries (a design, not built).** The key is a pure function of the tree and the toolchain,
+so a CI job can fill the store ahead of developers: after a push to `main` or `mod-api`, a job of the pinned
+toolchain builds the library for each target (a `dev rust-key --target <triple>` command, still to write, would print
+the key without building) and uploads `libs/<key>/` to a store server (the Forgejo package registry as a generic
+package named by the key, or the release server's object bucket). A build's miss would then look up `<key>` there
+before running cargo, take the download when its SHA-256 matches the published one, and fall back to cargo on any
+failure. What decides whether it pays: the key must not depend on anything the PC adds (the C compilers' paths are
+in it today: a CI key would need the pinned toolchain's paths named relatively, or the C compilers' versions in their
+place), and a library is tens of MB a target a head, so the server keeps the last few heads only.
 - **The assets** are each cached by their inputs: one changed text archive remakes that language, one face's picture
   that face's prompts.
 - **The shader preparation** has real work only when the shader translator's stamp changed ([the
@@ -660,14 +771,17 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `RX_COLD_OPT=<level>` | The level of the units of the functions the guest profile saw never run (`O0`; `O1` builds them as the rest) |
 | `LONGSHOT_HOT_SPLIT=0` | The hot units' blocks the guest profile never saw run stay where LLVM puts them, as before the splitting. On by default (unset, `1` or any word but an off one), they move out of the hot code: the lift weights each branch of the hot units that ran but was never taken 0 (1 when it goes to a block that ran through another edge; else such a branch has no weights); the compile builds the hot units with LLVM's hot-cold splitting for those regions alone ([builder](builder.md#the-guest-profile)). `LONGSHOT_HOT_SPLIT_SKIP=<entries>` (hex, comma-separated) leaves functions out, as the functions the edits change always are: they get no new zero weights (their other weights are kept from a probability that would make a block that ran cold, as every function's in a hot unit). The compile's flags are a whole hot unit's, so LLVM can still move out such a function's region at a call of a cold helper (a float's slow path). Both are in the lift's key; a `longshot-builder dev compile` on its own refuses a lift made with the switch otherwise. At `0`, the IR, the compile's flags and every key are as without the splitting |
 | `RX_A64_RT_O2=0` | The lift's runtime (`gen/rt`) at the lifted units' level instead of `-O2` |
+| `RX_GAME_MODULE=1\|runtime-libc` | (Linux, development) The lifted game linked apart as `game.so` beside the executable, the guest libc's hooks inside it (`1`) or left in the runtime (`runtime-libc`): [the game module's link](builder.md#the-runtime) |
 | `LONGSHOT_FP_NAN_MID=0` | The hot units' float slow paths without their middle path ([the lift](#the-lift-switches), below); `LONGSHOT_FP_NAN_MID_SKIP=<entries>` leaves those functions out of it |
 | `RX_MARCH=<level>` | The game's CPU level. Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
 | `RX_RELEASE=1` | A release build: no console window, shaders prepared before the title. `build`, play's builds and `dev build` always are; `dev compile` only with it |
 | `LONGSHOT_THIRD_PARTY_OBJECTS=<dir>\|0` | The prebuilt third-party objects. Default: the tools' `third_party_objects/`; `0`: compile them. With `compile --third-party-objects` (the release's set) only a folder named here is read: the objects it holds by their keys are taken into the new set as they are (the release's: the last release's set, `longshot-packager release last-objects`) |
+| `LONGSHOT_CARGO=<file>` | The cargo that compiles the game's Rust when the builder carries none for the tree ([what builds again](#what-builds-again)). Default: the PATH's |
+| `LONGSHOT_RUST_STORE_MB=<MB>` | The size the store's game Rust (its libraries and shared cargo target folders) is kept to ([the game's Rust in the store](#the-games-rust-in-the-store)). Default: 30720 |
 | `LONGSHOT_TRACY=1`, `LONGSHOT_TRACY_FIBERS=1` | A Tracy build ([profiling](profiling.md#tracy)); the game's fibers told to Tracy |
 | `LONGSHOT_NGX_SDK=<dir>` (`dev`: `--ngx-sdk`) | NVIDIA's NGX SDK for `--upscaler dlss`, in place of the one the builder downloads; ignored by a build that did not ask for DLSS |
-| `LONGSHOT_SL_SDK=<dir>` | A developer's NVIDIA Streamline SDK (`scripts/fetch.py streamline`), for a Windows build with `--upscaler dlss`, in place of the headers in `third_party/streamline` ([the upscalers' runtimes](#the-upscalers-runtimes)): the renderer with DLSS Frame Generation through Streamline (`-DLONGSHOT_SL` for `vk_dlssg.cpp` and `vk_dlssg_layer.cpp` alone); its runtime goes beside `longshot.exe` by `scripts/fetch.py streamline --game`, not by the builder. Without `include/sl.h` there, or a build without DLSS: built without it ([upscalers](upscalers.md#dlss-fg-through-streamline)) |
+| `LONGSHOT_SL_SDK=<dir>` | A developer's NVIDIA Streamline SDK (`scripts/fetch.py streamline`), for a Windows build with `--upscaler dlss`, in place of the headers in `third_party/streamline` ([the upscalers' runtimes](#the-upscalers-runtimes)): the renderer with DLSS Frame Generation through Streamline (`-DLONGSHOT_SL` for `vk_dlssg.cpp` and `vk_dlssg_layer.cpp` alone); its runtime goes beside `longshot-game.exe` by `scripts/fetch.py streamline --game`, not by the builder. Without `include/sl.h` there, or a build without DLSS: built without it ([upscalers](upscalers.md#dlss-fg-through-streamline)) |
 | `LONGSHOT_VERSION=<name>` | The release's name. Default: a `VERSION` or `version.txt` file at the root, else `git describe` of the version tags |
 
 **The tools**
@@ -722,7 +836,7 @@ build. Nothing is downloaded without its vendor's license in `--accept-licenses`
 downloaded: they are under Streamline's MIT license and in the repository, `third_party/streamline` (the 2.14.16
 release's, its `PROVENANCE.md`), and every Windows build with `dlss` compiles DLSS Frame Generation through Streamline
 with them (a developer's `LONGSHOT_SL_SDK` in their place). None of Streamline's runtime is in the repository or comes
-with them: without it beside `longshot.exe` the game runs as a build without Streamline.
+with them: without it beside `longshot-game.exe` the game runs as a build without Streamline.
 
 Streamline's runtime is NVIDIA's, under NVIDIA's licenses (Streamline's, the NVIDIA RTX SDKs license for DLSS Frame
 Generation, Reflex's), and comes only to a Windows build with `dlss` of a profile that takes it: the profile's choice
@@ -731,7 +845,7 @@ Generation, Reflex's), and comes only to a Windows build with `dlss` of a profil
 NVIDIA's licenses for it). The build then downloads the 2.14.16 release's zip (276 MB, its SHA-256 checked), takes its
 runtime out (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`,
 `NvLowLatencyVk.dll`) and the three licenses, each checked against its SHA-256, into `<cache>/runtimes/`, deletes the
-zip, and puts them beside `longshot.exe`, the licenses as `LICENSE-NVIDIA-STREAMLINE.txt`, `LICENSE-NVIDIA-DLSS-FG.txt`
+zip, and puts them beside `longshot-game.exe`, the licenses as `LICENSE-NVIDIA-STREAMLINE.txt`, `LICENSE-NVIDIA-DLSS-FG.txt`
 and `LICENSE-NVIDIA-REFLEX.txt`. The record says what came of it (`longshot_build.json`'s `streamline`, absent when not
 asked): `placed`; `kept` (a file of it there is not the builder's, another release's: all of it is left as it is and
 nothing is downloaded); `skipped`. A build not asked for it downloads none of it and takes out what an earlier build of
@@ -753,7 +867,7 @@ launcher's id or a folder.
 
 | `--upscaler` | Vendor | What the game folder gets |
 |---|---|---|
-| `dlss` | NVIDIA, DLSS v310.9.16 | DLSS built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides the downloaded one, and then nothing of NVIDIA's DLSS SDK is downloaded); on Windows, DLSS Frame Generation through Streamline compiled from `third_party/streamline` (above), and for a profile that takes Streamline, its runtime and NVIDIA's licenses beside `longshot.exe`; DLSS's and DLSS Frame Generation's runtimes in `ngx/` |
+| `dlss` | NVIDIA, DLSS v310.9.16 | DLSS built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides the downloaded one, and then nothing of NVIDIA's DLSS SDK is downloaded); on Windows, DLSS Frame Generation through Streamline compiled from `third_party/streamline` (above), and for a profile that takes Streamline, its runtime and NVIDIA's licenses beside `longshot-game.exe`; DLSS's and DLSS Frame Generation's runtimes in `ngx/` |
 | `fsr4` | AMD, FSR SDK v2.4.0 | FSR 4 built in from AMD's MIT headers; on Windows, AMD's Vulkan DLLs and licence beside the game. On Linux nothing is downloaded: the player's own Vulkan FSR 4 library is loaded |
 | `xess` | Intel, XeSS 2.0.2.68 | Windows only: `libxess.dll` and Intel's licence and notices beside the game (XeSS is in every Windows build) |
 
@@ -796,6 +910,7 @@ either choice, including `0` to disable the store.
 ```
 <cache>/work/<game folder's name>-<hash>/    exefs/, image/, gen/, build/, finish/, prepare/, build_times.json, build.log, longshot-builder.lock
 <cache>/store/compile/v1/                    the object store
+<cache>/store/compile/v1/rust/               the game's Rust: its libraries and its shared cargo build
 <cache>/store/lifts/<key>/                   whole lifts
 <cache>/runtimes/                            the upscalers' downloaded runtimes, by SHA-256
 <cache>/shaders/<translator stamp>/<driver>/ the shader and pipeline caches of a game folder built for a profile
@@ -989,7 +1104,9 @@ part; `dev.py paths <part>` prints one, for scripts.
 | `bases/` | Shared bases, one per commit of main (`dev.py base`) | |
 | `tools-store/` | `tools.lock`'s build tools, one folder per `tools.lock`, shared by every checkout (`dev.py` names them with `LONGSHOT_OWN_TOOLS=1`; `dev.py packs run --tree <other>` takes that tree's `tools.lock`) | |
 | `store/` | The builder's stores, which every base and pack shares (`compile/`, `lifts/`): `dev.py` passes `--root <tree> --store <this folder>` | `LONGSHOT_STORE` |
-| `cargo/` | The cargo target folder `longshot-builder` is compiled in, for every checkout | |
+| `cargo/` | The cargo target folders `longshot-builder` is compiled in, one per checkout (`<checkout>-<hash>`: a shared one gives stale greens) | |
+| `sccache/` | The compiler cache every checkout's cargo shares, when `sccache` is installed (`dev.py` sets `RUSTC_WRAPPER`; `LONGSHOT_SCCACHE=0` turns it off) | `SCCACHE_DIR` |
+| `stores/shaders/` | The shared shader cache for development game folders: `<translator stamp>/<driver and GPU key>/`, read-only, seeding bases and runtimes | `LONGSHOT_SHADER_STORE_DEV` |
 | `queue/` | The job queue's `history.jsonl`, jobs' `tmp/`, `nvcache/` | `LONGSHOT_QUEUE_STATE` |
 | `config/` | `dev_build.json`, `job_queue.json` | |
 | `builder-cache/` | `longshot-builder`'s per-user cache for every dev build (runtimes, sources, tools): `dev.py` sets it, so a dev build never fills the player's `~/.cache/longshot-builder` | `LONGSHOT_CACHE` |

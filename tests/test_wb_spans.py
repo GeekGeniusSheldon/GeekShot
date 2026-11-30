@@ -1,7 +1,7 @@
 """A CPU read of GPU results waits for the write-backs over its own bytes, not for every one over its 4 KB pages
 (gpu/vk/vk_memory.cpp wb_pages_note / memory_writeback_value, RX_VK_WB_SPANS).
 
-OoT's culling tables are double-buffered: two slots back to back whose seam is one page. The GPU's write of one slot noted
+The game's culling tables are double-buffered: two slots back to back whose seam is one page. The GPU's write of one slot noted
 that page, and the CPU's read of the other slot waited for it. Compiles the production pieces (the same cut as
 test_invalidate_quick.py) with a small harness and checks:
   seam       a read of slot A does not wait for the part that wrote slot B on their shared page; a read of B does
@@ -62,7 +62,7 @@ Waits read(uint64_t guest, uint64_t size) {
 }
 void note(uint64_t lo, uint64_t hi, uint64_t value, uint64_t part) { wb_pages_note(lo, hi, value, part); }
 
-// (two slots back to back, as OoT's: 0x9b040 bytes each from page 16)
+// (two slots back to back, as the game's: 0x9b040 bytes each from page 16)
 constexpr uint64_t kA = 16ull << kPageShift, kSize = 0x9b040, kB = kA + kSize;
 
 int seam() {

@@ -1,5 +1,5 @@
 //! The third-party code's objects, compiled by the release (`third_party_objects` in the builder's tools), so a
-//! player's first build does not compile them: Eden's shader recompiler and sirit, Dear ImGui, zbic's zstd, ReShade's
+//! player's first build does not compile them: Eden's shader recompiler and sirit, zbic's zstd, ReShade's
 //! FX compiler bar its adapted preprocessor (the renderer), libopus and zstd's decoder (the runtime). Nothing in it is
 //! the renderer's own code, the runtime's, or made from the game.
 //!

@@ -24,7 +24,8 @@ def main():
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
     main_c = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
-    fn = block(main_c, "static int env_line_allowed(") + "\n" + block(main_c, "static void load_longshot_env(void) {")
+    fn = (block(main_c, "static int env_sandbox_own(") + "\n" + block(main_c, "static int env_line_allowed(") + "\n" +
+          block(main_c, "static void load_longshot_env(void) {"))
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -38,10 +39,11 @@ def main():
             "SDL_AUDIODRIVER=pulseaudio\nHOS_T_UP=..\nHOS_SAMPLE_FILE=longshot_vk.dll\nRX_VK_FRAME_LOG=x.txt\n"
             "RX_VK_DUMP_DIR=dumps\nHOS_PRESENT_TRACE=t.txt\nRX_VK_DLSS_DIR=\\\\server\\share\n"
             "HOS_AUDIO_DUMP=image.bin\nLONGSHOT_PROFILE=p\nLONGSHOT_SHADER_CACHE=c\nRX_VK_HANG_DUMP=longshot_options.ini\nRX_VK_SHOTS=user\n"
-            "HOS_INPUT_SCRIPT=1:A,2:A\nRX_VK_MENU_SCRIPT=1:INS\nHOS_CONTROL_PEER_SID=S-1-5-21-1-2-3-1001\n"
+            "HOS_INPUT_SCRIPT=1:A,2:A\nRX_VK_MENU_SCRIPT=1:INS\nHOS_CONTROL_PEER_SID=S-1-5-21-1-2-3-1001\nHOS_CONTROL=1\n"
             "HOS_T_NOTE=0  # mute\nHOS_T_TAB=off\t# a tab before it\nHOS_T_HASH=a#b\nHOS_T_ONLY= # nothing but a note\n", encoding="utf-8")
         (tmp / "test_env.txt").write_text("# a test run's own switches\nHOS_T_OTHER=1\nHOS_T_SHARED=other\n"
-                                          "VK_T_LAYER=/y\n", encoding="utf-8")
+                                          "VK_T_LAYER=/y\nHOS_SANDBOX=0\nLONGSHOT_PADS_FD=9\nLONGSHOT_SANDBOX_USER=/x\n",
+                                          encoding="utf-8")
         (tmp / "precedence.txt").write_text("HOS_T_LAUNCH=file\nHOS_T_TWICE=first\nHOS_T_FRESH=1\nHOS_T_TWICE=second\n",
                                             encoding="utf-8")
         (game / "config").mkdir()
@@ -49,7 +51,7 @@ def main():
         profile = tmp / "profile"
         profile.mkdir()
         (profile / "longshot_env.txt").write_text("HOS_T_SHARED=profile\n", encoding="utf-8")
-        exe = str(game / "longshot").replace("\\", "\\\\")
+        exe = str(game / "longshot-game").replace("\\", "\\\\")
         fixture = r'''#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +66,7 @@ static int unsetenv(const char *name) { return setenv(name, "", 1); }
 #endif
 #include <errno.h>
 #include "longshot_profile.h"
+#include "env_own.h"
 #define SEP '/'
 #define MAX_PATH 260
 #define HOS_PATH_CAP MAX_PATH
@@ -93,7 +96,8 @@ int main(int argc, char **argv) {
     CHECK(is("LONGSHOT_PROFILE", NULL) && is("LONGSHOT_SHADER_CACHE", NULL));
     CHECK(is("HOS_INPUT_SCRIPT", NULL) && is("RX_VK_MENU_SCRIPT", NULL));
     CHECK(is("HOS_CONTROL_PEER_SID", NULL));       /* (another account into the control pipe: never from a shared file) */
-    CHECK(is("RX_VK_SKIP_CODE", "2c56,ab") && is("RX_VK_DLSS_DIR", "/opt/ngx"));
+    CHECK(is("HOS_CONTROL", NULL));                /* (the builder sets it in the environment when it listens) */
+    CHECK(is("RX_VK_SKIP_CODE", "2c56,ab") && is("RX_VK_DLSS_DIR", NULL));
     CHECK(is("SDL_VULKAN_LIBRARY", NULL) && is("SDL_VIDEO_EGL_DRIVER", NULL) && is("HOS_T_UP", NULL));
     CHECK(is("SDL_AUDIODRIVER", "pulseaudio") && is("HOS_SAMPLE_FILE", NULL) && is("RX_VK_FRAME_LOG", NULL));
     CHECK(is("RX_VK_DUMP_DIR", NULL) && is("HOS_PRESENT_TRACE", NULL));
@@ -112,8 +116,11 @@ int main(int argc, char **argv) {
 
     clear();
     setenv("HOS_ENV_FILE", argv[1], 1);            /* a test run's own file, and only that one */
+    unsetenv("HOS_SANDBOX"), unsetenv("LONGSHOT_PADS_FD"), unsetenv("LONGSHOT_SANDBOX_USER");
     load_longshot_env();
     CHECK(is("HOS_T_OTHER", "1") && is("HOS_T_SHARED", "other") && is("HOS_T_BESIDE", NULL) && is("VK_T_LAYER", "/y"));
+    /* (but never the sandbox's own switches: the real environment only, docs/dev/reference/sandbox.md) */
+    CHECK(is("HOS_SANDBOX", NULL) && is("LONGSHOT_PADS_FD", NULL) && is("LONGSHOT_SANDBOX_USER", NULL));
 
     clear();
     setenv("HOS_ENV_FILE", argv[2], 1);            /* a file that is not there: nothing, not the player's switches */
@@ -152,7 +159,7 @@ int main(int argc, char **argv) {
     clear();
     load_longshot_env();
     CHECK(is("HOS_T_SHARED", "profile"));
-    printf("PASS: HOS_ENV_FILE replaces longshot_env.txt; unset or empty reads it as before; the player's file sets only the game's switches, never HOS_CONTROL_PEER_SID, and a note after a value is not part of it; the environment goes over the file\n");
+    printf("PASS: HOS_ENV_FILE replaces longshot_env.txt; unset or empty reads it as before; the player's file sets only the game's switches, never HOS_CONTROL or HOS_CONTROL_PEER_SID, and a note after a value is not part of it; the environment goes over the file\n");
     return 0;
 }
 '''

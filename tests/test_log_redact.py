@@ -271,7 +271,10 @@ def source_checks():
     fatal = threads[threads.index("void hos_fatal("):threads.index("void a64_on_trap(")]
     assert fatal.index("hos_log_redact(clean, sizeof clean, buf);") < fatal.index('"[hos %s] FATAL: %s"')
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
-    assert main.index("MOVEFILE_REPLACE_EXISTING);") < main.index("hos_log_redact_file(to, NULL);") < main.index('freopen(path, "w", stderr)')
+    # (the run before's log, turned over by the builder (build_core::game_log::open), loses the player's name there)
+    play = (ROOT / "builder/crates/longshot-builder/src/play.rs").read_text(encoding="utf-8")
+    assert "build_core::game_log::open(&log_dir, &tails, &|s| s.lines().map(|l| who.redact(l)" in play
+    assert 'freopen(path, "w", stderr)' not in main
     # (the crash window is the builder's now: a Rust port of the rule, byte for byte; checked when the crate is in the tree)
     port = ROOT / "builder/crates/crash/src/redact.rs"
     if port.is_file():

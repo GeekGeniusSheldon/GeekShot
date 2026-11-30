@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering ends a program at its closing self-branch after an unconditional jump back.
 
-One of OoT's compute programs is a loop that leaves only by predicated EXITs (@P0 EXIT): it ends with the loop's
+One of the game's compute programs is a loop that leaves only by predicated EXITs (@P0 EXIT): it ends with the loop's
 unconditional BRA back and NVIDIA's closing BRA to itself, and has no unconditional EXIT, so it was refused as "native
 program has no unconditional EXIT". The self-branch was taken as the end only after a jump table. Now also when the
 instruction before it is an unconditional BRA or EXIT, which nothing falls through from; a self-branch that can be

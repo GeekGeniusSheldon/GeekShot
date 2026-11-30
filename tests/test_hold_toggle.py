@@ -1,4 +1,7 @@
-"""Press edges latch once; menu/focus/pause reset requires release before rearming."""
+"""Press edges latch once; menu/focus/pause reset requires release before rearming.
+
+The pause menu's focus hook that drops the latch where the menus have no mouse (Linux) is the game side's
+(game/crates/game-core's menus.rs focus): read from its source here."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -12,20 +15,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc")
     args = parser.parse_args()
-    menu = (ROOT / "game/oot_menu.c").read_text(encoding="utf-8")
-    linux_menu = menu[menu.rindex("#else") + len("#else"):menu.rindex("#endif")]
+    menus = (ROOT / "game/crates/game-core/src/menus.rs").read_text(encoding="utf-8")
+    focus = menus[menus.index("pub fn focus(screen: u64, pane: u64, lr: u64) {"):]
+    focus = focus[:focus.index("\n}\n")]
+    without_mouse = focus[focus.index("if !MOUSE_MENUS {"):focus.index("return;")]
+    if "host_sys::input::clear_toggles();" not in without_mouse:
+        raise SystemExit("FAIL: the pause menu's focus does not drop the latch where its menus have no mouse")
     code = r'''
 #include "host/hold_toggle.h"
 #include <assert.h>
 #include <stdio.h>
-typedef struct { int unused; } Ctx;
-static int clears;
-void hos_input_clear_toggles(void) { clears++; }
-static void sprint_menu_tick(uint64_t screen) { (void)screen; }   /* (oot_menu.c's, above its #if: it reads guest memory) */
-// LINUX_MENU
 int main(void) {
-    hos_oot_menu_focus(0, 0, 0, 0);
-    assert(clears == 1); /* the real Linux pause focus hook drops the latch */
     HoldToggle s = {0};
     const uint64_t r = 1 << 7, zl = 1 << 8;
     assert(hold_toggle_apply(&s, r, r, 0) == r);
@@ -43,7 +43,6 @@ int main(void) {
     assert(hold_toggle_apply(&s, 0, 0, 0) == 0);
     puts("toggle: press=down repeat=down release=down press=up; reset=up held-after-reset=up");
 }'''
-    code = code.replace("// LINUX_MENU", linux_menu)
     with tempfile.TemporaryDirectory(prefix="hold-toggle-") as tmp:
         source, exe = Path(tmp) / "toggle.c", Path(tmp) / "toggle.exe"
         source.write_text(code, encoding="utf-8")

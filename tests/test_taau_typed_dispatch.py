@@ -47,7 +47,7 @@ unsigned shader_creates=0,images=0,retired=0,dispatches=0,disturbed=0;
 uint32_t push_bits=0;
 VkFormat history_format=VK_FORMAT_UNDEFINED;
 VkPipeline bound=nullptr;
-bool scene_tonemap_on(){return tone;}
+bool scene_rgba16f(){return tone;}
 bool env_on(const char* name){return !strcmp(name,"RX_VK_TAAU_CLAMP");}
 uint64_t texture_frame_no(){return frame;}
 struct IntelDriverGate {};

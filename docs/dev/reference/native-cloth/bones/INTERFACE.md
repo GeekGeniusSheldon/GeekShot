@@ -46,7 +46,7 @@ omitted.
 
 **It never declines** and never stops part way. Every run that reaches the kernel is done whole, whatever the values
 (NaNs, infinities, subnormals, huge or tiny numbers, garbage in lane 3, degenerate triangles, other constants). The hook
-(Longshot's `game/oot_cloth.c`, and the check's own shim) declines before calling the kernel when:
+(Longshot's `game/crates/cloth/src`, and the check's own shim) declines before calling the kernel when:
 - the routine leaves before the loop (its own way out), or the bone count is below one (then the hook gives the loop's
   end state itself; the kernel is not called);
 - the float mode is other than round to nearest with no special mode but flush-to-zero, or the inexact flag IXC is

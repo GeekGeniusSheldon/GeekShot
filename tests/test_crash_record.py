@@ -60,11 +60,11 @@ def source_contract():
         wrapper = block(threads, marker)
         assert "hos_vlog(" in wrapper and "hos_crash_record_fatal(" not in wrapper
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
-    prepare = main.index("hos_crash_record_recover_previous();")
-    rotate = main.index("MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING);")
-    assert main.index('memcpy(path + n, "longshot_log.txt", 17);') < prepare < rotate < main.index('freopen(path, "w", stderr)')
-    assert main.index('freopen(path, "w", stderr)') < main.index('hos_crash_record_prepare(redirected ? path : NULL);')
-    assert "else hos_crash_record_prepare(NULL);" in main
+    # (every start prepares the record with the log the builder made for the game (build_core::game_log), else none: the
+    # game opens no log of its own)
+    prepare = main.index('const char *given = getenv("LONGSHOT_LOG_PATH");')
+    assert main.index("hos_crash_record_prepare(given && *given ? given : NULL);", prepare) - prepare < 120
+    assert 'freopen(path, "w", stderr)' not in main and "longshot_log.txt\", 17" not in main
     assert "hos_crash_record_start(path, hos_version(), log_path);" in block(glue, "static void crash_record_prepare(")
     banner = main[main.index('    hos_log("longshot %s", LONGSHOT_VERSION);'):main.index("    removed_switch_notes();")]
     assert re.findall(r'hos_log\("([^"]+)"', banner)[:2] == ["longshot %s", "run_id: %s"]
@@ -89,15 +89,19 @@ def source_contract():
     expected = {
         "control.c": ["ExitProcess(0);"],
         "display.c": ["ExitProcess(1);", "ExitProcess(1);"],  # a window that failed to start; the renderer did not start (#2102)
-        # handed over to the builder, and the game thread's end
-        "hos_main.c": ["ExitProcess(0);", "ExitProcess(result);"],
-        "hos_relaunch.c": ["ExitProcess(0);"],
+        # the game thread's end (the builder starts the confined game itself: no first process hands over)
+        "hos_main.c": ["ExitProcess(result);"],
+        # the game's own quit (hos_quit: the test mode's end), from its thread or from here, and the window closed (a
+        # restart through the builder too: game_restart_via_builder, then a normal exit)
+        "hos_relaunch.c": ["ExitProcess((UINT)quit_code);", "ExitProcess((UINT)code);", "ExitProcess(0);"],
         "hos_svc.c": ["ExitProcess(0);"],
         "hos_thread.c": ["ExitProcess(3);"],  # fatal: record, not a clean end
-        "posix/display_sdl.c": ["ExitProcess(1);", "ExitProcess(1);"],  # the renderer did not start (#2102); no window
+        "posix/display_sdl.c": ["ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);"],  # the renderer did not start (#2102); no window
         "windows_stop.c": ["TerminateProcess(GetCurrentProcess(), 0);",
                            "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);"],
         "posix/win32_posix.c": ["_exit((int)code);", "ExitProcess(code);"],  # platform implementations
+        # the confined game that cannot read what it needs ends before the log: SBXW_NEED_EXIT
+        "sandbox_windows.c": ["TerminateProcess(GetCurrentProcess(), SBXW_NEED_EXIT);"],
     }
     observed = {}
     for path in list((ROOT / "host").rglob("*.c")) + list((ROOT / "game").rglob("*.c")):   # (game/: none expected)
@@ -111,7 +115,10 @@ def source_contract():
                 continue
             calls.append(match.group())
             exempt = rel == "hos_thread.c" or rel == "posix/win32_posix.c" or (
-                rel == "windows_stop.c" and match.group() == "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);")
+                rel == "windows_stop.c" and match.group() == "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);") or (
+                match.group() in ("TerminateProcess(GetCurrentProcess(), SBXW_PROBE_EXIT);",
+                                  "TerminateProcess(GetCurrentProcess(), SBXW_NEED_EXIT);")) or (
+                match.group().startswith("TerminateProcess(") and not match.group().startswith("TerminateProcess(GetCurrentProcess(),"))
             if not exempt:
                 clean = "hos_close_finish();" if rel in ("control.c", "hos_relaunch.c", "windows_stop.c") else "hos_crash_clean_end();"
                 assert clean in text[max(0, match.start() - 180):match.start()], rel
@@ -216,25 +223,35 @@ def main():
             return result
 
         for mode in ("clean", "return", "control", "restart", "windowless-finish", "game-return", "denied", "device-mention"):
-            folder = temp / mode; folder.mkdir()
+            folder = temp / mode
+            folder.mkdir()
             run(folder, mode)
             assert not records(folder) and not records(folder, "unclean")
             assert not list((folder / "bug-reports/running").glob("*.running"))
-        print("PASS: clean return, explicit clean, control quit, restart, game return, denied storage")
+        folder = temp / "restart-build"
+        folder.mkdir()   # (a restart through the builder's channel: exit 0, no record)
+        run(folder, "restart-build")
+        assert not records(folder) and not records(folder, "unclean")
+        assert not list((folder / "bug-reports/running").glob("*.running"))
+        print("PASS: clean return, explicit clean, control quit, restart, a restart for the builder, game return, denied storage")
         if os.name != "nt":
-            folder = temp / "signal-metadata"; folder.mkdir()
+            folder = temp / "signal-metadata"
+            folder.mkdir()
             run(folder, "signal-metadata")
             assert not records(folder) and not records(folder, "unclean")
             print("PASS: sent signals re-raised; real faults return to preserve original core siginfo")
-            folder = temp / "module-offsets"; folder.mkdir()
+            folder = temp / "module-offsets"
+            folder.mkdir()
             run(folder, "module-offsets")
             print("PASS: module offsets equal dladdr load-base offsets; gapped segments, same basenames and repeated mappings covered")
 
         device_modes = ("device-lost", "device-early", "device-lost-tagged", "device-early-tagged")
         for mode in ("fake", "partial", "privacy", "namespace", "bounds", "fatal", *device_modes, "crash", "signal", "abort", "heap"):
-            folder = temp / mode; folder.mkdir()
+            folder = temp / mode
+            folder.mkdir()
             result = run(folder, mode, 3 if mode == "fatal" or mode in device_modes else None if mode in ("crash", "signal", "abort", "heap") else 0)
-            paths = records(folder); assert len(paths) == 1, (mode, paths)
+            paths = records(folder)
+            assert len(paths) == 1, (mode, paths)
             text, values = checked_record(paths[0])
             assert "[hos host] run_id: " + values["run_id"] + "\n" in result.stderr
             assert values["dump"] == "off"
@@ -265,20 +282,24 @@ def main():
             assert not records(folder, "unclean") and records(folder) == paths
         print("PASS: allocation-poisoned writer, bounds, short writes/EINTR, privacy, fatal/device-lost and real fatal children")
 
-        folder = temp / "disk-full"; folder.mkdir()
+        folder = temp / "disk-full"
+        folder.mkdir()
         run(folder, "disk-full")
         assert not records(folder)
         run(folder, "clean")
         assert len(records(folder, "unclean")) == 1
         for mode in ("staged", "published-marker"):
-            folder = temp / mode; folder.mkdir()
+            folder = temp / mode
+            folder.mkdir()
             run(folder, mode, 3)
             run(folder, "clean")
             assert len(records(folder)) == 1 and not records(folder, "unclean")
         print("PASS: failed writes retain a marker; durable staged/published crashes never become unclean ends")
 
-        folder = temp / "collision"; folder.mkdir()
-        pending = folder / "bug-reports/pending"; pending.mkdir(parents=True)
+        folder = temp / "collision"
+        folder.mkdir()
+        pending = folder / "bug-reports/pending"
+        pending.mkdir(parents=True)
         reserved = [pending / "crash-19700101T000000Z.txt"]
         reserved[0].write_text("preserved\n", encoding="utf-8")
         run(folder, "collision")
@@ -287,8 +308,10 @@ def main():
         assert all(p.read_text(encoding="utf-8") == "preserved\n" for p in reserved)
         print("PASS: same-second publication cannot overwrite another record")
 
-        folder = temp / "retention"; folder.mkdir()
-        pending = folder / "bug-reports/pending"; pending.mkdir(parents=True)
+        folder = temp / "retention"
+        folder.mkdir()
+        pending = folder / "bug-reports/pending"
+        pending.mkdir(parents=True)
         owned = []
         for index in range(40):
             kind = "crash" if index % 2 else "unclean"
@@ -298,7 +321,8 @@ def main():
         for path in reversed(owned):  # mtime/creation order is the opposite of the required UTC order
             kind, stamp = path.stem.split("-", 1)
             path.write_text("Longshot " + kind + " record 1\nwhen: " + stamp + "\n", encoding="utf-8")
-        target = temp / "untouched-target.txt"; target.write_text("outside pending\n", encoding="utf-8")
+        target = temp / "untouched-target.txt"
+        target.write_text("outside pending\n", encoding="utf-8")
         link = pending / "crash-20990101T000000Z.txt"
         prune_mode = "clean"
         try:
@@ -309,19 +333,24 @@ def main():
             link.write_text("authored reparse-point stand-in\n", encoding="utf-8")
             prune_mode = "prune-reparse"
             print("Windows symlink creation unavailable: actual reparse-attribute branch exercised with an authored stand-in")
-        directory = pending / "unclean-20990101T000001Z.txt"; directory.mkdir()
+        directory = pending / "unclean-20990101T000001Z.txt"
+        directory.mkdir()
         lookalikes = [pending / "stall-20000101T000000Z.txt", pending / "crash-20000101T000000Z.txt.bak",
                       pending / "unclean-20000101T000000Z-12--3.txt"]
-        local_dump = folder / "bug-reports/local-only/authored.dmp"; local_dump.parent.mkdir()
-        completed = folder / "bug-reports/completed/report.txt"; completed.parent.mkdir()
+        local_dump = folder / "bug-reports/local-only/authored.dmp"
+        local_dump.parent.mkdir()
+        completed = folder / "bug-reports/completed/report.txt"
+        completed.parent.mkdir()
         for path in [*lookalikes, local_dump, completed]:
             path.write_text("untouched\n", encoding="utf-8")
         run(folder, prune_mode)
         assert [p for p in owned if p.exists()] == owned[-15:]
         assert link.exists() and directory.is_dir() and target.read_text(encoding="utf-8") == "outside pending\n"
         assert all(p.read_text(encoding="utf-8") == "untouched\n" for p in [*lookalikes, local_dump, completed])
-        folder = temp / "prune-denied"; folder.mkdir()
-        pending = folder / "bug-reports/pending"; pending.mkdir(parents=True)
+        folder = temp / "prune-denied"
+        folder.mkdir()
+        pending = folder / "bug-reports/pending"
+        pending.mkdir(parents=True)
         for index in range(16):
             (pending / ("crash-20000101T0000%02dZ.txt" % index)).write_text("retained\n", encoding="utf-8")
         denied = run(folder, "prune-denied")
@@ -329,7 +358,8 @@ def main():
         assert denied.stderr.count("crash records: some old pending records could not be removed") == 1
         print("PASS: newest15 of 40 retained; symlink/directory/stall/near-miss/local-only/completed files untouched; one deletion warning")
 
-        folder = temp / "two-live"; folder.mkdir()
+        folder = temp / "two-live"
+        folder.mkdir()
         children = []
         try:
             for _ in range(2):
@@ -339,9 +369,11 @@ def main():
                 assert child.stdout.readline().strip() == "ready"
             run(folder, "clean")
             assert not records(folder, "unclean")
-            children[0].kill(); children[0].wait(timeout=10)
+            children[0].kill()
+            children[0].wait(timeout=10)
             run(folder, "clean")
-            paths = records(folder, "unclean"); assert len(paths) == 1
+            paths = records(folder, "unclean")
+            assert len(paths) == 1
             _, values = checked_record(paths[0], "unclean")
             assert values["reason"] == "ended without a clean exit" and values["crash_handler"] == "not observed"
             assert values["pid"] == str(children[0].pid)
@@ -351,8 +383,10 @@ def main():
         finally:
             for child in children:
                 if child.poll() is None:
-                    child.kill(); child.wait(timeout=10)
-        folder = temp / "stale-live"; folder.mkdir()
+                    child.kill()
+                    child.wait(timeout=10)
+        folder = temp / "stale-live"
+        folder.mkdir()
         child = subprocess.Popen([str(exe), str(folder), "stale-live"], env=env, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
@@ -362,27 +396,32 @@ def main():
             child.communicate("\n", timeout=10)
         finally:
             if child.poll() is None:
-                child.kill(); child.wait(timeout=10)
+                child.kill()
+                child.wait(timeout=10)
         print("PASS: two live owners, real forced kill recovery, and stale marker with a live reused PID")
 
         if os.name != "nt":
             for signo in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-                folder = temp / ("outside-" + str(signo)); folder.mkdir()
+                folder = temp / ("outside-" + str(signo))
+                folder.mkdir()
                 child = subprocess.Popen([str(exe), str(folder), "hold"], env=env, stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 try:
                     assert child.stdout.readline().strip() == "ready"
-                    child.send_signal(signo); assert child.wait(timeout=10) == -signo
+                    child.send_signal(signo)
+                    assert child.wait(timeout=10) == -signo
                 finally:
                     if child.poll() is None:
-                        child.kill(); child.wait(timeout=10)
+                        child.kill()
+                        child.wait(timeout=10)
                 run(folder, "clean")
                 _, values = checked_record(records(folder, "unclean")[0], "unclean")
                 assert values["termination_note"] == "ended from outside or lost power, not necessarily a crash"
                 assert not records(folder)
             print("PASS: SIGTERM/SIGINT/SIGHUP remain explicitly unclean observations, not crashes")
 
-        folder = temp / "old-log"; folder.mkdir()
+        folder = temp / "old-log"
+        folder.mkdir()
         old_log = folder / "previous.log"
         with old_log.open("w+", encoding="utf-8") as log:
             child = subprocess.Popen([str(exe), str(folder), "hold"], env=env, stdin=subprocess.PIPE,
@@ -394,10 +433,12 @@ def main():
                 log.seek(0, 2)
                 log.write("[hos host] FATAL: private-user /home/private-user token\n")
                 log.flush()
-                child.kill(); child.wait(timeout=10)
+                child.kill()
+                child.wait(timeout=10)
             finally:
                 if child.poll() is None:
-                    child.kill(); child.wait(timeout=10)
+                    child.kill()
+                    child.wait(timeout=10)
         fresh = run(folder, "clean")
         text, values = checked_record(records(folder, "unclean")[0], "unclean")
         assert values["run_id"] == old_id and old_id not in fresh.stderr
@@ -407,17 +448,20 @@ def main():
         print("PASS: unclean record keeps previous run id and bounded log facts, never private log text")
 
         for relative in ("logs/longshot_log.txt", "longshot_log.txt"):
-            folder = temp / ("selected-" + relative.split("/")[0]); folder.mkdir()
+            folder = temp / ("selected-" + relative.split("/")[0])
+            folder.mkdir()
             selected = folder / relative
             selected.parent.mkdir(exist_ok=True)
             child = subprocess.Popen([str(exe), str(folder), "hold", str(selected)], env=env, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
                 assert child.stdout.readline().strip() == "ready"
-                child.kill(); _, previous = child.communicate(timeout=10)
+                child.kill()
+                _, previous = child.communicate(timeout=10)
             finally:
                 if child.poll() is None:
-                    child.kill(); child.wait(timeout=10)
+                    child.kill()
+                    child.wait(timeout=10)
             old_id = re.search(r"run_id: ([0-9a-f]{32})", previous).group(1)
             selected.write_text("[hos host] run_id: " + old_id + "\n[hos host] FATAL: private-user token\n", encoding="utf-8")
             fresh = run(folder, "clean")
@@ -431,7 +475,8 @@ def main():
         # (the launcher's shortcut: longshot-builder play hands the game a file of the launcher's as stderr, and the game
         # writes its own log over it, as it always does: the record names the log the game chose, not the file it was given,
         # which the game now only gets a copy of the lines in)
-        folder = temp / "own-log-over-file"; folder.mkdir()
+        folder = temp / "own-log-over-file"
+        folder.mkdir()
         selected = folder / "logs/longshot_log.txt"
         selected.parent.mkdir()
         given = folder / "launcher-output.tmp"
@@ -440,10 +485,12 @@ def main():
                                      stdout=subprocess.PIPE, stderr=output, text=True)
             try:
                 assert child.stdout.readline().strip() == "ready"
-                child.kill(); child.wait(timeout=10)
+                child.kill()
+                child.wait(timeout=10)
             finally:
                 if child.poll() is None:
-                    child.kill(); child.wait(timeout=10)
+                    child.kill()
+                    child.wait(timeout=10)
         old_id = re.search(r"run_id: ([0-9a-f]{32})", given.read_text(encoding="utf-8")).group(1)
         selected.write_text("[hos host] run_id: " + old_id + "\n[hos host] FATAL: private-user token\n", encoding="utf-8")
         fresh = run(folder, "clean")
@@ -457,18 +504,22 @@ def main():
 
         # An unopenable selected log leaves stderr on the inherited file. The
         # startup gate passes NULL in this case (also exercised by test_log_open_failure).
-        folder = temp / "own-log-open-failed"; folder.mkdir()
+        folder = temp / "own-log-open-failed"
+        folder.mkdir()
         given = folder / "launcher-output.tmp"
         with given.open("w+", encoding="utf-8") as output:
             child = subprocess.Popen([str(exe), str(folder), "hold"], env=env, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=output, text=True)
             try:
                 assert child.stdout.readline().strip() == "ready"
-                output.write("[hos host] FATAL: retained stderr\n"); output.flush()
-                child.kill(); child.wait(timeout=10)
+                output.write("[hos host] FATAL: retained stderr\n")
+                output.flush()
+                child.kill()
+                child.wait(timeout=10)
             finally:
                 if child.poll() is None:
-                    child.kill(); child.wait(timeout=10)
+                    child.kill()
+                    child.wait(timeout=10)
         fresh = run(folder, "clean")
         _, values = checked_record(records(folder, "unclean")[0], "unclean")
         assert values["log"] == given.name and values["log_tail_fatal"] == "yes"
@@ -476,11 +527,13 @@ def main():
         print("PASS: an unopened game log leaves the crash record pointing at inherited stderr")
 
         if os.name == "nt":
-            folder = temp / "fatal-no-exception-dump"; folder.mkdir()
+            folder = temp / "fatal-no-exception-dump"
+            folder.mkdir()
             run(folder, "fatal", 3, {"HOS_CRASH_MINIDUMP": "1"})
             _, values = checked_record(records(folder)[0])
             assert values["dump"] == "off" and not list((folder / "bug-reports/local-only").glob("*.dmp"))
-            folder = temp / "native-dump"; folder.mkdir()
+            folder = temp / "native-dump"
+            folder.mkdir()
             run(folder, "crash", None, {"HOS_CRASH_MINIDUMP": "1"})
             text, values = checked_record(records(folder)[0])
             assert values["dump"] == "requested locally, not for sharing"
@@ -491,7 +544,9 @@ def main():
             assert len(outcomes) == 1 and "written locally;" in outcomes[0].read_text(encoding="utf-8")
             print("PASS: native Windows tiny-child minidump, %d bytes, local-only" % dumps[0].stat().st_size)
         else:
-            folder = temp / "read-only"; folder.mkdir(); folder.chmod(0o500)
+            folder = temp / "read-only"
+            folder.mkdir()
+            folder.chmod(0o500)
             try:
                 if os.geteuid() != 0:
                     result = subprocess.run([str(exe), str(folder), "read-only"], env=env, capture_output=True, text=True, timeout=20)

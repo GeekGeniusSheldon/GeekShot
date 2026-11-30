@@ -49,7 +49,7 @@ def main():
     # (trigger_pull, its constants first, up to the poll)
     pull = between(src, "#define TRIGGER_REST_NS", "/* one poll: controllers plugged in or gone")
     # (the poll's lines after the touchpad's, up to the sticks': the triggers' bits)
-    triggers = between(src, TOUCHPAD, "const int inv_x = rx_option(16, 0);")[len(TOUCHPAD):]
+    triggers = between(src, TOUCHPAD, "const int inv_x = HOS_SETTING(invert_camera_x, 16, 0);")[len(TOUCHPAD):]
     fixture = r'''#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>

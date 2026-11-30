@@ -114,7 +114,9 @@ def main():
              re.compile(name + r"\s*(?:\?|&&|\|\|)"),
              re.compile(r"(?:(?<![A-Za-z0-9_])\(|(?<=\bif)\(|(?<=while)\(|&&|\|\|)\s*" + name + r"\s*(?:\)|&&|\|\||$)")]
     # (asked only whether it is set, on purpose, where the value is read by the rule elsewhere)
-    set_at_all = {"HOS_FULLSCREEN": "gpu/vk/vk_menu.cpp: a run that names it at all keeps the menu's Fullscreen row out of it"}
+    set_at_all = {"HOS_FULLSCREEN": "gpu/vk/vk_menu.cpp: a run that names it at all keeps the menu's Fullscreen row out of it",
+                  "LONGSHOT_BUILDER_PIPES": "host/sandbox_windows.c: no switch but the builder's pipe ends (a string the "
+                                            "builder's link reads); the log line only asks whether the builder gave any"}
     reads, presence = {}, {}
     for path in sorted(p for d in ("host", "gpu", "game") for p in (ROOT / d).rglob("*") if p.suffix in (".c", ".cpp", ".h")):
         rel = path.relative_to(ROOT).as_posix()
@@ -135,11 +137,11 @@ def main():
                          "\n  ".join("%s (%s)" % (n, ", ".join(presence[n])) for n in old))
     # (no on/off switch of host/ or game/ read as a number: atoi says off for true, yes and on. Seen as atoi(getenv(name)), and as
     # atoi(e) within a few lines of e = getenv(name). A switch that is a number says so here)
-    numbers = {"HOS_CORES", "HOS_PROFILE", "HOS_COND_RECORD", "HOS_FPS_TARGET", "HOS_REALTIME_WINDOW", "HOS_FRAME_SLEEP_MS",
+    numbers = {"HOS_CORES", "HOS_PROFILE", "HOS_COND_RECORD", "HOS_FPS_TARGET", "HOS_FRAME_SLEEP_MS",
                "HOS_MKW_INTERVAL", "RX_NVN_WATCH_AFTER", "HOS_MUTEX_TRACE", "HOS_FPS_MAX", "HOS_AUDIO_CHANNELS",
                "HOS_AUDIO_DEVICE", "HOS_CRASH_TEST", "HOS_LOG_BATCH_MS", "HOS_NVN_REC_SHIFT", "HOS_NVN_WATCH_DRAW",
-               "HOS_SDL_VERSION", "HOS_STATS_AFTER", "HOS_TEXT_SIZE", "HOS_THREAD_TIMES", "HOS_VIDEO_INPUT_LIMIT",
-               "HOS_WIDE_UI_LOG", "HOS_PROFILE_EVERY", "HOS_SHADOW_BUCKET"}
+               "HOS_SDL_VERSION", "HOS_STATS_AFTER", "HOS_THREAD_TIMES", "HOS_VIDEO_INPUT_LIMIT",
+               "HOS_PROFILE_EVERY", "HOS_SHADOW_BUCKET"}
     switch = r'"((?:RX|HOS|LONGSHOT|EDEN|NVN)_[A-Z0-9_]+)"'
     direct = re.compile(r"atoi\(getenv\(" + switch + r"\)\)")
     taken = re.compile(r"\b(\w+)\s*=\s*getenv\(" + switch + r"\)")

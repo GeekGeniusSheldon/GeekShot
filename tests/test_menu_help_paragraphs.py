@@ -18,7 +18,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cxx', default='g++')
     args = parser.parse_args()
-    ui = (ROOT/'gpu/vk/vk_ui.h').read_text(encoding='utf-8')
+    ui = (ROOT/'gpu/vk/vk_ui_theme.h').read_text(encoding='utf-8')
     fixture = r'''
 #include <algorithm>
 #include <cassert>
@@ -26,12 +26,12 @@ def main():
 #include <cstring>
 #include <string>
 #include <vector>
-using ImU32 = unsigned;
-struct ImVec2 { float x, y; ImVec2(float x0=0, float y0=0):x(x0),y(y0){} };
+using Col = unsigned;
+struct Vec2 { float x, y; Vec2(float x0=0, float y0=0):x(x0),y(y0){} };
 namespace i18n { const char* tr(const char* t) { return t; } }
-struct ImFont {
+struct Font {
     const char* CalcWordWrapPosition(float, const char* t, const char* end, float wrap) {
-        // ImGui can scan across hard breaks; the paragraph renderer must delimit each logical line itself.
+        // A wrap may scan across hard breaks; the paragraph renderer must delimit each logical line itself.
         assert(!memchr(t, '\n', (size_t)(end-t)));
         return t + std::min(end-t, (std::ptrdiff_t)wrap);
     }
@@ -39,14 +39,14 @@ struct ImFont {
 struct Line { std::string text; float y; };
 struct Draw {
     std::vector<Line> lines;
-    void AddText(ImFont*, float, ImVec2 at, ImU32, const char* begin, const char* end) {
+    void AddText(Font*, float, Vec2 at, Col, const char* begin, const char* end) {
         lines.push_back({std::string(begin,end), at.y});
     }
 };
 struct Ctx { Draw* d; };
 @PARA@
 int main() {
-    ImFont font; Draw draw; Ctx ctx{&draw};
+    Font font; Draw draw; Ctx ctx{&draw};
     const char* text = "Overview.\n\n- First percentage: before gain.\n- Second percentage: after gain.\n\nGain note.";
     float height = para(ctx,&font,10,{},0,text,200);
     assert(draw.lines.size()==4);

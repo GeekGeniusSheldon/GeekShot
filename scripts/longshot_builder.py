@@ -288,6 +288,11 @@ def cmd_build(a):
         sysroot = a.sysroot or os.environ.get("LONGSHOT_SYSROOT", "")
         if sysroot and not os.path.isdir(os.path.join(sysroot, "usr", "lib")):
             fail("--sysroot %s has no usr/lib: tools.lock's sysroot (`longshot-builder dev tools install`)" % sysroot)
+    # (modtool's `mod shaders` has glslang inside, built from source by shaderc-sys with CMake: Ninja too where the
+    # host is Windows, else CMake picks Visual Studio's compiler)
+    for tool in ("cmake",) + (("ninja",) if os.name == "nt" else ()):
+        if not shutil.which(tool):
+            fail("no %s: shaderc (glslang, for `mod shaders`) is built with CMake; install cmake and ninja" % tool)
     cache = os.path.abspath(a.cache or os.path.join(ROOT, "build", "longshot-builder-rust"))
     bin_dir = renhdrum.toolchain(cache, STD[target])
     out = os.path.abspath(a.out or os.path.join(ROOT, "build-windows" if target == "windows" else "build-linux",
@@ -314,7 +319,29 @@ def cmd_build(a):
             if "clang" in os.path.basename(linker):
                 flags += ["-C", "link-arg=-fuse-ld=lld"]
     under = triple.replace("-", "_")
+    # (glslang's C++ runtime linked in, never a DLL or .so a player's system may lack: cc's own -lstdc++ or -lc++ (for
+    # link-cplusplus, shaderc-sys's) turned off, the static library named instead. Linux with the sysroot: its C and C++
+    # compiled by the linker's clang against the sysroot too, so they agree with its GCC 13 libstdc++.a and glibc 2.35)
+    cxx = {}
+    if target == "windows":
+        mingw_bin = os.path.dirname(linker)
+        cxx = {"CC_" + under: linker, "CXX_" + under: os.path.join(mingw_bin, "x86_64-w64-mingw32-clang++" + exe),
+               "AR_" + under: os.path.join(mingw_bin, "llvm-ar" + exe)}
+        flags += " -C link-arg=-l:libc++.a -C link-arg=-l:libc++abi.a"
+    else:
+        flags += " -C link-arg=-l:libstdc++.a"
+        if sysroot and "clang" in os.path.basename(linker):
+            # (the bundle's llvm has clang alone: clang++ is clang under that name, which links C++ as C++)
+            clangxx = os.path.join(work, "bin", "clang++")
+            os.makedirs(os.path.dirname(clangxx), exist_ok=True)
+            if os.path.lexists(clangxx):
+                os.remove(clangxx)
+            os.symlink(linker, clangxx)
+            cxx = {"CC_" + under: linker, "CXX_" + under: clangxx,
+                   "CFLAGS_" + under: "--sysroot=" + sysroot, "CXXFLAGS_" + under: "--sysroot=" + sysroot}
+    cxx["CXXSTDLIB_" + under] = ""
     env = dict(os.environ)
+    env.update(cxx)
     env.update({
         "PATH": os.pathsep.join([bin_dir] + ([os.path.dirname(linker)] if target == "windows" else [])
                                 + [env.get("PATH", "")]),
@@ -392,8 +419,9 @@ GAME_RUST_STD = {"linux": "linux", "windows": "windows"}   # (renhdrum.RUST_STD'
 def cmd_game_rust(a):
     """liblongshot_rs.a, the game's Rust (longshot-rs over game/crates), for target, with the pinned Rust and the
     crates Cargo.lock pins, offline: the library a player's build links instead of compiling Rust (build-compile's
-    rust.rs). The release writes the sources' key beside it (longshot-packager rust-key) and carries both at
-    longshot-rs/prebuilt/<platform>/."""
+    rust.rs). The release adds it to the pack at longshot-rs/prebuilt/<platform>/ (`longshot-packager release sources
+    --add`), and a build of the tree the program carries links it (build-driver's sources::carried_rust). Windows: the
+    crates' C (QuickJS-ng) compiled by llvm-mingw (--llvm-mingw, else LONGSHOT_MINGW)."""
     target = a.target or renhdrum.host()
     triple = GAME_RUST_TARGETS[target]
     cache = os.path.abspath(a.cache or os.path.join(ROOT, "build", "longshot-builder-rust"))
@@ -413,6 +441,13 @@ def cmd_game_rust(a):
     })
     for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "RUSTFLAGS"):
         env.pop(k, None)
+    mingw = a.llvm_mingw or os.environ.get("LONGSHOT_MINGW")
+    if target == "windows" and mingw:
+        under = triple.replace("-", "_")
+        mbin = os.path.join(os.path.abspath(mingw), "bin")
+        env.update({"CC_" + under: os.path.join(mbin, "x86_64-w64-mingw32-clang" + exe),
+                    "CXX_" + under: os.path.join(mbin, "x86_64-w64-mingw32-clang++" + exe),
+                    "AR_" + under: os.path.join(mbin, "llvm-ar" + exe)})
     cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--profile", "game", "--locked", "--offline",
            "-p", "longshot-rs", "--target", triple] + (["--jobs", str(a.jobs)] if a.jobs else [])
     print("longshot_builder: %s (Rust %s)" % (" ".join(cmd[1:]), renhdrum.RUST_VERSION), flush=True)
@@ -470,6 +505,7 @@ def main(argv=None):
     g.add_argument("--cache", help="the pinned Rust's and the crates' downloads (default: build/longshot-builder-rust)")
     g.add_argument("--work", help="where it is built (default: <cache>-game-work)")
     g.add_argument("--out", required=True, help="the folder liblongshot_rs.a is put in")
+    g.add_argument("--llvm-mingw", help="windows: llvm-mingw's folder, whose clang compiles the crates' C (default: LONGSHOT_MINGW)")
     g.add_argument("--jobs", type=int, help="cargo's jobs")
     g.set_defaults(fn=cmd_game_rust)
     c = s.add_parser("check", help="check a longshot-builder program's headers: x86-64, and no library a player lacks")

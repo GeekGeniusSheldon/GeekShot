@@ -1,0 +1,46 @@
+# The module "longshot/stats": the renderer's frame statistics, read only (#2434: the FPS counter's numbers, which the
+# system mod fps-counter draws). Game side: api::services::stats, from host_sys::settings_link::frame_stats
+# (MkwVkRenderer.frame_stats, game/settings_caps.h LsFrameStats); the fake game: game/crates/modtool/src/testing_game/
+# (`game.frameStats`).
+
+[namespace]
+name = "stats"
+since = "0.1"
+doc = """How fast the game runs, as the renderer measures it: the frame rate, the frame time and its 1% low, a graph of \
+the last 4 seconds' frames, where each frame's time goes, the GPU's own time, the renderer's counters, and (`system`, \
+a permission of its own) what this PC renders with. Nothing is measured while no mod reads it: each read says how much it needs (`detail`), and the renderer \
+measures that much for a second after the last read that asked. The numbers move on four times a second (the graph's \
+columns sixty times), so a mod that shows them reads a few times a second, not every frame."""
+
+[[function]]
+name = "frame"
+since = "0.1"
+permission = "stats.read"
+contexts = ["mod"]
+doc = """The frame statistics now, measured at `detail` from this read on (the first read of a level finds its numbers \
+0 until the renderer has measured a moment). Null without a renderer, and while the start-up screen shows."""
+params = [
+  { name = "detail", type = "StatsDetail", doc = "What is needed: each level holds the ones before it." },
+  { name = "render", type = "bool", doc = "Also the render lines (`FrameStats.renderSize`, `renderUpscale`), which the drawing paths note only while asked." },
+]
+returns = { type = "FrameStats?", doc = "The statistics, frozen." }
+
+[[function]]
+name = "graph"
+since = "0.1"
+permission = "stats.read"
+contexts = ["mod"]
+doc = """The graph's columns as the renderer has them now, oldest first: the last 4 s in 64 slots of 62.5 ms, each with \
+its slowest frame (a frame stays in its slot while the graph scrolls; `FrameStats.scroll` says how far into the newest \
+slot now is). Empty while no read asks for `graph` or more (`frame`), and without a renderer. Asks for nothing itself."""
+returns = { type = "list<GraphColumn>", doc = "The 64 columns, frozen; empty for none." }
+
+[[function]]
+name = "system"
+since = "0.1"
+permission = "stats.system"
+contexts = ["mod"]
+doc = """What this PC renders with: Longshot's version, the processor, the GPU and its driver, as the FPS counter's footer \
+shows them. They identify the PC, so they are a permission of their own (`stats.system`), never held with a way off the \
+PC. Null without a renderer, and until a `frame` read has had the renderer measure. Asks for nothing itself."""
+returns = { type = "SystemInfo?", doc = "The names, frozen." }

@@ -28,6 +28,7 @@ fn main() -> ExitCode {
                     note: f[3].clone(),
                     on: true,
                     writes: Vec::new(),
+                    switch: None,
                 });
             }
             print!("{}", list_text(&files));

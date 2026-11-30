@@ -7,7 +7,7 @@ obj_lookup counted). Checks:
 
 - obj_cache_entries: unset, empty or not a number is 16384; 0 is 0 (the fixed cache); "sets" exactly is OBJ_CACHE_SETS
   (the set-associative cache); otherwise 256 to 65536, rounded up to a power of two;
-- with HOS_OBJ_CACHE=0, a thread that walks 4,000 objects (a table whose slots each have a mutex, as OoT's f_80364080 searches one) keeps
+- with HOS_OBJ_CACHE=0, a thread that walks 4,000 objects (a table whose slots each have a mutex, as the game's f_80364080 searches one) keeps
   missing in the fixed 1024-entry cache pass after pass; unset (16384) the passes after the first miss under 2 % (47 of 4,000
   here: the sets that hold five of the walk's slots); with HOS_OBJ_CACHE=256 they miss again (the size is honoured);
   HOS_OBJ_CACHE=sets (2048 sets of 8 ways of object numbers, two hashes) under 2 % as well;

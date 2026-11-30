@@ -4,7 +4,7 @@ A texture in a virtual pool (a GPU address at or above 1 TB) is checked page by 
 keeps each 64 KB page's guest address, and a later check takes the pages remapped since as written. texture_touch notes
 that map before a texture's first upload. One the GPU writes first is marked uploaded by texture_written with no upload,
 so it had no map, and its first check after the game finalized it took all of its storage: the whole image was uploaded
-from guest memory over what the GPU drew (Ocarina of Time's HUD button labels blank after a zone change).
+from guest memory over what the GPU drew (the game's HUD button labels blank after a zone change).
 
 First, that every reason texture_written is given in gpu/vk is one NOTED_BY lists, given by one writer, in the file
 NOTED_BY names (see there). Then cuts texture_written, texture_released, texture_dirty and texture_touch's checks and
@@ -68,6 +68,7 @@ FIXTURE = r'''#include <algorithm>
 #endif
 namespace mkwvk {
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
+struct PackImage;   // (a texture pack's image, vk_texture.cpp: none here)
 struct Texture {   // (the fields the code cut out uses, as gpu/vk/vk_texture.h has them)
     uint32_t width = 64, height = 64, layers = 1;
     bool sparse = false;
@@ -88,6 +89,7 @@ struct Texture {   // (the fields the code cut out uses, as gpu/vk/vk_texture.h 
     uint64_t last_written = 0, first_written = 0, bytes = 0;
     uint32_t id = 0;
     uint64_t first_seen = 0, pool_key = 0, last_value = 0;
+    PackImage* pack = nullptr;
 };
 struct nvn_tex { uint64_t gpu = 0; bool output_preview = false; struct { uint64_t size = 0; } L; };
 struct TextureKey {
@@ -117,6 +119,7 @@ void drawn_writeback_note(Texture*) {}
 void note_drawn_storage(Texture*) {}
 struct nvn_tex;
 void reuse_released(const nvn_tex*) {}   // (decoded ASTC used again, gpu/vk/astc_reuse.h: none here)
+void pack_detach(Texture&, const char*) {}   // (texture packs, gpu/vk/texture_pack.h: none here)
 
 // (the host's GPU mappings: each 64 KB virtual page's guest address, and their generations. `calls` counts what the code
 // cut out asks of them and of the page generations: a page walk or a memory check)

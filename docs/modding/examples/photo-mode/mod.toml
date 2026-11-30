@@ -1,0 +1,21 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/photo-mode"
+name = "Photo Mode"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+permissions = ["state.read", "input.read", "input.write", "camera.write"]
+requires = ["camera.state", "camera.override", "input.action", "input.pad.intercept", "input.pointer.capture"]
+claims = ["camera"]
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "photo"
+type = "keybind"
+label = "Photo mode"
+default = "P"
+pad = "minus+rs"

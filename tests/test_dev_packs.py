@@ -46,7 +46,7 @@ def write(p, data=b"x"):
 
 def test_route():
     r = packs.route
-    for f in ("gpu/vk/vk_replay.cpp", "gpu/vk/eden/shader_recompiler/ir_opt/x.cpp", "third_party/imgui/imgui.cpp",
+    for f in ("gpu/vk/vk_replay.cpp", "gpu/vk/eden/shader_recompiler/ir_opt/x.cpp", "third_party/stb/imstb_truetype.h",
               "host/hos_thread.c", "gpu/render/x.h", "builder/crates/lift/src/lib.rs", "Cargo.lock", "Cargo.toml", "longshot-rs/src/lib.rs", "builder/rt/a64.h",
               "assets/profiles/guest.profile", "assets/pipeline_states/tour.bin.xz", "assets/prompt_faces/x.png",
               "assets/longshot.ico", "assets/addresses.ini", "VERSION"):
@@ -246,6 +246,20 @@ def test_pack_folders(d):
     check("the same folders for every pack", f == packs.pack_folders(str(d)) and
           not f["game_work"].startswith(os.path.join(str(d), "packs")))
     check("a work folder and a game folder", sorted(f) == ["game_out", "game_work"])
+    own, other = packs.pack_folders(str(d), "mine"), packs.pack_folders(str(d), "theirs")
+    check("--own-work: a pack's own folders, another pack's apart, neither the shared ones nor inside packs/",
+          own != other and own["game_work"] != f["game_work"] and
+          not own["game_work"].startswith(os.path.join(str(d), "packs" + os.sep)) and
+          own["game_work"].startswith(os.path.join(str(d), packs.OWN_WORK)))
+    write(d / "pack-work" / "lift" / "unit.ll", b"lifted")
+    write(d / "pack-work" / "rust-target" / "release" / "liblongshot_rs.a", b"another tree's Rust")
+    seeded = packs.seed_own_work(str(d), {"work": str(d / "base-work")}, own)
+    check("...seeded once from the shared pack work folder, without rust-target/",
+          seeded == f["game_work"] and os.path.isfile(os.path.join(own["game_work"], "lift", "unit.ll")) and
+          not os.path.exists(os.path.join(own["game_work"], "rust-target")))
+    check("...and not again once it is there", packs.seed_own_work(str(d), {"work": str(d / "base-work")}, own) is None)
+    refused("a base whose work folder is a pack's own work folder",
+            lambda: packs.check_folders(str(d), {"work": own["game_work"], "game": str(d / "g")}), "packs are built")
 
 
 def test_generated_and_runtime(d):
@@ -805,12 +819,12 @@ def test_builder_lock_not_held_across_the_queue(d):
     holds it"""
     from devtools import jobqueue
     saved_env = {k: os.environ.get(k) for k in ("LONGSHOT_DEV_HOME", "LONGSHOT_CARGO", "LONGSHOT_BUILD")}
-    saved = packs.why_direct, jobqueue.run
+    saved = packs.why_direct, jobqueue.run, packs.gen_shaders
     os.environ["LONGSHOT_DEV_HOME"] = str(d / "home")
     os.environ.pop("LONGSHOT_BUILD", None)
     (d / "home" / "cargo").mkdir(parents=True)
-    lock = common.dev_path("cargo") + ".lock"
     tree, keep = d / "tree", d / "keep" / "longshot-builder"
+    lock = packs.builder_target(str(tree)) + ".lock"
     (tree / "builder").mkdir(parents=True)
     asked = []
 
@@ -838,7 +852,8 @@ def test_builder_lock_not_held_across_the_queue(d):
     cargo_sh.chmod(0o755)
     os.environ["LONGSHOT_CARGO"] = str(cargo_sh)
     try:
-        packs.why_direct, jobqueue.run = (lambda environ: None), fake_run
+        # (the tree here has no scripts/shaders.py: its generated shaders are not what this checks)
+        packs.why_direct, jobqueue.run, packs.gen_shaders = (lambda environ: None), fake_run, (lambda tree: None)
         check("queued: the program's place", packs.builder(str(tree), str(keep)) == str(keep))
         check("queued: one job (%s)" % asked, len(asked) == 1 and asked[0][1] == "build")
         check("the lock is not held while the job waits for its slot", not asked[0][3])
@@ -855,12 +870,56 @@ def test_builder_lock_not_held_across_the_queue(d):
             with common.Lock(lock, wait=False):
                 pass
     finally:
-        packs.why_direct, jobqueue.run = saved
+        packs.why_direct, jobqueue.run, packs.gen_shaders = saved
         for k, v in saved_env.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def test_builder_target_per_checkout(d):
+    """Each checkout compiles longshot-builder in a target folder of its own (a shared one gives stale greens: cargo keys
+    a path crate by its place in its workspace), and the same checkout always in the same one"""
+    saved = os.environ.get("LONGSHOT_DEV_HOME")
+    os.environ["LONGSHOT_DEV_HOME"] = str(d / "home")
+    try:
+        a, b = packs.builder_target(str(d / "a" / "Longshot")), packs.builder_target(str(d / "b" / "Longshot"))
+        check("two checkouts, two target folders", a != b)
+        check("one checkout, one target folder", a == packs.builder_target(str(d / "a" / "Longshot") + os.sep))
+        check("in the development folder's cargo/", os.path.dirname(a) == common.dev_path("cargo"))
+        check("off: no compiler cache", packs.rust_cache_env({"LONGSHOT_SCCACHE": "0"}) == {})
+        check("a wrapper set is kept", packs.rust_cache_env({"RUSTC_WRAPPER": "x"}) == {})
+        env = packs.rust_cache_env({"LONGSHOT_SCCACHE": "/opt/sccache"})
+        check("named: sccache, no incremental (%s)" % env,
+              env.get("RUSTC_WRAPPER") == "/opt/sccache" and env.get("CARGO_INCREMENTAL") == "0" and env.get("SCCACHE_DIR"))
+        check("never a shared CARGO_TARGET_DIR", "CARGO_TARGET_DIR" not in env)
+    finally:
+        if saved is None:
+            os.environ.pop("LONGSHOT_DEV_HOME", None)
+        else:
+            os.environ["LONGSHOT_DEV_HOME"] = saved
+
+
+def test_head_copy_leaves_rust_target(d):
+    """`packs head --into`'s copy: every file of the build's work folder but its rust-target/ (the game's Rust, whose
+    freshness cargo would judge against another tree), links kept as links, and the copy the run's own to write"""
+    work = d / "headwork"
+    (work / "rust-target" / "x86_64-unknown-linux-gnu").mkdir(parents=True)
+    (work / "rust-target" / "x86_64-unknown-linux-gnu" / "liblongshot_rs.a").write_text("old rust")
+    (work / "build" / "rust-target").mkdir(parents=True)   # (only the top-level one is left out)
+    (work / "build" / "a.o").write_text("object")
+    if os.name != "nt":
+        os.symlink("a.o", work / "build" / "link.o")
+    out = d / "headinto" / "work"
+    n = packs.copy_build(str(work), str(out), packs.HEAD_SKIP)
+    check("no rust-target/ in the copy", not (out / "rust-target").exists())
+    check("a deeper folder of that name is copied", (out / "build" / "rust-target").is_dir())
+    check("the files copied (%d)" % n, (out / "build" / "a.o").read_text() == "object")
+    if os.name != "nt":
+        check("a link stays a link", os.readlink(out / "build" / "link.o") == "a.o")
+    (out / "build" / "a.o").write_text("changed")
+    check("the build's own file is untouched", (work / "build" / "a.o").read_text() == "object")
 
 
 def test_run_other_commands_get_the_dev_folders(d):
@@ -873,6 +932,10 @@ def test_run_other_commands_get_the_dev_folders(d):
     program = d / "longshot-builder"
     program.write_text('#!/bin/sh\nprintf "%%s\\n" "$LONGSHOT_CACHE" > %s\n' % seen, encoding="utf-8")
     program.chmod(0o755)
+    # (the builder refuses a tree without its generated shaders, which packs makes first: scripts/shaders.py all. The
+    # tree here is made up: its shaders.py has nothing to make)
+    (d / "scripts").mkdir(exist_ok=True)
+    (d / "scripts" / "shaders.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
     try:
         os.environ["LONGSHOT_DEV_HOME"] = str(d / "home")
         os.environ["LONGSHOT_BUILD"] = str(program)
@@ -895,6 +958,63 @@ def test_run_other_commands_get_the_dev_folders(d):
                 os.environ[k] = v
 
 
+def test_runtime_builder(d):
+    """A runtime is prepared and started by its last pack's own builder (an older base's builder starts the game by its
+    old name: the base's game, not the pack's), else the base's; LONGSHOT_BUILD over both"""
+    name = packs.BUILDER_NAME
+    (d / "packs" / "a").mkdir(parents=True)
+    (d / "packs" / "b").mkdir(parents=True)
+    (d / "packs" / "a" / name).write_text("")
+    saved = os.environ.pop("LONGSHOT_BUILD", None)
+    try:
+        check("the base's with no pack", packs.runtime_builder(str(d), []) == os.path.join(str(d), name))
+        check("the pack's own", packs.runtime_builder(str(d), ["a"]) == os.path.join(str(d), "packs", "a", name))
+        check("the last pack with one", packs.runtime_builder(str(d), ["a", "b"]) == os.path.join(str(d), "packs", "a", name))
+        os.environ["LONGSHOT_BUILD"] = "/x/b"
+        check("LONGSHOT_BUILD first", packs.runtime_builder(str(d), ["a"]) == "/x/b")
+    finally:
+        os.environ.pop("LONGSHOT_BUILD", None)
+        if saved is not None:
+            os.environ["LONGSHOT_BUILD"] = saved
+
+
+def test_older_runtime_program(d):
+    """dev.py ab and rt start an older runtime (main's, before the game was longshot-game) by its own program's name:
+    the one its dev_packs.json or longshot_build.json names, else the one there"""
+    import longshot_bridge as b
+    new, old = b.GAME_EXE, b.OLD_GAME_EXE
+    for name, record in (("packs", {"dev_packs.json": {"modules": {old: "x", "longshot_vk.so": "y"}}}),
+                         ("build", {"longshot_build.json": {"files": {old: {}, "longshot_vk.so": {}}}})):
+        g = d / name
+        g.mkdir()
+        for f, v in record.items():
+            (g / f).write_text(json.dumps(v))
+        (g / new).write_text("")   # (a newer pack's program left beside it: not the runtime's)
+        (g / old).write_text("")
+        check("%s: the older name" % name, b.game_exe(str(g)) == os.path.join(str(g), old))
+        # (main's runtime has no longshot-builder and starts its own program: never through LONGSHOT_BUILD's, this
+        # tree's builder; it said "no longshot-builder to start the game" with none)
+        check("%s: started as it is, with no builder of its own" % name,
+              b.game_command(str(g), b.game_exe(str(g)), ["-x"], environ={"LONGSHOT_BUILD": __file__})
+              == [os.path.join(str(g), old), "-x"])
+        check("%s: and with none named" % name,
+              b.game_command(str(g), b.game_exe(str(g)), environ={}) == [os.path.join(str(g), old)])
+        (g / "longshot-builder").write_text("")
+        check("%s: through the builder beside it, when it has one" % name,
+              b.game_command(str(g), b.game_exe(str(g)), environ={"LONGSHOT_BUILD": __file__})[:3]
+              == [os.path.join(str(g), "longshot-builder"), "game", os.path.join(str(g), old)])
+    g = d / "bare"
+    g.mkdir()
+    (g / old).write_text("")
+    check("no record: the one there", b.game_exe(str(g)) == os.path.join(str(g), old))
+    (g / new).write_text("")
+    check("no record, both: the new name", b.game_exe(str(g)) == os.path.join(str(g), new))
+    g = d / "now"
+    g.mkdir()
+    (g / "dev_packs.json").write_text(json.dumps({"modules": {new: "x"}}))
+    check("this tree's runtime", b.game_exe(str(g)) == os.path.join(str(g), new))
+
+
 def main():
     test_env_upscalers()
     test_setting_flags()
@@ -908,8 +1028,9 @@ def main():
         for name, t in (("mc", test_module_changed), ("pf", test_pack_folders), ("rt", test_generated_and_runtime),
                         ("guard", test_guards), ("inside", test_resolves_inside), ("outputs", test_outputs_before_prepare), ("prepare", test_prepare_outcomes), ("seed", test_seed), ("warm", test_warm), ("busy", test_busy), ("hidden", test_busy_folders_above_hidden),
                         ("stamp", test_stamp_matches_build), ("format", test_cache_format), ("clone", test_clone),
-                        ("refresh", test_rt_refresh), ("json", test_json), ("cargo-lock", test_builder_lock_not_held_across_the_queue),
-                        ("run-env", test_run_other_commands_get_the_dev_folders)):
+                        ("refresh", test_rt_refresh), ("json", test_json), ("cargo-lock", test_builder_lock_not_held_across_the_queue), ("cargo-target", test_builder_target_per_checkout), ("head-copy", test_head_copy_leaves_rust_target),
+                        ("run-env", test_run_other_commands_get_the_dev_folders), ("rt-builder", test_runtime_builder),
+                        ("old-program", test_older_runtime_program)):
             (d / name).mkdir()
             t(d / name)
     print("test_dev_packs: ok")

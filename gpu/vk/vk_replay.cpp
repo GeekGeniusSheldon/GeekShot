@@ -30,6 +30,9 @@
 #include <unordered_set>
 
 #include "vk_temporal.h"
+#include "vk_effects.h"   // (longshot: fx_poll, once a present)
+#include "vk_world_layer.h"   // (longshot: world_layer_poll, once a present)
+#include "vk_program_hooks.h"   // (longshot: program_hooks_poll, once a present)
 #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation through Streamline)
 #include "vk_fsr3_inputs.h"   // (the camera jitter while AMD FSR 3.1 upscales)
 #include "status_line.h"
@@ -46,8 +49,10 @@
 #include "vk_framegen.h"
 #include "vk_dlss.h"   // (longshot: dlss_fg_idle)
 #include "vk_fps.h"
+#include "vk_headset.h"
 #include "perf_report.h"
 #include "vk_menu.h"
+#include "vk_ui.h"   // (option 1: the game's input held back while a mod window has the focus)
 #include "reshade/fx_runtime.h"
 #include "vk_jobs.h"
 #include "vk_shader.h"
@@ -56,8 +61,6 @@
 #include "vk_xfer.h"
 #include "vk_present_rect.h"
 #include "vk_present_trace.h"
-#include "colour_vision.h"
-#include "vk_colour_vision.h"
 
 #include "vk_internal.h"
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
@@ -167,7 +170,7 @@ VkResult submit_or_retry(const VkSubmitInfo2& si, VkFence fence) {
 // ---- (longshot) recordings by number: a second timeline, signalled at the end of every recording with its number, and the
 // recording each submission was finished in. The timeline above is signalled only as far as no older submission is stopped
 // at a wait, and every NVN queue's submissions share its numbers: a fence taken on one queue waited for the other queues'
-// stopped work too, and a wait for it forced that work past the waits it stopped at (OoT's presentation work run ahead of
+// stopped work too, and a wait for it forced that work past the waits it stopped at (the game's presentation work run ahead of
 // the scene work it waits for: a frame of the fog, haze and sun shafts of the frame before). NVN's fences are per queue: a
 // wait for one is a wait for that queue's work, here for the recordings it was finished in. RX_VK_PER_QUEUE_FENCES=0: as
 // before ----
@@ -292,6 +295,8 @@ struct Recording {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandPool upload_pool = VK_NULL_HANDLE;   // (the upload command buffer's own pool)
     VkCommandBuffer cmd = VK_NULL_HANDLE, upload = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> upload_bufs;     // (reusable primary CBs in upload_pool for async chunk submits)
+    size_t upload_idx = 0;
     uint64_t value = 0;   // the timeline value its submit signals (reusable once reached)
     int slot = 0;         // its index: the draw path keeps a descriptor pool and stream per recording
     // (its slot comes round again once its own submit is done: a fence of its own. The timeline is signalled as far
@@ -593,7 +598,7 @@ void gpu_time_end(Recording& r) {
     if (gtl_on()) gtl_submit_ns[r.slot] = gtl_now();   // (the submit follows at once: submit_recording)
 }
 
-// (longshot) Real occlusion counts (on unless RX_VK_OCC_QUERIES=0; from Hookshot's draft by jordanella). Ocarina of Time
+// (longshot) Real occlusion counts (on unless RX_VK_OCC_QUERIES=0; from Hookshot's draft by jordanella). The game
 // reads its z-prepass samples-passed reports back on the CPU a frame or two later and leaves out of its draw lists the
 // objects whose count was 0 (RX_VK_OCC_QUERIES's row in switches.def); with every report reading 4096 nothing was ever left out. Each draw from
 // a samples-passed reset to its report gets an occlusion query, numbered from one counter for all the game's queues
@@ -997,6 +1002,8 @@ Recording& begin_recording(uint64_t value) {
         rec::OwnSlot own;
         vkResetCommandPool(dev.device, r.pool, 0);
         vkResetCommandPool(dev.device, r.upload_pool, 0);
+        r.upload_idx = 0;
+        if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(r.cmd, &bi);
@@ -1043,7 +1050,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     occ_part_lo = UINT64_MAX, occ_part_hi = 0;   // (RX_VK_OCC_COPY: copied only if occ_copy_part did, else read from the pool)
     draw_flush_recording(r.slot);
     const bool uploads = texture_uploads_recorded();
-    gprof_submitted(r.slot, uploads);
+    gprof_submitted(r.slot, uploads || r.upload_idx > 0);
     gpu_time_end(r);
     host_read_barrier(r.cmd);
     if (!rec::parts_wanted()) {   // (RX_VK_RECORDER_PARTS: the recorder ends it instead, part_submit)
@@ -1135,6 +1142,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     static int failures;
     if (res != VK_SUCCESS && failures++ < 8) logf("vk: submit %llu failed (%d)", (unsigned long long)r.value, (int)res);
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
+    if (res != VK_SUCCESS && r.upload_idx > 0) vkQueueWaitIdle(dev.queue);
     if (res == VK_SUCCESS && signal_value) note_timeline_sent(signal.value);
 }
 /// (RX_VK_RECORDER_PARTS) A part's end and submit: on the recorder thread, in the ring's order after the part's packets
@@ -1190,6 +1198,7 @@ void part_submit(const PartSubmit& s) {
             static std::atomic<int> failures{0};
             if (res != VK_SUCCESS && failures++ < 8) logf("vk: submit %llu failed (%d)", (unsigned long long)r.value, (int)res);
             if (res == VK_ERROR_DEVICE_LOST) device_lost();   // (the recorder's too: the report, then the process ends)
+            if (res != VK_SUCCESS && r.upload_idx > 0) vkQueueWaitIdle(dev.queue);
             if (res == VK_SUCCESS && s.signal_value) note_timeline_sent(s.value);
         }
     }
@@ -1306,7 +1315,7 @@ thread_local bool suspend_ok = false;               // (a serial replay that sto
 thread_local const uint8_t* suspend_at = nullptr;   // (the wait it stopped at)
 // ---- (longshot) a wait for an event the CPU signals that is met already when the replay reaches it ----
 // The game writes part of a frame's data after it has submitted the frame's work, then signals the event that work waits
-// for (OoT: the scene buffer's light grid, among others). The console's GPU reads memory after its wait. Here a queue that
+// for (the game: the scene buffer's light grid, among others). The console's GPU reads memory after its wait. Here a queue that
 // stopped at the wait gets a capture when it goes on (resume_queue). One that found the wait met would go on with its submit's
 // capture, and when the signal came after that capture was begun, the frame would be drawn with that data as it was before
 // the game wrote it: the lit scene and Link dark for a frame. Such a wait stops there too, once, and schedule()
@@ -1843,7 +1852,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                 ns = base + (uint64_t)((double)(ns - base) * ts_scale);
             }
             // (longshot) Every samples-passed report reads 4096: everything visible. The count of 16 a draw since the reset went
-            // up and down from frame to frame, and OoT's sun visibility followed it: for one frame in ~70 the sunlight left the
+            // up and down from frame to frame, and the game's sun visibility followed it: for one frame in ~70 the sunlight left the
             // ground and the haze brightened over the whole picture (one-frame flicker, most of it at load-in; 30-52 per 2,700
             // frames in Kokiri, 4-6 with this, RX 7900 GRE). RX_VK_OCC_FIXED=<n>: that value; -1: the per-draw count as before
             static const int64_t occ_fixed = getenv("RX_VK_OCC_FIXED") ? atoll(getenv("RX_VK_OCC_FIXED")) : 4096;
@@ -2925,7 +2934,7 @@ void resume_queue(uint64_t queue, bool forced) {
     for (;;) {
         if (q.waiting) {
             // (longshot) a wait for an event the CPU signals, met: the game wrote what this work reads after it submitted it,
-            // up to the signal (OoT's presentation queue waits for its frame's data this way, 1 frame in 12 here). The
+            // up to the signal (the game's presentation queue waits for its frame's data this way, 1 frame in 12 here). The
             // console's GPU reads memory after its wait; the capture taken at the submit had the frame before's: the fog and
             // exposure of the frame before, for a frame. A capture now, for what follows the wait.
             bool cpu_event = false;
@@ -4041,7 +4050,7 @@ void invalidate(uint64_t gpu, uint64_t size) {
     // (EvilBoyce) GPU results in buffers: the CPU reads them once the submission that writes them back is done. The game
     // reads them when its own pacing says the GPU has finished that frame, which on the console's coherent memory means the
     // values are there; here they reach guest memory only with the write-back at the end of the submission that the replay
-    // may not have recorded or the GPU not finished yet. OoT reads its exposure meter (a sum the GPU adds to each frame and
+    // may not have recorded or the GPU not finished yet. The game reads its exposure meter (a sum the GPU adds to each frame and
     // the CPU reads and sets to 0) this way: it read 0 one frame, then the old sum came back over the CPU's 0 and the next
     // frame added to it (2x): the exposure stepped 0.2 EV up and down several times a second (the white flashes).
     if (size) {
@@ -4056,7 +4065,7 @@ void invalidate(uint64_t gpu, uint64_t size) {
             static const bool no_catchup = env_on("RX_VK_READBACK_NO_CATCHUP");   // (A/B: recorded work only)
             // (longshot) not on the submitting thread's replay (the default): there what is handed over is recorded at once, and
             // the work not recorded yet is stopped at an event wait. Catching up forced it past that wait, ahead of the work it
-            // waits for (OoT's presentation work before the scene's: the fog of the frame before, for a frame, at 1 in 20 of the
+            // waits for (the game's presentation work before the scene's: the fog of the frame before, for a frame, at 1 in 20 of the
             // exposure readbacks). The write-back is waited for on the recordings' timeline instead, which a stopped queue
             // does not hold back. The stopped work whose waits are met goes on first, never forced (sync_settle): it may be what
             // writes this range, and its write-back is known only once it is recorded. Without it the CPU read the range
@@ -4236,7 +4245,7 @@ void invalidate(uint64_t gpu, uint64_t size) {
     // only, after probes that found no texture, left MKW's Grand Prix waiting at its map for a texture's texels)
     if (!size) return;
     // (longshot) and on the submitting thread's replay, the catch-up lets on what may go without forcing anything past its wait
-    // (once the exposure readback above no longer did, this one forced OoT's presentation work on, every frame or two)
+    // (once the exposure readback above no longer did, this one forced the game's presentation work on, every frame or two)
     // (RX_VK_ASYNC=1, the render thread: wait_queue_empty there waits for what was handed over before this call, nothing
     // forced)
     const bool unforced = !async_on() && sync_waits_on() && !per_queue_fences_off();
@@ -4270,7 +4279,7 @@ void invalidate(uint64_t gpu, uint64_t size) {
 /// the host calls it with the core given up, as before. Read without a lock, from marks set and never taken off
 /// (page_marks.h): no page there ever written back (memory_writeback_ever: invalidate's `ever`, none of its waits), no texture
 /// the GPU wrote ever listed there (texture_gpu_written_ever: texture_gpu_written_in false, no texels to write back) and no
-/// live texture's storage (tex_pages_any, as invalidate reads it: no catch-up, behind or not). OoT's model calc invalidates
+/// live texture's storage (tex_pages_any, as invalidate reads it: no catch-up, behind or not). The game's model calc invalidates
 /// each shape's 64-byte occlusion-query slot, per view, from the stage slot jobs: the counts are written there on the CPU
 /// (REPORT_COUNTER and occ_collect, guest_cpu_write), never written back, and each call gave up the core, let another thread
 /// on it and queued to get one back, for nothing to wait for. On the console the call is a cache operation and the thread
@@ -4373,6 +4382,9 @@ bool shot_dimensions_ready() {
         return false;
     }
     state = 1;
+    // (headless, the UI is laid out at the shots' size: told now, so the frames before the first shot (a HUD shot
+    // taken before the menu ever drew) are laid out at it too, not at a guess and drawn scaled)
+    ui_shot_size(kShotW, kShotH);
     return true;
 }
 
@@ -4566,8 +4578,8 @@ uint64_t vk_retirement_value() {
                   why ? why
                       : "the GPU device was lost (VK_ERROR_DEVICE_LOST): the driver stopped or reset the GPU, and nothing sent "
                         "to it runs any more (on Linux, dmesg or journalctl -k around this time names the reset)",
-                  dev.present_queue_supported ? ". The presents were on a queue of their own: RX_VK_PRESENT_QUEUE=0 in "
-                                                "longshot_env.txt turns that off; please report your GPU and driver" : "");
+                  dev.present_queue_supported ? ". The presents were on a queue of their own: the Debug tab's Present queue "
+                                                "row Off turns that off; please report your GPU and driver" : "");
     replay_fatal(lost);
 }
 
@@ -4756,6 +4768,29 @@ uint64_t made_ring[32];
 int64_t made_ring_present = 0;
 void log_frame_stats() {
     log_slow_frame();
+    if (menu_drs_enabled()) {   // (longshot) Continuous framegen-aware host DRS: ~1 s native-present windows (RX_VK_DRS=0 skips completely)
+        static int64_t drs_n = 0, drs_gpu = 0, drs_draws = 0;
+        static auto drs_t = std::chrono::steady_clock::now();
+        static bool drs_init = false;
+        const auto drs_now = std::chrono::steady_clock::now();
+        if (!drs_init) {
+            int64_t d0 = 0, sk0 = 0, di0 = 0, pl0 = 0;
+            draw_stats(&d0, &sk0, &di0, &pl0);
+            drs_gpu = st_gpu_ns, drs_draws = d0, drs_t = drs_now, drs_n = 0, drs_init = true;
+        } else if (++drs_n >= 4) {
+            const double drs_secs = std::chrono::duration<double>(drs_now - drs_t).count();
+            if (drs_secs >= 1.0) {
+                int64_t d1 = 0, sk1 = 0, di1 = 0, pl1 = 0;
+                draw_stats(&d1, &sk1, &di1, &pl1);
+                if (drs_secs <= 3.0) {   // (discard multi-second stalls/loading pauses so they never poison native FPS)
+                    const double drs_gpu_ms = std::max<int64_t>(0, st_gpu_ns - drs_gpu) / (double)drs_n / 1e6;
+                    const double drs_dpf = std::max<int64_t>(0, d1 - drs_draws) / (double)drs_n;
+                    menu_drs_tick(drs_gpu_ms, drs_dpf, (double)drs_n / drs_secs);
+                }
+                drs_gpu = st_gpu_ns, drs_draws = d1, drs_t = drs_now, drs_n = 0;
+            }
+        }
+    }
     made_ring[presents % 32] = texture_made();
     made_ring_present = presents;
     if (presents % 600 == 0) programs_census_log("play");
@@ -5460,6 +5495,9 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
     // next frame's input stage
     temporal_idle();   // (DLSS, FSR: their video memory let go once not used for a while)
     if (reshade::needs_tick.load(std::memory_order_relaxed)) reshade::tick();
+    fx_poll();   // (longshot: script mods' screen effects, the game side's list and their GPU times; nothing with none)
+    program_hooks_poll();   // (longshot: the mods' program hooks, the game side's newest list, and the watched programs told)
+    world_layer_poll();   // (longshot: script mods' world layer, the game side's newest list; one generation compared with none)
     status_tick();   // (the status line, and the video-memory warning)
     reflex_present_begins();
     struct ReflexSleep { ~ReflexSleep() { FpsWait fw(fps_stats::kPace); reflex_sleep(); antilag_input(); } } reflex_sleep_after;
@@ -5478,7 +5516,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
     bool shot = false, interpolated = false;
     VkImage made_src = VK_NULL_HANDLE;
     int made_index = 0;
-    VkImage headless_fx = VK_NULL_HANDLE;   // CRT output at the capture pixel grid, reused by both screenshot routes
+    VkImage headless_fx = VK_NULL_HANDLE;   // the output effects' picture at the capture pixel grid, reused by both screenshot routes
     {
         std::lock_guard lk(replay_mu);
         bench_frame(presents);
@@ -5539,8 +5577,8 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             }
         }
         direct_scale = tex && !dev.offscreen &&
-                       (opts.upscale || opts.sharpness || opts.crt_filter || dev.hdr || wide_sides_possible());
-        if (tex && !dev.offscreen && (direct_scale || colour_vision::enabled(menu_colour_vision_mode()))) {
+                       (opts.upscale || opts.sharpness || dev.hdr || wide_sides_possible() || fx_output_on());
+        if (tex && !dev.offscreen && direct_scale) {
             // Keep the sampled view with the same cached image as the direct present, before advancing its age.
             VkFormat sampled_format = VK_FORMAT_UNDEFINED;
             direct_view = texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, &sampled_format);
@@ -5586,12 +5624,13 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         }
         ts_anchor_ns = host->ticks() * 32;
         dump_present(presents);
+        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);
         if (src && (dev.offscreen || shots) && offscreen_init()) {
             if (dev.offscreen) {
                 image_barrier(r.cmd, off_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
                 // No swapchain exists here. Exercise the same output effects on every frame, at the
                 // requested capture size, not only when a screenshot is due. Off keeps the original blit.
-                if (opts.crt_filter && tex)
+                if (fx_output_on() && tex)
                     headless_fx = framegen_scale(r.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample),
                                                  src, sw, sh, crop, kShotW, kShotH,
                                                  present_native_pq.load(std::memory_order_relaxed));
@@ -5653,7 +5692,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             }
         }
         shot_ask_record(r.cmd, headless_fx ? headless_fx : src, headless_fx ? kShotW : sw, headless_fx ? kShotH : sh,
-                        headless_fx ? nullptr : crop, value);   // the bridge captures the same CRT output, without Longshot overlays
+                        headless_fx ? nullptr : crop, value);   // the bridge captures the same output effects' picture, without Longshot overlays
         memory_end_submission(r.cmd, r.part);
         full_barrier(r.cmd);
         submit_recording(r);   // (nothing is stopped at a present: drain)
@@ -6986,19 +7025,16 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         ? present_native_pq.load(std::memory_order_relaxed)
         : framegen_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     const VkImage scaled = allow_scale && src && view ? framegen_scale(f.cmd, view, src, sw, sh, crop, rect.w, rect.h, native_pq) : VK_NULL_HANDLE;
-    // (longshot) the Insert menu's HDR: the picture (scaled, or the game's own with its crop) to HDR10, copied in as the SDR one is
-    const int colour = menu_colour_vision_mode();
-    const bool correct_sdr = src && !dev.hdr && colour_vision::enabled(colour);
+    // (longshot) the Insert menu's HDR: the picture (scaled, or the game's own with its crop) to HDR10, copied in as the SDR one is.
+    // The mods' output effects (the CRT filter's, Colour vision's) are in `scaled` already, and in the HDR pass's nits
+    // (source_srgb: an sRGB view of the game's picture, which the scale pass and the output effects read decoded, as the
+    // SDR CRT filter always did; the game presents UNORM pictures, which they read as the display shows them)
+    (void)source_srgb;
     const VkImage hdr_image = dev.hdr && src && view
-        ? (scaled ? framegen_hdr(f.cmd, framegen_scaled_view(), rect.w, rect.h, nullptr, rect.w, rect.h, native_pq, colour)
-                  : framegen_hdr(f.cmd, view, sw, sh, crop, rect.w, rect.h, native_pq, colour))
+        ? (scaled ? framegen_hdr(f.cmd, framegen_scaled_view(), rect.w, rect.h, nullptr, rect.w, rect.h, native_pq)
+                  : framegen_hdr(f.cmd, view, sw, sh, crop, rect.w, rect.h, native_pq))
         : VK_NULL_HANDLE;
-    const bool corrected = correct_sdr && index < dev.swap_views.size() && colour_vision_sdr(
-        f.cmd, scaled ? framegen_scaled_view() : view, scaled ? rect.w : sw, scaled ? rect.h : sh,
-        scaled ? nullptr : crop, dst, dev.swap_views[index], rect, colour, !scaled && source_srgb);
-    if (corrected) {
-        trace_route = 4;
-    } else if (hdr_image) {
+    if (hdr_image) {
         trace_route = 3;
         full_barrier(f.cmd);
         blit_crop_to_rect(f.cmd, hdr_image, rect.w, rect.h, nullptr, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, rect);
@@ -7062,16 +7098,10 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
             logf("vk: present geometry: limit of %u changes reached; further geometry messages suppressed", PresentGeometryTrace::kLimit);
         }
     }
-    const bool applied_colour = corrected || (hdr_image && colour_vision::enabled(colour));
-    static int last_colour = 0;
-    if (src && applied_colour && colour != last_colour)
-        logf("vk: colour vision mode %d applied in %s", colour, dev.hdr ? "HDR" : "SDR");
-    last_colour = applied_colour ? colour : 0;
-    if (src && colour_vision::enabled(colour) && !applied_colour) {
-        static bool warned;
-        if (!warned) warned = true, logf("vk: colour vision correction unavailable for this presentation route");
-    }
-    menu_record(f.cmd, index, dev.swap_extent.width, dev.swap_extent.height, applied_colour ? colour : 0);   // (longshot) Dear ImGui's overlays, over all of it
+    // (longshot) The painter's overlays, over all of it: their own palette corrected for the Colour vision mod's mode (its
+    // setting, menu_colour_vision_mode) while its output effect corrects the picture under them
+    menu_record(f.cmd, index, dev.swap_extent.width, dev.swap_extent.height,
+                fx_output_ran_of("system/colour-vision") ? menu_colour_vision_mode() : 0);
     menu_rumble_tick();   // (longshot: the Rumble strength row's own rumble, vk_menu.cpp)
     image_barrier(f.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     probe_copy_stamp(f.cmd, index, present_defer_into != nullptr);   // (RX_VK_PRESENT_PROBE: when the copy is done)
@@ -7805,7 +7835,7 @@ int presents_ahead() {   // (RX_VK_PRESENTS_AHEAD=<n>: how many presents the gam
 
 // ---- (longshot) Frame overlap: what each recording does to the game's memory, and the GPU's time between recordings.
 // frame_overlap.h has the rules; docs/dev/reference/architecture.md, The frame pipeline the frame's sequence. ----
-// The game waits once a frame, with no timeout, for the fence of the frame before's present (OoT's main thread, at
+// The game waits once a frame, with no timeout, for the fence of the frame before's present (the game's main thread, at
 // 0x8042cde0), and makes the CPU signal its next frame's work waits for only after it: the render thread gets a frame once
 // the GPU has finished the one before. Counted always, with the render thread: per recording, whether it reads the game's
 // memory at the GPU's time (a dispatch, a draw that follows pointers, a binding in place) and whether its part's end writes
@@ -7987,7 +8017,7 @@ int render_thread_mode() {
     return mode;
 }
 /// (longshot) RX_VK_ASYNC=1 (any value but 0): the render thread. Off by default: the replay on the submitting thread
-/// (TotK Recomp's reason for it: OoT rewrites double-buffered data right after a submit with no fence, which lands
+/// (TotK Recomp's reason for it: the game rewrites double-buffered data right after a submit with no fence, which lands
 /// inside a replay running behind).
 /// The replay on a thread of its own, with the game let run a frame ahead of it, so a frame costs the larger of the
 /// game's work and the replay's, not their sum. The older replay thread (RX_VK_ASYNC=1 before, the render thread =2;
@@ -8086,7 +8116,7 @@ void replay_thread_main() {
         }
     }
     // (longshot, the render thread) A present that comes while a queue is stopped at a wait for an event the CPU signals is
-    // held until that signal's job, RX_VK_HOLD_MS at most. OoT submits its presentation queue's work before the frame's data
+    // held until that signal's job, RX_VK_HOLD_MS at most. The game submits its presentation queue's work before the frame's data
     // is all written, behind such a wait, and signals when it is; its presenting thread then polls the frame's event, which
     // the GPU signals at that work's end, and presents. With the poll answered at once (host/nvn_native.c) the present is
     // handed over before the main thread's signal about every other frame: forced on by it (drain 0), the frame was
@@ -8400,7 +8430,7 @@ bool bh_cpu_wait_open() {
 TurfActorSnapshot capture_turf_actor() {
     TurfActorSnapshot snapshot;
     snapshot.actor_turf = sim_turf_pools_on();
-    if (snapshot.actor_turf && host->turf_actor_position)
+    if (snapshot.actor_turf && host->version >= 81 && host->turf_actor_position)
         snapshot.valid = host->turf_actor_position(snapshot.position) != 0;
     return snapshot;
 }
@@ -8416,7 +8446,7 @@ void submit_q(const uint64_t* handles, int n, uint64_t queue) {
         // (the replay here is on the submitting thread, but the game's other threads go on writing their next frames: a pool
         // synced from guest memory later in the frame read those. The capture is taken here too)
         // (EvilOOT) on by default: without it every mirror sync read guest memory as it was at the replay, the game's later
-        // frames. OoT's GPU culling alternates two list sets: every other frame its setup read the next frame's records,
+        // frames. The game's GPU culling alternates two list sets: every other frame its setup read the next frame's records,
         // counted into the other set, and the foliage, grass, characters and particles of that frame were never drawn.
         // With it the syncs take the submits' captures, as the console's GPU sees its memory.
         memory_capture_submit();
@@ -8646,7 +8676,7 @@ void early_check_cpu_pages(const uint32_t* pages, int64_t n, bool full, uint32_t
 }
 uint32_t early_check_collect_begin() { return early_check_on() ? ++ec_full_begun : 0; }
 
-bool replay_flush_upload(VkCommandBuffer cur) {
+bool replay_flush_upload(VkCommandBuffer& cur) {
     if (!cur) return false;
     Recording* r = nullptr;
     if (rec_cur && rec_cur->upload == cur && !rec_cur->submitted) {
@@ -8661,12 +8691,36 @@ bool replay_flush_upload(VkCommandBuffer cur) {
     }
     if (!r) return false;
     full_barrier(cur, "barrier (upload chunk)");
+    bool need_queue_idle = false;
     const VkResult end_res = vkEndCommandBuffer(cur);
     if (end_res != VK_SUCCESS) {
         static int failures;
         if (failures++ < 8) logf("vk: upload chunk end failed (%d)", (int)end_res);
         if (end_res == VK_ERROR_DEVICE_LOST) device_lost();
+        if (r->upload_idx > 0) need_queue_idle = true;
     } else {
+        // Submit each bounded ASTC upload chunk asynchronously using a fresh command buffer from r->upload_pool so
+        // Presentation_Thread does not stall on vkWaitForFences mid-frame. Separate vkQueueSubmit2 calls still split
+        // WDDM DMA packets to prevent TDR, FIFO queue order + full_barrier serialize GPU access to bc_scratch/bc_out,
+        // and recording_wait(r) + vkResetCommandPool(r->upload_pool) retire all chunks on slot reuse.
+        constexpr size_t kMaxAsyncUploadChunks = 64;
+        VkCommandBuffer next = VK_NULL_HANDLE;
+        if (r->upload_idx + 1 < kMaxAsyncUploadChunks) {
+            if (r->upload_idx + 1 < r->upload_bufs.size()) {
+                next = r->upload_bufs[r->upload_idx + 1];
+            } else {
+                VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+                ai.commandPool = r->upload_pool;
+                ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                ai.commandBufferCount = 1;
+                VkCommandBuffer extra = VK_NULL_HANDLE;
+                if (vkAllocateCommandBuffers(dev.device, &ai, &extra) == VK_SUCCESS && extra) {
+                    r->upload_bufs.push_back(extra);
+                    next = extra;
+                }
+            }
+        }
+
         VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cbi.commandBuffer = cur;
         VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
@@ -8680,12 +8734,27 @@ bool replay_flush_upload(VkCommandBuffer cur) {
             si.pNext = reflex_submit_id(nullptr);
             VkSemaphoreSubmitInfo sparse_wait;
             if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;
-            sub_res = submit_or_retry(si, r->fence);
+            sub_res = submit_or_retry(si, next ? VK_NULL_HANDLE : r->fence);
         }
         if (sub_res != VK_SUCCESS) {
             static int failures;
             if (failures++ < 8) logf("vk: upload chunk submit failed (%d)", (int)sub_res);
             if (sub_res == VK_ERROR_DEVICE_LOST) device_lost();
+            if (r->upload_idx > 0) need_queue_idle = true;
+        } else if (next) {
+            r->upload_idx++;
+            r->upload = next;
+            cur = next;
+            gprof_rebind_upload(r->slot, r->upload);
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            const VkResult begin_res = vkBeginCommandBuffer(r->upload, &bi);
+            if (begin_res != VK_SUCCESS) {
+                logf("vk: upload chunk begin failed (%d)", (int)begin_res);
+                if (begin_res == VK_ERROR_DEVICE_LOST) device_lost();
+                replay_fatal("upload chunk vkBeginCommandBuffer failed");
+            }
+            return true;
         } else {
             FpsRtWait rt_wait(fps_stats::kRtGpu);
             const VkResult w = vkWaitForFences(dev.device, 1, &r->fence, VK_TRUE, UINT64_MAX);
@@ -8699,10 +8768,28 @@ bool replay_flush_upload(VkCommandBuffer cur) {
             if (vkResetFences(dev.device, 1, &r->fence) == VK_ERROR_DEVICE_LOST) device_lost();
         }
     }
-    if (vkResetCommandPool(dev.device, r->upload_pool, 0) == VK_ERROR_DEVICE_LOST) device_lost();
+    if (need_queue_idle) {
+        std::lock_guard lk(dev.present_mu);
+        vkQueueWaitIdle(dev.queue);
+    }
+    const VkResult reset_res = vkResetCommandPool(dev.device, r->upload_pool, 0);
+    if (reset_res != VK_SUCCESS) {
+        logf("vk: upload chunk pool reset failed (%d)", (int)reset_res);
+        if (reset_res == VK_ERROR_DEVICE_LOST) device_lost();
+        replay_fatal("upload chunk vkResetCommandPool failed");
+    }
+    r->upload_idx = 0;
+    if (!r->upload_bufs.empty()) r->upload = r->upload_bufs[0];
+    cur = r->upload;
+    gprof_rebind_upload(r->slot, r->upload);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (vkBeginCommandBuffer(r->upload, &bi) == VK_ERROR_DEVICE_LOST) device_lost();
+    const VkResult begin_res = vkBeginCommandBuffer(r->upload, &bi);
+    if (begin_res != VK_SUCCESS) {
+        logf("vk: upload chunk begin failed (%d)", (int)begin_res);
+        if (begin_res == VK_ERROR_DEVICE_LOST) device_lost();
+        replay_fatal("upload chunk vkBeginCommandBuffer failed");
+    }
     return true;
 }
 
@@ -8743,6 +8830,7 @@ bool replay_start() {
         vkAllocateCommandBuffers(dev.device, &ai, &r.cmd);
         ai.commandPool = r.upload_pool;
         vkAllocateCommandBuffers(dev.device, &ai, &r.upload);
+        r.upload_bufs.push_back(r.upload);
     }
     ai.commandBufferCount = 1;
     for (Frame& f : frames) {
@@ -8793,68 +8881,40 @@ void fill_replay_table(MkwVkRenderer& t) {
     t.turf_stats = turf_stats;
     t.nvn_register_texture = register_texture_queued;
     t.nvn_event_signal = event_signal_queued;
-    t.option = [](int id) -> int {   // (3: the fixed path's scale in 1/10000, vk_menu.cpp; DLAA: full scale, vk_dlss.cpp)
-        // (the game's rows, game/menu/: Field of view, Text speed and size, Skip title screen, Skip opening, Discord status,
-        // Ultrawide menus, by their option ids; a Toggle's 0 or 1)
-        if (int v; menu_game_option(id, &v)) return v;
-        if (id == 11) return opts.stick_dead_zone;
-        if (id == HOS_OPT_STICK_RANGE) return opts.stick_range;
-        if (id == HOS_OPT_WALK_MODE) return opts.walk_mode;
-        if (id == HOS_OPT_WALK_SPEED) return opts.walk_speed;
-        if (id == HOS_OPT_CHEAT_HEARTS) return menu_heart_protection();
-        if (id == HOS_OPT_CHEAT_FLIGHT) return menu_player_flight();
-        if (id == HOS_OPT_CHEAT_ACTION) return menu_take_cheat_action();
-        if (id == HOS_OPT_CHEAT_CAMERA) return menu_free_camera();
-        if (id == HOS_OPT_CHEAT_SPEED) return menu_link_speed();
-        if (id == HOS_OPT_HDR_NATIVE) return dev.hdr && opts.hdr == 2;
-        if (id == HOS_OPT_HDR_TONEMAP) return scene_tonemap_on();
-        if (id == HOS_OPT_HDR_PEAK) return std::clamp(opts.hdr_peak, 400, 10000);
-        if (id == HOS_OPT_HDR_WHITE) return std::clamp(opts.hdr_white, 80, 500);
-        if (id == HOS_OPT_VOLUME) return opts.volume;
-        if (id == HOS_OPT_AUDIO_OUTPUT) return opts.audio_output;
-        // (Mute in background and Pause in background: read on the game's thread and the mixer's while the menu may set
-        // them, atomically; Pause in background turns Mute in background on, gpu/vk/menu/gameplay.cpp)
-        const auto load = [](const int& v) { return __atomic_load_n(&v, __ATOMIC_RELAXED); };
-        if (id == HOS_OPT_MUTE_BACKGROUND) return load(opts.mute_background) || load(pause_background_now);
-        if (id == HOS_OPT_PAUSE_BACKGROUND) return load(pause_background_now);
-        if (id == HOS_OPT_DISABLE_CAMERA_CENTERING) return opts.disable_camera_centering;
-        if (id == HOS_OPT_SPRINT) return opts.sprint;
-        if (id == HOS_OPT_SPRINT_TOGGLE)
-            return host && host->binding ? host->binding(HOS_BIND_SPRINT_TOGGLE, 0, 0) : 0;
-        if (id == HOS_OPT_KEYBOARD) return keyboard_policy.load(std::memory_order_relaxed);
-        if (id == HOS_OPT_CAMERA_SPEED) return opts.camera_speed;
-        if (id == HOS_OPT_PROMPTS) return opts.prompts;
-        if (id == HOS_OPT_TRANSITION_AUTOSAVE) return menu_transition_autosave();
-        if (id == HOS_OPT_SHADOW_RES) return menu_shadow_res();
-        if (id == HOS_OPT_DAMAGE_TAKEN) return menu_damage_taken();
-        if (id == HOS_OPT_FPS_CAP) return opts.fps_cap;
-        if (id == HOS_OPT_HOLD_TOGGLE) return opts.hold_toggle;
-        if (id == HOS_OPT_MOUSE_INVERT_X) return opts.mouse_invert_x;
-        if (id >= HOS_OPT_HUD_LAYOUT && id <= HOS_OPT_HUD_MINIMAP) return menu_hud_option(id);
-        if (id == HOS_OPT_PAD_SPEAKER_VOLUME) return opts.pad_speaker_volume;
-        if (id == HOS_OPT_PAD_SPEAKER_SYNC) return opts.pad_speaker_sync;
-        if (id == HOS_OPT_PAD_SPEAKER_HEADPHONES) return opts.pad_speaker_headphones;
-        if (id == HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME) return opts.pad_speaker_headphone_volume;
-        if (id >= HOS_OPT_PAD_SPEAKER_CLASS && id < HOS_OPT_PAD_SPEAKER_CLASS + 9)   // (HOS_OPT_PAD_SPEAKER_OF: 141 to 149, then 150 to 152)
-            return opts.pad_speaker[id - HOS_OPT_PAD_SPEAKER_CLASS];
-        if (id >= HOS_OPT_PAD_SPEAKER_CLASS2 && id < HOS_OPT_PAD_SPEAKER_CLASS2 + HOS_PAD_SPEAKER_CLASS_OPTIONS - 9)
-            return opts.pad_speaker[9 + id - HOS_OPT_PAD_SPEAKER_CLASS2];
-        if (id == HOS_OPT_RENDER_THREAD) return async_on();   // (host/nvn_native.c: the present poll answered at once)
-        if (id == HOS_OPT_NATIVE_ZSTD) return native_zstd_default.load(std::memory_order_acquire);   // (host/hos_zstd.c)
-        /* (longshot) Vibration (host/vibration.h), and what plays the controller used last as the host wrote it back */
-        if (id == HOS_OPT_VIBRATION) return opts.vibration;
-        if (id == HOS_OPT_DS_HD_HAPTICS) return opts.ds_hd_haptics;
-        if (id == HOS_OPT_VIBRATION_STATUS) return menu_vibration_status_option();
-        return id == 0 ? opts.realtime : id == 1 ? menu_is_open() : id == 2 ? resolution_auto() && !temporal_full_scale() : id == 3 ? (temporal_full_scale() ? 10000 : resolution_scale()) : id == 4 ? opts.pad_background : id == 6 ? opts.mouse_native :
-               id == 7 ? opts.mouse_sens : id == 8 ? opts.mouse_invert : id == 9 ? opts.rumble : id == 16 ? opts.invert_cam_x : id == 17 ? opts.invert_cam_y : id == HOS_OPT_GYRO ? opts.gyro : id == HOS_OPT_GYRO_SENS_X ? opts.gyro_sens_x : id == HOS_OPT_GYRO_SENS_Y ? opts.gyro_sens_y : id == HOS_OPT_GYRO_INV_X ? opts.gyro_inv_x : id == HOS_OPT_GYRO_INV_Y ? opts.gyro_inv_y : id == HOS_OPT_GYRO_DEADZONE ? opts.gyro_deadzone :
-               id == HOS_OPT_DLSS_JITTER_W || id == HOS_OPT_DLSS_JITTER_H || id == HOS_OPT_DLSS_JITTER_PHASES ? jitter_option(id) : 0;
-    };
     t.option_set = menu_option_set;
     t.jitter_sample = jitter_sample;
     t.frame_info = frame_info;
     t.shot = shot_ask;
-    t.setting = menu_setting;
-    t.setting_set = menu_setting_set;
+    t.control_state = menu_control_state;
+    t.settings_apply = menu_settings_apply;   // (version 71: the game's settings, #2434)
+    t.capabilities = menu_capabilities;
+    t.renderer_action = menu_renderer_action;   // (version 74: the game's actions typed, #2434)
+    t.renderer_effects = menu_renderer_effects;
+    t.startup_view = menu_startup_view;   // (version 78: the game side draws the start-up screen)
+    t.frame_stats = menu_frame_stats;     // (version 79: the FPS counter is a mod's, longshot/stats)
+    t.output_preview = [](int op, uint32_t w, uint32_t h) -> int {   // (version 76: the game drives the preview, #2434)
+        switch (op) {
+        case LS_PREVIEW_REQUEST: return output_preview_request(w, h) ? 1 : 0;
+        case LS_PREVIEW_SECONDS: return output_preview_seconds();
+        case LS_PREVIEW_KEEP: return output_preview_answer(true) ? 1 : 0;
+        case LS_PREVIEW_REVERT: return output_preview_answer(false) ? 1 : 0;
+        default: return 0;
+        }
+    };
+    t.renderer_status = [](LsRendererStatus* out) -> int {   // (the menu's, and what the frame's code alone knows)
+        if (!menu_renderer_status(out)) return 0;
+        out->input_held = menu_is_open() || ui_captures_input();
+        out->hdr_native = dev.hdr && opts.hdr == 2;
+        out->dynres = effective_resolution_auto() && !temporal_full_scale();
+        out->dynres_scale = temporal_full_scale() ? 10000 : effective_resolution_scale();
+        out->native_zstd = (uint8_t)std::clamp(native_zstd_default.load(std::memory_order_acquire), 0, 255);
+        out->render_state = (uint8_t)((dev.hdr ? HOS_RENDER_HDR : 0) |
+                                      (present_native_pq.load(std::memory_order_relaxed) ? HOS_RENDER_NATIVE_HDR : 0) |
+                                      (menu_is_open() ? HOS_RENDER_MENU_OPEN : 0));
+        for (int i = 0; i < 3; i++) out->jitter[i] = jitter_option(HOS_OPT_DLSS_JITTER_W + i);
+        out->render_thread = (uint8_t)((async_on() ? 1 : 0) | (out->render_thread & 2));   // (bit 0: the present poll's)
+        return 1;
+    };
     t.nvn_register_sampler = register_sampler_queued;
     t.nvn_set_texture_pool_size = set_texture_pool_size;
     t.nvn_texture_released = texture_released_of;

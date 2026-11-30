@@ -6,7 +6,10 @@ devices, a phantom axis beside a real one, diagonals and every dead zone. No con
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/area_settings.py: python -I leaves this folder off the path)
+from area_settings import HOS_SETTING_C   # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "gcc"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +32,7 @@ def main():
     args = parser.parse_args()
     pad = (args.source / "host/pad_sdl.c").read_text(encoding="utf-8")
     hid = (args.source / "host/nn_hid.c").read_text(encoding="utf-8")
-    start = pad.index("            const int inv_x = rx_option(16, 0);")
+    start = pad.index("            const int inv_x = HOS_SETTING(invert_camera_x, 16, 0);")
     end = pad.index("            for (int k = 0; k < 4; k++)\n                if ((v[k]", start)
     fixture = r'''#include <stdint.h>
 #include <stdio.h>
@@ -40,6 +43,7 @@ static struct { unsigned rested; signed char held[4]; } pads[2];
 enum { HOS_OPT_STICK_RANGE = 77 };
 static int options[HOS_OPT_STICK_RANGE + 1] = {[HOS_OPT_STICK_RANGE] = 100};
 static int rx_option(int id, int fallback) { (void)fallback; return options[id]; }
+''' + HOS_SETTING_C + r'''
 typedef long LONG;
 #define InterlockedExchange(p, v) (*(p) = (v))
 static volatile LONG pad_left_raw[2];

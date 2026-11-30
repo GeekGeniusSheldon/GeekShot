@@ -2,7 +2,7 @@
    SDL, host/nn_hid.c hands it to the game's GetSixAxisSensorStates). Header-only, no SDL or Windows, so
    tests/test_motion.py runs it as it is.
 
-   This is Eden's (and yuzu's) motion, the emulators OoT aims right with: SDL's readings turned into the Switch's frame
+   This is Eden's (and yuzu's) motion, the emulators the game aims right with: SDL's readings turned into the Switch's frame
    and units, and the state built as the console builds it, so the game gets what it gets on hardware and does its own
    aiming (it recenters on the camera each time it aims; how the pad is held, in bed or at a desk, does not matter):
    - acceleration in G and angular velocity in turns a second, in the Switch's frame (Eden's sdl_driver.cpp:

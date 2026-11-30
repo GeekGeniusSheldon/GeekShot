@@ -1,21 +1,22 @@
-"""The presents on a queue of a compute family of their own only when the Debug tab's Present queue row or
-RX_VK_PRESENT_QUEUE asks for it (off by default on every PC).
+"""The presents on a queue of a compute family of their own only when the Debug tab's Present queue row asks for it (off by
+default on every PC; a run's LONGSHOT_SET=system/developer:present_queue=true sets the row for that run).
 
 On the replay's queue a present waits behind the game's next frame, so frame generation's frames, each presented at its own
 time, reached the screen together: with V-Sync Off at 3x a third of them under 2 ms after the one before (an RTX 5090 on
 621.24), 0.1% or less on a queue of their own. #1476 made the queue the default with NVIDIA's driver 621.24 and newer on
 Windows; a tester's RTX 5080 on that driver then lost the GPU with frame generation on (2x and 3x, Built-in FG and DLSS
-FG, mailbox and FIFO), and the crashes stopped with RX_VK_PRESENT_QUEUE=0 (#1491, another RTX 5080, looks the same).
-v2.0.9 had turned it off after an RTX 4090 on 621.14 had a black screen with it (Hookshot issue 1161). So it is opt-in again.
+FG, mailbox and FIFO), and the crashes stopped with the queue off (#1491, another RTX 5080, looks the same).
+v2.0.9 had turned it off after an RTX 4090 on 621.14 had a black screen with it (Hookshot issue 1161). So it is opt-in.
 
 The behaviour (gpu/vk/vk_main.cpp create_device's queue choice, cut out and compiled, its Windows branch included on any
-host): with the switch unset and no row saved no family is chosen, for NVIDIA's driver 621.24 and newer too; the row's
-present_queue=1 in longshot_options.ini (read at the start, as robust_buffers=) chooses the first compute family without
-graphics, =0 none; RX_VK_PRESENT_QUEUE over the row either way (1 or any on value: chosen; 0, false, off, no: none; empty:
-the row); with no such family none. The row: on the Debug tab, On or Off, applied after a restart, its key present_queue.
-The text checks: the device-lost message names the switch while the queue is in use, DLSS Frame Gen's exit wait bounds
-the queues' own locks too (a present on the presents' queue lets dev.present_mu go), docs/dev/reference/architecture.md's frame generation
-rule 5 names the switch and its default, and gpu/vk/switches.def has the switch's row with its default.
+host): the row's value as the game has it for the run (host->game_setting_get("present_queue"): the run's --set or
+LONGSHOT_SET over the file's), Off: no family, for NVIDIA's driver 621.24 and newer too; On: the first compute family
+without graphics, none where there is no such family; without the game, the file's present_queue= line.
+The text checks: the row is the developer mod's declaration (a toggle, off, applied after a restart, the Quality preset
+left alone, on the Debug tab) the threads module takes at the start; RX_VK_PRESENT_QUEUE is a GONE switch; the
+device-lost message names the row while the queue is in use; DLSS Frame Gen's exit wait bounds the queues' own locks too (a
+present on the presents' queue lets dev.present_mu go); docs/dev/reference/architecture.md's frame generation rule 5 names
+the row and its default.
 
     python -I -B tests/test_present_queue_default.py --cxx clang++ --headers <Vulkan-Headers include>
 """
@@ -28,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between  # noqa: E402
+from area_settings import setting  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -47,8 +49,17 @@ FIXTURE = r"""
 static VkDriverId driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
 static struct { VkPhysicalDevice physical = nullptr; VkPhysicalDeviceProperties props{}; } dev;
 static void logf(const char*, ...) {}
-static std::string ini;   // (longshot_options.ini as the fixture writes it; empty: no file)
-static std::string options_path() { return ini; }
+static int row = 0;   // (the Present queue row as the game has it for the run)
+static int line = -1;   // (the file's present_queue= line without the game: -1 none)
+struct FakeHost { int (*game_setting_get)(const char*); };
+static int get_row(const char* key) { return std::strcmp(key, "present_queue") ? 0 : row; }
+static const FakeHost with_game{get_row};
+static const FakeHost* host = &with_game;
+static bool options_line(const char* key, char* out, size_t cap) {
+    if (std::strcmp(key, "present_queue") || line < 0) return false;
+    std::snprintf(out, cap, "%d", line);
+    return true;
+}
 static void vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2* p) {
     auto* d = static_cast<VkPhysicalDeviceDriverProperties*>(p->pNext);
     if (d) d->driverID = driver_id;
@@ -57,19 +68,6 @@ static uint32_t choose(const std::vector<VkQueueFamilyProperties>& families) {
     const uint32_t n = (uint32_t)families.size();
     /* CHOICE */
     return compute_family;
-}
-static void set_env(const char* v) {
-#ifdef _WIN32
-    _putenv_s("RX_VK_PRESENT_QUEUE", v ? v : "");
-#else
-    if (v) setenv("RX_VK_PRESENT_QUEUE", v, 1); else unsetenv("RX_VK_PRESENT_QUEUE");
-#endif
-}
-static void set_ini(const char* line) {   // (nullptr: no options file)
-    static int n = 0;
-    ini = line ? std::string("present-queue-") + std::to_string(++n) + ".ini" : std::string("no-such-options-file.ini");
-    if (line)
-        if (FILE* f = std::fopen(ini.c_str(), "w")) std::fprintf(f, "vsync=0\n%s\nrobust_buffers=0\n", line), std::fclose(f);
 }
 static int fails = 0;
 static void expect(const char* what, uint32_t got, uint32_t want) {
@@ -85,39 +83,29 @@ int main() {
     nvidia[2].queueFlags = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;   // (an NVIDIA GPU's: graphics, transfer, compute)
     no_compute[0].queueFlags = gfx, no_compute[1].queueFlags = VK_QUEUE_TRANSFER_BIT;
     const uint32_t none = UINT32_MAX;
-    set_ini(nullptr);
     for (uint32_t version : {(621u << 22) | (14u << 14), (621u << 22) | (24u << 14), (630u << 22)}) {
         dev.props.driverVersion = version;
         driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
-        set_env(nullptr);
-        expect("NVIDIA, the switch unset", choose(nvidia), none);
-        set_env("");
-        expect("NVIDIA, the switch empty", choose(nvidia), none);
-        for (const char* on : {"1", "on", "yes", "true"}) set_env(on), expect("NVIDIA, the switch on", choose(nvidia), 2);
-        for (const char* off : {"0", "off", "no", "false"}) set_env(off), expect("NVIDIA, the switch off", choose(nvidia), none);
+        row = 0;
+        expect("NVIDIA, the row Off (its default)", choose(nvidia), none);
+        row = 1;
+        expect("NVIDIA, the row On", choose(nvidia), 2);
     }
     driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;
-    set_env(nullptr);
-    expect("AMD, the switch unset", choose(nvidia), none);
-    set_env("1");
-    expect("AMD, the switch on", choose(nvidia), 2);
-    expect("no compute-only family, the switch on", choose(no_compute), none);
-    driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY, dev.props.driverVersion = (621u << 22) | (24u << 14);
-    set_env(nullptr);
-    set_ini("present_queue=1");
-    expect("the Debug tab's Present queue On, the switch unset", choose(nvidia), 2);
-    set_ini("present_queue=0");
-    expect("the Debug tab's Present queue Off, the switch unset", choose(nvidia), none);
-    set_ini("present_queue=1"), set_env("0");
-    expect("the row On, RX_VK_PRESENT_QUEUE=0 over it", choose(nvidia), none);
-    set_ini("present_queue=0"), set_env("1");
-    expect("the row Off, RX_VK_PRESENT_QUEUE=1 over it", choose(nvidia), 2);
-    set_ini("present_queue=1"), set_env("");
-    expect("the row On, the switch empty", choose(nvidia), 2);
-    set_ini("present_queue=1"), set_env(nullptr);
-    expect("the row On, no compute-only family", choose(no_compute), none);
+    row = 0;
+    expect("AMD, the row Off", choose(nvidia), none);
+    row = 1;
+    expect("AMD, the row On", choose(nvidia), 2);
+    expect("no compute-only family, the row On", choose(no_compute), none);
+    host = nullptr, row = 0;   // (no game: the file's line)
+    line = 1;
+    expect("no game, present_queue=1", choose(nvidia), 2);
+    line = 0;
+    expect("no game, present_queue=0", choose(nvidia), none);
+    line = -1;
+    expect("no game, no line", choose(nvidia), none);
     if (fails) return 1;
-    std::puts("PASS: the presents' own queue only when the Present queue row or RX_VK_PRESENT_QUEUE asks for it");
+    std::puts("PASS: the presents' own queue only when the Present queue row asks for it");
     return 0;
 }
 """
@@ -141,39 +129,36 @@ def main():
                         str(cpp), "-o", str(exe)], check=True)
         run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20, cwd=tmp)
         sys.stdout.write(run.stdout)
-        assert run.returncode == 0, "create_device's queue choice: the presents' own queue only when the Present queue row or RX_VK_PRESENT_QUEUE asks"
-    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-    # (the row is the threads module's, #1633: on the Debug tab, under its key)
+        assert run.returncode == 0, "create_device's queue choice: the presents' own queue only when the Present queue row asks"
+    assert "host->game_setting_get(\"present_queue\")" in choice and "getenv(" not in choice, \
+        "create_device: the row as the game has it for the run, no switch"
+    decl = setting("present_queue")
+    assert decl and decl.get("type") == "toggle" and not decl.get("default") and decl.get("restart") and \
+        decl.get("presetExempt") and decl["place"]["tab"] == "debug", \
+        "the Debug tab's Present queue row: Off or On, applied after a restart, the Quality preset left alone"
     module = (ROOT / "gpu" / "vk" / "menu" / "threads.cpp").read_text(encoding="utf-8")
-    assert 'MENU_MODULE(threads) {\n    menu::tab("debug")' in module, "gpu/vk/menu/threads.cpp: its rows on the Debug tab"
-    row = between(module, '.row({.key = "present_queue",', "}, menu::", where="gpu/vk/menu/threads.cpp")
-    assert all(f in row for f in ('.label = "Present queue"', ".kind = menu::Kind::Toggle", ".value = &opts.present_queue",
-                                  ".lo = 0, .hi = 1", ".restart = true", ".preset_exempt = true")), \
-        "the Debug tab's Present queue row: Off or On, applied after a restart (restart), the Quality preset left alone"
-    assert "int present_queue = 0;" in (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8"),         "vk_menu.h: Options::present_queue, 0 Off by default"
-    locked = between(module, "const char* hn_present_queue(int, int variant) {", "\n}\n", where="gpu/vk/menu/threads.cpp")
-    assert 'if (const char* e = getenv("RX_VK_PRESENT_QUEUE"); e && *e) env_override(&opts.present_queue, !env_value_off(e));' \
-        in menu and '.locked = []() -> const char* { return hn_present_queue(0, -1); }' in row and \
-        'getenv("RX_VK_PRESENT_QUEUE")' in locked and "e && *e ?" in locked, \
-        "with RX_VK_PRESENT_QUEUE set the row shows the switch's value and is fixed (as ASTC as RGBA8's)"
+    assert "take_setting(opts.present_queue, at_start.present_queue, 0, 1);" in module, \
+        "gpu/vk/menu/threads.cpp: the row taken as the run started"
+    assert "int present_queue = 0;" in (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8"), \
+        "vk_menu.h: Options::present_queue, 0 Off by default"
     arch = (ROOT / "docs" / "dev" / "reference" / "architecture.md").read_text(encoding="utf-8")
     rule = arch[arch.find("5. **A present waits on the queue it is made on.**"):]
     rule = " ".join(rule[:rule.find("\n6. ")].split())
-    assert rule.startswith("5. ") and "`RX_VK_PRESENT_QUEUE`" in rule and "off by default on every PC" in rule, \
-        "docs/dev/reference/architecture.md: frame generation's rule 5 names RX_VK_PRESENT_QUEUE and its default"
+    assert rule.startswith("5. ") and "Present queue row" in rule and "off by default on every PC" in rule, \
+        "docs/dev/reference/architecture.md: frame generation's rule 5 names the Present queue row and its default"
     sw = (ROOT / "gpu" / "vk" / "switches.def").read_text(encoding="utf-8")
-    assert "SW(RX_VK_PRESENT_QUEUE, player, bool, \"follows present_queue= in longshot_options.ini" in sw, \
-        "gpu/vk/switches.def: a player's switch over the Present queue row, off on every PC"
+    assert "GONE(RX_VK_PRESENT_QUEUE," in sw and "SW(RX_VK_PRESENT_QUEUE," not in sw, \
+        "gpu/vk/switches.def: RX_VK_PRESENT_QUEUE is gone (LONGSHOT_SET sets the row for a run)"
     replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
     lost = between(replay, "[[noreturn]] void device_lost(const char* why) {", "\n}\n", where="gpu/vk/vk_replay.cpp")
-    assert "dev.present_queue_supported ?" in lost and "RX_VK_PRESENT_QUEUE=0" in lost and "replay_fatal(lost);" in lost, \
+    assert "dev.present_queue_supported ?" in lost and "Present queue" in lost and "replay_fatal(lost);" in lost, \
         "device_lost: the way back named while the presents are on their own queue"
     dlss = (ROOT / "gpu" / "vk" / "vk_dlss.cpp").read_text(encoding="utf-8")
     close = between(dlss, "void dlss_fg_close() {\n    // (not only where it is asked for now", "\n}\n", where="gpu/vk/vk_dlss.cpp")
     assert "!free_by_then(dev.present_queue_mu) || !free_by_then(dev.presenter_queue_mu)" in close and \
         close.index("free_by_then(dev.present_queue_mu)") < close.index("device_wait_idle_locked();"), \
         "dlss_fg_close: the presents' own queues free before the idle wait, within the exit's 2 s"
-    print("PASS: the presents on their own compute queue only with RX_VK_PRESENT_QUEUE=1")
+    print("PASS: the presents on their own compute queue only with the Present queue row On")
 
 
 if __name__ == "__main__":

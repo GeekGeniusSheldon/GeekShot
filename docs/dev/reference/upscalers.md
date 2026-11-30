@@ -25,10 +25,13 @@ the menu offers only the engines that can.
 
 Eligible AMD FSR 4 passes with constant weight tables are unrolled subject to headroom and size limits. On FSR 4.1.2, the
 shader set it was checked against, the expanded unroller folds the network's layers and the postpass; another FSR 4 version
-keeps the previous unroller, for the layers only. A compact folded build wants 1 GiB of memory to spare on AMD's older
-Windows shader compiler (RDNA 1 and 2), where its compile memory was measured, and 8 GiB everywhere else. A layer whose
-plain twin could not be made is left rolled on every configuration. They are built into a
-pipeline cache of their own, `cache/longshot_fsr4_pipelines.bin`
+keeps the previous unroller, for the layers only. On AMD's older Windows shader compiler (RDNA 1 and 2), constant weight
+arrays are copied into a storage-buffer tail (`fsr4_arrays_to_buffer`) and the postpass stays at 32 lanes; on AMD's Windows
+LLPC compiler (RDNA 3, 3.5 and 4), the buffer tail is skipped (direct unrolling folds the constant tables away without a tail
+buffer), the postpass runs at 64 lanes (`fsr4_postpass_wave64`), and INT8 Lite's rolled `pass2` stays at 32 lanes. A compact
+folded build (`<= 60k` words) wants 256 MiB of memory to spare on AMD's Windows compilers (`fsr4_compact_builds`), where its
+compile memory (`< 60 MB`) was measured, and 8 GiB everywhere else. A tail-rewritten layer whose plain twin could not be made
+is left rolled on every configuration. They are built into a pipeline cache of their own, `cache/longshot_fsr4_pipelines.bin`
 (`own_cache` in `vk_fsr4.cpp`), apart from the translator's, whose files a new translator drops: an update keeps it.
 `RX_VK_PCACHE_LOAD=0` neither reads nor saves it.
 
@@ -55,13 +58,13 @@ players turn them on is in [advanced setup](../../user/advanced.md#optional-upsc
 | DLSS | `dlss`: DLSS v310.9.16; built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides it, and nothing of NVIDIA's DLSS SDK is downloaded) | `nvngx_dlss`, `nvngx_dlssg` in `ngx/` | `RX_VK_DLSS_DIR`, the game folder's `ngx`, then `%LOCALAPPDATA%\Longshot\ngx` (Windows) or `$XDG_DATA_HOME/longshot/ngx`, else `~/.local/share/longshot/ngx` (Linux). NGX takes the newest runtime it finds across them |
 | FSR 4 | `fsr4`: built in from AMD's MIT headers in `third_party/fidelityfx` | Windows: FSR SDK v2.4.0 (FSR 4.1.2), `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll`, with `LICENSE-AMD-FSR-SDK.md`, beside the game | `RX_VK_FSR_DIR`, the executable's folder (`bin`), then the game folder |
 | XeSS | `xess` (in every Windows build) | Windows: `libxess.dll` 2.0.2.68 (78 MB), with Intel's license and notices, beside the game | `RX_VK_XESS_DIR`, the executable's folder, then the game folder |
-| DLSS FG through Streamline | `dlss` on Windows: compiled from NVIDIA Streamline 2.14.16's MIT headers in `third_party/streamline` ([the build](build.md#the-upscalers-runtimes)), or from a developer's `LONGSHOT_SL_SDK=<sdk folder>` (`scripts/fetch.py streamline --accept-nvidia-license`) | For a profile that takes Streamline ([the build](build.md#the-upscalers-runtimes)): its runtime and NVIDIA's licenses beside `longshot.exe`. Else nothing: `scripts/fetch.py streamline --game <game folder>` puts Streamline's runtime (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`, `NvLowLatencyVk.dll`) beside `longshot.exe` | Beside `longshot.exe` only, and only `sl.interposer.dll` with NVIDIA's signature ([below](#dlss-fg-through-streamline)) |
+| DLSS FG through Streamline | `dlss` on Windows: compiled from NVIDIA Streamline 2.14.16's MIT headers in `third_party/streamline` ([the build](build.md#the-upscalers-runtimes)), or from a developer's `LONGSHOT_SL_SDK=<sdk folder>` (`scripts/fetch.py streamline --accept-nvidia-license`) | For a profile that takes Streamline ([the build](build.md#the-upscalers-runtimes)): its runtime and NVIDIA's licenses beside `longshot-game.exe`. Else nothing: `scripts/fetch.py streamline --game <game folder>` puts Streamline's runtime (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`, `NvLowLatencyVk.dll`) beside `longshot-game.exe` | Beside `longshot-game.exe` only, and only `sl.interposer.dll` with NVIDIA's signature ([below](#dlss-fg-through-streamline)) |
 
 - A vendor DLL in the game folder that is not the pinned one (a newer one put there by hand) is left alone.
 - A build without Streamline's headers (Linux, no DLSS, or a developer's `LONGSHOT_SL_SDK` with no `include/sl.h`,
   said in a note) compiles none of it (`vk_dlssg.cpp` and
   `vk_dlssg_layer.cpp` are stubs): a game folder that has Streamline's runtime beside
-  `longshot.exe` then runs as without it. Streamline has no Linux runtime. Every Windows build with DLSS has the
+  `longshot-game.exe` then runs as without it. Streamline has no Linux runtime. Every Windows build with DLSS has the
   headers; only a profile that takes Streamline gets its runtime from the build. Without it, the game runs as
   a build without Streamline (no `vk: Streamline` line in the log).
 
@@ -119,7 +122,7 @@ applies at once: the feature is made again.
 
 ### FSR 4 models
 
-The FSR 4 model row (`fsr4_model=`; `RX_VK_FSR4_MODEL=auto|lite` over it for one run) picks AMD's network: Auto lets
+The FSR 4 model row (`fsr4_model=`; `LONGSHOT_SET=system/graphics:fsr4_model=auto-amd-s|lite-int8` over it for one run) picks AMD's network: Auto lets
 AMD's own `IsSupported` choose (FP8 on RDNA 4, full INT8 on RDNA 3 and Strix Halo, the Navi 2 INT8 model on RX 6000, Lite
 on Strix Point and Van Gogh); Lite forces the INT8 Lite provider.
 
@@ -138,9 +141,9 @@ and the switch does nothing.
 
 Where AMD's library lists no FSR 4 for the GPU (its own `IsSupported` says no for every model: an NVIDIA or Intel GPU, a
 Radeon AMD names for none) and the Lite provider is hooked, `load` asks the list again with Lite answering and, when
-FSR 4 is listed then, runs every context on it (`g_standin`): FSR 4 is offered, the model row is not shown, AMD's own
-shaders run (the tuned passes are measured on AMD's pick), and the log says `INT8 Lite stands in`.
-`RX_VK_FSR4_STANDIN=0` leaves FSR 4 off there, as it was.
+FSR 4 is listed then, runs every context on it (`g_standin`): FSR 4 is offered, the model row is not shown, AMD GPUs tune
+it (selective Wave64 and direct unrolling; `RX_VK_FSR4_TUNE=0` disables tuning), non-AMD GPUs run AMD's own shaders, and the
+log says `INT8 Lite stands in`. `RX_VK_FSR4_STANDIN=0` leaves FSR 4 off there, as it was.
 
 ### DLSS's log and memory
 
@@ -160,23 +163,24 @@ areas can pass the driver's allowance and stutter; Quality or Balanced is safer 
 frames) shows the video memory in use against the allowance, with DLSS's images, jitter and actor motion appended while
 it draws, and `vk: over the driver's video-memory allowance` says when the game passed it.
 
-### Native HDR and PsychoV35
+### The RGBA16F scene
 
-With Native HDR and the PsychoV35 tone mapper, the network's input and output are RGBA16F instead of packed B10G11R11.
-DLSS/DLAA, FSR 4 and its native AA, XeSS and its Native AA, and FSR 3.1 on the chain take that scene (`takes_psychov35`).
-`RX_VK_PSYCHOV35_DLSS=0` turns this off. FSR 3.1 interpolation's admission of the RGBA16F scene uses the same policy
-(`upscaler_rows::psychov35_compatibility`, read once).
+While the scene buffer is RGBA16F (a mod asks for it with Native HDR: the hdr system mod with its PsychoV35 tone mapper;
+`vk_menu.h scene_rgba16f`, the host's answer), the network's input and output are RGBA16F instead of packed B10G11R11.
+DLSS/DLAA, FSR 4 and its native AA, XeSS and its Native AA, and FSR 3.1 on the chain take that scene
+(`takes_rgba16f_scene`), and so does FSR 3.1 interpolation's admission. (`RX_VK_PSYCHOV35_DLSS` is gone: the route is
+the scene's format, nothing else.)
 
 - The network's colour is perceptual even when stored as RGBA16F. The prep pass still decodes it to linear light. The
   typed RGBA16F output pass writes the engine's linear result without encoding it again.
-- The route waits until the engine's HDR feature or context exists (`PsychoV35 waits for the native HDR ... context`).
+- The route waits until the engine's HDR feature or context exists (`the RGBA16F scene waits for the native HDR ... context`).
   `RX_VK_FSR4_HDR=0` and `RX_VK_XESS_HDR=0` keep those engines on their LDR contexts.
 - FSR 3.1's legacy path (`RX_VK_FSR3_CHAIN=0`) does not take RGBA16F. The TAAU stand-in and Off accept the matching
   RGBA16F pair on their own paths, without the switch.
-- The log names the route: `vk: PsychoV35 <engine>: RGBA16F linear route; scene format ..., network input 97, output 97`.
+- The log names the route: `vk: RGBA16F scene <engine>: RGBA16F linear route; scene format ..., network input 97, output 97`.
 
 The RGBA16F output shader header is generated:
-`python -I -B tests/test_psychov35_dlss.py --write --glslang glslang --cxx clang++`.
+`python -I -B tests/test_rgba16f_scene_dlss.py --write --glslang glslang --cxx clang++`.
 
 ## Temporal history
 
@@ -187,7 +191,7 @@ The chain starts a new history (`reset`) in the same frame when any of these hol
   (`dlss_math::reprojection`). Without a valid reprojection, the old picture has no mapping to the new camera;
 - a different engine draws (the previous engine is released);
 - the engine made its feature or context again (`prepare` returned 2);
-- the scene's format, the PsychoV35 route, or DLAA's before/after-bloom position changed. A change of position
+- the scene's format, the RGBA16F scene's route, or DLAA's before/after-bloom position changed. A change of position
   starts the engine's history alone: the camera and the actors are the same either side of the bloom, so that
   frame's motion is reprojected from the frame the engine drew at the other position (`moved`), not zeros;
 - the previous evaluation failed with `retry` set.
@@ -199,7 +203,7 @@ chain's images.
 
 ## Camera jitter
 
-The jitter is applied in the game's code (the hook sites `jitter.view*`, game/oot_sites.c): the scene's projection gets a Halton (2, 3)
+The jitter is applied in the game's code (the hook sites `jitter.view*`, the core's engine callbacks in game/crates/game-core/src/engine.rs): the scene's projection gets a Halton (2, 3)
 sub-pixel offset in its uniform buffers only, so shadows and culling see the unjittered camera.
 
 1. After each evaluation, the chain publishes one `MkwVkJitter` (render width, height, sequence length) in a
@@ -296,7 +300,7 @@ The game draws its HUD into the same picture as the scene, after the gameplay up
 ### DLSS FG through Streamline
 
 In a Windows build with NVIDIA Streamline's headers (every Windows build with DLSS), with Streamline's runtime beside
-`longshot.exe`, DLSS FG's frames are made and presented by Streamline's DLSS-G plugin
+`longshot-game.exe`, DLSS FG's frames are made and presented by Streamline's DLSS-G plugin
 ([`vk_dlssg.cpp`](../../../gpu/vk/vk_dlssg.cpp)) instead of NGX's DLSS-G called from `framegen_record`. There is no row
 for it: the Frame generation rows choose it.
 
@@ -310,7 +314,7 @@ without Streamline's pacing: a choice, to extend `kStreamlineUpscalers` if one o
 on an NVIDIA GPU, Streamline gave up, and its DLSS-G plugin still presented every frame through a swapchain of
 its own: the present call took 0.9 ms instead of 0.09, and the frames reached the screen less evenly and about 3 ms later. `RX_VK_DLSSG=0`,
 `RX_VK_DLSS=0`, `RX_VK_DLSS_FG=0`, `RX_VK_FRAMEGEN=0` and `--prepare-shaders` each keep it off. Then, in order:
-Streamline's files beside `longshot.exe`, an NVIDIA adapter (DXGI), NVIDIA's signature on `sl.interposer.dll`, `slInit`, and `slIsFeatureSupported` for DLSS-G. Any no leaves the run exactly as a build
+Streamline's files beside `longshot-game.exe`, an NVIDIA adapter (DXGI), NVIDIA's signature on `sl.interposer.dll`, `slInit`, and `slIsFeatureSupported` for DLSS-G. Any no leaves the run exactly as a build
 without Streamline. When it started, `sl.interposer.dll`'s `vkGetInstanceProcAddr` is the renderer's loader for the
 whole run.
 
@@ -466,7 +470,7 @@ Pitfalls:
   `C:\ProgramData\NVIDIA\NGX\models` where it has them, with the presets the app sets, over Longshot's
   `nvngx_dlss.dll` and `nvngx_dlssg.dll`. The log says so once. Streamline then looks for NVIDIA's version of each of
   its plugins, and loads them only when it finds all of them. When it does not, the log says once that it keeps the
-  ones beside `longshot.exe`; `sl.log` says which it looked for.
+  ones beside `longshot-game.exe`; `sl.log` says which it looked for.
 - `sl.log` in the game folder is Streamline's own log; its warnings and errors go to `longshot_log.txt` too.
 - `RX_VK_DLSSG_LAYER_CSV=<file>` writes every present the layer sees and every half second the reader read, for
   measurements (its header comment lists the lines).
@@ -482,7 +486,7 @@ before replacing images; size and multiplier are committed only after every imag
 
 A selected menu row proves nothing. Check the log:
 
-- `vk: <engine> draws OoT's upscale: WxH -> WxH`, and the status line's drawn-frame counts;
+- `vk: <engine> draws the game's upscale: WxH -> WxH`, and the status line's drawn-frame counts;
 - `vk: <engine>: the game's upscale runs (<reason>)` when the chain falls back (`vk: fsr3: ...` for FSR 3.1 on its own
   inputs);
 - frame generation's maker in the FPS counter and the Frame generation by row (`framegen_maker`), and DLSS-G's skip
@@ -502,7 +506,6 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `RX_VK_DLSS`, `RX_VK_FSR`, `RX_VK_FSR4`, `RX_VK_XESS` | Force or forbid an engine for one run, over the Upscaler row |
 | `RX_VK_FSR3_CHAIN=0` | FSR 3.1 on its own inputs instead of the chain |
 | `RX_VK_DLSS_PRESET` | A DLSS preset letter (or `0`) over the DLSS model row ([models](#dlss-models)) |
-| `RX_VK_FSR4_MODEL=auto\|lite` | The FSR 4 network for one run, over the FSR 4 model row ([models](#fsr-4-models)) |
 | `RX_VK_DLSS_LOG=1` | NGX's own lines in the game's log ([which are harmless](#dlsss-log-and-memory)) |
 | `RX_VK_DLSS_DIR`, `RX_VK_FSR_DIR`, `RX_VK_XESS_DIR` | A folder looked in first for the vendor's runtime ([vendor files](#vendor-files)) |
 | `RX_VK_DLSS_DEBUG` | `motion` shows the motion vectors; `alternate` shows the game's upscale every other frame |
@@ -510,8 +513,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `RX_VK_UPSCALE_LOD_BIAS=0`, `RX_VK_DLSS_LOD_OFFSET=<steps>` | No upscaler texture bias, or the DLSS / FSR offset ([texture LOD bias](#texture-lod-bias)) |
 | `RX_VK_FSR4_HDR=0`, `RX_VK_XESS_HDR=0` | FSR 4 and XeSS on their LDR contexts with native HDR |
 | `RX_VK_REFLEX_LOG=1` | NVIDIA Reflex's latency timings in the log every 300 frames while Reflex is on |
-| `RX_VK_PSYCHOV35_DLSS=0` | Turn off the PsychoV35 RGBA16F route |
-| `RX_VK_FRAMEGEN=0`, `RX_VK_FRAMEGEN_MULT` | Frame generation off, or a multiplier for one run |
+| `RX_VK_FRAMEGEN=0`; `LONGSHOT_SET=system/graphics:frame_generation=2,system/graphics:frame_generation_multiplier=<n>` | Frame generation off, or a fixed multiplier for one run |
 | `RX_VK_DLSS_FG`, `RX_VK_FSR_FG` | Force or forbid DLSS-G or FSR 3.1 interpolation |
 | `RX_VK_DLSSG=0` | Never start Streamline: NGX's DLSS-G makes DLSS FG's frames ([Streamline](#dlss-fg-through-streamline)) |
 | `RX_VK_DLSSG_HOLD=<us>`, `RX_VK_DLSSG_HOLD_GRID=<us>`, `RX_VK_DLSSG_TOGGLE=<us>` | A/B the pacing of Streamline's presents, `0` each part off ([the laws](#the-drivers-two-metering-laws)); the toggle's hold set, in place of the one from the screen's floor. With the hold off, turn the toggle off too: the reader then reads the uneven law most of the time and asks a few times a minute, each a 28 to 31 ms screen gap |
@@ -522,7 +524,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 
 | File | What it is |
 |---|---|
-| `scripts/shaders.py fsr3` | Compiles FSR 3.1's upscaler and interpolation passes into `gpu/vk/shaders` |
+| `scripts/shaders.py fsr3` | Compiles FSR 3.1's upscaler and interpolation passes into `gpu/vk/shaders` (at every build: nothing compiled is checked in) |
 | `scripts/fetch.py dlss\|fsr\|xess\|streamline` | Fetch NVIDIA's, AMD's and Intel's SDK files for a local build ([setup](../setup.md#upscaler-sdks-optional)) |
 | `tests/test_dlssg.py` | Streamline's seams in the renderer, the stubs of a build without it, Reflex's frame limit, the exit with a stand-in SDK |
 | `tests/test_dlssg_pace.py` | The start rules, the hold, the grid and the law reader on made-up presents; the switches' defaults |
@@ -530,7 +532,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `tests/test_temporal_history.py` | Reprojection, reset rules and every engine's reset assignment |
 | `tests/test_temporal_jitter.py` | Jitter publication, freshness and the host's per-frame cache |
 | `tests/test_dlss_feature_size.py` | DLSS creation size, input range and reuse |
-| `tests/test_psychov35_*.py` | The RGBA16F route per engine, the default and its opt-out |
+| `tests/test_rgba16f_scene_*.py` | The RGBA16F scene's route per engine |
 | `tests/test_fsr_image_retirement.py`, `tests/test_fsr_uniform_ownership.py` | FSR image retirement and constant ownership |
 | `tests/test_framegen_resources.py` | Frame generation setup failures and resize |
 | `tests/test_fsr3fi_hud_*.py`, `tests/test_fsr3fi_hudless_colour.py` | The HUD copy, mark and HUD-less source |

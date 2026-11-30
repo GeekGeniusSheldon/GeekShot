@@ -19,7 +19,7 @@ static inline int hos_output_size_valid(uint32_t w, uint32_t h) {
            (uint64_t)w * 4 >= (uint64_t)h * 5 && (uint64_t)w * 9 <= (uint64_t)h * 48;
 }
 
-/* The Output resolution when none is chosen (no output_res= line in the options file, no HOS_OUTPUT_RES): the game's docked
+/* The Output resolution when none is chosen (no output_res= setting, none for the run): the game's docked
    picture, 2560 x 1440 (its display size at the full graphics scale: host/nn_applet.c hos_output_parse), or the main screen's
    own size where that has fewer pixels (a Steam Deck's 1280 x 800, a 1080p monitor), so the game draws no more than the screen
    shows. That size keeps the screen's shape, on purpose: 2560 x 1080 (21:9) or 2256 x 1504 (3:2) starts at its own size,

@@ -3,6 +3,7 @@
 // microphone the ocarina hears (host/nn_audio_in.c), its gain and a live test of it. The device lists and the choices are this
 // module's; vk_menu.cpp keeps their lines in the options file and draws the test's meter (menu/audio.h). The parts that ask
 // the host are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK: menu_module.h).
+#include "menu/caps_name.h"   // (a name cut on a UTF-8 character's boundary)
 #include "menu_module.h"
 
 #include "menu/audio.h"
@@ -10,7 +11,7 @@
 #ifndef MENU_LAYOUT_ONLY
 #include "../../../host/audio_output_devices.h"
 #include "vk_internal.h"    // (host: the host's devices and microphones)
-#include "vk_menu_i18n.h"   // (i18n::tr: the unplugged device's line)
+#include "menu/settings_apply.h"
 #endif
 
 #include <algorithm>
@@ -47,36 +48,6 @@ std::string output_name_key(const char* text) {
     for (char& c : s) if ((unsigned char)c < 0x20 || c == 0x7f) c = ' ';
     return s;
 }
-const char* tx_output_device(int v) {
-    static std::string text;
-    if (output_forced()) return "Overridden by HOS_AUDIO_DEVICE";
-    if (v <= 0) return "Default";
-    if (output_missing && v == (int)output_devices.size() + 1) {
-        text = (output_saved_name.empty() ? std::string(i18n::tr("Selected output")) : output_saved_name) + i18n::tr(" (not connected)");
-        return text.c_str();
-    }
-    if ((size_t)(v - 1) >= output_devices.size()) return "Default";
-    text = output_devices[v - 1].name;
-    int duplicates = 0;
-    for (const auto& d : output_devices) if (d.name == text) duplicates++;
-    if (duplicates > 1) text += " [" + std::to_string(v) + "]";
-    return text.c_str();
-}
-const char* hn_output_device(int, int variant) {
-    if (variant > 0) return nullptr;
-    if (variant < 0) return "Where the game plays sound. A change briefly restarts only the audio stream.";
-    if (output_forced()) return "HOS_AUDIO_DEVICE overrides this run. The saved device choice is kept.";
-    const int state = can_outputs() ? host->audio_output_state() : 0;
-    if (state & HOS_OUTPUT_UNAVAILABLE) return "No playback output could be opened. The game keeps trying.";
-    if (output_missing || (state & HOS_OUTPUT_FALLBACK))
-        return "Default is used temporarily. The selected output is remembered and retried when available.";
-    return output_pick ? "This playback device. Speaker layout changes still require a game restart."
-#ifdef _WIN32
-                       : "Follow the Windows default playback device.";
-#else
-                       : "Follow the system default playback device.";
-#endif
-}
 
 // (longshot) the Microphone row: Off, the system's default, or one of the host's microphones (host/nn_audio_in.c: the
 // ocarina's input streams), told to the host by its name (host->mic_select) whenever it changes. The chosen one is kept by
@@ -102,47 +73,7 @@ std::string mic_key(const char* name) {
     while (!k.empty() && k.back() == ' ') k.pop_back();
     return k;
 }
-/// buf cut back to whole UTF-8 characters (snprintf may have cut one)
-void utf8_whole(char* buf) {
-    size_t n = strlen(buf), i = n;
-    while (i > 0 && ((unsigned char)buf[i - 1] & 0xC0) == 0x80) i--;   // (the last character's continuation bytes)
-    if (i == 0) return;
-    const unsigned char lead = (unsigned char)buf[i - 1];
-    const size_t want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-    if (n - (i - 1) < want) buf[i - 1] = 0;
-}
-const char* tx_mic(int v) {
-    static char buf[160];
-    if (v <= 0) return "Off";
-    if (v == 1) return "Default";
-    if (mic_missing && v == 2 + mic_listed) {
-        const int room = (int)sizeof buf - (int)sizeof " (not connected)";
-        snprintf(buf, (size_t)room + 1, "%s", mic_want.c_str());
-        utf8_whole(buf);
-        strcat(buf, " (not connected)");
-        return buf;
-    }
-    const char* n = can_mic() ? host->mic_name(v - 2) : "";
-    snprintf(buf, sizeof buf, "%s", n && *n ? n : "Microphone");
-    utf8_whole(buf);
-    return buf;
-}
-/// The Microphone row: Off, the default, a microphone of the list, or the chosen one while it is unplugged (variant 1)
-const char* hn_mic(int v, int variant) {
-    if (v <= 0) return variant <= 0 ? "The game hears silence." : nullptr;
-    if (v == 1)
-        return variant <= 0 ? "The system's default recording device. On Windows, desktop apps must be allowed to use the "
-                              "microphone (Settings, Privacy & security)."
-                            : nullptr;
-    const bool missing = variant < 0 ? mic_missing && v == 2 + mic_listed : variant == 1;
-    if (variant > 1) return nullptr;
-    return missing ? "Not plugged in: Default stands in until it is back." : "This microphone, by its name. A change applies at once.";
-}
 // Audio output: layout read at startup (host/nn_audio.c au_menu_output); Mono averages stereo live.
-const char* tx_audio_output(int v) {
-    static const char* t[] = {"Auto", "Stereo", "5.1", "Mono"};
-    return (unsigned)v < 4 ? t[v] : t[0];
-}
 void refresh_outputs() {
     output_devices.clear();
     if (can_outputs()) {
@@ -157,17 +88,6 @@ void refresh_outputs() {
         if (output_devices[i].id == output_want) output_pick = (int)i + 1, output_saved_name = output_devices[i].name;
     output_missing = !output_want.empty() && !output_pick;
     if (output_missing) output_pick = (int)output_devices.size() + 1;
-    menu_row_top(&output_pick, (int)output_devices.size() + (output_missing ? 1 : 0));
-}
-void output_chosen() {
-    if (output_forced() || !can_outputs()) return;
-    if (output_pick <= 0) output_want.clear(), output_saved_name.clear();
-    else if ((size_t)(output_pick - 1) < output_devices.size()) {
-        output_want = output_devices[output_pick - 1].id;
-        output_saved_name = output_devices[output_pick - 1].name;
-    }
-    host->audio_output_select(output_want.c_str());
-    refresh_outputs();
 }
 // (longshot) the row's choice to the host: off, the default, or a microphone by its name (and its place in the host's list,
 // -1 while it is unplugged: of two with one name, the one chosen). Unplugged, the name is the kept one, cut: the host takes
@@ -179,7 +99,6 @@ void mic_tell_host() {
     else host->mic_select(2, host->mic_name(opts.mic - 2), opts.mic - 2);   // (its whole name: the ini's cut is only the ini's)
 }
 void mic_row_ends() {
-    menu_row_top(&opts.mic, 1 + mic_listed + (mic_missing ? 1 : 0));
 }
 // (longshot) the microphones listed again (one plugged in since shows up), the row on mic_want's: the one at the row's place
 // when it still has that name (two microphones of one name: the second stays chosen), else the first of that name, else
@@ -205,15 +124,6 @@ void refresh_mics() {
 }
 // (the row changed by the player: the choice is now this one, by its name; the "(not connected)" entry is kept only while
 // it is the one chosen)
-void mic_chosen() {
-    if (opts.mic >= 2 && !(mic_missing && opts.mic == 2 + mic_listed)) {
-        mic_want = mic_key(host->mic_name(opts.mic - 2)), mic_missing = false;
-    } else if (opts.mic < 2) {
-        mic_want.clear(), mic_missing = false;
-    }
-    mic_row_ends();
-    mic_tell_host();
-}
 bool mic_testing = false; // session only, never saved or restored
 int mic_levels[2] = {}, mic_test_state = 0;
 
@@ -228,18 +138,9 @@ void mic_test_tick(bool focused) {
 }
 #endif
 
-/// (Speaker layout's value as a restart compares it: Mono and Stereo share a channel layout and change live)
-int speaker_restart_value(int v) { return v == 3 ? 1 : v; }
 
 namespace {
-MODULE_HINTS(hn_audio_output, 0, "5.1 when the selected/default output has 5.1 or more speakers at startup, else stereo.",
-             "Stereo, whatever the device has.", "5.1, whatever the device has. Mixed down on stereo speakers.",
-             "The stereo average in both ears. Changes live on stereo output; restart from 5.1.")
 #ifndef MENU_LAYOUT_ONLY
-/// Test microphone's button: what a press does now
-const char* tx_mic_test(int) {
-    return !host || !host->mic_test ? "Unavailable" : opts.mic == 0 ? "Microphone Off" : mic_testing ? "Stop test" : "Start test";
-}
 /// (a press starts or stops the test; with the Microphone Off, or no test on this host, nothing)
 void mic_test_press() {
     if (opts.mic != 0 && host && host->mic_test) mic_testing = !mic_testing;
@@ -247,53 +148,53 @@ void mic_test_press() {
 #endif
 } // namespace
 
-MENU_MODULE(audio) {
-    menu::tab("audio")
-        .row({.key = "output_device",
-              .label = "Output device",
-              .help = "Where the game plays sound. Changes apply without restarting the game.",
-              .value = &output_pick,
-              .lo = 0, .hi = 0,
-              .preset_exempt = true,
-              .text = MENU_HOOK([](int v) { return std::string(tx_output_device(v)); }),
-              .hint = MENU_HOOK(hn_output_device),
-              .on_change = MENU_HOOK([](int) { output_chosen(); })})
-        .row({.key = "audio_output",
-              .label = "Speaker layout",
-              .help = "The speakers the game mixes for. Mono/Stereo changes live on stereo output; channel layout changes need a "
-                      "restart.",
-              .value = &opts.audio_output,
-              .lo = 0, .hi = 3,
-              .restart = true,
-              .preset_exempt = true,
-              .text = MENU_HOOK([](int v) { return std::string(tx_audio_output(v)); }),
-              .hint = hn_audio_output,
-              .restart_value = speaker_restart_value})
-        .row({.key = "microphone",
-              .label = "Microphone",
-              .help = "What the ocarina hears when the game's microphone option is on (playing an instrument, or humming).",
-              .value = &opts.mic,
-              .lo = 0, .hi = 2 + kMaxMics,
-              .preset_exempt = true,
-              .text = MENU_HOOK([](int v) { return std::string(tx_mic(v)); }),
-              .hint = MENU_HOOK(hn_mic),
-              .on_change = MENU_HOOK([](int) { if (can_mic()) mic_chosen(); })})
-        .row({.key = "microphone_gain",
-              .label = "Microphone gain",
-              .help = "Adjust capture for Longshot only; system volume is unchanged. Use the microphone test to see live levels "
-                      "while adjusting gain. Changes apply to new samples.",
-              .kind = menu::Kind::Slider,
-              .value = &opts.microphone_gain,
-              .lo = 0, .hi = 400, .step = 10,
-              .preset_exempt = true,
-              .text = menu_text::percent})
-        .row({.key = "test_microphone",
-              .label = "Test microphone",
-              .help = "Start or stop microphone capture. No playback or audio files. You can adjust Microphone gain while "
-                      "testing. Leaving Audio, closing the menu or selecting Off stops the test; the game can still use the mic.",
-              .kind = menu::Kind::Action,
-              .text = MENU_HOOK([](int v) { return std::string(tx_mic_test(v)); }),
-              .on_activate = MENU_HOOK(mic_test_press)});
+
+#ifndef MENU_LAYOUT_ONLY
+// (#2434: the devices from the game's snapshot by their ids, as menu_init chose them from the lines, the rows' places
+// following them (refresh_outputs, refresh_mics). The Speaker layout takes a restart: the start's value)
+MENU_SETTINGS(audio, "output_device", "audio_output", "microphone", "microphone_gain") {
+    take_setting(opts.audio_output, at_start.audio_output, 0, 3);
+    take_setting(opts.microphone_gain, now.microphone_gain, 0, 400);
+    if (menu::starting()) return;   // (the start pass: the devices are menu_init's, from the same lines)
+    {
+        const std::string id = output_id_key(now.output_device_id);
+        if (id != output_want && can_outputs() && !output_forced()) {
+            output_want = id;
+            if (id.empty()) output_saved_name.clear();
+            host->audio_output_select(output_want.c_str());
+            refresh_outputs();
+        }
+    }
+    const std::string id = mic_key(now.microphone_id);
+    if (id != mic_want || (id.empty() && opts.mic != now.microphone)) {
+        mic_want = id;
+        opts.mic = now.microphone;
+        if (!mic_want.empty()) refresh_mics();
+        else {
+            if (opts.mic >= 2) opts.mic = 1;
+            mic_tell_host();
+        }
+    }
 }
+#endif
+
+#ifndef MENU_LAYOUT_ONLY
+// (#2434: its buttons by their keys, apart from the rows: the game's typed press)
+MENU_PRESS(test_microphone, "test_microphone", false) { mic_test_press(); }
+#endif
+
+#ifndef MENU_LAYOUT_ONLY
+/// The output devices' and the microphones' names, in their rows' orders, for the capabilities
+void menu_caps_audio(LsCapabilities* out) {
+    out->n_outputs = 0;
+    for (const OutputChoice& o : output_devices) {
+        if (out->n_outputs >= LS_CAPS_NAMES) break;
+        caps_name(out->outputs[out->n_outputs++], LS_CAPS_NAME_BYTES, o.name.c_str());
+    }
+    out->n_mics = 0;
+    for (int i = 0; can_mic() && i < mic_listed && out->n_mics < LS_CAPS_NAMES; i++)
+        caps_name(out->mics[out->n_mics++], LS_CAPS_NAME_BYTES, host->mic_name(i));
+}
+#endif
 
 } // namespace mkwvk

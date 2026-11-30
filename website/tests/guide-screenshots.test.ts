@@ -41,7 +41,6 @@ test('canonical guide images resolve to this site, with descriptive alt text', a
   for (const [page, files] of Object.entries({
     install: ['launcher-home.png', 'launcher-game-files.png'],
     'saves/transfer': ['launcher-manage-saves.png', 'launcher-saves.png', 'launcher-import.png', 'launcher-import-confirm.png'],
-    settings: ['settings-graphics.png'],
   })) {
     const { markdown } = await renderPage(page);
     const { code } = await (await createMarkdownProcessor()).render(markdown);

@@ -2,13 +2,12 @@
 
 #[test]
 fn json_output_captures_results_and_diagnostics() {
-    let lines: [(&[&str], i32, &str); 6] = [
+    let lines: [(&[&str], i32, &str); 5] = [
         (&["--help"], 0, "log"),
         (&["release", "--help"], 0, "log"),
         (&["release", "nothing"], 2, "log"),
         (&["tools", "check", "--lock", "no-such-tools.lock"], 1, "log"),
         (&["compile"], 2, "log"),
-        (&["rust-key", "--root", "."], 0, "log"),
     ];
     for flag in [vec!["--output=json"], vec!["--output", "json"]] {
         for (words, status, kind) in lines {

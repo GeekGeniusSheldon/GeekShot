@@ -3,7 +3,7 @@
 python -I -B tests/test_recorder_own_idle.py --headers <Vulkan-Headers/include> [--cxx clang++]
 
 1. The sources: rec::OwnSlot marks the slot's own calls in vk_replay.cpp's begin_recording and vk_draw.cpp's draw_begin_recording
-   and nowhere else (the frame's command buffer, ImGui, NGX and FSR keep their waits); begin_recording calls slot_begin() before
+   and nowhere else (the frame's command buffer, the painter, NGX and FSR keep their waits); begin_recording calls slot_begin() before
    them and slot_done() after draw_begin_recording; submit_recording keeps the slot's end position after its two ends. Controls: an
    OwnSlot in another function, and slot_begin() after the OwnSlot, are found.
 2. tests/recorder_own_idle_test.cpp, built with the real vk_work.h and vk_recorder.h and a fake Vulkan, the recorder thread held in

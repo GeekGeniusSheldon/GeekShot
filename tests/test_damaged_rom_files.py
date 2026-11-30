@@ -1,367 +1,66 @@
 """An incomplete dump's damaged textures are read as a whole texture of their kind, whoever unpacked the romfs
-(host/nn_fs.c OpenFile, game/oot_damaged_files.c).
+(host/nn_fs.c OpenFile, game/crates/game-core's fixes/damaged_files.rs, exported as game.h's hos_stand_in_damaged).
 
 The 23.3 GB dumps hold three .zs textures that start with zeros instead of a zstd frame. The builder points each at a
 stand-in (builder/crates/game-files romfs.rs stand_ins), but only in a .nup's index; a romfs another tool unpacked kept them,
 and the game asked for the model that uses the Great Fairy Fountain's floor about 15 times a second for as long as Link
-stood in Kokiri or the Market. The actual OpenFile is compiled with game/oot_damaged_files.c and a made-up romfs in a
-temporary folder (no game bytes), and checked:
+stood in Kokiri or the Market.
 
-- a damaged texture (zeros where the frame starts) opens its stand-in's bytes, and one warning names both, once;
-- the same name whole (a dump that is complete) is read as it is, with no line;
-- another file is read as it is;
-- a damaged texture whose stand-in is missing (or damaged too) is read as it is, with a warning, once.
+What OpenFile does with a stand-in is the game side's Rust now (its tests: game_core::fixes::damaged_files, a frame told from
+zeros, another file left as it is, the table's paths). Here, from the source: the table names the three damaged textures
+and their stand-ins, OpenFile asks hos_stand_in_damaged for a read and not for a write, and longshot-game exports it over
+game_core::fixes::damaged_files::stand_in.
 
-python -I -B tests/test_damaged_rom_files.py [--cxx clang++]
+python -I -B tests/test_damaged_rom_files.py
 """
-import argparse
-import os
-from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
-
-ENV_ON_H = str(ROOT / "gpu" / "vk" / "compat" / "longshot_env.h")
-HOST_FILE = ROOT / "game" / "oot_damaged_files.c"
 
 FAIRY = "Tex/CmnTex_Map_Soil_FairyFountain_Floor_D_Nrm.bntx.zs"
 FAIRY_STAND_IN = "Tex/CmnTex_Map_Sand_FairyFountain_Sand_A_Nrm.bntx.zs"
 GATE = "Tex/Rock_WaterTemple_Gate_M_01_Nrm.bntx.zs"
 GANON = "Tex/RBake_Scene_GanonStage_G_2_1_d0_t0.bntx.zs"
 GANON_STAND_IN = "Tex/RBake_Scene_GanonStage_G_2_2_d0_t0.bntx.zs"
-ZSTD = b"\x28\xb5\x2f\xfd"
-
-HARNESS = r"""
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
-#include <strings.h>
-#define _stricmp strcasecmp
-typedef void *HANDLE;
-typedef unsigned long DWORD;
-typedef int BOOL;
-typedef struct { DWORD Offset, OffsetHigh; } OVERLAPPED;
-#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
-#define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
-#define GENERIC_READ 0x80000000u
-#define GENERIC_WRITE 0x40000000u
-#define FILE_SHARE_READ 1
-#define FILE_SHARE_WRITE 2
-#define OPEN_EXISTING 3
-#define FILE_ATTRIBUTE_NORMAL 0x80
-#endif
-typedef struct { uint64_t x[32]; } Ctx;
-/* (the RomFS's reader, host/romfs.c over host/romfs_index.c, compiled as C and linked in: the folder backend, no index) */
-extern "C" {
-#include "romfs.h"
-#include "romfs_index.h"
-const char *hos_romfs_dir;
-HosRomfsIndex *hos_romfs_index;
-size_t hos_zs_frame(void *d, size_t cap, const void *s, size_t n) { (void)d, (void)cap, (void)s, (void)n; return 0; }
-size_t hos_zs_frame_head(void *d, size_t cap, const void *s, size_t n) { (void)d, (void)cap, (void)s, (void)n; return 0; }
-void hos_log(const char *f, ...);   /* (romfs.c's too: below) */
-}
-#define HLE(sym) void imp_##sym(Ctx *c)
-#define ARG(n) (c->x[n])
-#define RET(v) (c->x[0] = (uint64_t)(v))
-#define GP(a) ((void *)(uintptr_t)(a))
-#define G64(a) (*(uint64_t *)GP(a))
-#define HOS_FS_PATH 1024
-#define R_PATH_NOT_FOUND 0x202
-enum { HOS_LOG_ERROR, HOS_LOG_WARN, HOS_LOG_INFO, HOS_LOG_DEBUG, HOS_LOG_TRACE };
-static int hos_trace;
-static int fs_trace(void) { return 0; }
-static char logged[8192];
-static int warnings;
-static void log_line(int level, const char *f, va_list ap) {
-    char line[2048];
-    vsnprintf(line, sizeof line, f, ap);
-    if (level == HOS_LOG_WARN) warnings++;
-    strncat(logged, line, sizeof logged - strlen(logged) - 2);
-    strcat(logged, "\n");
-}
-void hos_log(const char *f, ...) { va_list ap; va_start(ap, f); log_line(HOS_LOG_INFO, f, ap); va_end(ap); }
-void hos_log_at(int level, const char *f, ...) { va_list ap; va_start(ap, f); log_line(level, f, ap); va_end(ap); }
-static const char *gstr(uint64_t a) { return (const char *)(uintptr_t)a; }
-int hos_vcore_away(void) { return 0; }
-void hos_vcore_back(void) {}
-
-/* the romfs mount: "content:/<rel>" is <romfs>/<rel> */
-static char romfs[HOS_FS_PATH], mod[HOS_FS_PATH];
-static int host_path(const char *g, char *out, size_t cap, int *writable) {
-    const char *rel = strstr(g, ":/");
-    if (!rel) return 0;
-    snprintf(out, cap, "%s/%s", mod[0] && strstr(rel, "Soil_FairyFountain") ? mod : romfs, rel + 2);
-    if (writable) *writable = 0;
-    return 1;
-}
-int hos_ultrawide_redirect(const char *guest, char *out, size_t cap) { (void)guest, (void)out, (void)cap; return 0; }
-static int hos_blank_cached_icon(const char *guest, const char *host) { (void)guest, (void)host; return 0; }
-#ifdef _WIN32
-@WIDE@
-static thread_local wchar_t fs_wbuf[HOS_FS_PATH + 8];
-#define FS_W(p) fs_wide((p), fs_wbuf, HOS_FS_PATH + 8)
-@CREATE@
-#define CreateFileA fs_CreateFile
-static DWORD fs_GetFileAttributes(const char *p) { return GetFileAttributesW(FS_W(p)); }
-#define GetFileAttributesA fs_GetFileAttributes
-#else
-static DWORD GetFileAttributesA(const char *p) {
-    FILE *f = fopen(p, "rb");
-    if (!f) return INVALID_FILE_ATTRIBUTES;
-    fclose(f);
-    return 0;
-}
-/* files as stdio streams: what the host's open and read calls see */
-static HANDLE CreateFileA(const char *p, DWORD a, DWORD s, void *sa, DWORD d, DWORD f, HANDLE t) {
-    (void)a, (void)s, (void)sa, (void)d, (void)f, (void)t;
-    FILE *file = fopen(p, "rb");
-    return file ? (HANDLE)file : INVALID_HANDLE_VALUE;
-}
-static BOOL ReadFile(HANDLE h, void *buf, DWORD n, DWORD *got, OVERLAPPED *ov) {
-    FILE *file = (FILE *)h;
-    fseek(file, ov ? (long)ov->Offset : 0, SEEK_SET);
-    *got = (DWORD)fread(buf, 1, n, file);
-    return 1;
-}
-static BOOL CloseHandle(HANDLE h) { return fclose((FILE *)h) == 0; }
-#endif
-/* (a staged save's: this romfs mount is never one (host_path answers 1, not 2), so OpenFile takes none of these;
-   tests/test_fs_save_commit.py checks them) */
-#ifndef _WIN32
-typedef struct { void *p; } SRWLOCK;
-static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
-static void ReleaseSRWLockExclusive(SRWLOCK *l) { (void)l; }
-#endif
-#define R_OUT_OF_MEMORY 0xCA01
-typedef struct { int writers; } SaveNote;
-typedef struct { char work[HOS_FS_PATH]; int handles, writers; } Save;
-static SRWLOCK save_lock;
-static Save *save_for_path(const char *path, char *rel) { (void)path, (void)rel; return NULL; }
-static int save_relative(const char *p) { (void)p; return 0; }
-static int save_path(char *out, const char *root, const char *rel) { (void)out, (void)root, (void)rel; return 0; }
-static SaveNote *save_note(Save *s, const char *rel, char kind) { (void)s, (void)rel, (void)kind; return NULL; }
-typedef struct { HANDLE h; int writable; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; HosRomfsFile *rom; } Handle;
-static Handle *opened;
-static uint64_t new_handle(Handle *h) { opened = h; return 7; }
-static int writes_open;
-
-@FS_HELPERS@
-@STAND_INS@
-
-@OPEN@
-
-/* the first bytes of what the game reads from "content:/<rel>" ("" when it is not found), and the lines logged */
-static int open_and_read(const char *rel, char *out, size_t cap) {
-    char guest[512];
-    snprintf(guest, sizeof guest, "content:/%s", rel);
-    static uint64_t handle;
-    Ctx c;
-    memset(&c, 0, sizeof c);
-    c.x[0] = (uint64_t)(uintptr_t)&handle, c.x[1] = (uint64_t)(uintptr_t)guest, c.x[2] = 1;
-    opened = NULL;
-    imp__ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci(&c);
-    out[0] = 0;
-    if (c.x[0] || !opened) return 0;
-    static char whole[1 << 16];
-    DWORD n = 0;
-    if (opened->rom) {   /* (a file of the RomFS: read through romfs.h, as nn_fs.c's read_at does) */
-        const int64_t got = hos_romfs_file_read(opened->rom, 0, whole, sizeof whole);
-        n = got > 0 ? (DWORD)got : 0;
-    } else {
-        ReadFile(opened->h, whole, sizeof whole, &n, NULL);
-    }
-    /* (its first 4 bytes, a |, and its last 24, as text: a zero as 0, the frame's magic as dots) */
-    size_t at = 0;
-    for (size_t i = 0; i < n && at + 1 < cap; i++) {
-        if (i == 4) out[at++] = '|';
-        if (i >= 4 && i + 24 < n) continue;
-        if (at + 1 >= cap) break;
-        const unsigned char b = (unsigned char)whole[i];
-        out[at++] = b < 32 || b > 126 ? (b ? '.' : '0') : (char)b;
-    }
-    out[at] = 0;
-    if (opened->rom) hos_romfs_file_close(opened->rom);
-    else CloseHandle(opened->h);
-    free(opened);
-    return 1;
-}
-static void unhex(char *out, size_t cap, const char *hex) {
-    size_t i = 0;
-    while (hex[0] && hex[1] && i + 1 < cap) {
-        unsigned int c;
-        if (sscanf(hex, "%2x", &c) != 1) break;
-        out[i++] = (char)c;
-        hex += 2;
-    }
-    out[i] = 0;
-}
-int main(int argc, char **argv) {
-    unhex(romfs, sizeof romfs, argv[1]);
-    hos_romfs_dir = romfs;
-    unhex(mod, sizeof mod, argv[2]);
-    char overlay[HOS_FS_PATH + 16] = "HOS_FS_OVERLAY=";
-    unhex(overlay + strlen(overlay), sizeof overlay - strlen(overlay), argv[3]);
-#ifdef _WIN32
-    _putenv(overlay);
-#else
-    putenv(overlay);
-#endif
-    for (int i = 4; i + 1 < argc; i += 2) {   /* <rel> <times>: opened that many times */
-        char got[64];
-        for (int n = atoi(argv[i + 1]); n > 0; n--) open_and_read(argv[i], got, sizeof got);
-        printf("read %s: %s\n", argv[i], got);
-    }
-    printf("warnings %d\n%s", warnings, logged);
-    return 0;
-}
-"""
 
 
-def write(path, data):
-    if os.name == "nt":
-        path = Path("\\\\?\\" + str(path.resolve()))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-
-
-def table():
-    """game/oot_damaged_files.c's (damaged, stand-in) pairs; none before it was written"""
-    if not HOST_FILE.exists():
-        return []
-    return re.findall(r'\{\s*"(Tex/[^"]+)",\s*"(Tex/[^"]+)"\s*\}', HOST_FILE.read_text(encoding="utf-8"))
-
-
-def stand_ins_source():
-    """game/oot_damaged_files.c as it is, without its includes (the harness has the declarations); none before it was
-    written, when OpenFile does not call it"""
-    if not HOST_FILE.exists():
-        return ""
-    return "\n".join(line for line in HOST_FILE.read_text(encoding="utf-8").split("\n")
-                     if not line.startswith("#include") and not line.startswith("#define WIN32_LEAN_AND_MEAN"))
+def text(*parts):
+    return ROOT.joinpath(*parts).read_text(encoding="utf-8")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cxx", default="clang++")
-    args = parser.parse_args()
     failures = []
 
     def check(what, ok):
         if not ok:
             failures.append(what)
 
-    pairs = table()
-    check("game/oot_damaged_files.c names the three damaged textures of the 23.3 GB dumps",
-          sorted(d for d, _ in pairs) == sorted((FAIRY, GATE, GANON)))
+    layout = text("game", "crates", "game-core", "src", "layout", "fixes.rs")
+    pairs = dict(re.findall(r'\(\s*"(Tex/[^"]+)",\s*"(Tex/[^"]+)",?\s*\)', layout))
+    check("the table names the three damaged textures of the 23.3 GB dumps (%r)" % sorted(pairs),
+          sorted(pairs) == sorted((FAIRY, GATE, GANON)))
+    check("the Fairy Fountain's floor stands in from its sand, Ganon's stage from its next part",
+          pairs.get(FAIRY) == FAIRY_STAND_IN and pairs.get(GANON) == GANON_STAND_IN)
 
-    src = (ROOT / "host" / "nn_fs.c").read_text(encoding="utf-8")
-    helpers = "\n".join(block(src, marker) for marker in (
-        "static const char *romfs_rel(const char *path) {",
-        "const char *hos_fs_romfs_rel(const char *path) {",
-        "HANDLE hos_fs_open_read(const char *path) {",
-        "static void fs_overlay_path(const char *guest, char *path, size_t cap) {",
-        "int hos_fs_resolve_read(const char *guest, char *path, size_t cap) {"))
-    fixture = HARNESS.replace("@WIDE@", block(src, "static const wchar_t *fs_wide("))
-    fixture = fixture.replace("@CREATE@", block(src, "static HANDLE fs_CreateFile("))
-    fixture = fixture.replace("@FS_HELPERS@", helpers).replace("@STAND_INS@", stand_ins_source()).replace(
-        "@OPEN@", block(src, "HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {"))
-    fixture = "#include <stdarg.h>\n" + fixture
-    compiler = shutil.which(args.cxx)
-    if not compiler:
-        raise SystemExit("C++ compiler not found: " + args.cxx)
-    with tempfile.TemporaryDirectory(prefix="damaged-rom-files-") as temporary:
-        folder = Path(temporary)
-        (folder / "fixture.cpp").write_text(fixture, encoding="utf-8")
-        exe = folder / ("fixture.exe" if os.name == "nt" else "fixture")
-        objects = []
-        for name in ("romfs.c", "romfs_index.c"):
-            obj = folder / (name + ".o")
-            subprocess.run([compiler, "-x", "c", "-std=gnu11", "-O1", "-w", "-I", str(ROOT / "host"), "-I", str(ROOT / "game"), "-c",
-                            str(ROOT / "host" / name), "-o", str(obj)], check=True, timeout=120)
-            objects.append(str(obj))
-        subprocess.run([compiler, "-std=c++17", "-include", ENV_ON_H, "-O1", "-w", "-I", str(ROOT / "host"), "-I", str(ROOT / "game"),
-                        str(folder / "fixture.cpp"), *objects, "-o", str(exe)] + ([] if os.name == "nt" else ["-lpthread"]),
-                       check=True, timeout=120)
+    fs = text("host", "nn_fs.c")
+    open_file = fs[fs.index("HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {"):]
+    open_file = open_file[:open_file.index("\n}\n")]
+    check("OpenFile asks for a stand-in of a file it reads, not of one it writes",
+          "if (!want_write) hos_stand_in_damaged(g, path, sizeof path);" in open_file)
 
-        def run(romfs, *opens, mod=None, overlay=None):
-            encode = lambda path: (str(path) if path else "").encode("utf-8").hex()
-            argv = [str(exe), encode(romfs), encode(mod), encode(overlay)]
-            for rel, times in opens:
-                argv += [rel, str(times)]
-            out = subprocess.run(argv, capture_output=True, text=True, timeout=30).stdout
-            reads = dict(re.findall(r"^read (\S+): (.*)$", out, re.M))
-            warnings = int(re.search(r"^warnings (\d+)$", out, re.M).group(1))
-            lines = [line for line in out.split("\n") if line.startswith("fs:")]
-            return reads, warnings, lines
-
-        # An incomplete dump as another tool unpacked it: the three textures zeros first, the stand-ins whole
-        damaged_romfs = folder / "incomplete" / "romfs"
-        write(damaged_romfs / FAIRY, bytes(12288) + b"after the zeros")
-        write(damaged_romfs / FAIRY_STAND_IN, ZSTD + b"sand floor")
-        write(damaged_romfs / GANON, bytes(4096) + b"ganon's own")
-        write(damaged_romfs / GANON_STAND_IN, bytes(4096) + b"damaged stand-in")   # (damaged too: not taken)
-        write(damaged_romfs / "Tex/Other_Nrm.bntx.zs", ZSTD + b"other")
-        reads, warnings, lines = run(damaged_romfs, (FAIRY, 15), (GANON, 3), ("Tex/Other_Nrm.bntx.zs", 1), (GATE, 1))
-        check("a damaged texture opens its stand-in's bytes (read %r)" % reads.get(FAIRY),
-              reads.get(FAIRY, "").endswith("sand floor"))
-        fairy_lines = [line for line in lines if FAIRY in line]
-        check("one line names the damaged texture and its stand-in, once in 15 opens (%r)" % fairy_lines,
-              len(fairy_lines) == 1 and Path(FAIRY_STAND_IN).name in fairy_lines[0])
-        check("the line says the dump is incomplete and what to do (%r)" % fairy_lines,
-              len(fairy_lines) == 1 and "incomplete" in fairy_lines[0] and "dump the game again" in fairy_lines[0].lower())
-        check("a damaged texture with no whole stand-in is read as it is (read %r)" % reads.get(GANON),
-              reads.get(GANON, "").endswith("ganon's own"))
-        ganon_lines = [line for line in lines if GANON in line]
-        check("a damaged texture with no whole stand-in is said once in 3 opens (%r)" % ganon_lines, len(ganon_lines) == 1)
-        check("both lines are warnings (%d)" % warnings, warnings == 2)
-        check("another file is read as it is (%r)" % reads.get("Tex/Other_Nrm.bntx.zs"),
-              reads.get("Tex/Other_Nrm.bntx.zs", "").endswith("other"))
-        check("a file that is not there is still not found (%r)" % reads.get(GATE), reads.get(GATE) == "")
-
-        # A complete dump: the same names whole, read as they are and nothing said
-        whole_romfs = folder / "complete" / "romfs"
-        write(whole_romfs / FAIRY, ZSTD + b"fairy floor")
-        write(whole_romfs / FAIRY_STAND_IN, ZSTD + b"sand floor")
-        reads, warnings, lines = run(whole_romfs, (FAIRY, 2))
-        check("a whole texture under a damaged name is read as it is (read %r)" % reads.get(FAIRY),
-              reads.get(FAIRY, "").endswith("fairy floor"))
-        check("a complete dump logs nothing (%r)" % lines, not lines and warnings == 0)
-
-        # Both override sources can supply only the damaged file; the stand-in is in the game folder.
-        for source in ("mod", "overlay"):
-            override = folder / source
-            write(override / FAIRY, bytes(128) + b"override")
-            reads, warnings, lines = run(whole_romfs, (FAIRY, 1), **{source: override})
-            check("%s damaged override uses the game's stand-in (%r)" % (source, reads),
-                  reads.get(FAIRY, "").endswith("sand floor") and warnings == 1)
-
-        # The probe and final open must both handle UTF-8 and Windows extended-length paths.
-        long_romfs = folder / "\u6e38\u620f" / ("a" * 100) / ("b" * 100) / "romfs"
-        write(long_romfs / FAIRY, bytes(128) + b"damaged")
-        write(long_romfs / FAIRY_STAND_IN, ZSTD + b"long path stand-in")
-        reads, warnings, lines = run(long_romfs, (FAIRY, 1))
-        check("UTF-8 long path opens the stand-in (%r)" % reads,
-              reads.get(FAIRY, "").endswith("long path stand-in") and warnings == 1)
+    exports = text("game", "crates", "longshot-game", "src", "romfs.rs")
+    check("longshot-game exports hos_stand_in_damaged over game_core::fixes::damaged_files::stand_in",
+          'pub unsafe extern "C" fn hos_stand_in_damaged(' in exports and "damaged_files::stand_in(" in exports)
+    check("game.h declares hos_stand_in_damaged",
+          "int hos_stand_in_damaged(const char *guest, char *path, size_t cap);" in text("game", "game.h"))
 
     if failures:
         for failure in failures:
             print("FAIL: " + failure)
-        raise SystemExit("an incomplete dump's damaged textures are not read as their stand-ins")
-    print("ok: damaged textures read as their stand-ins, whole ones as they are, the table's three")
+        sys.exit("an incomplete dump's damaged textures are not read as their stand-ins")
+    print("ok: the table's three damaged textures and their stand-ins; OpenFile asks the game side for a read")
 
 
 if __name__ == "__main__":

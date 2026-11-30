@@ -5,7 +5,7 @@
 # -BuildName "what this tests": shown under the version in the menu and on the start-up screen (LONGSHOT_BUILD_NAME).
 #
 # Guards (the PC is the user's, and one game runs at a time): no run while Rainbow Six Siege is open, nor while
-# another session's mkw.exe or longshot.exe runs (-Force overrides both); the game is stopped when its working set passes
+# another session's mkw.exe or longshot-game.exe runs (-Force overrides both); the game is stopped when its working set passes
 # -MaxGB. Delete work\runs\<name>\shots once the shots are looked at: they reach gigabytes.
 # -Graceful requires -Window: at the time limit ask the game to close, wait 10 s, and force only as a last resort.
 # A forced stop or a game's nonzero exit makes a graceful run fail; without -Graceful, existing stop behavior stays.
@@ -19,13 +19,12 @@ if (-not $Force) {
     if (Get-Process RainbowSix, RainbowSix_BE, RainbowSix_Vulkan -ErrorAction SilentlyContinue) {
         "a game is running (Rainbow Six): no test run now"; exit 2
     }
-    $other = Get-Process mkw, longshot -ErrorAction SilentlyContinue
+    $other = Get-Process mkw, longshot, longshot-game -ErrorAction SilentlyContinue
     if ($other) { "another game run is going ($(($other | ForEach-Object { "$($_.Name).exe $($_.Id)" }) -join ', ')): one at a time"; exit 2 }
 }
 if (-not $Game) { $Game = Join-Path $root "build-windows\game" }
-# (a launcher's layout keeps the game in bin\ beside image.bin; a checkout's build has it in the folder itself)
-$exe = Join-Path $Game "bin\longshot.exe"
-if (-not (Test-Path $exe)) { $exe = Join-Path $Game "longshot.exe" }
+# (the game's process, build_core::game_layout::program_name, in the game folder itself)
+$exe = Join-Path $Game "longshot-game.exe"
 $image = Join-Path $Game "image.bin"
 if (-not (Test-Path $image)) { "no built game in $Game (python -I scripts/dev.py game, or -Game <folder>)"; exit 2 }
 $user = Join-Path $root "work\user"

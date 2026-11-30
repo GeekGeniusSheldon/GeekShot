@@ -90,7 +90,7 @@ fn answer(
         p.upscalers.clone_from(modules);
     }
     let effective = p.as_ref().map(|p| p.upscalers.as_slice()).or(upscalers.as_deref()).unwrap_or_default();
-    let mods = play::mods_stamp(profile, &version);
+    let mods = play::mods_stamp(profile);
     let folder = play::game_folder(&version, mods.as_deref());
     let rec = Record::read(&folder).ok();
     let stale =
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn its_answer_s_shape() {
         let d = scratch("shape");
-        let exe = d.join("Longshot.x86_64");
+        let exe = d.join("Longshot");
         let profile = d.join("profile");
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::write(d.join("Game.nup"), b"nup").unwrap();
@@ -248,7 +248,7 @@ mod tests {
         std::fs::write(bp::game_program(&folder), b"game").unwrap();
         let game = build_driver::GameSource::Nup(d.join("Game.nup"));
         let mut rec = Record::new("v1", &game, &[build_driver::Upscaler::Dlss]);
-        rec.stamp = Some(bp::stamp(&d, &profile, &p, "b1"));
+        rec.stamp = Some(bp::stamp(&profile, &p, "b1"));
         rec.write(&folder).unwrap();
         let me = Me { exe: &exe, release: None, source: None, stamp: "b1" };
         let no_prepare = |k: &str| (k == "LONGSHOT_NO_PREPARE").then(|| "1".to_string());
@@ -277,7 +277,7 @@ mod tests {
         std::fs::write(bp::game_program(&folder), b"game").unwrap();
         let game = build_driver::GameSource::Nup(d.join("Game.nup"));
         let mut rec = Record::new("v1", &game, &[build_driver::Upscaler::Dlss]);
-        rec.stamp = Some(bp::stamp(&d, &profile, &p, "b1"));
+        rec.stamp = Some(bp::stamp(&profile, &p, "b1"));
         rec.write(&folder).unwrap();
         let me = Me { exe: &exe, release: None, source: None, stamp: "b1" };
         let no_prepare = |k: &str| (k == "LONGSHOT_NO_PREPARE").then(|| "1".to_string());

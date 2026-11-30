@@ -133,8 +133,12 @@ def sources():
     need("host_main_thread_times" in (ROOT / "host/rx_backend.c").read_text(encoding="utf-8"), "the host does not give the main thread's times")
     need("host->main_thread_times(mt)" in (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8"),
          "the frame trace does not read the main thread's times")
-    need('"HOS_SLOW_FRAMES"' in block((ROOT / "host/hos_main.c").read_text(encoding="utf-8"),
-                                      "static int env_line_allowed(const char *name, const char *value)"),
+    # (refused by name from host/env_own.h's path list, written from build_core::env_own)
+    own = (ROOT / "host/env_own.h").read_text(encoding="utf-8")
+    by_name = own[own.index("hos_env_path_by_name[] = {"):]
+    need('"HOS_SLOW_FRAMES",' in by_name[:by_name.index("};")] and
+         "names_file |= !strcmp(name, *n);" in block((ROOT / "host/hos_main.c").read_text(encoding="utf-8"),
+                                                     "static int env_line_allowed(const char *name, const char *value)"),
          "longshot_env.txt takes HOS_SLOW_FRAMES, a path")
 
 

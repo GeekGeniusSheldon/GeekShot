@@ -46,7 +46,7 @@ int dlssg_upscaler(int row);
 /// (dlssg_rules.h restart_needed): 1, else 0. 0 until the device is made, the value the rows start with
 int dlssg_restart_needed();
 /// Whether the Upscaler row alone keeps Streamline out (dlssg_rules.h upscaler_keeps_out): not started in this run, it
-/// could (a build with it, its files beside longshot.exe, DLSS FG running here as far as NGX knows), the Frame generation
+/// could (a build with it, its files beside longshot-game.exe, DLSS FG running here as far as NGX knows), the Frame generation
 /// rows ask DLSS FG, and the Upscaler is a temporal one other than DLSS or DLAA (FSR 3.1, FSR 4, XeSS), so NGX makes DLSS
 /// FG's frames. False until the device is made
 bool dlssg_upscaler_keeps_out();

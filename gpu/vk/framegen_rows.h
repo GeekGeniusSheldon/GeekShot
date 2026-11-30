@@ -1,5 +1,5 @@
 /* Pure helpers for the Insert menu's split Frame generation rows (Mode: Off / Auto / Fixed, and Fixed Multiplier stepped
-   slider 2x..8x capped by dlss_fg_most()). No Vulkan, no ImGui: tests/test_menu_stepped_sliders.py checks them. */
+   slider 2x..8x capped by dlss_fg_most()). No Vulkan, no drawing: tests/test_menu_stepped_sliders.py checks them. */
 #pragma once
 
 #include <algorithm>

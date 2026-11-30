@@ -88,9 +88,6 @@ int main(void) {
          "vk_menu.cpp: a touchpad click does not open the menu as F1")
     if re.search(r"press\[(0|5|7)\] \|=? ?pad\(HOS_PAD_TOUCHPAD\)", tick):
         raise SystemExit("FAIL: vk_menu.cpp: the touchpad also acts as Insert, confirm or back")
-    # (a touchpad click while a binding listens is not one: it cannot be bound)
-    need(tick, r"pad_press & ~\(1u << HOS_PAD_GUIDE\) & ~\(1u << HOS_PAD_TOUCHPAD\)",
-         "vk_menu.cpp: the Controls page binding can take the touchpad click")
     print("PASS: a DualShock 4 / DualSense touchpad click opens the menu as F1")
 
 

@@ -37,6 +37,10 @@ jobs:
         uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # (Longshot's own shaders compiled into gen/shaders/ with the pinned glslang: nothing compiled is checked in,
+      # scripts/shaders.py)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
       - name: Set up Python
         uses: https://github.com/actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -60,6 +64,9 @@ jobs:
             ${{ runner.temp }}/longshot-builder-rust/*.tar.xz
             ${{ runner.temp }}/longshot-builder-rust/crates
           key: longshot-builder-rust-downloads-${{ hashFiles('scripts/renhdrum.py', 'Cargo.lock') }}
+      # (CMake and Ninja: shaderc-sys builds glslang, for modtool's `mod shaders`, from source with them)
+      - name: CMake and Ninja
+        run: scripts/ci_cmake.sh
       - name: longshot-builder for this runner
         run: >-
           python -I scripts/longshot_builder.py build --target linux --profile release
@@ -86,7 +93,7 @@ jobs:
           grep -q "the Vulkan back end: with NVIDIA Streamline's DLSS Frame Generation" "$RUNNER_TEMP/vk-build.log"
       # (what it loads is only Windows' own: the system DLLs and the UCRT's api-ms-win-crt-*. NVIDIA's runtime, nvngx_dlss.dll,
       # is loaded by NGX at run time from the game folder's ngx folder, and its core, _nvngx.dll, from the driver's;
-      # Streamline's, sl.interposer.dll and the plugins, at run time from beside longshot.exe, its signature checked first)
+      # Streamline's, sl.interposer.dll and the plugins, at run time from beside longshot-game.exe, its signature checked first)
       - name: Imports
         run: |
           dll="$RUNNER_TEMP/vk-work/build/longshot_vk.dll"

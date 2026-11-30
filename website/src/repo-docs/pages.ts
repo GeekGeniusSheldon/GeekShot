@@ -1,6 +1,6 @@
 // Turns the repository's own documents (content-pages.ts) into site pages: their links rewritten for the site, then
 // the page's own presentation (install cards, issue cards, graphics settings).
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
@@ -8,7 +8,7 @@ import { contentPages, pageForSource } from '../content-pages.ts';
 import { editUrl, siteUrl, sourceUrl } from '../site.ts';
 import { repositoryAssets } from './assets.ts';
 import { formatInstallHub } from './format-install.ts';
-import { formatGraphicsSettings, GAME_ROWS_MARKER, MODULES_MARKER } from './graphics-settings.ts';
+import { formatGraphicsSettings, GAME_ROWS_MARKER, gameRowsSource, MODULES_MARKER } from './graphics-settings.ts';
 import { formatCommonIssues } from './format-common-issues.ts';
 
 // Astro runs from website/; the documents are in the repository around it.
@@ -22,8 +22,10 @@ const publicAssets = repositoryAssets;
 // (the Insert menu: vk_menu.cpp and its feature modules, gpu/vk/menu/*.cpp)
 const menuModules = readdirSync(repoFile('gpu/vk/menu')).filter(name => name.endsWith('.cpp')).sort()
   .map(name => `gpu/vk/menu/${name}`);
-const gameMenu = 'game/menu/rows.c';
-export const sourceFiles = [...new Set([...Object.values(contentPages), 'gpu/vk/vk_menu.cpp', ...menuModules, gameMenu])].map(repoFile);
+// (the game's rows: the system mods' settings with a place in the menu, game/mods/*/mod.toml)
+const gameMenu = readdirSync(repoFile('game/mods'), { withFileTypes: true }).filter(entry => entry.isDirectory())
+  .map(entry => `game/mods/${entry.name}/mod.toml`).filter(file => existsSync(repoFile(file))).sort();
+export const sourceFiles = [...new Set([...Object.values(contentPages), 'gpu/vk/vk_menu.cpp', ...menuModules, ...gameMenu])].map(repoFile);
 export function isSourceFile(file: string): boolean {
   return sourceFiles.includes(path.resolve(file));
 }
@@ -64,7 +66,7 @@ export async function renderPage(slug: string): Promise<RepoPage> {
   if (source === 'docs/user/graphics-and-controls.md') {
     const modules = await Promise.all(menuModules.map(file => readFile(repoFile(file), 'utf8')));
     const menu = await readFile(repoFile('gpu/vk/vk_menu.cpp'), 'utf8') + MODULES_MARKER + modules.join('\n') +
-      GAME_ROWS_MARKER + await readFile(repoFile(gameMenu), 'utf8');
+      GAME_ROWS_MARKER + gameRowsSource(await Promise.all(gameMenu.map(file => readFile(repoFile(file), 'utf8'))));
     text = await formatGraphicsSettings(text, menu, await createMarkdownProcessor());
   }
   return { title, markdown: text, editUrl: editUrl(source),

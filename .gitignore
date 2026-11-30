@@ -50,8 +50,6 @@ build-linux/
 /target/
 # (the builder's crates' own target folder from before the root workspace: a stale one, or a test that still writes there)
 /builder/target/
-# (the release's prebuilt liblongshot_rs.a and its key: made by CI, carried by longshot-builder, never committed)
-/longshot-rs/prebuilt/
 
 # ---- a checkout's own development builds on Windows (scripts/dev.py) ----
 build-windows/
@@ -70,3 +68,11 @@ CppProperties.json
 
 # .NET build output
 **/obj/
+
+# (the workspace at the root: game/DESIGN.md)
+/target/
+
+# (Longshot's compiled shaders, scripts/shaders.py's: nothing compiled is checked in)
+game/mods/**/*.glsl.spv
+gpu/vk/shaders/*_spv.h
+gpu/vk/host_shaders/*_spv.h

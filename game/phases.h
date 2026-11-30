@@ -4,8 +4,8 @@
    Whether the job workers have joined there is not yet proven; background threads (actor create/delete, loading,
    placement) run through it.
 
-   Order numbers: 0..99 the engine's (the hook tables' reclaim 20: game/sites.c). game/phases.c says how a run
-   and a removal meet. */
+   Order numbers: 0..99 the engine's (the hook tables' reclaim 20, the mod runtime's step 50). The functions are
+   game/crates/game-sites' (phase.rs, ffi.rs), which says how a run and a removal meet. */
 #ifndef LONGSHOT_GAME_PHASES_H
 #define LONGSHOT_GAME_PHASES_H
 #include <stdint.h>

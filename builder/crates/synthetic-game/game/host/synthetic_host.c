@@ -1,7 +1,7 @@
 /* The synthetic game's host: what the builder's end-to-end test (builder/crates/synthetic-game/tests/end_to_end.rs) links
    the lifted synthetic program with, in place of the game's host (host/, which boots the game itself: its OS, its
    renderer, its sites). It is built by the builder's compile as host/ is (every host/*.c of the tree, against the
-   lift's gen/rt/a64.h), beside the real runtime (gen/rt/a64_rt.c, a64_fp.c) and the real host/romfs.c and
+   lift's gen/rt/a64.h), beside the real runtime (gen/rt/a64_rt.c, a64_fp.c, a64_module.c) and the real host/romfs.c and
    host/romfs_index.c, which the test copies in.
 
    It maps guest memory where the lift's a64_config.h says, loads data/image.bin at the image's base,
@@ -17,19 +17,17 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-/* the boot constants the lift writes (gen/image.c) */
-extern const uint64_t hos_image_base, hos_image_end, hos_entry_nnMain, hos_main_stack_size;
-extern const char hos_main_build_id[];
+/* the game module's table (rt/a64.h A64Module, the lift's gen/image.c behind it): what the runtime reads of the lifted
+   game, as host/game_module.c does; and the runtime's side of the page marks, the module's tables by pointer */
+static const A64Module *game;
+uint8_t *a64_dirty_at, *a64_gpu_pages_at;
 
 /* where host/romfs.c finds the RomFS (host/nn_fs.c's, in the game) */
 const char *hos_romfs_dir;
 HosRomfsIndex *hos_romfs_index;
 
-/* what the lifted code asks of the host besides the runtime: the GPU's pages (none) and the interrupt poll (no
-   interrupts) */
-#if A64_MARK_BITMAP
-uint8_t a64_gpu_pages[A64_DIRTY_PAGES / 8];
-#endif
+/* what the lifted code asks of the host besides the runtime (which holds the GPU's page bitmap, none set here): the
+   interrupt poll (no interrupts) */
 void a64_poll_cur(void) {}
 
 /* the guest's stack: below the image, apart from the trampolines' addresses */
@@ -101,8 +99,12 @@ int main(int argc, char **argv) {
     char *slash = strrchr(dir, '/');
     if (slash) *slash = 0;
     (void)argv;
-    printf("synthetic: build %s, image %#llx..%#llx\n", hos_main_build_id, (unsigned long long)hos_image_base,
-           (unsigned long long)hos_image_end);
+    game = ls_game_module(A64_MODULE_ABI);
+    if (!game || game->size < sizeof *game) stop("the game module's table is not this runtime's", 0);
+    a64_dirty_at = game->dirty, a64_gpu_pages_at = game->gpu_pages;
+    const A64Image *im = game->image;
+    printf("synthetic: build %s, image %#llx..%#llx\n", im->main_build_id, (unsigned long long)im->image_base,
+           (unsigned long long)im->image_end);
 
     char path[4200], why[512];
     snprintf(path, sizeof path, "%s/data/longshot_romfs.idx", dir);
@@ -113,18 +115,18 @@ int main(int argc, char **argv) {
     }
     printf("synthetic: romfs index of %u files\n", hos_romfs_index_count(hos_romfs_index));
 
-    const uint64_t span = (hos_image_end - hos_image_base + 0xFFF) & ~0xFFFULL;
-    map(hos_image_base, span);
+    const uint64_t span = (im->image_end - im->image_base + 0xFFF) & ~0xFFFULL;
+    map(im->image_base, span);
     map(STACK_BASE, STACK_SIZE);
     snprintf(path, sizeof path, "%s/data/image.bin", dir);
     FILE *f = fopen(path, "rb");
     if (!f) stop("no image.bin in data/", 0);
-    const size_t read = fread(A64_PTR(hos_image_base), 1, span, f);
+    const size_t read = fread(A64_PTR(im->image_base), 1, span, f);
     fclose(f);
     printf("synthetic: image.bin, %zu bytes\n", read);
 
-    A64Fn entry = a64_lookup(hos_entry_nnMain);
-    if (!entry) stop("no lifted function at nnMain", hos_entry_nnMain);
+    A64Fn entry = game->lookup(im->entry_nnMain);
+    if (!entry) stop("no lifted function at nnMain", im->entry_nnMain);
     static Ctx c;
     c.x[31] = STACK_BASE + STACK_SIZE - 16;
     entry(&c);

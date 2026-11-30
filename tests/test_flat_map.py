@@ -56,6 +56,7 @@ void note(const char* what, uint64_t a, uint64_t b = 0) {
 }
 uint32_t texture_slot_version(int id) { return versions[id & 4095]; }
 uint64_t texture_destroy_generation() { return destroy_gen; }
+uint64_t texture_pack_generation() { return 1; }   // (no texture pack: vk_texture.cpp's, which never moves then)
 uint32_t texture_epoch() { return epoch; }
 // (RX_VK_EXACT_STALE: whether the texture a handle resolved to is still there since that generation; either answer, in
 // the trace, so both maps must ask it alike)

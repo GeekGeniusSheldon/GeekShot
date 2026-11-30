@@ -11,6 +11,7 @@
 //! - [`folder`]: the game folder's checks, the files swapped in, its own files and its record for `update`;
 //! - [`play`]: the version folder players start Longshot from, a profile's profile.json, the fast check and play;
 //! - [`verify`]: a game folder checked against what the builder put there, and repaired;
+//! - [`sdk`]: the SDK tools' old place in the game folder (`sdk/tools/`), which the finish empties;
 //! - [`times`], [`log`]: the builds' times and the run log.
 //!
 //! Everything it says goes through build-core's [`build_core::report::Reporter`]: JSON Lines with `--output json`, text for
@@ -21,16 +22,22 @@ pub mod build;
 pub mod channel;
 pub mod clashes;
 pub mod folder;
+pub mod game_ops;
 pub mod hle;
 pub mod layout;
 pub mod log;
 pub mod modhook;
+pub mod mods_watch;
+pub mod modsites;
+pub mod net;
+pub mod net_ask;
 pub mod options;
 pub mod perf;
 pub mod play;
 pub mod read;
 pub mod redact;
 pub mod runtimes;
+pub mod sdk;
 pub mod shaders;
 pub mod sources;
 pub mod stages;

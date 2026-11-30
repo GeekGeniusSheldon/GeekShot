@@ -44,6 +44,7 @@ STUBS = r'''
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 typedef struct { uint64_t x[32]; } Ctx;
+#define A64_NOESC
 typedef uint32_t DWORD;
 typedef long LONG;
 typedef struct { int held; } SRWLOCK;
@@ -62,9 +63,17 @@ static uint64_t h2g(const void *p) { return (uint64_t)(uintptr_t)p; }
 #define GP(a) ((void *)(uintptr_t)(a))
 static void *hos_guest_range(uint64_t a, uint64_t n) { (void)n; return GP(a); }
 int hos_mem_mapped(uint64_t a, uint64_t n) { (void)n; return a != 0; }
+/* the named locations: the framework's slot (present.framework) at a made-up guest address */
+#define FRAMEWORK_SLOT 0x84000010ull
+const char *const *hos_locations_resolved(const uint64_t **at) {
+    static const char *const names[] = {"other.location", "present.framework", NULL};
+    static const uint64_t where[] = {0x84000008ull, FRAMEWORK_SLOT};
+    *at = where;
+    return names;
+}
 static uint64_t recomp_load64(Ctx *c, uint64_t a) {
     (void)c;
-    if (a == 0x84ea2de0) return h2g(framework);
+    if (a == FRAMEWORK_SLOT) return h2g(framework);
     uint64_t v;
     memcpy(&v, GP(a), sizeof v);
     return v;
@@ -121,11 +130,10 @@ static uint64_t present_then_idle(nvn_win *o) {
     return preview;
 }
 
-/* The game's thread, at its wait before the window's next acquisition */
+/* The game's thread, at its wait before the window's next acquisition (present.preAcquire) */
 static void acquire(void) {
     Ctx c;
     memset(&c, 0, sizeof c);
-    c.x[30] = 0x81207a6c;
     c.x[19] = h2g(receiver);
     nvn_detached_pre_acquire(&c);
 }
@@ -227,7 +235,7 @@ def main():
     args = parser.parse_args()
     native = args.source.read_text(encoding="utf-8")
     controller = between(native, "/* An alternate native window and three output textures",
-                         "static void detached_probe_capture(Ctx *c, const nvn_win *win) {")
+                         "static void detached_probe_capture(Ctx *c, uint64_t owner, const nvn_win *win) {")
     tag = between(native, "        uint64_t preview = 0;\n        if (__atomic_load_n(&detached_idle_enabled",
                   "        if (preview)\n")
     cc = shutil.which(args.cc)

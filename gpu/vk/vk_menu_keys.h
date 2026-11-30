@@ -17,7 +17,7 @@ inline void confirm_back(int a, int b, int* confirm, int* back) {
     *back = face_b && b != *confirm ? b : *confirm == kEast ? kSouth : kEast;
 }
 
-/// The button prompts' dot for a position (vk_ui.h glyph: 0 the top, 1 the right, 2 the left, 3 the bottom)
+/// The button prompts' dot for a position (vk_ui_theme.h glyph: 0 the top, 1 the right, 2 the left, 3 the bottom)
 inline int dot(int position) {
     switch (position) {
     case kNorth: return 0;

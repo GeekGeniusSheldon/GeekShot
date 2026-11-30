@@ -2084,7 +2084,7 @@ PageMarks<kPages, kChunkPages> wb_ever;
 // (RX_VK_LOG_RB_WRITERS, diagnostics: set once it is on) each range noted, to rb_page_note (below, with the writers it keeps)
 void (*wb_writers_hook)(uint64_t lo, uint64_t hi, uint64_t value, uint64_t part) = nullptr;
 // (longshot) The bytes a write-back covers on a page it covers only in part, for a CPU read's wait (memory_writeback_value).
-// OoT keeps its culling tables double-buffered, two slots back to back of 0x9b040, 0x44b040, 0x8b040 and 0x1b580 bytes,
+// The game keeps its culling tables double-buffered, two slots back to back of 0x9b040, 0x44b040, 0x8b040 and 0x1b580 bytes,
 // none a whole number of pages: the slots' seam is one page. The GPU's write of this frame's slot noted that page with the
 // current part, and the CPU's read of the other slot, last frame's and long written, waited for it: in the Market at 4K,
 // ~10,700 reads of each table (5,400 of 0x1b580) each waited, not one byte changed by the wait, 1-8 ms where the GPU ran
@@ -2433,7 +2433,7 @@ void copy_pages(const uint32_t* pages, int64_t n, uint8_t* out, uint8_t* ok, uin
     copy_split(w, n);
 }
 /// (longshot) n 4 KB copies on the capture's copy helpers too: the texture shadow's (take_capture), thousands of pages a submit
-/// for OoT's game thread, which copied them one after another
+/// for the game's game thread, which copied them one after another
 void copy_pairs(const CopyPair* pairs, int64_t n) {
     CopyPart w{nullptr, 0, n, nullptr, nullptr};
     w.pairs = pairs;
@@ -2525,7 +2525,7 @@ std::unique_ptr<Capture> capture_make() {
     if (n > 0) early_check_cpu_pages(pages, n, false, 0);   // (RX_VK_LOG_EARLY_CHECK: the CPU's writes)
     const auto t_scan = std::chrono::steady_clock::now();
     // (longshot) A page the CPU wrote that a submission still on the GPU writes back: the copy waits for that write-back.
-    // OoT's exposure meter page is written by both: the GPU adds the frame's light into it and the CPU sets the sums back to
+    // The game's exposure meter page is written by both: the GPU adds the frame's light into it and the CPU sets the sums back to
     // 0 and fills in the rest. The CPU runs a frame ahead, and a copy taken before the write-back had landed had the GPU's
     // words from the frame before; the mirror sync of the page put them back over the GPU's newer ones, and the exposure
     // stepped for a frame (one-frame flashes, 40-120 a minute in Kokiri Forest). Only the copies of such pages wait, for the
@@ -3578,7 +3578,7 @@ void late_defer_cpu_read(uint32_t page, uint64_t gen, uint32_t slot, VmaAllocati
 }
 /// The late pages of c that are left to their reads (indices into c.pages, into `out`), and the write-back the rest wait for (0:
 /// none). A page in a texture's own storage waits: the shadow copies it at the take, for that texture's uploads. The shadow's
-/// spans are the whole pools (up to 256 MB) textures were uploaded from, and OoT's GPU results (the camera block, the
+/// spans are the whole pools (up to 256 MB) textures were uploaded from, and the game's GPU results (the camera block, the
 /// meters) share pools with textures: a page in a span but in no texture's storage is left to its reads, and the shadow lets
 /// its stale copy go (take_capture's late_index). One whose write-back that wait covers anyway is copied again with the rest
 uint64_t late_defer_split(const Capture& c, std::vector<uint32_t>& out, std::vector<uint64_t>& out_pv) {
@@ -4070,7 +4070,7 @@ uint64_t import_chunk() {
     return chunk;
 }
 /// (longshot) A game pool across a chunk's end had each chunk imported on its own, at the first binding in it, and a later
-/// binding across the end imported the two again as one, on the replay thread: OoT's 16 MB pool at 0x1021745000 bound at
+/// binding across the end imported the two again as one, on the replay thread: the game's 16 MB pool at 0x1021745000 bound at
 /// 0x1021ffff00+0x160 across 0x1022000000, 130-147 ms, the one hitch of a panning run in Kokiri. Up to this size an import
 /// takes the chunks of the game pools across its ends too (RX_VK_IMPORT_SPAN_MB, default 64; 0: not)
 uint64_t import_span() {
@@ -5178,7 +5178,7 @@ static void wb_skips_report() {
     for (auto& kv : wb_skips) kv.second.bytes = 0, kv.second.n = 0;
 }
 
-// ---- (from PR 430, YunaraDebugs) Readback pages: GPU results the CPU reads (invalidate) and then writes, as OoT's exposure meter (a
+// ---- (from PR 430, YunaraDebugs) Readback pages: GPU results the CPU reads (invalidate) and then writes, as the game's exposure meter (a
 // sum the GPU adds into each frame; the CPU reads it and stores 0 back). On the console the GPU adds into that memory as it is when
 // its work runs, the CPU's 0 included. Here it adds into the pool's mirror, which takes the CPU's 0 only at a mirror sync of a submit
 // made after it: one made just before (the game's threads overlap) adds onto the old sum, the CPU reads 2x the next frame and 0 the
@@ -5582,7 +5582,7 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
     if (written) {
         p->gpu_written = true;   // (its mirror kept: mirrors_give_back)
         // (longshot) a binding over RX_VK_WB_MAX_KB (1024 when unset; 0 turns it off) that the CPU has not read through its
-        // probation queues no write-back: OoT writes tens of MB of culling lists and per-frame buffers through the GPU that
+        // probation queues no write-back: the game writes tens of MB of culling lists and per-frame buffers through the GPU that
         // the CPU never reads, and copying them back is most of a submit's memory sync (in Hyrule Field 68 -> 18 MB written
         // back a frame). Learned, not a plain size cap: the CPU does read
         // some large ones (wb_learn.h)

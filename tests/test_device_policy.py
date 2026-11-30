@@ -48,7 +48,7 @@ pcache_fetch_lock split_before_draw astc_on_cpu inline_deku_web_loads networks_l
 maxwell_bc4_pass_split
 allowance_at_count_rule
 mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try global_table_loop occ_copy
-intel_side_by_side_auto fsr4_tune fsr4_compact_builds gpu_clock_peak readback_late_newest acquire_ahead pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
+intel_side_by_side_auto fsr4_tune fsr4_arrays_to_buffer fsr4_postpass_wave64 fsr4_compact_builds gpu_clock_peak readback_late_newest acquire_ahead pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
 room_in_blocks_rule squeeze_damped linux_hold_caps_budget dlss_cnn auto_render_third rtx rdna4 threaded_auto_render
 threaded_auto_recorder drop_modules_small_ram native_zstd_keep_core""".split()
 # The numbers: the field and how the fixture prints it (sizes in whole MB; -1: no limit)
@@ -126,7 +126,7 @@ PCS = [
                 12272, 11500, 32600, 12, 12, 6, 1, 1, 0, 0, 0, 1, 1, 64, 64, 0xFF),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_retry_no_optimizer amd_cloth_no_optimizer fault_gate_serial task_mesh_fallback allowance_at_count_rule "
-            "mirrors split_ub_flush warp64 fsr4_tune fsr4_compact_builds room_in_blocks_rule threaded_auto_render threaded_auto_recorder",
+            "mirrors split_ub_flush warp64 fsr4_tune fsr4_arrays_to_buffer fsr4_compact_builds room_in_blocks_rule threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 7158, 2048, 768, 512, 1437, -1, 256, 24, 64, 32, 97, 4, 4, 4, 6, 6, 3, 0)),
     # (the card has the float add, but no run on AMD has shown it right: the loop. RDNA 4 tries the software matrix
     # multiplies' unrolled forms on AMD's proprietary driver; the study doubts the fragment shuffles' fallback and the
@@ -135,7 +135,7 @@ PCS = [
          facts=(0x1002, 0x7550, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 (LLPC)", "AMD Radeon RX 9070 XT", 1, 0,
                 16304, 15300, 32600, 16, 16, 8, 1, 1, 1, 1, 0, 1, 1, 64, 64, 0xFF),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
-            "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
+            "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune fsr4_postpass_wave64 fsr4_compact_builds room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (detected by device ID 0x7551 even though the name lacks "RX 9" and "GFX12")
@@ -143,7 +143,7 @@ PCS = [
          facts=(0x1002, 0x7551, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 (LLPC)", "AMD Radeon AI PRO R9700", 1, 0,
                 16304, 15300, 32600, 16, 16, 8, 1, 1, 1, 1, 0, 1, 1, 64, 64, 0xFF),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
-            "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
+            "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune fsr4_postpass_wave64 fsr4_compact_builds room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (AMDGPU-PRO on Linux reports VK_DRIVER_ID_AMD_PROPRIETARY as well: mma_unroll_try follows the proprietary driver ID)
@@ -301,7 +301,7 @@ PCS = [
                 8176, 7378, 16300, 12, 12, 6, 0, 1, 0, 0, 0, 1, 1, 64, 64, 0),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul bc_copy_per_layer a2c_in_pipeline "
             "bc_array_no_cube gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer mesh_shared_warp amd_cloth_no_optimizer "
-            "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 fsr4_tune fsr4_compact_builds astc_bc_all "
+            "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 fsr4_tune fsr4_arrays_to_buffer fsr4_compact_builds astc_bc_all "
             "room_in_blocks_rule squeeze_damped threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 4769, 2044, 614, 461, 922, -1, 256, 12, 32, 16, 97, 1, 4, 4, 6, 6, 3, 0)),
     # (no mesh shaders: Minimum, and no task + mesh fallback to choose)
@@ -309,7 +309,7 @@ PCS = [
          facts=(0x1002, 0x731F, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "25.9.1 " + AMD_OLD, "AMD Radeon RX 5700", 1, 0,
                 8176, 7378, 16300, 12, 12, 6, 0, 1, 0, 0, 0, 1, 1, 64, 64, 0x20),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
-            "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 fsr4_tune fsr4_compact_builds "
+            "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 fsr4_tune fsr4_arrays_to_buffer fsr4_compact_builds "
             "astc_bc_all room_in_blocks_rule squeeze_damped threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 4769, 2044, 614, 461, 922, -1, 256, 12, 32, 16, 97, 1, 4, 4, 6, 6, 3, 0)),
     # (ASTC on the GPU in bounded chunks: 4,096 MB cap for 32 GB RAM; RX_VK_ASTC_CPU=1 raises it to 7,162 MB. The process may
@@ -319,7 +319,7 @@ PCS = [
          facts=(0x1002, 0x164E, "AMD_PROPRIETARY", 0x800161, "INTEGRATED_GPU", "26.10.1 " + AMD_OLD, "AMD Radeon(TM) Graphics", 1, 0,
                 16300, 10232, 32600, 24, 8, 4, 1, 1, 0, 0, 0, 1, 1, 64, 64, 0xFF),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
-            "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush warp64 fsr4_tune fsr4_compact_builds "
+            "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush warp64 fsr4_tune fsr4_arrays_to_buffer fsr4_compact_builds "
             "astc_bc_all threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 16, 4096, 3072, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 6, 4, 8, 6, 4, 0)),
     # (Krackan Point gfx1152: native mesh and native float atomics from 0x8001a0 on Windows)
@@ -327,7 +327,7 @@ PCS = [
          facts=(0x1002, 0x1114, "AMD_PROPRIETARY", 0x8001a0, "INTEGRATED_GPU", "26.10.1 (LLPC)", "AMD Radeon(TM) 860M Graphics", 1, 0,
                 6144, 12288, 26283, 16, 16, 8, 1, 1, 1, 1, 0, 1, 1, 64, 64, 0xF0),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out bc_copy_per_layer gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
-            "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush native_float_add warp64 fsr4_tune "
+            "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush native_float_add warp64 fsr4_tune fsr4_postpass_wave64 fsr4_compact_builds "
             "astc_bc_all dlss_cnn threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 16, 4096, 1700, 768, 512, 512, -1, 256, 0, 32, 16, 90, 1, 6, 4, 8, 6, 4, 0)),
 ]
@@ -782,6 +782,12 @@ static void env_case(int i, const D& d) {
                 (unsigned)p.import_chunk_mb, mbs(p.texture_budget), (unsigned)p.set_by_switch, p.switch_notes);
     if (i == 0 || p.set_by_switch) log_block(1000 + i, p, f);   // (the block with switches set: still six lines under their length)
 }
+template <class P>
+static void print_policy(int k, const P& p) {
+    std::printf("POLICY %d", k);
+@@PRINTS@@
+    std::printf("\n");
+}
 int main() {
     for (int i = 0; i < 4; ++i) {
         draw_fixture::open = true;
@@ -796,9 +802,7 @@ int main() {
     for (const D& d : devices) {
         const DeviceFacts f = facts_of(d);
         const DevicePolicy p = device_policy(f);
-        std::printf("POLICY %d", k);
-@@PRINTS@@
-        std::printf("\n");
+        print_policy(k, p);
         log_block(k, p, f);
         k++;
     }
@@ -997,6 +1001,9 @@ def check_source():
             if need not in body:
                 raise SystemExit("FAIL: %s: %s no longer has %s" % (path, marker.split("(")[0].split()[-1], need))
     for path, need in (("vk_fsr4.cpp", "static const bool v = dev.policy.fsr4_tune;"),
+                       ("vk_fsr4.cpp", "dev.policy.fsr4_arrays_to_buffer"),
+                       ("vk_fsr4.cpp", "dev.policy.fsr4_postpass_wave64"),
+                       ("vk_fsr4.cpp", "dev.policy.fsr4_compact_builds"),
                        ("vk_draw.cpp", "static const float eq_bias = dev.policy.equal_depth_bias;"),
                        ("vk_draw.cpp", "q.set_serial(driver_faults_mode() == 2 || dev.policy.fault_gate_serial);"),
                        # (the Intel families' list written once: native_fadd_wanted asks policy_rule's)
@@ -1091,8 +1098,10 @@ def main():
         unknown = set(pc["on"].split()) - set(BOOLS)
         if unknown:
             raise SystemExit("FAIL: the table's row for %s names %s, no yes/no field" % (pc["name"], ", ".join(sorted(unknown))))
-    prints = "\n".join('        std::printf(" %s=%%d", (int)p.%s);' % (n, n) for n in BOOLS) + "\n" + \
-             "\n".join('        std::printf(" %s=%%lld", %s);' % (n, e) for n, e in NUMS)
+    prints = "\n".join(
+        '    if constexpr (requires(const P& dp) { dp.%s; }) std::printf(" %s=%%d", (int)p.%s); else std::printf(" %s=-1");'
+        % (n, n, n, n) for n in BOOLS
+    ) + "\n" + "\n".join('    std::printf(" %s=%%lld", %s);' % (n, e) for n, e in NUMS)
     rules = "\n".join('    std::printf("RULE %d %%lld\\n", %s);' % (i, e) for i, (e, _) in enumerate(RULES))
     names = [pc["name"] for pc in PCS]
     cases = []
@@ -1275,6 +1284,14 @@ def main():
     amd = "".join(text for _, text in logs.get(names.index(AMD_WIN), []))
     if "on driver version 0x800161:" not in amd or "task_mesh_fallback=1(seen on 0x800161)" not in amd:
         failures.append("the log block does not say the driver's version and the one task_mesh_fallback was seen on: %s" % amd[:300])
+    # (every FSR 4 tuning policy field is logged on both RDNA 2 proprietary and RDNA 3.5 LLPC)
+    for tok in ("fsr4_arrays_to_buffer=1", "fsr4_postpass_wave64=0", "fsr4_compact_builds=1"):
+        if tok not in amd:
+            failures.append("%s: log block missing %s" % (AMD_WIN, tok))
+    amd_llpc = "".join(text for _, text in logs.get(names.index("Radeon 860M (0x1002:0x1114), AMD's Windows driver 26.10.1 (LLPC)"), []))
+    for tok in ("fsr4_arrays_to_buffer=0", "fsr4_postpass_wave64=1", "fsr4_compact_builds=1"):
+        if tok not in amd_llpc:
+            failures.append("Radeon 860M: log block missing %s" % tok)
     # (DeviceFacts::arch() / arch_name() end-to-end on the facts log line across representative PCs)
     for pc_name, want_arch in (
         (NVIDIA, "nvidia_ampere"),

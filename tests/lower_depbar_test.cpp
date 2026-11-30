@@ -1,5 +1,5 @@
 // (longshot) Every DEPBAR form lowers, to nothing. Until the AMD fixes the Ampere -> Maxwell lowering accepted
-// DEPBAR.LE SB5, n alone and rejected the waits OoT's programs use, DEPBAR.LE SB0, 0x0, {1,2,3,4} ("native dependency
+// DEPBAR.LE SB5, n alone and rejected the waits the game's programs use, DEPBAR.LE SB0, 0x0, {1,2,3,4} ("native dependency
 // barrier mode"), so three compute programs and a vertex program never ran. The encodings here are built from the
 // fields (.LE bit 47, the scoreboard 44..46, the count 38..43, the set of scoreboards 32..37), not taken from a program.
 //   lower_depbar_test      (built and run by tests/test_lower_depbar.py)
@@ -49,8 +49,8 @@ void rejected(Instruction barrier, const char* what) {
 
 int main() {
     lowers(depbar(true, 5, 1, 0), "DEPBAR.LE SB5, 0x1 (the one form accepted at first)");
-    lowers(depbar(true, 0, 0, 0x1e), "DEPBAR.LE SB0, 0x0, {1,2,3,4} (OoT's compute programs)");
-    lowers(depbar(true, 0, 0, 0x0e), "DEPBAR.LE SB0, 0x0, {1,2,3} (OoT's vertex program)");
+    lowers(depbar(true, 0, 0, 0x1e), "DEPBAR.LE SB0, 0x0, {1,2,3,4} (the game's compute programs)");
+    lowers(depbar(true, 0, 0, 0x0e), "DEPBAR.LE SB0, 0x0, {1,2,3} (the game's vertex program)");
     lowers(depbar(true, 0, 0, 0), "DEPBAR.LE SB0, 0x0");
     lowers(depbar(true, 2, 63, 0), "DEPBAR.LE SB2, 0x3f");
     lowers(depbar(false, 0, 0, 0x21), "DEPBAR {0,5} (no .LE: the set alone)");

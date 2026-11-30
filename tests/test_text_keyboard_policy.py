@@ -35,7 +35,15 @@ def main():
     source = source.replace("@@TEXT_ENUMS@@", enums).replace("@@CUT@@", """
 static int mode, pad_count_now;
 enum { HOS_OPT_KEYBOARD = 62 };
-static int rx_option(int id, int otherwise) { return id == HOS_OPT_KEYBOARD ? mode : otherwise; }
+/* (#2434, host/game_settings.h: the game's snapshot's keyboard row; no menu holds the input here) */
+static int row_mode() { return mode; }
+#define HOS_SETTING(field, id, otherwise) ((void)(id), row_mode())
+static int hos_input_held(void) { return 0; }
+/* (the window's input method and clipboard, version 66: nothing to place here) */
+void hos_display_text_area(void) {}
+void hos_display_clipboard(void) {}
+#pragma clang diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-function"
 """ + policy + "\nint hos_keyboard_counts(int key) { return keyboard_counts(key); }\n" + queue)
     win = (ROOT / "host/display.c").read_text()
     source += r'''
@@ -95,7 +103,7 @@ enum { VK_LEFT=37, VK_RIGHT=39, VK_HOME=36, VK_END=35, VK_BACK=8, VK_DELETE=46,
        VK_RETURN=13, VK_ESCAPE=27, HOS_TEXT_KEY=0x40000000 };
 struct HosSdlEvent { int key, mod, scancode, repeat; };
 static bool allowed;
-static int pastes, keys;
+[[maybe_unused]] static int pastes, keys;
 int hos_keyboard_counts(int) { return allowed; }
 void paste_clipboard() { ++pastes; }
 void hos_text_put(uint32_t) { ++keys; }

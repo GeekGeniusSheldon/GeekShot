@@ -1,4 +1,5 @@
-"""The vk_host table wires the keyboard policy after main's callbacks, and tolerates a later append.
+"""The vk_host table wires the keyboard policy after the game side's callbacks (version 81, #2434: right after
+game_settings_changed, version 77's), and tolerates a later append.
 
 Reads the real `static const MkwVkHost vk_host` initializer and `MkwVkHost` declaration. No compiler or game required.
     python -I -B tests/test_hos_ab_table.py
@@ -33,17 +34,14 @@ def check(api, backend, when=""):
         raise AssertionError("MkwVkHost must declare keyboard_counts" + when)
     # Preserve the policy's slot when later versions append callbacks.
     i = names.index("hos_keyboard_counts")
-    if i != names.index("game_menu_rows") + 1:
-        raise AssertionError("hos_keyboard_counts must immediately follow game_menu_rows in vk_host" + when)
+    if i != names.index("game_settings_changed") + 1:
+        raise AssertionError("hos_keyboard_counts must immediately follow game_settings_changed in vk_host" + when)
     version = int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1))
-    if version < 49:
-        raise AssertionError("keyboard_counts requires MKWVK_API_VERSION 49 or later" + when)
+    if version < 81:
+        raise AssertionError("keyboard_counts requires MKWVK_API_VERSION 81 or later" + when)
     host = re.sub(r"/\*.*?\*/", "", block(api, "typedef struct MkwVkHost {"), flags=re.S)
-    if not re.search(r"\(\*game_menu_rows\)\(int \*count\);\s*int \(\*keyboard_counts\)\(int key\);", host):
-        raise AssertionError("keyboard_counts must immediately follow game_menu_rows in MkwVkHost" + when)
-    if version == 49 and (names[-1] != "hos_keyboard_counts" or
-                          not host.rstrip("} \t\r\n").endswith("int (*keyboard_counts)(int key);")):
-        raise AssertionError("keyboard_counts must be last in version 49" + when)
+    if not re.search(r"\(\*game_settings_changed\)\(char \*out, size_t cap\);\s*int \(\*keyboard_counts\)\(int key\);", host):
+        raise AssertionError("keyboard_counts must immediately follow game_settings_changed in MkwVkHost" + when)
     return names
 
 
@@ -63,7 +61,7 @@ def main():
 
     # miswirings are refused: the row replaced, shifted onto another slot, or its declaration changed
     shifted = re.sub(r"    hos_keyboard_counts,.*\n", "", backend, count=1)
-    shifted = shifted.replace("    game_menu_rows,", "    hos_keyboard_counts,\n    game_menu_rows,")
+    shifted = shifted.replace("    game_settings_changed,", "    hos_keyboard_counts,\n    game_settings_changed,")
     for broken_api, broken_table, why in (
         (api, backend.replace("    hos_keyboard_counts,", "    wrong_callback,"), "a wrong callback"),
         (api.replace("int (*keyboard_counts)(int key);", "int (*keyboard_counts)(long key);"), backend,

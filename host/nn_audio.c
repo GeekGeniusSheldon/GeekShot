@@ -37,17 +37,17 @@
 #endif
 #include "options_path.h"   /* (longshot_options.ini, au_menu_output) */
 #include "audio_output_devices.h"
-#include "audio_source.h"   /* (the sounds' classes, for the controller speaker: host/audio_source.c) */
-#include "pad_speaker.h"    /* (the DualSense's speaker: the classes the player sends there) */
+#include "audio_source.h"   /* (the sounds' routes, for the controller speaker: host/audio_source.c) */
+#include "pad_speaker.h"    /* (the DualSense's speaker: the routes the player sends there) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#include "game_settings.h"   /* the game's settings snapshot */
 
 void hos_audio_source_load_async(void);                   /* (audio_source.c) read the player's archives on a worker */
 int hos_audio_source_ready(void);
-int hos_audio_source_of(uint64_t data, uint32_t *crc);    /* a wave buffer's asset: its class, -1 when it starts none */
+int hos_audio_source_of(uint64_t data, uint32_t *crc);    /* a wave buffer's asset: its route, -1 when it starts none */
 int hos_audio_source_trace(void);
-const char *hos_audio_source_name(int cls);
 void hos_system_event_init(uint64_t key, int autoclear);
 void hos_system_event_signal(uint64_t key);
 
@@ -115,7 +115,7 @@ typedef struct {
     float split_bq_z[MAX_SPLIT_DESTS][2][MAX_CH][2];
     uint64_t split_bq_epoch[MAX_SPLIT_DESTS][2];
     int dropped;
-    int source;                                /* the class of the sound it plays (audio_source.h: 0 none), for the controller speaker */
+    int source;                                /* the route of the sound it plays (audio_source.h: 0 none), for the controller speaker */
 } Voice;
 
 static CRITICAL_SECTION lock;
@@ -522,7 +522,7 @@ static void biquad_frame(float *samples, const float b[3], const float a[2], flo
     z[1] = z1;
 }
 
-/* ---- the controller speaker (host/pad_speaker.c): the frame's sounds of the classes sent there, mono ---- */
+/* ---- the controller speaker (host/pad_speaker.c): the frame's sounds of the routes sent there, mono ---- */
 static float speaker_frame[FRAME];
 static int speaker_on;   /* this frame: the pad plays (hos_pad_speaker_active when the frame began) */
 
@@ -538,7 +538,7 @@ static float speaker_gain(const float *vol, int n) {
     return g;
 }
 
-/* A classed voice's frame for the pad. out: its channels after its own volume and filters. HOS_PAD_SPEAKER_ONLY: the pad
+/* A routed voice's frame for the pad. out: its channels after its own volume and filters. HOS_PAD_SPEAKER_ONLY: the pad
    alone plays it, and it is left out of the game's mixes; HOS_PAD_SPEAKER_BOTH: the TV plays it too (held back by the
    Controller sync below 0: tv_stage); HOS_PAD_SPEAKER_OFF: the game's mixes alone. */
 static void speaker_voice(const Voice *v, float out[][FRAME], const int *pad) {
@@ -621,7 +621,7 @@ static void render_voice(Voice *v) {
     float out[MAX_CH][FRAME];
     int pad[FRAME];
     int any = 0;
-    int last_source = -1, pad_mode = HOS_PAD_SPEAKER_OFF, ocarina = 0;
+    int last_source = -1, pad_mode = HOS_PAD_SPEAKER_OFF, quiet = 100;
     /* volumes ramp from the last frame's to the new ones over the frame, as the console's DSP does (a jump clicks) */
     const float vol0 = v->ramp_volume, dvol = (v->volume - v->ramp_volume) / FRAME;
     for (int i = 0; i < FRAME; i++) {
@@ -635,13 +635,16 @@ static void render_voice(Voice *v) {
         if (speaker_on && v->source != last_source) {
             last_source = v->source;
             pad_mode = last_source > AUDIO_SOURCE_NONE ? hos_pad_speaker_mode(last_source) : HOS_PAD_SPEAKER_OFF;
-            if (pad_mode != HOS_PAD_SPEAKER_OFF && last_source == AUDIO_SOURCE_OCARINA) ocarina = 1;
+            if (pad_mode != HOS_PAD_SPEAKER_OFF) {
+                const int r = hos_pad_speaker_route_rumble(last_source);
+                if (r < quiet) quiet = r;
+            }
         }
         pad[i] = pad_mode;
         const float t = (float)v->frac, gain = vol0 + dvol * (float)(i + 1);
         for (int ch = 0; ch < v->channels; ch++) out[ch][i] = (v->prev[ch] + (v->cur[ch] - v->prev[ch]) * t) * gain;
     }
-    if (ocarina) hos_pad_speaker_ocarina_seen();
+    if (quiet < 100) hos_pad_speaker_quiet_seen(quiet);
     v->ramp_volume = v->volume;
     (void)any;
     /* the biquad filters (transposed direct form II, as the DSP's) */
@@ -959,13 +962,7 @@ static int au_device_channels(void) { return hos_sdl_audio_channels(); }
    it. Read from the file, as host/nn_applet.c reads the Handheld profile: the game asks for its speakers only once,
    at its start */
 static int au_menu_output(void) {
-    FILE *f = fopen(hos_options_file(), "r");
-    if (!f) return 0;
-    char line[80];
-    int v = 0;
-    while (fgets(line, sizeof line, f))
-        if (!strncmp(line, "audio_output=", 13)) v = atoi(line + 13);
-    fclose(f);
+    const int v = hos_options_int("audio_output", 0);   /* (the game's lines: host/options_path.h) */
     return v < 1 ? 0 : v > 3 ? 3 : v;
 }
 /* The speakers the game mixes for: the Insert menu's Audio output, Stereo/Mono 2 or 5.1 6, HOS_AUDIO_CHANNELS=2 or 6 over it;
@@ -1578,11 +1575,12 @@ static float audio_volume_curve(int percent) {
 /* The gain the menu asks for: Volume and Mute in background. With no menu (no renderer) the game plays at full
    volume. */
 static float audio_player_gain(void) {
-    int rx_option(int id, int otherwise);
-    int volume = rx_option(HOS_OPT_VOLUME, 100);
+    int volume = HOS_SETTING(volume, HOS_OPT_VOLUME, 100);
     if (volume < 0) volume = 0;
     if (volume > 100) volume = 100;
-    if (volume && rx_option(HOS_OPT_MUTE_BACKGROUND, 0) && !audio_window_in_front()) volume = 0;
+    /* (Pause in background, system/gameplay: the sound off behind other windows while it is on, whatever Mute in background says) */
+    if (volume && (HOS_SETTING(mute_in_background, HOS_OPT_MUTE_BACKGROUND, 0) || HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0)) &&
+        !audio_window_in_front()) volume = 0;
     return audio_volume_curve(volume);
 }
 
@@ -1629,6 +1627,8 @@ static DWORD WINAPI renderer_main(void *p) {
         if (ncmds && hos_now_ns() - last_update_ns > 50000000) commit();   /* (no update came: see "parameter updates") */
         render_frame(pcm, out_channels);
         au_unlock();
+        void game_audio_mix(int16_t *pcm, size_t frames, int channels);   /* (longshot) game/game.h: the mods' sounds */
+        game_audio_mix(pcm, FRAME, out_channels);
         if (gain_frames-- <= 0) gain_want = audio_player_gain(), gain_frames = 20;   /* (the menu read every 100 ms) */
         if (held) gain_want = 0.0f, gain_frames = 0;
         const float gain_from = gain;
@@ -1637,8 +1637,7 @@ static DWORD WINAPI renderer_main(void *p) {
             audio_apply_gain_mono(speaker_frame, FRAME, gain_from, gain_want);
             hos_pad_speaker_write(speaker_frame, FRAME);
         }
-        int rx_option(int id, int otherwise);
-        audio_mono(pcm, FRAME, out_channels, rx_option(HOS_OPT_AUDIO_OUTPUT, 0) == 3);
+        audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, HOS_OPT_AUDIO_OUTPUT, 0) == 3);
         if (hos_pad_speaker_headphones_all()) {   /* (headphones in the pad's jack take all the sound, as on the console: the TV is silent) */
             hos_pad_speaker_write_stereo(pcm, FRAME, out_channels);
             memset(pcm, 0, sizeof(int16_t) * FRAME * (size_t)out_channels);
@@ -1647,6 +1646,7 @@ static DWORD WINAPI renderer_main(void *p) {
         elapsed_frames++;
         if (renderer_event) hos_system_event_signal(renderer_event);
     }
+    return 0;   /* (never reached: the mixer runs until the process ends; gcc -Wall's return-type wants it) */
 }
 
 /* ---- renderer lifecycle ---------------------------------------------------------------------------------------- */
@@ -2101,9 +2101,9 @@ HLE(_ZN2nn5audio16AppendWaveBufferEPNS0_9VoiceTypeEPKNS0_10WaveBufferE) {
         Cmd k = {.op = OP_VOICE_APPEND, .idx = (int)(v - voices), .wbp = ARG(1), .wb = checked};   /* (as checked) */
         uint32_t crc = 0;
         k.i0 = !hos_pad_speaker_active() ? -1 : !hos_audio_source_ready() ? AUDIO_SOURCE_NONE
-                 : hos_audio_source_of(k.wb.buffer, &crc);   /* (the sound's class, by the archive its samples lie in) */
+                 : hos_audio_source_of(k.wb.buffer, &crc);   /* (the sound's route, by the archive its samples lie in) */
         if (k.i0 > AUDIO_SOURCE_NONE && hos_audio_source_trace())
-            hos_log("audio: voice %d plays %08x: %s", k.idx, crc, hos_audio_source_name(k.i0));
+            hos_log("audio: voice %d plays %08x: route %d", k.idx, crc, k.i0);
         v->pending_wb++;
         submit(&k);
         ok = 1;

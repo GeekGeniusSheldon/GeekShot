@@ -39,7 +39,7 @@ void destroy_image(VkImage image, VmaAllocation) {
 }
 }
 // Keep submission code real; the queue executes captured command buffers only on advance().
-struct Recording { int slot = 0; VkCommandBuffer cmd{}, upload{}; VkFence fence{}; uint64_t value = 0, batch = 0, part = 0; bool submitted = false; };
+struct Recording { int slot = 0; VkCommandBuffer cmd{}, upload{}; size_t upload_idx = 0; VkFence fence{}; uint64_t value = 0, batch = 0, part = 0; bool submitted = false; };
 Recording* rec_cur = nullptr;
 uint64_t done_max = 20, oldest = UINT64_MAX, rec_seq = 0, batch_next = 0, batch_flushed = 0;
 VkSemaphore rec_timeline = reinterpret_cast<VkSemaphore>(uintptr_t(2));
@@ -87,6 +87,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer) { return VK_S
 struct Queued { std::vector<uintptr_t> uses; uint64_t signal = 0; };
 std::deque<Queued> queued;
 std::map<VkCommandBuffer,std::vector<uintptr_t>> command_uses;
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue) { return VK_SUCCESS; }
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue, uint32_t count, const VkSubmitInfo2* info, VkFence) {
     need(count == 1, "one submit"); Queued q;
     for (uint32_t i = 0; i < info->commandBufferInfoCount; i++) {

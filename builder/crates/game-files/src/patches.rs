@@ -7,7 +7,7 @@
 //! is then translated from the patched instructions, and the image holds the patched data. The game lists what was
 //! applied in the Insert menu's Mods tab (game/mods.c reads `exefs_patches.txt`: [`write_list`]).
 //!
-//! The mods are manifest mods, the one mod format (a folder with `mod.json` in a profile's `mods/`): the Mod API's
+//! The mods are manifest mods, the one mod format (a folder with `mod.toml` in a profile's `mods/`): the Mod API's
 //! layer finds them, with their order and switches, and hands [`collect`] their folders; a mod's patch files are its
 //! `exefs/*.ips` and `*.pchtxt`. A mod in the emulators' layout (bare `romfs/`, `exefs/` and `cheats/` folders) is
 //! never read here: `Longshot.exe mod import` turns it into a manifest mod once ([`crate::mod_layout`]). Where two files
@@ -456,6 +456,17 @@ pub struct PatchFile {
     pub on: bool,
     /// Its writes, (offset in main's image, byte), by offset.
     pub writes: Vec<(u64, u8)>,
+    /// Its mod's switch, when the build takes it behind one ([`crate::switches`]): applied whether its mod
+    /// is on or off, the game setting its bytes at its start.
+    #[serde(default)]
+    pub switch: Option<u8>,
+}
+
+impl PatchFile {
+    /// Whether the image takes its writes: code or data of a mod that is on, or of a switch ([`crate::switches`]).
+    pub fn takes(&self) -> bool {
+        self.kind.applies() && (self.on || self.switch.is_some())
+    }
 }
 
 /// The patch files of `mods`, each classified, in their order (the clash check with the hook sites is the read stage's,
@@ -474,9 +485,8 @@ pub fn collect(main: &Nso, mods: &[Mod], log: &mut dyn FnMut(String)) -> Result<
         let p = path.join("exefs").join(&f);
         let len = std::fs::metadata(&p).at(&p)?.len();
         let raw = if len > MAX_PATCH_FILE { Vec::new() } else { std::fs::read(&p).at(&p)? };
-        let (kind, note, writes) = if !on {
-            (Kind::Off, String::new(), Writes::new())
-        } else if len > MAX_PATCH_FILE {
+        // (an off mod's files are read too: one may be switched at the game's start, crate::switches)
+        let (kind, note, writes) = if len > MAX_PATCH_FILE {
             (Kind::Unsupported, format!("{} MB: larger than any patch file", len >> 20), Writes::new())
         } else {
             m.classify_file(&f, &raw)
@@ -488,7 +498,7 @@ pub fn collect(main: &Nso, mods: &[Mod], log: &mut dyn FnMut(String)) -> Result<
         } else {
             String::new()
         };
-        log(format!("exefs: {:<11} {name}/exefs/{f}{shown}", kind.word()));
+        log(format!("exefs: {:<11} {name}/exefs/{f}{shown}", if on { kind.word() } else { "off" }));
         out.push(PatchFile {
             mod_name: name,
             file: f,
@@ -497,6 +507,7 @@ pub fn collect(main: &Nso, mods: &[Mod], log: &mut dyn FnMut(String)) -> Result<
             note,
             on,
             writes: writes.into_iter().map(|(o, b)| (o as u64, b)).collect(),
+            switch: None,
         });
     }
     Ok(out)
@@ -508,11 +519,15 @@ pub fn list_text(files: &[PatchFile]) -> String {
         "# The mods' ExeFS patch files this game was built with (longshot-builder): mod, file, FNV-1a of its bytes, kind, note"
             .to_string(),
     ];
-    lines.extend(
-        files.iter().filter(|f| f.on).map(|f| {
-            format!("{}\t{}\t{}\t{}\t{}", f.mod_name, f.file, f.hash, f.kind.word(), f.note.replace('\t', " "))
-        }),
-    );
+    lines.extend(files.iter().filter(|f| f.on || f.switch.is_some()).map(|f| {
+        // (a switched file's note says so: the game sets its bytes at each start, its mod on or off)
+        let note = match f.switch {
+            Some(n) if f.note.is_empty() => format!("switch {n}"),
+            Some(n) => format!("switch {n}; {}", f.note),
+            None => f.note.clone(),
+        };
+        format!("{}\t{}\t{}\t{}\t{}", f.mod_name, f.file, f.hash, f.kind.word(), note.replace('\t', " "))
+    }));
     lines.join("\n") + "\n"
 }
 
@@ -524,7 +539,7 @@ pub fn write_list(files: &[PatchFile], path: &Path) -> Result<()> {
 /// The applied files as the JSON the lift's key and the image read (the code and data files only: the rest change
 /// nothing in the game).
 pub fn to_json(files: &[PatchFile]) -> Vec<u8> {
-    let applied: Vec<&PatchFile> = files.iter().filter(|f| f.kind.applies()).collect();
+    let applied: Vec<&PatchFile> = files.iter().filter(|f| f.takes()).collect();
     serde_json::to_vec(&applied).unwrap_or_default()
 }
 
@@ -551,7 +566,7 @@ pub fn apply(main: &mut Nso, files: &[PatchFile]) -> Result<Applied> {
     let rodata = main.segments[1].offset;
     let mut done = Applied::default();
     let mut cave_end = 0u64;
-    for f in files.iter().filter(|f| f.kind.applies()) {
+    for f in files.iter().filter(|f| f.takes()) {
         for &(off, b) in &f.writes {
             // (parse_ips and parse_pchtxt keep every write inside main's image: one past it is the builder's bug)
             let slot = main.image.get_mut(off as usize).ok_or_else(|| {
@@ -654,11 +669,16 @@ mod tests {
             [("b", true), ("a", false), ("c", true)].map(|(m, on)| (format!("owner/{m}"), d.join(m), on)).to_vec();
         let mut said = Vec::new();
         let files = collect(&n, &mods, &mut |l| said.push(l)).unwrap();
-        let got: Vec<(&str, &str, Kind)> =
-            files.iter().map(|f| (f.mod_name.as_str(), f.file.as_str(), f.kind)).collect();
+        // (an off mod's file is read and classified too, its on false: one may be switched at the game's start)
+        let got: Vec<(&str, &str, Kind, bool)> =
+            files.iter().map(|f| (f.mod_name.as_str(), f.file.as_str(), f.kind, f.on)).collect();
         assert_eq!(
             got,
-            [("owner/b", "E0.ips", Kind::Code), ("owner/a", "E0.ips", Kind::Off), ("owner/c", "E0.ips", Kind::Code)]
+            [
+                ("owner/b", "E0.ips", Kind::Code, true),
+                ("owner/a", "E0.ips", Kind::Code, false),
+                ("owner/c", "E0.ips", Kind::Code, true),
+            ]
         );
         assert_eq!(said.len(), 3, "{said:?}");
         assert!(collect(&n, &[], &mut |_| unreachable!()).unwrap().is_empty());
@@ -695,6 +715,7 @@ mod tests {
             note: String::new(),
             on: true,
             writes: vec![(0xf4, 0xaa)],
+            switch: None,
         }];
         let done = apply(&mut n, &files).unwrap();
         assert_eq!(done, Applied { bytes: 1, files: 1, cave_end: Some(0xf8) });

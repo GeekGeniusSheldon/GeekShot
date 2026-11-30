@@ -1,6 +1,6 @@
 """The scene's light in RGBA16F with the PsychoV35 tone mapper (host/scene_format.h, host/nvn_native.c, gpu/vk/vk_texture.h).
 
-OoT draws its scene, and the copies and bloom made of it, into R11G11B10F render targets: 6 bits of mantissa for red and green,
+The game draws its scene, and the copies and bloom made of it, into R11G11B10F render targets: 6 bits of mantissa for red and green,
 5 for blue. The sky's gradients came out in bands in every output (a frame dump of Hyrule Field: 28 levels of blue over the top
 half of a 1440p sky before the tone map). With PsychoV35 (hos_scene_rgba16f) the game reads and writes those targets only as
 colour, so the host makes them RGBX16F: the storage size and alignment the game's per-frame heap asks, and the texture made in it,
@@ -109,7 +109,7 @@ def check_wiring():
     assert "NVN_FITS(nvn_tex_builder, NVNtextureBuilder);" in rx
     assert "NV(nvnTextureBuilderSetFormat) { TB(P(0))->d.format = I(1); }" in nvn, "the builder keeps the game's own format"
     vi = (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8")
-    assert "hos_scene_rgba16f = rx_option(HOS_OPT_HDR_TONEMAP, 0) != 0;" in vi
+    assert "hos_scene_rgba16f = hos_scene_rgba16f_wanted && st && st->hdr_native;" in vi   # (the hdr system mod's tone mapper asks)
     tex_h = (ROOT / "gpu" / "vk" / "vk_texture.h").read_text(encoding="utf-8")
     view = block(tex_h, "inline int scene_view_format(")
     assert "view_nvn == NVN_FORMAT_R11G11B10F && tex_nvn == NVN_FORMAT_RGBX16F ? tex_nvn : view_nvn" in view
@@ -118,7 +118,7 @@ def check_wiring():
     assert "view_nvn = scene_view_format(tex_nvn, view_nvn);" in block(tex, "VkFormat attachment_format(int tex_nvn, int view_nvn)")
     temporal = (ROOT / "gpu" / "vk" / "vk_temporal.cpp").read_text(encoding="utf-8")
     scene = block(temporal, "bool temporal_scene_format(VkFormat format)")
-    assert "VK_FORMAT_R16G16B16A16_SFLOAT && scene_tonemap_on()" in scene
+    assert "VK_FORMAT_R16G16B16A16_SFLOAT && scene_rgba16f()" in scene   # (the host's word: the hdr system mod's tone mapper)
     formats = (ROOT / "gpu" / "vk" / "vk_formats.cpp").read_text(encoding="utf-8")
     assert re.search(r"case NVN_FORMAT_RGBX16F: return \{VK_FORMAT_R16G16B16A16_SFLOAT,", formats)
     switches = (ROOT / "gpu" / "vk" / "switches.def").read_text(encoding="utf-8")

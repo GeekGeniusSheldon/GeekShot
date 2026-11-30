@@ -14,13 +14,8 @@ use std::{
 fn instance(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
     let mut record = folder::Record::new("builder", &GameSource::Nup(dir.join("example.nup")), &[]);
-    record.stamp = Some(folder::Stamp {
-        builder: "builder".into(),
-        profile: "profile".into(),
-        game: "game".into(),
-        mods: None,
-        patches: String::new(),
-    });
+    record.stamp =
+        Some(folder::Stamp { builder: "builder".into(), profile: "profile".into(), game: "game".into(), mods: None });
     record.write(dir).unwrap();
     fs::write(dir.join("longshot_version.txt"), "translator_stamp=abcd1234\n").unwrap();
     for name in shaders::key_files(cfg!(windows)) {
@@ -116,12 +111,12 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
         use std::os::unix::fs::PermissionsExt;
         let off = root.join("profile-off");
         let on = root.join("profile-on");
-        fs::create_dir_all(&off).unwrap();
-        fs::create_dir_all(&on).unwrap();
-        fs::write(off.join("settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
-        fs::write(on.join("settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        fs::create_dir_all(off.join("settings")).unwrap();
+        fs::create_dir_all(on.join("settings")).unwrap();
+        fs::write(off.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
+        fs::write(on.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         let exe = root.join("prepare");
-        fs::write(&exe, "#!/bin/sh\ncat \"$LONGSHOT_PROFILE/settings.ini\" >> \"$LONGSHOT_SHADER_CACHE/seen\"\necho '@@done shaders'\n").unwrap();
+        fs::write(&exe, "#!/bin/sh\ncat \"$LONGSHOT_PROFILE/settings/settings.ini\" >> \"$LONGSHOT_SHADER_CACHE/seen\"\necho '@@done shaders'\n").unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(shaders::prepare_unless_kept(&exe, &first, Some(&off), false, CompileShaders::All, 1, get, &reporter));
         assert!(shaders::would_prepare(&second, Some(&on), false, CompileShaders::All, get));

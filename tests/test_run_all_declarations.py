@@ -147,7 +147,14 @@ class Reader(unittest.TestCase):
 
 class Runner(unittest.TestCase):
     def test_game_layout_windows_windres_preflight(self):
-        path = str(ROOT / "tests" / "test_game_layout.py")
+        # (main's tests/test_game_layout.py declaration; on mod-api the game folder's layout is Rust, its test cargo's:
+        # the declaration is kept here as a fixture of the per-OS preflight)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "test_game_layout.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('RUN_ALL_ARGS = {"linux": ["--cc", "gcc"], '
+                    '"windows": ["--cc", "gcc", "--cargo", "{cargo}", "--windres", "{windres}"]}\n')
         tools = dict(TOOLS, cargo="cargo-path")
         with mock.patch.object(run_all, "which", return_value="gcc-path"):
             with mock.patch.object(run_all, "OS", "linux"):

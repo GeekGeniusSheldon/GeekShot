@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes ATOMG.E.CAS (32-bit global compare-and-swap) to Maxwell's ATOM.E.CAS.
 
-Six of OoT's compute programs stopped at it as "unsupported native opcode (native op 0x3a9)". Maxwell's ATOM.E.CAS
+Six of the game's compute programs stopped at it as "unsupported native opcode (native op 0x3a9)". Maxwell's ATOM.E.CAS
 reads the comparator and the value as the pair Rb, Rb+1: an even Rb with Rc = Rb + 1 is passed as it is, anything
 else is copied to R250/R251 first. The Maxwell frontend's ATOM_cas makes it GlobalAtomicCompareExchange32.
 python -I -B tests/test_lower_atomg_cas.py [--cxx clang++]

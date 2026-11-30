@@ -10,7 +10,7 @@ cloth's particles that lie inside a capsule collider's box and either can move o
 comparisons only, no arithmetic), from the specification in this folder. TIME BOX: 45 minutes; at 45 minutes stop and
 report where you are.
 
-You may read ONLY these files in `C:\Repos\OoT-Modding\longshot-dev\cloth-spec\cull\`: `SPEC.md`, `INTERFACE.md`,
+You may read ONLY these files in `C:\Repos\Longshot-work\longshot-dev\cloth-spec\cull\`: `SPEC.md`, `INTERFACE.md`,
 `HARNESS.md`, `cloth_cull.h`, `cloth_wlane.hpp`, `cloth_common.hpp`. Do NOT open or search anything else: not
 `check.py`'s source (run it, do not read it), not `LIVE.md` or the `result` folder, not the harness folder
 `longshot-dev\cloth-rewrite-tools`, not any Longshot repository or worktree (`C:\Repos\Longshot*`, `G:\Longshot*`) or its
@@ -30,7 +30,7 @@ within measurement noise, for the game's float state and the clean one, both for
 (`SPEC.md` 7 says how host comparisons give the Arm's answers and when the flags follow from the values) and the
 lane-by-lane helpers only where they are needed. If it stays slower, report which part and why.
 
-Check with (from `C:\Repos\OoT-Modding`; the script puts the compiler on PATH itself):
+Check with (from `C:\Repos\Longshot-work`; the script puts the compiler on PATH itself):
 
 ```
 venv\Scripts\python.exe -I longshot-dev\cloth-spec\cull\check.py G:\agent-runs\cloth-spec\cull\cloth_cull.cpp

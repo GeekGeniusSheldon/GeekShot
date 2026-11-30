@@ -975,7 +975,7 @@ void GatherInfoFromHeader(Environment& env, Info& info) {
 
 /// (EvilOOT) NVN2 compute's storage buffer table in c0 for the program being translated on this thread, set by
 /// gpu/vk/vk_shader.cpp from the control section (vk_bank.cpp cs_layout): right after the push constants and the uniform
-/// buffer table (0x40 for OoT's culling passes), not Maxwell's 0x310, where c0 holds nothing. With 0x310 every compute
+/// buffer table (0x40 for the game's culling passes), not Maxwell's 0x310, where c0 holds nothing. With 0x310 every compute
 /// access left to the global memory fallbacks searched an empty table: it read 0 and its writes were lost (the GPU-culled
 /// draw lists all came out empty: no foliage, grass, falling leaves or fireflies). 0: Maxwell's.
 thread_local u32 g_nvn2_compute_ssbo_base{0};

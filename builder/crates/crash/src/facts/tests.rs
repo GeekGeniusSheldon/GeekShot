@@ -146,8 +146,8 @@ fn the_crash_lines_as_the_relay_reads_them() {
             Some("CRASH: exception 0xc0000005 (read 0x8) at unknown+0x10"),
         ),
         (
-            "CRASH: host backtrace: C:\\G\\longshot.exe+0x1a ntdll.dll+0x33",
-            Some("CRASH: host backtrace: C:\\G\\longshot.exe+0x1a ntdll.dll+0x33"),
+            "CRASH: host backtrace: C:\\G\\longshot-game.exe+0x1a ntdll.dll+0x33",
+            Some("CRASH: host backtrace: C:\\G\\longshot-game.exe+0x1a ntdll.dll+0x33"),
         ),
         ("[x] CRASH:   x0 0000000000000001", None),
         ("[x] CRASH: [x19+0x10] 00 11 22", None),
@@ -222,7 +222,7 @@ fn settings_and_the_release_flag() {
         (None, "/home/x", false),
         (None, "1.5.3", false),
         (None, "0x10", true),
-        (Some("RX_VK_PACE"), "1", true),
+        (Some("RX_VK_FIFO"), "1", true),
         (Some("HOS_SECRET_TOKEN"), "1", false),
         (Some("HOS_DISCORD_KEY"), "on", false),
         (Some("HOS_CONTROL"), "/x/sock", false),
@@ -250,7 +250,7 @@ fn the_log_says_the_stage_the_failures_and_the_gpu() {
         "[hos host] report: cpu Ryzen 7 (16 threads), 15 GB",
         "[hos host] report: renderer Vulkan",
         "[hos host] vk: start-up: shaders 1 of 2",
-        "[hos host] CRASH: exception 0xc0000005 (write 0x10, guest 0xfff) at ~/Games/Longshot/longshot+0x1a5b9928",
+        "[hos host] CRASH: exception 0xc0000005 (write 0x10, guest 0xfff) at ~/Games/Longshot/longshot-game+0x1a5b9928",
         "[hos host] CRASH: exception 0xc0000005 (read 0x0) at other+0x1",
     ]);
     assert_eq!(
@@ -260,7 +260,7 @@ fn the_log_says_the_stage_the_failures_and_the_gpu() {
             "Ryzen 7 (16 threads), 15 GB",
             "Vulkan",
             "Preparing shaders",
-            "0xc0000005 (write) at longshot+0x1a5b9928"
+            "0xc0000005 (write) at longshot-game+0x1a5b9928"
         )
     );
     let f = facts(&["[hos host] vk: start-up: shaders 1 of 2", "[hos host] vk: start-up: the shaders took 4.7 s"]);
@@ -299,7 +299,7 @@ fn the_log_says_the_stage_the_failures_and_the_gpu() {
             "files",
             &[
                 "cannot open /g/image.bin",
-                "usage: ./longshot [image.bin] [--romfs <dir>]",
+                "usage: ./longshot-game [image.bin] [--romfs <dir>]",
                 "/g/image.bin: 1 bytes, the lifted code expects 0x5f00000: lift and image do not match",
                 "[hos host] rx: mkwvk_init version mismatch (3 vs 4): WebGPU",
             ],
@@ -368,7 +368,11 @@ fn crash_unclean_quit_clean_and_failed_starts() {
     let plain = facts(&[]);
     let crash = record(
         "crash",
-        &[("reason", "unhandled exception"), ("exception", "0xc0000005"), ("module_offset", "longshot.exe+0x1234")],
+        &[
+            ("reason", "unhandled exception"),
+            ("exception", "0xc0000005"),
+            ("module_offset", "longshot-game.exe+0x1234"),
+        ],
     );
     assert_eq!(v(&crash, &plain, None), (Verdict::Crash, Cause::Unknown));
     let m = message(Verdict::Crash, Stage::Start, Cause::Unknown, false);

@@ -5,7 +5,7 @@ and what could wait or take a cheaper path.
     python -I scripts/coverage/cover.py report <run folder> [--gen DIR | --csize FILE] [--json]
     python -I scripts/coverage/cover.py compare <listed run> <played run> [--csize FILE]
 
-run: starts <game folder>\\longshot.exe the way the launcher's Play does (that folder as the working folder, no arguments)
+run: starts <game folder>\\longshot-game.exe the way the launcher's Play does (that folder as the working folder, no arguments)
 with cover_dll.c loaded before its entry point, then waits for the game to end (or --seconds, then stops it). Nothing is built
 again: the lifted functions are found in the exe's own symbol table (f_<guest address>), and the DLL is compiled from
 cover_dll.c with the launcher's clang (llvm-mingw). Marks: press Ctrl+Alt+M (in the game too; Windows' default sound says it
@@ -149,7 +149,8 @@ if os.name == "nt":
 def start_game(exe, folder, env, dll, args=""):
     block = "".join("%s=%s\0" % kv for kv in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
     eb = ctypes.create_unicode_buffer(block, len(block))
-    si = SI(); si.cb = ctypes.sizeof(SI)
+    si = SI()
+    si.cb = ctypes.sizeof(SI)
     pi = PI()
     cmd = ctypes.create_unicode_buffer('"%s"%s' % (exe, (" " + args) if args else ""))
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT = 0x4, 0x400
@@ -179,19 +180,22 @@ def read_cover(path):
     return start, list(struct.unpack_from("<%dI" % n, data, 24)), seen
 
 
+GAME_EXE = "longshot-game.exe"   # (the Windows game, build_core::game_layout::program_name)
+
+
 def run(a):
     if os.name != "nt":
         sys.exit("cover: run is Windows only (the DLL hooks the Windows game); report and compare work anywhere")
     folder = os.path.abspath(a.folder)
-    exe = os.path.join(folder, "longshot.exe")
+    exe = os.path.join(folder, GAME_EXE)
     if not os.path.exists(exe):
-        sys.exit("cover: %s has no longshot.exe" % folder)
+        sys.exit("cover: %s has no %s" % (folder, GAME_EXE))
     out = os.path.abspath(a.out or os.path.join(common.dev_home(), "runs",
                                                 "cover-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")))
     os.makedirs(out, exist_ok=True)
-    busy = subprocess.run(["tasklist", "/FI", "IMAGENAME eq longshot.exe", "/NH"], capture_output=True, text=True).stdout
-    if "longshot.exe" in busy.lower() and not a.force:
-        sys.exit("cover: a game (longshot.exe) is running already; close it first (or --force)")
+    busy = subprocess.run(["tasklist", "/FI", "IMAGENAME eq " + GAME_EXE, "/NH"], capture_output=True, text=True).stdout
+    if GAME_EXE in busy.lower() and not a.force:
+        sys.exit("cover: a game (%s) is running already; close it first (or --force)" % GAME_EXE)
     functions(exe, out, a.nm)
     dll = build_dll(out, a.cc)
     env = dict(os.environ)

@@ -217,6 +217,10 @@ jobs:
         uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # (Longshot's own shaders compiled into gen/shaders/ with the pinned glslang: nothing compiled is checked in,
+      # scripts/shaders.py)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
       - name: The checkout's own objects
         run: scripts/ci_git_base.sh dissociate
       - name: main's tree for later runs
@@ -254,17 +258,24 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        # (modtool apart: it runs the game's crates on host-sys's fake host, which one invocation would unify into
+        # the game's crates and compile their real host paths out of the checks; mise.toml's rust task says the same)
+        run: |
+          cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings
+          cargo clippy -p modtool --all-targets --locked -- -D warnings
       - name: cargo test
         if: ${{ !cancelled() }}
-        run: cargo test --workspace --locked
+        # (modtool apart, as clippy above)
+        run: |
+          cargo test --workspace --exclude modtool --locked
+          cargo test -p modtool --locked
       # (cargo test's build again, the workspace's features and all, with its one ignored test asked for: nothing is
       # compiled twice)
       - name: The synthetic game, end to end
         if: ${{ !cancelled() }}
         env:
           LONGSHOT_E2E: '1'
-        run: cargo test --workspace --locked --test end_to_end -- --ignored --nocapture
+        run: cargo test --workspace --exclude modtool --locked --test end_to_end -- --ignored --nocapture
       - name: The dependencies alone, for the cache
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-restore.outputs.cache-hit != 'true' }}
         run: python3 -I scripts/ci_cargo_prune.py

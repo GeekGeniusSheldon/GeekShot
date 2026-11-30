@@ -3,18 +3,19 @@
 A pad's driver need not report the whole way on an ordinary full push (SDL's Switch driver maps the largest value an
 axis has reported to 32767), and the game needs the whole way for some moves: Link rolls only from a full tilt. The row
 says at what share of a pad's own range a stick counts as fully tilted. SDL and XInput share the scaling, which keeps a
-stick's direction. The scaling and the menu's row are checked alone (gcc).
+stick's direction. The scaling is checked alone (gcc); the row is system/controls' declaration, which the host reads
+from the game's snapshot (#2434).
 
 python -I -B tests/test_stick_range.py [--cc gcc]
 """
 import argparse
-import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+from area_settings import setting, abi_field   # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "gcc"]
 
@@ -26,71 +27,35 @@ def check(cond, what):
         raise SystemExit("FAIL: " + what)
 
 
-def option_values(api):
-    """Each HOS_OPT_ enumerator's value in vk_api.h: its own, or the one before it in its enum plus 1"""
-    values = {}
-    for body in re.findall(r"enum\s*\{([^}]*)\}", re.sub(r"/\*.*?\*/", "", api, flags=re.S)):
-        if "HOS_OPT_" not in body:
-            continue
-        value = -1
-        for item in body.split(","):
-            m = re.match(r"\s*(\w+)\s*(?:=\s*(\d+))?\s*$", item)
-            if not m:
-                continue
-            value = int(m.group(2)) if m.group(2) else value + 1
-            if m.group(1).startswith("HOS_OPT_"):
-                values[m.group(1)] = value
-    return values
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
     sdl = (ROOT / "host" / "pad_sdl.c").read_text(encoding="utf-8")
-    api = (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")
-    replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
-    menu = (ROOT / "gpu" / "vk" / "menu" / "controller.cpp").read_text(encoding="utf-8")
-    header = (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8")
     settings = (ROOT / "docs" / "user" / "graphics-and-controls.md").read_text(encoding="utf-8")
 
-    number = re.search(r"enum \{ HOS_OPT_STICK_RANGE = (\d+) \};", api)
-    check(number is not None, "vk_api.h has no HOS_OPT_STICK_RANGE")
-    ours = int(number.group(1))
-    # (the value each HOS_OPT_ enumerator takes, an implicit one too: HOS_OPT_HUD_HEALTH after HOS_OPT_HUD_LAYOUT = 71
-    # is 72, which an explicit "= 72" search never sees)
-    values = option_values(api)
-    others = sorted(name for name, v in values.items() if v == ours and name != "HOS_OPT_STICK_RANGE")
-    check(not others, "option %d is also %s" % (ours, ", ".join(others)))
-    # (nor read or answered by its bare number: rx_option(77, ...) in the host, id == 77 in the renderer)
-    bare = sorted(str(f.relative_to(ROOT)) for d in ("host", "gpu") for f in (ROOT / d).rglob("*")
-                  if f.suffix in (".c", ".cpp", ".h") and
-                  re.search(r"\brx_option\(\s*%d\s*,|\bid == %d\b" % (ours, ours),
-                            f.read_text(encoding="utf-8", errors="replace")))
-    check(not bare, "option %d is used by its number in %s" % (ours, ", ".join(bare)))
     # (once a pad, after its dead zone: the scaling twice would make 90% act as 81%; XInput's pads are read on their own
     # thread, by xinput_poll, and pads_read only takes that reading)
     pads = block(hid, "static int xinput_poll(")   # (it returns the count: the keyboard policy's Auto)
     check("hos_stick_range(" not in block(hid, "static void pads_read(") and pads.count("hos_stick_range(") == 1 and
           pads.index("hos_filter_stick(thumb[2], thumb[3], zone, v + 2)") <
-          pads.index("hos_stick_range(rx_option(HOS_OPT_STICK_RANGE, 100), v)"),
+          pads.index("hos_stick_range(HOS_SETTING(stick_range, 77, 100), v)"),
           "XInput must scale both sticks once with the menu's range, after the dead zone")
     poll = block(sdl, "static void pads_poll")
     check(poll.count("hos_stick_range(") == 1 and
-          poll.rindex("hos_filter_stick(") < poll.index("hos_stick_range(rx_option(HOS_OPT_STICK_RANGE, 100), v)"),
+          poll.rindex("hos_filter_stick(") < poll.index("hos_stick_range(HOS_SETTING(stick_range, 77, 100), v)"),
           "SDL must scale both sticks once with the menu's range, after the dead zone")
-    option = replay[replay.index("t.option = "):]
-    option = option[:option.index("};") + 2]
-    check("if (id == HOS_OPT_STICK_RANGE) return opts.stick_range;" in option, "the host cannot see the menu's row")
-    check("int stick_range = 100;" in header, "the option's default is not 100 (the stick as the pad reports it)")
-    row = re.search(r'\.row\(\{\.key = "stick_range",.*?\}, menu::before\("@Controls"\)', menu, re.S)
-    check(row is not None, "the Controls tab has no Stick range row (gpu/vk/menu/controller.cpp)")
-    check(all(f in row.group(0) for f in ('.label = "Stick range"', ".value = &opts.stick_range", ".lo = 70, .hi = 100",
-                                          ".step = 5", ".text = menu_text::percent")),
-          "the Stick range row is not 70% to 100% in steps of 5")
-    check(".preset_exempt = true" in row.group(0),
-          "the row is not preset_exempt: changing the range would set the quality preset to Custom")
+    # (#2434: the game owns the setting; system/controls declares it, the host reads the game's snapshot)
+    decl = setting("stick_range")
+    check(decl is not None and decl.get("type") == "slider" and decl.get("store") == "options",
+          "system/controls (game/mods/controls/mod.toml) declares no stick_range slider kept in the options file")
+    check((decl.get("min"), decl.get("max"), decl.get("step"), decl.get("default"), decl.get("unit")) ==
+          (70, 100, 5, 100, "%"), "the Stick range row is not 70% to 100% in steps of 5, 100% by default")
+    check(decl.get("presetExempt") is True,
+          "the row is not presetExempt: changing the range would set the quality preset to Custom")
+    check("host" in decl.get("abi", []) and abi_field("stick_range"),
+          "the host cannot read stick_range from the game's snapshot (abi host, game/settings_abi.h)")
     check("| | Stick range | 70% to 100%, in steps of 5 | 100% |" in settings and "**Stick range:**" in settings,
           "docs/user/graphics-and-controls.md has no Stick range row and note")
 

@@ -1,5 +1,6 @@
-"""HOS_NATIVE_CLOTH: the sphere collidable's batch kernel f_81c1a240, mode 0 (game/cloth_sphere.cpp), and its sites' callbacks
-in game/oot_cloth.c (cloth.sphere at the branch into the batch loop, check mode's cloth.sphereRecordsEnd at its way out).
+"""HOS_NATIVE_CLOTH: the sphere collidable's batch kernel f_81c1a240, mode 0 (game/crates/cloth/kernels/cloth_sphere.cpp),
+and its sites in the tables (cloth.sphere at the branch into the batch loop, check mode's cloth.sphereRecordsEnd at its
+way out).
 
 - The kernel (cloth_sphere_records) on random calls (a cloth around a moving sphere; lane 3 plain, the game's (the default
   NaN, normal and huge values), garbage or, under FZ with frictions up to 3, small normals (2^-126 .. 2^-120); odd values
@@ -10,19 +11,9 @@ in game/oot_cloth.c (cloth.sphere at the branch into the batch loop, check mode'
   store (the second particle's previous position left as it was), a NaN with a payload in a particle in contact and
   repeated particle numbers each stopping their record before anything of it is stored, another float mode (FPCR) or a
   float status without every cumulative flag stopping the whole call with nothing stored.
-- The callbacks (game/oot_cloth.c as it is, over a guest window at 64 GB and again just below 2^39):
-  - off: the callback answers 0 and writes nothing;
-  - on: every record natively, the last included (the kernel's bytes, its pages marked), the list position past them
-    (x8, the one value the rest of the routine reads) set and 1 answered, nothing else written; a record the kernel
-    stops at: the records before it done, x8 / x9 at it, 0 answered; another float mode (FPCR: the hook's gate, before
-    the kernel's own), the slots over each other, over the frame or past the window: declined, untouched; FPSR does not
-    gate and is left as it was (the kernel is told every cumulative flag is set);
-  - check: the callback writes nothing and answers 0; the records are compared at the batch loop's way out (its site's
-    callback, set by hos_oot_cloth_init) with what stands in for the lifted loop: the list position, FPSR and the slots
-    (exact: compared; a byte off, the list position off or FPSR off: a MISMATCH).
-  The particles left over (count & 15) run lifted: no site.
+The hooks that run these kernels (game/crates/cloth/src) are tested by `cargo test -p cloth`.
 
-python -I -B tests/test_cloth_sphere.py [--cc cc] [--cxx c++]
+python -I -B tests/test_cloth_sphere.py [--cxx c++]
 """
 import argparse
 import os
@@ -34,10 +25,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compiler_command import parse_compiler  # noqa: E402
-from cloth_glue import KERNELS, SITE_SET, copy_glue, supports_x86_64_v2  # noqa: E402
+from cloth_kit import KDIR, supports_x86_64_v2  # noqa: E402
 from sitecheck import site  # noqa: E402
 
-RUN_ALL_ARGS = ["--cc", "{cc}", "--cxx", "{cxx}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -268,222 +259,6 @@ int main(int argc, char **argv) {
 }
 '''
 
-HOS_H = r'''
-#pragma once
-#include <stdint.h>
-#include <stddef.h>
-#include <string.h>
-typedef struct { uint64_t x[32]; uint8_t n, z, c, v; uint64_t vreg[32][2]; uint64_t fpcr, fpsr; } Ctx;
-#define A64_NOESC
-typedef void (*A64Fn)(Ctx *);
-A64Fn a64_lookup(uint64_t addr);
-#define WINDOW 0x400000ull
-#define WBASE @WBASE@
-extern uint8_t *window;
-extern uint8_t marks[WINDOW >> 12];
-static inline void *hos_guest_range(uint64_t a, uint64_t n) {
-    return a >= WBASE && a - WBASE < WINDOW && n <= WINDOW - (a - WBASE) ? (void *)(window + (a - WBASE)) : (void *)0;
-}
-void test_written(const void *p, size_t n);
-#define HOS_WRITTEN(p, n) test_written((p), (n))
-void hos_log(const char *fmt, ...);
-int64_t hos_now_ns(void);
-'''
-
-HFIX = r'''
-#include <math.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include "hos.h"
-#include "oot_cloth.c"
-''' + SITE_SET + r'''
-A64Fn a64_lookup(uint64_t a) { (void)a; return NULL; }   /* (no whole routine's callback is called here) */
-uint8_t *window;
-uint8_t marks[WINDOW >> 12];
-static int64_t now_ns = 1;
-static int logged_first;
-int64_t hos_now_ns(void) { return now_ns; }
-void test_written(const void *p, size_t n) {
-    const size_t a = (size_t)((const uint8_t *)p - window);
-    if ((const uint8_t *)p < window || a + n > WINDOW) { fprintf(stderr, "FAIL: a mark outside the window\n"); exit(1); }
-    for (size_t q = a >> 12; q <= (a + n - 1) >> 12; q++) marks[q] = 1;
-}
-void hos_log(const char *fmt, ...) {
-    char line[4096];
-    va_list ap;
-    va_start(ap, fmt), vsnprintf(line, sizeof line, fmt, ap), va_end(ap);
-    if (strstr(line, "MISMATCH (the first)")) logged_first++;
-    printf("  log: %.300s\n", line);
-}
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
-#define G(a) (WBASE + (uint64_t)(a))
-static void put32(uint64_t a, uint32_t v) { memcpy(window + a, &v, 4); }
-static void put64(uint64_t a, uint64_t v) { memcpy(window + a, &v, 8); }
-static void putf(uint64_t a, float f) { memcpy(window + a, &f, 4); }
-static uint32_t rs = 11;
-static uint32_t rnd(void) { return rs = rs * 1664525u + 1013904223u; }
-static float unit(void) { return (float)(rnd() >> 8) / 16777216.0f; }
-enum { SP = 0x10000, FCELL = 0x2000, RCELL = 0x2100, COLLA = 0x3000, REC = 0x20000, RADS = 0x22000, FRICS = 0x23000,
-       POS = 0x100000, PREV = 0x180000, NPART = 96, NREC = 4 };
-static uint8_t *before;
-static const float CEN[3] = {0.5f, 1.0f, -0.25f}, RHO = 0.3f;
-
-/* the routine's frame as the batches read it (sp+0x90 the small constant by place, +0x148 / +0x178 the frictions' and
-   radii's cells, +0x190 dt, +0x1c0 the sphere), the collidable (+0x50 the point its spin turns about, +0x70 its velocity,
-   +0x80 its spin), the cloth */
-static void setup(void) {
-    memset(window, 0, WINDOW), memset(marks, 0, sizeof marks);
-    for (int l = 0; l < 4; l++) put32(SP + 0x90 + 4 * l, 0x34000000u);
-    put64(SP + 0x148, G(FCELL)), put64(SP + 0x178, G(RCELL)), put64(FCELL, G(FRICS)), put64(RCELL, G(RADS));
-    putf(SP + 0x190, 1.0f / 60.0f);
-    for (int l = 0; l < 3; l++) putf(SP + 0x1c0 + 4 * l, CEN[l]);
-    putf(SP + 0x1cc, RHO);
-    for (int l = 0; l < 3; l++) putf(COLLA + 0x50 + 4 * l, CEN[l] + 0.05f), putf(COLLA + 0x70 + 4 * l, unit() - 0.5f), putf(COLLA + 0x80 + 4 * l, unit() * 2.0f - 1.0f);
-    put32(COLLA + 0x7c, 0x7fc00000u);
-    for (int p = 0; p < NPART; p++) {
-        float dir[3] = {unit() - 0.5f, unit() - 0.5f, unit() - 0.5f};
-        const float nn = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]) + 1e-6f, d = (RHO + 0.03f) * (0.5f + unit());
-        for (int l = 0; l < 3; l++) {
-            const float x = CEN[l] + dir[l] / nn * d;
-            putf(POS + 16 * p + 4 * l, x), putf(PREV + 16 * p + 4 * l, x - 0.005f);
-        }
-        put32(POS + 16 * p + 12, p % 2 ? 0x7fc00000u : 0x3f800000u), put32(PREV + 16 * p + 12, 0x7fc00000u);
-    }
-    for (int i = 0; i < NREC; i++)
-        for (int j = 0; j < 16; j++) {
-            const uint16_t ix = (uint16_t)((i * 16 + j * 5) % 64);
-            memcpy(window + REC + 32 * i + 2 * j, &ix, 2);
-            putf(RADS + 64 * i + 4 * j, 0.03f), putf(FRICS + 64 * i + 4 * j, unit());
-        }
-}
-static void rec_ctx(Ctx *c, int n) {
-    memset(c, 0, sizeof *c);
-    for (int r = 0; r < 31; r++) c->x[r] = (uint64_t)rnd() << 32 | rnd();
-    for (int r = 0; r < 32; r++) c->vreg[r][0] = (uint64_t)rnd() << 32 | rnd(), c->vreg[r][1] = (uint64_t)rnd() << 32 | rnd();
-    c->x[20] = G(COLLA), c->x[31] = G(SP);
-    c->n = 1, c->z = 0, c->c = 1, c->v = 1;
-    c->fpcr = 1u << 24, c->fpsr = 0;
-    c->x[8] = G(REC), c->x[9] = 0, c->x[10] = G(PREV), c->x[11] = G(POS), c->x[12] = 64ull * (uint64_t)n;
-}
-/* what the callback must leave: the kernel on the window's copy */
-static void want(uint8_t *w, int n, uint32_t done) {
-    ClothSphereArgs a;
-    a.indices = w + REC, a.radii = w + RADS, a.frictions = w + FRICS, a.positions = w + POS, a.previous = w + PREV;
-    a.records = (uint32_t)n, a.fpcr = 1u << 24, a.fpsr = 0x9fu;
-    memcpy(a.sphere, w + SP + 0x1c0, 16), memcpy(a.eps, w + SP + 0x90, 16), memcpy(&a.dt, w + SP + 0x190, 4);
-    memcpy(a.body, w + COLLA + 0x50, 12), memcpy(a.velocity, w + COLLA + 0x70, 16), memcpy(a.spin, w + COLLA + 0x80, 12);
-    ClothSphereResult r;
-    cloth_sphere_records(&a, &r);
-    CHECK(r.done == done);
-}
-
-static void run_off(void) {
-    setup(), memcpy(before, window, WINDOW);
-    Ctx c, c0;
-    rec_ctx(&c, NREC), c0 = c;
-    CHECK(hos_site_cloth_sphere(&c) == 0 && !memcmp(&c, &c0, sizeof c) && !memcmp(before, window, WINDOW));
-    at_end("cloth.sphereRecordsEnd", &c);
-    puts("PASS: off: nothing written, the callback answers 0");
-}
-
-static void run_on(void) {
-    Ctx c, c0;
-    for (int n = 1; n <= NREC; n += NREC - 1) {
-        setup(), memcpy(before, window, WINDOW), want(before, n, (uint32_t)n);
-        CHECK(memcmp(before, window, WINDOW));   /* (some particles in contact) */
-        rec_ctx(&c, n), c0 = c;
-        CHECK(hos_site_cloth_sphere(&c) == 1);
-        CHECK(!memcmp(window, before, WINDOW));
-        CHECK(c.x[8] == G(REC) + 32ull * (uint64_t)n);
-        c.x[8] = c0.x[8];
-        CHECK(!memcmp(&c, &c0, sizeof c));
-        CHECK(marks[POS >> 12] && marks[PREV >> 12]);
-    }
-    puts("PASS: on: every record natively (one, and four), the last included: the list position past them, the callback "
-         "answers 1, nothing else changed, pages marked");
-    /* record 2's particle numbers repeat: records 0 and 1 done, the lifted loop at record 2 */
-    setup();
-    memcpy(window + REC + 64 + 2, window + REC + 64, 2);
-    memcpy(before, window, WINDOW), want(before, NREC, 2);
-    rec_ctx(&c, NREC), c0 = c;
-    CHECK(hos_site_cloth_sphere(&c) == 0 && !memcmp(window, before, WINDOW));
-    CHECK(c.x[8] == G(REC) + 64 && c.x[9] == 128);
-    c.x[8] = c0.x[8], c.x[9] = c0.x[9];
-    CHECK(!memcmp(&c, &c0, sizeof c));
-    /* a NaN with a payload in a particle in contact in record 0: nothing done, nothing written */
-    setup();
-    uint16_t i0;
-    memcpy(&i0, window + REC, 2);
-    putf(POS + 16 * i0, CEN[0]), putf(POS + 16 * i0 + 4, CEN[1] + 0.01f), putf(POS + 16 * i0 + 8, CEN[2]);
-    put32(POS + 16 * i0 + 12, 0x7fc12345u);
-    memcpy(before, window, WINDOW);
-    rec_ctx(&c, NREC), c0 = c;
-    CHECK(hos_site_cloth_sphere(&c) == 0 && !memcmp(window, before, WINDOW) && !memcmp(&c, &c0, sizeof c));
-    puts("PASS: on: a record the kernel stops at: the records before it done, x8 / x9 at it (or nothing at the first), the "
-         "callback answers 0");
-    /* declines */
-    struct { const char *what; uint64_t fpcr; uint64_t prev; } dec[] = {{"default NaN", (1u << 24) | (1u << 25), G(PREV)},
-                                                                        {"another rounding", 1u << 22, G(PREV)},
-                                                                        {"the slots over each other", 1u << 24, G(POS) + 0x40},
-                                                                        {"past the window", 1u << 24, WBASE + WINDOW - 0x100},
-                                                                        {"the slots over the frame", 1u << 24, G(SP) - 0x100}};
-    for (int k = 0; k < 5; k++) {
-        setup(), memcpy(before, window, WINDOW);
-        rec_ctx(&c, NREC), c.fpcr = dec[k].fpcr, c.x[10] = dec[k].prev, c0 = c;
-        const long g0 = cloth_local[K_SPHREC][S_GATE];
-        CHECK(hos_site_cloth_sphere(&c) == 0 && !memcmp(&c, &c0, sizeof c) && !memcmp(window, before, WINDOW));
-        CHECK((cloth_local[K_SPHREC][S_GATE] > g0) == (k < 2));   /* (the hook's gate: the kernel is not called) */
-    }
-    setup(), memcpy(before, window, WINDOW);
-    rec_ctx(&c, NREC), c0 = c;
-    put64(SP + 0x178, G(RCELL) + WINDOW);   /* (the radii's cell past the window) */
-    memcpy(before, window, WINDOW);
-    CHECK(hos_site_cloth_sphere(&c) == 0 && !memcmp(&c, &c0, sizeof c) && !memcmp(window, before, WINDOW));
-    puts("PASS: on: another float mode (the hook's gate), the slots over each other or over the frame, memory past the "
-         "window: declined, untouched");
-    /* FPSR does not gate (the lifted code raises no cumulative flag): any FPSR is answered and left as it was */
-    setup(), memcpy(before, window, WINDOW), want(before, NREC, NREC);
-    rec_ctx(&c, NREC), c.fpsr = 0x10;
-    CHECK(hos_site_cloth_sphere(&c) == 1 && c.fpsr == 0x10 && !memcmp(window, before, WINDOW));
-    puts("PASS: on: FPSR does not gate: the records answered whatever it holds, and it is left as it was");
-}
-
-static void run_check(void) {
-    Ctx c, c0;
-    static uint8_t orig[WINDOW];
-    for (int bad = 0; bad < 4; bad++) {   /* exact; a byte off; the list position off; FPSR off */
-        setup(), memcpy(orig, window, WINDOW), memcpy(before, window, WINDOW), want(before, NREC, NREC);
-        rec_ctx(&c, NREC), c0 = c;
-        CHECK(hos_site_cloth_sphere(&c) == 0 && !memcmp(&c, &c0, sizeof c) && cloth_pending.k == K_SPHREC);
-        CHECK(!memcmp(window, orig, WINDOW));   /* (nothing written for real) */
-        /* the lifted loop, stood in for: the bytes and the list position it leaves (its scratch registers as they may be) */
-        memcpy(window + POS, before + POS, 0x80000), memcpy(window + PREV, before + PREV, 0x80000);
-        c.x[8] = G(REC) + 32ull * NREC, c.x[9] = 64ull * NREC, c.vreg[3][0] ^= 1, c.z = 1;
-        if (bad == 1) window[POS + 16 * 7 + 1] ^= 1;
-        if (bad == 2) c.x[8] -= 32;
-        if (bad == 3) c.fpsr ^= 0x10;
-        const long m0 = cloth_total[K_SPHREC][S_MISMATCH], k0 = cloth_total[K_SPHREC][S_CHECKED] + cloth_local[K_SPHREC][S_CHECKED];
-        at_end("cloth.sphereRecordsEnd", &c);
-        CHECK(cloth_total[K_SPHREC][S_CHECKED] + cloth_local[K_SPHREC][S_CHECKED] == k0 + 1);
-        CHECK(cloth_total[K_SPHREC][S_MISMATCH] == m0 + (bad ? 1 : 0) && cloth_pending.k == -1);
-    }
-    CHECK(logged_first == 1);
-    puts("PASS: check: the records into copies, compared at the batch loop's way out with the lifted loop's: exact compared, a "
-         "byte off, the list position off or FPSR off a MISMATCH");
-}
-
-int main(int argc, char **argv) {
-    window = (uint8_t *)calloc(1, WINDOW), before = (uint8_t *)malloc(WINDOW);
-    const char *mode = argc > 1 ? argv[1] : "on";
-    hos_oot_cloth_init();   /* (check mode: the ways out's sites) */
-    if (!strcmp(mode, "off")) run_off();
-    else if (!strcmp(mode, "on")) run_on();
-    else run_check();
-    return 0;
-}
-'''
-
 
 def kernels(cxx, tmp, trials):
     (tmp / "kfix.cpp").write_text(KFIX, encoding="utf-8")
@@ -498,9 +273,9 @@ def kernels(cxx, tmp, trials):
             print("SKIP: %s (the compiler does not take %s)" % (name, " ".join(flags)))
             continue
         exe = tmp / ("k_%d%s" % (len(digests), ".exe" if os.name == "nt" else ""))
-        srcs = [str(ROOT / "game" / "cloth_sphere.cpp"), str(tmp / "kfix.cpp")]
+        srcs = [str(KDIR / "cloth_sphere.cpp"), str(tmp / "kfix.cpp")]
         subprocess.run(cxx + ["-std=c++17", "-fno-exceptions", "-fno-rtti", "-O2", "-ffp-contract=off", "-Wall", "-Wextra",
-                        "-Werror", "-I", str(ROOT / "game"), "-I", str(tmp)] + flags + srcs + ["-o", str(exe)], check=True)
+                        "-Werror", "-I", str(KDIR), "-I", str(tmp)] + flags + srcs + ["-o", str(exe)], check=True)
         r = subprocess.run([str(exe), str(trials)], capture_output=True, text=True)
         if r.returncode:
             raise SystemExit("FAIL (%s):\n%s%s" % (name, r.stdout, r.stderr))
@@ -515,35 +290,6 @@ def kernels(cxx, tmp, trials):
     print("PASS: every build gives the same bytes, records done and reasons (%s)" % ", ".join(digests))
 
 
-def hooks(cc, cxx, tmp):
-    copy_glue(tmp)
-    (tmp / "hfix.c").write_text(HFIX, encoding="utf-8")
-    native = ["-march=native"] if subprocess.run(cc + ["-march=native", "-x", "c", "-c", "-o", os.devnull, "-"], input="int x;\n",
-                                                 capture_output=True, text=True).returncode == 0 else []
-    objs = []
-    for k in KERNELS:
-        o = tmp / (k + ".o")
-        subprocess.run(cxx + ["-std=c++17", "-fno-exceptions", "-fno-rtti", "-O2", "-ffp-contract=off", "-Wall", "-Wextra",
-                        "-Werror"] + native + ["-c", str(tmp / (k + ".cpp")), "-o", str(o)], check=True)
-        objs.append(str(o))
-    for base in (0x1000000000, (1 << 39) - 0x400000 - 0x1000):   # (the game's heap from 64 GB, its stacks near 2^39)
-        (tmp / "hos.h").write_text(HOS_H.replace("@WBASE@", "0x%xull" % base), encoding="utf-8")
-        fo = tmp / "hfix.o"
-        subprocess.run(cc + ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-Wno-unused-parameter", "-ffp-contract=off",
-                        "-include", str(ROOT / "gpu" / "vk" / "compat" / "longshot_env.h"), "-I", str(tmp)] + native +
-                       ["-c", str(tmp / "hfix.c"), "-o", str(fo)], check=True)
-        exe = tmp / ("hfix.exe" if os.name == "nt" else "hfix")
-        subprocess.run(cxx + [str(fo)] + objs + ([] if os.name == "nt" else ["-pthread", "-lm"]) + ["-o", str(exe)], check=True)
-        env = {k: v for k, v in os.environ.items() if k != "HOS_NATIVE_CLOTH" and not k.startswith("HOS_CLOTH_")}
-        for mode, extra in (("on", {}), ("off", {"HOS_NATIVE_CLOTH": "0"}), ("off", {"HOS_NATIVE_CLOTH": "off"}), ("on", {"HOS_NATIVE_CLOTH": "1"}),
-                            ("on", {"HOS_CLOTH_DECLINES": "1"}), ("check", {"HOS_NATIVE_CLOTH": "check"})):
-            r = subprocess.run([str(exe), mode], env=dict(env, **extra), capture_output=True, text=True)
-            print("\n".join(line for line in r.stdout.splitlines() if line.startswith("PASS")))
-            if r.returncode:
-                raise SystemExit("FAIL (guest window at %#x, %s %s):\n%s%s" % (base, mode, extra, r.stdout, r.stderr))
-        print("PASS: the callbacks as above with the guest window at %#x (also with HOS_CLOTH_DECLINES=1)" % base)
-
 
 def sites():
     """cloth.sphere at the branch into the batch loop, a jump to its way out, where cloth.sphereRecordsEnd is"""
@@ -555,19 +301,16 @@ def sites():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--cc", default=os.environ.get("CC", "gcc"))
     p.add_argument("--cxx", default=os.environ.get("CXX", "c++"))
     p.add_argument("--trials", type=int, default=2000)
     a = p.parse_args()
     sites()
-    cc = parse_compiler(a.cc)
     cxx = parse_compiler(a.cxx)
-    if not cc or not shutil.which(cc[0]) or not cxx or not shutil.which(cxx[0]):
-        print("SKIP: no C or C++ compiler")
+    if not cxx or not shutil.which(cxx[0]):
+        print("SKIP: no C++ compiler")
         return
     with tempfile.TemporaryDirectory(prefix="cloth-sphere-") as tmp:
         kernels(cxx, Path(tmp), a.trials)
-        hooks(cc, cxx, Path(tmp))
 
 
 if __name__ == "__main__":

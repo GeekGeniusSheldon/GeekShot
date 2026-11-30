@@ -1,7 +1,7 @@
 /* The storage reserved for a character's shadow map (nvn_native.c nvnTextureBuilderGetStorageSize and ...Alignment).
    tests/test_shadow_slot.py
 
-   OoT gives each shadow-casting character near the camera a square depth map (NVN format 0x34, one level) whose side it
+   the game gives each shadow-casting character near the camera a square depth map (NVN format 0x34, one level) whose side it
    computes anew every frame from the camera's distance: 384 from far, more from near, a few pixels different each frame while
    either moves (397, 439, 479 ...). It makes a frame's render targets one after another in a first-fit heap, asking the size
    and alignment of each here: a map a few pixels larger pushed every target made after it to a new address, each a new

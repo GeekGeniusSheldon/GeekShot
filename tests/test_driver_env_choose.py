@@ -72,8 +72,10 @@ def main():
     elif not (main_fn.index("load_longshot_env();") < main_fn.index("driver_env_choose();") < main_fn.index("hos_display_init()")):
         problems.append("driver_env_choose runs before longshot_env.txt is read or after the window may have loaded Vulkan")
     game = function(src, "static int game_main(int argc, char **argv) {")
-    if "driver_env_log();" not in game or game.index("driver_env_log();") < game.index("freopen(path"):
-        problems.append("game_main does not say what driver_env_choose did once its log is open")
+    # (the log is the builder's, the game's stderr copied into it: the line goes after the run's first lines, which say
+    # which build and run a report is of)
+    if "driver_env_log();" not in game or game.index("driver_env_log();") < game.index('hos_log("run_id: %s"'):
+        problems.append("game_main does not say what driver_env_choose did after the log's first lines")
     row = next((l for l in (ROOT / "gpu" / "vk" / "switches.def").read_text(encoding="utf-8").splitlines()
                 if l.startswith("SW(RX_VK_HALF_RATE_SHADING,")), "")
     if "=1 keeps RADV's forced-VRS variable" not in row:

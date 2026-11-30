@@ -2,7 +2,7 @@
 
 It was never read: the Env gave compute programs 0, the SPIR-V back end then declared no local array, and the first
 local load of a compute program that spills (LDL/STL) aborted the game in Sirit's OpAccessChain (EmitLoadLocal). Two of
-OoT's largest compute programs (0xd80 bytes a thread; +0x50 holds the same times 32) reached it once they lowered.
+The game's largest compute programs (0xd80 bytes a thread; +0x50 holds the same times 32) reached it once they lowered.
 python -I -B tests/test_compute_local_memory.py
 """
 import re

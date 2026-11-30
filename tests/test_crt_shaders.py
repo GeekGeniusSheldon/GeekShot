@@ -1,26 +1,26 @@
-"""Game-free contracts for the pinned CRT imports, compute ports and SPIR-V headers.
+"""Game-free contracts for the pinned CRT imports, the CRT filter mod's fragment ports and their SPIR-V.
 
 Checks every imported byte against its pinned SHA-256, the complete adapted filter
-math against the upstream sections, defaults/compute ABI, the area-box formula and
-its rational reference cases, and the headers' source hashes/notices. No shader
-compiler is required by default. --glslang also runs scripts/shaders.py crt --check,
-compiling all four shaders and comparing same-version SPIR-V. These are source and
-compiler checks, not GPU execution or a claim of visual equivalence.
+math against the upstream sections, defaults and the output effect's fragment ABI (the
+template's binding 0, the renderer's SourceSize and OutputSize, the mod's style), the
+area-box formula and its rational reference cases, and that each .glsl.spv the build compiles
+(gen/shaders, scripts/shaders.py mods) keeps its .glsl as the source it was compiled from
+(glslang's -g, as the game compares them).
+These are source checks, not GPU execution: tests/test_output_fx_parity.py runs them.
 
-    python -I -B tests/test_crt_shaders.py [--glslang glslangValidator]
+    python -I -B tests/test_crt_shaders.py
 """
 import argparse
 from fractions import Fraction
 import hashlib
 import re
 import runpy
-import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 IMPORTS = ROOT / "third_party/crt_shaders"
-SHADERS = ROOT / "gpu/vk/shaders"
+SHADERS = ROOT / "game/mods/crt/effects"
+COMPILED = ROOT / "gen/shaders/mods/crt/effects"
 COMMIT = "2345ee91602a7404d3a1a6a5df6108d7305fdad4"
 PINNED = {
     "crt/shaders/crt-lottes.slang": "e382eec413c2acf5d03cce65d447347553032acf2e550826d0142a9c51d559ef",
@@ -28,7 +28,7 @@ PINNED = {
     "crt/shaders/zfast_crt/zfast_crt_finemask.slang": "0214419beed4c08d991288e90f8a73700fd7da567a454ad2ffe725b3b6eea366",
     "crt/shaders/zfast_crt/zfast_crt_impl.inc": "e1006274577b85f18ed793856b46f92d5cd6f6207a98af398004644006907bf1",
 }
-NAMES = ("crt_lottes", "crt_hyllian", "crt_zfast", "crt_downsample")
+NAMES = ("lottes", "hyllian", "zfast", "downsample")
 
 
 def require(condition, message):
@@ -93,29 +93,29 @@ def check_imports():
 def check_abi(adapter, name):
     code = tokens(adapter)
     require(code.startswith("#version450"), f"{name}: not GLSL 450")
-    require("layout(local_size_x=8,local_size_y=8)in;" in code, f"{name}: dispatch is not 8x8")
-    sampler = "src" if name == "crt_downsample" else "Source"
-    require(f"layout(binding=0)uniformsampler2D{sampler};" in code, f"{name}: missing combined source sampler")
-    require("layout(binding=1,rgba8)uniformwriteonlyimage2Ddst;" in code, f"{name}: destination must be write-only RGBA8")
-    require(len(re.findall(r"layout\(binding=", code)) == 2, f"{name}: unexpected descriptor")
-    require("constivec2pixel=ivec2(gl_GlobalInvocationID.xy);" in code, f"{name}: missing output-pixel coordinates")
-    require(not re.search(r"\btexture\s*\(", adapter), f"{name}: compute samples must use explicit LOD 0")
-    if name == "crt_downsample":
-        require("push_constant" not in code, "downsample must not have push constants")
+    require("local_size" not in code and "imageStore" not in code and "image2D" not in code, f"{name}: not a fragment pass")
+    sampler = "src" if name == "downsample" else "Source"
+    out = "color" if name == "downsample" else "FragColor"
+    require(f"layout(set=0,binding=0)uniformsampler2D{sampler};" in code, f"{name}: missing the template's binding 0")
+    require(f"layout(location=0)outvec4{out};" in code, f"{name}: the output is one vec4 at location 0")
+    require(len(re.findall(r"layout\(set=", code)) == 1, f"{name}: unexpected descriptor")
+    require(not re.search(r"\btexture\s*\(", adapter), f"{name}: samples must use explicit LOD 0")
+    if name == "downsample":
+        require("layout(push_constant)uniformP{vec4OutputSize;}pc;" in code, "downsample: OutputSize, the renderer's, alone")
+        require("constivec2pixel=ivec2(gl_FragCoord.xy);" in code, "downsample: missing output-pixel coordinates")
     else:
-        require("layout(push_constant)uniformP{vec4SourceSize;vec4OutputSize;uintstyle;}pc;" in code,
-                f"{name}: expected exactly the 36-byte SourceSize/OutputSize/style push ABI")
-        require("if(any(greaterThanEqual(pixel,imageSize(dst))))return;" in code, f"{name}: missing dispatch bounds")
-        require("vec2vTexCoord=(vec2(pixel)+vec2(0.5))*pc.OutputSize.zw;" in code, f"{name}: missing pixel-centre UVs")
+        require("layout(push_constant)uniformP{vec4SourceSize;vec4OutputSize;floatstyle;}pc;" in code,
+                f"{name}: expected exactly the SourceSize/OutputSize (the renderer's) and style (the mod's) params")
+        require("vec2vTexCoord=gl_FragCoord.xy*pc.OutputSize.zw;" in code, f"{name}: missing pixel-centre UVs")
 
 
 def check_lottes(upstream, adapter):
     notice = upstream[upstream.index("// PUBLIC DOMAIN"):upstream.index("#pragma stage fragment")]
     require(notice in adapter, "Lottes dedication/attribution changed")
     defaults(upstream, adapter, ("warpX", "warpY", "shadowMask"))
-    for macro in ("#define warpX (pc.style == 1u ? 0.0 : 0.031)",
-                  "#define warpY (pc.style == 1u ? 0.0 : 0.041)",
-                  "#define shadowMask (pc.style == 1u ? 2.0 : 1.0)"):
+    for macro in ("#define warpX (pc.style == 1.0 ? 0.0 : 0.031)",
+                  "#define warpY (pc.style == 1.0 ? 0.0 : 0.041)",
+                  "#define shadowMask (pc.style == 1.0 ? 2.0 : 1.0)"):
         require(macro in adapter, "Lottes style 1 must be flat grille and style 2 the original curved TV mask")
     require("#define DO_BLOOM 1" in adapter, "Lottes bloom disabled")
     require(not re.search(r"^\s*#define SIMPLE_LINEAR_GAMMA", adapter, re.M), "Lottes default gamma changed")
@@ -127,8 +127,6 @@ def check_lottes(upstream, adapter):
     same(expected, actual, "Lottes transfer/filter/beam/bloom/warp/mask functions")
     expected = body(original_fragment).replace("params.", "").replace("global.", "pc.")
     expected = re.sub(r"#ifdef GL_ES.*?#endif", "", expected, flags=re.S)
-    expected = expected.replace("FragColor = vec4(ToSrgb(outColor.rgb), 1.0);",
-                                "imageStore(dst, pixel, vec4(ToSrgb(outColor.rgb), 1.0));")
     actual = body(adapter)
     same(expected, actual[actual.index("vec2 pos = Warp"):], "Lottes composition")
 
@@ -151,8 +149,6 @@ def check_hyllian(upstream, adapter):
     expected = expected.replace("vec2 dy = vec2(0.0, ps.y);", "")
     expected = expected.replace("color = GAMMA_IN(color);", "color = max(color, vec3(0.0)); color = GAMMA_IN(color);")
     expected = expected.replace("global.OutputSize", "pc.OutputSize")
-    expected = expected.replace("FragColor = vec4(color.r, color.g, color.b, 1.0);",
-                                "imageStore(dst, pixel, vec4(color.r, color.g, color.b, 1.0));")
     actual = body(adapter)
     same(expected, actual[actual.index("vec2 dx ="):], "Hyllian cubic/gamma/scanline/dotmask math")
 
@@ -172,17 +168,18 @@ def check_zfast(wrapper, upstream, adapter):
     expected = re.sub(r"#if defined\(BLACK_OUT_BORDER\).*?#endif", "", expected, flags=re.S)
     expected = expected.replace("params.", "pc.").replace("texture(Source, p)", "textureLod(Source, p, 0.0)")
     expected = expected.replace("FragColor.rgb =", "vec3 outColor =")
-    expected += "\nimageStore(dst, pixel, vec4(outColor, 1.0));"
+    expected += "\nFragColor = vec4(outColor, 1.0);"
     actual = body(adapter)
     same(expected, actual[actual.index("vec2 p ="):], "zfast scaling/finemask/scanline/fade math and opaque alpha")
 
 
 # The whole box body is pinned here so the reference below describes the shader's
 # actual footprint, loop bounds, texelFetch weights and normalization, not a bilinear stand-in.
+# The loops are the effect template's counted ones, at most 32 texels each way, each stopping
+# at the footprint's end (the compute shader's bound): the same sums in the same order.
 BOX_BODY = """
-    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    const ivec2 targetSize = imageSize(dst);
-    if (any(greaterThanEqual(pixel, targetSize))) return;
+    const ivec2 pixel = ivec2(gl_FragCoord.xy);
+    const ivec2 targetSize = ivec2(pc.OutputSize.xy);
     const ivec2 sourceSize = textureSize(src, 0);
     const vec2 scale = vec2(sourceSize) / vec2(targetSize);
     const vec2 firstEdge = vec2(pixel) * scale;
@@ -190,15 +187,19 @@ BOX_BODY = """
     const ivec2 first = ivec2(floor(firstEdge));
     const ivec2 end = min(ivec2(ceil(lastEdge)), sourceSize);
     vec3 sum = vec3(0.0);
-    for (int y = first.y; y < end.y; ++y) {
+    for (int dy = 0; dy < 32; ++dy) {
+        const int y = first.y + dy;
+        if (y >= end.y) break;
         const float wy = max(0.0, min(lastEdge.y, float(y + 1)) - max(firstEdge.y, float(y)));
-        for (int x = first.x; x < end.x; ++x) {
+        for (int dx = 0; dx < 32; ++dx) {
+            const int x = first.x + dx;
+            if (x >= end.x) break;
             const float wx = max(0.0, min(lastEdge.x, float(x + 1)) - max(firstEdge.x, float(x)));
             sum += texelFetch(src, ivec2(x, y), 0).rgb * (wx * wy);
         }
     }
     const vec2 extent = lastEdge - firstEdge;
-    imageStore(dst, pixel, vec4(sum / (extent.x * extent.y), 1.0));
+    color = vec4(sum / (extent.x * extent.y), 1.0);
 """
 
 
@@ -236,43 +237,62 @@ def check_box(adapter):
     require(box_reference([[1]], 5, 7) == [[1] * 5] * 7, "single-texel source")
 
 
-def check_headers():
-    generator = runpy.run_path(str(ROOT / "scripts/shaders.py"))
-    require(generator["CRT_SHADERS"] == NAMES, "generator shader set changed")
-    require(generator["CRT_TARGET_ENV"] == "vulkan1.2", "generator target environment changed")
+def spirv_source(data):
+    """The GLSL a SPIR-V module keeps (glslang's -g: OpSource's string, then OpSourceContinued's), or None"""
+    words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data) - len(data) % 4, 4)]
+    require(len(words) > 5 and words[0] == 0x07230203, "not SPIR-V")
+
+    def text(ws):
+        raw = b"".join(w.to_bytes(4, "little") for w in ws)
+        return raw[:raw.index(b"\0")].decode("utf-8") if b"\0" in raw else raw.decode("utf-8")
+    out, at = None, 5
+    while at < len(words):
+        n, op = words[at] >> 16, words[at] & 0xFFFF
+        require(n > 0, "damaged SPIR-V")
+        if op == 3 and n > 4:   # (OpSource: language, version, file, source)
+            out = text(words[at + 4:at + n])
+        elif op == 2 and out is not None:   # (OpSourceContinued)
+            out += text(words[at + 1:at + n])
+        at += n
+    # (glslang's own lines before the source, up to "#line 1", as api::spirv::source drops them)
+    if out is not None and "#line 1\n" in out:
+        out = out[out.index("#line 1\n") + 8:]
+    return out
+
+
+def check_spirv():
+    # (nothing compiled is checked in: scripts/shaders.py mods compiles each into gen/shaders at every build, with the
+    # pinned glslang; the build installs it beside the .glsl)
     for name in NAMES:
-        comp = SHADERS / (name + ".comp")
-        header = comp.with_name(name + "_comp_spv.h")
-        body_text = generator["crt_checked_header"](comp, name)
-        first = header.read_text(encoding="utf-8").splitlines()[0]
-        digest = hashlib.sha256(comp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-        require(first.startswith(f"// {comp.name} sha256 {digest} "), f"{name}: first-line source hash mismatch")
-        require(f"-V --target-env vulkan1.2 --vn {name.upper()}_COMP_SPV" in first, f"{name}: generation command changed")
-        require(len(generator["crt_words"](body_text, name)) > 20, f"{name}: not a complete SPIR-V module")
-        require(generator["glslang_version"](body_text), f"{name}: missing glslang version")
+        glsl = SHADERS / (name + ".glsl")
+        require(not (SHADERS / (name + ".glsl.spv")).exists(), f"{name}.glsl.spv is checked in: the build compiles it")
+        spv = COMPILED / (name + ".glsl.spv")
+        require(spv.is_file(), f"gen/shaders has no {spv.name}: mise run shaders (python -I -B scripts/shaders.py all)")
+        kept = spirv_source(spv.read_bytes())
+        require(kept is not None and kept.replace("\r\n", "\n") == glsl.read_text(encoding="utf-8").replace("\r\n", "\n"),
+                f"gen/shaders' {spv.name}: not compiled from {glsl.name} as it is; mise run shaders")
+    # (the TypeScript mod names each shader in its effect's passes; the game reads the .glsl.spv the build put beside it)
+    passes = (ROOT / "game/mods/crt/src/crt.ts").read_text(encoding="utf-8")
+    for name in NAMES:
+        require(f'"effects/{name}.glsl"' in passes, f"the CRT mod's effect does not use effects/{name}.glsl")
+    require(not (ROOT / "gpu/vk/shaders/crt_lottes.comp").exists(), "the renderer's own CRT shaders are back")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--glslang", help="also compile and compare the checked-in SPIR-V through --check")
-    args = parser.parse_args()
+    parser.parse_args()
     source = check_imports()
-    ports = {name: (SHADERS / (name + ".comp")).read_text(encoding="utf-8") for name in NAMES}
+    ports = {name: (SHADERS / (name + ".glsl")).read_text(encoding="utf-8") for name in NAMES}
     for name, adapter in ports.items():
         check_abi(adapter, name)
-    check_lottes(source["crt/shaders/crt-lottes.slang"], ports["crt_lottes"])
-    check_hyllian(source["crt/shaders/hyllian/crt-hyllian-fast.slang"], ports["crt_hyllian"])
+    check_lottes(source["crt/shaders/crt-lottes.slang"], ports["lottes"])
+    check_hyllian(source["crt/shaders/hyllian/crt-hyllian-fast.slang"], ports["hyllian"])
     check_zfast(source["crt/shaders/zfast_crt/zfast_crt_finemask.slang"],
-                source["crt/shaders/zfast_crt/zfast_crt_impl.inc"], ports["crt_zfast"])
-    check_box(ports["crt_downsample"])
-    check_headers()
-    print("PASS: four byte-identical CRT imports, provenance, defaults, complete filter math, compute ABI and area-box contracts")
-    print("PASS: four checked-in CRT headers name their sources and retain their notices")
-    if args.glslang:
-        subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/shaders.py"), "crt", "--check",
-                        "--glslang", args.glslang], check=True)
-    else:
-        print("CRT compilation not checked (pass --glslang to recompile and compare)")
+                source["crt/shaders/zfast_crt/zfast_crt_impl.inc"], ports["zfast"])
+    check_box(ports["downsample"])
+    check_spirv()
+    print("PASS: four byte-identical CRT imports, provenance, defaults, complete filter math, fragment ABI and area-box contracts")
+    print("PASS: the CRT mod's four compiled effects keep their .glsl as their source, and the mod uses them")
 
 
 if __name__ == "__main__":

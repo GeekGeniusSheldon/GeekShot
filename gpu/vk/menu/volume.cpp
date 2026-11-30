@@ -5,42 +5,26 @@
 
 #include <string>
 
+#ifndef MENU_LAYOUT_ONLY
+#include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
+#endif
+
 namespace mkwvk {
 
-namespace {
-// (the Mute in background row's hint: while Pause in background is on, why it is on; no hint otherwise. Its variants end
-// at 1, as menu_module.h hint_in's: the menu walks variant 1, 2, ... until nullptr to size the help)
-const char* hn_mute_background(int v, int variant) {
-    (void)v;
-    static const char* const note = "On while Pause in background (Gameplay tab) is on.";
-    if (variant <= 0) return opts.pause_background ? note : nullptr;
-    return variant == 1 ? note : nullptr;
-}
-} // namespace
+// (the volume the player's system adds on top: Windows' own on Windows, the desktop's mixer elsewhere)
+#ifdef _WIN32
+#define VOLUME_HELP "How loud the game plays. The game's own sound settings and Windows' volume still apply."
+#else
+#define VOLUME_HELP "How loud the game plays. The game's own sound settings and the system's volume still apply."
+#endif
 
-MENU_MODULE(volume) {
-    menu::tab("audio")
-        .row({.key = "volume",
-              .label = "Volume",
-              .help = "How loud the game plays. The game's own sound settings and Windows' volume still apply.",
-              .kind = menu::Kind::Slider,
-              .value = &opts.volume,
-              .lo = 0, .hi = 100,
-              .step = 5,
-              .preset_exempt = true,
-              .text = menu_text::percent}, menu::before("output_device"))
-        .row({.key = "mute_in_background",
-              .label = "Mute in background",
-              .help = "Silences the game while another window has the focus. The sound comes back when you switch to the game.",
-              .kind = menu::Kind::Toggle,
-              .value = &opts.mute_background,
-              .lo = 0, .hi = 1,
-              .preset_exempt = true,
-              // (Pause in background first, menu/gameplay.cpp: turning it on turns this on, and this stays on while it is
-              // on, a hand-edited longshot_options.ini included; vk_replay.cpp's option answers on for both)
-              .locked = [] { return opts.pause_background ? "On while Pause in background (Gameplay tab) is on." : nullptr; },
-              .hint = hn_mute_background,
-              .sync = [] { return opts.pause_background ? 1 : opts.mute_background; }}, menu::before("output_device"));
+
+#ifndef MENU_LAYOUT_ONLY
+// (#2434: these rows' values from the game's snapshot; they have no effect of their own, the renderer reads them where it uses them)
+MENU_SETTINGS(volume_rows, "volume", "mute_in_background") {
+    take_setting(opts.volume, now.volume, 0, 100);
+    take_setting(opts.mute_background, now.mute_in_background, 0, 1);
 }
+#endif
 
 } // namespace mkwvk

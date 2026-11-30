@@ -344,7 +344,7 @@ WIRED = {
     "HOS_COLLECT_WIDE": "host/rx_backend.c",
     # (read at each barrier sleep and each OR's wake; the game's loop looks at its masks again after a wait or a sleep alike,
     # and a wake skipped while off costs a waiter its 1 ms timeout at most)
-    "HOS_OOT_BARRIER_WAIT": "game/oot_barrier.c",
+    "HOS_GAME_BARRIER_WAIT": "game/crates/game-core/src/fixes/barrier.rs",
     # (read at each nn::os::YieldThread; nothing is kept between two yields)
     "HOS_OS_YIELD": "host/hos_thread.c",
     # (the renderer's, through MkwVkHost.ab_value: read at each recording's start; each recording converts one way whole, the
@@ -359,7 +359,7 @@ def wiring_checks():
     if "static inline int hos_ab_side(void) { return __atomic_load_n(&hos_ab_side_now, __ATOMIC_RELAXED); }" not in hos:
         fail("host/hos.h: hos_ab_side is not one relaxed load, inline")
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
-    if not 0 <= main.index("hos_ab_start();") < main.index("hos_display_start();") < main.index('call_guest(c, hos_entry_init_libc0'):
+    if not 0 <= main.index("hos_ab_start();") < main.index("hos_display_start();") < main.index('call_guest(c, im->entry_init_libc0'):
         fail("host/hos_main.c: hos_ab_start is not called before the display and the game's threads start")
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     present = block(backend, "static void nvn_present_with_generation(")
@@ -373,7 +373,7 @@ def wiring_checks():
     table = re.sub(r"/\*.*?\*/", "", block(backend, "static const MkwVkHost vk_host = {"), flags=re.S)
     table = re.sub(r"^\s*#.*$", "", table, flags=re.M)   # (#ifdef/#else/#endif lines share commas with entries)
     names = [v.strip() for v in table.split(",") if re.fullmatch(r"\w+", v.strip()) and v.strip() != "NULL"]
-    after = ["hos_mod_info", "hos_mod_edit", "hos_mods_changed", "hos_cheat_info", "hos_cheat_set",
+    after = ["game_mod_keys", "game_mods_state",   # (version 63: what the Mods tab's seven became)
              "host_ab_value", "nvn_output_preview_request", "host_input_record", "host_input_play", "host_input_status",
              "hos_input_recording_at", "hos_reset_binding", "hos_rebind_control", "hos_binding_is_default"]
     # (the entries of later versions come after these: version 46's RomFS reader)
@@ -383,10 +383,9 @@ def wiring_checks():
     if "static int host_ab_value(const char *name, int normal) { return hos_ab_value(name, normal); }" not in backend:
         fail("host/rx_backend.c: host_ab_value is not hos_ab_value")
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
-    host_api = re.sub(r"/\*.*?\*/", "", block(api, "typedef struct MkwVkHost {"), flags=re.S)
-    if int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1)) < 46 or \
-            not re.search(r"int \(\*ab_frame\)\(int64_t from_ns, int64_t to_ns\);\n    /\* \(version 35: .*?\*/\n"
-                          r"    int \(\*mod_info\)\(", api, re.S) or \
+    if int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1)) < 36 or \
+            not re.search(r"int \(\*ab_frame\)\(int64_t from_ns, int64_t to_ns\);\n    /\* \(version 63, longshot\) .*?\*/\n"
+                          r"    size_t \(\*mod_keys\)\(", api, re.S) or \
             ("int (*ab_value)(const char *name, int normal);\n"
              "    /* Version 41: request a live output preview. */\n"
              "    int (*output_preview_request)(uint32_t width, uint32_t height);\n") not in api or \
@@ -395,7 +394,8 @@ def wiring_checks():
                           r"    void \(\*input_status\)\(MkwVkInputStatus \*out\);\n"
                           r"    int \(\*input_recording\)\(int i, char \*out, size_t cap\);\n"
                           r"    /\* Version 43: restore one control's default bindings", api, re.S) or \
-            not re.search(r"\(\*game_menu_rows\)\(int \*count\);\s*int \(\*keyboard_counts\)\(int key\);", host_api):
+            not re.search(r"\(\*game_settings_changed\)\(char \*out, size_t cap\);\s*int \(\*keyboard_counts\)\(int key\);",
+                          re.sub(r"/\*.*?\*/", "", block(api, "typedef struct MkwVkHost {"), flags=re.S)):
         fail("gpu/vk/vk_api.h: MkwVkHost does not have ab_frame at version 34 right before the Mods tab's functions, and "
              "ab_value (version 36) before the output preview callback")
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
@@ -409,6 +409,12 @@ def wiring_checks():
     for path in sorted((ROOT / "host").rglob("*.c")) + sorted((ROOT / "game").rglob("*.c")):
         for m in re.finditer(r'hos_ab_value\("([A-Z0-9_]+)"', path.read_text(encoding="utf-8")):
             found.setdefault(m.group(1), []).append(path.relative_to(ROOT).as_posix())
+    for top in ("game/crates", "game/mods"):   # (the game side's readers: host-sys's paths::ab_value, hos_ab_value_at)
+        for path in sorted((ROOT / top).rglob("*.rs")):
+            if path.relative_to(ROOT).as_posix().startswith("game/crates/host-sys/"):
+                continue
+            for m in re.finditer(r'\bab_value\(c"([A-Z0-9_]+)"', path.read_text(encoding="utf-8")):
+                found.setdefault(m.group(1), []).append(path.relative_to(ROOT).as_posix())
     for path in sorted((ROOT / "gpu/vk").glob("*.cpp")):   # ((longshot) the renderer's readers: through the host's table)
         text = path.read_text(encoding="utf-8")
         for m in re.finditer(r'\bab_value\("([A-Z0-9_]+)"', text):

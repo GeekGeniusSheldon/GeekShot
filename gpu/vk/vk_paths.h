@@ -1,12 +1,12 @@
 // The game folder's path for the files the game keeps there (the shader list, settings): host/hos_paths.h's rule, for this
-// DLL. The game is bin\longshot.exe beside its launcher since the launcher came; its files stay in the folder above bin.
+// DLL. The game is the folder's longshot-game.exe (an older builder's: bin\longshot.exe); its files stay in the folder.
 // game_module_path answers as GetModuleFileNameA(nullptr, ...) does, with the folder's path when the exe is in a "bin" folder
 // beside image.bin. What the game makes as it runs goes in two folders: the shader cache folder (cache_path: the shader and
 // pipeline caches, made for this translator and this GPU and driver, which can be deleted), and the game folder's logs/
 // (log_path: the logs and traces). The shader cache folder is LONGSHOT_SHADER_CACHE when longshot-builder started the game
 // (its play and its preparation: <the builder's cache>/shaders/<translator stamp>/<driver>/, one for every build of that
 // translator on this driver), else the game folder's cache/. The host makes cache/ and logs/ at its start and moves a build's
-// from before into them (game/game_layout.c).
+// from before into them (longshot-game's layout.rs).
 #pragma once
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -99,6 +99,9 @@ inline std::string log_path(const char* name) { return game_sub_path(organized_g
 /// --user names, else beside the game), "" when it has none (no file: every row at its default). Without the host (a tool), the
 /// game folder's. vk_main.cpp. The build's compile_shaders= stays in the game folder's file (vk_draw.cpp compile_all)
 std::string options_path();
+/// A line of the game's settings, as longshot_options.ini held it (the game reads settings.toml: MkwVkHost.game_options_value):
+/// its text into out, whether there is one
+bool options_line(const char* key, char* out, size_t cap);
 /// The game folder as a path, game_module_path's rule. On Windows from GetModuleFileNameW: a folder with characters outside
 /// the ANSI code page, or longer than kPathCap, is still the right one (open it with std::filesystem or the streams)
 inline std::filesystem::path game_dir_path() {

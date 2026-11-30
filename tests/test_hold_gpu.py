@@ -1,7 +1,7 @@
 """Queues stopped at a wait are not made to go while a thread of the game's waits for the GPU (gpu/vk/hold_gpu.h).
 
 The order's watch thread (gpu/vk/vk_replay.cpp sync_watch) makes queues stopped for longer than hold_ms go past their
-waits: a game that polls for that work would wait for ever otherwise. But OoT's main thread waits once a frame for the GPU
+waits: a game that polls for that work would wait for ever otherwise. But the game's main thread waits once a frame for the GPU
 to finish the frame before (nvnSyncWait, its own queue's recorded work), and makes the signal the stopped queues wait for
 after that wait. When the GPU took longer than hold_ms (a load's uploads), the stopped queues were made to go and the frame
 was drawn with what the game had not written yet: the lit scene and Link dark for a frame (issue 366). Now they are held on

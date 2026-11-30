@@ -30,7 +30,7 @@ is accepted (its flag, or a typed yes when asked; nothing is downloaded without 
     python -I scripts/fetch.py streamline [--accept-nvidia-license] [--game <game folder>] [--build-only] [<sdk folder>]
         NVIDIA Streamline's SDK (2.14.16), for a Windows build with NVIDIA DLSS Frame Generation through Streamline
         (LONGSHOT_SL_SDK, gpu/vk/vk_dlssg.cpp), into <sdk folder> (default sdk/sl in the development folder): the licenses,
-        the headers and the runtime the game loads from beside longshot.exe. Its binaries are only in its release's zip,
+        the headers and the runtime the game loads from beside longshot-game.exe. Its binaries are only in its release's zip,
         not in its repository: scripts/sl_sdk.py, which this runs, has the release, its tables and the options' detail.
         Then build with LONGSHOT_SL_SDK=<sdk folder> to compile with its headers in place of third_party/streamline's.
     fsr and xess --game: the files copied into <game folder> too, where the game looks after RX_VK_FSR_DIR / RX_VK_XESS_DIR

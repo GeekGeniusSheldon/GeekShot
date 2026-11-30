@@ -28,7 +28,7 @@ static void callee(Ctx *c) {
 static void poll_callee(Ctx *c) { c->x[0] = 1, c->poll = 0; }   /* (its loop's poll took the request) */
 static void kicking_callee(Ctx *c) { c->x[0] = 2, __atomic_store_n(&c->poll, 1, __ATOMIC_RELAXED), kicked = 1; }
 static void float_callee(Ctx *c);
-A64Fn a64_lookup(uint64_t fn) {
+A64Fn hos_game_lookup(uint64_t fn) {
     return fn == 0x80001000 ? callee : fn == 0x80002000 ? poll_callee : fn == 0x80003000 ? kicking_callee :
            fn == 0x80004000 ? float_callee : NULL;
 }

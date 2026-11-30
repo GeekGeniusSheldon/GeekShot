@@ -65,20 +65,31 @@ _Static_assert(offsetof(GuestContext, vreg) == 272 && offsetof(GuestContext, fpc
 
 /* The soft write watch: a store marks the 4 KB pages of its first and last byte (a release store, so a scan that
    clears a mark has seen the data it marks). With A64_MARK_BITMAP only a store whose first or last byte is on a page the
-   GPU maps marks: host/mark_bitmap.c keeps that bitmap. The lifted code marks the same way (builder/crates/llvm `mark`). */
+   GPU maps marks: a64_rt.c defines that bitmap, host/mark_bitmap.c sets it. The lifted code marks the same way (builder/crates/llvm `mark`).
+   Both tables are the game module's (a64_rt.c). The runtime's C (host/, compiled with A64_RUNTIME) reaches them through
+   the pointers the module's table gave it at load (host/game_module.c): A64_DIRTY and A64_GPU_PAGES name them either
+   way. */
+#ifdef A64_RUNTIME
+extern uint8_t *a64_dirty_at, *a64_gpu_pages_at;
+#define A64_DIRTY a64_dirty_at
+#define A64_GPU_PAGES a64_gpu_pages_at
+#else
 extern uint8_t a64_dirty[A64_DIRTY_PAGES];
+extern uint8_t a64_gpu_pages[A64_DIRTY_PAGES / 8];
+#define A64_DIRTY a64_dirty
+#define A64_GPU_PAGES a64_gpu_pages
+#endif
 #define A64_DIRTY_AT(a) (((uint64_t)(a) >> 12) & (A64_DIRTY_PAGES - 1))
 #if defined(A64_NO_MARKS)
 #define A64_MARK(a, n) ((void)0)
 #elif A64_MARK_BITMAP
-extern uint8_t a64_gpu_pages[A64_DIRTY_PAGES / 8];
-#define A64_GPU_PAGE(a) ((a64_gpu_pages[A64_DIRTY_AT(a) >> 3] >> (A64_DIRTY_AT(a) & 7)) & 1)
+#define A64_GPU_PAGE(a) ((A64_GPU_PAGES[A64_DIRTY_AT(a) >> 3] >> (A64_DIRTY_AT(a) & 7)) & 1)
 #define A64_MARK(a, n) ((A64_GPU_PAGE(a) | A64_GPU_PAGE((a) + (n) - 1)) ? \
-                        (void)(__atomic_store_n(&a64_dirty[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE), \
-                               __atomic_store_n(&a64_dirty[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE)) : (void)0)
+                        (void)(__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE), \
+                               __atomic_store_n(&A64_DIRTY[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE)) : (void)0)
 #else
-#define A64_MARK(a, n) (__atomic_store_n(&a64_dirty[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE), \
-                        __atomic_store_n(&a64_dirty[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE))
+#define A64_MARK(a, n) (__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE), \
+                        __atomic_store_n(&A64_DIRTY[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE))
 #endif
 
 /* The host's reads and writes of guest memory (stores mark their pages; the _sp ones are the guest stack's, which the
@@ -121,6 +132,48 @@ void a64_ijump_hook(Ctx *c, uint64_t target);                     /* asked first
 uint64_t a64_cntpct_host(void);                                   /* the 19.2 MHz counter */
 void a64_unimplemented(Ctx *A64_NOESC c, const char *sym, int *seen);   /* an import stub's (gen/imports.c) */
 
+/* The replace sites' callee (a64_rt.c's thread-local, the module's own): read and put back through these (the
+   runtime's own, host/game_module.c's hos_site_callee_get and _set, call them through the module's table) */
+uint64_t a64_site_callee_get(void);
+void a64_site_callee_set(uint64_t callee);
+uint32_t a64_far_count(void);   /* how many far host functions have a module-local thunk (a64_rt.c) */
+
+/* ---- the game module: what the lift made for one game build, with the lift runtime, loaded by the runtime ------ */
+/* The image's boot constants (gen/image.c, the lift's): its span, each module's DT_INIT in load order, the entry
+   points, the main thread's stack, priority and core, main's build id and extent, the SDK thread entry's hooks */
+typedef struct A64Image {
+    uint64_t image_base, image_end;
+    uint64_t main_stack_size;
+    int32_t main_priority, main_core;
+    int32_t module_count;
+    const uint64_t *module_init;
+    const char *const *module_name;
+    uint64_t entry_nninitStartup, entry_nnMain;
+    uint64_t entry_init_libc0, entry_init_libc1, entry_init_libc2, entry_nnosInitialize,
+        entry_nninitInitializeSdkModule, entry_nvnBootstrapLoaderInternal;
+    uint64_t program_id;
+    const char *main_build_id;
+    uint64_t main_base, main_size, main_code_end;
+    uint64_t thread_start_hook, thread_exit_hook;
+} A64Image;
+
+/* The module's one export, ls_game_module(A64_MODULE_ABI): this table, or NULL for an ABI it does not speak. The
+   runtime reads it once at load (host/game_module.c); nothing in it is hot. A64_MODULE_ABI changes with the table's
+   layout and with anything else the runtime and the module must agree on that a64_config.h does not hold. */
+#define A64_MODULE_ABI 1
+typedef struct A64Module {
+    uint32_t abi, size;                  /* A64_MODULE_ABI, sizeof(A64Module) */
+    A64Fn (*lookup)(uint64_t addr);
+    void (*icall)(Ctx *A64_NOESC c, uint64_t target);
+    uint8_t *dirty, *gpu_pages;          /* A64_DIRTY_PAGES bytes; A64_DIRTY_PAGES / 8 */
+    uint64_t (*site_callee_get)(void);
+    void (*site_callee_set)(uint64_t callee);
+    const A64Image *image;
+    const char *const *(*locations)(const uint64_t **at);   /* gen/locations.c's names and addresses */
+    uint64_t host_base, dirty_pages;     /* (a64_config.h's, as the module was built: the runtime checks them) */
+} A64Module;
+const A64Module *ls_game_module(uint32_t abi);
+
 /* setjmp in lifted code (host/hos_setjmp.c): a call of a function that calls __setjmp pushes a slot with its setjmp
    return addresses, takes a host setjmp on it, and runs the owner's code from the return address a guest longjmp
    came back to */
@@ -136,7 +189,7 @@ uint32_t recomp_stxp(GuestContext *A64_NOESC c, uint64_t addr, uint32_t size, ui
 void recomp_clrex(GuestContext *A64_NOESC c);
 uint64_t recomp_cntpct(GuestContext *A64_NOESC c);
 
-/* Exact single-precision arithmetic for host code that stands in for guest instructions (game/oot_sites.c): the
+/* Exact single-precision arithmetic for host code that stands in for guest instructions (the game side's site callbacks): the
    lifter's float model (builder/crates/sem/src/fp.rs: FPCR.FZ and DN read, Arm's NaNs, no cumulative flags), in a64_fp.c.
    Bits in, bits out (the low 32 bits of each). recomp_fpe_fma32 is addend + a * b rounded once (FPMulAdd: NaNs in
    the order addend, a, b); a multiply is it with a zero addend of the product's sign. */

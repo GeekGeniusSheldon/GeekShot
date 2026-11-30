@@ -211,7 +211,8 @@ def cmd_record(a):
     rec = os.path.join(d, a.name + ".jsonl")
     opts = os.path.join(d, "options.ini")
     ab.pin_options(None, opts, False, True)
-    env = {"HOS_INPUT_RECORD": rec, "HOS_INPUT_ROUTE": "1", "HOS_INPUT_SAVE": a.save, "HOS_REALTIME_STEP": "0",
+    env = {"HOS_INPUT_RECORD": rec, "HOS_INPUT_ROUTE": "1", "HOS_INPUT_SAVE": a.save,
+           "LONGSHOT_SET": "system/gameplay:game_speed=0",
            "HOS_FIXED_TIME": "1767225600", "HOS_FPS_MAX": "60"}
     wrapper = [sys.executable, "-I", os.path.join(common.SCRIPTS, "dev.py"), "queue", "run", "route-" + a.name, "--mode",
                "shared", "--desc", "recording the route %s" % a.name, "--"]

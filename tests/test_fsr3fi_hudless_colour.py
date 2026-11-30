@@ -9,13 +9,12 @@ around the HUD's see-through parts. The shader's own hudless_colour, compiled as
 pass takes the presented pixel whole where they differ (scripts/shaders.py FI_PATCHES, its own check:
 test_fsr3_shaders.py); hud_source tells the shader whether the picture is the native HDR one.
 
-Both fg_hud_comp_spv.h and fg_hud_pq_comp_spv.h name their source hash. With glslangValidator the rest of each header is
-its output byte for byte, apart from glslang's version line. --write makes both variants.
+With glslangValidator, fg_hud.comp compiles (scripts/shaders.py builtin makes fg_hud_comp_spv.h at every build: nothing
+compiled is checked in).
 
-python -I -B tests/test_fsr3fi_hudless_colour.py [--cxx g++] [--glslang glslangValidator] [--write]
+python -I -B tests/test_fsr3fi_hudless_colour.py [--cxx g++] [--glslang glslangValidator]
 """
 import argparse
-import hashlib
 import shutil
 import subprocess
 import sys
@@ -29,31 +28,17 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}", "--glslang", "{glslang}"]
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = ROOT / "gpu" / "vk" / "shaders"
 COMP = SHADERS / "fg_hud.comp"
-HEADERS = (("fg_hud_comp_spv.h", "FG_HUD_COMP_SPV", []),
-           ("fg_hud_pq_comp_spv.h", "FG_HUD_PQ_COMP_SPV", ["-DFG_NATIVE_PQ"]))
+VAR = "FG_HUD_COMP_SPV"
 
 
-def source_line(var, defines):
-    """the header's first line: the shader's hash (line ends as LF, as the checkout has them) and how the header is made"""
-    digest = hashlib.sha256(COMP.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    return ("// fg_hud.comp sha256 %s (tests/test_fsr3fi_hudless_colour.py --write: glslangValidator -V --target-env "
-            "vulkan1.3 %s--vn %s)\n" % (digest, "".join(d + " " for d in defines), var)).encode()
-
-
-def compile_header(glslang, out, var, defines):
-    r = subprocess.run([glslang, "-V", "--target-env", "vulkan1.3", *defines, "--vn", var, "-o", str(out), str(COMP)],
+def compile_header(glslang, out):
+    r = subprocess.run([glslang, "-V", "--target-env", "vulkan1.3", "--vn", VAR, "-o", str(out), str(COMP)],
                        capture_output=True, text=True)
     if r.returncode:
         raise SystemExit("fg_hud.comp does not compile:\n" + r.stdout + r.stderr)
     return out.read_bytes().replace(b"\r\n", b"\n")
 
 
-def without_version(header):
-    """glslang's output without its first line (its own version: two glslang builds differ there alone)"""
-    return header.partition(b"\n")[2]
-
-
-# (just enough of GLSL for hudless_colour)
 SHIM = r'''
 #include <cmath>
 #include <cstdio>
@@ -119,28 +104,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     p.add_argument("--glslang", default="glslangValidator")
-    p.add_argument("--write", action="store_true", help="make the SDR and Native HDR headers from fg_hud.comp")
     a = p.parse_args()
     glslang = shutil.which(a.glslang)
-    if a.write:
-        if not glslang:
-            raise SystemExit("--write needs %s" % a.glslang)
-    with tempfile.TemporaryDirectory(prefix="fg-hud-spv-") as tmp:
-        for name, var, defines in HEADERS:
-            header = SHADERS / name
-            notice = source_line(var, defines)
-            made = compile_header(glslang, Path(tmp) / "out.h", var, defines) if glslang else None
-            if a.write:
-                header.write_bytes(notice + made)
-                print("wrote %s" % header)
-                continue
-            first, _, rest = header.read_bytes().replace(b"\r\n", b"\n").partition(b"\n")
-            if first + b"\n" != notice or (made is not None and without_version(made) != without_version(rest)):
-                raise SystemExit(f"{name} was not made from this fg_hud.comp: "
-                                 "python -I -B tests/test_fsr3fi_hudless_colour.py --write")
-            print(f"{name}: verified against fg_hud.comp")
-    if a.write:
-        return
     text = COMP.read_text(encoding="utf-8")
     body = block(text, "void main()")
     if "imageStore(hudless, g, vec4(hudless_colour(scene, drawn, shown, pc.pq != 0), 1.0));" not in body:
@@ -162,6 +127,11 @@ def main():
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Wno-unused-function", str(cpp), "-o", str(exe)],
                        check=True)
         subprocess.run([str(exe)], check=True)
+        if glslang:
+            compile_header(glslang, Path(tmp) / "out.h")
+            print("fg_hud.comp: compiles")
+        else:
+            print("fg_hud.comp: its compile not checked (no %s here)" % a.glslang)
 
 
 if __name__ == "__main__":

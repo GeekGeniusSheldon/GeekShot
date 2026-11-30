@@ -1,4 +1,5 @@
-"""The start-up screen's numbers (gpu/vk/vk_progress.h): the count with its separators, the time left from the recent rate (not
+"""The start-up screen's numbers (gpu/vk/vk_progress.h): the count with its separators (a key and its values, ProgressText,
+which the screen formats once in the menu's language), the time left from the recent rate (not
 from the start, which a resumed preparation's skipped part would have made far too hopeful), and its wording. Also that a windowed
 start prepares the shaders behind the screen while a headless one does not, and that a close stops the workers.
 
@@ -32,6 +33,13 @@ int main() {
     CHECK(left_text(40) == "about 40 s left");
     CHECK(left_text(58) == "about 1 min left");
     CHECK(left_text(150) == "about 3 min left");
+    // (a key and its values, never finished words: the screen formats the key's translation once, vk_menu.cpp startup_text)
+    CHECK(left_text(36).key == "about %d s left" && (left_text(36).vars == std::vector<std::string>{"40"}));
+    CHECK(left_text(150).key == "about %d min left" && left_text(3).vars.empty());
+    CHECK(fill_format("environ %d s restantes", left_text(36).vars) == "environ 40 s restantes");
+    CHECK((fill_format("%s / %s pipelines, 100%%", {"1,234", "5,678"}) == "1,234 / 5,678 pipelines, 100%"));
+    CHECK((fill_format("%s et %s", {"a"}) == "a et %s"));
+    CHECK((fill_format("Basis %.0f, %s", {"60", "DLSS FG"}) == "Basis 60, DLSS FG"));   // (the FPS counter's footer)   // (past the values: as it is)
     CHECK(version_text("v2.0.5 (source 1a2b3c4d)") == "v2.0.5");
     CHECK(version_text("v2.0.5") == "v2.0.5");
     CHECK(version_text("v2.0.5-2-g619c897-dirty (source 2c44105b)") == "v2.0.5 dev");
@@ -61,6 +69,7 @@ int main() {
         StartupView v = startup_view(st);
         CHECK(v.step == "STEP 1 OF 2" && v.title == "Preparing shaders" && v.pct == "31%");
         CHECK(v.left == "12,345 / 38,809 shaders" && v.right == "about 40 s left" && !v.hint.empty());
+        CHECK(v.left.key == "%s / %s shaders" && (v.left.vars == std::vector<std::string>{"12,345", "38,809"}));
         CHECK(v.fraction > 0.31 && v.fraction < 0.32);
         st.stage = 2, st.done = 6120, st.total = 10340, st.left = 4;
         v = startup_view(st);
@@ -176,7 +185,17 @@ int main() {
 '''
 
 
+def no_parsing():
+    """vk_menu.cpp's startup_text formats a ProgressText's key once: it reads no English back (sscanf, rfind of a unit)"""
+    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    at = menu.index("std::string startup_text(const ProgressText& t) {")
+    body = menu[at:menu.index("\n}\n", at)]
+    if "sscanf" in body or "rfind" in body or "fill_format(i18n::engine(t.key.c_str()), t.vars)" not in body:
+        raise SystemExit("FAIL: startup_text does not format its key and values once (it parses the English)")
+
+
 def main():
+    no_parsing()
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()

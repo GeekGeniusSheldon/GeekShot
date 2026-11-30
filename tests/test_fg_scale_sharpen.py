@@ -2,19 +2,16 @@
 window pixel (inside the same picture pixel when the window is the larger, so Sharpness did next to nothing), and its
 per-pixel math, the shader's own sharpen() compiled as C++, is the picture unchanged at 0, never past the lightest or
 darkest pixel around it nor outside 0..1 (no halos, no clipping) at any setting, and steeper edges as the setting rises.
-fg_scale_comp_spv.h names the hash of the fg_scale.comp it was made from (its first line), checked against the shader as it
-is now with or without glslang; with glslangValidator the shader compiles, and with the version the header names, the rest of
-the header is its output byte for byte. --write makes the header: glslang's output with that line on top. The same for
-fg_scale_pq_comp_spv.h, fg_scale.comp compiled with FG_SCALE_PQ (its destination RGB10A2, for the game's own HDR10 picture:
-Native HDR), whose destination and dither this checks too. And the scaling filters, the shader's own kernel() compiled as C++
+With glslangValidator the shader compiles, as it is and with FG_SCALE_PQ (its destination RGB10A2, for the game's own HDR10
+picture: Native HDR), whose destination and dither this checks too (scripts/shaders.py builtin makes both headers at every
+build: nothing compiled is checked in). And the scaling filters, the shader's own kernel() compiled as C++
 over its tap range: shrinking (the picture larger than the window), each stretched by the shrink, so detail finer than the
 window can show stays out (it aliased, worse than the plain linear copy, at the picture's own spacing); at stretch 1 the
 4 x 4 Catmull-Rom and Lanczos taps as before.
 
-python -I -B tests/test_fg_scale_sharpen.py [--cxx g++] [--glslang glslangValidator] [--write]
+python -I -B tests/test_fg_scale_sharpen.py [--cxx g++] [--glslang glslangValidator]
 """
 import argparse
-import hashlib
 import re
 import shutil
 import subprocess
@@ -33,13 +30,6 @@ SHADERS = ROOT / "gpu" / "vk" / "shaders"
 # (the headers made from fg_scale.comp: file, variable, glslang's defines)
 HEADERS = (("fg_scale_comp_spv.h", "FG_SCALE_COMP_SPV", []),
            ("fg_scale_pq_comp_spv.h", "FG_SCALE_PQ_COMP_SPV", ["-DFG_SCALE_PQ"]))
-
-
-def source_line(comp, var="FG_SCALE_COMP_SPV", defines=()):
-    """the header's first line: the shader's hash (line ends as LF, as the checkout has them) and how the header is made"""
-    digest = hashlib.sha256(comp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    return ("// fg_scale.comp sha256 %s (tests/test_fg_scale_sharpen.py --write: glslangValidator -V --target-env vulkan1.2 "
-            "%s--vn %s)\n" % (digest, "".join(d + " " for d in defines), var)).encode()
 
 
 def compile_header(glslang, comp, out, var="FG_SCALE_COMP_SPV", defines=()):
@@ -176,25 +166,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     p.add_argument("--glslang", default="glslangValidator")
-    p.add_argument("--write", action="store_true", help="make fg_scale_comp_spv.h and fg_scale_pq_comp_spv.h from fg_scale.comp")
     a = p.parse_args()
     comp = SHADERS / "fg_scale.comp"
-    if a.write:
-        glslang = shutil.which(a.glslang)
-        if not glslang:
-            raise SystemExit("--write needs %s" % a.glslang)
-        with tempfile.TemporaryDirectory(prefix="fg-sharpen-") as tmp:
-            for name, var, defines in HEADERS:
-                (SHADERS / name).write_bytes(source_line(comp, var, defines) +
-                                             compile_header(glslang, comp, Path(tmp) / "out.h", var, defines))
-                print("wrote %s" % (SHADERS / name))
-        return
-    bodies = {}
-    for name, var, defines in HEADERS:
-        first, _, bodies[name] = (SHADERS / name).read_bytes().partition(b"\n")
-        if first + b"\n" != source_line(comp, var, defines):
-            raise SystemExit("%s was not made from this fg_scale.comp (its first line names another hash or command): "
-                             "python -I -B tests/test_fg_scale_sharpen.py --write" % name)
     text = comp.read_text(encoding="utf-8")
     # (FG_SCALE_PQ: the destination RGB10A2, the dither less than one of its steps; else RGBA8 and 8 bits)
     pq = re.search(r"#ifdef FG_SCALE_PQ\n(.*?)#else\n(.*?)#endif", text, re.S)
@@ -234,22 +207,11 @@ def main():
         subprocess.run([str(exe)], check=True)
         glslang = shutil.which(a.glslang)
         if not glslang:
-            print("PASS: the header names this shader (no %s: its compile not checked)" % a.glslang)
+            print("PASS (no %s: the shader's compile not checked)" % a.glslang)
             return
-        for name, var, defines in HEADERS[1:]:   # (the variants: compiled; byte for byte as below when glslang is the same)
-            made = compile_header(glslang, comp, Path(tmp) / name, var, defines)
-            if made.splitlines()[0] == bodies[name].splitlines()[0] and made != bodies[name]:
-                raise SystemExit("%s is not fg_scale.comp compiled with %s: python -I -B tests/test_fg_scale_sharpen.py "
-                                 "--write" % (name, " ".join(defines)))
-        hbody = bodies["fg_scale_comp_spv.h"]
-        made = compile_header(glslang, comp, Path(tmp) / "fg_scale_comp_spv.h")
-        if made.splitlines()[0] != hbody.splitlines()[0]:
-            print("PASS: the header names this shader, and it compiles (glslang %s, the header's is %s: bytes not compared)" %
-                  (made.splitlines()[0].decode().strip(), hbody.splitlines()[0].decode().strip()))
-            return
-        if made != hbody:
-            raise SystemExit("fg_scale_comp_spv.h is not fg_scale.comp compiled: python -I -B tests/test_fg_scale_sharpen.py --write")
-        print("PASS: fg_scale_comp_spv.h and fg_scale_pq_comp_spv.h are fg_scale.comp compiled")
+        for name, var, defines in HEADERS:
+            compile_header(glslang, comp, Path(tmp) / name, var, defines)
+        print("PASS: fg_scale.comp compiles, as it is and with FG_SCALE_PQ")
 
 
 if __name__ == "__main__":

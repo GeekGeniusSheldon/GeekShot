@@ -112,6 +112,11 @@ void gprof_begin_recording(int slot, VkCommandBuffer cmd, VkCommandBuffer upload
     }
 }
 
+void gprof_rebind_upload(int slot, VkCommandBuffer upload) {
+    if (!pool || slot < 0 || slot >= kSlots) return;
+    slots[slot].s[1].cmd = upload;
+}
+
 void gprof_submitted(int slot, bool upload_sent) {
     if (!pool || slot < 0 || slot >= kSlots) return;
     slots[slot].up_sent = upload_sent;

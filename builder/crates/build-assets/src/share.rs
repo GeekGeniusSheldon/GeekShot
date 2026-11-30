@@ -5,7 +5,7 @@
 //! checked first, as a list someone sent is: whole, of a format this build reads, holding pipelines) and
 //! `longshot_pipeline_report.txt`, the issue's template filled in from the game folder: the version, the OS, the GPU
 //! and its driver (the game's last log), the output and render resolution, the upscaler, frame generation and HDR
-//! (`longshot_options.ini`: the one the log names in the user folder, else the game folder's) and the mods in its
+//! (`settings.toml`: the one the log names, a profile's, else the game folder's; an older `longshot_options.ini` too) and the mods in its
 //! mods folder. Where the player played is left for them to fill in. Nothing is uploaded.
 //!
 //! The game's Insert menu does the same in C++ (`gpu/vk/pipeline_share.h`); this is the builders'.
@@ -91,17 +91,79 @@ fn options_file(folder: &Path, log: &[String]) -> PathBuf {
     for line in log.iter().rev() {
         if let Some(i) = line.find("options: the settings file is ") {
             let rest = line[i + "options: the settings file is ".len()..].trim_end();
-            if rest.ends_with("longshot_options.ini") {
+            if rest.ends_with("settings.toml") || rest.ends_with("longshot_options.ini") {
                 return PathBuf::from(rest);
             }
         }
     }
-    folder.join("longshot_options.ini")
+    folder.join("settings.toml")
+}
+
+/// The built-in mods' manifests whose settings the share reads: settings.toml keeps a choice by its label's name
+/// (game/crates/longshot-game/src/settings_file.rs `name_of`), their lists give each its number back.
+const MANIFESTS: [&str; 2] =
+    [include_str!("../../../../game/mods/graphics/mod.toml"), include_str!("../../../../game/mods/hdr/mod.toml")];
+
+/// A choice's label as settings.toml names it (settings_file.rs `name_of`).
+fn name_of(label: &str) -> String {
+    let mut out = String::new();
+    for c in label.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+/// Setting `key`'s choice `name` as its line's number (its `first` plus its place), from [`MANIFESTS`].
+fn choice_number(key: &str, name: &str) -> Option<i64> {
+    for m in MANIFESTS {
+        let Ok(t) = m.parse::<toml::Table>() else { continue };
+        let Some(settings) = t.get("settings").and_then(toml::Value::as_array) else { continue };
+        for s in settings {
+            if s.get("id").and_then(toml::Value::as_str) != Some(key) {
+                continue;
+            }
+            let first = s.get("first").and_then(toml::Value::as_integer).unwrap_or(0);
+            let options = s.get("options").and_then(toml::Value::as_array)?;
+            let i = options.iter().position(|o| o.as_str().is_some_and(|o| name_of(o) == name))?;
+            return Some(first + i64::try_from(i).ok()?);
+        }
+    }
+    None
+}
+
+/// settings.toml's values as the game's lines (`key` = its text: a choice's number, a toggle's 1 or 0), `None` for a
+/// file that is not TOML (an older longshot_options.ini).
+fn toml_lines(text: &str) -> Option<BTreeMap<String, String>> {
+    let t = text.parse::<toml::Table>().ok()?;
+    // (settings.toml holds tables alone: an older file's key=value lines read as TOML too, as bare values)
+    if !t.values().all(toml::Value::is_table) {
+        return None;
+    }
+    let mut out = BTreeMap::new();
+    for table in t.values().filter_map(toml::Value::as_table) {
+        for (k, v) in table {
+            let text = match v {
+                toml::Value::Boolean(b) => i64::from(*b).to_string(),
+                toml::Value::Integer(n) => n.to_string(),
+                toml::Value::String(s) => choice_number(k, s).map_or_else(|| s.clone(), |n| n.to_string()),
+                _ => continue,
+            };
+            out.insert(k.clone(), text);
+        }
+    }
+    Some(out)
 }
 
 fn read_ini(folder: &Path, log: &[String]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     if let Ok(bytes) = std::fs::read(options_file(folder, log)) {
+        if let Some(lines) = toml_lines(&String::from_utf8_lossy(&bytes)) {
+            return lines;
+        }
         for line in String::from_utf8_lossy(&bytes).lines() {
             if let Some((k, v)) = line.trim().split_once('=')
                 && !k.trim().is_empty()
@@ -489,6 +551,18 @@ mod tests {
 
     fn ini(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn settings_toml_reads_as_the_games_lines() {
+        let v = toml_lines(
+            "# x\n[\"system/graphics\"]\ndlss = \"nvidia-dlaa\"\nultrawide = true\noutput_res = \"2560x1440\"\n\
+             [\"system/hdr\"]\nhdr = 2\n",
+        )
+        .expect("TOML");
+        assert_eq!(upscaler_text(&v), "NVIDIA DLAA, Native");
+        assert_eq!(output_text(&v), "2560x1440 (Ultrawide on)");
+        assert!(toml_lines("dlss=1\nultrawide=0\n").is_none(), "an older file's lines");
     }
 
     #[test]

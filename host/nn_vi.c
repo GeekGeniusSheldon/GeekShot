@@ -2,8 +2,8 @@
    layer, and the display's vsync event, signaled at 60 Hz by a host thread. HDR and VRR are reported unsupported,
    so the game takes its SDR path. Frames are paced at the native NVN layer's window acquire (the end of this file). */
 #include "hos.h"
-#include "../game/game.h"   /* (the game's hooks: GAME_PHASE_ACQUIRE at the window acquire, hos_vi_native_acquire; the cheats each present) */
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_HDR_*, HOS_OPT_CAMERA_SPEED: the Insert menu's HDR and Camera speed, answered by the renderer) */
+#include "../game/game.h"   /* (the game's hooks: GAME_PHASE_ACQUIRE at the window acquire, hos_vi_native_acquire) */
+#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_HDR_*: the Insert menu's HDR, answered by the renderer) */
 #include "background_pause.h"   /* (Pause in background: the game held at its frame's acquire) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -13,6 +13,7 @@
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#include "game_settings.h"   /* the game's settings snapshot */
 
 void hos_system_event_init(uint64_t key, int autoclear);   /* nn_os_sync.c */
 void hos_system_event_signal(uint64_t key);
@@ -102,17 +103,19 @@ HLE(_ZN2nn2vi20GetDisplayVsyncEventEPNS_2os15SystemEventTypeEPNS0_7DisplayE) {
 /* (longshot) the Insert menu's HDR set to Native on an HDR10 swapchain: an HDR10 display (format 1, which makes the game present PQ
    codes in 10 bits) of the menu's peak; otherwise SDR, as a desktop window is */
 HLE(_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE) {
-    const int native = rx_option(HOS_OPT_HDR_NATIVE, 0);
+    const LsRendererStatus *st = rx_status();   /* (#2434: the renderer's status; SDR with none) */
+    const int native = st ? st->hdr_native : 0;
     *(uint8_t *)GP(ARG(0)) = (uint8_t)native;
     if (ARG(1)) G32(ARG(1)) = native ? 1 : 0;
-    if (ARG(2)) *(uint16_t *)GP(ARG(2)) = native ? (uint16_t)rx_option(HOS_OPT_HDR_PEAK, 1000) : 0;
+    if (ARG(2)) *(uint16_t *)GP(ARG(2)) = native ? (uint16_t)hos_setting_clamp(HOS_SETTING(hdr_peak_brightness, HOS_OPT_HDR_PEAK, 1000), 400, 4000) : 0;
     static int logged = -1;
     if (logged != native) logged = native, hos_log("vi: QueryDisplayHdrStatus -> %s", native ? "HDR10 (the game's native HDR)" : "SDR");
     RET(0);
 }
 /* nn::vi::QueryDisplayHdrPaperWhite(unsigned short*, Display const*) -> Result */
 HLE(_ZN2nn2vi25QueryDisplayHdrPaperWhiteEPtPKNS0_7DisplayE) {
-    *(uint16_t *)GP(ARG(0)) = rx_option(HOS_OPT_HDR_NATIVE, 0) ? (uint16_t)rx_option(HOS_OPT_HDR_WHITE, 203) : 203;
+    const LsRendererStatus *st = rx_status();
+    *(uint16_t *)GP(ARG(0)) = (st && st->hdr_native) ? (uint16_t)hos_setting_clamp(HOS_SETTING(hdr_paper_white, HOS_OPT_HDR_WHITE, 203), 80, 400) : 203;
     RET(0);
 }
 /* nn::vi::QueryDisplayVrrSupported(bool*, Display const*) -> Result */
@@ -148,16 +151,14 @@ static volatile int present_interval = 1;
    own limiter and step when the cap returns to 60. HOS_FPS_MAX=30, 45 or <61-1000> goes over the row for a run.
    No row selection or override: 60, as on the console. */
 int hos_ini_option(const char *key, int otherwise);   /* (nn_applet.c) */
-int rx_option(int id, int otherwise);
 enum { FPS_UNCAPPED = 1000, FPS_MOVIE = 240 };   /* (FPS_MOVIE: the pacing while a movie plays, issue #73, below) */
-/* (longshot, issue #73: the wall time of the movie player's last update, ns, 0 before the first: stamped at the top of
-   hos_movie_frames (the lift calls it once per update of a movie player, f_83b7c710) and watched by fps_refresh at each
-   present. Fresh means a movie is playing: the player takes at most one picture per update, and at the console's 60 the
+/* (longshot, issue #73: the wall time of the movie player's last update, ns, 0 before the first: the game side stamps it
+   at each update of a movie player (the site movie.frameCount, f_83b7c710; game/game.h game_movie_seen_ns) and
+   fps_refresh watches it at each present. Fresh means a movie is playing: the player takes at most one picture per update, and at the console's 60 the
    updates follow a 60 fps loop that lands short of the movie's 59.95 pictures a second, so pictures get skipped: on a
    Deck OLED 48.3 acquisitions/s at cap 60 skipped 1,055-1,156 of the intro's 5,947, and 54/s at cap 240 skips 526-585
    (later movies 4-86 of 1,800), game clock 0.998-1.005, picture and sound within 34 ms. A movie that stops updates for
    over MOVIE_STALE_NS is over: fps_refresh comes back to the game's cap, so play keeps the 60 the game asked for) */
-static volatile uint64_t movie_seen_at;
 static const int64_t MOVIE_STALE_NS = 250000000LL;   /* (a quarter second: three 60 fps frames of grace) */
 static volatile int fps_now;   /* (the cap this present runs at, 0 before the first: fps_refresh) */
 static int fps_of(int want) {
@@ -184,7 +185,7 @@ static void fps_refresh(void) {
             hos_log("vi: no movie pacing in a run that records or plays an input recording (HOS_INPUT_RECORD, HOS_INPUT_PLAY)");
         }
     }
-    const int i = env ? 0 : rx_option(HOS_OPT_FPS_CAP, start);
+    const int i = env ? 0 : HOS_SETTING(frame_rate_cap, HOS_OPT_FPS_CAP, start);
     const int row = env ? env : i >= FIRST_CAP && i <= LAST_CAP ? caps[i - FIRST_CAP] : 60;
     int v = row;
     /* (issue #73: while a movie's player is updating, pace at FPS_MOVIE even at the console's cap: its pictures come one
@@ -196,8 +197,8 @@ static void fps_refresh(void) {
        of 5,947, the title's looped movies 4-86 of 1,800, game clock 0.998-1.005; middle caps measured worse than both
        ends (cap 73 skipped 1,216, later movies 465/275), so jump straight to 240 rather than nudge past 60) */
     if (movie_pace && row == 60) {
-        const uint64_t seen = __atomic_load_n(&movie_seen_at, __ATOMIC_RELAXED);
-        if (seen && hos_now_ns() - (int64_t)seen < MOVIE_STALE_NS) v = FPS_MOVIE;
+        const int64_t seen = game_movie_seen_ns();
+        if (seen && hos_now_ns() - seen < MOVIE_STALE_NS) v = FPS_MOVIE;
     }
     const int was = fps_now;
     if (v == was) return;
@@ -216,25 +217,24 @@ static int64_t next_frame_at, window_start, frames_in_window;
 static volatile LONG64 presents;
 int hos_vi_native_interval(Ctx *c, int requested) {
     (void)c;
-    /* (longshot) OoT's frame-rate controller asks for 2, 3 or 4 vsyncs a frame whenever one runs long (480 changes a minute
+    /* (longshot) the game's frame-rate controller asks for 2, 3 or 4 vsyncs a frame whenever one runs long (480 changes a minute
        in Kokiri): paced to them, frames snapped to 33, 50 and 67 ms, the stutter, and the frame rate sat far under what the
        PC managed. With game time following the clock (the Insert menu's Real time, realtime_step), a frame is shown as soon
        as it is ready, 60 at most; the game still reads back its own interval. HOS_GAME_INTERVAL=1, or Game speed Per frame:
        paced to the game's interval, as before */
     static int game_interval = -1;
     if (game_interval < 0) game_interval = env_on("HOS_GAME_INTERVAL");
-    int rx_option(int id, int otherwise);
     const int clamped = requested < 1 ? 1 : requested > 4 ? 4 : requested;
     /* (longshot) A cap below 60 has its own display period; applying the game's interval would divide that rate again.
        Lower caps keep real time even when the saved Game speed is Per frame. */
     fps_refresh();
-    present_interval = fps_max() < 60 ? 1 : game_interval || !rx_option(0, 1) ? clamped : 1;
+    present_interval = fps_max() < 60 ? 1 : game_interval || !HOS_SETTING(game_speed, 0, 1) ? clamped : 1;
     return requested;
 }
 /* (longshot) The window's textures as the console's display queue has them: each present is shown at its display
    time, the later of its present and one interval after the frame shown before it, and a texture is free again once
    the frame presented after it is shown. The acquire of a frame waits for its texture: with `active` textures, the
-   texture of the frame `active` back, freed when the frame after that one is shown. With three (OoT) a frame slower
+   texture of the frame `active` back, freed when the frame after that one is shown. With three (the game) a frame slower
    than the display waits for nothing and a fast one is held to the display's rate, two frames queued at most;
    the acquire waited for one interval after the last present before (two textures' behaviour), which held every
    frame over 16.7 ms to the next vsync step (gameplay at 27 ms frames, 5 ms of them in this sleep). HOS_VI_DOUBLE=1:
@@ -324,188 +324,31 @@ static void scan_dt(long long presents) {
    speed: walking the same 8 s at 52 and 33 fps went as far as those rates. Each present writes the rate of the last 5
    display intervals there, the rounding error carried to the next frame so that no time is lost; a step is at most
    1/15 s, as TotK Recomp's frame_rate.c (slower frames slow the game down, as on the console), at least 1/60 s (the game's
-   own limit holds it at 60). HOS_REALTIME_STEP=0: the shipping whole steps. */
-extern volatile uint64_t hos_gfx_module;
-volatile int hos_fixed_resolution = 0;   /* (the hook sites dynres.* and render.fixedScale* read these: game/oot_sites.c) */
+   own limit holds it at 60). The Game speed's Per frame: the shipping whole steps. The step is the game side's (game/game.h
+   game_presented, game/crates/game-core's video), called from realtime_step below; the host keeps the pacing and the
+   renderer's rows (the dynamic resolution, the scene format). */
+volatile int hos_fixed_resolution = 0;   /* (the hook sites dynres.* and render.fixedScale* read these: game/crates/game-core's render) */
 volatile uint32_t hos_fixed_scale_bits = 0x3f800000;   /* (HOS_RES_SCALE: the fixed path's scale) */
 volatile int hos_dynres_runs = 0;   /* (the dynamic path's frames: it fills fields the 3D reads, +8 +16 +168) */
-volatile float hos_text_scale = 1.0f;   /* (the letters' clock of a text pane, f_80b1e140: game/oot_text_step.c) */
-/* The Insert menu's Text speed (0 Normal, 1 2x, 2 4x, 3 Instant), HOS_TEXT_SPEED=<0..3> over it: what the time of a letter
-   animation's step is multiplied by. Instant: the page at once, as the game's own skip on A */
-static float text_scale(const char *env, int menu) {
-    const int v = env && *env ? atoi(env) : menu;
-    return v == 1 ? 2.0f : v == 2 ? 4.0f : v >= 3 ? 1e6f : 1.0f;
-}
-volatile float hos_camera_scale = 1.0f;   /* (the right stick's camera turn speeds, f_80643f10 and three more: the camera.*Speed sites, game/oot_sites.c) */
-/* The Insert menu's Camera speed, in percent of the game's own turn speed (50 to 400; anything else, as without the Vulkan
-   renderer's menu: the game's): what the turn speeds are multiplied by. Even the fastest of the game's own camera speeds turned
-   slowly for players; it still picks the speed this multiplies */
-static float camera_scale(int percent) {
-    return (percent >= 50 && percent <= 400 ? percent : 100) / 100.0f;
-}
-volatile int hos_scene_rgba16f = 0;   /* (the scene buffer RGBA16F, not R11G11B10F, f_80672260: the hook site render.sceneFormat; HDR set to
-                                         Native with the PsychoV35 tone mapper: the temporal upscalers take only
-                                         R11G11B10F, so Vanilla keeps it) */
+volatile int hos_scene_rgba16f = 0;   /* (the scene buffer RGBA16F, not R11G11B10F, f_80672260: the hook site render.sceneFormat; a
+                                         mod asked for it (hos_scene_rgba16f_wanted: the hdr system mod's tone mapper) and
+                                         HDR is Native. The renderer asks for it, MkwVkHost.scene_rgba16f) */
+volatile int hos_scene_rgba16f_wanted = 0;   /* (set by the game side: game/crates/game-core's render::want_scene_rgba16f) */
 volatile uint64_t hos_step_probe = 0;   /* (f_80706be0's object, set by the lifted code when the frame-time hook is in this build; its
-                                            +0xd58 is the game clock in 1/60 s: the site frame.stepProbe, game/sites.def) */
+                                            +0xd58 is the game clock in 1/60 s: the site frame.stepProbe, game/sites/sites.toml) */
 volatile uint32_t hos_frame_seconds_bits = 0;   /* (the frame's seconds as a float's bits for that hook, 0: the game's own step; the
                                                    value frame.seconds the frame.stepDivide and frame.globalStepDivide sites' inline rules read) */
-/* A movie's frame count while the frames' time is given (a Frame rate cap above 60): how many 60ths of a second this update of
-   that movie player is worth, the rest carried to its next one, so the count the cutscene's cues are placed by keeps the clock
-   as the movie's picture does (otherwise the narration runs ahead above 60 fps). 1, the game's own step, otherwise, and with
-   HOS_FPS_MOVIE=0 (for comparisons). Called by the lifted f_83b7c710 (the hook site movie.frameCount).
-   The step is more than 1 when a frame takes longer than a 60th (up to 4, realtime_step's longest), and the count then passes
-   values over. The timeline does not need each one: it fires the events whose time lies between its last frame and the new one,
-   walking a list sorted by time (f_8124cfc0, which the in-engine timelines run with a rate times the time step). Measured at 36
-   fps under a cap of 120, steps of 1 and 2 all the way: every narration line and the rumble as at 60. A step held at 1 would
-   lose that time instead, and the cues would come late, as they do at a cap of 60 under 60 fps. */
-uint32_t hos_movie_frames(uint64_t player) {
-    enum { PLACES = 16 };
-    /* (longshot, issue #73: a movie player just updated - fps_refresh watches this and paces the movie, above. First
-       thing, before the frame time is read: at the console's cap the bits are 0 and the return below is the movie's
-       normal path - it still needs the pacing) */
-    __atomic_store_n(&movie_seen_at, (uint64_t)hos_now_ns(), __ATOMIC_RELAXED);
-    const uint32_t bits = __atomic_load_n(&hos_frame_seconds_bits, __ATOMIC_RELAXED);   /* (realtime_step writes it at each present) */
-    if (!bits) return 1;
-    static SRWLOCK lock = SRWLOCK_INIT;
-    static int timed = -1;   /* (these four under the lock) */
-    static struct { uint64_t player, used; double part; } carry[PLACES];
-    static uint64_t calls;
-    static unsigned made;
-    float secs;
-    uint32_t n = 1;
-    memcpy(&secs, &bits, 4);
-    AcquireSRWLockExclusive(&lock);
-    if (timed < 0) timed = env_on_or("HOS_FPS_MOVIE", 1);
-    if (timed) {
-        int i = 0;
-        while (i < PLACES && carry[i].player != player) i++;
-        if (i == PLACES) {
-            /* (a player not seen yet takes the place used longest ago, so a movie that plays keeps its own while others come
-               and go: its count is exact while no more than PLACES players, itself among them, update in turn. It starts at a part
-               of a 60th drawn from a hash of how many places were made: with that many players at once every update is a first
-               one, and each count then still grows by the frames' time on average, whatever the number of players, instead of
-               standing still. A sequence with a fixed step, the golden ratio's multiples, stood still for one player in 233) */
-            uint32_t x = made++;
-            x ^= x >> 16, x *= 0x85ebca6bu, x ^= x >> 13, x *= 0xc2b2ae35u, x ^= x >> 16;   /* (MurmurHash3's last step) */
-            i = 0;
-            for (int k = 1; k < PLACES; k++)
-                if (carry[k].used < carry[i].used) i = k;
-            carry[i].player = player, carry[i].part = x / 4294967296.0;
-        }
-        carry[i].used = ++calls;
-        carry[i].part += (double)secs * 60.0;
-        n = (uint32_t)carry[i].part;
-        carry[i].part -= n;
-    }
-    ReleaseSRWLockExclusive(&lock);
-    return n;
-}
-/* (longshot) Whether the carries below keep the fractions of the game's step per counter: while the frames' own time is the step
-   (a cap other than 60), and at a cap of 60 while the rate the game was given (+0x2c8, realtime_step's) makes a step 60 / rate
-   that is not a whole frame (HOS_FRAME_CARRY, on). 46 fps steps 1.30, and the game's cuts counted 46 whole frames a second, not
-   60: the time of day, the water's ripples, the floor web and the Scarecrow's Song ran at 77 %. A rate of 60, 30, 20 or 15 (steps
-   1, 2, 3, 4), Per frame's 60, and a cap above 60 without the frames' time (HOS_FPS_STEP=0) are cut as the game cuts them, as
-   before. The rate is read where the game reads it, so the decision follows the step the game makes from it */
-static int carry_fractions(void) {
-    if (__atomic_load_n(&hos_frame_seconds_bits, __ATOMIC_RELAXED) != 0) return 1;
-    static int on = -1;   /* (read by the game's threads) */
-    int v = __atomic_load_n(&on, __ATOMIC_RELAXED);
-    if (v < 0) v = env_on_or("HOS_FRAME_CARRY", 1), __atomic_store_n(&on, v, __ATOMIC_RELAXED);
-    const uint64_t mod = hos_gfx_module;
-    if (!v || !mod || fps_now != 60) return 0;
-    const int rate = __atomic_load_n((const int *)GP(mod + 0x2c8), __ATOMIC_RELAXED);
-    return rate >= 15 && rate <= 60 && 60 % rate != 0;
-}
-/* (the hook sites frame.whole*, game/oot_sites.c) the whole frames a game counter at `at` takes for an amount of the frame step (its
-   float's bits): with the frames' own time as the step, their fractions carried per counter; else cut as the game cuts it */
-#include "frame_whole.h"
-static FrameWhole frame_whole_state;
-static SRWLOCK frame_whole_lock = SRWLOCK_INIT;   /* (the game's update threads) */
-/* (HOS_FPS_LOG, every 3000 calls: the whole frames the counters took against the step they were handed, 1.000 while their
-   fractions are kept, under 1 while they are cut: (int)(2 * 1.30) / 2.6 = 0.77 for the time of day at 46 fps. Under the lock) */
-static void whole_seen(uint32_t amount_bits, uint32_t times, uint32_t whole, int carry) {
-    static int log_on = -1;
-    static double asked;
-    static uint64_t given, calls;
-    if (log_on < 0) log_on = env_on("HOS_FPS_LOG");
-    float amount;
-    memcpy(&amount, &amount_bits, 4);
-    if (!log_on || !(amount > 0.0f) || amount >= 2147483648.0f) return;
-    asked += (double)amount * times, given += whole;
-    if (++calls % 3000) return;
-    hos_log("vi: whole-frame counters took %llu whole frames for %.1f of the step (%.3f), fractions %s", (unsigned long long)given,
-            asked, given / asked, carry ? "kept" : "cut");
-    asked = 0, given = 0;
-}
-uint32_t hos_frame_whole(uint64_t at, uint32_t amount_bits) {
-    AcquireSRWLockExclusive(&frame_whole_lock);
-    const int carry = carry_fractions();
-    const uint32_t whole = frame_whole(&frame_whole_state, at, amount_bits, carry);
-    whole_seen(amount_bits, 1, whole, carry);
-    ReleaseSRWLockExclusive(&frame_whole_lock);
-    return whole;
-}
-/* (the same for a counter that runs `times` substeps a frame: the whole substeps, so a frame above 60 fps runs some of them
-   instead of all or none) */
-uint32_t hos_frame_whole_times(uint64_t at, uint32_t amount_bits, uint32_t times) {
-    AcquireSRWLockExclusive(&frame_whole_lock);
-    const int carry = carry_fractions();
-    const uint32_t whole = frame_whole_times(&frame_whole_state, at, amount_bits, times, carry);
-    whole_seen(amount_bits, times, whole, carry);
-    ReleaseSRWLockExclusive(&frame_whole_lock);
-    return whole;
-}
-/* (the hook sites anim.loop*, game/oot_sites.c) the step of an animation entry's clock, and the time a skeleton is drawn at,
-   for a loop of one frame or less while the frames' own time is the step: whole frames, and the loop's start (host/loop_step.h,
-   the frozen Zoras would twitch above a 60 cap), and at a cap of 60 while the step is not a whole frame (carry_fractions).
-   Anything else, and a whole step, as the game has it. */
-#include "loop_step.h"
-static LoopStep loop_step_state;
-static SRWLOCK loop_step_lock = SRWLOCK_INIT;   /* (the game's update threads) */
-uint32_t hos_loop_step(uint64_t at, uint32_t step_bits, uint32_t start_bits, uint32_t end_bits) {
-    const int timed = carry_fractions();
-    if (!timed || !loop_is_pose(start_bits, end_bits)) return step_bits;   /* (most entries: no lock) */
-    AcquireSRWLockExclusive(&loop_step_lock);
-    const uint32_t whole = loop_step(&loop_step_state, at, step_bits, start_bits, end_bits, timed);
-    ReleaseSRWLockExclusive(&loop_step_lock);
-    return whole;
-}
-uint32_t hos_loop_pose(uint32_t time_bits, uint32_t start_bits, uint32_t end_bits) {
-    return loop_pose(time_bits, start_bits, end_bits, carry_fractions());
-}
 volatile uint64_t hos_res_module = 0;   /* (f_831f3200's object, whose +0xe5c is the 3D's scale: the site render.fixedScaleFlags) */
-/* Quantize the time step to the engine's integer nominal rate. Keep debt from a short frame even when the minimum
-   step is 1/60: discarding it made alternating short/long frames advance more game time than elapsed wall time.
-   Keep at most four nominal frames of debt so unpaced fast presents cannot leave a long recovery. Steps beyond
-   1/15 s are still dropped, rather than caught up after a long stall. */
-static int realtime_rate(double ratio, int maximum, double *carry) {
-    ratio += *carry;
-    if (ratio > 4.0) ratio = 4.0;
-    const double least = 60.0 / maximum;
-    const double bounded = ratio < least ? least : ratio;
-    int fps = (int)(60.0 / bounded + 0.5);
-    fps = fps < 15 ? 15 : fps > maximum ? maximum : fps;
-    *carry = ratio - 60.0 / fps;
-    if (*carry < -4.0) *carry = -4.0;
-    return fps;
-}
 static void realtime_step(int64_t now) {
     fps_refresh();   /* (the menu's Game frame rate cap, in play: this present and the pacing after it run at it) */
     /* (Resolution 100% from the start: the fixed path skipped the dynamic block from the first frame, its fields stayed
        unset and the 3D came out black. The dynamic path runs a few frames first, as when the menu turns it on in game) */
-    hos_fixed_resolution = !rx_option(2, 1) && hos_dynres_runs >= 30;
-    {
-        static const char *env;
-        static int looked;
-        if (!looked) looked = 1, env = getenv("HOS_TEXT_SPEED");
-        hos_text_scale = text_scale(env, rx_option(5, 0));
-    }
-    hos_camera_scale = camera_scale(rx_option(HOS_OPT_CAMERA_SPEED, 100));
-    hos_scene_rgba16f = rx_option(HOS_OPT_HDR_TONEMAP, 0) != 0;
+    const LsRendererStatus *st = rx_status();   /* (#2434: the renderer's status; with none, dynamic and SDR) */
+    hos_fixed_resolution = !(st ? st->dynres : 1) && hos_dynres_runs >= 30;
+    hos_scene_rgba16f = hos_scene_rgba16f_wanted && st && st->hdr_native;
     {   /* (the Insert menu's Resolution: the fixed path's scale in 1/10000, live; HOS_RES_SCALE
            below stays over it) */
-        const int scale = rx_option(3, 0);
+        const int scale = st ? st->dynres_scale : 0;
         if (scale > 0 && !getenv("HOS_RES_SCALE")) {
             const float v = scale / 10000.0f;
             memcpy((void *)&hos_fixed_scale_bits, &v, 4);
@@ -532,117 +375,9 @@ static void realtime_step(int64_t now) {
                     (unsigned long long)*(uint64_t *)GP(m + 0xe20), *(uint32_t *)GP(m + 0xe2c), f[0], f[1], f[2], f[3]);
         }
     }
-    const uint64_t mod = hos_gfx_module;
-    if (!mod) return;
-    {   /* (longshot, issue #1639) The game's alternating pacing mode: bit 0 of the graphics module's +0x24f, asked for at +0x24e
-           (2: on, 1: off; f_80670d00 from its config's +0xa30 bit 0, carried out by f_8348c680). While it is on, bit 1 flips every
-           frame (f_8348c680) and the frame wait (f_8042cd20) takes turns: a frame with both bits sleeps to its frame mark (+0x108)
-           plus 1 / the limiter (+0xfc), the next waits for the vsync event (vsync_main, free-running). The frame-time
-           oscillation that set in after an ocarina song or a zone change at a cap of 60 and left only at a reload is suspected
-           to be this mode: logged when it changes, so a log shows whether it is */
-        static int mode_seen = -1;
-        const int mode = *(const uint8_t *)GP(mod + 0x24f) & 1;
-        if (mode != mode_seen) {
-            if (mode_seen >= 0 || mode)
-                hos_log("vi: the game's alternating frame pacing (+0x24f bit 0) %s (asked %d), at cap %d", mode ? "on" : "off",
-                        *(const uint8_t *)GP(mod + 0x24e), fps_max());
-            mode_seen = mode;
-        }
-    }
-    {   /* (longshot) The frame limiter (f_8042cd20 sleeps to 1 / +0xfc). The engine's adaptive controller writes +0xfc when
-           variable refresh is on (+0x231, f_804fc0f0), any rate from 40 up. HOS_FPS_TARGET=<fps>: that rate kept, 0: left alone;
-           HOS_FPS_LOG=1: what the game asks for, every 300 presents */
-        static int target = -1, log_on = -1;
-        static long long n;
-        if (target < 0) target = getenv("HOS_FPS_TARGET") ? atoi(getenv("HOS_FPS_TARGET")) : 0, log_on = env_on("HOS_FPS_LOG");
-        int *limit = (int *)GP(mod + 0xfc);
-        if (log_on && !(n++ % 300))
-            hos_log("vi: frame limiter %d, vrr %d %d, nominal %d, controller +0x58.. %d %d %d %d, pacing mode %d (asked %d)", *limit,
-                    *(uint8_t *)GP(mod + 0x231), *(uint8_t *)GP(mod + 0x232), *(int *)GP(mod + 0x2c8), *(int *)GP(mod + 0x270 + 0x58),
-                    *(int *)GP(mod + 0x270 + 0x28), *(int *)GP(mod + 0x270 + 0x2c), *(int *)GP(mod + 0x270 + 0x30),
-                    *(uint8_t *)GP(mod + 0x24f), *(uint8_t *)GP(mod + 0x24e));
-        if (log_on && !((n - 1) % 300) && hos_step_probe) {   /* (game speed: the game clock's 1/60 s units a second of wall time, 60.0 at speed 1) */
-            static double clock_before;
-            static int64_t at_before;
-            double game_clock;
-            memcpy(&game_clock, GP(hos_step_probe + 0xd58), 8);
-            if (at_before && now > at_before) {
-                const double rate = (game_clock - clock_before) * 1e9 / (double)(now - at_before);
-                hos_log("vi: game clock %.1f: %.2f a second of wall time (speed %.3f) at %.1f fps; now_ns=%lld", game_clock, rate, rate / 60.0,
-                        300e9 / (double)(now - at_before), (long long)now);
-            }
-            clock_before = game_clock, at_before = now;
-        }
-        if (target && *limit > 0 && *limit < target) *limit = target;
-        /* (longshot) Sub-60 caps lower the limiter; higher caps raise it. On return to 60, restore the game's value
-           from before the override, unless the game has written a new one since. */
-        static int raised, game_limit;
-        if (fps_max() != 60 && *limit > 0 && (fps_max() < 60 || *limit < fps_max())) {
-            if (*limit != raised) game_limit = *limit;
-            *limit = raised = fps_max();
-        } else if (raised && *limit == raised && fps_max() != raised) {
-            *limit = fps_max() != 60 ? fps_max() : game_limit;
-            raised = fps_max() != 60 ? fps_max() : 0;
-        }
-    }
-    /* (longshot) Per frame advances a 60th of game time per frame. Other caps use wall time to keep normal speed.
-       Keep the saved preference for when the cap returns to 60. */
-    static int slot_set;   /* (the rate this function last wrote: one over the cap is ours from before it came down) */
-    if (!rx_option(0, 1) && fps_max() == 60) {
-        int *slot = (int *)GP(mod + 0x2c8);
-        __atomic_store_n(&hos_frame_seconds_bits, 0, __ATOMIC_RELAXED);   /* (the cap came down from past 60: the game's own step) */
-        if ((*slot >= 15 && *slot <= 60) || (slot_set && *slot == slot_set)) *slot = slot_set = 60;
-        return;
-    }
-    static int64_t last;
-    static double samples[5], carry;
-    static unsigned count, next;
-    static long long steps;
-    const double dt = (now - last) / 1e9;
-    last = now;
-    if (dt <= 0 || dt > 0.25) { count = next = 0; carry = 0; return; }   /* (a load: the average starts again) */
-    /* (HOS_REALTIME_WINDOW=<1-5>: frames averaged for the step; 1: each step the last frame's own time) */
-    static int window = -1;
-    if (window < 0) {
-        window = getenv("HOS_REALTIME_WINDOW") ? atoi(getenv("HOS_REALTIME_WINDOW")) : 5;
-        window = window < 1 ? 1 : window > 5 ? 5 : window;
-    }
-    samples[next++ % window] = dt;
-    if (count < (unsigned)window) count++;
-    double sum = 0;
-    for (unsigned i = 0; i < count; i++) sum += samples[i];
-    /* (longshot) A cap above 60: the engine's own rate is 60 / <whole display intervals>, and its controller puts 60 back over a
-       higher +0x2c8 before the step is made from it, so every frame still stepped 1/60 s and the game ran fps / 60 times too fast.
-       The step is then the frames' own time at the two places the engine makes it (the hook sites frame.stepDivide and frame.globalStepDivide, hos_frame_seconds_bits):
-       this same average, at most 1/15 s as below and at least 1/240 s (a 1000th uncapped: a shorter frame stepped a 240th ran the
-       game fast), and the rate under it stays the engine's, 60 at most.
-       HOS_FPS_STEP=0, or a lift without the hook (hos_step_probe unset): the rate up to the cap, as before */
-    static int timed_step = -1;
-    if (timed_step < 0) timed_step = env_on_or("HOS_FPS_STEP", 1);
-    const int timed = fps_max() != 60 && timed_step && hos_step_probe;
-    if (timed) {
-        const double secs = sum / count, shortest = 1.0 / (fps_max() > 240 ? fps_max() : 240);
-        const float f = (float)(secs > 4.0 / 60.0 ? 4.0 / 60.0 : secs < shortest ? shortest : secs);
-        uint32_t bits;
-        memcpy(&bits, &f, 4);
-        __atomic_store_n(&hos_frame_seconds_bits, bits, __ATOMIC_RELAXED);   /* (read by the game's threads) */
-    } else {
-        __atomic_store_n(&hos_frame_seconds_bits, 0, __ATOMIC_RELAXED);
-    }
-    const int top = timed ? 60 : fps_max();
-    const double ratio = sum / count * 60.0;
-    int *slot = (int *)GP(mod + 0x2c8);
-    if (*slot < 15 || (*slot > (fps_max() < 60 ? 60 : fps_max()) && *slot != slot_set)) {
-        static int logged;
-        if (!logged++) hos_log("vi: the graphics module's frame rate reads %d: no real-time step", *slot);
-        return;
-    }
-    /* The timed hook already supplies the actual frame time. Its nominal rate tracks this frame without debt. */
-    double frame_carry = timed ? 0 : carry;
-    const int fps = realtime_rate(ratio, top, &frame_carry);
-    carry = timed ? 0 : frame_carry;
-    *slot = slot_set = fps;
-    if (!(steps++ % 3000)) hos_log("vi: real-time step on: ratio %.3f, game's frame rate %d", ratio, fps);
+    /* (the game's part: the Camera and Game speed rows read, the engine's frame limiter, its nominal rate and the frame's
+       seconds: game/game.h game_presented, at the cap this present runs at) */
+    game_presented(now, (uint32_t)fps_max());
 }
 /* HOS_PRESENT_TRACE=<csv>: native game present-call returns, not GPU completion or display times.
    Uses the existing frame ID/clock; a forced stop can lose the last second of buffered present records. */
@@ -702,9 +437,6 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     }
     const int64_t n = InterlockedIncrement64(&presents);
     present_trace(n, now, phases);
-    {   /* (hookshot) the mods' cheats that are on, once a presented frame (game/cheats.c) */
-        hos_cheats_frame();
-    }
     {   /* HOS_MKW_INTERVAL=<0|1|2>: the interval MKW's pacer is held at, through its own override (+0x210, any
            non-zero value is used as the interval): 1 (the default): a steady 60 fps; 2: 30; 0: the game's choice,
            which with frames between 16.7 and 33 ms swings between the two (25-27 fps, stutters). Its timing counts

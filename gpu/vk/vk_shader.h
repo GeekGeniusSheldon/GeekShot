@@ -14,6 +14,7 @@
 
 #include "vk_internal.h"
 #include "vk_state.h"
+#include "program_hooks.h"   // (longshot: program_hooks::Curve)
 
 namespace mkwvk {
 
@@ -80,7 +81,7 @@ struct Program {
     bool uses_render_area = false;
     bool uses_push = true;   // (a stage reads the push constants: render area or rescaling)
     bool mesh = false;              // task / mesh stages (VK_EXT_mesh_shader)
-    bool scene_tonemap = false;     // (longshot) its scene tone map is PsychoV35 (vk_shader.cpp scene_tonemap_for; in its key)
+    std::shared_ptr<const program_hooks::Curve> curve;   // (longshot) a mod's CURVE hook it takes (vk_shader.cpp curve_for; in its key)
     // (longshot) the GPU has no mesh shaders: the task and mesh stages are compute pipelines, and a generated vertex
     // stage reads the records they write. Its stages are (task,) mesh, vertex, fragment.
     bool fallback = false;

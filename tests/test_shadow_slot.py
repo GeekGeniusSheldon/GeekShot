@@ -1,6 +1,6 @@
 """A character's shadow map reserves the storage of the next step of sides up, so the targets made after it keep their place.
 
-OoT sizes each near character's square depth map anew every frame (384 from far, up to 1920 near, a few pixels different each
+The game sizes each near character's square depth map anew every frame (384 from far, up to 1920 near, a few pixels different each
 frame) and makes a frame's render targets one after another in a first-fit heap, asking the host the storage size and
 alignment of each: a map a few pixels larger moved every target made after it to a new address (host/shadow_slot.h). The host
 now answers such a map with the storage of the next multiple of 384 up. This compiles shadow_slot.h with a small C fixture and

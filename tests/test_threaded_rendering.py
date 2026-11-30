@@ -51,7 +51,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 import sys  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
-from menu_model_fixture import menu_text  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
 VK = ROOT / "gpu" / "vk"
 
 # The rule and the count: threaded_rendering.h alone, and usable_cores cut from vk_progcache.cpp on stand-ins
@@ -471,7 +471,7 @@ def read_sources():
                  settings=ROOT / "docs" / "user" / "graphics-and-controls.md",
                  docs=ROOT / "docs" / "dev" / "reference" / "switches.md")
     s = {k: p.read_text(encoding="utf-8") for k, p in paths.items()}
-    s["menu"] = menu_text(ROOT)   # (vk_menu.cpp and its modules, their rows as table lines, #1633: threads.cpp's row)
+    s["menu"] = menu_sources(ROOT)   # (vk_menu.cpp and its modules, their rows as table lines, #1633: threads.cpp's row)
     return s
 
 
@@ -517,21 +517,18 @@ def check_sources(s):
     # (the row: Auto by default, read once so it takes a restart)
     if "    int threaded_rendering = 0;" not in s["menu_h"]:
         bad.append("vk_menu.h: the Threaded rendering option is not Auto (0) out of the box")
-    row = re.search(r'\{TAB_DEBUG, "Threaded rendering", &opts\.threaded_rendering, 0, 2, 1, tx_vsync,[^{}]*\}', menu)
-    if not row or not row.group(0).endswith("hn_threaded, true, true}"):
-        bad.append("vk_menu.cpp: no Threaded rendering row (Auto, On, Off), or it no longer takes a restart")
-    elif "after a restart" not in row.group(0).replace('"\n     "', ""):
-        bad.append("vk_menu.cpp: the Threaded rendering row's help does not say it applies after a restart")
-    # (the row's line for Auto says the tier as the header has it)
-    hint = block(menu, "const char* hn_threaded(int v, int variant) {")
-    end = hint.find(': "The same as Off, on every PC."')
-    auto_line = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', hint[:end])) if end > 0 else ""
-    for need in ("On with %d or more processor cores" % auto_cores, "Off with fewer",
-                 "%d or more" % rec_only_cores, "mirrors"):
-        if need not in auto_line:
-            bad.append("vk_menu.cpp: hn_threaded's Auto line does not say " + need)
-    if "render thread alone" in auto_line:
-        bad.append("vk_menu.cpp: hn_threaded's Auto line still says the render thread's tier")
+    # (#2434 f: the row is system/graphics' declaration on the Debug tab, Auto, On, Off, taking a restart; the renderer's
+    # threads module takes the start's value. Its per-choice lines (hn_threaded's Auto line) went with the renderer's rows)
+    sys.path.insert(0, str(ROOT / "tests"))
+    from area_settings import setting
+    row = setting("threaded_rendering")
+    if not row or row.get("options") != ["Auto", "On", "Off"] or row.get("restart") is not True or row["place"]["tab"] != "debug":
+        bad.append("no Threaded rendering row (Auto, On, Off) on the Debug tab, or it no longer takes a restart")
+    elif "after a restart" not in row.get("help", ""):
+        bad.append("the Threaded rendering row's help does not say it applies after a restart")
+    threads = (ROOT / "gpu" / "vk" / "menu" / "threads.cpp").read_text(encoding="utf-8")
+    if "take_setting(opts.threaded_rendering, at_start.threaded_rendering, 0, 2);" not in threads:
+        bad.append("gpu/vk/menu/threads.cpp: the renderer does not take the start's Threaded rendering")
 
     # (resolved once, from the cores, the mirrors asked where Auto picked the threads, describe's line logged; each reader
     # its half)
@@ -568,8 +565,9 @@ def check_sources(s):
         bad.append("vk_replay.cpp: render_thread_mode() is no longer RX_VK_ASYNC when set, else the row's render thread as 1 or 0")
     if "render_thread_mode() != 0" not in block(s["replay"], "bool async_on() {"):
         bad.append("vk_replay.cpp: async_on() no longer reads render_thread_mode()")
-    if 'getenv("RX_VK_ASYNC")' not in block(menu, "const char* threaded_env() {"):
-        bad.append("vk_menu.cpp: RX_VK_ASYNC is read outside threaded_env(), the row's note that the switch is set")
+    # (#2434 f: the row's note that the switch is set, threaded_env, went with the rows: the replay alone reads it)
+    if 'getenv("RX_VK_ASYNC")' in menu:
+        bad.append("vk_menu.cpp reads RX_VK_ASYNC: the replay's render_thread_mode() alone does")
     # (the recorder: the switch when set; unset, the row's recorder thread, through the pointer vk_replay.cpp sets)
     if "inline bool (*g_setting_thread)() = nullptr;" not in s["recorder"] or \
             "(rec::g_setting_thread = menu_recorder_thread, true)" not in s["replay"]:
@@ -579,11 +577,11 @@ def check_sources(s):
     # (the host: the present poll asks the renderer, which answers async_on(), the render thread's half)
     if "enum { HOS_OPT_RENDER_THREAD = 58 };" not in s["api"]:
         bad.append("vk_api.h: HOS_OPT_RENDER_THREAD is not option 58")
-    if "if (id == HOS_OPT_RENDER_THREAD) return async_on();" not in block(s["replay"], "t.option = [](int id) -> int {"):
-        bad.append("vk_replay.cpp: the option callback no longer answers HOS_OPT_RENDER_THREAD with async_on()")
-    poll = block(s["native"], "NV(nvnEventGetValue) {")
-    if "now = e ? !env_value_off(e) : rx_option(HOS_OPT_RENDER_THREAD, -1);" not in poll or 'getenv("HOS_PRESENT_NOWAIT")' not in poll:
-        bad.append("nvn_native.c: the present poll is not HOS_PRESENT_NOWAIT when set, else the renderer's HOS_OPT_RENDER_THREAD")
+    if "menu_render_thread() ? 1 : 0" not in block(s["menu"], "int menu_renderer_status(LsRendererStatus* out) {"):
+        bad.append("vk_menu.cpp: the renderer's status no longer says whether the render thread runs (render_thread bit 0)")
+    poll = block(s["native"], "int hos_site_present_event_poll(")
+    if "nvn_present_nowait(e, e ? 0 : st ? (st->render_thread & 1) : -1);" not in poll or 'getenv("HOS_PRESENT_NOWAIT")' not in poll:
+        bad.append("nvn_native.c: the present poll is not HOS_PRESENT_NOWAIT when set, else the renderer status's render_thread")
 
     # (the count: usable_cores beside usable_cpus, by the cores' masks, declared; the facts and the policy count cores too)
     marker = "unsigned usable_cores() {"
@@ -777,10 +775,7 @@ BROKEN = [
      "bool menu_recorder_thread() { return threaded_choice().render_thread; }", "source"),
     ("the device policy by logical processors", "policy", "threaded::auto_picks(f.cores_usable)",
      "threaded::auto_picks(f.cpus_usable)", "source"),
-    ("the row's help with 18 Nov's threshold", "menu", '"On with 4 or more processor cores', '"On with 6 or more processor cores',
-     "source"),
-    ("the row's help with the render thread's tier", "menu", "for the game, Off with fewer",
-     "for the game, the render thread alone with 4 or 5, Off with fewer", "source"),
+    # (#2434 f: the row's per-choice help, hn_threaded, went with the rows: its broken copies with it)
     ("the settings page with the render thread's tier", "settings", "both threads with 4 or more, Off with fewer",
      "both threads with 6 or more, the render thread alone with 4 or 5, Off with fewer", "source"),
     ("the switch table with the render thread's tier", "docs", "4 or more cores, the render thread and the recorder thread, as On; fewer",
@@ -811,9 +806,6 @@ BROKEN = [
      "if (false && cores >= kAutoRecorderOnlyCores) return {false, true, Why::AutoRecorderOnly};", "rule"),
     ("threaded_choice passes logical processors to without_mirrors", "menu",
      "c = threaded::without_mirrors(c, cores);", "c = threaded::without_mirrors(c, cpus);", "choice"),
-    ("the row's help omits no-mirror recorder-only tier", "menu",
-     "recorder thread alone with 6 or more when buffer pools have no mirrors",
-     "recorder thread off when buffer pools have no mirrors", "source"),
     ("switches.def omits no-mirror recorder-only tier", "switches",
      "and Auto alone with 6 or more physical cores when only buffer-pool mirrors are absent",
      "and off without mirrors", "source"),
@@ -833,10 +825,8 @@ def main():
                        list((ROOT / "host").glob("*.c")) + list((ROOT / "game").glob("*.c"))):
         text = path.read_text(encoding="utf-8", errors="replace")
         reads = len(re.findall(r'getenv\("RX_VK_ASYNC"\)', text))
-        # (the menu's one is threaded_env, the row's line that says the switch is set: it decides nothing. Its module's,
-        # gpu/vk/menu/threads.cpp, #1633; vk_menu.cpp's before the modules)
-        menu_reader = "threads.cpp" if (VK / "menu" / "threads.cpp").exists() else "vk_menu.cpp"
-        if reads != (1 if path.name in ("vk_replay.cpp", menu_reader) else 0):
+        # (#2434 f: the menu's threaded_env, the row's line, went with the rows: the replay's is the one read)
+        if reads != (1 if path.name == "vk_replay.cpp" else 0):
             raise SystemExit("FAIL: %s reads RX_VK_ASYNC itself (%d times): only render_thread_mode() decides by it, once, so "
                              "the row and the switch cannot disagree" % (path.relative_to(ROOT).as_posix(), reads))
 

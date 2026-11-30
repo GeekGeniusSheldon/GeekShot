@@ -1,8 +1,8 @@
-"""The checked-in host shader headers (gpu/vk/host_shaders/*_comp_spv.h) still match the .comp sources beside them.
+"""The host shaders (gpu/vk/host_shaders/*.comp) compile with the pinned glslang, twice to the same bytes.
 
-The headers are checked in so a clone builds without glslang, and scripts/shaders.py host makes them from the sources.
-This recompiles each one and compares the SPIR-V, so a source edited without remaking its header (or the other way
-round) is caught here.
+Nothing compiled is checked in: scripts/shaders.py host makes gpu/vk/host_shaders/*_comp_spv.h at every build (dev, CI,
+the release), each opening with its <name>.notice. This compiles each one into a scratch folder, so a source that no
+longer compiles, or compiles differently from one run to the next, is caught here.
 
 python -I -B tests/test_host_shaders.py [--glslang glslangValidator]
 """

@@ -58,6 +58,10 @@ static File marker = NO_FILE, staging = NO_FILE;
 static char pending_dir[PATH_CAP], running_dir[PATH_CAP], marker_path[PATH_CAP], staging_path[PATH_CAP];
 static char published_stem[96];
 static int ready, claimed, prune_failed, quit_noted, quit_busy;
+/* LONGSHOT_CRASH_BY_BUILDER=1 (the builder's run): the builder publishes the record into pending/ once the run has ended
+   (crash::store::recover, which takes a complete staging record as the crash's), and on Windows takes the minidump itself
+   when it gave LONGSHOT_CRASH_DUMP; the game only writes the record and marks it complete */
+static int by_builder;
 static char record_bytes[TEXT_CAP];
 static Text record = {record_bytes, sizeof record_bytes, 0, 0};
 #ifdef _WIN32
@@ -69,6 +73,9 @@ static DWORD dump_tid;
 static EXCEPTION_RECORD dump_exception;
 static CONTEXT dump_context;
 static EXCEPTION_POINTERS dump_pointers = {&dump_exception, &dump_context};
+/* (the builder's dump: its mapping, the crashing thread's id then this process's dump_pointers address, written before
+   dump_go, the builder's event, is set; dump_done the builder's) */
+static volatile uint64_t *dump_shared;
 static wchar_t dump_temp[PATH_CAP], dump_dir[PATH_CAP], dump_status_temp[PATH_CAP];
 #else
 static int maps_fd = -1;
@@ -296,7 +303,7 @@ static int module_at(uintptr_t pc, char *name, size_t cap, uint64_t *offset) {
     if (!VirtualQuery((const void *)pc, &mbi, sizeof mbi) || mbi.Type != MEM_IMAGE) return 0;
     const uintptr_t base = (uintptr_t)mbi.AllocationBase;
     *offset = pc - base;
-    if (base == executable_base) { hos_crash_redact(name, cap, "longshot.exe", 12); return 1; }
+    if (base == executable_base) { hos_crash_redact(name, cap, "longshot-game.exe", 17); return 1; }
     /* Read the image's export name, not its loader entry/full path. */
     IMAGE_DOS_HEADER dos; IMAGE_NT_HEADERS64 nt;
     if (!safe_read(base, &dos, sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 ||
@@ -717,6 +724,17 @@ static DWORD WINAPI dump_main(void *unused) {
     SetEvent(dump_done); return 0;
 }
 void hos_crash_record_dump(void *info) {
+    if (dump_shared && dump_go) {   /* (the builder takes it, from outside: MiniDumpWriteDump of this process) */
+        if (__atomic_exchange_n(&dump_requested, 1, __ATOMIC_ACQ_REL)) return;
+        EXCEPTION_POINTERS *p = (EXCEPTION_POINTERS *)info;
+        dump_exception = *p->ExceptionRecord; dump_exception.ExceptionRecord = NULL;
+        dump_context = *p->ContextRecord;
+        dump_shared[1] = (uint64_t)(uintptr_t)&dump_pointers;
+        __atomic_store_n(&dump_shared[0], (uint64_t)GetCurrentThreadId(), __ATOMIC_RELEASE);
+        SetEvent(dump_go);
+        WaitForSingleObject(dump_done, 2000);
+        return;
+    }
     if (!dump_go || !published_stem[0] || __atomic_exchange_n(&dump_requested, 1, __ATOMIC_ACQ_REL)) return;
     EXCEPTION_POINTERS *p = (EXCEPTION_POINTERS *)info;
     dump_exception = *p->ExceptionRecord; dump_exception.ExceptionRecord = NULL;
@@ -727,6 +745,24 @@ void hos_crash_record_dump(void *info) {
 }
 static void prepare_dump(const char *root) {
     if (!env_on("HOS_CRASH_MINIDUMP")) return;
+    if (by_builder) {
+        /* (the builder's: LONGSHOT_CRASH_DUMP=<mapping>,<request>,<done>, three handles it passed; none: no dump, as the
+           builder publishes the record and names it only then) */
+        const char *v = getenv("LONGSHOT_CRASH_DUMP");
+        char *end = NULL;
+        const unsigned long long map = v ? strtoull(v, &end, 16) : 0;
+        const unsigned long long go = end && *end == ',' ? strtoull(end + 1, &end, 16) : 0;
+        const unsigned long long done = end && *end == ',' ? strtoull(end + 1, &end, 16) : 0;
+        void *view = map && go && done && end && !*end ? MapViewOfFile((HANDLE)(uintptr_t)map, FILE_MAP_WRITE, 0, 0, 16) : NULL;
+        if (view) {
+            dump_shared = (volatile uint64_t *)view;
+            dump_go = (HANDLE)(uintptr_t)go, dump_done = (HANDLE)(uintptr_t)done;
+            return;
+        }
+        /* (none given: a run the builder did not confine. The game takes it itself, named by its process id until the
+           builder publishes the record and names it after it, crash::store::name_dump) */
+        snprintf(published_stem, sizeof published_stem, "%llu", (unsigned long long)session.pid);
+    }
     char dir[PATH_CAP], path[PATH_CAP], leaf[64];
     snprintf(leaf, sizeof leaf, "%llu.dmp.tmp", (unsigned long long)session.pid);
     if (!join(dir, sizeof dir, root, "local-only") || !make_dir(dir) || !wide(dir, dump_dir) ||
@@ -798,8 +834,9 @@ void hos_crash_record_recover(const char *dir) {
 void hos_crash_record_start(const char *dir, const char *version, const char *log_path) {
     if (ready) return;
     char root[PATH_CAP], leaf[64];
+    { const char *b = getenv("LONGSHOT_CRASH_BY_BUILDER"); by_builder = b && !strcmp(b, "1"); }
     if (!setup(dir, root)) return;
-    recover();
+    if (!by_builder) recover();   /* (the builder's run: the builder recovers each run once it has ended) */
     prune_pending();
     memcpy(session.magic, "Longshot running 1", 19);
     session.epoch = epoch_now(); session.monotonic_ms = monotonic_now();
@@ -885,6 +922,7 @@ int hos_crash_record_write(const HosCrashContext *context) {
 #endif
     if (!durable(marker)) return 0;
     close_file(staging); staging = NO_FILE;
+    if (by_builder) return 1;   /* (the builder publishes it once the run has ended, its marker with it) */
     if (!publish(staging_path, "crash", now, session.pid)) return 0;
     remove_file(marker_path); close_file(marker); marker = NO_FILE;
     return 1;

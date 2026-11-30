@@ -1,0 +1,439 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/cheats"
+name = "Cheats"
+version = "1.0.0"
+description = "The Debug tab's tools (heart protection, no-clip flight, a free camera, movement speed) and the cheat files."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = ["memory.read", "memory.write", "input.read", "storage"]
+system = { enabled = "always" }
+
+[[settings]]
+id = "debug_tools"
+type = "toggle"
+label = "Debug tools"
+help = "Testing tools: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage."
+default = false
+place = { tab = "debug", order = -2147483648 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "heart_protection"
+type = "toggle"
+label = "Heart protection"
+help = "Protects Link's hearts. Hits can still knock him back."
+default = false
+place = { tab = "debug", after = "debug_tools", order = 0 }
+store = "run"
+legacyId = 32
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "no-clip_flight"
+type = "toggle"
+label = "No-clip flight"
+help = "Enable double-tap Jump for takeoff and landing. Hold Jump to climb or L to descend."
+default = false
+place = { tab = "debug", after = "debug_tools", order = 10 }
+store = "run"
+legacyId = 33
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "movement_speed"
+type = "choice"
+label = "Movement speed"
+help = "How fast Link walks, runs and swims, as a multiple of his own speed. Choose with Left or Right."
+options = ["1x", "1.25x", "1.5x", "2x", "3x"]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 110 }
+store = "run"
+legacyId = 36
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "free_camera"
+type = "toggle"
+label = "Free camera"
+help = "Move and look with your usual controls. Page Up / Page Down or R / L changes height."
+default = false
+place = { tab = "debug", after = "debug_tools", order = 70 }
+store = "run"
+legacyId = 35
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "mark_position"
+type = "button"
+label = "Mark position"
+help = "Remembers where Link stands, to come back to with Return to mark."
+place = { tab = "debug", after = "debug_tools", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "return_to_mark"
+type = "button"
+label = "Return to mark"
+help = "Takes Link back to the position marked last."
+place = { tab = "debug", after = "debug_tools", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "clock_hour"
+type = "choice"
+label = "Time of day"
+help = "The hour Set time sets the world's clock to. Choose with Left or Right."
+options = [
+  "00:00",
+  "01:00",
+  "02:00",
+  "03:00",
+  "04:00",
+  "05:00",
+  "06:00",
+  "07:00",
+  "08:00",
+  "09:00",
+  "10:00",
+  "11:00",
+  "12:00",
+  "13:00",
+  "14:00",
+  "15:00",
+  "16:00",
+  "17:00",
+  "18:00",
+  "19:00",
+  "20:00",
+  "21:00",
+  "22:00",
+  "23:00",
+]
+default = 12
+place = { tab = "debug", after = "debug_tools", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "set_time"
+type = "button"
+label = "Set time"
+help = "Sets the world's clock to the hour of Time of day."
+place = { tab = "debug", after = "debug_tools", order = 41 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "pouch_item"
+type = "choice"
+label = "Pouch item"
+help = "The item Change quantity changes."
+options = ["Deku Seeds", "Deku Nuts", "Deku Sticks", "Bombs", "Arrows"]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "pouch_change"
+type = "choice"
+label = "Change by"
+help = "How many Change quantity adds (or takes away, below zero)."
+options = [
+  "-10",
+  "-9",
+  "-8",
+  "-7",
+  "-6",
+  "-5",
+  "-4",
+  "-3",
+  "-2",
+  "-1",
+  "+1",
+  "+2",
+  "+3",
+  "+4",
+  "+5",
+  "+6",
+  "+7",
+  "+8",
+  "+9",
+  "+10",
+]
+default = 10
+place = { tab = "debug", after = "debug_tools", order = 51 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "change_quantity"
+type = "button"
+label = "Change quantity"
+help = "Adds Change by to the pouch item's amount."
+place = { tab = "debug", after = "debug_tools", order = 52 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "teleport_to"
+type = "choice"
+label = "Teleport to"
+help = "The place Teleport takes Link to. Choose with Left or Right. Gerudo Fortress: adult only."
+options = [
+  "Kokiri Forest",
+  "Hyrule Field",
+  "Kakariko Village",
+  "Market",
+  "Hyrule Castle",
+  "Lost Woods",
+  "Sacred Forest Meadow",
+  "Lake Hylia",
+  "Graveyard",
+  "Death Mountain Trail",
+  "Death Mountain Crater",
+  "Goron City",
+  "Zora's River",
+  "Zora's Domain",
+  "Zora's Fountain",
+  "Gerudo Valley",
+  "Gerudo Fortress",
+  "Haunted Wasteland",
+  "Desert Colossus",
+  "Inside the Deku Tree",
+  "Dodongo's Cavern",
+  "Jabu-Jabu's Belly",
+  "Forest Temple",
+  "Fire Temple",
+  "Water Temple",
+  "Shadow Temple",
+  "Spirit Temple",
+  "Bottom of the Well",
+  "Ice Cavern",
+  "Gerudo Training Ground",
+  "Ganon's Castle",
+]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 80 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "teleport"
+type = "button"
+label = "Teleport"
+help = "Takes Link to the place of Teleport to. Close the menu to see him arrive."
+place = { tab = "debug", after = "debug_tools", order = 81 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "switch_age"
+type = "button"
+label = "Switch age"
+help = "Switches Link between the child and the adult. The map loads again."
+place = { tab = "debug", after = "debug_tools", order = 90 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inventory_equipment"
+type = "choice"
+label = "Equipment"
+help = "An item of the inventory's Equipment. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
+options = [
+  "Kokiri Sword",
+  "Master Sword",
+  "Giant's Knife",
+  "Biggoron's Sword",
+  "Deku Shield",
+  "Hylian Shield",
+  "Mirror Shield",
+  "Goron Tunic",
+  "Zora Tunic",
+  "Iron Boots",
+  "Hover Boots",
+]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 100 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inventory_items"
+type = "choice"
+label = "Items"
+help = "An item of the inventory's Items. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
+options = [
+  "Deku Sticks",
+  "Deku Nuts",
+  "Bombs",
+  "Bombchus",
+  "Fairy Slingshot",
+  "Deku Seeds",
+  "Fairy Bow",
+  "Arrows",
+  "Fire Arrow",
+  "Ice Arrow",
+  "Light Arrow",
+  "Din's Fire",
+  "Farore's Wind",
+  "Nayru's Love",
+  "Fairy Ocarina",
+  "Ocarina of Time",
+  "Hookshot",
+  "Longshot",
+  "Boomerang",
+  "Lens of Truth",
+  "Magic Beans",
+  "Megaton Hammer",
+  "Empty Bottle",
+  "Zelda's Letter",
+]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 101 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inventory_masks"
+type = "choice"
+label = "Masks"
+help = "An item of the inventory's Masks. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
+options = [
+  "Keaton Mask",
+  "Skull Mask",
+  "Spooky Mask",
+  "Bunny Hood",
+  "Goron Mask",
+  "Zora Mask",
+  "Gerudo Mask",
+  "Mask of Truth",
+]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 102 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inventory_upgrades"
+type = "choice"
+label = "Upgrades"
+help = "An item of the inventory's Upgrades. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
+options = [
+  "Goron's Bracelet",
+  "Silver Gauntlets",
+  "Golden Gauntlets",
+  "Silver Scale",
+  "Golden Scale",
+  "Bomb Bag",
+  "Big Bomb Bag",
+  "Biggest Bomb Bag",
+  "Quiver",
+  "Big Quiver",
+  "Biggest Quiver",
+  "Bullet Bag",
+  "Big Bullet Bag",
+  "Biggest Bullet Bag",
+  "Adult's Wallet",
+  "Giant's Wallet",
+  "Magic Meter",
+  "Double Magic",
+  "Double Defense",
+]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 103 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inventory_quest"
+type = "choice"
+label = "Quest"
+help = "An item of the inventory's Quest. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
+options = [
+  "Kokiri's Emerald",
+  "Goron's Ruby",
+  "Zora's Sapphire",
+  "Forest Medallion",
+  "Fire Medallion",
+  "Water Medallion",
+  "Shadow Medallion",
+  "Spirit Medallion",
+  "Light Medallion",
+  "Zelda's Lullaby",
+  "Epona's Song",
+  "Saria's Song",
+  "Sun's Song",
+  "Song of Time",
+  "Song of Storms",
+  "Minuet of Forest",
+  "Bolero of Fire",
+  "Serenade of Water",
+  "Nocturne of Shadow",
+  "Requiem of Spirit",
+  "Prelude of Light",
+  "Stone of Agony",
+  "Gerudo's Card",
+  "Gold Skulltula Tokens",
+]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 104 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inventory_more_upgrades"
+type = "choice"
+label = "More Upgrades"
+help = "An item of the inventory's More Upgrades: the Deku Stick and Deku Nut bags. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
+options = [
+  "Deku Stick Bag",
+  "Big Deku Stick Bag",
+  "Biggest Deku Stick Bag",
+  "Deku Nut Bag",
+  "Big Deku Nut Bag",
+  "Biggest Deku Nut Bag",
+]
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 105 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inventory_amount"
+type = "slider"
+label = "Amount"
+help = "How many Link has of the inventory item chosen last. For an item he has or not: 0 takes it away, 1 or more gives it."
+min = 0
+max = 999
+step = 1
+default = 0
+place = { tab = "debug", after = "debug_tools", order = 106 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"

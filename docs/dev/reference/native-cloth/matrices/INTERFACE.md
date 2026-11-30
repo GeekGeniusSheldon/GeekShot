@@ -39,7 +39,7 @@ returns the status bits of SPEC.md 4. The hook calls it only when `N >= 1` (for 
 `(fpsr_in | R) == (fpsr_in | raised)`: bits already set at the call, and IXC (always set at a call), may be omitted.
 
 **It never declines.** Every call that reaches the kernel is done, whatever the values (NaNs, infinities, subnormals,
-huge or tiny numbers, garbage in lane 3). The hook (Longshot's `game/oot_cloth.c`, and the check's own shim) declines
+huge or tiny numbers, garbage in lane 3). The hook (Longshot's `game/crates/cloth/src`, and the check's own shim) declines
 before calling the kernel when:
 - the float mode is other than round to nearest with no special mode but flush-to-zero, or the inexact flag IXC is
   not yet set (the lifted routine runs);

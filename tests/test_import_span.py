@@ -48,7 +48,7 @@ void check(uint64_t lo, uint64_t hi, uint64_t want_lo, uint64_t want_hi, int lin
 }
 #define SPAN(lo, hi, wlo, whi) check(lo, hi, wlo, whi, __LINE__)
 int main() {
-    const uint64_t K = 0x1021000000;   // (OoT's 16 MB pool at 0x1021745000, across 0x1022000000)
+    const uint64_t K = 0x1021000000;   // (the game's 16 MB pool at 0x1021745000, across 0x1022000000)
     pools({{K + 0x745000, K + 0x745000 + C}, {K - C, K - 4 * MB}});
     SPAN(K, K + C, K, K + 2 * C);                  // (the first chunk: the pool's other chunk with it)
     SPAN(K + C, K + 2 * C, K, K + 2 * C);          // (the second: the first with it)

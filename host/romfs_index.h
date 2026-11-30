@@ -52,9 +52,15 @@ int hos_romfs_index_list(const HosRomfsIndex *ix, const char *rel, void (*fn)(vo
    its spelling in the index into out; 0 none */
 int hos_romfs_index_case(const HosRomfsIndex *ix, const char *rel, char *out, size_t cap);
 
+/* (Windows) the .nup's handle the sandbox's outer process passed (LONGSHOT_NUP_HANDLE) when the index reads through it,
+   else 0: host/hos_relaunch.c passes it on to a restart of the confined game */
+extern uint64_t hos_romfs_nup_passed;
 /* the .nup's path (UTF-8), the files */
 const char *hos_romfs_index_nup(const HosRomfsIndex *ix);
 uint32_t hos_romfs_index_count(const HosRomfsIndex *ix);
+/* (host/sandbox_linux.c, sandbox_windows.c: before the index is opened) the .nup's path the index at index_path names, read
+   from its header alone (nothing checked but the header's own form): 1 with it in out (UTF-8), 0 none */
+int hos_romfs_index_nup_of(const char *index_path, char *out, size_t cap);
 
 /* ---- the files of the OS, opened read-only and read at an offset (romfs.c reads a romfs folder with them too) */
 #ifdef _WIN32

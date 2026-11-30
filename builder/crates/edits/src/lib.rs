@@ -1,17 +1,16 @@
 //! What Longshot changes in the game's functions, as edits of the mid IR: every hook site of the tables
-//! (docs/dev/reference/hooks.md), the supported build's own patches ([`patches`]), and the host's entry hooks of the
-//! SDK's functions ([`entry_hooks`]). Nothing here is C text, and nothing matches lifted text: each change is data,
+//! (docs/dev/reference/hooks.md) and the host's entry hooks of the SDK's functions ([`entry_hooks`]). Nothing here is C text, and nothing matches lifted text: each change is data,
 //! [`code::Stmt`]s at a place of a function, and the function builder (the `lift` crate) writes them into the
 //! function's IR as it builds it, where it knows each guest instruction's place.
 //!
 //! [`plan_edits`] gathers them per function ([`FunctionEdits`]): the code at the entry, before and after instructions,
 //! in place of one, at a conditional branch, the labels a `jump` site adds, and a [`Wrap`] when the function runs under
-//! a wrapper of its name (a `return` site's, the gameplay HUD's). A site whose instruction is lifted in several
+//! a wrapper of its name (a `return` site's, or a `wrap` site's host function, as the gameplay HUD's). A site whose instruction is lifted in several
 //! functions (code they share) is in each.
 
 pub mod code;
 pub mod entry_hooks;
-pub mod patches;
+mod rules;
 pub mod site;
 
 pub use code::{Arg, Cond, Emit, Expr, Stmt, Target, Wrap, emit, emit_cond};
@@ -24,16 +23,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Why the edits cannot be planned: the lift stops, naming it.
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
-    /// A patch whose place is not found exactly once.
-    #[error("patch {what:?} in f_{function:08x}: {why}")]
-    Patch {
-        /// What it does.
-        what: &'static str,
-        /// Its function.
-        function: u64,
-        /// What is wrong.
-        why: String,
-    },
     /// Two edits that cannot both hold at one place.
     #[error("f_{function:08x}: {why}")]
     Clash {
@@ -51,11 +40,11 @@ pub enum EditError {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FunctionEdits {
     /// Code at the entry, once per call, before anything of the function's own (a branch back to the entry does not
-    /// run it): in order, the patches', the entry hook's, the sites'.
+    /// run it): in order, the entry hook's, then the sites'.
     pub entry: Vec<Stmt>,
-    /// Code before an instruction, on every way into it (a patch's, then the sites' in the table's order).
+    /// Code before an instruction, on every way into it (the sites', in the table's order).
     pub before: BTreeMap<u64, Vec<Stmt>>,
-    /// Code after a plain instruction (a patch's, then the sites').
+    /// Code after a plain instruction (the sites', in the table's order).
     pub after: BTreeMap<u64, Vec<Stmt>>,
     /// Code in place of an instruction, [`Stmt::Insn`] where it keeps it.
     pub replace: BTreeMap<u64, Vec<Stmt>>,
@@ -67,7 +56,7 @@ pub struct FunctionEdits {
     pub labels: BTreeSet<u64>,
     /// The wrapper it runs under, if any.
     pub wrap: Option<Wrap>,
-    /// What changes it, a line each (site and patch names), for the lift's report.
+    /// What changes it, a line each (site and entry hook names), for the lift's report.
     pub why: Vec<String>,
 }
 
@@ -133,7 +122,7 @@ pub struct Inputs<'a> {
     pub entry_hooks: &'a [entry_hooks::EntryHook],
 }
 
-/// What [`plan_edits`] found: the edits, and its notes (entry hooks left out, patches not for this build).
+/// What [`plan_edits`] found: the edits, and its notes (entry hooks left out).
 pub struct Planned {
     /// The edits, by function.
     pub edits: Edits,
@@ -141,55 +130,12 @@ pub struct Planned {
     pub notes: Vec<String>,
 }
 
-/// Every function's edits, from the placed sites, the patches (for the build they are written for) and the entry
-/// hooks. Two edits that cannot both hold, or a patch not found exactly once in the build it is for, stop it.
+/// Every function's edits, from the entry hooks and the placed sites. Two edits that cannot both hold stop it.
 pub fn plan_edits(inputs: &Inputs<'_>) -> Result<Planned, EditError> {
     let Inputs { image, plan, placement, entry_hooks: hooks } = *inputs;
     let mut edits = Edits::new();
     let mut notes = Vec::new();
-    let callee = |t: u64| plan.callee(t);
     let word = |pc: u64| image.insn(pc);
-
-    // the patches first: their code goes ahead of the sites' at one place
-    let build = image.module("main").map(|m| m.build_id.to_ascii_lowercase()).unwrap_or_default();
-    if build.starts_with(patches::BUILD) {
-        for p in patches::patches() {
-            let f = plan.functions.get(&p.function).ok_or_else(|| EditError::Patch {
-                what: p.what,
-                function: p.function,
-                why: "the lift has no such function".into(),
-            })?;
-            let pc = patches::locate(&p, f, &word, &callee)?;
-            let holders = plan.holders(pc);
-            if p.find.is_some() && holders != [p.function] {
-                return Err(EditError::Patch {
-                    what: p.what,
-                    function: p.function,
-                    why: format!(
-                        "{pc:#x} is lifted in {} functions: the patch is written for its own alone",
-                        holders.len()
-                    ),
-                });
-            }
-            let e = edits.entry(p.function).or_default();
-            e.why.push(format!("patch: {}", p.what));
-            match p.place {
-                patches::Place::Entry => e.entry.extend(p.code),
-                patches::Place::Before => e.before.entry(pc).or_default().extend(p.code),
-                patches::Place::After => e.after.entry(pc).or_default().extend(p.code),
-            }
-        }
-        for (entry, wrap) in patches::wrappers() {
-            if !plan.functions.contains_key(&entry) {
-                return Err(EditError::Clash { function: entry, why: "the lift has no such function to wrap".into() });
-            }
-            let e = edits.entry(entry).or_default();
-            e.why.push("patch: the gameplay HUD's wrapper".into());
-            e.wrap = Some(wrap);
-        }
-    } else {
-        notes.push(format!("patches: none for build {build} (they are for {})", patches::BUILD));
-    }
 
     let (found, left) = entry_hooks::place(hooks, image, plan);
     notes.extend(left.into_iter().map(|n| format!("entry hooks: left out: {n}")));
@@ -217,6 +163,12 @@ pub fn plan_edits(inputs: &Inputs<'_>) -> Result<Planned, EditError> {
                     Some(Wrap::Return(after)) => after.extend(c),
                     Some(Wrap::Host { .. }) => return Err(clash("a return site on a function the host wraps".into())),
                 },
+                SiteCode::Wrap(host) => {
+                    if e.wrap.is_some() {
+                        return Err(clash("a wrap site on a function that already runs under a wrapper".into()));
+                    }
+                    e.wrap = Some(Wrap::Host { host });
+                }
                 SiteCode::After(pc, c) => e.after.entry(pc).or_default().extend(c),
                 SiteCode::Before(pc, c) => e.before.entry(pc).or_default().extend(c),
                 SiteCode::Replace(pc, c) => {

@@ -6,7 +6,7 @@ file and built against recording stand-ins for the driver's calls:
 - create_compute_pipelines -> build_unrolled: a wave64 layer arrives at the pipeline-creation callback with 64 lanes,
   the postpass is queued and arrives with its requested 32 lanes, and a pass with no subgroup-size requirement keeps
   a null pNext and preserves ALLOW_VARYING_SUBGROUP_SIZE_BIT;
-- two-tier headroom: compact folded shaders (<= kCompactUnrollWords) request kCompactHeadroom (1 GiB), while larger
+- two-tier headroom: compact folded shaders (<= kCompactUnrollWords) request kCompactHeadroom (256 MiB), while larger
   shaders still require kBuildHeadroom (8 GiB);
 - worker dispatch isolation: build_unrolled calls worker_fn.* exclusively (never real_csm/real_dsm/real_dp);
 - handle reuse cancellation: a stale job whose pipeline was destroyed (even after the driver reuses the same handle
@@ -43,6 +43,7 @@ DRIVER = r'''#define VK_NO_PROTOTYPES
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "fsr4_tune.h"
 #include "spirv_unroll.h"
 #include "spirv_unroll_legacy.h"
 
@@ -50,6 +51,7 @@ static int fails;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); fails++; } } while (0)
 static struct {
     VkDevice device = VK_NULL_HANDLE;
+    uint32_t subgroup_max = 64;
     struct { VkBool32 pipelineCreationCacheControl = VK_TRUE; } vk13;
 } dev;
 static void logf(const char*, ...) {}
@@ -59,13 +61,32 @@ static void VKAPI_CALL vkDestroyPipelineLayout(VkDevice, VkPipelineLayout, const
 static void VKAPI_CALL vkDestroyDescriptorSetLayout(VkDevice, VkDescriptorSetLayout, const VkAllocationCallbacks*) {}
 
 static const uint32_t kPostpassSpv[] = { /* POSTPASS_SPV */ };
+static const uint32_t kPass1Spv[] = { /* PASS1_SPV */ };
+static const uint32_t kPass2Spv[] = { /* PASS2_SPV */ };
+static const uint32_t kWrittenSpv[] = { /* WRITTEN_SPV */ };
+
+enum Fsr4Model { FSR4_MODEL_AUTO = 0, FSR4_MODEL_LITE = 1 };
+namespace fsr4_models {
+enum Model : int { MODEL_FP8 = 0, MODEL_INT8, MODEL_INT8_NAVI2, MODEL_LITE, MODEL_UNKNOWN };
+enum Selection : int { SELECT_AUTO = 0, SELECT_LITE = 1 };
+static Model mock_native = MODEL_UNKNOWN;
+static Selection last_selected = SELECT_AUTO;
+static Model native_model() { return mock_native; }
+static void set_model(Selection s) { last_selected = s; }
+}  // namespace fsr4_models
+static std::atomic<bool> g_standin{false};
 
 namespace tune {
 bool expanded_unroll = true;
 bool compact_builds = true;
+bool arrays_to_buffer_on = true;
+bool postpass_wave64 = false;
+static bool mock_tune_on = true;
+std::atomic<bool> lite_context{false};
 static const VkPipeline kOwn = handle<VkPipeline>(0x77);   // (AMD's own, as make_plain makes it)
 static int plains_made;
 std::mutex mu;
+constexpr uint64_t kTail = 64 << 10;
 /* WORKER_DISPATCH */
 /* BIG */
 /* SET_LAYOUT_INFO */
@@ -75,6 +96,8 @@ std::mutex mu;
 /* PLAIN */
 /* TAILPIPE */
 std::unordered_map<uint64_t, Big> bigs;
+std::unordered_map<VkBuffer, uint64_t> big_of;
+uint64_t cur = 0, next_gen = 1;
 std::unordered_set<uint64_t> told;
 std::unordered_map<VkDescriptorSetLayout, SetLayoutInfo> set_layouts;
 std::unordered_map<VkPipelineLayout, LayoutInfo> layouts;
@@ -92,6 +115,10 @@ std::atomic<int> better_count{0};
 std::atomic<bool> closing{false};
 std::atomic<bool> suppressed{false};
 /* CONSTS */
+static bool on() { return mock_tune_on; }
+static void suppress(bool v) { suppressed.store(v, std::memory_order_relaxed); }
+static void set_lite(bool v) { lite_context.store(v, std::memory_order_relaxed); }
+/* BEGIN_CONTEXT */
 
 static VkPipeline make_plain(const Plain&) { return plains_made++, kOwn; }
 
@@ -101,7 +128,10 @@ static int updates, barriers, dispatches;
 static VkPipeline last_bound;
 static int worker_csm_calls, worker_dsm_calls, worker_dp_calls;
 static int real_csm_calls, real_dsm_calls, real_dp_calls;
-static uint64_t next_pipe_id = 0x1000, next_own_pipe_id = 0x2000;
+static uint64_t next_pipe_id = 0x1000, next_own_pipe_id = 0x2000, next_buf_id = 0x3000;
+static uint64_t mock_avail = 16ull << 30;
+static VkDeviceSize last_cb_size = 0;
+static VkBufferUsageFlags last_cb_usage = 0;
 static std::vector<uint64_t> headroom_wants;
 
 struct RecordedPipe {
@@ -179,6 +209,17 @@ static void VKAPI_CALL rec_barrier(VkCommandBuffer, VkPipelineStageFlags, VkPipe
                                    const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*, uint32_t,
                                    const VkImageMemoryBarrier*) { barriers++; }
 
+static VkResult VKAPI_CALL rec_cb(VkDevice, const VkBufferCreateInfo* ci, const VkAllocationCallbacks*, VkBuffer* b) {
+    std::lock_guard lk(rec_mu);
+    last_cb_size = ci->size;
+    last_cb_usage = ci->usage;
+    *b = handle<VkBuffer>(next_buf_id++);
+    return VK_SUCCESS;
+}
+static void VKAPI_CALL rec_db(VkDevice, VkBuffer, const VkAllocationCallbacks*) {}
+
+PFN_vkCreateBuffer real_cb = rec_cb;
+PFN_vkDestroyBuffer real_db = rec_db;
 PFN_vkCreateShaderModule real_csm = rec_csm_real;
 PFN_vkDestroyShaderModule real_dsm = rec_dsm_real;
 PFN_vkCreateComputePipelines real_ccp = rec_ccp;
@@ -209,10 +250,12 @@ static VkResult own_cache_compute_pipeline(VkPipelineCache, const VkComputePipel
 static bool build_headroom(uint64_t* avail, uint64_t want = kBuildHeadroom) {
     std::lock_guard lk(rec_mu);
     headroom_wants.push_back(want);
-    *avail = 16ull << 30;
+    *avail = mock_avail;
     return *avail >= want;
 }
 
+/* BUFFER_HOOKS */
+/* MODULE_HOOKS */
 /* LAYOUT_HELPERS */
 /* UNROLLED_LANES */
 /* BUILD_UNROLLED */
@@ -221,6 +264,23 @@ static bool build_headroom(uint64_t* avail, uint64_t want = kBuildHeadroom) {
 /* HOOKS */
 }  // namespace tune
 using namespace tune;
+
+struct MockContext {
+    Fsr4Model effective = FSR4_MODEL_AUTO;
+    bool tuned = false;
+};
+static MockContext eval_make_context_tune(bool tune_enabled, bool standin_flag, Fsr4Model effective, fsr4_models::Model native) {
+    mock_tune_on = tune_enabled;
+    g_standin.store(standin_flag, std::memory_order_relaxed);
+    fsr4_models::mock_native = native;
+    fsr4_models::last_selected = fsr4_models::SELECT_AUTO;
+    suppressed.store(false, std::memory_order_relaxed);
+    lite_context.store(false, std::memory_order_relaxed);
+    MockContext ctx;
+    MockContext* c = &ctx;
+/* MAKE_CONTEXT_TUNE */
+    return ctx;
+}
 
 // (one library pipeline that reads the tail of generation 1, its Big as `bound_state` says, and its unrolled one)
 static const VkPipeline kLib = handle<VkPipeline>(0x10), kUnrolled = handle<VkPipeline>(0x11);
@@ -351,10 +411,10 @@ int main() {
     // 5. worker dispatch isolation (L14) & two-tier headroom (L11)
     CHECK(worker_csm_calls == 3 && worker_dsm_calls == 3);
     CHECK(real_csm_calls == 0 && real_dsm_calls == 0 && real_dp_calls == 0);
-    CHECK(kBuildHeadroom == (8ull << 30) && kCompactHeadroom == (1ull << 30) && kCompactUnrollWords == 60000);
+    CHECK(kBuildHeadroom == (8ull << 30) && kCompactHeadroom == (256ull << 20) && kCompactUnrollWords == 60000);
     CHECK(headroom_wants.size() == 3);
     for (uint64_t w : headroom_wants) CHECK(w == kCompactHeadroom);
-    // (1 GiB only for a compact build by the expanded unroller on the compiler that was measured)
+    // (256 MiB only for a compact build by the expanded unroller on the compilers that were measured)
     CHECK(build_want(true, kCompactUnrollWords) == kCompactHeadroom);
     CHECK(build_want(true, kCompactUnrollWords + 1) == kBuildHeadroom);
     CHECK(build_want(false, kCompactUnrollWords) == kBuildHeadroom);
@@ -394,6 +454,174 @@ int main() {
         CHECK(pending_token.count(kReuse) == 0);
     }
 
+    // 7. direct-unroll path when fsr4_arrays_to_buffer == false (AMD LLPC INT8 Lite):
+    //    no Big tail growth/upload, selective wave64 (pass1/postpass 64, pass2 32), direct unroll via kind&4,
+    //    better[original] swap, and compact <= 60k-word headroom builds at 256 MiB available commit memory.
+    bigs.clear(), big_of.clear(), cur = 0, modules.clear(), tail_pipes.clear(), better.clear(), bound.clear(), pending_token.clear();
+    tail_count = 0, better_count = 0;
+    updates = barriers = dispatches = plains_made = 0, last_bound = VK_NULL_HANDLE;
+    sync_pipes.clear(), own_pipes.clear(), headroom_wants.clear();
+    arrays_to_buffer_on = false;
+    postpass_wave64 = true;
+    set_lite(true);
+    expanded_unroll = true;
+    compact_builds = true;
+    suppressed = false;
+    mock_avail = 256ull << 20;
+
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    bci.size = 128ull << 20;
+    VkBuffer buf_big = VK_NULL_HANDLE, buf_lite = VK_NULL_HANDLE;
+    CHECK(create_buffer(dev.device, &bci, nullptr, &buf_big) == VK_SUCCESS);
+    CHECK(last_cb_size == (128ull << 20) && (last_cb_usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0);
+    bci.size = 24ull << 20;
+    CHECK(create_buffer(dev.device, &bci, nullptr, &buf_lite) == VK_SUCCESS);
+    CHECK(last_cb_size == (24ull << 20) && (last_cb_usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0);
+    CHECK(bigs.empty() && big_of.empty());
+
+    auto make_mod = [&](const uint32_t* words, size_t byte_size) {
+        VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mci.codeSize = byte_size, mci.pCode = words;
+        VkShaderModule out = VK_NULL_HANDLE;
+        CHECK(create_shader_module(dev.device, &mci, nullptr, &out) == VK_SUCCESS);
+        return out;
+    };
+    const VkShaderModule dm_p1 = make_mod(kPass1Spv, sizeof kPass1Spv);
+    const VkShaderModule dm_p2 = make_mod(kPass2Spv, sizeof kPass2Spv);
+    const VkShaderModule dm_post = make_mod(kPostpassSpv, sizeof kPostpassSpv);
+    const VkShaderModule dm_written = make_mod(kWrittenSpv, sizeof kWrittenSpv);
+    CHECK(modules.count(dm_p1) == 1 && (modules[dm_p1].kind & 2) == 0 && (modules[dm_p1].kind & 1) != 0 && (modules[dm_p1].kind & 4) != 0);
+    CHECK(modules.count(dm_p2) == 1 && (modules[dm_p2].kind & 2) == 0 && (modules[dm_p2].kind & 1) == 0 && (modules[dm_p2].kind & 4) != 0);
+    CHECK(modules.count(dm_post) == 1 && (modules[dm_post].kind & 2) == 0 && (modules[dm_post].kind & 1) != 0 && (modules[dm_post].kind & 4) != 0);
+    CHECK(modules.count(dm_written) == 0 || (modules[dm_written].kind & (2 | 4)) == 0);
+
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo dsg[3]{};
+    VkComputePipelineCreateInfo dcis[3]{};
+    const VkShaderModule dmods[3] = {dm_p1, dm_p2, dm_post};
+    const char* dnames[3] = {"fsr4_model_test_pass1", "fsr4_model_test_pass2", "fsr4_model_test_postpass"};
+    for (int i = 0; i < 3; i++) {
+        dsg[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO;
+        dsg[i].requiredSubgroupSize = 32;
+        dcis[i].sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        dcis[i].stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        dcis[i].stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        dcis[i].stage.module = dmods[i];
+        dcis[i].stage.pName = dnames[i];
+        dcis[i].stage.pNext = &dsg[i];
+        dcis[i].layout = pl_lay;
+    }
+    VkPipeline dpipes[3]{};
+    CHECK(create_compute_pipelines(dev.device, VK_NULL_HANDLE, 3, dcis, nullptr, dpipes) == VK_SUCCESS);
+    wait_jobs();
+    CHECK(tail_pipes.empty() && tail_count.load() == 0);
+    CHECK(sync_pipes.size() == 3);
+    CHECK(sync_pipes[0].req_lanes == 64 && sync_pipes[1].req_lanes == 32 && sync_pipes[2].req_lanes == 64);
+    CHECK(own_pipes.size() == 3 && better_count.load() == 3);
+    const RecordedPipe* dp1 = find_own("fsr4_model_test_pass1");
+    const RecordedPipe* dp2 = find_own("fsr4_model_test_pass2");
+    const RecordedPipe* dpost = find_own("fsr4_model_test_postpass");
+    CHECK(dp1 && dp1->has_req && dp1->req_lanes == 64);
+    CHECK(dp2 && dp2->has_req && dp2->req_lanes == 32);
+    CHECK(dpost && dpost->has_req && dpost->req_lanes == 64);
+    CHECK(headroom_wants.size() == 3);
+    for (uint64_t w : headroom_wants) CHECK(w == (256ull << 20));
+    // Swapping better[original] cleanly on bind with zero tail upload on dispatch
+    for (int i = 0; i < 3; i++) {
+        CHECK(better.count(dpipes[i]) == 1);
+        cmd_bind_pipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, dpipes[i]);
+        CHECK(last_bound == better[dpipes[i]]);
+        cmd_dispatch(cb, 1, 1, 1);
+    }
+    CHECK(updates == 0 && barriers == 0 && plains_made == 0 && dispatches == 3);
+
+    // Below 256 MiB available commit memory, compact build is skipped safely
+    mock_avail = (256ull << 20) - 1;
+    own_pipes.clear();
+    VkPipeline low_mem_pipe = VK_NULL_HANDLE;
+    CHECK(create_compute_pipelines(dev.device, VK_NULL_HANDLE, 1, &dcis[1], nullptr, &low_mem_pipe) == VK_SUCCESS);
+    wait_jobs();
+    CHECK(own_pipes.empty() && better.count(low_mem_pipe) == 0);
+    mock_avail = 16ull << 30;
+
+    // 8. make_context suppress lifting: AMD INT8 Lite (stand-in, forced, native) is tuned; non-AMD / RX_VK_FSR4_TUNE=0 untouched
+    {
+        const MockContext standin_amd = eval_make_context_tune(true, true, FSR4_MODEL_AUTO, fsr4_models::MODEL_UNKNOWN);
+        CHECK(!suppressed.load() && standin_amd.tuned && fsr4_models::last_selected == fsr4_models::SELECT_LITE);
+
+        const MockContext forced_amd = eval_make_context_tune(true, false, FSR4_MODEL_LITE, fsr4_models::MODEL_INT8);
+        CHECK(!suppressed.load() && forced_amd.tuned && fsr4_models::last_selected == fsr4_models::SELECT_LITE);
+
+        const MockContext native_lite = eval_make_context_tune(true, false, FSR4_MODEL_AUTO, fsr4_models::MODEL_LITE);
+        CHECK(!suppressed.load() && native_lite.tuned && fsr4_models::last_selected == fsr4_models::SELECT_AUTO);
+
+        const MockContext non_amd_or_off = eval_make_context_tune(false, true, FSR4_MODEL_AUTO, fsr4_models::MODEL_UNKNOWN);
+        CHECK(suppressed.load() && !non_amd_or_off.tuned);
+
+        const MockContext auto_off = eval_make_context_tune(false, false, FSR4_MODEL_AUTO, fsr4_models::MODEL_INT8);
+        CHECK(suppressed.load() && !auto_off.tuned);
+    }
+
+    // 9. Auto -> Lite model switch on RDNA 1/2 (arrays_to_buffer_on=true): begin_context() clears cur so Lite's smaller
+    //    (<= 64 MiB) buffer never binds Lite's shaders against the prior live Auto context's > 64 MiB Big tail.
+    {
+        bigs.clear(), big_of.clear(), cur = 0, next_gen = 1, modules.clear();
+        arrays_to_buffer_on = true;
+        postpass_wave64 = false;
+        suppressed = false;
+        set_lite(false);
+        VkBufferCreateInfo abci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        abci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        abci.size = 128ull << 20;
+        VkBuffer auto_big = VK_NULL_HANDLE;
+        CHECK(create_buffer(dev.device, &abci, nullptr, &auto_big) == VK_SUCCESS);
+        CHECK(cur == 1 && bigs.count(1) == 1 && bigs[1].tail.empty());
+        const size_t tail_before = bigs[1].tail.size();
+        // Switch Auto -> Lite before Context 1 is destroyed (as prepare() does before release()/temporal_later):
+        const MockContext lite_ctx = eval_make_context_tune(true, false, FSR4_MODEL_LITE, fsr4_models::MODEL_INT8);
+        CHECK(!suppressed.load() && lite_ctx.tuned && cur == 0 && bigs.count(1) == 1);
+        abci.size = 24ull << 20;
+        VkBuffer lite_buf = VK_NULL_HANDLE;
+        CHECK(create_buffer(dev.device, &abci, nullptr, &lite_buf) == VK_SUCCESS);
+        CHECK(cur == 0 && bigs.count(1) == 1);
+        const VkShaderModule lm_p2 = make_mod(kPass2Spv, sizeof kPass2Spv);
+        const VkShaderModule lm_post = make_mod(kPostpassSpv, sizeof kPostpassSpv);
+        CHECK(modules.count(lm_p2) == 1 && (modules[lm_p2].kind & 2) == 0 && (modules[lm_p2].kind & 4) != 0);
+        CHECK(modules.count(lm_post) == 1 && (modules[lm_post].kind & 2) == 0 && (modules[lm_post].kind & 4) != 0);
+        CHECK(bigs[1].tail.size() == tail_before);
+    }
+
+    // 10. Non-4.1.2 (expanded_unroll=false) with postpass_wave64=true: postpass gets Wave64 (kind=1|4) but must NOT be
+    //     sent to spirv_unroll_legacy (legacy unroller is for network layers only).
+    {
+        bigs.clear(), big_of.clear(), cur = 0, modules.clear(), tail_pipes.clear(), better.clear(), pending_token.clear();
+        tail_count = 0, better_count = 0;
+        own_pipes.clear(), sync_pipes.clear();
+        arrays_to_buffer_on = false;
+        postpass_wave64 = true;
+        set_lite(true);
+        expanded_unroll = false;
+        compact_builds = true;
+        suppressed = false;
+        const VkShaderModule np_post = make_mod(kPostpassSpv, sizeof kPostpassSpv);
+        CHECK(modules.count(np_post) == 1 && (modules[np_post].kind & 1) != 0 && (modules[np_post].kind & 4) != 0);
+        VkPipelineShaderStageRequiredSubgroupSizeCreateInfo nsg{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
+        nsg.requiredSubgroupSize = 32;
+        VkComputePipelineCreateInfo nci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        nci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        nci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        nci.stage.module = np_post;
+        nci.stage.pName = "fsr4_model_test_postpass";
+        nci.stage.pNext = &nsg;
+        nci.layout = pl_lay;
+        const int wc_before = worker_csm_calls;
+        VkPipeline np_pipe = VK_NULL_HANDLE;
+        CHECK(create_compute_pipelines(dev.device, VK_NULL_HANDLE, 1, &nci, nullptr, &np_pipe) == VK_SUCCESS);
+        wait_jobs();
+        CHECK(worker_csm_calls == wc_before && own_pipes.empty() && pending_token.count(np_pipe) == 0 && better.count(np_pipe) == 0);
+        CHECK(sync_pipes.size() == 1 && sync_pipes[0].req_lanes == 64);
+    }
+
     return fails ? 1 : 0;
 }
 '''
@@ -409,6 +637,35 @@ def block(source, marker):
     return source[start:end]
 
 
+def rename_spv_entry(raw_bytes, new_name):
+    words = list(struct.unpack("<%dI" % (len(raw_bytes) // 4), raw_bytes))
+    out = list(words[:5])
+    i = 5
+    while i < len(words):
+        n, op = words[i] >> 16, words[i] & 0xFFFF
+        ins = words[i:i + n]
+        if op == 15 and n > 3 and ins[1] == 5:   # OpEntryPoint GLCompute
+            # Keep execution model, entry id, and interface ids after the NUL-terminated name
+            name_end = 3
+            while name_end < n:
+                b = struct.pack("<I", ins[name_end])
+                name_end += 1
+                if b"\0" in b:
+                    break
+            enc = new_name.encode("utf-8") + b"\0"
+            while len(enc) % 4:
+                enc += b"\0"
+            name_words = list(struct.unpack("<%dI" % (len(enc) // 4), enc))
+            iface = ins[name_end:]
+            new_ins = [0, ins[1], ins[2]] + name_words + iface
+            new_ins[0] = (len(new_ins) << 16) | 15
+            out.extend(new_ins)
+        else:
+            out.extend(ins)
+        i += n
+    return ", ".join(str(w) for w in out)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default=os.environ.get("CXX") or "g++")
@@ -416,20 +673,37 @@ def main():
     a = p.parse_args()
     src = (ROOT / "gpu/vk/vk_fsr4.cpp").read_text(encoding="utf-8")
     tune = block(src, "namespace tune {")
+    make_ctx = block(src, "std::shared_ptr<Context> make_context(")
+    mc_start = make_ctx.index("const bool standin =")
+    mc_end = make_ctx.index(";", make_ctx.index("c->tuned =")) + 1
+    make_ctx_tune = make_ctx[mc_start:mc_end]
     # (the per-command-buffer record of binds: the map, and the type of its entries where it has one of its own)
     bound = re.search(r"(?:struct Bind \{.*?\n\};\n)?std::unordered_map<VkCommandBuffer, \w+> bound;", tune, re.S)
     if not bound:
         raise SystemExit("FAIL: tune::bound not found in gpu/vk/vk_fsr4.cpp")
     bound = bound.group(0)
     consts = "\n".join(line for line in re.findall(r"^constexpr [^;]+;.*$", tune, re.M) if "kTail" not in line)
+    buffer_hooks = "\n".join(block(tune, sig) for sig in (
+        "void forget_locked(",
+        "VKAPI_ATTR VkResult VKAPI_CALL create_buffer(",
+        "VKAPI_ATTR void VKAPI_CALL destroy_buffer(",
+    ))
+    module_hooks = block(tune, "VKAPI_ATTR VkResult VKAPI_CALL create_shader_module(")
     layout_helpers = "\n".join(block(tune, sig) for sig in ("bool layout_copy_locked(", "bool make_layout("))
     hooks = "\n".join(block(tune, "VKAPI_ATTR void VKAPI_CALL " + name + "(") for name in ("cmd_bind_pipeline", "cmd_dispatch"))
     postpass_bytes = (ROOT / "tests/fsr4_tune/postpass.spv").read_bytes()
-    postpass_words = struct.unpack("<%dI" % (len(postpass_bytes) // 4), postpass_bytes)
-    postpass_init = ", ".join(str(w) for w in postpass_words)
+    layer_bytes = (ROOT / "tests/fsr4_tune/layer.spv").read_bytes()
+    written_bytes = (ROOT / "tests/fsr4_tune/written.spv").read_bytes()
+    postpass_init = ", ".join(str(w) for w in struct.unpack("<%dI" % (len(postpass_bytes) // 4), postpass_bytes))
+    pass1_init = rename_spv_entry(layer_bytes, "fsr4_model_test_pass1")
+    pass2_init = rename_spv_entry(layer_bytes, "fsr4_model_test_pass2")
+    written_init = ", ".join(str(w) for w in struct.unpack("<%dI" % (len(written_bytes) // 4), written_bytes))
 
     code = (DRIVER
             .replace("/* POSTPASS_SPV */", postpass_init)
+            .replace("/* PASS1_SPV */", pass1_init)
+            .replace("/* PASS2_SPV */", pass2_init)
+            .replace("/* WRITTEN_SPV */", written_init)
             .replace("/* WORKER_DISPATCH */", block(tune, "struct WorkerDispatch {") + " worker_fn;")
             .replace("/* BIG */", block(tune, "struct Big {") + ";")
             .replace("/* SET_LAYOUT_INFO */", block(tune, "struct SetLayoutInfo {") + ";")
@@ -442,12 +716,16 @@ def main():
             .replace("/* JOBS */", block(tune, "struct Jobs {") + ";")
             .replace("/* JOBS_FN */", block(tune, "Jobs& jobs()"))
             .replace("/* CONSTS */", consts)
+            .replace("/* BEGIN_CONTEXT */", block(tune, "void begin_context("))
+            .replace("/* BUFFER_HOOKS */", buffer_hooks)
+            .replace("/* MODULE_HOOKS */", module_hooks)
             .replace("/* LAYOUT_HELPERS */", layout_helpers)
             .replace("/* UNROLLED_LANES */", block(tune, "uint32_t unrolled_lanes("))
             .replace("/* BUILD_UNROLLED */", block(tune, "uint64_t build_want(") + "\n" + block(tune, "void build_unrolled("))
             .replace("/* CREATE_PIPES */", block(tune, "VKAPI_ATTR VkResult VKAPI_CALL create_compute_pipelines("))
             .replace("/* DESTROY_PIPE */", block(tune, "VKAPI_ATTR void VKAPI_CALL destroy_pipeline("))
-            .replace("/* HOOKS */", hooks))
+            .replace("/* HOOKS */", hooks)
+            .replace("/* MAKE_CONTEXT_TUNE */", make_ctx_tune))
     with tempfile.TemporaryDirectory(prefix="fsr4-bind-") as tmp:
         cpp, exe = Path(tmp) / "bind.cpp", Path(tmp) / "bind.exe"
         cpp.write_text(code, encoding="utf-8")

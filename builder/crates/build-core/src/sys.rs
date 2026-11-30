@@ -57,19 +57,11 @@ pub(crate) fn adopt(child: &std::process::Child) {
 
 /// Windows: the builder put in its own job at its start (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so every process it
 /// starts is in the job from its creation, with every process that one starts: whatever ends the builder ends them.
-/// The job lets a child break away when it asks ([`detached`]: the game the player keeps). Whether the builder is in
+/// No child breaks away: the game ends with the builder too. Whether the builder is in
 /// it (false: Windows refused, a builder in a job that takes none inside it, before Windows 8; each child is then put
 /// in once started, [`adopt`]). Nothing to do elsewhere (false).
 pub fn join_job() -> bool {
     imp::join_job()
-}
-
-/// A command for a program the player keeps (the game), started outside the builder's job on Windows
-/// (`CREATE_BREAKAWAY_FROM_JOB`), so it outlives the builder: its status once ended. Where Windows refuses the break
-/// away (a job around the builder's that allows none: a launcher's, Steam's), it is started in the job as it is.
-/// Elsewhere, [`std::process::Command::status`].
-pub fn detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-    imp::detached(cmd)
 }
 
 /// A key of the registry's HKEY_LOCAL_MACHINE (`path`, its parts split by `\\`): its values, each a name and its text
@@ -99,11 +91,13 @@ pub fn hidden_console() {
     imp::hidden_console();
 }
 
-/// The game a player plays, started with `cmd` and waited for: its status. Windows: out of the builder's job
-/// ([`detached`]). Linux: SIGTERM and SIGINT sent to the builder by another program (a launcher stopping it, `kill`)
-/// are passed on to the game while it runs (a terminal's Ctrl+C reaches the game itself, in the same process group,
-/// and is not sent twice); the builder lives on until the game ends. Elsewhere, [`std::process::Command::status`].
+/// The game a player plays, started with `cmd` and waited for: its status. It ends with the builder, which is the game:
+/// Windows, in the builder's kill-on-close job; Linux, `PR_SET_PDEATHSIG` (from the thread that starts it, which waits
+/// for it). Linux: SIGTERM and SIGINT sent to the builder by another program (a launcher stopping it, `kill`) are
+/// passed on to the game while it runs (a terminal's Ctrl+C reaches the game itself, in the same process group, and is
+/// not sent twice). Elsewhere, [`std::process::Command::status`].
 pub fn run_game(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
+    crate::driver_caches::apply(cmd);
     imp::run_game(cmd, &mut |_| {})
 }
 
@@ -113,6 +107,7 @@ pub fn run_game_with(
     cmd: &mut std::process::Command,
     started: &mut dyn FnMut(u32),
 ) -> std::io::Result<std::process::ExitStatus> {
+    crate::driver_caches::apply(cmd);
     imp::run_game(cmd, started)
 }
 
@@ -152,7 +147,42 @@ mod imp {
                 }
             }
         }
-        let mut child = cmd.spawn()?;
+        // (the game dies with the builder: PR_SET_PDEATHSIG, child.rs's tie; the builder is the game)
+        tie(cmd);
+        // (the game confined by the builder: crate::sandbox_linux, the private folders below Landlock ABI 9; a start
+        // that fails with it is tried once more without, its files then open and the game's seccomp alone)
+        let mut sandbox = crate::sandbox_linux::confine(cmd);
+        for note in sandbox.iter().flat_map(|s| s.notes.iter()) {
+            tracing::info!("{note}");
+        }
+        // (HOS_SANDBOX=strict: never started unconfined, by the builder no more than by the game)
+        let strict = !crate::sandbox_linux::may_start_unconfined(cmd);
+        if strict && sandbox.is_none() {
+            return Err(std::io::Error::other(
+                "sandbox: HOS_SANDBOX=strict and the builder could not confine the game: it does not start",
+            ));
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => match sandbox.take() {
+                Some(_) if strict => {
+                    return Err(std::io::Error::other(format!(
+                        "sandbox: HOS_SANDBOX=strict and the game did not start confined ({e}): it does not start"
+                    )));
+                }
+                Some(s) => {
+                    tracing::warn!(
+                        "sandbox: the game did not start confined by the builder ({e}): its files stay open (seccomp alone)"
+                    );
+                    s.withdraw(cmd);
+                    cmd.spawn()?
+                }
+                None => return Err(e),
+            },
+        };
+        if let Some(s) = &mut sandbox {
+            s.started();
+        }
         GAME.store(child.id() as i32, Ordering::SeqCst);
         started(child.id());
         let sigs = [libc::SIGTERM, libc::SIGINT];
@@ -174,6 +204,7 @@ mod imp {
             unsafe { libc::sigaction(sig, &old[k], std::ptr::null_mut()) };
         }
         GAME.store(0, Ordering::SeqCst);
+        drop(sandbox); // (the sandbox ended, its filter's folder removed)
         status
     }
 
@@ -285,10 +316,6 @@ mod imp {
 
     pub(super) fn join_job() -> bool {
         false
-    }
-
-    pub(super) fn detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-        cmd.status()
     }
 }
 
@@ -521,12 +548,14 @@ mod imp {
         cmd: &mut std::process::Command,
         started: &mut dyn FnMut(u32),
     ) -> std::io::Result<std::process::ExitStatus> {
-        use std::os::windows::process::CommandExt;
-        // (as detached: out of the builder's job where the job allows it)
-        let mut child = match cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn() {
-            Err(e) if e.raw_os_error() == Some(5) => cmd.creation_flags(0).spawn()?,
-            done => done?,
-        };
+        // (in the builder's kill-on-close job, nested in any job around the builder's (a launcher's, Steam's): the
+        // game ends with the builder, which is the game. Confined: the builder starts it in its AppContainer, its
+        // broker beside it, crate::sandbox_windows)
+        if let Some(status) = crate::sandbox_windows::run(cmd, started, &adopt_handle) {
+            return status;
+        }
+        let mut child = cmd.spawn()?;
+        adopt(&child);
         started(child.id());
         child.wait()
     }
@@ -644,12 +673,12 @@ mod imp {
     }
 
     /// The builder's job: made at its start ([`join_job`]) or its first child, its handle never closed (the process's
-    /// end closes it, and with it ends every process in it). A child may leave it when it asks (the game).
+    /// end closes it, and with it ends every process in it, the game among them).
     /// `None` when Windows refused one.
     fn job() -> Option<windows_sys::Win32::Foundation::HANDLE> {
         use windows_sys::Win32::System::JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
         };
         // (kept as a number: a HANDLE is a pointer, which a static can't hold)
         static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
@@ -661,8 +690,7 @@ mod imp {
             }
             // SAFETY: a zeroed limit structure is a valid one (no limits); its size is the one given.
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            limits.BasicLimitInformation.LimitFlags =
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             // SAFETY: `limits` lives across the call; the job is the one just made.
             let set = unsafe {
                 SetInformationJobObject(
@@ -691,29 +719,24 @@ mod imp {
         joined
     }
 
-    /// CREATE_BREAKAWAY_FROM_JOB: a process started outside its parent's job (the job allows it).
-    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-
-    pub(super) fn detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-        use std::os::windows::process::CommandExt;
-        // (ERROR_ACCESS_DENIED: a job around the builder's allows no break away; the game then starts in the job, and
-        // the builder waits on it as before)
-        match cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB).status() {
-            Err(e) if e.raw_os_error() == Some(5) => cmd.creation_flags(0).status(),
-            done => done,
-        }
-    }
-
     pub(super) fn adopt(child: &std::process::Child) {
         use std::os::windows::io::AsRawHandle;
+        adopt_handle(child.as_raw_handle());
+    }
+
+    /// A process of the builder's start put in its job ([`adopt`]'s, by handle).
+    fn adopt_handle(process: std::os::windows::io::RawHandle) {
         if IN_JOB.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         let Some(job) = job() else { return };
-        // SAFETY: the job is the builder's own, open for the process; the child's handle is open while `child` lives.
+        // SAFETY: the job is the builder's own, open for the process; the process's handle is open across the call.
         // (refused, the child is not tied: a builder already in a job that takes none inside it, before Windows 8)
         unsafe {
-            windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(job, child.as_raw_handle());
+            windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
+                job,
+                process as windows_sys::Win32::Foundation::HANDLE,
+            );
         }
     }
 }

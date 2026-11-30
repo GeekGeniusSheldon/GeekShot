@@ -3,7 +3,7 @@ reached stops a startup retry pass, so a backlog does not get posted all at once
 1265), and the exit send never queues behind an earlier curl: while a send is in flight the last summary stays in
 perf_pending for the next start instead of holding the game's close for a second wait.
 
-The test cuts send_summary() and send_pending() out of the real source and compiles them with a stand-in curl, so it
+The test cuts send_summary() and send_pending() out of the real source and compiles them with a stand-in builder (builder_perf_send), so it
 reads what this branch would send, not a copy of the fix.
 
 python -I -B tests/test_perf_send.py [--cxx g++]
@@ -38,6 +38,7 @@ def fixture():
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -60,10 +61,14 @@ static std::atomic<bool> shutting_down{false};
 constexpr int kMaxPending = 48, kDrainPerSummary = 12;
 static int post_status = 429, posts = 0;
 static void logf(const char*, ...) {}
+static bool organized_game() { return false; }
 
-namespace mkwvk { namespace perf_curl {
-int post(const fsys::path&, const fsys::path&, const fsys::path&, const std::string&) { posts++; return post_status; }
-}}
+/* the host's table as far as send_summary reads it (vk_api.h MkwVkHost, version 51's builder_perf_send): the builder
+   posts every summary; the game starts no curl of its own */
+struct StubHost { std::uint32_t version; int (*builder_perf_send)(const char* path); };
+static int stub_send(const char*) { posts++; return post_status; }
+static const StubHost served{80, stub_send};
+namespace mkwvk { static const StubHost* host = &served; }
 
 ''' + "namespace mkwvk {\n" + cut + "\n}\nusing mkwvk::send_summary;\nusing mkwvk::send_pending;\nusing mkwvk::write_summary;\n" + r'''
 
@@ -85,6 +90,16 @@ int main(int argc, char** argv) {
     logf("perf send fixture");   /* also keeps the stand-in used before the fix adds its own log line */
     folder = argv[1];
     for (const char* n : {"100.json", "200.json", "300.json"}) queue(n);
+    /* no builder serves the game: nothing is posted (no curl of its own), every summary waits */
+    mkwvk::host = nullptr;
+    post_status = 200, posts = 0;
+    send_pending();
+    if (posts != 0 || left() != 3) {
+        std::fprintf(stderr, "FAIL: no builder: %d POSTs, %d summaries left (want 0, 3)\n", posts, left());
+        return 1;
+    }
+    mkwvk::host = &served;
+
     post_status = 429, posts = 0;
     send_pending();
     if (posts != 1 || left() != 3) {

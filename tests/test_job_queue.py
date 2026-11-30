@@ -6,7 +6,7 @@ environment a job gets.
 - A timed run that uses no GPU lets shared game runs go beside it; timed runs of one group go one at a time.
 - Priorities and aging (another version's tickets may carry one): a low ticket that waited an hour is at normal's level,
   never above high.
-- A job's environment never gains an OOT_, RX_ or A64_ variable (switches a build reads: a variable naming the job would
+- A job's environment never gains an GAME_, RX_ or A64_ variable (switches a build reads: a variable naming the job would
   give every build its own keys, so no build took another's).
 - The RAM file system check takes the longest mount holding a path.
 - The queue's tickets are where every version of it looks (scripts/job_queue.py before dev.py): in
@@ -21,7 +21,7 @@ environment a job gets.
 - Linux: a cancelled job's processes end too, its command's and those that left its tree (a game whose supervisor a
   SIGTERM ended, one in a session of its own), never another job's; a command that ends by itself leaves what it started
   running.
-- Windows protects a player as Linux does: a longshot.exe with no LONGSHOT_JOB is someone playing (a timed job waits,
+- Windows protects a player as Linux does: a longshot-game.exe with no LONGSHOT_JOB is someone playing (a timed job waits,
   status names it), one under a job or preparing shaders is not, one whose memory can't be read counts as nobody's;
   a build outside the queue is a longshot-builder (LONGSHOT_QUEUE_HEAVY: a release's longshot-builder-<v>-<p> too), any
   case, or the cargo `dev.py packs run` marks with LONGSHOT_HEAVY, that is not a job's. Checked on a made-up
@@ -58,6 +58,16 @@ SLOTS = {"shared": 3, "build": 2, "light": 4}
 def T(pid, name, mode, state="waiting", t=0, prio="normal", **k):
     gpu, cpu = q.MODES[mode]
     return dict(pid=pid, name=name, mode=mode, gpu=gpu, cpu=cpu, state=state, t=t, prio=prio, **k)
+
+
+class ScopeUnit(unittest.TestCase):
+    def test_two_jobs_of_one_name_in_one_process_get_scopes_of_their_own(self):
+        # (dev.py packs builder runs longshot-builder's compile twice in one process: the first job's scope lived on
+        # (an sccache server it started stays in it), and the second's systemd-run failed: "Unit ... was already
+        # loaded", the build with it)
+        a, b = T(4242, "longshot-builder", "build", t=100.0), T(4242, "longshot-builder", "build", t=160.5)
+        self.assertNotEqual(q.scope_unit(a), q.scope_unit(b))
+        self.assertEqual(q.scope_unit(a), q.scope_unit(dict(a)), "the same job: the same scope (cancel finds it)")
 
 
 class Rules(unittest.TestCase):
@@ -315,12 +325,32 @@ class Environment(unittest.TestCase):
                 added = {k for k in env if k not in base and k.startswith(q.BUILD_SWITCH_PREFIXES)}
                 self.assertEqual(added, set(), mode)
                 self.assertEqual(env["LONGSHOT_JOB_NAME"], "a-job")
-            self.assertIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(base, "g", "shared", s, 42))
-            # (a build too: its shader preparation runs on the GPU, and must not fill the player's game's cache)
-            self.assertEqual(q.job_env(base, "b", "build", s, 42)["__GL_SHADER_DISK_CACHE_PATH"],
-                             q.job_env(base, "g", "shared", s, 42)["__GL_SHADER_DISK_CACHE_PATH"])
+            # (Linux's rule; Windows' for a game the sandbox confines is the next test's)
+            with mock.patch.object(common, "WINDOWS", False):
+                self.assertIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(base, "g", "shared", s, 42))
+                # (a build too: its shader preparation runs on the GPU, and must not fill the player's game's cache)
+                self.assertEqual(q.job_env(base, "b", "build", s, 42)["__GL_SHADER_DISK_CACHE_PATH"],
+                                 q.job_env(base, "g", "shared", s, 42)["__GL_SHADER_DISK_CACHE_PATH"])
             own = dict(base, __GL_SHADER_DISK_CACHE_PATH="/mine")
             self.assertEqual(q.job_env(own, "b", "build", s, 42)["__GL_SHADER_DISK_CACHE_PATH"], "/mine")
+
+    def test_no_queue_nvidia_cache_for_a_game_the_windows_sandbox_confines(self):
+        # (NVIDIA's Windows driver keeps its cache in the folder __GL_SHADER_DISK_CACHE_PATH names, and none at all in one it
+        # cannot open: a game confined in its AppContainer cannot open the queue's, and keeps its cache in the container's own)
+        with tempfile.TemporaryDirectory() as d:
+            s = dict(q.DEFAULTS, LONGSHOT_QUEUE_STATE=d)
+            base = {"TMPDIR": d}
+            with mock.patch.object(common, "WINDOWS", True):
+                for mode in ("shared", "gpu", "timing", "profile"):
+                    self.assertNotIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(base, "g", mode, s, 42), mode)
+                    self.assertNotIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(dict(base, HOS_SANDBOX="strict"), "g", mode, s, 42))
+                    self.assertIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(dict(base, HOS_SANDBOX="0"), "g", mode, s, 42), mode)
+                # (a build's shader preparation runs the game unconfined: the queue's folder, as before)
+                self.assertIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(base, "b", "build", s, 42))
+                own = dict(base, __GL_SHADER_DISK_CACHE_PATH="C:\\mine")
+                self.assertEqual(q.job_env(own, "g", "shared", s, 42)["__GL_SHADER_DISK_CACHE_PATH"], "C:\\mine")
+            with mock.patch.object(common, "WINDOWS", False):
+                self.assertIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(base, "g", "shared", s, 42))
 
     def test_queue_shader_cache_policy(self):
         with tempfile.TemporaryDirectory() as d:
@@ -402,7 +432,7 @@ class InsideAJob(unittest.TestCase):
     """A process inside a job never queues again, whatever reached it: a ticket of its own would wait for jobs that wait for
     the job around it. On 2026-11-24 a build job ran `dev.py vk`, whose build environment dropped LONGSHOT_JOB on its way to
     `dev.py packs run`; that queued longshot-builder's compile as a ticket, which waited behind a queued timed run, which
-    waited for the build job to end: neither went on. Any queue's marker (main's, scripts/job_queue.py's OOT_STATUS_LOCK)
+    waited for the build job to end: neither went on. Any queue's marker (main's, scripts/job_queue.py's GAME_STATUS_LOCK)
     says so, and so does a running job's ticket, any version's, whose runner or command is above the process"""
     CHAIN = [(300, 30), (200, 20), (100, 10), (1, 1)]   # (this process, its parent, ...: (pid, start))
 
@@ -549,10 +579,10 @@ class WindowsPlayers(unittest.TestCase):
     environment as its PEB holds them. Main returned "nobody" on Windows whatever ran"""
     PROCS = {   # (pid: (parent, program, command line, environment block; None: its memory can't be read))
         4: (0, "System", None, None),
-        40: (4, "longshot.exe", '"C:\\Games\\Longshot\\longshot.exe"', "=C:=C:\\Games\0PATH=C:\\x\0"),
-        41: (4, "Longshot.exe", "longshot.exe --x", "LONGSHOT_JOB=fps\0PATH=C:\\x\0"),
-        42: (4, "longshot.exe", "longshot.exe --prepare-shaders", "PATH=C:\\x\0"),
-        43: (4, "longshot.exe", None, None),
+        40: (4, "longshot-game.exe", '"C:\\Games\\Longshot\\longshot-game.exe"', "=C:=C:\\Games\0PATH=C:\\x\0"),
+        41: (4, "Longshot.exe", "longshot-game.exe --x", "LONGSHOT_JOB=fps\0PATH=C:\\x\0"),
+        42: (4, "longshot-game.exe", "longshot-game.exe --prepare-shaders", "PATH=C:\\x\0"),
+        43: (4, "longshot-game.exe", None, None),
         50: (4, "longshot-builder.exe", 'longshot-builder.exe build --game g.nup --out C:\\g', "PATH=C:\\x\0"),
         51: (4, "longshot-builder.exe", "longshot-builder.exe build", "LONGSHOT_JOB=b1\0"),
         52: (4, "python.exe", "python.exe -c pass", "PATH=C:\\x\0"),
@@ -597,7 +627,7 @@ class WindowsPlayers(unittest.TestCase):
 
     def test_playing(self):
         with mock.patch.object(q.time, "sleep"):
-            self.assertTrue(q.user_playing(self.s), "a longshot.exe of nobody's job: someone is playing")
+            self.assertTrue(q.user_playing(self.s), "a longshot-game.exe of nobody's job: someone is playing")
             del self.PROCS[40]
             self.assertFalse(q.user_playing(self.s), "a job's game, shader preparation, an unreadable one: nobody")
 
@@ -606,7 +636,7 @@ class WindowsPlayers(unittest.TestCase):
         with mock.patch.object(q, "read_tickets", lambda *a, **k: []), \
                 contextlib.redirect_stdout(out):
             q.status(self.s)
-        self.assertIn("playing: longshot.exe (pid 40)", out.getvalue())
+        self.assertIn("playing: longshot-game.exe (pid 40)", out.getvalue())
         self.assertIn("game: Longshot.exe pid 41 under job fps", out.getvalue())
         self.assertIn("a build outside the queue: pid 50", out.getvalue())
 
@@ -620,10 +650,10 @@ class WindowsPlayers(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt", "Windows' processes")
 class WindowsPlayersReal(unittest.TestCase):
-    """Real processes: a copy of ping.exe named longshot.exe, with and without LONGSHOT_JOB, read through Toolhelp and PEB"""
+    """Real processes: a copy of ping.exe named longshot-game.exe, with and without LONGSHOT_JOB, read through Toolhelp and PEB"""
     def setUp(self):
         self.d = tempfile.mkdtemp()
-        self.exe = os.path.join(self.d, "longshot.exe")
+        self.exe = os.path.join(self.d, "longshot-game.exe")
         shutil.copy(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PING.EXE"), self.exe)
         self.procs = []
 

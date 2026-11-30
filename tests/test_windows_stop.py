@@ -39,10 +39,14 @@ def main():
     chain = r'''
 #define _CRT_SECURE_NO_WARNINGS
 #include <assert.h>
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+typedef unsigned UINT;
 static int relaunch_asked, order, exited, restarted, window_logs, clean_ends, speaker_closed, vibration_closed;
+static int via_builder, restart_asks, exit_code;   /* (game/game.h game_restart_via_builder: the builder's channel took it) */
+int game_restart_via_builder(void) { assert(order == 1 && relaunch_asked); restart_asks++; return via_builder; }
 static void rx_close_asked(void) { assert(order == 0); order = 1; }
 static void hos_log(const char *fmt, ...) {
     if (strstr(fmt, "close work done")) { assert(order == 1); order = 2; }
@@ -54,10 +58,13 @@ static void hos_log_flush(void) { assert(order == 2); order = 3; }
 void hos_crash_clean_end(void) { assert(order == 3); order = 4; clean_ends++; }
 void hos_fs_wait_writes(void) { assert(order == 1); }
 void hos_input_movie_close(void) { assert(order == 1); }   /* (an input recording's end, before the log's flush) */
+void game_shutdown(void) { assert(order == 1); }   /* (game/game.h: the mods' stores written, in the close work) */
+void hos_net_finish(void) { assert(order == 1); }   /* (host/net_link.c: the mods' network link closed, in the close work) */
 void hos_ab_end(void) { assert(order == 2); }   /* (host/hos_ab.c: the A/B's sums after the close work, before the flush) */
-void game_close_log(void) { assert(order == 2); }   /* (game/game.h: the game's last log lines, before the flush) */
 static void relaunch(void) { assert(order == 4); restarted++; }
-static void ExitProcess(unsigned code) { assert(order == 4 && code == 0); exited++; }
+static jmp_buf ended;   /* (ExitProcess does not return: back to the case's ENDS) */
+static void ExitProcess(unsigned code) { assert(order == 4 && (int)code == exit_code); exited++; longjmp(ended, 1); }
+#define ENDS(call) do { if (!setjmp(ended)) { call; assert(!"returned instead of exiting"); } } while (0)
 /* ACTUAL_FINISH */
 /* ACTUAL_CLOSE */
 /* ACTUAL_QUIT */
@@ -66,16 +73,19 @@ int main(void) {
     hos_close_finish();
     assert(order == 4 && clean_ends == 1 && speaker_closed == 1 && vibration_closed == 1 && exited == 0 && restarted == 0);   /* returning after flush and clean-end */
     order = 0; relaunch_asked = 1;
-    game_quit();
+    ENDS(game_quit());
     assert(exited == 1 && restarted == 0 && window_logs == 0 && clean_ends == 2 && vibration_closed == 2);
     puts("PASS: control quit flushes the shared tail, ignores pending restart and does not claim a window closed");
     order = 1; exited = 0;
-    hos_window_closed_exit();
+    ENDS(hos_window_closed_exit());
     assert(exited == 1 && restarted == 1 && window_logs == 1 && clean_ends == 3 && vibration_closed == 3);
     order = 1; exited = restarted = window_logs = 0; relaunch_asked = 0;
-    hos_window_closed_exit();
-    assert(exited == 1 && restarted == 0 && window_logs == 1 && clean_ends == 4);
-    puts("PASS: window close still flushes before its optional relaunch and ExitProcess");
+    ENDS(hos_window_closed_exit());
+    assert(exited == 1 && restarted == 0 && window_logs == 1 && clean_ends == 4 && restart_asks == 1);
+    order = 1; exited = window_logs = 0; relaunch_asked = 1; via_builder = 1;
+    ENDS(hos_window_closed_exit());
+    assert(exited == 1 && restarted == 0 && window_logs == 1 && clean_ends == 5 && restart_asks == 2 && exit_code == 0);
+    puts("PASS: window close still flushes before its optional relaunch and ExitProcess; a restart through the builder exits with 0, not started again");
 }
 '''
     chain = chain.replace("/* ACTUAL_FINISH */", function(relaunch, "void hos_close_finish(void)"))

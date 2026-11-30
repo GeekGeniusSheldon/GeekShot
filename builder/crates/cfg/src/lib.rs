@@ -20,7 +20,7 @@ mod table;
 mod walk;
 
 pub use classify::Kind;
-pub use walk::{Discovery, Inputs, Stats};
+pub use walk::{Discovery, Inputs, Rewalked, Stats};
 
 /// The plan of a whole discovery of `image` from `inputs` (its image path left empty: the caller knows it).
 pub fn discover(image: &image::Image, inputs: Inputs) -> crate::plan::Plan {

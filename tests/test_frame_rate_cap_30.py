@@ -2,7 +2,10 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/area_settings.py: python -I leaves this folder off the path)
+from area_settings import HOS_SETTING_C, setting   # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +50,9 @@ static char *fake_getenv(const char *name) {
 #define hos_log(...) ((void)0)
 int hos_ini_option(const char *key, int other) { ++ini_reads; return !strcmp(key,"frame_rate_cap") ? chosen : other; }
 int rx_option(int id, int other) { return id == HOS_OPT_FPS_CAP ? chosen : id == 0 ? !per_frame : other; }
+HOS_SETTING_H
+static int64_t movie_seen;   /* (game/game.h game_movie_seen_ns: a movie player's last update, the game side's) */
+int64_t game_movie_seen_ns(void) { return movie_seen; }
 SELECTION
 static int present_interval;
 INTERVAL
@@ -59,7 +65,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 10000; ++i) fps_refresh();
     assert(fps_max() == expected && env_reads == 1 && ini_reads == 1);
     assert(hos_vi_native_interval(NULL, 2) == 2);
-    assert(present_interval == (expected == 30 ? 1 : 2));
+    assert(present_interval == (expected < 60 ? 1 : 2));   /* (30 and 45: their own display period, #1585) */
     if (expected == 30) assert(1000000000LL / fps_max() * present_interval == 33333333LL);
     if (!override) {
         chosen = 0; fps_refresh(); assert(fps_max() == 60);
@@ -69,7 +75,7 @@ int main(int argc, char **argv) {
     }
     /* Movies must not defeat an explicit 30 cap. The upstream 60-only assist
        still boosts to 240 and expires, with no extra environment/ini reads. */
-    movie_seen_at = (uint64_t)now;
+    movie_seen = now;
     if (!override) chosen = -1;
     fps_refresh();
     const int row = override ? expected : 30;
@@ -83,7 +89,7 @@ int main(int argc, char **argv) {
     }
     assert(env_reads == 1 && ini_reads == 1 && movie_reads == 1);
 }
-'''.replace("ENV_ON_H", (ROOT / "gpu/vk/compat/longshot_env.h").as_posix()).replace("CAP_ENUM", cap_enum).replace("SELECTION", selection).replace("INTERVAL", interval)
+'''.replace("ENV_ON_H", (ROOT / "gpu/vk/compat/longshot_env.h").as_posix()).replace("CAP_ENUM", cap_enum).replace("SELECTION", selection).replace("INTERVAL", interval).replace("HOS_SETTING_H", HOS_SETTING_C)
     with tempfile.TemporaryDirectory(prefix="cap-30-") as tmp:
         source = Path(tmp) / "fixture.c"
         exe = Path(tmp) / "fixture.exe"
@@ -92,9 +98,15 @@ int main(int argc, char **argv) {
                        check=True)
         for cap, env, expected in [(-1,"unset",30), (0,"30",30), (6,"30",30), (-1,"60",60),
                                     (-1,"120",120), (-1,"1000",1000), (-1,"0",60), (-1,"invalid",60),
-                                    (7,"unset",60), (-3,"unset",60)]:
+                                    (7,"unset",60), (-3,"unset",60), (-2,"unset",45), (-2,"45",45), (0,"45",45)]:
             for movie in ("unset", "0"):
                 subprocess.run([str(exe), str(cap), env, str(expected), movie], check=True)
+    # (#2434: the game owns the row; its file's values are the C's: -2 is 45 (#1585), -1 is 30, 0 is 60 (the default),
+    # 6 is Uncapped)
+    cap = setting("frame_rate_cap")
+    assert cap and cap.get("first") == -2 and cap.get("default") == 2 and cap["options"][:2] == ["45", "30"], cap
+    assert cap["options"][2].startswith("60") and cap["options"][8] == "Uncapped" and len(cap["options"]) == 9, cap
+    assert "host" in cap.get("abi", []), "the host cannot read frame_rate_cap from the game's snapshot"
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     assert "next30" not in replay, "the 30 cap must not add a renderer limiter"
     assert 'opts.fps_cap == -1 && !std::getenv("HOS_FPS_MAX")' not in replay

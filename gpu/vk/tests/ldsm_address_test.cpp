@@ -2,7 +2,7 @@
 // register is one of the destination registers it is copied to a scratch register first, and every matrix's SHFL.IDX must
 // read the address from that copy. The copy went to R253, which the non-transposed path also uses for each matrix's
 // shuffled address: matrices 1-3 of an LDSM.x2/.x4 then shuffled matrix 0's row address and read the wrong rows. Found
-// for Lichii (Fritchii f130f0c50, Duck912): the copy now goes to R254. OoT has one such LDSM.x4 (an HMMA compute program).
+// for Lichii (Fritchii f130f0c50, Duck912): the copy now goes to R254. The game has one such LDSM.x4 (an HMMA compute program).
 //   clang++ -std=c++20 -I gpu/vk/eden -I gpu/vk/compat gpu/vk/tests/ldsm_address_test.cpp -o ldsm_address_test
 #include <cstdio>
 

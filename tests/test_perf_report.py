@@ -47,12 +47,11 @@ def wiring():
     check("perf_report_init()" in fps and "perf_frame(" in fps, "vk_fps.cpp starts the summary and adds each frame")
     check("perf_measure" in (vk / "vk_fps.h").read_text(encoding="utf-8"), "the Breakdown is measured while the summary is on")
     cpp = (vk / "perf_report.cpp").read_text(encoding="utf-8")
-    check((vk / "perf_curl.cpp").exists() and (vk / "perf_curl.h").exists(),
-          "curl's posting lives in perf_curl.cpp/h")
-    check((vk / "perf_os.h").exists() and (vk / "perf_os_posix.cpp").exists() and (vk / "perf_os_win.cpp").exists(),
-          "external-tool spawning is a generic OS interface with one file per platform")
-    check("CreateProcessW" not in cpp and "posix_spawn" not in cpp and "find_curl" not in cpp,
-          "perf_report.cpp keeps the policy, not the platform's curl and spawn code")
+    check(not any((vk / f).exists() for f in ("perf_curl.cpp", "perf_curl.h", "perf_os.h", "perf_os_posix.cpp",
+                                               "perf_os_win.cpp")),
+          "the game starts no curl: the builder posts the summaries (builder_perf_send)")
+    check("CreateProcessW" not in cpp and "posix_spawn" not in cpp and "perf_curl" not in cpp,
+          "perf_report.cpp starts no process")
     check('"longshot_perf.ini"' in cpp and '"send="' in cpp, "the game reads the tick from longshot_perf.ini")
     check('pr::summary_period(getenv("RX_VK_PERF_INTERVAL"))' in cpp and "since_summary >= period" in cpp,
           "the game's interval is RX_VK_PERF_INTERVAL")
@@ -86,19 +85,21 @@ def wiring():
     summarize = cpp[cpp.index("void summarize("):]
     check("if (now) finish_sample();" in summarize[:summarize.index("\n}\n")],
           "a summary mid-second keeps the second being sampled: the frames after it are sampled too")
-    tools = (ROOT / "game" / "oot_tools.c").read_text(encoding="utf-8")
-    pose_fn = tools[tools.index("static void oot_perf_pose("):]
-    pose_fn = pose_fn[:pose_fn.index("\n}\n")]
-    check("if (now - last < PERF_POSE_EVERY_NS) return;" in pose_fn and
-          pose_fn.index("PERF_POSE_EVERY_NS") < pose_fn.index("oot_gameplay_view(c)"),
+    # (the pose and the place are the game side's: game/crates/game-core's travel.rs)
+    travel = (ROOT / "game" / "crates" / "game-core" / "src" / "travel.rs").read_text(encoding="utf-8")
+    pose_fn = travel[travel.index("    pub fn perf_pose(&mut self, actor: u64) {"):]
+    pose_fn = pose_fn[:pose_fn.index("\n    }\n")]
+    check("if now - self.pose_last < PERF_POSE_EVERY_NS {" in pose_fn and
+          pose_fn.index("PERF_POSE_EVERY_NS") < pose_fn.index("crate::debug::gameplay_view"),
           "Link's pose is read a few times a second, not at every update")
-    check("recomp_load64(c, view) != 0x84c18a88ULL" in pose_fn and "oot_event_playing(c)" in pose_fn and
-          "isfinite" in pose_fn, "the pose is read only from the gameplay camera's view while no event plays, and a stray value is no pose")
-    info_fn = tools[tools.index("const char *hos_perf_info("):]
-    check("now - perf_pose_ns < PERF_POSE_STALE_NS" in info_fn[:info_fn.index("\n}\n")],
+    check("crate::debug::is_gameplay_view(view)" in pose_fn and "(!event_playing())" in pose_fn and "read_pos(actor)" in pose_fn and
+          "v.is_finite() && v.abs() <= 1e6" in travel[travel.index("fn read_pos("):],
+          "the pose is read only from the gameplay camera's view while no event plays, and a stray value is no pose")
+    place = travel[travel.index("pub fn perf_place() -> PerfPlace {"):]
+    check("now - when < PERF_POSE_STALE_NS" in place[:place.index("\n}\n")],
           "a pose Link's update no longer sets (the title, a load) is no pose")
-    title = tools[tools.index("if (!loaded && logged[0]) {"):]
-    check("perf_pose_clear();" in title[:title.index("\n    }\n")], "back at the title: no pose from the last map")
+    title = travel[travel.index("if !loaded && !self.logged.is_empty() {"):]
+    check("p.pose = None;" in title[:title.index("\n        }\n")], "back at the title: no pose from the last map")
 
 
 def relay_round(v):

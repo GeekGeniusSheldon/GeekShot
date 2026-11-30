@@ -24,8 +24,8 @@ RUN_ALL_SKIP = {
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("longshot_saves", ROOT / "scripts" / "longshot_saves.py")
-oot = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(oot)
+saves = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(saves)
 
 UID = "0123456789abcdef0123456789abcdef"
 PROFILE = "FEDCBA9876543210FEDCBA9876543210"
@@ -47,7 +47,7 @@ def tree(folder):
 
 
 def eden_save(data, profile=PROFILE):
-    return data / "nand" / "user" / "save" / oot.NO_ACCOUNT / profile / oot.TITLE
+    return data / "nand" / "user" / "save" / saves.NO_ACCOUNT / profile / saves.TITLE
 
 
 class Case(unittest.TestCase):
@@ -68,14 +68,14 @@ class Case(unittest.TestCase):
                                            "APPDATA": str(self.appdata), "LOCALAPPDATA": str(self.localappdata)})
         env.start()
         self.addCleanup(env.stop)
-        idle = mock.patch.object(oot, "running_games", return_value=[])
+        idle = mock.patch.object(saves, "running_games", return_value=[])
         self.running = idle.start()
         self.addCleanup(idle.stop)
 
     def run_main(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = oot.main(list(args) + ["--backup-dir", str(self.backups)])
+            code = saves.main(list(args) + ["--backup-dir", str(self.backups)])
         return code, out.getvalue(), err.getvalue()
 
     def backup_dirs(self):
@@ -89,12 +89,12 @@ class Discovery(Case):
         lock = work / (UID + ".lock")
         lock.touch()
         (work / (UID + ".journal.failed")).write_bytes(b"retired")
-        self.assertEqual(oot.find_saves(work), {})
-        self.assertEqual(oot.find_saves(lock), {})
-        self.assertEqual(oot.find_saves(self.hs.parent.parent), {UID: str(self.hs)})
-        self.assertIsNone(oot.pending_commit(str(self.hs)))
+        self.assertEqual(saves.find_saves(work), {})
+        self.assertEqual(saves.find_saves(lock), {})
+        self.assertEqual(saves.find_saves(self.hs.parent.parent), {UID: str(self.hs)})
+        self.assertIsNone(saves.pending_commit(str(self.hs)))
         with contextlib.redirect_stdout(io.StringIO()):
-            oot.copy_saves(str(self.hs), str(self.li), str(self.backups), False, False)
+            saves.copy_saves(str(self.hs), str(self.li), str(self.backups), False, False)
         self.assertEqual((self.li / "option.sav").read_bytes(), b"option-HS")
         self.assertTrue(lock.exists())
         self.assertFalse(any(p.name.endswith(".lock") for p in self.li.rglob("*")))
@@ -102,17 +102,17 @@ class Discovery(Case):
     def test_save_work_is_never_copied(self):
         work = self.data / "longshot" / "save-work" / UID
         make_save(work, b"WORK")
-        self.assertEqual(oot.find_saves(work), {})
-        self.assertEqual(oot.find_saves(work.parent), {})
-        self.assertEqual(oot.find_saves(self.data / "longshot"), {UID: str(self.hs)})
-        with self.assertRaisesRegex(oot.Fail, "working copy"):
-            oot.copy_saves(str(work), str(self.li), str(self.backups), False, True)
-        with self.assertRaisesRegex(oot.Fail, "working copy"):
-            oot.copy_saves(str(self.li), str(work), str(self.backups), False, True)
+        self.assertEqual(saves.find_saves(work), {})
+        self.assertEqual(saves.find_saves(work.parent), {})
+        self.assertEqual(saves.find_saves(self.data / "longshot"), {UID: str(self.hs)})
+        with self.assertRaisesRegex(saves.Fail, "working copy"):
+            saves.copy_saves(str(work), str(self.li), str(self.backups), False, True)
+        with self.assertRaisesRegex(saves.Fail, "working copy"):
+            saves.copy_saves(str(self.li), str(work), str(self.backups), False, True)
         journal = work.with_name(UID + ".journal")
         journal.write_text("R option.sav\nE\n")
-        with self.assertRaisesRegex(oot.Fail, "commit is waiting"):
-            oot.copy_saves(str(self.hs), str(self.li), str(self.backups), False, True)
+        with self.assertRaisesRegex(saves.Fail, "commit is waiting"):
+            saves.copy_saves(str(self.hs), str(self.li), str(self.backups), False, True)
 
 
     def test_every_entry_on_linux(self):
@@ -121,11 +121,11 @@ class Discovery(Case):
         make_save(nx, b"NX")
         expect = {"lichii": self.li, "frizti": self.li, "orchid": self.li, "pokedinner": self.li, "eden": self.li,
                   "eglantine": eden_save(self.data / "eglantine"), "nx2navi": nx}
-        self.assertEqual(sorted(expect), sorted(p.name for p in oot.EMULATORS))
-        for program in oot.EMULATORS:
-            folder, found = oot.locate(program, None, "--from")
+        self.assertEqual(sorted(expect), sorted(p.name for p in saves.EMULATORS))
+        for program in saves.EMULATORS:
+            folder, found = saves.locate(program, None, "--from")
             self.assertEqual(list(found.values()), [str(expect[program.name])], program.name)
-        self.assertEqual(oot.locate(oot.LONGSHOT, None, "--longshot")[1], {UID: str(self.hs)})
+        self.assertEqual(saves.locate(saves.LONGSHOT, None, "--longshot")[1], {UID: str(self.hs)})
 
     def test_every_entry_on_windows(self):
         win_li = eden_save(self.appdata / "eden")
@@ -135,40 +135,40 @@ class Discovery(Case):
             make_save(folder, b"W")
         expect = {"lichii": win_li, "frizti": win_li, "orchid": win_li, "pokedinner": win_li, "eden": win_li,
                   "eglantine": win_eg, "nx2navi": win_nx}
-        with mock.patch.object(oot, "WINDOWS", True):
-            for program in oot.EMULATORS:
-                self.assertEqual(list(oot.locate(program, None, "--from")[1].values()), [str(expect[program.name])])
-            with self.assertRaises(oot.Fail) as e:
-                oot.locate(oot.LONGSHOT, None, "--longshot")
+        with mock.patch.object(saves, "WINDOWS", True):
+            for program in saves.EMULATORS:
+                self.assertEqual(list(saves.locate(program, None, "--from")[1].values()), [str(expect[program.name])])
+            with self.assertRaises(saves.Fail) as e:
+                saves.locate(saves.LONGSHOT, None, "--longshot")
             self.assertIn("--longshot", str(e.exception))
             self.assertIn(str(self.home / "Games" / "Longshot"), str(e.exception))
             game = self.tmp / "Longshot"
             make_save(game / "user" / "save" / UID, b"W")
-            self.assertEqual(oot.locate(oot.LONGSHOT, str(game), "--longshot")[1], {UID: str(game / "user" / "save" / UID)})
+            self.assertEqual(saves.locate(saves.LONGSHOT, str(game), "--longshot")[1], {UID: str(game / "user" / "save" / UID)})
             # (the builder's default game folder, when nothing is passed)
             default = self.home / "Games" / "Longshot" / "user" / "save" / UID
             make_save(default, b"D")
-            self.assertEqual(oot.locate(oot.LONGSHOT, None, "--longshot")[1], {UID: str(default)})
+            self.assertEqual(saves.locate(saves.LONGSHOT, None, "--longshot")[1], {UID: str(default)})
 
     def test_lichii_s_own_folder_first(self):
         # (Lichii from its build 150 on keeps %APPDATA%\\lichii, ~/.local/share/lichii; the others stay in Eden's)
         own = eden_save(self.data / "lichii")
         make_save(own, b"L2", slots=("slot_02",))
-        by_name = {p.name: p for p in oot.EMULATORS}
-        self.assertEqual(oot.locate(by_name["lichii"], None, "--from"), (str(self.data / "lichii"), {PROFILE: str(own)}))
+        by_name = {p.name: p for p in saves.EMULATORS}
+        self.assertEqual(saves.locate(by_name["lichii"], None, "--from"), (str(self.data / "lichii"), {PROFILE: str(own)}))
         for name in ("frizti", "orchid", "pokedinner", "eden"):
-            self.assertEqual(list(oot.locate(by_name[name], None, "--from")[1].values()), [str(self.li)], name)
+            self.assertEqual(list(saves.locate(by_name[name], None, "--from")[1].values()), [str(self.li)], name)
         win_own, win_eden = eden_save(self.appdata / "lichii"), eden_save(self.appdata / "eden")
         make_save(win_own, b"W2")
         make_save(win_eden, b"W1")
-        with mock.patch.object(oot, "WINDOWS", True):
-            self.assertEqual(list(oot.locate(by_name["lichii"], None, "--from")[1].values()), [str(win_own)])
-            self.assertEqual(list(oot.locate(by_name["orchid"], None, "--from")[1].values()), [str(win_eden)])
+        with mock.patch.object(saves, "WINDOWS", True):
+            self.assertEqual(list(saves.locate(by_name["lichii"], None, "--from")[1].values()), [str(win_own)])
+            self.assertEqual(list(saves.locate(by_name["orchid"], None, "--from")[1].values()), [str(win_eden)])
 
     def test_lichii_s_own_folder_without_a_save_leaves_the_older_one(self):
         (self.data / "lichii" / "nand" / "user" / "save").mkdir(parents=True)   # (started, the game never saved there)
-        by_name = {p.name: p for p in oot.EMULATORS}
-        self.assertEqual(list(oot.locate(by_name["lichii"], None, "--from")[1].values()), [str(self.li)])
+        by_name = {p.name: p for p in saves.EMULATORS}
+        self.assertEqual(list(saves.locate(by_name["lichii"], None, "--from")[1].values()), [str(self.li)])
 
     def test_lichii_s_copy_goes_to_its_own_folder(self):
         own = eden_save(self.data / "lichii")
@@ -185,46 +185,46 @@ class Discovery(Case):
         self.assertEqual(tree(self.li), before)
 
     def test_aliases_of_names(self):
-        self.assertIs(oot.program_named("Fritchii"), oot.program_named("frizti"))
-        with self.assertRaises(oot.Fail):
-            oot.program_named("ryujinx")
+        self.assertIs(saves.program_named("Fritchii"), saves.program_named("frizti"))
+        with self.assertRaises(saves.Fail):
+            saves.program_named("ryujinx")
 
     def test_deeper_and_shallower_folders(self):
         data = self.data / "eden"
         for root in (data, data / "nand", data / "nand" / "user" / "save", self.li.parent.parent, self.li.parent,
                      self.li):
-            self.assertEqual(oot.find_saves(str(root)), {PROFILE: str(self.li)}, root)
+            self.assertEqual(saves.find_saves(str(root)), {PROFILE: str(self.li)}, root)
         for root in (self.data / "longshot", self.hs.parent, self.hs):
-            self.assertEqual(oot.find_saves(str(root)), {UID: str(self.hs)}, root)
+            self.assertEqual(saves.find_saves(str(root)), {UID: str(self.hs)}, root)
 
     def test_empty_title_folder_is_a_target(self):
         empty = eden_save(self.tmp / "portable" / "user", "11111111111111111111111111111111")
         empty.mkdir(parents=True)
-        self.assertEqual(oot.find_saves(str(self.tmp / "portable" / "user")),
+        self.assertEqual(saves.find_saves(str(self.tmp / "portable" / "user")),
                          {"11111111111111111111111111111111": str(empty)})
-        self.assertEqual(oot.find_saves(str(empty)), {"11111111111111111111111111111111": str(empty)})
+        self.assertEqual(saves.find_saves(str(empty)), {"11111111111111111111111111111111": str(empty)})
 
     def test_eden_newer_layout(self):
         data = self.tmp / "newer"
         uuid = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
-        save = data / "nand" / "user" / "save" / "account" / uuid / oot.TITLE / "0"
+        save = data / "nand" / "user" / "save" / "account" / uuid / saves.TITLE / "0"
         make_save(save, b"NEW")
         for root in (data, save.parent, save):
-            self.assertEqual(oot.find_saves(str(root)), {uuid: str(save)}, root)
+            self.assertEqual(saves.find_saves(str(root)), {uuid: str(save)}, root)
 
     def test_unrelated_folders_are_not_saves(self):
         (self.tmp / "junk" / "a" / "0").mkdir(parents=True)
         (self.tmp / "junk" / "b" / "save" / UID).mkdir(parents=True)
-        self.assertEqual(oot.find_saves(str(self.tmp / "junk")), {})
+        self.assertEqual(saves.find_saves(str(self.tmp / "junk")), {})
 
     def test_missing_folders(self):
-        with self.assertRaises(oot.Fail):
-            oot.locate(oot.FOLDER, str(self.tmp / "nothing"), "--from")
+        with self.assertRaises(saves.Fail):
+            saves.locate(saves.FOLDER, str(self.tmp / "nothing"), "--from")
         (self.tmp / "empty").mkdir()
-        with self.assertRaises(oot.Fail):
-            oot.locate(oot.FOLDER, str(self.tmp / "empty"), "--from")
-        with self.assertRaises(oot.Fail) as e:
-            oot.locate(oot.program_named("eglantine"), None, "--from")
+        with self.assertRaises(saves.Fail):
+            saves.locate(saves.FOLDER, str(self.tmp / "empty"), "--from")
+        with self.assertRaises(saves.Fail) as e:
+            saves.locate(saves.program_named("eglantine"), None, "--from")
         self.assertIn(str(self.data / "eglantine"), str(e.exception))
 
     def test_ambiguous_profiles_listed(self):
@@ -303,7 +303,7 @@ class Copy(Case):
         # (to-lichii, to-longshot and --lichii were Hookshot-era spellings of export lichii, import lichii and --from/--to)
         for argv in (["to-lichii"], ["to-longshot"], ["import", "--lichii", str(self.data / "eden")]):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                oot.main(argv)
+                saves.main(argv)
         self.assertEqual(self.backup_dirs(), [])
 
     def test_import_into_a_longshot_without_a_save(self):
@@ -311,7 +311,7 @@ class Copy(Case):
         shutil.rmtree(self.data / "longshot")
         code, out, err = self.run_main("import", "lichii")
         self.assertEqual(code, 0, err)
-        made = self.data / "longshot" / "save" / oot.USER_ID
+        made = self.data / "longshot" / "save" / saves.USER_ID
         self.assertEqual(tree(made), tree(self.li))
         self.assertEqual(self.backup_dirs(), [])
         self.assertIn("there is no save there yet", out)
@@ -347,9 +347,9 @@ class Copy(Case):
     def test_from_and_to_belong_to_their_command(self):
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
-                oot.main(["export", "--from", str(self.li)])
+                saves.main(["export", "--from", str(self.li)])
             with self.assertRaises(SystemExit):
-                oot.main(["import", "--to", str(self.li)])
+                saves.main(["import", "--to", str(self.li)])
         code, out, err = self.run_main("import")
         self.assertEqual(code, 1)
         self.assertIn("--from", err)
@@ -386,7 +386,7 @@ class Copy(Case):
             st = real_lstat(path, *a, **k)
             return Junction(st) if os.path.abspath(path) == str(deep) else st
         before = tree(self.hs)
-        with mock.patch.object(oot.os, "lstat", lstat):
+        with mock.patch.object(saves.os, "lstat", lstat):
             code, out, err = self.run_main("import", "--from", str(other))
         self.assertEqual(code, 1, out)
         self.assertIn("is a link", err)
@@ -402,7 +402,7 @@ class Copy(Case):
         before = tree(self.hs)
         for extra in ((), ("--dry-run",)):
             with self.subTest(extra=extra), mock.patch.object(
-                oot.shutil, "copytree", side_effect=AssertionError("recursive backup copy started")
+                saves.shutil, "copytree", side_effect=AssertionError("recursive backup copy started")
             ):
                 code, _, err = self.run_main("import", "--from", str(self.li), "--longshot", str(self.hs), *extra)
                 self.assertEqual(code, 1)
@@ -445,7 +445,7 @@ class Copy(Case):
     def failed_copy_leaves_the_target(self, command, target, source, **patch):
         self.fresh_saves()
         before = tree(target)
-        with mock.patch.object(oot.shutil, **patch), self.assertRaises(OSError):
+        with mock.patch.object(saves.shutil, **patch), self.assertRaises(OSError):
             self.run_main(command, "lichii")
         self.assertEqual(tree(target), before)
         self.assertEqual(sorted(p.name for p in target.parent.iterdir()), [target.name])   # (nothing left beside it)
@@ -480,7 +480,7 @@ class Copy(Case):
             with self.subTest(command=command, failing="rename"):
                 self.fresh_saves()
                 before = tree(target)
-                with mock.patch.object(oot.os, "replace", side_effect=last_rename_fails), self.assertRaises(OSError):
+                with mock.patch.object(saves.os, "replace", side_effect=last_rename_fails), self.assertRaises(OSError):
                     self.run_main(command, "lichii")
                 self.assertEqual(tree(target), before)
                 self.assertEqual(sorted(p.name for p in target.parent.iterdir()), [target.name])
@@ -532,7 +532,7 @@ class Copy(Case):
             return real_replace(src, dst)
 
         before = tree(self.hs)
-        with mock.patch.object(oot.os, "replace", side_effect=replace):
+        with mock.patch.object(saves.os, "replace", side_effect=replace):
             code, out, err = self.run_main("import", "--from", str(self.li), "--longshot", str(self.hs))
         self.assertEqual(code, 1)
         (aside,) = [p for p in self.hs.iterdir() if p.name.startswith(".")]
@@ -575,7 +575,7 @@ class Copy(Case):
         self.assertNotIn("could not delete", out)
         self.assertEqual(tree(self.hs), tree(self.li))
         self.assertEqual(sorted(p.name for p in self.hs.iterdir()), ["account.sav", "option.sav", "slot_00"])
-        self.assertEqual(oot.save_problems(str(self.hs)), [])
+        self.assertEqual(saves.save_problems(str(self.hs)), [])
 
     def test_old_save_that_cannot_be_deleted(self):
         # (the same on any system: a delete refused once is tried again after the read-only bit is cleared; one refused for
@@ -593,7 +593,7 @@ class Copy(Case):
             with self.subTest(left=left):
                 self.fresh_saves()
                 refusals.clear()
-                with mock.patch.object(oot.os, "unlink", side_effect=unlink):
+                with mock.patch.object(saves.os, "unlink", side_effect=unlink):
                     code, out, err = self.run_main("import", "--from", str(self.li), "--longshot", str(self.hs))
                 self.assertEqual(code, 0, err)
                 self.assertEqual(tree(self.hs) if not left else {k: v for k, v in tree(self.hs).items() if not k.startswith(".")},
@@ -700,20 +700,20 @@ class Hookshot(Case):
 
     def setUp(self):
         super().setUp()
-        self.hk = self.data / "hookshot" / "save" / oot.USER_ID
+        self.hk = self.data / "hookshot" / "save" / saves.USER_ID
         make_save(self.hk, b"HK", slots=("slot_00", "slot_02"))
 
     def test_user_id_is_the_host_s(self):
         # (host/nn_applet.c's one user, as host/nn_fs.c names its save folder: high word, then low word, 16 hex digits each)
         applet = (ROOT / "host" / "nn_applet.c").read_text(encoding="utf-8")
         low, high = re.search(r"user_uid\[2\] = \{0x([0-9a-fA-F]{16})ULL, 0x([0-9a-fA-F]{16})ULL\}", applet).groups()
-        self.assertEqual(oot.USER_ID, (high + low).lower())
+        self.assertEqual(saves.USER_ID, (high + low).lower())
         fs = (ROOT / "host" / "nn_fs.c").read_text(encoding="utf-8")
         self.assertIn('"save\\\\%016llx%016llx", (unsigned long long)G64(ARG(1) + 8), (unsigned long long)G64(ARG(1))', fs)
 
     def test_found_on_linux_and_listed(self):
-        self.assertEqual(oot.locate(oot.HOOKSHOT, None, "--hookshot"), (str(self.data / "hookshot"), {oot.USER_ID: str(self.hk)}))
-        self.assertIs(oot.program_named("Hookshot"), oot.HOOKSHOT)
+        self.assertEqual(saves.locate(saves.HOOKSHOT, None, "--hookshot"), (str(self.data / "hookshot"), {saves.USER_ID: str(self.hk)}))
+        self.assertIs(saves.program_named("Hookshot"), saves.HOOKSHOT)
         code, out, err = self.run_main("list")
         self.assertEqual(code, 0, err)
         self.assertIn("Hookshot: %s\n" % (self.data / "hookshot"), out)
@@ -721,16 +721,16 @@ class Hookshot(Case):
 
     def test_found_on_windows_in_the_game_folder_and_its_version_folders(self):
         games = self.home / "Games" / "Hookshot"
-        with mock.patch.object(oot, "WINDOWS", True):
-            with self.assertRaises(oot.Fail) as e:
-                oot.locate(oot.HOOKSHOT, None, "--hookshot")
+        with mock.patch.object(saves, "WINDOWS", True):
+            with self.assertRaises(saves.Fail) as e:
+                saves.locate(saves.HOOKSHOT, None, "--hookshot")
             self.assertIn("--hookshot", str(e.exception))
-            version = games / "v3.0.1" / "user" / "save" / oot.USER_ID   # (Hookshot's launcher: a folder per version)
+            version = games / "v3.0.1" / "user" / "save" / saves.USER_ID   # (Hookshot's launcher: a folder per version)
             make_save(version, b"V")
-            self.assertEqual(oot.locate(oot.HOOKSHOT, None, "--hookshot")[1], {oot.USER_ID: str(version)})
-            plain = games / "user" / "save" / oot.USER_ID                # (the 2.x builders' game folder)
+            self.assertEqual(saves.locate(saves.HOOKSHOT, None, "--hookshot")[1], {saves.USER_ID: str(version)})
+            plain = games / "user" / "save" / saves.USER_ID                # (the 2.x builders' game folder)
             make_save(plain, b"P")
-            self.assertEqual(oot.locate(oot.HOOKSHOT, None, "--hookshot")[1], {oot.USER_ID: str(plain)})
+            self.assertEqual(saves.locate(saves.HOOKSHOT, None, "--hookshot")[1], {saves.USER_ID: str(plain)})
 
     def test_import_copies_byte_for_byte_and_leaves_hookshot_alone(self):
         before = tree(self.hk)
@@ -747,7 +747,7 @@ class Hookshot(Case):
         shutil.rmtree(self.data / "longshot")
         code, out, err = self.run_main("import", "hookshot")
         self.assertEqual(code, 0, err)
-        self.assertEqual(tree(self.data / "longshot" / "save" / oot.USER_ID), tree(self.hk))
+        self.assertEqual(tree(self.data / "longshot" / "save" / saves.USER_ID), tree(self.hk))
         self.assertEqual(self.backup_dirs(), [])
 
     def test_export(self):
@@ -763,28 +763,28 @@ class Hookshot(Case):
 
     def test_folder_flags(self):
         elsewhere = self.tmp / "Hookshot portable"
-        make_save(elsewhere / "save" / oot.USER_ID, b"E", slots=("slot_01",))
+        make_save(elsewhere / "save" / saves.USER_ID, b"E", slots=("slot_01",))
         for flag in ("--hookshot", "--from"):
             code, out, err = self.run_main("import", "hookshot", flag, str(elsewhere))
             self.assertEqual(code, 0, err)
-            self.assertEqual(tree(self.hs), tree(elsewhere / "save" / oot.USER_ID))
+            self.assertEqual(tree(self.hs), tree(elsewhere / "save" / saves.USER_ID))
         code, out, err = self.run_main("import", "lichii", "--hookshot", str(elsewhere))
         self.assertEqual(code, 1)
         self.assertIn("--hookshot", err)
 
     def test_windows_import_into_a_game_folder_named_with_longshot(self):
         # (the launcher's folder is the default, WindowsDefault below; a game folder is named with --longshot: its user\save)
-        hk = self.home / "Games" / "Hookshot" / "user" / "save" / oot.USER_ID
+        hk = self.home / "Games" / "Hookshot" / "user" / "save" / saves.USER_ID
         make_save(hk, b"W")
         game = self.tmp / "Longshot game"
-        with mock.patch.object(oot, "WINDOWS", True):
+        with mock.patch.object(saves, "WINDOWS", True):
             code, out, err = self.run_main("import", "hookshot", "--longshot", str(game))   # (no such folder: nowhere to put it)
             self.assertEqual(code, 1)
             self.assertIn("no folder at", err)
             game.mkdir(parents=True)
             code, out, err = self.run_main("import", "hookshot", "--longshot", str(game))
             self.assertEqual(code, 0, err)
-        self.assertEqual(tree(game / "user" / "save" / oot.USER_ID), tree(hk))
+        self.assertEqual(tree(game / "user" / "save" / saves.USER_ID), tree(hk))
 
     def test_only_a_save_is_imported(self):
         # (the launcher's checks, Core/HookshotSaves.cs: only save files, none empty or over 4 MB, a progress.sav per slot)
@@ -793,13 +793,13 @@ class Hookshot(Case):
                 ("extra file", lambda d: (d / "notes.txt").write_bytes(b"x"), "notes.txt is not a save file"),
                 ("in a slot", lambda d: (d / "slot_00" / "x.bin").write_bytes(b"x"), "slot_00/x.bin is not a save file"),
                 ("empty", lambda d: (d / "account.sav").write_bytes(b""), "account.sav is empty"),
-                ("large", lambda d: (d / "slot_00" / "progress.sav").write_bytes(b"\0" * (oot.MAX_SAVE_FILE + 1)),
+                ("large", lambda d: (d / "slot_00" / "progress.sav").write_bytes(b"\0" * (saves.MAX_SAVE_FILE + 1)),
                  "slot_00/progress.sav is too large"),
                 ("no progress", lambda d: (d / "slot_00" / "progress.sav").unlink(), "slot_00 has no progress.sav")):
             with self.subTest(name):
                 folder = self.tmp / ("bad " + name)
-                make_save(folder / "save" / oot.USER_ID, b"B", slots=("slot_00",))
-                spoil(folder / "save" / oot.USER_ID)
+                make_save(folder / "save" / saves.USER_ID, b"B", slots=("slot_00",))
+                spoil(folder / "save" / saves.USER_ID)
                 code, out, err = self.run_main("import", "hookshot", "--hookshot", str(folder))
                 self.assertEqual(code, 1, out)
                 self.assertIn(why, err)
@@ -821,10 +821,10 @@ class Hookshot(Case):
 def picture_jpeg(width, height):
     """A made-up JPEG with detail in it (an AC coefficient in every luma block), the frame of grey_jpeg's: what a real
     thumbnail looks like to the checks"""
-    grey = oot.grey_jpeg(width, height)
+    grey = saves.grey_jpeg(width, height)
     head = grey[:grey.index(b"\xff\xda") + 14]
-    dc = [oot.huffman_codes(*oot.DC_LUMA), oot.huffman_codes(*oot.DC_CHROMA)]
-    ac = [oot.huffman_codes(*oot.AC_LUMA), oot.huffman_codes(*oot.AC_CHROMA)]
+    dc = [saves.huffman_codes(*saves.DC_LUMA), saves.huffman_codes(*saves.DC_CHROMA)]
+    ac = [saves.huffman_codes(*saves.AC_LUMA), saves.huffman_codes(*saves.AC_CHROMA)]
     bits = []
 
     def put(code, length):
@@ -856,16 +856,16 @@ HEALTH_AT = 272   # (0x1e55ecc5, the health it seems: kept)
 def caption(jpeg, scene=b"TestScene", map_=b"TestScene/Room_1", date=None, date_at=None, more=()):
     """A made-up caption.sav: date ({field: value}, default DATE) at date_at ({field: entry offset}, default DATE_AT;
     a field left out has no entry), and more [(field, entry offset)], a second entry for a field"""
-    head = bytearray(oot.CAPTION_JPEG)
-    head[:4] = oot.CAPTION_MAGIC
-    head[oot.CAPTION_CHECK:oot.CAPTION_CHECK + 4] = oot.CAPTION_JPEG_LEN.to_bytes(4, "little")
+    head = bytearray(saves.CAPTION_JPEG)
+    head[:4] = saves.CAPTION_MAGIC
+    head[saves.CAPTION_CHECK:saves.CAPTION_CHECK + 4] = saves.CAPTION_JPEG_LEN.to_bytes(4, "little")
     head[HEALTH_AT:HEALTH_AT + 8] = (0x1e55ecc5).to_bytes(4, "little") + (12).to_bytes(4, "little")
-    keys, date = dict(oot.CAPTION_DATE_KEYS), dict(DATE, **(date or {}))
+    keys, date = dict(saves.CAPTION_DATE_KEYS), dict(DATE, **(date or {}))
     for field, at in list((DATE_AT if date_at is None else date_at).items()) + list(more):
         head[at:at + 8] = keys[field].to_bytes(4, "little") + date[field].to_bytes(4, "little")
-    head[oot.CAPTION_SCENE:oot.CAPTION_SCENE + len(scene)] = scene
-    head[oot.CAPTION_MAP:oot.CAPTION_MAP + len(map_)] = map_
-    head[oot.CAPTION_JPEG_LEN:oot.CAPTION_JPEG] = len(jpeg).to_bytes(4, "little")
+    head[saves.CAPTION_SCENE:saves.CAPTION_SCENE + len(scene)] = scene
+    head[saves.CAPTION_MAP:saves.CAPTION_MAP + len(map_)] = map_
+    head[saves.CAPTION_JPEG_LEN:saves.CAPTION_JPEG] = len(jpeg).to_bytes(4, "little")
     return bytes(head) + jpeg
 
 
@@ -881,29 +881,29 @@ class BackupFolder(Case):
     def run_default(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = oot.main(list(args))
+            code = saves.main(list(args))
         return code, out.getvalue(), err.getvalue()
 
     def test_linux_default_is_the_launchers(self):
-        with mock.patch.object(oot, "WINDOWS", False):
-            self.assertEqual(oot.default_backup_dir(), os.path.join(str(self.data), "longshot", "save-backup"))
+        with mock.patch.object(saves, "WINDOWS", False):
+            self.assertEqual(saves.default_backup_dir(), os.path.join(str(self.data), "longshot", "save-backup"))
 
     def test_linux_default_without_xdg_data_home(self):
         env = {k: v for k, v in os.environ.items() if k != "XDG_DATA_HOME"}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(oot, "WINDOWS", False):
-            self.assertEqual(oot.default_backup_dir(),
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(saves, "WINDOWS", False):
+            self.assertEqual(saves.default_backup_dir(),
                              os.path.join(os.path.expanduser("~"), ".local", "share", "longshot", "save-backup"))
 
     def test_windows_default_unchanged(self):
-        with mock.patch.object(oot, "WINDOWS", True):
-            self.assertEqual(oot.default_backup_dir(), os.path.join(str(self.localappdata), "Longshot", "oot-save-backups"))
+        with mock.patch.object(saves, "WINDOWS", True):
+            self.assertEqual(saves.default_backup_dir(), os.path.join(str(self.localappdata), "Longshot", "oot-save-backups"))
 
     def test_copy_backs_up_beside_the_saves_and_leaves_old_backups(self):
         old = self.data / "oot-save-backups" / "import-orchid-20260101-000000"
         make_save(old, b"OLD", slots=("slot_00",))
         old_tree = tree(old)
         before = tree(self.hs)
-        with mock.patch.object(oot, "WINDOWS", False):
+        with mock.patch.object(saves, "WINDOWS", False):
             code, out, err = self.run_default("import", "orchid")
         self.assertEqual(code, 0, err)
         new_root = self.data / "longshot" / "save-backup"
@@ -934,7 +934,7 @@ class RepoSaves(unittest.TestCase):
     def run_main(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = oot.main(list(args))
+            code = saves.main(list(args))
         return code, out.getvalue(), err.getvalue()
 
     def scrub(self, name="kokiri-start", *extra):
@@ -945,57 +945,57 @@ class RepoSaves(unittest.TestCase):
         code, out, err = self.scrub()
         self.assertEqual(code, 0, err)
         (self.saves / "kokiri-start" / "README.md").write_text("Kokiri Forest, by Link's house, child\n\nMade fresh.\n")
-        self.assertEqual(oot.repo_save_problems(str(self.saves)), [])
+        self.assertEqual(saves.repo_save_problems(str(self.saves)), [])
 
     # -- the JPEG --
 
     def test_grey_jpeg_is_a_baseline_jpeg_of_that_size(self):
         for width, height in ((543, 306), (1, 1), (16, 16), (17, 9), (640, 360)):
             with self.subTest(size=(width, height)):
-                jpeg = oot.grey_jpeg(width, height)
-                markers = [m for m, _, _ in oot.jpeg_segments(jpeg)]
+                jpeg = saves.grey_jpeg(width, height)
+                markers = [m for m, _, _ in saves.jpeg_segments(jpeg)]
                 self.assertEqual(markers, [0xE0, 0xDB, 0xDB, 0xC0, 0xC4, 0xC4, 0xC4, 0xC4, 0xDA])
                 self.assertEqual(jpeg[:2] + jpeg[-2:], b"\xff\xd8\xff\xd9")
-                self.assertEqual(oot.jpeg_size(jpeg), (width, height))
-                blocks = oot.jpeg_blocks(jpeg)
+                self.assertEqual(saves.jpeg_size(jpeg), (width, height))
+                blocks = saves.jpeg_blocks(jpeg)
                 mcus = -(-width // 16) * -(-height // 16)
                 self.assertEqual({c: (len(d), set(d), a) for c, (d, a) in blocks.items()},
                                  {1: (4 * mcus, {0}, False), 2: (mcus, {0}, False), 3: (mcus, {0}, False)})
-                self.assertIsNone(oot.jpeg_is_mid_grey(jpeg))
-        self.assertLess(len(oot.grey_jpeg(543, 306)), 4096)
+                self.assertIsNone(saves.jpeg_is_mid_grey(jpeg))
+        self.assertLess(len(saves.grey_jpeg(543, 306)), 4096)
 
     def test_grey_levels_read_back(self):
         # (every level: the DC written is the DC read, through the byte stuffing; only 128 is mid-grey)
         for level in range(0, 256, 5):
-            jpeg = oot.grey_jpeg(33, 17, level)
-            luma = oot.jpeg_blocks(jpeg)[1]
-            self.assertEqual(set(luma[0]), {round((level - 128) * 8 / oot.QUANT_LUMA[0])})
+            jpeg = saves.grey_jpeg(33, 17, level)
+            luma = saves.jpeg_blocks(jpeg)[1]
+            self.assertEqual(set(luma[0]), {round((level - 128) * 8 / saves.QUANT_LUMA[0])})
             self.assertFalse(luma[1])
-            self.assertEqual(oot.jpeg_is_mid_grey(jpeg) is None, level == 128, level)
+            self.assertEqual(saves.jpeg_is_mid_grey(jpeg) is None, level == 128, level)
         try:   # (an independent decoder, when this PC has one: the pixels are the level)
             from PIL import Image
         except ImportError:
             return
         for level in (0, 128, 200, 255):
-            img = Image.open(io.BytesIO(oot.grey_jpeg(543, 306, level)))
+            img = Image.open(io.BytesIO(saves.grey_jpeg(543, 306, level)))
             img.load()
             self.assertEqual(img.size, (543, 306))
             self.assertTrue(all(abs(lo - level) <= 1 and abs(hi - level) <= 1 for lo, hi in img.getextrema()))
 
     def test_a_picture_is_not_grey(self):
-        self.assertEqual(oot.jpeg_size(self.picture), (543, 306))
-        self.assertIn("detail", oot.jpeg_is_mid_grey(self.picture))
-        grey = oot.grey_jpeg(543, 306)
-        self.assertIn("ends early", oot.jpeg_is_mid_grey(grey[:len(grey) - 500] + b"\xff\xd9"))
-        self.assertIn("after the scan", oot.jpeg_is_mid_grey(grey[:-2] + b"\x00\x00\xff\xd9"))
-        self.assertIn("not baseline", oot.jpeg_is_mid_grey(grey.replace(b"\xff\xc0", b"\xff\xc2", 1)))
-        self.assertIn("not a JPEG", oot.jpeg_is_mid_grey(b"\x89PNG\r\n\x1a\n" + grey))
+        self.assertEqual(saves.jpeg_size(self.picture), (543, 306))
+        self.assertIn("detail", saves.jpeg_is_mid_grey(self.picture))
+        grey = saves.grey_jpeg(543, 306)
+        self.assertIn("ends early", saves.jpeg_is_mid_grey(grey[:len(grey) - 500] + b"\xff\xd9"))
+        self.assertIn("after the scan", saves.jpeg_is_mid_grey(grey[:-2] + b"\x00\x00\xff\xd9"))
+        self.assertIn("not baseline", saves.jpeg_is_mid_grey(grey.replace(b"\xff\xc0", b"\xff\xc2", 1)))
+        self.assertIn("not a JPEG", saves.jpeg_is_mid_grey(b"\x89PNG\r\n\x1a\n" + grey))
 
     # -- caption.sav --
 
     def test_caption_layout(self):
         good = caption(self.picture)
-        got = oot.caption_layout(good)
+        got = saves.caption_layout(good)
         self.assertEqual((got["scene"], got["map"], got["width"], got["height"], got["jpeg"]),
                          ("TestScene", "TestScene/Room_1", 543, 306, self.picture))
         spoilt = {
@@ -1009,8 +1009,8 @@ class RepoSaves(unittest.TestCase):
         }
         for what, data in spoilt.items():
             with self.subTest(what):
-                with self.assertRaisesRegex(oot.Fail, "not the caption.sav layout understood"):
-                    oot.caption_layout(data)
+                with self.assertRaisesRegex(saves.Fail, "not the caption.sav layout understood"):
+                    saves.caption_layout(data)
 
     # -- scrub --
 
@@ -1020,7 +1020,7 @@ class RepoSaves(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("no player name to set", out)
         for f in ("progress.sav", "caption.sav"):
-            self.assertEqual(int((self.saves / "kokiri-start" / "slot_00" / f).stat().st_mtime), oot.SCRUB_TIME, f)
+            self.assertEqual(int((self.saves / "kokiri-start" / "slot_00" / f).stat().st_mtime), saves.SCRUB_TIME, f)
 
     def test_scrub(self):
         code, out, err = self.scrub()
@@ -1035,26 +1035,26 @@ class RepoSaves(unittest.TestCase):
         old = caption(self.picture)
         dated = bytearray(old[:1392])
         for field, at in DATE_AT.items():
-            dated[at + 4:at + 8] = oot.SCRUB_DATE[field].to_bytes(4, "little")
+            dated[at + 4:at + 8] = saves.SCRUB_DATE[field].to_bytes(4, "little")
         self.assertEqual(new[:1392], bytes(dated))   # (the header kept, but for the date and the JPEG's length)
         self.assertEqual(new[HEALTH_AT:HEALTH_AT + 8], old[HEALTH_AT:HEALTH_AT + 8])
-        self.assertEqual({f: v for f, (_, v) in oot.caption_dates(new).items()},
+        self.assertEqual({f: v for f, (_, v) in saves.caption_dates(new).items()},
                          {"year": 2026, "month": 1, "day": 1, "hour": 0, "minute": 0, "second": 0})
         for field, at in DATE_AT.items():
             self.assertIn("caption.sav: the save date (%s at %d): %d -> %d" % (field, at, DATE[field],
-                                                                              oot.SCRUB_DATE[field]), out)
+                                                                              saves.SCRUB_DATE[field]), out)
         self.assertIn("the files' own; the Load screen's date is caption.sav's", out)
         self.assertNotIn("(the Load screen's date)", out)
-        grey = oot.grey_jpeg(543, 306)
+        grey = saves.grey_jpeg(543, 306)
         self.assertEqual(new[1392:], len(grey).to_bytes(4, "little") + grey)
-        self.assertIsNone(oot.jpeg_is_mid_grey(oot.caption_layout(new)["jpeg"]))
+        self.assertIsNone(saves.jpeg_is_mid_grey(saves.caption_layout(new)["jpeg"]))
         self.assertIn("player name at 100 (8 bytes, ascii): 504c415945520000 -> 4641524d00000000 (FARM)", out)
         self.assertIn("the picture at 1396 (JPEG 543x306, %d bytes) replaced by a mid-grey JPEG 543x306 of %d bytes"
                       % (len(self.picture), len(grey)), out)
         self.assertIn("the JPEG's length at 1392: %d -> %d" % (len(self.picture), len(grey)), out)
         self.assertIn("scene TestScene, map TestScene/Room_1", out)
         self.assertIn("README.md: written from the template", out)
-        self.assertIn("first line is still the template's", " ".join(oot.repo_save_problems(str(self.saves))))
+        self.assertIn("first line is still the template's", " ".join(saves.repo_save_problems(str(self.saves))))
         # (the source only read)
         self.assertEqual((self.src / "slot_02" / "progress.sav").read_bytes(), PROGRESS)
         self.assertEqual((self.src / "slot_02" / "caption.sav").read_bytes(), old)
@@ -1072,7 +1072,7 @@ class RepoSaves(unittest.TestCase):
         cases.append(("layout", lambda: (self.src / "slot_02" / "caption.sav").write_bytes(caption(self.picture) + b"\0"),
                       ("x",), "not the caption.sav layout understood"))
         cases.append(("huge picture", lambda: (self.src / "slot_02" / "caption.sav").write_bytes(
-            caption(oot.grey_jpeg(8, 8).replace(b"\x00\x08\x00\x08\x03", b"\x10\x00\x10\x00\x03", 1))), ("x",),
+            caption(saves.grey_jpeg(8, 8).replace(b"\x00\x08\x00\x08\x03", b"\x10\x00\x10\x00\x03", 1))), ("x",),
             "larger than a file-select picture"))
         def dates(**kw):
             return lambda: (self.src / "slot_02" / "caption.sav").write_bytes(caption(self.picture, **kw))
@@ -1113,7 +1113,7 @@ class RepoSaves(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("passes: 1 repo save(s)", out)
         (self.saves / ".gitkeep").write_bytes(b"")
-        self.assertEqual(oot.repo_save_problems(str(self.saves)), [])
+        self.assertEqual(saves.repo_save_problems(str(self.saves)), [])
 
     def test_check_refusals(self):
         self.passing()
@@ -1138,23 +1138,23 @@ class RepoSaves(unittest.TestCase):
              "kokiri-start/option.sav: option.sav is made by the game"),
             ("top account", lambda: (self.saves / "account.sav").write_bytes(b"x"),
              "account.sav: account.sav is made by the game"),
-            ("date", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(oot.grey_jpeg(32, 32))),
+            ("date", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(saves.grey_jpeg(32, 32))),
              "the save date is not 2026-01-01 00:00:00 (month 11, day 14, hour 9, minute 41, second 7): not scrubbed"),
-            ("year", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(oot.grey_jpeg(32, 32), date=dict(
-                oot.SCRUB_DATE, year=2025))), "(year 2025): not scrubbed"),
-            ("no date", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(oot.grey_jpeg(32, 32), date_at={})),
+            ("year", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(saves.grey_jpeg(32, 32), date=dict(
+                saves.SCRUB_DATE, year=2025))), "(year 2025): not scrubbed"),
+            ("no date", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(saves.grey_jpeg(32, 32), date_at={})),
              "the date's year key 0x9811a3f7 is not in the header"),
             ("no readme", lambda: (save / "README.md").unlink(), "kokiri-start/README.md is missing"),
             ("top readme", lambda: (self.saves / "README.md").unlink(), "README.md is missing"),
             ("empty readme", lambda: (save / "README.md").write_text("\n\n"), "has no first line"),
             ("empty file", lambda: (save / "slot_00" / "progress.sav").write_bytes(b""), "progress.sav is empty"),
-            ("large", lambda: (save / "slot_00" / "progress.sav").write_bytes(b"\0" * (oot.REPO_CAPS["progress.sav"] + 1)),
+            ("large", lambda: (save / "slot_00" / "progress.sav").write_bytes(b"\0" * (saves.REPO_CAPS["progress.sav"] + 1)),
              "over the"),
-            ("picture", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(oot.grey_jpeg(32, 32, 90))),
+            ("picture", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(saves.grey_jpeg(32, 32, 90))),
              "not flat mid-grey"),
             ("real-sized picture", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(self.picture)),
              "not flat mid-grey"),
-            ("layout", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(oot.grey_jpeg(8, 8)) + b"\0"),
+            ("layout", lambda: (save / "slot_00" / "caption.sav").write_bytes(caption(saves.grey_jpeg(8, 8)) + b"\0"),
              "not the caption.sav layout understood"),
         ]
         if os.name != "nt":
@@ -1172,11 +1172,11 @@ class RepoSaves(unittest.TestCase):
                 self.assertIn(why, out)
                 shutil.rmtree(self.saves)
                 keep.rename(self.saves)
-        self.assertEqual(oot.repo_save_problems(str(self.saves)), [])
+        self.assertEqual(saves.repo_save_problems(str(self.saves)), [])
 
     def test_the_checkouts_repo_saves_pass(self):
         # (whatever assets/saves holds in this checkout: every save added there is checked with the other tests)
-        self.assertEqual(oot.repo_save_problems(oot.REPO_SAVES), [])
+        self.assertEqual(saves.repo_save_problems(saves.REPO_SAVES), [])
 
 class WindowsDefault(Case):
     """The Windows default for Longshot is the launcher's %APPDATA%\\Longshot\\save (docs/user/saves.md); the old game folder
@@ -1184,22 +1184,22 @@ class WindowsDefault(Case):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.object(oot, "WINDOWS", True)
+        patch = mock.patch.object(saves, "WINDOWS", True)
         patch.start()
         self.addCleanup(patch.stop)
         self.launcher = self.appdata / "Longshot" / "save" / UID
-        self.fresh = self.appdata / "Longshot" / "save" / oot.USER_ID   # (where a save with none yet is made: the game's user)
+        self.fresh = self.appdata / "Longshot" / "save" / saves.USER_ID   # (where a save with none yet is made: the game's user)
         self.old = self.home / "Games" / "Longshot" / "user" / "save" / UID
         self.hk = self.home / "Games" / "Hookshot" / "user" / "save" / UID
 
     def test_the_launchers_folder_comes_first_then_the_old_game_folder(self):
-        self.assertEqual(oot.folders(oot.LONGSHOT), [str(self.appdata / "Longshot"), str(self.home / "Games" / "Longshot")])
-        with mock.patch.object(oot, "WINDOWS", False):
-            self.assertEqual(oot.folders(oot.LONGSHOT), [str(self.data / "longshot")])
+        self.assertEqual(saves.folders(saves.LONGSHOT), [str(self.appdata / "Longshot"), str(self.home / "Games" / "Longshot")])
+        with mock.patch.object(saves, "WINDOWS", False):
+            self.assertEqual(saves.folders(saves.LONGSHOT), [str(self.data / "longshot")])
 
     def test_the_launchers_save_is_found_and_nothing_is_said(self):
         make_save(self.launcher, b"R")
-        self.assertEqual(oot.locate(oot.LONGSHOT, None, "--longshot"),
+        self.assertEqual(saves.locate(saves.LONGSHOT, None, "--longshot"),
                          (str(self.appdata / "Longshot"), {UID: str(self.launcher)}))
         code, out, err = self.run_main("list")
         self.assertEqual(code, 0, err)
@@ -1209,7 +1209,7 @@ class WindowsDefault(Case):
 
     def test_the_old_game_folder_is_still_found_and_said(self):
         make_save(self.old, b"O")
-        self.assertEqual(oot.locate(oot.LONGSHOT, None, "--longshot")[1], {UID: str(self.old)})
+        self.assertEqual(saves.locate(saves.LONGSHOT, None, "--longshot")[1], {UID: str(self.old)})
         code, out, err = self.run_main("list")
         self.assertEqual(code, 0, err)
         self.assertIn("Longshot: %s" % (self.home / "Games" / "Longshot"), out)
@@ -1225,7 +1225,7 @@ class WindowsDefault(Case):
     def test_with_both_the_launchers_is_used_and_the_old_one_is_said(self):
         make_save(self.launcher, b"R")
         make_save(self.old, b"O")
-        self.assertEqual(oot.locate(oot.LONGSHOT, None, "--longshot")[1], {UID: str(self.launcher)})
+        self.assertEqual(saves.locate(saves.LONGSHOT, None, "--longshot")[1], {UID: str(self.launcher)})
         code, out, err = self.run_main("list")
         self.assertIn("Longshot: %s" % (self.appdata / "Longshot"), out)
         self.assertIn("also holds a save", out)
@@ -1237,8 +1237,8 @@ class WindowsDefault(Case):
         self.assertIn("also holds a save", out)
 
     def test_nothing_found_says_both_places(self):
-        with self.assertRaises(oot.Fail) as e:
-            oot.locate(oot.LONGSHOT, None, "--longshot")
+        with self.assertRaises(saves.Fail) as e:
+            saves.locate(saves.LONGSHOT, None, "--longshot")
         for place in (self.appdata / "Longshot", self.home / "Games" / "Longshot"):
             self.assertIn(str(place), str(e.exception))
         self.assertIn("--longshot", str(e.exception))
@@ -1250,7 +1250,7 @@ class WindowsDefault(Case):
         self.assertEqual(code, 0, err)
         self.assertEqual(tree(self.fresh), tree(self.hk))
         self.assertFalse((self.home / "Games" / "Longshot" / "user").exists())
-        self.assertEqual(oot.default_backup_dir(), str(self.localappdata / "Longshot" / "oot-save-backups"))
+        self.assertEqual(saves.default_backup_dir(), str(self.localappdata / "Longshot" / "oot-save-backups"))
 
     def test_a_save_copied_in_goes_where_the_save_already_is(self):
         make_save(self.old, b"O")
@@ -1270,14 +1270,14 @@ class WindowsDefault(Case):
         (user / "save").mkdir(parents=True)
         empty = self.tmp / "E"
         empty.mkdir()
-        for folder, where in ((game, game / "user" / "save" / oot.USER_ID), (user, user / "save" / oot.USER_ID),
-                              (empty, empty / "user" / "save" / oot.USER_ID)):
+        for folder, where in ((game, game / "user" / "save" / saves.USER_ID), (user, user / "save" / saves.USER_ID),
+                              (empty, empty / "user" / "save" / saves.USER_ID)):
             code, out, err = self.run_main("import", "hookshot", "--longshot", str(folder))
             self.assertEqual(code, 0, err)
             self.assertEqual(tree(where), tree(self.hk), folder)
             self.assertNotIn("the old game folder", out)
         self.assertFalse(self.launcher.exists())
-        self.assertEqual(oot.locate(oot.LONGSHOT, str(user), "--longshot")[1], {oot.USER_ID: str(user / "save" / oot.USER_ID)})
+        self.assertEqual(saves.locate(saves.LONGSHOT, str(user), "--longshot")[1], {saves.USER_ID: str(user / "save" / saves.USER_ID)})
 
     def test_hookshot_keeps_its_game_folder(self):
         # (only Longshot's default moved: Hookshot's is still %USERPROFILE%\Games\Hookshot\user\save, made when that folder is there)
@@ -1288,10 +1288,10 @@ class WindowsDefault(Case):
         (self.home / "Games" / "Hookshot").mkdir(parents=True)
         code, out, err = self.run_main("export", "hookshot")
         self.assertEqual(code, 0, err)
-        self.assertEqual(tree(self.hk.parent / oot.USER_ID), tree(self.launcher))
+        self.assertEqual(tree(self.hk.parent / saves.USER_ID), tree(self.launcher))
 
     def test_linux_says_nothing_of_old_folders(self):
-        with mock.patch.object(oot, "WINDOWS", False):
+        with mock.patch.object(saves, "WINDOWS", False):
             code, out, err = self.run_main("list")
         self.assertNotIn("old game folder", out)
 

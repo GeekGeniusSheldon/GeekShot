@@ -20,7 +20,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from devtools import ab, common, jobqueue, packs  # noqa: E402
+from devtools import ab, common, jobqueue  # noqa: E402
 
 
 def say(text):
@@ -47,7 +47,7 @@ def run(a, out, pinned, side, k):
     try:
         say("%s%d (%s): queued" % (side, k, label))
         session = longshot_bridge.start_session(
-            rt, romfs=packs.runtime_romfs(rt), run=os.path.join(d, "game"), user=os.path.join(d, "user"),
+            rt, run=os.path.join(d, "game"), user=os.path.join(d, "user"),
             repo_save=ab.scene_of(a.areas[0])["save"], options=opts, env=env, ready="present", timeout=3600,
             wrapper=wrapper)
         g = drive.Game(session.connect(30), d, "")
@@ -141,7 +141,7 @@ def main():
     os.makedirs(out)
     pinned = os.path.join(out, "options.ini")
     ab.pin_options(a.options, pinned, False, False)
-    for k in [k for k in os.environ if k.startswith(("HOS_", "RX_", "A64_", "OOT_"))]:
+    for k in [k for k in os.environ if k.startswith(("HOS_", "RX_", "A64_", "GAME_"))]:
         del os.environ[k]
     results = []
     for k in range(1, a.pairs + 1):

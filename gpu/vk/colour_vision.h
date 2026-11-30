@@ -8,7 +8,8 @@ namespace mkwvk::colour_vision {
 
 constexpr bool enabled(int mode) { return mode >= 1 && mode <= 3; }
 
-// CPU equivalent of colour_vision.glsl for the Insert menu's sRGB vertex palette.
+// CPU equivalent of the Colour vision mod's shader (game/mods/colour-vision/effects/correct.glsl) for the Insert menu's sRGB
+// vertex palette, which the renderer draws after every output effect.
 inline std::array<float, 3> correct_srgb(std::array<float, 3> rgb, int mode) {
     if (!enabled(mode)) return rgb;
     for (auto& c : rgb)

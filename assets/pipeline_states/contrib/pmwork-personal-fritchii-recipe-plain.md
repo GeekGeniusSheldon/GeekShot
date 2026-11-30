@@ -4,7 +4,7 @@ Hashes, formats and draw state only: no game code or data (assets/pipeline_state
 
 - Who: pmwork-personal, converted from Fritchii's shader recipe (Frizti/Fritchii)
 - GPU and driver: the recipe's recordings: NVIDIA, drivers 610.88 and 621.01; version 2 records, for every GPU
-- Build: Fritchii v5.5's recipe for OoT v131072 (cache v54), converted against main at f915af9's lists
+- Build: Fritchii v5.5's recipe for the game's v131072 (cache v54), converted against main at f915af9's lists
 - Settings: none: target formats as the game asks for them, blend, masks, polygon mode and depth clamp from the recipe's render states
 - Route: Fritchii's recorded sessions and predicted states; pipelines whose vertex input main's lists fix but whose program variant they do not: variant 0 with no answers, the variant nothing bound makes
 - Pipelines: 11985

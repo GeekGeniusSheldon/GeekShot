@@ -1,5 +1,5 @@
 """Game-free checks of recomplauncher.json, RecompLauncher's profile of Longshot: it parses, every settings key is a row of
-the in-game menu, and its steps are longshot-builder's: the release's one program, Longshot.exe or Longshot.x86_64, builds the
+the in-game menu, and its steps are longshot-builder's: the release's one program, Longshot.exe or Longshot, builds the
 version folder's game folder builds/default for the profile {config}/Longshot (build --game ... --profile ...
 --output recomplauncher, RecompLauncher's progress and error lines: the profile's profile.json, then the build) and is what
 players start (play.rs, with the same --profile: the fast check, the folder updated when needed, then the game), the game
@@ -11,7 +11,6 @@ Run with: python -I tests/test_recomplauncher_json.py
 """
 import json
 from pathlib import Path
-import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,18 +20,13 @@ class RecompLauncherJsonTests(unittest.TestCase):
     def test_settings_are_menu_rows(self):
         manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["format"], 1)
-        menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-        rows = {re.sub(" ", "_", name.lower()) for name in re.findall(r'\{TAB_[A-Z]+, "([^"]+)"', menu)}
-        # (vk_menu.cpp ini_key: the rows whose key is not their name, renamed rows keeping the key an options file has:
-        # output_res, resolution, upscaling, frame_rate_cap, dlss)
-        ini_key = menu.split("const char* ini_key(const Row& r) {", 1)[1].split("\n}", 1)[0]
-        rows |= set(re.findall(r'return "([a-z_0-9]+)";', ini_key))
-        # (#1633: the rows the menu's modules describe, gpu/vk/menu/, by their keys)
-        for module in (ROOT / "gpu" / "vk" / "menu").glob("*.cpp"):
-            rows |= set(re.findall(r'\.key = "([a-z_0-9]+)"', module.read_text(encoding="utf-8")))
-        # (and the game's rows, game/menu/: data the menu adds, by their keys)
-        for table in (ROOT / "game" / "menu").glob("*.c"):
-            rows |= set(re.findall(r'\.key = "([a-z_0-9]+)"', table.read_text(encoding="utf-8")))
+        # (#2434 f: every row of the menu is a mod's declaration, its key the setting's id)
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from devtools import mod_manifest
+        rows = set()
+        for folder in mod_manifest.folders(ROOT / "game" / "mods"):
+            rows |= {s["id"] for s in mod_manifest.read(folder).get("settings", [])}
         keys = {key for setting in manifest["settings"] for choice in setting["choices"] for key in choice["set"]}
         self.assertTrue(keys)
         # (keys the game reads that are no menu row: Compile shaders, which the preparation reads, vk_draw.cpp compile_all)
@@ -53,13 +47,16 @@ class RecompLauncherJsonTests(unittest.TestCase):
         out, profile = "{install}/builds/default", "{config}/Longshot"
         play = (ROOT / "builder" / "crates" / "build-driver" / "src" / "play.rs").read_text(encoding="utf-8")
         crate = (ROOT / "builder" / "crates" / "launcher-profile" / "src" / "lib.rs").read_text(encoding="utf-8")
+        # (the folders' names are game_files::code_mods', the one rule the play and the tools take; play.rs uses them)
+        code_mods = (ROOT / "builder" / "crates" / "game-files" / "src" / "code_mods.rs").read_text(encoding="utf-8")
         for const in ('BUILDS: &str = "builds"', 'DEFAULT_BUILD: &str = "default"'):
-            self.assertIn(const, play)
-        for const in ('SAVES: &str = "saves"', 'SETTINGS: &str = "settings.ini"'):
+            self.assertIn(const, code_mods)
+        self.assertIn("pub use game_files::code_mods::{BUILDS, DEFAULT_BUILD,", play)
+        for const in ('SAVES: &str = "saves"', 'SETTINGS_DIR: &str = "settings"', 'SETTINGS: &str = "settings.toml"'):
             self.assertIn(const, crate)
         # (Play starts the release's program for the same profile, which updates that folder and starts the game it
         # holds: play.rs)
-        self.assertEqual(manifest["start"]["program"], ["Longshot.exe", "Longshot.x86_64"])
+        self.assertEqual(manifest["start"]["program"], ["Longshot.exe", "Longshot"])
         self.assertEqual(manifest["start"]["args"], ["--profile", "{config}/Longshot"])
         self.assertEqual(manifest["folders"]["game"][0]["path"], out)
         self.assertEqual(manifest["config"][0]["file"][0]["path"], profile + "/settings.ini")
@@ -110,7 +107,7 @@ class RecompLauncherJsonTests(unittest.TestCase):
         # progress and error lines on stdout (--output recomplauncher). A build of a folder it built before keeps what did not change, as an update)
         manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
         prepare = manifest["prepare"]
-        self.assertEqual(prepare["program"], ["Longshot.exe", "Longshot.x86_64"])
+        self.assertEqual(prepare["program"], ["Longshot.exe", "Longshot"])
         self.assertEqual(prepare["args"][0], "build")
         self.assertEqual(prepare["args"][prepare["args"].index("--profile") + 1], "{config}/Longshot")
         self.assertEqual(prepare["args"][prepare["args"].index("--output") + 1], "recomplauncher")
@@ -150,6 +147,10 @@ class RecompLauncherJsonTests(unittest.TestCase):
         self.assertIn('pub const NAMES: [&str; 2] = ["%s", "%s"];' % tuple(start), names)
         play = (ROOT / "builder" / "crates" / "longshot-builder" / "src" / "play.rs").read_text(encoding="utf-8")
         self.assertIn("pub use build_driver::play::NAMES;", play)
+        # (the old Linux name lives with the release's folder layout now)
+        self.assertIn("pub use release::OLD_LINUX_NAME;", play)
+        release = (ROOT / "builder" / "crates" / "release" / "src" / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn('pub const OLD_LINUX_NAME: &str = "Longshot.x86_64";', release)
         # (its exit statuses, explained: never built, a build, update or start that failed, with its log, and the
         # profile in use by another start, single.rs)
         codes = manifest["exit_codes"]

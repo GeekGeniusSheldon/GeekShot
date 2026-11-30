@@ -1,7 +1,7 @@
 // When the dead transient render targets are looked for between the eviction's passes (vk_texture.cpp texture_frame and
 // dead_targets_sweep). tests/test_dead_targets_sweep.py
 //
-// OoT makes a frame's render targets one after another in a scratch heap, so their addresses shift from frame to frame and each
+// The game makes a frame's render targets one after another in a scratch heap, so their addresses shift from frame to frame and each
 // is a new image here; one whose storage another target has been drawn over from another start since its last use holds nothing
 // any more (target_overlap.h) and its image goes back to the target pool. RX_VK_DEAD_EVERY has said "every present" since the
 // pool's bound grew, but the pass that reads it sits behind texture_frame's `frame_no % 10` and ran every tenth present only:

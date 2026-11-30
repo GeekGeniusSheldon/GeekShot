@@ -15,7 +15,7 @@
 static const char* hos_game_title(const char* fallback) { return fallback; } // (host/hos_paths.h: no game folder here)
 using HANDLE = void*;
 constexpr int TRUE = 1, FALSE = 0;
-constexpr unsigned INFINITE = ~0u;
+constexpr unsigned WAIT_OBJECT_0 = 0;
 constexpr unsigned HOS_SDL_VIDEO = 1, HOS_SDL_EVENTS = 2;
 struct HosSdlEvent {};
 struct ProcessExit { int code; };
@@ -29,7 +29,6 @@ float hos_aspect_ratio = 16.0f / 9;
 static std::string mode;
 static unsigned loads, inits, windows, threads, offscreen, signals, sleeps, flushes, waited, prepares;
 static std::vector<std::string> logs;
-void hos_discord_start() {} // Inert optional IPC startup; the fixture exercises display startup only.
 
 static void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -90,7 +89,7 @@ static unsigned game_thread(void*) {
     if (mode.starts_with("prepare_")) {
         // Authored builder worker: verify actual POSIX main forwards the flag,
         // and let its ordinary completion or no-Vulkan exit reach the caller.
-        require(game_argc == 3 && !std::strcmp(game_argv[2], "--prepare-shaders"), "lost preparation flag");
+        require(game_argc == 3 && !std::strcmp(game_argv[1], "--prepare-shaders"), "lost preparation flag");
         ++prepares;
         if (mode == "prepare_no_vulkan") throw ProcessExit{3};
         return 0;
@@ -105,21 +104,39 @@ static HANDLE CreateThread(void*, unsigned, unsigned (*entry)(void*), void* arg,
     return &game_token;
 }
 static void SetThreadDescription(HANDLE h, const wchar_t*) { require(h == &game_token, "wrong game thread"); }
-static void WaitForSingleObject(HANDLE h, unsigned timeout) {
-    require(h == &game_token && timeout == INFINITE, "changed game-thread wait");
+// (hos_display_wait_windowless's: the game's thread waited for, 50 ms at a time; it has ended here)
+static unsigned WaitForSingleObject(HANDLE h, unsigned timeout) {
+    require(h == &game_token && timeout == 50, "changed game-thread wait");
     ++waited;
+    return WAIT_OBJECT_0;
 }
-static void hand_over(int, char**) {}   // (host/hos_main.c: started by itself in a version folder, the builder's to start)
-static int bc_claim() { return 0; }   // (host/builder_channel.c: the builder's channel ends kept; none here)
+static volatile int restart_asked, close_asked;   // (display_sdl.c's: the menu's Restart now and Quit, not asked here)
+static void hos_relaunch_ask() {}
+static void rx_close_asked() {}
+static void hos_window_closed_exit() {}
+static int game_module_first(int, char**) { return 1; }   // (host/hos_main.c: the game module's table, loaded)
+static int started_by_builder() { return 1; }   // (host/hos_main.c: the builder's channel, here as though it started the game)
+static void wait_for_debugger() {}   // (host/hos_main.c: LONGSHOT_WAIT_FOR_DEBUGGER, not set here)
+static void hos_start_mark(const char*) {}   // (host/start_timeline.h: the start's marks, none kept here)
 static void load_longshot_env() {}
 static void profile_start_slot() {}   // (host/hos_main.c: the profile's start_slot handed on)
-static void hos_game_layout() {}   // (game/game_layout.c: the game folder's cache/ and logs/)
+static void hos_game_layout() {}   // (longshot-game's layout.rs: the game folder's cache/ and logs/)
 static void hos_options_choose() {}   // (host/options_path.c: the settings file, the profile's)
 static void driver_cache_room() {}   // (host/hos_main.c: the drivers' shader caches' size, #2033)
 static void driver_cache_folder() {}   // (host/hos_main.c: the folder __GL_SHADER_DISK_CACHE_PATH names, made)
 static void driver_env_choose() {}   // (host/hos_main.c: RADV_FORCE_VRS_CONFIG_FILE dropped)
 static void hos_profiling_env() {}   // (host/profiling.c: HOS_PROFILE=1's switches)
 void hos_relaunch_keep_env() {}   // (host/hos_relaunch.c: whether the game was given a stderr, for a restart)
+static int game_mod_tool(int, char**) { return -1; }   // (game/game.h: not the mod tools' command line, the game starts)
+static int game_start_args(int, char**) { return -1; }   // (game/game.h: no test mode's switches here, the game starts)
+static void user_dir_early(int, char**) {}   // (host/hos_main.c: the user folder chosen, for the sandbox)
+static int hos_save_dir_choose() { return 1; }   // (host/nn_fs.c: the profile's saves folder chosen, before the sandbox)
+static int hos_sandbox_start(int, char**) {   // (host/sandbox_linux.c: confined, before SDL starts a thread)
+    require(inits == 0, "sandbox started after SDL");
+    return 0;
+}
+
+#include "../host/prepare_args.h"   // (hos_settings_arg: the game's --set and --settings, skipped)
 
 #include "display_startup_actual.inc"
 
@@ -147,7 +164,9 @@ int main(int argc, char** argv) {
                 "authored launcher environment failed");
 #endif
         char prepare_flag[] = "--prepare-shaders";
-        char* prepare_argv[] = {argv[0], argv[1], prepare_flag, nullptr};
+        // (the builder's preparation passes --prepare-shaders first: the game takes it as argv[1] alone, so a
+        // flag later on the command line never starts an unconfined run, host/hos_main.c)
+        char* prepare_argv[] = {argv[0], prepare_flag, argv[1], nullptr};
         char romfs_flag[] = "--romfs", user_flag[] = "--user";
         char* path_argv[] = {argv[0], mode == "flag_as_romfs" ? romfs_flag : user_flag, prepare_flag, nullptr};
         const bool preparing = mode.starts_with("prepare_");

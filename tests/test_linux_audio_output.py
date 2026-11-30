@@ -31,7 +31,9 @@ static void AcquireSRWLockExclusive(SRWLOCK *p) { assert(!*p); *p=1; }
 static void ReleaseSRWLockExclusive(SRWLOCK *p) { assert(*p); *p=0; }
 #define AcquireSRWLockShared AcquireSRWLockExclusive
 #define ReleaseSRWLockShared ReleaseSRWLockExclusive
-static const char *hos_options_file(void) { return NULL; }
+#include "options_path.h"
+const char *hos_options_file(void) { return NULL; }
+#include "../tests/fixtures/game_options_stub.h"   /* (the game's lines: none here) */
 extern int hos_sdl_output_count(void) __attribute__((weak));
 extern int hos_sdl_output_info(int, char *, int, char *, int) __attribute__((weak));
 extern int hos_sdl_output_resolve(const char *) __attribute__((weak));

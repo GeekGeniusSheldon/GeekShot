@@ -106,7 +106,7 @@ void AddGlobalTables(IR::Program& program) {
     // Few entries: each is searched at every read, and a program has ~150 of them (with 16, the driver took so long over each
     // pipeline that a scene never finished loading)
     // (EvilOOT) and compute programs, whose layout ends before the table (collect_shader_info_pass.cpp
-    // g_nvn2_compute_layout_end): OoT's culling passes reach their object lists through pointers in their records
+    // g_nvn2_compute_layout_end): the game's culling passes reach their object lists through pointers in their records
     const bool compute_table{program.stage == Stage::Compute && Optimization::g_nvn2_compute_layout_end != 0 &&
                              Optimization::g_nvn2_compute_layout_end <= 0x880U};
     // (EvilOOT) the program's own tables first: the search takes the first buffer that holds an address, and the pointer

@@ -2,12 +2,12 @@
 (tests/test_menu_hit.cpp: the options, the Controls page, a list, the restart question), and the sources checked for the rest of
 the path: the window lets the mouse go while the menu is open and takes it back after (WM_APP + 8, host/display.c and
 host/posix/display_sdl.c), the free mouse reaches the menu (MkwVkHost.pointer, host/rx_backend.c), and the menu records each
-control it draws and tests the mouse against that record, so its picture and its hit-test cannot drift apart.
+control it draws and tests the mouse against that record, so its picture and its hit-test cannot drift apart (the menu's
+rows are the menu system mod's now, through the mods' UI, which records its controls the same way).
 
     python -I -B tests/test_menu_hit.py [--cxx g++]
 """
 import argparse
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -24,14 +24,8 @@ def read(*parts):
 def sources():
     menu, api, backend = read("gpu", "vk", "vk_menu.cpp"), read("gpu", "vk", "vk_api.h"), read("host", "rx_backend.c")
     win, sdl = read("host", "display.c"), read("host", "posix", "display_sdl.c")
-    if '#include "vk_menu_hit.h"' not in menu or "hits.at(" not in menu or "hits.clear(" not in menu or "hits.drag(" not in menu:
-        raise SystemExit("the menu does not hit-test with vk_menu_hit.h's record of what it drew")
-    for part in ("kTabPrev", "kTabNext", "kTab", "kRow", "kCtlRow", "kCtlCell", "kListLine", "kButton"):
-        if not re.search(r"hits\.add\([^;]*menu_hit::%s\b" % part, menu):
-            raise SystemExit("the menu draws a control it does not record (menu_hit::%s): the mouse cannot reach it" % part)
-    # (a click on a row's name selects it and leaves its value: row_click, checked in test_menu_hit.cpp)
-    if "menu_hit::row_click(" not in menu or "the right half, or the name, as Right" in menu:
-        raise SystemExit("the menu does not decide a row's click with menu_hit::row_click (a click on the name would change the value)")
+    # (the menu's rows are the menu system mod's, drawn and hit-tested by the mods' UI (UI, vk_ui.cpp); the renderer's own menu
+    # draws only its frame, so it records no control of its own)
     if "PostMessageA(app_window(), WM_APP + 8" not in menu:
         raise SystemExit("the menu does not tell the window it opened or closed")
     if "int (*pointer)(MkwVkPointer *out);" not in api or "hos_mouse_pointer," not in backend:

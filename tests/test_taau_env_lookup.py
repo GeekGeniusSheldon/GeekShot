@@ -49,7 +49,7 @@ using VkImageView = int;
 constexpr int VK_IMAGE_VIEW_TYPE_2D=2, VK_FORMAT_B10G11R11_UFLOAT_PACK32=7;
 constexpr int VK_FORMAT_R16G16B16A16_SFLOAT=97, VK_FORMAT_UNDEFINED=0;
 static bool tone=false, resolve_input=true, rgba_views=true;
-static bool scene_tonemap_on(){return tone;}
+static bool scene_rgba16f(){return tone;}
 enum class ViewUse { Sample, Storage };
 struct Desc { unsigned count=1; int format=23; };
 struct Info { std::vector<Desc> texture_descriptors, image_descriptors; };
@@ -143,14 +143,14 @@ int main(int argc,char** argv){
         accepted(configured_keys?configured_keys:"fd029a317a9a4b94",true);
         configured_keys="later diagnostic override";accepted(configured_keys,false);
         configured_keys=nullptr;accepted("fd029a317a9a4b94",true);
-        // A matching PsychoV35 pair must replace both views, not bind a packed storage view to RGBA.
+        // A matching RGBA16F scene pair must replace both views, not bind a packed storage view to RGBA.
         texture.format=VK_FORMAT_R16G16B16A16_SFLOAT;
-        rejected("RGBA without Native PsychoV35");tone=true;
+        rejected("RGBA without the RGBA16F scene");tone=true;
         resolve_input=false;rejected("RGBA without input image");resolve_input=true;
         input_texture.format=VK_FORMAT_B10G11R11_UFLOAT_PACK32;rejected("mixed packed/RGBA");
         input_texture.format=VK_FORMAT_R16G16B16A16_SFLOAT;
         rgba_views=false;rejected("missing matching typed views");rgba_views=true;
-        check(taau_stand_in(19,state,program),"PsychoV35 accepted");
+        check(taau_stand_in(19,state,program),"the RGBA16F scene accepted");
         check(forwarded_input==51 && forwarded_output==52 && forwarded_level==7 && forwarded_temporal,
               "both RGBA views forwarded to gameplay helper");
     }

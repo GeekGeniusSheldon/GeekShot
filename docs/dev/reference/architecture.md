@@ -15,10 +15,10 @@ how the renderer accounts for memory and decides per PC, and the rules the code 
 |---|---|---|
 | The builder | [`builder/`](../../../builder) | `longshot-builder`: reads the dump, lays out the image, lifts each guest function to LLVM IR through its mid IR, compiles and links the game and the renderer, writes the game folder ([the builder](builder.md)) |
 | The host | [`host/`](../../../host) | Horizon OS: threads, SVCs, memory, file system, HID, audio, display, and NVN2 (`nvn_native.c`) |
-| The game | [`game/`](../../../game) | Everything about Ocarina of Time: the hook sites (as data the lift reads) and their callbacks ([hook sites](hooks.md)), the game's features, the mods' loader, its Insert menu rows and its Rust; behind [`game/game.h`](../../../game/game.h) and [`host/game_host.h`](../../../host/game_host.h) ([the game side](#the-game-side)) |
+| The game | [`game/`](../../../game) | Everything about the game: the hook sites (as data the lift reads) and their callbacks ([hook sites](hooks.md)), the game's features, the mods' loader, its Insert menu rows and its Rust; behind [`game/game.h`](../../../game/game.h) and [`host/game_host.h`](../../../host/game_host.h) ([the game side](#the-game-side)) |
 | The game's Rust | [`longshot-rs/`](../../../longshot-rs), [`game/crates/`](../../../game/crates) | The one staticlib the game links (`liblongshot_rs.a`): the game's crates, ported from its C one part at a time |
 | The renderer | [`gpu/vk/`](../../../gpu/vk) | The Vulkan back end: replays NVN2 command streams, translates shaders, presents, runs upscalers and frame generation |
-| Vendored code | [`third_party/`](../../../third_party), `gpu/vk/eden`, `gpu/vk/sirit` | Eden's SM86 shader recompiler, SDL, ImGui, zstd, libopus, Tracy, the upscaler SDKs' headers. Each part of `third_party/` is checked against its `PROVENANCE.md`; `gpu/vk/eden` and `gpu/vk/sirit` are adapted copies kept in the tree |
+| Vendored code | [`third_party/`](../../../third_party), `gpu/vk/eden`, `gpu/vk/sirit` | Eden's SM86 shader recompiler, SDL, stb_truetype, zstd, libopus, Tracy, the upscaler SDKs' headers. Each part of `third_party/` is checked against its `PROVENANCE.md`; `gpu/vk/eden` and `gpu/vk/sirit` are adapted copies kept in the tree |
 
 At run time the game is one program and one library. The lifted code and the host are linked into `longshot(.exe)`;
 the renderer is `longshot_vk.so` / `longshot_vk.dll`, which the host loads:
@@ -44,25 +44,25 @@ mkw-recomp so its fixes still apply as a patch, which is why game-specific code 
 ### The game side
 
 `host/` and `gpu/` are the generic Switch: Horizon OS and the NVN2 replay, which know nothing of the game. Everything
-about Ocarina of Time is in `game/` ([its README](../../../game/README.md)). The line between them is two headers:
+about the game is in `game/` ([its README](../../../game/README.md)). The line between them is two headers:
 
 - [`host/game_host.h`](../../../host/game_host.h): what the host gives the game. Guest memory and `Ctx`, calling the
-  game's functions (`game_call`), the RomFS and the file readers, logging, the options (`rx_option`), input, the
+  game's functions (`game_call`), the RomFS and the file readers, logging, the settings (the game's snapshot, `game_settings()`, and the renderer's status, `rx_status`), input, the
   frame's clock, the input recordings and the button prompts. `game/` includes it and nothing else of `host/` or
   `gpu/` (bar the lift's runtime, `a64.h`).
 - [`game/game.h`](../../../game/game.h): what the game gives the host and the renderer. Its start (`game_init`), the
   frame's hooks, the input hooks, the control bridge's game commands, the Mods and Cheats pages, the performance
-  summary, the files mods replace and the game's rows of the Insert menu. With [`game/options.h`](../../../game/options.h), the game's option ids, it is
+  summary, the files mods replace, the game's settings for the Insert menu and its post-process passes. With [`game/options.h`](../../../game/options.h), the game's option ids, it is
   all `host/` and `gpu/` include of `game/`. Its names are generic (`game_*`): no file of `host/` or `gpu/` names an
-  `oot_` symbol.
+  `game_` symbol.
 
 `tests/test_game_boundary.py` checks both sides. Each hook is a plain C function; a table of function pointers is used
 only where the host keeps one already (the control bridge's `HosControlGame`). The game's C is compiled with the
-host's flags into the same game binary; its C++ (`game/*.cpp`) too, with `-std=c++17 -fno-exceptions -fno-rtti`
-added, and since the C driver links the game it may use nothing of the C++ runtime (no `new`, `throw`, `typeid` or
-the standard library's compiled parts). The game's Rust is linked into it through `longshot-rs`, the one staticlib:
-two would each carry Rust's standard library. A player's build compiles no Rust: the release carries a
-`liblongshot_rs.a` of the tree's Rust sources for each platform (`builder/crates/build-compile/src/rust.rs`).
+host's flags into the same game binary; any C++ of the game's (`game/*.cpp`) too, with `-std=c++17 -fno-exceptions
+-fno-rtti` added, and since the C driver links the game it may use nothing of the C++ runtime (no `new`, `throw`,
+`typeid` or the standard library's compiled parts). The game's Rust is linked into it through `longshot-rs`, the one
+staticlib: two would each carry Rust's standard library. A player's build compiles no Rust: a release's builder carries
+`liblongshot_rs.a` built from the tree it carries for its platform (`builder/crates/build-compile/src/rust.rs`).
 
 ### From dump to game folder
 
@@ -118,8 +118,8 @@ state, registers are SSA values between the places that need them in memory, fla
 
 gen/ is the contract between the lift and the compile ([the gen/ folder](builder.md#the-gen-folder)): the units and
 `units.txt`, the function table (`table.c`, what `a64_lookup` searches), the import stubs (`imports.c`), the boot
-constants `host/hos_main.c` reads (`image.c`), and the runtime in `gen/rt/`, copied from
-[`builder/rt`](../../../builder/rt) with the lift's config (`a64_config.h`). The host is compiled with `-I gen/rt`, so the
+constants `host/hos_main.c` reads (`image.c`, through the game module's table `rt/a64_module.c`), and the runtime in `gen/rt/`, copied from
+[`builder/rt`](../../../builder/rt) with the lift ABI's fixed config (`a64_config.h`). The host is compiled with `-I gen/rt`, so the
 lifted code and the host share one guest model: the context, guest memory, the page marks, the exclusive monitor, the
 setjmp calls, the float helpers ([the runtime](builder.md#the-runtime)).
 
@@ -135,7 +135,7 @@ flowchart TD
     overlay -->|yes| ovfile["the overlay's file"]
     overlay -->|no| mods{"a mod has the file?<br/>(mods.c)"}
     mods -->|yes| modfile["the mod's file"]
-    mods -->|no| damaged{"a texture damaged in this dump,<br/>with a whole stand-in? (oot_damaged_files.c)"}
+    mods -->|no| damaged{"a texture damaged in this dump,<br/>with a whole stand-in? (game_core::fixes::damaged_files)"}
     damaged -->|yes: the stand-in| api
     damaged -->|no| api["host/romfs.h"]
     api --> where{"an index open?"}
@@ -154,7 +154,7 @@ A folder of the RomFS is listed from `romfs.h` with the mods' own entries added.
 What the build puts in it is listed in [the builder](builder.md#the-game-folder): the game and the renderer (a folder an
 older builder made has them in `bin/`, which the host still reads), `image.bin`, `longshot_romfs.idx`, the
 assets and the build's records. It has no `romfs` folder: the game reads the .nup in place, so the .nup must stay where
-it was. What the game writes at run time goes in two subfolders, which the host creates (`game/game_layout.c`,
+it was. What the game writes at run time goes in two subfolders, which the game side creates (`longshot-game::layout`, and
 `gpu/vk/vk_paths.h`):
 
 - `cache/`: the program cache (`longshot_programs.bin` and `.idx`), pipeline caches, this PC's pipeline state list
@@ -223,6 +223,12 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
 - The interface between the host and the renderer is `MkwVkHost` / `MkwVkRenderer` in
   [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Any change to it bumps `MKWVK_API_VERSION`, and both binaries are rebuilt
   together: the renderer takes a host of its own version only, so its code never checks a host's version.
+- The overlays over the window's image (the mods' UI, the Insert menu's frame and page, the FPS counter, the ReShade
+  comparison bar) are drawn by the renderer's own painter (`gpu/vk/vk_paint.h`): a pipeline (`shaders/paint.vert`,
+  `paint.frag`; another with `paint_gradient.frag` once a radial gradient is drawn) a target format, anti-aliased convex
+  shapes and stb_truetype glyphs on its lists, its textures copied in on the present's own command buffer as only the
+  rects that changed, its colours made the target's (linear for an sRGB view, HDR10 at the paper white, the Colour
+  vision mode's correction). No UI library: the menu's pages are game-ui's ([UI's draw list](ui-draw-list.md)).
 - The host publishes small samples that the renderer reads, such as the pointer (`MkwVkPointer`,
   `host/display_pointer.h`) and the frame's jitter (`MkwVkJitter`). Each sits behind a short lock of its own. The
   renderer never calls the window system for them, and no window call runs while one of those locks is held.
@@ -556,9 +562,9 @@ frame rate. `tests/test_framegen_fixed_pace.py` runs the timing functions throug
    - An app may hold only imageCount - minImageCount acquired images, so the next set's copies go out as images come
      free (`copy_up_to`), never all-or-nothing.
    - Whatever a copy reads must live through `kPresentSlotsMax` presents after it: the overlays' staging buffers and
-     old textures (`kFramesLater` in `vk_imgui.cpp`), and Dear ImGui's vertex buffers (`ImageCount`).
+     old textures (`kFramesLater` in `vk_paint.cpp`), and the painter's vertex buffers (`kRing`).
 5. **A present waits on the queue it is made on.** On the replay's graphics queue it waits behind the game's next
-   frame. A compute family's queue runs beside it and gives far more even frames (`RX_VK_PRESENT_QUEUE`,
+   frame. A compute family's queue runs beside it and gives far more even frames (the Debug tab's Present queue row, `present_queue`,
    `create_device`). It is **off by default on every PC**, because with frame generation it lost the device on
    an RTX 5080 and gave an RTX 4090 a black screen. The cause has not been found.
 6. **Under FIFO the made frames do not queue** (`fifo_catch_up` and `fifo_pick` in `vk_framegen.cpp`;
@@ -619,12 +625,331 @@ Each line below is enforced by a game-free check under `tests/` ([run the checks
 - **Mesh compute fallback pipelines** use a static vertex stride. Binding one invalidates dynamic strides, so the draw
   path drops both vertex-bind skip caches at that bind.
 
+## Mod UI in the renderer
+
+Script mods describe their UI with `longshot/ui`; the game side keeps each mod's tree, checked whole at each batch
+(`game/crates/api` `services::ui`, `game/crates/ui`'s shadow). Its UI thread lays out and paints the trees into a draw
+list each present (`game/crates/ui`, `game/crates/longshot-game` `ui.rs`), and the renderer (`gpu/vk/vk_ui.cpp`) only
+uploads the atlas pages and images that changed and draws the list on the renderer's painter (`gpu/vk/vk_paint.h`:
+pipelines of its own, `shaders/paint.vert` with `paint.frag` and `paint_gradient.frag`) in the overlays' frame, over the
+game and under the Insert menu. The list is a contract a second renderer can implement: [UI's draw
+list](ui-draw-list.md). The channel, its caps and its elements are [game/DESIGN.md](../../../game/DESIGN.md) ("The mods'
+UI in Rust"). These rules keep the threads apart and the game untouched when no mod has a UI.
+
+1. **The renderer reads one frame that never changes.** Once a present, on the thread that presents, `ui_tick` hands
+   the input over and takes the frame back (`MkwVkHost.ui_present`, version 64: `game/game.h` `game_ui_present`); the
+   frame is the host's until the next call, and no pointer into it is kept past that call. The Mods tab is a mod's UI
+   too (the mods-tab system mod, over `longshot/mods-host`); the renderer reads only what play needs of the mods
+   (version 63: `mod_keys`, `mods_state`).
+2. **Nothing without a mod UI.** With no mod that has mounted anything the frame is empty: nothing is uploaded or drawn,
+   and nothing of the UI service is made before a mod's first commit (gate 5, [parity-gates.md](parity-gates.md)).
+3. **A focused mod window holds the game's input back as the menu does, and the menu stays on top.** While the last
+   frame says a window has the focus (`MKW_UI_OUT_FOCUS`, unless it passes the input on: `ui_captures_input`), its
+   keys are taken from the window's queue before the menu reads them (`ui_tick` runs first in `menu_tick`;
+   `MkwVkHost.take_key_press`), so Esc closes the window instead of opening the menu. F1, Insert and the controller's
+   menu button still open the menu, which then has every input, and draws over the mods' HUD and windows.
+4. **The renderer never changes a mod's value.** It hands the player's input over; the game side's widgets decide, and
+   the mod hears their events at its next frame.
+5. **The World roots' depth test never waits, and costs nothing without a World root.** The thread that presents publishes
+   the World roots it draws that ask for it (`vk_ui.cpp` `occlusion_tick`, `world_depth_publish`). At the frame's
+   gameplay upscale, where the scene's depth is whole (`vk_draw.cpp` `world_depth_at`, before any upscaler takes the
+   dispatch; `vk_temporal.cpp` `temporal_world_depth`, with the camera `temporal_note_scene_draw` took, engine or not),
+   the recording copies five depth texels around each root's point into a small mapped buffer (`vk_world_depth.cpp`). A
+   later present reads that copy only once `vk_timeline_completed()` has passed the recording's value. If every copy is
+   still in flight, the frame goes untested: no fence or timeline wait is added anywhere. Each tap's depth goes back to a
+   distance through the scene's own projection (`world_depth.h`; `fsr3_math.h`'s model), and the share hidden fades or
+   hides the root as it is drawn. With no World root that asks, each place that would test is one relaxed load
+   (`world_depth_wanted`). `tests/test_world_depth.py` checks this. A root of `occlude="depth"` drawn in the scene is not
+   tested here: the world layer tests each of its pixels ([the world layer](#the-world-layer), rule 7).
+6. **A mod's pictures are data the game side decodes, never work of the render thread's.** A mod's PNG is read and
+   decoded by the game side on a thread of its own and capped (`services::images`, the `lsmod-images` thread); the
+   renderer copies an image into a texture once, by its id, through the painter's texture path (`gpu/vk/vk_paint.cpp`
+   `user_texture`), and gives it back when the frame drops it. With no mod image there is no decoding thread.
+
+## Texture packs replace at upload
+
+How a texture pack's image takes a game texture's place (the Modding API spec's 6.3, spike S5; a pack's author reads
+[docs/modding/textures.md](../../modding/textures.md)). The rules live in `gpu/vk/texture_pack.h` (no Vulkan, tested by
+`tests/test_texture_pack.py`); `gpu/vk/vk_texture.cpp`'s `pack_*` functions and the game side's `game/crates/longshot-game`
+`textures.rs` (through `game/game.h`'s `game_texture_replacement*`) follow them.
+
+1. **A texture is known by its bytes, never by its address.** The renderer's texture is a GPU address and a descriptor, and
+   the game moves its textures (the game side's texture compaction), so nothing else names it. For each texture a pack
+   replaces, the game side gives the renderer its data's size, signature and full hash in the file the game is served
+   (`GameTextureReplacement`), worked out by `game_init` before the renderer starts and fixed from then on. The game side
+   (`api::textures::start`, the rules in `content::textures`) names a pack's images from the texture index,
+   `modcache/texture_index.txt`, made once from the player's own RomFS (each `.bntx.zs` file's header, made again when
+   the texture files or their sizes change), and keeps each replaced texture's numbers in `modcache/texture_hashes.txt` by
+   its served file's source, size and time, so a later start reads only what changed.
+2. **Two stages, and the second only on a candidate.** At a texture's first whole upload, for each replaced size equal to the
+   storage's or up to `kSlack` (256 KB) below it, the shape-free `texture_ahead::signature` (eight runs of 64 bytes, read where
+   they are); only when one matches, the full XXH64 over that size as `astc_reuse::Hasher` makes it. An ASTC texture's
+   `blocks_hash`, made at every first whole upload already (`reuse_upload`, through `blocks_hash_memoized`), is that hash when
+   the sizes are equal. Other formats are hashed only while a pack is on.
+3. **The override is a separate image, for sampling only.** The game's image is uploaded as always; the pack's image (any
+   size, its own full chain of levels made by blits, RGBA8 viewed as UNORM or sRGB as the game's view is) is used by
+   `texture_view(..., ViewUse::Sample)` for a view of the whole texture (every level from the first, one 2D layer) in a
+   normalized format of up to 10 bits a channel (the 8-bit ones, the 5-6-5, 5-5-5-1, 4-4-4-4 and 10-10-10-2 packings, BC1 to
+   BC5 and BC7, ASTC). Its swizzle is the game's from the descriptor and the view, before what the game's own image needs for
+   its storage (the 5-5-5 formats' R and B swap): the pack's image is plain RGBA. A channel the game's format lacks reads as
+   it would there (G and B zero, A one: an R8 or BC4 texture's replacement gives red alone). Copies, render passes, storage
+   views and views of some levels keep the game's image, so the game's content is never lost and nothing the game reads back
+   changes. A shader's texel fetch through a sampled view cannot be told from a sample there: it reads the pack's image at
+   the game's coordinates (a limit; textures loaded from `.bntx` files are sampled).
+4. **The override follows the texture's bytes.** `texture_written` (the GPU rendered, copied or stored into it) takes it
+   away. An upload after the first (the CPU wrote the storage, a page it shares was written, the game made a texture again in
+   storage it used before) looks the texture up again: the override stays with the same bytes, goes with others, and comes
+   with another replaced texture's. When it comes or goes, or an image becomes ready, the draws' resolved views go stale by
+   `texture_pack_generation`: `texture_view_of`'s cache checks it on every hit (after `RX_VK_EXACT_STALE`'s path, which keeps
+   a view through another texture's going, never through this), and so does the descriptor reuse (`DescBound::pgen`). Not
+   `destroy_gen`, which the upscalers read as a texture gone. A view still resolved to an image let go would sample freed
+   memory.
+5. **The game's thread never waits for a pack, and a pack's images are in the budget.** Images are decoded by the game side
+   (`game_texture_replacement_image`, size capped at `GAME_TEXTURE_PACK_MAX_SIDE` and the device's largest 2D image) on the
+   renderer's `lsmod-texdec` thread; until one is ready its textures sample their own image. At most `kPackFrameBytes`
+   (64 MB) of them go to the GPU a frame, the rest the next. One image serves every texture with those bytes; while held its
+   bytes count in the texture cache's (`total_bytes`), and the ones no texture uses are kept up to `kPackKeep` (512 MB), then
+   let go oldest first, once the GPU is done with them. The pack image's layout change, copy and blits go on the upload
+   command buffer, submitted before the recording that samples it.
+6. **No pack, nothing runs.** `pack_on()` asks the game side once (`MkwVkHost` version 54: `host->version >= 54` and the three
+   members set, then `game_texture_replacement(0, ...)`); with no replacement nothing is hashed beyond what the ASTC reuse
+   does and no thread is made. `RX_VK_TEX_PACKS=0` draws the game's own textures with packs on, for an A/B.
+7. **Unverified (S5): the uploaded storage is the BRTI's data byte for byte**, including the padding of its levels. The check
+   is one game run, twice: `RX_VK_LOG_TEX_HASH=1` in one area (each first whole upload's L.size, full hash and signature;
+   with a pack on, also over the replaced sizes the slack reaches), written to `logs/longshot_texture_hashes.txt`, never to
+   the log (the lines are hashes of the game's data, and the log goes into crash reports and the Bug report); copy that file
+   aside after each run and compare it with the game files' index. No tool reads the file yet (the C era's `nx2/texture_index.py --check-log` is not in this tree): compare its
+   sizes and hashes with those of `modcache/texture_hashes.txt` by hand.
+
+The renderer also exports `mkwvk_texture_decode` (`gpu/vk/texture_decode.cpp`, looked up by name by `host/rx_backend.c` when
+the back end loads, given to the game side as `hos_texture_decode`): level 0 of a BNTX texture made RGBA8 on the CPU for an
+upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own BC1 to BC5 and BC7 ones (`tests/test_texture_decode.py`).
+
+## Screen effects
+
+Script mods' own fragment shaders over the picture (`longshot/gfx`, the Modding API spec's 10.3; an author reads
+[docs/modding/gfx.md](../../modding/gfx.md)). The game side keeps the list (`api::services::gfx`)
+and publishes each effect as a `GAME_PASS_SHADER` pass of `game_post_passes` (`longshot-game::post`); the renderer takes
+them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`, plain C, no Vulkan) and draws them
+(`gpu/vk/vk_effects.cpp`); `tests/test_gfx_effects.py` checks them.
+
+1. **No effect, nothing runs.** `fx_poll` (once a present, beside `temporal_idle`) asks `game_post_passes` (MkwVkHost
+   version 55) and, until a mod's effect has been listed once, only compares the list's generation. The dispatch path asks `fx_any()`, one relaxed load, before it looks for the upscale's picture
+   or input; `upscale_picture` is looked for only with FSR 3.1 interpolation, ReShade, an effect on or a world layer to
+   draw. `RX_VK_FX=0` keeps every effect off for an A/B.
+2. **Nothing but checked SPIR-V reaches a driver.** The game side checks a shader against the template when the mod makes
+   the effect (`longshot-game::spirv`, the Rust port of `fx_spirv.h`, so the mod gets the reason), and the renderer
+   checks the same words again before `vkCreateShaderModule`. The template allows one fragment entry point, the picture
+   at set 0 binding 0, uv at location 0, one vec4 output, a push constant block of float vectors (the params, read by
+   name from the module), and nothing else: no buffer, storage image, specialization constant, discard, atomic, barrier
+   or pointer cast; every loop a counted one (constant start, bound and step, the counter left alone by the body), at
+   most 1,024 turns through loops inside each other and calls; back edges only from a loop's continue block; no
+   recursion. The renderer never compiles GLSL: the mod's author does, with the pinned glslang (docs/modding/tools.md), and `-g` keeps the
+   source, which the game side compares with the mod's `.glsl`. The renderer copies a shader's words and params out of
+   the game side's list as it takes it (the list is valid only until its generation has changed twice).
+3. **The points are the gameplay upscale's.** Before it: the network's input (`fx_run(..., MKWVK_FX_BEFORE_UPSCALE)` ahead
+   of every stand-in in the dispatch path), square-root encoded, decoded for the shader and encoded again. After it:
+   `finish_upscale_picture`, on every path that writes the picture (FSR 3.1's, the temporal chain's, the TAAU
+   stand-in's, the network's own dispatch, the upscale stub's), **before** ReShade's and `framegen_hud_before`, so frame
+   generation's HUD-less copy and its made frames carry the effect. `beforeHud` (`GAME_PASS_OUTPUT`) is the same moment
+   in the game (its HUD is drawn right after the upscale), after the `afterUpscale` effects. The input is not written where the
+   network reads it in another format than the image's (the fixed shares' RGB9E5 bits in a B10G11R11 image) or on the
+   stub's path: the effect is told `unsupported`.
+4. **The passes are the renderer's own images, the game's picture written once.** `fx_load.comp` copies the picture into an
+   RGBA16F image of the effects' own (one pair per size: render, output), each effect draws one full-screen triangle from
+   one into the other (dynamic rendering, push descriptors, the params as push constants), and `fx_store.comp` writes the
+   last back in the picture's format, finite and not below 0. Full barriers around them, `texture_written` after, and the
+   draw path's binds made again (`bound().reset()`, `descriptors_disturbed`).
+5. **GPU time is measured, capped and reported.** Two timestamps around each effect's pass, read back at the present
+   without waiting (a ring of 4 an effect); over `MKWVK_FX_BUDGET_US` (2 ms, `RX_VK_FX_BUDGET_US`) averaged over 8 frames,
+   or 8 times it in one frame, the effect is stopped for the session. Each effect's state, its GPU time and why it stopped
+   go to the game side through `game_post_report` when they change (its time every 60 presents), which the mod reads with
+   `info()`. Its pipeline is let go on the GPU timeline, as everything retired is.
+6. **The player switches each effect.** A mod's page in the Mods tab lists its effects (`vk_menu.cpp`, the 'f' lines),
+   each with a switch of the player's for the session (`fx_player_set`): off, it is not drawn and the mod is told it is
+   waiting; the page's help gives the mod's effects' GPU time beside its script's.
+7. **Output effects run at present, after everything the game draws.** `gfx.outputEffect`'s effects are listed as
+   `GAME_PASS_OUTPUT_FX` entries at `GAME_PASS_PRESENT` (MkwVkHost version 58), one entry a pass under the effect's id,
+   each with its `GameOutStep` (its image's size and format, what it samples at bindings 0 to 3, the params the renderer
+   fills). The window's scaling (`vk_framegen.cpp` `framegen_scale`, from the window's present, frame generation's
+   display thread and the headless captures) takes them for the SDR picture, after the scaling and the sides, with the
+   HUD and the made frames in it, before the Insert menu and the mods' windows (`menu_record`): `fx_output_run` draws
+   each pass into its own image or, the last, into the stage's (RGBA8 for the SDR picture, RGBA16F for nits) with up to
+   four samplers (nearest or linear, clamped or opaque black outside), and the window takes its last image as it took
+   the scaled picture. An effect without `hdr` is on the SDR picture always: before the expansion while the game
+   presents Expanded HDR, and bypassed (`unsupported`, saying so) while it presents its own HDR. With `hdr`, while the
+   game presents HDR the HDR pass (`framegen_hdr`) grades the picture into linear nits first (`hdr_encode.comp` built
+   with `HDR_NITS`), the effects run over that, and `hdr_pq.comp` encodes their image; with none of those, the one
+   `hdr_encode` pass as before. The template's check allows their passes' extra samplers (`FxShaderInfo.inputs`);
+   `gfx.effect`'s keep the picture alone. `fx_output_on()` (a relaxed load) is all present asks with none. Each
+   present tells them whether the frame drew the game's 3D world (the game side's: the scene system mod watches
+   the world's program with `gfx.programs`, `MkwVkHost.wide_sides`, version 73; `wide_sides_tick`'s `world_now`): the `worldDrawn` param, and an effect's `when`
+   (`GAME_OUT_WORLD`, `GAME_OUT_NO_WORLD`) leaves it out of the frames without or with it. An effect's split (`GamePass.split`, version 61,
+   `Effect.setSplit`) draws its last pass right of the line only, and left of it the picture it was given, through
+   `fx_copy.frag` in the same rendering: a live before/after for `longshot/ui`'s `Compare`, at no extra pass. An effect's nits are RGBA16F, or RGBA32F (`GamePass.hdr`
+   2, version 62: `hdr_encode.comp`'s `HDR_NITS32`, the stage's images) while one that asks for them runs on a GPU that is
+   not small (`device_policy.h` `small_vram_textures`, or integrated: half floats there, logged once; each output effect's "made" line names the format it got).
+8. **The renderer's state is its status.** `gfx.renderer()` reads `LsRendererStatus.render_state` (an HDR10 swapchain,
+   `present_native_pq`, `menu_is_open()`, as bits) and `.memory_tier` through `longshot-game::post`'s sink, when a
+   mod calls it: nothing is pushed to the game side.
+
+## Program hooks
+
+What the mods ask of the renderer's handling of the game's own programs (`gfx.programs`, #2434: the game features that
+were the renderer's, such as the grass's reach, the shadows' bias, the menus' sides, move into system mods on these).
+The game side keeps the hooks (`api::services::gfx_programs`) and publishes them whole as `game_program_hooks`
+(`longshot-game::programs`, MkwVkHost version 72; the history blend 73); the renderer takes them into `gpu/vk/program_hooks.h`'s table
+(plain C++, no Vulkan, `tests/program_hooks_test.cpp`) once a present in `program_hooks_poll`, and the draw path asks it.
+
+1. **The renderer knows no program.** A hook names a program by its key; what the key is, is the mod's. Nothing in
+   `program_hooks.h` or `vk_program_hooks.cpp` names a key (`tests/test_program_hooks.py` checks it).
+2. **No hook, nothing asked.** `program_hooks_now()` is one acquire load, null while no mod has a hook; a watched
+   program's mark is one more. The dynamic state's fast path is skipped only while a pipeline hook by program is listed (a
+   bias by program is not in the packed state); one by shape keeps it, the fast state made under the hooks' generation.
+3. **A table is the renderer's copy.** Taken whole when the list's generation moves (the list is valid only until it has
+   changed twice), a hook the renderer refuses is logged with why and left out; a table stays alive 16 generations
+   after it was current, for a draw that took it.
+4. **The kinds.** A *watch*: each draw and dispatch marks its program's last present; once a present the renderer hands
+   the presents since each watched program's last draw to `game_programs_seen`. A *pipeline* hook: a depth bias, by
+   program or by the targets' shape, added to the game's (or in its place); the renderer adds no shadow bias of its own (the Shadows system mod's are
+   hooks by shape: the characters' maps, square and depth only up to 768; the sun's past 4096, or past 768 when set). A
+   *constant* hook: one float word of a program's uniform buffer (3 to 18) scaled in the stream copy the GPU reads
+   (`uniform_range`, as the Grass distance row's), only where it is positive and finite. An *after-draw* effect is a
+   screen effect at `GAME_PASS_AFTER_DRAW` with its program (`GamePass.program`): at the end of each of that program's
+   draws, the pass is ended and `fx_run_after` runs it on the draw's first colour target (level 0, layer 0), with the
+   effects' own images (`img[2]`) and budget. A *history* hook: at the end of each of its program's draws, the draw's
+   first colour target, when RGBA8 and storable, blended with its own last result (`history_blend`,
+   `shaders/history_blend.comp`: the weight, a neighbourhood bound, the channels), with two history images a program
+   kept while its hook is, under one lock, the old size's and a released hook's given back 120 presents later
+   (`tests/test_mask_history_retire.py`). A *curve* hook (`GAME_HOOK_CURVE`, `patchCurve`) names no program: it
+   brings a tone map fit's constants, the luminance weights that tell its channels apart and a curve of float
+   operations (`GAME_CURVE_*`, checked again here: each operand made before it, of its type). A fragment stage keeps
+   the words its code holds at any byte (`program_hooks::Words`, a 4096-bit set); a program whose code holds every one
+   of a curve's constants takes that curve (`curve_for`), the curve's hash in its key, so only those programs are
+   translated again and every other keeps its key and its cache entry. The translation runs
+   `ir_opt/curve_pass.h`, which finds the fit's shape in the IR (the scene times a constant-buffer exposure, the fit's
+   FMA, the channels by their weights, target 0 under a peak of the exposure's bank) and emits the curve there, or
+   leaves the program as it is and logs why. A change of the curves (the table's `curves_hash`) drops the programs
+   picked before it. The renderer knows no fit and no curve: the hdr system mod's PsychoV35 is one
+   (`game/mods/hdr`).
+5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);
+   the host takes it with Native HDR alone (`hos_scene_rgba16f`, the site `render.sceneFormat`), and the renderer asks
+   the host (`MkwVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take
+   (`vk_menu.h scene_rgba16f`).
+
+## The world layer
+
+What script mods draw inside the 3D scene (`gfx.world` of `longshot/gfx`, the Modding API spec's 10.1; an author reads
+[docs/modding/world.md](../../modding/world.md)). The game side keeps the shapes
+(`api::services::gfx`) and publishes them each frame they change as `game_world_draws` (`longshot-game::world`); the
+renderer makes them its primitives (`gpu/vk/world_list.h`, into `gpu/vk/mod_world.h`'s list) and draws them
+(`gpu/vk/vk_world_layer.cpp`, its math in `gpu/vk/world_layer.h`, its shaders `shaders/world.vert`, `world.frag`);
+`tests/test_gfx_world.py` checks them. The same pass draws the UI's World roots of `occlude="depth"` (rule 7) and, before
+the shapes, the mods' glTF models (rule 8).
+
+1. **The renderer reads its own copy, never shapes being changed.** At the end of its frame the game side publishes one
+   immutable list of every running mod's shapes, each with its kind, a shape that follows an actor at its position this
+   frame, only when something changed or a shape follows an actor; it stays valid until the generation has changed
+   twice. The thread that presents takes the newest once a present (`world_layer_poll`, beside `fx_poll`) when its
+   generation moved and copies it at once into the renderer's own primitives (`world_list::make`: a box its 12 edges, a
+   circle its 48 segments, a billboard a quad or a text); a billboard's image is copied once, by the id the game side gave
+   it, and kept while a list names it.
+2. **Nothing without a shape.** Until a list with a shape has been taken, `world_layer_poll` compares the game side's
+   generation and returns; the dispatch path asks `world_layer_any()`, one relaxed load, before it looks for the
+   upscale's picture (`upscale_picture`, and the stub's path) or keeps the scene camera (`temporal_note_scene_draw`). An
+   empty list (every shape released) leaves `world_layer_any()` false. `RX_VK_WORLD=0` draws nothing for an A/B.
+3. **Drawn on the gameplay upscale's picture, as part of the scene.** In `finish_upscale_picture`, on every path that
+   writes the picture, before the screen effects after the upscale (so a grade applies to it) and frame generation's
+   HUD-less copy (so made frames carry it), at the output's size (lines and letters stay sharp, and nothing is fed to a
+   temporal upscaler without motion vectors). The camera is the scene's own (`temporal_world_scene`: the view-projection
+   and projection `temporal_note_scene_draw` took this frame, kept in a copy of its own, `world_cam`: every upscaler takes
+   the chain's camera as it draws, before the world layer runs), its jitter taken out in the vertex stage; the viewport is
+   upside down as the game's own draws are.
+4. **Each fragment is tested against the scene's depth, never waited for.** The fragment stage fetches the scene's depth
+   texel under its pixel (the scene fills the picture) and turns it into a view distance through the scene's projection
+   (`world_depth.h`'s model), compared with the fragment's own (its clip w) less a bias (`world_layer.h bias`: 5 cm and
+   0.4%); `hide` discards it behind, `fade` keeps a third of its alpha, `none` never tests. The depth is the frame's own,
+   whole at the upscale, in GENERAL as the renderer keeps every image; nothing is read back to the CPU.
+5. **Data only reaches the GPU.** The quads (`world_layer.h build`: 80 bytes each, grouped by texture) are copied into the
+   recording's stream (`stream_copy`, flushed with it) each frame the layer draws; a mod's image is uploaded once by its id
+   through the stream (RGBA8 sRGB, sampled as linear colour; at most 32 MB a frame) and let go on the GPU timeline when no
+   list names it; texts use the bundled Libertinus Sans Bold baked once by `stb_truetype` (`third_party/stb`, private to
+   the file) into one R8 atlas, at the first list with a text. No shader of a mod's runs: the pipeline is the renderer's,
+   one per picture format, blended where the format can be (`COLOR_ATTACHMENT_BLEND`, else not drawn, said once).
+6. **Caps.** 2,000 shapes and 16,384 primitives a mod (the game side's `LimitError`), 65,536 primitives a frame for every
+   mod together and 64 images a list (`world_list.h`; the rest left out), a text 128 bytes.
+7. **World roots drawn in the scene (`occlude="depth"`) are the UI's drawing in the world layer's pass, never a wait.** The
+   thread that presents lays such a root out as any World root and draws it with the painter into its cell of one atlas
+   (`world_layer.h` `Atlas`: 2,048 x 1,024 texels of the overlays' own format, 64 cells, each kept while its root's size
+   fits; `vk_world_layer.cpp` `world_labels_atlas` makes it at the first such root). Its list is drawn on the present's
+   own command buffer, after the frame's textures are up and before the window's pass (`vk_paint.cpp` `offscreen`: the
+   atlas cleared whole, then the labels; the painter's vertex buffers doubled, as a frame draws twice), and the present
+   publishes the labels with their points and sizes (`world_labels_publish`, under the layer's lock). The world layer
+   draws each as a quad (`label_quad`: on its point, in pixels as high as the root is over the picture, or in metres),
+   after the shapes, the nearest last, its texels unmultiplied, tested as rule 4 says with `hide`. The atlas is written and
+   read on one queue only, each side after a full barrier: a recording after a present's submit reads that present's
+   labels; a cell let go is taken again only `Atlas::kReuse` (8) presents later, so a recording that named it on its way
+   to the queue reads nothing there rather than another label; labels are published only once the atlas has been drawn
+   into once (its layout is never `UNDEFINED` when sampled). Nothing is read back. Without such a root no atlas exists,
+   the labels' bit of `world_layer_any()` is clear (one relaxed load for both), and publishing none is one relaxed load;
+   the atlas is let go 600 presents after the last root, destroyed in the poll past the timeline's value then. A root with
+   no cell, an HDR window, a format without 8 bits a channel or `RX_VK_WORLD=0` draws it over the picture as `hide`.
+8. **Models are meshes copied once, checked, and drawn first with a depth of their own.** A mod's glTF model is read and
+   checked on the game side (`content::assets::gltf` on `api::services::models`' reader thread: every offset, count and
+   index, its caps) and published with the shapes, the same generation, as its own list (`game_world_models`, MkwVkHost
+   version 56: each model a transform, a tint and its mesh). The poll copies each mesh once by its id
+   (`world_models::make`) and checks it again (every index below its vertices, every part inside its indices, every
+   texture's size: nothing the GPU reads is out of range whatever the list says; a bad mesh is kept as bad, never
+   checked again, never drawn), and lets go of the meshes no list names, their buffers and textures on the GPU timeline.
+   A mesh is uploaded once through the recording's stream into a buffer of its own (its vertices, 32 bytes each, then its
+   indices) and its textures into images (RGBA8 sRGB, the 32 MB a frame the images share); the renderer's copies are let
+   go once it is up. `draw_models` draws them before the shapes in a pass of its own, with a second pipeline of the
+   renderer's (`shaders/model.vert`, `model.frag`: vertices pulled from the mesh's buffer by the index buffer, one draw
+   a part, the parts' records in the stream) and a depth image of the picture's size (D32F, else D16), cleared each
+   frame: opaque and masked parts first, writing it, then blended ones, testing it only; both sides of each face, lit by
+   one light from above. Each fragment is tested against the scene's depth as rule 4 says. Caps: 16,384 models and
+   4,000,000 triangles a list (`world_models.h`; the rest left out); the game side's are 200,000 triangles a mod.
+
+## Render-target recipes
+
+A mod with `gfx.textures` may size some of the game's render targets with a `recipe.json`, and ask for an upscale of its
+textures ([docs/modding/textures.md](../../modding/textures.md#recipes)); `api::textures::start`
+reads it at the game side's start (`content::textures::recipe` checks it), before the packs.
+
+1. **Only the game side's own list.** `content::textures::recipe::TARGETS` lists the scalable targets and their sizes;
+   each is a target the game side already sizes for a setting, and a recipe picks one of those sizes (the largest not
+   over the scale asked). `sunShadow` is Shadow resolution's sizes (the shadows system mod: the game's own 1600, 2200,
+   3072). Adding a target means one more setting that sizes it through code already proven, never a new size the
+   game's code was not run with.
+2. **The player's setting wins.** The shadows system mod takes the recipe (`api::textures::target_level`) only where
+   the row is Auto (`resolution_with`).
+3. **No recipe, nothing read**: one file looked for in each `gfx.textures` mod's folder at the start.
+4. **An upscale recipe runs no model in the game.** Its `upscale` part
+   ([textures.md](../../modding/textures.md#upscale-recipes)) is checked (a `https` address, a
+   SHA-256, a weight-only format: ONNX or safetensors; a scale of 2 to 4; name patterns) and becomes a job number made
+   from the whole recipe. The start writes the launcher's runner its job, `modcache/upscale/<owner>__<name>/<job>/`, the
+   textures the patterns name in the player's index, and, once the runner's `done.json` says that job, walks the job's
+   `textures/` as the mod's pack before the mod's own `textures/` (authored images win). What the runner makes is made
+   from the game: it stays in `modcache/`. The game fetches nothing for a recipe and starts no runner.
+5. **The runner reads the game's own pictures, which the game writes off its start.** For a job not done, the start
+   only collects the textures (`content::textures::upscale::collect`: plain 2D, made at most 8192 a side, 2^28 input
+   pixels a job); a thread of their own (`lsmod-upscale`, `longshot-game::textures`) reads level 0 of each from the
+   file the game is served for it (a mod's file in the game's place is what is upscaled), has the renderer's decoder
+   make it RGBA8 on that thread, and writes `in/<file>/<name>.png`, then `job.json` last, each texture with its `"in"`
+   (`api::textures::write_job`). The decoder is `gpu/vk/texture_decode.cpp`'s `mkwvk_texture_decode`, an export the
+   host looks up by name as `mkwvk_close_asked` is, as soon as it loaded the module, and gives the game side as
+   `hos_texture_decode`. Values as stored (no sRGB conversion), one channel as grey, two as red and green. A format it
+   does not take is left out of the job. `in/sources.txt` holds each picture's served file (path, size, time): a later
+   start makes only what changed, and none without a recipe whose job is not done (gate 5). With no decoder (the
+   renderer did not load) no job is written.
+
 ## The Insert menu
 
-Every row of the Insert (F1) menu belongs to a feature module: one feature's rows in a file of `gpu/vk/menu/`, with the
-code that is theirs (state, texts, hints, actions), placed by the module itself. A row that changes the game, not the
-picture, is the game's: see [the game's rows](#the-games-rows). `gpu/vk/menu_model.h` is the model (no
-ImGui or Vulkan in it), `gpu/vk/menu_module.h` what a module includes, and `vk_menu.cpp` draws what the model builds. The
+Every renderer row of the Insert (F1) menu belongs to a feature module: one feature's rows in a file of `gpu/vk/menu/`,
+with the code that is theirs (state, texts, hints, actions), placed by the module itself. A row that changes the game,
+not the picture, is the game's: see [the game's rows](#the-games-rows). `gpu/vk/menu_model.h` is the model (no
+drawing or Vulkan in it), `gpu/vk/menu_module.h` what a module includes, and `vk_menu.cpp` declares what the model builds
+to the menu system mod, which draws it ([settings declarations](settings-declarations.md)). The
 build compiles every `gpu/vk/menu/*.cpp`, so a new feature is a new file. A section and its rows (`gpu/vk/menu/hdr.cpp`):
 
 ```cpp
@@ -648,34 +973,50 @@ MENU_MODULE(hdr) {
 - **Hooks** instead of checks by label elsewhere: `shown`, `locked`, `text`, `hint`, `step_fn`, `on_change`,
   `on_activate`, `restart_value`, `restart_name` (what the restart line and question call its restart, when not its
   label), `stops_at_ends`, `restart`, `preset_exempt`.
-- **What needs the renderer is fenced**: the checks compile every module with `MENU_LAYOUT_ONLY`, without Vulkan. Such
-  code goes under `#ifndef MENU_LAYOUT_ONLY` and its hooks are `MENU_HOOK(...)`. What a module asks of the renderer is
-  declared in `menu_module.h`'s "what modules ask the renderer" section.
+- **What needs the renderer is fenced**: such code goes under `#ifndef MENU_LAYOUT_ONLY` and its hooks are
+  `MENU_HOOK(...)`. What a module asks of the renderer is declared in `menu_module.h`'s "what modules ask the renderer"
+  section. `tests/test_menu_hooks.py` builds the upscaler and Quality preset modules without `MENU_LAYOUT_ONLY`, over
+  stand-ins for those calls (`tests/menu_hooks/`), and checks their help, locks, appliers and preset engine by behaviour.
 - **Room for 256** module rows and headings (`kModuleRowsMax`, `tests/test_menu_module_slots.py`).
 
 ### The game's rows
 
-A row is the game's when it changes the game, not the picture, and is plain data: Field of view, Text speed, Text size,
-Skip title screen, Skip opening, Discord status, Ultrawide menus. It goes in `game/menu/` as a `GameMenuRow`
-([`game/game.h`](../../../game/game.h)): its key, texts, tab, kind (toggle, slider or choice), option id
-([`game/options.h`](../../../game/options.h)), range, default, choices and hints, and its place (`after` or `before` a
-key, `order`). The game's build compiles `game/menu/*.c` with the game's C, and the host hands the table to the renderer
-(`MkwVkHost`'s `game_menu_rows`).
+A row is the game's when it changes the game, not the picture: Field of view, Text speed and size, Skip title screen,
+Skip opening, Sprint, Walk mode and speed, Ultrawide menus, the HUD's layout and placement, the CRT
+filter, Colour vision, Shadow resolution, Damage taken and the Debug tools' cheat rows. Each is a setting of the system
+mod that owns the feature (`game/mods/<name>`, a `SettingDecl` with the row's key: [game/DESIGN.md](../../../game/DESIGN.md),
+"Settings"), whose `section` says where it goes: its tab, section, `after` or `before` a key, and its `order`
+(`game/crates/longshot-game/tests/menu_places.tsv` holds each row's place, checked against the declarations by `cargo
+test -p longshot-game`). The game side keeps the value and writes the line of `longshot_options.ini`. A slider's
+value reads in the setting's `Format`: its unit (`"%"`), and the default's own text where it has one (Field of view's
+`"100% (original)"`), which `game_setting_text` gives the menu. Discord's old `discord_status` is no row and is not read:
+the mod is switched in the Mods tab.
 
-One generic module, `gpu/vk/menu/game_rows.cpp`, adds the rows to the menu in place, as any module adds its own. The
-renderer keeps their values, one int by option id. The menu loads and saves them as every row, under their keys, and the
-option callback (`vk_replay.cpp`) answers `rx_option` for their ids. A row that needs the renderer's code (a `shown`,
-`hint` or `on_change` hook, an action, ImGui) stays in `gpu/vk/menu/`, even when it is about the game: the HUD layout and
-its placement, Damage taken and Autosave (the Debug tools'), Game language.
+The renderer's module reaches the game side only through `MkwVkHost` (version 49: `game_setting_count`, `_row`, `_get`,
+`_set`, `_text`, `_hint` over [`game/game.h`](../../../game/game.h)'s `GameSettingRow`). One generic module,
+`gpu/vk/menu/game_rows.cpp`, adds every game setting to the menu in place, as any module adds its own: an unsaved row
+(the game side writes its line) that reads the game's value before it is drawn (`sync`) and sets it as the player does
+(`on_change`). The renderer only draws them. The bug report lists a game setting away from its default as any row
+(`menu_game_row_values`: the game side's value now and its default, version 53's `GameSettingRow.default_value`). Its own
+reactions to a game setting stay its own: Sprint's controls laid out when the Sprint setting changes
+(`apply_sprint_layout`). The Debug tools (the cheats mod's rows: Mark position, Teleport, the inventory...) and Damage
+taken are game rows like the others. Every row, the Controls page's grid too, is declared to the menu system mod
+(`system/menu`) as a generic row ([settings declarations](settings-declarations.md)), which draws them all. The menu's options file hands the game side every line
+it reads and writes back the game's own lines (`game_options_*`). What the game decides about the picture comes as
+post-process passes (`game_post_passes`): the CRT filter and Colour vision are the CRT and colour-vision system mods'
+output effects ([screen effects](#screen-effects)); the menu's own palette follows the colour-vision mod's setting
+(`menu_colour_vision_mode`) while its effect runs.
 
 ### The core's rows and the checks
 
 `vk_menu.cpp`'s own table keeps only the core's three section headings (`resolution`, `screen`, `developer`) and the
-custom rows it still draws itself (Custom output size's text field, the Controls row's bindings grid, the Debug tools'
-panel: `Custom` items in the model, `bespoke_row`); the Mods tab's lines are drawn by `draw_mods`. Checks:
+rows declared with kinds of their own (Custom output size's text field, the Controls row's bindings grid: `Custom` items
+in the model, `bespoke_row`). The renderer draws no row: the menu hosts the menu system mod's (`system/menu`) tree as its
+body, the Mods tab mod's in its Mods tab, and UI gives it the keys (`menu_host_draw`, `vk_ui.cpp` `ui_tick`;
+[settings declarations](settings-declarations.md#hosting-the-menus-frame)). Checks:
 `tests/test_menu_modules.py` builds every module (no game) and fails on a missing anchor, a cycle or a doubled key; a
-check that reads rows uses `tests/menu_model_fixture.py` (`menu_text()`, `built_menu()`, and `game_rows()` for the
-game's), and `tests/test_settings_table.py` compares the menu as built with the settings table in
+check that reads rows uses `tests/menu_model_fixture.py` (`menu_text()`, `built_menu()`; the game's settings are not
+built there, no game side), `tests/test_menu_ini_keys.py` counts the system mods' keys from `menu_places.tsv`, and the menu mod's test (`game/mods/menu/test/menu.test.ts`) compares its layout with the settings table in
 [graphics and controls](../../user/graphics-and-controls.md).
 
 ## Tools

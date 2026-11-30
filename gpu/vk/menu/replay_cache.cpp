@@ -5,6 +5,7 @@
 
 #ifndef MENU_LAYOUT_ONLY
 #include "vk_draw.h"   // (menu_debug_rows)
+#include "menu/settings_apply.h"
 #endif
 
 #include <string>
@@ -18,26 +19,14 @@ void debug_rows_changed(int) { menu_debug_rows(opts.descriptor_reuse, opts.sampl
 #endif
 } // namespace
 
-MENU_MODULE(replay_cache) {
-    menu::tab("debug")
-        .row({.key = "descriptor_reuse",
-              .label = "Descriptor reuse",
-              .help = "A draw keeps its descriptors while the texture slots it samples are unchanged, so streaming elsewhere in the game no longer "
-                      "rebuilds every set each frame. Changes at once.",
-              .kind = menu::Kind::Toggle,
-              .value = &opts.descriptor_reuse,
-              .lo = 0, .hi = 1,
-              .preset_exempt = true,
-              .on_change = MENU_HOOK(debug_rows_changed)}, menu::after("save_pipeline_list").order(30))
-        .row({.key = "sampler_cache",
-              .label = "Sampler cache",
-              .help = "What a sampler holds is kept beside it on the replay thread, so resolving a sampler that was not registered anew takes no "
-                      "lock. Helps while the game streams textures. Changes at once.",
-              .kind = menu::Kind::Toggle,
-              .value = &opts.sampler_cache,
-              .lo = 0, .hi = 1,
-              .preset_exempt = true,
-              .on_change = MENU_HOOK(debug_rows_changed)}, menu::after("save_pipeline_list").order(40));
+
+#ifndef MENU_LAYOUT_ONLY
+// (#2434: both from the game's snapshot, told to the renderer once when either moved)
+MENU_SETTINGS(replay_cache, "descriptor_reuse", "sampler_cache") {
+    const bool reuse = take_setting(opts.descriptor_reuse, now.descriptor_reuse, 0, 1);
+    const bool cache = take_setting(opts.sampler_cache, now.sampler_cache, 0, 1);
+    if (reuse || cache) debug_rows_changed(0);
 }
+#endif
 
 } // namespace mkwvk

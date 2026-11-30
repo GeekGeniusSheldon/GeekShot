@@ -81,7 +81,7 @@ void make_dummies() {}
 void mesh_conv_begin_recording() {}   // (vk_draw.cpp: no indirect mesh draws converted here)
 /* FLUSH */
 /* BEGIN */
-struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0,part=0;bool submitted=false; };
+struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0,part=0;bool submitted=false; size_t upload_idx=0; };
 struct Expected { BufferRef ref;std::vector<uint8_t> bytes; };
 std::map<VkCommandBuffer,std::vector<Expected>> expected;
 std::vector<int> submitted_slots;
@@ -112,6 +112,7 @@ bool memory_sparse_wait(VkSemaphoreSubmitInfo*) { return false; }   // (vk_memor
 void host_read_barrier(VkCommandBuffer) {}   // (vk_replay.cpp: the GPU's writes made visible to the host's reads, not the stream's)
 VkResult submit_or_retry(const VkSubmitInfo2& si, VkFence fence) { return vkQueueSubmit2(dev.queue, 1, &si, fence); }   // (vk_replay.cpp: no refusal here)
 #define PROF(x) ((void)0)
+VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue) { return VK_SUCCESS; }
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue,uint32_t count,const VkSubmitInfo2* submits,VkFence) {
     for(unsigned i=0;i<count;i++) for(unsigned j=0;j<submits[i].commandBufferInfoCount;j++) {
         auto cmd=submits[i].pCommandBufferInfos[j].commandBuffer;

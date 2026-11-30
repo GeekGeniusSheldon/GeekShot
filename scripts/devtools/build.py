@@ -6,7 +6,8 @@ docs/dev/developing.md, *Test a change against a base*.
 
     dev.py base [REV]           the shared base of REV (default: where this checkout left main), built once by whoever
                                 asks first (`dev.py packs base`, run by a checkout of that commit)
-    dev.py pack                 this checkout as a pack over the nearest base in its history (`dev.py packs pack`)
+    dev.py pack [--own-work]    this checkout as a pack over the nearest base in its history (`dev.py packs pack`;
+                                --own-work: in the pack's own warm work folder on the base)
     dev.py rt [--empty]         build-linux/rt-<checkout>/, a game folder to run: the base with that pack (--empty: none,
                                 build-linux/rt-base/, the other half of an A/B)
     dev.py game [--quick | --timing] [--fsr]
@@ -353,10 +354,19 @@ def cmd_base(a):
     return 0
 
 
+FAR = 200   # (commits past the base after which a pack is said to rebuild much: `dev.py base` of a newer main helps)
+
+
 def cmd_pack(a):
     d, name = base_for(), pack_name()
+    ahead = distance(packs.read_base(d)["commit"])
+    if ahead > FAR:
+        say("this checkout is %d commits past the base %s: the pack builds most of what those commits touched (a base "
+            "nearer, `dev.py base` of a newer main, makes packs smaller; agree with the PC's other users first)" %
+            (ahead, os.path.basename(d)))
     env = environment()
-    on_base(d, "pack-" + name, "build", packs_cmd(ROOT, "pack", d, name, "--tree", ROOT), env)
+    own = ["--own-work"] if getattr(a, "own_work", False) else []
+    on_base(d, "pack-" + name, "build", packs_cmd(ROOT, "pack", d, name, "--tree", ROOT, *own), env)
     say("pack %s on the base %s" % (name, d))
     return 0
 
@@ -523,7 +533,9 @@ def add_commands(sub):
         return p
     s = add("base", cmd_base, "the shared base of REV, built when no one has")
     s.add_argument("rev", nargs="?", help="a revision of main (default: where this checkout left main)")
-    add("pack", cmd_pack, "this checkout as a pack over the nearest base in its history")
+    add("pack", cmd_pack, "this checkout as a pack over the nearest base in its history").add_argument(
+        "--own-work", action="store_true", help="in this pack's own work folder on the base, kept warm between its builds "
+        "(`dev.py packs pack --own-work`)")
     add("rt", cmd_rt, "a game folder to run: the base with this checkout's pack").add_argument(
         "--empty", action="store_true", help="the base alone, the other half of an A/B")
     s = add("game", cmd_game, "a whole game folder from this checkout (longshot-builder)")

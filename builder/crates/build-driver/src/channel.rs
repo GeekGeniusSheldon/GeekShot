@@ -1,12 +1,13 @@
 //! The game's channel to its builder, the builder's side (docs/dev/reference/build.md, "The game's channel to its
-//! builder"): JSON lines over the pipe pair `build_core::channel` gives the game it starts.
+//! builder"): JSON messages, each in `build_core::frame`'s `BUILDER_JSON` frames (a run of them past 16 KiB), over the
+//! link `build_core::channel` gives the game it starts.
 //!
 //! Everything the game sends may be forged (it runs mod code, some of it native), so the channel does only what typed ops
 //! say, nothing generic (no fetching a URL, no adding a source), and never grants trust: the player does, in a window the
 //! builder owns.
 //!
 //! ```text
-//! game    {"id":1,"op":"hello","v":1}
+//! game    {"id":1,"op":"hello","v":1,"stamp":"<the stamp of the builder that built it>"}   (another builder's: refused)
 //! builder {"id":1,"ok":true,"result":{"v":1,"builder":"<stamp>","ops":["hello","profile",...]}}
 //! game    {"id":2,"op":"profile","args":{}}
 //! builder {"id":2,"ok":true,"result":{"dir":"...","name":"Ann",...}}
@@ -14,18 +15,25 @@
 //! builder {"event":"profile_changed"}
 //! ```
 //!
-//! The built-in ops: `hello`, `profile`, `set_mods`, `restart_to_apply`, `cancel`. Every other op is the hook's
+//! The built-in ops: `hello`, `profile`, `set_mods`, `restart_to_apply`, `cancel`, and the broker's `open`,
+//! `trust`, `perf_send` and `save_download` ([`crate::broker`]), and `mods_watch` (the profile's `mods/` and
+//! `profile.json` watched for the game: `mods_changed` events, [`crate::mods_watch`]), `net_channel` ([`crate::net`])
+//! `reconnect` (the confined game's pads connection made again, or on Windows its files') and `settings_write` (the
+//! profile's settings file written for the game).
+//! Every other op is the hook's
 //! ([`crate::modhook::serve`], which also names them in `hello`'s `ops`). A request that is not one of those, or a name
-//! that is none, is `unknown_op`. Rules: a line is at most [`LINE_MAX`] bytes (a longer one closes the channel), at
+//! that is none, is `unknown_op`. Rules: a message is at most [`LINE_MAX`] bytes (a longer one, or a frame that breaks
+//! the framing's rules, closes the channel), at
 //! most [`PENDING_MAX`] requests wait for an answer (more is `busy`), `cancel` stops a pending one by its id, the
 //! first request is `hello`. When `profile.json` has changed since the last thing said, a `profile_changed` event comes
 //! before the next reply.
 
 use crate::modhook::{BuilderCx, Confirmation, Output};
+use build_core::frame;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, Read, Write};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,13 +41,57 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 /// The protocol's version.
-pub const VERSION: u64 = 1;
-/// The most bytes of a line (a request or a reply), the newline not counted.
-pub const LINE_MAX: usize = 1 << 20;
+pub const VERSION: u64 = build_core::channel::VERSION;
+/// The most bytes of a message (a request or a reply), all its frames' payloads.
+pub const LINE_MAX: usize = frame::MESSAGE_MAX;
 /// The most requests waiting for their answers at once.
 pub const PENDING_MAX: usize = 16;
+/// Whether a game's `hello` stamp (the builder that built it) is this builder's own: the same, and not empty (a game
+/// with no stamp, or a builder with none, is nobody's: refused).
+#[must_use]
+pub fn stamp_matches(game: &str, builder: &str) -> bool {
+    !game.is_empty() && game == builder
+}
+
 /// The ops the builder answers itself.
-pub const BUILT_IN: [&str; 5] = ["hello", "profile", "set_mods", "restart_to_apply", "cancel"];
+pub const BUILT_IN: [&str; 14] = [
+    "hello",
+    "profile",
+    "set_mods",
+    "restart_to_apply",
+    "cancel",
+    "open",
+    "trust",
+    "perf_send",
+    "save_download",
+    "mods_watch",
+    "net_channel",
+    "reconnect",
+    "settings_write",
+    "message_box",
+];
+/// `message_box`: the game's warning shown by the builder (its own SDL), the sandboxed game running no program for it;
+/// answered once it is closed, on a thread of its own. At most [`build_core::message_box::MAX`] a run.
+fn message_box(shared: &Arc<Shared>, id: u64, args: &Value) {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    let Some((title, text)) = build_core::message_box::text(s("title"), s("text")) else {
+        shared.send(
+            &Reply::err("bad_args", "a message box takes a short title and a text of at most 4 KiB").line(Some(id)),
+        );
+        return;
+    };
+    if shared.message_boxes.fetch_add(1, Ordering::SeqCst) >= build_core::message_box::MAX {
+        shared.send(&Reply::err("refused", "this run has shown its message boxes already").line(Some(id)));
+        return;
+    }
+    eprintln!("{title}: {text}");
+    let s = shared.clone();
+    std::thread::spawn(move || {
+        let shown = build_core::message_box::show(&title, &text);
+        s.send(&Reply::Ok(json!({ "shown": shown })).line(Some(id)));
+    });
+}
+
 /// How long `set_mods` waits for another edit of the profile to finish.
 const EDIT_WAIT: Duration = if cfg!(test) { Duration::from_millis(150) } else { Duration::from_secs(2) };
 
@@ -63,7 +115,7 @@ impl Request {
     }
 }
 
-/// An event, a line `{"event":"<name>",...}` the builder says unasked. `Progress` and `Done` carry the id of the
+/// An event, a message `{"event":"<name>",...}` the builder says unasked. `Progress` and `Done` carry the id of the
 /// request they are about.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -83,7 +135,12 @@ pub enum Event {
         id: u64,
     },
     /// `profile.json` has changed since the builder last said anything.
-    ProfileChanged,
+    ProfileChanged {
+        /// A mod op's change touched a code mod (sites, ExeFS): the game offers Restart to apply. Left out when the
+        /// builder only saw the file change.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code_changed: Option<bool>,
+    },
 }
 
 /// Why an op failed: a stable `code` (`unknown_op`, `bad_args`, `refused`, `busy`, `cancelled`, `not_found`,
@@ -152,11 +209,21 @@ pub struct Config {
     pub output: Output,
     /// The builder's stamp (`hello` says it).
     pub builder: String,
+    /// The game folder (the broker's ops' roots, [`crate::broker`]); `None` when it is not known.
+    pub game: Option<PathBuf>,
     /// Asks the player in the builder's own window ([`BuilderCx::confirm`]).
     pub confirm: Arc<dyn Fn(&Confirmation) -> bool + Send + Sync>,
     /// Set when the game asks to be built again (`restart_to_apply`): the caller reads it once the game has exited,
     /// whether or not the serving thread has seen the stream's end (something the game started may hold its end).
     pub restart: Arc<AtomicBool>,
+    /// What the game hands beside its requests (an fd, its process id): the broker's `save_download`.
+    pub passed: build_core::channel::Passed,
+    /// The control bridge's endpoint (`HOS_CONTROL`), served by the builder once the game said hello
+    /// ([`crate::control`]); `None` none.
+    pub control: Option<PathBuf>,
+    /// Any game's `hello` taken, whatever builder's stamp it says (`longshot-builder game`: a developer's tools start
+    /// packs and runtimes with whichever builder they have); `false`: only [`Self::builder`]'s ([`stamp_matches`]).
+    pub any_stamp: bool,
 }
 
 /// The hook's answer to one request: its result, or why not (`events` says progress as it goes).
@@ -178,7 +245,122 @@ struct Shared {
     pending: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     restart: Arc<AtomicBool>,
     seen: Mutex<Option<(SystemTime, u64)>>,
+    ops: crate::game_ops::GameOps,
+    /// `mods_watch` started this run.
+    mods_watching: AtomicBool,
+    /// A net channel is served (one at a time).
+    net_serving: Arc<AtomicBool>,
+    /// The net grants' bounds, made at the first net channel and read again after `mods_changed`.
+    net_bounds: std::sync::OnceLock<Arc<crate::net::Bounds>>,
+    /// The builder's own copy of the profile's `profile.json`: taken when the game started, changed only by the
+    /// builder's `set_mods` (the confined game reads the file alone). What the net bounds read as the mods switched on.
+    mods_list: Arc<Mutex<Option<Vec<u8>>>>,
+    /// The network questions, one at a time, each id once a run ([`crate::net_ask`]).
+    net_ask: std::sync::OnceLock<Arc<crate::net_ask::Asker>>,
+    /// The builder's copy of the list before its last `set_mods` (what that one switched on).
+    mods_list_before: Mutex<Option<Vec<u8>>>,
+    /// `settings_write`'s file, coalesced ([`SETTINGS_EVERY`]).
+    settings: Arc<Coalesced>,
+    /// The message boxes shown this run (`message_box`, [`build_core::message_box::MAX`] at most).
+    message_boxes: std::sync::atomic::AtomicU32,
     cfg: Config,
+}
+
+/// `settings_write`'s file written at most this often: a game writing in a loop (512 KiB, fsync'd each) has only its
+/// newest text written, once a period, and none is lost (the game writes the whole file each time).
+const SETTINGS_EVERY: Duration = Duration::from_millis(200);
+
+/// The profile's settings file written for the game, coalesced, by one writer thread: the op only keeps the newest
+/// text and wakes the writer (no write, no fsync on the game's call). The writer writes the newest text waiting at most
+/// once every `every`; [`Coalesced::flush`] (the channel's end, before a `keep`) has it write now and waits for it, so
+/// the newest text is always the last written (two writers once let an older text's rename land after the newest).
+pub(crate) struct Coalesced {
+    every: Duration,
+    state: Mutex<CoalescedState>,
+    wake: std::sync::Condvar,
+    write: Box<dyn Fn(&str) + Send + Sync>,
+}
+
+#[derive(Default)]
+struct CoalescedState {
+    last: Option<std::time::Instant>,
+    pending: Option<String>,
+    /// The writer thread is running (it ends when nothing waits; the next `put` starts another).
+    writer: bool,
+    /// A `flush` waits: write now, never mind the period.
+    now: bool,
+}
+
+impl Coalesced {
+    pub(crate) fn new(every: Duration, write: impl Fn(&str) + Send + Sync + 'static) -> Arc<Coalesced> {
+        Arc::new(Coalesced {
+            every,
+            state: Mutex::new(CoalescedState::default()),
+            wake: std::sync::Condvar::new(),
+            write: Box::new(write),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, CoalescedState> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `text` kept (over any text waiting) for the writer, which is woken. Never waits, never writes.
+    pub(crate) fn put(self: &Arc<Self>, text: String) {
+        let mut st = self.lock();
+        st.pending = Some(text);
+        if st.writer {
+            self.wake.notify_all();
+            return;
+        }
+        st.writer = true;
+        drop(st);
+        let me = Arc::clone(self);
+        if std::thread::Builder::new().name("settings-write".into()).spawn(move || me.writer()).is_err() {
+            // (no thread: this call is the writer, once)
+            self.writer();
+        }
+    }
+
+    /// The one writer: the newest text, once the period is out (or at once when a `flush` waits); ends when nothing
+    /// waits.
+    fn writer(&self) {
+        let mut st = self.lock();
+        loop {
+            if st.pending.is_none() {
+                st.writer = false;
+                self.wake.notify_all();
+                return;
+            }
+            let left = st.last.map_or(Duration::ZERO, |t| self.every.saturating_sub(t.elapsed()));
+            if !st.now && !left.is_zero() {
+                st = self.wake.wait_timeout(st, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+                continue;
+            }
+            let text = st.pending.take().unwrap_or_default();
+            st.last = Some(std::time::Instant::now());
+            drop(st);
+            (self.write)(&text);
+            st = self.lock();
+        }
+    }
+
+    /// The text waiting written now by the writer, and its writing waited for (the channel's end; before a `keep`).
+    pub(crate) fn flush(&self) {
+        let mut st = self.lock();
+        st.now = true;
+        self.wake.notify_all();
+        while st.writer {
+            st = self.wake.wait(st).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        st.now = false;
+        let left = st.pending.take();
+        drop(st);
+        if let Some(t) = left {
+            // (only when no writer ran: written here, alone)
+            (self.write)(&t);
+        }
+    }
 }
 
 impl Shared {
@@ -186,12 +368,52 @@ impl Shared {
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
-        let mut line = v.to_string();
-        line.push('\n');
+        let msg = v.to_string();
         let mut out = self.out.lock().unwrap_or_else(|p| p.into_inner());
-        if out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_err() {
+        if frame::write_message(&mut *out, frame::BUILDER_JSON | frame::REPLY, msg.as_bytes()).is_err() {
             self.closed.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// `v` with `fd` beside its one frame (Linux: [`build_core::channel::send_with_fd`]); `false` when it could not go.
+    #[cfg(unix)]
+    fn send_passing(&self, v: &Value, fd: std::os::fd::BorrowedFd<'_>) -> bool {
+        if self.closed.load(Ordering::SeqCst) {
+            return false;
+        }
+        let raw = self.cfg.passed.out_fd.load(Ordering::SeqCst);
+        let Some(f) = frame::put(frame::BUILDER_JSON | frame::REPLY, 0, v.to_string().as_bytes()) else { return false };
+        if raw < 0 {
+            return false;
+        }
+        // (under the writer's lock: no other frame between)
+        let _out = self.out.lock().unwrap_or_else(|p| p.into_inner());
+        // SAFETY: the builder's end of the channel, open while the channel is served.
+        #[allow(unsafe_code)]
+        let sock = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw) };
+        build_core::channel::send_with_fd(sock, &f, Some(fd)).is_ok()
+    }
+
+    /// A control bridge's client handed to the game (`control_client`).
+    fn give_control_client(&self, client: build_core::control::Client) {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            if self.send_passing(&json!({"event": "control_client"}), client.as_fd()) {
+                eprintln!("control: a client handed to the game");
+            } else {
+                eprintln!("control: a client could not be handed to the game");
+            }
+        }
+        #[cfg(windows)]
+        match build_core::control::into_game(&client, self.cfg.passed.pid.load(Ordering::SeqCst)) {
+            Some(h) => {
+                self.send(&json!({"event": "control_client", "handle": h}));
+                eprintln!("control: a client handed to the game");
+            }
+            None => eprintln!("control: a client could not be handed to the game"),
+        }
+        // (the builder's copy closes here: the game's is the connection's)
     }
 
     fn send_event(&self, e: &Event) {
@@ -212,7 +434,7 @@ impl Shared {
         if *seen != now {
             *seen = now;
             drop(seen);
-            self.send_event(&Event::ProfileChanged);
+            self.send_event(&Event::ProfileChanged { code_changed: None });
         }
     }
 
@@ -221,38 +443,13 @@ impl Shared {
     }
 }
 
-/// How a line ended.
-enum Line {
-    Got(Vec<u8>),
-    End,
-    TooLong,
-}
-
-fn read_line(r: &mut impl BufRead) -> std::io::Result<Line> {
-    let mut buf = Vec::new();
-    let n = r.by_ref().take(LINE_MAX as u64 + 2).read_until(b'\n', &mut buf)?;
-    if n == 0 {
-        return Ok(Line::End);
-    }
-    if buf.last() == Some(&b'\n') {
-        buf.pop();
-        if buf.last() == Some(&b'\r') {
-            buf.pop();
-        }
-    }
-    // (more than the limit before its newline, or no newline within it: too long)
-    if buf.len() > LINE_MAX {
-        return Ok(Line::TooLong);
-    }
-    Ok(Line::Got(buf))
-}
-
 /// Whether `op` is a name an op can have.
 fn is_op_name(op: &str) -> bool {
     !op.is_empty() && op.len() <= 32 && op.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// Serves the game on `reader` and `writer` until the stream ends, `stop` is set (the game ended) or a line is too long,
+/// Serves the game on `reader` and `writer` until the stream ends, `stop` is set (the game ended), a message is too
+/// long or a frame breaks the rules,
 /// the hook being [`crate::modhook::serve`].
 pub fn serve(cfg: Config, reader: impl Read, writer: impl Write + Send + 'static, stop: &AtomicBool) -> Served {
     serve_with(cfg, reader, writer, stop, Arc::new(crate::modhook::serve), crate::modhook::ops())
@@ -273,20 +470,41 @@ pub fn serve_with(
         pending: Mutex::new(HashMap::new()),
         restart: cfg.restart.clone(),
         seen: Mutex::new(None),
+        ops: crate::game_ops::GameOps::default(),
+        mods_watching: AtomicBool::new(false),
+        message_boxes: std::sync::atomic::AtomicU32::new(0),
+        net_serving: Arc::new(AtomicBool::new(false)),
+        net_bounds: std::sync::OnceLock::new(),
+        mods_list: Arc::new(Mutex::new(std::fs::read(cfg.profile.join(launcher_profile::FILE)).ok())),
+        net_ask: std::sync::OnceLock::new(),
+        mods_list_before: Mutex::new(None),
+        settings: {
+            let profile = cfg.profile.clone();
+            Coalesced::new(SETTINGS_EVERY, move |text| {
+                if let Err(e) = settings_put(&profile, text) {
+                    tracing::warn!(
+                        "settings_write: {} not written ({})",
+                        launcher_profile::Layout::new(&profile).settings().display(),
+                        e.text
+                    );
+                }
+            })
+        },
         cfg,
     });
     shared.rebase();
     let hook_ops: Vec<String> = hook_ops.iter().map(|s| s.to_string()).collect();
-    let mut reader = std::io::BufReader::new(reader);
+    let mut reader = frame::MessageReader::new(reader, false);
     let (mut said_hello, mut requests) = (false, 0u32);
     while !stop.load(Ordering::SeqCst) && !shared.closed.load(Ordering::SeqCst) {
-        let bytes = match read_line(&mut reader) {
-            Ok(Line::Got(b)) => b,
-            Ok(Line::End) | Err(_) => break,
-            Ok(Line::TooLong) => {
-                shared.send(&Reply::err("refused", format!("a line is at most {LINE_MAX} bytes")).line(None));
+        let bytes = match reader.next_message() {
+            Ok(Some(b)) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                let why = format!("a message is at most {LINE_MAX} bytes, in frames of the channel's rules ({e})");
+                shared.send(&Reply::err("refused", why).line(None));
                 break;
             }
+            Ok(None) | Err(_) => break,
         };
         if stop.load(Ordering::SeqCst) {
             break;
@@ -294,7 +512,7 @@ pub fn serve_with(
         requests += 1;
         shared.watch();
         let Ok(Value::Object(req)) = serde_json::from_slice::<Value>(&bytes) else {
-            shared.send(&Reply::err("bad_args", "a request is a JSON object on one line").line(None));
+            shared.send(&Reply::err("bad_args", "a request is a JSON object").line(None));
             continue;
         };
         let id = req.get("id").and_then(Value::as_u64);
@@ -314,7 +532,27 @@ pub fn serve_with(
             }
         };
         if op == "hello" {
-            let reply = if req.get("v").and_then(Value::as_u64) == Some(VERSION) {
+            // (the game says the stamp of the builder that built it: another builder's game, or one with no stamp,
+            // is refused)
+            let stamp = req.get("stamp").and_then(Value::as_str).unwrap_or("");
+            let reply = if !shared.cfg.any_stamp && !stamp_matches(stamp, &shared.cfg.builder) {
+                Reply::err(
+                    "refused",
+                    format!("this game was built by builder {stamp:?}, not this one ({:?})", shared.cfg.builder),
+                )
+            } else if req.get("v").and_then(Value::as_u64) == Some(VERSION) {
+                if !said_hello && let Some(path) = shared.cfg.control.clone() {
+                    let (done, take) = (shared.clone(), shared.clone());
+                    let started = build_core::control::start(
+                        &path,
+                        move || done.closed.load(Ordering::SeqCst),
+                        move |c| take.give_control_client(c),
+                    );
+                    match started {
+                        Ok(()) => eprintln!("control: the builder listens at {} for the game", path.display()),
+                        Err(why) => eprintln!("control: {why}: the game has no control bridge"),
+                    }
+                }
                 said_hello = true;
                 let mut ops: Vec<&str> = BUILT_IN.to_vec();
                 ops.extend(hook_ops.iter().map(String::as_str));
@@ -337,7 +575,75 @@ pub fn serve_with(
             "profile" => shared.send(&profile_reply(&shared.cfg).line(Some(id))),
             "set_mods" => {
                 let r = set_mods_reply(&shared, &args);
+                if matches!(r, Reply::Ok(_)) {
+                    net_confirm(&shared, &args);
+                }
                 shared.send(&r.line(Some(id)));
+            }
+            "open" => {
+                let r = Reply::of(shared.ops.open(shared.cfg.game.as_deref(), &args));
+                shared.send(&r.line(Some(id)));
+            }
+            "trust" => {
+                let r = Reply::of(shared.ops.trust(&shared.cfg.profile, &args));
+                shared.send(&r.line(Some(id)));
+            }
+            "mods_watch" => {
+                // (once a run: a second ask is answered, nothing more started)
+                if !shared.mods_watching.swap(true, Ordering::SeqCst) {
+                    let s = shared.clone();
+                    let spawned = std::thread::Builder::new().name("mods-watch".into()).spawn(move || {
+                        let root = s.cfg.profile.join(launcher_profile::MODS);
+                        let list = s.cfg.profile.join(launcher_profile::FILE);
+                        let done = || s.closed.load(Ordering::SeqCst);
+                        let say = |mut body: Value| {
+                            // (the net grants' bounds read again: a mod switched, added or taken away)
+                            if let Some(b) = s.net_bounds.get() {
+                                b.stale();
+                            }
+                            body["event"] = json!("mods_changed");
+                            s.send(&body);
+                        };
+                        crate::mods_watch::run(&root, &list, &done, &say);
+                    });
+                    if spawned.is_err() {
+                        shared.mods_watching.store(false, Ordering::SeqCst);
+                        shared.send(&Reply::err("failed", "the watch's thread could not be made").line(Some(id)));
+                        continue;
+                    }
+                }
+                shared.send(&Reply::Ok(json!({})).line(Some(id)));
+            }
+            "net_channel" => {
+                if let Err(e) = net_channel(&shared, id) {
+                    shared.send(&Reply::of(Err(e)).line(Some(id)));
+                }
+            }
+            "reconnect" => reconnect(&shared, id, &args),
+            "settings_write" => {
+                let r = Reply::of(settings_write(&shared.cfg.profile, &args, &shared.settings));
+                shared.send(&r.line(Some(id)));
+            }
+            "save_download" => {
+                let r = Reply::of(shared.ops.save_download(&shared.cfg.passed, &args));
+                shared.send(&r.line(Some(id)));
+            }
+            "perf_send" => match shared.ops.perf_take(shared.cfg.game.as_deref(), &args) {
+                // (curl takes up to 30 s: posted on a thread of its own, the channel served meanwhile)
+                Ok((bytes, address)) => {
+                    let s = shared.clone();
+                    std::thread::spawn(move || {
+                        let status = s.ops.perf_post(&bytes, &address);
+                        s.send(&Reply::Ok(json!({ "status": status })).line(Some(id)));
+                    });
+                }
+                Err(e) => shared.send(&Reply::of(Err(e)).line(Some(id))),
+            },
+            "message_box" => message_box(&shared, id, &args),
+            "restart_to_apply" if shared.cfg.any_stamp => {
+                // (`longshot-builder game` builds nothing: refused, never taken and then dropped)
+                let why = "longshot-builder game builds nothing: start the game with play to apply the change";
+                shared.send(&Reply::err("refused", why).line(Some(id)));
             }
             "restart_to_apply" => {
                 shared.restart.store(true, Ordering::SeqCst);
@@ -392,7 +698,157 @@ pub fn serve_with(
         }
     }
     shared.closed.store(true, Ordering::SeqCst);
+    shared.settings.flush();
     Served { restart_requested: shared.restart.load(Ordering::SeqCst), requests }
+}
+
+/// The most bytes of the settings file `settings_write` takes (longshot-game builder_link.rs `SETTINGS_MAX`).
+const SETTINGS_MAX: usize = 512 << 10;
+
+/// `settings_write`: the profile's settings file (`settings/settings.toml`, the builder's own path, never one the game
+/// names) written whole and durably with `args.text` (UTF-8, no NUL, at most [`SETTINGS_MAX`] bytes), its folder made
+/// first; or, `args.keep` "unreadable" alone, the file as it is copied beside itself as `settings.toml.unreadable`
+/// (a file the game could not read, kept before its next write replaces it). The confined game's writes in the
+/// profile's settings folder are the builder's: it reads that folder alone (docs/dev/reference/sandbox.md).
+fn settings_write(profile: &std::path::Path, args: &Value, file: &Arc<Coalesced>) -> Result<Value, OpError> {
+    if args.get("keep").and_then(Value::as_str) == Some("unreadable") && args.as_object().is_some_and(|o| o.len() == 1)
+    {
+        file.flush();
+        let path = launcher_profile::Layout::new(profile).settings();
+        let bytes = std::fs::read(&path).map_err(|e| OpError::new("failed", e.to_string()))?;
+        build_core::fsx::write_atomic(&path.with_extension("toml.unreadable"), &bytes)
+            .map_err(|e| OpError::new("failed", e.to_string()))?;
+        return Ok(json!({}));
+    }
+    let text = match args.get("text").and_then(Value::as_str) {
+        Some(t) if args.as_object().is_some_and(|o| o.len() == 1) => t,
+        _ => return Err(OpError::new("bad_args", "settings_write takes text alone, or keep: unreadable")),
+    };
+    if text.len() > SETTINGS_MAX || text.contains('\0') {
+        return Err(OpError::new("refused", format!("a settings file is text of at most {SETTINGS_MAX} bytes")));
+    }
+    file.put(text.to_owned());
+    Ok(json!({}))
+}
+
+/// The profile's settings file written whole and durably with `text`, its folder made first.
+fn settings_put(profile: &std::path::Path, text: &str) -> Result<(), OpError> {
+    let path = launcher_profile::Layout::new(profile).settings();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| OpError::new("failed", e.to_string()))?;
+    }
+    build_core::fsx::write_atomic(&path, text.as_bytes()).map_err(|e| OpError::new("failed", e.to_string()))
+}
+
+/// `reconnect`: a new connection for the confined game's pads (or, on Windows, files: `args.slot`), whose last one
+/// dropped: Windows its pipe end duplicated into the game (`"handle"`; build_core::sandbox_windows), Linux its socket
+/// beside the reply (build_core::sandbox_linux, the pads alone).
+fn reconnect(shared: &Arc<Shared>, id: u64, args: &Value) {
+    let slot = args.get("slot").and_then(Value::as_str).unwrap_or("");
+    #[cfg(windows)]
+    {
+        let r = build_core::sandbox_windows::reconnect(slot)
+            .map(|h| json!({ "handle": h }))
+            .map_err(|e| OpError::new("refused", e));
+        shared.send(&Reply::of(r).line(Some(id)));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsFd;
+        match build_core::sandbox_linux::pads_reconnect(slot) {
+            Ok(fd) => {
+                if !shared.send_passing(&Reply::Ok(json!({})).line(Some(id)), fd.as_fd()) {
+                    shared.send(&Reply::err("failed", "the connection's end could not be sent").line(Some(id)));
+                }
+            }
+            Err(e) => shared.send(&Reply::err("refused", e).line(Some(id))),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = slot;
+        shared.send(&Reply::err("refused", "reconnect is the sandbox's, on Windows and Linux").line(Some(id)));
+    }
+}
+
+/// `net_channel`: a channel of the builder's net engine for the game ([`crate::net`]), answered here (Linux its end
+/// beside the reply; Windows its handle duplicated into the game, `"handle"`); `Err` the refusal to answer.
+fn net_channel(shared: &Arc<Shared>, id: u64) -> Result<(), OpError> {
+    if shared.net_serving.swap(true, Ordering::SeqCst) {
+        return Err(OpError::new("busy", "a net channel is served already"));
+    }
+    let failed = |why: String| {
+        shared.net_serving.store(false, Ordering::SeqCst);
+        OpError::new("failed", why)
+    };
+    let c = &shared.cfg;
+    let bounds = shared.net_bounds.get_or_init(|| {
+        // (a loaded mod whose network the player has not confirmed, however it was switched on: asked about)
+        let weak = Arc::downgrade(shared);
+        Arc::new(crate::net::Bounds::of(&c.profile, &c.version, &c.cache, shared.mods_list.clone()).on_unconfirmed(
+            move |id| {
+                if let Some(s) = weak.upgrade() {
+                    net_ask_for(&s, id);
+                }
+            },
+        ))
+    });
+    let cfg = net_broker::Config {
+        system_ipc: bounds.system_ipc(),
+        bounds: Some(bounds.clone()),
+        ..net_broker::Config::default()
+    };
+    #[cfg(unix)]
+    let (ours, theirs) = {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let mut sv = [-1i32; 2];
+        // SAFETY: socketpair writes two new descriptors, owned below.
+        #[allow(unsafe_code)]
+        let r =
+            unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, sv.as_mut_ptr()) };
+        if r != 0 {
+            return Err(failed(std::io::Error::last_os_error().to_string()));
+        }
+        // SAFETY: both new and owned by nothing else.
+        #[allow(unsafe_code)]
+        let pair = unsafe { (OwnedFd::from_raw_fd(sv[0]), OwnedFd::from_raw_fd(sv[1])) };
+        (std::fs::File::from(pair.0), std::fs::File::from(pair.1))
+    };
+    #[cfg(windows)]
+    let (ours, theirs) = match build_core::sandbox_windows::pipe_pair() {
+        Ok((a, b)) => (std::fs::File::from(a), std::fs::File::from(b)),
+        Err(e) => return Err(failed(e.to_string())),
+    };
+    let writer = Mutex::new(ours.try_clone().map_err(|e| failed(e.to_string()))?);
+    let put: net_broker::PutFrame = Arc::new(move |f: &[u8]| {
+        use std::io::Write;
+        writer.lock().unwrap_or_else(|p| p.into_inner()).write_all(f).is_ok()
+    });
+    let serving = shared.net_serving.clone();
+    let mut reader = ours;
+    std::thread::Builder::new()
+        .name("net-channel".into())
+        .spawn(move || {
+            use std::io::Read;
+            crate::net::serve(cfg, |b| reader.read(b), put);
+            serving.store(false, Ordering::SeqCst);
+        })
+        .map_err(|e| failed(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        if !shared.send_passing(&Reply::Ok(json!({})).line(Some(id)), theirs.as_fd()) {
+            return Err(OpError::new("failed", "the channel's end could not be sent"));
+        }
+    }
+    #[cfg(windows)]
+    match build_core::control::into_game(&theirs, shared.cfg.passed.pid.load(Ordering::SeqCst)) {
+        Some(h) => shared.send(&Reply::Ok(json!({ "handle": h })).line(Some(id))),
+        None => return Err(OpError::new("failed", "the channel's end could not be given to the game")),
+    }
+    // (the builder's copy of the game's end closes here; the engine ends when the game closes its own)
+    drop(theirs);
+    Ok(())
 }
 
 fn profile_reply(cfg: &Config) -> Reply {
@@ -436,9 +892,127 @@ fn set_mods_reply(shared: &Shared, args: &Value) -> Reply {
     if let Err(e) = p.write(&layout.file()) {
         return Reply::err("refused", e.to_string());
     }
+    // (the builder's copy of the list follows its own write, never one of the game's; the one before kept for
+    // net_confirm, which asks about each mod this switched on)
+    let now = std::fs::read(layout.file()).ok();
+    let before =
+        std::mem::replace(&mut *shared.mods_list.lock().unwrap_or_else(std::sync::PoisonError::into_inner), now);
+    *shared.mods_list_before.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = before;
+    if let Some(b) = shared.net_bounds.get() {
+        b.stale();
+    }
     // (the game's own change: not told back to it)
     shared.rebase();
     Reply::Ok(json!({}))
+}
+
+/// The network permissions (`net:*`, `net.lan`, `net:<origin>`) `id`'s manifest requires that the trust file's
+/// `"net"` does not confirm yet.
+pub(crate) fn net_unconfirmed(manifest: &api::manifest::ModManifest, trust_text: Option<&[u8]>) -> Vec<String> {
+    let have = api::loader::trust::net_confirmed(trust_text, &manifest.id);
+    let mut out: Vec<String> = Vec::new();
+    for p in &manifest.permissions {
+        let t = p.to_string();
+        if api::loader::trust::is_net(&t) && !have.contains(&t) && !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// The trust file's `"net"` for `id` with `more` added (the player's yes in the builder's window), as its new text.
+pub(crate) fn net_confirm_text(trust_text: Option<&[u8]>, id: &str, more: &[String]) -> Option<String> {
+    let mut all = api::loader::trust::net_confirmed(trust_text, id);
+    for m in more {
+        if !all.contains(m) {
+            all.push(m.clone());
+        }
+    }
+    let value = serde_json::to_string(&all).ok()?;
+    api::loader::trust::edit(trust_text, id, "net", &value).ok()
+}
+
+/// After the game's `set_mods`: each mod it switched on (off or not named in the builder's copy before) is queued for
+/// a question about its network ([`net_ask_for`]; the op answered already).
+fn net_confirm(shared: &Arc<Shared>, args: &Value) {
+    let before = shared.mods_list_before.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let was_on = |id: &str| {
+        before
+            .as_deref()
+            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+            .and_then(|v| v["mods"].as_array().cloned())
+            .is_some_and(|m| m.iter().any(|e| e["id"] == id && e["on"] == true))
+    };
+    let turned = args["mods"].as_array().into_iter().flatten().filter(|e| e["on"] == true);
+    for id in turned.filter_map(|e| e["id"].as_str()).filter(|id| !was_on(id)) {
+        net_ask_for(shared, id);
+    }
+}
+
+/// `id` queued for a question about its network in the builder's own window, never one the game draws
+/// ([`crate::net_ask::Asker`]: one at a time, each id once a run, a "no" for the run).
+fn net_ask_for(shared: &Arc<Shared>, id: &str) {
+    let weak = Arc::downgrade(shared);
+    let asker = shared.net_ask.get_or_init(|| {
+        crate::net_ask::Asker::new(
+            move |id| weak.upgrade().map_or(crate::net_ask::Answer::Nothing, |s| net_ask_one(&s, id)),
+            crate::net_ask::ASK_WAIT,
+        )
+    });
+    asker.want(id);
+}
+
+/// The question about `id`: when the start loads it and its manifest requires network permissions the player has not
+/// confirmed, they are asked about; a yes is kept in the trust file's `"net"` (which the game cannot write). Until
+/// then the mod gets no network, this start or the next.
+fn net_ask_one(s: &Arc<Shared>, id: &str) -> crate::net_ask::Answer {
+    use crate::net_ask::Answer;
+    let c = &s.cfg;
+    let trust = api::loader::trust::path(&c.profile);
+    let play = |_: modtool::PlayRequest| ExitCode::FAILURE;
+    let no = |_: &modtool::Confirmation| false;
+    let cx = modtool::BuilderCx {
+        profile_dir: Some(c.profile.clone()),
+        game_input: None,
+        version_dir: Some(c.version.clone()).filter(|v| v.is_dir()),
+        cache_dir: c.cache.clone(),
+        output: modtool::OutputMode::Text,
+        play: &play,
+        confirm: &no,
+    };
+    let list = s.mods_list.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let Some(m) = modtool::loading_mods(&cx, Vec::new(), list).into_iter().find(|(i, _)| i == id).and_then(|(_, m)| m)
+    else {
+        return Answer::Nothing;
+    };
+    let need = net_unconfirmed(&m, std::fs::read(&trust).ok().as_deref());
+    if need.is_empty() {
+        return Answer::Nothing;
+    }
+    // (the mod's name is its author's: a fact row, never words of the question)
+    let ask = Confirmation {
+        title: "A mod asks for the network".into(),
+        body: "A mod asks to reach the network. Allow it? Until you do, it gets no network, now or at the next start. \
+               If you decline, it is not asked about again until the game starts again."
+            .into(),
+        facts: vec![
+            ("Mod".into(), id.to_owned()),
+            ("Name".into(), m.name.clone()),
+            ("Network".into(), need.join(", ")),
+        ],
+    };
+    if !(c.confirm)(&ask) {
+        return Answer::No;
+    }
+    let _lock = launcher_profile::EditGuard::take(&c.profile, EDIT_WAIT);
+    let text = std::fs::read(&trust).ok();
+    if let Some(out) = net_confirm_text(text.as_deref(), id, &need)
+        && launcher_profile::write_in_place(&trust, out.as_bytes()).is_ok()
+        && let Some(b) = s.net_bounds.get()
+    {
+        b.stale();
+    }
+    Answer::Yes
 }
 
 #[cfg(test)]

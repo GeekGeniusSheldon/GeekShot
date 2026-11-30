@@ -1,6 +1,10 @@
 #define _Static_assert static_assert
 #include "host/display_pointer.h"
 #include "host/hos_sdl.h"
+#include "game/settings_abi.h"
+// (#2434: host/game_settings.h's HOS_SETTING as the cut code reads it: the field must be the game's snapshot's, the value
+// the fixture's rx_option stub's for the row's number)
+#define HOS_SETTING(field, id, otherwise) ((void)sizeof(((const LsSettings *)0)->field), rx_option((id), (otherwise)))
 static int toggle_clears;
 static void hos_input_clear_toggles(void) { ++toggle_clears; }
 #include <atomic>
@@ -116,6 +120,10 @@ namespace sdl {
 [[maybe_unused]] static HosPointer pointer = HOS_POINTER_INIT;
 [[maybe_unused]] static int mouse_captured, ptr_in = 1, hos_posix_window[4] = {1, 0, 0, 0};
 [[maybe_unused]] static uint32_t ptr_held;
+// (the control bridge's pointer, display_sdl.c's bridge_ptr_*: off, so the window's pointer is read)
+[[maybe_unused]] static volatile int bridge_ptr_on;
+[[maybe_unused]] static volatile int32_t bridge_ptr_x, bridge_ptr_y;
+[[maybe_unused]] static volatile uint32_t bridge_ptr_held;
 static int menu_open=1, renderer;
 static void mouse_capture(int on){mouse_captured=on;}
 [[maybe_unused]] static void gm_mouse_used() {}   // (a click shows the cursor: tests/test_cursor_hidden_linux.py)
@@ -238,7 +246,11 @@ int main() {
     win::menu_open=0;win::game_menu_press(MAKELPARAM(10,20),HOS_MOUSE_LEFT);
     win::focus=false;win::pointer_update(win::hwnd,0,0);
     CHECK(!win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel) && !pressed && !wheel);
-    win::focus=true;win::menu_open=1;win::game_menu_open=0;
+    win::focus=true;
+    hos_pointer_reset(&win::pointer);win::width=1280;win::height=720;
+    win::pointer_publish_at(win::hwnd,POINT{50,60},HOS_MOUSE_LEFT,0);   // (a click with no menu open: not the renderer's)
+    CHECK(win::hos_mouse_pointer(&out) && !out.pressed);
+    win::menu_open=1;win::game_menu_open=0;
     // Real wheel-message routing and menu transitions preserve priority and discard stale input.
     win::pointer_update(win::hwnd,0,0);win::wheel_event(win::hwnd,MAKEWPARAM(0,120));
     CHECK(win::hos_mouse_pointer(&out) && out.wheel==1);

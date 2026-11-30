@@ -34,7 +34,22 @@ FIXTURE = r"""
 #include <string>
 #include "longshot_env.h"
 using DWORD = unsigned long;
-static std::string options_path() { return "./longshot_options.ini"; }   // (vk_paths.h: the user folder's)
+// (vk_paths.h options_line: the game's lines, here the fixture's longshot_options.ini as the game hands them)
+static bool options_line(const char* key, char* out, size_t cap) {
+    FILE* f = fopen("./longshot_options.ini", "r");
+    if (!f) return false;
+    const size_t klen = strlen(key);
+    char line[80];
+    bool found = false;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, key, klen) || line[klen] != '=') continue;
+        snprintf(out, cap, "%s", line + klen + 1);
+        out[strcspn(out, "\r\n")] = 0;
+        found = true;
+    }
+    fclose(f);
+    return found;
+}
 static void logf(const char*, ...) {}
 BODY
 LEVEL

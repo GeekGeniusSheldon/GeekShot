@@ -1,4 +1,4 @@
-// A temporal upscaler in place of OoT's gameplay upscale network (vk_temporal.cpp): the frame chain any such upscaler
+// A temporal upscaler in place of the game's gameplay upscale network (vk_temporal.cpp): the frame chain any such upscaler
 // needs, and the engines that draw with it. The chain finds the scene's camera and depth, makes the inputs at the render
 // size (the colour as the network samples it, the depth, motion vectors with the skinned draws' own), keeps the camera
 // jitter's state for the host (the hook sites jitter.view*) and writes the engine's picture into the network's output. An engine
@@ -28,7 +28,7 @@ int temporal_mode();
 /// RX_VK_DLSS=1 / 2 or RX_VK_FSR4=1 / 2 set for this run, and that engine runs here: over the row, its FSR 3.1 too
 /// (vk_fsr3.cpp fsr3_wanted). Where it cannot run, a saved FSR 3.1 stays
 bool temporal_env_chosen();
-// RGBA16F is a scene only under Native PsychoV35 with a supported engine; RX_VK_PSYCHOV35_DLSS=0 opts out.
+// RGBA16F is a scene only while the scene buffer is RGBA16F (vk_menu.h scene_rgba16f), with a supported engine.
 bool temporal_scene_format(VkFormat format);
 bool temporal_colour_pair(VkFormat input, VkFormat output);
 bool temporal_wanted();       // (temporal_mode() != GAME)
@@ -78,7 +78,7 @@ bool temporal_scene_depth_is(const Texture* depth);
 VkImageView temporal_reshade_depth(VkCommandBuffer cmd, uint32_t width, uint32_t height);
 
 /// (longshot) NVIDIA DLAA before the game's bloom and tone map (pre_bloom.h has where and why): with DLAA and the
-/// Upscaler's DLAA before the bloom row on only (RX_VK_DLSS_PRE_BLOOM over it); off, DLAA stays at the gameplay upscale.
+/// Upscaler's DLAA before the bloom row on only; off, DLAA stays at the gameplay upscale.
 /// A draw of program key that samples what its descriptors list (sampled: vk_draw.cpp gfx_sampled) and draws into colors
 /// (n of them): the frame's passes for the learning,
 /// and at the learned one DLAA on the scene's linear colour, its picture written back into the scene before that draw reads it
@@ -101,6 +101,22 @@ bool temporal_hdr_input();
 /// dispatches get the linear stretch in place of an engine
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
                       VkImageView out_view, uint32_t out_level);
+/// (longshot) The same dispatches, whichever upscaler then draws (vk_draw.cpp world_depth_at, before any of them): while a mod's
+/// World root asks for the depth test (vk_world_depth.h world_depth_wanted), the frame's scene depth (the camera's, as
+/// temporal_note_scene_draw took it) is whole here, and the roots' taps are copied out of it (world_depth_record). Its input
+/// must be this frame's scene. Outside a render pass. Without such a root: one relaxed load
+void temporal_world_depth(VkCommandBuffer cmd, bool known, const Texture* in, const Texture* out, uint32_t out_level);
+
+/// (longshot) The frame's scene as the mods' world layer draws in it (vk_world_layer.h): the camera temporal_note_scene_draw
+/// took this frame (its view-projection and projection, row major, jittered; the jitter in clip space), its depth texture and
+/// the scene's size. False when no scene was taken in the last frame, or its depth texture is gone since. The camera is kept
+/// only while something asks (world_layer_any() among them)
+struct TemporalScene {
+    float view_projection[16], projection[16], jitter[2];
+    Texture* depth;
+    uint32_t width, height;
+};
+bool temporal_world_scene(TemporalScene& out);
 
 /// Once a frame (the game's present): after 120 frames without an upscale by an engine (off, or the upscale not taken) the
 /// engine's own state, the chain's images and deferred frees are let go, so their video memory comes back. Nothing to do

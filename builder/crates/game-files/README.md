@@ -28,7 +28,7 @@ exefs, `longshot_romfs.idx` and the checks' answers to `build-driver` and `image
 
 ## Used by / uses
 
-Used by `image`, `build-assets`, `build-driver` and `synthetic-game` (with `testkit`). Uses `build-core`, lz4_flex,
+Used by `image`, `build-assets`, `build-driver`, `modtool`, `mods-stamp`, `profile-mods`, `longshot-builder` and `synthetic-game` (with `testkit`). Uses `build-core`, lz4_flex,
 ruzstd, serde, serde_json, sha2; libc on Unix, windows-sys on Windows.
 
 ## Rules it keeps
@@ -51,7 +51,9 @@ cargo test -p game-files
 
 The .nup listed and verified, the romfs index written and read, NSO loading and its bounds, zstd and ZBIC frames
 (against frames the zstd command made, `testdata/`), the patch formats, the checks, the title, the
-disk. The examples: `nup`, a .nup listed, verified, extracted or indexed by hand; `mods`, for `tests/test_mods_list.py`.
+disk. The examples: `nup`, a .nup listed, verified, extracted or indexed by hand; `mods`, for parity checks (it compared
+the build's reading of the old `mods.json` with game/mods.c's, in a test that went with that C; the game's reader is
+`game/crates/api/src/loader/list.rs` now).
 
 See [the romfs, read in place](../../../docs/dev/reference/builder.md#the-romfs-read-in-place),
 [a build](../../../docs/dev/reference/builder.md#a-build) (step 2, read), [ExeFS patch mods](../../../docs/dev/reference/hooks.md#exefs-patch-mods)

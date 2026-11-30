@@ -21,6 +21,8 @@ WINDOWS = os.name == "nt"
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(SCRIPTS)
 GB = float(1 << 30)
+# (the game's program in a game folder, build_core::game_layout::program_name: started by the builder, never by a player)
+GAME_EXE = "longshot-game.exe" if WINDOWS else "longshot-game"
 
 
 def say(who, text, err=False):
@@ -50,7 +52,9 @@ LAYOUT = (
     ("bases", "the shared bases, one per commit of main (`dev.py base`)"),
     ("tools-store", "tools.lock's build tools, one folder per tools.lock, and their downloads (`longshot-builder dev tools install`)"),
     ("store", "longshot-builder's stores every base and pack shares: compile/ (the objects), lifts/ (LONGSHOT_STORE)"),
-    ("cargo", "the cargo target folder longshot-builder is compiled in, for every checkout (`dev.py packs run`)"),
+    ("cargo", "the cargo target folders longshot-builder is compiled in, one per checkout (`dev.py packs run`)"),
+    ("target-shared", "the cargo target folders of build jobs and `dev.py test-changed`, one per checkout (cargoenv.py)"),
+    ("sccache", "the compiler cache every checkout's cargo shares (SCCACHE_DIR, when sccache is installed)"),
     ("queue", "the job queue's history.jsonl, jobs' tmp/ and NVIDIA shader cache nvcache/ (LONGSHOT_QUEUE_STATE)"),
     ("config", "dev_build.json and job_queue.json: your settings for dev.py's builds and the queue"),
     ("builder-cache", "longshot-builder's per-user cache for every dev build (LONGSHOT_CACHE: runtimes, sources, tools), not a player's"),

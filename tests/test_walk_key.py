@@ -2,7 +2,10 @@
 the Walk control's key is held (Caps Lock by default), or with the Controls tab's Walk mode on Toggle from one press of
 it to the next, they tilt it to the Walk speed row's share of the way instead.
 
-host/nn_hid.c's read_input, its binding table and the walk helpers are compiled alone, against fake key states, a fake
+What Walk does with the key is the sprint-walk system mod's (game/game.h game_walk_read and game_walk_stick:
+game/mods/sprint-walk's walk.rs and settings.rs, whose own tests check the toggle, the tilt and the row's range); the
+host reads the Walk key and the movement keys and hands them over. host/nn_hid.c's read_input and its binding table are
+compiled alone, with a stand-in for the mod's two functions that does what it does (as the C did, its log lines too), against fake key states, a fake
 window, pad and mouse, and a fake longshot_options.ini: Caps Lock walks by default; the tilt is the row's percent
 (15 to 90, anything else its default), a diagonal by its length; the camera keys, the pads and the mouse keep theirs;
 Toggle switches on a press, not while the Insert menu has the keys or the window is behind another one, and a key held
@@ -26,8 +29,8 @@ ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import menu_text  # noqa: E402
 from test_sprint import compiler_command  # noqa: E402
+from area_settings import HOS_SETTING_C  # noqa: E402
 
 
 def block(text, marker):
@@ -59,8 +62,6 @@ PRELUDE = r"""
 #include <stdint.h>
 #include "vk_api.h"
 #include "../../host/hold_toggle.h"
-_Static_assert(HOS_OPT_WALK_MODE == 49, "Walk mode option ID");
-_Static_assert(HOS_OPT_WALK_SPEED == 50, "Walk speed option ID");
 typedef long LONG;
 typedef unsigned long DWORD;
 typedef int SRWLOCK;
@@ -113,11 +114,16 @@ static const char *hos_options_file(void) {   /* (host/options_path.c: here, bes
     snprintf(p + n, sizeof p - n, "longshot_options.ini");
     return p;
 }
+#include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
 /* the keys held, the Insert menu (option 1), the Walk mode and Walk speed rows, the window in front */
 static int held[256], menu_open, walk_mode, walk_speed, front = 1;
 int rx_option(int id, int otherwise) {
-    return id == 1 ? menu_open : id == HOS_OPT_WALK_MODE ? walk_mode : id == HOS_OPT_WALK_SPEED ? walk_speed : otherwise;
+    return id == 1 ? menu_open : otherwise;
 }
+/* (the ocarina's note wait, game.h: none here) */
+int game_note_wait(void) { return 0; }
+int game_note_wait_poll(void) { return 0; }
+int game_note_kind(void) { return 0; }
 static short GetAsyncKeyState(int vk) { return held[vk & 255] ? (short)0x8000 : 0; }
 static int64_t hos_now_ns(void) { return 0; }
 /* read_input's other sources: no script, no Skip title presses, no control bridge, the window as front says */
@@ -125,7 +131,29 @@ static int npresses;
 static int64_t script_end_ms;
 static int64_t script_elapsed_ms(int64_t now) { (void)now; return 0; }
 static void scripted_input(uint64_t *b, uint64_t *taps, int32_t s[4]) { (void)b; (void)taps; (void)s; }
-void game_autoload_input(void) {}   /* (game/oot_autoload.c: Skip title screen off) */
+/* (the sprint-walk system mod's Walk, game.h: a stand-in doing what game/mods/sprint-walk's walk.rs does, with the
+   fixture's Walk mode and Walk speed rows) */
+enum { WALK_SPEED_DEFAULT = 45 };
+static int walk_on, walk_was_down = 1;
+int game_walk_read(int down, int readable) {
+    const int toggle = walk_mode == 1;
+    if (!toggle) walk_on = 0;
+    if (!readable) {
+        walk_was_down = 1;
+        return toggle && walk_on;
+    }
+    if (toggle && down && !walk_was_down) walk_on = !walk_on, hos_log("hid: walking %s (Walk mode Toggle)", walk_on ? "on" : "off");
+    walk_was_down = down;
+    return toggle ? walk_on : down;
+}
+void game_walk_stick(int x, int y, int walking, int32_t out[2]) {
+    const int percent = walking ? (walk_speed >= 15 && walk_speed <= 90 ? walk_speed : WALK_SPEED_DEFAULT) : 0;
+    const int32_t tilt = percent ? (int32_t)(32767LL * percent * (x && y ? 7071 : 10000) / 1000000) : 32767;
+    out[0] = x * tilt, out[1] = y * tilt;
+    static int logged_at;
+    if (percent && (x || y) && percent != logged_at)
+        logged_at = percent, hos_log("hid: walking: the movement keys tilt the left stick to %d%% (%d, %d)", percent, out[0], out[1]);
+}
 int hos_control_input(uint64_t *buttons, int32_t stick[4]) { (void)buttons; (void)stick; return 0; }   /* (host/control.c: off) */
 static int game_in_front(void) { return front; }
 static volatile LONG pad_raw_now;
@@ -347,17 +375,17 @@ class WalkKeyTests(unittest.TestCase):
                 between(hid, "static int mouse_vk_slot(", "static int bound_down("), block(hid, "static void stick_max("),
                 block(hid, "static uint64_t hud_pad_mask("), block(hid, "static uint64_t bound_pad_buttons("),
                 block(hid, "static void hud_shortcut("), block(hid, "static void oc_notes("),
-                block(hid, "static int pads_in_background("), block(hid, "static int walk_held("),
-                block(hid, "enum { WALK_SPEED_DEFAULT"), block(hid, "static int walk_percent("),
-                block(hid, "static void move_keys_stick(")]
-        source = PRELUDE + "\n".join(code) + STUBS + block(hid, "static void read_input(") + MAIN
+                block(hid, "static int pads_in_background(")]
+        # (Controller in background as read_input asks it, off while Pause in background is on: nn_hid.c's macro)
+        code.append(re.search(r"^#define PADS_IN_BACKGROUND_SETTING \\\n.*$", hid, re.M).group(0))
+        source = PRELUDE + HOS_SETTING_C + "\n".join(code) + STUBS + block(hid, "static void read_input(") + MAIN
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HOS_INPUT_", "HOS_MOUSE_"))}
         with tempfile.TemporaryDirectory(prefix="longshot-walk-key-") as tmp:
             tmp = Path(tmp)
             (tmp / "t.c").write_text(source, encoding="utf-8")
             binary = tmp / ("t.exe" if sys.platform == "win32" else "t")
             build = subprocess.run(compiler + ["-std=gnu11", "-D_CRT_SECURE_NO_WARNINGS", "-include", ENV_ON_H, "-Wall", "-Wextra", "-Werror",
-                                    "-Wno-unused-function", "-I", str(ROOT / "gpu" / "vk"), str(tmp / "t.c"), "-o", str(binary)],
+                                    "-Wno-unused-function", "-I", str(ROOT / "gpu" / "vk"), "-I", str(ROOT / "tests" / "fixtures"), str(tmp / "t.c"), "-o", str(binary)],
                                    text=True, capture_output=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             for mode, ini in INI.items():
@@ -369,32 +397,32 @@ class WalkKeyTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, mode + ": " + run.stdout + run.stderr)
 
     def test_wiring(self):
-        api, hid, menu = read("gpu", "vk", "vk_api.h"), read("host", "nn_hid.c"), menu_text(ROOT)   # (with the modules' rows: gpu/vk/menu/walk.cpp)
-        header, replay = read("gpu", "vk", "vk_menu.h"), read("gpu", "vk", "vk_replay.cpp")
-        self.assertIn("enum { HOS_OPT_WALK_MODE = 49, HOS_OPT_WALK_SPEED };", api)
+        api, hid = read("gpu", "vk", "vk_api.h"), read("host", "nn_hid.c")
+        rows = read("game", "mods", "sprint-walk", "src", "settings.rs")
         self.assertRegex(api, r"HOS_KEY_OC_NOTE_X, HOS_KEY_WALK, HOS_KEY_TOGGLE_HUD, HOS_KEY_SPRINT, HOS_KEY_N \};")
-        # (the host's two copies of the names: the ini's key_walk)
-        self.assertEqual(names(hid), names(menu))
+        # (the host's names and the Controls page's bindings, system/controls' bind_<name> (#2434 f), the same names (the
+        # page has its own order): the ini's key_walk)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from devtools import mod_manifest
+        binds = [s for s in mod_manifest.read(ROOT / "game" / "mods" / "controls").get("settings", []) if s.get("type") == "binding"]
+        self.assertEqual(sorted(names(hid)), sorted(s["id"][5:] for s in binds))
         self.assertEqual(names(hid)[-3:], ["walk", "toggle_hud", "sprint"])
-        self.assertIn('{HOS_KEY_WALK, "Walk"}', menu, "the Controls page has no Walk row")
-        option = replay[replay.index("t.option = "):]
-        option = option[:option.index("};")]
-        self.assertIn("if (id == HOS_OPT_WALK_MODE) return opts.walk_mode;", option)
-        self.assertIn("if (id == HOS_OPT_WALK_SPEED) return opts.walk_speed;", option)
-        # (the rows: Controls tab, kept out of the quality preset; the speed's range is the host's)
-        mode = re.search(r'\{TAB_CONTROLS, "Walk mode", &opts\.walk_mode, 0, 1, 1, tx_walk_mode,[^}]*\}', menu)
-        speed = re.search(r'\{TAB_CONTROLS, "Walk speed", &opts\.walk_speed, (\d+), (\d+), \d+, tx_percent,[^}]*\}', menu)
-        self.assertTrue(mode and speed, "the Controls tab lacks the Walk mode or Walk speed row")
-        for row in (mode, speed):
-            self.assertTrue(row.group(0).endswith("false, true}"), row.group(0)[:40] + ": not preset-exempt, or a restart row")
-        self.assertIn("return v >= %s && v <= %s ? v : WALK_SPEED_DEFAULT;" % speed.groups(), hid)
-        default = int(re.search(r"enum \{ WALK_SPEED_DEFAULT = (\d+) \};", hid).group(1))
-        self.assertIn("int walk_speed = %d;" % default, header, "the menu's default is not the host's")
-        self.assertIn("int walk_mode = 0;", header)
-        self.assertIn("rx_option(HOS_OPT_WALK_MODE, 0) == 1", block(hid, "static void read_input("))
+        self.assertTrue(any(s["id"] == "bind_walk" and s["label"] == "Walk" for s in binds), "the Controls page has no Walk row")
+        # (the rows are the sprint-walk mod's settings, by their keys and old numbers; the host hands the key over)
+        for text in ('pub const WALK_MODE: &str = "walk_mode";', 'pub const WALK_SPEED: &str = "walk_speed";',
+                     "pub const WALK_MODE: u16 = 49;", "pub const WALK_SPEED: u16 = 50;"):
+            self.assertIn(text, rows)
+        lo = re.search(r"pub const WALK_SPEED_LO: i64 = (\d+);", rows).group(1)
+        hi = re.search(r"pub const WALK_SPEED_HI: i64 = (\d+);", rows).group(1)
+        default = int(re.search(r"pub const WALK_SPEED_DEFAULT: i64 = (\d+);", rows).group(1))
+        speed = (lo, hi)
+        read_input = block(hid, "static void read_input(")
+        self.assertIn("game_walk_read(bound_down(HOS_KEY_WALK, captured), !hos_input_held())", read_input)
+        self.assertIn("game_walk_stick(", read_input)
+        self.assertIn("game_walk_read(0, 0);", read_input, "behind another window a toggled walk is not kept")
         # (documented where the rows and the ini's keys are)
         settings, development = read("docs", "user", "graphics-and-controls.md"), read("docs", "dev", "reference", "switches.md")
-        lo, hi = speed.groups()
+        lo, hi = speed
         for text in ("| | Walk mode | Hold, Toggle | Hold |",
                      "| | Walk speed | %s%% to %s%%, in steps of 5 | %d%% |" % (lo, hi, default), "`walk`"):
             self.assertIn(text, settings)

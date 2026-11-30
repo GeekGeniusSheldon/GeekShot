@@ -14,12 +14,13 @@
    The ring holds what the mixer wrote and SDL has not pulled yet: about 20 ms, the two clocks kept together by
    reading a hair faster or slower (see "the ring").
 
-   What plays there is the player's: the menu's Controller speaker page, a row a class (Off, the controller only, the
-   controller and the TV), the speaker's volume and its sync (a delay for a TV that plays later). The endpoint is open only while some class plays there.
+   What plays there is the routes' (audio.routeToPad: the controller-speaker system mod's, a route a kind of the game's
+   sounds, each Off, the controller only, or the controller and the TV as the player's row says; game.h
+   game_pad_route_mode) and the player's: the speaker's volume and its sync (a delay for a TV that plays later). The
+   endpoint is open only while some route plays there.
 
-   HOS_PAD_SPEAKER=0: never opened. HOS_PAD_SPEAKER=1: opened even with every class Off (testing).
-   HOS_PAD_SPEAKER_<CLASS>=<0-2>: that class's mode for the run, over the menu's (NAVI_VOICE, NAVI_SOUND, TARGET, OCARINA,
-   PICKUP, ITEM, FAIRY, UI, AGONY, LOW_HEALTH, FISHING, BOTTLE). HOS_PAD_SPEAKER_VOLUME=<0-200>: the volume in percent, over the menu's. HOS_PAD_SPEAKER_GAIN=<0-7>: its preamp gain
+   HOS_PAD_SPEAKER=0: never opened. HOS_PAD_SPEAKER=1: opened even with every route Off (testing).
+   HOS_PAD_SPEAKER_VOLUME=<0-200>: the volume in percent, over the menu's. HOS_PAD_SPEAKER_GAIN=<0-7>: its preamp gain
    (default 4). HOS_PAD_SPEAKER_BUFFER_MS=<5-100>: the ring's target before the sync (default 20).
    Each of the crackle and delay fixes can be turned back for a run: HOS_PAD_SPEAKER_HPF=0 (the bass kept),
    HOS_PAD_SPEAKER_LIMITER=0 (the earlier sample-by-sample curve), HOS_PAD_SPEAKER_LOW_LATENCY=0 (the earlier 40 ms ring). HOS_PAD_SPEAKER_PATH=<0-3>: the pad's output path (default 3: the speaker alone; 2: speaker and jack).
@@ -27,14 +28,14 @@
 
    Headphones in the pad's jack (the pad says so in its input report, host/hos_sdl.c hos_sdl_pad_headphones): with the
    menu's Headphones on the controller at All sound (the default, as on the console) the whole game's mix goes to them in
-   stereo and the TV plays silence; at Controller sounds the classed sounds go to them instead of the speaker; Off leaves
+   stereo and the TV plays silence; at Controller sounds the routed sounds go to them instead of the speaker; Off leaves
    them out of it (the speaker plays, as before). HOS_PAD_SPEAKER_HEADPHONES=0 or 1: unplugged or plugged for a run, over
    what the pad says (a pad that does not say: unplugged). HOS_PAD_SPEAKER_HEADPHONE_MODE=<0-2>: the menu's row for a run.
    The Controller sync below 0 holds the TV's copy of the Controller + TV sounds back instead (host/nn_audio.c), for a
-   pad that plays later than the TV. HOS_PAD_SPEAKER_OCARINA_RUMBLE=<0-100>: the rumble's strength while an ocarina sound
-   plays on the pad, in percent (default 50; 100: as it is). */
+   pad that plays later than the TV. While a sound of a route with a rumble below 100 (the ocarina's notes) plays on the
+   pad, its vibration is scaled by it (game_pad_route_rumble). */
 #include "pad_speaker.h"
-#include "audio_source.h"
+#include "audio_source.h"   /* (AUDIO_SOURCE_ROUTES) */
 #include "hos_sdl.h"
 #include "rumble_renhdrum.h"   /* (the vibration's stream on a cabled DualSense, which carries ours when it plays) */
 #include "../gpu/vk/vk_api.h"   /* (HOS_OPT_PAD_SPEAKER_*) */
@@ -44,6 +45,7 @@
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "game_settings.h"   /* the game's settings snapshot */
 
 void hos_log(const char *fmt, ...);
 int64_t hos_now_ns(void);
@@ -77,31 +79,24 @@ static int env_int(const char *name, int otherwise, int low, int high) {
     return n < low ? low : n > high ? high : n;
 }
 
-/* ---- the classes' modes ---- */
-static const char *const class_env[AUDIO_SOURCE_CLASSES] = {NULL, "HOS_PAD_SPEAKER_NAVI_VOICE", "HOS_PAD_SPEAKER_NAVI_SOUND",
-    "HOS_PAD_SPEAKER_TARGET", "HOS_PAD_SPEAKER_OCARINA", "HOS_PAD_SPEAKER_PICKUP", "HOS_PAD_SPEAKER_ITEM", "HOS_PAD_SPEAKER_FAIRY",
-    "HOS_PAD_SPEAKER_UI", "HOS_PAD_SPEAKER_AGONY", "HOS_PAD_SPEAKER_LOW_HEALTH", "HOS_PAD_SPEAKER_FISHING", "HOS_PAD_SPEAKER_BOTTLE"};
-/* without a choice: Navi, targeting, pick-ups, the interface and the Stone of Agony from the pad alone (they are
-   "near" sounds), and the low-health alarm, fishing and bottles too (in Link's hands); her flight, the ocarina, items
-   and fairies from both (they belong to the world too) */
-static const signed char class_default[AUDIO_SOURCE_CLASSES] = {0, HOS_PAD_SPEAKER_ONLY, HOS_PAD_SPEAKER_BOTH, HOS_PAD_SPEAKER_ONLY,
-    HOS_PAD_SPEAKER_BOTH, HOS_PAD_SPEAKER_ONLY, HOS_PAD_SPEAKER_BOTH, HOS_PAD_SPEAKER_BOTH, HOS_PAD_SPEAKER_ONLY, HOS_PAD_SPEAKER_ONLY,
-    HOS_PAD_SPEAKER_ONLY, HOS_PAD_SPEAKER_ONLY, HOS_PAD_SPEAKER_ONLY};
+/* ---- the routes' modes ---- */
+/* (game.h: the routes the mods made, each with its mode and its rumble) */
+int game_pad_route_mode(int route);
+int game_pad_route_rumble(int route);
 
-/* The player's choices: the menu's Controller speaker page (rx_option; the rows' defaults until the renderer is up), a
-   switch over each for the run. Read at the pads' poll, once a second. */
-_Static_assert(AUDIO_SOURCE_CLASSES - 1 == HOS_PAD_SPEAKER_CLASS_OPTIONS, "a menu row for each class");
-static volatile LONG modes;             /* two bits per class, published together */
-static volatile LONG route_state;       /* 0 off, 1 classed sounds, 2 all sound */
+/* The routes' modes, read at the pads' poll, once a second (a route's sound starts or a row changes within it) */
+static volatile LONG modes[AUDIO_SOURCE_ROUTES + 1];   /* each route's HOS_PAD_SPEAKER_* (0 unused) */
+static volatile LONG rumbles[AUDIO_SOURCE_ROUTES + 1];   /* each route's rumble percent */
+static volatile LONG route_state;       /* 0 off, 1 routed sounds, 2 all sound */
 static LONG atomic_read(volatile LONG *p) { return InterlockedCompareExchange(p, 0, 0); }
-static volatile LONG volume = 100, any_class;
+static volatile LONG volume = 100, any_route;
 static volatile LONG target = HOS_PAD_SPEAKER_RATE * 20 / 1000;   /* (the ring's, in samples: see "the ring") */
 static volatile LONG tv_delay;                                     /* (the Controller sync below 0, in samples) */
 static volatile LONG hp_mode = HOS_PAD_HEADPHONES_ALL, hp_volume = 80;   /* (the menu's Headphones rows) */
 static volatile LONG hp_plugged;                                   /* (what the pad says, or the switch) */
 static volatile LONG route_hp;                                     /* 1 while the pad's sound goes to its headphones */
 static volatile LONG route_all;                                    /* 1 while all the game's sound goes there */
-static volatile LONG ocarina_ms, ocarina_seen;                     /* (the mixer's: an ocarina sound played on the pad, when) */
+static volatile LONG quiet_ms, quiet_seen, quiet_percent = 100;   /* (the mixer's: a route's sound with a rumble below 100 played on the pad, when) */
 
 /* HOS_PAD_SPEAKER_LOW_LATENCY=0: the ring as it was before, for a run: 40 ms, SDL's own 1024 frames a pull, no
    following of the pad's clock (a stall still cut back) */
@@ -113,44 +108,46 @@ static int low_latency(void) {
 int hos_pad_speaker_frames(void) { return low_latency() ? 256 : 0; }
 
 static void settings(void) {
-    int rx_option(int id, int otherwise);   /* host/rx_backend.c */
     int any = 0;
-    LONG packed = 0;
-    for (int i = 1; i < AUDIO_SOURCE_CLASSES; i++) {
-        const int menu = rx_option(HOS_OPT_PAD_SPEAKER_OF(i - 1), class_default[i]);
-        const int value = env_int(class_env[i], menu < 0 ? 0 : menu > 2 ? 2 : menu, 0, 2);
-        packed |= (LONG)value << (2 * (i - 1));
+    for (int i = 1; i <= AUDIO_SOURCE_ROUTES; i++) {
+        const int mode = game_pad_route_mode(i), rumble = game_pad_route_rumble(i);
+        const int value = mode < 0 || mode > 2 ? HOS_PAD_SPEAKER_OFF : mode;
+        InterlockedExchange(&modes[i], value);
+        InterlockedExchange(&rumbles[i], rumble < 0 ? 0 : rumble > 100 ? 100 : rumble);
         any |= value != HOS_PAD_SPEAKER_OFF;
     }
-    const int v = rx_option(HOS_OPT_PAD_SPEAKER_VOLUME, 100);
+    const int v = HOS_SETTING(pad_speaker_volume, HOS_OPT_PAD_SPEAKER_VOLUME, 100);
     InterlockedExchange(&volume, env_int("HOS_PAD_SPEAKER_VOLUME", v < 0 ? 0 : v > 200 ? 200 : v, 0, 200));
-    int sync = rx_option(HOS_OPT_PAD_SPEAKER_SYNC, 0);
+    int sync = HOS_SETTING(pad_speaker_sync, HOS_OPT_PAD_SPEAKER_SYNC, 0);
     sync = sync < -100 ? -100 : sync > 150 ? 150 : sync;   /* (below 0: the TV waits, above: the pad) */
     const int ms = env_int("HOS_PAD_SPEAKER_BUFFER_MS", low_latency() ? 20 : 40, 5, 100) + (sync > 0 ? sync : 0);
     InterlockedExchange(&target, HOS_PAD_SPEAKER_RATE / 1000 * ms);
     InterlockedExchange(&tv_delay, sync < 0 ? HOS_PAD_SPEAKER_RATE / 1000 * -sync : 0);
-    const int hm = rx_option(HOS_OPT_PAD_SPEAKER_HEADPHONES, HOS_PAD_HEADPHONES_ALL);
+    const int hm = HOS_SETTING(pad_speaker_headphones, HOS_OPT_PAD_SPEAKER_HEADPHONES, HOS_PAD_HEADPHONES_ALL);
     InterlockedExchange(&hp_mode, env_int("HOS_PAD_SPEAKER_HEADPHONE_MODE", hm < 0 ? 0 : hm > 2 ? 2 : hm, 0, 2));
-    const int hv = rx_option(HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME, 80);
+    const int hv = HOS_SETTING(pad_speaker_headphone_volume, HOS_OPT_PAD_SPEAKER_HEADPHONE_VOLUME, 80);
     InterlockedExchange(&hp_volume, hv < 0 ? 0 : hv > 100 ? 100 : hv);
-    InterlockedExchange(&any_class, any);
-    InterlockedExchange(&modes, packed);
+    InterlockedExchange(&any_route, any);
 }
 
-int hos_pad_speaker_mode(int cls) {
-    if (cls <= AUDIO_SOURCE_NONE || cls >= AUDIO_SOURCE_CLASSES) return HOS_PAD_SPEAKER_OFF;
-    return (atomic_read(&modes) >> (2 * (cls - 1))) & 3;
+int hos_pad_speaker_mode(int route) {
+    if (route <= AUDIO_SOURCE_NONE || route > AUDIO_SOURCE_ROUTES) return HOS_PAD_SPEAKER_OFF;
+    return (int)atomic_read(&modes[route]);
+}
+int hos_pad_speaker_route_rumble(int route) {
+    if (route <= AUDIO_SOURCE_NONE || route > AUDIO_SOURCE_ROUTES) return 100;
+    return (int)atomic_read(&rumbles[route]);
 }
 
-/* what the pad's first two channels play now: the speaker, the headphones with the classed sounds, or the headphones
+/* what the pad's first two channels play now: the speaker, the headphones with the routed sounds, or the headphones
    with all the game's sound */
 static int hp_route(void) { return atomic_read(&hp_plugged) && atomic_read(&hp_mode) != HOS_PAD_HEADPHONES_OFF; }
 static int all_route(void) { return atomic_read(&hp_plugged) && atomic_read(&hp_mode) == HOS_PAD_HEADPHONES_ALL; }
 
-static int wanted(void) {   /* 0 never; unset: while a class plays there (or headphones take it all); 1: with every class Off too (testing) */
+static int wanted(void) {   /* 0 never; unset: while a route plays there (or headphones take it all); 1: with every route Off too (testing) */
     static int on = -2;
     if (on == -2) on = env_int("HOS_PAD_SPEAKER", -1, 0, 1);
-    return on < 0 ? (int)atomic_read(&any_class) || all_route() : on;
+    return on < 0 ? (int)atomic_read(&any_route) || all_route() : on;
 }
 
 int hos_pad_speaker_share_frames(void *pad, int token) {
@@ -548,15 +545,15 @@ int hos_pad_speaker_active(void) { return atomic_read(&route_state) == 1; }
 int hos_pad_speaker_headphones_all(void) { return atomic_read(&route_state) == 2; }
 int hos_pad_speaker_tv_delay(void) { return atomic_read(&route_state) == 1 ? (int)atomic_read(&tv_delay) : 0; }
 
-void hos_pad_speaker_ocarina_seen(void) {
-    InterlockedExchange(&ocarina_ms, (LONG)(hos_now_ns() / 1000000));
-    InterlockedExchange(&ocarina_seen, 1);
+void hos_pad_speaker_quiet_seen(int percent) {
+    InterlockedExchange(&quiet_percent, percent < 0 ? 0 : percent > 100 ? 100 : percent);
+    InterlockedExchange(&quiet_ms, (LONG)(hos_now_ns() / 1000000));
+    InterlockedExchange(&quiet_seen, 1);
 }
-int hos_pad_speaker_rumble_percent(void) {   /* (the pads' poll: while an ocarina sound played on the pad in the last 200 ms) */
-    static int percent = -1;
-    if (percent < 0) percent = env_int("HOS_PAD_SPEAKER_OCARINA_RUMBLE", 50, 0, 100);
-    const uint32_t since = (uint32_t)(hos_now_ns() / 1000000) - (uint32_t)atomic_read(&ocarina_ms);
-    return atomic_read(&route_state) == 1 && !atomic_read(&route_hp) && atomic_read(&ocarina_seen) && since < 200 ? percent : 100;
+int hos_pad_speaker_rumble_percent(void) {   /* (the pads' poll: while such a sound played on the pad in the last 200 ms) */
+    const uint32_t since = (uint32_t)(hos_now_ns() / 1000000) - (uint32_t)atomic_read(&quiet_ms);
+    return atomic_read(&route_state) == 1 && !atomic_read(&route_hp) && atomic_read(&quiet_seen) && since < 200
+               ? (int)atomic_read(&quiet_percent) : 100;
 }
 int hos_pad_speaker_pad_rumble_percent(void *pad) {
     if (InterlockedCompareExchange(&gate, 1, 0)) return 100;

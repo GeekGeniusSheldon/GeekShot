@@ -104,7 +104,7 @@ def main():
     draw = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
     bias_fn = block(draw, "float upscale_lod_bias() {")
     for need in ("RX_VK_UPSCALE_LOD_BIAS", "RX_VK_DLSS_LOD_OFFSET",
-                 "upscaler_rows::upscale_lod_bias_for(up, resolution_scale(), offset)"):
+                 "upscaler_rows::upscale_lod_bias_for(up, effective_resolution_scale(), offset)"):
         if need not in bias_fn:
             raise SystemExit("vk_draw.cpp upscale_lod_bias: missing %s" % need)
     with tempfile.TemporaryDirectory(prefix="upscale-lod-bias-") as tmp:

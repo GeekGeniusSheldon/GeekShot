@@ -15,7 +15,7 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const python = process.platform === 'win32' ? 'python' : 'python3';
 
-// Runs Python with the script and its tests' helpers loaded as `oot` and `t`.
+// Runs Python with the script and its tests' helpers loaded as `saves` and `t`.
 function py(code: string, ...args: string[]): string {
   const prelude = `
 import importlib.util, sys
@@ -28,7 +28,7 @@ def load(name, file):
     spec.loader.exec_module(mod)
     return mod
 t = load("test_longshot_saves", "tests/test_longshot_saves.py")
-oot = t.oot
+saves = t.saves
 `;
   return execFileSync(python, ['-I', '-B', '-c', prelude + code, root, ...args], { encoding: 'utf8' });
 }
@@ -45,12 +45,12 @@ src = Path(sys.argv[2]) / "profile"
 (Path(sys.argv[2]) / "bad-key.sav").write_bytes(t.caption(t.picture_jpeg(64, 32), more=[("day", 400)]))
 (Path(sys.argv[2]) / "no-month.sav").write_bytes(t.caption(t.picture_jpeg(64, 32),
     date_at={k: v for k, v in t.DATE_AT.items() if k != "month"}))
-(Path(sys.argv[2]) / "grey-33x17.jpg").write_bytes(oot.grey_jpeg(33, 17))
-(Path(sys.argv[2]) / "grey-543x306.jpg").write_bytes(oot.grey_jpeg(543, 306))
-(Path(sys.argv[2]) / "grey-543x306-l200.jpg").write_bytes(oot.grey_jpeg(543, 306, 200))
+(Path(sys.argv[2]) / "grey-33x17.jpg").write_bytes(saves.grey_jpeg(33, 17))
+(Path(sys.argv[2]) / "grey-543x306.jpg").write_bytes(saves.grey_jpeg(543, 306))
+(Path(sys.argv[2]) / "grey-543x306-l200.jpg").write_bytes(saves.grey_jpeg(543, 306, 200))
 import contextlib, io
 with contextlib.redirect_stdout(io.StringIO()):
-    oot.scrub(str(src), "02", str(Path(sys.argv[2]) / "scrubbed" / "test-save"))
+    saves.scrub(str(src), "02", str(Path(sys.argv[2]) / "scrubbed" / "test-save"))
 `, dir);
 const read = (file: string) => readFile(path.join(dir, file)).then(b => new Uint8Array(b));
 

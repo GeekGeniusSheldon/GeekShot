@@ -1,7 +1,8 @@
 //! The button-prompt faces: everything that differs between controllers, in one place.
 //!
 //! To add a face: an entry in [`FACES`], its `HOS_PROMPT_*` in `gpu/vk/vk_api.h` (in this order, after the Switch),
-//! its name in `host/prompts.c`'s `faces[]`, and the Insert menu's names for it (`gpu/vk/vk_menu.cpp`).
+//! its name in `host/prompts_faces.h` (generated from these tables: [`c_header`]), and the Insert menu's names for it
+//! (`gpu/vk/vk_menu.cpp`).
 //!
 //! Each face has: the Kenney Input Prompts font its icons come from (`third_party/kenney_input`) and its glyph names'
 //! prefix; each pad input's glyph (`/name`: the whole name; one left out keeps the game's icon; no Guide: the makers'
@@ -170,7 +171,7 @@ impl Parts {
 /// A controller face.
 #[derive(Clone, Copy, Debug)]
 pub struct Face {
-    /// Its name (`host/prompts.c`).
+    /// Its name (`host/prompts_faces.h`).
     pub name: &'static str,
     /// Its Kenney font, in `third_party/kenney_input`.
     pub font: &'static str,
@@ -435,4 +436,57 @@ pub fn face(name: &str) -> Option<&'static Face> {
 /// A face's picture's parts (the Switch: the game's Pro Controller); `None` for the keyboard.
 pub fn parts(name: &str) -> Option<Parts> {
     if name == "switch" { Some(switch_parts()) } else { face(name).map(|f| (f.parts)()) }
+}
+
+/// `host/prompts_faces.h`, the host's copy of these tables (`host/prompts_face.c`): every face's name in `HOS_PROMPT_*`
+/// order, each Switch button's [`DEFAULT`] pad input, and a `_Static_assert` for each `HOS_PROMPT_*`, `HOS_PAD_*` and
+/// `HOS_SW_*` the files are made by, so `gpu/vk/vk_api.h` numbering them otherwise stops the host's compile. The test
+/// below keeps the file the same as this.
+pub fn c_header() -> String {
+    let faces = all_faces();
+    let up = |s: &str| s.to_ascii_uppercase();
+    let mut h = String::from(
+        "/* Generated from builder/crates/build-assets/src/prompts/faces.rs (all_faces, PADS, SW, DEFAULT: c_header). Do not\n   \
+         edit: change faces.rs and run PROMPTS_FACES_H=write cargo test -p build-assets prompts_faces_h. Included by\n   \
+         host/prompts_face.c after gpu/vk/vk_api.h: the build makes its files by these numbers, so vk_api.h numbering a\n   \
+         face, a pad input or a Switch button otherwise stops the host's compile. */\n#pragma once\n\n",
+    );
+    h += "/* each face's name (its folder under prompts/), in HOS_PROMPT_* order */\n";
+    let names: Vec<String> = faces.iter().map(|f| format!("\"{f}\"")).collect();
+    h += &format!("#define HOS_PROMPT_FACE_NAMES {{{}}}\n", names.join(", "));
+    h += "/* the pad input whose icon an unbound Switch button shows (DEFAULT), in HOS_SW_* order */\n";
+    let pads: Vec<String> = DEFAULT.iter().map(|p| format!("HOS_PAD_{}", up(p))).collect();
+    h += &format!("#define HOS_PROMPT_SWITCH_PADS {{{}}}\n\n", pads.join(", "));
+    h += &format!("_Static_assert(HOS_PROMPT_N == {}, \"faces.rs: {} faces\");\n", faces.len(), faces.len());
+    for (i, f) in faces.iter().enumerate() {
+        h += &format!("_Static_assert(HOS_PROMPT_{} == {i}, \"faces.rs all_faces: {f}\");\n", up(f));
+    }
+    h += &format!("_Static_assert(HOS_PAD_ART_N == {}, \"faces.rs: {} pad inputs\");\n", PADS.len(), PADS.len());
+    for (i, p) in PADS.iter().enumerate() {
+        h += &format!("_Static_assert(HOS_PAD_{} == {i}, \"faces.rs PADS: {p}\");\n", up(p));
+    }
+    h += &format!("_Static_assert(HOS_SW_N == {}, \"faces.rs: {} Switch buttons\");\n", SW.len(), SW.len());
+    for (i, s) in SW.iter().enumerate() {
+        h += &format!("_Static_assert(HOS_SW_{} == {i}, \"faces.rs SW: {s}\");\n", up(s));
+    }
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    /// `host/prompts_faces.h` is [`super::c_header`]'s (`PROMPTS_FACES_H=write`: written so).
+    #[test]
+    fn prompts_faces_h() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../host/prompts_faces.h");
+        let want = super::c_header();
+        if std::env::var_os("PROMPTS_FACES_H").is_some_and(|v| v == "write") {
+            std::fs::write(&path, &want).unwrap();
+        }
+        let got = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            got == want,
+            "{} is not faces.rs's tables: run PROMPTS_FACES_H=write cargo test -p build-assets prompts_faces_h\n{want}",
+            path.display()
+        );
+    }
 }

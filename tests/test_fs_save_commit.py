@@ -279,6 +279,24 @@ def run_cases(lib, tmp, only):
     f.unmount()
     print("PASS (b): three files become committed together; no staging or journal remains; no-op commit", flush=True)
 
+    # (a confined game, build_core::sandbox_linux's rules: the user folder only listed and the folder it is in not opened at all.
+    # The folder above refused here as Landlock refuses it, EACCES on its open; every Commit failed on it, and the game
+    # asked again without end, its load never done)
+    if os.geteuid() != 0:
+        up = tmp / "confined"
+        f = Fs(lib, up / "user")
+        f.mount()
+        up.chmod(0o311)   # (passed through, not opened)
+        try:
+            f.replace("slot_00/progress.sav", b"progress")
+            assert f.commit() == 0, "(confined): a folder the game may not open failed the commit"
+            assert (f.c / "slot_00/progress.sav").read_bytes() == b"progress"
+            f.clean()
+            f.unmount()
+        finally:
+            up.chmod(0o700)
+        print("PASS (confined): the user folder's parent refused, as the sandbox does: Commit still publishes", flush=True)
+
     f = new("c")
     (f.c / "option.sav").write_bytes(b"old")
     f.mount()
@@ -915,7 +933,8 @@ def save_dir_worker(libpath, user, save_dir, want):
     f = Fs(lib, Path(user))
     assert lib.hos_save_dir_choose() == 1
     assert lib.hos_save_dir_source().decode() == "LONGSHOT_PROFILE"
-    assert (saves / "save").is_dir() and (saves / "save-work").is_dir(), "the profile's saves folders made"
+    assert (saves / "save").is_dir() and (saves / "save-work").is_dir() and (saves / "modstore").is_dir(), \
+        "the profile's saves folders made (modstore/: the mods' per-save data)"
     assert not list((saves / "save").iterdir()), "the write test left nothing"
     f.mount()
     f.replace("slot_00/progress.sav", b"profile two")

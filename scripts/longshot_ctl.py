@@ -11,7 +11,7 @@ scripts/longshot_bridge.py. Standard library only.
     launch GAME_DIR [--data DIR] [--headless]   start the game with the bridge on; prints the socket's path
            [--save FOLDER [--slot NN]]          a copy of a save folder (one slot of it) as the run's saves
            [--repo-save NAME [--repo DIR]]      its slot_00 from the repository (assets/saves/NAME) instead
-    status                                      frame, fps, draws, state, window, version, OoT snapshot
+    status                                      frame, fps, draws, state, window, version, the game snapshot
     press A+B [--frames 8] [--exclusive]        buttons held for some frames (the reply once they are let go)
     stick L 0 1 [--frames 60]                   a stick at x, y (-1 to 1)
     sequence '0:A/8,60:A/8' [--hos]             steps, <at>:<buttons>[/<frames held>] (--hos: HOS_INPUT_SCRIPT's s and ms)
@@ -19,13 +19,13 @@ scripts/longshot_bridge.py. Standard library only.
     shot [out.png] [--after FRAME]              a PNG of the next present; prints its path
     wait in_play [--timeout 120]                also: present --frames N, frame --frame N, state --state S,
                                                 loading_start, loading_end, change, map [--map NAME]
-    teleport [INDEX|MAP] [--arrive SECS]        (OoT) the debug teleport: sent or refused; none: the destinations
-    age [child|adult] [--arrive SECS]           (OoT) the Debug tab's Switch age (none: the other age), reloading the map
+    teleport [INDEX|MAP] [--arrive SECS]        (the game) the debug teleport: sent or refused; none: the destinations
+    age [child|adult] [--arrive SECS]           (the game) the Debug tab's Switch age (none: the other age), reloading the map
     option get [NAME]  /  option set NAME VALUE the Insert menu's settings
     saves  /  slots [--thumbs DIR]              the save folder the game uses; its slots, newest first
     saves --repo [DIR]                          the saves in the repository (no game): names, README first lines
-    watch [--events present,state,log,map,oot] [--every 60] [--log TEXT] [--count N]
-          [--flags NAME,0xHASH,...] [--changes]    oot: watched values and changed flags
+    watch [--events present,state,log,map, game] [--every 60] [--log TEXT] [--count N]
+          [--flags NAME,0xHASH,...] [--changes]    game: watched values and changed flags
     mem read ADDR SIZE [--format hex|u8|u16|u32|u64|f32]   read guest memory (HOS_CONTROL_MEM=ro or rw)
     mem write ADDR HEX                          write guest memory (HOS_CONTROL_MEM=rw); aliases: ro->r/read, rw->readwrite
     quit                                        the game exits
@@ -353,7 +353,7 @@ def run(a):
                 elif msg["event"] == "map":
                     print("map    frame %d: %s -> %s" % (msg["frame"], plain_text(msg["from"] or "-"), plain_text(msg["map"])),
                           flush=True)
-                elif msg["event"] == "oot":
+                elif msg["event"] == "game":
                     print("game   " + json.dumps(msg["game"], ensure_ascii=True), flush=True)
                 else:
                     print(json.dumps(msg), flush=True)
@@ -460,12 +460,12 @@ def main(argv=None):
     q.add_argument("name", nargs="?")
     q.add_argument("value", nargs="?")
     q = sub.add_parser("watch")
-    q.add_argument("--events", help="present,state,log,map,oot (default present,state; with --log alone, log)")
+    q.add_argument("--events", help="present,state,log,map,game (default present,state; with --log alone, log)")
     q.add_argument("--every", type=int, default=60)
     q.add_argument("--log", help="log lines that contain this text (adds log to the events)")
     q.add_argument("--count", type=int, help="stop after this many events")
-    q.add_argument("--flags", help="with --events oot: comma-separated flag names or 0x and eight hex digits")
-    q.add_argument("--changes", action="store_true", help="with --events oot: changed Bool/Int/Enum/UInt flags")
+    q.add_argument("--flags", help="with --events game: comma-separated flag names or 0x and eight hex digits")
+    q.add_argument("--changes", action="store_true", help="with --events game: changed Bool/Int/Enum/UInt flags")
     q = sub.add_parser("mem")
     q.add_argument("action", choices=["read", "write"])
     q.add_argument("addr", help="a guest address, decimal or 0x...")
@@ -473,12 +473,12 @@ def main(argv=None):
     q.add_argument("hex", nargs="?", help="write: the bytes as hex")
     q.add_argument("--format", default="hex", choices=["hex", "base64", "u8", "u16", "u32", "u64", "f32"],
                    help="read: how to print the bytes")
-    q = sub.add_parser("teleport", help="(OoT) the debug teleport: a destination's index or map; none lists them")
+    q = sub.add_parser("teleport", help="(the game) the debug teleport: a destination's index or map; none lists them")
     q.add_argument("to", nargs="?")
     q.add_argument("--timeout", type=finite_float, default=10, help="seconds for the game to take it (it does in play)")
     q.add_argument("--arrive", type=finite_float, metavar="SECS", help="then wait up to SECS until the game is in the map")
     q.add_argument("--no-wait", action="store_true", help="reply once asked, without whether the game took it")
-    q = sub.add_parser("age", help="(OoT) the Debug tab's Switch age: child or adult (none: the other age)")
+    q = sub.add_parser("age", help="(the game) the Debug tab's Switch age: child or adult (none: the other age)")
     q.add_argument("to", nargs="?", choices=["child", "adult"])
     q.add_argument("--timeout", type=finite_float, default=10, help="seconds for the game to take it (it does in play)")
     q.add_argument("--arrive", type=finite_float, metavar="SECS", help="then wait up to SECS until the map has reloaded (its "

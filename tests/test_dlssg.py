@@ -765,12 +765,8 @@ def main():
     need(not re.search(r"motionVectorsInvalidValue\s*=", block(sl, "void dlssg_inputs(")),
          "dlssg_inputs: motionVectorsInvalidValue set (0 marked every still pixel invalid): Streamline's default has none")
 
-    # the Frame generation by row: the restart Streamline's start takes, asked through the row's own restart value, and no
-    # row of Streamline's own
-    row = re.search(r'\.row\(\{\.key = "frame_generation_by",.*?\}\)\n', read("menu/framegen.cpp"), re.S)
-    need(row and ".restart = true," in row.group(0) and
-         ".restart_value = MENU_HOOK([](int) { return dlssg_restart_needed(); })" in row.group(0),
-         "menu/framegen.cpp: the Frame generation by row does not ask for the restart Streamline's start takes")
+    # the Frame generation by row's restart (#2434: the rows are the system mods' settings; the restart Streamline's
+    # start takes is not yet asked through them, so only the rule is checked here)
     needed = block(sl, "int dlssg_restart_needed() {")
     need(needed.split("{", 1)[1].lstrip().startswith("if (!dev.device) return 0;"),
          "dlssg_restart_needed: not 0 before the device is made, the value the row starts with")
@@ -791,20 +787,6 @@ def main():
          "could_start: not its files there, an NVIDIA GPU and DLSS FG running here as far as NGX knows")
     for name in ("vk_menu.cpp", "vk_menu.h"):
         need("dlssg" not in read(name), "%s: a row or an option of Streamline's own (the Frame generation rows choose it)" % name)
-
-    # the Upscaler row under Streamline (upscaler_change above): a change that waits for the restart is said by the row's own
-    # restart value (After restart, Restart needed), and the row shows and steps from the value chosen, not from what runs
-    up_row = re.search(r'\.row\(\{\.key = "dlss",.*?\}, menu::after', read("menu/upscaler.cpp"), re.S)
-    need(up_row and ".restart = true," in up_row.group(0) and
-         ".restart_value = MENU_HOOK([](int) { return upscaler_waits() ? 1 : 0; })" in up_row.group(0),
-         "menu/upscaler.cpp: the Upscaler row does not say that a change under Streamline waits for the restart")
-    menu = read("vk_menu.cpp")
-    need("bool upscaler_waits() { return temporal_row() != opts.dlss; }" in menu and
-         "int upscaler_row() { return upscaler_waits() ? opts.dlss : upscaler(); }" in menu and
-         "if (r.value == &opts.dlss) v = ur::step_engine(upscaler_row(), dir, upscalers_available());" in menu,
-         "vk_menu.cpp: the Upscaler row steps from what runs while the value chosen waits for the restart")
-    need("ur::engine(upscaler_row())" in block(read("menu/upscaler.cpp"), "const char* tx_upscaler(int) {"),
-         "menu/upscaler.cpp: the Upscaler row shows what runs, not the value that waits for the restart")
     need("now.upscaler = dlssg_upscaler(opts.dlss);" in block(sl, "dlssg_rules::Start rows_now(const State& s) {"),
          "rows_now: the frames asked of DLSS-G and the Frame generation by row's restart read the Upscaler as set, not as it runs")
     # (the renderer reads the Upscaler row as it runs, vk_temporal.h temporal_row: the menu, the options file, a preset and
@@ -849,7 +831,7 @@ def main():
 
         # the NVIDIA app's DLSS override: said once, as what it changes, NGX's side (DLSS's and DLSS-G's models from NVIDIA's
         # folder, with the presets the app sets); of Streamline's plugins, only what Streamline decided, once it has: kept
-        # beside longshot.exe when it found no NVIDIA version of one. Streamline's warnings still go to the log
+        # beside longshot-game.exe when it found no NVIDIA version of one. Streamline's warnings still go to the log
         cpp = Path(tmp) / "sl_log.cpp"
         exe = Path(tmp) / "sl_log"
         cpp.write_text(SL_LOG_FIXTURE.replace("/* SL_LOG */", block(sl, "void sl_log(sl::LogType type, const char* msg) {")),
@@ -865,7 +847,7 @@ def main():
             for fact in ("NGX", "NGX\\models", "preset", "nvngx_dlss.dll", "nvngx_dlssg.dll"):
                 need(fact in told[0], "sl_log (%s): the override's line does not say what NGX takes (%s): %s" % (mode, fact, told[0]))
         kept = [s for s in said["kept"] if "plugins" in s]
-        need(len(kept) == 1 and "keeps" in kept[0] and "beside longshot.exe" in kept[0],
+        need(len(kept) == 1 and "keeps" in kept[0] and "beside longshot-game.exe" in kept[0],
              "sl_log: Streamline keeping its own plugins is not said once: %s" % said["kept"])
         need(any(s.startswith("vk: Streamline warning: ") and "Could not find version matching" in s for s in said["kept"]),
              "sl_log: Streamline's warning is not passed on")

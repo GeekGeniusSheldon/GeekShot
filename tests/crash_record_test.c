@@ -141,7 +141,6 @@ void hos_log_flush(void) {}
 static void hos_ab_end(void) {}   /* (host/hos_ab.c: no A/B here) */
 void hos_pad_speaker_shutdown(void) {}
 void hos_sdl_vibration_shutdown(void) {}
-static void game_close_log(void) {}   /* (game/game.h: no game here) */
 static void log_flush(void) {}
 void hos_backtrace(void) {}
 void hos_hostcall_stats(void) {}
@@ -152,10 +151,14 @@ static size_t hos_log_redact(char *out, size_t cap, const char *line) { snprintf
 void rx_close_asked(void) {}
 void hos_fs_wait_writes(void) {}
 void hos_input_movie_close(void) {}   /* (host/input_movie.c: no recording here) */
+void game_shutdown(void) {}   /* (game/game.h: no mods here) */
+void hos_net_finish(void) {}   /* (host/net_link.c: no network link here) */
 /* CLOSE_FINISH */
 /* CONTROL_QUIT */
 static int relaunch_asked = 1;
 static void relaunch(void) { assert(marker == NO_FILE && !ready); }
+static int via_builder;   /* (game/game.h: 1 when the builder took restart_to_apply over its channel, 0: none) */
+int game_restart_via_builder(void) { return via_builder; }
 /* WINDOW_EXIT */
 static int game_argc;
 static char **game_argv;
@@ -259,6 +262,7 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "return")) return 0;
     if (!strcmp(mode, "control")) { game_quit(); return 90; }
     if (!strcmp(mode, "restart")) { hos_window_closed_exit(); return 90; }
+    if (!strcmp(mode, "restart-build")) { via_builder = 1; hos_window_closed_exit(); return 90; }
     if (!strcmp(mode, "windowless-finish")) {
         hos_close_finish();
         assert(marker == NO_FILE && !ready); /* removed before a worker can terminate without atexit */

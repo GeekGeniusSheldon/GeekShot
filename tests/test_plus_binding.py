@@ -89,6 +89,7 @@ static const char *hos_options_file(void) {   /* (host/options_path.c: here, bes
     snprintf(p, sizeof p, "%s/longshot_options.ini", ini_dir);
     return p;
 }
+#include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
 static int held[256];
 static uint64_t pad_raw_game;
 static int hud_toggles;
@@ -153,7 +154,7 @@ def main():
         exe = tmp / "fixture"
         c.write_text(source, encoding="utf-8")
         build = subprocess.run(cc + ["-std=gnu11", "-Wall", "-Wno-unused-function", "-I", str(ROOT / "gpu" / "vk"),
-                                "-I", str(ROOT / "gpu"), str(c), "-o", str(exe)], text=True, capture_output=True)
+                                "-I", str(ROOT / "gpu"), "-I", str(ROOT / "tests" / "fixtures"), str(c), "-o", str(exe)], text=True, capture_output=True)
         if build.returncode:
             raise SystemExit("the fixture does not compile:\n" + build.stderr)
         for name, text, case in (("reporter", REPORTER, ""), ("chosen", CHOSEN, "chosen")):

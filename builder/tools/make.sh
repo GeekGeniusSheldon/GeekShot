@@ -14,7 +14,7 @@
 #                          game with them
 #   linux-x64/sysroot      this system's C library (headers, start files, the libraries to link against) and GCC's
 #                          runtime pieces: the game is compiled and linked against it, so it runs on glibc 2.35 and newer
-#   linux-x64/ffmpeg       FFmpeg's libavcodec, libswscale, libswresample, libavutil, static and LGPL, with dav1d for OoT's
+#   linux-x64/ffmpeg       FFmpeg's libavcodec, libswscale, libswresample, libavutil, static and LGPL, with dav1d for the game's
 #                          AV1 movies (VP8 / VP9 too), linked into the game
 #   linux-x64/sdl2         libSDL2-2.0.so.0: the window, sound and controllers, placed beside the game
 #   linux-x64/cpm          Vulkan-Headers, SPIRV-Headers and VulkanMemoryAllocator, in the CPM cache layout

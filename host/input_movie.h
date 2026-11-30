@@ -5,9 +5,9 @@
      is given, after the script, the control bridge, the pads, the keys, the mouse as a stick, the toggles and the menus'
      filters; and the flight and free camera cheats' inputs, which the host takes from the sticks for itself;
    - host/nn_hid.c's GetSixAxisSensorStates: the motion readings (the gyroscope) the game is given;
-   - host/mouse_native.c's hos_mouse_camera, the player camera's update: the native mouse camera, which turns the camera's
+   - game/crates/game-core's camera::mouse, the player camera's update: the native mouse camera, which turns the camera's
      own angles by the mouse's motion, not by a stick;
-   - game/oot_menu.c: the mouse in the game's menus, which hands a button the focus (or the Items page its item) by calling
+   - game-core's menus.rs: the mouse in the game's menus, which hands a button the focus (or the Items page its item) by calling
      the game, where it points.
    Whichever device made it, a replay gives the game the same state at the same point.
 
@@ -56,13 +56,14 @@
          Link's position after his K-th update since the start, the I-th of frame F (written when he moved): the run's
          fingerprint; a replay compares its own update (F, I) with the last mark at or before it, exactly
      {"f":F,"cmd":"action","a":A}
-         a Debug tools action the game took at Link's update in frame F (game/oot_tools.c oot_update_player_cheats: from
+         a Debug tools action the game took at Link's update in frame F (game-core's debug.rs: from
          the Insert menu, HOS_INPUT_LIVE's !cheat or the control bridge): 2 Mark, 3 Return, 100-123 the hour, 200-348 a
          pouch, 999 the age, 1000 + i a teleport, 3000 + an item's edit. A replay takes the live ones no more and gives
          these at their frame
      {"f":F,"cmd":"option","id":I,"v":V}
-         a Debug tools row the host reads (MOVIE_OPTION_IDS: heart protection, flight, the free camera, Link's speed,
-         damage taken) as it was from frame F: each at frame 0, then at each change. A replay answers rx_option with these
+         a game setting by its old number (MOVIE_OPTION_IDS: heart protection, flight, the free camera, Link's speed,
+         damage taken: the cheats and Damage taken system mods') as it was from frame F: each at frame 0, then at each
+         change. A replay sets these (game/game.h game_movie_setting) wherever the game's differs
      {"f":F,"cmd":"anchor","n":N,"gap":G}
          Link's first update after G frames without one (a load: a teleport, a door, the age), the N-th since the start,
          in frame F. A replay re-bases its frames at its own N-th anchor so that it is frame F, and waits at frame F when
@@ -86,8 +87,8 @@
 #define MOVIE_ANCHOR_GAP 10      /* (frames without one of Link's updates that make the next an anchor: a load) */
 #define MOVIE_ANCHOR_SHIFT 900   /* (frames a replay's anchor may be from the recording's and still be it: 15 s of load) */
 #define MOVIE_ANCHOR_WAIT 900    /* (frames a replay waits at an anchor's frame for its own load to end) */
-/* (the Debug tools rows the host reads that change what the game does: gpu/vk/vk_api.h HOS_OPT_CHEAT_HEARTS 32, _FLIGHT 33,
-   _CAMERA 35, _SPEED 36 and HOS_OPT_DAMAGE_TAKEN 55) */
+/* (the game's settings a recording holds, by the old numbers the file names them by (the menu's HOS_OPT_CHEAT_HEARTS 32,
+   _FLIGHT 33, _CAMERA 35, _SPEED 36 and HOS_OPT_DAMAGE_TAKEN 55): the game side knows each by its key, game_movie_setting) */
 #define MOVIE_OPTION_IDS {32, 33, 35, 36, 55}
 #define MOVIE_OPTIONS 5
 
@@ -231,7 +232,7 @@ static inline int movie_frames_line(char *out, size_t cap, const MovieFrames *m)
 typedef struct {
     uint32_t n, f;
     uint8_t native, free, held, moved;
-    float dyaw, dpitch;   /* (subtracted from the yaw, added to the pitch, as hos_mouse_camera does) */
+    float dyaw, dpitch;   /* (subtracted from the yaw, added to the pitch, as game_core::camera::mouse does) */
     uint32_t i;           /* (the camera's update within frame f) */
 } MovieCam;
 
@@ -257,7 +258,7 @@ static inline int movie_cam_rec(MovieCamRec *r, const MovieCam *c, char *out, si
 #define MOVIE_VIEW_WORDS 14
 #define MOVIE_VIEW_PITCH ((0x18c - MOVIE_VIEW_AT) / 4)
 #define MOVIE_VIEW_YAW ((0x1a4 - MOVIE_VIEW_AT) / 4)
-#define MOVIE_VIEW_INPUTS 0x84c9ede0ULL   /* (the guest word holding the object the camera's inputs are in) */
+/* (the guest word holding the object the camera's inputs are in: the named location camera.viewInputs, game/sites/sites.toml) */
 #define MOVIE_VIEW_IN_AT 0x45c
 #define MOVIE_VIEW_IN_WORDS 13
 
@@ -408,7 +409,7 @@ typedef struct {
     char why[128];   /* (why the last playback started at run time ended before its start: "" none) */
 } HosInputMovieStatus;
 
-/* (a clock for the host's own decisions by time (game/oot_ocb_hold.c's hold, game/oot_tex_compact.c's gap): the wall clock,
+/* (a clock for the host's own decisions by time (game-core's fixes/ocb_hold.rs's hold, fixes/tex_compact.rs's gap): the wall clock,
    or while a recording is recorded or played the game clock's time (1/60 s a frame), so a decision lands on the same frame
    of the replay as of the recording; kept going on from where it was when it changes from one to the other. One a caller,
    under the caller's lock: host/input_movie.c hos_input_movie_time) */

@@ -1,0 +1,374 @@
+# The module "longshot/actors": the game's live actors (spec 9.3), over the actor service (game_core::actors;
+# api::services::actors). What the game gives and how sure each part is: docs/dev/reference/actors.md. Writes (actors.write: life,
+# position, rotation, velocity, visibility) are queued at the call and made by the game's own thread for that actor, at
+# its next update (the site actors.write), each through the game's own setter; scale is not offered. Spawning
+# (actors.spawn, actors.remove) asks the game's own create and delete from Link's update (game_core::spawn, the calls
+# co-op's #68 makes its bodies with); api::services::actors. actors.despawn (permission actors.remove) asks the same delete
+# for an actor of the game's. The liftables' events are the liftable component's state,
+# read at the poll. Attaching (attach, detach) is the game's model bind, made at the child's own update (the site
+# actors.bind; game_core::attach, api::services::actors); answer() fills the tables the sites actors.query.* read where a
+# behaviour tree's query stores its answer (game_core::queries).
+
+[namespace]
+name = "actors"
+since = "0.1"
+doc = """The game's live actors: Link, enemies, characters. A frozen list each frame, a handle per actor, and events \
+when one appears, goes or dies. Seen at the frame's serial point: an actor's own update runs on the game's threads, so \
+what this says is how the actor was at the end of the game's last frame."""
+
+[[function]]
+name = "list"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+doc = """The live actors now, in the order they appeared (or nearest first): each a frozen snapshot of this frame. The \
+list is made once a frame, so calling it twice in a frame gives the same values; called again with the same `filter` \
+in the same frame, it is the same frozen array. Filter here rather than in the script: `{ typePrefix: "Enemy_", near: \
+{ position, within: 25 }, nearest: true, limit: 32 }` makes 32 objects, not one for every actor in the map. An actor's \
+`type` is its life parameters' name, which many share (every pot is `Pot`, every character `NpcCommon`); its `file` \
+names one kind of actor: `{ file: "Obj_Pot_A_01" }`."""
+params = [{ name = "filter", type = "ActorQuery", optional = true, doc = "Which actors, and how many; left out, all of them." }]
+returns = { type = "list<ActorInfo>", doc = "The actors that match, at most 1,024." }
+
+[[function]]
+name = "info"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+method = true
+doc = "The actor as it is this frame, or null once it is gone."
+params = [{ name = "actor", type = "Actor", doc = "The actor, from the list or an event." }]
+returns = { type = "ActorInfo?", doc = "Its snapshot this frame; null when the game no longer has it." }
+
+[[function]]
+name = "alive"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+method = true
+doc = "Whether the game still has the actor: false from its `removed` on, for good."
+params = [{ name = "actor", type = "Actor", doc = "The actor." }]
+returns = { type = "bool", doc = "True while it is in the list." }
+
+[[function]]
+name = "damage"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Hits an actor through the game's own damage path, as from `source`: at the actor's next update the game registers \
+the hit, applies the mods' damage rules, lowers its life and, at 0, runs its own death and drops. In play only, for any \
+living actor with health but Link (enemies, and characters with health too), from any live source actor; a hit at or \
+above the life is a kill, and the game's own invulnerability after a hit still holds. Not a weapon: no collision, \
+shield or place on the body. The game is told every such hit is the player's (`sourceKind` `player`). True means \
+queued, not that it landed: `damaged`, `died` and `info()` tell. Each call is its own hit, never merged, among the 64 \
+actor writes a mod makes a frame; one its actor does not take within three frames is dropped. When the game's table of \
+writes waiting for their actors is full, the call is a LimitError, so a hit that answered true is never lost for want \
+of room. Leave a defeated actor to the game so its death and drops play."""
+params = [
+  { name = "actor", type = "Actor", doc = "The living target." },
+  { name = "amount", type = "QuarterHearts", doc = "The hit before damage rules, in quarter hearts." },
+  { name = "source", type = "Actor", doc = "The live actor that dealt the hit." },
+]
+returns = { type = "bool", doc = "True when queued; false outside play or for an unavailable target." }
+throws = ["LimitError"]
+
+[[function]]
+name = "setLife"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Sets an actor's health. The write is made at the actor's next update, on the game's own thread for it, before that update's hits are applied; `info()` shows it from the frame after. In play only: outside play, or for an actor that is gone, has no health, was defeated (its life is 0), or is Link (his is `player.set`'s), nothing is written and the call returns false. A value from 1 to its `maxLife` is taken; 0 is not (a defeat is the game's, from a hit) and anything else is refused, not clamped. A mod writes to at most 64 actors a frame (LimitError). A later write to the same actor in the frame wins, and a write its actor does not take within three frames (frozen out of range, gone) is dropped."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor, from the list or an event." },
+  { name = "life", type = "QuarterHearts", doc = "Its new health: 1 to its `maxLife`." },
+]
+returns = { type = "bool", doc = "True when the write is taken (made at the actor's next update); false when it cannot be now." }
+throws = ["LimitError"]
+
+[[function]]
+name = "setPosition"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Moves an actor, as the game's own events move one: a character's controller is moved to the point, or, for a physics object without one (a bomb, a pot), its rigid body's transform is set (with the rotation it has), at the actor's next update, on the game's own thread for it (where it stands then is the game's: a point inside a wall or over a drop is the game's to resolve). `info()` shows it from the frame after. In play only: outside play, for an actor that is gone, or one with neither, nothing is written and the call returns false. A point more than 1,000 km from the origin, or not finite, is refused. A later write to the same actor in the frame wins, and one its actor does not take within three frames is dropped."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor, from the list or an event." },
+  { name = "position", type = "Vec3", doc = "Where it goes, in metres." },
+]
+returns = { type = "bool", doc = "True when the write is taken (made at the actor's next update); false when it cannot be now." }
+throws = ["LimitError"]
+
+[[function]]
+name = "setRotation"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Turns an actor, as the game's own events turn one: a character's controller takes the rotation (the method `OneShotCctChangeRotation` calls), or a physics object's rigid body its transform (with the position it has), at the actor's next update, on the game's own thread for it. The actor's own behaviour may turn it again after (an enemy facing Link): the write is one turn, not a lock. `info()` shows it from the frame after. In play only: outside play, for an actor that is gone, or one with neither, nothing is written and the call returns false. An angle that is not finite, or beyond 3,600 degrees, is refused. A later write to the same actor in the frame wins, and one its actor does not take within three frames is dropped."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor, from the list or an event." },
+  { name = "rotation", type = "Rotation", doc = "Which way it faces: yaw, pitch and roll in degrees (all three given)." },
+]
+returns = { type = "bool", doc = "True when the write is taken (made at the actor's next update); false when it cannot be now." }
+throws = ["LimitError"]
+
+[[function]]
+name = "setVelocity"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Sets how an actor moves, in metres a second, through the game's own setter: a character's controller takes it as its velocity (what `ExecutePhysicsCctSetLinearVelocityMps` calls, each frame it runs: a character's own behaviour sets its velocity again, so one write moves it for a moment), a physics object's rigid body as its linear velocity (`OneShotPhysicsRigidBodySetVelocityMps`'s: the game then flies it). At the actor's next update, on the game's own thread for it. In play only: outside play, for an actor that is gone, or one with neither, nothing is written and the call returns false. A velocity not finite, or beyond 100 m/s on an axis, is refused. A later write to the same actor in the frame wins, and one its actor does not take within three frames is dropped."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor, from the list or an event." },
+  { name = "velocity", type = "Vec3", doc = "Its velocity, in metres a second." },
+]
+returns = { type = "bool", doc = "True when the write is taken (made at the actor's next update); false when it cannot be now." }
+throws = ["LimitError"]
+
+[[function]]
+name = "setVisible"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Shows or hides an actor's model, as the game's event action `OneShotSetModelVisible` does (its model's shown flag, at the actor's next update): a hidden actor is still there, and still hits and can be hit. The game's own events may show or hide it again. In play only: outside play, for an actor that is gone or has no model, nothing is written and the call returns false. A later write to the same actor in the frame wins."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor, from the list or an event." },
+  { name = "visible", type = "bool", doc = "True to show it, false to hide it." },
+]
+returns = { type = "bool", doc = "True when the write is taken (made at the actor's next update); false when it cannot be now." }
+throws = ["LimitError"]
+
+[[function]]
+name = "light"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Lights a bomb's fuse, as fire or a lit arrow would: for the next few frames its own behaviour is told it is lit \
+(its query `QueryShootableGetState` answers lit), and the bomb lights itself; the fuse's length, the countdown and the \
+blast are the game's own. For an actor with that component only (bombs, and whatever else the game lets catch fire \
+this way: what each does when told is its own behaviour's). In play only: outside play, or for an actor that is gone or \
+cannot be lit, nothing is done and the call returns false. Lighting one already lit asks again. At most 64 actors are \
+being lit at once (the call returns false past that). How long its fuse has left is not read."""
+params = [{ name = "actor", type = "Actor", doc = "The actor, from the list or an event." }]
+returns = { type = "bool", doc = "True when the light is taken (told from the next frame); false when it cannot be now." }
+
+[[function]]
+name = "spawn"
+since = "0.1"
+permission = "actors.spawn"
+contexts = ["mod"]
+doc = """Makes an actor appear: the game's own create, asked for its type at a place, as the game's events ask for one. \
+The game loads the actor and makes it over the next frames; once it is made it is taken into the map at the place \
+asked, and the Promise settles with its key (`ActorInfo.key`: `list({ key })` gives the actor). It settles with null \
+when the game does not make it: no actor of that type, the game gave the request up, not made in 20 seconds, play \
+stopped first (a map change, a load, the title screen), or the call was made outside play. Asked in play only: while \
+a menu, a pause or an event holds the game, the request waits for play (at most those 20 seconds). What a mod spawned \
+is its own: `remove` takes it away, and all of it goes when the mod stops or reloads; the game removes it with its map, \
+as it removes its own actors, and by its own rules (an enemy defeated). A mod has at most 16 actors spawned or waiting \
+at once and asks for at most 8 a second (LimitError past either); all mods together 64. In a co-op room spawning is \
+NotAvailableError for now: there it becomes a shared-world event, made in every member's game, when co-op lands \
+([#68](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/68))."""
+params = [{ name = "actor", type = "ActorSpawn", doc = "Its type and place: `{ type, position, rotation? }`." }]
+returns = { type = "value", async = true, doc = "Its key once the game made it, or null." }
+throws = ["LimitError", "NotAvailableError"]
+ts = "spawn(actor: ActorSpawn): Promise<string | null>"
+
+[[function]]
+name = "remove"
+since = "0.1"
+permission = "actors.spawn"
+contexts = ["mod"]
+doc = """Takes away an actor this mod spawned, by the key its `spawn` gave: the game's own delete, at Link's next update \
+in play (while a menu, a pause or an event holds the game, when it lets go). `actors.removed` tells it when it is gone. \
+An actor of the game's, or another mod's, is never removed: false. False too for one gone already, or asked to go \
+already: an actor of the game's is taken with `despawn` (`actors.remove`)."""
+params = [{ name = "key", type = "string", doc = "The key `spawn` settled with." }]
+returns = { type = "bool", doc = "True when the actor is this mod's and goes; false otherwise." }
+
+[[function]]
+name = "despawn"
+since = "0.1"
+permission = "actors.remove"
+contexts = ["mod"]
+method = true
+doc = """Takes away an actor the game has (one it placed, or made itself): the game's own delete, as its event action \
+that deletes an actor asks it, made at Link's next update in play (while a menu, a pause or an event holds the game, \
+when it lets go; a map change or a load first drops it, as the actor goes with its map). `removed` tells it when it is \
+gone. Never Link (ArgumentError), and never an actor the game holds: carried, being lifted or put down, or bound to \
+another (a held item, a mod's attach): false. False too outside play, for an actor that is gone, and when the game's \
+table of despawns waiting is full (32, every mod's together). \
+**What it does to the save**: the delete takes the actor out of the map now and writes nothing of the save; whether it \
+comes back is its placement's own rule, which `respawn` sets as the game's own action does (for an actor placed with \
+one: a write of the game's saved flag for it, which turning the mod off puts back while it is not in a save). A chest or a placement whose state the save keeps is not marked opened or gone, so whether such an \
+actor is back after a map change, or after a save and a load, is a game run's to confirm (Preview). An actor this mod \
+spawned is better taken with `remove`. In a co-op room it is NotAvailableError for now, as spawning is."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor to take away: not Link." },
+  { name = "options", type = "DespawnOptions", optional = true, doc = "`{ fade?, respawn? }`; left out, at once, and its placement's own rule." },
+]
+returns = { type = "bool", doc = "True when asked (made at Link's next update); false when it cannot be now." }
+throws = ["ArgumentError", "NotAvailableError"]
+
+[[function]]
+name = "attach"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Attaches an actor to a bone of another, as the game holds an item in a hand: the game's own model bind (its \
+action `OneShotModelBindSetModelBind`), made at the child's next update. From then on the game places the child at \
+the parent's bone each frame, moved by `offset` and turned by `rotation` in the bone's own space, as `mode` says. \
+The child must be one the mod may write (`actors.write`): never Link, and not one the game holds already (carried, \
+equipped, bound by its own behaviour: false) or another mod attached (ArgumentError). The parent may be any actor, Link \
+too. The attachment ends with `detach`, when either actor dies or goes (a map change takes both), when the game binds \
+the child itself, and when the mod stops or reloads. Only the place is bound: the child's own collision and behaviour \
+go on, so a breakable child bound into the parent's body may break there (a pot bound to Link's hand did, in a game \
+run): give it an offset that keeps it clear, or attach one that does not break. In play only: outside play, or for an actor that is gone or has \
+no model bind, nothing is done and the call returns false. Attaching one this mod attached already moves it to the new \
+parent and bone. A mod has at most 16 actors attached at once, all mods together 64 (LimitError past either). In a \
+co-op room it is NotAvailableError for now, as spawning is. Only a single bone is offered: the game's bind to several \
+bones comes only from an actor's own data, and a physics joint between two bodies (the game's carry of a pot) only from \
+an actor's physics resource, so neither is offered (docs/modding/actors.md#attaching says why). What a game run must \
+confirm: docs/dev/reference/actors.md."""
+params = [
+  { name = "child", type = "Actor", doc = "The actor to attach: one the mod may write, not Link." },
+  { name = "parent", type = "Actor", doc = "The actor it follows: any actor, Link too." },
+  { name = "options", type = "AttachOptions", doc = "Which bone, the offset and rotation from it, and how it follows." },
+]
+returns = { type = "bool", doc = "True when the attachment is taken (made at the child's next update); false when it cannot be now." }
+throws = ["ArgumentError", "LimitError", "NotAvailableError"]
+
+[[function]]
+name = "detach"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Ends an attachment this mod made (`attach`): the game's own clear of the model bind, at the child's next \
+update, and the child stays where it is, under its own behaviour again. Only if the game has not bound it to something \
+else since: then the game's bind stands. An actor this mod did not attach is never changed: false."""
+params = [{ name = "child", type = "Actor", doc = "The attached actor." }]
+returns = { type = "bool", doc = "True when the actor was this mod's to detach; false otherwise." }
+
+[[function]]
+name = "attached"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+method = true
+doc = """Whether this mod's attachment of the actor stands: true from `attach` until it ends (`detach`, either actor \
+gone or dead, the game binding the child itself, the attachment refused when it was made). Another mod's or the \
+game's binds are not told."""
+params = [{ name = "child", type = "Actor", doc = "The actor." }]
+returns = { type = "bool", doc = "True while this mod's attachment of it is asked for or made." }
+
+[[function]]
+name = "answer"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+doc = """Answers a question an actor's own behaviour asks the game, in place of the game's answer, for the actors the \
+filter names: the game's behaviour trees ask these (`BehaviourQuery`), and the answer is all that changes: the \
+query's output in the trees that ask it. What a tree then does is its own (an Octorok answered `isDead` true fights on: \
+answering does not kill an actor). While a hook answers, the mod's log says how often the trees took an answer not the \
+game's. \
+`fn(actor)` is called once a frame for each listed actor the filter matches (at most 32 a hook), at the frame's \
+serial point after the update listeners, with its snapshot; it returns true or false, or null or undefined to leave \
+the game's own answer. Its answer stands for the actor's trees from the next frame until the next call. `fn` must \
+return at once: each call has 1 ms; one that throws, runs over, or returns anything else gives no answer that frame (the \
+game's stands) and counts as a fault of the mod's. Where two mods answer for the same actor, the first in load order \
+wins. The filter must name a type, a type prefix, a file or a key. A mod has at most 8 hooks at once, all mods together 64. \
+With no hook, nothing is read or called: the game's query costs one load more than it did. What a game run must \
+confirm: docs/dev/reference/actors.md."""
+params = [
+  { name = "query", type = "BehaviourQuery", doc = "Which question." },
+  { name = "filter", type = "AnswerFilter", doc = "Which actors: a type, a type prefix, a file or a key, at least one." },
+  { name = "fn", type = "callback", ts = "(actor: ActorInfo) => boolean | null | undefined", doc = "The answer for one actor this frame." },
+]
+returns = { type = "subscription", doc = "Stops answering: the game's own answers from the next frame." }
+throws = ["ArgumentError", "LimitError", "NotAvailableError"]
+
+[[event]]
+name = "removed"
+since = "0.1"
+permission = "actors.read"
+phase = "acquire"
+order = 5
+payload = "ActorEvent"
+filter = "ActorFilter"
+doc = """An actor is gone: the game deleted it, or stopped updating it for three frames in a row that updated others \
+(an actor frozen out of range is removed, and appears again with a new handle when it moves again: docs/dev/reference/actors.md). \
+Before `spawned` in a frame."""
+
+[[event]]
+name = "spawned"
+since = "0.1"
+permission = "actors.read"
+phase = "acquire"
+order = 6
+payload = "ActorEvent"
+filter = "ActorFilter"
+doc = """An actor appeared: the first frame the game updated it. When a mod starts listening, the actors already there \
+are not told again; `list()` has them."""
+
+[[event]]
+name = "died"
+since = "0.1"
+permission = "actors.read"
+phase = "acquire"
+order = 7
+payload = "ActorEvent"
+filter = "ActorFilter"
+doc = """An actor's life went from above 0 to 0 since the last frame (an enemy defeated; Link falling too). Once an \
+actor, until its life comes back above 0. An actor without health never dies here."""
+
+[[event]]
+name = "damaged"
+since = "0.1"
+permission = "actors.read"
+phase = "acquire"
+order = 11
+payload = "ActorDamage"
+filter = "ActorFilter"
+doc = """An actor was hit since the last frame: once a hit, with its size after the mods' damage rules (`longshot/rules`) \
+and the life it left. Seen where the game lowers an actor's life for the frame's hits (the same place as the damage \
+rules), noted on the game's own thread and told at the next frame, after `died`: an actor the list does not have yet is \
+left out. Who dealt it: its kind (`sourceKind`), the actor that hit (`sourceKey`, `sourceType`: a projectile, or the attacker) and who \
+threw or shot it (`ownerKey`, `ownerType`), each read from the game's links at the hit and named by the list. A heal, and the game lowering a \
+life that is above its maximum, are not hits. Costs nothing while no mod listens."""
+
+[[event]]
+name = "lifted"
+since = "0.1"
+permission = "actors.read"
+phase = "acquire"
+order = 8
+payload = "ActorLiftEvent"
+filter = "ActorFilter"
+doc = """Something liftable was picked up: its liftable component is bound to its lifter (lifting, carried) since the last frame, and was not. Who lifted it: `lifter` (in practice, Link). After `died` in a frame."""
+
+[[event]]
+name = "thrown"
+since = "0.1"
+permission = "actors.read"
+phase = "acquire"
+order = 9
+payload = "ActorLiftEvent"
+filter = "ActorFilter"
+doc = """Something liftable was thrown since the last frame: `velocity` is the one the game threw it with, when it could be read."""
+
+[[event]]
+name = "dropped"
+since = "0.1"
+permission = "actors.read"
+phase = "acquire"
+order = 10
+payload = "ActorLiftEvent"
+filter = "ActorFilter"
+doc = """Something held left the hand without being thrown since the last frame: put down or away (`how` "put"), or dropped by the game (`how` "fell": a bomb going off while held drops it so)."""

@@ -1,7 +1,7 @@
 """Intel XeSS Super Resolution's rules (gpu/vk/xess_rules.h): which quality preset takes a render size, the menu's names for
 the Render resolution's stops under XeSS (upscaler_rows.h xess_mode_name), where Intel's libxess.dll is looked for and
 RX_VK_XESS; and, read from the sources, that the DLL is only ever loaded at run time (never linked), every reason XeSS is
-not offered has its line in the menu, and the presets are xess.h's. No game, GPU or Intel library required.
+not offered is one vk_xess.cpp gives, and the presets are xess.h's. No game, GPU or Intel library required.
 
 python -I -B tests/test_xess_rules.py [--cxx g++]
 """
@@ -91,9 +91,6 @@ def check_sources():
     vk = ROOT / "gpu" / "vk"
     xess = (vk / "vk_xess.cpp").read_text(encoding="utf-8")
     header = (vk / "vk_xess.h").read_text(encoding="utf-8")
-    # (the Upscaler row's lines: the upscaler module's, gpu/vk/menu/upscaler.cpp, #1633; vk_menu.cpp's before the modules)
-    upscaler = vk / "menu" / "upscaler.cpp"
-    menu = (upscaler if upscaler.exists() else vk / "vk_menu.cpp").read_text(encoding="utf-8")
     rules = (vk / "xess_rules.h").read_text(encoding="utf-8")
     api = (ROOT / "third_party" / "xess" / "inc" / "xess" / "xess.h").read_text(encoding="utf-8")
     build = "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "builder" / "crates" / "build-compile" / "src").rglob("*.rs")))
@@ -106,17 +103,12 @@ def check_sources():
     for path in ROOT.rglob("*"):
         if path.is_file() and path.name.lower() in ("libxess.dll", "libxess.lib") and ".git" not in path.parts:
             raise SystemExit("%s: Intel's library must never be in the repo" % path.relative_to(ROOT))
-    # every reason XeSS is not offered has its line in the menu, and vk_xess.cpp gives each
+    # every reason XeSS is not offered is one vk_xess.cpp gives
     m = re.search(r"enum XessWhy \{([^}]*)\}", header)
     whys = [w.strip() for w in m.group(1).split(",") if w.strip()] if m else []
     if not whys or whys[-1] != "XESS_WHY_COUNT":
         raise SystemExit("vk_xess.h: XessWhy does not end with XESS_WHY_COUNT")
-    m = re.search(r"static const char\* const xess_no\[XESS_WHY_COUNT\] = \{(.*?)\};", menu, re.S)
-    if not m:
-        raise SystemExit("vk_menu.cpp: no xess_no table")
-    lines = re.findall(r'nullptr|"(?:[^"\\]|\\.)*"', m.group(1))
-    if len(lines) != len(whys) - 1:
-        raise SystemExit("vk_menu.cpp xess_no has %d lines for %d reasons" % (len(lines), len(whys) - 1))
+    # (#2434 f: the menu's line for each reason, xess_no, went with the renderer's rows; the log's are vk_xess.cpp's)
     for why in whys[1:-1]:
         if why not in xess:
             raise SystemExit("vk_xess.cpp never says %s" % why)

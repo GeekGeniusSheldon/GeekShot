@@ -138,7 +138,12 @@ def check_not_from_a_shared_file():
     main = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     rule = main[main.index("static int env_line_allowed("):]
     rule = rule[:rule.index("\n}\n")]
-    if '!strcmp(name + nl - 4, "_DIR")' not in rule or "if (names_file) return 0;" not in rule:
+    # (the path names' list lives in host/env_own.h, written from build_core::env_own)
+    own = (ROOT / "host" / "env_own.h").read_text(encoding="utf-8")
+    tails = own[own.index("hos_env_path_tails[] = {"):]
+    tails = tails[:tails.index("};")]
+    if ('"_DIR",' not in tails or "for (const char *const *t = hos_env_path_tails; *t; t++)" not in rule
+            or "if (names_file) return 0;" not in rule):
         raise SystemExit("env_line_allowed: a _DIR switch (RX_VK_SHADER_DIR) can be set from longshot_env.txt")
     print("ok   RX_VK_SHADER_DIR is not taken from longshot_env.txt")
 

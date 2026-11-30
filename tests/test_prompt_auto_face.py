@@ -1,18 +1,23 @@
-"""Game-free: the button prompts' Auto face for a controller's name and SDL type (host/prompts.c face_of_pad, face_of_type,
-contains). A name that says the maker's buttons wins; else the type SDL gives a pad (from its USB ids, or through Steam Input
-from the pad behind the stand-in), in SDL3's numbers and SDL2's (the Switch's: host/hd_rumble.h's): a DualSense or a
-DualShock 4 that SDL names "Wireless Controller" got the Xbox's. A Steam Controller
-gets the Steam Deck's face, as the Deck does: SDL3 names it "Steam Controller", which fell through to the Xbox's. Under
-Steam, Steam Input's stand-in pad for a Steam Controller has the same name, so it gets the Deck's face too. A pad named
-"Steam Virtual Gamepad" stays on the Xbox's, since any controller can be behind it. And auto_face, which choose_face and live_face
-ask: with no controller, the keyboard's face when the build made it and XInput has no controller either, else the Switch's.
+"""Game-free: the button prompts' Auto face for a controller's name and SDL type: host/prompts_face.c compiled as it is,
+with a stand-in for nn_hid.c's hos_xinput_pads (hos_prompts_face_of_pad, hos_prompts_face_of_type, hos_prompts_auto_face).
+A name that says the maker's buttons wins; else the type SDL gives a pad (from its USB ids, or through Steam Input from
+the pad behind the stand-in), in SDL3's numbers and SDL2's (the Switch's: host/hd_rumble.h's): a DualSense or a
+DualShock 4 that SDL names "Wireless Controller" got the Xbox's. A Steam Controller gets the Steam Deck's face, as the
+Deck does: SDL3 names it "Steam Controller", which fell through to the Xbox's. Under Steam, Steam Input's stand-in pad
+for a Steam Controller has the same name, so it gets the Deck's face too. A pad named "Steam Virtual Gamepad" stays on
+the Xbox's, since any controller can be behind it. And hos_prompts_auto_face, which host/prompts.c's choose_face and
+live_face ask: with no controller, the keyboard's face when the build made it and XInput has no controller either, else
+the Switch's.
 
 python -I -B tests/test_prompt_auto_face.py [--cc gcc]
 """
 import argparse
+import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,39 +66,17 @@ def check(cond, what):
         raise SystemExit("FAIL: " + what)
 
 
-def block(text, marker):
-    start = text.index(marker)
-    end = text.index("{", start) + 1
-    depth = 1
-    while depth:
-        depth += (text[end] == "{") - (text[end] == "}")
-        end += 1
-    return text[start:end]
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
-    src = (ROOT / "host" / "prompts.c").read_text(encoding="utf-8")
-    check("static int face_of_pad(" in src, "host/prompts.c has no face_of_pad")
-    check("static int face_of_type(" in src, "host/prompts.c has no face_of_type")
-    check("static int auto_face(" in src, "host/prompts.c has no auto_face")
-    check("auto_face(name, sdl, type)" in block(src, "static int choose_face("), "choose_face does not ask auto_face")
-    check("auto_face(name, sdl, type)" in block(src, "static int live_face("), "live_face does not ask auto_face")
-    check("face_of_pad(name, sdl, type)" in block(src, "static int auto_face("), "auto_face does not ask face_of_pad")
-    check("hos_sdl_load" not in src, "host/prompts.c loads SDL itself (pad_sdl.c says which SDL a pad came from)")
-    check("face_of_type(sdl, type)" in block(src, "static int face_of_pad("), "face_of_pad does not ask face_of_type")
-
     harness = "\n".join([
-        "#include <ctype.h>", "#include <stdio.h>", "#include <string.h>", '#include "gpu/vk/vk_api.h"', '#include "host/hd_rumble.h"',
+        "#include <stdio.h>", '#include "host/prompts_parts.h"',
         "static int pads_xinput;",
-        "static int hos_xinput_pads(void) { return pads_xinput; }",
+        "int hos_xinput_pads(void) { return pads_xinput; }",
         "static int keyboard_built;",
-        block(src, "static int contains("),
-        block(src, "static int face_of_type("),
-        block(src, "static int face_of_pad("),
-        block(src, "static int auto_face("),
+        "static int face_of_pad(const char *name, int sdl, int type) { return hos_prompts_face_of_pad(name, sdl, type); }",
+        "static int auto_face(const char *name, int sdl, int type) { return hos_prompts_auto_face(name, sdl, type, keyboard_built); }",
         "int main(void) {",
         *('    printf("%%d %%d\\n", face_of_pad("%s", %d, %d), %s);' % n for n in NAMES),
         # (Auto with no controller: the keyboard's face when the build made it and XInput has none either, else the Switch's;
@@ -112,9 +95,10 @@ def main():
         "    return 0;",
         "}", ""])
     with tempfile.TemporaryDirectory() as tmp:
-        c, exe = Path(tmp) / "face.c", Path(tmp) / "face"
+        c, exe = Path(tmp) / "face.c", Path(tmp) / ("face.exe" if os.name == "nt" else "face")
         c.write_text(harness, encoding="utf-8")
-        subprocess.run([a.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT), str(c), "-o", str(exe)], check=True)
+        subprocess.run([a.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT), str(c),
+                        str(ROOT / "host" / "prompts_face.c"), "-o", str(exe)], check=True)
         out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split("\n")
     for (name, sdl, kind, face), line in zip(NAMES, out):
         got, want = line.split()

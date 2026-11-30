@@ -73,9 +73,16 @@ static void cut_step(const char *what) {
 }
 #define HOS_AF_STEP(what) cut_step(what)
 #include "hos_atomic_file.h"
+#include "prepare_args.h"
 #define SEP '@SEP@'
 #define SEP_S "@SEP@"
 #define HOS_PATH_CAP MAX_PATH
+/* (user_dir_early, cut with saves_dir and not called here: the game's path and the user folder it sets) */
+static DWORD hos_game_path_a(char *buf, DWORD size) { (void)buf, (void)size; return 0; }
+static const char *hos_user_dir;
+#ifdef _WIN32
+static int hos_sandbox_in_container(void) { return 0; }   /* (user_dir_early's: host/sandbox_windows.c) */
+#endif
 static void hos_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); putchar(10); }
 '''.replace("@SEP@", sep.replace("\\", "\\\\")) + code + r'''
 int main(int argc, char **argv) { if (argc != 2) return 2; printf("uses %s\n", saves_dir(argv[1])); return 0; }

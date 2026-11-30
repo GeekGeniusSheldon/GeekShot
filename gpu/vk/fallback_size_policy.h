@@ -1,6 +1,6 @@
 // Mesh fallback compute stages too big for RADV on GCN 1-4 (vk_draw.cpp fallback_compute_pipelines). tests/test_fallback_size_policy.py
 //
-// On a card without mesh shaders a task or mesh program runs as a compute shader. A few of OoT's mesh programs are huge:
+// On a card without mesh shaders a task or mesh program runs as a compute shader. A few of the game's mesh programs are huge:
 // 11,000 native blocks, which come out as about 28,000 SPIR-V blocks and 80,000 phis (93e3e999f2fb9fd8 and ea4dd64df9c8f2b7,
 // 4.3 MB of SPIR-V each). Around 400 values are live at once, far over the 256 VGPRs and ~100 SGPRs a wave has, so ACO spills
 // tens of thousands of them. RADV builds that in about 14 s and 2.9 GB on GFX9 and later (Vega, RDNA). On GFX6-8 (GCN 1-4:

@@ -1,10 +1,11 @@
-"""The Insert menu's rows that take a restart: what is pending and when closing the menu asks (gpu/vk/menu_restart.h,
-by behaviour in tests/test_menu_restart.cpp), the menu's use of it, and the path from Restart now to a new instance: the
+"""The Insert menu's rows that take a restart (their declarations; what is pending and when closing the menu asks is the
+game's, api settings_host.rs and menu_flow.rs, run by their own tests), the renderer holding the close while the game
+asks, and the path from Restart now to a new instance: the
 window closes as the player closes it (host/display.c, host/posix/display_sdl.c), then host/hos_relaunch.c starts the
 game again. The command it starts (host/hos_relaunch.h) is checked against this test's own /proc/self files and made-up
 ones. No game or GPU required.
 
-python -I -B tests/test_menu_restart.py [--cxx g++] [--cc gcc]
+python -I -B tests/test_menu_restart.py [--cc gcc]
 """
 import argparse
 import os
@@ -14,11 +15,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cxx", "g++", "--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from menu_model_fixture import menu_text  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
+from area_settings import setting  # noqa: E402
 
 RELAUNCH_TEST = r"""
 #include "hos_relaunch.h"
@@ -98,44 +100,30 @@ def function(source, start):
 
 
 def sources():
-    # (vk_menu.cpp and its modules' rows as table lines, #1633: GPU device is gpu/vk/menu/gpu.cpp's)
-    menu = menu_text(ROOT)
-    for row in ('"GPU device", &opts.gpu_device', '"Output resolution", &opts.output_res', '"Profile", &opts.handheld',
-                '"Aspect ratio", &opts.ultrawide', '"Robust buffers", &opts.robust'):
-        at = menu.find(row)
-        if at < 0:
-            raise SystemExit("vk_menu.cpp: a row that takes a restart is missing: " + row)
-        entry = menu[at:menu.index("},", at)]
-        # (the restart flag: the ninth field from the name, strings and comments out; a module's row, a table line, has preset_exempt after it)
-        fields = [f.strip() for f in re.sub(r'"(?:[^"\\]|\\.)*"|//[^\n]*', '""', entry).split(",")]
-        if len(fields) < 9 or fields[8] != "true":
-            raise SystemExit("vk_menu.cpp: %s is not marked as taking a restart" % row.split(",")[0])
+    menu = menu_sources(ROOT)
+    # (#2434 f: the rows are their area mods' declarations: a restart row says "restart")
+    for key in ("gpu_device", "output_res", "handheld_profile", "ultrawide", "robust_buffers"):
+        decl = setting(key)
+        if not decl or decl.get("restart") is not True:
+            raise SystemExit("%s is not declared as taking a restart" % key)
     # (the Profile row was "Handheld profile": its key stays the one host/nn_applet.c reads, and its values say Docked and Handheld)
-    if not re.search(r'&opts\.handheld\)\s*return\s*"handheld_profile"', function(menu, "const char* ini_key(const Row& r) {")):
-        raise SystemExit("ini_key: the Profile row is not saved as handheld_profile (host/nn_applet.c would not read it)")
-    if 'return v ? "Handheld" : "Docked";' not in menu:
-        raise SystemExit("vk_menu.cpp: the Profile row does not show Docked and Handheld")
-    if "(restart)" in menu:
-        raise SystemExit("vk_menu.cpp: a value still says (restart) whatever runs: \"(after restart)\" is added while it differs")
-    if '"After restart"' not in menu or "Restart needed: " not in menu:
-        raise SystemExit("vk_menu.cpp: no After restart tag on a changed value, or no Restart needed line")
-    if "restart_init();" not in function(menu, "void menu_init() {"):
-        raise SystemExit("menu_init does not keep the start values")
-    # (Auto (this PC) sets the Output resolution and the Profile once the device is known, after host/hos_main.c read them at
-    # boot: they apply at the next start, but a new install's first close of the menu asked to restart for what the player never
-    # chose. restart_init runs once, so calling it there kept nothing: Auto's change is taken as Later instead)
-    auto = function(menu, "void menu_auto_for_gpu(")
-    if "restart_init();" in auto:
-        raise SystemExit("menu_auto_for_gpu: restart_init does nothing after menu_init (it runs once); Auto's rows are not Later")
-    if "restart_state.choose_later(" not in auto[auto.index("apply_auto("):]:
-        raise SystemExit("menu_auto_for_gpu: the rows Auto sets ask to restart at the menu's first close (not taken as Later)")
-    if "restart_state.note(" not in function(menu, "void set_row("):
-        raise SystemExit("set_row does not tell the restart state of a change")
+    if setting("handheld_profile").get("options") != ["Docked", "Handheld"]:
+        raise SystemExit("the Profile row does not show Docked and Handheld")
+    # (what is pending and when the close asks: the game's, api settings_host.rs restart_pending and menu_flow.rs, whose
+    # test the_restart_is_asked_at_the_close_and_later_until_it_changes runs it; a changed value is tagged in its help)
+    host = (ROOT / "game/crates/api/src/services/settings_host.rs").read_text(encoding="utf-8")
+    if 'text_json("Takes effect after a restart")' not in host or "fn restart_pending(&self)" not in host:
+        raise SystemExit("settings_host.rs: a changed value that takes a restart is not tagged in its help")
+    # (#2434 f: the question is the game's, api::services::menu_flow; the renderer holds the close while the game asks,
+    # and Restart now is its Restart row's press: menu_restart_game, WM_APP + 9)
     tick = function(menu, "void menu_tick() {")
-    for need in ("restart_ask()", "choose_later(", "menu_hit::kButton", "PostMessageA(app_window(), WM_APP + 9", "save();",
-                 "pipeline_cache_save(true)"):
+    for need in ("close_held.load(", "close_asked.store(true", "close_wanted.exchange("):
         if need not in tick:
-            raise SystemExit("menu_tick: the restart question lacks " + need)
+            raise SystemExit("menu_tick: the game's restart question lacks " + need)
+    if "restart_ask()" in tick or "page = 5" in tick:
+        raise SystemExit("menu_tick: the renderer still asks its own restart question")
+    if "PostMessageA(app_window(), WM_APP + 9" not in function(menu, "void menu_restart_game() {"):
+        raise SystemExit("menu_restart_game: Restart now does not close the window to start again")
     win = (ROOT / "host" / "display.c").read_text(encoding="utf-8")
     sdl = (ROOT / "host" / "posix" / "display_sdl.c").read_text(encoding="utf-8")
     close = win[win.index("case WM_APP + 9:"):]
@@ -172,30 +160,24 @@ def sources():
         raise SystemExit("hos_relaunch.c: hos_relaunch_keep_env does not keep the standard handles the game was given")
     if "GetEnvironmentStringsW()" not in function(relaunch, "void hos_relaunch_keep_env(void) {"):
         raise SystemExit("hos_relaunch.c: hos_relaunch_keep_env does not keep the environment block")
-    # (Windows: the game always writes its own log over its stderr (host/log_gate.h), so what it was given is copied at the
-    # start, before the log takes its place: that copy is what the game started again is given, and what the log's lines are
-    # copied to. tests/test_restart_log.py checks Linux's by running it)
+    # (Windows: the stderr the game was given (the builder's, which copies it into the game's log) is copied at the start:
+    # that copy is what the game started again is given)
     keep_env = function(relaunch, "void hos_relaunch_keep_env(void) {")
-    if "hos_log_tee_wanted(kind)" not in keep_env or "DuplicateHandle(" not in keep_env:
+    if "kind != FILE_TYPE_UNKNOWN" not in keep_env or "DuplicateHandle(" not in keep_env:
         raise SystemExit("hos_relaunch.c: Windows' hos_relaunch_keep_env does not copy the stderr the game was given")
     hos_main = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     keep, load = hos_main.find("hos_relaunch_keep_env();"), hos_main.find("load_longshot_env();")
     if keep < 0 or keep > load:
         raise SystemExit("hos_main.c: the environment is not kept before longshot_env.txt is read")
-    if "hos_log_gate(err_kind, prepare_only)" not in hos_main or "hos_log_tee_set(" not in hos_main:
-        raise SystemExit("hos_main.c: the log is not opened by host/log_gate.h's rule, with its lines copied to the stderr given")
+    if 'freopen(path, "w", stderr)' in hos_main:
+        raise SystemExit("hos_main.c: the game opens a log of its own (the builder makes it: build_core::game_log)")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cxx", default="g++")
     parser.add_argument("--cc", default="gcc")
     args = parser.parse_args()
     sources()
     with tempfile.TemporaryDirectory(prefix="menu-restart-") as tmp:
-        exe = Path(tmp) / "menu-restart"
-        subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(ROOT / "tests" / "test_menu_restart.cpp"),
-                        "-o", str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
         if sys.platform.startswith("linux"):
             src = Path(tmp) / "relaunch_test.c"
             src.write_text(RELAUNCH_TEST, encoding="utf-8")

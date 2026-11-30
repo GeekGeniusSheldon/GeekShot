@@ -142,7 +142,7 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
     give up a wait while the `present_mu` holder waits for `presenter_queue_mu` instead (logged once, counted).
 - **What still drains.** On the render thread, every other boundary call still waits for the recorder to run all it
   was handed: a command buffer's or pool's begin, reset or destruction outside a slot's own (the present's copy,
-  Dear ImGui, NGX, FSR, XeSS: `B_DIRECT`), any `vkDestroy*` and `vmaDestroy*`, a sparse bind, a present, an idle
+  the painter, NGX, FSR, XeSS: `B_DIRECT`), any `vkDestroy*` and `vmaDestroy*`, a sparse bind, a present, an idle
   wait, a call not packed (a fallback), a packet too big for the ring, and the recorder's stop at the device's
   destruction. `replay_mu`'s release publishes and does not wait: the next holder produces after it in the one ring,
   so a thread without the lock waits, at its boundary calls and recorded calls, for what was published before them
@@ -160,7 +160,7 @@ On every PC since 2026-11-19 (`RX_VK_PRESENT_THREAD` is gone). With NVIDIA's dri
 on the CPU until the frame's copy into the window is done on the GPU, on the frame's critical path: ~2.4 ms a frame on an
 RTX 3090 in Kokiri Forest on Wayland (architecture.md, The frame pipeline), 4.5 ms of the copy's fence in [the frame
 pipeline](architecture.md#the-frame-pipeline)'s measurement. The presenter waits for the copy's fence itself, then presents on the presents' own queue:
-the replay's queue under `dev.present_mu`, or the Present queue row's queue under its own lock (`RX_VK_PRESENT_QUEUE`).
+the replay's queue under `dev.present_mu`, or the Present queue row's queue under its own lock (`present_queue`).
 Elsewhere the call returns at once and the thread costs a hand-off.
 
 - No second queue. The presenter once had a queue of its own (a second queue of the replay's family, else a compute

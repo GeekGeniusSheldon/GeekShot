@@ -96,6 +96,7 @@ enum {
     VIB_SAY_NO_LIB,        /* a pad RenHDrum would play, without renhdrum.dll / .so: its motors */
     VIB_SAY_BLUETOOTH,     /* a DualSense over Bluetooth whose HID device can't be written: its motors */
     VIB_SAY_GRIPS,         /* a Steam Controller (2026)'s grips (RenHDrum, experimental) */
+    VIB_SAY_SANDBOX,       /* the builder's pads can only send ordinary motors */
 };
 static inline int vibration_status(int kind, int say) { return kind * 16 + say; }
 static inline int vibration_status_kind(int status) { return status < 0 ? 0 : status / 16; }

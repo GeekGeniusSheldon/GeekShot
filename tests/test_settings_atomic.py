@@ -237,8 +237,9 @@ def sources():
     sites = {
         "host/nn_hid.c": ("static void mouse_sens_save(void) {", "hos_atomic_write("),
         "host/hos_main.c": ("static int copy_tree(const char *from, const char *to) {", "hos_atomic_copy_file("),
-        # (a leftover language.txt's language into the settings, whole: host/options_path.c)
-        "host/options_path.c": ("void hos_language_move(void) {", "hos_atomic_write("),
+        # (the game folder's settings from before into a profile's older file with the build's game_language= kept, whole:
+        # host/options_path.c; a leftover language.txt is the builder's to move, build-driver folder.rs settle_language)
+        "host/options_path.c": ("static int copy_adding(const char *from, const char *to, const char *line) {", "hos_atomic_write("),
     }
     # (the game writes no language.txt now: desired_language only reads one a build from before left)
     need(not re.search(r'fopen\([^;]*"w[b+]?"\)|hos_atomic_write\(', body(text("host/nn_applet.c"), "static const char *desired_language(void) {")),

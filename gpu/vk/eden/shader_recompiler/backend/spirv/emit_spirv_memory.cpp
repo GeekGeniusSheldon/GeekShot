@@ -89,7 +89,7 @@ Id EmitStorageBufferLength(EmitContext& ctx, const IR::Value& binding) {
 
 // (longshot) 8- and 16-bit loads through a pointer no storage buffer was found for: the aligned 32-bit word by the same
 // search as LoadGlobal32, and the byte or half of it the address names (the console's loads are naturally aligned). They
-// threw "not implemented": 30 of OoT's mesh programs (LoadGlobalS16) were left untranslated on every card, issue 351
+// threw "not implemented": 30 of the game's mesh programs (LoadGlobalS16) were left untranslated on every card, issue 351
 namespace {
 Id LoadGlobalNarrow(EmitContext& ctx, Id address, u32 bits, bool is_signed) {
     if (!ctx.profile.support_int64) {

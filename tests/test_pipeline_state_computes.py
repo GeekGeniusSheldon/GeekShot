@@ -306,6 +306,14 @@ FIXTURE_HEAD = r'''
 #include "longshot_env.h"
 #include "nvn_api.h"
 static struct { int hdr = 0, hdr_tonemap = 0; } opts;
+#include <cstring>
+// (the game's settings' lines as vk_paths.h options_line gives them: the hdr system mod's hdr and hdr_tone_mapper, #2434)
+static bool options_line(const char* key, char* out, size_t cap) {
+    const int v = !std::strcmp(key, "hdr") ? opts.hdr : !std::strcmp(key, "hdr_tone_mapper") ? opts.hdr_tonemap : -1;
+    if (v < 0) return false;
+    std::snprintf(out, cap, "%d", v);
+    return true;
+}
 #include <mutex>
 #include <string>
 #include <type_traits>

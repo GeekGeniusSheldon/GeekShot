@@ -210,7 +210,7 @@ int read_actor(float position[3]) {
     position[2] = live_x + 2;
     return 1;
 }
-struct Host { int (*turf_actor_position)(float[3]) = read_actor; } test_host, *host = &test_host;
+struct Host { uint32_t version = 81; int (*turf_actor_position)(float[3]) = read_actor; } test_host, *host = &test_host;
 bool sim_turf_pools_on() { return actor_path; }
 bool async_on() { return asynchronous; }
 bool sync_waits_on() { return ordered; }

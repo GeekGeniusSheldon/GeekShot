@@ -132,7 +132,7 @@ mod tests {
         assert!(allowed(Path::new("/p/logs/longshot_log.txt")));
         assert!(allowed(Path::new("/p/profile.json")));
         assert!(!allowed(Path::new("/p/saves/profile.json")), "nothing of a saves folder");
-        assert!(!allowed(Path::new("/p/zelda.sav")));
+        assert!(!allowed(Path::new("/p/game.sav")));
         assert!(!allowed(Path::new("/p/game.nup")));
     }
 

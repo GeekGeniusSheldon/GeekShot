@@ -3,7 +3,7 @@
    The guest's __setjmp and longjmp (sdk+0xaec40 / +0xaed50, musl's with pointer-auth hashes) run as lifted code and
    save and restore the guest registers themselves. What lifting breaks is longjmp's last instruction, BR x30 to the
    setjmp call's return address: in lifted code that address is the middle of a C function, not an entry, so the
-   indirect jump trapped (OoT's UpdateTextBoxTextureThread, at 0x81681690). And the function that called setjmp may
+   indirect jump trapped (the game's UpdateTextBoxTextureThread, at 0x81681690). And the function that called setjmp may
    have returned by then: 0x81681670 is a wrapper that returns setjmp's result, which works on the console because
    its stack frame is still intact when longjmp comes back to it.
 
@@ -246,6 +246,6 @@ void hos_setjmp_return(Ctx *c, uint64_t target) {
 
 /* ...and every indirect jump's (builder/rt/a64_rt.c a64_ijump_hook): the setjmp return addresses are entries too
    (the callers run them, recomp_sj_target), so the longjmp's BR finds a function there and never missed: it called
-   the owner's code inside longjmp's own frame, which returned into longjmp's caller (0x8168215c, the UDF after OoT's
+   the owner's code inside longjmp's own frame, which returned into longjmp's caller (0x8168215c, the UDF after the game's
    BL longjmp: the text box thread's "branch to a non-function") */
 void a64_ijump_hook(Ctx *c, uint64_t target) { hos_setjmp_return(c, target); }

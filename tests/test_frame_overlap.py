@@ -1,7 +1,7 @@
 """Frame overlap: what a frame's recordings do to the game's memory, and where the GPU's time goes between them
 (gpu/vk/frame_overlap.h, gpu/vk/vk_replay.cpp; docs/dev/reference/architecture.md, The frame pipeline).
 
-OoT's main thread waits once a frame, with no timeout, for the fence of the frame before's present, and makes the CPU signal
+The game's main thread waits once a frame, with no timeout, for the fence of the frame before's present, and makes the CPU signal
 its next frame's work waits for only after it: the render thread gets a frame once the GPU has finished the one before. The
 renderer counts, per recording, whether it reads the game's memory at the GPU's time and whether its part's end writes any
 back, and the GPU's time between recordings, idle and in upload command buffers, by where in the frame. That is all it

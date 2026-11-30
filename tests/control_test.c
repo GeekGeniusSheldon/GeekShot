@@ -112,22 +112,23 @@ static int fake_shot(const char *path, int64_t after, void (*done)(void *, int64
     start_thread(shot_thread, s);
     return 1;
 }
-static HosControlSetting settings[3] = {
+/* the game's settings (every mod's, its settings service's, #2434 f): the only list the bridge reads and sets */
+static HosControlSetting game_settings[4] = {
     {"text_speed", "Text speed", "Normal", "gameplay", 0, 0, 3, 1, 0, 0},
     {"fps_counter", "FPS counter", "Off", "gameplay", 0, 0, 1, 1, 0, 0},
-    {"upscaling", "Upscaler", "Off", "graphics", 0, 0, 2, 1, 1, 1}};   /* (fixed: nothing to choose here) */
-static int fake_setting(int i, HosControlSetting *out) {
-    if (i < 0 || i >= 3) return 0;
-    *out = settings[i];
+    {"upscaling", "Upscaler", "Off", "graphics", 0, 0, 2, 1, 1, 1},   /* (a restart's, held here) */
+    {"crt_filter", "CRT filter", "Off", "graphics", 0, 0, 4, 1, 0, 0}};
+static int fake_game_setting(int i, HosControlSetting *out) {
+    if (i < 0 || i >= 4) return 0;
+    *out = game_settings[i];
     return 1;
 }
-static int fake_setting_set(const char *key, int v, HosControlSetting *out) {   /* (by key, as the menu's menu_setting_set) */
-    for (int i = 0; i < 3; i++) {
-        if (strcmp(settings[i].key, key)) continue;
-        if (settings[i].fixed) return *out = settings[i], -1;
-        settings[i].value = v < settings[i].lo ? settings[i].lo : v > settings[i].hi ? settings[i].hi : v;
-        snprintf(settings[i].text, sizeof settings[i].text, "v%d", settings[i].value);
-        *out = settings[i];
+static int fake_game_setting_set(const char *key, int v, HosControlSetting *out) {
+    for (int i = 0; i < 4; i++) {
+        if (strcmp(game_settings[i].key, key)) continue;
+        game_settings[i].value = v < game_settings[i].lo ? game_settings[i].lo : v > game_settings[i].hi ? game_settings[i].hi : v;
+        snprintf(game_settings[i].text, sizeof game_settings[i].text, "g%d", game_settings[i].value);
+        *out = game_settings[i];
         return 1;
     }
     return 0;
@@ -168,15 +169,27 @@ static void fake_relaunch(void) {   /* (relaunch_case's child: its own exit code
 #endif
 }
 static const char *fake_renderer(void) { return "fake"; }
+static int keys_typed[32], keys_n, keys_windowless;   /* (the key command's keys, as the window would have them) */
+static int fake_key(int scancode) {
+    if (keys_windowless) return 0;
+    if (keys_n < 32) keys_typed[keys_n++] = scancode;
+    return 1;
+}
+static int ptr_last[4] = {-1, -1, -1, -1}, ptr_calls;   /* (the pointer command's last action, x, y, button) */
+static int fake_pointer(int action, int x, int y, uint32_t button) {
+    if (keys_windowless) return 0;
+    ptr_last[0] = action, ptr_last[1] = x, ptr_last[2] = y, ptr_last[3] = (int)button, ptr_calls++;
+    return 1;
+}
 static char save_root[1100];   /* (a fake save folder, made by the saves case; empty: not opened yet) */
 static int fake_save_root(char *out, size_t cap) {
     if (!save_root[0]) return 0;
     snprintf(out, cap, "%s", save_root);
     return 1;
 }
-/* (OoT) the map and the teleport: a teleport asked for is taken by the game's thread at its next frame, as the player's
+/* (the game) the map and the teleport: a teleport asked for is taken by the game's thread at its next frame, as the player's
    update takes it, unless teleport_held (not in play: nobody takes it). Link is the child: destination 2 has no child map,
-   so it is refused, as game/oot_tools.c's oot_teleport refuses it */
+   so it is refused, as the game side's teleport (game/crates/game-core travel.rs) refuses it */
 static const char *const dest_child[3] = {"KokiriForest_Child", "HyruleField_Child", NULL};
 static const char *const dest_adult[3] = {"KokiriForest_Adult", "HyruleField_Adult", "GerudoFortress_Adult"};
 static char fake_map_now[80];
@@ -195,7 +208,7 @@ static int fake_destination(int i, const char **child, const char **adult) {
     return 1;
 }
 /* (the age switch: asked as a teleport is, with teleport_asked = AGE_ASKED + 1 for the adult, + 0 the child; taken, Link
-   that age already: nothing done (result 2), else his age flips and the map reloads in it, as game/oot_tools.c does.
+   that age already: nothing done (result 2), else his age flips and the map reloads in it, as the game side's age switch (game/crates/game-core travel.rs) does.
    stale_age: the state's sample of the age is the other one, as an old sample can be) */
 enum { AGE_ASKED = 100 };
 static volatile int fake_child = 1, stale_age;
@@ -249,13 +262,15 @@ static void fake_teleport_cancel(int ticket) {
     log_unlock();
 }
 static HosControlGame game = {
-    .frame = fake_frame, .frame_info = fake_frame_info, .shot = fake_shot, .setting = fake_setting,
-    .setting_set = fake_setting_set, .mem_region = fake_mem_region, .mem_read = fake_mem_read,
+    .frame = fake_frame, .frame_info = fake_frame_info, .shot = fake_shot,
+    .game_setting = fake_game_setting, .game_setting_set = fake_game_setting_set,
+    .mem_region = fake_mem_region, .mem_read = fake_mem_read,
     .mem_write = fake_mem_write, .save_root = fake_save_root, .log = fake_log, .quit = fake_quit,
     .renderer = fake_renderer, .version = "test", .map = fake_map, .destination = fake_destination,
     .teleport = fake_teleport, .teleport_result = fake_teleport_result, .teleport_cancel = fake_teleport_cancel,
     .age = fake_age, .game_state = fake_state, .game_sample_ask = fake_sample_ask,
-    .game_sample_cancel = fake_sample_cancel, .game_sample = fake_sample, .picture = fake_picture};
+    .game_sample_cancel = fake_sample_cancel, .game_sample = fake_sample, .picture = fake_picture, .key = fake_key,
+    .pointer = fake_pointer};
 
 static void *game_thread(void *unused) {
     (void)unused;
@@ -626,6 +641,37 @@ static void mem_case(const char *folder) {
     paused = 1;
 }
 
+#ifndef _WIN32
+/* A started-by-builder game (LONGSHOT_CONTROL_BY_BUILDER): the builder listens and hands each client over the game's
+   channel (build_core::control, builder_link's control_client). The builder listens from the game's hello, long before
+   the game starts its bridge: a client handed then is kept until the bridge runs, and answered, never closed (it was
+   closed, and dev.py ab's wait for ready=present said "the game closed the connection"). One handed after the start too;
+   the game never makes a socket of its own */
+static void handed_case(const char *folder) {
+    setenv("LONGSHOT_CONTROL_BY_BUILDER", "1", 1);
+    int early[2], late[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, early));
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, late));
+    CHECK(hos_control_adopt(early[1]));   /* (the bridge not started yet) */
+    snprintf(sock_path, sizeof sock_path, "%s/handed.sock", folder);
+    CHECK(hos_control_serve(sock_path, &game));
+    start_thread(game_thread, NULL);
+    static char line[70000];
+    Client *a = (Client *)calloc(1, sizeof *a);
+    a->fd = early[0];
+    ask(a, "{\"id\":1,\"cmd\":\"status\"}\n", "1", line, sizeof line, 5000);
+    CHECK(strstr(line, "\"ok\":true"));
+    CHECK(hos_control_adopt(late[1]));
+    Client *b = (Client *)calloc(1, sizeof *b);
+    b->fd = late[0];
+    ask(b, "{\"id\":2,\"cmd\":\"status\"}\n", "2", line, sizeof line, 5000);
+    CHECK(strstr(line, "\"ok\":true"));
+    CHECK(!file_exists(sock_path));   /* (the builder's to listen at, not the game's) */
+    puts("PASS: clients the builder hands over, before the bridge starts and after, are answered");
+    paused = 1;
+}
+#endif
+
 #ifdef _WIN32
 /* The pipe's DACL, read back through a client's handle: protected, one ACE, allowing this user alone (this run has no
    HOS_CONTROL_PEER_SID and no AppContainer) */
@@ -713,6 +759,9 @@ int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[2], "relaunch")) return relaunch_case(argv[1]), 0;
     if (argc > 2 && !strcmp(argv[2], "level")) return level_unit(), 0;
     if (argc > 2 && !strcmp(argv[2], "mem")) return mem_case(argv[1]), 0;
+#ifndef _WIN32
+    if (argc > 2 && !strcmp(argv[2], "handed")) return handed_case(argv[1]), 0;
+#endif
     static char line[70000];
 
 #ifndef _WIN32
@@ -778,6 +827,40 @@ int main(int argc, char **argv) {
     /* (a game that cannot start again: relaunch refused, and the connection goes on) */
     ask(c, "{\"id\":\"r\",\"cmd\":\"relaunch\"}\n", "\"r\"", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"unavailable\""));
+    /* (keys: one, or a list in order; a scancode out of range or a list too long refused; no window, unavailable) */
+    ask(c, "{\"id\":\"k1\",\"cmd\":\"key\",\"scancode\":73}\n", "\"k1\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && strstr(line, "\"keys\":1") && keys_n == 1 && keys_typed[0] == 73);
+    ask(c, "{\"id\":\"k2\",\"cmd\":\"key\",\"scancodes\":[81,40]}\n", "\"k2\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"keys\":2") && keys_n == 3 && keys_typed[1] == 81 && keys_typed[2] == 40);
+    ask(c, "{\"id\":\"k3\",\"cmd\":\"key\",\"scancode\":256}\n", "\"k3\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\"") && keys_n == 3);
+    ask(c, "{\"id\":\"k4\",\"cmd\":\"key\",\"scancodes\":[4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4]}\n", "\"k4\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\"") && keys_n == 3);
+    ask(c, "{\"id\":\"k5\",\"cmd\":\"key\"}\n", "\"k5\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\"") && keys_n == 3);
+    keys_windowless = 1;
+    ask(c, "{\"id\":\"k6\",\"cmd\":\"key\",\"scancode\":4}\n", "\"k6\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"unavailable\""));
+    ask(c, "{\"id\":\"p0\",\"cmd\":\"pointer\",\"x\":5,\"y\":6}\n", "\"p0\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"unavailable\"") && ptr_calls == 0);
+    keys_windowless = 0;
+    /* the pointer: moved, pressed and let go at a point of the window's pixels, given back; refused without a point or
+       with a bad action or button */
+    ask(c, "{\"id\":\"p1\",\"cmd\":\"pointer\",\"x\":1500,\"y\":300}\n", "\"p1\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && strstr(line, "\"x\":1500") && ptr_last[0] == 0 && ptr_last[1] == 1500 && ptr_last[2] == 300);
+    ask(c, "{\"id\":\"p2\",\"cmd\":\"pointer\",\"action\":\"down\",\"x\":7,\"y\":8,\"button\":\"right\"}\n", "\"p2\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && ptr_last[0] == 1 && ptr_last[1] == 7 && ptr_last[3] == 2);
+    ask(c, "{\"id\":\"p3\",\"cmd\":\"pointer\",\"action\":\"up\",\"x\":7,\"y\":8}\n", "\"p3\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && ptr_last[0] == 2 && ptr_last[3] == 1);
+    ask(c, "{\"id\":\"p4\",\"cmd\":\"pointer\",\"action\":\"leave\"}\n", "\"p4\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && ptr_last[0] == 3);
+    const int calls = ptr_calls;
+    ask(c, "{\"id\":\"p5\",\"cmd\":\"pointer\",\"action\":\"down\"}\n", "\"p5\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\""));
+    ask(c, "{\"id\":\"p6\",\"cmd\":\"pointer\",\"action\":\"drag\",\"x\":1,\"y\":1}\n", "\"p6\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\""));
+    ask(c, "{\"id\":\"p7\",\"cmd\":\"pointer\",\"x\":1,\"y\":1,\"button\":\"side\"}\n", "\"p7\"", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"error\":\"bad_request\"") && ptr_calls == calls);
     say(c, "[1,2]\n");
     CHECK(hear(c, line, sizeof line, 2000) && strstr(line, "\"error\":\"bad_request\""));
     ask(c, "{\"id\":{\"a\":[1,true]}}\n", "{\"a\":[1,true]}", line, sizeof line, 2000);
@@ -968,27 +1051,46 @@ int main(int argc, char **argv) {
 #endif
         ask(c, "{\"id\":20,\"cmd\":\"shot\",\"path\":\"/nonexistent-dir/x.png\"}\n", "20", line, sizeof line, 3000);
         CHECK(strstr(line, "\"error\":\"failed\""));
-        puts("PASS: shots: the default folder, a relative path (the run folder), after a frame, an unwritable path");
+        /* (a staged shot: the client's name, in the game's stage folder, the socket's here with no game) */
+        ask(c, "{\"id\":120,\"cmd\":\"shot\",\"stage\":\"shot-0123456789abcdef0123456789abcdef.png\"}\n", "120", line,
+            sizeof line, 3000);
+        path_of(line, path, sizeof path);
+        CHECK(strstr(line, "\"ok\":true") && file_exists(path) && strstr(path, "shot-0123456789abcdef0123456789abcdef.png"));
+        static const char *const bad[] = {"x.png", "shot-0123456789abcdef0123456789abcdeF.png", "shot-../../0123456789abcdef0123456.png",
+                                          "shot-0123456789abcdef0123456789abcdef.png/x"};
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+            snprintf(req, sizeof req, "{\"id\":121,\"cmd\":\"shot\",\"stage\":\"%s\"}\n", bad[i]);
+            ask(c, req, "121", line, sizeof line, 3000);
+            CHECK(strstr(line, "\"error\":\"bad_request\""));
+        }
+        puts("PASS: shots: the default folder, a relative path (the run folder), after a frame, an unwritable path, a staged name");
     }
 
-    /* the Insert menu's settings */
+    /* the game's settings (#2434 f: every mod's, the area mods' too, through its settings service) */
     ask(c, "{\"id\":21,\"cmd\":\"option_get\"}\n", "21", line, sizeof line, 2000);
-    CHECK(strstr(line, "\"options\":[") && strstr(line, "\"key\":\"text_speed\"") && strstr(line, "\"key\":\"fps_counter\""));
+    CHECK(strstr(line, "\"options\":[") && strstr(line, "\"key\":\"text_speed\"") && strstr(line, "\"key\":\"crt_filter\""));
+    {
+        const char *once = strstr(line, "\"key\":\"fps_counter\"");
+        CHECK(once && !strstr(once + 1, "\"key\":\"fps_counter\""));
+    }
     ask(c, "{\"id\":22,\"cmd\":\"option_set\",\"name\":\"Text speed\",\"value\":9}\n", "22", line, sizeof line, 2000);
-    CHECK(strstr(line, "\"was\":0") && strstr(line, "\"value\":3") && strstr(line, "\"text\":\"v3\""));
+    CHECK(strstr(line, "\"was\":0") && strstr(line, "\"value\":3") && strstr(line, "\"text\":\"g3\""));
     ask(c, "{\"id\":23,\"cmd\":\"option_set\",\"name\":\"fps-counter\",\"value\":true}\n", "23", line, sizeof line, 2000);
-    CHECK(strstr(line, "\"value\":1"));
+    CHECK(strstr(line, "\"value\":1") && game_settings[1].value == 1);
     ask(c, "{\"id\":24,\"cmd\":\"option_get\",\"name\":\"text_speed\"}\n", "24", line, sizeof line, 2000);
     CHECK(strstr(line, "\"option\":{\"key\":\"text_speed\"") && strstr(line, "\"value\":3"));
     ask(c, "{\"id\":25,\"cmd\":\"option_set\",\"name\":\"nope\",\"value\":1}\n", "25", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"not_found\""));
-    ask(c, "{\"id\":26,\"cmd\":\"option_set\",\"name\":\"Upscaler\",\"value\":1}\n", "26", line, sizeof line, 2000);
-    CHECK(strstr(line, "\"error\":\"failed\"") && strstr(line, "nothing to choose"));
     ask(c, "{\"id\":27,\"cmd\":\"option_get\",\"name\":\"upscaling\"}\n", "27", line, sizeof line, 2000);
     CHECK(strstr(line, "\"restart\":true") && strstr(line, "\"fixed\":true"));
     ask(c, "{\"id\":28,\"cmd\":\"option_set\",\"name\":\"text_speed\",\"value\":1e300}\n", "28", line, sizeof line, 2000);
     CHECK(strstr(line, "\"error\":\"bad_request\""));
-    puts("PASS: option_get and option_set by key or name; a fixed row refused; a value out of range");
+    ask(c, "{\"id\":30,\"cmd\":\"option_set\",\"name\":\"crt_filter\",\"value\":3}\n", "30", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true") && strstr(line, "\"was\":0") && strstr(line, "\"value\":3") && strstr(line, "\"text\":\"g3\""));
+    CHECK(game_settings[3].value == 3);
+    ask(c, "{\"id\":31,\"cmd\":\"option_get\",\"name\":\"CRT filter\"}\n", "31", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"option\":{\"key\":\"crt_filter\"") && strstr(line, "\"value\":3"));
+    puts("PASS: option_get and option_set by key or name, through the game's settings; a value out of range");
 
     {   /* saves: none before the game opens them; then the folder, newest slot first, caption.sav's fields when its
            layout is the game's */
@@ -1061,7 +1163,7 @@ int main(int argc, char **argv) {
         puts("PASS: subscribe: presents, state changes, filtered log lines; unsubscribe");
     }
 
-    /* (OoT) the map and the teleport */
+    /* (the game) the map and the teleport */
     {
         ask(c, "{\"id\":70,\"cmd\":\"status\"}\n", "70", line, sizeof line, 2000);
         CHECK(strstr(line, "\"map\":null") && strstr(line, "\"game\":null"));
@@ -1153,7 +1255,7 @@ int main(int argc, char **argv) {
         status_until(c, "798", "\"age\":\"child\"", "\"map\":\"KokiriForest_Child\"", line, sizeof line, 2000);
         CHECK(strstr(line, "\"map\":\"KokiriForest_Child\"") && strstr(line, "\"age\":\"child\""));
         hangup(sub);
-        puts("PASS: (OoT) the map in status, events and waits; the teleport by index or map, and its list; the age switch");
+        puts("PASS: (the game) the map in status, events and waits; the teleport by index or map, and its list; the age switch");
     }
 
     /* a client gone in the middle of a press: its input is let go */

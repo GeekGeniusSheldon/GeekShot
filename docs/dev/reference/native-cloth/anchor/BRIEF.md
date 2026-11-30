@@ -9,7 +9,7 @@ Write `cloth_anchor.cpp`, the host kernel for one routine of a Havok cloth solve
 back towards skinned anchor points), from the specification in this folder. TIME BOX: 30 minutes; at 30 minutes stop
 and report where you are.
 
-You may read ONLY these files in `C:\Repos\OoT-Modding\longshot-dev\cloth-spec\anchor\`: `SPEC.md`, `INTERFACE.md`,
+You may read ONLY these files in `C:\Repos\Longshot-work\longshot-dev\cloth-spec\anchor\`: `SPEC.md`, `INTERFACE.md`,
 `HARNESS.md`, `cloth_anchor.h`, `cloth_common.hpp`, `cloth_wlane.hpp`. Do NOT open or search anything else: not
 `check.py` or `shim_81c7bd00.c` beyond running `check.py`, not the work folders it builds in, not
 `longshot-dev\cloth-rewrite-tools` or any other folder of this repository, not the Longshot repositories or worktrees
@@ -30,7 +30,7 @@ that it can put them back on a decline; they are the least you must reach. The t
 almost nothing on a call that is done whole (the usual case). Do the four lanes together with SSE where the spec computes vectors. If it stays slower,
 report which part and why.
 
-Check with (from `C:\Repos\OoT-Modding`):
+Check with (from `C:\Repos\Longshot-work`):
 
 ```
 venv\Scripts\python.exe -I longshot-dev\cloth-spec\anchor\check.py G:\agent-runs\cloth-spec\anchor\cloth_anchor.cpp --work G:\agent-runs\cloth-spec\anchor\work

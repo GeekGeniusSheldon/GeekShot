@@ -37,7 +37,7 @@ CASES = (
 )
 
 # keyboard_counts() itself, which the menu's own key intake and the text fields ask: (name, menu open, the row's
-# value, a controller is connected, expected). -1 is a renderer that cannot answer the row, which must mean On.
+# value, a controller is connected, expected). -1 is no snapshot from the game yet, which must mean On.
 COUNT_CASES = (
     ("on-pad", 0, 1, 1, 1),
     ("on-no-pad", 0, 1, 0, 1),
@@ -68,25 +68,16 @@ def main():
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
-    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-    # (#1633) the Controls rows are a module's: the Keyboard row lives in gpu/vk/menu/controller.cpp
-    module = (ROOT / "gpu" / "vk" / "menu" / "controller.cpp").read_text(encoding="utf-8")
-    replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
     api = (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")
-
-    # The row, its options-file key and the host's view of it
-    if '.key = "keyboard"' not in module or '.value = &opts.keyboard' not in module:
-        raise SystemExit("the Insert menu has no Keyboard row (gpu/vk/menu/controller.cpp)")
-    if "int keyboard" not in (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8"):
-        raise SystemExit("opts.keyboard is not declared")
+    # (#2434) the row is the controls system mod's setting, kept as keyboard=, which the host reads from the game's snapshot
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from devtools import mod_manifest
+    row = next((s for s in mod_manifest.read(ROOT / "game" / "mods" / "controls").get("settings", []) if s["id"] == "keyboard"),
+               None)
+    if not row or row.get("options") != ["Auto", "On", "Off"] or row.get("default") != 1 or "host" not in row.get("abi", []):
+        raise SystemExit("the Insert menu has no Keyboard row (game/mods/controls: Auto, On, Off; On the default; the host's)")
     if "HOS_OPT_KEYBOARD" not in api:
         raise SystemExit("HOS_OPT_KEYBOARD is not declared")
-    option = replay[replay.index("t.option = "):]
-    option = option[:option.index("};") + 2]
-    if "id == HOS_OPT_KEYBOARD) return keyboard_policy.load(std::memory_order_relaxed)" not in option:
-        raise SystemExit("the host cannot see the Keyboard row")
-    if "ini_key" in menu and re.search(r'if \(r\.value == &opts\.keyboard\) return', menu):
-        raise SystemExit("the Keyboard row's key should be its name's: keyboard")
 
     key = block(hid, "static int key(")
     counts = block(hid, "static int keyboard_counts(")
@@ -104,11 +95,9 @@ typedef short SHORT;
 enum { HOS_OPT_KEYBOARD = %s };
 static volatile LONG pad_count_now;
 static int menu_open, keyboard_mode, key_down, mouse_button;
-int rx_option(int id, int otherwise) {
-    if (id == 1) return menu_open;
-    if (id == HOS_OPT_KEYBOARD) return keyboard_mode < 0 ? otherwise : keyboard_mode;
-    return otherwise;
-}
+/* (host/game_settings.h: the game's snapshot's keyboard, else the default before the game's first; the menu holds the input) */
+#define HOS_SETTING(field, id, otherwise) ((void)(id), keyboard_mode < 0 ? (otherwise) : keyboard_mode)
+static int hos_input_held(void) { return menu_open; }
 SHORT GetAsyncKeyState(int vk) {
     const int button = vk >= 0x01 && vk <= 0x06 && vk != 0x03;
     return (button ? mouse_button : key_down) ? (SHORT)0x8000 : 0;

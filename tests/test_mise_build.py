@@ -35,8 +35,10 @@ class MiseBuildTest(unittest.TestCase):
         self.assertNotIn("build-deps", t)
         self.assertEqual(t["setup"]["run"], "python3 -I scripts/setup.py")
         self.assertIn("dev tools install . --system", t["tools"]["run"])
-        for check in ("cargo fmt --all --check", "cargo clippy --workspace --all-targets --locked -- -D warnings",
-                      "cargo test --workspace --locked"):
+        for check in ("cargo fmt --all --check",
+                      "cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings",
+                      "cargo clippy -p modtool --all-targets --locked -- -D warnings",
+                      "cargo test --workspace --exclude modtool --locked", "cargo test -p modtool --locked"):
             self.assertIn(check, t["rust"]["run"])
         # (a non-Linux setup goes on without the checks' Linux tools)
         self.assertIn("exit 0", t["test-deps"]["run"].split("fi", 1)[0])

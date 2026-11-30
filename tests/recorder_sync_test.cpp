@@ -1733,7 +1733,7 @@ int main(int argc, char** argv) {
 
     thread_checks(ref);
 
-    {   // (B_DIRECT: code that records into the command buffer directly, as Dear ImGui's backend does through its own pointers,
+    {   // (B_DIRECT: code that records into the command buffer directly, as the painter (vk_paint.cpp) does,
         // after packed calls: with the boundary the driver sees packed, direct, packed in order; without it (the control) not)
         const auto order = [](int mode, bool bounded) {
             const VkCommandBuffer cmd = H<VkCommandBuffer>(0x300);

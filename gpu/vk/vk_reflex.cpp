@@ -10,7 +10,7 @@
 // around vkQueuePresentKHR. vkLatencySleepNV after the present waits until the driver wants the next frame to start: with
 // sleep mode off it returns at once.
 //
-// What the markers stand for is approximate: OoT simulates on its main thread and renders on its presentation thread, and the
+// What the markers stand for is approximate: the game simulates on its main thread and renders on its presentation thread, and the
 // replay records the GPU work as the game submits it; the sleep holds the presentation thread, which the main thread waits for.
 // With frame generation on, the game's frames are marked and paced the same way (the sleep and the simulation and submission
 // markers belong to the game's frame, at do_present), and its display thread shows each set later, made frames first: a set

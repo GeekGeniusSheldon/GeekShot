@@ -1,7 +1,7 @@
 /* (longshot) The button prompts of the controller in use: the game's button-icon font (Font2/Scalable/External.*.bfotf, every
    icon in a text: dialogue, the control hints, menus) made from prompts/External.bfotf in the game folder, which
    builder/crates/build-assets/src/prompts draws with every controller face's icons at build time, and served from the game folder's cache/prompts/
-   (made again whenever the face or the controls change, so a cache: game/game_layout.c), with each Switch button's icon pointed
+   (made again whenever the face or the controls change, so a cache: longshot-game's layout.rs), with each Switch button's icon pointed
    at the face's icon of the pad input bound to it (host/nn_hid.c's controls, the menu's Layout preset and Controls page). So the
    icons say which button to press on this pad, custom controls too.
 
@@ -25,35 +25,35 @@
    or be another dump than the one the build read, and the game served a table that is not its own drops files it needs at
    the start (#1109: a crash reading guest 0x1030, the game's system object never made). Without a table of the name the game
    opens, or without a font entry in it, the game's table is its own and the font the game's. The game files the prompts
-   change (the textures, the layouts) are read from the RomFS as they stream (prompts_base.h); the build keeps only what
-   is needed of them besides (prompts/Common.bntx.base, Common.blarc.base: the game's bytes under every run), and they
-   are left the game's when those were made from another game version (game_base). */
+   change (the textures, the layouts) are read from the RomFS as they stream and patched by the game side
+   (game_prompts_patch: game/mods/prompts/src/base.rs); the build keeps only what is needed of them besides
+   (prompts/Common.bntx.base, Common.blarc.base: the game's bytes under every run), and they are left the game's when those
+   were made from another game version (game_base).
+
+   What reaches the game's memory while it runs is the game side's (the live part, below): the textures and the layouts
+   the Button prompts system mod writes (game/mods/prompts), the font and the texts the core's engine callbacks
+   (game/crates/game-core/src/prompts.rs). This file keeps the files served, the face, the controls and the runs they choose. */
 #include "hos.h"
 #include "romfs.h"
 #include "hos_paths.h"
 #include "options_path.h"
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "../gpu/vk/vk_api.h"   /* (HOS_SW_*, HOS_PAD_*, HOS_BIND_PAD) */
-#include "hd_rumble.h"   /* (hd_rumble_kind: SDL's types of the Switch's controllers) */
+#include "prompts_parts.h"   /* (the parts a check compiles on their own: prompts_face.c, _binds.c, _sizes.c, _cache.c) */
 #include "restbl.h"   /* (the game's size table, its font entry raised: own_sizes) */
-#include "prompts_base.h"   /* (the textures' and the layouts' game bytes: the .base files, the patch as it streams) */
-#include "../game/game.h"   /* (the game's hooks this file calls) */
+#include "../game/game.h"   /* (the game's hooks this file calls; the prompts' bases, patch and live writes: game_prompts_*) */
+#include "game_settings.h"   /* the game's settings snapshot */
 
 uint8_t *hos_zs_read_romfs(const char *rel, size_t *n, size_t limit);   /* zs.c */
 uint8_t *hos_zs_decode(const uint8_t *z, size_t zn, size_t *n, size_t limit);
-uint64_t hos_zs_romfs_content_size(const char *rel);
 int hos_zs_romfs_stream(const char *rel, int (*fn)(void *arg, const uint8_t *piece, size_t n), void *arg);
 int hos_zs_write(const char *path, const uint8_t *data, size_t n);
-int hos_binding(int set, int button, int slot);   /* nn_hid.c */
 int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input);   /* pad_sdl.c */
 void hos_sdl_pad_first(char *out, size_t cap, int *type, int *sdl);
-int hos_xinput_pads(void);   /* nn_hid.c */
-int rx_option(int id, int otherwise);   /* rx_backend.c: the Insert menu's rows */
 
 #define FONT_PATH "font2/scalable/external.nin_ounce_nvn2.bfotf.zs"   /* (as hos_mods_romfs's keys: lower case) */
 #define TEXTURES_PATH "ui/layout2archive/common.product.100.nin_ounce_nvn2.bntx.zs"
@@ -64,39 +64,7 @@ int rx_option(int id, int otherwise);   /* rx_backend.c: the Insert menu's rows 
 #define TEXTURES_ROMFS "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs"
 #define LAYOUTS_ROMFS "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs"
 #define MAGIC 0x18029a7fu
-#define PAD_BASE 0xF700
-#define FACE_CODES 32   /* (each face's code points: its pad icons, then at STATIC_AT its d-pad icons; builder/crates/build-assets/src/prompts) */
-#define STATIC_AT 24
-/* the keyboard face (builder/crates/build-assets/src/prompts/keys.rs): each key's icon at KEY_BASE + its key code; a text's code for a Switch button on a key,
-   given out as they come (key_slot); the sticks' icons in a text, the keyboard's and the game's own (stick_code's order) */
-#define KEY_BASE (PAD_BASE + FACE_CODES * HOS_PROMPT_N)
-#define SLOT_BASE 0xEEC0
-#define SLOTS 320
-#define STICK_KEYS 0xF8C0
-#define STICK_GAME 0xF8D0
-/* what the prompts follow (current_binds): each Switch button's pad input, then its first key (BUTTON_BINDS: all the textures
-   and the layouts follow), then the first key of each way the keys move (HOS_KEY_MOVE_*'s order: the sticks' icons in texts) */
-#define BUTTON_BINDS (2 * HOS_SW_N)
-#define BINDS (BUTTON_BINDS + 4)
-static const char *const faces[HOS_PROMPT_N] = {"switch", "xbox", "ps4", "ps5", "steamdeck", "keyboard"};
-/* the Switch buttons' code points in the font, in HOS_SW_* order (builder/crates/build-assets/src/prompts SWITCH) */
-static const uint16_t switch_code[HOS_SW_N] = {0xE040, 0xE041, 0xE042, 0xE043, 0xE056, 0xE057, 0xE044, 0xE045,
-                                               0xE046, 0xE047, 0xE04B, 0xE04C, 0xE062, 0xE060, 0xE063, 0xE061};
-/* the pad input whose icon an unbound Switch button shows (builder/crates/build-assets/src/prompts DEFAULT: host/nn_hid.c's default controls) */
-static const unsigned char switch_pad[HOS_SW_N] = {
-    HOS_PAD_EAST, HOS_PAD_SOUTH, HOS_PAD_NORTH, HOS_PAD_WEST, HOS_PAD_LSTICK, HOS_PAD_RSTICK, HOS_PAD_LSHOULDER,
-    HOS_PAD_RSHOULDER, HOS_PAD_LTRIGGER, HOS_PAD_RTRIGGER, HOS_PAD_START, HOS_PAD_BACK, HOS_PAD_LEFT, HOS_PAD_UP,
-    HOS_PAD_RIGHT, HOS_PAD_DOWN};
-/* the d-pad icons that follow the face, not the controls (builder/crates/build-assets/src/prompts STATIC) */
-static const uint16_t static_code[3] = {0xE049, 0xE064, 0xE065};
-/* the sticks' icons the keyboard face shows as keys (builder/crates/build-assets/src/prompts/keys.rs STICKS): L down, up, left-right, right, left, up-down,
-   any way; R the same; R's four ways */
-static const uint16_t stick_code[15] = {0xE050, 0xE052, 0xE054, 0xE058, 0xE05A, 0xE05C, 0xE05E, 0xE051, 0xE053, 0xE055,
-                                        0xE059, 0xE05B, 0xE05D, 0xE05F, 0xE068};
-/* the ways each of L's icons means (a bit each, in HOS_KEY_MOVE_*'s order: up, down, left, right), and the keys the build drew
-   on the icons of more than one way (builder/crates/build-assets/src/prompts/keys.rs MOVE: host/nn_hid.c's default movement keys) */
-static const unsigned char stick_ways[7] = {2, 1, 12, 8, 4, 3, 15};
-static const unsigned char move_default[4] = {0x57, 0x53, 0x41, 0x44};
+static const char *const *const faces = hos_prompt_faces;   /* (HOS_PROMPT_*: prompts_face.c) */
 
 static int game_dir(char *out, size_t cap) {   /* the game folder, with its separator */
     char path[MAX_PATH];
@@ -123,7 +91,7 @@ static int made_dir(char *out, size_t cap) {
     char game[MAX_PATH];
     if (!game_dir(game, sizeof game)) return 0;
     if (snprintf(out, cap, "%scache", game) >= (int)cap) return 0;
-    CreateDirectoryA(out, NULL);   /* (made at the start, game/game_layout.c; again here if it was deleted since) */
+    CreateDirectoryA(out, NULL);   /* (made at the start, longshot-game's layout.rs; again here if it was deleted since) */
     if (snprintf(out, cap, "%scache/prompts", game) >= (int)cap) return 0;
     CreateDirectoryA(out, NULL);
     const DWORD a = GetFileAttributesA(out);
@@ -132,95 +100,30 @@ static int made_dir(char *out, size_t cap) {
     return n + 1 < cap && (out[n] = '/', out[n + 1] = 0, 1);
 }
 
-static int contains(const char *text, const char *word) {   /* (any case) */
-    for (; *text; text++) {
-        size_t i = 0;
-        while (word[i] && tolower((unsigned char)text[i]) == word[i]) i++;
-        if (!word[i]) return 1;
-    }
-    return 0;
-}
-
-/* the face of a controller by the type SDL gives it (sdl: the SDL it came from, 3 or 2; type: SDL_GetGamepadType's or
-   SDL_GameControllerGetType's number), HOS_PROMPT_*; -1 a type that names no face (unknown, standard, virtual, the others):
-   its name says then. SDL knows the type from the pad's USB ids, where names vary ("Wireless Controller" is a DualShock 4 or a
-   DualSense on some systems), and through Steam Input from the pad behind the stand-in */
-static int face_of_type(int sdl, int type) {
-    if (hd_rumble_kind(sdl, type) != HD_RUMBLE_NONE) return HOS_PROMPT_SWITCH;   /* (a Pro Controller, Joy-Cons) */
-    if (sdl == 3) {   /* (SDL_GAMEPAD_TYPE_XBOX360 2, XBOXONE 3, PS3 4, PS4 5, PS5 6) */
-        if (type == 2 || type == 3) return HOS_PROMPT_XBOX;
-        if (type == 4 || type == 5) return HOS_PROMPT_PS4;
-        if (type == 6) return HOS_PROMPT_PS5;
-    } else if (sdl == 2) {   /* (SDL_CONTROLLER_TYPE_XBOX360 1, XBOXONE 2, PS3 3, PS4 4, PS5 7) */
-        if (type == 1 || type == 2) return HOS_PROMPT_XBOX;
-        if (type == 3 || type == 4) return HOS_PROMPT_PS4;
-        if (type == 7) return HOS_PROMPT_PS5;
-    }
-    return -1;
-}
-
-/* the face of a controller by its name (SDL's) and type (face_of_type), HOS_PROMPT_*: "" no controller, the Switch's (the
-   keyboard, the game's own icons; or XInput without SDL). A name that says the maker's buttons wins, then the type (a name
-   that says none of them: "Wireless Controller", Steam Input's "Steam Virtual Gamepad"), else the Xbox's */
-static int face_of_pad(const char *name, int sdl, int type) {
-    if (!name[0]) return HOS_PROMPT_SWITCH;
-    /* (a Steam Controller names its buttons as the Deck does: L1/R1, View, Menu, Steam. SDL3 calls it "Steam Controller";
-       SDL has no type for either, and Steam Input's stand-in for one says Xbox) */
-    if (contains(name, "steam deck") || contains(name, "steam controller")) return HOS_PROMPT_STEAMDECK;
-    if (contains(name, "dualsense") || contains(name, "ps5")) return HOS_PROMPT_PS5;
-    if (contains(name, "dualshock") || contains(name, "ps4") || contains(name, "playstation")) return HOS_PROMPT_PS4;
-    if (contains(name, "nintendo") || contains(name, "switch") || contains(name, "joy-con")) return HOS_PROMPT_SWITCH;
-    const int by_type = face_of_type(sdl, type);
-    return by_type >= 0 ? by_type : HOS_PROMPT_XBOX;   /* (Xbox pads, and the many that copy their layout) */
-}
-
-/* the first key bound to Switch button b (a Windows key code, the second slot's when the first is clear), 0 none */
-static int first_key(int b) {
-    int k = hos_binding(HOS_BIND_KEY, b, 0);
-    if (k <= 0 || k > 0xFF) k = hos_binding(HOS_BIND_KEY, b, 1);
-    return k > 0 && k <= 0xFF ? k : 0;
-}
-
-/* the controls now (BINDS: hos_binding's, as the Controls page sets them): the pad input bound to each Switch button, then its
-   first key, then the first key of each way the keys move */
-static void current_binds(int *bind) {
-    for (int b = 0; b < HOS_SW_N; b++) bind[b] = hos_binding(HOS_BIND_PAD, b, 0), bind[HOS_SW_N + b] = first_key(b);
-    for (int m = 0; m < 4; m++) bind[BUTTON_BINDS + m] = first_key(HOS_KEY_MOVE_UP + m);
-}
-
-/* the code whose icon the keyboard face shows for stick icon i (stick_code's order) with these movement keys (move: the first
-   key of up, down, left, right, 0 none). R's: the mouse's, as built. L's: the keys drawn on it at the build (W A S D) while
-   its ways are on those keys. On others, one way shows its key's icon; several ways, or a way on no key, the game's own stick
-   icon, since the font has no picture of other keys together */
-static unsigned stick_shows(int i, const int *move) {
-    if (i >= 7) return STICK_KEYS + (unsigned)i;
-    const unsigned ways = stick_ways[i];
-    for (int m = 0; m < 4; m++)
-        if ((ways >> m & 1) && move[m] != move_default[m])
-            return ways == 1u << m && move[m] ? KEY_BASE + (unsigned)move[m] : STICK_GAME + (unsigned)i;
-    return STICK_KEYS + (unsigned)i;
-}
-
 static int keyboard_built;   /* (the build made the keyboard face: prompts/keyboard/; choose_face) */
 
-/* Auto's face: the first controller's (by SDL's name and type: sdl, the SDL it came from); with none, and none through XInput
-   either, the keyboard's */
-static int auto_face(const char *name, int sdl, int type) {
-    return !name[0] && keyboard_built && !hos_xinput_pads() ? HOS_PROMPT_KEYBOARD : face_of_pad(name, sdl, type);
+/* Auto's face (prompts_face.c), with the keyboard's when the build made it */
+static int auto_face(const char *name, int sdl, int type) { return hos_prompts_auto_face(name, sdl, type, keyboard_built); }
+
+/* (game_host.h: the mods' pad state's device) the kind of controller the player plays with: Auto's face of the first
+   controller, an XInput pad's the Xbox's, none the keyboard's (whether the build drew the keyboard's face or not, and
+   whatever the Button prompts row shows) */
+int hos_pad_device(void) {
+    char name[256];
+    int type = 0, sdl = 0;
+    hos_sdl_pad_first(name, sizeof name, &type, &sdl);
+    if (name[0]) return hos_prompts_face_of_pad(name, sdl, type);
+    return hos_xinput_pads() ? HOS_PROMPT_XBOX : HOS_PROMPT_KEYBOARD;
 }
 
 /* HOS_PROMPT_* (faces[]) */
 static int choose_face(const char *dir) {
-    char path[MAX_PATH], line[80];
+    char path[MAX_PATH];
     int choice = 0;
     snprintf(path, sizeof path, "%sprompts/keyboard", dir);
     keyboard_built = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
-    FILE *f = fopen(hos_options_file(), "r");   /* (host/options_path.c) */
-    if (f) {
-        while (fgets(line, sizeof line, f))
-            if (!strncmp(line, "button_prompts=", 15)) choice = atoi(line + 15);
-        fclose(f);
-    }
+    game_prompts_keyboard_built(keyboard_built);   /* (the texts' sticks: game_core::prompts) */
+    choice = hos_options_int("button_prompts", 0);   /* (the game's lines: host/options_path.h) */
     if (choice >= 1 && choice <= HOS_PROMPT_N) return choice - 1;
     /* Auto: the first controller SDL opens (it scans every second: up to 1.5 s for one, at the game's start) */
     char name[128] = "";
@@ -237,103 +140,6 @@ static int choose_face(const char *dir) {
     return face;
 }
 
-static uint32_t rd32le(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static void wr32le(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
-static unsigned rd16(const uint8_t *p) { return p[0] << 8 | p[1]; }
-static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-static void wr16(uint8_t *p, unsigned v) { p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v; }
-
-/* the glyph of a code point in a format 4 subtable (st: its start, n its bytes), 0 none */
-static unsigned cmap4_glyph(const uint8_t *st, size_t n, unsigned code) {
-    const unsigned segs = rd16(st + 6) / 2;
-    if (14 + 8 * (size_t)segs + 2 > n) return 0;
-    const uint8_t *ends = st + 14, *starts = ends + 2 * segs + 2, *deltas = starts + 2 * segs, *ranges = deltas + 2 * segs;
-    for (unsigned i = 0; i < segs; i++) {
-        if (rd16(ends + 2 * i) < code) continue;
-        if (rd16(starts + 2 * i) > code) return 0;
-        const unsigned ro = rd16(ranges + 2 * i);
-        if (!ro) return (code + rd16(deltas + 2 * i)) & 0xFFFF;
-        const uint8_t *g = ranges + 2 * i + ro + 2 * (code - rd16(starts + 2 * i));
-        if (g + 2 > st + n) return 0;
-        const unsigned gid = rd16(g);
-        return gid ? (gid + rd16(deltas + 2 * i)) & 0xFFFF : 0;
-    }
-    return 0;
-}
-
-/* a code point's own segment (one code, by idDelta alone) pointed at glyph gid; 0 when it has none */
-static int cmap4_point(uint8_t *st, unsigned segs, unsigned code, unsigned gid) {
-    uint8_t *ends = st + 14, *starts = ends + 2 * segs + 2, *deltas = starts + 2 * segs, *ranges = deltas + 2 * segs;
-    for (unsigned i = 0; i < segs; i++)
-        if (rd16(starts + 2 * i) == code && rd16(ends + 2 * i) == code && !rd16(ranges + 2 * i)) {
-            wr16(deltas + 2 * i, (gid - code) & 0xFFFF);
-            return 1;
-        }
-    return 0;
-}
-
-/* the face's icons: each Switch button's segment pointed at the face's icon of its pad input (unbound: of its default's; the
-   keyboard face: the icon of its first key, if it has one), the d-pad's at the face's, and the sticks' at the keyboard's for
-   the movement keys now (stick_shows; a key without an icon: the game's own) or the game's own; how many buttons bound */
-static int cmap4_bind(uint8_t *st, size_t n, int face) {
-    const unsigned segs = rd16(st + 6) / 2;
-    if (14 + 8 * (size_t)segs + 2 > n) return 0;   /* (as cmap4_glyph: the ranges' last entry too) */
-    const unsigned base = PAD_BASE + FACE_CODES * (unsigned)face;
-    const int keys = face == HOS_PROMPT_KEYBOARD;
-    int done = 0;
-    for (int b = 0; b < HOS_SW_N; b++) {
-        const int k = keys ? first_key(b) : 0;
-        const unsigned kid = k ? cmap4_glyph(st, n, KEY_BASE + (unsigned)k) : 0;
-        if (kid && cmap4_point(st, segs, switch_code[b], kid)) {
-            done++;
-            continue;
-        }
-        const int pad = hos_binding(HOS_BIND_PAD, b, 0), bound = pad >= 0 && pad < HOS_PAD_ART_N;   /* (a paddle: the default's icon) */
-        const unsigned gid = cmap4_glyph(st, n, base + (unsigned)(bound ? pad : switch_pad[b]));
-        if (gid && cmap4_point(st, segs, switch_code[b], gid)) done += bound && !keys;
-    }
-    for (int k = 0; k < 3; k++) {
-        const unsigned gid = cmap4_glyph(st, n, base + STATIC_AT + (unsigned)k);
-        if (gid) cmap4_point(st, segs, static_code[k], gid);
-    }
-    int move[4];
-    for (int m = 0; m < 4; m++) move[m] = keys ? first_key(HOS_KEY_MOVE_UP + m) : 0;
-    for (int i = 0; i < 15; i++) {   /* (a font built without the keyboard face has none of these: nothing changes) */
-        unsigned gid = keys ? cmap4_glyph(st, n, stick_shows(i, move)) : 0;
-        if (!gid) gid = cmap4_glyph(st, n, STICK_GAME + (unsigned)i);
-        if (gid) cmap4_point(st, segs, stick_code[i], gid);
-    }
-    return done;
-}
-
-/* the face and the controls into the decrypted font's format 4 subtables; how many buttons */
-static int bind_font(uint8_t *otf, size_t n, int face) {
-    if (n < 12) return 0;
-    const unsigned tables = rd16(otf + 4);
-    for (unsigned t = 0; t < tables && 12 + 16 * (size_t)(t + 1) <= n; t++) {
-        const uint8_t *rec = otf + 12 + 16 * t;
-        if (memcmp(rec, "cmap", 4)) continue;
-        const uint32_t off = rd32(rec + 8), len = rd32(rec + 12);
-        if (off > n || len > n - off || len < 4) return 0;
-        uint8_t *cmap = otf + off;
-        const unsigned subs = rd16(cmap + 2);
-        uint32_t seen[8];
-        int nseen = 0, done = 0;
-        for (unsigned s = 0; s < subs && 4 + 8 * (size_t)(s + 1) <= len; s++) {
-            const uint32_t so = rd32(cmap + 4 + 8 * s + 4);
-            if (so > len || len - so < 14 || rd16(cmap + so) != 4) continue;   /* (so + 14 wrapped past 4 GB) */
-            int dup = 0;   /* (platforms 0 and 3 share one subtable) */
-            for (int k = 0; k < nseen; k++) dup |= seen[k] == so;
-            if (dup) continue;
-            if (nseen < 8) seen[nseen++] = so;
-            const unsigned sl = rd16(cmap + so + 2);
-            done = cmap4_bind(cmap + so, sl <= len - so ? sl : len - so, face);
-        }
-        return done;
-    }
-    return 0;
-}
-
 static uint8_t *read_all(const char *path, const char *magic, long *n) {   /* (the whole file, if it starts with magic: NULL any) */
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -347,60 +153,6 @@ static uint8_t *read_all(const char *path, const char *magic, long *n) {   /* (t
         free(t);
         return NULL;
     }
-    return t;
-}
-
-/* the resource size table, decompressed (builder/crates/build-assets/src/prompts size_table): "RESTBL", u32 version, u32 name field's size, u32
-   hashed entries, u32 named entries; each hashed one u32 CRC-32 of a file's path and u32 size, by CRC; each named one (a path
-   whose CRC-32 another path has too) the path in the name field and u32 size, by name. 1 when t (n bytes) is one */
-static int restbl_head(const uint8_t *t, size_t n, uint32_t *name, uint32_t *hashed, uint32_t *named) {
-    if (n < 22 || memcmp(t, "RESTBL", 6)) return 0;
-    *name = rd32le(t + 10), *hashed = rd32le(t + 14), *named = rd32le(t + 18);
-    return *name && *name <= 1024 && 22 + 8 * (uint64_t)*hashed + (*name + 4ull) * *named == n;
-}
-
-static int restbl_cmp(const uint8_t *x, const uint8_t *y, size_t key) {   /* (a hashed entry's CRC, a named entry's path) */
-    if (key == 4) return (rd32le(x) > rd32le(y)) - (rd32le(x) < rd32le(y));
-    return strncmp((const char *)x, (const char *)y, key);
-}
-
-/* the entries of a part of two tables (a: na of them, b: nb; each a key of key bytes and its u32 size) into out, in order: a's,
-   with b's size where it is larger, and b's that a lacks; how many, -1 when a part is out of order. *raised: b's that went in */
-static long restbl_part(const uint8_t *a, uint32_t na, const uint8_t *b, uint32_t nb, size_t key, uint8_t *out, int *raised) {
-    const size_t es = key + 4;
-    long n = 0;
-    for (uint32_t i = 0, j = 0; i < na || j < nb; n++) {
-        const uint8_t *x = i < na ? a + es * i : NULL, *y = j < nb ? b + es * j : NULL;
-        if ((x && i && restbl_cmp(x - es, x, key) >= 0) || (y && j && restbl_cmp(y - es, y, key) >= 0)) return -1;
-        const int c = !x ? 1 : !y ? -1 : restbl_cmp(x, y, key);
-        memcpy(out + es * n, c <= 0 ? x : y, es);
-        if (c > 0 || (c == 0 && rd32le(y + key) > rd32le(x + key))) {
-            wr32le(out + es * n + key, rd32le(y + key));
-            (*raised)++;
-        }
-        i += c <= 0, j += c >= 0;
-    }
-    return n;
-}
-
-/* a mod's size table (a, an bytes) with ours (b) merged in: each file the larger of the two entries, sorted as the game's
-   (restbl_head). The bytes (malloc, *n), *raised how many of ours went in; NULL when either is no table, their name fields
-   differ or one's entries are out of order */
-static uint8_t *merge_restbl(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, size_t *n, int *raised) {
-    uint32_t name, hashed, named, bname, bhashed, bnamed;
-    if (!restbl_head(a, an, &name, &hashed, &named) || !restbl_head(b, bn, &bname, &bhashed, &bnamed) || name != bname) return NULL;
-    uint8_t *t = (uint8_t *)malloc(22 + 8 * ((size_t)hashed + bhashed) + (name + (size_t)4) * ((size_t)named + bnamed));
-    *raised = 0;
-    const long h = t ? restbl_part(a + 22, hashed, b + 22, bhashed, 4, t + 22, raised) : -1;
-    const long m = h < 0 ? -1 : restbl_part(a + 22 + 8 * (size_t)hashed, named, b + 22 + 8 * (size_t)bhashed, bnamed, name,
-                                            t + 22 + 8 * (size_t)h, raised);
-    if (m < 0) {
-        free(t);
-        return NULL;
-    }
-    memcpy(t, a, 14);   /* (the mod's version and name field) */
-    wr32le(t + 14, (uint32_t)h), wr32le(t + 18, (uint32_t)m);
-    *n = 22 + 8 * (size_t)h + (name + (size_t)4) * (size_t)m;
     return t;
 }
 
@@ -428,20 +180,10 @@ static int game_table(const char *key, char *out, size_t cap) {
    the game's font is `entry`: its size with the allowance the game's entry gives the RomFS's font (decompressed) over its
    size (builder/crates/build-assets/src/prompts's font is the game's own redrawn, so it is read as the game reads its own). `entry` when that
    fits; 0 when the game folder has no prompts' font or the RomFS no font of its own (then no font is served) */
-uint32_t hos_prompts_font_entry(uint32_t entry) {
-    char dir[MAX_PATH], path[MAX_PATH];
+uint32_t hos_prompts_font_entry(uint32_t entry) {   /* (prompts_sizes.c: hos_prompts_font_need) */
+    char dir[MAX_PATH];
     if (!asset_dir(dir, sizeof dir) || !hos_romfs_ready()) return 0;
-    snprintf(path, sizeof path, "%sprompts/External.bfotf", dir);
-    FILE *f = fopen(path, "rb");
-    long ours = -1;
-    if (f) {
-        if (!fseek(f, 0, SEEK_END)) ours = ftell(f);
-        fclose(f);
-    }
-    const uint64_t game = hos_zs_romfs_content_size(FONT_ROMFS);
-    if (ours < 16 || !game) return 0;
-    const uint64_t need = (uint64_t)ours + entry > game ? (uint64_t)ours + entry - game : 0;
-    return need > entry ? (need > 0xFFFFFFF0u ? 0 : (uint32_t)need) : entry;
+    return hos_prompts_font_need(dir, entry);
 }
 
 /* the size table served in the place of the one the game opens (key: its path, lower case): the RomFS's own table of that
@@ -523,7 +265,7 @@ static int sizes(const char *key, const char *mod, char *out, size_t cap) {
             uint8_t *ours = read_all(path, NULL, &on), *theirs = read_all(file, NULL, &mn);
             uint8_t *b = ours ? hos_zs_decode(ours, (size_t)on, &bn, 64u << 20) : NULL,
                     *a = theirs ? hos_zs_decode(theirs, (size_t)mn, &an, 64u << 20) : NULL;
-            uint8_t *t = a && b ? merge_restbl(a, an, b, bn, &n, &raised) : NULL;
+            uint8_t *t = a && b ? hos_prompts_merge_restbl(a, an, b, bn, &n, &raised) : NULL;
             char made[MAX_PATH];
             const int have = made_dir(made, sizeof made);
             snprintf(path, sizeof path, "%srsizetable.mod.zs", made);
@@ -573,12 +315,6 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) {
     return h;
 }
 
-typedef HosPatchRun Run;   /* (idx: its place in textures.bin) */
-static int run_cmp(const void *a, const void *b) {
-    const Run *x = (const Run *)a, *y = (const Run *)b;
-    return x->off != y->off ? (x->off < y->off ? -1 : 1) : (x->idx > y->idx) - (x->idx < y->idx);
-}
-
 static void add_run(Run **runs, size_t *nruns, size_t *cap, uint32_t off, uint32_t len, const uint8_t *data) {
     if (*nruns == *cap) {   /* (no memory for more: the run is left out, said once) */
         const size_t more = *cap ? *cap * 2 : 64;
@@ -598,41 +334,6 @@ static void add_run(Run **runs, size_t *nruns, size_t *cap, uint32_t off, uint32
    prompts/<face>/textures.bin that this pad's controls choose (builder/crates/build-assets/src/prompts, build-assets: "HPTX", u32 count;
    each: u8 Switch button (0xff: always), u8 pad input, u16, u32 runs; each run: u32 offset, u32 length, the bytes; a later
    entry over an earlier). Written again only when the face, the controls or the blocks changed (cache/prompts/Common.key) */
-/* out: the game's file (rel in the RomFS; base: what the build kept of it) with the runs written over it (a later one over
-   an earlier where they meet), as raw zstd blocks; written again only when its key (keypath: the hash h of what chose the
-   runs) changed. Written beside it first (out.tmp), and moved over it with the key removed until then: a failed write
-   leaves the last good file and its key, a stop between the steps leaves no key (written again at the next start) */
-static int write_patched(const char *rel, const HosPromptsBase *base, const char *out, const char *keypath, uint64_t h,
-                         Run *runs, size_t nruns) {
-    qsort(runs, nruns, sizeof *runs, run_cmp);
-    char keyline[32] = "", want[32];
-    FILE *f;
-    if ((f = fopen(keypath, "r"))) {
-        if (!fgets(keyline, sizeof keyline, f)) keyline[0] = 0;
-        fclose(f);
-    }
-    snprintf(want, sizeof want, "%016llx", (unsigned long long)h);
-    int ok = !strcmp(keyline, want) && GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES;
-    if (!ok) {   /* the game's file as it streams out of the RomFS, the chosen runs written over it, out as raw zstd blocks */
-        char tmp[MAX_PATH + 8];
-        snprintf(tmp, sizeof tmp, "%s.tmp", out);
-        FILE *o = fopen(tmp, "wb");
-        HosPatch *patch = o ? hos_patch_begin(o, base, runs, nruns) : NULL;
-        ok = patch && hos_zs_romfs_stream(rel, hos_patch_feed, patch);
-        if (patch) ok &= hos_patch_end(patch);
-        if (o) ok &= fclose(o) == 0;
-        if (!ok) hos_log("prompts: %s did not stream as the build kept it: the game's own", rel);
-        ok = ok && (GetFileAttributesA(keypath) == INVALID_FILE_ATTRIBUTES || DeleteFileA(keypath)) &&
-             MoveFileExA(tmp, out, MOVEFILE_REPLACE_EXISTING);
-        if (!ok) DeleteFileA(tmp);
-        if (ok && (f = fopen(keypath, "w"))) {
-            fputs(want, f);
-            fclose(f);
-        }
-    }
-    return ok;
-}
-
 /* the runs of a face's textures.bin (t, tn bytes) that the controls (bind: each Switch button's pad input) choose, in the
    file's order; *nruns of them */
 static Run *texture_runs(const uint8_t *t, long tn, const int *bind, size_t *nruns) {
@@ -660,37 +361,40 @@ static Run *texture_runs(const uint8_t *t, long tn, const int *bind, size_t *nru
 static int texture_face(int face) { return face == HOS_PROMPT_KEYBOARD ? HOS_PROMPT_SWITCH : face; }
 static const int *texture_bind(int face, const int *bind, int *own) {
     if (face != HOS_PROMPT_KEYBOARD) return bind;
-    for (int b = 0; b < HOS_SW_N; b++) own[b] = switch_pad[b];
+    for (int b = 0; b < HOS_SW_N; b++) own[b] = hos_prompt_switch_pad[b];
     return own;
 }
 
-static void live_textures_start(const HosPromptsBase *base, const Run *runs, size_t nruns);
+static void live_textures_start(const void *base, const Run *runs, size_t nruns);
 static void part_served(int p, int face, const int *bind);
 enum { PART_TEXTURES, PART_LAYOUTS, PART_FONT, PARTS };
 
-/* what the build kept of a game file (prompts/<name>.base, prompts_base.h) into b, read once: 1 when it is there and made
+/* what the build kept of a game file (prompts/<name>.base: game/mods/prompts/src/base.rs) into *b, read once: 1 when it is there and made
    from the RomFS's file (rel, its size unpacked the same; its bytes are checked as it streams); else the game's own file
    is served: the RomFS is another dump or game version than the one the build read */
-static int game_base(const char *dir, const char *name, const char *rel, HosPromptsBase *b) {
-    if (b->bytes) return 1;
+static int game_base(const char *dir, const char *name, const char *rel, const void **b) {
+    if (*b) return 1;
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%sprompts/%s.base", dir, name);
     long n = 0;
     uint8_t *bytes = read_all(path, "HPBS", &n);
     if (!bytes) return 0;
-    if (!hos_prompts_base_parse(b, bytes, (size_t)n)) {
+    *b = game_prompts_base_parse(bytes, (size_t)n);
+    free(bytes);
+    if (!*b) {
         hos_log("prompts: %s is not a base this reads: the game's own %s", path, rel);
         return 0;
     }
-    const uint64_t game = hos_zs_romfs_content_size(rel);
-    if (b->size == game) return 1;
+    const uint64_t game = hos_zs_romfs_content_size(rel), size = game_prompts_base_size(*b);
+    if (size == game) return 1;
     hos_log("prompts: prompts/%s.base (%llu bytes) is not made from this game's %s (%llu bytes): the game's own", name,
-            (unsigned long long)b->size, rel, (unsigned long long)game);
-    hos_prompts_base_free(b);
+            (unsigned long long)size, rel, (unsigned long long)game);
+    game_prompts_base_free(*b);
+    *b = NULL;
     return 0;
 }
 
-static HosPromptsBase tex_base, lay_base;   /* (read once; the live part reads them while the game runs) */
+static const void *tex_base, *lay_base;   /* (read once; the live part reads them while the game runs) */
 
 static int build_textures(char *out, size_t cap) {
     char dir[MAX_PATH], path[MAX_PATH];
@@ -705,16 +409,16 @@ static int build_textures(char *out, size_t cap) {
         return 0;
     }
     int bind[BINDS], own[HOS_SW_N];
-    current_binds(bind);
+    hos_prompts_current_binds(bind);
     uint64_t h = fnv(fnv(fnv(0xcbf29ce484222325ull, &face, sizeof face), bind, BUTTON_BINDS * sizeof *bind), t, (size_t)tn);
     size_t nruns;
     Run *runs = texture_runs(t, tn, texture_bind(face, bind, own), &nruns);
-    live_textures_start(&tex_base, runs, nruns);   /* (before write_patched sorts them: the ranges only) */
+    live_textures_start(tex_base, runs, nruns);   /* (before write_patched sorts them: the ranges only) */
     char keypath[MAX_PATH], made[MAX_PATH];
     const int have = made_dir(made, sizeof made);
     snprintf(out, cap, "%sCommon.bntx.zs", made);
     snprintf(keypath, sizeof keypath, "%sCommon.key", made);
-    const int ok = have && write_patched(TEXTURES_ROMFS, &tex_base, out, keypath, h, runs, nruns);
+    const int ok = have && hos_prompts_write_patched(TEXTURES_ROMFS, tex_base, out, keypath, h, runs, nruns);
     hos_log("prompts: %s textures, %zu runs for this pad's controls%s", faces[face], nruns,
             ok ? "" : ": could not be written");
     if (ok) part_served(PART_TEXTURES, face, bind);
@@ -726,103 +430,32 @@ static int build_textures(char *out, size_t cap) {
 /* ---- (longshot) the prompts changed while the game runs: a new face (the Button prompts row, or Auto's controller) or new
    controls (the Controls page, a layout preset) reach what the game has loaded, at once, by the rules the start follows
    (each icon the pad input bound to its button; a mod's file never touched: only the files served here are looked for).
-   - The textures (Common.bntx): their data lies in a memory pool the game makes over the file (hos_prompts_pool, found by
-     bytes no run writes). The renderer uploads what is written again (HOS_WRITTEN).
-   - The layouts (Common.blarc): where the game keeps them, found by their first bytes near the start of an address region
-     (find_layouts); written only where the game's bytes are still the file's.
-   - The font (External.bfotf, every face's icons): where FreeType reads it (hos_prompts_glyph, from the hook site
-     font.glyphRender at its glyph render's entry); only its cmap changes (for the texts set after), and the texts' button codes are rewritten
-     to the face's own (hos_prompts_text_layout).
+   This file chooses what each part shows; the game side writes it where the game keeps it (game.h's game_prompts_*):
+   - The textures (Common.bntx): their data lies in a memory pool the game makes over the file. The Button prompts system
+     mod (game/mods/prompts) knows it by bytes no run writes, told of each pool by nvn_native.c's memory-pool HLE.
+   - The layouts (Common.blarc): where the game keeps them, found here by their first bytes near the start of an address
+     region (find_layouts); written by the mod only where the game's bytes are still the file's.
+   - The font (External.bfotf, every face's icons): where FreeType reads it (found by the engine callback on font.glyphRender);
+     only its cmap changes (for the texts set after), and the texts' button codes are rewritten to the face's own (the engine
+     callbacks on text.boxLayout and text.boxDraw: game/crates/game-core/src/prompts.rs).
    A change puts the game's own bytes back where the runs written before fall, then writes the runs the new face and controls
    choose (as the start: texture_runs, layout_runs). Only within what was found: the rest waits for the next start. */
-typedef struct {
-    const HosPromptsBase *src; /* the game's bytes under the runs (the textures', the layouts' .base) */
-    volatile uint64_t base;     /* the guest address of the file's offset 0 once seen, 0 before */
-    uint64_t lo, hi;            /* the guest range runs may be written in */
-    uint32_t (*ranges)[2];      /* the runs written: (offset, length), the game's own bytes back first */
-    size_t nranges;
-    int guarded;                /* a run written only where the game's bytes are still the file's */
-} Live;
-
-static void keep_ranges(Live *l, const Run *runs, size_t nruns) {
-    free(l->ranges);
-    l->ranges = (uint32_t (*)[2])malloc((nruns ? nruns : 1) * sizeof *l->ranges);
-    for (size_t r = 0; r < nruns; r++) l->ranges[r][0] = runs[r].off, l->ranges[r][1] = runs[r].len;
-    l->nranges = nruns;
-}
-
-/* the game's own bytes back where l's runs were, then these runs (in their order: a later one over an earlier), each marked
-   written; how many were outside l's range, or (guarded) over bytes the game changed: not written. Guarded, every run is
-   looked at before any is written (a later one over an earlier finds the file's bytes), and only those written are kept */
-static size_t put_runs(Live *l, const Run *runs, size_t nruns, size_t *written, size_t *put_back) {
-    uint8_t *chunk = (uint8_t *)malloc(131072);
-    uint8_t *ok = (uint8_t *)calloc(nruns ? nruns : 1, 1);
-    size_t outside = 0;
-    *written = *put_back = 0;
-    const uint64_t base = l->base;   /* (once: 0 when the game let the memory go, nothing written then) */
-    if (!base || !l->src) nruns = 0;
-    for (size_t r = 0; base && l->src && r < l->nranges; r++) {
-        const uint64_t off = l->ranges[r][0], len = l->ranges[r][1], a = base + off;
-        uint8_t *q = a >= l->lo && a + len <= l->hi ? (uint8_t *)hos_guest_range(a, len) : NULL;
-        if (!q || !hos_prompts_base_at(l->src, off, q, len)) continue;
-        HOS_WRITTEN(q, (size_t)len);
-        (*put_back)++;
-    }
-    for (size_t r = 0; r < nruns && ok; r++) {
-        const uint64_t a = base + runs[r].off, len = runs[r].len;
-        const uint8_t *q = a >= l->lo && a + len <= l->hi ? (const uint8_t *)hos_guest_range(a, len) : NULL;
-        ok[r] = q != NULL;
-        for (uint64_t k = 0; ok[r] && l->guarded && k < len;) {
-            const size_t n = len - k < 131072 ? (size_t)(len - k) : 131072;
-            ok[r] = chunk && hos_prompts_base_at(l->src, runs[r].off + k, chunk, n) && !memcmp(q + k, chunk, n);
-            k += n;
-        }
-    }
-    for (size_t r = 0; r < nruns; r++) {
-        if (!ok || !ok[r]) {
-            outside++;
-            continue;
-        }
-        const uint64_t a = base + runs[r].off;
-        uint8_t *q = a >= l->lo && a + runs[r].len <= l->hi ? (uint8_t *)hos_guest_range(a, runs[r].len) : NULL;
-        if (!q) {
-            outside++;
-            continue;
-        }
-        memcpy(q, runs[r].data, runs[r].len);
-        HOS_WRITTEN(q, runs[r].len);
-        (*written)++;
-    }
-    free(chunk);
-    keep_ranges(l, runs, nruns);
-    size_t kept = 0;   /* (the ones written: the next change puts the game's bytes back there) */
-    for (size_t r = 0; r < nruns; r++)
-        if (ok && ok[r]) memmove(l->ranges[kept++], l->ranges[r], sizeof *l->ranges);
-    l->nranges = kept;
-    free(ok);
-    return outside;
-}
-
 static int in_runs(uint64_t a, uint64_t n, const Run *runs, size_t nruns) {
     for (size_t r = 0; r < nruns; r++)
         if (a < (uint64_t)runs[r].off + runs[r].len && runs[r].off < a + n) return 1;
     return 0;
 }
 
-enum { SAMPLES = 3, SAMPLE_LEN = 64 };
 static struct {
-    Live l;                               /* over the game's Common.bntx */
-    uint64_t data_off, data_len;          /* its texture data: offset (the BRTD block's + 16) and length */
-    uint64_t sample[SAMPLES];             /* file offsets of bytes no run of the start's writes */
-    uint8_t want[SAMPLES][SAMPLE_LEN];
+    int known;                            /* the file served is a texture file known: its pool is looked for */
+    uint32_t found;                       /* the mod's count of the pool found, as last seen (a pool made again: as served) */
     uint8_t *bins[HOS_PROMPT_N];          /* each face's textures.bin, read when first chosen (the runs point into it) */
-    uint32_t (*served)[2];                /* the runs of the file as served (offset, length): a pool made again holds them */
-    size_t nserved;
     long nbins[HOS_PROMPT_N];
 } tex;
 
 /* what the game is to show now (the start's, then each change's): the face and the controls; and what each part it loaded
-   shows (PART_*: the start's until written over, so a part found after a change catches up) */
+   shows (PART_*: the start's until written over, so a part found after a change catches up). The game side's texts read
+   the face and the controls too (game_prompts_now) */
 static int live_face_now = -1, live_bind_now[BINDS];
 static int part_face[PARTS], part_bind[PARTS][BINDS];
 static int served_face[PARTS], served_bind[PARTS][BINDS];   /* (each part's file as served: what the game loads again) */
@@ -830,6 +463,7 @@ static void live_start(int face, const int *bind) {   /* (the first file served:
     if (live_face_now >= 0) return;
     memcpy(live_bind_now, bind, sizeof live_bind_now);
     live_face_now = face;
+    game_prompts_now(face, bind);
 }
 static void part_served(int p, int face, const int *bind) {   /* (its file written for this face and these controls) */
     served_face[p] = part_face[p] = face;
@@ -838,86 +472,12 @@ static void part_served(int p, int face, const int *bind) {   /* (its file writt
     live_start(face, bind);
 }
 
-/* (build_textures) the file's texture data, with bytes to know its pool by (the samples the build chose: no run of any
-   face writes them), and the ranges of the start's runs */
-static void live_textures_start(const HosPromptsBase *base, const Run *runs, size_t nruns) {
-    uint8_t h[0x38], blk[16];
-    int ok = hos_prompts_base_at(base, 0, h, sizeof h) && !memcmp(h, "BNTX", 4);
-    uint64_t brtd = 0;
-    if (ok) memcpy(&brtd, h + 0x30, 8);   /* (the NX block's pointer to the BRTD block, as the file has it: an offset) */
-    ok = ok && hos_prompts_base_at(base, brtd, blk, 16) && !memcmp(blk, "BRTD", 4) && base->nsamples >= SAMPLES;
-    if (ok) {
-        uint64_t size;
-        memcpy(&size, blk + 8, 8);
-        tex.data_off = brtd + 16;
-        tex.data_len = size > 16 ? size - 16 : 0;
-        for (int s = 0; s < SAMPLES && ok; s++) {
-            tex.sample[s] = hos_prompts_base_sample(base, (uint32_t)s);
-            ok = !in_runs(tex.sample[s], SAMPLE_LEN, runs, nruns) && hos_prompts_base_at(base, tex.sample[s], tex.want[s], SAMPLE_LEN);
-        }
-    }
-    if (!ok || !tex.data_len) {
-        tex.data_len = 0;
-        hos_log("prompts: the textures are not a texture file known: they change at the next start");
-        return;
-    }
-    tex.l.src = base;
-    keep_ranges(&tex.l, runs, nruns);
-    free(tex.served);
-    tex.served = (uint32_t (*)[2])malloc((nruns ? nruns : 1) * sizeof *tex.served);
-    if (tex.served) memcpy(tex.served, tex.l.ranges, nruns * sizeof *tex.served);
-    tex.nserved = tex.served ? nruns : 0;
+/* (build_textures) the file's texture data and the start's runs, to the mod: it looks for their pool from now on */
+static void live_textures_start(const void *base, const Run *runs, size_t nruns) {
+    tex.known = game_prompts_textures_served(base, runs, nruns);
 }
 
-/* nvn_native.c: a memory pool the game made (its storage, size bytes): the one Common.bntx's texture data is in? (Its
-   texture data there, or the whole file) */
-static SRWLOCK tex_lock = SRWLOCK_INIT;   /* (the textures' pool: found, let go, written; the game's threads and the input's) */
-void hos_prompts_pool(uint64_t mem, uint64_t size) {
-    if (!tex.data_len || tex.l.base || size < SAMPLE_LEN) return;
-    const uint8_t *p = (const uint8_t *)hos_guest_range(mem, 4);
-    if (!p) return;
-    const uint64_t base = !memcmp(p, "BNTX", 4) ? mem : mem - tex.data_off;
-    for (int s = 0; s < SAMPLES; s++) {
-        const uint64_t a = base + tex.sample[s];
-        const uint8_t *q = a >= mem && a + SAMPLE_LEN <= mem + size ? (const uint8_t *)hos_guest_range(a, SAMPLE_LEN) : NULL;
-        if (!q || memcmp(q, tex.want[s], SAMPLE_LEN)) return;
-    }
-    AcquireSRWLockExclusive(&tex_lock);
-    const int first = !tex.l.base;
-    if (first) {
-        tex.l.lo = mem, tex.l.hi = mem + size;
-        part_face[PART_TEXTURES] = served_face[PART_TEXTURES];   /* (the file as served: a change since is written at the next look) */
-        memcpy(part_bind[PART_TEXTURES], served_bind[PART_TEXTURES], sizeof part_bind[PART_TEXTURES]);
-        if (tex.served) {   /* (the served runs: the bytes put back at that look) */
-            free(tex.l.ranges);
-            tex.l.ranges = (uint32_t (*)[2])malloc((tex.nserved ? tex.nserved : 1) * sizeof *tex.l.ranges);
-            if (tex.l.ranges) memcpy(tex.l.ranges, tex.served, tex.nserved * sizeof *tex.served);
-            tex.l.nranges = tex.l.ranges ? tex.nserved : 0;
-        }
-        __atomic_store_n(&tex.l.base, base, __ATOMIC_RELEASE);   /* (lo and hi first: the input thread reads them once base is set) */
-    }
-    ReleaseSRWLockExclusive(&tex_lock);
-    if (first)
-        hos_log("prompts: the textures' pool at %#llx (+%#llx): a new face or new controls show at once", (unsigned long long)mem,
-                (unsigned long long)size);
-}
-
-/* nvn_native.c: the game finalized a memory pool (its storage): the textures' one? Then nothing is written there any more
-   (the memory may hold something else), until the game makes it again (hos_prompts_pool). A change being written waits
-   (tex_lock): the game frees the memory once this returns */
-void hos_prompts_pool_gone(uint64_t mem) {
-    if (!__atomic_load_n(&tex.l.base, __ATOMIC_ACQUIRE) || mem != tex.l.lo) return;
-    AcquireSRWLockExclusive(&tex_lock);
-    const int ours = tex.l.base && mem == tex.l.lo;
-    if (ours) __atomic_store_n(&tex.l.base, 0, __ATOMIC_RELEASE);
-    ReleaseSRWLockExclusive(&tex_lock);
-    if (ours)
-        hos_log("prompts: the textures' pool at %#llx was finalized: not written until the game makes it again",
-                (unsigned long long)mem);
-}
-
-/* the pool's textures as this face and these controls choose them; 0 when they could not be */
-/* the face's textures.bin, read once (before tex_lock: a finalize waits for the writes alone); 0 none */
+/* the face's textures.bin, read once (before the writes: a finalize waits for the writes alone); 0 none */
 static int texture_bin(const char *dir, int face) {
     face = texture_face(face);
     if (!tex.bins[face]) {
@@ -928,26 +488,21 @@ static int texture_bin(const char *dir, int face) {
     return tex.bins[face] != NULL;
 }
 
+/* the pool's textures as this face and these controls choose them; 0 when they could not be */
 static int live_textures(const char *dir, int face, const int *bind) {
     if (!texture_bin(dir, face)) return 0;
-    size_t nruns, written, put_back;
-    if (!__atomic_load_n(&tex.l.base, __ATOMIC_ACQUIRE)) return 0;   /* (finalized since: hos_prompts_pool_gone; tex_lock held) */
+    size_t nruns, written = 0, put_back = 0, outside = 0;
     int own[HOS_SW_N];
     Run *runs = texture_runs(tex.bins[texture_face(face)], tex.nbins[texture_face(face)], texture_bind(face, bind, own), &nruns);
-    const size_t outside = put_runs(&tex.l, runs, nruns, &written, &put_back);
+    const int here = game_prompts_textures_write(runs, nruns, &written, &put_back, &outside);   /* (0: finalized since) */
     free(runs);
-    hos_log("prompts: now %s textures: %zu runs written, %zu put back%s", faces[face], written, put_back,
-            outside ? " (some outside the pool: at the next start)" : "");
-    return 1;
+    if (here)
+        hos_log("prompts: now %s textures: %zu runs written, %zu put back%s", faces[face], written, put_back,
+                outside ? " (some outside the pool: at the next start)" : "");
+    return here;
 }
 
-static Live lay;                       /* over the game's Common.blarc */
-static struct {
-    volatile uint64_t at;              /* where the game keeps the served font, decrypted (behind its header), 0 not seen */
-    uint32_t n;                        /* the file's length */
-    uint8_t head[64];                  /* its first bytes, decrypted: the tables' directory */
-} font;
-
+static const void *lay_src;    /* the layouts' base once served (game_base), for find_layouts */
 typedef struct {
     Run *runs;
     size_t n;
@@ -971,8 +526,8 @@ static uint64_t lay_n;         /* its length, 0 not served */
 /* where the game keeps the layouts: the whole Common.blarc, unpacked near the start of an address region of its own (the
    game's resources each take one: the textures' pool and the font too), its offsets made pointers where they lie. Looked
    for by the file's first bytes at the pages of each region's first 1 MB, every 2 s from when the textures' pool is known
-   (the game unpacks its resources then; without the textures, at once), 30 times at most; then the runs served that are still there are the ones a change
-   puts the game's bytes back over (put_runs, guarded: never over a pointer the game made) */
+   (the game unpacks its resources then; without the textures, at once), 30 times at most; then the runs served that are still
+   there are the ones a change puts the game's bytes back over (the mod's writes, guarded: never over a pointer the game made) */
 /* run r's bytes at q as write_patched left them: each one the run's, or a later run's (idx) over it */
 static int run_as_served(const Run *runs, size_t n, size_t r, const uint8_t *q) {
     for (uint32_t k = 0; k < runs[r].len; k++) {
@@ -986,57 +541,63 @@ static int run_as_served(const Run *runs, size_t n, size_t r, const uint8_t *q) 
 }
 
 static void find_layouts(void) {
-    static int tries;
+    static int tries, done;
     static int64_t last;
     static uint64_t regions[4096][2];
     const int64_t now = hos_now_ns();
-    if (lay.base || tries >= 30 || !lay_n || (tex.data_len && !tex.l.lo) || now - last < 2000000000) return;
+    uint32_t pool_found = 0;
+    game_prompts_textures_found(&pool_found);
+    if (done || tries >= 30 || !lay_n || (tex.known && !pool_found) || now - last < 2000000000) return;
     last = now, tries++;
     int n = hos_regions(regions, 4096);
     if (n > 4096) n = 4096;
-    for (int i = 0; i < n && !lay.base; i++) {
+    uint64_t base = 0;
+    for (int i = 0; i < n && !base; i++) {
         const uint64_t lo = regions[i][0], hi = regions[i][1];
-        for (uint64_t a = lo; a < lo + (1u << 20) && hi - a >= lay_n && !lay.base; a += 4096) {
+        for (uint64_t a = lo; a < lo + (1u << 20) && hi - a >= lay_n && !base; a += 4096) {
             const uint8_t *q = (const uint8_t *)hos_guest_range(a, sizeof lay_head);
-            if (q && !memcmp(q, lay_head, sizeof lay_head) && hos_guest_range(a, lay_n)) lay.lo = a, lay.hi = a + lay_n, lay.base = a;
+            if (q && !memcmp(q, lay_head, sizeof lay_head) && hos_guest_range(a, lay_n)) base = a;
         }
     }
     size_t kept = 0;
-    if (lay.base) {
-        keep_ranges(&lay, lay_start.runs, lay_start.n);
-        for (size_t r = 0; r < lay_start.n; r++) {
+    if (base) {
+        uint32_t (*ranges)[2] = (uint32_t (*)[2])malloc((lay_start.n ? lay_start.n : 1) * sizeof *ranges);
+        for (size_t r = 0; ranges && r < lay_start.n; r++) {
             const Run *run = &lay_start.runs[r];
-            const uint8_t *q = (const uint8_t *)hos_guest_range(lay.base + run->off, run->len);
-            if (q && run_as_served(lay_start.runs, lay_start.n, r, q)) memmove(lay.ranges[kept++], lay.ranges[r], sizeof *lay.ranges);
+            const uint8_t *q = (const uint8_t *)hos_guest_range(base + run->off, run->len);
+            if (q && run_as_served(lay_start.runs, lay_start.n, r, q)) ranges[kept][0] = run->off, ranges[kept++][1] = run->len;
         }
-        lay.nranges = kept;
+        game_prompts_layouts_found(lay_src, base, lay_n, (const uint32_t (*)[2])ranges, kept);
+        free(ranges);
+        done = 1;
     }
-    if (!lay.base && tries < 30) return;
-    if (lay.base)
-        hos_log("prompts: the layouts at %#llx: the Talk ring and the ocarina hint follow at once", (unsigned long long)lay.base);
+    if (!base && tries < 30) return;
+    if (base)
+        hos_log("prompts: the layouts at %#llx: the Talk ring and the ocarina hint follow at once", (unsigned long long)base);
     else
         hos_log("prompts: the layouts not found among the game's %d address regions: they change at the next start", n);
-    if (lay.base && kept < lay_start.n)
+    if (base && kept < lay_start.n)
         hos_log("prompts: %zu of the layouts' %zu runs served are no longer as served: left as the game has them", lay_start.n - kept,
                 lay_start.n);
     layout_free(&lay_start);
 }
 
 static int live_layouts(const char *dir, int face, const int *bind) {
-    const uint8_t *q = (const uint8_t *)hos_guest_range(lay.base, sizeof lay_head);
-    /* (the game let the memory go: nothing written there. Unlike the textures' pool (tex_lock), nothing holds the region
-       from here to the writes: the game frees its resources' regions on its own thread, with no hook here, so a region let
-       go in that moment is not seen. A new run is still written only where the bytes are the file's (put_runs, guarded); the
-       last change's bytes put back are not checked so) */
+    const uint64_t at = game_prompts_layouts_at();
+    const uint8_t *q = (const uint8_t *)hos_guest_range(at, sizeof lay_head);
+    /* (the game let the memory go: nothing written there. Unlike the textures' pool (the mod's lock), nothing holds the
+       region from here to the writes: the game frees its resources' regions on its own thread, with no hook here, so a region
+       let go in that moment is not seen. A new run is still written only where the bytes are the file's (guarded); the last
+       change's bytes put back are not checked so) */
     if (!q || memcmp(q, lay_head, sizeof lay_head)) {
-        hos_log("prompts: the layouts at %#llx are no longer there: they change at the next start", (unsigned long long)lay.base);
-        lay.base = 0;
+        hos_log("prompts: the layouts at %#llx are no longer there: they change at the next start", (unsigned long long)at);
+        game_prompts_layouts_gone();
         return 0;
     }
     Layout o;
     if (!layout_runs(dir, face, bind, &o)) return 0;
-    size_t written, put_back;
-    const size_t outside = put_runs(&lay, o.runs, o.n, &written, &put_back);
+    size_t written = 0, put_back = 0, outside = 0;
+    game_prompts_layouts_write(o.runs, o.n, &written, &put_back, &outside);
     hos_log("prompts: now the Talk ring's A B X Y at places %d %d %d %d, the ocarina hint %s: %zu runs written, %zu put back%s",
             o.place[0], o.place[1], o.place[2], o.place[3], o.spread ? "spread" : "as is", written, put_back,
             outside ? " (some outside: at the next start)" : "");
@@ -1044,8 +605,9 @@ static int live_layouts(const char *dir, int face, const int *bind) {
     return 1;
 }
 
-/* the font with the face's icons on these controls (prompts/External.bfotf, cmap4_bind: hos_binding's), decrypted behind
-   its header (key: the XOR key); bound: how many buttons. NULL none */
+/* the font with the face's icons on these controls (prompts/External.bfotf, its cmap bound by the game side's
+   game_prompts_font_bind to hos_binding's controls now), decrypted behind its header (key: the XOR key); bound: how many
+   buttons. NULL none */
 static uint8_t *font_bound(const char *dir, int face, long *n, uint32_t *key, int *bound) {
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%sprompts/External.bfotf", dir);
@@ -1057,214 +619,33 @@ static uint8_t *font_bound(const char *dir, int face, long *n, uint32_t *key, in
     }
     *key = rd32le(b) ^ MAGIC;
     for (long i = 8; i < *n; i += 4) wr32le(b + i, rd32le(b + i) ^ *key);
-    *bound = bind_font(b + 8, (size_t)*n - 8, face);
+    int bind[BINDS];
+    hos_prompts_current_binds(bind);
+    *bound = game_prompts_font_bind(b + 8, (size_t)*n - 8, face, bind);
     return b;
 }
 
-/* the texts' icons after a change while the game runs. The game keeps each code's glyph drawn (by the code, whatever the font
-   says now), so a text's Switch button codes are rewritten to codes of their own for the face and the pad input
-   (builder/crates/build-assets/src/prompts BIND_BASE: never drawn before with another icon; in UTF-8 three bytes, as the game's), as the game
-   lays the box out or updates it to draw it (the hook sites text.boxLayout and text.boxDraw; box: the text box pane, its text at +0xf0 in UTF-8, often
-   the layout's own, its length in bytes at +0x124), and the box laid out and drawn anew (its status, at +8: 0x20000 laid
-   out, 0x100000 drawn, as the word after it allows). Until a change, the texts as the game has them: the font served for
-   this start's face and controls */
-#define BIND_BASE 0xF000
-static volatile LONG font_changes;
-
-/* each format 4 subtable of the decrypted font (otf, n bytes): code's own segment pointed at the glyph of code to; 0 when it has
-   no glyph there (or code no segment of its own) */
-static int font_point(uint8_t *otf, size_t n, unsigned code, unsigned to) {
-    if (n < 12) return 0;
-    const unsigned tables = rd16(otf + 4);
-    int done = 0;
-    for (unsigned t = 0; t < tables && 12 + 16 * (size_t)(t + 1) <= n; t++) {
-        const uint8_t *rec = otf + 12 + 16 * t;
-        if (memcmp(rec, "cmap", 4)) continue;
-        const uint32_t off = rd32(rec + 8), len = rd32(rec + 12);
-        if (off > n || len > n - off || len < 4) return 0;
-        uint8_t *cmap = otf + off;
-        for (unsigned s = 0; s < rd16(cmap + 2) && 4 + 8 * (size_t)(s + 1) <= len; s++) {
-            const uint32_t so = rd32(cmap + 4 + 8 * s + 4);
-            if (so > len || len - so < 14 || rd16(cmap + so) != 4) continue;
-            const unsigned sl = rd16(cmap + so + 2), sn = sl <= len - so ? sl : len - so, segs = rd16(cmap + so + 6) / 2;
-            const unsigned gid = 14 + 8 * (size_t)segs + 2 <= sn ? cmap4_glyph(cmap + so, sn, to) : 0;
-            if (gid) done |= cmap4_point(cmap + so, segs, code, gid);   /* (platforms 0 and 3 share one: the same written twice) */
-        }
-        return done;
-    }
-    return 0;
-}
-
-/* the keyboard face's codes in texts: one for each Switch button and key shown, given out as they come (from SLOT_BASE: a code
-   whose glyph the game has never drawn) and pointed at the key's icon where the game keeps the font; the font served again
-   (live_font) keeps them (slots_point). L's icon of one way on a key other than the build's takes one as a button does (as
-   button HOS_SW_N + its place in stick_code) */
-static SRWLOCK slot_lock = SRWLOCK_INIT;
-static uint8_t slot_button[SLOTS], slot_key[SLOTS];
-static volatile int nslots;
-
-static void slots_point(uint8_t *otf, size_t n) {   /* (slot_lock held) */
-    for (int s = 0; s < nslots; s++) font_point(otf, n, SLOT_BASE + (unsigned)s, KEY_BASE + slot_key[s]);
-}
-
-/* the code of Switch button b (or stick icon b - HOS_SW_N) on key k in a text; -1 when the key has no icon, the font is not
-   found, or all are given out */
-static int key_slot(int b, int k) {
-    AcquireSRWLockExclusive(&slot_lock);
-    int s = 0;
-    while (s < nslots && !(slot_button[s] == b && slot_key[s] == k)) s++;
-    if (s == nslots) {
-        uint8_t *q = s < SLOTS && font.at ? (uint8_t *)hos_guest_range(font.at, font.n - 8) : NULL;
-        if (q && font_point(q, font.n - 8, SLOT_BASE + (unsigned)s, KEY_BASE + (unsigned)k)) {
-            slot_button[s] = (uint8_t)b, slot_key[s] = (uint8_t)k;
-            nslots = s + 1;
-        } else {
-            static int full_said;   /* (said once: every text after asks again) */
-            if (s == SLOTS && !full_said++)
-                hos_log("prompts: the %d codes for buttons on keys are all given out: a key bound from now on shows the Switch's "
-                        "icon in texts until the next start", SLOTS);
-            s = -1;
-        }
-    }
-    ReleaseSRWLockExclusive(&slot_lock);
-    return s < 0 ? -1 : SLOT_BASE + s;
-}
-
-static int text_code(unsigned c, int face, const int *bind) {   /* the code that shows c's button now, else -1 */
-    int b = -1, k = -1, stick = -1;
-    for (int i = 0; i < 15 && keyboard_built && stick < 0; i++)
-        if (c == stick_code[i] || c == STICK_KEYS + (unsigned)i || c == STICK_GAME + (unsigned)i) stick = i;
-    for (int i = 0; i < HOS_SW_N && b < 0; i++)
-        if (c == switch_code[i]) b = i;
-    if (c >= SLOT_BASE && c < SLOT_BASE + SLOTS && (int)(c - SLOT_BASE) < nslots) b = slot_button[c - SLOT_BASE];
-    if (b >= HOS_SW_N) stick = b - HOS_SW_N;
-    if (stick >= 0) {   /* (a stick's: the keyboard's keys as they are bound now, or the game's own icon) */
-        const unsigned shows = face == HOS_PROMPT_KEYBOARD ? stick_shows(stick, bind + BUTTON_BINDS) : STICK_GAME + (unsigned)stick;
-        if (shows < KEY_BASE || shows >= KEY_BASE + 256) return (int)shows;
-        /* (a key's icon: the code the game drew for this stick before may show another key, so one of its own) */
-        const int s = key_slot(HOS_SW_N + stick, (int)(shows - KEY_BASE));
-        return s >= 0 ? s : STICK_GAME + stick;
-    }
-    for (int i = 0; i < 3 && k < 0; i++)
-        if (c == static_code[i]) k = i;
-    if (c >= BIND_BASE && c < BIND_BASE + HOS_PROMPT_N * HOS_SW_N * HOS_PAD_ART_N) b = (int)((c - BIND_BASE) / HOS_PAD_ART_N % HOS_SW_N);
-    if (c >= PAD_BASE + STATIC_AT && c < PAD_BASE + FACE_CODES * HOS_PROMPT_N && (c - PAD_BASE) % FACE_CODES >= STATIC_AT &&
-        (c - PAD_BASE) % FACE_CODES < STATIC_AT + 3)
-        k = (int)((c - PAD_BASE) % FACE_CODES - STATIC_AT);
-    if (k >= 0) return PAD_BASE + FACE_CODES * face + STATIC_AT + k;
-    if (b < 0) return -1;
-    if (face == HOS_PROMPT_KEYBOARD && bind[HOS_SW_N + b]) {   /* (its key's code; none: the Switch's icon, as unbound) */
-        const int s = key_slot(b, bind[HOS_SW_N + b]);
-        if (s >= 0) return s;
-    }
-    const int pad = bind[b] >= 0 && bind[b] < HOS_PAD_ART_N ? bind[b] : switch_pad[b];   /* (a paddle: the default's icon) */
-    return BIND_BASE + (face * HOS_SW_N + b) * HOS_PAD_ART_N + pad;
-}
-
-/* the box's codes for the buttons as they are now; 1 when it changed them */
-static int text_rewrite(uint64_t box) {
-    if (!font_changes) return 0;
-    const int face = live_face_now;
-    if (face < 0 || face >= HOS_PROMPT_N) return 0;
-    int bind[BINDS];
-    memcpy(bind, live_bind_now, sizeof bind);
-    const uint64_t *text = (const uint64_t *)hos_guest_range(box + 0xf0, 8);
-    const uint32_t *len = (const uint32_t *)hos_guest_range(box + 0x124, 4);
-    if (!text || !len || !*text || *len < 3 || *len > 65536) return 0;
-    uint8_t *s = (uint8_t *)hos_guest_range(*text, *len);
-    if (!s) return 0;
-    int changed = 0;
-    for (uint32_t i = 0; i + 2 < *len; i++) {   /* (UTF-8: the codes here are 3 bytes, 1110xxxx 10xxxxxx 10xxxxxx) */
-        if ((s[i] != 0xEE && s[i] != 0xEF) || (s[i + 1] & 0xC0) != 0x80 || (s[i + 2] & 0xC0) != 0x80) continue;
-        const unsigned code = (unsigned)(s[i] & 0x0F) << 12 | (unsigned)(s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F);
-        const int c = text_code(code, face, bind);
-        if (c >= 0 && (unsigned)c != code) {
-            s[i] = (uint8_t)(0xE0 | c >> 12), s[i + 1] = (uint8_t)(0x80 | (c >> 6 & 0x3F)), s[i + 2] = (uint8_t)(0x80 | (c & 0x3F));
-            changed = 1;
-        }
-        i += 2;
-    }
-    return changed;
-}
-
-/* the box's status bits set (as the word after them allows) */
-static void mark_box(uint64_t box, uint32_t bits) {
-    const uint64_t *status = (const uint64_t *)hos_guest_range(box + 8, 8);
-    uint32_t *word = status && *status ? (uint32_t *)hos_guest_range(*status, 8) : NULL;
-    if (word) *word |= bits & word[1];
-}
-
-/* The site text.boxLayout, as the game lays a text box out (f_8152aec0, before it looks at the box's status: laid out now) */
-void hos_prompts_text_layout(uint64_t box) {
-    if (text_rewrite(box)) mark_box(box, 0x20000);
-}
-
-/* The site text.boxDraw, as the game draws a text box (f_8152b670, each time it shows it): a box rewritten is laid out again at
-   the next update (its status) */
-void hos_prompts_text_draw(uint64_t box) {
-    if (text_rewrite(box)) mark_box(box, 0x20000 | 0x100000);
-}
-
-/* The site font.glyphRender, as FreeType draws a glyph (ft_smooth_render, f_81680c60; slot: its FT_GlyphSlot): the font the glyph
-   is of (slot->face at +8, the face's stream at +192: its base and size), the one served? Then where the game keeps it,
-   decrypted (FreeType and the text shaping read it there) */
-void hos_prompts_glyph(uint64_t slot) {
-    static volatile uint64_t last;   /* (the last face found to be another font: its glyphs not looked at again) */
-    if (font.at || !font.n) return;
-    const uint64_t *s = (const uint64_t *)hos_guest_range(slot + 8, 8);
-    const uint64_t face = s ? *s : 0;
-    if (!face || face == last) return;
-    const uint64_t *st = (const uint64_t *)hos_guest_range(face + 192, 8);
-    const uint64_t *base = st ? (const uint64_t *)hos_guest_range(*st, 16) : NULL;
-    if (!base) return;   /* (not readable yet: looked at again) */
-    if (base[1] != font.n && base[1] != font.n - 8) {
-        last = face;   /* (another font: not looked at again while its glyphs follow each other) */
-        return;
-    }
-    /* (a stream of the file's size may hold the font behind its 8-byte header, or from its start, as on native Windows: the
-       font's own head says which) */
-    uint64_t at = 0;
-    int unread = 0;
-    for (uint64_t a = base[0] + (base[1] == font.n ? 8 : 0);; a = base[0]) {
-        const uint8_t *q = (const uint8_t *)hos_guest_range(a, font.n - 8);
-        if (!q) unread = 1;
-        else if (!memcmp(q, font.head, sizeof font.head)) { at = a; break; }
-        if (a == base[0]) break;
-    }
-    if (!at) {
-        if (!unread) last = face;   /* (another font of that size) */
-        return;   /* (else not readable yet: looked at again) */
-    }
-    font.at = at;
-    hos_log("prompts: the font at %#llx: the icons in texts follow at once", (unsigned long long)font.at);
-}
-
+/* the font where the game keeps it, for this face and these controls: the texts' icons follow from then on (the game side
+   rewrites their codes, keeping the keys' codes it gave out on their keys) */
 static int live_font(const char *dir, int face) {
     long n;
     uint32_t key;
     int bound;
     uint8_t *b = font_bound(dir, face, &n, &key, &bound);
-    uint8_t *q = b && (uint32_t)n == font.n ? (uint8_t *)hos_guest_range(font.at, (uint64_t)n - 8) : NULL;
-    const int ok = q && !memcmp(q, b + 8, 64);   /* (still the font: its tables' directory, which a binding leaves as is) */
-    if (ok) {
-        AcquireSRWLockExclusive(&slot_lock);   /* (the keys' codes given out stay on their keys) */
-        slots_point(b + 8, (size_t)n - 8);
-        memcpy(q, b + 8, (size_t)n - 8);
-        ReleaseSRWLockExclusive(&slot_lock);
-        InterlockedIncrement(&font_changes);
+    const int r = b ? game_prompts_font_write(b + 8, (size_t)n - 8) : -1;
+    if (r > 0)
         hos_log("prompts: now the %s icons in texts, %d buttons on these controls", faces[face], bound);
-    } else if (q) {
+    else if (r == 0)
         hos_log("prompts: the font is no longer where FreeType read it: the icons in texts at the next start");
-    }
     free(b);
-    return ok;
+    return r > 0;
 }
 
 volatile int hos_prompts_row = -1;   /* nn_hid.c's live input ("!prompts <row>"): over the menu's row, -1 none */
 
 /* the face the Button prompts row chooses now: Auto, the first controller's (none: the Switch's, as at the start) */
 static int live_face(void) {
-    const int choice = hos_prompts_row >= 0 ? hos_prompts_row : rx_option(HOS_OPT_PROMPTS, -1);
+    const int choice = hos_prompts_row >= 0 ? hos_prompts_row : HOS_SETTING(button_prompts, HOS_OPT_PROMPTS, -1);
     if (choice >= 1 && choice <= HOS_PROMPT_N) return choice - 1;
     if (choice < 0) return live_face_now;   /* (no menu: the start's) */
     char name[128] = "";
@@ -1279,14 +660,15 @@ int hos_prompts_live_parts(void);
 void hos_prompts_live(void) {
     static volatile LONG busy;
     static int64_t last;
-    const int pool = __atomic_load_n(&tex.l.base, __ATOMIC_ACQUIRE) != 0;   /* (hos_prompts_pool: lo and hi set before) */
-    if (live_face_now < 0 || (!pool && !lay_n && !font.at) || InterlockedCompareExchange(&busy, 1, 0)) return;
+    uint32_t found_times = 0;
+    const int pool = game_prompts_textures_found(&found_times);   /* (the Button prompts mod, told of the pools by nvn_native.c) */
+    if (live_face_now < 0 || (!pool && !lay_n && !game_prompts_font_at()) || InterlockedCompareExchange(&busy, 1, 0)) return;
     const int64_t now = hos_now_ns();
     if (now - last >= 100000000) {
         last = now;
         find_layouts();
         int bind[BINDS];
-        current_binds(bind);
+        hos_prompts_current_binds(bind);
         const int face = live_face();
         if ((hos_prompts_live_parts() & HOS_PROMPTS_LIVE_ALL) != HOS_PROMPTS_LIVE_ALL) {   /* (the menu asks for a restart then:
             nothing changes before, no part on another face than the rest) */
@@ -1295,15 +677,21 @@ void hos_prompts_live(void) {
         }
         live_face_now = face;
         memcpy(live_bind_now, bind, sizeof live_bind_now);
-        const int found[PARTS] = {0, lay.base != 0, font.at != 0};   /* (the textures: looked at under tex_lock) */
+        game_prompts_now(face, bind);
+        if (found_times != tex.found) {   /* (the pool made again since: it holds the file as served; a change since is
+            written now) */
+            tex.found = found_times;
+            part_face[PART_TEXTURES] = served_face[PART_TEXTURES];
+            memcpy(part_bind[PART_TEXTURES], served_bind[PART_TEXTURES], sizeof part_bind[PART_TEXTURES]);
+        }
+        const int found[PARTS] = {pool, game_prompts_layouts_at() != 0, game_prompts_font_at() != 0};
         char dir[MAX_PATH];
         int start, ready = -1;
-        if (tex.l.base && (part_face[PART_TEXTURES] != face || memcmp(part_bind[PART_TEXTURES], bind, BUTTON_BINDS * sizeof *bind)) &&
+        if (pool && (part_face[PART_TEXTURES] != face || memcmp(part_bind[PART_TEXTURES], bind, BUTTON_BINDS * sizeof *bind)) &&
             (ready = setup(dir, sizeof dir, &start)))
-            texture_bin(dir, face);   /* (read before tex_lock) */
+            texture_bin(dir, face);   /* (read before the mod's writes take its lock) */
         for (int p = 0; p < PARTS; p++) {
-            if (p == PART_TEXTURES) AcquireSRWLockExclusive(&tex_lock);   /* (the pool kept, or let go, till its writes end) */
-            const int here = p == PART_TEXTURES ? tex.l.base != 0 : found[p];
+            const int here = found[p];   /* (the textures' pool finalized since: the mod writes nothing, live_textures 0) */
             const size_t follows = (p == PART_FONT ? BINDS : BUTTON_BINDS) * sizeof *bind;   /* (the movement keys: the font alone) */
             if (here && (part_face[p] != face || memcmp(part_bind[p], bind, follows))) {
                 if (ready < 0) ready = setup(dir, sizeof dir, &start);
@@ -1313,7 +701,6 @@ void hos_prompts_live(void) {
                 part_face[p] = face;   /* (also when it failed: not tried again until the next change) */
                 memcpy(part_bind[p], bind, sizeof part_bind[p]);
             }
-            if (p == PART_TEXTURES) ReleaseSRWLockExclusive(&tex_lock);
         }
     }
     InterlockedExchange(&busy, 0);
@@ -1326,8 +713,8 @@ static volatile LONG romfs_state[3];
 /* what the Insert menu's Button prompts row can change at once (vk_api.h HOS_PROMPTS_LIVE_*): the parts the game has loaded
    from files served here, found, and the ones none was served for (a restart changes them no more); 0 with none found */
 int hos_prompts_live_parts(void) {
-    const int found = (tex.l.base ? HOS_PROMPTS_LIVE_TEXTURES : 0) | (lay.base ? HOS_PROMPTS_LIVE_LAYOUTS : 0) |
-                      (font.at ? HOS_PROMPTS_LIVE_TEXTS : 0);
+    const int found = (game_prompts_textures_found(NULL) ? HOS_PROMPTS_LIVE_TEXTURES : 0) |
+                      (game_prompts_layouts_at() ? HOS_PROMPTS_LIVE_LAYOUTS : 0) | (game_prompts_font_at() ? HOS_PROMPTS_LIVE_TEXTS : 0);
     if (!found) return 0;
     return found | (romfs_state[1] == 3 ? HOS_PROMPTS_LIVE_TEXTURES : 0) | (romfs_state[2] == 3 ? HOS_PROMPTS_LIVE_LAYOUTS : 0) |
            (romfs_state[0] == 3 ? HOS_PROMPTS_LIVE_TEXTS : 0);
@@ -1375,7 +762,7 @@ static int build_layouts(char *out, size_t cap) {
     int face;
     if (!setup(dir, sizeof dir, &face)) return 0;
     int bind[BINDS];
-    current_binds(bind);
+    hos_prompts_current_binds(bind);
     Layout o;
     if (!layout_runs(dir, face, bind, &o)) return 0;
     if (!game_base(dir, "Common.blarc", LAYOUTS_ROMFS, &lay_base)) {
@@ -1386,15 +773,14 @@ static int build_layouts(char *out, size_t cap) {
     const int have = made_dir(made, sizeof made);
     snprintf(out, cap, "%sCommon.blarc.zs", made);
     snprintf(keypath, sizeof keypath, "%sCommon.blarc.key", made);
-    const int headed = hos_prompts_base_at(&lay_base, 0, lay_head, sizeof lay_head) && !in_runs(0, sizeof lay_head, o.runs, o.n);
-    const int ok = have && write_patched(LAYOUTS_ROMFS, &lay_base, out, keypath, o.h, o.runs, o.n);
+    const int headed = game_prompts_base_at(lay_base, 0, lay_head, sizeof lay_head) && !in_runs(0, sizeof lay_head, o.runs, o.n);
+    const int ok = have && hos_prompts_write_patched(LAYOUTS_ROMFS, lay_base, out, keypath, o.h, o.runs, o.n);
     hos_log("prompts: the Talk ring's A B X Y at places %d %d %d %d, the ocarina hint %s%s", o.place[0], o.place[1],
             o.place[2], o.place[3], o.spread ? "spread" : "as is", ok ? "" : ": could not be written");
     if (ok) part_served(PART_LAYOUTS, face, bind);
     if (ok && headed) {   /* (for find_layouts: the file, and the runs served) */
-        lay.src = &lay_base;
-        lay.guarded = 1;
-        lay_n = lay_base.size;
+        lay_src = lay_base;
+        lay_n = game_prompts_base_size(lay_base);
         lay_start = o;
     } else {
         layout_free(&o);
@@ -1497,7 +883,8 @@ static int build(char *out, size_t cap) {
     int bound;
     uint8_t *b = font_bound(dir, face, &n, &key, &bound);
     if (!b) return 0;
-    if (n >= 8 + 64) memcpy(font.head, b + 8, sizeof font.head);
+    uint8_t head[64];   /* (decrypted: the font's tables' directory, which the game side knows the font by) */
+    if (n >= 8 + 64) memcpy(head, b + 8, sizeof head);
     for (long i = 8; i < n; i += 4) wr32le(b + i, rd32le(b + i) ^ key);
     char made[MAX_PATH];
     const int have = made_dir(made, sizeof made);
@@ -1505,9 +892,9 @@ static int build(char *out, size_t cap) {
     const int ok = have && hos_zs_write(out, b, (size_t)n);
     if (ok) {
         int bind[BINDS];
-        current_binds(bind);
+        hos_prompts_current_binds(bind);
         part_served(PART_FONT, face, bind);
-        font.n = n >= 8 + 64 ? (uint32_t)n : 0;
+        if (n >= 8 + 64) game_prompts_font_served((uint32_t)n, head);   /* (font.glyphRender looks for it from now on) */
     }
     free(b);
     hos_log("prompts: %s icons, %d buttons on these %s%s", faces[face], bound, face == HOS_PROMPT_KEYBOARD ? "keys" : "pad's controls",

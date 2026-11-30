@@ -1,0 +1,45 @@
+# FPS counter (`system/fps-counter`)
+
+A system mod, optional (`required = false`: the player may turn it off in the Mods tab, which takes the counter and its
+rows away).
+
+The frame rate in a corner of the screen, and as much more as the player chooses, as the renderer's own counter drew it
+until #2434: the frame time with its 1% low, a graph of the last 4 seconds, where each frame's time goes (the game, the
+renderer, its waits, pacing; the render thread's lane; the GPU's time; shaders built and draws left out), and at Dev the
+renderer's own counters, with DLSS 5's GPU time (NR time, under GPU time) and memory (NR VRAM, under the VRAM line)
+while it runs (`DevStats` `nrTime`, `nrVram`). At the foot, at Dev or at every level when asked: the version, the CPU, the GPU and its driver,
+and the render lines (the size the 3D is drawn at, and what upscales it).
+
+One HUD root of one Canvas (`src/counter.ts` draws it). Nothing runs while the counter is Off, and the renderer then
+measures nothing. While it shows, a timer reads the statistics and draws again four times a second, ten from the graph
+on; never every frame.
+
+## Settings and keys
+
+The renderer's old rows, with their keys, all kept in `longshot_options.ini`:
+
+- `fps_counter` (choice: Off, FPS, Frame time, Graph, Breakdown, Dev; Off; Gameplay tab): the level.
+- `fps_counter_position` (choice: the four corners; Top right) and `fps_counter_size` (Auto, Small, Medium, Large).
+- On the FPS counter details page: `version_and_hardware_at_every_level` (off), the Dev lines `vram_line` ...
+  `write-backs_line`, `cpu_and_gpu_lines` and `render_lines` (all on).
+
+No keys.
+
+## API and permissions
+
+- `longshot/stats`' `frame(detail, render)` and `graph()`, under **`stats.read`**: the renderer's frame statistics at
+  the level's detail.
+- `longshot/stats`' `system()`, under **`stats.system`** (medium: the hardware's names identify the PC, so the mod holds
+  no way off it): the footer's version, CPU, GPU and driver.
+- `longshot/ui`, a HUD root, under **`ui.hud`**: the counter.
+- `longshot/settings`, `longshot/time`.
+
+## Sites and hooks
+
+None.
+
+## Testing
+
+```sh
+Longshot.exe mod test game/mods/fps-counter
+```

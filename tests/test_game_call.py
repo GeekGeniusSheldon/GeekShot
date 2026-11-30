@@ -1,7 +1,7 @@
 """game_call (host/game_call.c), the one way host code calls the game's functions, without a game.
 
 tests/game_call_test.c builds game_call.c as it is with a hos.h of this check's (a context with the generated runtime's poll,
-a guest thread or none, the virtual-core calls logging their order, a64_lookup handing out callees that record what they
+a guest thread or none, the virtual-core calls logging their order, hos_game_lookup handing out callees that record what they
 saw) and checks: a thread that gave its core up takes it back, calls, and gives it up again, one holding its core does
 neither; the callee sees the stack pointer aligned down to 16, LR 0 and the arguments in x0..x7; *ret is its x0; the
 context is put back whole, except that a core request pending before the call or asked during it leaves poll set; and the
@@ -41,7 +41,7 @@ typedef struct GuestContext {   /* (builder/rt/a64.h's, with its poll; tail: wha
 } GuestContext;
 typedef GuestContext Ctx;
 typedef void (*A64Fn)(Ctx *c);
-A64Fn a64_lookup(uint64_t fn);
+A64Fn hos_game_lookup(uint64_t fn);   /* (host/game_module.c: the game module's lookup) */
 void *hos_self(void);
 Ctx *hos_ctx(void);
 int hos_vcore_held(void);

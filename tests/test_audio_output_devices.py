@@ -10,7 +10,8 @@ import tempfile
 RUN_ALL_ARGS = ["--cc", "clang", "--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
-from menu_model_fixture import menu_text  # noqa: E402
+from area_settings import setting  # noqa: E402
+
 
 def source_contracts():
     menu = (ROOT / 'gpu/vk/vk_menu.cpp').read_text(encoding='utf-8')
@@ -19,26 +20,37 @@ def source_contracts():
     compile_lib = (ROOT / 'builder/crates/build-compile/src/lib.rs').read_text(encoding='utf-8')
     plan = (ROOT / 'builder/crates/build-compile/src/plan.rs').read_text(encoding='utf-8')
     devices = (ROOT / 'host/audio_output_devices.c').read_text(encoding='utf-8')
-    # (the rows: vk_menu.cpp's and its modules', #1633: the Audio tab's are gpu/vk/menu/audio.cpp's)
-    rows = menu_text(ROOT)
-    assert re.search(r'\{TAB_AUDIO, "Microphone", &opts\.mic,', rows)
-    assert 'TAB_GAMEPLAY, "Microphone"' not in rows
-    assert re.search(r'\{TAB_AUDIO, "Output device", &output_pick,', rows)
-    assert re.search(r'\{TAB_AUDIO, "Speaker layout", &opts\.audio_output,', rows)
-    assert 'if (r.value == &opts.audio_output) return "audio_output";' in menu
+    # (#2434 f: the rows are system/audio's declarations, on the Audio tab, saved under their ids)
+    for key in ('microphone', 'output_device', 'audio_output'):
+        decl = setting(key)
+        assert decl and decl['place']['tab'] == 'audio' and decl.get('store') == 'options', key
+    # (menu_tick alone: a device the game's settings change selects is refreshed in menu_settings_apply, at the change,
+    # #2434 d)
     tick = menu[menu.index('void menu_tick()'):]
+    tick = tick[:tick.index('\n}\n') + 3]
     assert tick.count('refresh_outputs();') == 1, 'Device discovery must not poll on the render-frame path'
     assert 'if (open_now.load()) refresh_outputs();' in tick, 'Refresh on explicit menu opening'
-    assert 'r.value != &output_pick' in menu and 'audio_output_device_id=%s' in menu
-    assert 'output_forced()' in menu and 'audio_output_device_name' in menu
+    module = (ROOT / 'gpu/vk/menu/audio.cpp').read_text(encoding='utf-8')
+    assert 'output_forced()' in module and '"audio_output_device_id"' in menu and '"audio_output_device_name"' in menu
     assert int(re.search(r'#define MKWVK_API_VERSION (\d+)', api).group(1)) >= 26
     assert api.index('int (*take_text)') < api.index('int (*audio_output_count)')
     backend = (ROOT / 'host/rx_backend.c').read_text(encoding='utf-8')
     check_host_callbacks(api, backend)
     assert '#include "options_path.h"' in devices and 'hos_options_file()' in devices
     assert 'hos_game_path_a' not in devices
-    assert re.search(r'\{TAB_AUDIO, "Speaker layout", &opts\.audio_output, 0, 3,', rows)
-    assert 'audio_mono(pcm, FRAME, out_channels, rx_option(HOS_OPT_AUDIO_OUTPUT, 0) == 3);' in audio
+    assert setting('audio_output')['options'] == ['Auto', 'Stereo', '5.1', 'Mono']
+    assert 'audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, HOS_OPT_AUDIO_OUTPUT, 0) == 3);' in audio
+    # (#2434: the game owns the Output device: system/audio declares it, its choices the host's outputs, saved as the
+    # device's id and name lines; the renderer applies a change the game makes, once, when it differs)
+    device = setting('output_device')
+    assert device and device.get('codec') == 'device' and device.get('choicesFrom') == 'audioOutputs', device
+    assert device.get('options') == ['Default'] and 'host' in device.get('abi', []), device
+    store = (ROOT / 'game/crates/longshot-game/src/options_store.rs').read_text(encoding='utf-8')
+    assert 'Codec::Device => Some(("audio_output_device_id", Some("audio_output_device_name"))),' in store
+    apply = module[module.index('MENU_SETTINGS(audio,'):]
+    apply = apply[:apply.index('\n}\n')]
+    assert 'if (id != output_want && can_outputs() && !output_forced()) {' in apply
+    assert apply.count('refresh_outputs();') == 1 and 'host->audio_output_select(output_want.c_str());' in apply
     assert 'shader_stamp::stamp(&o.root.join("gpu/vk"))' in compile_lib and '-DLONGSHOT_SHADER_STAMP=' in plan
     assert 'DRV_QUERYFUNCTIONINSTANCEID' in devices and 'calloc(total ? total : 1' in devices
     assert 'waveOutOpen' not in devices and 'SDL_OpenAudio' not in devices
@@ -151,20 +163,26 @@ struct Host{int(*audio_output_count)();int(*audio_output_info)(int,char*,int,cha
 Host h{count,info,select_output,status,now},*host=&h;
 namespace i18n { const char* tr(const char* text) { return text; } }
 @GLOBALS@
-struct Row{int*value;int hi;}; Row rows[]={{&output_pick,0}};
-void menu_row_top(const int* value,int hi){for(Row& r:rows)if(r.value==value)r.hi=hi;}   // (vk_menu.cpp's)
 @HELPERS@
+// (the game's snapshot's output_device_id after the player chose one: the audio module's applier, MENU_SETTINGS(audio))
+void applied(const char* chosen){
+    const std::string id = output_id_key(chosen);
+    if (id != output_want && can_outputs() && !output_forced()) {
+        output_want = id;
+        if (id.empty()) output_saved_name.clear();
+        host->audio_output_select(output_want.c_str());
+        refresh_outputs();
+    }
+}
 int main(){
     for(int i=0;i<80;i++)names.push_back({"id-"+std::to_string(i),i<2?"Duplicate":"Output "+std::to_string(i)});
-    refresh_outputs();assert(output_devices.size()==80 && rows[0].hi==80 && output_pick==0);
-    assert(std::string(tx_output_device(1))!=std::string(tx_output_device(2)));
-    output_pick=24;output_chosen();assert(selected=="id-23" && output_want=="id-23");
+    refresh_outputs();assert(output_devices.size()==80 && output_pick==0);
+    applied("id-23");assert(selected=="id-23" && output_want=="id-23" && output_pick==24);
     names.erase(names.begin()+23);refresh_outputs();
     assert(output_missing && output_pick==80 && output_want=="id-23");
-    assert(std::string(tx_output_device(output_pick)).find("not connected")!=std::string::npos);
     names.push_back({"id-23","Renamed endpoint"});refresh_outputs();
     assert(!output_missing && output_pick==80 && output_saved_name=="Renamed endpoint");
-    output_pick=0;output_chosen();assert(selected.empty() && output_want.empty());
+    applied("");assert(selected.empty() && output_want.empty() && output_pick==0);
     assert(output_id_key("bad\nsetting=1").empty());
     assert(output_id_key("opaque=id\r\n")=="opaque=id");
     assert(output_id_key(std::string(HOS_OUTPUT_ID_CAP,'x').c_str()).empty());
@@ -173,8 +191,7 @@ int main(){
 #else
     setenv("HOS_AUDIO_DEVICE","7",1);
 #endif
-    output_pick=1;output_chosen();assert(selected.empty() && output_want.empty());
-    assert(std::string(tx_output_device(1)).find("Overridden")!=std::string::npos);
+    applied("id-1");assert(selected.empty() && output_want.empty());   // (HOS_AUDIO_DEVICE over the row: not applied)
     return 0;
 }
 '''

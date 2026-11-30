@@ -32,14 +32,14 @@ typedef struct HosControlPicture {
     unsigned width, height;   /* crop size, or the texture size when there is no crop */
 } HosControlPicture;
 
-/* One of the Insert menu's settings (gpu/vk/vk_api.h MkwVkSetting's fields) */
+/* One of the game's settings, as the bridge lists it (game.h's game_setting_*) */
 typedef struct HosControlSetting {
     char key[32], name[48], text[64], tab[16];
     int value, lo, hi, step;
     int restart, fixed;   /* applies at the next start; nothing to choose on this PC */
 } HosControlSetting;
 
-/* OoT samples are bounded JSON objects, made on Link's update, never from guest memory on the socket thread.
+/* The game samples are bounded JSON objects, made on Link's update, never from guest memory on the socket thread.
    Watches have separate bounded pending changes; the table baselines are shared. The slot is a connection slot. */
 #define HOS_CONTROL_GAME_JSON 32768
 #define HOS_CONTROL_GAME_CLIENTS 8
@@ -58,11 +58,11 @@ typedef struct HosControlGame {
     int (*frame_info)(int64_t *replayed, int64_t *draws, int *width, int *height);
     /* a PNG of the first present after `after`; done(ctx, present, ok) from any thread. 0: not taken */
     int (*shot)(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx);
-    int (*setting)(int index, HosControlSetting *out);   /* the index-th settings row, to list them: 0 past the last */
-    /* the row whose longshot_options.ini key is key set to value as the menu sets it, out the row after it: 1 set, 0 no such
-       row, -1 nothing to choose on this PC, -2 no step of a list row reaches value here, left as it was (out the row as it
-       is) */
-    int (*setting_set)(const char *key, int value, HosControlSetting *out);
+    /* the game's settings (every mod's, as its settings service lists them: game.h's game_setting_*): the index-th one with a value (a toggle, a slider, a choice), 0 past the last; and one set by key
+       as the player sets it (made at the game's next frame: out holds the value asked for, cut to its range), 1 set, 0 no
+       such setting. NULL: none */
+    int (*game_setting)(int index, HosControlSetting *out);
+    int (*game_setting_set)(const char *key, int value, HosControlSetting *out);
     /* guest memory, when a level is on (host/control.c reads HOS_CONTROL_MEM). region: 0 when [addr, addr + size) is not
        wholly in mapped guest memory (hos_mem_region's class otherwise). read/write copy between guest memory and a host
        buffer; write also marks the pages so the GPU mirror picks them up. Both are called on the game thread, at a
@@ -77,27 +77,29 @@ typedef struct HosControlGame {
     void (*quit)(void);   /* does not return */
     const char *(*renderer)(void);   /* the renderer's description, or NULL */
     const char *version;
-    /* (OoT) the map the game is in, the last one known (Sequence_CurrentBanc): 0 before any */
+    /* (the folder a staged shot goes to: the user folder's temp/, which a confined game writes; NULL: the socket's) */
+    const char *(*stage_dir)(void);
+    /* (the game) the map the game is in, the last one known (Sequence_CurrentBanc): 0 before any */
     int (*map)(char *out, size_t cap);
-    /* (OoT) the debug teleport's destinations: the index-th's maps for the child and the adult (either NULL when it has
+    /* (the game) the debug teleport's destinations: the index-th's maps for the child and the adult (either NULL when it has
        none), 0 past the last */
     int (*destination)(int index, const char **child, const char **adult);
-    /* (OoT) a teleport there asked for, taken at the player's next update (in play): a ticket (> 0), 0 no such
+    /* (the game) a teleport there asked for, taken at the player's next update (in play): a ticket (> 0), 0 no such
        destination. A later ask replaces one not taken yet. teleport_result: 1 sent (map: the map it goes to; accepted: the
        game's event manager took the request), -1 refused (why: the game's reason), 2 (the age switch) Link was that age
        already and nothing was done, 0 not taken yet, -2 replaced or cancelled. teleport_cancel: not to be taken any more */
     int (*teleport)(int index);
     int (*teleport_result)(int ticket, char *why, size_t why_cap, char *map, size_t map_cap, int *accepted);
     void (*teleport_cancel)(int ticket);
-    /* (OoT) the Debug tab's Switch age to the adult (1) or the child (0) asked for: taken at the player's next update as a
+    /* (the game) the Debug tab's Switch age to the adult (1) or the child (0) asked for: taken at the player's next update as a
        teleport is, and done as the menu does it (Link's age flipped, the map reloaded in the other age through the
        teleport) unless Link is that age when it is taken (teleport_result 2, nothing done). A ticket in the teleport's
        numbering (> 0), read with teleport_result (map: the map it reloads) and dropped with teleport_cancel; a later
        teleport or age ask replaces one not taken yet. 0: not asked */
     int (*age)(int adult);
-    /* (OoT) with the map: an event playing (a cutscene, a map change's), a map loading, Link the child. 0 before any */
+    /* (the game) with the map: an event playing (a cutscene, a map change's), a map loading, Link the child. 0 before any */
     int (*game_state)(int *event, int *loading, int *child);
-    /* (OoT) coalesced request for the next safe Link-update snapshot; cancel drops an unanswered request. */
+    /* (the game) coalesced request for the next safe Link-update snapshot; cancel drops an unanswered request. */
     uint64_t (*game_sample_ask)(void);
     void (*game_sample_cancel)(uint64_t ticket);
     /* Copy a snapshot that satisfies ticket, or 0 while pending. Ticket 0 reads the last retained snapshot.
@@ -113,6 +115,9 @@ typedef struct HosControlGame {
     void (*relaunch)(void);
     /* Copies the last observed source dimensions. 0 before a native game present. */
     int (*picture)(HosControlPicture *out);
+    /* (longshot) what is up in the renderer: a JSON object into out (cap bytes), its length, 0 none (status's "overlays";
+       gpu/vk/vk_api.h MkwVkRenderer.control_state). NULL: no renderer here */
+    int (*overlays)(char *out, size_t cap);
     /* (longshot, issue 1113) input recordings (host/input_movie.c). record_start: a recording from Link's next update to path
        (NULL: the player's recordings folder; route: no guest words, for assets/routes/), 0 when something is recorded or
        played already; play_start: path (NULL: the last recording made) from Link's next update, put back at every sync-th
@@ -123,11 +128,33 @@ typedef struct HosControlGame {
     int (*play_start)(const char *path, int sync, float sync_max);
     void (*play_stop)(void);
     void (*recorder)(HosControlRecorder *out);
+    /* the mods' commands (game.h's game_control_mods: mods, mod_logs, mod_reload, mod_restart, mod_test, mod_eval, mod_job,
+       mod_drop): the request's line in, one JSON object out (freed with mods_free), NULL for a command it does not know.
+       Called on the bridge's thread. NULL: no mod commands here */
+    char *(*mods)(const char *request_json);
+    void (*mods_free)(void *answer);
+    /* (longshot, tests) a key pressed and let go in the game's window as the keyboard's own, by SDL's scancode (USB HID
+       usage): on the window's event queue, so it goes where a real key goes (host/posix/display_sdl.c
+       hos_display_push_key). 0 with no window (headless). NULL: none here (Windows) */
+    int (*key)(int scancode);
+    /* (longshot, tests) the free mouse from the bridge, as the window's own (host/posix/display_sdl.c hos_display_pointer):
+       action 0 move to x, y (the window's pixels), 1 press button there (1 left, 2 right, 4 middle), 2 let it go, 3 the
+       real mouse's again. 0 with no window (headless). NULL: none here (Windows) */
+    int (*pointer)(int action, int x, int y, uint32_t button);
+    /* (longshot, tests) a press of the Insert menu's key vk (a Windows virtual key: control_menu_key.h) as the bridge's,
+       straight to the renderer's key presses (host/rx_backend.c hos_vk_note_bridge_key_press): no window needed, so a
+       headless run's menu is driven as RX_VK_MENU_SCRIPT drives it, but now. NULL: none here */
+    void (*menu_key)(unsigned vk);
     int (*turf_stats)(struct MkwVkTurfStats *out);
 } HosControlGame;
 
 /* Listens on path and serves on a thread of its own. 0 when it could not (logged) */
 int hos_control_serve(const char *path, const HosControlGame *game);
+/* A client of the bridge's endpoint the builder listens on (LONGSHOT_CONTROL_BY_BUILDER: build_driver::control), handed to
+   the game over its channel (game/crates/longshot-game builder_link.rs): Linux its socket's fd, Windows its pipe
+   instance's handle, the bridge's from now on (closed by it). 1 taken, 0 not (no bridge, or too many waiting: the caller
+   closes it). Any thread */
+int hos_control_adopt(intptr_t h);
 
 #ifdef __cplusplus
 }

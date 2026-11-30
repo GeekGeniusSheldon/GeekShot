@@ -77,7 +77,7 @@ static void write(const fs::path& p, const Bytes& b) {
     fclose(f);
 }
 
-/// a folder's files as the host's romfs_read serves them (vk_imgui.cpp's reader)
+/// a folder's files as the host's romfs_read serves them (vk_paint.cpp's reader)
 static RomfsRead folder(const fs::path& dir) {
     return [dir](const std::string& rel, Bytes& out) { return read_file((dir / rel).string(), out); };
 }

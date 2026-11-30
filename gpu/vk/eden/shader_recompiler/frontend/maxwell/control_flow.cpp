@@ -434,7 +434,7 @@ CFG::AnalysisState CFG::AnalyzeBRX(Block* block, Location pc, Instruction inst, 
     const std::optional brx_table{TrackIndirectBranchTable(env, pc, program_start)};
     if (!brx_table) {
         // (amd-fix, diagnosis) the instructions before the jump, newest first: the pattern the tracker did not know
-        // (OoT's foliage mesh programs fail here)
+        // (the game's foliage mesh programs fail here)
         std::string seen;
         Location at{pc};
         for (int k = 0; k < 14 && at >= program_start; ++k, --at) {

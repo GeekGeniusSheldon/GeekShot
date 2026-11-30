@@ -44,6 +44,33 @@ impl Pgo {
     }
 }
 
+/// How the game's executable is linked: the lifted game inside it, or apart from it as a game module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameLink {
+    /// One executable: the runtime (the host, the game's Rust, the built-in mods) and the lifted game, linked together.
+    Static,
+    /// `RX_GAME_MODULE` (Linux; a development switch until the builder carries the runtime): the lifted game is a module
+    /// of its own, `game.so` beside the runtime's executable, which loads it at the start (host/game_module.c).
+    Module {
+        /// The guest libc's entry hooks (host/nn_libc.c, every guest memcpy and memset) go into the module, beside the
+        /// code that calls them (`RX_GAME_MODULE=1`); else they stay in the runtime, one import's jump a call away
+        /// (`RX_GAME_MODULE=runtime-libc`: the measurement's control).
+        libc_in_module: bool,
+    },
+}
+
+impl GameLink {
+    /// `RX_GAME_MODULE`'s value: unset or off, one executable; `runtime-libc`, the module with the libc hooks left in
+    /// the runtime; any other value on, the module with them inside.
+    pub fn parse(value: Option<&str>) -> GameLink {
+        match value.map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("runtime-libc") => GameLink::Module { libc_in_module: false },
+            v if on(v) => GameLink::Module { libc_in_module: true },
+            _ => GameLink::Static,
+        }
+    }
+}
+
 /// An optimisation level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -102,9 +129,12 @@ pub struct Settings {
     pub header_dirs: [Option<PathBuf>; 3],
     /// `LONGSHOT_FFMPEG`: a prefix with FFmpeg's static libraries (Linux; else pkg-config's).
     pub ffmpeg: Option<PathBuf>,
-    /// `LONGSHOT_CARGO`: the cargo that builds the game's Rust when the tree carries no library of its sources (else
-    /// the PATH's; [`crate::rust`]).
+    /// `LONGSHOT_CARGO`: the cargo that builds the game's Rust when the program carries none for the tree (else the
+    /// PATH's; [`crate::rust`]).
     pub cargo: Option<PathBuf>,
+    /// `LONGSHOT_RUST_STORE_MB`: the size the store's game Rust (its libraries and its shared cargo target folders,
+    /// [`crate::rust_store`]) is kept to, in MB; else [`crate::rust_store::DEFAULT_MB`].
+    pub rust_store_mb: Option<u64>,
     /// `LONGSHOT_SDL2`: `libSDL2-2.0.so.0` to put beside a Linux game (the file, or the folder that holds it).
     pub sdl2: Option<PathBuf>,
     /// `LONGSHOT_SDL_DIR`: the folder of `SDL2.dll` and `SDL3.dll` for a Windows game (else the tree's third_party/sdl2).
@@ -132,6 +162,8 @@ pub struct Settings {
     pub ir_level: Level,
     /// `RX_COLD_OPT`: the level of the units of the functions the guest profile saw never run (`lifted_cold_*`, O0).
     pub cold_level: Level,
+    /// `RX_GAME_MODULE`: the game's link ([`GameLink`]).
+    pub game_link: GameLink,
     /// `LONGSHOT_HOT_SPLIT` (on by default, `0` off: [`crate::hotsplit::on`]): the hot units compiled with LLVM's
     /// hot-cold splitting ([`crate::hotsplit`]; the lift reads the same switch and writes them for it).
     pub hot_split: bool,
@@ -145,6 +177,9 @@ pub struct Settings {
     pub jobs_env: Option<String>,
     /// `LONGSHOT_VERSION`: the release's name, else the tree's `VERSION` file or git's.
     pub version: Option<String>,
+    /// The builder's stamp the game says in its channel's `hello` (`LONGSHOT_BUILD_STAMP` in `host/version.c`): set by
+    /// the driver from the record's stamp, which the builder that starts the game compares it with. `None`: none.
+    pub build_stamp: Option<String>,
 }
 
 /// An on/off switch, the game's rule (`gpu/vk/compat/longshot_env.h`): unset or off ([`build_core::switch`]) is off,
@@ -192,6 +227,7 @@ impl Settings {
             ],
             ffmpeg: path(get("LONGSHOT_FFMPEG")),
             cargo: path(get("LONGSHOT_CARGO")),
+            rust_store_mb: get("LONGSHOT_RUST_STORE_MB").and_then(|v| v.trim().parse().ok()),
             sdl2: path(get("LONGSHOT_SDL2")).map(|p| if p.is_dir() { p.join("libSDL2-2.0.so.0") } else { p }),
             sdl_dir: path(get("LONGSHOT_SDL_DIR")),
             ngx_sdk: path(get("LONGSHOT_NGX_SDK")),
@@ -206,12 +242,14 @@ impl Settings {
             a64_rt_o2: get("RX_A64_RT_O2").is_none_or(|v| build_core::switch(&v) != Some(false)),
             ir_level: level("LONGSHOT_IR_LEVEL", Level::O1),
             cold_level: level("RX_COLD_OPT", Level::O0),
+            game_link: GameLink::parse(get("RX_GAME_MODULE").as_deref()),
             hot_split: crate::hotsplit::on(get("LONGSHOT_HOT_SPLIT").as_deref()),
             mem_gate: get("LONGSHOT_MEM_GATE").as_deref() != Some("0"),
             obj_store: path(get("LONGSHOT_OBJ_STORE")).filter(|p| p.as_os_str() != "0"),
             third_party_objects,
             jobs_env: get("LONGSHOT_JOBS"),
             version: get("LONGSHOT_VERSION"),
+            build_stamp: None,
         }
     }
 }
@@ -224,7 +262,7 @@ pub struct Options {
     /// The work folder: the Windows resources the driver writes (`longshot_game.res`), the toolchain's probes.
     pub work: PathBuf,
     /// The lift's output (docs/dev/reference/builder.md, "The gen/ folder"): `units.txt` and its units, `table.c`,
-    /// `imports.c`, `image.c`, `rt/`.
+    /// `imports.c`, `locations.c`, `image.c`, `rt/`.
     pub gen_dir: PathBuf,
     /// The build's folder: the objects, the executable and the renderer's module, the compile's state.
     pub build_dir: PathBuf,
@@ -247,6 +285,9 @@ pub struct Options {
     /// `LONGSHOT_MEM_LIMIT_GB` holds them all; `None`: the compile's own, from the environment. Unused when the
     /// switches turn the gate off (`LONGSHOT_MEM_GATE=0`).
     pub gate: Option<std::sync::Arc<build_core::memory::Gate>>,
+    /// The game's Rust the program carries, given only for a build of the tree it carries (build-driver's): linked
+    /// instead of cargo's build when it is the game's platform's ([`crate::rust`]).
+    pub carried_rust: Option<crate::rust::Carried>,
 }
 
 /// What is told the renderer is ready before the game is: its module and the preparation's driver (lib.rs
@@ -301,6 +342,7 @@ impl Options {
             ir_text: None,
             early: None,
             gate: None,
+            carried_rust: None,
         }
     }
 
@@ -338,5 +380,18 @@ mod tests {
         assert!(!s.a64_rt_o2, "RX_A64_RT_O2 set but empty is off");
         assert_eq!(s.third_party_objects, Some(None));
         assert_eq!(settings(&[("RX_VK_PGO", "gen")]).vk_pgo, Pgo::Generate);
+    }
+
+    #[test]
+    fn the_game_module_switch_reads_its_three_links() {
+        assert_eq!(settings(&[]).game_link, GameLink::Static);
+        for off in ["", "0", "off"] {
+            assert_eq!(settings(&[("RX_GAME_MODULE", off)]).game_link, GameLink::Static, "{off:?}");
+        }
+        assert_eq!(settings(&[("RX_GAME_MODULE", "1")]).game_link, GameLink::Module { libc_in_module: true });
+        assert_eq!(
+            settings(&[("RX_GAME_MODULE", " Runtime-Libc ")]).game_link,
+            GameLink::Module { libc_in_module: false }
+        );
     }
 }

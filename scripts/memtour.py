@@ -10,7 +10,7 @@ compare.
 
 It uses the control bridge's client, `scripts/longshot_bridge.py` (docs/dev/reference/control-bridge.md): a run with
 the test profile, as `longshot_ctl.py launch --profile test` (headless, a copy of the save, the game
-folder's own options), A pressed until the save is loaded, the OoT debug teleport to each destination (`longshot_ctl.py
+folder's own options), A pressed until the save is loaded, the game's debug teleport to each destination (`longshot_ctl.py
 teleport` lists them; `all` takes every one) with a walk and camera swings for DWELL seconds in each, and a clean quit.
 A first start prepares shaders before the first frame: give it `--launch-timeout`, or run the game once first.
 

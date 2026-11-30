@@ -7,9 +7,11 @@
 //! <profile>/
 //!   profile.json         which profile it is: its name, colour, the version and the game copy it plays, its build's
 //!                        upscalers, the save slot it starts on ([`Profile`]); every key it does not know kept
-//!   settings.ini         the game's settings (longshot_options.ini's lines)
+//!   settings/            the game's settings, its own folder: settings.toml, one table per mod, only what differs
+//!                        from the defaults (game/crates/longshot-game/src/settings_file.rs); an older Longshot's
+//!                        settings.ini there is read into it once by the game
 //!   saves/               the saves alone: save/<uid>/slot_NN/, save-work/
-//!   mods/                its mods, manifest mods alone (a folder with mod.json each; one in an emulator's layout is
+//!   mods/                its mods, manifest mods alone (a folder with mod.toml each; one in an emulator's layout is
 //!                        imported first: `Longshot.exe mod import`)
 //! ```
 //!
@@ -22,9 +24,9 @@ mod file;
 mod mods;
 
 pub use edit::{EDIT_LOCK, EditGuard, LockError, WAIT as EDIT_WAIT, edit_lock};
-pub use mods::{ModsError, set_mods};
+pub use mods::{ModsError, UNSAFE_TIER, set_mods};
 
-pub use file::{Error, FILE_MAX, Profile, Upscaler, VERSION};
+pub use file::{Error, FILE_MAX, Profile, Upscaler, VERSION, write_in_place};
 /// A value as the file has it ([`Profile::raw`], [`Profile::put`]).
 pub use serde_json::value::RawValue;
 
@@ -35,12 +37,22 @@ pub const SWITCH: &str = "LONGSHOT_PROFILE";
 
 /// The profile's own file.
 pub const FILE: &str = "profile.json";
-/// The game's settings (host/longshot_profile.h's `longshot_profile_settings`).
-pub const SETTINGS: &str = "settings.ini";
+/// The game's settings' folder, its own (host/longshot_profile.h's `longshot_profile_settings_dir`): the confined game
+/// writes in it alone.
+pub const SETTINGS_DIR: &str = "settings";
+/// The game's settings file, in [`SETTINGS_DIR`] (host/longshot_profile.h's `longshot_profile_settings`): TOML, one
+/// table per mod, written by the game alone.
+pub const SETTINGS: &str = "settings.toml";
+/// An older Longshot's settings file, `longshot_options.ini`'s `key=value` lines, in [`SETTINGS_DIR`] (at the profile's
+/// top before that): the game reads it once into [`SETTINGS`] when that is not there, and leaves it as it is.
+pub const SETTINGS_OLD: &str = "settings.ini";
 /// The saves' folder: `save/` and `save-work/` alone (host/longshot_profile.h's `longshot_profile_saves`).
 pub const SAVES: &str = "saves";
 /// The mods' folder: manifest mods alone (docs/dev/reference/mods.md).
 pub const MODS: &str = "mods";
+/// The builder's own state for the profile (the game log's tail halves): no rule or ACL grants the game anything in
+/// it, so what the builder reads back from it is its own.
+pub const BUILDER_STATE: &str = "builder";
 
 /// A profile's folder and the paths in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,10 +80,16 @@ impl Layout {
         self.dir.join(FILE)
     }
 
-    /// `settings.ini`.
+    /// `settings/settings.toml`.
     #[must_use]
     pub fn settings(&self) -> PathBuf {
-        self.dir.join(SETTINGS)
+        self.dir.join(SETTINGS_DIR).join(SETTINGS)
+    }
+
+    /// `settings/settings.ini`: an older Longshot's, read once by the game ([`SETTINGS_OLD`]).
+    #[must_use]
+    pub fn settings_old(&self) -> PathBuf {
+        self.dir.join(SETTINGS_DIR).join(SETTINGS_OLD)
     }
 
     /// `saves/`.
@@ -84,6 +102,12 @@ impl Layout {
     #[must_use]
     pub fn mods(&self) -> PathBuf {
         self.dir.join(MODS)
+    }
+
+    /// `builder/`, the builder's own ([`BUILDER_STATE`]).
+    #[must_use]
+    pub fn builder_state(&self) -> PathBuf {
+        self.dir.join(BUILDER_STATE)
     }
 
     /// The edit lock's file ([`EDIT_LOCK`]).

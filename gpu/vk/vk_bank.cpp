@@ -58,9 +58,9 @@ std::unique_ptr<std::atomic<uint32_t>[]> samp_versions{new std::atomic<uint32_t>
 
 // NVN2 compute's c0: the workgroup counts at 0, then the uniform buffer table, the storage buffer table, texture
 // handles and image handles, as many slots of each as the control section says (+0xb1, +0xb2, +0xb3, +0xb6)
-// (longshot) with push constants first, right after the counts: +0xa9 is their size in words (OoT's NV12 -> RGBA
+// (longshot) with push constants first, right after the counts: +0xa9 is their size in words (the game's NV12 -> RGBA
 // shader: 15, reading 0x10..0x4b; its upscaler's last pass: 21), the area rounded to 16 bytes; +0xba is the whole
-// bank's size (0x10 + push area + the tables), which this matches for every program OoT dispatches.
+// bank's size (0x10 + push area + the tables), which this matches for every program the game dispatches.
 struct CsLayout {
     uint32_t ubo = 0, ssbo = 0, tex = 0, img = 0, push = 0;
     uint32_t ubo_at() const { return 0x10 + push; }
@@ -289,9 +289,9 @@ const PointerEntry* pointer_table(const NvnState& s, int stage) {
     std::sort(found, found + n);
     uint32_t regions = 0;
     if (stage == 5 || stage == 6 || stage == 7) {   // (EvilOOT) compute, task and mesh: whole pools
-        // (mesh programs too: once OoT's foliage draws were given work they read their instances through the same kind of
+        // (mesh programs too: once the game's foliage draws were given work they read their instances through the same kind of
         // pointers, and with 1 MB regions every primitive was clipped away: positions read as 0)
-        // OoT's culling passes follow pointers found in their records into lists that hold more pointers, spread over one
+        // The game's culling passes follow pointers found in their records into lists that hold more pointers, spread over one
         // ~100 MB pool: regions of 1 MB past the first pointers missed them, the reads gave 0 and every object was culled.
         // The pools that hold the pointers are bound whole (read by the shader's search; GPU-only, never copied back, as
         // vk_draw.cpp binds the table), as far as a storage buffer reaches.
@@ -349,7 +349,7 @@ void driver_bank_fill(const NvnState& s, int bank, int stage, uint8_t* d, uint32
         for (uint32_t i = 0; i < std::min(l.ssbo, 16u); i++) entry(l.ssbo_at() + 16 * i, s.ssbo[5][i]);
         for (uint32_t i = 0; i < l.tex && l.tex_at() + 8 * i < n; i++) put(l.tex_at() + 8 * i, (uint32_t)s.tex[5][std::min(i, 127u)]);
         for (uint32_t i = 0; i < l.img && l.img_at() + 8 * i < n; i++) put(l.img_at() + 8 * i, (uint32_t)s.img[5][std::min(i, 31u)]);
-        // (EvilOOT) compute programs read through pointers kept in their small storage buffers too (OoT's culling passes:
+        // (EvilOOT) compute programs read through pointers kept in their small storage buffers too (the game's culling passes:
         // their object lists, reached through the setup pass's records): the same table as task and mesh programs get, at
         // 0x880, past the layout (translate_program.cpp AddGlobalTables gives it to compute programs whose layout ends before)
         if (l.end() <= kPointerTable && n > kPointerTable) {
@@ -420,7 +420,7 @@ uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint32_t offse
         return 0;
     }
     // (the storage buffer tables: 0x110 + 0x100 a hardware stage: vertex 0x110, tessellation control 0x210 and
-    // evaluation 0x310, geometry 0x410, fragment 0x510; NVN2's task and mesh stages at 0x670 and 0x770: OoT binds index 0 to
+    // evaluation 0x310, geometry 0x410, fragment 0x510; NVN2's task and mesh stages at 0x670 and 0x770: the game binds index 0 to
     // both and its programs read those addresses. Taken for slot 6 of tables at 0x610 and 0x710, every task program read a null
     // buffer, found nothing to draw and made no primitives: the door, the fences and all else drawn this way never showed)
     static constexpr uint32_t kSsboTable[kNvnStages] = {0x110, 0x510, 0x410, 0x210, 0x310, 0, 0x670, 0x770};

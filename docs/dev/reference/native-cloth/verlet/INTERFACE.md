@@ -45,7 +45,7 @@ calls it only when `N >= 1`; `last` meets no other range. Return value `R` is co
 `(fpsr_in | R) == (fpsr_in | raised)`: bits already set at the call, and IXC (always set at a call), may be omitted.
 
 **It never declines and never stops part way.** Every call that reaches the kernel is done whole, whatever the values
-(NaNs, infinities, subnormals, huge or tiny numbers, garbage in lane 3). The hook (Longshot's `game/oot_cloth.c`, and the
+(NaNs, infinities, subnormals, huge or tiny numbers, garbage in lane 3). The hook (Longshot's `game/crates/cloth/src`, and the
 check's own shim) declines before calling the kernel when:
 - the float mode is other than round to nearest with no special mode but flush-to-zero, or the inexact flag IXC is
   not yet set (the translated loop runs);

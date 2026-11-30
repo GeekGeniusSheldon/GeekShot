@@ -18,7 +18,7 @@ will. That includes:
   folder `--cache` names: the game's code modules, `image.bin`, the lifted IR in `gen/`, the objects), `longshot_romfs.idx`,
   `work/` and everything in it, and the development folder (`python -I scripts/dev.py paths`: bases, stores, runs and
   screenshots);
-- `longshot.exe`, `longshot_vk.dll` and other build output, development bases, packs and runtimes, run profiles
+- `longshot-game.exe`, `longshot_vk.dll` and other build output, development bases, packs and runtimes, run profiles
   (perf or Tracy captures), frame dumps, and the game folder's `cache/` (`longshot_programs.bin` and its `.idx`,
   `longshot_pipelines.bin`, `longshot_vk_pipelines.bin`). The play profiles in `assets/profiles/` (the guest profile and
   the renderer's profile) are not on this list: they hold no game code or data and are committed

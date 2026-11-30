@@ -8,9 +8,10 @@ where the game would, with the real client (scripts/longshot_bridge.py Bridge) i
 profile on the tour's route: a counting renderer told apart, RX_VK_PGO_FILE's reset after control and dump at each run's end
 against a stand-in for host/pgo_rt.c's writer, the refusals when nothing counts, and merge-profile (a stand-in llvm-profdata).
 
-The tour teleports through the bridge by the destination's index and switches the age through it (host/control.c, game/oot_tools.c),
-and gives the items through the live input file's "!cheat <action>" lines (host/nn_hid.c), whose numbers are the Insert menu's
-(game/oot_cheat_items.h): a renumbered action or a reordered teleport list must not send the tour somewhere else.
+The tour teleports through the bridge by the destination's index and switches the age through it (host/control.c, game/crates/game-core's debug.rs and travel.rs),
+and gives the items through the live input file's "!cheat <action>" lines (host/nn_hid.c), whose numbers are the cheats
+mod's (game/mods/cheats: its debug.json and its Debug tools' rows): a renumbered action or a reordered teleport list must not
+send the tour somewhere else.
 Synthetic data only. Linux only (the bridge's Unix socket).
 
 python -I -B tests/test_pipeline_tour.py
@@ -30,11 +31,13 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import menu_text  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
 
 RUN_ALL_SKIP = {"windows": "the tour runs on Linux (/proc, the bridge's Unix socket): checked on Linux"}
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
+from devtools import mod_manifest  # noqa: E402
 TOUR = ROOT / "scripts" / "pipeline_tour.py"
 bridge = drive = lists = memory = route = vkprofile = None   # (the client and the tour's parts: main imports them)
 
@@ -62,22 +65,25 @@ def text(path):
 def source(tour, a):
     """What the tour reads from the source, and what it relies on there"""
     # (the menu: vk_menu.cpp and its modules' rows, #1633)
-    tools_c, hid, menu, ctl_c = text("game/oot_tools.c"), text("host/nn_hid.c"), menu_text(), text("host/control.c")
-    # the bridge: a teleport by index is the Debug tab's OOT_TELEPORT_ACTION + index, the age switch OOT_AGE_ACTION
-    if "action = OOT_TELEPORT_ACTION + asked - 1" not in tools_c or "action = OOT_AGE_ACTION" not in tools_c:
-        fail("game/oot_tools.c no longer takes the bridge's teleport and age switch as the Debug tab's actions")
+    debug, travel = text("game/crates/game-core/src/debug.rs"), text("game/crates/game-core/src/travel.rs")
+    hid, menu, ctl_c = text("host/nn_hid.c"), menu_sources(), text("host/control.c")
+    cheats = text("game/mods/cheats/src/debug_tab.rs")
+    # the bridge: a teleport by index is the Debug tab's TELEPORT_ACTION + index, the age switch AGE_ACTION
+    if "Ask::Teleport(i) => code = Action::Teleport(i).code()," not in debug or "code = AGE_ACTION;" not in debug or \
+            "Action::Teleport(i) => TELEPORT_ACTION + i as i32," not in debug:
+        fail("game/crates/game-core's debug.rs no longer takes the bridge's teleport and age switch as the Debug tab's actions")
     for cmd in ("teleport", "age", "status", "wait", "sequence", "press", "quit"):
         if '!strcmp(cmd, "%s")' % cmd not in ctl_c:
             fail("host/control.c has no %s command" % cmd)
-    # (status's game: the fields as game_state reads them, or the sampled state of game/oot_state_tap.c, whose event, loading and
-    # age are filled from game_state where the sample could not read them)
-    tap = text("game/oot_state_tap.c")
+    # (status's game: the fields as game_state reads them, or the sampled state of the state tap (game/crates/game-core's
+    # state_tap.rs), whose event, loading and age are filled from game_state where the sample could not read them)
+    tap = text("game/crates/game-core/src/state_tap.rs")
     if 'buf_puts(&b, ",\\"game\\":");' not in ctl_c or '"{\\"event\\":%s,\\"loading\\":%s,\\"age\\":\\"%s\\"}"' not in ctl_c or \
             'const char *keys[] = {"event", "loading", "age"};' not in ctl_c:
         fail("host/control.c's status no longer says the game's event, loading and age, which the tour waits on")
-    for field in ('",\\"event\\":%s"', '",\\"loading\\":%s"', '",\\"age\\":%s"'):
+    for field in ('l.put_str(",\\"event\\":");', 'l.put_str(",\\"loading\\":");', 'l.put_str(",\\"age\\":");'):
         if field not in tap:
-            fail("game/oot_state_tap.c's sample no longer has %s, which status's game passes on" % field)
+            fail("the state tap's sample no longer has %s, which status's game passes on" % field)
     # (the presses: HOS_INPUT_SCRIPT's units, which scripts/longshot_bridge.py turns into the bridge's frame steps, as
     # host/control.c's own script reading would)
     ctl_py = text("scripts/longshot_bridge.py")
@@ -87,9 +93,10 @@ def source(tour, a):
     if '"refused"' not in ctl_c or '"cancelled"' not in ctl_c:
         fail("host/control.c no longer replies refused or cancelled")
     # the refusals asking again cannot change are named in the game's words
-    whys = re.findall(r'teleport\.why = (?:child \? )?"([^"]+)"', tools_c)
+    refusals = travel.split("pub enum Refusal {", 1)[1].split("\n}\n", 1)[0]
+    whys = re.findall(r'#\[error\("([^"]+)"\)\]', refusals)
     if not whys:
-        fail("game/oot_tools.c's teleport refusals not found")
+        fail("game/crates/game-core's travel.rs teleport refusals not found")
     for why in whys:
         permanent = any(p in why for p in drive.PERMANENT)
         transient = any(w in why for w in ("event is playing", "map is loading", "in progress", "not there yet"))
@@ -98,26 +105,26 @@ def source(tour, a):
     # the live input: "!cheat <action>", the Debug tab's actions (the inventory)
     if not re.search(r'if \(!strncmp\(line, "!cheat ", 7\)\) __atomic_store_n\(&game_live_action, atoi\(line \+ 7\)', hid):
         fail("host/nn_hid.c's live input no longer reads \"!cheat <action>\"")
-    if "cheat_action.store(1000 + teleport_choice)" not in menu or a["teleport"] != 1000:
-        fail("the menu's teleport action and OOT_TELEPORT_ACTION (%d) differ" % a["teleport"])
-    if "cheat_action.store(999)" not in menu or a["age"] != 999:
-        fail("the menu's age action and OOT_AGE_ACTION (%d) differ" % a["age"])
+    if "TELEPORT => TELEPORT_ACTION + index(choice(TELEPORT_TO)" not in cheats or a["teleport"] != 1000:
+        fail("the cheats mod's Teleport and TELEPORT_ACTION (%d) differ" % a["teleport"])
+    if "SWITCH_AGE => AGE_ACTION" not in cheats or a["age"] != 999:
+        fail("the cheats mod's Switch age and AGE_ACTION (%d) differ" % a["age"])
     # the teleports: one for each destination, in its order; the adult-only ones those without a child map
-    table = tools_c.split("oot_destinations[] = {", 1)[1].split("\n};", 1)[0]
-    entries = re.findall(r"\{(NULL|\"[^\"]*\"),.*?\},\s*/\* ([^*]+) \*/", table, re.S)
-    if [label for _, label in entries] != [name for name, _ in a["teleports"]]:
-        fail("the teleport names and game/oot_tools.c's destinations differ:\n%s\n%s" % (
-            [label for _, label in entries], [name for name, _ in a["teleports"]]))
-    for (child, label), (_, adult_only) in zip(entries, a["teleports"]):
-        if (child == "NULL") != adult_only:
-            fail("%s: adult only in the menu %s, no child map in the table %s" % (label, adult_only, child == "NULL"))
+    entries = [(re.search(r'"([^"]+)"', e).group(1), child) for e, (child, _) in zip(route.destinations(travel), route.bancs(travel))]
+    if [label for label, _ in entries] != [name for name, _ in a["teleports"]]:
+        fail("the teleport names and game/crates/game-core's travel.rs DESTINATIONS differ:\n%s\n%s" % (
+            [label for label, _ in entries], [name for name, _ in a["teleports"]]))
+    for (label, child), (_, adult_only) in zip(entries, a["teleports"]):
+        if (child is None) != adult_only:
+            fail("%s: adult only in the menu %s, no child map in the table %s" % (label, adult_only, child is None))
     if len(a["bancs"]) != len(a["teleports"]) or any((child is None) != only for (child, _), (_, only) in zip(a["bancs"], a["teleports"])):
         fail("the destinations' maps and the teleport list differ")
     if not 0 < a["dungeons"] < len(a["teleports"]):
-        fail("the teleport list's Dungeons section not found (vk_menu.cpp teleport_sections)")
-    main_time = re.search(r"action >= (\d+) && action < (\d+)\) \{\s*oot_set_time\(c, action - (\d+)\)", tools_c)
-    if not main_time or int(main_time.group(1)) != route.TIME_ACTION or int(main_time.group(2)) < route.TIME_ACTION + 23:
-        fail("game/oot_tools.c's clock action is not TIME_ACTION + hour")
+        fail("the teleport list's Dungeons section not found (game/mods/cheats/debug.json teleportSections)")
+    hour = re.search(r"pub const HOUR_ACTION: i32 = (\d+);", debug)
+    if not hour or int(hour.group(1)) != route.TIME_ACTION or "(HOUR_ACTION..HOUR_ACTION + 24).contains(&code)" not in debug or \
+            "Some(Action::SetHour((code - HOUR_ACTION) as u32))" not in debug:
+        fail("game/crates/game-core's debug.rs clock action is not TIME_ACTION + hour")
     # the inventory: the item list's order is the action's index; kinds 0 (unlock) and 1 (a quantity)
     names = list(a["items"])
     for must in ("Item_Bomb", "Item_Hookshot", "Item_Longshot", "Item_Arrow_Fire", "Item_DinFire", "Weapon_Range_Bow",
@@ -128,7 +135,7 @@ def source(tour, a):
             a["items"]["Item_Hookshot"][1] != 0 or a["items"]["Item_Hookshot"][0] + 1 != a["items"]["Item_Longshot"][0]:
         fail("the inventory's indices or kinds are read wrong: %s" % list(a["items"].items())[:16])
     unlock = route.items_unlock(a)
-    count = len(re.findall(r'OOT_ITEM\("', text("game/oot_cheat_items.h")))
+    count = len(a["items"])
     by_index = {i: name for name, (i, _) in a["items"].items()}
     for n in unlock:
         item, op = divmod(n - a["item"], 256)
@@ -138,27 +145,37 @@ def source(tour, a):
         fail("the quest items (the story's flags) are given")
     # the switches the tour sets are ones the game reads, and the options its menu writes
     env_src = "".join(text(p) for p in ("host/nn_vi.c", "host/nn_hid.c", "host/pad_sdl.c", "host/nn_audio.c", "host/hos_main.c",
-                                        "game/oot_tools.c", "host/nn_applet.c", "game/discord_rpc.c", "host/display.c")) + menu + \
-        "".join(p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "gpu" / "vk").glob("*.cpp"))
-    for name in list(tour.BASE_ENV) + ["HOS_SKIP_OPENING", "HOS_CONTROL", "HOS_INPUT_LIVE", "HOS_WINDOW_SIZE", "HOS_WINDOW_NOACTIVATE",
+                                        "host/nn_applet.c", "host/display.c")) + menu + \
+        "".join(p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "gpu" / "vk").glob("*.cpp")) + \
+        "".join(p.read_text(encoding="utf-8", errors="replace") for top in ("game/crates", "game/mods")
+                for p in sorted((ROOT / top).rglob("*.rs")))   # (the game side's switches)
+    for name in list(tour.BASE_ENV) + ["LONGSHOT_SET", "HOS_CONTROL", "HOS_INPUT_LIVE", "HOS_WINDOW_SIZE", "HOS_WINDOW_NOACTIVATE",
                                        "RX_VK_SHOTS"]:
         if '"%s"' % name not in env_src and name not in ("HOS_CONTROL",):
             fail("%s: no switch of that name in the game's source" % name)
     keys = {"output_res", "vsync", "resolution", "frame_rate_cap", "upscaling", "dlss", "handheld_profile", "ultrawide"}
     for row in re.findall(r'\{TAB_[A-Z]+, "([^"]+)", &opts\.', menu):
         keys.add(row.lower().replace(" ", "_"))
-    # (and the game's rows, game/menu/rows.c, saved under their keys)
-    keys.update(re.findall(r'\.key = "([^"]+)"', text("game/menu/rows.c")))
+    # (and the game's settings, saved under their keys: the system mods' (game/mods/*/src: a key is a `&str` constant), and
+    # game/menu/rows.c's rows while it is there)
+    if (ROOT / "game" / "menu" / "rows.c").exists():
+        keys.update(re.findall(r'\.key = "([^"]+)"', text("game/menu/rows.c")))
+    for p in sorted((ROOT / "game" / "mods").glob("*/src/*.rs")):
+        keys.update(re.findall(r'&str = "([a-z0-9_\-]+)";', p.read_text(encoding="utf-8")))
+    for p in mod_manifest.folders(ROOT / "game" / "mods"):   # (a system mod's settings: their ids)
+        keys.update(s["id"] for s in mod_manifest.read(p).get("settings", []) if "id" in s)
     for key in tour.BASE_INI:
         if key not in keys:
             fail("%s: no Insert menu row writes it to longshot_options.ini" % key)
-    if tour.BASE_INI["frame_rate_cap"] != "6" or "Uncapped" not in re.search(r"tx_fps_cap\(int v\) \{(.*?)\}", menu, re.S).group(1).split(",")[6]:
+    # (#2434 f: the row is system/graphics' declaration: its saved value is its choice's place plus its "first")
+    cap = next(s for s in mod_manifest.read(ROOT / "game" / "mods" / "graphics")["settings"] if s["id"] == "frame_rate_cap")
+    if tour.BASE_INI["frame_rate_cap"] != "6" or cap["options"][6 - cap.get("first", 0)] != "Uncapped":
         fail("frame_rate_cap=6 is not Uncapped")
     # the lists the tour moves aside and reads: the notes and play's lists in the game folder's cache/ (the tour starts the game
     # itself: no LONGSHOT_SHADER_CACHE, which only longshot-builder's play sets), the shipped one beside the game (and a build
     # from before's loose ones, which the game's start moves into cache/)
-    draw, paths, layout = text("gpu/vk/vk_draw.cpp"), text("gpu/vk/vk_paths.h"), text("game/game_layout.c")
-    if 'return strstr(name, "_shipped") ? game_folder_path() + name : cache_path(name);' not in draw or \
+    draw, paths, layout = text("gpu/vk/vk_draw.cpp"), text("gpu/vk/vk_paths.h"), text("game/crates/longshot-game/src/layout.rs")
+    if 'return strstr(name, "_shipped") ? data_file(name) : cache_path(name);' not in draw or \
             'std::string pipe_notes_path() { return cache_path("longshot_pipelines.bin"); }' not in draw or \
             'return shared.empty() ? game_sub_path("cache", name) : shared + name;' not in paths:
         fail("the pipeline notes and lists are no longer in the game folder's cache/ (vk_draw.cpp, vk_paths.h)")
@@ -167,7 +184,7 @@ def source(tour, a):
     if "for (const uint64_t key : computes_read())" not in draw:
         fail("the state list no longer takes the earlier play's compute programs in (vk_draw.cpp): longshot_computes.bin need not go aside")
     for name in ("longshot_pipelines.bin", "longshot_pipeline_states.bin", "longshot_pipeline_states_v1.bin", "longshot_computes.bin"):
-        if '"%s"' % name not in layout.split("to_cache[] = {", 1)[1].split("};", 1)[0] or "cache/" + name not in tour.STATE_FILES \
+        if '"%s"' % name not in layout.split("const TO_CACHE: &[&str] = &[", 1)[1].split("];", 1)[0] or "cache/" + name not in tour.STATE_FILES \
                 or name not in tour.STATE_FILES:
             fail("%s: not put aside in cache/ and beside the game, or the game no longer moves it into cache/" % name)
     if "longshot_pipeline_states_shipped.bin" not in tour.STATE_FILES or len({tour.aside_name(n) for n in tour.STATE_FILES}) != \
@@ -359,21 +376,25 @@ def cli(tour, a):
     # the switches: fast and headless by default; a window, the Game Over's hearts, the opening, --env over them
     env = tour.run_env(p.parse_args(["run", "--game", "g", "--out", "o"]))
     for k, v in (("HOS_HEADLESS", "1"), ("HOS_FPS_MAX", "1000"), ("HOS_FPS_STEP", "0"), ("HOS_NO_PACING", "1"),
-                 ("HOS_OUTPUT_RES", "640x360"), ("RX_VK_FRAMEGEN", "0"), ("HOS_SKIP_OPENING", "0"), ("HOS_OOT_PROTECT_HEARTS", "1")):
+                 ("RX_VK_FRAMEGEN", "0"),
+                 ("LONGSHOT_SET", "system/gameplay:game_speed=0,system/graphics:output_res=640x360,system/cheats:debug_tools=1,"
+                                  "system/cheats:heart_protection=1,system/skip-title:skip_opening=0")):
         if env.get(k) != v:
             fail("the run's %s is %s, not %s" % (k, env.get(k), v))
     env = tour.run_env(p.parse_args(["run", "--game", "g", "--out", "o", "--window", "960x540", "--part", "gameover",
                                      "--skip-opening", "--env", "HOS_AUDIO=-", "--env", "RX_VK_FORCE_MESH_FALLBACK=1"]))
-    if "HOS_HEADLESS" in env or env.get("HOS_WINDOW_SIZE") != "960x540" or env["HOS_OOT_PROTECT_HEARTS"] != "0" or \
-            env["HOS_SKIP_OPENING"] != "1" or "HOS_AUDIO" in env or env.get("RX_VK_FORCE_MESH_FALLBACK") != "1":
+    if "HOS_HEADLESS" in env or env.get("HOS_WINDOW_SIZE") != "960x540" or \
+            "system/cheats:heart_protection=0" not in env["LONGSHOT_SET"] or \
+            "system/skip-title:skip_opening=1" not in env["LONGSHOT_SET"] or "HOS_AUDIO" in env or env.get("RX_VK_FORCE_MESH_FALLBACK") != "1":
         fail("the run's switches: %s" % env)
     for part in route.PARTS:   # (the speed settings in every part's game, the opening's too)
         env = tour.run_env(p.parse_args(["run", "--game", "g", "--out", "o", "--part", part] + (["--skip-opening"] if part != "opening"
                                                                                              else [])))
-        for k, v in (("HOS_HEADLESS", "1"), ("HOS_OUTPUT_RES", "640x360"), ("HOS_NO_PACING", "1"), ("HOS_FPS_MAX", "1000"),
-                     ("HOS_FPS_STEP", "0")):
+        for k, v in (("HOS_HEADLESS", "1"), ("HOS_NO_PACING", "1"), ("HOS_FPS_MAX", "1000"), ("HOS_FPS_STEP", "0")):
             if env.get(k) != v:
                 fail("the %s part's %s is %s, not %s" % (part, k, env.get(k), v))
+        if "system/graphics:output_res=640x360" not in env["LONGSHOT_SET"]:
+            fail("the %s part's output is not 640x360: %s" % (part, env["LONGSHOT_SET"]))
     for k, v in (("output_res", "640x360"), ("frame_pacing", "0"), ("frame_rate_cap", "6"), ("vsync", "0")):
         if tour.BASE_INI.get(k) != v:
             fail("the runs' options: %s=%s, not %s" % (k, tour.BASE_INI.get(k), v))
@@ -764,11 +785,13 @@ def folder_kept(tour):
         tour.restore_ini(ini, tour.set_ini(ini, [("dlss", "0")]))
         if open(ini).read() != "dlss=1\n":
             fail("the options file is not put back")
-        # the executable: bin/'s in a builder's folder, whose top-level longshot starts the launcher
-        open(os.path.join(game, "longshot"), "w").close()
+        # the executable: the game folder's own, where the builder puts it, never an older builder's bin/
+        name = "longshot-game.exe" if os.name == "nt" else "longshot-game"
+        open(os.path.join(game, name), "w").close()
         os.makedirs(os.path.join(game, "bin"))
-        if bridge.game_exe(game) != os.path.join(game, "bin", "longshot.exe" if os.name == "nt" else "longshot"):
-            fail("game_exe starts the builder's launcher, not bin/'s game: %s" % bridge.game_exe(game))
+        open(os.path.join(game, "bin", name), "w").close()
+        if bridge.game_exe(game) != os.path.join(game, name):
+            fail("game_exe starts an older builder's bin/ game, not the folder's own: %s" % bridge.game_exe(game))
     for bad in ("0-3,", "x", "5-2"):
         try:
             tour.cpu_list(bad)
@@ -789,7 +812,7 @@ def folder_kept(tour):
     env = drive.run_environ({"PATH": "/bin", "RX_VK_NO_STATE_LIST": "1", "HOS_FPS_MAX": "30", "HOME": "/h"}, {"HOS_FPS_MAX": "1000"})
     if env != {"PATH": "/bin", "HOME": "/h", "HOS_FPS_MAX": "1000"}:
         fail("run_environ: %s" % env)
-    if '"HOS_ENV_FILE": no_env' not in src or '[exe, "--user", user]' not in src or '"LONGSHOT_PROFILE": profile' not in src:
+    if '"HOS_ENV_FILE": no_env' not in src or 'game_command(game, exe, ["--user", user], full)' not in src or '"LONGSHOT_PROFILE": profile' not in src:
         fail("the game reads the folder's longshot_env.txt, or its saves are not the run's own (its profile)")
     # tour.md: no path of the run's, the options as the runs had them
     if tour.published_settings({"RX_VK_SHOTS": "/home/u/run/shots", "RX_VK_PGO_FILE": "/r/vk.profraw", "RX_VK_SHOT_W": "320",
@@ -863,7 +886,7 @@ def memory_guard(tour, a):
         fail("a scope though scope_gb is 0")
     ok = type("R", (), {"returncode": 0})
     bad = type("R", (), {"returncode": 1})
-    if tour.shutil.which("systemd-run") and not os.environ.get("OOT_NO_SCOPE"):
+    if tour.shutil.which("systemd-run") and not os.environ.get("GAME_NO_SCOPE"):
         pre = memory.scope_prefix(mem, run=lambda *x, **k: ok)
         if pre[:3] != ["systemd-run", "--user", "--scope"] or "MemoryMax=%dG" % mem["scope_gb"] not in pre or pre[-1] != "--":
             fail("the scope: %s" % pre)
@@ -1140,7 +1163,7 @@ def game_copy(tour):
     try:
         with tempfile.TemporaryDirectory() as d:
             game = os.path.join(d, "game")
-            for rel, data in (("romfs/Pack/a.pack", b"A" * 4096), ("romfs/b.bin", b"B"), ("bin/longshot", b"\x7fELF"),
+            for rel, data in (("romfs/Pack/a.pack", b"A" * 4096), ("romfs/b.bin", b"B"), ("longshot-game", b"\x7fELF"),
                               ("cache/longshot_programs.bin", b"P"), ("longshot_options.ini", b"dlss=2\n"), ("image.bin", b"I")):
                 os.makedirs(os.path.dirname(os.path.join(game, rel)), exist_ok=True)
                 with open(os.path.join(game, rel), "wb") as f:
@@ -1152,7 +1175,7 @@ def game_copy(tour):
             for rel in ("romfs/Pack/a.pack", "romfs/b.bin"):
                 if os.stat(os.path.join(game, rel)).st_ino != os.stat(os.path.join(copy, rel)).st_ino:
                     fail("%s is not hard-linked in the copy" % rel)
-            for rel in ("bin/longshot", "cache/longshot_programs.bin", "longshot_options.ini", "image.bin"):
+            for rel in ("longshot-game", "cache/longshot_programs.bin", "longshot_options.ini", "image.bin"):
                 p = os.path.join(copy, rel)
                 if os.path.islink(p) or os.stat(p).st_ino == os.stat(os.path.join(game, rel)).st_ino:
                     fail("%s in the copy is not a file of its own" % rel)

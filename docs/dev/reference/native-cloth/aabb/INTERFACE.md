@@ -51,7 +51,7 @@ of SPEC.md 4. It writes nothing else: no memory, nothing past `*r`. Return value
 omitted.
 
 **It never declines.** Every call that reaches the kernel is done, whatever the values (NaNs, infinities, subnormals,
-huge or tiny numbers, garbage in lane 3, odd start values and inverse masses). The hook (Longshot's `game/oot_cloth.c`,
+huge or tiny numbers, garbage in lane 3, odd start values and inverse masses). The hook (Longshot's `game/crates/cloth/src`,
 and the check's own shim) handles the rest before calling it:
 - a count below 1 (the empty pass: the boxes at their start, no flag) is answered by the hook itself;
 - the float mode other than round to nearest with no special mode but flush-to-zero, or the inexact flag IXC not yet

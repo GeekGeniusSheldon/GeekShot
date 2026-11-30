@@ -25,13 +25,25 @@ def main():
     names = re.findall(r"\bHOS_OPT_\w+\b", "\n".join(declarations))
     assert names, "No option declarations found"
     assert len(names) == len(set(names)), "Repeated option declaration"
-    replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    option = replay.split("t.option =", 1)[1].split("};", 1)[0]
-    numeric = re.findall(r"\bid\s*==\s*(\d+)\b", option)
+    # (the legacy numbers: the renderer answers none since #2434 f, the host reads each from the game's snapshot by its
+    # field and still names it by its old number, HOS_SETTING(field, number, otherwise), which input recordings keep)
+    host = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted((ROOT / "host").rglob("*.c")))
+    numeric = sorted(set(re.findall(r"\bHOS_SETTING\(\s*\w+\s*,\s*(\d+)\s*,", host)), key=int)
+    assert numeric, "no HOS_SETTING with a number in host/"
+    # (a number the host names by a HOS_OPT_ name too is that name's: its value worked out as the compiler does)
+    named = set()
+    for enum in declarations:
+        at = -1
+        for item in [x.strip() for x in enum[enum.index("{") + 1:enum.rindex("}")].split(",") if x.strip()]:
+            _, _, given = item.partition("=")
+            at = int(given) if given.strip() else at + 1
+            named.add(at)
+    numeric = [n for n in numeric if int(n) not in named]
     cases = names + numeric
-    # Skip-title already owns 44; Walk and Item wheel are on concurrent branches.
+    # Skip-title already owns 44; Walk's 49 and 50 and Sprint's 97 are the sprint-walk system mod's legacy ids (input
+    # recordings name them); Item wheel is on a concurrent branch.
     for name, value in (("HOS_OPT_SKIP_TITLE", 44), ("HOS_OPT_WALK_MODE", 49), ("HOS_OPT_WALK_SPEED", 50),
-                        ("HOS_OPT_ITEM_WHEEL", 60)):
+                        ("HOS_OPT_SPRINT", 97), ("HOS_OPT_ITEM_WHEEL", 60)):
         if name not in names:
             cases.append(str(value))
     source = "\n".join(declarations) + "\nint option_id(int id) { switch (id) {\n"

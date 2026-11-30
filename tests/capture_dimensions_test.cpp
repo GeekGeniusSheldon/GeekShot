@@ -24,6 +24,8 @@ static unsigned calls=0, capture_entries=0, presented=0, errors=0;
 static uintptr_t serial=0;
 static uint64_t expected_bytes=0;
 void logf(const char*, ...) { errors++; }
+// (vk_ui.cpp's: headless, the UI is told the shots' size; nothing to lay out here)
+void ui_shot_size(uint32_t, uint32_t) {}
 void require(bool ok,const char* why) { if(!ok) { std::fprintf(stderr,"FAIL: %s\n",why); std::exit(1); } }
 bool create_image(const VkImageCreateInfo& ci,VkImage& image,VmaAllocation& allocation) {
     calls++;

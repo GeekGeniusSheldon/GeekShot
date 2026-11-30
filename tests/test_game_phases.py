@@ -1,10 +1,8 @@
-"""The frame phases (game/phases.c) and where they are run, without a game.
+"""The frame phases (game/crates/game-sites' phase.rs, exported as game/phases.h's game_phase_run) and where they are
+run, without a game.
 
-tests/game_phases_test.c is built with game/phases.c alone and runs: the order callbacks run in (by order, ties by
-add order) and the frame they are given; removes and adds from inside a callback; a remove from another thread while
-the callback runs, which returns only after it did; an add during a run, which counts from the next run; a full table
-and a stale handle; and three threads adding and removing while a fourth runs the phase, with no callback run after its
-remove returned. Then, in the source:
+The phases' own behaviour is checked by the crate's tests (phase.rs: the order callbacks run in, by order then by when
+added, and none after its removal); they replaced tests/game_phases_test.c, which ran game/phases.c. Here, in the source:
 
 - with nothing added a run is one relaxed atomic load and a return, before anything else (the parity gates' rule: an
   empty registry is a provable no-op);
@@ -12,17 +10,11 @@ remove returned. Then, in the source:
 
 (That the game compiles game/ is build-compile's own test, src/host_sources_tests.rs.)
 
-python -I -B tests/test_game_phases.py [--cc gcc]
+python -I -B tests/test_game_phases.py
 """
 import argparse
-import os
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
-
-RUN_ALL_ARGS = ["--cc", "gcc"]
-RUN_ALL_ALONE = True   # (it measures time or CPU, or races threads: beside other checks on a loaded runner it failed or timed out)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
@@ -35,12 +27,13 @@ def check(cond, what):
 
 
 def source_checks():
-    phases = (ROOT / "game" / "phases.c").read_text(encoding="utf-8")
-    run = block(phases, "void game_phase_run(GamePhase phase, uint64_t frame) {")
+    phases = (ROOT / "game" / "crates" / "game-sites" / "src" / "phase.rs").read_text(encoding="utf-8")
+    run = phases[phases.index("pub fn run(phase: Phase, frame: u64) {"):]
     body = run[run.index("{") + 1:].lstrip()
-    first = body[:body.index(";") + 1]
-    check(first == "if ((unsigned)phase >= GAME_PHASE_COUNT || !__atomic_load_n(&live[phase], __ATOMIC_RELAXED)) return;",
-          "game/phases.c: game_phase_run does not begin with its one relaxed load and return (%r)" % first)
+    check(body.startswith("let p = phase as usize;\n    if PHASES_STATE.live[p].load(Ordering::Relaxed) == 0 {\n        return;\n    }"),
+          "game-sites' phase::run does not begin with its one relaxed load and return (%r)" % body[:120])
+    ffi = (ROOT / "game" / "crates" / "game-sites" / "src" / "ffi.rs").read_text(encoding="utf-8")
+    check("pub extern \"C\" fn game_phase_run(phase: c_int, frame: u64) {" in ffi, "game-sites does not export game_phase_run")
 
     vi = (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8")
     acquire = block(vi, "void hos_vi_native_acquire(int active) {")
@@ -58,21 +51,9 @@ def source_checks():
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--cc", default="gcc")
-    a = p.parse_args()
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     source_checks()
     print("PASS: the empty run is one relaxed load; the acquire phase runs first at the window acquire")
-    windows = os.name == "nt"
-    with tempfile.TemporaryDirectory(prefix="game-phases-") as tmp:
-        exe = Path(tmp, "game_phases_test.exe" if windows else "game_phases_test")
-        subprocess.run([a.cc, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE", "-I", str(ROOT / "host"), "-I", str(ROOT / "game"),
-                        "-I", str(ROOT), str(ROOT / "tests" / "game_phases_test.c"), str(ROOT / "game" / "phases.c"), "-o", str(exe)] +
-                       ([] if windows else ["-lpthread"]), check=True)
-        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
-    print(r.stdout.strip())
-    if r.returncode:
-        raise SystemExit("FAIL: tests/game_phases_test.c exited %d\n%s" % (r.returncode, r.stderr))
 
 
 if __name__ == "__main__":

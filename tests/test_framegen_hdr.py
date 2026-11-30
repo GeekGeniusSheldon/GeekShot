@@ -6,10 +6,9 @@ renderer actually allocates. SDR still uses RGBA8, including after an HDR frame
 of the same size. A device without HDR storage images presents the original HDR
 frame instead of running frame generation with an 8-bit copy.
 
-python -I -B tests/test_framegen_hdr.py [--cxx clang++] [--glslang glslangValidator] [--write]
+python -I -B tests/test_framegen_hdr.py [--cxx clang++] [--glslang glslangValidator]
 """
 import argparse
-import hashlib
 from pathlib import Path
 import re
 import shutil
@@ -103,18 +102,18 @@ long stored_code(int pq_code, VkFormat format) {
     return std::lround(pq_code * (format == pq ? 1023.0 : 255.0) / 1023.0);
 }
 int main() {
-    expect(framegen_record(0, 1, 3840, 2160, nullptr, false), "SDR can record");
+    expect(framegen_record(0, 1, 3840, 2160, nullptr, false, 0, 0), "SDR can record");
     expect(frame_formats_are(sdr), "SDR allocates RGBA8 history and output");
-    expect(framegen_record(0, 1, 3840, 2160, nullptr, true), "Native HDR can record");
+    expect(framegen_record(0, 1, 3840, 2160, nullptr, true, 0, 0), "Native HDR can record");
     expect(frame_formats_are(pq), "Native HDR allocates RGB10A2 history and output");
     for (const Img& image : {fg.frames[0], fg.sets[0].frame[0]}) {
         const auto format = images.at(image.image);
         expect(stored_code(400, format) != stored_code(401, format), "adjacent 10-bit PQ codes survive storage");
     }
     int before = allocations;
-    framegen_record(0, 1, 3840, 2160, nullptr, true);
+    framegen_record(0, 1, 3840, 2160, nullptr, true, 0, 0);
     expect(allocations == before, "a second HDR frame reuses its images");
-    framegen_record(0, 1, 3840, 2160, nullptr, false);
+    framegen_record(0, 1, 3840, 2160, nullptr, false, 0, 0);
     expect(frame_formats_are(sdr), "same-sized SDR after HDR returns to RGBA8");
     pq_supported = false;
     before = allocations;
@@ -122,7 +121,7 @@ int main() {
     fg.sets[0].busy = true;
     fg.jobs.push_back({});
     auto fallback = std::async(std::launch::async, [] {
-        return framegen_record(0, 1, 3840, 2160, nullptr, true);
+        return framegen_record(0, 1, 3840, 2160, nullptr, true, 0, 0);
     });
     using namespace std::chrono_literals;
     expect(fallback.wait_for(50ms) == std::future_status::timeout, "fallback waits for queued SDR set");
@@ -148,7 +147,7 @@ int main() {
 
 def check_allocations(cxx):
     framegen = (ROOT / "gpu/vk/vk_framegen.cpp").read_text(encoding="utf-8")
-    types = "\n".join(block(framegen, f"struct {name} {{") + ";" for name in ("Img", "OutSet", "Job", "Pipe"))
+    types = "\n".join(block(framegen, f"struct {name} {{") + ";" for name in ("Img", "OutSet", "Job", "Pipe", "FixedClock"))
     state = block(framegen, "struct State {") + " fg;"
     allocation = "\n".join(block(framegen, name) for name in
                            ("void drop_size()", "void drain_framegen_sets()", "bool ensure_size("))
@@ -176,32 +175,24 @@ def storage_formats(shader):
     return formats
 
 
-def check_shaders(glslang, write):
+def check_shaders(glslang):
+    """Each variant compiled here (scripts/shaders.py builtin makes the headers at every build: nothing compiled is checked
+    in), its storage images in the format it is for"""
+    if not glslang:
+        print("PASS (no glslangValidator: the shaders' storage formats not checked)")
+        return
     with tempfile.TemporaryDirectory(prefix="framegen-spv-") as temp:
         out = Path(temp) / "shader.h"
-        for name, target in (("fg_copy", "vulkan1.3"), ("fg_synth", "vulkan1.2")):
-            source = SHADERS / f"{name}.comp"
-            digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-            for hdr, image_format in ((False, 4), (True, 11)):  # SPIR-V Rgba8 and Rgb10A2
-                stem = name + ("_pq" if hdr else "") + "_comp_spv"
-                header = SHADERS / f"{stem}.h"
-                defines = ["-DFG_NATIVE_PQ"] if hdr else []
-                options = ["-V", "--target-env", target, *defines, "--vn", stem.upper()]
-                notice = (f"// {source.name} sha256 {digest} "
-                          f"(tests/test_framegen_hdr.py --write: glslangValidator {' '.join(options)})\n").encode()
-                if glslang:
-                    subprocess.run([glslang, *options, "-o", str(out), str(source)], check=True, capture_output=True)
-                    compiled = out.read_bytes().replace(b"\r\n", b"\n")
-                    if write:
-                        header.write_bytes(notice + compiled)
-                first, _, body = header.read_bytes().replace(b"\r\n", b"\n").partition(b"\n")
-                if first + b"\n" != notice or storage_formats(body) != {image_format}:
-                    raise SystemExit(f"{header.name}: wrong source hash or storage format")
-                if glslang and body.partition(b"\n")[2] != compiled.partition(b"\n")[2]:
-                    raise SystemExit(f"{header.name}: embedded shader differs from glslang output")
-        hud = (SHADERS / "fg_hud_pq_comp_spv.h").read_bytes()
-        if storage_formats(hud) != {11}:
-            raise SystemExit("fg_hud_pq_comp_spv.h: HDR HUD storage must use Rgb10A2")
+        cases = [(name, target, hdr, fmt) for name, target in (("fg_copy", "vulkan1.3"), ("fg_synth", "vulkan1.2"))
+                 for hdr, fmt in ((False, 4), (True, 11))]   # SPIR-V Rgba8 and Rgb10A2
+        cases.append(("fg_hud", "vulkan1.3", True, 11))   # (the HDR HUD's storage in Rgb10A2)
+        for name, target, hdr, image_format in cases:
+            stem = name + ("_pq" if hdr else "") + "_comp_spv"
+            defines = ["-DFG_NATIVE_PQ"] if hdr else []
+            subprocess.run([glslang, "-V", "--target-env", target, *defines, "--vn", stem.upper(), "-o", str(out),
+                            str(SHADERS / f"{name}.comp")], check=True, capture_output=True)
+            if storage_formats(out.read_bytes()) != {image_format}:
+                raise SystemExit(f"{name}.comp{' ' + defines[0] if defines else ''}: wrong storage format")
     print("PASS: SDR and Native HDR shaders use their matching storage formats")
 
 
@@ -209,14 +200,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="clang++")
     parser.add_argument("--glslang", default="glslangValidator")
-    parser.add_argument("--write", action="store_true", help="regenerate copy and synthesis SPIR-V headers")
     args = parser.parse_args()
-    glslang = shutil.which(args.glslang)
-    if args.write and not glslang:
-        raise SystemExit("--write needs glslangValidator")
-    if not args.write and check_allocations(args.cxx):
+    if check_allocations(args.cxx):
         return 1
-    check_shaders(glslang, args.write)
+    check_shaders(shutil.which(args.glslang))
     return 0
 
 

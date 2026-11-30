@@ -1,7 +1,7 @@
 /* (longshot) The scene's light in RGBA16F with the PsychoV35 tone mapper (nvn_native.c made_desc: nvnTextureBuilderGetStorageSize,
    ...Alignment and nvnTextureInitialize; tests/test_scene_format_rgba16f.py)
 
-   OoT draws its scene (the sky, the world, the clouds, the sun and the fog over it), and the copies and the bloom made of it,
+   The game draws its scene (the sky, the world, the clouds, the sun and the fog over it), and the copies and the bloom made of it,
    into R11G11B10F render targets: 6 bits of mantissa for red and green, 5 for blue, steps of 1.6 % and 3.1 % of the light. The
    sky's gradients and the sun's halo came out in bands in every output: a frame dump of Hyrule Field had 28 levels of blue over
    the top half of a 1440p sky, in bands of 24 rows, before the tone map. PsychoV35 (HDR Native, the HDR tone mapper row:

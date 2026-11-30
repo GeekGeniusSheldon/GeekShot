@@ -1,51 +1,31 @@
-"""The Insert menu's upscale label stays inside its three names, and RX_VK_UPSCALE stays inside the row.
+"""The Insert menu's upscale label stays inside its three names, and a run's value stays inside the row.
 
-python -I -B tests/test_upscale_label.py [--cxx g++]
+#2434 f: the row is system/graphics' declaration (Off, Catmull-Rom, Lanczos: the menu shows a value past them as no
+choice of its own), the renderer's display module takes it held to 0..2, and a run's value (LONGSHOT_SET, which replaced
+RX_VK_UPSCALE) is held to the row's range as the settings file's is: settings_now::tests::
+the_runs_values_reach_the_snapshot_and_are_never_saved runs system/graphics:upscaling=9 to 2.
+
+    python -I -B tests/test_upscale_label.py
 """
-import argparse
-import subprocess
-import tempfile
-from pathlib import Path
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from area_settings import setting  # noqa: E402
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--cxx", default="g++")
-    a = p.parse_args()
-    source = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-    fn = block(source, "const char* tx_upscale(int v) {")
-    if "return t[0]" not in fn:
-        raise SystemExit("tx_upscale reads t[v] for every v")
-    env = source[source.index('getenv("RX_VK_UPSCALE")'):source.index('getenv("HOS_REALTIME_STEP")')]
-    for need in ("std::min", "std::max", "r.lo", "r.hi"):
-        if need not in env:
-            raise SystemExit("RX_VK_UPSCALE is stored without the row's %s" % need)
-    fixture = r'''#include <cstdio>
-#include <cstring>
-#include <cstdlib>
-#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
-''' + fn + r'''
-int main() {
-    CHECK(std::strcmp(tx_upscale(0), "Off") == 0);
-    CHECK(std::strcmp(tx_upscale(1), "Catmull-Rom") == 0);
-    CHECK(std::strcmp(tx_upscale(2), "Lanczos") == 0);
-    CHECK(std::strcmp(tx_upscale(-1), "Off") == 0);
-    CHECK(std::strcmp(tx_upscale(3), "Off") == 0);
-    CHECK(std::strcmp(tx_upscale(99), "Off") == 0);
-    std::printf("PASS: upscale labels for 0..2 and for a setting past the row\n");
-}
-'''
-    with tempfile.TemporaryDirectory(prefix="upscale-label-") as tmp:
-        cpp = Path(tmp) / "fixture.cpp"
-        exe = Path(tmp) / "fixture"
-        cpp.write_text(fixture, encoding="utf-8")
-        subprocess.run([a.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
+    row = setting("upscaling")
+    if not row or row.get("options") != ["Off", "Catmull-Rom", "Lanczos"]:
+        raise SystemExit("FAIL: the upscale row is not Off, Catmull-Rom and Lanczos")
+    display = (ROOT / "gpu/vk/menu/display.cpp").read_text(encoding="utf-8")
+    if "take_setting(opts.upscale, now.upscaling, 0, 2);" not in display:
+        raise SystemExit("FAIL: the renderer does not hold the upscale row to its three values")
+    now = (ROOT / "game/crates/longshot-game/src/settings_now.rs").read_text(encoding="utf-8")
+    if "system/graphics:upscaling=9" not in now:
+        raise SystemExit("FAIL: a run's upscaling (LONGSHOT_SET) is not held to the row's range")
+    print("PASS: the upscale row's three names; a run's value held to them")
 
 
 if __name__ == "__main__":

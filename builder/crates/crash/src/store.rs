@@ -20,7 +20,7 @@ pub struct Paths {
     pub reports: PathBuf,
     /// The run's log (`logs/longshot_log.txt`), None when it logged to no file.
     pub log: Option<PathBuf>,
-    /// The run's `longshot_options.ini`, None for the game folder's.
+    /// The run's settings file (a profile's `settings/settings.toml`), None for the game folder's.
     pub options: Option<PathBuf>,
     /// `longshot_crash.ini` (`send=1`: reports sent with no window), written by the launcher.
     pub crash_ini: PathBuf,
@@ -83,9 +83,9 @@ impl Paths {
     pub fn options_file(&self) -> PathBuf {
         self.options.clone().unwrap_or_else(|| {
             if build_core::game_layout::organized(&self.game) {
-                self.game.join("config/settings.ini")
+                self.game.join("config/settings.toml")
             } else {
-                self.game.join("longshot_options.ini")
+                self.game.join("settings.toml")
             }
         })
     }
@@ -101,6 +101,24 @@ impl Paths {
 }
 
 /// A file's first `max` bytes as text (lossy), None when it cannot be read.
+/// A settings file's text as `key=value` lines: `settings.toml`'s `key = value` (a text's quotes taken off; the tables'
+/// headers and the comments left out), an older `longshot_options.ini`'s as they are.
+#[must_use]
+pub(crate) fn settings_lines(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.split('\n') {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim().trim_matches('"'), v.trim());
+        let v = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v);
+        out.push_str(&format!("{k}={v}\n"));
+    }
+    out
+}
+
 pub(crate) fn read_text(path: &Path, max: u64) -> Option<String> {
     let mut b = Vec::new();
     fs::File::open(path).ok()?.take(max).read_to_end(&mut b).ok()?;
@@ -326,7 +344,22 @@ pub fn recover(paths: &Paths, pid: u32, oom: bool, who: &Who) -> Option<String> 
     let name = publish(&paths.pending(), &staging, if complete { "crash" } else { "unclean" }, now, s.pid)?;
     drop(f);
     let _ = fs::remove_file(&path);
+    name_dump(paths, pid, &name);
     Some(name)
+}
+
+/// The minidump the builder took of the game's process `pid` while it crashed (`local-only/<pid>.dmp` and its
+/// `.outcome.txt`, build_core::sandbox_windows), named after its record now published (`<record stem>.dmp`), as the
+/// game named its own. Local only: never sent.
+pub fn name_dump(paths: &Paths, pid: u32, record: &str) {
+    let dir = paths.reports.join("local-only");
+    let stem = record.strip_suffix(".txt").unwrap_or(record);
+    for ending in [".dmp", ".outcome.txt"] {
+        let from = dir.join(format!("{pid}{ending}"));
+        if from.exists() {
+            let _ = fs::rename(&from, dir.join(format!("{stem}{ending}")));
+        }
+    }
 }
 
 /// The newest record in pending of the game's process `pid` started at or after `since` (seconds since 1970), a crash

@@ -1,5 +1,5 @@
 // Game-free regression for the Ampere -> Maxwell lowering's register renaming (lower_to_maxwell.h): a renamed high GPR's
-// marker must not be a number another field of the same instruction names. OoT's Castle Town flower colour pass had
+// marker must not be a number another field of the same instruction names. The game's Castle Town flower colour pass had
 // FMUL R252, R216, c[..] (native 864 of mesh code e3fc8fcf540f7a48): R252 took R216 as its marker, the prefix mapped
 // R216 to both 252 and 216, the product went to R216 and R252 stayed undefined: the flowers' vertices broke and they
 // glowed with the sky colour left behind.

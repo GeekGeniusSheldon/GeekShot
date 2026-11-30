@@ -234,6 +234,19 @@ impl Image {
         self.mem.get(off..off.checked_add(len)?)
     }
 
+    /// The byte at `addr` set to `byte` (another state of the mods' switches, for a walk of it: the lift's); false past
+    /// the image.
+    pub fn set_byte(&mut self, addr: u64, byte: u8) -> bool {
+        let Some(off) = addr.checked_sub(self.base).and_then(|o| usize::try_from(o).ok()) else { return false };
+        match self.mem.get_mut(off) {
+            Some(b) => {
+                *b = byte;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The 32-bit little-endian word at `addr`, or `None` past the image.
     pub fn word(&self, addr: u64) -> Option<u32> {
         self.read(addr, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))

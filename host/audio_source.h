@@ -1,4 +1,4 @@
-/* (longshot) Which of the game's sounds a voice plays: the classes the controller speaker's menu routes.
+/* (longshot) Which of the game's sounds a voice plays: the routes the controller speaker plays (audio.routeToPad).
 
    The game keeps its sounds in BARS archives, one per actor (romfs/Sound/Resource/<archive>.bars.zs): a table of
    {asset metadata (AMTA, with the asset's name), wave (BWAV)} pairs. A BWAV is a header (a checksum of its own at +8,
@@ -7,8 +7,9 @@
    samples, inside the archive it holds in memory: so the BWAV header lies a known distance before the wave buffer, and
    its checksum names the asset.
 
-   Nothing of the game is in this file or in the build: the checksums are read from the player's own archives at the
-   start (audio_source_add_bars), and classed here by the archive's and the asset's names.
+   Nothing of the game is in this file or in the build, and no sound's name: the checksums are read from the player's
+   own archives at the start (audio_source_add_bars), and each asset's route is asked of the routes the mods made, by
+   the archive's and the asset's names (game.h game_pad_route_of: a route is 1 to AUDIO_SOURCE_ROUTES, 0 none).
 
    Everything here is plain C over bytes it is handed, so the checks compile it without a game (tests/test_audio_source.py). */
 #ifndef LONGSHOT_AUDIO_SOURCE_H
@@ -18,80 +19,27 @@
 #include <string.h>
 
 enum {
-    AUDIO_SOURCE_NONE,         /* everything else: the game's output alone */
-    AUDIO_SOURCE_NAVI_VOICE,   /* Navi's calls ("Hey!", "Listen!", "Watch out!"): NV_<language>_Custom_Navi */
-    AUDIO_SOURCE_NAVI_SOUND,   /* her flight and emotes: Npc_Navi's SE_Navi_* */
-    AUDIO_SOURCE_TARGET,       /* Z-targeting: SE_Navi_LockOn, LockOff, LockOnEnemy */
-    AUDIO_SOURCE_OCARINA,      /* the ocarina's notes and songs */
-    AUDIO_SOURCE_PICKUP,       /* rupees, hearts, keys, drops, Gold Skulltula tokens and magic jars */
-    AUDIO_SOURCE_ITEM,         /* items in use: bombs, the boomerang, the slingshot, the bow, the hookshot */
-    AUDIO_SOURCE_FAIRY,        /* fairies */
-    AUDIO_SOURCE_UI,           /* menus, cursors and message sounds */
-    AUDIO_SOURCE_AGONY,        /* the Stone of Agony */
-    AUDIO_SOURCE_LOW_HEALTH,   /* the alarm while the hearts run low: Player's SE_Sys_HeartAlert */
-    AUDIO_SOURCE_FISHING,      /* the rod's reel, the lures, and a fish biting or hooked */
-    AUDIO_SOURCE_BOTTLE,       /* a bottle in use: a bug, a fish, a Poe caught; a potion */
-    AUDIO_SOURCE_CLASSES
+    AUDIO_SOURCE_NONE,         /* no route: the game's output alone */
+    AUDIO_SOURCE_ROUTES = 64   /* routes 1 to this (game.h GAME_PAD_ROUTES) */
 };
 
-static inline int audio_source_starts(const char *s, const char *prefix) { return strncmp(s, prefix, strlen(prefix)) == 0; }
+/* An asset's route, by its archive's name (the file's, without ".bars.zs") and its own (which may carry bytes of its
+   metadata before it: it is found as the last name-like run in it). 0: none */
+typedef int (*AudioSourceRouteOf)(const char *archive, const char *asset);
 
-/* The class of an asset, by its archive's name (the file's, without ".bars.zs") and its own. An asset's name may carry
-   bytes of its metadata before it (it is found as the last name-like run in it), so it is matched by what it contains. */
-static inline int audio_source_class(const char *archive, const char *asset) {
-    if (audio_source_starts(archive, "NV_") && strstr(archive, "_Custom_Navi")) return AUDIO_SOURCE_NAVI_VOICE;
-    if (!strcmp(archive, "Npc_Navi") || !strcmp(archive, "Dm_Npc_Navi")) {
-        if (strstr(asset, "SE_Navi_Lock")) return AUDIO_SOURCE_TARGET;
-        return strstr(asset, "SE_Navi_") ? AUDIO_SOURCE_NAVI_SOUND : AUDIO_SOURCE_NONE;   /* (not the cutscenes' beds) */
-    }
-    if (!strcmp(archive, "Ocarina")) return AUDIO_SOURCE_OCARINA;
-    if (!strcmp(archive, "Armor_Child_AgonyStone")) return AUDIO_SOURCE_AGONY;
-    if (!strcmp(archive, "Fairy") || !strcmp(archive, "RevivalFairy")) return AUDIO_SOURCE_FAIRY;
-    if (audio_source_starts(archive, "Obj_Rupee") || audio_source_starts(archive, "Obj_Heart") || !strcmp(archive, "DropItem") ||
-        !strcmp(archive, "Obj_Token_Gold") || audio_source_starts(archive, "Obj_MagicJar_"))
-        return AUDIO_SOURCE_PICKUP;
-    if (!strcmp(archive, "Player")) return strstr(asset, "SE_Sys_HeartAlert") ? AUDIO_SOURCE_LOW_HEALTH : AUDIO_SOURCE_NONE;
-    if (!strcmp(archive, "Weapon_FishingRod") || !strcmp(archive, "Weapon_Lure") || !strcmp(archive, "Weapon_SinkingLure"))
-        return AUDIO_SOURCE_FISHING;
-    if (audio_source_starts(archive, "Animal_Fish_"))   /* (a fish's bite and the hook taking it; not its splashes) */
-        return strstr(asset, "Bite") || strstr(asset, "Hooking") ? AUDIO_SOURCE_FISHING : AUDIO_SOURCE_NONE;
-    if (audio_source_starts(archive, "Weapon_Bottle_")) return AUDIO_SOURCE_BOTTLE;
-    if (audio_source_starts(archive, "Item_") || audio_source_starts(archive, "Weapon_Range_")) return AUDIO_SOURCE_ITEM;
-    if (audio_source_starts(archive, "UI_Static")) {
-        static const char *const pickup[] = {"SE_UI_PickUp_", "SE_Sys_HeartRecover", "SE_Sys_KeySmallGet", "SE_Sys_BossKeyGet",
-                                             "SE_Sys_PieceofHeart", "SE_Sys_PeaceOfHeart", "SE_Sys_HeartMax_Up", "SE_Sys_MagicRecover"};
-        for (size_t i = 0; i < sizeof pickup / sizeof *pickup; i++)
-            if (strstr(asset, pickup[i])) return AUDIO_SOURCE_PICKUP;
-        return strstr(asset, "SE_Sys_") || strstr(asset, "SE_UI_") ? AUDIO_SOURCE_UI : AUDIO_SOURCE_NONE;
-    }
-    return AUDIO_SOURCE_NONE;
-}
-
-/* Whether the archive is one audio_source_class reads at all: the start opens only these */
-static inline int audio_source_wants(const char *archive) {
-    return (audio_source_starts(archive, "NV_") && strstr(archive, "_Custom_Navi")) || !strcmp(archive, "Npc_Navi") ||
-           !strcmp(archive, "Dm_Npc_Navi") || !strcmp(archive, "Ocarina") || !strcmp(archive, "Armor_Child_AgonyStone") ||
-           !strcmp(archive, "Fairy") || !strcmp(archive, "RevivalFairy") || audio_source_starts(archive, "Obj_Rupee") ||
-           audio_source_starts(archive, "Obj_Heart") || !strcmp(archive, "DropItem") || audio_source_starts(archive, "Item_") ||
-           audio_source_starts(archive, "Weapon_Range_") || audio_source_starts(archive, "UI_Static") ||
-           !strcmp(archive, "Obj_Token_Gold") || audio_source_starts(archive, "Obj_MagicJar_") || !strcmp(archive, "Player") ||
-           !strcmp(archive, "Weapon_FishingRod") || !strcmp(archive, "Weapon_Lure") || !strcmp(archive, "Weapon_SinkingLure") ||
-           audio_source_starts(archive, "Animal_Fish_") || audio_source_starts(archive, "Weapon_Bottle_");
-}
-
-/* ---- the table: a BWAV's checksum -> its class (open addressing; the classed assets are a few hundred) */
+/* ---- the table: a BWAV's checksum -> its route (open addressing; the routed assets are a few hundred) */
 enum { AUDIO_SOURCE_SLOTS = 4096, AUDIO_SOURCE_MAX = AUDIO_SOURCE_SLOTS / 2 };
 typedef struct {
     uint32_t crc[AUDIO_SOURCE_SLOTS];
-    uint8_t cls[AUDIO_SOURCE_SLOTS];   /* (0: the slot is free) */
+    uint8_t cls[AUDIO_SOURCE_SLOTS];   /* (the route; 0: the slot is free) */
     int count, full;                   /* (full: assets left out because the table had no room) */
 } AudioSourceTable;
 
 static inline uint32_t audio_source_slot(uint32_t crc) { return (crc * 2654435761u) >> 20; }   /* (12 bits) */
 
-/* Two assets with one checksum (the same sound in two languages) keep the first's class: they are classed alike. */
+/* Two assets with one checksum (the same sound in two languages) keep the first's route: they are routed alike. */
 static inline void audio_source_put(AudioSourceTable *t, uint32_t crc, int cls) {
-    if (cls <= AUDIO_SOURCE_NONE || cls >= AUDIO_SOURCE_CLASSES) return;
+    if (cls <= AUDIO_SOURCE_NONE || cls > AUDIO_SOURCE_ROUTES) return;
     for (uint32_t at = audio_source_slot(crc), n = 0; n < AUDIO_SOURCE_SLOTS; n++, at = (at + 1) % AUDIO_SOURCE_SLOTS) {
         if (t->cls[at] && t->crc[at] == crc) return;
         if (t->cls[at]) continue;
@@ -171,11 +119,12 @@ static inline void audio_source_asset_name(const uint8_t *amta, size_t n, char *
     out[best_len] = 0;
 }
 
-/* One archive's assets into the table. bars: the archive as the game holds it (decompressed), n bytes; archive: its
-   name. The archive's own table is followed: a count at +0xc, that many name hashes, then that many {AMTA offset, BWAV
+/* One archive's assets into the table, each with its route (route_of). bars: the archive as the game holds it
+   (decompressed), n bytes; archive: its name. The archive's own table is followed: a count at +0xc, that many name hashes, then that many {AMTA offset, BWAV
    offset} pairs (an asset with no wave has offset 0xffffffff). The assets added, or -1 when the bytes are not such an
    archive (nothing is added then). */
-static inline int audio_source_add_bars(AudioSourceTable *t, const char *archive, const uint8_t *bars, size_t n) {
+static inline int audio_source_add_bars(AudioSourceTable *t, const char *archive, const uint8_t *bars, size_t n,
+                                        AudioSourceRouteOf route_of) {
     if (n < 0x10 || memcmp(bars, "BARS", 4) || audio_source_u16(bars + 8) != 0xfeff) return -1;
     const uint32_t count = audio_source_u32(bars + 0x0c);
     if (count > (n - 0x10) / 12) return -1;
@@ -198,8 +147,8 @@ static inline int audio_source_add_bars(AudioSourceTable *t, const char *archive
         }
         char name[128];
         audio_source_asset_name(bars + amta, size, name, sizeof name);
-        const int cls = audio_source_class(archive, name);
-        if (cls == AUDIO_SOURCE_NONE) continue;
+        const int cls = route_of(archive, name);
+        if (cls <= AUDIO_SOURCE_NONE || cls > AUDIO_SOURCE_ROUTES) continue;
         audio_source_put(t, audio_source_u32(bars + bwav + BWAV_CRC), cls);
         added++;
     }

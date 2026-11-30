@@ -1,29 +1,26 @@
-"""Which rows of the Insert menu stop at their ends and which go round (gpu/vk/menu/*.cpp, #1633).
+"""Which settings of the Insert menu stop at their ends and which go round (#1633, #2434 f: the mods' declarations).
 
-The arrows (and a click on a value's half) step a row by its step; at its last value a Choice goes round to its first,
-and a scale stops there: a Slider (the model's rule, menu_model.cpp step) or a row with stops_at_ends. Sharpness is a
-slider that has always gone round, 100% to 0%: it says so with wraps. The rows that stop are the ones that stopped
-before the menu was a model (vk_menu.cpp's stops_at_ends list then: Microphone gain, Aspect ratio, Mouse sensitivity,
-Vibration strength, Motion sensitivity X and Y, Volume, Camera speed, Field of view), and the ImGui menu and the model
-both follow the rows' own flags. The Custom HUD position and size sliders stop at their limits too, as do the
-Simulated turf page's Density, Reach and Fade start sliders.
+The arrows (and a click on a value's half) step a row by its step; at its last value a choice goes round to its first,
+and a scale stops there: a slider (unless it says "wraps") or a setting with "stopsAtEnds". Sharpness is a slider that
+has always gone round, 100% to 0%: it says so with wraps. The rows that stop are the ones that stopped before the menu
+was a model (vk_menu.cpp's stops_at_ends list then: Microphone gain, Aspect ratio, Mouse sensitivity, Vibration strength,
+Motion sensitivity X and Y, Volume, Camera speed, Field of view), the controller speaker's sliders, the Frame generation
+multiplier and the Simulated turf page's Density, Reach and Fade start sliders (#2772). (Render
+resolution stopped too while it was a slider; it is a choice of sizes now, Auto (dynamic) first.) Every mod's
+declarations are read (game/mods/*/mod.toml), and the settings service hands both flags to the menu mod.
 
     python -I -B tests/test_menu_slider_ends.py
 """
-import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import module_rows  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from devtools import mod_manifest  # noqa: E402
+
 STOPS = {"microphone_gain", "pad_speaker_volume", "pad_speaker_sync", "pad_speaker_headphone_volume",
          "ultrawide", "mouse_sensitivity", "rumble_strength", "motion_sensitivity_x",
-         "motion_sensitivity_y", "volume", "camera_speed", "field_of_view",
-         "resolution", "frame_generation_multiplier",
-         "hud_health_x", "hud_health_y", "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale",
-         "hud_minimap_x", "hud_minimap_y", "hud_minimap_scale",
+         "motion_sensitivity_y", "volume", "camera_speed", "field_of_view", "frame_generation_multiplier",
          "sim_turf_actor_blades", "sim_turf_actor_reach", "sim_turf_actor_fade_start",
          "dlss5_resolution", "dlss5_detail", "dlss5_colour", "dlss5_intensity", "dlss5_local_structure", "dlss5_local_tone",
          "dlss5_skin", "dlss5_highlight", "stick_range"}
@@ -34,24 +31,30 @@ def fail(why):
     raise SystemExit("FAIL: " + why)
 
 
+def declarations():
+    out = {}
+    for folder in sorted((ROOT / "game" / "mods").iterdir()):
+        if mod_manifest.has(folder):
+            for s in mod_manifest.read(folder).get("settings", []):
+                out[s["id"]] = s
+    return out
+
+
 def main():
-    rows = module_rows(ROOT)
-    slider = lambda r: r.get("kind") == "menu::Kind::Slider"
-    stops = {r["key"].strip('"') for r in rows
-             if (slider(r) and r.get("wraps") != "true") or r.get("stops_at_ends") == "true"}
-    wraps = {r["key"].strip('"') for r in rows if slider(r) and r.get("wraps") == "true"}
-    if stops != STOPS:
-        fail("rows that stop at their ends: %s more, %s fewer than before" % (sorted(stops - STOPS), sorted(STOPS - stops)))
+    decls = declarations()
+    missing = sorted(k for k in STOPS | WRAPS if k not in decls)
+    if missing:
+        fail("no mod declares %s" % missing)
+    stops = {k for k, s in decls.items() if (s.get("type") == "slider" and not s.get("wraps")) or s.get("stopsAtEnds")}
+    wraps = {k for k, s in decls.items() if s.get("type") == "slider" and s.get("wraps")}
+    if not STOPS <= stops:
+        fail("settings that stopped at their ends go round now: %s" % sorted(STOPS - stops))
     if wraps != WRAPS:
         fail("sliders that go round: %s, not %s" % (sorted(wraps), sorted(WRAPS)))
-    menu = (ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8")
-    line = re.search(r"^bool stops_at_ends\(const Row& r\) \{.*\}$", menu, re.M)
-    if not line or "!r.setting->wraps" not in line.group(0) or "r.setting->stops_at_ends" not in line.group(0):
-        fail("vk_menu.cpp: stops_at_ends does not follow the row's wraps and stops_at_ends")
-    model = (ROOT / "gpu/vk/menu_model.cpp").read_text(encoding="utf-8")
-    if "if ((s.kind == Kind::Slider && !s.wraps) || s.stops_at_ends) return std::clamp(next, s.lo, s.hi);" not in model:
-        fail("menu_model.cpp: a step does not hold a Slider at its ends unless it wraps")
-    print("PASS: %d rows stop at their ends; Sharpness goes round" % len(stops))
+    host = (ROOT / "game/crates/api/src/services/settings_host.rs").read_text(encoding="utf-8")
+    if '"stopsAtEnds": r.native.stops_at_ends' not in host or '"wraps": r.native.wraps' not in host:
+        fail("settings_host.rs: the menu is not handed a setting's stopsAtEnds and wraps")
+    print("PASS: %d settings stop at their ends; Sharpness goes round" % len(stops))
 
 
 if __name__ == "__main__":

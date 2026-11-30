@@ -25,7 +25,7 @@ each object the store already holds by its key, compiles the rest under the memo
 
 ## Used by / uses
 
-Used by `build-driver` (and `synthetic-game`'s test). Uses `build-core`, lzma-rs, miniz_oxide, serde, serde_json and
+Used by `build-driver` and `longshot-builder` (and `synthetic-game`'s test). Uses `build-core`, lzma-rs, miniz_oxide, serde, serde_json and
 sha1_smol.
 
 ## Rules it keeps

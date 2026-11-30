@@ -665,7 +665,7 @@ pub fn menu_language(out: &Path) -> Option<&'static str> {
 
 /// Before a build writes its language into a game folder whose game, from before game_language=, kept the player's choice
 /// of language in language.txt alone (`old`: [`menu_language`], read before the build changed the folder): the choice is
-/// put in the profile's settings.ini as its game_language=, which the game reads over language.txt, so the update keeps it.
+/// put in the profile's settings ([`settings_path`]) as its game_language=, which the game reads over language.txt, so the update keeps it.
 /// Whatever language the build asks for, the same one too: only the first build by a game that has game_language= can do
 /// this (a later one's folder has the feature in its record), and the next may ask for another one. Not when the file has a
 /// game_language= already (the player's choice since) or cannot be read. A profile with no settings.ini gets one with that
@@ -674,19 +674,34 @@ pub fn keep_chosen_language(old: Option<&str>, profile: &Path) -> Result<bool> {
     let Some(chosen) = old else {
         return Ok(false);
     };
-    Ok(put_language(&profile.join(launcher_profile::SETTINGS), chosen)? == Placed::Put)
+    Ok(put_language(&settings_path(Some(profile), Path::new("")), chosen)? == Placed::Put)
 }
 
-/// The settings file the game reads in game folder `out` when it plays no profile (host/options_path.c):
-/// `config/settings.ini`, or a flat folder's `longshot_options.ini`. (Not [`options_path`]: `config/build.ini` holds
-/// only the builder's own Compile shaders choice.)
-pub fn settings_path(out: &Path) -> PathBuf {
-    if build_core::game_layout::organized(out) {
-        out.join("config/settings.ini")
-    } else {
-        out.join("longshot_options.ini")
+/// The settings file a build puts the game's language in (#2434, #2794), for profile folder `profile` or, playing none, game
+/// folder `out`: the settings folder's `settings.toml` (a profile's `settings/`, the game folder's `settings/` or organized
+/// `config/`: build_core::settings_folder) when it holds settings; else the older file the game reads into it once when it
+/// has none (settings_file::OLD_FILES): one there already (`settings.ini` first, as the game looks), else a profile's
+/// `settings.ini` or the game folder's `longshot_options.ini`, the file the game's one-time carry of a game folder's
+/// settings from before fills (build_core::settings_folder::carry, which takes a file of that line alone for none).
+pub fn settings_path(profile: Option<&Path>, out: &Path) -> PathBuf {
+    let dir = match profile {
+        Some(p) => p.join(launcher_profile::SETTINGS_DIR),
+        None => build_core::settings_folder::game_folder_dir(out, build_core::game_layout::organized(out)),
+    };
+    let toml = dir.join(launcher_profile::SETTINGS);
+    let blank = std::fs::read(&toml).map_or(true, |t| t.iter().all(u8::is_ascii_whitespace));
+    if !blank {
+        return toml;
     }
+    let old = ["settings.ini", "longshot_options.ini"].map(|n| dir.join(n));
+    old.iter()
+        .find(|p| p.is_file())
+        .cloned()
+        .unwrap_or_else(|| if profile.is_some() { dir.join(launcher_profile::SETTINGS_OLD) } else { old[1].clone() })
 }
+
+/// The mod whose table keeps the game's language in `settings.toml` (game/mods/interface's `game_language`).
+const LANGUAGE_TABLE: &str = "[\"system/interface\"]";
 
 /// What [`put_language`] did with a settings file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -716,7 +731,20 @@ pub fn put_language(settings: &Path, code: &str) -> Result<Placed> {
     if !kept.is_empty() && !kept.ends_with('\n') {
         kept.push('\n');
     }
-    kept.push_str(&format!("{GAME_LANGUAGE_KEY}={chosen}\n"));
+    if settings.extension().is_some_and(|e| e == "toml") {
+        // (settings.toml, the game's: the line in its mod's table, `game_language = "<code>"`, the table made when it has
+        // none; the rest of the file as it is)
+        let line = format!("{GAME_LANGUAGE_KEY} = \"{chosen}\"\n");
+        match kept.lines().position(|l| l.trim() == LANGUAGE_TABLE) {
+            Some(at) => {
+                let start: usize = kept.lines().take(at + 1).map(|l| l.len() + 1).sum();
+                kept.insert_str(start.min(kept.len()), &line);
+            }
+            None => kept.push_str(&format!("\n{LANGUAGE_TABLE}\n{line}")),
+        }
+    } else {
+        kept.push_str(&format!("{GAME_LANGUAGE_KEY}={chosen}\n"));
+    }
     fsx::write_atomic(settings, kept.as_bytes())?;
     Ok(Placed::Put)
 }
@@ -734,7 +762,7 @@ pub fn settle_language(out: &Path, settings: &Path, code: &str) -> Result<(Place
     let (root, config) = (out.join("language.txt"), out.join("config/language.txt"));
     if build_core::game_layout::organized(out) && root.is_file() && !config.exists() {
         use build_core::IoContext;
-        std::fs::create_dir_all(out.join("config")).at(&out.join("config"))?;
+        std::fs::create_dir_all(out.join("config")).at(out.join("config"))?;
         std::fs::rename(&root, &config).at(&config)?;
     }
     Ok((placed, Vec::new()))
@@ -834,6 +862,26 @@ pub fn features(tree_list: &str) -> Vec<String> {
         .collect()
 }
 
+/// The mods API's version of the tree (`game/modapi/schema/api.toml`'s `[api]` `version`), as
+/// `longshot_version.txt`'s line: `mods_api=<major.minor>\n`, or nothing when the schema is not there. The mod tools
+/// read it to warn of a mod whose `"api"` the game would keep off.
+pub fn mods_api_line(api_toml: &str) -> String {
+    let mut in_api = false;
+    for line in api_toml.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_api = line == "[api]";
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("version").filter(|_| in_api) else { continue };
+        let Some(v) = rest.trim_start().strip_prefix('=') else { continue };
+        let v = v.split('#').next().unwrap_or("").trim().trim_matches('"');
+        if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return format!("mods_api={v}\n");
+        }
+    }
+    String::new()
+}
+
 /// The `[addresses]` of an ini file (the tree's addresses.ini): `key = value` lines.
 pub fn read_addresses(path: &Path) -> BTreeMap<String, String> {
     let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -849,7 +897,8 @@ pub fn read_addresses(path: &Path) -> BTreeMap<String, String> {
 // ---- the build record
 
 /// The record a build leaves in the game folder (`longshot_build.json`): what `longshot-builder update` builds it again
-/// from.
+/// from, and the mods its code was built with (`"mods"`), which the builder compares the mods with before it starts the
+/// game.
 pub const RECORD_FILE: &str = "longshot_build.json";
 /// The record's names in a game folder an earlier development builder made (`longshot_builder.json`, then for a while
 /// `longshot.json`, a name the game folder's record no longer has): read in this order
@@ -885,6 +934,10 @@ pub struct Record {
     /// build not asked for it. A launcher offers DLSS Frame Generation through Streamline on `placed` alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streamline: Option<String>,
+    /// The mods whose code the build took ([`game_files::code_mods::stamp`]): what the game compares the mods with
+    /// when it starts. `None` in a record of an earlier builder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods: Option<mods_stamp::Stamp>,
 }
 
 /// The stamp of a game folder's last build for a profile (the record's `stamp`): each part a string compared whole.
@@ -899,9 +952,6 @@ pub struct Stamp {
     /// The mods that need a build, when the Mod API gives their stamp (crate::play::mods_stamp).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mods: Option<String>,
-    /// The ExeFS patches the profile's enabled manifest mods have (crate::play::patches_stamp): empty for none.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub patches: String,
 }
 
 impl Record {
@@ -915,6 +965,7 @@ impl Record {
             stamp: None,
             features: Vec::new(),
             streamline: None,
+            mods: None,
         }
     }
 
@@ -1215,31 +1266,31 @@ mod tests {
         let (src, out) = (d.join("src"), d.join("out"));
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&out).unwrap();
-        std::fs::write(src.join("longshot"), b"game").unwrap();
-        install(&out, &[(src.join("longshot"), out.join("longshot"))], &[], &[]).unwrap();
+        std::fs::write(src.join("longshot-game"), b"game").unwrap();
+        install(&out, &[(src.join("longshot-game"), out.join("longshot-game"))], &[], &[]).unwrap();
         let rec = Record::new("v1", &GameSource::Nup("/g/x.nup".into()), &[]);
         rec.write(&out).unwrap();
         let text = std::fs::read_to_string(out.join(RECORD_FILE)).unwrap();
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert!(v[FILES_KEY]["longshot"]["sha256"].is_string(), "one file, the record and its note: {text}");
+        assert!(v[FILES_KEY]["longshot-game"]["sha256"].is_string(), "one file, the record and its note: {text}");
         assert_eq!(Record::read(&out).unwrap(), rec);
         assert!(!out.join(INSTALLED_NOTE).exists());
-        assert!(ours(&out, &out.join("longshot")));
+        assert!(ours(&out, &out.join("longshot-game")));
         // (the record written again keeps its note; a note written again keeps the record)
         rec.write(&out).unwrap();
-        assert_eq!(installed(&out), ["longshot"]);
-        note_written(&out, &["longshot"]).unwrap();
+        assert_eq!(installed(&out), ["longshot-game"]);
+        note_written(&out, &["longshot-game"]).unwrap();
         assert_eq!(Record::read(&out).unwrap(), rec);
         // (a folder an earlier builder made: its note apart, read; merged at the next write, the file gone)
         let mut m: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).unwrap();
         let files = m.remove(FILES_KEY).unwrap();
         std::fs::write(out.join(RECORD_FILE), serde_json::to_vec(&m).unwrap()).unwrap();
         std::fs::write(out.join(INSTALLED_NOTE), serde_json::to_vec(&files).unwrap()).unwrap();
-        assert_eq!(installed(&out), ["longshot"]);
-        assert!(ours(&out, &out.join("longshot")));
+        assert_eq!(installed(&out), ["longshot-game"]);
+        assert!(ours(&out, &out.join("longshot-game")));
         rec.write(&out).unwrap();
         assert!(!out.join(INSTALLED_NOTE).exists(), "merged into the record");
-        assert_eq!(installed(&out), ["longshot"]);
+        assert_eq!(installed(&out), ["longshot-game"]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1335,7 +1386,8 @@ mod tests {
         std::fs::create_dir_all(&profile).unwrap();
         let txt = build_core::game_layout::config(&out).join("language.txt");
         std::fs::write(&txt, language_text("zh-Hans")).unwrap();
-        let settings = profile.join(launcher_profile::SETTINGS);
+        std::fs::create_dir_all(profile.join(launcher_profile::SETTINGS_DIR)).unwrap();
+        let settings = settings_path(Some(&profile), &out);
         // (an older game's folder, its record without the game_language feature, written by the build after its language.txt:
         // the build's own language, the player chose none: nothing to keep)
         Record::new("v0", &GameSource::Nup("/g/x.nup".into()), &[]).write(&out).unwrap();
@@ -1445,5 +1497,15 @@ mod tests {
         let tree = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../game/features.txt")).unwrap();
         let names = features(&tree);
         assert!(!names.iter().any(|n| n == "save_dir") && names.iter().any(|n| n == "profile"), "{names:?}");
+    }
+
+    #[test]
+    fn the_mods_api_line_is_the_schemas_version() {
+        assert_eq!(mods_api_line("[other]\nversion = \"9\"\n[api]\n# x\nversion = \"0.1\"  # why\n"), "mods_api=0.1\n");
+        assert_eq!(mods_api_line(""), "");
+        let tree =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../game/modapi/schema/api.toml"))
+                .unwrap();
+        assert!(mods_api_line(&tree).starts_with("mods_api=0."), "the tree's schema");
     }
 }

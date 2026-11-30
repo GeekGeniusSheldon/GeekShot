@@ -20,6 +20,7 @@ RUN_ALL_ARGS = ["--cc", "gcc"]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between, block  # noqa: E402
+from area_settings import HOS_SETTING_C  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 # (env_on, the switches' rule, before the code cut out of the source: gpu/vk/compat/longshot_env.h)
@@ -40,6 +41,8 @@ static int32_t move_x, move_y;
 static int captured = 1, menu_invert, menu_invert_x;
 static int rx_option(int id, int otherwise) { return id == 8 ? menu_invert : id == 61 ? menu_invert_x : otherwise; }
 static int hos_mouse_take(int32_t *dx, int32_t *dy) { *dx = move_x, *dy = move_y; move_x = move_y = 0; return captured; }
+static int pointer_held;   /* (host/pad_mods.c: a mod's pointer capture has the mouse) */
+static int hos_pointer_held(void) { return pointer_held; }
 static void mouse_sens_keys(void) {}
 """
 
@@ -90,6 +93,15 @@ int main(int argc, char **argv) {
         moved(100, 100, pointing);
         CHECK(rx < 0 && ry > 0);
     }
+    /* a mod's pointer capture holds the mouse: its movement is left for the mod, and the stick eases back to rest */
+    menu_invert = menu_invert_x = 0;
+    moved(100, 0, 0);
+    pointer_held = 1;
+    move_x = 100, move_y = 0;
+    for (int i = 0; i < 100; i++) clock_ns += MOUSE_TICK_NS, mouse_stick(&rx, &ry, 0);
+    CHECK(move_x == 100);
+    CHECK(rx == 0 && ry == 0);
+    pointer_held = 0;
     if (!fails) printf("PASS\n");
     return fails != 0;
 }
@@ -102,14 +114,14 @@ def main():
     args = parser.parse_args()
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
     cut = "\n".join((
-        between(hid, "enum { MOUSE_TICK_NS", "/* (game/oot_menu.c) A drag"),   # the panning: its move and its tick
+        between(hid, "enum { MOUSE_TICK_NS", "/* (game-core's menus.rs) A drag"),   # the panning: its move and its tick
         between(hid, "static int invert = -1;", "static void mouse_setup(void)"),
         block(hid, "static void mouse_setup(void)"),
         block(hid, "static int mouse_stick("),
     ))
     with tempfile.TemporaryDirectory(prefix="longshot-mouse-stick-") as tmp:
         tmp = Path(tmp)
-        (tmp / "t.c").write_text(BEFORE + cut + AFTER, encoding="utf-8")
+        (tmp / "t.c").write_text(BEFORE + HOS_SETTING_C + cut + AFTER, encoding="utf-8")
         binary = tmp / "t.exe"
         build = subprocess.run([args.cc, "-std=gnu11", "-include", ENV_ON_H, "-Wall", "-O1", "-g", str(tmp / "t.c"),
                                 "-o", str(binary), "-lm"], text=True, capture_output=True)

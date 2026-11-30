@@ -1,5 +1,5 @@
-"""The controller speaker reads the player's sound archives at the start (host/audio_source.c), and a wave buffer in
-the game's memory gets its asset's class.
+"""The controller speaker reads the player's sound archives for the mods' routes (host/audio_source.c), and a wave
+buffer in the game's memory gets its asset's route; the archives are read again when the routes change.
 
 Compiles host/audio_source.c as it is, with third_party/zstd's decoder, over a RomFS folder made up here (no game
 file): Pack/ZsDic.pack.zs holding a dictionary in a SARC, and Sound/Resource/*.bars.zs as Zstandard frames of raw
@@ -64,7 +64,23 @@ int hos_mem_region(uint64_t addr, uint64_t size) {
 }
 void hos_audio_source_load(void);
 int hos_audio_source_of(uint64_t data, uint32_t *crc);
-const char *hos_audio_source_name(int cls);
+
+/* The routes (game.h game_pad_route_*), as a mod's patterns would give them, over made-up names: the host knows no
+   sound's. `moved`: the routes after a change (Npc_Fox's call goes to the run's route) */
+enum { R_VOICE = 1, R_RUN = 2, R_CALL = 3, R_FLUTE = 4, R_ALARM = 10 };
+static uint64_t generation = 1;
+static int moved;
+uint64_t game_pad_routes_generation(void) { return generation; }
+int game_pad_route_wants(const char *a) {
+    return !strcmp(a, "Npc_Fox") || !strncmp(a, "VO_", 3) || !strcmp(a, "Flute") || !strcmp(a, "Tree") || !strncmp(a, "Item_", 5);
+}
+int game_pad_route_of(const char *archive, const char *asset) {
+    if (!strcmp(archive, "Npc_Fox")) return strstr(asset, "SE_Fox_Call") ? (moved ? R_RUN : R_CALL) : strstr(asset, "SE_Fox_") ? R_RUN : 0;
+    if (!strncmp(archive, "VO_", 3)) return R_VOICE;
+    if (!strcmp(archive, "Flute")) return R_FLUTE;
+    if (!strcmp(archive, "Tree")) return strstr(asset, "SE_Alarm") ? R_ALARM : 0;
+    return 0;
+}
 
 int main(int argc, char **argv) {
     assert(argc == 4);
@@ -80,43 +96,41 @@ int main(int argc, char **argv) {
     assert(n > 0x100);
     const uint64_t bars = GUEST + 0x10040;
     uint32_t crc = 0;
-    assert(hos_audio_source_of(bars + 0x200 + 0x80, &crc) == -1);   /* before the archives are read: nothing is classed */
+    assert(hos_audio_source_of(bars + 0x200 + 0x80, &crc) == -1);   /* before the archives are read: nothing is routed */
     hos_audio_source_load();
     fputs(logged, stdout);
-    if (!strcmp(argv[3], "none")) {   /* a folder without the archives: no classes, and it says so once */
-        assert(strstr(logged, "audio: 0 sounds classed from 0 archives"));
-        assert(strstr(logged, "audio: 0 of 12 sound classes found, 0 of 0 sound archives read"));
+    if (!strcmp(argv[3], "none")) {   /* a folder without the archives: no routes, and it says so once */
+        assert(strstr(logged, "audio: 0 sounds routed from 0 archives (none)"));
+        assert(strstr(logged, "audio: 0 routes with sounds, 0 of 0 sound archives read"));
         assert(hos_audio_source_of(bars + 0x200 + 0x80, &crc) == AUDIO_SOURCE_NONE);
         puts("audio source load (no archives): ok");
         return 0;
     }
-    assert(strstr(logged, "audio: 7 sounds classed from 4 archives"));
-    assert(strstr(logged, "audio: 5 of 12 sound classes found, 4 of 5 sound archives read"));   /* (the count a run shows) */
-    assert(strstr(logged, "Navi's voice 1") && strstr(logged, "Navi's sounds 2") && strstr(logged, "targeting 1") &&
-           strstr(logged, "ocarina 2") && strstr(logged, "pick-ups 0") && strstr(logged, "low health 1"));
+    assert(strstr(logged, "audio: 7 sounds routed from 4 archives (route 1: 1, route 2: 2, route 3: 1, route 4: 2, route 10: 1)"));
+    assert(strstr(logged, "audio: 5 routes with sounds, 4 of 5 sound archives read"));   /* (the count a run shows) */
     assert(strstr(logged, "Item_Broken.bars.zs is not read as a sound archive"));
-    assert(!strstr(logged, "Player_Adult"));                          /* an archive nothing is classed from is not opened */
+    assert(!strstr(logged, "Tree_Old"));                              /* an archive no route wants is not opened */
     assert(hos_audio_source_of(GUEST + 0x30000, &crc) == -1);           /* a streamed sound's buffer: searched far once */
     asked_most = 0;
     assert(hos_audio_source_of(GUEST + 0x30000, &crc) == -1);           /* the ring come round to it again */
     assert(asked_most <= 0x280);   /* looked at only where a first channel can start, not 64 KB of memory a buffer */
-    /* Npc_Navi in the game's memory: SE_Navi_LockOn at 0x200, SE_Navi_FlyApproach (2 channels) at 0x2000, a cutscene's at 0x6000 */
+    /* Npc_Fox in the game's memory: SE_Fox_Call at 0x200, SE_Fox_Run (2 channels) at 0x2000, a cutscene's at 0x6000 */
     const uint64_t lock_on = bars + 0x200 + 0x80, fly = bars + 0x2000 + 0xc0, fly2 = fly + 0x1c40;
     /* a mono sound (a footstep's kind) played again and again: found right behind its header, never searched far */
     far_asks = 0;
-    for (int i = 0; i < 100; i++) assert(hos_audio_source_of(lock_on, &crc) == AUDIO_SOURCE_TARGET && crc == 0xb2db631e);
+    for (int i = 0; i < 100; i++) assert(hos_audio_source_of(lock_on, &crc) == R_CALL && crc == 0xb2db631e);
     assert(far_asks == 0);
-    /* a stereo wave kept as a prefetch (the menu's sounds, the ocarina's; SE_Navi_Emote01 at 0x8000): its first channel,
+    /* a stereo wave kept as a prefetch (the menu's sounds, the ocarina's; SE_Fox_Emote01 at 0x8000): its first channel,
        then its second by the address the first one's header gave, never searched far (issue 2725: the second was not
-       classed, and stayed on the TV) */
+       routed, and stayed on the TV) */
     const uint64_t pre = bars + 0x8000 + 0xc0, pre2 = pre + 0x1c40;
-    assert(hos_audio_source_of(pre, &crc) == AUDIO_SOURCE_NAVI_SOUND && crc == 0x5eed2725);
-    assert(hos_audio_source_of(pre2, &crc) == AUDIO_SOURCE_NAVI_SOUND && crc == 0x5eed2725);
+    assert(hos_audio_source_of(pre, &crc) == R_RUN && crc == 0x5eed2725);
+    assert(hos_audio_source_of(pre2, &crc) == R_RUN && crc == 0x5eed2725);
     assert(far_asks == 0);
     /* a later channel queued before its wave's first: found as far as main looked, once; then by its address, every play */
-    for (int i = 0; i < 10; i++) assert(hos_audio_source_of(fly2, &crc) == AUDIO_SOURCE_NAVI_SOUND && crc == 0x7da57872);
+    for (int i = 0; i < 10; i++) assert(hos_audio_source_of(fly2, &crc) == R_RUN && crc == 0x7da57872);
     assert(far_asks == 1);
-    assert(hos_audio_source_of(fly, &crc) == AUDIO_SOURCE_NAVI_SOUND);  /* its first channel: from the same header */
+    assert(hos_audio_source_of(fly, &crc) == R_RUN);  /* its first channel: from the same header */
     assert(far_asks == 1);
     /* a streamed sound's ring (no header in front of its buffers): each of its places searched far once, however often it
        comes round (GUEST + 0x30000 was searched above) */
@@ -126,20 +140,23 @@ int main(int argc, char **argv) {
     /* what was kept pushed out by many other places: the later channel at its sound's start found again, searched once */
     for (int i = 0; i < 2048; i++) (void)hos_audio_source_of(GUEST + 0x28000 + (uint64_t)i * 0x40, &crc);
     const int before_evicted = far_asks;
-    for (int i = 0; i < 10; i++) assert(hos_audio_source_of(fly2, &crc) == AUDIO_SOURCE_NAVI_SOUND);
+    for (int i = 0; i < 10; i++) assert(hos_audio_source_of(fly2, &crc) == R_RUN);
     assert(far_asks <= before_evicted + 1);
-    assert(hos_audio_source_of(bars + 0x6000 + 0x80, &crc) == AUDIO_SOURCE_NONE && crc == 0xa4a6a6ef);   /* found, not classed */
+    assert(hos_audio_source_of(bars + 0x6000 + 0x80, &crc) == AUDIO_SOURCE_NONE && crc == 0xa4a6a6ef);   /* found, not routed */
     assert(hos_audio_source_of(lock_on + 0x40, &crc) == -1);            /* the middle of a sound: no asset's start */
     assert(hos_audio_source_of(0, &crc) == -1);
     assert(hos_audio_source_of(GUEST + 0x40, &crc) == -1);              /* too near the start of the mapped memory to have a header */
     mapped_from = bars + 0x200;                                            /* memory mapped from the header on: still found */
-    assert(hos_audio_source_of(lock_on, &crc) == AUDIO_SOURCE_TARGET);
+    assert(hos_audio_source_of(lock_on, &crc) == R_CALL);
     mapped_from = bars + 0x200 + 0x40;                                     /* the header itself not mapped: not read */
     assert(hos_audio_source_of(lock_on, &crc) == -1);
-    assert(!strcmp(hos_audio_source_name(AUDIO_SOURCE_TARGET), "targeting") && !strcmp(hos_audio_source_name(99), "?"));
+    mapped_from = GUEST;
+    /* the routes changed: read again into a new table, the sound now the other route's */
+    moved = 1, generation++;
     logged[0] = 0;
-    hos_audio_source_load();                                               /* read once */
-    assert(!logged[0]);
+    hos_audio_source_load();
+    assert(strstr(logged, "audio: 7 sounds routed from 4 archives (route 1: 1, route 2: 3, route 4: 2, route 10: 1)"));
+    assert(hos_audio_source_of(lock_on, &crc) == R_RUN && crc == 0xb2db631e);
     puts("audio source load: ok");
     return 0;
 }
@@ -217,15 +234,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     args = parser.parse_args()
-    navi = bars([("SE_Navi_LockOn", 0xb2db631e, 1), ("SE_Navi_FlyApproach", 0x7da57872, 2), ("SE_Dm_Kokiri_0060_Navi_02", 0xa4a6a6ef, 1),
-                 ("SE_Navi_Emote00", 0x62e5b743, 0), ("SE_Navi_Emote01", 0x5eed2725, 2, True)],
+    # (made-up archives and names: the routes are the test's own)
+    navi = bars([("SE_Fox_Call", 0xb2db631e, 1), ("SE_Fox_Run", 0x7da57872, 2), ("SE_Dm_Fox_Bed_02", 0xa4a6a6ef, 1),
+                 ("SE_Fox_Emote00", 0x62e5b743, 0), ("SE_Fox_Emote01", 0x5eed2725, 2, True)],
                 wave_at=[0x200, 0x2000, 0x6000, None, 0x8000])
     archives = {
-        "Npc_Navi": navi,
-        "NV_USen_Custom_Navi": bars([("NV_USen_Custom_Navi_Attention01", 0x0c6a85b0, 1)]),
-        "Ocarina": bars([("Ocarina_G", 0xa96bbafa, 1), ("PlayNote", 0x0211f355, 3)]),
-        "Player_Adult": bars([("SE_Player_Child_LeafTrack02", 0xa03bfd8c, 1)]),
-        "Player": bars([("SE_Player_Child_LeafTrack03", 0xa03bfd8d, 1), ("SE_Sys_HeartAlert", 0x5eed1e55, 1)]),
+        "Npc_Fox": navi,
+        "VO_en_Fox": bars([("VO_en_Fox_Hey01", 0x0c6a85b0, 1)]),
+        "Flute": bars([("Flute_G", 0xa96bbafa, 1), ("PlayNote", 0x0211f355, 3)]),
+        "Tree_Old": bars([("SE_TreeRustle02", 0xa03bfd8c, 1)]),
+        "Tree": bars([("SE_TreeRustle03", 0xa03bfd8d, 1), ("SE_Alarm", 0x5eed1e55, 1)]),
     }
     samples = [navi[i:i + 0x400] for i in range(0, len(navi), 0x400)] * 4
     dictionary = b"".join(samples)[:0x4000]   # (a raw-content dictionary: its bytes as they are, as the game's)
@@ -246,15 +264,14 @@ def main():
         inc = tmp / "host"
         inc.mkdir()
         (inc / "hos.h").write_text(HOS_H, encoding="utf-8")
-        for name in ("audio_source.c", "audio_source.h", "romfs.h", "romfs.c", "romfs_index.h", "romfs_index.c", "zs.c",
-                     "prompts_base.h", "prompts_base.c"):
+        for name in ("audio_source.c", "audio_source.h", "romfs.h", "romfs.c", "romfs_index.h", "romfs_index.c", "zs.c"):
             shutil.copy(ROOT / "host" / name, inc / name)
         (tmp / "gpu/vk/compat").mkdir(parents=True)
         shutil.copy(ROOT / "gpu/vk/compat/longshot_env.h", tmp / "gpu/vk/compat/longshot_env.h")
         (tmp / "main.c").write_text(MAIN, encoding="utf-8")
         exe = tmp / ("audio_source_load.exe" if os.name == "nt" else "audio_source_load")
         command = [args.cc, "-std=gnu11", "-O1", "-w", "-I", str(inc), "-I", str(ZSTD), "-DZSTD_DISABLE_ASM"]
-        sources = ([str(tmp / "main.c")] + [str(inc / n) for n in ("audio_source.c", "romfs.c", "romfs_index.c", "zs.c", "prompts_base.c")]
+        sources = ([str(tmp / "main.c")] + [str(inc / n) for n in ("audio_source.c", "romfs.c", "romfs_index.c", "zs.c")]
                    + [str(ZSTD / s) for s in ZSTD_SOURCES])
         if os.name != "nt":
             command += ["-I", str(ROOT / "host/posix"), "-D_GNU_SOURCE"]

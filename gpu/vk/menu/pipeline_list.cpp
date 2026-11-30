@@ -2,19 +2,21 @@
 // (shader hashes and draw state, no game data: longshot_pipeline_states.bin) with the "Submit your pipelines" issue's template
 // filled in from this run (pipeline_share.h; the builders do the same with longshot-builder share), zipped into the Downloads
 // folder; then the report on the clipboard, the folder shown and the issue opened in the browser, on a worker so the present
-// is not held (vk_menu.cpp's menu_tick finishes it: menu/pipeline_list.h). Fenced from a layout-only build (MENU_LAYOUT_ONLY).
+// is not held (vk_menu.cpp's menu_tick finishes it: menu/pipeline_list.h). In a run the sandbox confines the builder saves the
+// zip and opens the folder and the issue (MkwVkHost.builder_save_download, builder_open: the game can write neither Downloads
+// nor start a browser of the desktop's). Fenced from a layout-only build (MENU_LAYOUT_ONLY).
 #include "menu_module.h"
 
 #include "menu/pipeline_list.h"
 
 #ifndef MENU_LAYOUT_ONLY
-#include "menu/framegen.h"   // (tx_framegen: the template's frame generation)
+#include "menu/settings_apply.h"   // (#2434: MENU_PRESS)
 #include "menu/output.h"     // (the template's output)
-#include "menu/upscaler.h"   // (the template's upscaler and the 3D's size)
+#include "menu/upscaler.h"
+#include "upscaler_rows.h"   // (the template's upscaler and the 3D's size)
 #include "pipeline_share.h"
 #include "vk_draw.h"         // (state_list_snapshot: the pipelines built)
 #include "vk_internal.h"
-#include "vk_menu_i18n.h"    // (i18n::tr)
 #include "vk_paths.h"        // (game_module_path: the game folder, its mods)
 #ifdef _WIN32
 #include <windows.h>
@@ -49,9 +51,6 @@ HWND app_window();   // (vk_main.cpp: the game's window)
 namespace ps = pipeline_share;
 std::string share_said;    // (the help box's line after a save: where the zip went and what to do, or why there is none)
 std::string share_value;   // (the row's value after a save: Saved, or Not saved)
-constexpr const char* kShareSaidLongest = "Saved longshot-pipelines-2026-12-31.zip (123456 pipelines) in Downloads. The report "
-    "is in the zip. Open git.magicbean.dev/MagicBeanDev/Longshot/issues/14 and attach the zip to a comment, then paste the report and say "
-    "where you played.";   // (measure_help: the help box's room)
 std::string share_saved;   // (the first sentence: the zip's name, its pipelines and its folder)
 std::atomic<bool> share_busy{false};   // (the worker is copying and opening: presses wait for it)
 std::atomic<int> share_result{-1};     // (the worker's answer: 1 copied, 2 the issue opened; -1 none waiting)
@@ -60,26 +59,26 @@ std::atomic<int> share_result{-1};     // (the worker's answer: 1 copied, 2 the 
 /// alone (no user name on screen). (The help box's lines are put together from pieces, each looked up as it goes in: ui::para
 /// looks the whole line up, which no table has)
 std::string share_folder_name(std::string dir, const std::string& where) {
-    if (!where.empty()) return i18n::tr(where.c_str());
+    if (!where.empty()) return fmt_text("%s", where.c_str());   // (share_downloads' words: a text of their own)
     while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
-    return dir.substr(dir.find_last_of("\\/") + 1);
+    return dir.substr(dir.find_last_of("\\/") + 1);   // (a folder's name: as it is)
 }
 /// The help box's first sentence after a save: the zip's name, its pipelines and its folder (share_folder_name)
 std::string share_saved_line(const std::string& name, long long n, const std::string& folder) {
-    return i18n::tr("Saved ") + name + " (" + std::to_string(n) + i18n::tr(" pipelines) in ") + folder + ". ";
+    return fmt_text("Saved %s (%lld pipelines) in %s. ", name.c_str(), n, (folder).c_str());
 }
 /// The rest of it, once the worker has answered (share_result: 1 copied, 2 the issue opened)
 std::string share_done_line(int r) {
-    return std::string(i18n::tr((r & 1) ? "The report is copied. " : "The report is in the zip. ")) +
-           i18n::tr((r & 2) ? "Issue 14 is open in your browser: attach" : "Open git.magicbean.dev/MagicBeanDev/Longshot/issues/14 and attach") +
-           i18n::tr(" the zip to a comment, then paste the report and say where you played.");
+    return fmt_text("%s%s%s", (r & 1) ? "The report is copied. " : "The report is in the zip. ",
+                       (r & 2) ? "Issue 14 is open in your browser: attach" : "Open git.magicbean.dev/MagicBeanDev/Longshot/issues/14 and attach",
+                       " the zip to a comment, then paste the report and say where you played.");
 }
 /// The help box's line when the zip could not be written in that folder (share_folder_name)
-std::string share_not_written_line(const std::string& folder) { return i18n::tr("The zip could not be written in ") + folder + "."; }
+std::string share_not_written_line(const std::string& folder) { return fmt_text("The zip could not be written in %s.", (folder).c_str()); }
 void share_finish() {
     const int r = share_result.exchange(-1);
     if (r < 0) return;
-    share_said = share_saved + share_done_line(r);
+    share_said = fmt_text("%s%s", (share_saved).c_str(), (share_done_line(r)).c_str());
     share_busy.store(false);
     menu_redraw();
 }
@@ -88,7 +87,7 @@ bool is_dir(const std::string& p) {
     const DWORD a = GetFileAttributesA(p.c_str());
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
-/// The mods the game loaded, by game/mods.c's rule: under the game folder's mods (or HOS_MODS), a folder holding romfs or exefs,
+/// The mods the game loaded, by game/mods.c's rule: under the profile's mods (LONGSHOT_PROFILE), a folder holding romfs or exefs,
 /// up to four folders deep; names starting with '-' or '_' are off
 void share_find_mods(const std::string& dir, const std::string& name, int depth, std::vector<std::string>& out) {
     if (depth > 0 && (is_dir(dir + "/romfs") || is_dir(dir + "/exefs"))) {
@@ -188,64 +187,27 @@ std::string share_downloads(std::string* words) {
     return game_folder();
 }
 #ifndef _WIN32
-/// A program of the desktop's (xdg-open, wl-copy, ...), not waited for: false when it cannot start. input: its standard input
-bool share_spawn(std::vector<std::string> argv, const std::string* input = nullptr) {
-    int fds[2] = {-1, -1};
+/// xdg-open of `argv`, not waited for: false when it cannot start (a run no builder serves alone: the sandbox's game
+/// starts no program, its opens are the builder's)
+bool share_spawn(std::vector<std::string> argv) {
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    if (input) {
-        if (pipe2(fds, O_CLOEXEC)) return posix_spawn_file_actions_destroy(&fa), false;   // (no other child holds it open)
-        posix_spawn_file_actions_adddup2(&fa, fds[0], 0);
-        posix_spawn_file_actions_addclose(&fa, fds[1]);
-    } else {
-        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    }
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addclosefrom_np(&fa, 3);   // (a browser or file manager keeps none of the game's files, nor a clipboard pipe)
+    posix_spawn_file_actions_addclosefrom_np(&fa, 3);   // (a browser or file manager keeps none of the game's files)
     std::vector<char*> args;
     for (std::string& a : argv) args.push_back(a.data());
     args.push_back(nullptr);
     pid_t pid = 0;
     const int err = posix_spawnp(&pid, args[0], &fa, nullptr, args.data(), environ);
     posix_spawn_file_actions_destroy(&fa);
-    if (input) close(fds[0]);
-    if (err) {
-        if (input) close(fds[1]);
-        return false;
-    }
-    if (!input) {   // (xdg-open: reaped whenever it ends)
-        std::thread([pid] {
-            int status = 0;
-            waitpid(pid, &status, 0);
-        }).detach();
-        return true;
-    }
-    // (the clipboard's programs: given the text, and their exit waited for (they fork to keep the clipboard, the parent ends at once),
-    // so one that fails (wl-copy with a stale WAYLAND_DISPLAY) counts as failed and the next is tried. On the share worker. SIGPIPE
-    // is blocked on this thread while it writes: a program that exits before reading would otherwise end the game; the write
-    // then fails with EPIPE, and the signal it left pending is taken before the mask is put back)
-    sigset_t pipe_set, old;
-    sigemptyset(&pipe_set);
-    sigaddset(&pipe_set, SIGPIPE);
-    pthread_sigmask(SIG_BLOCK, &pipe_set, &old);
-    bool wrote = true;
-    for (size_t at = 0; at < input->size();) {
-        const ssize_t n = write(fds[1], input->data() + at, input->size() - at);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) {
-            wrote = false;
-            break;
-        }
-        at += (size_t)n;
-    }
-    close(fds[1]);
-    const timespec now{0, 0};
-    while (sigtimedwait(&pipe_set, nullptr, &now) == SIGPIPE) {}
-    pthread_sigmask(SIG_SETMASK, &old, nullptr);
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    return wrote && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (err) return false;
+    std::thread([pid] {   // (reaped whenever it ends)
+        int status = 0;
+        waitpid(pid, &status, 0);
+    }).detach();
+    return true;
 }
 #endif
 bool share_clipboard(const std::string& text) {
@@ -267,10 +229,11 @@ bool share_clipboard(const std::string& text) {
     CloseClipboard();
     return ok;
 #else
-    const char* wl = getenv("WAYLAND_DISPLAY");
-    const char* x = getenv("DISPLAY");
-    if (wl && *wl && share_spawn({"wl-copy"}, &text)) return true;
-    return x && *x && (share_spawn({"xclip", "-selection", "clipboard"}, &text) || share_spawn({"xsel", "-ib"}, &text));
+    // (the game's own window writes it, SDL's clipboard: the game starts no program for it, which the sandbox refuses a
+    // confined one)
+    if (!host || host->version < 66 || !host->clipboard_put) return false;
+    host->clipboard_put(text.data(), text.size());
+    return true;
 #endif
 }
 bool share_open(const std::string& what, bool select = false) {
@@ -291,7 +254,7 @@ bool share_open(const std::string& what, bool select = false) {
     return (INT_PTR)shell_execute(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
 #else
     (void)select;
-    return share_spawn({"xdg-open", what});
+    return share_spawn({"xdg-open", what});   // (a run no builder serves alone: a served one's opens are builder_open)
 #endif
 }
 /// The zip at path, through <path>.new made fresh (never one that was there, nor a link's target) and moved over what was there
@@ -333,6 +296,30 @@ bool share_write(const std::string& path, const std::string& data) {
     }
     return ok;
 }
+/// (the template's words for the upscaler, the 3D's size, frame generation and HDR, in English as the report has them)
+const char* share_upscaler() {
+    static const char* t[upscaler_rows::kUpscalers] = {"Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR 4",
+                                                       "AMD FSR 4 Native AA", "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA"};
+    return t[std::clamp(upscaler_rows::engine(upscaler()), 0, upscaler_rows::kUpscalers - 1)];
+}
+std::string share_resolution(int v) {
+    namespace ur = upscaler_rows;
+    const int up = upscaler();
+    if (up == ur::DLAA || up == ur::FSR4_AA || up == ur::XESS_AA) {
+        uint32_t w, h;
+        game_size(1.0f, w, h);
+        return fmt_text("Native (%s, %ux%u)", up == ur::DLAA ? "DLAA" : up == ur::FSR4_AA ? "FSR 4" : "XeSS", w, h);
+    }
+    v = ur::snap_render(up, v);
+    if (!ur::percent(v)) return "Auto (dynamic)";
+    uint32_t w, h;
+    game_size(ur::percent(v) / 100.0f, w, h);
+    if (const char* mode = up == ur::XESS ? ur::xess_mode_name(v) : ur::scales_by_mode(up) ? ur::dlss_mode_name(v) : nullptr)
+        return fmt_text("%s %d%% (%ux%u)", mode, ur::percent(v), w, h);
+    return fmt_text("%d%% (%ux%u)", ur::percent(v), w, h);
+}
+const char* share_framegen(int v) { return v <= 0 ? "Off" : v == 1 ? "Auto" : "Fixed"; }
+const char* share_hdr(int v) { return v == 1 ? "Expanded" : v == 2 ? "Native (the game's)" : "Off"; }
 /// The template's values from this run: the version, the OS, the GPU and its driver, the output, the upscaler and the 3D's size,
 /// frame generation and HDR as the menu has them now, and the mods
 std::vector<std::string> share_values(long long pipelines, bool v2, long long computes) {
@@ -341,11 +328,11 @@ std::vector<std::string> share_values(long long pipelines, bool v2, long long co
     v[1] = share_os() + "; " + dev.props.deviceName + ", driver " + driver_text();
     const Out o = shown_output();
     v[2] = ps::output_text(o.w, o.h, opts.handheld != 0, output_choice(opts.output_res) == 0, aspect_follows_host(opts.ultrawide));
-    v[3] = std::string(tx_upscaler(opts.dlss)) + ", " + tx_resolution(opts.resolution);
-    v[4] = std::string(tx_framegen(std::clamp(opts.framegen, 0, 8))) + " / " + tx_hdr(opts.hdr);
+    v[3] = std::string(share_upscaler()) + ", " + share_resolution(opts.resolution);   // (the report's English)
+    v[4] = std::string(share_framegen(opts.framegen)) + " / " + share_hdr(opts.hdr);
     std::vector<std::string> mods;
-    const char* env = getenv("HOS_MODS");
-    share_find_mods(env && *env ? std::string(env) : game_folder() + "mods", "", 0, mods);
+    const char* profile = getenv("LONGSHOT_PROFILE");
+    if (profile && *profile) share_find_mods(std::string(profile) + "/mods", "", 0, mods);
     std::sort(mods.begin(), mods.end(), [](const std::string& a, const std::string& b) {   // (case-insensitive, as the builders sort)
         return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
                                             [](char x, char y) { return tolower((unsigned char)x) < tolower((unsigned char)y); });
@@ -376,15 +363,27 @@ void share_pipeline_list() {
 #endif
     const std::string zip = ps::share_zip(list, lines, (uint16_t)((t.tm_year - 80) << 9 | (t.tm_mon + 1) << 5 | t.tm_mday),
                                           (uint16_t)(t.tm_hour << 11 | t.tm_min << 5 | t.tm_sec / 2));
-    std::string where;
-    const std::string dir = share_downloads(&where), name = ps::zip_name(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+    std::string where, dir;
+    const std::string name = ps::zip_name(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
 #ifdef _WIN32
     const char* sep = "\\";   // (Explorer's /select takes back slashes only)
 #else
     const char* sep = "/";
 #endif
+    // (a run the sandbox confines: the builder saves it in Downloads and opens the folder; -1 when no builder serves the game)
+    // (both systems: Linux's builder takes the bytes as a memory file, Windows' as a file of the game's own temp folder)
+    int via_builder = -1;
+    bool written = false;
+    if (host && host->version >= 51 && host->builder_save_download && host->builder_open) {
+        char d[4096] = "";
+        int wh = 0;
+        via_builder = host->builder_save_download(name.c_str(), zip.data(), zip.size(), env_on("HOS_HEADLESS") ? 0 : 1, d, sizeof d, &wh);
+        if (via_builder >= 0) dir = d, written = via_builder == 1 && d[0], where = wh ? "your home folder" : "";
+    }
+    if (via_builder < 0) dir = share_downloads(&where);
+    if (dir.empty()) dir = game_folder(), where = "the game folder";   // (the builder found no folder: said as not written there)
     const std::string path = dir + (dir.back() == '/' || dir.back() == '\\' ? "" : sep) + name;
-    const bool written = share_write(path, zip);
+    if (via_builder < 0) written = share_write(path, zip);
     const std::string folder = share_folder_name(dir, where);
     if (!written) {
         share_said = share_not_written_line(folder), share_value = "Not saved";
@@ -403,9 +402,9 @@ void share_pipeline_list() {
     // (the clipboard, the folder and the browser on a worker of their own: ShellExecuteW and xdg-open can take hundreds of ms, and
     // this is the present thread. Presses are ignored until it is done: share_busy)
     share_busy.store(true);
-    share_said = share_saved + i18n::tr("Opening the issue...");
+    share_said = fmt_text("%s%s", (share_saved).c_str(), "Opening the issue...");
     try {
-        std::thread([lines, path, dir] {
+        std::thread([lines, path, dir, via_builder] {
 #ifdef _WIN32
             using CoInitFn = HRESULT(WINAPI*)(void*, DWORD);
             using CoUninitFn = void(WINAPI*)();
@@ -416,12 +415,13 @@ void share_pipeline_list() {
 #endif
             const bool copied = share_clipboard(lines);
 #ifdef _WIN32
-            share_open(path, true);
+            (void)dir;
+            if (via_builder < 0) share_open(path, true);   // (the builder opened the folder it saved in)
 #else
             (void)path;
-            share_open(dir);
+            if (via_builder < 0) share_open(dir);
 #endif
-            const bool opened = share_open(ps::kIssueUrl);
+            const bool opened = via_builder < 0 ? share_open(ps::kIssueUrl) : host->builder_open(ps::kIssueUrl) == 1;
 #ifdef _WIN32
             if (com) co_uninit();
 #endif
@@ -439,28 +439,18 @@ void share_pipeline_list() {
 
 namespace {
 #ifndef MENU_LAYOUT_ONLY
-/// (its line: what the last save did (-1); every one it can say: the longest a save says (0), and the one now (1), when longer)
-const char* hn_share(int, int variant) {
-    if (variant < 0 || variant == 1) return share_said.empty() ? nullptr : share_said.c_str();
-    return variant == 0 ? kShareSaidLongest : nullptr;
-}
 #endif
 } // namespace
 
-MENU_MODULE(pipeline_share) {
-    menu::tab("debug")
-        .section("developer")   // (the core's Developer heading: this row its first)
-        .row({.key = "save_pipeline_list",
-              .label = "Save my pipeline list",
-              .help = "Helps remove first-load stutter for everyone: saves the pipelines your play built (shader hashes and draw state, no "
-                      "game data) with a filled-in report as a zip in Downloads, copies the report and opens the \"Submit your "
-                      "pipelines\" issue. Attach the zip there and paste the report. Nothing is uploaded for you.",
-              .kind = menu::Kind::Action,
-              .choices = {"Save", "Saved", "Not saved"},   // (its cell's texts: the Debug tab's cell as wide as the widest)
-              .text = MENU_HOOK([](int) { return share_value.empty() ? std::string("Save") : share_value; }),
-              .hint = MENU_HOOK(hn_share),
-              .on_activate = MENU_HOOK(share_pipeline_list),
-              .verb = "Save"}, menu::first());
+
+#ifndef MENU_LAYOUT_ONLY
+// (#2434: its buttons by their keys, apart from the rows: the game's typed press)
+MENU_PRESS(save_pipeline_list, "save_pipeline_list", false) { share_pipeline_list(); }
+/// (#2434: its press's result for the renderer's status: 0 none this run, 1 saving, 2 saved, 3 not saved)
+int menu_pipeline_list_state() {
+    if (share_busy.load(std::memory_order_acquire)) return 1;
+    return share_value.empty() ? 0 : share_value == "Saved" ? 2 : 3;
 }
+#endif
 
 } // namespace mkwvk

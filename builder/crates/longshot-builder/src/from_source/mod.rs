@@ -10,11 +10,12 @@
 //!    are the same, else downloaded and checked, kept by their SHA-256.
 //! 5. **What the builder carries**: RenHDrum's library compiled from the source (or the running builder's when this
 //!    PC has no archiver for its C), the third-party objects compiled by this builder from the source's tree, and the
-//!    pack (build_driver::sources' writer: the files the source's own `TREE` names).
+//!    pack (build_driver::sources' writer: the files the source's own `TREE` names), and in it the game's Rust for this
+//!    system (`liblongshot_rs.a` at build_driver::sources::carried_rust_path, for a source that has it).
 //! 6. **The builder**: `cargo build --profile dist -p longshot-builder` with the release's flags, at a low priority
 //!    and with as many jobs as the memory holds, the pack appended to it (build_driver::sources::attach; a source from
 //!    before the pack was appended embeds it as it compiles, `LONGSHOT_SOURCES`); checked to read its pack; then
-//!    `<out>/Longshot.x86_64` (`Longshot.exe`) and `<out>/source.json`, which says the commit and that it is unsigned.
+//!    `<out>/Longshot` (`Longshot.exe`) and `<out>/source.json`, which says the commit and that it is unsigned.
 //!
 //! Every step says itself as build events (`stage`, `progress`, `log`), the last two `from_source` and `done`, or an
 //! `error`. Killed at any point, it leaves nothing half made in use: downloads and unpacks go through `.part` names,
@@ -50,7 +51,7 @@ pub struct Asked {
 
 /// The program players start in a version folder, on this system (play.rs's NAMES).
 pub fn program_name() -> &'static str {
-    if cfg!(windows) { "Longshot.exe" } else { "Longshot.x86_64" }
+    if cfg!(windows) { "Longshot.exe" } else { "Longshot" }
 }
 
 /// The version folder's note of where its program came from.
@@ -629,12 +630,8 @@ fn not_compiled(status: &str, why: &str, end: &str) -> String {
     text
 }
 
-fn game_rust_target() -> build_compile::rust::Target {
-    use build_compile::rust::Target;
-    if cfg!(windows) { Target::WindowsGnu } else { Target::Linux }
-}
-
-/// Compile the archive that the source's builder will link from the unpacked tree.
+/// The game's Rust compiled from the source, for this system: the new builder's pack carries it in its tree, and a
+/// build of that tree links it (build_driver::sources::carried_rust).
 fn build_game_rust(
     src: &Path,
     tc: &cargo::Toolchain,
@@ -647,9 +644,7 @@ fn build_game_rust(
     if !src.join("builder/crates/build-compile/src/rust.rs").is_file() || !rust::has_rust(src) {
         return Ok(None);
     }
-    let folder = cargo::out_dir(target, "game");
-    let archive = folder.join(game_rust_target().library());
-    let key = rust::source_key(src)?;
+    let archive = cargo::out_dir(target, "game").join(rust::Target::this_system().library());
     let built = cargo::build(
         tc,
         src,
@@ -664,15 +659,42 @@ fn build_game_rust(
         r,
         &|_| {},
     )?;
-    let stamp = folder.join(rust::KEY_FILE);
-    std::fs::write(&stamp, key).map_err(|e| Error::io(&stamp, e))?;
     r.log(format!("The game's Rust archive compiled in {:.1} s", built.seconds));
     Ok(Some(built.file))
 }
 
+/// The source's generated shaders (`scripts/shaders.py all`, with Python and glslang from the PATH): a commit's archive
+/// has none (they are untracked), and its pack needs them. A source that has them, or still checks its headers in
+/// (`build_driver::sources::generated_shaders`), is left as it is.
+fn gen_shaders(src: &Path) -> Result<()> {
+    if src.join("gen/shaders/STAMP").is_file() || !src.join("scripts/shaders.py").is_file() {
+        return Ok(());
+    }
+    if src.join("gpu/vk/shaders/clear_vert_spv.h").is_file() {
+        return Ok(());
+    }
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let status =
+        std::process::Command::new(python).args(["-I", "-B", "scripts/shaders.py", "all"]).current_dir(src).status();
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        _ => Err(Error::player(
+            "shaders_not_generated",
+            "The source's shaders could not be compiled: a build from source needs Python and glslang \
+             (glslangValidator) on the PATH, for scripts/shaders.py all",
+        )),
+    }
+}
+
+/// The `--add` that puts `lib`, the game's Rust built for this system, where the carried tree holds it.
+fn game_rust_add(lib: &Path) -> String {
+    let at = build_driver::sources::carried_rust_path(build_compile::rust::Target::this_system());
+    format!("{}={}", at.to_string_lossy().replace('\\', "/"), lib.display())
+}
+
 /// The pack the new builder carries, written to `pack`: the source's tree as its own build-driver's `TREE` and
-/// `LEFT_OUT` name it (this builder's when they can't be read), `VERSION`, the third-party objects, RenHDrum's library
-/// and the game's Rust archive, plus the source's tools. Each member is compressed quickly (a pack for this PC: build_driver::sources::compress_fast).
+/// `LEFT_OUT` name it (this builder's when they can't be read), `VERSION`, the third-party objects and RenHDrum's
+/// library, the game's Rust built from it for this system, plus the source's tools. Each member is compressed quickly (a pack for this PC: build_driver::sources::compress_fast).
 fn make_pack(
     src: &Path,
     version: &str,
@@ -682,6 +704,7 @@ fn make_pack(
     pack: &Path,
 ) -> Result<build_driver::sources::Written> {
     use build_driver::sources;
+    gen_shaders(src)?;
     let theirs = std::fs::read_to_string(src.join("builder/crates/build-driver/src/sources.rs")).unwrap_or_default();
     let tree = pins::str_list(&theirs, "TREE").unwrap_or_else(|| sources::TREE.map(String::from).to_vec());
     let left = pins::str_list(&theirs, "LEFT_OUT").unwrap_or_else(|| sources::LEFT_OUT.map(String::from).to_vec());
@@ -694,12 +717,8 @@ fn make_pack(
     if let Some(f) = renhdrum {
         add.push(format!("third_party/renhdrum/{name}={}", f.display()));
     }
-    if let Some(archive) = game_rust {
-        use build_compile::rust::KEY_FILE;
-        let target = game_rust_target();
-        let folder = format!("longshot-rs/prebuilt/{}", target.platform());
-        add.push(format!("{folder}/{}={}", target.library(), archive.display()));
-        add.push(format!("{folder}/{KEY_FILE}={}", archive.with_file_name(KEY_FILE).display()));
+    if let Some(f) = game_rust {
+        add.push(game_rust_add(f));
     }
     let entries = sources::tree_entries_leaving(src, &listed, version, "source", objects, &add, &left).map_err(fail)?;
     let mut tools: Vec<(String, PathBuf)> = std::fs::read_dir(src.join("tools"))
@@ -874,34 +893,10 @@ mod tests {
     }
 
     #[test]
-    fn the_from_source_pack_contains_its_game_rust() {
-        use build_compile::rust;
-        let d = source::tests::scratch("pack-game-rust");
-        let src = d.join("src");
-        let objects = d.join("objects");
-        for rel in ["assets/pipeline_states", "longshot-rs/src", "game/crates/guest", "tools"] {
-            std::fs::create_dir_all(src.join(rel)).unwrap();
-        }
-        std::fs::create_dir_all(&objects).unwrap();
-        std::fs::write(objects.join("set.json"), b"{}").unwrap();
-        std::fs::write(src.join("assets/pipeline_states/fixture.bin.xz"), b"fixture").unwrap();
-        std::fs::write(src.join("Cargo.toml"), b"[workspace]\n").unwrap();
-        std::fs::write(src.join("longshot-rs/Cargo.toml"), b"[package]\n").unwrap();
-        std::fs::write(src.join("game/crates/guest/fixture.rs"), b"fn guest() {}").unwrap();
-
-        let target = game_rust_target();
-        let archive = d.join(target.library());
-        std::fs::write(&archive, b"fixture static library").unwrap();
-        let key = rust::source_key(&src).unwrap();
-        std::fs::write(d.join(rust::KEY_FILE), &key).unwrap();
-        let pack = d.join("sources.pack");
-        make_pack(&src, "source-test", Some(&objects), None, Some(&archive), &pack).unwrap();
-
-        let unpacked = build_driver::sources::unpack(&std::fs::read(pack).unwrap(), &d.join("cache")).unwrap();
-        assert_eq!(rust::source_key(&unpacked.dir).unwrap(), key);
-        let archive = rust::prebuilt(&unpacked.dir, target, &key).expect("the archive must match its packed sources");
-        assert_eq!(std::fs::read(archive).unwrap(), b"fixture static library");
-        std::fs::remove_dir_all(&d).unwrap();
+    fn the_new_builder_carries_its_game_rust_in_its_pack() {
+        let add = game_rust_add(Path::new("liblongshot_rs.a"));
+        let platform = build_compile::rust::Target::this_system().platform();
+        assert_eq!(add, format!("longshot-rs/prebuilt/{platform}/liblongshot_rs.a=liblongshot_rs.a"));
     }
 
     #[test]

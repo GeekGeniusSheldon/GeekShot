@@ -10,7 +10,7 @@
 //!    every intermediate file and the result checked against its release's manifest (size, SHA-256), each step
 //!    deleted once used; any failure of a delta or a chain falls back to the full file;
 //! 5. made a windowed program on Windows ([`crate::swap::set_subsystem`]), executable on Linux, then put in place
-//!    atomically as `<out>/Longshot.exe` or `<out>/Longshot.x86_64`, with [`RECORD`] beside it.
+//!    atomically as `<out>/Longshot.exe` or `<out>/Longshot`, with [`RECORD`] beside it.
 //!
 //! [`RECORD`] says which release the folder's program is, and its full file's SHA-256 (the one released, before it was
 //! made windowed): what the next fetch's `--from` takes it as, with no hashing.
@@ -201,7 +201,7 @@ fn released_sha(path: &Path) -> Option<String> {
 }
 
 /// The bases the folders `from` keep: each one's program, by its record (no hashing), else its `Longshot.exe` or
-/// `Longshot.x86_64` hashed (a version folder from before records, a standalone copy).
+/// `Longshot` (an older one's `Longshot.x86_64`) hashed (a version folder from before records, a standalone copy).
 #[must_use]
 pub fn bases(from: &[PathBuf], platform: &str) -> Vec<Base> {
     let mut out = Vec::new();
@@ -218,7 +218,10 @@ pub fn bases(from: &[PathBuf], platform: &str) -> Vec<Base> {
             out.push(Base { version: Some(tag), sha256: sha, path });
             continue;
         }
-        let path = if dir.is_file() { dir.clone() } else { dir.join(crate::program_name(platform)) };
+        let mut path = if dir.is_file() { dir.clone() } else { dir.join(crate::program_name(platform)) };
+        if !dir.is_file() && !path.is_file() && platform != "windows-x64" {
+            path = dir.join(crate::OLD_LINUX_NAME); // (a version folder from before the program was `Longshot`)
+        }
         if let Some(sha) = path.is_file().then(|| released_sha(&path)).flatten() {
             out.push(Base { version: None, sha256: sha, path });
         }

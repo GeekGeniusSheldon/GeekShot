@@ -1,7 +1,10 @@
 // The Insert menu's mouse: what a point over it is on. The menu records each control's rectangle as it draws it (Map::add, in
 // the window image's pixels), and the next frame's mouse is tested against them (Map::at): the picture and the hit-test cannot
-// drift apart, at any size. Plain arithmetic, no Vulkan or ImGui: tests/test_menu_hit.cpp checks it.
+// drift apart, at any size. Plain arithmetic, no Vulkan or drawing: tests/test_menu_hit.cpp checks it.
 #pragma once
+
+#include <algorithm>
+#include <cmath>
 
 namespace mkwvk::menu_hit {
 
@@ -33,6 +36,25 @@ struct Hit {
 inline void to_image(int x, int y, int win_w, int win_h, int img_w, int img_h, int* ix, int* iy) {
     *ix = win_w > 0 ? (int)((long long)x * img_w / win_w) : x;
     *iy = win_h > 0 ? (int)((long long)y * img_h / win_h) : y;
+}
+/// The menu's column in a window image w x h pixels: as wide as a 16:9 screen of its height, in the middle (a window of 16:9
+/// or narrower: the whole of it). draw_menu lays its pages out from x 0 in a column w wide and moves what it drew over by
+/// ox, the hosted page's controls (UI, vk_ui.cpp) with them. The one transform of the menu's picture, for drawing and for the
+/// mouse alike: a cursor tested against what the menu drew goes through to_column
+struct Column {
+    float ox = 0, w = 0;
+};
+inline Column column_of(float w, float h) {
+    Column c;
+    c.w = std::min(w, std::floor(h * 16.0f / 9.0f + 0.5f));
+    c.ox = std::floor((w - c.w) * 0.5f);
+    return c;
+}
+/// The cursor (x, y in a window win_w x win_h pixels) in the menu column's pixels of an image img_w x img_h: to_image, then
+/// back by the column's offset
+inline void to_column(int x, int y, int win_w, int win_h, int img_w, int img_h, int* cx, int* cy) {
+    to_image(x, y, win_w, win_h, img_w, img_h, cx, cy);
+    *cx -= (int)column_of((float)img_w, (float)img_h).ox;
 }
 /// A slider's value for a point along its track (lo to hi in steps of step), nearest step, held to its ends
 inline int slider_value(int permille, int lo, int hi, int step) {

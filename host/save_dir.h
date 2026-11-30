@@ -4,16 +4,20 @@
    own, scripts/longshot_bridge.py). Everything else of the user folder (the recordings, the mouse's sensitivity, the
    game's cache storage) stays there.
 
-   No profile: the user folder, as before. A profile: its saves/ made when it is not there (and its save/ and save-work/),
-   and written to once to be sure the game may; a profile that is not a whole path (on Windows a drive's or a share's,
-   \\server\share\...), or whose saves/ cannot be made or written, is refused, and the game does not start
+   No profile: the user folder, as before. A profile: its saves/ made when it is not there (and its save/, save-work/ and
+   modstore/), and written to once to be sure the game may; a profile that is not a whole path (on Windows a drive's or a
+   share's, \\server\share\...), or whose saves/ cannot be made or written, is refused, and the game does not start
    (hos_main.c's game_main refuses the start, save_dir_unusable): it never falls back to the user folder's saves, which
    may be another profile's.
 
+   The mods' per-save data goes with the saves: <folder>/modstore/save/<uid>/slot_NN (game/crates/longshot-game's runtime,
+   api's storage save_root), so two profiles' slot 0 never share it; their global and profile data stays in the user
+   folder's modstore/. Made here with save/ and save-work/, before the process sandbox grants it.
+
    The choice's rules are here (header-only, for the tests); the run's choice is kept by host/nn_fs.c, chosen once at
    the start, which keeps its saves under hos_saves_root(); the control bridge's save paths come from there
-   (hos_fs_save_root), and so does the skip title's newest save (host/oot_autoload.c). Only the real environment sets
-   the profile: longshot_env.txt cannot (hos_main.c env_line_allowed), as a run's saves are the builder's choice.
+   (hos_fs_save_root), and so does the Skip title mod's newest save (game/mods/skip-title). Only the real environment
+   sets the profile: longshot_env.txt cannot (hos_main.c env_line_allowed), as a run's saves are the builder's choice.
    Docs: docs/dev/reference/profiles.md. */
 #pragma once
 #include <stddef.h>
@@ -96,12 +100,12 @@ static inline int hos_save_dir_check_from(const char *value, const char *label, 
     }
     snprintf(out, cap, "%.*s", (int)n, value);
     char sub[SAVE_DIR_MAX];
-    const char *const subs[] = {"save", "save-work"};
+    const char *const subs[] = {"save", "save-work", "modstore"};   /* (modstore: the mods' per-save data, longshot-game's runtime) */
     if (!hos_save_dir_make(out)) {
         snprintf(why, why_cap, "%s%s: the folder could not be made", label, out);
         return 0;
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         snprintf(sub, sizeof sub, "%s" SAVE_DIR_SEP "%s", out, subs[i]);
         if (!hos_save_dir_make(sub)) {
             snprintf(why, why_cap, "%s%s: its %s folder could not be made", label, out, subs[i]);

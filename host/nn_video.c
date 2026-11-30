@@ -43,7 +43,7 @@ static int64_t movie_now(void) { return hos_now_ns() - hos_background_held_ns();
 /* (longshot) The decoder's input limit. The console's decoder takes only so much compressed data at a time: a submission
    it has no room for fails with RESULT_INPUT_FULL (module 111 is Codec in switchbrew's table of error codes; the game takes
    this description as "not now": it keeps the data, goes on with its pictures and submits again later), and its
-   submission-ready event is clear until there is room. Here every submission was taken, so OoT's movie player put a
+   submission-ready event is clear until there is room. Here every submission was taken, so the game's movie player put a
    whole movie in at once, and the thread that does it is also the one that takes the pictures: while it was busy
    submitting (about 5 s for a 99 s movie, in step with the movie's length) it took a picture only every ~105 ms, and
    the catch-up dropped the 4-6 that had come due meanwhile. The frames were on time; the movie showed 10 pictures a
@@ -51,7 +51,7 @@ static int64_t movie_now(void) { return hos_now_ns() - hos_background_held_ns();
    Now a submission is refused while INPUT_LIMIT of them wait (not decoded, or decoded and not taken): twice the most
    the AV1 decoder's eight frame threads can hold back before a picture comes out, so the next Acquire finds one (with
    fewer waiting than the decoder holds, it would wait), and a quarter of a second of movie for the catch-up to skip
-   through at a time. In OoT's movies limits of 4, 8 and 12 played as well. The stream's last submission
+   through at a time. In the game's movies limits of 4, 8 and 12 played as well. The stream's last submission
    is always taken. HOS_VIDEO_INPUT_LIMIT=<n>: another limit, 0: none, as before */
 #define RESULT_INPUT_FULL 0x1c266f   /* (module 111, description 3603) */
 #define INPUT_LIMIT 16
@@ -83,7 +83,7 @@ typedef struct { uint8_t *rgba, *nv12; int w, h; int64_t pts; int last; } Pictur
 /* a submission waiting to be decoded (pkt NULL: the stream's end) */
 typedef struct Pending { AVPacket *pkt; struct Pending *next; } Pending;
 #ifdef _WIN32
-/* (longshot) once, when Windows has no AV1 decoder: OoT's movies are AV1, and Windows decodes it only with
+/* (longshot) once, when Windows has no AV1 decoder: the game's movies are AV1, and Windows decodes it only with
    Microsoft's free "AV1 Video Extension" (preinstalled on most PCs, not all). Yes opens its Store page */
 static DWORD WINAPI av1_notice(LPVOID unused) {
     (void)unused;
@@ -255,8 +255,8 @@ HLE(_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE) {
     if (o) free(o->rgba), free(o->nv12), free(o);
     set_host(ARG(0), POOL_MAGIC, NULL);
 }
-/* (longshot) the pool's picture as RGBA, from its NV12, if it was not made yet. Each 1080p frame of OoT's movies was
-   converted on the movie thread, in plain C, though OoT reads only the NV12: nearly half that thread's time, which put the
+/* (longshot) the pool's picture as RGBA, from its NV12, if it was not made yet. Each 1080p frame of the game's movies was
+   converted on the movie thread, in plain C, though the game reads only the NV12: nearly half that thread's time, which put the
    picture behind the sound */
 static SRWLOCK pool_rgba_lock = SRWLOCK_INIT;
 static void pool_rgba(Pool *o) {
@@ -676,7 +676,7 @@ static uint64_t submitted(void) {   /* a submission: every handle given out befo
 /* (longshot) 1 when the decoder has no room for a submission now (the input limit, above): it is counted, the ready
    event cleared, and nothing else changes: the caller answers RESULT_INPUT_FULL. Never the stream's last submission:
    the end is always taken. It returns at once and waits for nothing, so a game that submits from the thread that also
-   takes the pictures (OoT's does) goes on to its Acquire, which makes the room */
+   takes the pictures (the game's does) goes on to its Acquire, which makes the room */
 static int submit_refused(Dec *d, int last) {
     AcquireSRWLockExclusive(&d->lock);
     const int full = !last && input_full(d->npending, d->qn, input_limit());
@@ -845,11 +845,11 @@ static void dec_acquire(Ctx *c) {
     }
     int held = 0;
     {   /* (longshot, issue 1964) and none ahead of it. The game takes the next picture when its count of the movie's 60ths
-           says so (hos_movie_frames, host/nn_vi.c), and while a movie plays the frames are paced at 240 and the count
+           says so (the game side's movie.frameCount, game/crates/game-core video), and while a movie plays the frames are paced at 240 and the count
            follows their time, not the clock: on an RTX 3080 at ~226 fps the opening's picture ran ahead, 0.2 s after 6 s
            and 0.73 s at its end, while its sound kept the clock (heard as the sound coming late). A picture more than
            `late` ahead waits in the queue, and the buffer handed out shows the last picture again: copied into it from
-           the buffer that has it, both read through ReadDecoderOutputImage* (OoT's). Not a movie's first picture, nor its
+           the buffer that has it, both read through ReadDecoderOutputImage* (the game's). Not a movie's first picture, nor its
            last (the end is the game's to see). HOS_VIDEO_NO_HOLD=1: every picture handed out when asked */
         static int no_hold = -1;
         if (no_hold < 0) no_hold = env_on("HOS_VIDEO_NO_HOLD");
@@ -891,7 +891,7 @@ static void dec_acquire(Ctx *c) {
         o->rgba_stale = !p->rgba;
         /* (longshot) and into the pool's guest memory, as the hardware decoder leaves it (NV12, pitch = width, chroma right
            after the luma rows; RGBA when the memory has room for it and the pool's format is not NV12's). Not once the
-           game reads the pool through ReadDecoderOutputImageNv12 / Rgba, as OoT's movie library does: its pools are
+           game reads the pool through ReadDecoderOutputImageNv12 / Rgba, as the game's movie library does: its pools are
            format 3, so each 1080p picture was made RGBA and copied there for nothing (the movie is the same without it) */
         if (o->mem && o->mem_size && !o->read_by_api) {
             const size_t nv12_size = (size_t)o->w * o->h * 3 / 2, rgba_size = (size_t)o->w * o->h * 4;
@@ -1035,7 +1035,7 @@ HLE(_ZN2nn5codec29AcquireVp9DecoderOutputBufferEPjPNS_2gs16NativeSyncHandleEPNS0
 HLE(_ZN2nn5codec29ReleaseVp9DecoderOutputBufferEPNS0_14Vp9DecoderTypeEjNS_2gs16NativeSyncHandleE) { dec_release(c); }
 HLE(_ZN2nn5codec35GetVp9DecoderOutputBufferPropertiesEPtS1_S1_S1_PNS_8TimeSpanEPbPNS0_14Vp9DecoderTypeEj) { dec_properties(c); }
 
-/* (longshot) AV1: OoT's movies. FFmpeg's AV1 decoder if the build has one, else dav1d (host/dav1d_av1.c) when the build has
+/* (longshot) AV1: the game's movies. FFmpeg's AV1 decoder if the build has one, else dav1d (host/dav1d_av1.c) when the build has
    it, else Media Foundation (host/mf_av1.c).
    Initialize...ByTransferMemory(decoder, memory, size, ?, u16 width, u16 height, ...), ...ByRemoteMemory(decoder,
    size, u16 width, u16 height, ...) */

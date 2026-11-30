@@ -25,11 +25,11 @@
 // and with Streamline that start is sl.common's, when the device is made. So the folders vk_dlss.cpp names for DLSS's
 // runtime go to Streamline too (dlssg_load's pathsToPlugins, after the plugins' own folder): without them NGX did not look in
 // the game folder's ngx\, and DLSS and DLAA failed with 0xbad00004 (feature not found) unless nvngx_dlss.dll was also beside
-// longshot.exe or NGX had a DLSS of its own downloads (C:\ProgramData\NVIDIA\NGX\models).
+// longshot-game.exe or NGX had a DLSS of its own downloads (C:\ProgramData\NVIDIA\NGX\models).
 //
 // Streamline's binaries are NVIDIA's, under NVIDIA's licenses (the SDK's license.txt, nvngx_dlss.license.txt and
 // reflex.license.txt), never part of Longshot (its MIT headers, third_party/streamline, are what this compiles with):
-// longshot-builder puts them beside longshot.exe for a profile that takes Streamline (its player chose it and accepted
+// longshot-builder puts them beside longshot-game.exe for a profile that takes Streamline (its player chose it and accepted
 // those licenses), and scripts/fetch.py streamline --game copies them there from the SDK's bin/x64 (sl.interposer.dll,
 // sl.common.dll, sl.dlss_g.dll, sl.reflex.dll, sl.pcl.dll, nvngx_dlssg.dll, NvLowLatencyVk.dll); sl.interposer.dll is
 // loaded only on a PC with an NVIDIA GPU and with NVIDIA's valid signature.
@@ -104,7 +104,7 @@ struct State {
     std::mutex mu;
     // (written by dlssg_load alone, before the renderer has a second thread, and read without the lock after it)
     dlssg_rules::Start start;   // (the run's switches, and the rows as saved)
-    bool could = false;         // (Streamline's files are beside longshot.exe, and it did not fail to start in this run)
+    bool could = false;         // (Streamline's files are beside the game's exe, and it did not fail to start in this run)
     bool rect = true;           // (RX_VK_DLSSG_RECT)
     // (loaded: Streamline's loader is the renderer's. active: and it makes DLSS FG's frames; false again once it gave up)
     std::atomic<bool> loaded{false}, active{false};
@@ -179,20 +179,21 @@ int env_switch(const char* name) {   // (-1: unset)
     return e && *e ? atoi(e) : -1;
 }
 
-/// The three rows that decide the start, as longshot_options.ini has them (the menu reads its file after the instance is
-/// made: vk_menu.cpp menu_init, which clamps and takes RX_VK_FRAMEGEN_MULT over the first the same way). No file, or no
-/// such line: the row's default
+/// The rows that decide the start, as the run has them: the game's values through the host (the run's --set or LONGSHOT_SET
+/// over the settings file's: the menu's options are not loaded yet, as vk_main.cpp's Present queue), else the options
+/// file's line. Frame generation's mode (0 Off, 1 Auto, 2 Fixed) and its multiplier make Start's framegen (0, 1, or 2 to 8).
+/// No such setting: the row's default
+int saved_row(const char* key, int otherwise) {
+    if (host && host->game_setting_get) return host->game_setting_get(key);   // (game/game.h: the run's value)
+    if (char t[32]; options_line(key, t, sizeof t)) return atoi(t);        // (vk_paths.h: no game, the file's)
+    return otherwise;
+}
+
 void saved_rows(dlssg_rules::Start& s) {
-    if (FILE* f = fopen(options_path().c_str(), "r")) {   // (vk_paths.h)
-        char line[512];
-        while (fgets(line, sizeof line, f)) {
-            if (!strncmp(line, "frame_generation=", 17)) s.framegen = std::clamp(atoi(line + 17), 0, 8);
-            else if (!strncmp(line, "frame_generation_by=", 20)) s.framegen_by = std::clamp(atoi(line + 20), 0, 2);
-            else if (!strncmp(line, "dlss=", 5)) s.upscaler = std::clamp(atoi(line + 5), 0, 8);
-        }
-        fclose(f);
-    }
-    if (const char* e = getenv("RX_VK_FRAMEGEN_MULT")) s.framegen = std::clamp(atoi(e), 2, 8);
+    const int mode = std::clamp(saved_row("frame_generation", 0), 0, 2);
+    s.framegen = mode < 2 ? mode : std::clamp(saved_row("frame_generation_multiplier", 2), 2, 8);
+    s.framegen_by = std::clamp(saved_row("frame_generation_by", 1), 0, 2);
+    s.upscaler = std::clamp(saved_row("dlss", 0), 0, 8);
 }
 
 /// The run's switches (dlssg_rules.h Start), each read as the code it belongs to reads it
@@ -266,7 +267,7 @@ void sl_log(sl::LogType type, const char* msg) {
     if (type == sl::LogType::eInfo) {   // (Streamline's own sl.log has those, but for one)
         // (the NVIDIA app's DLSS override: NGX takes DLSS's and DLSS-G's models from NVIDIA's folder, with the presets the
         // app sets. Streamline then looks for NVIDIA's version of each of its plugins, and loads them only when it finds
-        // all of them; when it does not, it says so and keeps the ones beside longshot.exe. sl.log says which)
+        // all of them; when it does not, it says so and keeps the ones beside the game's exe. sl.log says which)
         static std::atomic<bool> told{false}, kept{false};
         if (m.find("OTA override DRS key is set") != std::string::npos && !told.exchange(true)) {
             logf("vk: Streamline: the NVIDIA app's DLSS override is on: NGX takes DLSS's and DLSS-G's models from "
@@ -275,7 +276,7 @@ void sl_log(sl::LogType type, const char* msg) {
         }
         if (m.find("Not all override plugins available") != std::string::npos && !kept.exchange(true)) {
             logf("vk: Streamline: NVIDIA's override of its plugins is not complete on this PC: Streamline keeps the "
-                 "plugins beside longshot.exe");
+                 "plugins beside longshot-game.exe");
         }
         return;
     }
@@ -372,7 +373,7 @@ PFN_vkGetInstanceProcAddr dlssg_load() {
     const DWORD n = GetModuleFileNameW(nullptr, exe.data(), (DWORD)exe.size());
     if (!n || n >= exe.size()) return nullptr;   // (no folder: never a relative path, which would load sl.interposer.dll from elsewhere)
     exe.resize(n);
-    s.dir = exe.substr(0, exe.find_last_of(L"\\/") + 1);   // (beside longshot.exe: bin\ in a game folder with the launcher)
+    s.dir = exe.substr(0, exe.find_last_of(L"\\/") + 1);   // (beside the game's exe, in the game folder)
     s.game_dir = game_folder(s.dir);
     const std::wstring path = s.dir + L"sl.interposer.dll";
     s.could = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -405,7 +406,7 @@ PFN_vkGetInstanceProcAddr dlssg_load() {
         return nullptr;
     }
     static const sl::Feature features[] = {sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
-    // (the plugins: the first of these folders that has any, beside longshot.exe; none downloaded over the air is asked for,
+    // (the plugins: the first of these folders that has any, beside the game's exe; none downloaded over the air is asked for,
     // though the NVIDIA app's DLSS override has Streamline look for NVIDIA's version of each all the same (sl_log). The
     // others are where DLSS's runtime is: sl.common hands NGX every folder here, and NGX's first start is Streamline's
     // (dlss_runtime_folders))

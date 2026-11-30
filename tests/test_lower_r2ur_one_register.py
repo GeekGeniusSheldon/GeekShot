@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes R2UR's source as one register, not a pair (native op 0x3c2).
 
-One of OoT's vertex programs was refused as "native program uses lowering scratch registers" at R2UR UR6, R238: with the
+One of the game's vertex programs was refused as "native program uses lowering scratch registers" at R2UR UR6, R238: with the
 uniform bank in use R238 is a high GPR, and with no span known for R2UR's source its alignment made it a pair, R238 and
 R239 (R236, 4-aligned, the quad up to R239). R239 is the lowering's own scratch register, which R2UR's eight
 words use. R2UR reads one 32-bit register; R239 itself is still refused.

@@ -137,12 +137,12 @@ int main(int argc, char **argv) {
     }
     if (list) fclose(list);
     char beside[64], spelled_late[256];   /* (the index beside image.bin: either separator, the last one; a path that does not fit refused) */
-    if (!hos_romfs_index_beside("C:\\Games\\Oot/x\\image.bin", beside, sizeof beside) || strcmp(beside, "C:\\Games\\Oot/x\\longshot_romfs.idx") ||
+    if (!hos_romfs_index_beside("C:\\Games\\Game/x\\image.bin", beside, sizeof beside) || strcmp(beside, "C:\\Games\\Game/x\\longshot_romfs.idx") ||
         !hos_romfs_index_beside("/g/image.bin", beside, sizeof beside) || strcmp(beside, "/g/longshot_romfs.idx") ||
         !hos_romfs_index_beside("image.bin", beside, sizeof beside) || strcmp(beside, "longshot_romfs.idx") ||
         hos_romfs_index_beside("/a/very/long/path/that/does/not/fit/in/sixty-four/bytes/image.bin", beside, sizeof beside))
         failed("the index beside the image", beside);
-    if (!hos_romfs_dir_beside("C:\\Games\\Oot/x\\image.bin", beside, sizeof beside) || strcmp(beside, "C:\\Games\\Oot/x\\romfs") ||
+    if (!hos_romfs_dir_beside("C:\\Games\\Game/x\\image.bin", beside, sizeof beside) || strcmp(beside, "C:\\Games\\Game/x\\romfs") ||
         !hos_romfs_dir_beside("image.bin", beside, sizeof beside) || strcmp(beside, "romfs"))
         failed("the romfs folder beside the image", beside);
     hos_romfs_dir = "/no/such/romfs";   /* (the game's, beside image.bin: no folder there) */
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
     char *from_index[4];
     for (int i = 0; i < 4; i++) from_index[i] = listing(folders[i]);
     /* a read of the .nup that fails (its handle made a folder's, whose reads fail): a head of a file stored as it is
-       says -1, unreadable, not a file of 0 bytes (oot_damaged_files.c leaves such a file to the open) */
+       says -1, unreadable, not a file of 0 bytes (game-core's fixes/damaged_files.rs leaves such a file to the open) */
     struct stat nup_st, st;
     if (stat(hos_romfs_index_nup(hos_romfs_index), &nup_st)) failed("stat the .nup", hos_romfs_index_nup(hos_romfs_index));
     int nup_fd = -1;

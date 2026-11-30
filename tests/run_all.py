@@ -111,9 +111,9 @@ def which(*names):
     return None
 
 
-def header_dir(env, cpm_name, probe):
+def header_dir(env, cpm_name, probe, deps_name=None):
     """A headers folder: the environment variable, else the CPM cache the build reads (RX_CPM, else the checkout's
-    tools/cpm: mise run tools)"""
+    tools/cpm: mise run tools), else the pinned copy `mise run test-deps` fetches into the checkout's _deps/"""
     if os.environ.get(env):
         return os.environ[env]
     for cpm in (os.environ.get("RX_CPM"), os.path.join(ROOT, "tools", "cpm")):
@@ -122,6 +122,10 @@ def header_dir(env, cpm_name, probe):
             inc = os.path.join(d, sorted(os.listdir(d))[-1], "include")
             if os.path.exists(os.path.join(inc, probe)):
                 return inc
+    if deps_name:
+        inc = os.path.join(ROOT, "_deps", deps_name, "include")
+        if os.path.exists(os.path.join(inc, probe)):
+            return inc
     return None
 
 
@@ -135,9 +139,19 @@ def dav1d_prefix():
             roots.append(os.path.join(d, sorted(os.listdir(d))[-1]))
     roots += [os.path.join(ROOT, "tools", "ffmpeg"), "/usr"]
     for r in roots:
-        if r and os.path.exists(os.path.join(r, "include", "dav1d", "dav1d.h")):
+        if r and os.path.exists(os.path.join(r, "include", "dav1d", "dav1d.h")) and native_static(os.path.join(r, "lib", "libdav1d.a")):
             return r
     return None
+
+
+def native_static(path):
+    """Whether a static library, if there is one, is this OS's to link: on Linux and macOS not a Windows one (the CPM cache of
+    a checkout that installed the windows-x64 bundle holds llvm-mingw's COFF objects, which a native link cannot take)"""
+    if WINDOWS or not os.path.isfile(path):
+        return True
+    with open(path, "rb") as f:
+        head = f.read(1 << 20)
+    return (b"\x7fELF" in head) if sys.platform.startswith("linux") else (b"\xcf\xfa\xed\xfe" in head)
 
 
 def bundled_mingw():
@@ -155,8 +169,8 @@ def bundled_mingw():
 def find_tools():
     return {
         "dav1d": None if WINDOWS else dav1d_prefix(),
-        "spirv_headers": header_dir("LONGSHOT_SPIRV_HEADERS", "spirv-headers", os.path.join("spirv", "unified1", "spirv.h")),
-        "vulkan_headers": header_dir("LONGSHOT_VULKAN_HEADERS", "vulkanheaders", os.path.join("vulkan", "vulkan.h")),
+        "spirv_headers": header_dir("LONGSHOT_SPIRV_HEADERS", "spirv-headers", os.path.join("spirv", "unified1", "spirv.h"), "spirv-headers"),
+        "vulkan_headers": header_dir("LONGSHOT_VULKAN_HEADERS", "vulkanheaders", os.path.join("vulkan", "vulkan.h"), "vulkan-headers"),
         "spirv_val": which("spirv-val"),
         "glslang": which("glslangValidator", "glslang"),
         "cc": os.environ.get("CC") or which("gcc", "clang"),
@@ -444,7 +458,7 @@ def cached(argv):
 def cpp_checks(tools, timeout):
     """gpu/vk/tests: the presentation rectangle (all of it), the lowering harness built and run over no programs
     (the programs it reads are dumped from the game, so here it only shows the lowering still compiles), the
-    lowering's register-marker regression and LDSM's address copy"""
+    lowering's register-marker regression, LDSM's address copy and the capabilities' names' UTF-8 cut"""
     cxx = tools["cxx"]
     out = []
 
@@ -466,6 +480,8 @@ def cpp_checks(tools, timeout):
     out.append((regmap, build_and_run(regmap, ["-O1", "-Wno-everything", "-I" + eden, "-I" + compat], [])))
     ldsm = "gpu/vk/tests/ldsm_address_test.cpp"   # (LDSM's row addresses kept apart from its shuffles' registers)
     out.append((ldsm, build_and_run(ldsm, ["-O1", "-Wno-everything", "-I" + eden, "-I" + compat], [])))
+    names = "gpu/vk/tests/caps_name_test.cpp"   # (the capabilities' names cut on a UTF-8 character's boundary)
+    out.append((names, build_and_run(names, ["-Wall", "-Wextra", "-Werror"], [])))
     return out, ([] if cxx else ["a C++ compiler"])
 
 
@@ -741,6 +757,18 @@ def main():
     times = load_times()
     bundled_mingw()
     tools = find_tools()
+    # (the checks read Longshot's compiled shaders, which nothing checks in: made here first, a no-op when
+    # gen/shaders/STAMP says they are current; scripts/shaders.py)
+    shaders = os.path.join(ROOT, "scripts", "shaders.py")
+    if tools["glslang"] and os.path.isfile(shaders):   # (a tree of a test's own, made up, has none)
+        try:   # (a test that runs main() with its stderr a string buffer: no file to hand the child)
+            to = sys.stderr if sys.stderr.fileno() >= 0 else None
+        except (AttributeError, OSError, ValueError):
+            to = None
+        subprocess.run([sys.executable, "-I", "-B", shaders, "all", "--glslang", tools["glslang"]], check=True,
+                       stdout=to)   # (run_all's own output stays its own: --list, junit)
+    elif not os.path.isfile(os.path.join(ROOT, "gen", "shaders", "STAMP")):
+        print("run_all: no glslang and no gen/shaders: the shader headers are missing (mise run shaders)", file=sys.stderr)
 
     checks = []
     tests = sorted("tests/" + f for f in os.listdir(os.path.join(ROOT, "tests"))

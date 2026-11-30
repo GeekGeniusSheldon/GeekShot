@@ -3,7 +3,8 @@
 Every RX_, HOS_ and LONGSHOT_ name the source reads from the environment has a row, every row is read somewhere, and a removed name (GONE)
 is read nowhere: a switch added without a row, a row left behind by a deleted read and a removal that left a read all
 fail here. A read is a whole string literal "RX_...", "HOS_..." or "LONGSHOT_..." in code under gpu/, host/ or game/ (not in a comment, not part of a
-longer string): the reads go through getenv, env_on and helpers that are handed the name, so the literal is what they
+longer string), the like in the game's Rust (game/**/*.rs, outside its tests and host-sys's fake host), and a system mod's mod.toml
+switches: the reads go through getenv, env_on and helpers that are handed the name, so the literal is what they
 share. A name the builder (builder/crates/build-compile) hands a C file as a macro (-DNAME="RX_...") is a read too. PREFIXES are the literals that are no switch themselves: the start of a family, matched against the names the
 environment holds.
 
@@ -26,14 +27,16 @@ VK = ROOT / "gpu" / "vk"
 KINDS = ("diag", "tune", "kill", "attempt", "hw", "player")
 TYPES = ("bool", "int", "float", "string", "enum")
 # (literals that start a family of switches and are matched against the environment's names, not read themselves:
-#  the program cache's stamp in gpu/vk/vk_shader.cpp hashes every set switch that begins with one)
+#  the program cache's stamp in gpu/vk/vk_shader.cpp hashes every set switch that begins with one, and
+#  host/env_own.h's HOS_ENV_OWN_PREFIX names those only the real environment sets)
 PREFIXES = {
-    "RX_VK_FOLLOW", "RX_VK_GP_", "RX_VK_MARKERS", "RX_VK_MESH", "RX_VK_MMA", "RX_VK_NAN", "RX_VK_NATIVE", "RX_VK_NETWORK",
+    "LONGSHOT_SANDBOX_", "RX_VK_FOLLOW", "RX_VK_GP_", "RX_VK_MARKERS", "RX_VK_MESH", "RX_VK_MMA", "RX_VK_NAN", "RX_VK_NATIVE", "RX_VK_NETWORK",
 }
 SKIP_DIRS = {"third_party", "tests", "build-linux", "build-windows"}
 
 ROW = re.compile(r'^SW\(((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+), (\w+), (\w+), "((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)$')
 GONE = re.compile(r'^GONE\(((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+), "(\d{4}-\d{2}-\d{2})", "((?:[^"\\]|\\.)*)"\)$')
+SWITCH_NAME = re.compile(r'(?:RX|HOS|LONGSHOT)_[A-Z0-9_]+')
 LITERAL = re.compile(r'"((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+)"')
 BUILD_DEFINE = re.compile(r'-D[A-Z0-9_]+=\\"((?:RX|HOS|LONGSHOT)_[A-Z0-9_]+)\\"')   # (in a Rust string: -DNAME=\"RX_...\")
 
@@ -83,6 +86,25 @@ def literals():
                     continue
                 for m in LITERAL.finditer(code_of(line)):
                     found.setdefault(m.group(1), []).append("%s:%d" % (path.relative_to(ROOT).as_posix(), n))
+    # (the game's Rust: a whole literal in code, not in a comment and not in a test module (a file's code from its first
+    #  column-0 #[cfg(test)] over a mod on, or a tests.rs); the schema crate, the site tables' reader (site-table, which
+    #  reads the tables' keys) and build scripts hold names as data, not reads)
+    for path in sorted((ROOT / "game").rglob("*.rs")):
+        rel = path.relative_to(ROOT)
+        if SKIP_DIRS & set(rel.parts) or path.name in ("build.rs", "tests.rs") or rel.parts[:3] in (("game", "crates", "schema"), ("game", "crates", "site-table")):
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for n, line in enumerate(lines, 1):
+            if line.startswith("#[cfg(test)]") and n < len(lines) and lines[n].startswith("mod "):
+                break
+            if line.lstrip().startswith("//"):
+                continue
+            # (a line host-sys's fake feature alone compiles, the tests' stand-in for the host: LONGSHOT_FAKE_ASPECT, the
+            #  shape a test's host started at, is the tests', no switch of a run)
+            if n >= 2 and lines[n - 2].strip() == '#[cfg(feature = "fake")]':
+                continue
+            for m in LITERAL.finditer(code_of(line)):
+                found.setdefault(m.group(1), []).append("%s:%d" % (rel.as_posix(), n))
     # (a name the build hands a C file as a macro is read there: -DPGO_ENV="RX_VK_PGO_FILE" for the renderer's copy of
     #  host/pgo_rt.c, whose getenv(PGO_ENV) holds no literal of its own)
     for path in sorted((ROOT / "builder" / "crates" / "build-compile" / "src").rglob("*.rs")):

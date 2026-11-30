@@ -46,13 +46,6 @@ struct {
     bool hdr = false;
     std::array<VkImageView, 1> swap_views{17};
 } dev;
-namespace colour_vision { bool enabled(int mode) { return mode != 0; } }
-int menu_colour_vision_mode() { return 0; }
-bool colour_vision_sdr(int, VkImageView, uint32_t, uint32_t, const int*, VkImage, VkImageView,
-                       PresentRect, int, bool) {
-    CHECK(false);  // The aspect fixture exercises the default, uncorrected blit.
-    return false;
-}
 std::atomic<bool> present_native_pq{false};
 struct { int hdr_contrast = 100; } opts;
 struct Host { float (*aspect_ratio)(); };

@@ -32,7 +32,7 @@ def main():
     a = p.parse_args()
     menu = (ROOT / 'gpu/vk/vk_menu.cpp').read_text()
     tick = menu[menu.index('void menu_tick() {'):]
-    repeat = tick[tick.index('    {   // holding an arrow or the D-pad repeats it'):tick.index('    const bool can_clear_control')]
+    repeat = tick[tick.index('    {   // holding an arrow or the D-pad repeats it'):tick.index('    if (open_now.load()) {\n        press[1] |= pad(')]
     poll = tick[tick.index('    enum { K_N ='):tick.index('    // (longshot) the gamepads')]
     disp = (ROOT / 'host/display.c').read_text()
     hid = (ROOT / 'host/nn_hid.c').read_text()
@@ -65,11 +65,18 @@ static LONG pad_count_now;
 enum { HOS_PAD_UP=11, HOS_PAD_DOWN=12, HOS_PAD_LEFT=13, HOS_PAD_RIGHT=14 };
 
 static int mode, current_key, pending_key, want_key;
-static bool focused=true, pad_last;
+static bool focused=true;
+[[maybe_unused]] static bool pad_last;
+static bool repeated[5];
 static std::atomic<bool> open_now{true};
-static int listening=0; static uint64_t raw=0;
+static uint64_t raw=0;
 static int64_t fake_t=1000000000LL; static int64_t prof_now() { return fake_t; }   // (never 0: held_since's sentinel)
-static int rx_option(int id, int fallback) { return id==HOS_OPT_KEYBOARD ? mode : fallback; }
+// (host/game_settings.h: the game's snapshot's keyboard row; the menu holds the input while it is open)
+static int row_mode() { return mode; }
+#define HOS_SETTING(field, id, otherwise) ((void)(id), row_mode())
+static int hos_input_held() { return 0; }   // (as main's fixture: the policy sees no menu holding the input)
+// (gpu/vk/vk_api.h: a queued press counts while the window has the focus, the control bridge's always)
+static int mkw_vk_key_press_counts(int taken, int focused) { return taken == 2 || (taken != 0 && focused); }
 // POLICY
 static void mic_test_tick(bool) {}   // (menu_tick's MicTick guard)
 static int GetForegroundWindow() { return 1; }
@@ -82,7 +89,7 @@ static int take_key_press(int key) {
     return 1;
 }
 static struct { int menu_shortcut=2; } opts;
-static struct Host { int (*take_key_press)(int); int (*keyboard_counts)(int); } h, *host=&h;
+static struct Host { uint32_t version=81; int (*take_key_press)(int); int (*keyboard_counts)(int); } h, *host=&h;
 // the pressed-key slot of want_key in the poll's press[], as the poll's key order has it
 #define ACCEPTED() (want_key==VK_ESCAPE ? press[5] : want_key==VK_RETURN ? press[7] \
     : want_key==VK_TAB ? press[12] : want_key==VK_UP ? press[1] : want_key==VK_F1 ? press[6] : press[0])

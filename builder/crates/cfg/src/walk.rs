@@ -35,6 +35,17 @@ pub(crate) struct Walked {
     pub(crate) calls: Vec<(u64, u64)>,
 }
 
+/// A function walked again over another state of the image ([`Discovery::walk_again`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rewalked {
+    /// Its instructions and labels.
+    pub function: crate::plan::Function,
+    /// The jump tables of its BRs: a BR's address and the targets it may go to.
+    pub jump_tables: BTreeMap<u64, Vec<u64>>,
+    /// Its BLs' targets, in the order the walk met them.
+    pub calls: Vec<u64>,
+}
+
 /// Counters of what the search found and missed (what `longshot-builder dev discover` prints; nothing depends on them).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -61,6 +72,8 @@ pub struct Discovery<'a> {
     names: HashMap<u64, String>,
     funcs: BTreeMap<u64, Walked>,
     pub(crate) jt: HashMap<u64, Vec<u64>>,
+    /// The BRs whose table a walk found (the tables in `jt` may also be a plan's: [`Discovery::over`]).
+    jt_found: HashSet<u64>,
     /// The BRs whose table was not found: (pc, register), in the order first missed, with their places.
     pub(crate) jt_missing: Vec<(u64, u32)>,
     pub(crate) jt_missing_at: HashMap<u64, usize>,
@@ -85,6 +98,7 @@ impl<'a> Discovery<'a> {
             names: inputs.names,
             funcs: BTreeMap::new(),
             jt: HashMap::new(),
+            jt_found: HashSet::new(),
             jt_missing: Vec::new(),
             jt_missing_at: HashMap::new(),
             preds: HashMap::new(),
@@ -156,6 +170,7 @@ impl<'a> Discovery<'a> {
                                 self.visit(entry, t, &mut labels, &mut todo);
                             }
                             self.jt.insert(pc, targets);
+                            self.jt_found.insert(pc);
                         }
                         break;
                     }
@@ -254,6 +269,55 @@ impl<'a> Discovery<'a> {
         }
         self.stats.counts.insert("setjmp_owners", owners.len() as u64);
         self.setjmp_owners = owners.into_iter().collect();
+    }
+
+    /// A discovery that only walks functions again over `image` (the same layout as the image `plan` was found in,
+    /// with some code changed: another state of the mods' switches), knowing `plan`'s entries, host functions and jump
+    /// tables, and the unwind starts `eh_starts` ([`Inputs::eh_starts`]).
+    pub fn over(image: &'a Image, plan: &crate::plan::Plan, eh_starts: Vec<u64>) -> Discovery<'a> {
+        let inputs =
+            Inputs { entries: plan.entries.clone(), hooks: plan.hooks.clone(), eh_starts, ..Inputs::default() };
+        let mut d = Discovery::new(image, inputs);
+        d.jt = plan.jump_tables.iter().map(|(k, v)| (*k, v.clone())).collect();
+        d
+    }
+
+    /// The functions at `entries` walked again ([`Discovery::over`]), each with the jump tables found at its BRs and
+    /// its calls' targets; the tables missed tried once more as [`Discovery::run`] does. A BR whose table is not found
+    /// has none (an indirect jump), whatever the plan had there.
+    pub fn walk_again(&mut self, entries: &[u64]) -> BTreeMap<u64, Rewalked> {
+        self.jt_found.clear();
+        self.jt_missing.clear();
+        self.jt_missing_at.clear();
+        let mut walked: BTreeMap<u64, Walked> = entries.iter().map(|&e| (e, self.walk(e))).collect();
+        let missing = std::mem::take(&mut self.jt_missing);
+        self.jt_missing_at.clear();
+        self.preds.clear();
+        let mut redo = BTreeSet::new();
+        for &(pc, reg) in &missing {
+            if let Some(targets) = self.jump_table(pc, reg) {
+                self.jt.insert(pc, targets);
+                self.jt_found.insert(pc);
+                redo.extend(walked.iter().filter(|(_, w)| w.function.contains(pc)).map(|(e, _)| *e));
+            }
+        }
+        for e in redo {
+            walked.insert(e, self.walk(e));
+        }
+        let missed: HashSet<u64> = self.jt_missing.iter().map(|&(pc, _)| pc).collect();
+        walked
+            .into_iter()
+            .map(|(e, w)| {
+                let jump_tables = w
+                    .function
+                    .pcs()
+                    .filter(|pc| self.jt_found.contains(pc) && !missed.contains(pc))
+                    .filter_map(|pc| Some((pc, self.jt.get(&pc)?.clone())))
+                    .collect();
+                let calls = w.calls.iter().map(|&(_, t)| t).collect();
+                (e, Rewalked { function: w.function, jump_tables, calls })
+            })
+            .collect()
     }
 
     /// What the discovery found, as a plan (its image and code ranges from `image_path`, the image's).

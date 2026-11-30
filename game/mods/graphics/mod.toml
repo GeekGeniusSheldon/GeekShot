@@ -1,0 +1,777 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/graphics"
+name = "Graphics"
+version = "1.0.0"
+description = "The renderer's picture settings: the Quality preset, output and upscaling, the screen, detail, post-processing, frame generation and latency, and the GPU."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = []
+system = { enabled = "always", required = true }
+
+[[settings]]
+id = "anisotropic_filtering"
+type = "choice"
+options = ["Game's", "2x", "4x", "8x", "16x"]
+default = 4
+label = "Anisotropic filtering"
+help = "Keeps textures sharp on surfaces seen at a slant, such as the ground ahead: higher is sharper in the distance, for a little GPU time. Game's is the console's own (1x or 2x)."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "detail" }
+
+[[settings]]
+id = "fullscreen"
+type = "toggle"
+label = "Fullscreen"
+help = "Fills the whole screen with the game, without the window's border. The same as F11."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", before = "fullscreen_monitor" }
+
+[[settings]]
+id = "fullscreen_monitor"
+type = "choice"
+options = ["Auto"]
+choicesFrom = "monitors"
+codec = "monitor"
+label = "Fullscreen monitor"
+help = "Choose the screen used by Fullscreen, F11 and Alt+Enter. Auto uses the window's current monitor."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics" }
+
+[[settings]]
+id = "vsync"
+type = "choice"
+options = ["Auto", "On", "Off"]
+hints = [
+  "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.",
+  "Each frame waits for the display's refresh: no tearing, at most the display's rate.",
+  "Each frame is shown at once: the least delay, and it can tear. Where the driver cannot, as Auto.",
+]
+label = "V-Sync"
+help = "Whether a frame waits for the display's refresh before it is shown. Changes at once."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", after = "fullscreen_monitor", order = 10 }
+
+[[settings]]
+id = "upscaling"
+type = "choice"
+options = ["Off", "Catmull-Rom", "Lanczos"]
+hints = ["The plain copy.", "Sharper.", "Sharper still; can ring on edges."]
+label = "Window scaling filter"
+help = "How the finished picture is scaled to the window, when its size differs from the Output resolution."
+store = "options"
+abi = ["renderer"]
+place = { tab = "graphics", after = "fullscreen_monitor", order = 20 }
+
+[[settings]]
+id = "frame_generation"
+type = "choice"
+options = ["Off", "Auto", "Fixed"]
+hints = [
+  "Only the game's own frames: no added delay.",
+  "A frame for each of the display's refreshes: none made when the game keeps up. Frame pacing does not apply.",
+  "A fixed multiplier of made frames between each two of the game's: choose 2x to 8x below.",
+]
+label = "Frame generation"
+help = "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "framegen" }
+
+[[settings]]
+id = "frame_generation_multiplier"
+type = "slider"
+min = 2
+max = 8
+step = 1
+default = 2
+unit = "x"
+label = "Frame generation multiplier"
+help = "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40."
+store = "options"
+presetExempt = true
+choiceTop = "dlssFgMost"
+shownIf = "frame_generation"
+shownIn = [2]
+commitOnRelease = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "framegen" }
+
+[[settings]]
+id = "frame_generation_target"
+type = "choice"
+options = ["Display Hz", "60", "72", "90", "120"]
+hints = [
+  "Targets the display's refresh rate, stepping down automatically if the GPU is overloaded.",
+  "Caps Auto frame generation to this rate (never above the display's refresh).",
+  "Caps Auto frame generation to this rate (never above the display's refresh).",
+  "Caps Auto frame generation to this rate (never above the display's refresh).",
+  "Caps Auto frame generation to this rate (never above the display's refresh).",
+]
+default = 0
+label = "Visual FPS target"
+help = "Caps the frame rate Auto frame generation aims for. Display Hz targets the display's refresh rate; a lower target keeps GPU load and input delay down on high-refresh displays. Changes at once."
+store = "options"
+presetExempt = true
+shownIf = "frame_generation"
+shownIn = [1]
+abi = ["renderer"]
+place = { tab = "graphics", section = "framegen" }
+
+[[settings]]
+id = "frame_generation_by"
+type = "choice"
+options = ["DLSS FG", "Built-in FG", "FSR 3.1 FG"]
+hints = [
+  "NVIDIA DLSS Frame Generation (RTX 40 and newer), made from the Upscaler's depth and motion.",
+  "The renderer's own: made from the finished picture alone.",
+  "AMD FSR 3.1 frame interpolation, made from the scene's depth and motion: any GPU.",
+]
+choiceNeeds = ["dlssFg", "builtinFg", "fsr3Fg"]
+label = "Frame generation by"
+help = "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a temporal Upscaler (DLSS, DLAA or FSR) for the scene's depth and motion. Changes at once, or after a restart where NVIDIA Streamline makes the frames. Where Streamline could make them, a restart brings it in."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "framegen" }
+
+[[settings]]
+id = "frame_rate_cap"
+type = "choice"
+options = ["45", "30", "60 (the console's)", "90", "120", "144", "165", "240", "Uncapped"]
+default = 2
+first = -2
+label = "Game frame rate cap"
+help = "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. 30 and 45 FPS use real-time game speed, even when Game speed is Per frame."
+store = "options"
+presetExempt = true
+abi = ["renderer", "host"]
+place = { tab = "graphics", section = "framegen" }
+
+[[settings]]
+id = "nvidia_reflex"
+type = "choice"
+options = ["Off", "On", "On + Boost"]
+hints = [
+  "The game as without it.",
+  "The driver paces the frames for less latency.",
+  "As On, and the GPU's clocks are kept up as well.",
+]
+needs = "reflex"
+label = "NVIDIA Reflex"
+help = "NVIDIA GPUs: each frame starts as late as it can, for less input delay. With frame generation too: it paces the game's frames."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "framegen" }
+
+[[settings]]
+id = "amd_anti-lag_2"
+type = "choice"
+options = ["Off", "On"]
+hints = ["The game as without it.", "The driver delays each frame's start for less latency."]
+needs = "antiLag"
+label = "AMD Anti-Lag 2"
+help = "AMD GPUs: each frame starts as late as it can, for less input delay. With frame generation too: it paces the game's frames."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "framegen" }
+
+[[settings]]
+id = "gpu_device"
+type = "choice"
+options = ["Auto"]
+hints = ["The best dedicated GPU."]
+choicesFrom = "gpus"
+codec = "gpu"
+label = "GPU device"
+help = "Which graphics card the game runs on. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "gpu" }
+
+[[settings]]
+id = "headset"
+type = "toggle"
+label = "Headset"
+help = "The game in an OpenXR headset. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "gpu", after = "gpu_device" }
+
+[[settings]]
+id = "ultrawide"
+type = "choice"
+options = ["Game's 16:9", "Monitor's shape"]
+hints = [
+  "The game's own shape.",
+  "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle.",
+]
+default = 1
+choicesFrom = "aspects"
+codec = "aspect"
+label = "Aspect ratio"
+help = "The picture's shape: your monitor's own (the default: wider on an ultrawide, narrower on 4:3 or 16:10), the game's 16:9, or another your screen has. The Output resolution lists that shape's sizes. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+stopsAtEnds = true
+abi = ["renderer", "host"]
+place = { tab = "graphics", before = "custom_output_size", order = 10 }
+
+[[settings]]
+id = "output_res"
+type = "choice"
+options = ["Game's (2048x1152)"]
+hints = ["The game's own reduced size, 80% of its 2560x1440: lighter on the GPU."]
+choicesFrom = "outputSizes"
+codec = "size"
+label = "Output resolution"
+help = "The game's whole frame, HUD included, before it is scaled to the window. Docked only. On supported Windows setups, 1024x576 can be previewed from 1280x720. Other changes apply after a restart."
+store = "options"
+restart = true
+presetExempt = true
+abi = ["renderer", "host"]
+place = { tab = "graphics", before = "custom_output_size", order = 20 }
+
+[[settings]]
+id = "handheld_profile"
+type = "choice"
+options = ["Docked", "Handheld"]
+hints = [
+  "As on a TV: the game at the Output resolution's size.",
+  "As in the hands: the game at the console's handheld size (1536x864), lighter on the GPU.",
+]
+label = "Profile"
+help = "Runs the game as the console docked or handheld. Applies after a restart."
+store = "options"
+restart = true
+abi = ["renderer", "host"]
+place = { tab = "graphics", after = "custom_output_size" }
+
+[[settings]]
+id = "quality_preset"
+type = "choice"
+options = ["Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)", "Auto (this PC)"]
+hints = [
+  "Each row as you set it. Changing most rows yourself comes back to Custom.",
+  "Resolution 50% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
+  "Resolution 75% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
+  "Resolution 100% (with DLSS its nearest mode), Catmull-Rom, Sharpness 30%.",
+  "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 40%.",
+  "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 50%.",
+  "Chosen for this PC from its graphics card, video memory and screen, and chosen again when they change. The log's \"Auto (this PC)\" line says why.",
+]
+label = "Quality preset"
+help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. The Upscaler and Frame generation stay yours."
+store = "options"
+abi = ["renderer"]
+place = { tab = "graphics" }
+
+[[settings]]
+id = "reshade_preset"
+type = "choice"
+options = ["Off", "Warm", "Cool", "User"]
+choicesFrom = "reshadePresets"
+label = "ReShade preset"
+help = "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "post_processing" }
+
+[[settings]]
+id = "reshade_compare"
+type = "button"
+label = "Compare ReShade Preset"
+help = "Preview presets. Back restores your saved selection."
+place = { tab = "graphics", section = "post_processing" }
+
+[[settings]]
+id = "reshade_user_pick"
+type = "choice"
+options = ["Choose a preset"]
+choicesFrom = "reshadePresets"
+label = "User preset file"
+help = "Copy INI files to reshade/presets and FX and FXH files to reshade/shaders, then rescan."
+store = "options"
+presetExempt = true
+shownIf = "reshade_preset"
+shownIn = [3]
+abi = ["renderer"]
+place = { tab = "graphics", section = "post_processing" }
+
+[[settings]]
+id = "reshade_rescan"
+type = "button"
+label = "Rescan ReShade presets"
+help = "Refreshes the user preset list and reloads the selected file."
+shownIf = "reshade_preset"
+shownIn = [3]
+place = { tab = "graphics", section = "post_processing" }
+
+[[settings]]
+id = "dlss"
+type = "choice"
+options = [
+  "Game's own",
+  "NVIDIA DLSS",
+  "NVIDIA DLAA",
+  "AMD FSR 3.1",
+  "AMD FSR 4",
+  "AMD FSR 4 Native AA",
+  "Off (no upscaling)",
+  "Intel XeSS",
+  "Intel XeSS Native AA",
+]
+hints = [
+  "The game's own network.",
+  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.",
+  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.",
+  "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.",
+  "AMD's machine-learned upscaler, from a smaller 3D, with AMD's files beside the game. Things that move by themselves can trail for now.",
+  "AMD's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
+  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture: no edge smoothing, and softer below 100%.",
+  "Intel's machine-learned upscaler, from a smaller 3D, with Intel's libxess.dll beside the game. Things that move by themselves can trail for now.",
+  "Intel's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
+]
+choiceNeeds = ["", "dlss", "dlaa", "fsr3", "fsr4", "fsr4Aa", "", "xess", "xessAa"]
+label = "Upscaler"
+help = "What scales the 3D up to the Output resolution."
+store = "options"
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 10 }
+
+[[settings]]
+id = "dlss_model"
+type = "choice"
+options = ["Transformer (K)", "Transformer 2 (M)", "Transformer 2 (L)", "NVIDIA default", "CNN (E)", "CNN (F)"]
+hints = [
+  "NVIDIA's transformer model: the one tested most here.",
+  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.",
+  "The second-generation transformer as NVIDIA tuned it for Ultra Performance, the smallest Render resolutions.",
+  "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.",
+  "NVIDIA's lightweight CNN model: uses ~59 MB VRAM and runs faster on constrained RTX GPUs.",
+  "NVIDIA's lightweight CNN model tuned for DLAA and Ultra Performance (~59 MB VRAM).",
+]
+needs = "dlss"
+shownIf = "dlss"
+shownIn = [1, 2]
+label = "DLSS model"
+help = "Which of NVIDIA's DLSS networks draws the picture."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 20 }
+
+[[settings]]
+id = "fsr4_model"
+type = "choice"
+options = ["Auto (AMD's)", "Lite (INT8)"]
+hints = [
+  "AMD's own choice for this GPU: FP8 on RDNA 4, full INT8 on RDNA 3 and Strix Halo, the Navi 2 INT8 model on RX 6000, Lite on Strix Point and Van Gogh.",
+  "AMD's smaller FSR 4 network. On a GPU AMD already runs Lite on, this setting does nothing.",
+]
+needs = "fsr4Lite"
+label = "FSR 4 model"
+help = "The FSR 4 network: Auto lets AMD pick for this GPU, Lite is the faster INT8 network."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", after = "dlss_model", order = 25 }
+
+[[settings]]
+id = "dlss_pre_bloom"
+type = "toggle"
+shownIf = "dlss"
+shownIn = [1, 2]
+label = "DLAA before the bloom"
+help = "Where NVIDIA DLAA smooths the picture: after the game's bloom and tone map, or before them. Changes at once."
+store = "options"
+presetExempt = true
+needs = "dlaa"
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 30 }
+
+[[settings]]
+id = "dynamic_resolution"
+type = "toggle"
+default = true
+label = "Dynamic resolution"
+help = "Lets the renderer adjust the 3D resolution automatically between 50% and 100% when the GPU is busy, including with frame generation."
+store = "run"
+codec = "view"
+place = { tab = "graphics", after = "handheld_profile", order = 35 }
+
+[[settings]]
+id = "resolution"
+type = "choice"
+options = ["Auto (dynamic)", "100%", "75%", "67%", "50%", "58%", "33%", "42%", "83%", "92%"]
+shownIf = "dynamic_resolution"
+shownIn = [0]
+label = "Render resolution"
+help = "The share of the output the 3D is drawn at; the Upscaler fills in the rest."
+store = "options"
+commitOnRelease = true
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 40 }
+
+[[settings]]
+id = "sharpness"
+type = "slider"
+min = 0
+max = 100
+step = 10
+default = 0
+unit = "%"
+label = "Sharpness"
+help = "Sharpens the picture as it goes to the window, with any filter. Too much shows halos around edges."
+store = "options"
+wraps = true
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 50 }
+
+[[settings]]
+id = "custom_output_size"
+type = "text"
+maxLength = 16
+label = "Custom output size"
+help = "An Output resolution of your own, typed as width x height: your monitor's size, such as 3440x1440, 2560x1080 or 2560x1600. Each side is rounded down to a multiple of 8; a size the Output resolution offers is chosen there. Empty: none. Docked only. Applies after a restart."
+store = "options"
+codec = "outputText"
+restart = true
+presetExempt = true
+place = { tab = "graphics", section = "resolution", after = "output_res", order = 25 }
+
+# ---- DLSS 5 (#2503, #2513, #2582): NVIDIA's neural rendering model over the upscaler's picture, before the HUD
+# (gpu/vk/vk_dlss.cpp dlss_nr_chain, gpu/vk/menu/dlss5.cpp). Offered only where it can run ("dlss5": NVIDIA's
+# nvngx_dlssnr.dll in a folder NGX searches, or on Windows its community FP16 conversion, an NVIDIA GPU, a build with
+# DLSS) behind a temporal Upscaler (DLSS, DLAA or FSR: settings_host hides the rows with another). DLSS 5 is on the
+# Graphics tab after Sharpness; the menu's DLSS 5 settings link (game/mods/menu/src/layout.ts, shown while DLSS 5 is On)
+# opens the page of the rest: the DLSS 5 preset, the Bloodborne PC port's tuning rows, the DLSS 5 model. The defaults
+# are the Default preset's (game/crates/api/src/settings/dlss5.rs, which keeps the preset's rules and the Custom set).
+
+[[settings]]
+id = "dlss5"
+type = "toggle"
+label = "DLSS 5"
+help = "[EXPERIMENTAL] NVIDIA's DLSS 5 model adds detail to faces, skin and surfaces after the upscaler, before the HUD. Costs a lot of GPU time. Needs NVIDIA's nvngx_dlssnr.dll in the game's ngx folder (RTX 50), or the community FP16 one in its fp16 folder (RTX 20, 30, 40 and 50): Longshot does not include or download them. Applies at once."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+abi = ["renderer"]
+place = { tab = "graphics", after = "sharpness", order = 55 }
+
+[[settings]]
+id = "dlss5_preset"
+type = "choice"
+options = ["Default", "Custom"]
+default = 0
+label = "DLSS 5 preset"
+help = "[EXPERIMENTAL] Default: our settings for the rows below, tuned in the game. Custom: the values you last set below, kept while you try Default. Change a row below to make your Custom set."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+place = { tab = "dlss5_settings", order = 5 }
+
+[[settings]]
+id = "dlss5_custom"
+type = "text"
+maxLength = 256
+default = ""
+label = "DLSS 5 Custom set"
+help = "The DLSS 5 rows as you last set them, which the DLSS 5 preset's Custom gives back (the game keeps it: no row)."
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "dlss5_resolution"
+type = "slider"
+min = 25
+max = 100
+step = 5
+default = 65
+unit = "%"
+label = "Model resolution"
+help = "[EXPERIMENTAL] The size the model works at, as a share of the picture. Lower is much faster: the model sees an averaged copy of the picture and only its edit is scaled back up, so the picture keeps its own sharpness while the model's fine detail softens. 100% is the whole picture. Makes the model again (a moment)."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+commitOnRelease = true
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 10 }
+
+[[settings]]
+id = "dlss5_detail"
+type = "slider"
+min = 0
+max = 200
+step = 2
+default = 164
+displayScale = 0.01
+label = "Detail strength"
+help = "[EXPERIMENTAL] How far the picture moves toward the model's: 0 is the upscaler's alone, 1 the model's picture, above 1 further still. Applies at once."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 20 }
+
+[[settings]]
+id = "dlss5_colour"
+type = "slider"
+min = 0
+max = 200
+step = 2
+default = 126
+displayScale = 0.01
+label = "Colour strength"
+help = "[EXPERIMENTAL] 0 keeps the game's own colour and takes only the model's light; 1 takes its colour too; above 1 more saturated (it can flicker). Applies at once."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 30 }
+
+[[settings]]
+id = "dlss5_style"
+type = "choice"
+options = ["Standard", "Natural", "Cinematic"]
+default = 2
+label = "Style"
+help = "[EXPERIMENTAL] Standard: the strongest, it can look stylised. Natural: gentler, closer to the game's skin tones. Cinematic: less shine, a film-like look. Makes the model again (a moment)."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 40 }
+
+[[settings]]
+id = "dlss5_strengths"
+type = "choice"
+options = ["As in OptiScaler", "Model defaults", "Applied"]
+default = 2
+label = "Model strengths"
+help = "[EXPERIMENTAL] Whether the intensity, local structure, local tone and skin structure below reach the model. As in OptiScaler: as the OptiScaler DLSS-NR fork gave them on Vulkan, which was not at all, so the model's own. Model defaults: NVIDIA's own values. Applied: the values below. Makes the model again."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 50 }
+
+[[settings]]
+id = "dlss5_intensity"
+type = "slider"
+min = 0
+max = 200
+step = 2
+default = 162
+displayScale = 0.01
+label = "Intensity"
+help = "[EXPERIMENTAL] The model's own strength (NVIDIA's default 1). Makes the model again."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+commitOnRelease = true
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 60 }
+
+[[settings]]
+id = "dlss5_local_structure"
+type = "slider"
+min = 0
+max = 200
+step = 2
+default = 122
+displayScale = 0.01
+label = "Local structure"
+help = "[EXPERIMENTAL] Fine structure the model adds (NVIDIA's default 1). Makes the model again."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+commitOnRelease = true
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 70 }
+
+[[settings]]
+id = "dlss5_local_tone"
+type = "slider"
+min = 0
+max = 200
+step = 2
+default = 114
+displayScale = 0.01
+label = "Local tone"
+help = "[EXPERIMENTAL] Local contrast and shading the model adds (NVIDIA's default 1). Makes the model again."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+commitOnRelease = true
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 80 }
+
+# (Skin structure: its lowest value, -2, is Follows local structure (settings_host dlss5_skin_text; the renderer reads
+# any value below 0 so, as main's -100), then 0 to 2 in hundredths)
+[[settings]]
+id = "dlss5_skin"
+type = "slider"
+min = -2
+max = 200
+step = 2
+default = 74
+label = "Skin structure"
+help = "[EXPERIMENTAL] Structure on skin: Follows local structure, or 0 and above to set skin on its own. Makes the model again."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+commitOnRelease = true
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 90 }
+
+[[settings]]
+id = "dlss5_auto_mask"
+type = "choice"
+options = ["Off", "On"]
+default = 1
+label = "Automatic skin mask"
+help = "[EXPERIMENTAL] The model finds skin by itself to treat it apart. Makes the model again."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 100 }
+
+[[settings]]
+id = "dlss5_highlight"
+type = "slider"
+min = 10
+max = 80
+step = 1
+default = 17
+unit = "x"
+displayScale = 0.1
+label = "Highlight guard"
+help = "[EXPERIMENTAL] The most the model may brighten or darken a pixel, as a multiple: keeps bright lights from breaking up. Applies at once."
+store = "options"
+presetExempt = true
+needs = "dlss5"
+shownIf = "dlss5"
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 110 }
+
+[[settings]]
+id = "dlss5_model"
+type = "choice"
+options = ["Auto", "NVIDIA", "FP16"]
+default = 0
+label = "DLSS 5 model"
+help = "[EXPERIMENTAL] Which DLSS 5 file runs: NVIDIA's own (FP8, made for RTX 50 cards) or the community FP16 conversion of it. Auto is NVIDIA's. Shown on an RTX 50 card with both files. Applies after a restart."
+store = "options"
+presetExempt = true
+needs = "dlss5Model"
+shownIf = "dlss5"
+restart = true
+abi = ["renderer"]
+place = { tab = "dlss5_settings", order = 120 }
+
+# The simulated turf around Link (#2772): the renderer's own turf, its page sim_turf_settings (the Detail heading's link,
+# game/mods/menu layout.ts), shown where the renderer can draw it (simTurf: push descriptors and the turf's pools,
+# gpu/vk/menu/sim_turf.cpp). The preset sets Density, Reach and Fade start, and shows the one they match
+# (game/crates/api/src/settings/sim_turf.rs).
+[[settings]]
+id = "sim_turf_actor_renderer"
+type = "choice"
+options = ["Game's", "Longshot"]
+default = 0
+label = "Turf renderer"
+help = "Game's uses the original simulated turf. Longshot adds adjustable density, reach and fade. Changes apply live. The first switch may need to prepare shaders."
+store = "options"
+presetExempt = true
+needs = "simTurf"
+abi = ["renderer"]
+place = { tab = "sim_turf_settings", order = 0 }
+
+[[settings]]
+id = "sim_turf_actor_preset"
+type = "choice"
+options = ["Off", "Low", "Default", "High", "Max", "Custom"]
+default = 2
+notPickable = [5]
+label = "Turf preset"
+help = "Sets Density, Reach and Fade start. Off only sets Density to zero."
+store = "options"
+presetExempt = true
+needs = "simTurf"
+shownIf = "sim_turf_actor_renderer"
+place = { tab = "sim_turf_settings", order = 1 }
+
+[[settings]]
+id = "sim_turf_actor_blades"
+type = "slider"
+min = 0
+max = 150
+default = 55
+label = "Density"
+help = "Maximum blades for a full-size patch. Set to 0 to disable simulated turf."
+store = "options"
+presetExempt = true
+needs = "simTurf"
+shownIf = "sim_turf_actor_renderer"
+abi = ["renderer"]
+place = { tab = "sim_turf_settings", order = 2 }
+
+[[settings]]
+id = "sim_turf_actor_reach"
+type = "slider"
+min = 1
+max = 100
+default = 41
+label = "Reach"
+help = "Maximum distance from Link for simulated turf."
+store = "options"
+presetExempt = true
+needs = "simTurf"
+shownIf = "sim_turf_actor_renderer"
+abi = ["renderer"]
+place = { tab = "sim_turf_settings", order = 3 }
+
+[[settings]]
+id = "sim_turf_actor_fade_start"
+type = "slider"
+min = 0
+max = 43
+default = 0
+unit = "%"
+label = "Fade start"
+help = "Percentage of Reach where grass starts thinning. It fades out completely at Reach."
+store = "options"
+presetExempt = true
+needs = "simTurf"
+shownIf = "sim_turf_actor_renderer"
+abi = ["renderer"]
+place = { tab = "sim_turf_settings", order = 4 }

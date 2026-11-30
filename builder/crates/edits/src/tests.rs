@@ -140,50 +140,25 @@ fn return_sites_share_one_wrapper_in_order() {
 }
 
 #[test]
-fn the_patches_are_for_their_build_alone() {
-    let img = image(&[ADD_X0_1, RET], "0123456789012345678901234567890123456789");
+fn a_wrap_site_runs_its_function_under_the_host_s_wrapper() {
+    let img = image(&[ADD_X0_1, RET], "");
     let p = plan(&[(BASE, 2)]);
-    let out = planned(&img, &p, Vec::new());
-    assert!(out.edits.is_empty());
-    assert!(out.notes.iter().any(|n| n.starts_with("patches: none for build")), "{:?}", out.notes);
-    // (the supported build's id, but not its code: a patch not found stops the plan)
-    let img = image(&[ADD_X0_1, RET], patches::BUILD);
-    let placement = Placement::default();
-    let err = plan_edits(&Inputs { image: &img, plan: &p, placement: Some(&placement), entry_hooks: &[] }).err();
-    assert!(matches!(err, Some(EditError::Patch { .. })), "{err:?}");
-}
-
-#[test]
-fn every_patch_shape_is_what_the_decoder_prints_for_its_instruction() {
-    // (Shape::Asm compares the decoder's text: each shape's instruction, assembled here, must print as it does, so a
-    // change to the printer fails here rather than finding no patch in the game)
-    let words: &[(&str, u32)] = &[
-        ("mov x8, #2560", 0xd281_4008),
-        ("movk x8, #1440, lsl #32", 0xf2c0_b408),
-        ("stur x8, [x21, #20]", 0xf801_42a8),
-        ("add x21, x0, #724", 0x910b_5015),
-        ("orr x20, xzr, x1", 0xaa01_03f4),
-        ("ldp w24, w25, [x0, #0]", 0x2940_6418),
-        ("ldrb w8, [x19, #1565]", 0x3958_7668),
-        ("blr x8", 0xd63f_0100),
-        ("mov w8, #1156579328", 0x52a8_9e08),
-        ("str w8, [x19, #3668]", 0xb90e_5668),
-        ("mov w8, #1149698048", 0x52a8_90e8),
-    ];
-    let shapes: Vec<&str> = patches::patches()
-        .iter()
-        .filter_map(|p| p.find.as_ref())
-        .flat_map(|f| f.shapes.iter())
-        .filter_map(|s| match s {
-            patches::Shape::Asm(t) => Some(*t),
-            patches::Shape::Bl(_) => None,
-        })
-        .collect();
-    assert!(!shapes.is_empty());
-    for s in shapes {
-        let &(_, w) = words.iter().find(|(t, _)| *t == s).unwrap_or_else(|| panic!("no word here for the shape {s:?}"));
-        let printed = a64::decode(w).expect("an instruction").to_string();
-        assert_eq!(printed, s, "the decoder prints {w:#010x} as {printed:?}");
-        assert!(patches::matches(patches::Shape::Asm(s), w, 0, &|t| t), "{s}");
+    let wrap = Placed { hook: Hook::Wrapper { host: "hos_test_wrap".into() }, ..site("t.wrap", BASE, Point::Wrap) };
+    let e = planned(&img, &p, vec![wrap.clone(), site("t.entry", BASE, Point::Entry { can_return: false })]).edits;
+    assert_eq!(e[&BASE].wrap, Some(Wrap::Host { host: "hos_test_wrap".into() }));
+    assert_eq!(e[&BASE].why, ["site: t.wrap", "site: t.entry"]);
+    assert_eq!(e[&BASE].entry.len(), 1, "an entry site goes in the body, inside the wrapper");
+    let f = e[&BASE].wrap.as_ref().unwrap().wrapper(BASE);
+    f.verify().unwrap();
+    assert!(f.to_string().contains(&format!("host call hos_test_wrap(ctx, @f_1{BASE:08x})")), "{f}");
+    // (one wrapper a function: a return site's or a wrap's, in either order, and never two wraps)
+    for sites in [
+        vec![wrap.clone(), site("t.ret", BASE, Point::Return)],
+        vec![site("t.ret", BASE, Point::Return), wrap.clone()],
+        vec![wrap.clone(), Placed { name: "t.again".into(), ..wrap.clone() }],
+    ] {
+        let placement = Placement { sites, ..Placement::default() };
+        let err = plan_edits(&Inputs { image: &img, plan: &p, placement: Some(&placement), entry_hooks: &[] }).err();
+        assert!(matches!(err, Some(EditError::Clash { function: BASE, .. })), "{err:?}");
     }
 }

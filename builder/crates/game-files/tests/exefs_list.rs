@@ -14,6 +14,7 @@ fn file(mod_name: &str, file: &str, data: &[u8], kind: Kind, note: &str, on: boo
         note: note.into(),
         on,
         writes: vec![(0x10, 0xAA)],
+        switch: None,
     }
 }
 

@@ -1,0 +1,16 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/heart-containers"
+name = "Heart containers"
+version = "2.0.0"
+description = "How many of the eight boss heart containers Link has taken, so the mods know his pieces of heart."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+permissions = ["state.read", "state.write", "romfs.read"]
+multiplayer = "all"
+system = { enabled = "always" }
+
+[game]
+builds = ["*"]

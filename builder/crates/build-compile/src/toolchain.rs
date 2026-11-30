@@ -532,7 +532,9 @@ mod tests {
     fn a_v3_cpu_builds_as_before_for_a_release_and_from_source() {
         for b in [Build::Release, Build::Source] {
             let (game, third, _) = choose_for(b, cpu(&[]), &[]).unwrap();
-            assert!(game.iter().any(|f| f == "-march=native") && game.iter().any(|f| f.starts_with("-DLONGSHOT_NATIVE")));
+            assert!(
+                game.iter().any(|f| f == "-march=native") && game.iter().any(|f| f.starts_with("-DLONGSHOT_NATIVE"))
+            );
             assert_eq!(third, ["-march=x86-64-v3", "-ffp-contract=off"]);
         }
     }

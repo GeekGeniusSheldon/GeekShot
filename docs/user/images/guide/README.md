@@ -10,19 +10,12 @@ links to those public files.
 `manifest.json` records each image's dimensions, SHA-256, capture conditions, application release and reviewed UI
 source hashes. All six launcher images are UI-only captures built from Launcher nightly-52-b1d9f7a9 source
 `b1d9f7a9b19fa99b91ec3e8cd24455d4703d6d25`; they replace the earlier official-AppImage and rc.3 fixture captures.
-The current Graphics image was captured from `b31dccaec81d00c0de7b8f734c6b0255b7d4ffaf` (main 22d0d200, nightly 895,
-with the new striped Longshot logo), because the banner draws `assets/longshot.png`. Its rows, values, help, tab strip
-and footer match the image before it (captured from `e78aa33d`); the logo, the version text and the text's
-antialiasing (another clang and SDL) differ.
+The Graphics tab's image was removed with the menu's rewrite as a script system mod (#2434): its game-free capture
+helper drew the old menu. A new capture waits for a game-free way to draw the new one. Earlier images and their source
+reviews remain in repository history.
 
-Source review: the Graphics image is retained after the later UI-source changes, none of which touches a pictured row; [the queue priority and present probe sources](source-review-3a0339ab.md) and [the Game queue priority row and Frame generation's restart](source-review-36693701.md) say what each input is. No new capture was made.
-The [fullscreen-monitor source review](source-review-fullscreen-monitor.md) records the nightly 680 comparison and
-historical rc.8 comparisons. Earlier images remain in repository history.
-
-The Graphics entry's `captured_source` records that original capture. Its `reviewed_source.revision` gives the
-Git commit last compared with the image. Verify the reviewed source and fixture files with
-`scripts/check_guide_screenshots.py --review-sources`.
-Older reviews may use a `sha256:` revision computed from the sorted file/hash pairs in `reviewed_source.files`.
+An entry's `captured_source` records the capture inputs and its `reviewed_source.revision` the Git commit last compared
+with the image. Verify them with `scripts/check_guide_screenshots.py --review-sources`.
 These are real maintained views rendered with synthetic state, not screenshots of a running game or a claim of
 reproducible official binaries. `captured_source` records the capture inputs; `reviewed_source` records the inputs reviewed for retention.
 
@@ -126,55 +119,11 @@ and the rendered pages inspected. A passing integrity check alone is not a visua
 
 ## UI-only settings fixture
 
-`scripts/screenshots/menu.cpp` compiles the real `gpu/vk/vk_menu.cpp`, the menu's model and feature modules
-(`gpu/vk/menu_model.cpp`, `gpu/vk/menu/*.cpp`, which hold most of its rows), translation code and bundled ImGui. It calls
-its drawing function with deterministic illustrative settings and renders the resulting geometry through SDL2's
-software renderer. It uses bundled Libertinus fonts over a solid background and draws the banner's logo from `assets/longshot.png`. It does not initialize a game,
-Vulkan device, game-font loader, saved configuration or save workflow. Hardware-specific capabilities are disabled
-fixture inputs. The result is an explicitly captioned UI-only example, not a runtime screenshot or a configuration
-recommendation. Differences from a live Vulkan presentation have not been validated.
-
-On Linux, install a C++20 compiler, Python 3, pkg-config, SDL2/libpng development files and Vulkan headers, then run:
-
-```sh
-python -I scripts/screenshots/capture_menu.py \
-  --source /path/to/clean/Longshot-checkout \
-  --vulkan-headers /path/to/include \
-  --output /tmp/longshot-menu-capture
-```
-
-`--vulkan-headers` must contain `vulkan/vulkan.h`; no Vulkan runtime or private game files are needed. The source
-checkout must include bundled ImGui, Libertinus and `assets/longshot.png`. This optional local capture build is separate from site builds
-and the lightweight CI guard. It outputs Graphics, Audio and Controls PNGs plus `menu-capture.json`; currently only
-the Graphics image is published. Inspect the output before copying a selected image into this directory.
-
-For an older source without `gpu/vk/menu_model.cpp`, use the helper that matches its menu layout. For the
-historical rc.8 comparison, run `scripts/screenshots/capture_menu.py` from a checkout of `f4fa8dae` with
-`--source` pointing at the clean rc.8 checkout (`2f1c0c9c`). Use the current helper for modular sources.
-The current helper reports an unsupported source before compiling.
-
-Run the Linux smoke check with the same compiler and Vulkan headers you use for capture:
-
-```sh
-python -I -B scripts/screenshots/check_menu_capture.py --cxx clang++ --vulkan-headers /path/to/include
-```
-
-It links the maintained menu and renders Graphics in a temporary directory. The fast guide workflow checks
-image integrity and source drift without compiling the fixture.
-
-For the Sprint change, compare the published Graphics image with a capture from the updated head, including the
-visible labels, values, selected help and navigation. Record the comparison and reviewed source hashes in the
-manifest if it still matches; otherwise replace the image and record the new capture provenance.
-
-The helper derives repository input hashes from the compiler's dependency list and rejects dirty or untracked
-capture inputs. It records the source revision, fixture hashes, compiler/library versions and explicit display
-state. Preserve those records in the manifest when replacing an image. Recheck the dependency set when menu code
-changes: a successful old dependency hash check cannot detect an entirely new, unlisted dependency by itself.
-
-For a matched Screen-section comparison, add `--views graphics graphics-screen`. The optional
-`graphics-screen` view selects the maintained Fullscreen row by name on both revisions and fails if it is absent.
-It retains the same illustrative display, defaults and software renderer; no real monitor is probed. The standard
-`graphics` view stays at the first row and remains the canonical Quality-preset illustration.
+The game-free menu fixture (`scripts/screenshots/menu.cpp`, `capture_menu.py`, `check_menu_capture.py`) compiled the
+C++ menu's drawing, which is gone: the Insert menu's rows are the menu system mod's (`game/mods/menu`, TypeScript, drawn
+by the mods' UI). Until a capture path for it exists, a settings screenshot is taken from a game run with the menu open
+(`RX_VK_SHOTS` with `RX_VK_SHOT_MENU=1`, docs/dev/developing.md) has the game's picture behind it, which a shared image
+cannot hold; the Graphics image waits for a game-free capture.
 
 ## Launcher decision screens
 
@@ -229,7 +178,6 @@ small screens. These placements implement the independent UI and documentation r
 |---|---|---|---|
 | Install | Welcome | Press **Build**, before later build/Play instructions | Where do I start? |
 | Install | Game files | **Browse…**, drag/drop or **romfs and exefs folders** | What should I select next? |
-| Settings | Graphics layout | Navigation table and shortcut note, before persistence/restart details | Where are the tabs, values and help? |
 | Transfer a save | Home with Manage saves | Opening navigation instruction | How do I reach the Saves page? |
 | Transfer a save | Empty Saves page | After preparation, before the import/export procedures | Which action brings saves in or sends them out? |
 | Transfer a save | Import chooser | Inside emulator-import step 3, before confirmation | What if my emulator is not listed? |

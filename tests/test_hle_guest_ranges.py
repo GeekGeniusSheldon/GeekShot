@@ -7,8 +7,9 @@ now take only spans that lie in the window:
 - nn::audio's wave buffers (AppendWaveBuffer) and ADPCM coefficients (AcquireVoiceSlot): the mixer read their data for as
   long as the voice played, so the host's memory went into the sound. Checked here by running wb_in_guest itself;
 - nn::os::GenerateRandomBytes, nn::hid's GetNpadStates (at most 16 states) and GetSixAxisSensorStates, the socket Poll
-  stand-in, OutputDebugString and nn::diag's log lines (into the log), and the event-name and item-key copies in
-  game/oot_tools.c and game/oot_menu.c: their text checked to use hos_guest_range on the whole span.
+  stand-in, OutputDebugString and nn::diag's log lines (into the log): their text checked to use hos_guest_range on the whole
+  span. (The event-name and item-key copies are the game side's
+  Rust, whose every guest access is checked by game/crates/guest's GuestPtr.)
 - the NVN proc names the game asks for (nvnDeviceGetProcAddress, nvnBootstrapLoader): read by guest_name only inside
   guest memory and up to 255 characters, run here.
 
@@ -44,8 +45,6 @@ SOURCES = [
     ("host/nn_hid.c", "HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE)",
      "hos_guest_range(out, (uint64_t)count * 0x60)", None),
     ("host/nn_applet.c", "static void socket_poll(Ctx *c)", "hos_guest_range(fds, 8 * m)", None),
-    ("game/oot_tools.c", "static int oot_event_arg(", "hos_guest_range(name_buf, length + 1)", "A64_PTR(name_buf)"),
-    ("game/oot_menu.c", "static int set_item_key(", "hos_guest_range(buf, n + 1)", "buf + n + 1 > HOS_GUEST_SPACE"),
     ("host/nn_diag.c", "HLE(_ZN2nn4diag6detail7PutImplERKNS0_11LogMetaDataEPKcm)", "hos_guest_range(ARG(1), n)", "GP(ARG(1))"),
     ("host/nn_audio.c", "HLE(_ZN2nn5audio16AppendWaveBufferEPNS0_9VoiceTypeEPKNS0_10WaveBufferE)", "wb_in_guest(&checked)", None),
     ("host/nvn_native.c", "NV(nvnDeviceGetProcAddress)", "guest_name(U64(1), name, sizeof name)", "GP(U64(1))"),

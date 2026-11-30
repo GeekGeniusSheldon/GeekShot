@@ -31,7 +31,6 @@
 #include "vk_texture.h"
 #include "upscaler_rows.h"
 
-#include "perf_curl.h"
 
 #ifdef _WIN32
 #include <psapi.h>   // (PROCESS_MEMORY_COUNTERS_EX, K32GetProcessMemoryInfo: ram_used_gb)
@@ -219,8 +218,9 @@ void begin_sample() {
 
 /// Post one summary itself, as the game's side of the statistics (the launcher only configured the address and the tick):
 /// keep a copy of what the relay took in perf_sent/, drop only what it refused, and leave a busy or unreachable answer for
-/// the next summary. --disable first so a player's .curlrc can't add a redirect, a proxy or an insecure option. At exit
-/// another curl may still hold send_mu: don't queue a second wait behind it, leave this summary for the next start
+/// the next summary. The builder posts it (builder_perf_send over the game's channel): the game starts no process (the
+/// sandbox refuses a confined one any), and a game no builder serves leaves it waiting. At exit another send may still
+/// hold send_mu: don't queue a second wait behind it, leave this summary for the next start
 pr::SendResult send_summary(const std::string& name) {
     namespace fsys = std::filesystem;
     std::unique_lock<std::mutex> lk(send_mu, std::defer_lock);
@@ -238,7 +238,13 @@ pr::SendResult send_summary(const std::string& name) {
                answer = pending / (name + ".answer.txt");
     std::error_code ec;
     fsys::remove(headers, ec), fsys::remove(answer, ec);
-    const int status = perf_curl::post(path, headers, answer, send_url);
+    // (the builder posts it, to the same address, read by itself from the stamp; -1 when no builder serves the game: left)
+    int status = -1;
+    if (host && host->version >= 51 && host->builder_perf_send) {   // (both systems; the path as UTF-8, never the ANSI code page)
+        const auto u8 = path.u8string();
+        status = host->builder_perf_send(std::string(u8.begin(), u8.end()).c_str());
+    }
+    if (status < 0) return pr::SendResult::None;
     const pr::SendResult result = pr::send_result(status);
     fsys::remove(headers, ec), fsys::remove(answer, ec);
     if (!pr::drop_after(result)) return result;   // (busy or no answer: kept)

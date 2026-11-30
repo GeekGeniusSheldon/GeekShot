@@ -3,8 +3,9 @@
    game on a thread of its own on Linux); the Vulkan back end makes its surface through SDL (gpu/vk/vk_api.h
    MkwVkWindow), on a thread of its own so the window keeps answering while the shaders are prepared.
 
-   The keyboard's state goes to hos_posix_keys (GetAsyncKeyState, for nn_hid.c and the Insert menu), the window's focus
-   and the screen's size to hos_posix_window (GetForegroundWindow, GetSystemMetrics).
+   The keyboard's state goes to hos_posix_keys (GetAsyncKeyState, for nn_hid.c and the Insert menu), each key pressed to
+   the renderer's single presses (hos_vk_note_key_press, as host/display.c's WM_KEYDOWN), the window's focus and the
+   screen's size to hos_posix_window (GetForegroundWindow, GetSystemMetrics).
    HOS_HEADLESS=1: no window. HOS_WINDOW_SIZE=<w>x<h>: its size (default 1280x720). F11: fullscreen (HOS_FULLSCREEN=1 to
    start so). Mouse: a click in the window captures it (relative motion, for nn_hid.c), Esc or leaving releases it.
    While the Insert menu is open the mouse is free (the cursor shown, for the menu's clicks: hos_mouse_pointer) and
@@ -30,6 +31,7 @@ void hos_input_clear_toggles(void);
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../../gpu/vk/compat/longshot_env.h"
 #endif
+#include "../game_settings.h"   /* the game's settings snapshot */
 
 int rx_start(void *hwnd);
 void rx_resize(int width, int height);
@@ -40,10 +42,15 @@ void hos_window_closed_exit(void);
 int hos_text_focus(void);           /* (host/rx_backend.c: the Insert menu's text fields, MkwVkHost.take_text) */
 void hos_text_put(uint32_t c);
 void hos_text_put_utf8(const char *s, int first_line);
+void hos_vk_note_key_press(unsigned key);   /* (host/rx_backend.c: the renderer's single key presses) */
+void hos_vk_note_bridge_key_press(unsigned key);   /* (the same, a press the control bridge sent: hos_display_push_key) */
 
 volatile LONG64 hos_present_count;   /* (nvn_native.c: the game's presents) */
 __attribute__((visibility("default"))) volatile uint8_t hos_posix_keys[256];
 __attribute__((visibility("default"))) volatile int hos_posix_window[4];   /* focused, screen width, screen height, fullscreen */
+/* (longshot) 1 while a key the control bridge pushed is held (keys_update, kBridgeHoldMs): a scripted run's key counts as
+   the game's though its window has no focus (game_host.c hos_input_taken, through win32_posix.c hos_bridge_key_held) */
+__attribute__((visibility("default"))) volatile int hos_posix_bridge_held;
 /* (longshot) Pause in background (host/background_pause.c): SDL's focus events wake a held game; a minimised window is
    not asked for here (the window loses the keyboard's focus when it is minimised, on X11 and Wayland alike) */
 #include "../background_pause.h"
@@ -80,6 +87,12 @@ void hos_display_first_frame(void) {
 }
 int hos_mouse_pointer(MkwVkPointer *out) { return hos_pointer_take(&pointer, out); }
 
+/* (longshot, tests) the control bridge's pointer (hos_display_pointer): while on, its point and buttons stand for the real
+   mouse's in every sample, so a click lands where the test put it whatever the real cursor does; off again with its leave */
+static volatile int bridge_ptr_on;
+static volatile int32_t bridge_ptr_x, bridge_ptr_y;
+static volatile uint32_t bridge_ptr_held;
+
 /* (a variable with a value: a wrapper that exports a name and sets it to nothing is a placeholder, not evidence) */
 static int hos_env_set(const char *name) {
     const char *v = getenv(name);
@@ -99,6 +112,12 @@ static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) {
                       px >= INT32_MIN && px <= INT32_MAX && py >= INT32_MIN && py <= INT32_MAX;
     if (valid) sample.x = (int32_t)px, sample.y = (int32_t)py;
     sample.held = ptr_held, sample.pressed = pressed, sample.wheel = wheel;
+    if (__atomic_load_n(&bridge_ptr_on, __ATOMIC_ACQUIRE)) {   /* (the bridge's point and buttons; the window's size still) */
+        sample.x = __atomic_load_n(&bridge_ptr_x, __ATOMIC_RELAXED), sample.y = __atomic_load_n(&bridge_ptr_y, __ATOMIC_RELAXED);
+        sample.held = __atomic_load_n(&bridge_ptr_held, __ATOMIC_RELAXED), sample.pressed = 0;
+        hos_pointer_publish(&pointer, sample, pw > 0 && ph > 0 && !mouse_captured);
+        return;
+    }
     hos_pointer_publish(&pointer, sample, valid && ptr_in && !mouse_captured && hos_posix_window[0]);
 }
 static void pointer_update(uint32_t pressed, int wheel) {
@@ -144,42 +163,117 @@ static void cursor_apply(void) {
 }
 
 /* ---- keys: SDL's scancodes (USB HID usages) as Windows' virtual keys ---- */
+static int scancode_vk(int sc) {   /* 0: none */
+    if (sc >= 4 && sc <= 29) return 'A' + sc - 4;
+    if (sc >= 30 && sc <= 38) return '1' + sc - 30;
+    if (sc >= 58 && sc <= 69) return VK_F1 + sc - 58;
+    if (sc >= 89 && sc <= 97) return VK_NUMPAD0 + 1 + sc - 89;
+    switch (sc) {
+    case 39: return '0';
+    case 40: case 88: return VK_RETURN;   /* (and the keypad's Enter) */
+    case 41: return VK_ESCAPE;
+    case 42: return VK_BACK;
+    case 43: return VK_TAB;
+    case 44: return VK_SPACE;
+    case 45: return VK_OEM_MINUS;
+    case 46: return VK_OEM_PLUS;
+    case 47: return VK_OEM_4;   /* ([, then ] \ ; ' ` , . / below, by the US layout's places) */
+    case 48: return VK_OEM_6;
+    case 49: return VK_OEM_5;
+    case 51: return VK_OEM_1;
+    case 52: return VK_OEM_7;
+    case 53: return VK_OEM_3;
+    case 54: return VK_OEM_COMMA;
+    case 55: return VK_OEM_PERIOD;
+    case 56: return VK_OEM_2;
+    case 57: return VK_CAPITAL;
+    case 72: return VK_PAUSE;
+    case 73: return VK_INSERT;
+    case 74: return VK_HOME;
+    case 75: return VK_PRIOR;
+    case 76: return VK_DELETE;
+    case 77: return VK_END;
+    case 78: return VK_NEXT;
+    case 79: return VK_RIGHT;
+    case 80: return VK_LEFT;
+    case 81: return VK_DOWN;
+    case 82: return VK_UP;
+    case 84: return VK_DIVIDE;
+    case 85: return VK_MULTIPLY;
+    case 86: return VK_SUBTRACT;
+    case 87: return VK_ADD;
+    case 98: return VK_NUMPAD0;
+    case 99: return VK_DECIMAL;
+    case 224: return VK_LCONTROL;
+    case 225: return VK_LSHIFT;
+    case 226: return VK_LMENU;
+    case 228: return VK_RCONTROL;
+    case 229: return VK_RSHIFT;
+    case 230: return VK_RMENU;
+    default: return 0;
+    }
+}
+/* (longshot) a key the control bridge pushed is held for kBridgeHoldMs from its press (hos_display_push_key): its down
+   and up arrive in one batch, so SDL's state never shows it, and what reads held keys (a mod's action key, longshot/input,
+   game_host.c hos_key_down) would never see it. Its press still goes to the renderer's queue as the bridge's (key_press).
+   Held whether or not the window has the focus, as the bridge's presses count (a test's windowed run) */
+enum { kBridgeHoldMs = 150 };
+static volatile LONG bridge_until[256];   /* (GetTickCount() at the hold's end, 0 none; written on the bridge's thread) */
 static void keys_update(void) {
     int n = 0;
     const uint8_t *k = hos_sdl_keys(&n);
     uint8_t v[256];
     memset(v, 0, sizeof v);
     if (k && hos_posix_window[0]) {
-#define K(sc) ((sc) < n && k[sc])
-        for (int i = 0; i < 26; i++) v['A' + i] = K(4 + i);
-        for (int i = 0; i < 9; i++) v['1' + i] = K(30 + i);
-        v['0'] = K(39);
-        v[VK_RETURN] = K(40) || K(88), v[VK_ESCAPE] = K(41), v[VK_BACK] = K(42), v[VK_TAB] = K(43), v[VK_SPACE] = K(44);
-        v[VK_OEM_MINUS] = K(45), v[VK_OEM_PLUS] = K(46), v[VK_OEM_1] = K(51), v[VK_OEM_3] = K(53);
-        v[VK_OEM_COMMA] = K(54), v[VK_OEM_PERIOD] = K(55), v[VK_OEM_2] = K(56), v[VK_CAPITAL] = K(57);
-        v[VK_OEM_4] = K(47), v[VK_OEM_6] = K(48), v[VK_OEM_5] = K(49), v[VK_OEM_7] = K(52);   /* ([ ] \ ') */
-        for (int i = 0; i < 12; i++) v[VK_F1 + i] = K(58 + i);
-        v[VK_PAUSE] = K(72), v[VK_INSERT] = K(73), v[VK_HOME] = K(74), v[VK_PRIOR] = K(75), v[VK_DELETE] = K(76);
-        v[VK_END] = K(77), v[VK_NEXT] = K(78), v[VK_RIGHT] = K(79), v[VK_LEFT] = K(80), v[VK_DOWN] = K(81), v[VK_UP] = K(82);
-        v[VK_DIVIDE] = K(84), v[VK_MULTIPLY] = K(85), v[VK_SUBTRACT] = K(86), v[VK_ADD] = K(87);
-        for (int i = 0; i < 9; i++) v[VK_NUMPAD0 + 1 + i] = K(89 + i);
-        v[VK_NUMPAD0] = K(98), v[VK_DECIMAL] = K(99);
-        v[VK_LCONTROL] = K(224), v[VK_LSHIFT] = K(225), v[VK_LMENU] = K(226);
-        v[VK_RCONTROL] = K(228), v[VK_RSHIFT] = K(229), v[VK_RMENU] = K(230);
-#undef K
+        for (int sc = 0; sc < n; sc++) {
+            const int vk = k[sc] ? scancode_vk(sc) : 0;
+            if (vk) v[vk] = 1;
+        }
         v[VK_CONTROL] = v[VK_LCONTROL] || v[VK_RCONTROL];
         v[VK_SHIFT] = v[VK_LSHIFT] || v[VK_RSHIFT];
         v[VK_MENU] = v[VK_LMENU] || v[VK_RMENU];
         const uint32_t b = hos_sdl_mouse_buttons();
         v[VK_LBUTTON] = (b & 1) != 0, v[VK_MBUTTON] = (b & 2) != 0, v[VK_RBUTTON] = (b & 4) != 0;
     }
+    const DWORD now = GetTickCount();
+    int bridge = 0;
+    for (int i = 1; i < 256; i++) {
+        LONG until = __atomic_load_n(&bridge_until[i], __ATOMIC_ACQUIRE);
+        if (!until) continue;
+        if ((LONG)(until - (LONG)now) > 0) v[i] = 1, bridge = 1;
+        else __atomic_compare_exchange_n(&bridge_until[i], &until, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);   /* (unless pushed again) */
+    }
+    v[VK_CONTROL] |= v[VK_LCONTROL] || v[VK_RCONTROL];
+    v[VK_SHIFT] |= v[VK_LSHIFT] || v[VK_RSHIFT];
     for (int i = 0; i < 256; i++) hos_posix_keys[i] = v[i];
+    __atomic_store_n(&hos_posix_bridge_held, bridge, __ATOMIC_RELEASE);
+}
+/* a key pressed, for the renderer's single presses (host/rx_backend.c hos_vk_note_key_press, MkwVkHost.take_key_press),
+   as Windows' WM_KEYDOWN notes them (host/display.c): not a held key's repeats; Shift and Ctrl as VK_SHIFT and
+   VK_CONTROL; nothing with Alt (Windows sends those as WM_SYSKEYDOWN: Alt+Enter is fullscreen, not Enter). A key the
+   control bridge pushed (e->bridge, hos_display_push_key) is noted as the bridge's: the menu takes it unfocused too */
+static void key_press(const HosSdlEvent *e) {
+    int vk = scancode_vk(e->scancode);
+    if (e->repeat || (e->mod & 0x300) || vk == VK_LMENU || vk == VK_RMENU) return;
+    if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
+    if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
+    if (vk && e->bridge) hos_log("input: the control bridge pressed key 0x%02x", vk);   /* (tests only: why a press went) */
+    if (vk && e->bridge) hos_vk_note_bridge_key_press((unsigned)vk);
+    else if (vk) hos_vk_note_key_press((unsigned)vk);
 }
 
 /* ---- (longshot) typed text, for the Insert menu's text field that has the keyboard (MkwVkHost.take_text): SDL's text input on
    only while one has it (hos_text_focus), so no input method opens over the game; its editing keys, repeats too; paste ---- */
 static volatile int paste_asked;
 void hos_display_paste(void) { __atomic_store_n(&paste_asked, 1, __ATOMIC_RELEASE); }   /* (the menu's Paste: on this thread) */
+/* (longshot, UI's text fields: rx_backend.c's version 66) the input method's windows by the caret, and the clipboard written,
+   both done on this thread at its next turn */
+static volatile int text_area_asked, clipboard_asked;
+void hos_display_text_area(void) { __atomic_store_n(&text_area_asked, 1, __ATOMIC_RELEASE); }
+void hos_display_clipboard(void) { __atomic_store_n(&clipboard_asked, 1, __ATOMIC_RELEASE); }
+int hos_text_area(float out[4]);
+char *hos_clipboard_take(void);
+void hos_text_compose(const char *utf8, int caret_chars);
 static void paste_clipboard(void) {   /* (the clipboard's first line, as typed) */
     char *t = hos_sdl_clipboard();
     hos_text_put_utf8(t, 1);
@@ -193,6 +287,10 @@ static void text_key(const HosSdlEvent *e) {
         if (!e->repeat && hos_keyboard_counts(0)) paste_clipboard();
         return;
     }
+    if ((e->key == 'a' || e->key == 'c' || e->key == 'x') && (e->mod & 0xC0) && !(e->mod & 0x300)) {   /* (UI's select all, copy, cut) */
+        if (!e->repeat) hos_text_put(HOS_TEXT_KEY | (uint32_t)(e->key - 'a' + 'A'));
+        return;
+    }
     for (size_t i = 0; i < sizeof keys / sizeof keys[0] && !(e->mod & 0x300); i++)   /* (not with Alt: Alt+Enter is fullscreen) */
         if (e->scancode == keys[i].scancode) hos_text_put(HOS_TEXT_KEY | (uint32_t)keys[i].vk);
 }
@@ -202,6 +300,44 @@ static volatile int renderer;   /* the renderer presents into the window */
 int rx_start_failure_claim(void);   /* rx_backend.c: coordinate with every close path */
 static HANDLE renderer_up;   /* (set once rx_start has returned, ready or not: hos_renderer_wait) */
 static int fullscreen;
+/* (longshot) the control bridge's key command (host/control.c, a test's keyboard): the key pressed then let go, on SDL's
+   event queue as the keyboard's own, so it comes through the window's loop below; 0 with no window (HOS_HEADLESS) */
+int hos_display_push_key(int scancode) {
+    if (!__atomic_load_n(&window, __ATOMIC_ACQUIRE) || scancode <= 0 || scancode > 255) return 0;
+    const int vk = scancode_vk(scancode);
+    if (vk) {   /* (held a moment, for what reads held keys: keys_update) */
+        LONG until = (LONG)(GetTickCount() + kBridgeHoldMs);
+        __atomic_store_n(&bridge_until[vk], until ? until : 1, __ATOMIC_RELEASE);
+    }
+    return hos_sdl_push_key(scancode, 1) && hos_sdl_push_key(scancode, 0);
+}
+/* (longshot) the control bridge's pointer command (host/control.c, a test's mouse): action 0 moves it to x, y (the window's
+   pixels, the swapchain's as a rule: MkwVkPointer), 1 presses button there (HOS_MOUSE_* bits), 2 lets it go, 3 gives the
+   mouse back to the real one. Published at once, as the window's own samples are, whether or not the window has the focus
+   (as the bridge's keys count); not while the game has the mouse captured. 0 with no window (HOS_HEADLESS) or no size yet */
+int hos_display_pointer(int action, int x, int y, uint32_t button) {
+    if (!__atomic_load_n(&window, __ATOMIC_ACQUIRE) || action < 0 || action > 3) return 0;
+    if (action == 3) {
+        __atomic_store_n(&bridge_ptr_on, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&bridge_ptr_held, 0, __ATOMIC_RELAXED);
+        hos_pointer_reset(&pointer);   /* (the real mouse's next sample sets it again) */
+        return 1;
+    }
+    MkwVkPointer sample = {0};
+    hos_pointer_size(&pointer, &sample.width, &sample.height);
+    if (sample.width <= 0 || sample.height <= 0) return 0;
+    uint32_t held = __atomic_load_n(&bridge_ptr_held, __ATOMIC_RELAXED);
+    button &= HOS_MOUSE_LEFT | HOS_MOUSE_RIGHT | HOS_MOUSE_MIDDLE;
+    if (action == 1) held |= button, sample.pressed = button;
+    if (action == 2) held &= ~button;
+    __atomic_store_n(&bridge_ptr_held, held, __ATOMIC_RELAXED);
+    __atomic_store_n(&bridge_ptr_x, x, __ATOMIC_RELAXED);
+    __atomic_store_n(&bridge_ptr_y, y, __ATOMIC_RELAXED);
+    __atomic_store_n(&bridge_ptr_on, 1, __ATOMIC_RELEASE);
+    sample.x = x, sample.y = y, sample.held = held;
+    hos_pointer_publish(&pointer, sample, !mouse_captured);
+    return 1;
+}
 static MkwVkMonitor window_monitors[HOS_MONITOR_MAX];
 static uint32_t window_monitor_tokens[HOS_MONITOR_MAX];
 static int window_monitor_count;
@@ -232,8 +368,7 @@ static MkwVkWindow vk_window = {MKWVK_WINDOW_VERSION, create_surface, drawable_s
    the capture that comes back when the menu closes. Spent by the next capture or menu */
 static int esc_had_capture;
 static void mouse_capture(int on) {
-    int rx_option(int id, int otherwise);
-    if (on && rx_option(6, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
+    if (on && HOS_SETTING(mouse_camera, 6, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
     if (on == (int)mouse_captured) return;
     mouse_captured = on;
     InterlockedExchange(&mouse_dx, 0);
@@ -295,7 +430,8 @@ static volatile int restart_asked;           /* (the Insert menu's Restart now: 
 static volatile int close_asked;             /* (the Insert menu's Quit: likewise, without the relaunch) */
 
 /* PostMessageA to the window (host/posix/win32_posix.c): WM_APP + 7, the Insert menu's Fullscreen row, WM_APP + 8 the
-   menu opened or closed, WM_APP + 9 its Restart now, WM_CLOSE its Quit (host/display.c's) */
+   menu opened or closed, WM_APP + 9 its Restart now, WM_CLOSE its Quit
+   (host/display.c's) */
 __attribute__((visibility("default"))) void hos_posix_post_message(uint32_t msg, uintptr_t wp, intptr_t lp) {
     if (msg == WM_APP + 7) __atomic_store_n(&fullscreen_asked, wp ? 1 : 0, __ATOMIC_RELEASE);
     if (msg == WM_APP + 8) {
@@ -392,6 +528,18 @@ void hos_display_start(void) {
     __atomic_store_n(&start_asked, 1, __ATOMIC_RELEASE);
 }
 
+/* the main thread with no window (HOS_HEADLESS), until the game's thread ends: the Insert menu's Restart now and Quit
+   (WM_APP + 9, WM_CLOSE) still end the run as a window's do, so a scripted run can press them */
+void hos_display_wait_windowless(HANDLE game) {
+    while (WaitForSingleObject(game, 50) != WAIT_OBJECT_0) {
+        if (__atomic_load_n(&restart_asked, __ATOMIC_ACQUIRE)) hos_relaunch_ask();
+        if (__atomic_load_n(&restart_asked, __ATOMIC_ACQUIRE) || __atomic_load_n(&close_asked, __ATOMIC_ACQUIRE)) {
+            rx_close_asked();
+            hos_window_closed_exit();
+        }
+    }
+}
+
 /* the main thread's loop, until the process ends: the window once asked for, then its events */
 void hos_display_loop(void) {
     if (!sdl_ready) {
@@ -420,7 +568,7 @@ void hos_display_loop(void) {
     __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);
     {   /* the window's icon: longshot.png in the game folder (longshot-builder puts the compact mark there),
            for X11 and the compositors that take one from the window; the others find it through the menu entry. (The folder, not
-           the exe's: the game is bin/longshot in a packaged builder's folder, and the icon was looked for in bin/) */
+           the exe's: the game was bin/longshot in an older packaged builder's folder, and the icon was looked for in bin/) */
         char png[MAX_PATH];
         DWORD n = hos_game_path_a(png, MAX_PATH);
         while (n && png[n - 1] != '/') n--;
@@ -448,6 +596,8 @@ void hos_display_loop(void) {
             if (!hos_sdl_show_window(window)) {
                 hos_log("display: SDL_ShowWindow: %s", hos_sdl_error());
                 hos_log_flush();
+                void hos_crash_clean_end(void);
+                hos_crash_clean_end();
                 ExitProcess(1);
             }
             if (hos_monitor_start_fullscreen()) set_fullscreen(1);
@@ -528,6 +678,7 @@ void hos_display_loop(void) {
                         }
                     }
                     if (!e.repeat && ((scancode == 68 && !(mod & 0x0FC3)) || (scancode == 40 && (mod & 0x300)))) set_fullscreen(!fullscreen);   /* F11, Alt+Enter */
+                    key_press(&e);
                     if (hos_text_focus()) text_key(&e);   /* (a text field of the Insert menu has the keyboard) */
                     break;
                 }
@@ -557,6 +708,10 @@ void hos_display_loop(void) {
                     break;
                 case HOS_SDL_EV_TEXT:
                     hos_text_put_utf8(e.text, 0);
+                    hos_text_compose(NULL, -1);   /* (what was composed is typed: no composition left) */
+                    break;
+                case HOS_SDL_EV_EDIT:
+                    hos_text_compose(e.text, e.edit_start);
                     break;
                 }
                 pointer_update(0, 0);
@@ -564,6 +719,15 @@ void hos_display_loop(void) {
         }
         if (hos_text_focus() != text_on) hos_sdl_text_input(window, text_on = hos_text_focus());
         if (__atomic_exchange_n(&paste_asked, 0, __ATOMIC_ACQ_REL)) paste_clipboard();
+        if (__atomic_exchange_n(&text_area_asked, 0, __ATOMIC_ACQ_REL)) {
+            float r[4];
+            if (hos_text_area(r)) hos_sdl_text_area(window, r);
+        }
+        if (__atomic_exchange_n(&clipboard_asked, 0, __ATOMIC_ACQ_REL)) {
+            char *c = hos_clipboard_take();
+            hos_sdl_set_clipboard(c);
+            free(c);
+        }
         const int asked = __atomic_exchange_n(&fullscreen_asked, -1, __ATOMIC_ACQ_REL);
         if (asked >= 0) set_fullscreen(asked);
         const int menu = __atomic_exchange_n(&menu_asked, -1, __ATOMIC_ACQ_REL);

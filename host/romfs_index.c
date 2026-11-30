@@ -8,7 +8,9 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "sandbox_win_plan.h"   /* (sbxw_handle_parse: the .nup's handle the sandbox's outer process passed) */
 #else
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -200,6 +202,35 @@ static int fold(HosRomfsIndex *ix) {
     return 1;
 }
 
+/* The .nup's handle: on Windows, the one the sandbox's outer process opened and passed (LONGSHOT_NUP_HANDLE, taken once
+   and cleared, so a restart of the game opens its own), when it is a disk file's; else the .nup opened by its path.
+   *denied: it is there, and this process may not read it (an AppContainer's grant that failed), not gone */
+uint64_t hos_romfs_nup_passed;
+static RomfsFile nup_open(const char *path, int *denied, int *passed) {
+    *denied = *passed = 0;
+#ifdef _WIN32
+    char v[32];
+    uint64_t h = 0;
+    const DWORD n = GetEnvironmentVariableA(SBXW_NUP_HANDLE_ENV, v, sizeof v);
+    if (n) SetEnvironmentVariableA(SBXW_NUP_HANDLE_ENV, NULL);
+    if (n && n < sizeof v && sbxw_handle_parse(v, &h) && GetFileType((HANDLE)(uintptr_t)h) == FILE_TYPE_DISK) {
+        SetHandleInformation((HANDLE)(uintptr_t)h, HANDLE_FLAG_INHERIT, 0);   /* (the game's own children get none) */
+        *passed = 1;
+        return (RomfsFile)(uintptr_t)h;   /* (its size and header are checked below as a path's would be) */
+    }
+    RomfsFile f = romfs_os_open(path);
+    if (f == ROMFS_NO_FILE) {
+        const DWORD e = GetLastError();
+        *denied = e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION;
+    }
+    return f;
+#else
+    RomfsFile f = romfs_os_open(path);
+    if (f == ROMFS_NO_FILE) *denied = errno == EACCES || errno == EPERM;
+    return f;
+#endif
+}
+
 HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t cap) {
     HosRomfsIndex *ix = (HosRomfsIndex *)calloc(1, sizeof *ix);
     if (!ix) return NULL;
@@ -235,14 +266,36 @@ HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t ca
         goto bad;
     }
     /* (the .nup it was made from: its size and its TOC's SHA-256, which its header holds at +0x18) */
-    ix->file = romfs_os_open(ix->nup);
+    int denied = 0, passed = 0;
+    ix->file = nup_open(ix->nup, &denied, &passed);
+    if (ix->file == ROMFS_NO_FILE && denied) {
+        fail(why, cap, "nup_denied: the game reads its files from your .nup %s, which is there but may not be read by the game "
+                       "(Windows: the sandbox could not grant it, see the log's sandbox lines; HOS_SANDBOX=0 starts the game "
+                       "without the sandbox)", ix->nup);
+        goto bad;
+    }
     if (ix->file == ROMFS_NO_FILE) {
         fail(why, cap, "nup_moved: the game reads its files from your .nup %s, which is not there: build the game again from the .nup where it is now", ix->nup);
         goto bad;
     }
     uint8_t head[0x80];
-    if (romfs_os_size(ix->file) != (int64_t)rd64(r + 0x10) || romfs_os_read(ix->file, 0, head, sizeof head) != (int64_t)sizeof head ||
-        memcmp(head, "NUP\x01", 4) || memcmp(head + 0x18, r + 0x18, 32)) {
+    int same = romfs_os_size(ix->file) == (int64_t)rd64(r + 0x10) && romfs_os_read(ix->file, 0, head, sizeof head) == (int64_t)sizeof head &&
+               !memcmp(head, "NUP\x01", 4) && !memcmp(head + 0x18, r + 0x18, 32);
+    if (!same && passed) {   /* (a handle's value that was not the .nup's after all: left as it is, the .nup opened by its path) */
+        ix->file = nup_open(ix->nup, &denied, &passed);
+        if (ix->file == ROMFS_NO_FILE) {
+            fail(why, cap, denied ? "nup_denied: the game reads its files from your .nup %s, which is there but may not be read by the game"
+                                  : "nup_moved: the game reads its files from your .nup %s, which is not there: build the game again from the .nup where it is now",
+                 ix->nup);
+            goto bad;
+        }
+        same = romfs_os_size(ix->file) == (int64_t)rd64(r + 0x10) && romfs_os_read(ix->file, 0, head, sizeof head) == (int64_t)sizeof head &&
+               !memcmp(head, "NUP\x01", 4) && !memcmp(head + 0x18, r + 0x18, 32);
+    }
+#ifdef _WIN32
+    if (same && passed) hos_romfs_nup_passed = (uint64_t)(uintptr_t)ix->file;
+#endif
+    if (!same) {
         fail(why, cap, "nup_moved: the game reads its files from your .nup %s, which is not the one it was built from: build the game again from your .nup", ix->nup);
         goto bad;
     }
@@ -261,6 +314,19 @@ void hos_romfs_index_close(HosRomfsIndex *ix) {
 }
 
 const char *hos_romfs_index_nup(const HosRomfsIndex *ix) { return ix->nup; }
+
+int hos_romfs_index_nup_of(const char *index_path, char *out, size_t cap) {
+    RomfsFile f = romfs_os_open(index_path);
+    if (f == ROMFS_NO_FILE) return 0;
+    uint8_t head[HEADER];
+    int ok = romfs_os_read(f, 0, head, HEADER) == HEADER && !memcmp(head, "LSRI", 4) && rd32(head + 4) == 1;
+    const uint32_t path_n = ok ? rd32(head + 0x38) : 0;
+    ok = ok && path_n && path_n < cap && path_n < PATH_CAP && romfs_os_read(f, HEADER, out, path_n) == (int64_t)path_n;
+    romfs_os_close(f);
+    if (!ok) return 0;
+    out[path_n] = 0;
+    return strlen(out) == path_n;   /* (a 0 in the path: not one) */
+}
 uint32_t hos_romfs_index_count(const HosRomfsIndex *ix) { return ix->count; }
 
 /* rel as the index spells it: '/' between parts, no leading, trailing or doubled separator. Its length, or -1 */

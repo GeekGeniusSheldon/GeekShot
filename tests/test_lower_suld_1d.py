@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes SULD.P on a 1D surface (native op 0xb97, dimension code 0).
 
-Seventeen of OoT's compute programs stopped at it as "native formatted surface load mode": the lowering took only 2D,
+Seventeen of the game's compute programs stopped at it as "native formatted surface load mode": the lowering took only 2D,
 2D_ARRAY and 3D. 1D is Maxwell SULD.P with dimension code 0 and one coordinate register, which the Maxwell frontend
 already reads as a Color1D image (and the back end binds as VK_IMAGE_VIEW_TYPE_1D). 1D_BUFFER and 1D_ARRAY are not seen
 in the game and stay refused.

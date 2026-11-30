@@ -1,6 +1,6 @@
 /* (longshot) An AV1 decoder on Media Foundation, for nn::codec's AV1 decoder (host/nn_video.c).
 
-   OoT's movies (romfs/Movie: the intro, ...) are AV1, and the static FFmpeg the build links has no AV1 decoder (its
+   the game's movies (romfs/Movie: the intro, ...) are AV1, and the static FFmpeg the build links has no AV1 decoder (its
    native one needs a hardware context; dav1d / libaom are not in it). Windows has one: the decoder MFT of the AV1
    Video Extension (Microsoft.AV1VideoExtension), in hardware on GPUs that decode AV1 and in software otherwise.
    The game submits AV1 temporal units (low-overhead OBUs, as in MP4/IVF); pictures come out as NV12.

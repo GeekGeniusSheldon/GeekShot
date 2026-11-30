@@ -1,5 +1,5 @@
-/* (longshot) Pause in background: the Insert menu's Gameplay tab (gpu/vk/menu/gameplay.cpp, HOS_OPT_PAUSE_BACKGROUND, off
-   by default).
+/* (longshot) Pause in background: the Gameplay tab's row, system/gameplay's pause_in_background (game/mods/gameplay
+   mod.toml), read from the game's settings (host/game_settings.h; HOS_OPT_PAUSE_BACKGROUND only names it); off by default.
    While another window has the focus, or the game's window is minimised, the game holds at the start of its next frame and
    stays held until its window is in front again: no game logic, no frames rendered or presented, no sound, and the CPU and
    the GPU all but idle.
@@ -27,13 +27,14 @@
    host/nn_hid.c game_in_front and host/nn_audio.c's Mute in background decide it. Not in front for PAUSE_SETTLE_NS before
    the game holds: Windows' foreground is nobody's for a moment while it hands it over.
    Pause in background wins over Controller in background (and HOS_INPUT_BACKGROUND): a held game can't be played, so the
-   menu turns that row off while this one is on (gpu/vk/menu/gameplay.cpp, menu/controller.cpp), and the decision here does
-   not ask for it. It turns Mute in background on as well (menu/volume.cpp; the renderer answers HOS_OPT_MUTE_BACKGROUND
-   on while it is on): silence too in the moment before a hold. Never in a run without a window to come back to: HOS_HEADLESS, HOS_WINDOW_NOACTIVATE (a test run opened behind
+   host reads that row as off while this one is on (host/nn_hid.c PADS_IN_BACKGROUND_SETTING), and the decision here does
+   not ask for it. It keeps the sound off behind other windows as Mute in background does (host/nn_audio.c
+   audio_player_gain): silence too in the moment before a hold. Never in a run without a window to come back to: HOS_HEADLESS, HOS_WINDOW_NOACTIVATE (a test run opened behind
    the window in front), an input recording played back (HOS_INPUT_PLAY). tests/test_pause_background.py */
 #include "hos.h"
 #include "background_pause.h"
 #include "../gpu/vk/vk_api.h"   /* (HOS_OPT_PAUSE_BACKGROUND, HOS_OPT_BACKGROUND_PAUSED) */
+#include "game_settings.h"     /* (system/gameplay's pause_in_background, from the game's settings) */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>
@@ -42,7 +43,6 @@
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
 
-int rx_option(int id, int otherwise);
 void rx_option_set(int id, int value);
 
 enum { PAUSE_LOOK_MS = 250 };
@@ -106,7 +106,7 @@ static int pause_now_wanted(int *minimized) {
     static int was_front;
     *minimized = hos_window_minimized();
     const int front = game_window_in_front() && !*minimized;
-    const int wanted = pause_wanted(rx_option(HOS_OPT_PAUSE_BACKGROUND, 0), was_front, front, *minimized);
+    const int wanted = pause_wanted(HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0), was_front, front, *minimized);
     was_front |= front;
     return wanted;
 }
@@ -134,11 +134,11 @@ void hos_background_pause_point(void) {
     if (never < 0) {
         const char *play = getenv("HOS_INPUT_PLAY");
         never = env_on("HOS_HEADLESS") || env_on("HOS_WINDOW_NOACTIVATE") || (play && *play);
-        if (never == 1 && rx_option(HOS_OPT_PAUSE_BACKGROUND, 0))
+        if (never == 1 && HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0))
             hos_log("pause: Pause in background is on, but not in this run (no window to come back to: HOS_HEADLESS, "
                     "HOS_WINDOW_NOACTIVATE or HOS_INPUT_PLAY)");
     }
-    if (never || !rx_option(HOS_OPT_PAUSE_BACKGROUND, 0)) {   /* (the row off: one call a frame, nothing else) */
+    if (never || !HOS_SETTING(pause_in_background, HOS_OPT_PAUSE_BACKGROUND, 0)) {   /* (the row off: one call a frame, nothing else) */
         since = 0;
         return;
     }

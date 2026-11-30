@@ -1,5 +1,9 @@
 """Characterize the current #1519 host cap and swapchain policy with source cuts.
 
+The game's own limiter, its nominal rate and the frame's step are the game side's (game/game.h game_presented, which
+realtime_step calls with the cap it paces at: game/crates/game-core's video.rs, whose tests check the limiter, the rate and
+the step); here a spy checks the host hands it the cap of each row.
+
 Run with python -I -B tests/test_pacing_policy.py [--cxx clang++].
 The Windows and non-Windows selection branches run against the same fake
 surface. No game, Vulkan device, display, or real waits are needed.
@@ -13,6 +17,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import between, block  # noqa: E402
+from area_settings import HOS_SETTING_C  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +32,7 @@ STUBS = r'''
 
 namespace fps_stats = mkwvk::fps_stats;
 struct { int fps_cap = 0, vsync = 0, framegen = 0; } opts;
+namespace headset { bool on() { return false; } }   // (vk_headset.h)
 int refresh_mhz = 0;
 int display_refresh_mhz() { return refresh_mhz; }
 
@@ -38,8 +44,7 @@ using DWORD = uint32_t;
 int64_t clock_ns = 1000000000LL, slept_ns;
 int64_t hos_now_ns() { return clock_ns; }
 void hos_log(const char*, ...) {}
-enum GamePhase { GAME_PHASE_ACQUIRE = 0 };   // (game/phases.h: the frame phases; nothing added here)
-void game_phase_run(GamePhase, uint64_t) {}
+void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.h's game/game.h: nothing added here)
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 int hos_ini_option(const char*, int fallback) { return fallback; }
@@ -49,15 +54,19 @@ int rx_option(int id, int fallback) {
     if (id == 0) return !per_frame;
     return fallback;
 }
+const LsRendererStatus* rx_status() { return nullptr; }   // (no renderer status: dynamic resolution, SDR)
 
-// Only the fields touched by the host's game-time/limiter code have meaning here.
-constexpr uint64_t MODULE = 0x1000;
+// (guest memory: the VRR query writes its answer there; the resolution log reads it)
 alignas(8) unsigned char guest[0x4000];
 #define GP(address) (guest + (address))
-volatile uint64_t hos_gfx_module = MODULE, hos_res_module, hos_step_probe = 0x2000;
-volatile int hos_fixed_resolution, hos_dynres_runs, hos_scene_rgba16f;
-volatile float hos_text_scale, hos_camera_scale;
-volatile uint32_t hos_frame_seconds_bits, hos_fixed_scale_bits;
+volatile uint64_t hos_res_module;
+volatile int hos_fixed_resolution, hos_dynres_runs, hos_scene_rgba16f, hos_scene_rgba16f_wanted;
+volatile uint32_t hos_fixed_scale_bits;
+// (game/game.h: the movie player's last update, and the game's part of each present, the cap it was handed)
+int64_t movie_seen_ns;
+int64_t game_movie_seen_ns() { return movie_seen_ns; }
+uint32_t presented_cap;
+void game_presented(int64_t, uint32_t cap) { presented_cap = cap; }
 volatile int64_t hos_acquire_slept_ns;
 volatile int hos_fps_timing;
 void InterlockedAdd64(volatile int64_t*, int64_t) {}
@@ -102,30 +111,18 @@ void expect(bool ok, const char* row, const char* field) {
     }
 }
 
-float game_step() {
-    float step;
-    const uint32_t bits = hos_frame_seconds_bits;
-    std::memcpy(&step, &bits, sizeof step);
-    return step;
-}
-
 // Run each host row in a new process so production's read-once switches start fresh.
 void host_row(char** args) {
     const char* name = args[1];
     opts.fps_cap = atoi(args[2]);
     per_frame = atoi(args[3]) != 0;
     const int movie_age_ns = atoi(args[4]);  // -1 means a player has never updated
-    if (movie_age_ns >= 0) movie_seen_at = (uint64_t)(clock_ns - movie_age_ns);
+    if (movie_age_ns >= 0) movie_seen_ns = clock_ns - movie_age_ns;
     const int host_cap = atoi(args[5]), overlay_cap = atoi(args[6]), interval = atoi(args[7]);
-    const double seconds = atof(args[8]);   // zero means the fractional hook is unset
-    const int nominal_rate = atoi(args[9]);
-    const bool no_pacing = atoi(args[10]) != 0;
+    const bool no_pacing = atoi(args[8]) != 0;
 
-    auto& limit = *reinterpret_cast<int*>(GP(MODULE + 0xfc));
-    auto& rate = *reinterpret_cast<int*>(GP(MODULE + 0x2c8));
-    limit = rate = 60;
     realtime_step(clock_ns);
-    expect(fps_max() == host_cap && limit == host_cap, name, "host cap and guest limiter");
+    expect(fps_max() == host_cap && presented_cap == (uint32_t)host_cap, name, "host cap, handed to the game");
     const int64_t tick = 1000000000LL / host_cap;
     try { vsync_main(nullptr); } catch (TickerStop) {}
     expect(slept_ns == tick, name, "first ticker period");
@@ -134,17 +131,6 @@ void host_row(char** args) {
     schedule_show(clock_ns);
     hos_vi_native_acquire(1);
     expect(slept_ns == (no_pacing ? 0 : tick * interval), name, "host texture acquire sleep");
-
-    // 1 ms between presents exercises the capped fractional step's lower bound.
-    clock_ns += 1000000;
-    realtime_step(clock_ns);
-    expect(std::abs(game_step() - seconds) < 1e-7, name, "game-time hook");
-    expect(rate == nominal_rate, name, "nominal game step slot");
-    if (seconds > 0) {
-        clock_ns += 200000000;
-        realtime_step(clock_ns);
-        expect(std::abs(game_step() - 1.0 / 15) < 1e-7, name, "upper bound of the fractional step");
-    }
 
     expect(fps_cap_now() == overlay_cap, name, "FPS overlay cap");
     const double target = overlay_cap ? 1000.0 / overlay_cap : 0;
@@ -156,12 +142,12 @@ void host_row(char** args) {
     expect(guest[0] == 0 && guest_result == 0, name, "guest QueryDisplayVrrSupported");
 
     if (host_cap == 240 && overlay_cap == 60) {
-        clock_ns = (int64_t)movie_seen_at + 249999999LL;
+        clock_ns = movie_seen_ns + 249999999LL;
         realtime_step(clock_ns);
-        expect(fps_max() == 240 && limit == 240, name, "last ns of movie override");
+        expect(fps_max() == 240 && presented_cap == 240, name, "last ns of movie override");
         ++clock_ns;
         realtime_step(clock_ns);
-        expect(fps_max() == 60 && limit == 60, name, "movie expiry restores the limiter");
+        expect(fps_max() == 60 && presented_cap == 60, name, "movie expiry gives the game its cap back");
     }
 }
 
@@ -269,9 +255,6 @@ def source_cuts():
         between(host, "    const int64_t period = 1000000000LL / fps_max() * present_interval;",
                 "    const int64_t n = InterlockedIncrement64(&presents);"),
         "}",
-        block(host, "static float text_scale("),
-        block(host, "static float camera_scale("),
-        block(host, "static int realtime_rate("),
         block(host, "static void realtime_step("),
         block(host, "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"),
         block(menu, "int menu_vsync() {"),
@@ -293,22 +276,20 @@ Selection select_swapchain(const std::vector<VkPresentModeKHR>& modes, Caps caps
     ])
 
 
-# name, cap row, Per frame, movie age in ns, host cap, overlay cap, VI interval,
-# short game step, nominal rate at that step, and optional read-once switches.
+# name, cap row, Per frame, movie age in ns, host cap, overlay cap, VI interval, and optional read-once switches.
 HOST_ROWS = [
-    ("30 real time",         -1, 0,        -1,   30,  30, 1,  1/240, 60, {}),
-    ("30 Per frame, movie",  -1, 1,         0,   30,  30, 1,  1/240, 60, {}),
-    ("60 real time",          0, 0,        -1,   60,  60, 1,      0, 60, {}),
-    ("60 Per frame",          0, 1,        -1,   60,  60, 2,      0, 60, {}),
-    ("60 Per frame, movie",   0, 1,         0,  240,  60, 2,  1/240, 60, {}),
-    ("60 stale boundary",     0, 0, 250000000,   60,  60, 1,      0, 60, {}),
-    ("60 movie disabled",     0, 0,         0,   60,  60, 1,      0, 60, {"HOS_MOVIE_PACE": "0"}),
-    ("120 Per frame, movie",  2, 1,         0,  120, 120, 2,  1/240, 60, {}),
-    ("uncapped",              6, 0,        -1, 1000,   0, 1, 1/1000, 60, {}),
-    ("120, no acquire pace",  2, 0,        -1,  120, 120, 1,  1/240, 60, {"HOS_NO_PACING": "1"}),
-    ("120, step hook off",    2, 0,        -1,  120, 120, 1,      0, 120, {"HOS_FPS_STEP": "0"}),
-    ("env overrides 120",     2, 0,         0,  240,  60, 1,  1/240, 60, {"HOS_FPS_MAX": "60"}),
-    ("unknown cap row",       7, 0,        -1,   60,  60, 1,      0, 60, {}),
+    ("30 real time",         -1, 0,        -1,   30,  30, 1, {}),
+    ("30 Per frame, movie",  -1, 1,         0,   30,  30, 1, {}),
+    ("60 real time",          0, 0,        -1,   60,  60, 1, {}),
+    ("60 Per frame",          0, 1,        -1,   60,  60, 2, {}),
+    ("60 Per frame, movie",   0, 1,         0,  240,  60, 2, {}),
+    ("60 stale boundary",     0, 0, 250000000,   60,  60, 1, {}),
+    ("60 movie disabled",     0, 0,         0,   60,  60, 1, {"HOS_MOVIE_PACE": "0"}),
+    ("120 Per frame, movie",  2, 1,         0,  120, 120, 2, {}),
+    ("uncapped",              6, 0,        -1, 1000,   0, 1, {}),
+    ("120, no acquire pace",  2, 0,        -1,  120, 120, 1, {"HOS_NO_PACING": "1"}),
+    ("env overrides 120",     2, 0,         0,  240,  60, 1, {"HOS_FPS_MAX": "60"}),
+    ("unknown cap row",       7, 0,        -1,   60,  60, 1, {}),
 ]
 
 
@@ -316,7 +297,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="clang++")
     args = parser.parse_args()
-    fixture = "\n".join((STUBS, source_cuts(), CHECKS))
+    fixture = "\n".join((STUBS, HOS_SETTING_C, source_cuts(), CHECKS))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HOS_", "RX_VK_"))}
     with tempfile.TemporaryDirectory(prefix="pacing-policy-") as tmp:
         source = Path(tmp) / "fixture.cpp"

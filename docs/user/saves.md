@@ -101,7 +101,7 @@ The emulator's save is backed up before it's replaced. The launcher doesn't expo
 | Installation | Your saves | The launcher's backups |
 |---|---|---|
 | Windows, pictured nightly Launcher, installed | `%APPDATA%\Longshot\save\` (normally `%USERPROFILE%\AppData\Roaming\Longshot\save\`) | `%LOCALAPPDATA%\Longshot\oot-save-backups` |
-| Windows, pictured nightly Launcher, portable | `LongshotLauncher-data\user\save\` beside the launcher | `LongshotLauncher-data\save-backups\` beside the launcher |
+| Windows, pictured nightly Launcher, portable | `Longshot\data\profiles\<profile>\saves\` beside the launcher (an older portable copy: `LongshotLauncher-data\user\save\`) | `Longshot\data\save-backups\` beside the launcher (an older portable copy: `LongshotLauncher-data\save-backups\`) |
 | Windows, Launcher v1.0.0-rc.3 | `<game folder>\user\save\` (the game folder is `%USERPROFILE%\Games\Longshot` unless you chose another) | `%LOCALAPPDATA%\Longshot\oot-save-backups`; a portable launcher's backups are in `LongshotLauncher-data\save-backups\` beside it |
 | Linux and Steam Deck | `~/.local/share/longshot/save/` | `~/.local/share/longshot/save-backup/`, also `scripts/longshot_saves.py`'s (older backups, from a launcher before [LongshotLauncher#80](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/pulls/80) or the script before [LongshotLauncher#188](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/issues/188), stay in `~/.local/share/oot-save-backups`) |
 
@@ -109,18 +109,24 @@ On Windows with the installed nightly Launcher, paste `%APPDATA%\Longshot\save\`
 and press **Enter**. `%APPDATA%` is your **Roaming** folder; `%LOCALAPPDATA%` is **Local**, where the launcher keeps backups.
 Started from Longshot's own folder (`Longshot.exe`, RecompLauncher's way), your saves are in your profile's `saves\save\`
 (`profile\saves\save\` beside `Longshot.exe`, or `%APPDATA%\Longshot\saves\save\` for RecompLauncher's), and your
-settings in its `settings.ini`: its first start copies the saves you had (a game folder's `user`, or
-`%APPDATA%\Longshot\save\`) there, and your settings when the profile has none, and keeps them where they were ([the folder you start Longshot from](updates-and-saves.md#the-folder-you-start-longshot-from)). Starting a
-game folder's `longshot.exe` directly, outside such a folder and with no profile, uses `%APPDATA%\Longshot\save\` too: the first such start moves a
+settings in its `settings\settings.toml`: its first start copies the saves you had (a game folder's `user`, or
+`%APPDATA%\Longshot\save\`) there, and your settings when the profile has none, and keeps them where they were ([the folder you start Longshot from](updates-and-saves.md#the-folder-you-start-longshot-from)). Started
+with only a game folder and no profile (a developer's tool, `longshot-builder game`), the game uses `%APPDATA%\Longshot\save\` too: the first such start moves a
 `user` folder from the game folder there. When `%APPDATA%\Longshot` already has anything of the same name as something
 in the game folder's `user` (`save`, `temp`, a settings file, not only saves), or something in `user` can't be copied,
 it leaves the game folder's `user` where it is and keeps using it, so the two are never mixed. A start stopped part way
 through the move (the PC lost power) leaves the saves whole: the next start finishes the move or starts it again.
 
-**Profiles:** each profile keeps its saves in a folder of its own, its `saves` (`save/` and `save-work/`, nothing
-else), which the game is given for that run (`LONGSHOT_PROFILE`). Your recordings and
+**Profiles:** each profile keeps its saves in a folder of its own, its `saves` (`save/` and `save-work/`, and what
+mods keep for each save, `modstore/`, theirs and those of a mod's own saves), which the game is given for that run (`LONGSHOT_PROFILE`). Your recordings and
 the mouse's sensitivity stay in the user folder above, the caches and logs in the game folder. If the saves folder
 cannot be made or written, the game does not start and says why, rather than play on another profile's saves.
+
+**Mods with saves of their own:** a mod that changes your progress (a randomizer, a new quest) can ask to keep its own
+saves. While it is on, the game plays in that mod's own save folder, `save/.profiles/<name>/` inside the save folder
+above, and never opens your own saves; turn the mod off and your own saves are back as they were. A randomizer may
+keep one such folder per seed. Copy `save/<user id>/` alone to give your saves to an emulator: `.profiles` is the
+mods'.
 
 `save-work/<user id>/` beside `save/` is the game's working copy: the game writes there, and a finished save goes into
 `save/` one file at a time. A program reading during a save can see files from different saves; copy the folder while the

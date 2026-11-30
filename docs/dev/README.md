@@ -29,8 +29,12 @@ How each part is implemented.
 | [CI](reference/ci.md) | what Forgejo Actions runs, when, and on which runners |
 
 Features: [crash window](reference/crash-window.md) · [fullscreen monitor](reference/fullscreen.md) ·
-[input](reference/input.md) · [mods](reference/mods.md) · [NFC tags](reference/nfc.md) · [profiles](reference/profiles.md) ·
-[saves](reference/saves.md) · [upscalers and frame generation](reference/upscalers.md)
+[headset](reference/headset.md) ·
+[input](reference/input.md) · [mods](reference/mods.md) · [mods' network engine](reference/net-engine.md) ·
+[the menu's settings as declarations](reference/settings-declarations.md) ·
+[NFC tags](reference/nfc.md) · [the process sandbox](reference/sandbox.md) · [profiles](reference/profiles.md) ·
+[saves](reference/saves.md) · [upscalers and frame generation](reference/upscalers.md) ·
+[UI's draw list](reference/ui-draw-list.md) (the mods' UI in Rust: the renderer contract)
 
 The game's code as Longshot changes it: [hook sites](reference/hooks.md) and the [parity gates](reference/parity-gates.md)
 that check a refactor of it against `main`.

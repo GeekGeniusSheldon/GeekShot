@@ -60,7 +60,7 @@ bool PointerDiagOn() {
 // (EvilOOT) a split address (see PointerDiag) is not bound to the constant buffer pointer on one side of its select or phi;
 // it is left to the run-time search (CollectStorageBuffers, origins.split), which finds whichever bound buffer (or table
 // entry, or pointer table pool) the address really falls in. #410's bug class (EvilOOT's near leaves): bound to one side,
-// the other side's reads went to the wrong buffer. The search covers whole pools (OoT's culling: characters, fallen
+// the other side's reads went to the wrong buffer. The search covers whole pools (the game's culling: characters, fallen
 // leaves and fireflies came back).
 
 /// (longshot) Switches for the analysis ported from Fritchii (Frizti/Fritchii), read once. EDEN_* variables are part of the
@@ -1393,7 +1393,7 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         count_fallback(table_found);
     }};
     // (EvilOOT) c1 is the program's own constants: no buffer's address is known when a program is built, so a word of
-    // c1 in the address is an offset (OoT's culling passes: a pointer loaded from memory + c1[0] = 12, taken for the
+    // c1 in the address is an offset (the game's culling passes: a pointer loaded from memory + c1[0] = 12, taken for the
     // base: their results went to a buffer at address 12). Left to the run-time search, which finds the real one.
     const auto not_c1{[](std::optional<StorageBufferAddr> found) {
         return found && found->index == 1 ? std::nullopt : found;
@@ -1481,7 +1481,7 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         // If it fails, track without a bias
         storage_buffer = not_c1(cached_track(nullptr, info.unbiased_tracks));
         // (longshot) A float add has no run-time search: its fallback stores nothing, so where the search above found only a c1
-        // word the sum was lost. OoT's 499dbfd0721d2858 adds the sky's spherical harmonics (the outdoor ambient light) at
+        // word the sum was lost. The game's 499dbfd0721d2858 adds the sky's spherical harmonics (the outdoor ambient light) at
         // c0+0x20's buffer plus a c1 offset: the c0 pointer beside that offset is the base. Without it the scene lost its
         // ambient light and the exposure lifted the dark night until it looked like day. EDEN_F32_ADD_TRACK=0: as before
         static const bool f32_track{EnvSwitch("EDEN_F32_ADD_TRACK", true)};
@@ -1510,7 +1510,7 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
     if (origins.split) {
         // (Lichii #410, Duck912, adapted) The tracked pointer is one side of a select or phi whose other side is a pointer
         // loaded from memory: bound too, so that the run-time search finds the accesses through it in every stage (the
-        // loaded side's are the page table's, where the stage has one). OoT's near-leaf pass reads its placement records
+        // loaded side's are the page table's, where the stage has one). The game's near-leaf pass reads its placement records
         // from c0[12] or from *c0[12]. EDEN_NX2_GM_COMPETING=0: left to the search unbound, as before
         if (info.bind_candidates && info.bind_competing) {
             info.set.insert(*storage_buffer);

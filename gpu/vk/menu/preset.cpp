@@ -33,11 +33,8 @@ void apply_preset(int p) {
         apply_auto();   // (chosen on the row: all of its rows, as any preset)
         return;
     }
-    // (the rows it sets are the preset's from now on, even at the value the environment forced: save writes them)
-    if (p > 0)
-        for (const int* v : {&opts.resolution, &opts.upscale, &opts.sharpness, &opts.pace, &opts.realtime, &opts.handheld})
-            env_release(v);
-    if (p > 0) opts.shadow_res = 0;   // (Shadow resolution back to Auto: the size for this preset's memory, menu_shadow_res)
+    // (Shadow resolution back to Auto: the shadows system mod's setting, the size for this PC's memory)
+    if (p > 0) menu_game_set("shadow_resolution", 0);
     switch (p) {
     case 1: // Minimum (4GB VRAM / iGPU)
         opts.resolution = 4; opts.upscale = 2; opts.sharpness = 30;
@@ -66,13 +63,21 @@ void apply_preset(int p) {
     // its resolution is DLSS's nearest mode)
     if (p > 0) opts.resolution = ur::snap_render(upscaler(), opts.resolution);   // (a slider stop kept)
     opts.budget = p;   // (Custom chosen on this row: none, as before)
+    drs_publish_snapshot();
+}
+/// Auto (this PC) chosen (on the row, a first start, the hardware changed): the renderer's part, its tier's mip
+/// trimming and its tuning begun again. The rows are the game's (engine_rules preset_lines)
+void auto_chosen() {
+    if (auto_choice.tier >= 1) opts.budget = auto_choice.tier;
+    auto_tuned = 0;   // (chosen again: measured again in play)
+    auto_tuning = {};
+    auto_for = auto_fp;   // (chosen for this PC, whether at a start or on the menu's row)
 }
 /// The Output resolution Auto never sets (auto_settings.h Choice: the game's own or the player's, read at boot), nor
 /// Mesh shaders (RX_VK_MESH_SHADERS), and the fingerprint has the card's mesh shaders, not this run's mode
 void apply_auto() {
     const ::auto_settings::Choice& c = auto_choice;
     if (c.tier < 1) return;
-    env_release(&opts.dlss);
     opts.dlss = c.upscaler;   // (before the tier's rows: apply_preset snaps its Render resolution to this upscaler)
     apply_preset(c.tier);   // (the tier's scaling rows)
     if (c.tier == 1) opts.upscale = 0, opts.sharpness = 0;   // (the plain scale, as RX_VK_LOW_SPEC: the lightest)
@@ -82,35 +87,12 @@ void apply_auto() {
     auto_tuning = {};
     opts.preset = kAutoPreset;   // (apply_preset set the tier's number)
     auto_for = auto_fp;          // (chosen for this PC, whether at a start or on the menu's row)
+    drs_publish_snapshot();
 }
 #endif
 
 namespace {
-const char* tx_preset(int v) {
-    static const char* t[] = {"Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)",
-                              "Auto (this PC)"};
-    return t[std::min(std::max(v, 0), 6)];
-}
-MODULE_HINTS(hn_preset, 0, "Each row as you set it. Changing most rows yourself comes back to Custom.",
-             "Resolution 50% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
-             "Resolution 75% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
-             "Resolution 100% (with DLSS its nearest mode), Catmull-Rom, Sharpness 30%.",
-             "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 40%.",
-             "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 50%.",
-             "Chosen for this PC from its graphics card, video memory and screen, and chosen again when they change. The log's "
-             "\"Auto (this PC)\" line says why.")
 } // namespace
 
-MENU_MODULE(preset) {
-    menu::tab("graphics")
-        .row({.key = "quality_preset",
-              .label = "Quality preset",
-              .help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. The Upscaler and Frame "
-                      "generation stay yours.",
-              .value = &opts.preset,
-              .lo = 0, .hi = 6,
-              .text = [](int v) { return std::string(tx_preset(v)); },
-              .hint = hn_preset});
-}
 
 } // namespace mkwvk

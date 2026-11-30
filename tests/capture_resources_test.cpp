@@ -32,6 +32,8 @@ template<class T> bool make(T& handle, VmaAllocation& allocation) {
     return true;
 }
 void logf(const char*, ...) { require(false, "valid capture sizing rejected"); }
+// (vk_ui.cpp's: headless, the UI is told the shots' size; nothing to lay out here)
+void ui_shot_size(uint32_t, uint32_t) {}
 bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& allocation) {
     require(ci.extent.width && ci.extent.height, "empty image");
     return make(image, allocation);

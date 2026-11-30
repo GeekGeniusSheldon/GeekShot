@@ -15,17 +15,9 @@ void hos_monitor_load(void) {
     AcquireSRWLockExclusive(&monitor_lock);
     if (!monitor_loaded) {
         monitor_loaded=1;
-        FILE *f=fopen(hos_options_file(),"r");
-        if (f) {
-            char line[4096];
-            while (fgets(line,sizeof line,f)) {
-                line[strcspn(line,"\r\n")]=0;
-                if (!strncmp(line,"fullscreen_monitor_id=",22))
-                    hos_monitor_copy_id(monitor_want,sizeof monitor_want,line+22);
-                if (!strncmp(line,"fullscreen=",11)) monitor_start=atoi(line+11)!=0;
-            }
-            fclose(f);
-        }
+        char id[4096];   /* (the game's lines: host/options_path.h hos_options_line) */
+        if (hos_options_line("fullscreen_monitor_id",id,sizeof id)) hos_monitor_copy_id(monitor_want,sizeof monitor_want,id);
+        monitor_start=hos_options_int("fullscreen",monitor_start)!=0;
         monitor_start=env_on_or("HOS_FULLSCREEN",monitor_start);   /* (set: over the saved row, by the switches' one rule) */
     }
     ReleaseSRWLockExclusive(&monitor_lock);

@@ -37,8 +37,9 @@
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/ir_opt/fragment_output_guard.h"
 #include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"
-#include "shader_recompiler/ir_opt/scene_tonemap_pass.h"
+#include "shader_recompiler/ir_opt/curve_pass.h"
 #include "shader_recompiler/ir_opt/lens_eye_pass.h"
+#include "vk_program_hooks.h"   // (longshot: the mods' CURVE hooks, program_hooks_now)
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
@@ -133,7 +134,7 @@ struct Code {
     uint32_t shared_memory = 0;   // compute: bytes from the NVN2 control section (+0x64; klimovich008's PR 91)
     // (longshot) compute: local memory, bytes a thread, from the control section (+0x68; +0x50 is the same times 32, a warp's).
     // It was never read: a compute program that spills (LDL/STL) had no local array, and the SPIR-V back end aborted the game
-    // at its first local access. OoT's two largest compute programs have 0xd80
+    // at its first local access. The game's two largest compute programs have 0xd80
     uint32_t local_memory = 0;
     uint32_t texture_bound = ~0u;   // the bank native TEX instructions name (~0: none; TEXS take the stage's own)
     bool isbe = false;              // an NVN2 task (stage 6) or mesh (stage 7) program: it writes the internal stage buffer
@@ -141,9 +142,9 @@ struct Code {
     // 31:16; +0x5f the output topology, 1 points, 3 triangles)
     uint32_t mesh_threads = 0, payload_bytes = 0, max_vertices = 0, max_primitives = 0, topology = 0;
     bool header_only = false;       // a graphics header and no code (NVN2's per-primitive output map of a mesh program)
-    // (longshot) a fragment stage with the game's tone map fit's five constants in its code: a scene mapping program, which
-    // PsychoV35 may take (scene_tonemap_for)
-    bool scene_fit = false;
+    // (longshot) a fragment stage: the words its code holds, for the mods' CURVE hooks' constants (curve_for)
+    bool has_words = false;
+    program_hooks::Words words;
     // (longshot) fragment: the program asks to run after its depth and stencil tests (GLSL's layout(early_fragment_tests)):
     // control section +0x5b. Set only in programs that write no depth (+0x58, +0x59 and +0x5f are set in those that do)
     bool early_fragment_tests = false;
@@ -237,16 +238,8 @@ Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t k
     std::memcpy(&st, ctl + 0x56, 2);
     c.key = key;
     c.stage = st;
+    if (st == 1) c.words = program_hooks::Words::of(area.data(), area.size()), c.has_words = true;
     c.early_fragment_tests = st == 1 && ctl[0x5b] != 0;
-    if (st == 1) {
-        static constexpr float kFit[] = {2.51f, 0.03f, 2.43f, 0.59f, 0.14f};
-        c.scene_fit = true;
-        for (const float f : kFit) {
-            uint8_t bits[4];
-            std::memcpy(bits, &f, 4);
-            c.scene_fit = c.scene_fit && std::search(area.begin(), area.end(), bits, bits + 4) != area.end();
-        }
-    }
     if (st == 6 || st == 7) {
         uint32_t w58, w60;
         std::memcpy(&w58, ctl + 0x58, 4), std::memcpy(&w60, ctl + 0x60, 4);
@@ -288,7 +281,7 @@ Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t k
     {   // (longshot, for bisecting a bad translation) RX_VK_REJECT_STAGES=<n,...> (NVN stages) and RX_VK_REJECT_KEYS=
         // <hex prefix,...>: those programs are taken as untranslatable, as a lowering failure leaves them
         static const std::string stages = getenv("RX_VK_REJECT_STAGES") ? getenv("RX_VK_REJECT_STAGES") : "";
-        // (none by default: OoT's mesh program 32423793502c71e7 stayed out while it lost the device; it no longer does)
+        // (none by default: the game's mesh program 32423793502c71e7 stayed out while it lost the device; it no longer does)
         static const std::string keys = getenv("RX_VK_REJECT_KEYS") && strcmp(getenv("RX_VK_REJECT_KEYS"), "-") ? getenv("RX_VK_REJECT_KEYS") : "";
         bool reject = false;
         for (size_t at = 0; !reject && at < stages.size();) {
@@ -309,7 +302,7 @@ Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t k
     }
     // (compute only: the host's cooperative matrices are, vk_coopmat.cpp)
     // (longshot) and for every compute program: one left without them is expanded only with EDEN_NX2_TENSOR set, and is
-    // otherwise not lowered at all (a list of programs by key dropped OoT's other gameplay networks, e409733c and others)
+    // otherwise not lowered at all (a list of programs by key dropped the game's other gameplay networks, e409733c and others)
     Shader::Ampere::native_matrix_multiply = dev.native_mma && !graphics;
     {   // (super build) RX_VK_LOWER_SKIP=<key prefix,...>: those programs left unlowered, as if they did not lower (a bisection)
         static const std::string skip = getenv("RX_VK_LOWER_SKIP") ? getenv("RX_VK_LOWER_SKIP") : "";
@@ -580,7 +573,7 @@ public:
     bool HasNativeInstructions() const override { return true; }   // (lowered NVN2 programs: Lichii's passes ask)
     bool IsNativeProgram() const override { return true; }   // (Fritchii's storage buffer pass asks: EDEN_NX2_GM_NATIVE=0 off)
     /// (Fritchii's storage buffer pass) whether the 8 bytes at c<index>+offset are a buffer's address now: in a memory pool
-    /// the game made. A texture handle and a float next to it (0x10001c00a, c5+0x60 of OoT's mesh programs) are not; nor is
+    /// the game made. A texture handle and a float next to it (0x10001c00a, c5+0x60 of the game's mesh programs) are not; nor is
     /// anything in c1, the program's own constants. Answered once per word (the pass asks per access).
     bool IsCbufStorageBufferPointer(u32 index, u32 offset) override {
         if (index == 1) return false;
@@ -620,7 +613,7 @@ private:
 };
 
 /// (Lichii bd0171f7) Handle tables as descriptor arrays: a texture handle the shader reads from a table at an index of its
-/// own (OoT's clustered lights: each light's shadow map, read per pixel from the light table) becomes an array of the
+/// own (the game's clustered lights: each light's shadow map, read per pixel from the light table) becomes an array of the
 /// table's first entries, which the shader indexes per pixel. Without them those samples took a constant word on their
 /// path for the handle (the light table's address), bound no texture, and the lights' shadow tests read nothing: dark
 /// and green blocks on Zora's Domain's ice and snow (https://git.magicbean.dev/MagicBeanDev/Longshot/issues/52,
@@ -880,7 +873,7 @@ uint32_t stage_handle(const NvnState& s, const Stage& st, uint32_t program, uint
 }
 
 /// (longshot) A handle table's array has HANDLE_TABLE_SIZE elements, the game's table as many records as the frame needs
-/// (OoT's light table: 3 in Kokiri Forest, about 20 in Castle Town by day, 40 by night). The records behind them are
+/// (the game's light table: 3 in Kokiri Forest, about 20 in Castle Town by day, 40 by night). The records behind them are
 /// leftovers of earlier frames, whose handles name slots the game has released and given to other textures since: a 3840x2160
 /// frame target, a 4096x4096 depth. No pixel asks for them (the lists a pixel's light index comes from hold only numbers
 /// under the count), but the draw fetched every element's texture, and a fetch uploads it from guest memory when a GPU
@@ -1012,7 +1005,7 @@ uint8_t texture_answer(uint32_t handle) {
     if (!handle) return 0xFF;
     // (by the texture slot, until a slot is registered anew: variant checks ask on every draw)
     // (longshot, fps: a flat table by slot, not a hash map: every draw's variant check asks this for each texture it samples,
-    // and the map's lookups were ~16% of the back end's time on the replay thread. Slots are the texture pool's indices, ~33k in OoT)
+    // and the map's lookups were ~16% of the back end's time on the replay thread. Slots are the texture pool's indices, ~33k in the game)
     struct Known { uint32_t version; uint8_t answer, set; };
     static thread_local std::vector<Known> known;
     const uint32_t id = handle & 0xFFFFF;
@@ -1026,7 +1019,7 @@ uint8_t texture_answer(uint32_t handle) {
 }
 /// What the bound textures answer now, for a program whose translation asked about them
 // (longshot) storage images too: whether the bound image's format is integer is baked into the translation (Eden's
-// is_integer, the SPIR-V image's sampled type). OoT writes R11G11B10 and RGBA8 targets through R32UI views of them,
+// is_integer, the SPIR-V image's sampled type). The game writes R11G11B10 and RGBA8 targets through R32UI views of them,
 // packing the bits itself; a variant translated while that slot held a float texture wrote the packed words as
 // floats, which the R32UI view converted: the scene went NaN and yellow before the TAAU
 /// (longshot) whether every answer names a stage of the program and a slot of that stage: answers come from the program
@@ -1271,13 +1264,21 @@ void written_types(const Code* fs, const uint8_t color_types[8], uint8_t out[8])
     for (int i = 0; i < 8; i++) out[i] = fs && header_of(*fs).ps.HasOutputComponents(i) ? color_types[i] : 0;
 }
 /// A vertex and fragment program's key: their code, and the vertex input and colour output types that change what they translate to
-/// (longshot) Whether this fragment stage's program is to have PsychoV35 for its scene tone map (scene_tonemap_pass.h): a scene
-/// mapping program while the Tone mapper row asks for it. Its own key, so the row's change translates only these programs
-bool scene_tonemap_for(const Code* fs) { return fs && fs->scene_fit && scene_tonemap_on(); }
+/// (longshot) The mods' CURVE hook this fragment stage's program may take (program_hooks.h, ir_opt/curve_pass.h), or null:
+/// its code holds the hook's constants. In its key, so a hook's change translates only the programs it may take, and
+/// every other program keeps its key and its cache
+static_assert(Shader::Optimization::kCurveImm == GAME_CURVE_IMM && Shader::Optimization::kCurveSelect == GAME_CURVE_SELECT &&
+                  Shader::Optimization::kCurveAnd == GAME_CURVE_AND && Shader::Optimization::kCurveInputs == GAME_CURVE_INPUTS,
+              "ir_opt/curve_pass.h's operations are game/game.h's");
+std::shared_ptr<const program_hooks::Curve> curve_for(const Code* fs) {
+    if (!fs || !fs->has_words) return nullptr;
+    const program_hooks::Table* t = program_hooks_now();
+    return t && !t->curves.empty() ? t->curve_for(fs->words) : nullptr;
+}
 uint64_t graphics_key(const Code& vs, const Code* fs, const uint32_t vattr[16], const uint8_t color_types[8],
-                      bool tonemap = false) {
+                      const program_hooks::Curve* curve = nullptr) {
     uint64_t key = vs.key ^ (fs ? fs->key * 31 : 0);
-    if (tonemap) key = hash_bytes("psychov35", 9, key);
+    if (curve) key = hash_bytes(&curve->hash, sizeof curve->hash, hash_bytes("curve", 5, key));
     for (int i = 0; i < 16; i++) {
         const auto used = header_of(vs).vtg.InputGeneric((size_t)i);
         const bool read = used[0] || used[1] || used[2] || used[3];
@@ -1349,7 +1350,7 @@ void dump_ir(const Program& p, const char* stage, const Shader::IR::Program& pro
 
 /// Translates a program variant's stages into p (on a worker for graphics programs: s and the codes are copies)
 
-// (longshot) RX_VK_MESH_NOCULL=<task shader code key prefixes,...>, off unless set. OoT's meshlet
+// (longshot) RX_VK_MESH_NOCULL=<task shader code key prefixes,...>, off unless set. The game's meshlet
 // culling task shader walks every cell of a coarse depth grid its meshlet covers, reading four words a cell from c3 by a
 // dynamic index: on RDNA 2 one draw runs past the kernel's 10 s and the GPU is reset. Its answer is
 // visible = (result & 1) | (c3[2320] & 4), bit 4 being the game's own "draw everything". That comparison becomes true,
@@ -1748,7 +1749,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             // (device_policy.h inline_deku_web_loads: NVIDIA)
             constexpr uint64_t kDekuWebVertexCode = 0xb449bcdb69b36a8aull;
             vrt.inline_global_128_loads = dev.policy.inline_deku_web_loads && vsc->key == kDekuWebVertexCode;
-            // (OoT's Royal Family Tomb water writes clip.xy/clip.w as a noperspective varying. Clipping a
+            // (the game's Royal Family Tomb water writes clip.xy/clip.w as a noperspective varying. Clipping a
             // vertex with w close to zero then makes AMD interpolate the wrong depth, whose exp2 overflows
             // into the red dotted line. Write it times Position.w and interpolate perspective-correct in
             // the fragment stage, where multiplying by FragCoord.w restores the screen-linear value.)
@@ -1785,12 +1786,17 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
                 frt.previous_stage_stores = vs->program.info.stores;
                 frt.force_early_z = fragment_tests_early(*fsc, fs->program.info.stores_frag_depth);
                 for (int i = 0; i < 8; i++) frt.color_output_types[i] = static_cast<Shader::AttributeType>(color_types[i]);
-                if (p.scene_tonemap) {   // (the HDR tone mapper row: PsychoV35; before the NaN guard, which then guards it)
-                    const char* why = Shader::Optimization::SceneToneMapPass(fs->program);
+                if (p.curve && p.curve->find.size() >= 2) {   // (a mod's CURVE hook; before the NaN guard, which then guards it)
+                    const program_hooks::Curve& c = *p.curve;
+                    Shader::Optimization::CurveSpec spec;
+                    spec.fit_a = c.find[0], spec.fit_b = c.find[1];
+                    std::memcpy(spec.weights, c.weights, sizeof spec.weights);
+                    spec.ops = c.ops.data(), spec.count = (uint32_t)(c.ops.size() / 4);
+                    const char* why = Shader::Optimization::CurvePass(fs->program, spec);
                     static std::atomic<int> told{0};
                     if (told++ < 64)
-                        logf("vk: program %016llx: scene tone map %s%s", (unsigned long long)p.key, why ? "left as the game's: " : "PsychoV35",
-                             why ? why : "");
+                        logf("vk: program %016llx: curve hook %016llx %s%s", (unsigned long long)p.key, (unsigned long long)c.id,
+                             why ? "not applied: " : "applied", why ? why : "");
                 }
                 if (Shader::Backend::SPIRV::frag_nan_guard) {   // (RX_VK_NAN_GUARD=0: off, vk_coopmat.cpp coopmat_init)
                     uint32_t float_targets = 0;
@@ -1850,7 +1856,7 @@ void miss_note(uint64_t key, const char* what, uint64_t a, uint64_t b, const Nvn
 }
 
 std::array<u32, 3> mesh_registers_of(const Code* task, const Code& mesh) {
-    // (the control section's topology in GL's numbers: 3 triangles; 1 points, not lines. OoT's four mesh programs with a 1 (the simulated turf
+    // (the control section's topology in GL's numbers: 3 triangles; 1 points, not lines. The game's four mesh programs with a 1 (the simulated turf
     // drawn into the 2400 x 2400 shadow map around Link) write one index byte per primitive, the primitive count = their vertex
     // count, and a point size. Read as lines, each joined vertex 2i to 2i + 1 of its meshlet: a mesh of long thin dark stripes on
     // the ground, the water and Link around him, on AMD)
@@ -2010,7 +2016,7 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
                     frt.per_primitive_generics.set(index);
             }
             // (points: a generic the fragment program reads and the mesh program never writes is the point sprite's coordinate,
-            // as the hardware replaces it. OoT's simulated-turf shadow reads its alpha mask at generic 5's (s, t): left at (0, 0, 0, 1),
+            // as the hardware replaces it. The game's simulated-turf shadow reads its alpha mask at generic 5's (s, t): left at (0, 0, 0, 1),
             // each point was a filled square in the shadow map instead of a tuft)
             if (mesh_t->program.mesh.topology == 0)
                 for (size_t i = 0; i < Shader::IR::NUM_GENERICS; i++)
@@ -2266,11 +2272,12 @@ thread_local ProgFast prog_fast[2];
 const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool actor_turf) {
     if (!s.has_prog) return nullptr;
     if (kind == ProgramKind::Mesh) return mesh_program_for(s, color_types, actor_turf);
-    {   // (the HDR tone mapper changed: the picks before it name the other variant of the scene mapping programs)
-        static thread_local int tonemap_seen = -1;
-        const int tonemap_now = scene_tonemap_on() ? 1 : 0;
-        if (tonemap_now != tonemap_seen) {
-            tonemap_seen = tonemap_now;
+    {   // (the mods' CURVE hooks changed: the picks before it name the other variant of the programs they take)
+        static thread_local uint64_t curves_seen = 0;
+        const program_hooks::Table* hooks = program_hooks_now();
+        const uint64_t curves_now = hooks ? hooks->curves_hash : 0;
+        if (curves_now != curves_seen) {
+            curves_seen = curves_now;
             picks.clear();
             prog_fast[0].on = prog_fast[1].on = false;
         }
@@ -2282,7 +2289,7 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
              (long long)st_hit, (long long)st_by_tex, (long long)st_none, (long long)st_differ, (long long)st_calls);
     const uint64_t stages = prog_stage_sig(s.prog);
     const uint64_t bind = s.bind_gen, reg = registrations_generation(), ub = ub_generation();
-    // (longshot) the pair of the last picks stood only while nothing at all was bound anew, and OoT binds a uniform buffer for nearly every
+    // (longshot) the pair of the last picks stood only while nothing at all was bound anew, and the game binds a uniform buffer for nearly every
     // draw: a draw of the same program with the same textures found its program through the full pick (the key, the answers' handles, a
     // compare). It stands now while the textures its answers are read from do (answer_stage_mask)
     for (const ProgFast& f : prog_fast) {   // (the draw before this one, and the one that took turns with it)
@@ -2359,10 +2366,10 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
         if (logged++ < 40) log_program_stages(s, "dropped stages");
     }
     // the variants of these stages, for these vertex input types and colour output types
-    const bool tonemap = !compute && scene_tonemap_for(stage_code[1].get());
+    auto curve = compute ? nullptr : curve_for(stage_code[1].get());
     actor_turf = actor_turf && compute && Shader::Optimization::IsSimTurfPoolProducer(stage_code[5]->key);
     const uint64_t key = compute ? turf_program_key(stage_code[5]->key, actor_turf) :
-                                  graphics_key(*stage_code[0], stage_code[1].get(), s.vattr, color_types, tonemap);
+                                  graphics_key(*stage_code[0], stage_code[1].get(), s.vattr, color_types, curve.get());
     auto& variants = programs[key];
     program_cache_load(key, variants);
     const uint64_t codes[4] = {stage_code[compute ? 5 : 0]->key, !compute && stage_code[1] ? stage_code[1]->key : 0, 0, 0};
@@ -2378,7 +2385,7 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
     auto p = std::make_unique<Program>();
     p->key = key;
     p->compute = compute;
-    p->scene_tonemap = tonemap;
+    p->curve = std::move(curve);
     std::memcpy(p->codes, codes, sizeof codes);
     Program* raw = p.get();
     variants.push_back(std::move(p));
@@ -2793,9 +2800,9 @@ static const Program* seed_variant_made(const uint64_t code[3], bool mesh, const
     blank->nvattr = 16;
     std::memcpy(blank->vattr, attributes, sizeof blank->vattr);
     auto p = std::make_unique<Program>();
-    p->scene_tonemap = !mesh && scene_tonemap_for(fs);
+    if (!mesh) p->curve = curve_for(fs);
     p->key = mesh ? mesh_key(by_stage[6] ? &code_of[6] : nullptr, code_of[7], fs, nullptr, color_types)
-                  : graphics_key(code_of[0], fs, attributes, color_types, p->scene_tonemap);
+                  : graphics_key(code_of[0], fs, attributes, color_types, p->curve.get());
     if (mesh && !dev.mesh_shader && !dev.mesh_fallback) return nullptr;
     p->fallback = mesh && dev.uses_mesh_fallback(by_stage[6] != nullptr);
     p->mesh = mesh && !p->fallback;
@@ -2921,15 +2928,7 @@ Code read_code_head(const nvn_stage_data& sd) {
     std::memcpy(&st, ctl + 0x56, 2);
     c.key = code_key(ctl, area.data(), end);
     c.stage = st;
-    if (st == 1) {   // (as parse_code: a scene mapping program's fragment stage)
-        static constexpr float kFit[] = {2.51f, 0.03f, 2.43f, 0.59f, 0.14f};
-        c.scene_fit = true;
-        for (const float f : kFit) {
-            uint8_t bits[4];
-            std::memcpy(bits, &f, 4);
-            c.scene_fit = c.scene_fit && std::search(area.begin(), area.end(), bits, bits + 4) != area.end();
-        }
-    }
+    if (st == 1) c.words = program_hooks::Words::of(area.data(), area.size()), c.has_words = true;   // (as parse_code)
     const bool graphics = st != 5;
     if (graphics) std::memcpy(c.sph, area.data(), std::min<size_t>(sizeof c.sph, area.size()));
     c.header_only = graphics && len <= kAmpereHeader + 16;
@@ -2985,8 +2984,8 @@ uint64_t program_created_key(uint64_t serial, const uint32_t vattr[16], const ui
     if (st.compute) return st.compute->key;
     if (st.mesh) return mesh_key(st.task, *st.mesh, st.fs, st.prim, color_types);
     if (!st.vs) return 0;
-    const bool tonemap = scene_tonemap_for(st.fs);
-    return graphics_key(*st.vs, st.fs, vattr, color_types, tonemap);
+    const auto curve = curve_for(st.fs);
+    return graphics_key(*st.vs, st.fs, vattr, color_types, curve.get());
 }
 void program_created_forget(uint64_t serial) {
     std::lock_guard lk(created_mu);

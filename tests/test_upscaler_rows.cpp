@@ -177,7 +177,7 @@ int main() {
         CHECK("is_xess", ur::is_xess(XESS) && ur::is_xess(XESS_AA) && !ur::is_xess(OFF) && !ur::is_xess(ur::FSR4) &&
                              !ur::is_fsr4(XESS) && !ur::is_dlss(XESS_AA));
         CHECK("xess scales", ur::full_scale(XESS_AA) && !ur::full_scale(XESS) && ur::scales_by_mode(XESS) &&
-                                 !ur::scales_by_mode(XESS_AA) && ur::takes_psychov35(XESS) && ur::takes_psychov35(XESS_AA));
+                                 !ur::scales_by_mode(XESS_AA) && ur::takes_rgba16f_scene(XESS) && ur::takes_rgba16f_scene(XESS_AA));
         CHECK("xess engine", ur::engine(XESS_AA) == XESS && ur::engine(XESS) == XESS && ur::native_of(XESS) == XESS_AA &&
                                  !ur::render_fixed(XESS_AA) && ur::resolution_fixed(XESS_AA));
         CHECK("xess by engine", ur::step_engine(ur::FSR4, 1, every) == XESS && ur::step_engine(XESS, 1, every) == OFF &&
@@ -248,10 +248,8 @@ int main() {
     CHECK("FSR 4 model values", ur::FSR4_MODEL_AUTO == 0 && ur::FSR4_MODEL_LITE == 1 && ur::kFsr4Models == 2);
     CHECK("FSR 4 model row shown only with FSR 4 and Lite", ur::fsr4_model_shown(true, true) && !ur::fsr4_model_shown(true, false) &&
                                                                !ur::fsr4_model_shown(false, true));
-    CHECK("FSR 4 model row fixed with another upscaler or the switch", !ur::fsr4_model_fixed(ur::FSR4, false) &&
-                                                                          !ur::fsr4_model_fixed(ur::FSR4_AA, false) &&
-                                                                          ur::fsr4_model_fixed(ur::DLSS, false) &&
-                                                                          ur::fsr4_model_fixed(ur::FSR4, true));
+    CHECK("FSR 4 model row fixed with another upscaler", !ur::fsr4_model_fixed(ur::FSR4) && !ur::fsr4_model_fixed(ur::FSR4_AA) &&
+                                                             ur::fsr4_model_fixed(ur::DLSS));
 
     // Native under its engine: the Upscaler row by engine, DLAA / FSR 4's native AA as the Render
     // resolution row's Native (Auto, Native, then the modes)
@@ -261,6 +259,13 @@ int main() {
         using ur::FSR4_AA;
         CHECK("engines", ur::engine(DLAA) == DLSS && ur::engine(FSR4_AA) == FSR4 && ur::engine(DLSS) == DLSS &&
                              ur::engine(FSR3) == FSR3 && ur::engine(GAME) == GAME);
+        // (the vendor's upscaler, what the About page's trademark line goes by: HOS_OPT_UPSCALER)
+        CHECK("families", ur::family(DLSS) == ur::FAMILY_DLSS && ur::family(DLAA) == ur::FAMILY_DLSS &&
+                              ur::family(FSR3) == ur::FAMILY_FSR && ur::family(FSR4) == ur::FAMILY_FSR &&
+                              ur::family(FSR4_AA) == ur::FAMILY_FSR && ur::family(ur::XESS) == ur::FAMILY_XESS &&
+                              ur::family(ur::XESS_AA) == ur::FAMILY_XESS && ur::family(GAME) == ur::FAMILY_NONE &&
+                              ur::family(ur::OFF) == ur::FAMILY_NONE && ur::family(-1) == ur::FAMILY_NONE &&
+                              ur::family(ur::kUpscalers) == ur::FAMILY_NONE);
         CHECK("natives", ur::native_of(DLSS) == DLAA && ur::native_of(FSR4) == FSR4_AA && ur::native_of(GAME) < 0 &&
                              ur::native_of(FSR3) < 0);
         const unsigned all = ur::bit(GAME) | ur::dlss_bits(true) | ur::bit(FSR3) | ur::fsr4_bits(true);

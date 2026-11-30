@@ -146,8 +146,8 @@ class Linux(OnSystem):
     def test_the_game(self):
         """The game: LONGSHOT_DEV_GAME, else dev_build.json's "game", else the newest .nup in ~/Games, two folders down"""
         games = os.path.join(self.tmp, "Games")
-        os.makedirs(os.path.join(games, "OoT [NUP]"))
-        nup = os.path.join(games, "OoT [NUP]", "game.nup")
+        os.makedirs(os.path.join(games, "the game [NUP]"))
+        nup = os.path.join(games, "the game [NUP]", "game.nup")
         open(nup, "wb").close()
         with mock.patch.object(db, "game_roots", return_value=[games]):
             self.assertEqual(db.game_source({}), nup)

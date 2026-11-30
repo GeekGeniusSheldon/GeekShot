@@ -49,7 +49,7 @@ This is SmartScreen. Choose **More info**, then **Run anyway**.
 ### Defender removed a file
 
 This shows as a Defender notification, as the launcher saying **"Your antivirus removed part of the build tools"**, or
-as a file that is suddenly missing (`longshot.exe`, or the launcher itself). Put it back, then stop it happening again:
+as a file that is suddenly missing (`longshot-game.exe`, or the launcher itself). Put it back, then stop it happening again:
 
 1. Open **Windows Security** (search for it in the Start menu), then **Virus & threat protection**.
 2. Choose **Protection history**. Open the most recent entry that names Longshot or one of its folders (usually a

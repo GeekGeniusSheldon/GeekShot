@@ -13,16 +13,25 @@ int64_t hos_now_ns(void) { return now_ns; }
 void hos_log(const char *fmt, ...) { (void)fmt; }
 
 /* the menu's Controller speaker page: its rows' values, or -1 where the renderer has none yet */
-static int menu_volume = -1, menu_sync = -1000, menu_class[12] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static int menu_volume = -1, menu_sync = -1000;
 static int menu_headphones = -1, menu_headphone_volume = -1;
 int rx_option(int id, int otherwise) {
-    /* (gpu/vk/vk_api.h's numbers: the volume 140, the classes 141 to 152, the sync 153, the headphones 154 and 155) */
+    /* (gpu/vk/vk_api.h's numbers: the volume 140, the sync 153, the headphones 154 and 155) */
     if (id == 153) return menu_sync == -1000 ? otherwise : menu_sync;   /* (the sync goes below 0: -1000 is "no renderer yet") */
-    const int v = id == 140 ? menu_volume : id >= 141 && id < 153 ? menu_class[id - 141]
-                : id == 154 ? menu_headphones : id == 155 ? menu_headphone_volume : -2;
+    const int v = id == 140 ? menu_volume : id == 154 ? menu_headphones : id == 155 ? menu_headphone_volume : -2;
     CHECK(v != -2);
     return v < 0 ? otherwise : v;
 }
+/* the mods' routes (game.h game_pad_route_mode and _rumble): 1 to 12 as the controller-speaker mod's rows' defaults
+   make them, the rest standing nowhere */
+static int route_mode[66], route_rumble[66];
+static void routes_default(void) {
+    static const int defaults[12] = {1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1};
+    for (int i = 0; i < 66; i++) route_mode[i] = i >= 1 && i <= 12 ? defaults[i - 1] : 0, route_rumble[i] = 100;
+}
+static void routes_off(void) { for (int i = 0; i < 66; i++) route_mode[i] = 0; }
+int game_pad_route_mode(int route) { CHECK(route >= 1 && route <= 64); return route_mode[route]; }
+int game_pad_route_rumble(int route) { CHECK(route >= 1 && route <= 64); return route_rumble[route]; }
 static int pad_headphones = -1;   /* (what the made-up pad's report says: -1 nothing) */
 int hos_sdl_pad_headphones(void *pad) { (void)pad; return pad_headphones; }
 
@@ -69,6 +78,18 @@ int hos_sdl_pad_effect(void *pad, const void *data, int size) {
 }
 
 #include "pad_speaker.c"
+
+/* The game's settings snapshot (game.h game_settings, #2434): the game owns the page's rows and always holds a value,
+   its declaration's default (game/mods/audio/mod.toml) until the player picks one; the fixture's rows above, where set,
+   are what the player picked. A row left at -1 here is the default, as the host's own table has it. */
+const LsSettings *game_settings(void) {
+    static LsSettings now;
+    now.pad_speaker_volume = menu_volume < 0 ? 100 : menu_volume;
+    now.pad_speaker_sync = menu_sync == -1000 ? 0 : menu_sync;
+    now.pad_speaker_headphones = menu_headphones < 0 ? HOS_PAD_HEADPHONES_ALL : menu_headphones;
+    now.pad_speaker_headphone_volume = menu_headphone_volume < 0 ? 80 : menu_headphone_volume;
+    return &now;
+}
 #ifndef _WIN32
 void Sleep(DWORD ms) { (void)ms; }   /* (host/posix's in the game) */
 #endif
@@ -94,6 +115,7 @@ static uint32_t fill_now(void) { return ring_fill(); }
 int main(int argc, char **argv) {
     int pad_a, pad_b;
     CHECK(argc == 2);
+    routes_default();
     if (!strcmp(argv[1], "wrap")) {
         hos_pad_speaker_pad(&pad_a, 1);
         CHECK(hos_pad_speaker_active());
@@ -117,33 +139,32 @@ int main(int argc, char **argv) {
         puts("pad speaker: switched off, a DualSense on a cable is left alone");
         return 0;
     }
-    if (!strcmp(argv[1], "modes")) {   /* HOS_PAD_SPEAKER_UI=0, HOS_PAD_SPEAKER_OCARINA=1, HOS_PAD_SPEAKER_AGONY=7 */
+    if (!strcmp(argv[1], "modes")) {   /* each route's mode and rumble, read at the poll */
         hos_pad_speaker_pad(NULL, 0);
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_NONE) == HOS_PAD_SPEAKER_OFF && hos_pad_speaker_mode(AUDIO_SOURCE_CLASSES) == HOS_PAD_SPEAKER_OFF);
+        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_NONE) == HOS_PAD_SPEAKER_OFF && hos_pad_speaker_mode(AUDIO_SOURCE_ROUTES + 1) == HOS_PAD_SPEAKER_OFF);
         CHECK(hos_pad_speaker_mode(-3) == HOS_PAD_SPEAKER_OFF);
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_NAVI_VOICE) == HOS_PAD_SPEAKER_ONLY && hos_pad_speaker_mode(AUDIO_SOURCE_NAVI_SOUND) == HOS_PAD_SPEAKER_BOTH);
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_UI) == HOS_PAD_SPEAKER_OFF && hos_pad_speaker_mode(AUDIO_SOURCE_OCARINA) == HOS_PAD_SPEAKER_ONLY);
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_AGONY) == HOS_PAD_SPEAKER_BOTH);   /* (out of range: the nearest) */
-        menu_class[AUDIO_SOURCE_NAVI_VOICE - 1] = 2, menu_class[AUDIO_SOURCE_UI - 1] = 2, menu_class[AUDIO_SOURCE_FAIRY - 1] = 9;
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_NAVI_VOICE) == HOS_PAD_SPEAKER_ONLY);   /* (read at the poll, not at every sound) */
+        CHECK(hos_pad_speaker_mode(1) == HOS_PAD_SPEAKER_ONLY && hos_pad_speaker_mode(2) == HOS_PAD_SPEAKER_BOTH);
+        CHECK(hos_pad_speaker_mode(13) == HOS_PAD_SPEAKER_OFF);   /* (a route that does not stand) */
+        route_mode[1] = 2, route_mode[40] = 1, route_mode[64] = 2, route_mode[5] = 9;
+        CHECK(hos_pad_speaker_mode(1) == HOS_PAD_SPEAKER_ONLY);   /* (read at the poll, not at every sound) */
         hos_pad_speaker_pad(NULL, 0);
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_NAVI_VOICE) == HOS_PAD_SPEAKER_BOTH);   /* the menu's row */
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_FAIRY) == HOS_PAD_SPEAKER_BOTH);
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_UI) == HOS_PAD_SPEAKER_OFF);   /* the switch, over the menu's */
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_LOW_HEALTH) == HOS_PAD_SPEAKER_ONLY);   /* (the later classes: their own rows) */
-        menu_class[AUDIO_SOURCE_BOTTLE - 1] = 2, menu_class[AUDIO_SOURCE_FISHING - 1] = 0;
+        CHECK(hos_pad_speaker_mode(1) == HOS_PAD_SPEAKER_BOTH && hos_pad_speaker_mode(40) == HOS_PAD_SPEAKER_ONLY);
+        CHECK(hos_pad_speaker_mode(64) == HOS_PAD_SPEAKER_BOTH);
+        CHECK(hos_pad_speaker_mode(5) == HOS_PAD_SPEAKER_OFF);   /* (not a mode: off) */
+        route_rumble[4] = 30, route_rumble[7] = 250;
         hos_pad_speaker_pad(NULL, 0);
-        CHECK(hos_pad_speaker_mode(AUDIO_SOURCE_BOTTLE) == HOS_PAD_SPEAKER_BOTH && hos_pad_speaker_mode(AUDIO_SOURCE_FISHING) == HOS_PAD_SPEAKER_OFF);
-        puts("pad speaker: each class's mode from the menu's row, its default before, or its switch over both");
+        CHECK(hos_pad_speaker_route_rumble(4) == 30 && hos_pad_speaker_route_rumble(7) == 100);
+        CHECK(hos_pad_speaker_route_rumble(0) == 100 && hos_pad_speaker_route_rumble(65) == 100);
+        puts("pad speaker: each route's mode and rumble from the game side, read at the poll");
         return 0;
     }
     if (!strcmp(argv[1], "menu")) {   /* no switch: the menu's rows alone */
         menu_volume = 60;
-        for (int i = 0; i < 12; i++) menu_class[i] = 0;
+        routes_off();
         hos_pad_speaker_pad(&pad_a, 1);
-        CHECK(!opened && !reports);   /* every kind Off: the pad keeps its sound */
-        menu_class[AUDIO_SOURCE_OCARINA - 1] = 1; second(); second(); hos_pad_speaker_pad(&pad_a, 1);
-        CHECK(opened == 1 && reports == 1 && report[5] == 100 && hos_pad_speaker_mode(AUDIO_SOURCE_OCARINA) == HOS_PAD_SPEAKER_ONLY);
+        CHECK(!opened && !reports);   /* every route Off: the pad keeps its sound */
+        route_mode[4] = 1; second(); second(); hos_pad_speaker_pad(&pad_a, 1);
+        CHECK(opened == 1 && reports == 1 && report[5] == 100 && hos_pad_speaker_mode(4) == HOS_PAD_SPEAKER_ONLY);
         second(); hos_pad_speaker_pad(&pad_a, 1);
         CHECK(reports == 1 && !test_left);   /* (nothing moved: nothing sent) */
         menu_volume = 30; second(); hos_pad_speaker_pad(&pad_a, 1);
@@ -156,9 +177,9 @@ int main(int argc, char **argv) {
         CHECK(peak(0, 240) > 0.38f && peak(0, 240) < 0.42f);   /* 200%: four times */
         menu_volume = 900; second(); hos_pad_speaker_pad(&pad_a, 1); InterlockedExchange(&test_left, 0);
         CHECK(volume == 200);
-        menu_class[AUDIO_SOURCE_OCARINA - 1] = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
-        CHECK(closed == 1 && reports == 2 && report[7] == 0 && !hos_pad_speaker_active());   /* the last kind Off: the jack back */
-        puts("pad speaker: open while a kind of sound plays there, the menu's volume sent when it moves");
+        route_mode[4] = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
+        CHECK(closed == 1 && reports == 2 && report[7] == 0 && !hos_pad_speaker_active());   /* the last route Off: the jack back */
+        puts("pad speaker: open while a route plays there, the menu's volume sent when it moves");
         return 0;
     }
     if (!strcmp(argv[1], "ride_other")) {   /* the vibration found an endpoint by name that is not this pad's own */
@@ -190,10 +211,10 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 480; i++) buf[i * 4] = -0.9f, buf[i * 4 + 1] = 0.9f;
         hos_pad_speaker_fill(buf, 480);
         for (int i = 0; i < 480; i++) CHECK(fabsf(buf[i * 4]) <= 1.0f && fabsf(buf[i * 4 + 1]) <= 1.0f);   /* (clamped) */
-        for (int i = 0; i < 12; i++) menu_class[i] = 0;
+        routes_off();
         second(); hos_pad_speaker_pad(&pad_a, 1);
         CHECK(!riding && vib_want == RH_SPEAKER_NONE && reports == 1);   /* nothing there: the speaker RenHDrum's again */
-        for (int i = 0; i < 12; i++) menu_class[i] = -1;
+        routes_default();
         second(); hos_pad_speaker_pad(&pad_a, 1);
         CHECK(riding && vib_want == RH_SPEAKER_GAME);
         vib_alive = 0; second(); second(); hos_pad_speaker_pad(&pad_a, 1);
@@ -312,16 +333,16 @@ int main(int argc, char **argv) {
     menu_sync = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
     CHECK(target == 48 * 20 && hos_pad_speaker_tv_delay() == 0);
 
-    /* the ocarina on the pad: the rumble at half while it plays, and for 200 ms after */
+    /* a route's sound with a rumble of 50 on the pad (the ocarina's): the rumble at half while it plays, and 200 ms after */
     CHECK(hos_pad_speaker_rumble_percent() == 100);
-    hos_pad_speaker_ocarina_seen();
+    hos_pad_speaker_quiet_seen(50);
     CHECK(hos_pad_speaker_rumble_percent() == 50);
     now_ns += 150000000;
     CHECK(hos_pad_speaker_rumble_percent() == 50);
     now_ns += 100000000;
     CHECK(hos_pad_speaker_rumble_percent() == 100);
 
-    /* headphones in the jack (All sound, the default): the whole mix to them in stereo, nothing classed, the pad told */
+    /* headphones in the jack (All sound, the default): the whole mix to them in stereo, nothing routed, the pad told */
     pad_headphones = 1; reports = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
     CHECK(reports == 1 && report[0] == 0x90 && report[4] == 0x7f * 80 / 100 && report[7] == 0 && report[5] == 0);
     CHECK(hos_pad_speaker_headphones_all() && !hos_pad_speaker_active() && hos_pad_speaker_tv_delay() == 0);
@@ -330,7 +351,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 480; i++) mix[2 * i] = 16384, mix[2 * i + 1] = -8192;
         InterlockedExchange((volatile LONG *)&ring_r, ring_w), InterlockedExchange(&primed, 0);   /* (the ring emptied of what came before) */
         for (int k = 0; k < 6; k++) hos_pad_speaker_write_stereo(mix, 480, 2);
-        hos_pad_speaker_write(in, 240);   /* (the classed sounds' mono: not while all of it goes there) */
+        hos_pad_speaker_write(in, 240);   /* (the routed sounds' mono: not while all of it goes there) */
         play(480);
         for (int i = 0; i < 480; i++) CHECK(fabsf(out[i * 4] - 0.5f) < 0.001f && fabsf(out[i * 4 + 1] + 0.25f) < 0.001f);
         for (int i = 0; i < 480 * 3; i++) mix[i] = 0;
@@ -341,7 +362,7 @@ int main(int argc, char **argv) {
         CHECK(fabsf(out[0] - 0.3535f) < 0.001f && fabsf(out[1] - 0.3535f) < 0.001f);
     }
     CHECK(hos_pad_speaker_rumble_percent() == 100);
-    hos_pad_speaker_ocarina_seen();
+    hos_pad_speaker_quiet_seen(50);
     CHECK(hos_pad_speaker_rumble_percent() == 100);   /* (no speaker playing: the rumble as it is) */
     /* Unplug while full-mix samples are queued: none may reach the speaker. */
     CHECK(fill_now() > 0);
@@ -353,7 +374,7 @@ int main(int argc, char **argv) {
     /* the headphone volume moved: told again */
     menu_headphone_volume = 40; reports = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
     CHECK(reports == 1 && report[4] == 0x7f * 40 / 100);
-    /* Controller sounds: the classed sounds to the headphones (bass kept), the rest stays on the TV */
+    /* Controller sounds: the routed sounds to the headphones (bass kept), the rest stays on the TV */
     menu_headphones = 1; reports = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
     CHECK(reports == 1 && report[0] == 0x90 && !hos_pad_speaker_headphones_all() && hos_pad_speaker_active());
     InterlockedExchange((volatile LONG *)&ring_r, ring_w), InterlockedExchange(&primed, 0);

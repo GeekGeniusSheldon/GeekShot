@@ -5,7 +5,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your copy of The Legend of Zelda: Ocarina of Time for Nintendo Switch 2, version 131072 (build e0f3ccfa): the .nup file, or the folder that holds its romfs and exefs. The game reads it where it is: keep it there.",
+      "label": "Your game dump for Nintendo Switch 2, version 131072 (build e0f3ccfa): one .nup file, or the folder that holds its romfs and exefs. The game reads it where it is: keep it there.",
       "role": "game",
       "formats": [
         {
@@ -23,7 +23,7 @@
   "start": {
     "program": [
       "Longshot.exe",
-      "Longshot.x86_64"
+      "Longshot"
     ],
     "args": [
       "--profile",
@@ -33,7 +33,7 @@
   "prepare": {
     "program": [
       "Longshot.exe",
-      "Longshot.x86_64"
+      "Longshot"
     ],
     "args": [
       "build",

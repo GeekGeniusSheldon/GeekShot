@@ -975,7 +975,7 @@ def check_game_at(replay, framegen):
         "do_present: both framegen_record calls get the game's thread's time and its wait"
 
 
-def check_slots(replay, internal, imgui):
+def check_slots(replay, internal, paint):
     m = re.search(r"constexpr int kPresentSlotsMax = (\d+);", internal)
     assert m, "vk_internal.h: kPresentSlotsMax"
     assert "Frame frames[kPresentSlotsMax];" in replay and "LogSlot log_slots[kPresentSlotsMax];" in replay, \
@@ -986,8 +986,9 @@ def check_slots(replay, internal, imgui):
                  "frame_index = (slot + 1) % slots;", "for (uint32_t k = slots; k < slots_was; k++)"):
         assert part in image, "present_image: " + part
     assert "std::atomic<uint32_t> swap_slots{3};" in internal, "vk_internal.h: the swapchain's frame slots, 3 to start"
-    assert "ii.ImageCount = kPresentSlotsMax + 1;" in imgui, \
-        "vk_imgui.cpp: ImGui's vertex buffers, one more than the presents in flight"
+    # (a frame draws the overlays up to twice, its offscreen list and the window's, each draw taking the next buffer)
+    assert "constexpr int kRing = 2 * (kPresentSlotsMax + 1);" in paint, \
+        "vk_paint.cpp: the painter's vertex buffers, one more than the presents in flight, for each of a frame's two draws"
     return int(m.group(1))
 
 
@@ -1001,8 +1002,8 @@ def main():
     main_cpp = (vk / "vk_main.cpp").read_text(encoding="utf-8")
     replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
     internal = (vk / "vk_internal.h").read_text(encoding="utf-8")
-    imgui = (vk / "vk_imgui.cpp").read_text(encoding="utf-8")
-    slots_max = check_slots(replay, internal, imgui)
+    paint = (vk / "vk_paint.cpp").read_text(encoding="utf-8")
+    slots_max = check_slots(replay, internal, paint)
     fixture = (PREFIX + f"constexpr int kPresentSlotsMax = {slots_max};\n" +
                "".join(block(source, m, where="gpu/vk/vk_framegen.cpp") + ";\n"
                        for m in ("struct FixedClock {", "struct ClockPlace {")) +

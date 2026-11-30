@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
-import { readGraphicsSettings, formatGraphicsSettings, readMenuRows, GAME_ROWS_MARKER, MODULES_MARKER, SHORT_CHOICES } from '../src/repo-docs/graphics-settings.ts';
+import { readGraphicsSettings, formatGraphicsSettings, readMenuRows, GAME_ROWS_MARKER, gameRowsSource, MODULES_MARKER, SHORT_CHOICES } from '../src/repo-docs/graphics-settings.ts';
 import { matchesSetting, installGraphicsSettings } from '../src/lib/graphics-settings.ts';
 
 // The settings page holds the table of every menu row's choices and defaults; the menu's source holds the rest.
@@ -12,7 +12,9 @@ const moduleDir = new URL('../../gpu/vk/menu/', import.meta.url);
 const modules = await Promise.all((await readdir(moduleDir)).filter(name => name.endsWith('.cpp')).sort()
   .map(name => readFile(new URL(name, moduleDir), 'utf8')));
 const menu = await readFile(new URL('../../gpu/vk/vk_menu.cpp', import.meta.url), 'utf8') + MODULES_MARKER + modules.join('\n') +
-  GAME_ROWS_MARKER + await readFile(new URL('../../game/menu/rows.c', import.meta.url), 'utf8');
+  GAME_ROWS_MARKER + gameRowsSource(await Promise.all((await readdir(new URL('../../game/mods/', import.meta.url), { withFileTypes: true }))
+    .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+    .map(name => readFile(new URL(`../../game/mods/${name}/mod.toml`, import.meta.url), 'utf8'))));
 const processor = await createMarkdownProcessor();
 
 test('game rows supply the published menu help, section and restart flag', () => {
@@ -44,9 +46,9 @@ test('CRT-line visibility has a badge and still requires its documented conditio
 test('Custom HUD rows require their visibility condition and the registered reset action', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
   for (const name of ['Hearts and magic horizontal', 'Reset HUD placement']) {
-    assert(settings.find(setting => setting.name === name).badges.includes('Custom HUD layout without a HOS_WIDE_UI override'));
+    assert(settings.find(setting => setting.name === name).badges.includes('With HUD layout set to Custom'));
   }
-  assert.throws(() => readGraphicsSettings(page.replaceAll('shown with HUD layout set to Custom and no `HOS_WIDE_UI` override', 'Custom'), menu),
+  assert.throws(() => readGraphicsSettings(page.replaceAll('used with HUD layout set to Custom', 'Custom'), menu),
     /no condition for Hearts and magic horizontal/);
   assert.throws(() => readGraphicsSettings(page, menu.replace('MENU_HOOK(reset_hud_placement)', 'MENU_HOOK(other_action)')),
     /coverage mismatch at Reset HUD placement/);
@@ -234,7 +236,7 @@ test('cards retain markup, stable anchors, conditions and a readable no-JS fallb
   assert(result.includes('only in builds with'));
   assert(result.includes('data-settings-filters hidden'));
   assert(result.includes('<li class="graphics-badge-restart">After a restart</li>'));
-  assert(result.includes('<li>Custom HUD layout without a HOS_WIDE_UI override</li>'));
+  assert(result.includes('<li>With HUD layout set to Custom</li>'));
   assert(result.includes('<p class="graphics-summary">Runs the game as the console docked or handheld.</p>'));
   assert(result.includes('<a href="#settings-hdr">HDR</a>') && result.includes('<a href="#settings-controls">'));
   const groups = readGraphicsSettings(page, menu);

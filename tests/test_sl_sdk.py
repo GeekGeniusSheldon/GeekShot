@@ -1,5 +1,5 @@
 """scripts/sl_sdk.py: NVIDIA Streamline's file table, the release zip's and each file's SHA-256 checks, the runtime beside
-longshot.exe and NVIDIA's license gate, without the network (a small zip of the same layout stands in for NVIDIA's).
+longshot-game.exe and NVIDIA's license gate, without the network (a small zip of the same layout stands in for NVIDIA's).
 
 Run with: python -I tests/test_sl_sdk.py
 """
@@ -89,7 +89,7 @@ class TableTests(unittest.TestCase):
                                                 "sl.pcl.dll", "nvngx_dlssg.dll", "NvLowLatencyVk.dll"]))
         source = (ROOT / "gpu" / "vk" / "vk_dlssg.cpp").read_text(encoding="utf-8")
         for name in names:
-            self.assertIn(name, source)   # (its own comment lists what it loads from beside longshot.exe)
+            self.assertIn(name, source)   # (its own comment lists what it loads from beside longshot-game.exe)
         # (only the plugins it loads: not DLSS Super Resolution's, which is NGX's own runtime in the game's ngx folder)
         self.assertNotIn("nvngx_dlss.dll", names)
         self.assertNotIn("sl.dlss.dll", names)
@@ -159,15 +159,12 @@ class FetchTests(unittest.TestCase):
     def test_runtime_beside_the_exe(self):
         sl_sdk.fetch(self.sdk, Opener(self.zip), say=lambda *_: None)
         game = Path(self.temp.name, "game")
-        (game / "bin").mkdir(parents=True)
-        self.assertEqual(Path(sl_sdk.beside_exe(str(game))), game / "bin")
+        (game / "bin").mkdir(parents=True)   # (an old builder's bin/: never where the runtime goes)
+        self.assertEqual(Path(sl_sdk.beside_exe(str(game))), game)
         placed = sl_sdk.install_runtime(self.sdk, sl_sdk.beside_exe(str(game)))
         self.assertEqual(sorted(Path(p).name for p in placed), ["nvngx_dlssg.dll", "sl.interposer.dll"])
-        self.assertEqual((game / "bin" / "sl.interposer.dll").read_bytes(), b"interposer")
-        self.assertEqual(os.listdir(game), ["bin"])   # (beside longshot.exe only)
-        flat = Path(self.temp.name, "flat")   # (a development build: longshot.exe in the folder itself)
-        flat.mkdir()
-        self.assertEqual(Path(sl_sdk.beside_exe(str(flat))), flat)
+        self.assertEqual((game / "sl.interposer.dll").read_bytes(), b"interposer")
+        self.assertEqual(os.listdir(game / "bin"), [])   # (beside longshot-game.exe only)
 
     def test_a_runtime_file_of_another_release_there_is_left_alone(self):
         # (a player's own nvngx_dlssg.dll, or another release's: neither replaced nor joined by this release's files, since
@@ -311,7 +308,7 @@ class BuilderTests(unittest.TestCase):
         licenses = [(p, sha) for p, sha in sl_sdk.BUILD if p.endswith("license.txt")]
         self.assertEqual(len(licenses), 3)
         self.assertEqual(sorted((p, sha) for p, sha, _ in files), sorted(sl_sdk.RUNTIME + licenses))
-        # (the runtime under its own name beside longshot.exe, as --game puts it; NVIDIA's licenses named as NVIDIA's)
+        # (the runtime under its own name beside longshot-game.exe, as --game puts it; NVIDIA's licenses named as NVIDIA's)
         dests = {p: d for p, _, d in files}
         for p, _ in sl_sdk.RUNTIME:
             self.assertEqual(dests[p], p.rsplit("/", 1)[1])

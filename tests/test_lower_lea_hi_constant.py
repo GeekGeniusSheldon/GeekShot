@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes LEA.HI with a constant-buffer base and no carry (native op 0xa11).
 
-Forty of OoT's vertex programs stopped at it as "native constant LEA carry mode", so they were never drawn:
+Forty of the game's vertex programs stopped at it as "native constant LEA carry mode", so they were never drawn:
 LEA.HI Rd, Ra, c[bank][offset], RZ, s (no .X, no carry out) is the constant plus the high word of (Ra << s), that is
 Ra shifted right by 32 - s (arithmetic with .SX32). It lowers to the constant in R251 (as every constant operand), a
 Maxwell SHR of Ra into R250 and IADD Rd = R250 + R251, the register form's (0x211) high word.

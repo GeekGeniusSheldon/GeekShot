@@ -52,7 +52,21 @@ pub mod ctx {
     pub const SIZE: u64 = 864;
 }
 
-/// What the build asks of the lifted code, decided when the IR is written (gen/rt/a64_config.h tells the host).
+/// The lift ABI's fixed choices (builder/rt/a64_config.h, which the runtime is built with): every lift of a game
+/// module writes its IR with these, so the module loads into any runtime of the same ABI id.
+pub mod abi {
+    /// Back edges poll for an interrupt (A64_POLLING).
+    pub const POLLS: bool = true;
+    /// A store marks its pages only where the GPU bitmap says a GPU mapping is (A64_MARK_BITMAP).
+    pub const MARK_BITMAP: bool = true;
+    /// The soft write watch's pages (A64_DIRTY_PAGES).
+    pub const DIRTY_PAGES: u64 = 1 << 27;
+    /// Where guest address 0 is in the host (A64_HOST_BASE).
+    pub const MEMORY_BASE: u64 = 0x1000_0000_0000;
+}
+
+/// What the build asks of the lifted code, decided when the IR is written. The ABI's part (polls, the bitmap, the
+/// pages, the base) is fixed for a game module ([`abi`], [`Options::abi_differs`]); a test's standalone IR may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Back edges poll for an interrupt (A64_POLLING).
@@ -76,13 +90,34 @@ impl Default for Options {
     /// The native build's: polls, the GPU bitmap, 2^27 pages, the window at 16 TB, callee-saved registers kept.
     fn default() -> Options {
         Options {
-            polls: true,
-            mark_bitmap: true,
-            dirty_pages: 1 << 27,
-            memory_base: 0x1000_0000_0000,
+            polls: abi::POLLS,
+            mark_bitmap: abi::MARK_BITMAP,
+            dirty_pages: abi::DIRTY_PAGES,
+            memory_base: abi::MEMORY_BASE,
             callee_saved: true,
             count_checks: false,
         }
+    }
+}
+
+impl Options {
+    /// The ABI choices these options make differently from the runtime's ([`abi`]), named: empty when the IR they
+    /// write can be linked into a game module.
+    pub fn abi_differs(&self) -> Vec<&'static str> {
+        let mut d = Vec::new();
+        if self.polls != abi::POLLS {
+            d.push("polls");
+        }
+        if self.mark_bitmap != abi::MARK_BITMAP {
+            d.push("the GPU page bitmap");
+        }
+        if self.dirty_pages != abi::DIRTY_PAGES {
+            d.push("the page marks' size");
+        }
+        if self.memory_base != abi::MEMORY_BASE {
+            d.push("the guest window's base");
+        }
+        d
     }
 }
 
@@ -279,9 +314,11 @@ impl Module {
         self.host_functions.entry(name.to_string()).or_insert(decl);
     }
 
-    /// The host global `g` declared, of type `ty` (an LLVM type).
+    /// The host global `g` declared, of type `ty` (an LLVM type; an array of them, of a size the IR does not need,
+    /// for an element of one).
     fn host_global(&mut self, g: &Global, ty: &str) {
         let tls = if g.thread_local { "thread_local " } else { "" };
+        let ty = if g.index.is_some() { format!("[0 x {ty}]") } else { ty.to_string() };
         self.host_globals
             .entry(g.symbol.clone())
             .or_insert_with(|| format!("@{} = external {tls}global {ty}", g.symbol));
@@ -434,8 +471,23 @@ fn loc_offset(loc: Loc) -> u64 {
     }
 }
 
+fn rmw_name(op: Rmw) -> &'static str {
+    match op {
+        Rmw::Xchg => "xchg",
+        Rmw::Add => "add",
+        Rmw::And => "and",
+        Rmw::Or => "or",
+        Rmw::Xor => "xor",
+        Rmw::Max => "max",
+        Rmw::Min => "min",
+        Rmw::UMax => "umax",
+        Rmw::UMin => "umin",
+    }
+}
+
 fn order_name(o: Order) -> &'static str {
     match o {
+        Order::Relaxed => "monotonic",
         Order::Acquire => "acquire",
         Order::Release => "release",
         Order::SeqCst => "seq_cst",
@@ -1120,17 +1172,7 @@ impl<'m, 'f> FnWriter<'m, 'f> {
             }
             Op::Mark { addr, bytes } => self.mark(addr, bytes),
             Op::AtomicRmw { op, addr, value, order } => {
-                let name = match op {
-                    Rmw::Xchg => "xchg",
-                    Rmw::Add => "add",
-                    Rmw::And => "and",
-                    Rmw::Or => "or",
-                    Rmw::Xor => "xor",
-                    Rmw::Max => "max",
-                    Rmw::Min => "min",
-                    Rmw::UMax => "umax",
-                    Rmw::UMin => "umin",
-                };
+                let name = rmw_name(op);
                 let p = self.guest_ptr(addr);
                 let align = self.ty(value).bits() / 8;
                 let x = self.typed(value);
@@ -1303,14 +1345,33 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                 let t = llvm_type(ty);
                 self.m.host_global(&global, &t);
                 let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &t, p);
                 self.line(format!("{dst} = load volatile {t}, ptr {p}, align {}", ty.bits() / 8));
             }
             Op::HostStore { global, value } => {
                 let ty = self.ty(value);
                 self.m.host_global(&global, &llvm_type(ty));
                 let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &llvm_type(ty), p);
                 let x = self.typed(value);
                 self.line(format!("store volatile {x}, ptr {p}, align {}", ty.bits() / 8));
+            }
+            Op::HostAtomicLoad { global, ty, order } => {
+                let t = llvm_type(ty);
+                self.m.host_global(&global, &t);
+                let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &t, p);
+                let o = order_name(order);
+                self.line(format!("{dst} = load atomic volatile {t}, ptr {p} {o}, align {}", ty.bits() / 8));
+            }
+            Op::HostRmw { global, op, value, order } => {
+                let ty = self.ty(value);
+                self.m.host_global(&global, &llvm_type(ty));
+                let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &llvm_type(ty), p);
+                let x = self.typed(value);
+                let (name, o) = (rmw_name(op), order_name(order));
+                self.line(format!("{dst} = atomicrmw volatile {name} ptr {p}, {x} {o}, align {}", ty.bits() / 8));
             }
             Op::HostCall { callee, args, ret } => {
                 let with_state = args.contains(&HostArg::Ctx);
@@ -1330,6 +1391,16 @@ impl<'m, 'f> FnWriter<'m, 'f> {
     /// at each access from an accessor LLVM cannot see into (`@tls.<symbol>`, weak: any unit's copy may be the one
     /// linked). `llvm.threadlocal.address` is a pure function of its global to LLVM, which may reuse one address across
     /// a call; a guest thread's fiber can resume on another host thread across a call, with another copy.
+    /// A pointer to the element of `g` it names (of LLVM type `ty`), from the global's pointer `p`: `p` itself for a
+    /// global that is no array's element.
+    fn element_ptr(&mut self, g: &Global, ty: &str, p: String) -> String {
+        let Some(i) = g.index else { return p };
+        let q = self.temp();
+        // (not inbounds: the array is declared of no size)
+        self.line(format!("{q} = getelementptr {ty}, ptr {p}, i64 {i}"));
+        q
+    }
+
     fn global_ptr(&mut self, g: &Global) -> String {
         if !g.thread_local {
             return format!("@{}", g.symbol);
@@ -1536,6 +1607,12 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                 self.line("ret void");
             }
             Dest::BadTarget(t) => self.trap(t, 0),
+            Dest::Version { entry, state } => {
+                // (the version is in the same unit: the lift writes a function's versions beside it)
+                self.spill_exit();
+                self.line(format!("musttail call void @{}(ptr %c)", mir::version_symbol(entry, state)));
+                self.line("ret void");
+            }
             Dest::Piece { piece, entry } => {
                 let base = self.f.pieces.as_ref().expect("a piece's edge, in a piece (verified)").base.clone();
                 // (a loop's back edge that a cut made a piece edge still polls)

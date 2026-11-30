@@ -60,8 +60,7 @@ def main():
     cc = a.cxx[:-2] if a.cxx.endswith("++") else "cc"
     if Path(cc).name == "g" or cc.endswith("-g"):
         cc += "cc"
-    flags = ["-O1", "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_MULTITHREAD=0", "-I" + str(ZSTD),
-             "-I" + str(ROOT / "third_party/imgui")]
+    flags = ["-O1", "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_MULTITHREAD=0", "-I" + str(ZSTD)]
     with tempfile.TemporaryDirectory(prefix="game-font-") as tmp:
         objs = []
         for i, f in enumerate(SOURCES):

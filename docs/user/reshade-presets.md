@@ -1,7 +1,7 @@
 # ReShade FX presets
 
 Open **Graphics → Post-processing** in the Insert menu. The **ReShade preset** row offers Off, Warm, Cool, User and
-twenty Clarity presets adapted to Zelda's SDR gameplay scene, HDR Vibrance, Depth View and Depth Haze.
+twenty Clarity presets adapted to the game's SDR gameplay scene, HDR Vibrance, Depth View and Depth Haze.
 Warm and Cool are built-in SDR grades. The renderer prepares an effect after it sees the gameplay scene at its
 current size. The row shows the preparation result. If an import fails, the last working preset can continue at
 the same scene size until you select Off or another preset.
@@ -11,10 +11,10 @@ effect. Use Up and Down to move between rows and Left and Right to browse preset
 reach **User**, a third row lets you browse the imported INI files. **Back** returns to Graphics and restores the
 saved preset and user file.
 
-## Clarity for Zelda
+## Clarity for the game
 
 Clarity is a collection of looks from the community Breath of the Wild graphics pack. Longshot adapts the grades to
-Ocarina of Time's already tone-mapped SDR image. Exposure, levels, gamma, color balance, contrast and sharpening are
+The game's already tone-mapped SDR image. Exposure, levels, gamma, color balance, contrast and sharpening are
 tuned for that input. The Cemu profiles also affect earlier stages such as bloom and tone mapping, so their look
 varies in Longshot. Clarity Base uses the published starting values for the user-defined profile.
 

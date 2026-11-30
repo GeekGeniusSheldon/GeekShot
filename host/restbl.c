@@ -7,13 +7,13 @@
    A key is a RomFS path without .zs or .mc.
 
    From valentderah/totk-pc-recomp runtime/restbl.c (MIT; the notice is in restbl.h), Copyright (c) 2026 Valiantsin Dzerakh.
-   (hookshot) The estimates are Ocarina of Time's, measured against the 1.1.1 table and its own files: most types take the
+   (hookshot) The estimates are the game's, measured against the 1.1.1 table and its own files: most types take the
    decompressed size plus at most 400 bytes (alignment, a header), a few a multiple of it (the largest seen: bfres and
    bgyml 10.6, bcul 5, bntx 3.65, bkprcb 2.73, bkprb 2.53, bkres 2.06, bbox 1.91, asb 1.42; bgyml and bkres also a constant
    of up to 8 KiB). A type the table does not list takes 1.5 times its size plus 8 KiB, as TOTK's does. A file that grew
    takes its entry in proportion (the same allowance per byte as the game's own copy), not TOTK's per-type factor: the
    types whose entry is a multiple of the size vary from file to file here. The members of packs (TOTK sizes them each)
-   are left out: Ocarina of Time's packs are sized as a whole. */
+   are left out: the game's packs are sized as a whole. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -199,7 +199,7 @@ uint8_t *restbl_write(const Restbl *t, size_t *n) {
 /* ---- estimates */
 
 /* The factor a type's entry needs over its decompressed size (1000 = 1.0); 0 for a type the table never lists. The
-   type is the key's last extension (Ocarina of Time's keys carry more than one: "x.anim.bfres", "x.child.bake_ao.extm") */
+   type is the key's last extension (the game's keys carry more than one: "x.anim.bfres", "x.child.bake_ao.extm") */
 static unsigned type_factor(const char *key) {
     static const struct { const char *ext; unsigned f; } types[] = {
         {"bfres", 10700}, {"bgyml", 10700}, {"bcul", 5000}, {"bntx", 3650}, {"bkprcb", 2730}, {"bkprb", 2530},

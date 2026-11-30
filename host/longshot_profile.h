@@ -2,13 +2,16 @@
    which longshot-builder's play gives the game it starts (builder/crates/build-driver/src/play.rs; its reader and
    writer of profile.json is builder/crates/launcher-profile):
      <profile>/profile.json   which profile it is; the game reads its start_slot alone (longshot_profile_start_slot)
-     <profile>/settings.ini   the game's settings (longshot_options.ini's lines: host/options_path.c)
+     <profile>/settings/      the game's settings, a folder of its own the confined game may write (its file written
+                              beside itself and moved over, never left cut short): settings.toml, one table per mod
+                              (game/crates/longshot-game/src/settings_file.rs). An older Longshot's settings.ini (at the
+                              profile's top, or in settings/) is read once into it by the game (host/options_path.c)
      <profile>/saves/         the saves alone, save/<uid>/ and save-work/ (host/save_dir.h, host/nn_fs.c)
    These three come from the profile alone: no switch and no command line names another place (a developer's or a
    test's run plays a profile of its own, scripts/longshot_bridge.py). Everything else of the game's stays where it is
    without a profile: the user folder (the recordings, the mouse's sensitivity, the game's cache storage; --user names
-   another), the game folder's logs/ and cache/ (host/game_layout.c).
-   Plain C, no system call: tests/test_longshot_exit.py builds it alone. The Mod API's sandbox takes the same paths from
+   another), the game folder's logs/ and cache/ (longshot-game's layout.rs).
+   Plain C, no system call: tests/test_game_start.py builds it alone. The Mod API's sandbox takes the same paths from
    here. */
 #pragma once
 
@@ -21,7 +24,11 @@
    list (build_driver::play::DEV_MODS_VAR). The Mod API's game side links each folder's mod in beside the profile's. */
 #define LONGSHOT_DEV_MODS "LONGSHOT_DEV_MODS"
 #define LONGSHOT_PROFILE_FILE "profile.json"
-#define LONGSHOT_PROFILE_SETTINGS "settings.ini"
+#define LONGSHOT_PROFILE_SETTINGS_DIR "settings"
+#define LONGSHOT_PROFILE_SETTINGS "settings.toml"   /* (in LONGSHOT_PROFILE_SETTINGS_DIR) */
+/* An older Longshot's settings file, longshot_options.ini's lines: in LONGSHOT_PROFILE_SETTINGS_DIR, at the profile's top
+   before that. The game reads it once into LONGSHOT_PROFILE_SETTINGS (settings_file::OLD_FILES) */
+#define LONGSHOT_PROFILE_SETTINGS_OLD "settings.ini"
 #define LONGSHOT_PROFILE_SAVES "saves"
 /* The most bytes of a profile.json read (launcher_profile::FILE_MAX) */
 #define LONGSHOT_PROFILE_FILE_MAX (1u << 20)
@@ -43,9 +50,32 @@ static inline int longshot_profile_path(const char *profile, char sep, const cha
 static inline int longshot_profile_saves(const char *profile, char sep, char *out, size_t cap) {
     return longshot_profile_path(profile, sep, LONGSHOT_PROFILE_SAVES, out, cap);
 }
-/* The profile's settings.ini */
+/* The profile's settings/ folder */
+static inline int longshot_profile_settings_dir(const char *profile, char sep, char *out, size_t cap) {
+    return longshot_profile_path(profile, sep, LONGSHOT_PROFILE_SETTINGS_DIR, out, cap);
+}
+/* settings/<file> of the profile */
+static inline int longshot_profile_in_settings(const char *profile, char sep, const char *file, char *out, size_t cap) {
+    char name[sizeof LONGSHOT_PROFILE_SETTINGS_DIR + 64];
+    const size_t k = strlen(file);
+    if (k + sizeof LONGSHOT_PROFILE_SETTINGS_DIR + 1 > sizeof name) return 0;
+    memcpy(name, LONGSHOT_PROFILE_SETTINGS_DIR, sizeof LONGSHOT_PROFILE_SETTINGS_DIR - 1);
+    name[sizeof LONGSHOT_PROFILE_SETTINGS_DIR - 1] = sep;
+    memcpy(name + sizeof LONGSHOT_PROFILE_SETTINGS_DIR, file, k + 1);
+    return longshot_profile_path(profile, sep, name, out, cap);
+}
+/* The profile's settings file, settings/settings.toml */
 static inline int longshot_profile_settings(const char *profile, char sep, char *out, size_t cap) {
-    return longshot_profile_path(profile, sep, LONGSHOT_PROFILE_SETTINGS, out, cap);
+    return longshot_profile_in_settings(profile, sep, LONGSHOT_PROFILE_SETTINGS, out, cap);
+}
+/* An older Longshot's settings file in the settings/ folder, settings/settings.ini: read once by the game */
+static inline int longshot_profile_settings_ini(const char *profile, char sep, char *out, size_t cap) {
+    return longshot_profile_in_settings(profile, sep, LONGSHOT_PROFILE_SETTINGS_OLD, out, cap);
+}
+/* Where the settings file was before the settings/ folder: the profile's top (moved into settings/ once,
+   host/options_path.c) */
+static inline int longshot_profile_settings_old(const char *profile, char sep, char *out, size_t cap) {
+    return longshot_profile_path(profile, sep, LONGSHOT_PROFILE_SETTINGS_OLD, out, cap);
 }
 /* The profile's profile.json */
 static inline int longshot_profile_file(const char *profile, char sep, char *out, size_t cap) {
@@ -193,4 +223,21 @@ static inline int longshot_profile_start_slot(const char *text, size_t n, int *s
     }
     if ((*at >= '0' && *at <= '9') && lp_slot_digits(at, (size_t)(at_end - at), slot)) return 1;
     return *why = "it is no slot (slot_00 to slot_99)", -1;
+}
+/* The settings file's own folder (a profile's settings/, or the game folder's without one: host/options_path.c), the folder the
+   sandbox grants so the file is written beside itself and moved over: file's parent into out when that is named
+   LONGSHOT_PROFILE_SETTINGS_DIR, else 0 (no folder of its own: nothing granted, the file never written in place) */
+static inline int longshot_settings_folder_of(const char *file, char *out, size_t cap) {
+    if (!file || !*file) return 0;
+    size_t n = strlen(file);
+    while (n && file[n - 1] != '/' && file[n - 1] != '\\') n--;
+    if (n < 2 || n > cap) return 0;
+    n--;   /* (the separator) */
+    size_t s = n;
+    while (s && file[s - 1] != '/' && file[s - 1] != '\\') s--;
+    const size_t k = sizeof LONGSHOT_PROFILE_SETTINGS_DIR - 1;
+    if (n - s != k || memcmp(file + s, LONGSHOT_PROFILE_SETTINGS_DIR, k)) return 0;
+    memcpy(out, file, n);
+    out[n] = 0;
+    return 1;
 }

@@ -23,6 +23,7 @@ numbers.
 | Is switch A faster than switch B, within the noise? | [An A/B within one run](../developing.md#an-ab-within-one-run) (`HOS_AB`) |
 | Where CPU time goes by category, for a publishable report | [CPU profile](#cpu-profile) |
 | How does Longshot run on players' PCs? | [Performance statistics](#performance-statistics) |
+| Where does a start's time go, from the process to the first frame in play? | [The start-up timeline](#the-start-up-timeline), one log line of every run |
 | How often each of the game's functions, blocks and branches runs, for the lifter to optimise by | The guest profile: an instrumented build and `HOS_GUEST_PROFILE` ([the build](build.md#the-guest-profile)) |
 
 Every profiling tool costs frame rate. Use them to find what to optimise, then measure the change without them.
@@ -73,8 +74,8 @@ It also writes two files for browser viewers (both read the file locally, nothin
 Traces are several MB a minute; `--from-s`/`--to-s` keep the part that matters, `--no-trace` writes none.
 
 **Symbols.** The scripts name frames from the same build: `--maps <folder>`, else the game folder the profile is in
-(Linux: `longshot` and `longshot_vk.so` beside it), else `RX_MAPS=<folder>` (Windows: a folder with that
-build's `longshot.map` and `longshot_vk.map`). Without them frames stay `module+offset`.
+(Linux: `longshot-game` and `longshot_vk.so` beside it), else `RX_MAPS=<folder>` (Windows: a folder with that
+build's `longshot-game.map` and `longshot_vk.map`). Without them frames stay `module+offset`.
 
 **Cost.** The sampler interrupts every thread every 2 ms, and pass timing makes the GPU finish each pass before the next.
 Read the GPU numbers as shares, not as an unprofiled frame's time, and never take frame-rate numbers from this mode.
@@ -106,6 +107,40 @@ Texture step columns `create_ms`, `reuse_ms`, `astc_stage_ms`, `astc_record_ms`,
   compute shaders (`vk: mesh shaders:` says the compute path), the work before each fallback draw is kind `fallback`
   (`fallback prog <key>` among the labels), and an indirect mesh draw's argument conversion is kind `meshconv`: neither
   is counted in `dispatch` or `barrier`.
+
+## The start-up timeline
+
+Every run writes one line at its first frame in play (the game's state in play, `game_core::state`), with each
+stage of the start as milliseconds since the process started (the system's start time: Linux's `/proc/self/stat`,
+Windows' `GetProcessTimes`), so the time to load the executable is in the first one. `key=ms`, in the order the
+stages were reached; a stage's own time is its value less the one before it:
+
+```text
+start: timeline ms: main=31 channel=33 settings=40 reserve=41 image=118 host=125 mods_found=160 game_init=204 display=230 renderer=262 libc0=270 nnos=271 libc1=272 nninit=274 libc2=274 module_init=290 mods_started=1450 frame=3120 play=9800 rss_mb=2100 shmem_mb=1500
+```
+
+| Key | Reached when |
+|---|---|
+| `main` | `main` runs: the executable and its libraries loaded |
+| `channel` | the builder's channel's ends are kept (`bc_claim`) |
+| `settings` | the settings, the saves' folder and the options file are read |
+| `reserve` | the guest window is reserved (`reserve_guest`) |
+| `image` | `image.bin` is in the guest window |
+| `host` | the host's services are up, just before `game_init` |
+| `mods_found` | the loader's scan is done: the mods found and resolved (`game_init`) |
+| `game_init` | the game side is made: the mods' content stage and layers too |
+| `display` | the window is started (`hos_display_start`) |
+| `renderer` | the renderer's library is loaded (`longshot_vk.so` / `.dll`) |
+| `libc0` ... `libc2`, `nnos`, `nninit` | the guest's start-up calls returned (`_init_libc0`, `nnosInitialize`, `_init_libc1`, `nninitStartup`, `_init_libc2`) |
+| `module_init` | every module's `DT_INIT` ran: `nnMain` is entered next |
+| `mods_started` | the mod runtime is made and has started its mods (a player's mod's TypeScript compiled, a system mod's JavaScript compiled by the build; each run), at its first frame |
+| `frame` | the first frame the game presents |
+| `play` | the first frame in play; the line is written then |
+
+`rss_mb` and `shmem_mb` (Linux) are the process's resident memory then, and of it the shared memory (the guest
+window's pages). A stage that was not reached is not in the line; a run that never reaches play writes none. The marks
+are `hos_start_mark` (`host/start_timeline.h`; the game side's `host_sys::start::mark`). To compare starts:
+`grep 'start: timeline' longshot_log.txt`.
 
 ## Switches
 
@@ -232,7 +267,7 @@ user name, saves, logs, game files or IDs are sent.
 
 | Part | Where |
 |---|---|
-| Counting, summaries, the game's own sending (system curl, off the render thread) | [`gpu/vk/perf_report.cpp`](../../../gpu/vk/perf_report.cpp), [`perf_curl.cpp`](../../../gpu/vk/perf_curl.cpp) |
+| Counting, summaries, their sending through the builder (`builder_perf_send`, off the render thread) | [`gpu/vk/perf_report.cpp`](../../../gpu/vk/perf_report.cpp) |
 | The tick | `send=1` in the game folder's `longshot_perf.ini` (`keep_sent=0` keeps no copies), written by the launcher |
 | Waiting and sent summaries | `perf_pending/` (48 at most): the game writes each there and sends it as it plays; what it could not send waits there for the launcher's sender. `perf_sent/`: a copy of each the relay took, exactly as sent, unless `keep_sent=0` (the game keeps all of its own, the launcher's sender trims the folder to the last 48) |
 | Relay address | The game sends to `perf_reports=` in `longshot_version.txt`, which the build's finish stamps from [`assets/addresses.ini`](../../../assets/addresses.ini) (packaged tools only: a `VERSION` or `version.txt` at the tools' root). The launcher's sender sends to its own tree's `assets/addresses.ini` (a release's tree only), never to what the game folder names |
@@ -241,7 +276,7 @@ user name, saves, logs, game files or IDs are sent.
 
 A summary goes every `RX_VK_PERF_INTERVAL` seconds of play (default 300, 60 to 840) and at exit, holds at most 16 maps,
 and stays under 60 KiB (`perf_report::kMaxBody`; samples are thinned to fit). The log says `vk: performance statistics
-on (...)` at the first frame. `RX_VK_PERF_TEST_CURL=<path>` (test builds only) replaces curl in the checks.
+on (...)` at the first frame.
 The launcher's sender reads its own switches: `LONGSHOT_PERF_URL`, `LONGSHOT_PERF_TIMEOUT`, `LONGSHOT_PERF_MAX_SENDS`
 (at most 5 a start by default: the ingest route takes 6 a minute with a burst of 6 per address — the two numbers live together, if you
 raise one, raise the other; one sender at a time, holding `perf_pending/.sending`, a lease it renews while it sends),

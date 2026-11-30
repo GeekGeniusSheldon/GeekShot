@@ -199,7 +199,7 @@ def calm_after(g, want, start, limit_frames):
     return g.calm(want, max(60, limit_frames - (g.frame - start)))
 
 
-# what in a refusal's message says that asking again will never do (game/oot_tools.c oot_teleport's teleport.why: no map for
+# what in a refusal's message says that asking again will never do (game/crates/game-core's travel.rs Refusal: no map for
 # Link's age there, no such destination, a request the game could not build, Link's age not in its data, an input recording
 # playing, which takes its own and none of the bridge's: host/input_movie.c); the rest (an event playing, a map loading,
 # another teleport in the last 8 s, the event manager not there yet) pass
@@ -325,12 +325,12 @@ def start_game(game, run_dir, data, env, prefix=(), timeout=900):
     profile = longshot_bridge.make_profile(os.path.join(data, "profile"), "tour")
     no_env = os.path.join(run_dir, "empty-env.txt")   # (HOS_ENV_FILE: not the folder's longshot_env.txt, as longshot_bridge's test profile)
     open(no_env, "w").close()
-    full = run_environ(os.environ, env)
+    full = longshot_bridge.test_run_env(run_environ(os.environ, env))
     full.update({"XDG_DATA_HOME": data, "HOS_INPUT_LIVE": live, "HOS_CONTROL": sock, "HOS_ENV_FILE": no_env,
                  "LONGSHOT_PROFILE": profile})
     exe = longshot_bridge.game_exe(game)
     with open(os.path.join(run_dir, "log.txt"), "wb") as logf:   # (the game has its own copy of the handle)
-        proc = subprocess.Popen(list(prefix) + [exe, "--user", user], cwd=game, env=full, stdout=logf, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(list(prefix) + longshot_bridge.game_command(game, exe, ["--user", user], full), cwd=game, env=full, stdout=logf, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, start_new_session=True)
     end = time.monotonic() + timeout
     try:
@@ -355,7 +355,7 @@ def start_game(game, run_dir, data, env, prefix=(), timeout=900):
 def run_environ(current, env):
     """The game's environment: this one's without its own Longshot switches (a player's RX_VK_NO_STATE_LIST=1 in the shell would
     change the list unsaid), then the run's (env, which report.json records)"""
-    full = {k: v for k, v in current.items() if not k.startswith(("HOS_", "RX_", "A64_", "OOT_"))}
+    full = {k: v for k, v in current.items() if not k.startswith(("HOS_", "RX_", "A64_", "GAME_"))}
     full.update(env)
     return full
 

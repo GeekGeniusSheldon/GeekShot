@@ -18,6 +18,7 @@ edits.workspace = true
 flate2.workspace = true
 game-files.workspace = true
 image.workspace = true
+launcher-profile.workspace = true
 lift.workspace = true
 llvm.workspace = true
 lzma-rs.workspace = true

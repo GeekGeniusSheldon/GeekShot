@@ -40,7 +40,9 @@ def main():
         runs = [([], None), (["quit"], None), (["relaunch"], None), (["level"], None),
                 (["mem"], None), (["mem"], "ro"), (["mem"], "rw"), (["mem"], "bogus")]
         if windows:
-            runs.append((["peersid"], None))   # (HOS_CONTROL_PEER_SID's check)
+            runs.append((["peersid"], None))
+        else:
+            runs.append((["handed"], None))   # (clients the builder hands over, the first before the bridge starts)   # (HOS_CONTROL_PEER_SID's check)
         for case, mem in runs:
             folder = tempfile.mkdtemp(dir=tmp)
             env = dict(os.environ)

@@ -46,6 +46,8 @@ static void hos_log(const char *format, ...) {
 }
 static int version;
 #define CALL(type, fn) ((type)f.fn)
+#define PAD_REMOTE(value) do {} while (0)
+#define PAD_REMOTE_VOID(action) do {} while (0)
 '''
 
 FIXTURE = r'''

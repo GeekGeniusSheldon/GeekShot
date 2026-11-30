@@ -110,9 +110,12 @@ int hos_vcore_away(void) { aways++; return 1; }
 void hos_vcore_back(void) { backs++; }
 void hos_log(const char *fmt, ...) { (void)fmt; }
 #include "hos_zstd.c"
-int rx_option(int id, int otherwise) {   /* (the renderer: ZS_RENDERER_ZSTD's value for HOS_OPT_NATIVE_ZSTD, unset: no renderer) */
+const LsRendererStatus *rx_status(void) {   /* (the renderer's status: ZS_RENDERER_ZSTD its native_zstd, unset: no renderer) */
+    static LsRendererStatus st;
     const char *e = getenv("ZS_RENDERER_ZSTD");
-    return id == HOS_OPT_NATIVE_ZSTD && e ? atoi(e) : otherwise;
+    if (!e) return NULL;
+    st.native_zstd = (uint8_t)atoi(e);
+    return &st;
 }
 static FILE *in;
 static void rd(void *p, size_t n) {
@@ -230,9 +233,12 @@ static int cold_env_on(const char *name) {
 }
 #define env_on cold_env_on
 #include "hos_zstd.c"
-int rx_option(int id, int otherwise) {   /* (the renderer: ZS_RENDERER_ZSTD's value for HOS_OPT_NATIVE_ZSTD, unset: no renderer) */
+const LsRendererStatus *rx_status(void) {   /* (the renderer's status: ZS_RENDERER_ZSTD its native_zstd, unset: no renderer) */
+    static LsRendererStatus st;
     const char *e = getenv("ZS_RENDERER_ZSTD");
-    return id == HOS_OPT_NATIVE_ZSTD && e ? atoi(e) : otherwise;
+    if (!e) return NULL;
+    st.native_zstd = (uint8_t)atoi(e);
+    return &st;
 }
 #undef env_on
 THR_FN(call) {
@@ -626,7 +632,7 @@ def frames_checks(exe, tmp, quick=False):
                                         ("bad magic", b"\x29" + compress(small)[1:], len(small), 0, E_PREFIX),
                                         ("bytes after the frame", compress(small) + b"\x28\xb5", len(small), 0, E_SRCSIZE)):
         calls, mem = run(exe, tmp, [whole(frame, room, dd)], pre=pre)
-        h, changed, unmarked, x0 = calls[0][0], calls[0][1], calls[0][2], calls[0][5]
+        h, unmarked, x0 = calls[0][0], calls[0][2], calls[0][5]
         chk(h == 1 and zerr(x0) == want, "whole %s: handled %d, error %d, wanted %d" % (name, h, zerr(x0), want))
         chk(unmarked == 0, "whole %s: %d page(s) unmarked" % (name, unmarked))
         handoff = int(max(room, len(frame)) >= 128 << 10)
@@ -692,7 +698,8 @@ def build(cxx, tmp, broken=False, conc=False):
             subprocess.run([cc, "-c", str(ZSTD / f), "-o", str(o), "-w"] + flags, check=True)
         objs.append(str(o))
     exe = d / "fixture.exe"
-    subprocess.run([cc, "-std=gnu11", "-include", str(ENV_ON_H), "-include", str(VK_API_H), "-Wall", "-Wextra", "-I", str(d), str(d / "fixture.c"),
+    subprocess.run([cc, "-std=gnu11", "-include", str(ENV_ON_H), "-include", str(VK_API_H), "-Wall", "-Wextra", "-I", str(d),
+                    "-I", str(ROOT / "host"), str(d / "fixture.c"),
                     "-o", str(exe)] + flags + objs + (["-pthread"] if conc and os.name != "nt" else []), check=True)
     return exe
 
@@ -702,12 +709,18 @@ def site_checks():
     host's x0 when it answers 1 (the text patches they replaced put `if (hos_zstd_...(c)) return;` first)"""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
-    from sitecheck import check, site, callback
+    from sitecheck import check, site
     for name, function, fn, call in (("zstd.stream", "f_80115c80", "hos_site_zstd_stream", "hos_zstd_stream(c)"),
                                      ("zstd.frames", "f_8010b380", "hos_site_zstd_frames", "hos_zstd_frames(c)")):
         x = site(name, function, can_return=True)
         check(x.at == "entry" and x.can_return, "%s does not return when the host did the call" % name)
-        check(callback("int %s(" % fn).endswith("{ return %s; }" % call), "%s's callback is not %s's answer" % (name, call))
+        # (the core installs the host's function itself as the site's C callback: game/crates/game-core's engine.rs, through
+        # host-sys's sites, which binds game_host.h's hos_zstd_*)
+        engine = (ROOT / "game" / "crates" / "game-core" / "src" / "engine.rs").read_text(encoding="utf-8")
+        host_sys = (ROOT / "game" / "crates" / "host-sys" / "src" / "sites.rs").read_text(encoding="utf-8")
+        short = name.split(".")[1]
+        check('EngineCallback { site: "%s", handler: Handler::C(host_sys::sites::zstd_%s()) }' % (name, short) in engine and
+              "zstd_%s => %s;" % (short, call[:-3]) in host_sys, "%s's callback is not %s's answer" % (name, call))
 
 
 def main():

@@ -409,7 +409,7 @@ struct DevicePolicy {
     // AMD's older Windows shader compiler (the driver branch for RDNA 1 and 2, RX 5000 and RX 6000: its driverInfo names
     // the "AMD proprietary shader compiler" where the RDNA 3 and 4 driver names LLPC; the test of driverInfo is
     // totk-pc-recomp's vk_caps.c, MIT): isnan(x) as a test of x's bits, not OpIsNan (emit_spirv_floating_point.cpp IsNan).
-    // Players of OoT ports on those cards saw black and white blocks where a NaN test did not hold. The colour outputs'
+    // Players of the game ports on those cards saw black and white blocks where a NaN test did not hold. The colour outputs'
     // NaN guard is such a test too. RX_VK_NAN_BITS. Read (coopmat_init)
     bool nan_bits = false;
     // AMD's older Windows shader compiler (RDNA 1 and 2, RX 5000 and RX 6000: same driverInfo check as nan_bits): in
@@ -488,8 +488,8 @@ struct DevicePolicy {
     // them (an RX 580); Mesa's Intel driver its own (20000); 0 elsewhere, no limit. RX_VK_FALLBACK_PHI_LIMIT. Site (vk_draw.cpp), step 5
     uint32_t fallback_phi_limit = 0;
     // Intel on Windows: one thread at a time in igvk64's compiler, which faults with two.
-    // Not where the row's Auto is side by side (intel_side_by_side_auto); the Intel shader compiles row and
-    // RX_VK_NO_INTEL_SERIAL open it. Site (vk_internal.h intel_gate_on), step 4
+    // Not where the row's Auto is side by side (intel_side_by_side_auto); the Intel shader compiles row
+    // opens it. Site (vk_internal.h intel_gate_on), step 4
     bool intel_compile_gate = false;
     // Intel's Windows driver: compute pipelines built one at a time on a thread of their own, as igvk64 can freeze the PC
     // with four at once. By the driver, not the vendor: Mesa's driver is not held. RX_VK_COMPUTE_SERIAL. Read (vk_draw.cpp serial_builds_on)
@@ -600,13 +600,23 @@ struct DevicePolicy {
     // Intel on Windows, the Arc B-series from driver 101.9154: the Intel shader compiles row's Auto is side by side (a
     // B580 froze 248-409 s at an area's first visit one at a time). Site (intel_compiles.h, vk_menu.cpp), step 4
     bool intel_side_by_side_auto = false;
-    // AMD: FSR 4's passes tuned as the library makes them (an RX 6700 XT, 8.97 -> 4.04 ms; AMD's outputs bit for bit on
-    // Adrenalin 26.10.1). RX_VK_FSR4_TUNE can only turn it off: it rewrites AMD's shaders for AMD's GPUs. Read (vk_fsr4.cpp
-    // tune::on)
+    // AMD: FSR 4's passes tuned as the library makes them (an RX 6700 XT, 8.97 -> 4.04 ms; Radeon 860M INT8 Lite,
+    // 6.74 -> 4.49 ms at 1680x1048 67% render scale on Adrenalin 26.10.1). RX_VK_FSR4_TUNE can only turn it off: it
+    // rewrites AMD's shaders for AMD's GPUs. Read (vk_fsr4.cpp tune::on)
     bool fsr4_tune = false;
-    // AMD's older Windows shader compiler (RDNA 1 and 2, as nan_bits): FSR 4's folded passes may build with 1 GiB of memory to
-    // spare, not 8. Their compile memory (<60 MB each) was measured on this compiler, on an RX 6700 XT; other compilers keep
-    // 8 GiB until it is measured there. Read (vk_fsr4.cpp build_want)
+    // AMD's older Windows shader compiler (RDNA 1 and 2, as nan_bits): copy Function-scope constant weight arrays into a
+    // tail appended to the library's ScratchBuffer (6.85 -> 4.50 ms on an RX 6700 XT). On AMD's Windows LLPC compiler
+    // (RDNA 3/3.5/4), moving weights into the writable buffer tail regresses +1.4-2.4 ms (measured on Radeon 860M,
+    // Adrenalin 26.10.1 LLPC); direct unrolling folds the constant tables away without a tail buffer instead. Read
+    // (vk_fsr4.cpp)
+    bool fsr4_arrays_to_buffer = false;
+    // AMD's Windows LLPC compiler (RDNA 3/3.5/4): run FSR 4's postpass at 64 lanes (measured on Radeon 860M INT8 Lite,
+    // Adrenalin 26.10.1 LLPC). Off on RDNA 1 and 2's proprietary shader compiler where Wave64 postpass showed no gain on
+    // an RX 6700 XT. Read (vk_fsr4.cpp)
+    bool fsr4_postpass_wave64 = false;
+    // AMD's Windows compilers (RDNA 1/2 proprietary and RDNA 3/3.5/4 LLPC): FSR 4's compact folded passes (<= 60k words,
+    // < 60 MB peak compile RAM measured on RX 6700 XT and Radeon 860M) may build with 256 MiB of commit memory to spare,
+    // not 8 GiB; other compilers keep 8 GiB until measured there. Read (vk_fsr4.cpp build_want)
     bool fsr4_compact_builds = false;
     // The Steam Deck's own APU: its peak clock state while its power level is auto, which the site reads later (+8% to
     // +46% for about 4 W). RX_VK_GPU_CLOCK. Site (gpu_clock.h, vk_gpu_clock.cpp), step 2
@@ -811,9 +821,12 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.mma_stage_b_try = f.radv() && (f.sg32_stages & VK_SHADER_STAGE_COMPUTE_BIT);
     p.global_table_loop = f.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA && f.storage_buffer_array_dynamic_indexing;
     p.occ_copy = f.driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS && f.discrete();
+    const bool amd_prop_compiler = f.amd_win() && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
+    const bool amd_win_llpc = f.amd_win() && f.driver_info && std::strstr(f.driver_info, "LLPC");
     p.fsr4_tune = f.amd();
-    p.fsr4_compact_builds = f.windows && f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && f.driver_info &&
-                            std::strstr(f.driver_info, "proprietary shader compiler");
+    p.fsr4_arrays_to_buffer = amd_prop_compiler;
+    p.fsr4_postpass_wave64 = amd_win_llpc;
+    p.fsr4_compact_builds = amd_prop_compiler || amd_win_llpc;
     p.gpu_clock_peak = f.amd() && f.deck_apu();
     p.readback_late_newest = f.handheld();
     p.acquire_ahead = true;   // (every driver; not under frame generation or FIFO: vk_replay.cpp acquire_ahead_wanted)
@@ -1065,6 +1078,8 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("occ_copy", p.occ_copy, p.set(Sw::occ_copy), "101.9154");
         l.flag("intel_side_by_side_auto", p.intel_side_by_side_auto, false, "101.9154");
         l.flag("fsr4_tune", p.fsr4_tune, p.set(Sw::fsr4_tune));
+        l.flag("fsr4_arrays_to_buffer", p.fsr4_arrays_to_buffer);
+        l.flag("fsr4_postpass_wave64", p.fsr4_postpass_wave64);
         l.flag("fsr4_compact_builds", p.fsr4_compact_builds);
         l.flag("gpu_clock_peak", p.gpu_clock_peak);
         l.flag("readback_late_newest", p.readback_late_newest);

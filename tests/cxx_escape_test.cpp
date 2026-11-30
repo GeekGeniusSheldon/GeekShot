@@ -61,7 +61,8 @@ static void hook_log(const char* line) {
 
 // (the table's functions as the renderer gives them: each does what the case asks)
 static int option_calls = 0;
-static int option(int id) {
+// (guest_imported: an int-returning member the guard wraps, taking its lo as the case's number; #2434 f took option)
+static int option(uint64_t id, uint64_t) {
     option_calls++;
     if (id == 1) throw std::bad_alloc();
     if (id == 2) {
@@ -71,7 +72,7 @@ static int option(int id) {
     if (id == 3) return std::vector<int>{1, 2, 3}.at(7);
     if (id == 4) throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "thread constructor failed");
     if (id == 5) throw std::system_error(std::make_error_code(std::errc::permission_denied), "a lock");
-    return id * 3;
+    return (int)id * 3;
 }
 static void submit(const uint64_t* handles, int n) {
     if (n == 99) throw std::bad_alloc();
@@ -104,26 +105,26 @@ int main(int argc, char** argv) {
     const std::string c = argv[1];
     cxx_escape::g_hooks = {hook_log, hook_oom, hook_fatal};
     MkwVkRenderer t{};
-    t.option = option;
+    t.guest_imported = option;
     t.nvn_submit = submit;
     guard_renderer(t);
     if (c == "pass") {   // (a call that throws nothing: its arguments and result through, nothing said; a null left null)
-        CHECK(t.option != option && t.nvn_submit != submit);
-        CHECK(t.option(7) == 21 && option_calls == 1);
+        CHECK(t.guest_imported != option && t.nvn_submit != submit);
+        CHECK(t.guest_imported(7, 0) == 21 && option_calls == 1);
         const uint64_t h[2] = {1, 2};
         t.nvn_submit(h, 2);
         CHECK(!t.nvn_present && !t.start && !t.nvn_present_trial);
         guard_renderer(t);   // (again: not wrapped twice)
-        CHECK(t.option(8) == 24 && option_calls == 2);
+        CHECK(t.guest_imported(8, 0) == 24 && option_calls == 2);
         CHECK(logs == 0);
         std::printf("PASS\n");
         return 0;
     }
-    if (c == "entry-bad-alloc") t.option(1);
-    if (c == "entry-length") t.option(2);
-    if (c == "entry-range") t.option(3);
-    if (c == "entry-system-memory") t.option(4);
-    if (c == "entry-system-other") t.option(5);
+    if (c == "entry-bad-alloc") t.guest_imported(1, 0);
+    if (c == "entry-length") t.guest_imported(2, 0);
+    if (c == "entry-range") t.guest_imported(3, 0);
+    if (c == "entry-system-memory") t.guest_imported(4, 0);
+    if (c == "entry-system-other") t.guest_imported(5, 0);
     if (c == "entry-submit") {
         const uint64_t h[1] = {1};
         t.nvn_submit(h, 99);

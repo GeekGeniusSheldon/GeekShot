@@ -14,6 +14,8 @@ folder; `longshot-builder` is a thin command over it.
 - [`src/read.rs`](src/read.rs): `ReadStage`, the read stage over `game-files` and `image`;
   [`src/hle.rs`](src/hle.rs): the symbols the image binds to the host; [`src/clashes.rs`](src/clashes.rs): a mod's
   ExeFS patch that would stop a hook site refused, naming it.
+- [`src/modsites.rs`](src/modsites.rs): the mods' own hook sites the build takes (accepted, with `hooks.unsafe`), handed
+  to the lift, and the game folder's `mod_sites.txt`.
 - [`src/folder.rs`](src/folder.rs): the game folder's checks, the files swapped in, `longshot_build.json` for `update`;
   [`src/verify.rs`](src/verify.rs): `longshot-builder verify`, the folder checked against the installed note, and
   repaired.
@@ -22,7 +24,7 @@ folder; `longshot-builder` is a thin command over it.
 - [`src/layout.rs`](src/layout.rs): the per-user cache, a work folder per game folder, the shared stores.
 - [`src/sources.rs`](src/sources.rs): the tree and tools a release carries: the pack's one writer (`write`,
   `tree_entries`, `tool_entries`, by `longshot-packager release sources`) and its reader, unpacked at first use;
-  [`src/tools/`](src/tools/mod.rs): the build tools and the stamps (`longshot-builder stamps`); `tools.lock` read and
+  [`src/tools/`](src/tools/mod.rs): the build tools and the stamps (`longshot-builder dev stamps`); `tools.lock` read and
   checked (`lock.rs`, its one reader), the tools' archives made and unpacked the same every time (`archive.rs`), Longshot's
   store and the release API read with curl (`store.rs`), for `longshot-builder dev tools` and `longshot-packager` (their command line:
   `cli.rs`);
@@ -33,7 +35,8 @@ folder; `longshot-builder` is a thin command over it.
 ## Used by / uses
 
 Used by `longshot-builder` and `longshot-packager` (and `synthetic-game`'s test). Uses `build-assets`, `build-compile`, `build-core`,
-`game-files`, `image`, `lift`, `sites`, serde, serde_json, sha2, ruzstd and sha1_smol.
+`game-files`, `image`, `lift`, `sites`, `modtool`, `mod-store`, `mods-stamp`, `profile-mods`,
+`launcher-profile`, `schema`, serde, serde_json, sha2, ruzstd and sha1_smol.
 
 ## Rules it keeps
 

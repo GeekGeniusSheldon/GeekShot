@@ -8,10 +8,6 @@
 
 namespace mkwvk::upscaler_rows {
 
-/// RX_VK_PSYCHOV35_DLSS as parsed by env_switch (-1 when unset/empty): compatible Native HDR paths run by default.
-/// Explicit zero opts out; the tone mapper, engine support and format guards still decide admission.
-inline bool psychov35_compatibility(int setting) { return setting != 0; }
-
 /// The Upscaler row (opts.dlss, RX_VK_DLSS): the game's own network, NVIDIA DLSS, NVIDIA DLAA, AMD FSR 3.1 (built from AMD's
 /// shader sources: gpu/vk/vk_fsr3.cpp), AMD FSR 4 and its native anti-aliasing (AMD's library, a build with FSR 4:
 /// gpu/vk/vk_fsr4.cpp), and Off: no upscaler at all, the game's network left out too and its input stretched to the output
@@ -33,10 +29,10 @@ inline bool is_dlss(int upscaler) { return upscaler == DLSS || upscaler == DLAA;
 inline bool supports_nr(int upscaler) { return is_dlss(upscaler) || upscaler == FSR3 || upscaler == FSR4 || upscaler == FSR4_AA; }
 inline bool is_fsr4(int upscaler) { return upscaler == FSR4 || upscaler == FSR4_AA; }
 inline bool is_xess(int upscaler) { return upscaler == XESS || upscaler == XESS_AA; }
-/// The engines that take Native PsychoV35's RGBA16F scene unless RX_VK_PSYCHOV35_DLSS=0 (vk_temporal.cpp temporal_scene_format):
+/// The engines that take the RGBA16F scene (vk_temporal.cpp temporal_scene_format):
 /// those the frame chain gives linear light in HDR: DLSS / DLAA, FSR 4 / its native AA, XeSS / its Native AA and FSR 3.1 on the
 /// shared chain. FSR 3.1's legacy own-input route is not a chain mode; the game's network and Off are separate paths.
-inline bool takes_psychov35(int upscaler) { return is_dlss(upscaler) || is_fsr4(upscaler) || is_xess(upscaler) || upscaler == FSR3; }
+inline bool takes_rgba16f_scene(int upscaler) { return is_dlss(upscaler) || is_fsr4(upscaler) || is_xess(upscaler) || upscaler == FSR3; }
 /// The 3D drawn at full size, the upscaler anti-aliasing alone (DLAA, FSR 4's native AA, XeSS's Native AA): the Render
 /// resolution row does not apply
 inline bool full_scale(int upscaler) { return upscaler == DLAA || upscaler == FSR4_AA || upscaler == XESS_AA; }
@@ -150,6 +146,19 @@ inline int step_upscaler(int v, int dir, bool dlss_ok) { return step_upscaler(v,
 /// The engine of an Upscaler value: DLAA is DLSS's, FSR 4's native AA FSR 4's, XeSS's Native AA XeSS's
 inline int engine(int upscaler) {
     return upscaler == DLAA ? DLSS : upscaler == FSR4_AA ? FSR4 : upscaler == XESS_AA ? XESS : upscaler;
+}
+/// The vendor's upscaler an Upscaler value runs, for what names it (the About page's trademark line: the renderer's
+/// HOS_OPT_UPSCALER, vk_api.h's HOS_UPSCALER_*, the same numbers): NVIDIA DLSS (DLAA too), AMD FSR (3.1 and 4), Intel XeSS,
+/// or none (the game's own network, Off, a value out of range)
+enum { FAMILY_NONE = 0, FAMILY_DLSS = 1, FAMILY_FSR = 2, FAMILY_XESS = 3 };
+inline int family(int upscaler) {
+    switch (engine(upscaler)) {
+    case DLSS: return FAMILY_DLSS;
+    case FSR3:
+    case FSR4: return FAMILY_FSR;
+    case XESS: return FAMILY_XESS;
+    default: return FAMILY_NONE;
+    }
 }
 /// An engine's Native (its anti-aliasing at full size), or -1 where it has none (the game's own, FSR 3.1)
 inline int native_of(int engine) { return engine == DLSS ? DLAA : engine == FSR4 ? FSR4_AA : engine == XESS ? XESS_AA : -1; }
@@ -330,10 +339,10 @@ inline float upscale_lod_bias_for(int upscaler, int share, float offset) {
 
 /// The FSR 4 model row (opts.fsr4_model, saved as fsr4_model): 0 Auto (AMD's own pick for this GPU), 1 Lite (the faster
 /// INT8 network, ffxProvider_FSR4Lite_Int8). The row is shown only where FSR 4 runs and the loaded library has a Lite
-/// provider with the hook installed; it has nothing to choose while the Upscaler is not FSR 4, or RX_VK_FSR4_MODEL is set
+/// provider with the hook installed; it has nothing to choose while the Upscaler is not FSR 4
 enum { FSR4_MODEL_AUTO = 0, FSR4_MODEL_LITE = 1, kFsr4Models = 2 };
 inline bool fsr4_model_shown(bool fsr4_ok, bool lite_available) { return fsr4_ok && lite_available; }
-inline bool fsr4_model_fixed(int upscaler, bool env_set) { return !is_fsr4(upscaler) || env_set; }
+inline bool fsr4_model_fixed(int upscaler) { return !is_fsr4(upscaler); }
 
 /// The DLSS model row (opts.dlss_model, saved as dlss_model): which of NVIDIA's networks DLSS and DLAA draw with, by its
 /// preset (NVSDK_NGX_DLSS_Hint_Render_Preset_*). 0 the transformer, preset K (the default here, the one tested), or on a
@@ -393,8 +402,7 @@ inline bool model_fixed(int upscaler, bool env_set) { return !is_dlss(upscaler) 
 /// DLAA), and changeable with DLAA alone: in DLSS's other modes the scene, the bloom and the tone map are drawn smaller than
 /// the output DLSS draws, so its picture cannot go back into the scene (vk_temporal.cpp temporal_pre_bloom)
 inline bool pre_bloom_shown(bool dlss_ok, int upscaler) { return dlss_ok && is_dlss(upscaler); }
-/// (env_set: RX_VK_DLSS_PRE_BLOOM is set, and wins over the row for this run)
-inline bool pre_bloom_fixed(int upscaler, bool env_set) { return upscaler != DLAA || env_set; }
+inline bool pre_bloom_fixed(int upscaler) { return upscaler != DLAA; }
 /// The Window scaling filter does something only when the window's size is not the game's picture's (the Output resolution);
 /// a size not known yet (0) counts as different
 inline bool filter_needed(unsigned picture_w, unsigned picture_h, unsigned window_w, unsigned window_h) {

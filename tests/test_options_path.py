@@ -1,11 +1,15 @@
-"""The player's settings file (host/options_path.c): the profile's settings.ini (LONGSHOT_PROFILE, longshot-builder's play),
+"""The player's settings file (host/options_path.c): the profile's settings/settings.toml (LONGSHOT_PROFILE, longshot-builder's play),
 the one place the game takes them from, so every build the profile plays reads the same one; beside the game without a
 profile. Built as the game builds it (Windows with its own headers, Linux with the POSIX shim) and run from a made-up game
 folder. No game: authored placeholder files only.
 
-- a profile (LONGSHOT_PROFILE): its settings.ini (and the copy below goes there). Nothing names another file: --user
+- a profile (LONGSHOT_PROFILE): its settings.toml (the copy below goes to its settings/settings.ini, which the game
+  reads into it). Nothing names another file: --user
   (whatever the words around it) and the switch that used to (HOS_OPTIONS_FILE) change nothing;
-- no profile (a developer's game folder, a test): beside the game, as before, whatever the working folder;
+- no profile (a developer's game folder, a test): the game folder's settings/settings.toml, a folder of its own (the
+  sandbox grants it, so the file is written beside itself and moved over), whatever the working folder; a settings.toml or
+  settings.ini beside the game, from before the folder, moved in once, and the game folder's longshot_options.ini copied in
+  once as a profile's is (it stays for compile_shaders=);
 - chosen once;
 - the copy: the game folder's file (a build's from before) into the profile when that has none, and the log says where the
   file is. Not a file with only the builder's compile_shaders=, not over a file there, not without a profile; a profile that
@@ -28,7 +32,7 @@ import tempfile
 RUN_ALL_ARGS = ["--cc", "gcc"]
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
-EXE = "longshot.exe" if WINDOWS else "longshot"
+EXE = "longshot-game.exe" if WINDOWS else "longshot-game"
 
 MAIN = r'''
 #include <stdarg.h>
@@ -144,52 +148,77 @@ def main():
             assert same(got, path), "%s: %s, not %s" % (what, got, path)
 
         g = game_folder("a")
-        beside = g / "longshot_options.ini"
+        beside = g / "settings" / "settings.toml"
         want(run(g)[0], beside, "started with nothing")
         want(run(g, "image.bin")[0], beside, "an image named, no profile")
-        want(run(game_folder("b", beside_image=False))[0], tmp / "b" / "game" / "longshot_options.ini", "no image.bin beside")
+        want(run(game_folder("b", beside_image=False))[0], tmp / "b" / "game" / "settings" / "settings.toml", "no image.bin beside")
         want(run(g, "--user", str(tmp / "u"))[0], beside, "--user names no settings file")
         want(run(g, HOS_OPTIONS_FILE=str(tmp / "own.ini"))[0], beside, "HOS_OPTIONS_FILE is gone")
-        # a profile (LONGSHOT_PROFILE, longshot-builder's play): its settings.ini, and nothing else names another
+        # a profile (LONGSHOT_PROFILE, longshot-builder's play): its settings.toml, and nothing else names another
         prof = tmp / "profiles" / "ann"
-        want(run(g, LONGSHOT_PROFILE=str(prof))[0], prof / "settings.ini", "a profile")
-        want(run(g, LONGSHOT_PROFILE=str(prof) + os.sep)[0], prof / "settings.ini", "a profile, a separator at its end")
-        want(run(g, "--romfs", "--user", "--user", str(tmp / "u"), LONGSHOT_PROFILE=str(prof))[0], prof / "settings.ini",
+        want(run(g, LONGSHOT_PROFILE=str(prof))[0], prof / "settings" / "settings.toml", "a profile")
+        want(run(g, LONGSHOT_PROFILE=str(prof) + os.sep)[0], prof / "settings" / "settings.toml", "a profile, a separator at its end")
+        want(run(g, "--romfs", "--user", "--user", str(tmp / "u"), LONGSHOT_PROFILE=str(prof))[0], prof / "settings" / "settings.toml",
              "--user is not over the profile")
-        want(run(g, "image.bin", "--user", "rel", LONGSHOT_PROFILE=str(prof))[0], prof / "settings.ini",
+        want(run(g, "image.bin", "--user", "rel", LONGSHOT_PROFILE=str(prof))[0], prof / "settings" / "settings.toml",
              "a relative --user with an image is not over the profile")
-        want(run(g, LONGSHOT_PROFILE=str(prof), HOS_OPTIONS_FILE=str(tmp / "own.ini"))[0], prof / "settings.ini",
+        want(run(g, LONGSHOT_PROFILE=str(prof), HOS_OPTIONS_FILE=str(tmp / "own.ini"))[0], prof / "settings" / "settings.toml",
              "HOS_OPTIONS_FILE is not over the profile")
         want(run(g, LONGSHOT_PROFILE="")[0], beside, "an empty LONGSHOT_PROFILE: none")
+
+        # the profile's settings/ folder, its own: a settings.ini at the profile's top (from before it) moved in once
+        prof = tmp / "profiles" / "old"
+        prof.mkdir(parents=True)
+        (prof / "settings.ini").write_text("dlss=3\n")
+        want(run(g, LONGSHOT_PROFILE=str(prof))[0], prof / "settings" / "settings.toml", "a profile from before the folder")
+        assert (prof / "settings" / "settings.ini").read_text() == "dlss=3\n" and not (prof / "settings.ini").exists()
+        (prof / "settings.ini").write_text("dlss=1\n")   # (one at the top again: the folder's is kept, never written over)
+        run(g, LONGSHOT_PROFILE=str(prof))
+        assert (prof / "settings" / "settings.ini").read_text() == "dlss=3\n"
 
         # the copy: a build's from before into the profile, once; the log says where the file is
         g = game_folder("d")
         (g / "longshot_options.ini").write_text("dlss=1\nframe_generation=2\ncompile_shaders=1\n")
         prof = tmp / "d" / "profile"
         got, out = run(g, carry=True, LONGSHOT_PROFILE=str(prof))
-        want(got, prof / "settings.ini", "after the copy")
-        assert (prof / "settings.ini").read_text() == "dlss=1\nframe_generation=2\ncompile_shaders=1\n", out
+        want(got, prof / "settings" / "settings.toml", "after the copy")
+        assert (prof / "settings" / "settings.ini").read_text() == "dlss=1\nframe_generation=2\ncompile_shaders=1\n", out
         assert out.count("options: the settings file is ") == 1 and str(prof) in out, out
         assert out.count("were copied to") == 1, out
-        (prof / "settings.ini").write_text("dlss=4\n")   # (the player's since: never written over)
+        (prof / "settings" / "settings.ini").write_text("dlss=4\n")   # (the player's since: never written over)
         got, out = run(g, carry=True, LONGSHOT_PROFILE=str(prof))
-        assert (prof / "settings.ini").read_text() == "dlss=4\n" and "copied" not in out, out
-        got, out = run(g, carry=True)   # (no profile: the game folder's, as before, nothing copied)
-        want(got, g / "longshot_options.ini", "no profile, after a copy")
-        assert "copied" not in out and str(g / "longshot_options.ini") in out, out
+        assert (prof / "settings" / "settings.ini").read_text() == "dlss=4\n" and "copied" not in out, out
+        got, out = run(g, carry=True)   # (no profile: the game folder's settings/, the old file copied in once as a profile's)
+        want(got, g / "settings" / "settings.toml", "no profile, after a copy")
+        assert (g / "settings" / "longshot_options.ini").read_text() == "dlss=1\nframe_generation=2\ncompile_shaders=1\n", out
+        assert (g / "longshot_options.ini").exists(), "the game folder's file is kept (compile_shaders=)"
+        assert out.count("were copied to") == 1 and str(g / "settings" / "settings.toml") in out, out
+        got, out = run(g, carry=True)
+        assert "copied" not in out, "copied once: %s" % out
+
+        # no profile, a game folder from before the settings/ folder: its settings.toml (and a settings.ini) moved in once
+        g = game_folder("m")
+        (g / "settings.toml").write_text("[graphics]\nvsync = 1\n")
+        (g / "settings.ini").write_text("dlss=2\n")
+        want(run(g)[0], g / "settings" / "settings.toml", "a game folder from before the folder")
+        assert (g / "settings" / "settings.toml").read_text() == "[graphics]\nvsync = 1\n" and not (g / "settings.toml").exists()
+        assert (g / "settings" / "settings.ini").read_text() == "dlss=2\n" and not (g / "settings.ini").exists()
+        (g / "settings.toml").write_text("[graphics]\nvsync = 0\n")   # (one beside the game again: the folder's kept)
+        run(g)
+        assert (g / "settings" / "settings.toml").read_text() == "[graphics]\nvsync = 1\n"
 
         g = game_folder("e")
         (g / "longshot_options.ini").write_text("compile_shaders=1\n")   # (the builder's, a new folder: not the player's)
         prof = tmp / "e" / "profile"
         got, out = run(g, carry=True, LONGSHOT_PROFILE=str(prof))
-        assert not (prof / "settings.ini").exists() and "copied" not in out, out
+        assert not (prof / "settings" / "settings.ini").exists() and "copied" not in out, out
 
         g = game_folder("f")
         (g / "longshot_options.ini").write_text("dlss=1\n")
         blocked = tmp / "f" / "blocked"
         blocked.write_text("a file where the profile would be")
         got, out = run(g, carry=True, LONGSHOT_PROFILE=str(blocked))
-        want(got, g / "longshot_options.ini", "a profile that cannot be written")
+        want(got, g / "settings" / "settings.toml", "a profile that cannot be written")
         assert "could not be copied" in out, out
 
         def copy_is_whole_or_not_there():
@@ -201,19 +230,19 @@ def main():
             got, out = run(g, carry=True, LONGSHOT_PROFILE=str(prof))
             steps = int(out.split("steps: ", 1)[1].split()[0])
             assert steps >= 1, "the copy took no step the helper can be killed at (host/hos_atomic_file.h): it copies in place"
-            assert (prof / "settings.ini").read_text() == original, out
+            assert (prof / "settings" / "settings.ini").read_text() == original, out
             outcomes = set()
             for k in range(1, steps + 1):
                 shutil.rmtree(prof)
                 code, _ = run(g, carry=True, kill=k, LONGSHOT_PROFILE=str(prof))
                 assert code == (137 if WINDOWS else -9), "kill step %d: exit %s, not killed" % (k, code)
-                ini = prof / "settings.ini"
+                ini = prof / "settings" / "settings.ini"
                 assert not ini.exists() or ini.read_text() == original, \
                     "kill step %d: the profile's settings file is %d bytes, not none or the whole %d" % (k, ini.stat().st_size, len(original))
                 outcomes.add(ini.exists())
                 got, out = run(g, carry=True, LONGSHOT_PROFILE=str(prof))
                 assert ini.read_text() == original, "after kill step %d the next start left %d bytes" % (k, ini.stat().st_size)
-                assert not (prof / "settings.ini.hosnew").exists(), "after kill step %d the next copy left a stand-in" % k
+                assert not (prof / "settings" / "settings.ini.hosnew").exists(), "after kill step %d the next copy left a stand-in" % k
             assert outcomes == {False, True}, "the kills saw only %s: a kill before the move and one after it were both expected" % outcomes
             return "%d kill steps, each left no file or the whole one" % steps
 
@@ -222,9 +251,9 @@ def main():
             g = game_folder("r")
             user, prof = tmp / "r" / "user-folder", tmp / "r" / "profile"
             user.mkdir(parents=True)
-            prof.mkdir(parents=True)
+            (prof / "settings").mkdir(parents=True)
             own = tmp / "r" / "own.ini"   # (a settings file no run reads: HOS_OPTIONS_FILE named one)
-            files = [(prof / "settings.ini", "dlss=4\n"), (user / "mouse_sens.txt", "2\n"),
+            files = [(prof / "settings" / "settings.toml", "dlss = 4\n"), (user / "mouse_sens.txt", "2\n"),
                      (g / "language.txt", "language=de\n"), (own, "dlss=2\n")]
             for f, text in files:
                 f.write_text(text)
@@ -236,9 +265,10 @@ def main():
                 assert f.read_text() == text, "the start changed %s" % f.name
             assert Path(str(own) + ".hosnew").exists() and own.read_text() == "dlss=2\n", \
                 "a settings file that no run reads was cleaned (HOS_OPTIONS_FILE)"
-            Path(str(g / "longshot_options.ini") + ".hosnew").write_text("half a write")   # (no profile: the game folder's file is the chosen one)
+            (g / "settings").mkdir(exist_ok=True)
+            Path(str(g / "settings" / "settings.toml") + ".hosnew").write_text("half a write")   # (no profile: the game folder's is chosen)
             run(g, recover=True, T_USER=str(user))
-            assert not Path(str(g / "longshot_options.ini") + ".hosnew").exists(), "the stand-in beside the game was left"
+            assert not Path(str(g / "settings" / "settings.toml") + ".hosnew").exists(), "the stand-in in the game folder was left"
             return "the stand-ins of the profile's settings, the game folder's, language.txt and mouse_sens.txt removed"
 
         def failed_copy_says_why():
@@ -254,9 +284,9 @@ def main():
                 got, out = run(g, carry=True, LONGSHOT_PROFILE=str(prof))
             finally:
                 prof.chmod(0o755)
-            want(got, g / "longshot_options.ini", "a profile that refuses a new file")
+            want(got, g / "settings" / "settings.toml", "a profile that refuses a new file")
             assert "could not be copied" in out and "(error 5)" in out, out
-            assert not (prof / "settings.ini").exists() and not (prof / "settings.ini.hosnew").exists(), "a file was left"
+            assert not (prof / "settings" / "settings.ini").exists() and not (prof / "settings" / "settings.ini.hosnew").exists(), "a file was left"
             return "the log says error 5, no file or stand-in left"
 
         failed = []
@@ -269,8 +299,8 @@ def main():
             print("FAIL: " + line)
         if failed:
             raise SystemExit("test_options_path: %d checks failed" % len(failed))
-    print("PASS: the settings in the profile's settings.ini (nothing else names a file: not --user, not HOS_OPTIONS_FILE; "
-          "without a profile beside the game, as before), chosen once; a build's from before copied there once, whole or not at "
+    print("PASS: the settings in the profile's settings.toml (nothing else names a file: not --user, not HOS_OPTIONS_FILE; "
+          "without a profile the game folder's settings/, a settings.toml beside the game moved in once), chosen once; a build's from before copied there once, whole or not at "
           "all at any kill step (not compile_shaders= alone, not over a file), the log saying where it is; a killed write's "
           ".hosnew removed at the start")
 

@@ -1,9 +1,9 @@
 /* (longshot, issue 1113) Input recordings for repeatable test runs and benchmarks: the glue of host/input_movie.h (what a
    recording is, and the format) to the switches, the menu and bridge controls, the file and the log. The places that call
    here are the ones where input reaches the game: host/nn_hid.c (each read of controller No.1, and of the motion sensors),
-   host/mouse_native.c (the native mouse camera, in the player camera's update), game/oot_menu.c (the mouse in the game's
-   menus), host/hos_main.c (Link's update: the marks, the anchors and the Debug tools' actions) and host/rx_backend.c
-   (rx_option: the Debug tools' rows a replay answers).
+   host/mouse_native.c (the native mouse camera, in the player camera's update), game-core's menus.rs (the mouse in the game's
+   menus), host/hos_main.c (Link's update: the marks, the anchors and the Debug tools' actions) and the game side
+   (game_movie_setting: the Debug tools' rows a replay answers).
 
    A recording starts from the switches at the game's start (HOS_INPUT_RECORD, HOS_INPUT_PLAY), or at run time from the
    Insert menu's Debug tab or the control bridge (hos_input_record_start, hos_input_play_start); it ends at its stop, the
@@ -26,7 +26,7 @@
    The Debug tools' actions (teleports, the age, items, Mark and Return, the hour) are recorded where the game takes them,
    and the Debug tools' rows that change what the game does (heart protection, flight, the free camera, Link's speed,
    damage taken) at the start and at each change: a replay takes no live action (the menu's, HOS_INPUT_LIVE's or the
-   bridge's), gives the recorded ones at their frame, and answers rx_option for those rows with the recording's values,
+   bridge's), gives the recorded ones at their frame, and answers the game side's settings for those rows with the recording's values,
    so the player's own menu does not change the replay, nor the replay the player's menu.
    HOS_INPUT_PLAY=<file>: gives the game the recording from the same point (the header's "from"), and nothing of the player's
    devices, the script or the bridge until it ends; then the game's input is the player's again. Each of Link's updates is
@@ -50,7 +50,7 @@
    so it can be committed: views with the yaw and pitch alone, no menu mouse lines (a route uses the controller), and the
    save it starts from in its header (HOS_INPUT_SAVE).
 
-   A replay is exact only where the game is: the 60 cap with the Per frame game speed (HOS_REALTIME_STEP=0), the same clock
+   A replay is exact only where the game is: the 60 cap with the Per frame game speed (system/gameplay:game_speed=0), the same clock
    (HOS_FIXED_TIME), the same save and the same settings. The log says at the start when the step is the wall clock's: a
    cap above 60 or Real time, where the frames are the game clock's sixtieths of a second, several of the game's frames to
    one, and a replay follows the recording by its time (corrected at each update), not frame for frame. A run that records
@@ -68,11 +68,11 @@
 #ifndef _WIN32
 #include <sys/stat.h>   /* (movie_same_file) */
 #endif
+#include "game_settings.h"   /* the game's settings snapshot */
 
 extern volatile LONG64 hos_present_count;          /* (host/nvn_native.c: the game's presents) */
 extern volatile uint32_t hos_frame_seconds_bits;   /* (host/nn_vi.c: 0 while the step is the game's own) */
 extern volatile uint64_t hos_step_probe;           /* (host/nn_vi.c: the game's step object, its +0xd58 the game clock) */
-int rx_option(int id, int otherwise);              /* (host/rx_backend.c: 0, the Game speed row: 1 Real time) */
 const char *hos_version(void);                     /* (host/hos_main.c) */
 extern const char *hos_user_dir;                   /* (host/nn_fs.c: the player's folder) */
 
@@ -138,8 +138,7 @@ typedef struct {
 } MovieState;
 static MovieState S;
 
-/* (a replay's Debug tools rows, as rx_option answers them: written under movie_lock, read without it from any thread) */
-static int movie_opt_on;
+/* (a replay's settings so far, under movie_lock: movie_options_play) */
 static int32_t movie_opt_v[MOVIE_OPTIONS];
 static uint32_t movie_opt_have;
 static char movie_last_path[1024];   /* (the last recording written: the menu's Last recording) */
@@ -240,7 +239,6 @@ static void movie_finish(const char *how) {
         S.over = 1;
         movie_summary(how);
     }
-    __atomic_store_n(&movie_opt_on, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&movie_mode, MOVIE_OFF, __ATOMIC_RELEASE);
     movie_reset();
 }
@@ -399,11 +397,13 @@ int hos_input_movie_active(void) {
     return movie_mode_now() > MOVIE_OFF;
 }
 
-/* (under movie_lock, recording: the Debug tools rows that changed since the last frame, or all of them at the start) */
+/* (under movie_lock, recording: the game's settings it holds (by their old numbers, MOVIE_OPTION_IDS) that changed since
+   the last frame, or all of them at the start; game/game.h game_movie_setting_value) */
 static void movie_options_record(uint32_t fr, int all) {
     static const int ids[MOVIE_OPTIONS] = MOVIE_OPTION_IDS;
     for (int i = 0; i < MOVIE_OPTIONS; i++) {
-        const int v = rx_option(ids[i], 0);
+        int v;
+        if (!game_movie_setting_value(ids[i], &v)) continue;   /* (no such setting: its mod is not in this build) */
         if (!all && (S.opt_rec_have >> i & 1) && S.opt_rec[i] == v) continue;
         S.opt_rec[i] = v, S.opt_rec_have |= 1u << i;
         char line[96];
@@ -411,30 +411,28 @@ static void movie_options_record(uint32_t fr, int all) {
     }
 }
 
-/* (under movie_lock, playing: the recording's Debug tools rows at frame fr, for rx_option) */
+/* (under movie_lock, playing: the recording's settings at frame fr, set as the menu sets them (game/game.h
+   game_movie_setting, made at the game's next frame) wherever the game's differs: the player's menu changes nothing in a
+   replay, as a change is put back at the next frame) */
 static void movie_options_play(uint32_t fr) {
+    static const int ids[MOVIE_OPTIONS] = MOVIE_OPTION_IDS;
     int32_t v[MOVIE_OPTIONS];
     uint32_t have = movie_opt_have;
-    for (int i = 0; i < MOVIE_OPTIONS; i++) v[i] = __atomic_load_n(&movie_opt_v[i], __ATOMIC_RELAXED);
+    for (int i = 0; i < MOVIE_OPTIONS; i++) v[i] = movie_opt_v[i];
     movie_tape_options(&S.tape, fr, v, &have);
-    for (int i = 0; i < MOVIE_OPTIONS; i++) __atomic_store_n(&movie_opt_v[i], v[i], __ATOMIC_RELAXED);
-    __atomic_store_n(&movie_opt_have, have, __ATOMIC_RELEASE);
-}
-
-/* (rx_option, host/rx_backend.c, before it asks the menu: a replay's answer for the Debug tools rows it holds (1, *v)) */
-int hos_input_movie_option(int id, int *v) {
-    if (!__atomic_load_n(&movie_opt_on, __ATOMIC_ACQUIRE)) return 0;
-    const int slot = movie_option_slot(id);
-    if (slot < 0 || !(__atomic_load_n(&movie_opt_have, __ATOMIC_ACQUIRE) >> slot & 1)) return 0;
-    *v = __atomic_load_n(&movie_opt_v[slot], __ATOMIC_RELAXED);
-    return 1;
+    for (int i = 0; i < MOVIE_OPTIONS; i++) {
+        movie_opt_v[i] = v[i];
+        int now;
+        if ((have >> i & 1) && game_movie_setting_value(ids[i], &now) && now != v[i]) game_movie_setting(ids[i], v[i]);
+    }
+    movie_opt_have = have;
 }
 
 /* (the start: the header, and what makes a replay differ from the run said once) */
 static void movie_start(double clock) {
     S.started = 1, S.reads = 0, S.k0 = S.updates, S.cams = S.gyros = 0;
     const double clock_from = clock - S.link_clock;
-    const int realtime = rx_option(0, 1) != 0, timed = __atomic_load_n(&hos_frame_seconds_bits, __ATOMIC_RELAXED) != 0;
+    const int realtime = HOS_SETTING(game_speed, 0, 1) != 0, timed = __atomic_load_n(&hos_frame_seconds_bits, __ATOMIC_RELAXED) != 0;
     /* (frames are the game clock's sixtieths of a second, whatever the step: at the 60 cap's Per frame step one a frame; at
        a cap above 60 or Real time several of the game's frames share one, so a route recorded at 60 plays at its own speed
        in a run measured uncapped (dev.py ab --route), Link and the camera put back at each update. No clock: each change
@@ -442,7 +440,7 @@ static void movie_start(double clock) {
     S.clock0 = clock, S.by_clock = clock >= 0;
     if (realtime || timed)
         hos_log("input: the game's step follows the wall clock here (%s): a %s follows the recording by the game clock's time, "
-                "not frame for frame; the 60 cap and HOS_REALTIME_STEP=0 make it the game's own", timed ? "a cap above 60" :
+                "not frame for frame; the 60 cap and the Per frame game speed make it the game's own", timed ? "a cap above 60" :
                 "Game speed Real time", movie_mode == MOVIE_RECORD ? "replay of this recording" : "replay");
     const long long present = (long long)__atomic_load_n(&hos_present_count, __ATOMIC_RELAXED);
     if (!game_current_map(S.map, sizeof S.map)) S.map[0] = 0;
@@ -465,10 +463,7 @@ static void movie_start(double clock) {
                                clock, map, age, S.route ? "route" : "full", saved);
         movie_write(line, n > 0 && (size_t)n < sizeof line ? n : 0);
     }
-    if (movie_mode == MOVIE_PLAY) {   /* (first: a replay that is recorded too writes the recording's rows, as rx_option answers) */
-        movie_options_play(0);
-        __atomic_store_n(&movie_opt_on, 1, __ATOMIC_RELEASE);
-    }
+    if (movie_mode == MOVIE_PLAY) movie_options_play(0);   /* (first: the recording's settings asked for at once) */
     if (S.file) movie_options_record(0, 1);
     hos_log("input: %s from frame 0 at present %lld, game clock %.1f (%.1f after Link's first update), after %u camera updates and "
             "%u of Link's", movie_mode == MOVIE_RECORD ? "recording" : "playback", present, clock, clock_from, S.cams_before,
@@ -543,7 +538,7 @@ int hos_input_movie_begin(MoviePad *given) {
             S.frame_first = S.reads;
             if (!S.over) {
                 if (movie_mode == MOVIE_PLAY) movie_options_play(S.frame);
-                if (S.rec) movie_options_record(S.frame, 0);   /* (a replay's: the recording's rows, rx_option answering) */
+                if (S.rec) movie_options_record(S.frame, 0);   /* (a replay's: the recording's settings, as the game took them) */
             }
         }
     }
@@ -625,7 +620,7 @@ int hos_input_movie_gyro(MovieMotion *h, int max, int live) {
     return live;
 }
 
-/* ---- the native mouse camera (mouse_native.c hos_mouse_camera) ---- */
+/* ---- the native mouse camera (game/crates/game-core's camera::mouse) ---- */
 
 /* At each of the camera's updates, before it decides, with its state block then (block: MOVIE_VIEW_WORDS words from
    +0x178) and its inputs (MOVIE_VIEW_IN_WORDS words, NULL when their object is not there): the view, recorded, or held to
@@ -714,7 +709,7 @@ void hos_input_movie_cam_end(const MovieCam *c) {
     ReleaseSRWLockExclusive(&movie_lock);
 }
 
-/* ---- the menu mouse (oot_menu.c) ---- */
+/* ---- the menu mouse (game-core's menus.rs) ---- */
 
 /* recording: a focus change (kind 1, the button) or an Items page choice (kind 2, the key) the mouse made on this screen */
 void hos_input_movie_menu(int kind, uint64_t screen, uint64_t button, const char *key) {
@@ -1104,12 +1099,18 @@ void hos_input_play_stop(void) {
     ReleaseSRWLockExclusive(&movie_lock);
 }
 
-/* The host's clock for its own decisions by time (game/oot_ocb_hold.c, game/oot_tex_compact.c): wall_ns with nothing
+/* The host's clock for its own decisions by time (game-core's fixes/ocb_hold.rs and fixes/tex_compact.rs): wall_ns with nothing
    recorded or played; while a recording is recorded or played (or one is wanted from the start), the game clock's time, so
    the decision falls on the same game frame in a replay as in the recording. t is the caller's, under its lock */
 int64_t hos_input_movie_time(HosMovieTime *t, int64_t wall_ns) {
     const double c = movie_mode_now() > MOVIE_OFF ? movie_clock() : -1.0;
     return c >= 0 ? movie_time_step(t, 1, (int64_t)(c * (1e9 / 60.0))) : movie_time_step(t, 0, wall_ns);
+}
+
+/* (the game side's movie::clock, which keeps its own HosMovieTime) the game clock in 60ths while a recording is recorded or
+   played, else -1 */
+double hos_input_movie_clock(void) {
+    return movie_mode_now() > MOVIE_OFF ? movie_clock() : -1.0;
 }
 
 /* what is recorded or played now, for the menu's rows and the bridge's status */

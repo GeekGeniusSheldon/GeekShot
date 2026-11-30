@@ -1,7 +1,7 @@
 # The control bridge
 
 The control bridge is a local socket inside the game process. Tools, tests and coding agents use it to drive a running
-game and read its state: presses timed in frames, screenshots, the Insert menu's settings, the OoT debug teleport, save
+game and read its state: presses timed in frames, screenshots, the Insert menu's settings, the game's debug teleport, save
 listings, game snapshots and, with a second opt-in, guest memory. Every reply carries the frame it was made at (except
 the `busy` sent to a client over the limit).
 
@@ -9,14 +9,14 @@ the `busy` sent to a client over the limit).
 
 | Tool | What it is |
 |---|---|
-| [`host/control.c`](../../../host/control.c) | The bridge, in the game. Its hooks live in `host/nn_hid.c` (controller read), `gpu/vk/vk_replay.cpp` (shots), `gpu/vk/vk_menu.cpp` (settings), `host/hos_main.c` (start), `game/oot_tools.c` (map, teleport, age), `game/oot_state_tap.c` (game snapshots and flags), `host/hos_mem.c` (guest memory bounds), `host/nn_fs.c` (save folder), `host/hos_relaunch.c` (relaunch) and `host/rx_backend.c` (renderer) |
+| [`host/control.c`](../../../host/control.c) | The bridge, in the game. Its hooks live in `host/nn_hid.c` (controller read), `gpu/vk/vk_replay.cpp` (shots), `gpu/vk/vk_menu.cpp` (settings), `host/hos_main.c` (start), `game/crates/longshot-game/src/control.rs` (map, teleport, age), `game/crates/game-core/src/state_tap.rs` (game snapshots and flags), `host/hos_mem.c` (guest memory bounds), `host/nn_fs.c` (save folder), `host/hos_relaunch.c` (relaunch), `host/posix/display_sdl.c` (key, pointer) and `host/rx_backend.c` (renderer) |
 | [`scripts/longshot_ctl.py`](../../../scripts/longshot_ctl.py) | The command line: starts a game with the bridge on, sends commands, manages run folders |
 | [`scripts/longshot_bridge.py`](../../../scripts/longshot_bridge.py) | The client library the command line, the tours and the tests import: the connection, run folders and their supervisor. Standard library only |
 | [`scripts/memtour.py`](../../../scripts/memtour.py) | A memory tour built on the client (Linux): loads a save, teleports through areas and samples RAM, swap and the renderer's `vk: budget:` line |
 | [`scripts/pipeline_tour.py`](../../../scripts/pipeline_tour.py) | The pipeline tour, another client (its parts in `scripts/tours/`); see [pipeline states](pipeline-states.md#the-pipeline-tour) |
 | `tests/test_control.py`, `tests/control_test.c` | The bridge built with a fake game, driven over the real socket or pipe |
 | `tests/test_longshot_ctl.py` | The command line and the client library against a fake bridge, including run folders, readiness and stopping |
-| `tests/test_oot_state_tap.py` | Snapshots, flag watches and changes against fake guest memory |
+| `game/crates/game-core/src/state_tap.rs` (its tests) | Snapshots, flag watches and changes against fake guest memory |
 | `tests/test_control_pipe_security.py` | The Windows pipe's DACL in the source, and a Windows compile of the bridge when a compiler is present |
 
 ## Turning it on
@@ -28,8 +28,18 @@ the `busy` sent to a client over the limit).
 | `HOS_CONTROL_PEER_SID` | Windows only: one more user account allowed into the pipe. Environment only, never from `longshot_env.txt` |
 
 ```sh
-HOS_CONTROL=$XDG_RUNTIME_DIR/longshot/control.sock ./longshot
+HOS_CONTROL=$XDG_RUNTIME_DIR/longshot/control.sock ./Longshot
 ```
+
+Under `longshot-builder` (every player's start, and `longshot-builder game`), the **builder** listens at `HOS_CONTROL`
+(`build_core::control`) and hands each client's connection to the game over the game's channel (Linux the socket
+beside a `control_client` event, Windows the pipe instance's handle duplicated into the game); the game is told
+`LONGSHOT_CONTROL_BY_BUILDER=1` at every start through the builder and never listens itself, so a confined game needs
+no socket or pipe of its own. The builder takes `HOS_CONTROL` as the game would (its environment, else its file of
+switches: `HOS_ENV_FILE`'s or `longshot_env.txt`, `build_core::control::path_for`), and its stderr says `control: the
+builder listens at <path> for the game`. The builder then sets `HOS_CONTROL` in the game's environment; the game takes it from no
+`longshot_env.txt` itself, and the sandbox gives the game no right at the socket's folder. `longshot-builder game` (the tools' start) does the same. A game started
+without a builder listens itself, as below.
 
 The log says `control: listening on <path> (...)` once it serves, or `control: off (...)` and why it could not. The
 easiest way to get a correctly set-up socket is `longshot_ctl.py launch` ([below](#the-client)).
@@ -41,9 +51,11 @@ See [switches](switches.md) for how switches are set.
 - **Local and this user only.** A Unix socket on Linux, a named pipe on Windows, never TCP. The socket is mode 0600 and
   clients of another user are refused (`SO_PEERCRED`). The pipe refuses remote clients (`PIPE_REJECT_REMOTE_CLIENTS`),
   claims its name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`), and has a protected DACL for the current user, plus:
-  - the game's AppContainer SID, when the game runs in one (each new pipe instance is checked with the game's token);
+  - the game's AppContainer SID, when the game itself listens in one (each new pipe instance is checked with the game's
+    token); the builder's pipe needs none, its owner being you;
   - `HOS_CONTROL_PEER_SID`'s account, read and write. It must be a real user's SID (`S-1-5-21-…` with a RID of 1000 or
-    more, resolvable on this PC, not a group or well-known SID). A refused value is logged
+    more, resolvable on this PC, not a group or well-known SID; the builder's pipe checks the form and the RID, not
+    the account's lookup). A refused value is logged
     (`control: HOS_CONTROL_PEER_SID refused: ...`) and the pipe stays yours alone. Write access lets that account
     create pipe instances too, so set it only to an account at least as trusted as the game's.
 - **A private folder.** On Linux the socket's folder must be owned by you and not group- or world-writable (so not a
@@ -148,7 +160,7 @@ listed.
 | `stick` | `stick` (`L` default or `R`), `x` and `y` (-1 to 1; at least one required), optional `buttons`, then as `press` | `start`, `end` |
 | `sequence` | `steps` (list of press/stick objects, each with its own `at`, also `lx ly rx ry`) or `script`; `units` (`frames` or `hos`); `exclusive`, `wait`, `timeout` | `start` (first step), `end` (last step) |
 | `release` | `all` (default `false`) | `released`, `all` |
-| `shot` | `path`, `after` (frame), `timeout` (30) | `present`, `path`, `width`, `height` |
+| `shot` | `path` or `stage`, `after` (frame), `timeout` (30) | `present`, `path`, `width`, `height` |
 | `wait` | `event` (alias `for`), its argument, `timeout` (60) | `state`, `waited`; `map` for `event: map` |
 | `option_get` | `name` (optional) | `option`, or `options` (all rows) |
 | `option_set` | `name`, `value` (number or boolean) | `was`, `option` |
@@ -159,11 +171,20 @@ listed.
 | `saves` | none | `path`, `account`, `option`, `slots` |
 | `quit` | none | `quitting` |
 | `relaunch` | none | `relaunching` |
+| `key` | `scancode`, or `scancodes` (a list of up to 16, in order): SDL's scancodes (USB HID usages: 4 is A, 40 Enter, 41 Esc, 73 Insert, 79 to 82 the arrows) | `keys`; `unavailable` on Windows and without a window. See [key](#key) |
+| `menu_key` | `key`: an Insert menu key's name (`down`, `confirm`, `back`, `insert`, `tab_next`, ...) | `key`; works headless. See [menu_key](#menu_key) |
+| `pointer` | `action` (`move`, the default; `down`; `up`; `leave`), `x` and `y` (the window's pixels, as the swapchain's; not for `leave`), `button` (`left`, the default; `right`; `middle`) | `x`, `y`; `unavailable` on Windows and without a window. See [pointer](#pointer) |
 | `record` | `action` (`start` default, or `stop`); `path` (default: the player's `recordings/` folder), `route` (`false`: a [route](input.md#routes) holds no guest words) | `path`; with `stop`, `written` (`false`: it had not started yet, or the file could not be written) |
 | `play` | `action` (`start` default, or `stop`); `path` (default: the last recording made), `sync` (1: updates between corrections, 0 none), `sync_max` (1 m) | none; errors `busy`, `not_found`, `wrong_map` (it starts on a map no teleport goes to). Link is taken to the recording's age and map first, so a start can take a load: wait on `status`'s `recorder` |
+| `mods`, `mod_*` | see [mods](#mods) | see [mods](#mods) |
 | `mem_read` | `addr`, `size`, `format` (`hex` or `base64`), `timeout` (10) | `format`, `addr`, `size`, `data` |
 | `mem_read_many` | `ranges` (list of `{addr, size}`), `format`, `timeout` (10) | `format`, `ranges` (each `addr`, `size`, `data`); a single range replies like `mem_read` |
 | `mem_write` | `addr`, `hex` or `base64`, `timeout` (10) | `wrote`, `addr` |
+
+A shot to a `path`: the client library (`longshot_bridge.py`) asks the game to write it into the control socket's own
+folder, the one folder a confined game may write besides its own ([sandbox](sandbox.md)), under a name of the client's,
+then moves it to the path, reading it through no link; its reply's `path` is the asked one, `game_path` where the game
+wrote it. A client of its own that asks the game for a path elsewhere gets a shot the sandbox refuses.
 
 `symbols` and any other `mem_*` name reply `unavailable`.
 
@@ -174,7 +195,8 @@ listed.
    "replayed":5320,"window":{"width":1280,"height":720},
    "game_picture":{"texture_width":2560,"texture_height":1440,"width":1920,"height":1080},"uptime":95.2,"clients":1,
    "input":{"queued":0,"exclusive":false},"map":"KokiriForest_Child",
-   "game":{"event":false,"loading":false,"age":"child",...},"version":"...","renderer":"Vulkan: ..."}
+   "game":{"event":false,"loading":false,"age":"child",...},
+   "overlays":{"menu_open":true,"hosted":"system/menu","focus":"Volume","ui_focus":true},"version":"...","renderer":"Vulkan: ..."}
 ```
 
 | Field | Meaning |
@@ -185,6 +207,7 @@ listed.
 | `stalled` | No frame for a second |
 | `map` | The last map known (`Sequence_CurrentBanc`), read every 250 ms in Link's update; kept through loads; `null` until Link is first seen |
 | `game` | The game's snapshot from Link's update (below), or `null` |
+| `overlays` | What is up over the game, as of the renderer's last present (`null` without the Vulkan renderer): `menu_open` (the Insert menu), `hosted` (the mod whose page the mods' UI hosts and shows: `system/menu` in the Insert menu, a mod's id while its debug page is open in play; `null` none, as while the menu still says it is starting), `focus` (the focused control's name: its label, else a Tabs' shown title, such as the menu's tab bar's, else its `focusKey`; it changes as a tab or a page is switched to; `null` none) and `ui_focus` (a UI window, such as the mod inspector, or the hosted page has the focus and the game gets no input). The menu's tab is the menu mod's own, so it shows here only through `focus`. Shots never show these: use this to tell what a key did |
 | `recorder` | The [input recording](input.md#input-recordings) now: `mode` (`off`, `recording`, `playing`), `started`, `waiting` (a replay waiting for a load), `frame` and `end`, `link_apart` of `link_checked` updates, `syncs` and the `largest` correction in metres, `diverged`, `anchors` met of `anchors_wanted`, and `path` (with `off`, the last recording made) |
 
 `game_picture` records the last native game's present texture dimensions and its crop dimensions. With no crop, both
@@ -243,6 +266,10 @@ written under another name and renamed, so the reply's path is complete.
 
 - No `path`: `shots/shot_<n>_f<frame>.png` in the socket's folder (made 0700).
 - A relative `path` is taken from the socket's folder; on Windows from `%TEMP%\longshot-control-<pipe name>\`.
+- `stage` (`shot-<32 lowercase hex>.png`, instead of `path`): the game writes the shot under that name in its user
+  folder's `temp/` and answers with its whole path. `longshot_bridge.py` stages every shot this way on Linux (a confined
+  game writes nothing beside the socket), refuses an answer that is not that name in a `temp/` folder, and moves the
+  file to the path asked, or `shots/` beside the socket.
 
 ### option_get and option_set
 
@@ -267,8 +294,14 @@ Render resolution, output resolution) are stepped until they reach `value`; if n
 reply is `failed`. A `fixed` row also replies `failed`. For Render resolution, `value` is the saved scale choice and
 `text` the active upscaler's supported size.
 
-For a Grass distance farm run, leave `RX_VK_GRASS_DISTANCE` unset so it does not override the row. With `CTL` and
-`HOS_CONTROL` set as in the client example below, use `$CTL option set grass_distance 1` for 2x or
+A mod's setting the menu has no row of (a script system mod's, such as the CRT filter's `crt_filter`, declared when
+the mod starts) is found among the game side's settings, every mod's as its settings service lists them: a toggle, a
+slider or a choice, listed once after the menu's rows. `option_set` sets it as the player does, made at the game's next
+frame (`value` cut to its range; `option` holds the value asked for) and kept where the setting keeps it (its line of
+`longshot_options.ini` for `"store": "options"`).
+
+For a Grass distance farm run (the grass system mod's setting), leave `LONGSHOT_SET` without `system/grass:grass_distance`
+so it does not hold the row. With `CTL` and `HOS_CONTROL` set as in the client example below, use `$CTL option set grass_distance 1` for 2x or
 `$CTL option set grass_distance 0` for Game's, then `$CTL option get grass_distance` and check both `value` and `text`.
 Values 2 and 3 select 3x and 4x. The row is saved, so restore the previous value after the run.
 
@@ -281,11 +314,11 @@ Streams events on this connection until `unsubscribe`, another `subscribe` (whic
 
 | Argument | Meaning |
 |---|---|
-| `events` | Any of `present`, `state`, `log`, `map`, `oot`. Default `["present", "state"]` |
-| `every` | Frames between `present` events and between `oot` samples (default 60, 1 to 216000) |
+| `events` | Any of `present`, `state`, `log`, `map`, `game`. Default `["present", "state"]` |
+| `every` | Frames between `present` events and between `game` samples (default 60, 1 to 216000) |
 | `log` | Only log lines containing this text (turns `log` on) |
-| `flags` | With `oot`: up to 64 flag names (1 to 47 of letters, digits, `_`, `.`) or `0x` plus eight hex digits |
-| `changes` | With `oot`: `true` adds changed Bool/Int/Enum/UInt flags by hash |
+| `flags` | With `game`: up to 64 flag names (1 to 47 of letters, digits, `_`, `.`) or `0x` plus eight hex digits |
+| `changes` | With `game`: `true` adds changed Bool/Int/Enum/UInt flags by hash |
 
 Events carry `sub`, the subscribe request's `id`:
 
@@ -295,10 +328,10 @@ Events carry `sub`, the subscribe request's `id`:
 < {"event":"log","sub":10,"frame":5721,"line":"..."}
 < {"event":"log_dropped","sub":10,"lines":40}
 < {"event":"map","sub":10,"frame":5900,"map":"HyruleField_Child","from":"KokiriForest_Child"}
-< {"event":"oot","sub":11,"frame":6002,"game":{...,"flags":{"PlayerStatus.Life":12},"changed":{}}}
+< {"event":"game","sub":11,"frame":6002,"game":{...,"flags":{"PlayerStatus.Life":12},"changed":{}}}
 ```
 
-About `oot` events:
+About `game` events:
 
 - The first sample comes at the next Link update, then no sooner than `every` presents after the last. `game.frame` dates
   the sample; the envelope's `frame` is the bridge's current present. Nothing is sent while Link is not updated.
@@ -306,7 +339,7 @@ About `oot` events:
   `"#"` plus eight hex digits (MurmurHash3 of its name).
 - `changes`: the first sample reports `{}`. The four tables are scanned 4096 slots per present against one shared
   baseline, so a full pass takes `ceil(slots / 4096)` presents, and a value that changes and changes back between scans
-  is missed. The log line `control: oot changes scan: ...` gives the real table sizes and presents per pass. Each
+  is missed. The log line `control: game changes scan: ...` gives the real table sizes and presents per pass. Each
   subscriber holds up to 32 pending changes; a nonzero `more` counts the ones dropped, and means re-read the flags you
   care about. Tables over 2^22 slots are rejected.
 
@@ -354,6 +387,68 @@ mounted in place. Other programs reading the save folder can observe intermediat
   Insert menu's Restart now does. Linux: same process (`execve`). Windows: a new process that waits for the old one.
   The new game serves the same `HOS_CONTROL`. If restarting fails, the game stays exited.
 
+### mods
+
+The mods' commands are the game's (`game_control_mods`, `game/crates/longshot-game/src/control_mods.rs`); the bridge
+passes the request on from its own thread and replies with the game's answer's fields, or with a refusal
+(`{"code", "why"}`) as its error of that code. `Longshot.exe mod status`, `log`, `reload`, `restart`, `eval` and
+`test --live` use them.
+
+| `cmd` | Arguments | Reply fields |
+|---|---|---|
+| `mods` | none | `dev`, `mods` (`[{id, name, version, state, why, system, canReload, canRestart, faults, lastFault}]`, made every 15 frames; `busy` before the first), `prompt` (a mod's question waiting for the player, or `null`) |
+| `mod_logs` | `mod`, `lines` (200) | `mod`, `lines` (`[{level, text}]`, the last ones) |
+| `mod_reload` | `mod` | none: queued, made at the next frame's end; `refused` for no such folder script mod |
+| `mod_restart`, `mod_test` (`filter`), `mod_eval` (`code`) | `mod` | `ticket`: a job, done over the frames |
+| `mod_job` | `ticket` | `state` (`waiting`, or `done` with the job's reply: `mod_test`'s `results`, `mod_eval`'s `value`, `error`, `lines`, `linesCut`, `ms`) |
+| `mod_drop` | `ticket` | none: the job let go |
+
+`mod_eval` runs only with dev mode (`--mod-dev`), `HOS_CONTROL_EVAL=1` in the game's environment, a folder mod of the
+mods folder, no system mod, and nothing of the unsafe tier granted; `mod_test` only in dev mode. Each refusal names the
+gate. Nothing here answers a mod's question, grants a permission or accepts code: those are the player's, in the game.
+
+### menu_key
+
+For tests: one press of an Insert menu key, now, headless or not, focused or not: `{"cmd":"menu_key","key":"down"}`.
+It goes straight to the renderer's key presses as a bridge press (`host/rx_backend.c` `hos_vk_note_bridge_key_press`,
+read by `MkwVkHost.take_key_press`), as `RX_VK_MENU_SCRIPT` drives the menu, but when the test asks rather than at a
+time from the first present. Keys (`host/control_menu_key.h`): `insert`, `f1`, `up`, `down`, `left`, `right`,
+`confirm` (`enter`), `back` (`esc`), `tab_prev`, `tab_next` (Q and E), `tab`, `page_up`, `page_down`, `home`, `end`,
+`delete`, `backspace`, `f10`, and the menu script's `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR`. The menu takes each key
+once a frame: wait a frame or two between two presses of one key. Only the menu's keys: the game and the mods never see
+them (use `key` or `press` for those).
+
+### key
+
+For tests: each key pressed then let go in the game's window, put on SDL's event queue as the keyboard's own
+(`host/posix/display_sdl.c` `hos_display_push_key`), so it goes where a real key goes: the Insert menu's key presses
+(`MkwVkHost.take_key_press`), a binding's capture, the menu's text fields. A list goes on the queue at once, so its keys
+can land in one frame. Each key is also held for 150 ms in the keyboard's state that `GetAsyncKeyState` reads, focused
+or not, so what polls held keys sees it too: a mod's action key (`longshot/input`, the mod inspector's F8), the bound
+controls. While it is held the game's window counts as in front for `hos_input_taken` (`host/game_host.c`), so
+`hos_key_down` reads it even when the window has no focus (an unfocused or headless test run). Linux only, with a window (not `HOS_HEADLESS`), and the menu reads keys only while the
+window has the focus: a test runs the game on a display of its own (for example inside `gamescope --backend headless`),
+never on the desktop.
+
+### pointer
+
+For tests: the free mouse (the one the Insert menu and the mods' UI read, `MkwVkHost.pointer`) put where the test says,
+in the window's pixels (the window image's, the swapchain's; at a desktop scale of 125 % a 1920 x 1080 picture still
+takes 0 to 1919), as the window's own samples are (`host/posix/display_sdl.c` `hos_display_pointer`). `down` presses
+`button` at the point and `up` lets it go; a click is a `down`, a `wait` of a frame or two, then an `up`, as the UI
+acts on the press and the let-go each in its own present. While the bridge has the pointer, the real mouse's point and
+buttons are ignored (the window's size still counts); `leave` gives it back. Not while the game has the mouse captured
+(the menu closed in play). Linux only, with a window (not `HOS_HEADLESS`), focused or not; as for `key`, run the game on
+a display of its own.
+
+```json
+{"cmd":"pointer","x":1500,"y":300}
+{"cmd":"pointer","action":"down","x":1500,"y":300}
+{"cmd":"wait","event":"present","frames":2}
+{"cmd":"pointer","action":"up","x":1500,"y":300}
+{"cmd":"pointer","action":"leave"}
+```
+
 ### Guest memory
 
 | `HOS_CONTROL_MEM` | Commands allowed |
@@ -388,7 +483,7 @@ bad usage, 3 a timeout. `python -I scripts/longshot_ctl.py --help` lists everyth
 
 ```sh
 CTL="python -I scripts/longshot_ctl.py"
-export HOS_CONTROL=$($CTL launch ~/Games/Longshot --data /tmp/oot-data --headless)
+export HOS_CONTROL=$($CTL launch ~/Games/Longshot --data /tmp/game-data --headless)
 $CTL wait frame --frame 1 --timeout 900        # a first start prepares shaders before the first frame
 until [ "$($CTL --json status | jq -r .state)" = play ]; do
     $CTL press A --frames 8; $CTL wait present --frames 60
@@ -400,7 +495,7 @@ $CTL shot out.png
 $CTL option set text_speed 3
 $CTL teleport 1 --arrive 30                     # no argument lists the destinations
 $CTL age adult --arrive 30
-$CTL watch --events oot --every 6 --flags PlayerStatus.Life,0x31ab5580 --changes
+$CTL watch --events game --every 6 --flags PlayerStatus.Life,0x31ab5580 --changes
 $CTL raw '{"cmd": "wait", "event": "frame", "frame": 9000}'
 $CTL mem read 0x1000000000 16 --format u32      # needs HOS_CONTROL_MEM=ro or rw
 $CTL relaunch --timeout 120
@@ -426,8 +521,11 @@ $CTL quit
 ### Launching
 
 `launch GAME_DIR` starts the game with the bridge on, waits for it, and prints the socket path. It runs
-`bin/longshot` (`bin/longshot.exe` on Windows), and refuses a folder whose `bin/` lacks the game rather than run the
-top-level launcher; a folder with no `bin/` at all (a source build) runs its top-level `longshot`. Each launch also creates a run folder (see [Runs](#runs)).
+the game folder's own `longshot-game` (`longshot-game.exe` on Windows), where the builder puts it
+(`longshot_bridge.GAME_EXE`), started through a builder's `longshot-builder game` (the game refuses any other start):
+`LONGSHOT_BUILD`'s, else the one a runtime's `dev_packs.json` names, else one beside the game folder or up to two folders
+above it (`longshot-builder`, `Longshot`, an older `Longshot.x86_64`), else `longshot-builder` on `PATH`
+(`longshot_bridge.builder_for`). A `--exe` of another name (a test's stand-in) starts as it is. Each launch also creates a run folder (see [Runs](#runs)).
 
 | Option | Effect |
 |---|---|
@@ -435,7 +533,7 @@ top-level launcher; a folder with no `bin/` at all (a source build) runs its top
 | `--image FILE`, `--romfs DIR`, `--user DIR` | Passed to the game as its own arguments (`--user`: its recordings and the mouse's sensitivity, never its saves or settings, which are its profile's) |
 | `--cwd DIR` | Working and cache folder; needs `--image` |
 | `--data DIR` | `XDG_DATA_HOME` for the run, so it has its own user folder (Linux) |
-| `--options FILE` | The run's settings (`longshot_options.ini`'s lines), copied as its profile's `settings.ini` |
+| `--options FILE` | The run's settings (`longshot_options.ini`'s lines), copied as its profile's `settings/settings.ini` |
 | `--headless` | `HOS_HEADLESS=1` |
 | `--env NAME=VALUE` | Any extra switch (repeatable) |
 | `--save FOLDER [--slot NN]` | Copies a save folder (or one slot, `03` or `slot_03`) into the run's profile before start. The source is only read; a destination that already has saves is refused |
@@ -447,10 +545,14 @@ top-level launcher; a folder with no `bin/` at all (a source build) runs its top
 | `--wrapper JSON` | An argv prefix around the lifetime supervisor (for admission, such as a job queue). It must run the rest of the argv unchanged and wait for it |
 
 Every run plays a [profile](profiles.md), the one place the game takes its settings, saves and start slot from: the
-run folder's own `profile/` (`longshot_bridge.make_profile`: a `profile.json`, `settings.ini` from `--options`, and
+run folder's own `profile/` (`longshot_bridge.make_profile`: a `profile.json`, `settings/settings.ini` from `--options`, and
 `saves/` with the save copied in), given to the game as `LONGSHOT_PROFILE`. A `--env LONGSHOT_PROFILE=<folder>` (a
 whole path) plays that one instead; a save copied into it needs its saves empty, and `--options` never writes over its
-`settings.ini`. The run's manifest names it (`game_profile`).
+`settings/settings.ini`. The run's manifest names it (`game_profile`).
+
+Every run a tool starts (`launch`, `longshot_bridge.start_session`, `tours/drive.py`'s `start_game`) has the
+Discord status system mod off, `HOS_SYSTEM_MODS_OFF=discord` (`TEST_RUN_ENV`), so no test run sets a live status on the
+PC's Discord; `--env HOS_SYSTEM_MODS_OFF=` turns it back on for that run. A player's game is not changed.
 
 On Linux the socket lives in a short private folder (`hctl-*` under `$XDG_RUNTIME_DIR`, else the temporary folder, or
 `/tmp` when that path is over 48 bytes); on Windows the pipe is named

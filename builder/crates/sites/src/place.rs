@@ -4,9 +4,9 @@
 
 use crate::ResolveError;
 use crate::code::{InsnKind, Lift};
-use crate::host::HostList;
 use crate::resolve::Found;
 use crate::table::{Arg, Form, Rule, Site};
+use site_table::host::HostList;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where a site's hook goes, by form. `pc` is the site's instruction.
@@ -19,6 +19,9 @@ pub enum Point {
     },
     /// After the function returns, by any way out.
     Return,
+    /// Around the whole function: it runs under a wrapper that calls the host's function ([`Hook::Wrapper`]), which
+    /// calls the body itself.
+    Wrap,
     /// After the plain instruction.
     After {
         /// The instruction.
@@ -60,7 +63,7 @@ impl Point {
     /// The site's instruction, for the forms inside the function.
     pub fn pc(&self) -> Option<u64> {
         match *self {
-            Point::Entry { .. } | Point::Return => None,
+            Point::Entry { .. } | Point::Return | Point::Wrap => None,
             Point::After { pc }
             | Point::Before { pc }
             | Point::Replace { pc, .. }
@@ -84,6 +87,11 @@ pub enum Hook {
         value: String,
         /// The C variable that holds it.
         symbol: String,
+    },
+    /// A wrap site's: the wrapper calls the host function `host(Ctx *, A64Fn body)` (no flag, no slot).
+    Wrapper {
+        /// The host function.
+        host: String,
     },
 }
 
@@ -163,7 +171,7 @@ fn needs(form: Form) -> Option<Needs> {
             Some((|k| matches!(k, InsnKind::Op | InsnKind::Bl(_) | InsnKind::Blr(_)), "a plain instruction or a call"))
         }
         Form::Branch | Form::Allow => Some((InsnKind::is_conditional, "a conditional branch")),
-        Form::Before | Form::Jump | Form::Entry | Form::Return => None,
+        Form::Before | Form::Jump | Form::Entry | Form::Return | Form::Wrap => None,
     }
 }
 
@@ -193,7 +201,7 @@ pub fn summary(sites: &[Site], found: &Found) -> String {
 }
 
 /// Each found site checked against the lift and placed. `found`: [`crate::resolve`]'s and [`crate::locate`]'s; `host`:
-/// the host's list, for the rules' values. Every site that does not fit is named.
+/// what the host gives the sites ([`site_table::Tables::host`]), for the rules' values. Every site that does not fit is named.
 pub fn place(sites: &[Site], lift: &Lift<'_>, found: &Found, host: &HostList) -> Result<Placement, ResolveError> {
     let mut out = Placement::default();
     let mut bad = Vec::new();
@@ -220,9 +228,10 @@ pub fn place(sites: &[Site], lift: &Lift<'_>, found: &Found, host: &HostList) ->
             ));
             continue;
         }
-        let hook = match &c.rule {
-            None => Hook::Callback,
-            Some(r) => Hook::Rule {
+        let hook = match (&c.rule, &c.wrapper) {
+            (None, Some(host)) => Hook::Wrapper { host: host.clone() },
+            (None, None) => Hook::Callback,
+            (Some(r), _) => Hook::Rule {
                 rule: r.rule,
                 value: r.value.clone(),
                 symbol: host
@@ -242,8 +251,11 @@ pub fn place(sites: &[Site], lift: &Lift<'_>, found: &Found, host: &HostList) ->
             holders: Vec::new(),
         };
         if !c.form.at_offset() {
-            placed.point =
-                if c.form == Form::Entry { Point::Entry { can_return: c.can_return } } else { Point::Return };
+            placed.point = match c.form {
+                Form::Entry => Point::Entry { can_return: c.can_return },
+                Form::Wrap => Point::Wrap,
+                _ => Point::Return,
+            };
             out.log.push(format!("hooks: {} at f_{entry:08x}'s {}{rule_note} [by {how}]", s.name, c.form.name()));
             out.sites.push(placed);
             continue;

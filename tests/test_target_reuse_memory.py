@@ -1,6 +1,6 @@
 """A render target whose create info misses the pool takes the memory of a pooled one it fits in, instead of a new allocation.
 
-OoT gives each character near the camera a shadow depth map whose side it computes anew every frame, so its pool key never comes
+The game gives each character near the camera a shadow depth map whose side it computes anew every frame, so its pool key never comes
 back and every one was a new image while one of nearly the same size had just gone into the pool. On a Steam Deck OLED the
 replay spent about 3.2 ms a frame in VMA's block allocations (a kernel call that failed compaction and swapped), 92% of it these
 targets. Now, when the exact pool_take misses, create binds the new image to a pooled image's allocation that holds it
@@ -59,7 +59,7 @@ int main() {
     CHECK("nothing needed does not", !fits(4 * MB, 0, 2, false, 0, 65536, 1u << 2));
     CHECK("a memory type past 31 does not", !fits(4 * MB, 0, 40, false, 4 * MB, 65536, ~0u));
     CHECK("alignment 0 counts as 1", fits(4 * MB, 12, 2, false, 4 * MB, 0, 1u << 2));
-    // (OoT's shadow maps: a 397 x 397 D32 one, ~616 KB, into the memory a 439 x 439 one left, ~753 KB)
+    // (the game's shadow maps: a 397 x 397 D32 one, ~616 KB, into the memory a 439 x 439 one left, ~753 KB)
     CHECK("the next frame's shadow map fits the last one's", fits(439ull * 439 * 4, 0, 0, false, 397ull * 397 * 4, 1024, 1));
     CHECK("but not one half its size", !fits(439ull * 439 * 4, 0, 0, false, 300ull * 300 * 4, 1024, 1));
     // takeable_by_size(now, since, min idle presents): put in at `since`, taken by size from `since + min` on

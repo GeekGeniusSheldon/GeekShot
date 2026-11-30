@@ -55,6 +55,7 @@ SCENES = {
     "hyrule-field-night": ("kokiri-start", "Hyrule Field", "child", 22, "Hyrule Field at 22:00, child"),
     "market": ("kokiri-start", "Market", "child", None, "Market, child (crowded)"),
     "kakariko": ("kokiri-start", "Kakariko Village", "child", None, "Kakariko Village, child"),
+    "lost-woods": ("kokiri-start", "Lost Woods", "child", None, "Lost Woods, child (the heaviest cloth: #2036's scene)"),
     "lake-hylia": ("kokiri-start", "Lake Hylia", "adult", None, "Lake Hylia, adult (water)"),
     "deku-tree": ("kokiri-start", "Inside the Deku Tree", "child", None, "Inside the Deku Tree, child (a dungeon)"),
     "fire-temple": ("kokiri-start", "Fire Temple", "adult", None, "Fire Temple, adult (heat haze)"),
@@ -62,11 +63,10 @@ SCENES = {
 DEFAULT_SCENE = "hyrule-field"
 # (what every run sets alike: the cap off, the frame trace the numbers come from, sound at volume 0, no Discord thread,
 # the window behind the one in front)
-COMMON_ENV = {"HOS_FPS_MAX": "1000", "RX_VK_FRAME_TRACE": "1", "HOS_AUDIO_MUTE": "1", "HOS_DISCORD": "0",
+COMMON_ENV = {"HOS_FPS_MAX": "1000", "RX_VK_FRAME_TRACE": "1", "HOS_AUDIO_MUTE": "1", "HOS_SYSTEM_MODS_OFF": "discord",
               "HOS_WINDOW_NOACTIVATE": "1"}
-# (the pinned options file's rows set for every run: the title skipped (game/oot_autoload.c: A as the game waits on the title,
-# its file list and its check, the sites menu.buttonWait; by the clock on a build without them), V-Sync Off, frame
-# generation Off)
+# (the pinned options file's rows set for every run: the title skipped (the Skip title system mod, game/mods/skip-title:
+# straight into the newest save, no title screen), V-Sync Off, frame generation Off)
 SKIP_TITLE, VSYNC_OFF, FRAMEGEN_OFF = ("skip_title_screen", 1), ("vsync", 2), ("frame_generation", 0)
 # (and the Render resolution at 67 %, DLSS's and FSR's Quality share (gpu/vk/upscaler_rows.h kPercent[3]), where the options
 # file leaves it at Auto: the game's dynamic resolution sizes the 3D to the GPU's load, so a change that saves GPU time comes
@@ -80,7 +80,8 @@ COLD = {"pipe_waits": 0, "pipelines_ms": 1.0, "translate_ms": 1.0}
 QUIET_S, WARM_MAX_S = 5, 120
 AB_PERIOD_S = 3
 NAME = re.compile(r"[A-Z][A-Z0-9_]*")
-WIRED = re.compile(r'hos_ab_value\("([A-Z0-9_]+)"')
+# (a reader's hos_ab_value("NAME", ...) in C or C++, host_sys's ab_value(c"NAME", ...) in the game side's Rust)
+WIRED = re.compile(r'(?:\bhos_ab_value\(|\bab_value\(c)"([A-Z0-9_]+)"')
 INT = re.compile(r"-?\d+")
 AB_LINE = re.compile(r"\bab: ")   # (host/hos_ab.c's lines)
 SLOW_MS = 50.0   # (a frame this long or longer is a hitch a player sees)
@@ -100,6 +101,12 @@ UNREADY_ROW_TEXT = "Load an area"   # (gpu/vk/menu/sim_turf_settings.h decimal: 
 MENU_KEY = re.compile(r"options file's (\w+)=|\((\w+) in the options file\)")
 # (a runtime's frame trace, in its logs folder: diagnostics/logs/ in one longshot-builder organized, common.game_diagnostics)
 TRACE = "longshot_frames.csv"
+
+
+def trace_path(runtime):
+    """Where the game writes its frame trace (gpu/vk/vk_paths.h log_path): diagnostics/logs/ in an organized game folder
+    (data/image.bin there), else logs/"""
+    return common.game_diagnostics(runtime, "logs/" + TRACE)
 
 
 def die(text):
@@ -130,12 +137,12 @@ def differing(a, b):
 
 def wired_switches(root=common.ROOT):
     """The switches HOS_AB can flip within a run: those whose reader calls hos_ab_value("NAME", ...) (host/hos_ab.c), in
-    host/, gpu/ or the game's code (game/)"""
+    host/, gpu/ or the game's code (game/: its Rust through host_sys's ab_value(c"NAME", ...))"""
     names = set()
     for top in ("host", "game", "gpu"):
         for d, _, files in os.walk(os.path.join(root, top)):
             for f in files:
-                if f.endswith((".c", ".cpp", ".h")):
+                if f.endswith((".c", ".cpp", ".h", ".rs")):
                     with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
                         names.update(WIRED.findall(fh.read()))
     return names
@@ -669,9 +676,11 @@ def run_one(plan, side, k, pinned):
     s, scene = plan["sides"][side], plan["scene"]
     d = os.path.join(plan["folder"], "%s%d" % (side, k))
     os.makedirs(d)
-    trace = common.game_diagnostics(s["runtime"], "logs/" + TRACE)
+    trace = trace_path(s["runtime"])
     if os.path.exists(trace):
         os.remove(trace)
+    # (made here: main's game writes the trace to diagnostics/logs/ in an organized folder but makes only logs/)
+    os.makedirs(os.path.dirname(trace), exist_ok=True)
     opts, no_env, live = os.path.join(d, "options.ini"), os.path.join(d, "empty-env.txt"), os.path.join(d, "live.txt")
     shutil.copyfile(pinned, opts)
     open(no_env, "w").close()
@@ -680,7 +689,7 @@ def run_one(plan, side, k, pinned):
     env.update(HOS_ENV_FILE=no_env)
     if scene["hour"] is not None:   # (the Debug tab's clock: a live input line, with the Debug tab's tools on)
         open(live, "w").close()
-        env.update(HOS_INPUT_LIVE=live, HOS_OOT_CHEATS="1")
+        env.update(HOS_INPUT_LIVE=live, LONGSHOT_SET="system/cheats:debug_tools=1")
     desc = "%s: %s · %s" % (side, s["label"], scene["name"])
     noise_file = os.path.join(d, "noise.jsonl")   # (the queue's samples of how busy the PC was: judged on the measured stretch)
     wrapper = [sys.executable, "-I", os.path.join(common.SCRIPTS, "dev.py"), "queue", "run", "ab-%s%d" % (side, k),
@@ -906,6 +915,10 @@ def cmd_ab(a):
         if not os.path.isdir(rt):
             (say if a.dry_run else die)("no runtime at %s: dev.py rt makes one, or name one with --runtime" % rt)
         rts, hashes = {"A": rt, "B": rt}, {}
+        if a.a_runtime:   # (two builds compared, each side its own runtime: a main built apart from the shared base)
+            rts["A"] = os.path.abspath(a.a_runtime)
+            if not os.path.isdir(rts["A"]):
+                (say if a.dry_run else die)("no runtime at %s (--a-runtime)" % rts["A"])
     plan = make_plan(a_env, b_env, change, scene, a.seconds, a.runs, a.warmup, common_env, how, why, hashes, rts, folder,
                      a.allow or ())
     print(plan_text(plan), flush=True)
@@ -917,7 +930,7 @@ def cmd_ab(a):
     os.makedirs(folder)
     with open(os.path.join(folder, "plan.json"), "w", encoding="utf-8") as f:
         json.dump(plan, f, indent=1)
-    leaked = sorted(k for k in os.environ if k.startswith(("HOS_", "RX_", "A64_", "OOT_")))
+    leaked = sorted(k for k in os.environ if k.startswith(("HOS_", "RX_", "A64_", "GAME_")))
     if leaked:   # (after the builds, which name these themselves: a switch in this shell would reach both sides unsaid)
         say("left out of the runs (set in this shell): %s; --set passes one to both sides" % ", ".join(leaked))
         for k in leaked:
@@ -979,6 +992,8 @@ def add_commands(sub):
     p.add_argument("--vsync", action="store_true", help="keep the options file's V-Sync")
     p.add_argument("--headless", action="store_true", help="no window (HOS_HEADLESS=1): not what players see")
     p.add_argument("--runtime", metavar="DIR", help="a switch's runtime (default rt-<checkout>, else rt-base)")
+    p.add_argument("--a-runtime", metavar="DIR", help="side A's own runtime (B's is --runtime): two builds compared, "
+                   "with --a and --b naming the sides (a switch neither reads, as LONGSHOT_AB_SIDE=A and =B) and --separate")
     p.add_argument("--separate", action="store_true", help="separate runs even when HOS_AB could flip the switch")
     p.add_argument("--allow", action="append", metavar="KEY", help="a menu row (its options-file key) or switch the runs "
                                                                     "may differ in (a row the change adds)")

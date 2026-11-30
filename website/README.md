@@ -145,3 +145,12 @@ without changing keyboard order. Unsupported/mobile user agents retain both plat
 Launcher release notes and game/build release notes have separate labels.
 
 Scrollable tables and code examples have named keyboard stops. With JavaScript, a ResizeObserver removes those stops when the content fits; table semantics and headers are preserved.
+
+## mod.toml's schema
+
+`/schemas/mod.schema.json` is `public/schemas/mod.schema.json`, the JSON Schema every mod's `mod.toml` names on its
+first line (`#:schema`). It is made by the game's reader of manifests (`game/crates/api/src/manifest/schema.rs`), never by hand:
+after a change there, `cargo run -q -p api --example mod_schema > website/public/schemas/mod.schema.json` from the
+repository's root. The api test `the_website_serves_this_schema` fails while the copy differs, and `npm run check`
+checks the built site serves it. `public/_headers` serves it as `application/schema+json`, cached an hour, to any
+origin.

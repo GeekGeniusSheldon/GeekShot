@@ -16,15 +16,8 @@ def main():
     p.add_argument("--cxx", default="g++")
     args = p.parse_args()
     source = (ROOT / "gpu/vk/vk_dlss.cpp").read_text(encoding="utf-8")
-    menu = (ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8")
-    draw = block(menu, "void draw_fps(")
-    assert "level >= fs::kDev && dlss_nr_metrics().active" in draw
-    assert 'if (nr_dev) { cell(-1, 0, false, "NR time"' in draw
-    assert "if (nr_dev && d.a == fs::kVram)" in draw
-    assert "if (nr_dev && opts.fps_dev_show[fs::kVram]) h += lh" in draw
     evaluate = block(source, "bool neural_render(")
     assert evaluate.index("nr_time_begin(cmd)") < evaluate.index("nr_evaluate_feature(cmd") < evaluate.index("nr_time_end(cmd")
-    assert "allocation_size" not in block(menu, "void fps_texts(")
     fixture = r'''
 #include <atomic>
 #include <cassert>

@@ -19,6 +19,8 @@ bool gprof_on();
 /// A recording begins in slot (its earlier work is done: its timings are collected first); the upload command buffer is the
 /// recording's other one (submitted ahead of cmd, only when it has work)
 void gprof_begin_recording(int slot, VkCommandBuffer cmd, VkCommandBuffer upload);
+/// An async upload chunk flush switched slot's active upload command buffer to upload
+void gprof_rebind_upload(int slot, VkCommandBuffer upload);
 /// The recording is going to the GPU (upload_sent: with its upload command buffer)
 void gprof_submitted(int slot, bool upload_sent);
 /// A timed span begins in cmd (one at a time a command buffer: false when one is open already, or cmd is not a profiled one);

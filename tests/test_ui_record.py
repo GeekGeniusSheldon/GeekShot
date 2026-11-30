@@ -1,5 +1,5 @@
-"""The overlays' render pass over the window's image (gpu/vk/vk_imgui.cpp ui::record): the textures copied in first and taken
-from the backend (its own upload waits on the queue), then the image from TRANSFER_DST to COLOR_ATTACHMENT after the
+"""The overlays' render pass over the window's image (gpu/vk/vk_paint.cpp ui::record): the textures copied in first (on
+the frame's own command buffer: nothing waits on the queue), then the image from TRANSFER_DST to COLOR_ATTACHMENT after the
 transfers that wrote it (the game's picture, its scaling, frame generation), one render pass that loads and stores it, and
 back to TRANSFER_DST after the attachment writes, for the transfers and the present that follow. Nothing recorded for an
 image with no view.
@@ -25,40 +25,35 @@ def main():
     p.add_argument("--cxx", default="g++")
     p.add_argument("--headers", type=Path, default=None)
     a = p.parse_args()
-    src = (ROOT / "gpu/vk/vk_imgui.cpp").read_text(encoding="utf-8")
-    fixture = r'''#include <vulkan/vulkan_core.h>
+    src = (ROOT / "gpu/vk/vk_paint.cpp").read_text(encoding="utf-8")
+    fixture = r"""#include <vulkan/vulkan_core.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
-#include "colour_vision.h"
-using namespace mkwvk;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
-enum { ImTextureStatus_OK, ImTextureStatus_Destroyed, ImTextureStatus_WantCreate };
 bool can_make = true;
 void logf(const char*, ...) {}
-// (imgui.h's: the draw lists' vertices, which the colour vision correction recolours; none here)
-using ImU32 = uint32_t;
-#define IM_COL32_R_SHIFT 0
-#define IM_COL32_G_SHIFT 8
-#define IM_COL32_B_SHIFT 16
-#define IM_COL32_A_MASK 0xFF000000
-struct ImDrawVert { float pos[2], uv[2]; ImU32 col; };
-struct ImDrawList { std::vector<ImDrawVert> VtxBuffer; };
-struct ImTextureData { int Status; };
-struct ImDrawData { std::vector<ImTextureData*>* Textures; std::vector<ImDrawList*> CmdLists; };
 std::string calls;
-ImDrawData draw_data;
-namespace ImGui { void Render() { calls += "R"; } ImDrawData* GetDrawData() { return &draw_data; } }
-void ImGui_ImplVulkan_RenderDrawData(ImDrawData* dd, VkCommandBuffer) { CHECK(dd->Textures == nullptr); calls += "D"; }
+struct Texture { int id; };
+struct List { struct { int Size = 1; } IdxBuffer; };
+List frame;
+std::vector<Texture*> live;
+bool upload(VkCommandBuffer, Texture&) { calls += "U"; return can_make; }
 struct { std::vector<VkImageView> swap_views; std::vector<VkImage> swap_images; bool hdr = false; } dev;
+struct { int hdr_white = 200; } opts;
 int64_t presents = 0;
-bool srgb_target = false;
+bool ready = true, srgb_target = false;
+VkFormat pipeline_format = VK_FORMAT_B8G8R8A8_UNORM;
+struct Colours { int mode = 0; bool hdr = false; float white = 200; };
 void reap(bool) { calls += "r"; }
-void linearize(ImDrawData*) { calls += "L"; }
-void hdr10(ImDrawData*) { calls += "H"; }
-void update_texture(VkCommandBuffer, ImTextureData* t) { calls += "U"; if (can_make) t->Status = ImTextureStatus_OK; }
+// (the colours as the target wants them: L linear for an sRGB image, H HDR10's; then the list drawn)
+void draw(VkCommandBuffer, const List&, uint32_t, uint32_t, VkFormat, Colours& c) {
+    calls += srgb_target ? "L" : c.hdr ? "H" : "";
+    calls += "D";
+}
 std::vector<VkImageMemoryBarrier2> barriers;
 void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo* d) {
     CHECK(d->imageMemoryBarrierCount == 1 && !d->bufferMemoryBarrierCount && !d->memoryBarrierCount);
@@ -74,16 +69,18 @@ void vkCmdBeginRendering(VkCommandBuffer, const VkRenderingInfo* ri) {
     calls += "[";
 }
 void vkCmdEndRendering(VkCommandBuffer) { calls += "]"; }
-''' + block(src, "void layout(VkCommandBuffer cmd,") + "\n" + block(src, "void record_to(VkCommandBuffer cmd,") + "\n" + block(src, "void record(VkCommandBuffer cmd,") + r'''
+""" + src[src.index("struct Offscreen {"):src.index("void draw_offscreen(")] + r"""
+// (the frame's offscreen list: none asked for here)
+void draw_offscreen(VkCommandBuffer, const Offscreen&, Colours&) { calls += "O"; }
+""" + block(src, "void layout(VkCommandBuffer cmd,") + "\n" + block(src, "void record_to(VkCommandBuffer cmd,") + "\n" + block(src, "void record(VkCommandBuffer cmd,") + r"""
 int main() {
     VkCommandBuffer cmd = (VkCommandBuffer)0x10;
     dev.swap_images = {(VkImage)0x100, (VkImage)0x101, (VkImage)0x102};
     dev.swap_views = {(VkImageView)0x200, (VkImageView)0x201, VK_NULL_HANDLE};
-    ImTextureData atlas{ImTextureStatus_WantCreate}, logo{ImTextureStatus_OK};
-    std::vector<ImTextureData*> textures = {&atlas, &logo};
-    draw_data.Textures = &textures;
+    Texture atlas{1}, image{2};
+    live = {&atlas, &image};
     record(cmd, 1, 640, 360, 0);   // (mode 0: no colour vision correction)
-    CHECK(calls == "RrUB[D]B");   // (render, reap, the new texture, to the attachment, the pass, back)
+    CHECK(calls == "rUUB[D]B");   // (reap, the textures' uploads, to the attachment, the pass, back)
     CHECK(presents == 1);
     const VkImageMemoryBarrier2& in = barriers[0];
     CHECK(in.image == (VkImage)0x101);
@@ -102,32 +99,30 @@ int main() {
     CHECK(out.oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && out.newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     CHECK(out.srcStageMask == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT && out.srcAccessMask == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     CHECK(out.dstStageMask == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT && (out.dstAccessMask & VK_ACCESS_2_TRANSFER_WRITE_BIT));
-    // (an sRGB image without a UNORM view: the colours made linear before the pass)
-    calls.clear(), barriers.clear(), srgb_target = true, draw_data.Textures = &textures;
+    // (an sRGB image without a UNORM view: the colours made linear as they are drawn)
+    calls.clear(), barriers.clear(), srgb_target = true;
     record(cmd, 0, 640, 360, 0);
-    CHECK(calls == "RrLB[D]B" && barriers[0].image == (VkImage)0x100);
+    CHECK(calls == "rUUB[LD]B" && barriers[0].image == (VkImage)0x100);
     // (an HDR10 image: the colours as HDR10 shows them, at the paper white)
-    calls.clear(), barriers.clear(), srgb_target = false, dev.hdr = true, draw_data.Textures = &textures;
+    calls.clear(), barriers.clear(), srgb_target = false, dev.hdr = true;
     record(cmd, 0, 640, 360, 0);
-    CHECK(calls == "RrHB[D]B");
+    CHECK(calls == "rUUB[HD]B");
     dev.hdr = false;
     // (an image with no view, or past the views: nothing recorded on it)
-    calls.clear(), barriers.clear(), srgb_target = false, draw_data.Textures = &textures;
+    calls.clear(), barriers.clear();
     record(cmd, 2, 640, 360, 0);
     record(cmd, 7, 640, 360, 0);
-    CHECK(calls == "RrRr" && barriers.empty());
+    CHECK(calls == "rr" && barriers.empty());
     // (a texture that could not be made: nothing drawn that frame, no barrier, no pass; made the next frame, all as before)
-    ImTextureData failed{ImTextureStatus_WantCreate}, gone{ImTextureStatus_Destroyed};
-    std::vector<ImTextureData*> more = {&failed, &gone};
-    calls.clear(), barriers.clear(), can_make = false, draw_data.Textures = &more;
+    calls.clear(), barriers.clear(), can_make = false;
     record(cmd, 0, 640, 360, 0);
-    CHECK(calls == "RrU" && barriers.empty() && draw_data.Textures == nullptr);
-    calls.clear(), can_make = true, draw_data.Textures = &more;
+    CHECK(calls == "rUU" && barriers.empty());
+    calls.clear(), can_make = true;
     record(cmd, 0, 640, 360, 0);
-    CHECK(calls == "RrUB[D]B");
+    CHECK(calls == "rUUB[D]B");
     std::printf("PASS: the overlays' pass: textures, barrier in, load and store, barrier out, nothing while a texture is missing\n");
 }
-'''
+"""
     with tempfile.TemporaryDirectory(prefix="ui-record-") as tmp:
         cpp = Path(tmp) / "fixture.cpp"
         exe = Path(tmp) / "fixture"

@@ -10,6 +10,8 @@
 namespace mkwvk {
 void apply_preset(int p);   // (the rows preset p sets: kAutoPreset, Auto's; 0, Custom, none)
 void apply_auto();          // (Auto (this PC)'s rows: the profile auto_choice holds)
+void auto_chosen();         // (#2434: Auto (this PC) chosen: the renderer's part, its mip trimming and tuning; the rows the game's)
+void drs_publish_snapshot();   // (vk_menu.cpp: publish synchronized (upscaler, effective_resolution) snapshot)
 extern ::auto_settings::Choice auto_choice;   // (the profile menu_auto_for_gpu chose for this PC; tier 0: none yet)
 extern uint64_t auto_for;     // (the fingerprint of the hardware the options' Auto settings were chosen for: auto_for=)
 extern uint64_t auto_fp;      // (this PC's)

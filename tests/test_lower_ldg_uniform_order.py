@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes LDG and STG [URn+imm] with ordering bit 78 set beside 77 (native ops 0x981, 0x986).
 
-Two of OoT's compute programs stopped at the load as "native global load uniform addressing mode", and one of them then
+Two of the game's compute programs stopped at the load as "native global load uniform addressing mode", and one of them then
 at a store as "native global store uniform addressing mode": the uniform-address forms allowed bit 77 (as the register
 form does: a Maxwell LDG or STG needs nothing for the memory ordering) but not 78 beside it. They are Maxwell LDG.E /
 STG.E of the uniform register pair plus the offset, their sizes as before, fenced by MEMBAR.GL on both sides when

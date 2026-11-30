@@ -169,7 +169,7 @@ def main():
     src = args.source.read_text(encoding="utf-8")
     boot = src.index('hos_log("boot: image %zu MB')
     call = src.find("memory_notice();", boot)
-    if call < 0 or call > src.index("hos_mods_init(image);", boot):
+    if call < 0 or call > src.index("game_init();", boot):
         raise SystemExit("FAIL: the game does not check its memory at boot")
     if "#include <sys/sysinfo.h>" not in src:
         raise SystemExit("FAIL: host/hos_main.c reads Linux's memory without <sys/sysinfo.h>")

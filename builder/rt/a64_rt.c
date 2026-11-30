@@ -1,5 +1,7 @@
 /* The lifted code's runtime: the function lookup, the indirect calls and jumps with their per-site caches, traps, the
-   exclusive monitor and the counter. The OS layer (host/) overrides the weak hooks: a64_svc, a64_on_trap,
+   exclusive monitor, the counter, and the data every lifted store or replace site touches (the page marks, the GPU
+   page bitmap, the replace sites' callee). It is part of the game module, beside the lifted code, so none of that is
+   reached through an import (docs/dev/reference/builder.md, "The runtime and the game module"). The OS layer (host/) overrides the weak hooks: a64_svc, a64_on_trap,
    a64_call_miss, a64_lookup_host, a64_ijump_hook, a64_cntpct_host, a64_unimplemented.
 
    After a64-kit's rt/a64_rt.c (NotRexed, TOTKPort) with Hookshot's and Longshot's changes. Written into gen/rt/ by
@@ -14,6 +16,13 @@
 #include <time.h>
 #endif
 
+/* The weak defaults the OS layer overrides. In a game module (A64_GAME_MODULE) there are none: the module is linked
+   with hidden symbols, so a default here would bind inside it; the runtime's own definitions are its imports */
+#ifdef A64_GAME_MODULE
+#define A64_HAS_DEFAULTS 0
+#else
+#define A64_HAS_DEFAULTS 1
+#endif
 #define A64_WEAK __attribute__((weak))
 
 /* (gen/table.c: every function's entry, ascending, and its code) */
@@ -22,6 +31,18 @@ extern const uint32_t a64_fn_addr[];
 extern const A64Fn a64_fn_ptr[];
 
 uint8_t a64_dirty[A64_DIRTY_PAGES];
+/* The pages the GPU can read, a bit each (A64_MARK_BITMAP): every marked store reads it, so it lives here, beside the
+   lifted code. The host sets it (host/mark_bitmap.c hos_gpu_pages_set) */
+uint8_t a64_gpu_pages[A64_DIRTY_PAGES / 8];
+
+/* The replace sites' callee: a replaced call's hook stores the function the lifted code calls there before the site's
+   callback (builder/crates/edits' site.rs), so the callback can call the game's function by what this build's code
+   calls. A thread-local of the module's own: Windows cannot import thread-local data, so the runtime (the host, the
+   game's Rust) reads and puts it back through these two, by the module's table. A handler chain keeps the site's own and puts it back before
+   each handler, since a handler's own calls into the game reach other replace sites, which store theirs */
+_Thread_local uint64_t hos_site_callee;
+uint64_t a64_site_callee_get(void) { return hos_site_callee; }
+void a64_site_callee_set(uint64_t callee) { hos_site_callee = callee; }
 
 /* ---- the lookup: a direct-mapped cache before a binary search of the table. A slot is one 64-bit word (the address
    << 32 | the function as an offset from a64_lookup), written and read whole: a racing thread sees an old entry or a
@@ -29,7 +50,60 @@ uint8_t a64_dirty[A64_DIRTY_PAGES];
 static uint64_t lookup_cache[1 << 18];
 #define A64_NO_FN 0x7FFFFFFF   /* a slot's offset for an address with no function */
 
+#if A64_HAS_DEFAULTS
 A64_WEAK A64Fn a64_lookup_host(uint64_t addr) { (void)addr; return NULL; }
+#endif
+
+/* ---- far functions: the caches keep a function as a 32-bit offset from a64_lookup, which a host function more than
+   2 GB away has not (the runtime's host calls, a64_lookup_host's, when the lifted code is a game module apart from the
+   runtime's executable). Such a function gets one of these thunks, which lie in the module and tail-call it, and the
+   caches keep the thunk. In one image every function is near: none is used. The first A64_FAR_MAX far functions get
+   one; any more are called uncached. */
+#define A64_FAR_MAX 512
+static A64Fn far_target[A64_FAR_MAX];
+static uint32_t far_count;
+static volatile int far_lock;
+#define FAR_DEF(x, y, z) \
+    static void far_##x##y##z(Ctx *A64_NOESC c) { const A64Fn f = __atomic_load_n(&far_target[0##x##y##z], __ATOMIC_ACQUIRE); TAILCALL(f); }
+#define FAR_DEF8(x, y) FAR_DEF(x, y, 0) FAR_DEF(x, y, 1) FAR_DEF(x, y, 2) FAR_DEF(x, y, 3) FAR_DEF(x, y, 4) FAR_DEF(x, y, 5) FAR_DEF(x, y, 6) FAR_DEF(x, y, 7)
+#define FAR_DEF64(x) FAR_DEF8(x, 0) FAR_DEF8(x, 1) FAR_DEF8(x, 2) FAR_DEF8(x, 3) FAR_DEF8(x, 4) FAR_DEF8(x, 5) FAR_DEF8(x, 6) FAR_DEF8(x, 7)
+FAR_DEF64(0) FAR_DEF64(1) FAR_DEF64(2) FAR_DEF64(3) FAR_DEF64(4) FAR_DEF64(5) FAR_DEF64(6) FAR_DEF64(7)
+#define FAR_P(x, y, z) far_##x##y##z,
+#define FAR_P8(x, y) FAR_P(x, y, 0) FAR_P(x, y, 1) FAR_P(x, y, 2) FAR_P(x, y, 3) FAR_P(x, y, 4) FAR_P(x, y, 5) FAR_P(x, y, 6) FAR_P(x, y, 7)
+#define FAR_P64(x) FAR_P8(x, 0) FAR_P8(x, 1) FAR_P8(x, 2) FAR_P8(x, 3) FAR_P8(x, 4) FAR_P8(x, 5) FAR_P8(x, 6) FAR_P8(x, 7)
+static const A64Fn far_thunk[A64_FAR_MAX] = {FAR_P64(0) FAR_P64(1) FAR_P64(2) FAR_P64(3) FAR_P64(4) FAR_P64(5) FAR_P64(6) FAR_P64(7)};
+
+static int near_lookup(A64Fn f) {
+#ifdef A64_TEST_ALL_FAR   /* (the lift's tests: every host function taken as far) */
+    for (uint32_t i = 0; i < a64_fn_count; i++)
+        if (a64_fn_ptr[i] == f) return 1;
+    for (uint32_t i = 0; i < A64_FAR_MAX; i++)
+        if (far_thunk[i] == f) return 1;
+    return 0;
+#endif
+    const intptr_t delta = (intptr_t)f - (intptr_t)&a64_lookup;
+    return delta == (int32_t)delta && (int32_t)delta != A64_NO_FN;
+}
+
+/* `f`, or its thunk when it is far (and a thunk is left) */
+static A64Fn near_fn(A64Fn f) {
+    if (near_lookup(f)) return f;
+    while (__atomic_exchange_n(&far_lock, 1, __ATOMIC_ACQUIRE)) {}
+    A64Fn t = NULL;
+    const uint32_t n = far_count;
+    for (uint32_t i = 0; i < n && !t; i++)
+        if (far_target[i] == f) t = far_thunk[i];
+    if (!t && n < A64_FAR_MAX) {
+        __atomic_store_n(&far_target[n], f, __ATOMIC_RELEASE);
+        far_count = n + 1;
+        t = far_thunk[n];
+    }
+    __atomic_store_n(&far_lock, 0, __ATOMIC_RELEASE);
+    return t ? t : f;
+}
+
+/* (tests/test_game_boundary.py and the lift's tests: how many far functions have a thunk) */
+uint32_t a64_far_count(void) { return __atomic_load_n(&far_count, __ATOMIC_RELAXED); }
 
 static void remember(uint64_t *slot, uint32_t a, A64Fn f) {
     const intptr_t delta = (intptr_t)f - (intptr_t)&a64_lookup;
@@ -51,18 +125,21 @@ A64Fn a64_lookup(uint64_t addr) {
         else hi = mid;
     }
     A64Fn f = lo < a64_fn_count && a64_fn_addr[lo] == a ? a64_fn_ptr[lo] : a64_lookup_host(addr);
+    if (f) f = near_fn(f);
     if (f) remember(slot, a, f);
     else __atomic_store_n(slot, (uint64_t)a << 32 | (uint32_t)A64_NO_FN, __ATOMIC_RELAXED);   /* (misses too) */
     return f;
 }
 
 /* ---- traps -------------------------------------------------------------------------------------------------- */
+#if A64_HAS_DEFAULTS
 A64_WEAK void a64_on_trap(Ctx *c, uint64_t pc, uint32_t insn, const char *why) {
     fprintf(stderr, "[a64] %s at %#llx (insn %08x), lr %#llx sp %#llx\n", why, (unsigned long long)pc, insn,
             (unsigned long long)c->x[30], (unsigned long long)c->x[31]);
     fflush(stderr);
     abort();
 }
+#endif
 
 void a64_trap(Ctx *c, uint64_t pc, uint32_t insn) {
     c->pc = pc;
@@ -70,13 +147,16 @@ void a64_trap(Ctx *c, uint64_t pc, uint32_t insn) {
     a64_on_trap(c, pc, insn, insn ? "trap" : "branch to a non-function");
 }
 
+#if A64_HAS_DEFAULTS
 A64_WEAK void a64_svc(Ctx *c, uint32_t imm) {
     char why[32];
     snprintf(why, sizeof why, "svc #%#x", imm);
     a64_on_trap(c, c->pc, 0xD4000001u | (imm << 5), why);
 }
+#endif
 
 /* An import stub (gen/imports.c): the first call logged, 0 returned */
+#if A64_HAS_DEFAULTS
 A64_WEAK void a64_unimplemented(Ctx *c, const char *sym, int *seen) {
     if (!*seen) {
         *seen = 1;
@@ -84,13 +164,18 @@ A64_WEAK void a64_unimplemented(Ctx *c, const char *sym, int *seen) {
     }
     c->x[0] = 0;
 }
+#endif
 
 /* ---- indirect calls and jumps ------------------------------------------------------------------------------- */
 /* Addresses the OS layer made at run time (host calls) are not in the table: it claims them here, 1 if it ran it */
+#if A64_HAS_DEFAULTS
 A64_WEAK int a64_call_miss(Ctx *c, uint64_t target) { (void)c; (void)target; return 0; }
+#endif
 /* Every BR that is no jump table and misses its site's cache asks this first: a longjmp's BR to a setjmp return address
    must unwind the host's stack, not call that entry (host/hos_setjmp.c). Targets it takes are never cached */
+#if A64_HAS_DEFAULTS
 A64_WEAK void a64_ijump_hook(Ctx *c, uint64_t target) { (void)c; (void)target; }
+#endif
 
 static void no_function(Ctx *c, uint64_t target, const char *why) {
     if (a64_call_miss(c, target)) return;
@@ -277,6 +362,7 @@ uint32_t recomp_stxp(GuestContext *c, uint64_t addr, uint32_t size, uint64_t lo,
 void recomp_clrex(GuestContext *c) { c->excl_valid = 0; }
 
 /* ---- CNTPCT_EL0: the 19.2 MHz counter ------------------------------------------------------------------------- */
+#if A64_HAS_DEFAULTS
 A64_WEAK uint64_t a64_cntpct_host(void) {
 #if defined(_WIN32)
     static LARGE_INTEGER base;
@@ -301,5 +387,6 @@ A64_WEAK uint64_t a64_cntpct_host(void) {
     return (ns - base) * 192ULL / 10000ULL;
 #endif
 }
+#endif
 
 uint64_t recomp_cntpct(GuestContext *c) { (void)c; return a64_cntpct_host(); }

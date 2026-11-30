@@ -50,6 +50,7 @@ FIXTURE = r"""
 
 #define A64_DIRTY_PAGES (1ull << 16)
 static uint8_t a64_dirty[A64_DIRTY_PAGES];
+#define A64_DIRTY a64_dirty   /* (rt/a64.h's name for the game module's marks, as the runtime reaches them) */
 static uint64_t guest_size = A64_DIRTY_PAGES << 12;
 static uint64_t hos_guest_size(void) { return guest_size; }
 static int word_wide_calls, wide_calls, vector_calls, vector256_calls, logged;

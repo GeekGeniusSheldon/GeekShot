@@ -44,7 +44,7 @@
 // the device's self-test gives the unstaged form's words (vk_coopmat.cpp).
 //
 // On the Steam Deck (RADV), one multiply a lane over a 1280x800 dispatch: 0.469 ms looped, 0.363 ms unrolled with the integer
-// rounding, 0.177 ms unrolled with the conversion (a fully fused conversion, not the same words, 0.153 ms). OoT's gameplay network
+// rounding, 0.177 ms unrolled with the conversion (a fully fused conversion, not the same words, 0.153 ms). The game's gameplay network
 // at Resolution 100% (9dc98871, Kokiri Forest): 8.61 ms a frame looped, 3.82 ms unrolled with the conversion.
 #pragma once
 
@@ -217,7 +217,7 @@ inline Sirit::Id DefineSoftwareMma(Sirit::Module& m, const SoftwareMmaTypes& t, 
         }
         // (the body in a loop that runs once, which the driver is asked not to unroll. Mesa inlines every call, and with the bodies
         // side by side its CSE shares the shuffles of an operand that several multiplies take: fewer of them, but each held until
-        // its last use. OoT's gameplay network then took 256 VGPRs (4 waves a SIMD on the Steam Deck, not 8) and the 3/4 one spilled
+        // its last use. The game's gameplay network then took 256 VGPRs (4 waves a SIMD on the Steam Deck, not 8) and the 3/4 one spilled
         // 181 to scratch; in a loop of their own they keep the loop form's 128. On the Deck, at 1280x800: 3.82 ms a frame in a loop,
         // 4.60 ms without)
         m.OpStore(counter, imm(0));

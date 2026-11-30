@@ -20,7 +20,7 @@ checks of the script itself are `tests/test_parity_gates.py`.
 - **Every pull request that changes how the game's code is changed, for a game with no mods**: the hook sites and every
   feature moved onto them, game services and frame phases, and the Debug tab, the control bridge and the state tap
   moved onto them. Gates 1 to 5.
-- **A refactor that claims "no change in behaviour"** in `host/` code that runs in play (`oot_*.c`, `hos_main.c`'s
+- **A refactor that claims "no change in behaviour"** in `host/` code that runs in play (`game_*.c`, `hos_main.c`'s
   game hooks, `nn_fs.c`, `nn_hid.c`) should run gates 3 and 4 too; it is the cheapest way to back the claim.
 - Not for a renderer-only change: the gates compare what the game does, and a renderer change cannot move Link.
 
@@ -45,7 +45,7 @@ its turn beside other agents' builds and runs; `parity_gates.py run` refuses to 
 another folder); a folder on a RAM file system (tmpfs) is refused, for the game folders too. Each run plays in a test
 profile of its own (`longshot_ctl.py`'s `--profile test`: a user folder in the run folder), so your saves and options
 are never read or written, from the repository's save `kokiri-start` (`--save` for another in `assets/saves`). Your
-shell's own `HOS_`, `RX_`, `A64_` and `OOT_` variables are dropped before the game starts (the result names them):
+shell's own `HOS_`, `RX_`, `A64_` and `GAME_` variables are dropped before the game starts (the result names them):
 only the gates' switches and `--env` reach it.
 
 Stopping it: `dev.py queue cancel`, SIGTERM or Ctrl+C on `ab` reaches the run in progress, which records why in its
@@ -104,7 +104,7 @@ Every run plays the same scenario (`SCENARIO` in the script, `plan` prints it), 
 
 What makes two runs comparable:
 
-- **Game time, not wall time.** Every frame is a 60th of a second of game time (the 60 cap, `HOS_REALTIME_STEP=0`:
+- **Game time, not wall time.** Every frame is a 60th of a second of game time (the 60 cap, `system/gameplay:game_speed=0` in its `LONGSHOT_SET`:
   Game speed Per frame), and every press and wait is counted in the game's frames through the
   [control bridge](control-bridge.md) (`sequence`, `wait present`). The same presses then move Link the same way on any
   PC at any frame rate. Not Uncapped: at any cap but 60 the game's rate follows the frames' own (`host/nn_vi.c`
@@ -115,10 +115,10 @@ What makes two runs comparable:
   second apart, and its own sample must be calm too, or it is taken again. A teleport's arrival scene starts a few frames
   after the map changes: one calm sample then was taken mid-arrival, with Link's facing still the last map's. A load
   takes as many frames as the disk and the CPU make it, so frame numbers are recorded but never compared.
-- **The same settings.** A fresh options file (the test profile's), no mods (`HOS_MODS` names an empty folder of the
-  run's), no window, sound or controller, the smallest output, text at once, no frame generation. These change how
+- **The same settings.** A fresh options file (the test profile's), no mods (the run's own profile, whose `mods/` is
+  empty), no window, sound or controller, the smallest output, text at once, no frame generation. These change how
   fast and how big frames are, not what the game does in one.
-- **The flags of both sides.** The bridge's `oot` subscription with `changes` reports each changed flag by hash; at each
+- **The flags of both sides.** The bridge's `game-core` subscription with `changes` reports each changed flag by hash; at each
   checkpoint the run also reads the current value of every flag it saw change, and of every flag the other build's runs
   saw change (`run --watch-from`, which `ab` passes): B reads what A saw, and the second run of A reads what A and B
   saw, so a flag either side changed has a value from both builds. A flag with a value on one side only is
@@ -159,7 +159,7 @@ inconclusive. Where the nondeterminism comes from, so far as the source tells:
   the controller from a job worker at times (as the logs show), so a walk can start a frame earlier or later
   relative to the game's own clocks. The presses of one step are frame-exact relative to each other.
 - **The title.** Getting from the title into the save takes A presses, about one every 45 frames, which race the
-  game's start ([#659](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/659)): one can land in the first frames of control. With `HOS_OOT_BOOT_SAVE` ([#1577](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/1577),
+  game's start ([#659](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/659)): one can land in the first frames of control. With `HOS_GAME_BOOT_SAVE` ([#1577](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/1577),
   unmerged) the game loads the save itself with no presses: `--boot-save` uses it, and should become the default once
   it lands.
 - **Threads.** Actor creation, loading and placement run on background threads that never stop; a load ends in a
@@ -184,7 +184,7 @@ file on one side only fails.
 - **A save the run wrote, on both sides.** A slot file that is not the copied repository save's same bytes counts;
   `account.sav` and `option.sav` do not (the game makes them on loading the slot). A run that wrote none, or an empty
   folder, makes the gate inconclusive when it is A's (the scenario saves nothing on this PC), and fails when A wrote one
-  and B did not. The result also counts the log's `save trace: reason=` lines (`HOS_OOT_TRACE_SAVES`).
+  and B did not. The result also counts the log's `save trace: reason=` lines (`HOS_GAME_TRACE_SAVES`).
 
 - **Byte for byte**, but for the bytes the game writes from outside the game's state. The host writes none of its own:
   `host/nn_fs.c` passes the game's writes straight into the files (`Commit` does nothing), so every varying byte is the
@@ -213,11 +213,11 @@ the game's threads and child processes (`/proc`).
 
 | What | Rule |
 |---|---|
-| the mods loader | the log has `mods: none in <folder>` (`game/mods.c` `hos_mods_init`; the run's `HOS_MODS` is an empty folder). A line for a mod found (`mods: N mods from`, `mods: <path> <- <file>`, `mods: <mod>: N RomFS files`) makes the run not one with no mods: inconclusive |
-| the mods' folder | `modcache` (`game/mods.c`'s merged size table and the list's note, with mods only): no `modcache: ` log line, and no such folder in the game folder, the run's user folder or its working folder |
+| the mods loader | the log has `mods: none in <folder>` (the loader's `Loader::scan`, `game/crates/api/src/loader`, at `game_init`; the run's profile's `mods/` is empty). A line for a mod found (`mods: N mods from the profile`, `mods: <path> <- <file>`, `mods: <mod>: N RomFS files`) makes the run not one with no mods: inconclusive |
+| the mods' folder | `modcache` (the loader's unpacked packages and source mods, with mods only): no `modcache: ` log line, and no such folder in the game folder, the run's user folder or its working folder |
 | reserved names | a log line beginning with one of `RESERVED_LOG`'s names, a thread named `lsmod-<what>` (`RESERVED_THREADS`) or a child process of `RESERVED_PROCESSES`' names: none. Nothing in the game uses them yet; they are held for parts to come, whose pull requests say when they start in these words |
 
-A child process of another name is listed and does not fail the gate. Threads and children that could not be read (a
+A child process of another name is listed and does not fail the gate; so is a process of `SANDBOX_PROCESSES` (once the sandbox's broker; there is none now: the builder does that work itself, [sandbox](sandbox.md#what-the-builder-does-for-the-game)). Threads and children that could not be read (a
 kernel without `/proc/<pid>/task/<tid>/children`, say) fail it: the gate does not pass on what it did not see. A pull
 request that starts using a reserved name changes it here and in the script's `RESERVED_LOG`, `CACHE_NAMES`,
 `RESERVED_THREADS` and `RESERVED_PROCESSES` together, and adds a positive line to `REQUIRED_LOG` if it has one to give

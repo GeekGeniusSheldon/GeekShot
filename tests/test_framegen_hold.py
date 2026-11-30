@@ -55,6 +55,7 @@ FIXTURE = r"""
 struct { int framegen; } opts;
 struct { bool offscreen = false; } dev;
 struct { bool failed = false; } fg;
+namespace headset { bool on() { return false; } }   /* (vk_headset.h: no headset) */
 static int most = 0;        /* (DLSS FG's runtime's most made frames: 0 when it does not make them) */
 static int slot_left = 1;   /* (the menu had a slot for the row: menu_row_takes_restart's answer) */
 int dlss_fg_most() { return most; }
@@ -128,19 +129,13 @@ CASES = [
 
 
 def row_restart(module):
-    """The name of Frame generation's restart_value in the game's build (not MENU_LAYOUT_ONLY's)."""
-    row = between(module, '.key = "frame_generation",', ".row({", where="gpu/vk/menu/framegen.cpp")
-    named = re.search(r"\.restart_value = (\w+)", row)
+    """The name of what Frame generation's pending restart compares in the game (#2434: the row is system/graphics', and
+    the renderer says the restart pending in its status, framegen_status_bits' LS_FG_WAITS_RESTART)."""
+    bits = between(module, "unsigned framegen_status_bits() {", "\n}\n", where="gpu/vk/menu/framegen.cpp")
+    named = re.search(r"(\w+)\(opts\.framegen\) != start \? LS_FG_WAITS_RESTART", bits)
     if not named:
-        raise SystemExit("FAIL: gpu/vk/menu/framegen.cpp: Frame generation's row has no restart_value")
-    name = named.group(1)
-    if name == "framegen_row_restart":   # (the game's build and the layout's differ: the game's, under #ifndef)
-        game = re.search(r"#ifndef MENU_LAYOUT_ONLY\n(?:(?!#else|#endif).*\n)*?constexpr auto framegen_row_restart = (\w+);",
-                         module)
-        if not game:
-            raise SystemExit("FAIL: gpu/vk/menu/framegen.cpp: no framegen_row_restart for the game's build")
-        name = game.group(1)
-    return name
+        raise SystemExit("FAIL: gpu/vk/menu/framegen.cpp: framegen_status_bits says no restart pending for Frame generation")
+    return named.group(1)
 
 
 def main():

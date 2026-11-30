@@ -40,7 +40,10 @@ NEEDS_MEASUREMENTS = "needs measurements"   # (the label of a PR sent back to WI
 TYPES = ("feat", "fix", "perf", "refactor", "docs", "test", "ci", "build", "chore", "revert")
 TITLE = re.compile(r"^(%s)(\([\w./-]+\))?!?: \S" % "|".join(TYPES))
 # The files the game runs, by path prefix: forge.py pr create wants --tested-in-game for a branch that changes one
-GAME_PATHS = ("gpu/", "host/", "game/", "longshot-rs/", "builder/", "assets/", "third_party/")   # (builder/: the builder lifts the game's code)
+# The mods the modding docs carry: code a game runs (the examples, the mod template `mod init` writes), not docs
+MOD_CODE = ("docs/modding/examples/", "docs/modding/template/")
+# (builder/: the builder lifts the game's code)
+GAME_PATHS = ("gpu/", "host/", "game/", "longshot-rs/", "builder/", "assets/", "third_party/") + MOD_CODE
 
 REQUIRED = ("Summary", "Testing", "Measurements", "Risks")
 TESTED, STILL = "Tested", "Still to test"
@@ -291,7 +294,16 @@ def checklist_problems(body, template):
 
 HOST_CODE = re.compile(r"^(?!tests/|third_party/).*\.(c|cc|cpp|h|hpp)$")
 SHADER = re.compile(r"\.(comp|glsl|vert|frag|mesh|task|geom|tesc|tese)$")
-DOCS = re.compile(r"^(docs/.*|README\.md|CONTRIBUTING\.md|AGENTS\.md)$")
+# (docs: docs/ but the mods it carries (MOD_CODE), whose .md files are docs still)
+DOCS = re.compile(r"^((?!docs/modding/(examples|template)/)docs/.*|docs/modding/(examples|template)/.*\.md|README\.md"
+                  r"|CONTRIBUTING\.md|AGENTS\.md)$")
+
+
+def is_code(path):
+    """Whether path is code (a switch it adds counts, a test may read it): not under tests/, not docs (docs/ but its
+    mods, MOD_CODE), not a .md file"""
+    return not path.startswith("tests/") and not path.endswith(".md") and (
+        not path.startswith("docs/") or path.startswith(MOD_CODE))
 # (the When it applies box, by its first words as key() reads them; why; what in the diff suggests it)
 HINTS = (
     ("a switch added or", "it adds %s", lambda files, switches, read: ", ".join(switches)),
@@ -315,7 +327,7 @@ def diff_changes(diff):
             files.add(path)
         elif line.startswith("--- "):
             continue
-        elif path and not path.startswith(("docs/", "tests/")) and not path.endswith(".md"):
+        elif path and is_code(path):
             if line.startswith("+"):
                 added.update(SWITCH.findall(line))
             elif line.startswith("-"):
@@ -332,8 +344,7 @@ def read_by_tests(files):
     def named(f, t):
         name = f.rsplit("/", 1)[-1]
         return f in t or '"%s"' % name in t or "'%s'" % name in t
-    return {f for f in files if not f.startswith(("tests/", "docs/")) and not f.endswith(".md")
-            and any(named(f, t) for t in texts)}
+    return {f for f in files if is_code(f) and any(named(f, t) for t in texts)}
 
 
 def suggested_boxes(diff, template=None):

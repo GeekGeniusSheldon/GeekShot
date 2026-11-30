@@ -200,7 +200,7 @@ pub fn ngx_sdk(s: &Settings) -> (Option<PathBuf>, Option<String>) {
 /// Windows', else none and why (never the tree's in its place); without it, `tree` (the tree's third_party/streamline,
 /// Streamline's MIT headers) for a Windows build with DLSS (`dlss`: NVIDIA's NGX SDK taken), as XeSS's headers are
 /// taken from the tree for every Windows build. Streamline's DLLs are not linked: the game loads them at run time from
-/// beside `longshot.exe`, where longshot-builder puts them for a player who accepted their licenses
+/// beside `longshot-game.exe`, where longshot-builder puts them for a player who accepted their licenses
 /// (build-driver's runtimes) and `scripts/fetch.py streamline --game` for a developer.
 pub fn sl_sdk(s: &Settings, tree: &Path, dlss: bool) -> (Option<PathBuf>, Option<String>) {
     let Some(sdk) = &s.sl_sdk else { return ((s.windows && dlss).then(|| tree.to_path_buf()), None) };

@@ -3,7 +3,7 @@
 //! ```json
 //! { "v": 1, "name": "Ana", "color": "#7CC242", "version": "v4.0.0",
 //!   "start_slot": "slot_02", "last_played": "2026-11-24T21:04:00.0000000Z", "copy_of": "default",
-//!   "game": "/games/oot.nup", "upscalers": ["dlss", "xess"], "licenses": {"nvidia": "<the pin accepted>"} }
+//!   "game": "/games/game.nup", "upscalers": ["dlss", "xess"], "licenses": {"nvidia": "<the pin accepted>"} }
 //! ```
 //!
 //! Every key is optional; a file without `"v"` is read as v1 (the launcher's rule too). Each value is kept as the
@@ -176,6 +176,23 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     f.sync_all()
 }
 
+/// `bytes` written to `path` in place, with `<path>.bak` holding them while it is written ([`Profile::write`]).
+///
+/// # Errors
+/// The `.bak` or the file could not be written.
+pub fn write_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut bak = path.as_os_str().to_owned();
+    bak.push(".bak");
+    let bak = std::path::PathBuf::from(bak);
+    write_whole(&bak, bytes)?;
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
+    f.write_all(bytes)?;
+    f.set_len(bytes.len() as u64)?;
+    f.sync_all()?;
+    let _ = std::fs::remove_file(&bak);
+    Ok(())
+}
+
 impl Default for Profile {
     fn default() -> Profile {
         Profile::new()
@@ -228,19 +245,16 @@ impl Profile {
         t
     }
 
-    /// Written to `path` whole or not at all: `<path>.new` written and flushed, then moved over it.
+    /// Written to `path` in place, never a file moved over it: a confined game's sandbox grants the file it was
+    /// given (Landlock and the Windows grant bind the file itself), and one moved over it would be refused to the game
+    /// for the rest of its run. The new text goes to `<path>.bak` first, flushed, so a write cut short leaves it there;
+    /// then the file is written, cut to its length and flushed, and `<path>.bak` taken away. Callers hold the profile's
+    /// edit lock.
     ///
     /// # Errors
-    /// The file could not be written; `path` is then as it was.
+    /// The file could not be written (`<path>.bak` then holds the text that was to be written).
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".new");
-        let tmp = std::path::PathBuf::from(tmp);
-        let written = write_whole(&tmp, self.to_text().as_bytes()).and_then(|()| std::fs::rename(&tmp, path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        written
+        write_in_place(path, self.to_text().as_bytes())
     }
 
     /// The keys, in the file's order.

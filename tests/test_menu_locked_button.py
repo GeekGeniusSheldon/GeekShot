@@ -1,9 +1,9 @@
-"""A module's button that is locked does nothing on Enter (gpu/vk/vk_menu.cpp menu_tick, #1633).
+"""A button that is locked does nothing when pressed (#1633; #2434 f: the game's settings-host presses it).
 
-Enter (or A) on a row goes down menu_tick's chain of presses: a module's button runs its on_activate unless its locked()
-gives a reason; the chain's last case, a row with no value, opens the Controls page's bindings (the Controls row's press).
-A locked module button skipped its own case and fell to that one, so Enter on it would open the bindings grid. A module's
-Action or Page row ends the chain whether it ran or not; the Controls row (the core's custom section) keeps the last case.
+The menu system mod presses a row by its key (settingsHost.press, api services/settings_host.rs press). A row locked now
+(its mod's lock, or a renderer module's MENU_LOCK, which the capabilities' locked list gives) is refused before anything
+runs: not the recordings' press, not the renderer's typed press (LS_ACTION_PRESS, its MENU_PRESS table), not a mod's
+button. A locked button must not run, nor fall through to another row's press.
 
     python -I -B tests/test_menu_locked_button.py
 """
@@ -14,9 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves t
 from srccut import block  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-ENDS = ("else if (press[7] && r.setting && (r.setting->kind == menu::Kind::Action || r.setting->kind == menu::Kind::Page))")
-RUNS = "else if (press[7] && r.setting && r.setting->on_activate &&"
-BINDS = "else if (press[7] && !r.value && can_bind()) page = 1"
+REFUSED = "let lock = self.service_row(key).filter(|r| !r.locked.is_empty());"
+RUNS = ("super::recordings::owns(key)", "link::action(link::Action::Press(key))", "r.kind == SettingKind::Button")
 
 
 def fail(why):
@@ -24,13 +23,14 @@ def fail(why):
 
 
 def main():
-    tick = block((ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8"), "void menu_tick() {")
-    for part in (ENDS, RUNS, BINDS):
-        if tick.count(part) != 1:
-            fail("menu_tick: %r is not there once" % part)
-    if not tick.index(RUNS) < tick.index(ENDS) < tick.index(BINDS):
-        fail("menu_tick: a module's button that is locked falls through to the bindings page")
-    print("PASS: a locked module button ends menu_tick's chain of presses before the bindings page")
+    host = (ROOT / "game/crates/api/src/services/settings_host.rs").read_text(encoding="utf-8")
+    press = block(host, "fn press(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {")
+    if press.count(REFUSED) != 1 or "promise.reject(locked(&row));" not in press:
+        fail("settings_host.rs press: a locked row is not refused")
+    for part in RUNS:
+        if part not in press or press.index(part) < press.index("promise.reject(locked(&row));"):
+            fail("settings_host.rs press: %s runs before a locked row is refused" % part)
+    print("PASS: a locked button is refused before any press runs")
 
 
 if __name__ == "__main__":

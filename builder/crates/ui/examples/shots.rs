@@ -34,7 +34,7 @@ fn main() {
         "error" => ui
             .page(&Page {
                 title: "Longshot: the game could not be built",
-                text: "The game's code could not be lifted: the .nup is not a copy of Ocarina of Time this version knows (its \
+                text: "The game's code could not be lifted: the .nup is not a copy of the game this version knows (its \
                        build is 1.0.1; this one builds 1.0.2).\n\nThe update's log is in the logs folder.",
                 block: None,
                 buttons: &["Send report", "Open the log folder", "Save diagnostics", "Close"],
