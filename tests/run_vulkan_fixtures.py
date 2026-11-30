@@ -23,6 +23,7 @@ FIXTURES = (
         r"PASS: reused clean result, guest/shadow parity and feedback guards",
         r"PASS: zero count, guest/shadow parity and feedback guards",
         r"PASS: 65535-wide 2D grid, guest/shadow parity and feedback guards",
+        r"PASS: CPU-newer words kept, guest/shadow parity and feedback guards",
     ), "PASS: authored GPU write-back observations"),
     ("test_vulkan_copy_span.py", ("--gpu", "--gpu-device"), (
         r"PASS: 24-byte production copy layout, four GPU texels correct and padding untouched",

@@ -178,7 +178,12 @@ int main(int argc, char** argv) {
     auto table = buffer(grid_count * sizeof(Chunk)), result = buffer((grid_count + 2) * sizeof(uint32_t));
     const uint32_t offsets[] = {0, 65536, 131076, 131092, 131104};
     const uint32_t counts[] = {4096, 4096, 3, 2, 257}, vectors[] = {1, 1, 0, 0, 1};
-    for (unsigned pass = 0; pass != 5; ++pass) {
+    // (pass 5: one chunk of 256 vectors at cpu_at: vector 1 the CPU wrote to guest memory after the mirror and the shadow had the
+    // page, and the GPU did not change, beside vector 0 whose word 0 the GPU changed (one subgroup span, at any subgroup size);
+    // vector 2 the GPU changed whole. Issue 2079: a span written whole put the mirror's older words over vector 1. A vector is
+    // the unit: one the GPU changed is written whole, one it did not is never written)
+    constexpr uint32_t cpu_at = 262144, cpu_vectors = 256;
+    for (unsigned pass = 0; pass != 6; ++pass) {
         auto* m = static_cast<uint32_t*>(mirror.map);
         auto* s = static_cast<uint32_t*>(shadow.map);
         auto* g = static_cast<uint32_t*>(guest.map);
@@ -196,6 +201,17 @@ int main(int argc, char** argv) {
                 chunks[i] = {mirror.address + i * 16, shadow.address + i * 16, guest.address + i * 16, 1, 1};
             m[(grid_count - 1) * 4] ^= 8;
         }
+        std::vector<uint32_t> cpu_expected;   // (pass 5: guest memory as the write-back must leave it)
+        if (pass == 5) {
+            uint32_t* const mw = m + cpu_at / 4;
+            uint32_t* const gw = g + cpu_at / 4;
+            chunks[0] = {mirror.address + cpu_at, shadow.address + cpu_at, guest.address + cpu_at, cpu_vectors, 1};
+            mw[0] ^= 1;                                      // (vector 0: the GPU changed a word)
+            for (uint32_t k = 4; k < 8; ++k) gw[k] ^= 0x40;   // (vector 1: the CPU wrote it since; the GPU did not)
+            for (uint32_t k = 8; k < 12; ++k) mw[k] ^= 2;     // (vector 2: the GPU changed every word)
+            cpu_expected.assign(m, m + data_bytes / 4);      // (the mirror's words, the CPU's vector 1 kept)
+            for (uint32_t k = 4; k < 8; ++k) cpu_expected[cpu_at / 4 + k] = gw[k];
+        }
         OK(vkResetCommandPool(device, pool, 0));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         OK(vkBeginCommandBuffer(command, &begin));
@@ -203,8 +219,8 @@ int main(int argc, char** argv) {
         before.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT; before.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        const uint32_t count = pass == 3 ? 0 : pass == 4 ? grid_count : 5;
-        const Push push{table.address, count, 0, pass ? result.address : 0};
+        const uint32_t count = pass == 3 ? 0 : pass == 4 ? grid_count : pass == 5 ? 1 : 5;
+        const Push push{table.address, count, 0, pass && pass != 5 ? result.address : 0};
         vkCmdPushConstants(command, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
         // The second row crosses the production 65535-wide grid boundary; tail groups must return uniformly.
         vkCmdDispatch(command, pass == 4 ? 65535 : 8, pass == 4 ? 2 : 1, 1);
@@ -217,14 +233,22 @@ int main(int argc, char** argv) {
         OK(vkResetFences(device, 1, &fence));
         OK(vkQueueSubmit(queue, 1, &submit, fence));
         OK(vkWaitForFences(device, 1, &fence, true, 10000000000ull));
-        CHECK(std::memcmp(m, g, data_bytes) == 0 && std::memcmp(m, s, data_bytes) == 0);
+        if (pass == 5) {   // (the GPU's changed vectors in guest memory, the CPU's newer vector kept beside them)
+            CHECK(g[cpu_at / 4] == m[cpu_at / 4]);
+            for (uint32_t k = 4; k < 8; ++k) CHECK(g[cpu_at / 4 + k] == cpu_expected[cpu_at / 4 + k]);
+            for (uint32_t k = 8; k < 12; ++k) CHECK(g[cpu_at / 4 + k] == m[cpu_at / 4 + k]);
+            CHECK(std::memcmp(cpu_expected.data(), g, data_bytes) == 0 && std::memcmp(m, s, data_bytes) == 0);
+        } else {
+            CHECK(std::memcmp(m, g, data_bytes) == 0 && std::memcmp(m, s, data_bytes) == 0);
+        }
         const uint32_t changed[] = {0, 1, 0, 1, 1};
         for (uint32_t i = 0; i < grid_count + 2; ++i) {
-            const uint32_t expected = pass == 0 || i >= count ? sentinel :
+            const uint32_t expected = pass == 0 || pass == 5 || i >= count ? sentinel :
                 pass == 1 ? changed[i] : pass == 4 && i == grid_count - 1 ? 1u : 0u;
             CHECK(flags[i] == expected);
         }
-        const char* labels[] = {"off", "mixed chunks", "reused clean result", "zero count", "65535-wide 2D grid"};
+        const char* labels[] = {"off", "mixed chunks", "reused clean result", "zero count", "65535-wide 2D grid",
+                                "CPU-newer words kept"};
         std::printf("PASS: %s, guest/shadow parity and feedback guards\n", labels[pass]);
     }
     for (auto b : {mirror, shadow, guest, table, result}) release(b);
