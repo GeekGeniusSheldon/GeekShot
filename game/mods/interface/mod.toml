@@ -21,7 +21,7 @@ store = "options"
 restart = true
 presetExempt = true
 abi = ["renderer", "host"]
-place = { tab = "gameplay", before = "bug_report", order = 400 }
+place = { tab = "gameplay", before = "bug_report", order = 301 }
 
 [[settings]]
 id = "menu_language"
@@ -34,7 +34,7 @@ help = "The language of this menu."
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "gameplay", before = "bug_report", order = 410 }
+place = { tab = "gameplay", before = "bug_report", order = 302 }
 
 [[settings]]
 id = "menu_size"

@@ -754,7 +754,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "hudHidden" => Ok(json!(!g.world.hud_shown())),
         // (the Insert menu: the renderer's declarations and the Mods tab a test gives, testing_game::menu)
         "menuDeclare" => super::menu::declare(services.ok_or("menu.declare: no game")?, a),
-        "menuSystemSettings" => super::menu::system_settings(&g.root),
+        "menuSystemSettings" => super::menu::system_settings(&g.root, false),
+        "menuUnplacedSettings" => super::menu::system_settings(&g.root, true),
         "menuSettingsTable" => super::menu::settings_table(&g.root),
         "menuSetRow" => super::menu::set_row(
             services.ok_or("menu.setRow: no game")?,

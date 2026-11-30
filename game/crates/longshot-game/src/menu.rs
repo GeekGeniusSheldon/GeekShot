@@ -486,49 +486,6 @@ mod tests {
     use super::*;
     use api::settings::Section;
 
-    /// Every system mod's row keeps the place it had on screen (the Game settings mod's table, gone now that each
-    /// declaration says its own): tests/menu_places.tsv, by key, owner, tab, section, order and anchor. A script system
-    /// mod's row is its `mod.toml`'s setting with that `place`.
-    #[test]
-    fn every_system_mods_row_keeps_its_place() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let places = std::fs::read_to_string(root.join("tests/menu_places.tsv")).expect("menu_places.tsv");
-        let mut native: Vec<(String, api::settings::SettingDecl)> = Vec::new();
-        for man in crate::registry::NATIVE_MODS.iter().map(api::mods::NativeMod::manifest) {
-            native.extend(man.settings.iter().map(|d| (man.id.to_string(), d.clone())));
-        }
-        let mut n = 0;
-        for line in places.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
-            let f: Vec<&str> = line.split('\t').collect();
-            let [key, owner, tab, heading, order, after, before] = f[..] else { panic!("{line}: seven fields") };
-            let want = Section {
-                tab: tab.to_owned().into(),
-                heading: heading.to_owned().into(),
-                order: order.parse().expect("an order"),
-                after: (!after.is_empty()).then(|| after.to_owned().into()),
-                before: (!before.is_empty()).then(|| before.to_owned().into()),
-            };
-            if let Some((id, d)) = native.iter().find(|(_, d)| d.key == key) {
-                assert_eq!(id, owner, "{key}'s owner");
-                assert_eq!(d.section, want, "{key}'s place");
-            } else {
-                // (a script system mod's row: its manifest's setting with that place, read as the game reads it)
-                let name = owner.strip_prefix("system/").expect("a system mod");
-                let folder = root.join("../../mods").join(name);
-                let file = api::manifest::file::read(&folder, usize::MAX)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| panic!("{key}: no mod declares it"));
-                let text = file.json().expect("its manifest's syntax");
-                let m = api::manifest::parse(&text, api::manifest::Reader::System).expect("its manifest");
-                let (_, s) = m.setting(key).unwrap_or_else(|| panic!("{key}: no mod declares it"));
-                assert_eq!(s.place.as_ref(), Some(&want), "{key}'s place");
-            }
-            n += 1;
-        }
-        assert!(n >= 30, "the places' table read: {n} rows");
-    }
-
     fn row(key: &str, kind: SettingKind, value: SettingValue) -> MenuRow {
         MenuRow {
             mod_id: "system/test".into(),

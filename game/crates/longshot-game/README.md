@@ -19,6 +19,6 @@ Used by `longshot-rs`. Uses `api`, `content`, `effect-compiler`, `game-sites`, `
 cargo test -p longshot-game
 ```
 
-Unit tests in the modules, and `tests/registry.rs` (the system mods' registry; `tests/menu_places.tsv`).
+Unit tests in the modules, and `tests/registry.rs` (the system mods' registry).
 
 See [game/DESIGN.md](../../DESIGN.md).

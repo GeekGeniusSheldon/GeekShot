@@ -23,7 +23,7 @@ label = "Damage taken"
 help = "How much health Link loses from a hit. Normal is unchanged. Half rounds up to the next quarter heart. Changes apply at once; healing is unchanged. Heart protection takes priority. Debug tools Off makes it Normal until they are on again."
 options = ["Half", "Normal", "Double", "Quadruple"]
 default = 1
-place = { tab = "debug", after = "heart_protection", order = 20 }
+place = { tab = "debug", section = "input_recording", after = "heart_protection", order = 20 }
 store = "options"
 legacyId = 55
 presetExempt = true

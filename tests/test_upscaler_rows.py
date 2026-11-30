@@ -42,16 +42,22 @@ def main():
     menu = menu_sources(ROOT)
     # the picture's way, top to bottom: the output, what fills it, the 3D's size and its sharpening (Resolution and
     # upscaling); then the frame rows, Reflex with them (Frame generation and latency); then the window (Screen). (#2434 f:
-    # the rows are system/graphics' declarations, in the menu mod's layout, game/mods/menu/src/layout.ts)
+    # the rows are system/graphics' declarations, each placed on the Graphics tab by its place; the order they lay out
+    # in is the menu mod's test's PLACED, game/mods/menu/test/menu.test.ts, which laidOut is held to)
     order = ["output_res", "dlss", "dlss_model", "resolution", "sharpness", "frame_generation", "frame_generation_by",
              "nvidia_reflex", "upscaling"]
-    layout = (ROOT / "game" / "mods" / "menu" / "src" / "layout.ts").read_text(encoding="utf-8")
-    graphics = layout[layout.index('{ key: "graphics"'):layout.index('{ key: "audio"')]
-    keys = re.findall(r'^\s*"([\w:-]+)",$', graphics, re.M)
+    off = [k for k in order if (setting(k) or {}).get("place", {}).get("tab") != "graphics"]
+    if off:
+        raise SystemExit("a scaling row is not placed on the Graphics tab: " + off[0])
+    test = (ROOT / "game" / "mods" / "menu" / "test" / "menu.test.ts").read_text(encoding="utf-8")
+    graphics = test[test.index("const PLACED"):]
+    graphics = graphics[graphics.index("  graphics: ["):graphics.index("],")]
+    keys = re.findall(r'"([\w:-]+)"', graphics)
     if any(k not in keys for k in order):
-        raise SystemExit("layout.ts: a scaling row is not on the Graphics tab: " + next(k for k in order if k not in keys))
+        raise SystemExit("menu.test.ts PLACED: a scaling row is not on the Graphics tab: "
+                         + next(k for k in order if k not in keys))
     if [keys.index(k) for k in order] != sorted(keys.index(k) for k in order):
-        raise SystemExit("layout.ts: the scaling rows are not in the picture's order")
+        raise SystemExit("menu.test.ts PLACED: the scaling rows are not in the picture's order")
     labels = {k: setting(k) for k in order}
     if any(v is None for v in labels.values()):
         raise SystemExit("a scaling row has no declaration: " + next(k for k, v in labels.items() if v is None))

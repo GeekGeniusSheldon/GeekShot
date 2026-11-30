@@ -325,8 +325,7 @@ line `discord_status=`; that line is not read any more.
 The old lines are not read: a player's texts from before the mod start again at their defaults. The Insert menu's row
 is gone: its key `discord_status` is retired, never reused (`tests/test_menu_ini_keys.py`'s `RETIRED`). It has no menu
 row and no place:
-the Mods tab switches the mod, and `game/crates/longshot-game/tests/menu_places.tsv` leaves it out
-(`game/mods/discord/README.md`). `HOS_SYSTEM_MODS_OFF=discord` keeps the mod off for the run, and
+the Mods tab switches the mod (`game/mods/discord/README.md`). `HOS_SYSTEM_MODS_OFF=discord` keeps the mod off for the run, and
 `LONGSHOT_SET=system/discord:appId=<id>` sets the application id for the run, over the `appId` setting.
 
 ### What it costs

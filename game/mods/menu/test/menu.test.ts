@@ -1,14 +1,15 @@
 // The menu's tests, on the fake game (Longshot.exe mod test game/mods/menu; cargo test -p modtool runs them too), its
 // settings page hosted as the Insert menu hosts it (game.ui.host) and read from UI's trees (game.ui). The layout tests
-// give the menu the rows the system mods declare (game.menu.systemSettings: their manifests) and check each tab and
-// page the menu lays out (layout.ts) against them: every row, heading and link, in the layout's order, with its label
-// and its input's kind, each section keeping a row on every PC, and a row the layout does not name where its place
-// puts it. The docs tests hold the settings page's table (docs/user/graphics-and-controls.md, game.menu.settingsTable)
-// to the layout: a line for each row, in its order. The others check the values, the texts in the menu's language, the questions asked first (the renderer's
-// restart question and the Output resolution preview's countdown, from its status), the Microphone level line, the
-// bindings and what goes back to the game.
+// give the menu the rows the system mods declare (game.menu.systemSettings: their manifests, each row placed by its
+// `place`) and check each tab and page the menu lays out against them: every row, heading and link, in the order
+// laidOut gives (held to PLACED, the order the menu had when the layout named the rows), with its label and its input's
+// kind, each section keeping a row on every PC, and each system mod's place naming a tab, section and anchor the menu
+// has. The docs tests hold the settings page's table (docs/user/graphics-and-controls.md, game.menu.settingsTable) to
+// the layout: a line for each row, in its order. The others check the values, the texts in the menu's language, the
+// questions asked first (the renderer's restart question and the Output resolution preview's countdown, from its
+// status), the Microphone level line, the bindings and what goes back to the game.
 
-import { BIND, askingOf, laidOut, swapOf } from "../src/view.ts";
+import { BIND, MENU_OWN, askingOf, laidOut, swapOf } from "../src/view.ts";
 import { PAGES, TABS } from "../src/layout.ts";
 import type { Entry, Panel } from "../src/layout.ts";
 import log from "longshot/log";
@@ -25,25 +26,44 @@ const MENU = "system/menu";
 const INPUT: Record<string, string> = { toggle: "Pressable", choice: "Choice", slider: "Slider", button: "Pressable",
   link: "Pressable", text: "TextInput" };
 
-/** The keys the layout names. */
-const namedKeys = (): string[] => [...TABS, ...PAGES].flatMap((p) =>
-  (p.entries as readonly Entry[]).filter((e): e is string => typeof e === "string"));
+/** A line of a tab or page as laid out: a row by its key, or the layout's own entry (a heading, a link, a line). */
+type Line = string | Entry;
 
-/** The rows the game gives the menu that the layout names: the system mods' declarations (game.menu.systemSettings,
- *  their manifests'), each given a range its kind has. Kept for the helpers below by the last test to read them. */
+/** The menu's tabs and pages. */
+const PANELS: readonly Panel[] = [...TABS, ...PAGES];
+
+/** A tab's or page's lines as laidOut gives them from the system mods' rows (`decls`), in order: a row its key, a
+ *  heading, link or line the layout's entry. */
+function linesOf(decls: readonly Decl[], page: string): Line[] {
+  const own = new Map(PANELS.flatMap((p) => p.entries.map((e) =>
+    ["heading" in e ? `h:${p.key}:${e.heading}` : "link" in e ? `l:${e.link}` : `l:${e.own}`, e] as const)));
+  return laidOut(decls as any, (x) => x, page).filter((d) => d.page === page && d.kind !== "tab" && d.kind !== "page")
+    .map((d) => d.mod !== MENU_OWN ? d.key : own.get(d.kind === "heading" ? `h:${page}:${d.key}` : `l:${d.key}`)!);
+}
+
+/** The rows the game gives the menu: the system mods' declarations (game.menu.systemSettings, their manifests'), each
+ *  given a range its kind has. Kept for the helpers below by the last test to read them, with each tab's and page's
+ *  lines. */
 let system: Decl[] = [];
+let lines = new Map<string, Line[]>();
 function menuDecls(game: Game): Decl[] {
-  const named = new Set(namedKeys());
-  system = (game.menu.systemSettings() as Decl[]).filter((d) => named.has(d.key))
+  system = (game.menu.systemSettings() as Decl[])
     .map((d) => ({ ...d, lo: 0, hi: d.kind === "toggle" ? 1 : d.kind === "slider" ? 2 : 3, step: 1 }));
+  lines = new Map(PANELS.map((p) => [p.key, linesOf(system, p.key)]));
   return system;
 }
+
+/** The row keys laid out on the tabs and pages (menuDecls's). */
+const namedKeys = (): string[] => [...lines.values()].flat().filter((e): e is string => typeof e === "string");
 
 /** A row's declaration by its key. */
 const declOf = (key: string): Decl | undefined => system.find((d) => d.key === key);
 
-/** A tab or page of the layout by its key. */
-const panelOf = (key: string): Panel => [...TABS, ...PAGES].find((p) => p.key === key)!;
+/** A tab or page of the layout by its key, with its lines as laid out (menuDecls's). */
+const panelOf = (key: string): { key: string; label: string; entries: readonly Line[] } => {
+  const p = PANELS.find((x) => x.key === key)!;
+  return { key: p.key, label: p.label, entries: lines.get(key) ?? [] };
+};
 
 /** The page's nodes, depth first (the hosted settings root's). */
 const page = (game: Game): Node[] => game.ui.nodes("settings");
@@ -91,7 +111,7 @@ const isRecording = (k: string) => k === "stop_playback" || k === "last_recordin
  *  links; the empty recordings line while the fake host has no recordings. */
 function wantKeys(page: string): string[] {
   const out: string[] = [];
-  for (const e of panelOf(page).entries as readonly Entry[]) {
+  for (const e of panelOf(page).entries) {
     if (typeof e === "string" && (isRecording(e) || e === "dlss5")) {
       continue;   // (DLSS 5 is hidden where it cannot run, as in the fake: its own test)
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
@@ -111,7 +131,7 @@ function wantKeys(page: string): string[] {
 function wantSections(page: string): string[] {
   const out: string[] = [];
   let pending: string | null = null;
-  for (const e of panelOf(page).entries as readonly Entry[]) {
+  for (const e of panelOf(page).entries) {
     if (typeof e !== "string" && "heading" in e) {
       pending = e.label;
       continue;
@@ -127,8 +147,8 @@ function wantSections(page: string): string[] {
 /** The links of the layout: (the tab or page it is on, the link). */
 function links(): { from: string; link: string; opens: string; label: string }[] {
   // (a link shown only with a row on, DLSS 5 settings: its own test)
-  return [...TABS, ...PAGES].flatMap((p) => (p.entries as readonly Entry[]).flatMap((e) =>
-    typeof e !== "string" && "link" in e && !e.shownWith ? [{ from: p.key, link: e.link, opens: e.opens, label: e.label }] : []));
+  return PANELS.flatMap((p) => p.entries.flatMap((e) =>
+    "link" in e && !e.shownWith ? [{ from: p.key, link: e.link, opens: e.opens, label: e.label }] : []));
 }
 
 /** The renderer's declarations given (a text a literal, or `{ key, vars }`: made from a format), the menu open on them. */
@@ -198,7 +218,10 @@ const shows = (game: Game, text: string | RegExp): boolean => page(game).some((n
 const STEADY_MS = 1;
 /** An idle frame's (the menu open, nothing changed): nothing is rendered or read, the script hardly runs. */
 const IDLE_MS = 0.1;
-const SWITCH_MS = 4.5;
+/** A tab's switch: its rows read whole, then drawn. Every system mod's row is declared since rows go by their places
+ *  (the Graphics tab 58 rows, 38 when the layout named them and only those were given): 4.5 then, the Graphics tab
+ *  measured 4.49 ms on the dev PC with them all. */
+const SWITCH_MS = 5.5;
 const START_MS = 8;
 
 /** The most script CPU (ms) in the frames since `from` (an index of game.scriptTime's frames). */
@@ -242,7 +265,7 @@ function tableLines(game: Game, debug = false): string[][] {
  *  system mod declares, none). */
 function tableRows(page: string, decls: ReadonlyMap<string, Decl>): string[] {
   const out: string[] = [];
-  for (const e of panelOf(page).entries as readonly Entry[]) {
+  for (const e of panelOf(page).entries) {
     if (typeof e === "string") {
       const d = decls.get(e);
       if (d && d.kind !== "binding")
@@ -255,6 +278,102 @@ function tableRows(page: string, decls: ReadonlyMap<string, Decl>): string[] {
   }
   return out;
 }
+
+/** Each tab's and page's lines as the menu laid them out from the system mods' rows when layout.ts named each row
+ *  (the menu mod's commit before rows went by their places alone), and still: a row by its key, a heading "# key", a
+ *  link "> key", one of the menu's own lines "= key". A row moved on purpose is moved here too. */
+const PLACED: Record<string, readonly string[]> = {
+  graphics: [
+    "quality_preset", "# resolution", "ultrawide", "output_res", "custom_output_size", "handheld_profile", "dlss",
+    "dlss_model", "fsr4_model", "dlss_pre_bloom", "dynamic_resolution", "resolution", "sharpness", "dlss5",
+    "> dlss5_settings", "# framegen", "frame_generation", "frame_generation_multiplier", "frame_generation_target",
+    "frame_generation_by", "frame_rate_cap", "nvidia_reflex", "amd_anti-lag_2", "# screen", "fullscreen",
+    "fullscreen_monitor", "crt_filter", "crt_lines", "ultrawide_menus", "hud_layout", "hud_health_x", "hud_health_y",
+    "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale", "hud_minimap_x", "hud_minimap_y",
+    "hud_minimap_scale", "reset_hud_placement", "vsync", "upscaling", "# hdr", "hdr", "hdr_paper_white",
+    "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper", "# accessibility", "colour_vision", "# post_processing",
+    "reshade_preset", "reshade_compare", "reshade_user_pick", "reshade_rescan", "# detail", "anisotropic_filtering",
+    "grass_distance", "shadow_resolution", "shadow_steady_fit", "tree_shadow_smoothing", "tree_shadow_radius",
+    "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "# gpu", "gpu_device", "headset",
+  ],
+  audio: [
+    "volume", "mute_in_background", "output_device", "audio_output", "> controller_speaker", "microphone",
+    "microphone_gain", "test_microphone", "= microphone_level",
+  ],
+  gameplay: [
+    "fps_counter", "fps_counter_position", "fps_counter_size", "> fps_details", "menu_size", "menu_theme",
+    "game_speed", "game_language", "menu_language", "> discord_settings", "pause_in_background", "field_of_view",
+    "text_speed", "text_size", "skip_title_screen", "area_name_banner", "skip_opening", "bug_report", "restart",
+    "quit",
+  ],
+  controls: [
+    "controller_in_background", "keyboard", "mouse_camera", "disable_camera_centering", "mouse_sensitivity",
+    "invert_mouse_vertical", "invert_mouse_horizontal", "invert_camera_x", "invert_camera_y", "camera_speed",
+    "stick_dead_zone", "stick_range", "vibration", "rumble_strength", "test_vibration", "dualsense_hd_haptics",
+    "> motion", "walk_mode", "walk_speed", "sprint", "> controls_page", "menu_shortcut", "controller_menu_button",
+    "compact_menu_key", "command_palette_key",
+  ],
+  nfc: [
+    "nfc_tag", "tap_tag", "remove_tag", "scan_tag",
+  ],
+  debug: [
+    "autosave:", "# developer", "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering",
+    "descriptor_reuse", "sampler_cache", "robust_buffers", "present_queue", "astc_as_rgba8", "intel_shader_compiles",
+    "intel_quick_compute_builds", "weak_laptop", "overlay", "# input_recording", "record_input", "> play_recording",
+    "drift_correction", "debug_tools", "heart_protection", "damage_taken", "no-clip_flight", "return_to_mark",
+    "clock_hour", "set_time", "pouch_item", "pouch_change", "change_quantity", "free_camera", "teleport_to",
+    "teleport", "switch_age", "inventory_equipment", "inventory_items", "inventory_masks", "inventory_upgrades",
+    "inventory_quest", "inventory_more_upgrades", "inventory_amount", "movement_speed", "mark_position",
+  ],
+  motion: [
+    "motion_controls", "motion_sensitivity_x", "motion_sensitivity_y", "invert_motion_x", "invert_motion_y",
+    "motion_deadzone",
+  ],
+  controller_speaker: [
+    "pad_speaker_volume", "pad_speaker_sync", "pad_speaker_headphones", "pad_speaker_headphone_volume",
+    "pad_speaker_navi_voice", "pad_speaker_navi_sound", "pad_speaker_target", "pad_speaker_ocarina",
+    "pad_speaker_pickup", "pad_speaker_item", "pad_speaker_fairy", "pad_speaker_ui", "pad_speaker_agony",
+    "pad_speaker_low_health", "pad_speaker_fishing", "pad_speaker_bottle",
+  ],
+  fps_details: [
+    "version_and_hardware_at_every_level", "vram_line", "textures_line", "draws_line", "dispatches_line",
+    "render_passes_line", "draws_skipped_line", "texture_uploads_line", "pipelines_built_line", "gpu_slot_waits_line",
+    "queue_submits_line", "write-backs_line", "cpu_and_gpu_lines", "render_lines",
+  ],
+  dlss5_settings: [
+    "dlss5_preset", "dlss5_resolution", "dlss5_detail", "dlss5_colour", "dlss5_style", "dlss5_strengths",
+    "dlss5_intensity", "dlss5_local_structure", "dlss5_local_tone", "dlss5_skin", "dlss5_auto_mask",
+    "dlss5_highlight", "dlss5_model",
+  ],
+  recordings: [
+    "stop_playback", "last_recording", "= no_recordings",
+  ],
+  sim_turf_settings: [
+    "sim_turf_actor_renderer", "sim_turf_actor_preset", "sim_turf_actor_blades", "sim_turf_actor_reach",
+    "sim_turf_actor_fade_start",
+  ],
+  discord_settings: [
+    "text", "image", "imageText", "appId", "modsMaySet",
+  ],
+  controls_page: [
+    "layout_preset", "button_prompts", "# bindings", "bind_a", "bind_b", "bind_x", "bind_y", "bind_l", "bind_r",
+    "bind_zl", "bind_zr", "bind_plus", "bind_minus", "bind_ls", "bind_rs", "bind_up", "bind_down", "bind_left",
+    "bind_right", "bind_move_up", "bind_move_down", "bind_move_left", "bind_move_right", "bind_cam_up",
+    "bind_cam_down", "bind_cam_left", "bind_cam_right", "bind_walk", "bind_sprint", "bind_note_l", "bind_note_r",
+    "bind_note_a", "bind_note_y", "bind_note_x", "bind_toggle_hud", "bindings_reset",
+  ],
+};
+
+/** A laid-out line as PLACED writes it. */
+const tagOf = (e: Line): string => typeof e === "string" ? e : "heading" in e ? `# ${e.heading}` : "link" in e
+  ? `> ${e.link}` : `= ${e.own}`;
+
+/** The system mods' settings that are no row of the menu, and why: each looked at when it is added. */
+const NOT_ROWS: Record<string, string> = {
+  dlss5_custom: "the game's own state: the DLSS 5 preset row's Custom gives it back (settings/dlss5.rs)",
+};
+/** The kinds the menu has no input for: a keybind is rebound on the Mods tab's Keybinds page, every mod's together. */
+const NOT_ROW_KINDS = new Set(["keybind"]);
 
 export default {
   "layout: every tab draws its rows, headings and links in the menu's own order, each with its label": async (game: Game,
@@ -272,7 +391,7 @@ export default {
       const own = tab.key === "debug" ? ["@about"] : [];   // (the menu mod's own About page, the Debug tab's last line)
       assert.deepEqual(drawnKeys(game), [...wantKeys(tab.key), ...own], `the ${tab.key} tab's inputs and their order`);
       assert.ok(inOrder(texts(game), wantSections(tab.key)), `the ${tab.key} tab's sections`);
-      for (const e of tab.entries) {
+      for (const e of panelOf(tab.key).entries) {
         const d = typeof e === "string" ? declOf(e) : undefined;
         if (!d || !INPUT[d.kind] || d.key === "dlss5")
           continue;
@@ -289,25 +408,53 @@ export default {
     }
   },
 
-  "layout: the menu names each key once, each one a system mod declares": async (game: Game, assert: Assert) => {
+  "layout: each tab and page lays its rows out where they were (PLACED), each row by its place": async (game: Game,
+    assert: Assert) => {
+    menuDecls(game);
+    for (const p of PANELS)
+      assert.deepEqual(panelOf(p.key).entries.map(tagOf), PLACED[p.key] ?? [],
+        `the ${p.key} ${TABS.includes(p) ? "tab" : "page"}`);
+    assert.deepEqual(Object.keys(PLACED).filter((k) => !PANELS.some((p) => p.key === k)), [],
+      "PLACED's tabs and pages");
+  },
+
+  "layout: every system mod's setting is a row on a tab or page, once, its place naming what the menu has": async (
+    game: Game, assert: Assert) => {
+    // (a setting with no place, or a place naming a tab, heading or anchor the menu has not, was nowhere or at a page's
+    //  end: Discord's rows, four shadow tuning rows and the mod inspector's Corner line were missing that way)
+    const decls = menuDecls(game);
     const named = namedKeys();
     assert.equal(new Set(named).size, named.length, "each key once");
-    const declared = new Set((game.menu.systemSettings() as Decl[]).map((d) => d.key));
-    // (the Play recording page's rows are the host's recordings)
-    for (const k of named.filter((k) => !isRecording(k)))
-      assert.ok(declared.has(k), `${k}: a system mod's setting`);
+    const on = new Map(PANELS.map((p) => [p.key, new Set(panelOf(p.key).entries.flatMap((e) =>
+      typeof e === "string" ? [e] : "link" in e ? [e.link] : "own" in e ? [e.own] : []))]));
+    for (const d of decls) {
+      if (d.key in NOT_ROWS || NOT_ROW_KINDS.has(d.kind))
+        continue;
+      const panel = PANELS.find((p) => p.key === d.page);
+      if (!panel || d.page === "mods") {
+        assert.ok(false, `${d.mod}: ${d.key}'s place's tab ${JSON.stringify(d.page)} is no tab or page of the menu`);
+        continue;
+      }
+      if (d.section)
+        assert.ok(panel.entries.some((e) => "heading" in e && e.heading === d.section),
+          `${d.mod}: ${d.key}'s section ${JSON.stringify(d.section)} is no heading of ${d.page}`);
+      for (const anchor of [d.after, d.before])
+        if (typeof anchor === "string")
+          assert.ok(on.get(d.page)?.has(anchor),
+            `${d.mod}: ${d.key}'s anchor ${JSON.stringify(anchor)} is no row of ${d.page}`);
+      assert.ok(on.get(d.page)?.has(d.key), `${d.mod}: ${d.key}: laid out on ${d.page}`);
+    }
+    for (const u of game.menu.unplacedSettings() as { mod: string; key: string; kind: string }[])
+      assert.ok(u.key in NOT_ROWS || NOT_ROW_KINDS.has(u.kind), `${u.mod}: ${u.key} has no place: no tab shows it`);
+    for (const k of Object.keys(NOT_ROWS))
+      assert.ok([...decls, ...game.menu.unplacedSettings()].some((d: { key: string }) => d.key === k),
+        `NOT_ROWS: ${k} is no system mod's setting any more: take it off`);
     assert.ok(links().some((l) => l.link === "controls_page"), "the Controls page's link is controls_page");
   },
 
   "docs: the settings page's table has a line for each row of the tabs, in the layout's order": async (game: Game,
     assert: Assert) => {
-    const all = game.menu.systemSettings() as Decl[];
-    const decls = new Map(all.map((d) => [d.key, d]));
-    const named = new Set(namedKeys());
-    // (the system mods' rows the layout does not name, placed by their own declarations: each has its line, out of
-    //  the order's check)
-    const placed = new Set(all.filter((d) => TABLE_PAGES.includes(d.page) && !named.has(d.key) && d.kind !== "binding")
-      .map((d) => d.label));
+    const decls = new Map(menuDecls(game).map((d) => [d.key, d]));
     const lines = tableLines(game);
     assert.ok(lines.length > 40, `the table read: ${lines.length} lines`);
     const listed = new Set(lines.map((c) => c[1]));
@@ -315,15 +462,12 @@ export default {
     assert.ok(rows.length > 40 && rows.includes("Quality preset"), "the layout's rows read");
     assert.deepEqual(rows.filter((r) => !listed.has(r) && !ACTIONS.has(r)), [], "rows with no line in the table");
     const shown = new Set(rows);
-    assert.deepEqual(lines.map((c) => c[1]).filter((o) => !shown.has(o) && !placed.has(o)), [],
-      "lines for rows the menu no longer has");
-    assert.deepEqual([...placed].filter((l) => !listed.has(l)), [], "system mods' rows with no line in the table");
-    assert.deepEqual([...placed].filter((l) => shown.has(l)), [], "a row both placed by its mod and named by the layout");
+    assert.deepEqual(lines.map((c) => c[1]).filter((o) => !shown.has(o)), [], "lines for rows the menu no longer has");
     // (the Controls page's rows are listed among the Controls tab's)
     const page = new Set(tableRows("controls_page", decls));
     const order = TABLE_PAGES.filter((p) => p !== "controls_page").flatMap((p) => tableRows(p, decls))
       .filter((r) => !ACTIONS.has(r) && !page.has(r));
-    assert.deepEqual(lines.map((c) => c[1]).filter((o) => !placed.has(o) && !page.has(o)), order, "the layout's order");
+    assert.deepEqual(lines.map((c) => c[1]).filter((o) => !page.has(o)), order, "the layout's order");
     for (const c of lines) {
       assert.equal(c.length, 4, `${c[1]}: four cells`);
       assert.ok(c[2] && (c[3] || NO_DEFAULT.has(c[1])), `${c[1]}: its choices and its default`);
@@ -341,16 +485,15 @@ export default {
     assert.deepEqual(found, [["Debug", "Player: Damage taken", "Normal"]], "its line");
     const d = (game.menu.systemSettings() as Decl[]).find((x) => x.key === "damage_taken");
     assert.ok(d && d.page === "debug" && (d.choices as string[]).includes("Normal"), "system/damage places it on Debug");
-    assert.ok(!namedKeys().includes("damage_taken"), "by its declaration, not the layout");
   },
 
   "layout: every section keeps a row on every PC": async (game: Game, assert: Assert) => {
     // (a row with needs, shownIf or choiceNeeds can be hidden, and one no mod declares is a mod's that may be off: a
     //  section of only such rows would show its title over nothing on a GPU without them)
-    const decls = new Map((game.menu.systemSettings() as Decl[]).map((d) => [d.key, d]));
+    const decls = new Map(menuDecls(game).map((d) => [d.key, d]));
     const always = (k: string) => { const d = decls.get(k); return !!d && !d.needs && !d.shownIf && !d.choiceNeeds; };
-    for (const p of [...TABS, ...PAGES]) {
-      const entries = p.entries as readonly Entry[];
+    for (const p of PANELS) {
+      const entries = panelOf(p.key).entries;
       entries.forEach((e, i) => {
         if (typeof e === "string" || !("heading" in e))
           return;
@@ -361,33 +504,43 @@ export default {
     }
   },
 
-  "layout: a row the layout does not name goes where its place says": async (game: Game, assert: Assert) => {
-    // (laidOut alone, as the game's settings declare such rows: sprint-walk's before the Controls page's link, in
-    //  their order; a mod's row at its section's end; one with no anchor at its tab's end; one of no page nowhere)
+  "layout: a row goes where its place says": async (game: Game, assert: Assert) => {
+    // (laidOut alone: before or after a row or link, several there by their order; at its section's end, by its order;
+    //  no section the page's top; an anchor not on the page, or anchors in a loop, no anchor; a section the page has
+    //  not, its end; a page the menu has not, nowhere)
     void game;
     const row = (page: string, key: string, place: Record<string, unknown> = {}) => ({ key, page, section: "",
       kind: "toggle", label: key, help: "", lo: 0, hi: 1, step: 1, default: 0, choices: [], opens: "", verb: "",
-      confirm: "", unit: null, mod: "system/x", flags: { restart: false,
+      confirm: "", unit: null, mod: "system/x", after: null, before: null, order: 0, flags: { restart: false,
         presetExempt: false, stopsAtEnds: false, wraps: false, commitOnRelease: false, hints: false, game: true,
         live: false }, ...place }) as any;
     const out = laidOut([
       row("controls", "invert_camera_y"),
       row("controls", "sprint", { before: "controls_page", order: 240 }),
       row("controls", "walk_mode", { before: "controls_page", order: 220 }),
-      row("controls", "menu_shortcut"),
-      row("graphics", "crt_filter", { section: "screen" }),
-      row("graphics", "vsync"),
-      row("graphics", "hdr"),
-      row("gameplay", "area_name_banner"),
+      row("controls", "menu_shortcut", { after: "controls_page" }),
+      row("controls", "loop_a", { after: "loop_b" }),
+      row("controls", "loop_b", { after: "loop_a" }),
+      row("graphics", "crt_filter", { section: "screen", order: 10 }),
+      row("graphics", "vsync", { section: "screen" }),
+      row("graphics", "crt_lines", { after: "crt_filter" }),
+      row("graphics", "quality_preset"),
+      row("graphics", "hdr", { section: "hdr" }),
+      row("graphics", "late", { section: "no_such_heading" }),
+      row("gameplay", "area_name_banner", { after: "no_such_row" }),
+      row("gameplay", "fps_counter_size"),
       row("nowhere", "lost"),
     ], (x) => x);
     const keys = (page: string) => out.filter((d) => d.page === page).map((d) => d.key);
-    assert.deepEqual(keys("controls"), ["invert_camera_y", "motion", "walk_mode", "sprint", "controls_page",
-      "menu_shortcut"], "before the link, each in its order");
-    assert.deepEqual(keys("graphics"), ["resolution", "dlss5_settings", "framegen", "screen", "vsync", "crt_filter", "hdr", "hdr",
-      "accessibility", "post_processing", "detail", "sim_turf_settings", "gpu"], "at its section's end (the headings are the layout's)");
-    assert.equal(out.find((d) => d.key === "crt_filter")?.section, "screen", "in that section");
-    assert.deepEqual(keys("gameplay").slice(-2), ["discord_settings", "area_name_banner"], "at its tab's end");
+    assert.deepEqual(keys("controls"), ["motion", "walk_mode", "sprint", "controls_page", "menu_shortcut",
+      "invert_camera_y", "loop_a", "loop_b"], "before and after a link, each in its order; a loop at the top's end");
+    assert.deepEqual(keys("graphics"), ["quality_preset", "resolution", "dlss5_settings", "framegen", "screen", "vsync",
+      "crt_filter", "crt_lines", "hdr", "hdr", "accessibility", "post_processing", "detail", "sim_turf_settings", "gpu",
+      "late"], "the page's top, its sections' ends in order (the headings are the layout's), a row after a row");
+    assert.equal(out.find((d) => d.key === "crt_lines")?.section, "screen", "an anchored row in its anchor's section");
+    assert.equal(out.find((d) => d.key === "late")?.section, "gpu", "a section the page has not: the page's end");
+    assert.deepEqual(keys("gameplay"), ["discord_settings", "area_name_banner", "fps_counter_size", "fps_details"],
+      "an anchor not on the page: none (Discord status's link, after Menu language, at the top's end)");
     assert.ok(!out.some((d) => d.key === "lost"), "a page the menu has not: not shown");
     assert.deepEqual(out.filter((d) => d.kind === "tab").map((d) => d.key), TABS.map((t) => t.key), "the tabs first");
   },
@@ -640,8 +793,8 @@ export default {
 
   "a row's texts are its declaration's: labels, choices, values, help and why it is locked": async (game: Game, assert: Assert) => {
     await started(game, [
-      { page: "graphics", kind: "choice", key: "output_res", label: "Ausgabe", opens: "", choices: ["Nativ", "1080p", "4K"],
-        help: "Die Größe." },
+      { page: "graphics", section: "resolution", kind: "choice", key: "output_res", label: "Ausgabe", opens: "",
+        choices: ["Nativ", "1080p", "4K"], help: "Die Größe." },
       { page: "graphics", kind: "toggle", key: "vsync", label: "VSync", opens: "" },
       { page: "graphics", kind: "slider", key: "fov", label: "Sichtfeld", opens: "", lo: 60, hi: 120, step: 10, unit: "°" },
     ]);
@@ -747,8 +900,8 @@ export default {
 
   "Sprint's Toggle cell says what its toggle does": async (game: Game, assert: Assert) => {
     await started(game, [
-      { page: "controls", kind: "binding", key: "bind_sprint", label: "Sprint", opens: "" },
-      { page: "controls", kind: "binding", key: "bind_a", label: "A", opens: "" },
+      { page: "controls_page", section: "bindings", kind: "binding", key: "bind_sprint", label: "Sprint", opens: "" },
+      { page: "controls_page", section: "bindings", kind: "binding", key: "bind_a", label: "A", opens: "" },
     ]);
     game.menu.setBinding("bind_sprint", { pad: [-1, -1], keys: [0, 0] });
     game.menu.setBinding("bind_a", { pad: [0, 1], keys: [0x20, 0] });
@@ -763,7 +916,7 @@ export default {
   "a binding is a line of its inputs, and an input another control uses is asked first": async (game: Game, assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "controls", label: "Controls", opens: "" },
-      { page: "controls", kind: "binding", key: "bind_a", label: "A", opens: "" },
+      { page: "controls_page", section: "bindings", kind: "binding", key: "bind_a", label: "A", opens: "" },
     ]);
     // (the bindings are on the Controls page, its link on the Controls tab)
     await showTabOf(game, "controls");
@@ -1010,7 +1163,9 @@ export default {
     ]);
     const before = drawnKeys(game);
     assert.deepEqual(before, ["vsync", "hdr", "sim_turf_settings"]);
-    const after = ["volume", "@close:volume", "mute_in_background", "controller_speaker"];
+    // (the Controller speaker link goes after Audio output, which this test has not: at the top's end, where the
+    //  layout's own lines come before the rows of the same order)
+    const after = ["controller_speaker", "volume", "@close:volume", "mute_in_background"];
     game.ui.change(game.ui.find({ kind: "Tabs" }), 1);
     const seen: string[][] = [];
     for (let f = 0; f < 5; f++) {

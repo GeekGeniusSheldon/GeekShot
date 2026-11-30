@@ -5,105 +5,116 @@
 
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { OWN, PAGES, TABS } from "./layout.ts";
-import type { Entry, Panel } from "./layout.ts";
+import type { Panel } from "./layout.ts";
 
 /** The `mod` of a declaration the menu makes itself (a tab, a page, a heading, a link, one of its own lines). */
 export const MENU_OWN = "@menu";
 
-/** Every row key the layout names. */
-export const LAID_OUT: ReadonlySet<string> = new Set([...TABS, ...PAGES].flatMap((p) =>
-  p.entries.flatMap((e) => (typeof e === "string" ? [e] : []))));
-
 /** The links that show only while a row is shown and on (layout.ts `shownWith`), by the link's key. */
 const SHOWN_WITH: ReadonlyMap<string, string> = new Map([...TABS, ...PAGES].flatMap((p) =>
-  p.entries.flatMap((e) => (typeof e !== "string" && "link" in e && e.shownWith ? [[e.link, e.shownWith] as const] : []))));
+  p.entries.flatMap((e) => ("link" in e && e.shownWith ? [[e.link, e.shownWith] as const] : []))));
 
 /** The rows a link shows with (SHOWN_WITH's): a page's layout changes with their value, not only with what is shown. */
 export const SHOWN_WITH_ROWS: ReadonlySet<string> = new Set(SHOWN_WITH.values());
 
 /** A declaration of the menu's own: a tab, a page, a heading, a link or a line, its label in the menu's language. */
 function own(kind: "tab" | "page" | "heading" | "link" | "line", key: string, page: string, section: string,
-  label: string, opens = "", help = ""): SettingsHostDecl {
+  label: string, opens = "", help = "", at: { after?: string; before?: string; order?: number } = {}): SettingsHostDecl {
   return { key, page, section, kind, label, help, lo: 0, hi: 0, step: 1, default: 0, choices: [], opens, verb: "",
-    confirm: "", unit: null, displayScale: null, mod: MENU_OWN, after: null, before: null, order: 0, notPickable: [],
+    confirm: "", unit: null, displayScale: null, mod: MENU_OWN, after: at.after ?? null, before: at.before ?? null,
+    order: at.order ?? 0, notPickable: [],
     flags: { restart: false, presetExempt: false, stopsAtEnds: false, wraps: false, commitOnRelease: false,
       hints: false, game: false } };
 }
 
-/** A declaration on a page and in a section. */
-function placed(d: SettingsHostDecl, page: string, section: string): SettingsHostDecl {
-  return { ...d, page, section };
-}
-
-/** The lines of one tab or page: the layout's in order, each row its declaration's (a key with none is left out), then
- *  each declaration the layout does not name whose place is this page, where its place says: after or before a row of
- *  it, else at its section's end, else at the page's end; several at one anchor by their order (lower first). */
-function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], byKey: ReadonlyMap<string, SettingsHostDecl>,
-  tr: (english: string) => string): SettingsHostDecl[] {
-  const out: SettingsHostDecl[] = [];
+/** The lines of one tab or page: its headings in the layout's order (a section each, after the page's untitled top),
+ *  and each row whose declaration's place is this page with the layout's links and own lines, each where its place
+ *  says: after or before a row or link of the page (the anchor's section is its own), else at its section's end (a
+ *  section the page has not: the page's end); several at one anchor or section end by their order, lower first, then
+ *  as declared. An anchor not on the page, or one that comes back round to the line, is no anchor. A key declared
+ *  twice is its last declaration's. */
+function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], tr: (english: string) => string):
+  SettingsHostDecl[] {
+  const headings: SettingsHostDecl[] = [];
+  const lines: SettingsHostDecl[] = [];
   let section = "";
-  for (const e of panel.entries as readonly Entry[]) {
-    if (typeof e === "string") {
-      const d = byKey.get(e);
-      if (d)
-        out.push(placed(d, panel.key, section));
-    } else if ("heading" in e) {
+  for (const e of panel.entries) {
+    if ("heading" in e) {
       section = e.heading;
-      out.push(own("heading", e.heading, panel.key, e.heading, tr(e.label)));
+      headings.push(own("heading", e.heading, panel.key, e.heading, tr(e.label)));
     } else if ("link" in e) {
-      out.push(own("link", e.link, panel.key, section, tr(e.label), e.opens, e.help ? tr(e.help) : ""));
+      lines.push(own("link", e.link, panel.key, section, tr(e.label), e.opens, e.help ? tr(e.help) : "", e));
     } else {
       const o = OWN[e.own];
-      out.push(own("line", e.own, panel.key, section, tr(o.label), "", o.help ? tr(o.help) : ""));
+      lines.push(own("line", e.own, panel.key, section, tr(o.label), "", "help" in o ? tr(o.help) : "", e));
     }
   }
-  const strays = onPage.filter((d) => !LAID_OUT.has(d.key) && d.mod !== MENU_OWN)
-    .map((d, i) => ({ d, i })).sort((a, b) => a.d.order - b.d.order || a.i - b.i).map((x) => x.d);
-  // (each anchor's strays in their order: the next one goes after the ones placed there before it)
-  const placedAt = new Map<string, number>();
-  for (const d of strays) {
-    const anchor = d.after ? `a:${d.after}` : d.before ? `b:${d.before}` : `s:${d.section}`;
-    let at = -1;
-    if (d.after) {
-      const i = out.findIndex((x) => x.key === d.after);
-      at = i < 0 ? -1 : i + 1;
-    } else if (d.before) {
-      at = out.findIndex((x) => x.key === d.before);
-    } else if (d.section) {
-      const h = out.findIndex((x) => x.kind === "heading" && x.key === d.section);
-      if (h >= 0) {
-        let end = h + 1;
-        while (end < out.length && out[end]?.kind !== "heading")
-          end++;
-        at = end;
-      }
+  const last = new Map<string, number>();
+  onPage.forEach((d, i) => last.set(d.key, i));
+  lines.push(...onPage.filter((d, i) => d.mod !== MENU_OWN && last.get(d.key) === i));
+  const byKey = new Map(lines.map((d) => [d.key, d]));
+  // (the anchor a line keeps: one on the page that does not lead back to it)
+  const anchorOf = (d: SettingsHostDecl): string | null => {
+    const a = d.after ?? d.before;
+    if (!a || !byKey.has(a))
+      return null;
+    const seen = new Set<string>();
+    for (let k: string | null = a; k && !seen.has(k); ) {
+      if (k === d.key)
+        return null;
+      seen.add(k);
+      const n: SettingsHostDecl | undefined = byKey.get(k);
+      const next: string | null | undefined = n ? (n.after ?? n.before) : null;
+      k = next && byKey.has(next) ? next : null;
     }
-    if (at < 0) {
-      at = out.length;
-    } else if (d.before) {
-      // (before the anchor, after the strays placed before it already)
-      at = Math.max(at, 0);
-    } else {
-      at += placedAt.get(anchor) ?? 0;
-    }
-    const sectionAt = (() => {
-      for (let i = Math.min(at, out.length) - 1; i >= 0; i--)
-        if (out[i]?.kind === "heading")
-          return out[i]?.key ?? "";
-      return "";
-    })();
-    out.splice(at, 0, placed(d, panel.key, sectionAt));
-    placedAt.set(anchor, (placedAt.get(anchor) ?? 0) + 1);
+    return a;
+  };
+  const sections = new Set(headings.map((h) => h.key));
+  const tops = new Map<string, SettingsHostDecl[]>();
+  const afters = new Map<string, SettingsHostDecl[]>();
+  const befores = new Map<string, SettingsHostDecl[]>();
+  const add = (m: Map<string, SettingsHostDecl[]>, k: string, d: SettingsHostDecl) => {
+    const l = m.get(k);
+    if (l)
+      l.push(d);
+    else
+      m.set(k, [d]);
+  };
+  const endSection = headings.at(-1)?.key ?? "";
+  for (const d of lines) {
+    const a = anchorOf(d);
+    if (a)
+      add(d.after === a ? afters : befores, a, d);
+    else
+      add(tops, sections.has(d.section) || d.section === "" ? d.section : endSection, d);
+  }
+  // (each group in its order, then as declared: `lines` is in declaration order and sort is stable)
+  for (const m of [tops, afters, befores])
+    for (const l of m.values())
+      l.sort((a, b) => a.order - b.order);
+  const out: SettingsHostDecl[] = [];
+  const put = (d: SettingsHostDecl, inSection: string) => {
+    for (const b of befores.get(d.key) ?? [])
+      put(b, inSection);
+    out.push(d.section === inSection ? d : { ...d, section: inSection });
+    for (const a of afters.get(d.key) ?? [])
+      put(a, inSection);
+  };
+  for (const d of tops.get("") ?? [])
+    put(d, "");
+  for (const h of headings) {
+    out.push(h);
+    for (const d of tops.get(h.key) ?? [])
+      put(d, h.key);
   }
   return out;
 }
 
 /** The menu as it lays it out: its tabs and pages first, then each one's lines in order (`panelLines`), from the
- *  settings' declarations (`decls`, keyed by .ini key) and the menu's own layout (layout.ts). `tr` puts the layout's
- *  English in the menu's language. */
+ *  settings' declarations (`decls`, keyed by .ini key, each on the page its place names) and the menu's own layout
+ *  (layout.ts). `tr` puts the layout's English in the menu's language. */
 export function laidOut(decls: readonly SettingsHostDecl[], tr: (english: string) => string, only?: string | null):
   SettingsHostDecl[] {
-  const byKey = new Map(decls.map((d) => [d.key, d]));
   const byPage = new Map<string, SettingsHostDecl[]>();
   for (const d of decls) {
     const list = byPage.get(d.page);
@@ -116,15 +127,8 @@ export function laidOut(decls: readonly SettingsHostDecl[], tr: (english: string
     ...TABS.map((p) => own("tab", p.key, "", "", tr(p.label))),
     ...PAGES.map((p) => own("page", p.key, "", "", tr(p.label))),
     ...[...TABS, ...PAGES].filter((p) => only === undefined || p.key === only)
-      .flatMap((p) => panelLines(p, byPage.get(p.key) ?? [], byKey, tr)),
+      .flatMap((p) => panelLines(p, byPage.get(p.key) ?? [], tr)),
   ];
-}
-
-/** The row keys the layout puts on a tab or page (`settingsHost.decls` reads them with the rows whose place is there:
- *  the page's own, a page at a time). */
-export function panelKeys(page: string): string[] {
-  const p = [...TABS, ...PAGES].find((x) => x.key === page);
-  return p ? p.entries.flatMap((e) => (typeof e === "string" ? [e] : [])) : [];
 }
 
 /** The Microphone level line's two texts, as the renderer's meter said them (keys in English and their values, for

@@ -172,16 +172,19 @@ events reach only the permission's holders.
 ## The menu system mod
 
 `system/menu` (`game/mods/menu`, a TypeScript folder as `Longshot.exe mod init` makes one) lays the menu out itself
-(#2434 step e): its tabs, the pages their links open, and on each its headings, links and rows in order, each row by its
-setting's .ini key (`src/layout.ts`); a setting the layout does not name goes where its declaration's `place` says
-(after or before a row, else at its section's end, else at its page's end: `view.ts` `laidOut`). The declarations it is
+(#2434 step e): its tabs, the pages their links open, and on each its headings in order, its links and its own lines
+(`src/layout.ts`); every row goes where its setting's declaration's `place` says, as a player's mod's row does: after or
+before a row or link of its tab, else at its section's end (the tab's untitled top without one), by its order there,
+then as declared (`view.ts` `laidOut`; [settings](../../modding/settings.md#rows-in-the-insert-menu)). A link or own
+line of the layout is placed by the same rule (its section the heading before it; before the rows of the same order
+there). The declarations it is
 given are the settings service's (`settingsHost.decls`, one for every setting with a place: the area mods' and any
 mod's), with what only the renderer's row of the same key knows taken from it until step f (a slider's unit, the end of
 a list the renderer fills, the old dialogs' words), and the renderer's rows the settings do not declare (the
 recordings' buttons) as they are; the renderer's tabs, pages, headings, links and question are no declarations of it.
 A link may show only with a row (`shownWith`: DLSS 5 settings, while DLSS 5 is shown and On).
 Its own lines: the Microphone level meter (the status's `mic`, its texts the mod's, shown while the test runs) and the
-empty Play recording page's line. It reads the shown page's declarations (`view.ts` `panelKeys` and the page) when the page or the generation changes,
+empty Play recording page's line. It reads the shown page's declarations (`settingsHost.decls` of the page) when the page or the generation changes,
 and its rows and the status with `useHost`, again when `changed` says they moved on: an open menu nothing changes
 costs nothing a frame. `useHost` keeps a row's object while it reads the same, so only a changed row's line is drawn
 again (memo); the runtime's render slicing spreads a big page's first drawing over frames. It draws one
@@ -197,9 +200,11 @@ toggle and a Reset button; an input another control uses asks its question first
 with a `confirm` asks it first in the page's stead. The Mods tab's body is a `Slot` named `mods`.
 
 Its tests (`Longshot.exe mod test game/mods/menu`, run by `cargo test -p modtool` too) check its layout against the
-system mods' declarations (the fake game's `game.menu.systemSettings()`, read from their manifests) declared whole, each
-tab and page checked for every row, heading and link of `layout.ts`, in order, its label, its input and its focus keys,
-each key the layout names one a system mod declares, each section keeping a row on every PC, and a row the layout does not name placed by its declaration; and the texts in the menu's
+system mods' declarations (the fake game's `game.menu.systemSettings()`, read from their manifests, places included)
+declared whole: each tab's and page's rows, headings and links as laid out held to `PLACED` (the order the menu had when
+`layout.ts` named every row, so a place that moves a row fails), each drawn in that order with its label, its input and
+its focus keys; every system mod's setting a row once, its place naming a tab, heading and anchor the menu has (or on
+`NOT_ROWS` with why); each section keeping a row on every PC; `laidOut`'s rules on rows of their own; and the texts in the menu's
 language, the values, the restart question and the preview's countdown, the Microphone level line, the Play recording
 page, the bindings, and the menu's CPU cost (`menu cost:` in the log).
 

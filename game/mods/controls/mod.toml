@@ -26,7 +26,7 @@ help = "Which face button is which. Binding one yourself on the Controls page ma
 store = "options"
 presetExempt = true
 abi = ["host"]
-place = { tab = "controls" }
+place = { tab = "controls_page" }
 
 [[settings]]
 id = "button_prompts"
@@ -47,7 +47,7 @@ store = "options"
 restart = true
 presetExempt = true
 abi = ["renderer", "host"]
-place = { tab = "controls" }
+place = { tab = "controls_page" }
 
 [[settings]]
 id = "mouse_camera"

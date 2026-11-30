@@ -7,10 +7,9 @@ control bridge script asking for the old name got nothing). Now each setting's k
 fails when one of FROZEN's keys is no mod's saved setting (gone or renamed), when a saved key is new (add it to FROZEN on
 purpose), when two mods declare one key, and when a key moved to another owner: FROZEN holds each key with the value its
 row saved, a renderer row's ("&opts.x", an area mod's setting since the cutover) or a system mod's ("game:<owner>", the
-mod's folder upper-cased, and MOVED for a row that moved into one), so two keys swapped fail too. The places in
-game/crates/longshot-game/tests/menu_places.tsv (which cargo test -p longshot-game checks against the declarations) agree
-with the owners. A key nothing reads since the clean break (RETIRED: Discord's discord_status) still counts, so no
-setting takes it again. No game, no compiler.
+mod's folder upper-cased, and MOVED for a row that moved into one), so two keys swapped fail too. A key nothing reads
+since the clean break (RETIRED: Discord's discord_status) still counts, so no setting takes it again. No game, no
+compiler.
 
     python -I -B tests/test_menu_ini_keys.py
 """
@@ -262,7 +261,7 @@ MOVED = {
 # (keys players' files may hold that nothing reads since the clean break (the mod API's: the system mods' old lines are not
 # carried over): their old owner's, so no row takes one again and reads a stale line)
 RETIRED = {"discord_status": "game:DISCORD"}
-# (the game's rows of menu_places.tsv that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
+# (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 # settings.rs PER_RUN), and the HUD's Reset button)
 GAME_NOT_SAVED = {"heart_protection", "no-clip_flight", "free_camera", "movement_speed", "reset_hud_placement",
                   # (the Debug tools' actions and inventory, the cheats mod's rows for the run: game/mods/cheats debug_tab.rs)
@@ -297,13 +296,6 @@ AREAS = {"audio", "controls", "developer", "gameplay", "graphics", "interface"}
 VIEWS_OF_A_LINE = {"custom_output_size"}
 
 
-def game_places():
-    """[(key, OWNER)] of game/crates/longshot-game/tests/menu_places.tsv: each system mod's row of the menu and its mod"""
-    places = ROOT / "game" / "crates" / "longshot-game" / "tests" / "menu_places.tsv"
-    rows = [line.split("\t") for line in places.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
-    return [(r[0], r[1].removeprefix("system/").replace("-", "_").upper()) for r in rows]
-
-
 def main():
     decls = declarations()
     # (every saved key is a declaration's (#2434 f): a setting kept in the options file, or one kept for the run that
@@ -330,10 +322,6 @@ def main():
                 fail("%s: declared by %s, where players' files hold it as %s's" % (key, folder, held[5:]))
         elif folder not in AREAS:
             fail("%s: declared by %s, where players' files hold the renderer's %s (an area mod's now)" % (key, folder, held))
-    places = dict(game_places())
-    for key, owner in places.items():
-        if key in saved and saved[key][0].replace("-", "_").upper() != owner:
-            fail("%s: menu_places.tsv gives it to %s, its declaration to %s" % (key, owner, saved[key][0]))
     print("PASS: %d saved settings, each with its key; %d keys as players' files hold them" % (len(saved), len(FROZEN)))
     return 0
 

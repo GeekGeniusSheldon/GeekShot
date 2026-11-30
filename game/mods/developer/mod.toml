@@ -126,7 +126,7 @@ type = "button"
 label = "Save my pipeline list"
 help = "Helps remove first-load stutter for everyone: saves the pipelines your play built (shader hashes and draw state, no game data) with a filled-in report as a zip in Downloads, copies the report and opens the \"Submit your pipelines\" issue. Attach the zip there and paste the report. Nothing is uploaded for you."
 verb = "Save"
-place = { tab = "debug" }
+place = { tab = "debug", section = "developer" }
 
 [[settings]]
 id = "weak_laptop"
@@ -200,4 +200,4 @@ store = "options"
 restart = true
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "debug", after = "save_pipeline_list", order = 65 }
+place = { tab = "debug", after = "save_pipeline_list", order = 5 }

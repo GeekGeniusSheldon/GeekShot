@@ -1,8 +1,8 @@
-// The Insert menu, a system mod (system/menu): its tabs, pages, headings and order are its own (layout.ts, by each
-// setting's .ini key); each row is drawn as the game declares it (longshot/settings-host), with longshot/ui, as one
-// settings page that the Insert menu hosts as its body (docs/dev/reference/settings-declarations.md). The game gives
-// every text in the menu's language and says when something shown changed (`changed`, `rowsChanged`): the menu reads
-// with useHost and draws. A row with a question (`confirm`) asks it first in the page's stead; an input of a binding another control
+// The Insert menu, a system mod (system/menu): its tabs, pages and headings are its own (layout.ts), each row goes
+// where its declaration's place says (view.ts laidOut); each row is drawn as the game declares it
+// (longshot/settings-host), with longshot/ui, as one settings page that the Insert menu hosts as its body
+// (docs/dev/reference/settings-declarations.md). The game gives every text in the menu's language and says when
+// something shown changed (`changed`, `rowsChanged`): the menu reads with useHost and draws. A row with a question (`confirm`) asks it first in the page's stead; an input of a binding another control
 // uses asks first too (Rebind or Cancel). The game's own questions (Restart Needed, the Output resolution preview's
 // Keep changes? and its countdown) and the Microphone level line are drawn from its status. The Mods tab's body is a
 // slot the Mods tab system mod (system/mods-tab) fills. Back presses the page's "@back" (or "@no") control, else the
@@ -19,7 +19,7 @@ import type { SettingsHostDecl, SettingsHostRow, SettingsHostStatus, SettingsHos
 import { t } from "longshot/i18n";
 import log from "longshot/log";
 import { BIND, CHOICES, MODS_SLOT, MODS_TAB, RECORDING_ROWS, SHOWN_WITH_ROWS, START, askingOf, bindValue, helpOf, laidOut,
-  listOf, micTexts, pageKeys, pageLines, panelKeys, questionOf, rowState, swapOf, valuesOf } from "./view.ts";
+  listOf, micTexts, pageKeys, pageLines, questionOf, rowState, swapOf, valuesOf } from "./view.ts";
 import type { Asking, View } from "./view.ts";
 import { TABS } from "./layout.ts";
 import { CREDITS, MARKS } from "./credits.ts";
@@ -84,9 +84,9 @@ function shownPage(view: View): string {
   return view.page?.id ?? TABS[Math.min(view.tab, TABS.length - 1)]?.key ?? "";
 }
 
-/** A page's declarations, laid out with the menu's tabs and pages. */
+/** A page's declarations (the rows whose place is that page), laid out with the menu's tabs and pages. */
 function declsOf(page: string): SettingsHostDecl[] {
-  const got = host.decls(page === MODS_TAB ? [] : panelKeys(page), [page]).decls;
+  const got = host.decls([], [page]).decls;
   return laidOut(got, (english) => t(english), page);
 }
 

@@ -84,7 +84,7 @@ At most 64 settings. Every setting has:
 | `store` | no | In place of `scope`: `"options"`, kept in the profile's `settings.toml` under its id, as Longshot's own settings are ([The options file](#the-options-file)); `"run"`, kept for the run alone (its default at every start) |
 | `restart` | no | `true`: it applies at the next start, and its row says so (the mod still reads the new value at once) |
 | `default` | no | Its value until the player changes it (each type's below) |
-| `place` | no | Its row in the Insert menu, beside Longshot's own ([Rows in the Insert menu](#rows-in-the-insert-menu)): `{"tab": "gameplay", "section": "screen", "before": "bug_report", "order": 500}` (`tab` required; `section` a heading's id, the tab's top when not given; one of `after` and `before`, a row's key; `order` a whole number, lower first among the rows at the same anchor, 0 when not given). Without one it is on the mod's page of the Mods tab alone |
+| `place` | no | Its row in the Insert menu, beside Longshot's own ([Rows in the Insert menu](#rows-in-the-insert-menu)): `{"tab": "gameplay", "before": "bug_report", "order": 500}` (`tab` required, a tab's or page's id; `section` a heading's id, the tab's untitled top when not given; one of `after` and `before`, the key of a row or link on that tab, which puts the row next to it whatever its `section`; `order` a whole number, lower first among the rows at the same anchor or section end, 0 when not given). Without one it is on the mod's page of the Mods tab alone |
 | `presetExempt` | no | `true`: the Quality presets leave its row alone |
 | `shownIf` | no | Its row shows only while this setting is on (not `0` or `false`): one of the mod's own by its id, or another mod's as `"<mod id>:<setting id>"` (`"system/crt:crt_filter"`) |
 | `lockedBy` | no | Its row locked while another setting is on (not `0` or `false`): `{ setting = <a setting, as shownIf names one>, why = <text>, value = <a value of this setting> }`. While locked the Insert menu shows the row greyed out with `why` under its help and with `value` (its own without one), and takes no change of the player's; the value kept is left as it is, and the mod itself still sets it. Without `why`, or with a `value` this setting does not take, the manifest is refused ([Locked by another setting](#locked-by-another-setting)) |
@@ -128,6 +128,17 @@ another is on, and `presetExempt` keeps the Quality presets off it. The player's
 kept, and told to the mod by `changed` (by `"player"`). The row goes when the mod stops. Longshot's own built-in mods
 declare their rows the same way (their keys are in `tests/test_menu_ini_keys.py`).
 
+Where in the tab the row goes, by its `place` (Longshot's own rows go by the same rule):
+
+- with `after` or `before`: next to that row or link, in its section (several at one anchor by their `order`, then as
+  declared);
+- else at the end of its `section`, or of the tab's untitled top (before its first heading) when it names none, by its
+  `order` among the rows there, then as declared; a `section` the tab has not puts it at the tab's end;
+- an anchor that is not on the tab, or anchors that go round in a loop, count as none.
+
+The ids of Longshot's tabs, pages and headings are in the menu mod's `game/mods/menu/src/layout.ts`, its rows' in its
+system mods' `game/mods/<name>/mod.toml`.
+
 ### The engine's settings
 
 The renderer's and the host's settings (the Graphics tab's, the Audio tab's, the controls', the menu's own, the Debug
@@ -156,8 +167,8 @@ that it has the Toggle column (one without is always `false`). Its inputs are th
 `key_<name>=` (`host/nn_hid.c`), which the file keeps as they are. It names no `codec`.
 
 The game owns these settings and the file (#2434). The Insert menu's system mod (`system/menu`) lays them out: its tabs,
-pages, headings and order are its own, by each setting's key (`game/mods/menu/src/layout.ts`); a `place` here says where
-another menu than Longshot's would put the row.
+pages, headings and links are its own (`game/mods/menu/src/layout.ts`), and each row goes where its `place` says
+([Rows in the Insert menu](#rows-in-the-insert-menu)).
 
 ### Setting the hints
 

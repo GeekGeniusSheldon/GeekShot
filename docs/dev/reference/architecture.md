@@ -986,8 +986,7 @@ Skip opening, Sprint, Walk mode and speed, Ultrawide menus, the HUD's layout and
 filter, Colour vision, Shadow resolution, Damage taken and the Debug tools' cheat rows. Each is a setting of the system
 mod that owns the feature (`game/mods/<name>`, a `SettingDecl` with the row's key: [game/DESIGN.md](../../../game/DESIGN.md),
 "Settings"), whose `section` says where it goes: its tab, section, `after` or `before` a key, and its `order`
-(`game/crates/longshot-game/tests/menu_places.tsv` holds each row's place, checked against the declarations by `cargo
-test -p longshot-game`). The game side keeps the value and writes the line of `longshot_options.ini`. A slider's
+(the menu mod's test holds every row where it is: `PLACED` in `game/mods/menu/test/menu.test.ts`). The game side keeps the value and writes the line of `longshot_options.ini`. A slider's
 value reads in the setting's `Format`: its unit (`"%"`), and the default's own text where it has one (Field of view's
 `"100% (original)"`), which `game_setting_text` gives the menu. Discord's old `discord_status` is no row and is not read:
 the mod is switched in the Mods tab.
@@ -1016,7 +1015,7 @@ body, the Mods tab mod's in its Mods tab, and UI gives it the keys (`menu_host_d
 [settings declarations](settings-declarations.md#hosting-the-menus-frame)). Checks:
 `tests/test_menu_modules.py` builds every module (no game) and fails on a missing anchor, a cycle or a doubled key; a
 check that reads rows uses `tests/menu_model_fixture.py` (`menu_text()`, `built_menu()`; the game's settings are not
-built there, no game side), `tests/test_menu_ini_keys.py` counts the system mods' keys from `menu_places.tsv`, and the menu mod's test (`game/mods/menu/test/menu.test.ts`) compares its layout with the settings table in
+built there, no game side), `tests/test_menu_ini_keys.py` holds the system mods' saved keys, and the menu mod's test (`game/mods/menu/test/menu.test.ts`) compares its layout with the settings table in
 [graphics and controls](../../user/graphics-and-controls.md).
 
 ## Tools

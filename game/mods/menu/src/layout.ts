@@ -1,21 +1,28 @@
-// The Insert menu's layout, the menu mod's own: its tabs, the pages their links open, and on each its
-// headings, links and rows in order, each row by its setting's key (longshot_options.ini's line: the area mods'
-// declarations, game/mods/<area>/mod.toml, and any mod's). What a row is (its kind, its values, its texts) is its
-// declaration's; where it goes is here. A setting this layout does not name goes where its declaration's place says
-// (view.ts laidOut: after or before a row, else at its section's end, else at its page's end). Two lines are the menu's
-// own: the Microphone level meter (the renderer's status) and the empty Play recording page's line.
+// The Insert menu's layout, the menu mod's own: its tabs, the pages their links open, and on each its headings in
+// order, its links to pages and its own lines. No row is named here: each goes where its setting's declaration's
+// `place` says (game/mods/<area>/mod.toml for Longshot's own rows, any mod's the same way), laid out by view.ts
+// laidOut. A link or line here is placed as a row is: in the section of the heading before it (the page's top before
+// the first), after or before a row or link of its page, by its order. Two lines are the menu's own: the Microphone
+// level meter (the renderer's status) and the empty Play recording page's line.
 // Pure data: view.ts reads it, the tests check it.
 
-/** One line of a page: a row by its key, a heading, a link to a page, or one of the menu's own lines. */
+/** Where a link or one of the menu's own lines goes, as a row's place says it: after or before a row or link of its
+ *  page, else at its section's end; several at one anchor or section end by their order (lower first, 0 not given). */
+interface Placed {
+  readonly after?: string;
+  readonly before?: string;
+  readonly order?: number;
+}
+
+/** One line of a page the menu makes itself: a heading (a section starts), a link to a page, or one of its own lines. */
 export type Entry =
-  | string
   | { readonly heading: string; readonly label: string }
-  | { readonly link: string; readonly opens: string; readonly label: string; readonly help?: string;
+  | Placed & { readonly link: string; readonly opens: string; readonly label: string; readonly help?: string;
       /** A row's key: the link shows only while that row is shown and on (DLSS 5 settings, while DLSS 5 is). */
       readonly shownWith?: string }
-  | { readonly own: "microphone_level" | "no_recordings" };
+  | Placed & { readonly own: "microphone_level" | "no_recordings" };
 
-/** A tab of the strip, or a page a link opens: its id, its title (a key in English), its lines. */
+/** A tab of the strip, or a page a link opens: its id, its title (a key in English), its own lines. */
 export interface Panel {
   readonly key: string;
   readonly label: string;
@@ -25,266 +32,57 @@ export interface Panel {
 /** The tabs, in the strip's order (the Mods tab's body is system/mods-tab's slot). */
 export const TABS: readonly Panel[] = [
   { key: "graphics", label: "Graphics", entries: [
-    "quality_preset",
     { heading: "resolution", label: "Resolution and upscaling" },
-    "ultrawide",
-    "output_res",
-    "custom_output_size",
-    "handheld_profile",
-    "dlss",
-    "dlss_model",
-    "fsr4_model",
-    "dlss_pre_bloom",
-    "dynamic_resolution",
-    "resolution",
-    "sharpness",
-    "dlss5",
-    { link: "dlss5_settings", opens: "dlss5_settings", label: "DLSS 5 settings", shownWith: "dlss5",
+    { link: "dlss5_settings", opens: "dlss5_settings", label: "DLSS 5 settings", shownWith: "dlss5", after: "dlss5",
       help: "[EXPERIMENTAL] Opens the DLSS 5 page: the DLSS 5 preset, model resolution, detail and colour strength, style, the model's strengths, the skin mask, the highlight guard and, on an RTX 50 card with both files, the DLSS 5 model." },
     { heading: "framegen", label: "Frame generation and latency" },
-    "frame_generation",
-    "frame_generation_multiplier",
-    "frame_generation_target",
-    "frame_generation_by",
-    "frame_rate_cap",
-    "nvidia_reflex",
-    "amd_anti-lag_2",
     { heading: "screen", label: "Screen" },
-    "fullscreen",
-    "fullscreen_monitor",
-    "vsync",
-    "upscaling",
     { heading: "hdr", label: "HDR" },
-    "hdr",
-    "hdr_paper_white",
-    "hdr_peak_brightness",
-    "hdr_contrast",
-    "hdr_tone_mapper",
     { heading: "accessibility", label: "Accessibility" },
-    "colour_vision",
     { heading: "post_processing", label: "Post-processing" },
-    "reshade_preset",
-    "reshade_compare",
-    "reshade_user_pick",
-    "reshade_rescan",
     { heading: "detail", label: "Detail" },
-    "anisotropic_filtering",
-    "grass_distance",
-    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf" },
+    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", order: 1000 },
     { heading: "gpu", label: "GPU and memory" },
-    "gpu_device",
-    "headset",
   ] },
   { key: "audio", label: "Audio", entries: [
-    "volume",
-    "mute_in_background",
-    "output_device",
-    "audio_output",
-    { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker",
+    { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker", after: "audio_output",
       help: "Plays Navi and other game sounds on a DualSense's own speaker, or on headphones in its jack: which sounds, and how loud. The controller must be on a USB cable. Wireless: works with a Pico 2 W dongle running DS5Dongle (awalol)." },
-    "microphone",
-    "microphone_gain",
-    "test_microphone",
-    { own: "microphone_level" },
+    { own: "microphone_level", after: "test_microphone" },
   ] },
   { key: "gameplay", label: "Gameplay", entries: [
-    "fps_counter",
-    "fps_counter_position",
-    "fps_counter_size",
-    { link: "fps_details", opens: "fps_details", label: "FPS counter details",
+    { link: "fps_details", opens: "fps_details", label: "FPS counter details", after: "fps_counter_size",
       help: "Which lines the FPS counter's Dev level shows, and whether the version and hardware show at every level." },
-    "menu_size",
-    "menu_theme",
-    "game_speed",
-    "game_language",
-    "menu_language",
-    { link: "discord_settings", opens: "discord_settings", label: "Discord status",
+    { link: "discord_settings", opens: "discord_settings", label: "Discord status", after: "menu_language",
       help: "Opens the Discord status page: the status's text, its picture and the picture's text, the Discord application it shows as, and whether other mods may set it. The Discord status mod's switch is its line on the Mods tab." },
-    "bug_report",
-    "restart",
-    "quit",
   ] },
   { key: "controls", label: "Controls", entries: [
-    "controller_in_background",
-    "keyboard",
-    "mouse_camera",
-    "disable_camera_centering",
-    "mouse_sensitivity",
-    "invert_mouse_vertical",
-    "invert_mouse_horizontal",
-    "invert_camera_x",
-    "invert_camera_y",
-    "camera_speed",
-    "stick_dead_zone",
-    "stick_range",
-    "vibration",
-    "rumble_strength",
-    "test_vibration",
-    "dualsense_hd_haptics",
-    { link: "motion", opens: "motion", label: "Motion",
+    { link: "motion", opens: "motion", label: "Motion", before: "controls_page", order: 210,
       help: "Motion controls: aiming with the controller's gyroscope, its sensitivity and its inverts." },
     { link: "controls_page", opens: "controls_page", label: "Controls",
       help: "The layout preset, the button prompts, and which gamepad button and which keys press each of the Switch's buttons." },
-    "menu_shortcut",
-    "controller_menu_button",
-    "compact_menu_key",
-    "command_palette_key",
   ] },
-  { key: "nfc", label: "NFC", entries: [
-    "nfc_tag",
-    "tap_tag",
-    "remove_tag",
-    "scan_tag",
-  ] },
-  { key: "mods", label: "Mods", entries: [
-  ] },
+  { key: "nfc", label: "NFC", entries: [] },
+  { key: "mods", label: "Mods", entries: [] },
   { key: "debug", label: "Debug", entries: [
-    "autosave:",
     { heading: "developer", label: "Developer" },
-    "save_pipeline_list",
-    "frame_pacing",
-    "threaded_rendering",
-    "descriptor_reuse",
-    "sampler_cache",
-    "robust_buffers",
-    "present_queue",
-    "astc_as_rgba8",
-    "intel_shader_compiles",
-    "intel_quick_compute_builds",
-    "weak_laptop",
     { heading: "input_recording", label: "Input recording" },
-    "record_input",
-    { link: "play_recording", opens: "recordings", label: "Play recording" },
-    "drift_correction",
+    { link: "play_recording", opens: "recordings", label: "Play recording", after: "record_input" },
   ] },
 ];
 
 /** The pages the links open. */
 export const PAGES: readonly Panel[] = [
-  { key: "motion", label: "Motion", entries: [
-    "motion_controls",
-    "motion_sensitivity_x",
-    "motion_sensitivity_y",
-    "invert_motion_x",
-    "invert_motion_y",
-    "motion_deadzone",
-  ] },
-  { key: "controller_speaker", label: "Controller speaker", entries: [
-    "pad_speaker_volume",
-    "pad_speaker_sync",
-    "pad_speaker_headphones",
-    "pad_speaker_headphone_volume",
-    "pad_speaker_navi_voice",
-    "pad_speaker_navi_sound",
-    "pad_speaker_target",
-    "pad_speaker_ocarina",
-    "pad_speaker_pickup",
-    "pad_speaker_item",
-    "pad_speaker_fairy",
-    "pad_speaker_ui",
-    "pad_speaker_agony",
-    "pad_speaker_low_health",
-    "pad_speaker_fishing",
-    "pad_speaker_bottle",
-  ] },
-  { key: "fps_details", label: "FPS counter details", entries: [
-    "version_and_hardware_at_every_level",
-    "vram_line",
-    "textures_line",
-    "draws_line",
-    "dispatches_line",
-    "render_passes_line",
-    "draws_skipped_line",
-    "texture_uploads_line",
-    "pipelines_built_line",
-    "gpu_slot_waits_line",
-    "queue_submits_line",
-    "write-backs_line",
-    "cpu_and_gpu_lines",
-    "render_lines",
-  ] },
-  { key: "dlss5_settings", label: "DLSS 5 settings", entries: [
-    "dlss5_preset",
-    "dlss5_resolution",
-    "dlss5_detail",
-    "dlss5_colour",
-    "dlss5_style",
-    "dlss5_strengths",
-    "dlss5_intensity",
-    "dlss5_local_structure",
-    "dlss5_local_tone",
-    "dlss5_skin",
-    "dlss5_auto_mask",
-    "dlss5_highlight",
-    "dlss5_model",
-  ] },
+  { key: "motion", label: "Motion", entries: [] },
+  { key: "controller_speaker", label: "Controller speaker", entries: [] },
+  { key: "fps_details", label: "FPS counter details", entries: [] },
+  { key: "dlss5_settings", label: "DLSS 5 settings", entries: [] },
   { key: "recordings", label: "Play recording", entries: [
-    "stop_playback",
-    "last_recording",
-    { own: "no_recordings" },
-    "recording_1",
-    "recording_2",
-    "recording_3",
-    "recording_4",
-    "recording_5",
-    "recording_6",
-    "recording_7",
-    "recording_8",
-    "recording_9",
-    "recording_10",
-    "recording_11",
-    "recording_12",
-    "recording_13",
-    "recording_14",
-    "recording_15",
-    "recording_16",
+    { own: "no_recordings", after: "last_recording" },
   ] },
-  { key: "sim_turf_settings", label: "Simulated turf", entries: [
-    "sim_turf_actor_renderer",
-    "sim_turf_actor_preset",
-    "sim_turf_actor_blades",
-    "sim_turf_actor_reach",
-    "sim_turf_actor_fade_start",
-  ] },
-  { key: "discord_settings", label: "Discord status", entries: [
-  ] },
+  { key: "sim_turf_settings", label: "Simulated turf", entries: [] },
+  { key: "discord_settings", label: "Discord status", entries: [] },
   { key: "controls_page", label: "Controls", entries: [
-    "layout_preset",
-    "button_prompts",
     { heading: "bindings", label: "Controls" },
-    "bind_a",
-    "bind_b",
-    "bind_x",
-    "bind_y",
-    "bind_l",
-    "bind_r",
-    "bind_zl",
-    "bind_zr",
-    "bind_plus",
-    "bind_minus",
-    "bind_ls",
-    "bind_rs",
-    "bind_up",
-    "bind_down",
-    "bind_left",
-    "bind_right",
-    "bind_move_up",
-    "bind_move_down",
-    "bind_move_left",
-    "bind_move_right",
-    "bind_cam_up",
-    "bind_cam_down",
-    "bind_cam_left",
-    "bind_cam_right",
-    "bind_walk",
-    "bind_sprint",
-    "bind_note_l",
-    "bind_note_r",
-    "bind_note_a",
-    "bind_note_y",
-    "bind_note_x",
-    "bind_toggle_hud",
-    "bindings_reset",
   ] },
 ];
 

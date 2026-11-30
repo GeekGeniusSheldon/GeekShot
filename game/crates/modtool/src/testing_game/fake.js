@@ -687,8 +687,10 @@
     const menu = Object.freeze({
       declare(decls) { call("menuDeclare", decls ?? []); return menu; },
       /** Every Insert menu row the system mods declare, in declare's shape: { mod, key, kind, label, page, section,
-       *  help?, choices?, needs?, shownIf?, choiceNeeds?, ... } */
+       *  after, before, order, help?, choices?, needs?, shownIf?, choiceNeeds?, ... } */
       systemSettings() { return call("menuSystemSettings"); },
+      /** The system mods' settings with no place (no row of the Insert menu): { mod, key, kind } */
+      unplacedSettings() { return call("menuUnplacedSettings"); },
       /** The settings page's table (docs/user/graphics-and-controls.md): its lines, each [tab, option, choices,
        *  default], the tab only on a tab's first line */
       settingsTable() { return call("menuSettingsTable"); },

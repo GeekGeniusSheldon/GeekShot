@@ -42,7 +42,7 @@ help = "Choose the screen used by Fullscreen, F11 and Alt+Enter. Auto uses the w
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics" }
+place = { tab = "graphics", section = "screen" }
 
 [[settings]]
 id = "vsync"
@@ -58,7 +58,7 @@ help = "Whether a frame waits for the display's refresh before it is shown. Chan
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "fullscreen_monitor", order = 10 }
+place = { tab = "graphics", after = "fullscreen_monitor", order = 80 }
 
 [[settings]]
 id = "upscaling"
@@ -69,7 +69,7 @@ label = "Window scaling filter"
 help = "How the finished picture is scaled to the window, when its size differs from the Output resolution."
 store = "options"
 abi = ["renderer"]
-place = { tab = "graphics", after = "fullscreen_monitor", order = 20 }
+place = { tab = "graphics", after = "fullscreen_monitor", order = 90 }
 
 [[settings]]
 id = "frame_generation"
@@ -231,7 +231,7 @@ restart = true
 presetExempt = true
 stopsAtEnds = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", before = "custom_output_size", order = 10 }
+place = { tab = "graphics", section = "resolution", order = 10 }
 
 [[settings]]
 id = "output_res"
@@ -246,7 +246,7 @@ store = "options"
 restart = true
 presetExempt = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", before = "custom_output_size", order = 20 }
+place = { tab = "graphics", section = "resolution", order = 20 }
 
 [[settings]]
 id = "handheld_profile"

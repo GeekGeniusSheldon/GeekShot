@@ -33,9 +33,9 @@ fn int(v: &J, k: &str, otherwise: i32) -> i32 {
     v.get(k).and_then(J::as_i64).and_then(|n| i32::try_from(n).ok()).unwrap_or(otherwise)
 }
 
-/// A test's declaration (`{ page, section?, kind, key, label, help?, lo?, hi?, step?, default?, choices?, verb?,
-/// confirm? }`) as a setting of `mod.toml`'s: a toggle, a choice of its choices (else one a value from 0 to `hi`, 3
-/// unless given), a slider, a button, a text, a binding.
+/// A test's declaration (`{ page, section?, after?, before?, order?, kind, key, label, help?, lo?, hi?, step?, default?,
+/// choices?, verb?, confirm? }`) as a setting of `mod.toml`'s: a toggle, a choice of its choices (else one a value from
+/// 0 to `hi`, 3 unless given), a slider, a button, a text, a binding.
 fn setting_of(d: &J) -> Result<J, String> {
     let key = text(d, "key");
     let kind = text(d, "kind");
@@ -43,6 +43,15 @@ fn setting_of(d: &J) -> Result<J, String> {
         "place": { "tab": text(d, "page"), "section": text(d, "section") } });
     if x["place"]["section"] == "" {
         x["place"].as_object_mut().map(|o| o.remove("section"));
+    }
+    // (where in it, as a system mod's place says: after or before a row, its order there)
+    for k in ["after", "before"] {
+        if let Some(v) = d.get(k).and_then(J::as_str) {
+            x["place"][k] = json!(v);
+        }
+    }
+    if let Some(v) = d.get("order").and_then(J::as_i64).filter(|&v| v != 0) {
+        x["place"]["order"] = json!(v);
     }
     let help = said(d, "help");
     if !help.is_empty() {
@@ -128,9 +137,12 @@ pub fn declare(services: &Services, a: &J) -> Result<J, String> {
 
 /// `game.menu.systemSettings()`: every Insert menu row the system mods beside the tested one declare (the folders of
 /// `game/mods`, read as the game reads its system mods), in the declarations' shape `declare` takes, each with its
-/// mod's id and its conditions (`needs`, `shownIf`, `choiceNeeds`): the rows the menu lays out in the game.
-pub fn system_settings(root: &std::path::Path) -> Result<J, String> {
-    let mods = root.parent().ok_or("menu.systemSettings: the tested mod has no folder around it")?;
+/// mod's id, its place (`page`, `section`, `after`, `before`, `order`) and its conditions (`needs`, `shownIf`,
+/// `choiceNeeds`): the rows the menu lays out in the game. `unplaced`: the settings with no place instead (a row of
+/// their mod's own page alone), each `{ mod, key, kind }`.
+pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, String> {
+    let what = if unplaced { "menu.unplacedSettings" } else { "menu.systemSettings" };
+    let mods = root.parent().ok_or_else(|| format!("{what}: the tested mod has no folder around it"))?;
     let mut dirs: Vec<_> = std::fs::read_dir(mods)
         .map_err(|e| format!("{}: {e}", mods.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -146,9 +158,20 @@ pub fn system_settings(root: &std::path::Path) -> Result<J, String> {
             continue;
         }
         for s in m.get("settings").and_then(J::as_array).into_iter().flatten() {
-            let Some(place) = s.get("place") else { continue }; // (a row of its mod's own page alone)
+            let Some(place) = s.get("place") else {
+                if unplaced {
+                    out.push(json!({ "mod": id, "key": text(s, "id"), "kind": text(s, "type") }));
+                }
+                continue;
+            };
+            if unplaced {
+                continue;
+            }
             let mut d = json!({ "mod": id, "key": text(s, "id"), "kind": text(s, "type"), "label": text(s, "label"),
-                "page": text(place, "tab"), "section": text(place, "section") });
+                "page": text(place, "tab"), "section": text(place, "section"),
+                "after": place.get("after").cloned().unwrap_or(J::Null),
+                "before": place.get("before").cloned().unwrap_or(J::Null),
+                "order": place.get("order").and_then(J::as_i64).unwrap_or(0) });
             for (from, to) in [
                 ("help", "help"),
                 ("options", "choices"),

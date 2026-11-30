@@ -1,7 +1,7 @@
 # Menu (`system/menu`)
 
-Longshot's Insert menu as a system mod: its tabs, pages, headings and order its own (`src/layout.ts`, each row by its
-setting's .ini key), each row as the game's settings declare it (`longshot/settings-host`), drawn with the mods' UI (`longshot/ui` and its kit). The Insert menu hosts its settings page
+Longshot's Insert menu as a system mod: its tabs, pages, headings and links its own (`src/layout.ts`), each row where
+its setting's `place` says, as the game's settings declare it (`longshot/settings-host`), drawn with the mods' UI (`longshot/ui` and its kit). The Insert menu hosts its settings page
 as its body; the renderer draws no row of its own (docs/dev/reference/settings-declarations.md, Hosting: the menu's frame).
 
 - `src/layout.ts`: the menu's layout (pure data); `src/main.tsx`: the drawing; `src/view.ts`: the rules it draws by

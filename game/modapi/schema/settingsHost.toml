@@ -11,8 +11,8 @@ since = "0.1"
 doc = """The game's settings as the Insert menu shows them: each setting's declaration (`decls`), each row's state now \
 (`rows`), the texts of its values (`texts`), the player's changes made as the menu's own keys make them (`set`, `press`, \
 `putText`, `bind`), and what the renderer does now (`status`: the question it waits on, the microphone test). For \
-Longshot's own menu (the system mod `system/menu`), which lays them out (its tabs, pages, headings and order, by each \
-setting's key) and draws all of it with `longshot/ui`. Every text comes in the menu's language, looked up in the calling \
+Longshot's own menu (the system mod `system/menu`), which lays them out (its tabs, pages and headings its own, each row \
+where its declaration's place says) and draws all of it with `longshot/ui`. Every text comes in the menu's language, looked up in the calling \
 mod's own strings (`longshot/i18n`'s `t` of the renderer's English key and its values). The engine compares what the mod \
 read with the game each frame and fires `changed` or `rowsChanged` only when something it shows moved: a mod reads again from \
 `useHost` (`longshot/ui`), and never polls. Needs `settings.host`, which only Longshot's own system mods may hold. Each \

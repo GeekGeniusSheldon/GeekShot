@@ -4,7 +4,6 @@
 // lists; a key those lists hold that the menu no longer shows comes off them.
 
 import { PAGES, TABS } from "../src/layout.ts";
-import type { Entry } from "../src/layout.ts";
 import s_de from "../strings/de.json" with { type: "json" };
 import s_es from "../strings/es.json" with { type: "json" };
 import s_es_419 from "../strings/es-419.json" with { type: "json" };
@@ -55,6 +54,7 @@ const UNTRANSLATED: Record<string, string> = {
   "Drift correction": "the debug tab's",
   "Debug": "the debug tab's",
   "Intel quick compute builds": "a developer row",
+  "Game queue priority": "a developer row",
   "Intel shader compiles": "a developer row",
   "Present queue": "a developer row",
   "Threaded rendering": "a developer row",
@@ -105,8 +105,8 @@ function keysNow(game: Game): Set<string> {
       keys.add(d.label);
   for (const p of [...TABS, ...PAGES]) {
     keys.add(p.label);
-    for (const e of p.entries as readonly Entry[])
-      if (typeof e !== "string" && "label" in e)
+    for (const e of p.entries)
+      if ("label" in e)
         keys.add(e.label);
   }
   return new Set([...keys].filter((k) => /[A-Za-z]/.test(k)));

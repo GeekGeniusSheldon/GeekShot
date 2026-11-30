@@ -1,8 +1,8 @@
 //! `longshot/settings-host`: the game's settings for the system mod that draws the Insert menu (`system/menu`,
-//! TypeScript), which lays them out itself (its tabs, pages, headings and order, by key): the declarations, each row's
-//! state and its values' texts, the player's changes made by key, and the renderer's status (its questions, the
-//! microphone test's levels). Data only: the mod draws everything. Its permission, `settings.host`, is a system mod's
-//! alone (`docs/dev/reference/settings-declarations.md`).
+//! TypeScript), which lays them out itself (its tabs, pages and headings its own, each row by its place): the
+//! declarations, each row's state and its values' texts, the player's changes made by key, and the renderer's status
+//! (its questions, the microphone test's levels). Data only: the mod draws everything. Its permission,
+//! `settings.host`, is a system mod's alone (`docs/dev/reference/settings-declarations.md`).
 //!
 //! #2434: every declaration, row state, text and change is the settings service's (every setting with a place:
 //! Longshot's own area mods' and any mod's). What only this PC knows comes from the renderer's capabilities

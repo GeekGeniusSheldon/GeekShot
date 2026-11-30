@@ -15,7 +15,7 @@ type = "toggle"
 label = "Debug tools"
 help = "Testing tools: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage."
 default = false
-place = { tab = "debug", order = -2147483648 }
+place = { tab = "debug", section = "input_recording", order = 10 }
 store = "options"
 presetExempt = true
 
@@ -73,7 +73,7 @@ id = "mark_position"
 type = "button"
 label = "Mark position"
 help = "Remembers where Link stands, to come back to with Return to mark."
-place = { tab = "debug", after = "debug_tools", order = 20 }
+place = { tab = "debug", after = "debug_tools", order = 120 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
