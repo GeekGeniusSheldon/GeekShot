@@ -7,7 +7,6 @@
 
 #include "menu/output.h"
 
-#include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
 #include "vk_internal.h"   // (host: its screen)
 #ifdef _WIN32
@@ -255,7 +254,7 @@ Out picture_for(int v, bool* native) {
     screen_size(&sw, &sh);
     uint32_t hw = 0, hh = 0;
     const bool have_host = host_screen_size(&hw, &hh);
-    if (!opts.handheld && (own || aspect_follows_host(opts.ultrawide))) {
+    if (!settings_start().handheld_profile && (own || aspect_follows_host(opts.ultrawide))) {
         const double want = own ? (double)o.w / o.h : have_host ? (double)hw / hh : 0.0;   // (the host's screen: hos_main.c)
         const double game = 16.0 / 9.0;
         if (want > game * 1.01 || (want > 1.0 && want < game * 0.99)) {
@@ -264,11 +263,11 @@ Out picture_for(int v, bool* native) {
             o = Out{w, h};
         }
     }
-    if (native && v && !opts.handheld) *native = sw && o.w == (sw & ~7u) && o.h == (sh & ~7u);
+    if (native && v && !settings_start().handheld_profile) *native = sw && o.w == (sw & ~7u) && o.h == (sh & ~7u);
     return o;
 }
 Out shown_output() {
-    return opts.handheld ? Out{1536, 864} : picture_for(opts.output_res);   // (the real picture)
+    return settings_start().handheld_profile ? Out{1536, 864} : picture_for(opts.output_res);   // (the real picture)
 }
 // The size the game draws the 3D at for a fixed scale of its output, a twelfth of it: every twelfth asked came out exact at the three
 // outputs (2048x1152: 0.58 drew 1195x672, 0.6667 1366x768). So the scale the game is given is the twelfth too: 0.67 drew 2615x1471 at
@@ -278,16 +277,6 @@ void game_size(float scale, uint32_t& w, uint32_t& h) {
     const Out o = shown_output();
     const int k = twelfths(scale);
     w = (o.w * k + 11) / 12, h = o.h * k / 12;
-}
-
-namespace {
-} // namespace
-
-
-// (#2434: these rows' values from the game's snapshot, a restart row's from the start's; they have no effect of their own, the renderer reads them where it uses them)
-MENU_SETTINGS(output_rows, "ultrawide", "handheld_profile") {
-    take_setting(opts.ultrawide, at_start.ultrawide, 0, 1);
-    take_setting(opts.handheld, at_start.handheld_profile, 0, 1);
 }
 
 /// The Aspect ratio's values for the capabilities: each its shape, and which is the monitor's own

@@ -1857,6 +1857,10 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "type": "string"
           },
+          "hidden": {
+            "description": "(Longshot's own area mods only) no row anywhere: kept, listed and set for a run, never shown",
+            "type": "boolean"
+          },
           "hints": {
             "description": "(choice) a line of help an option, shown under its row; settings.setHints changes them",
             "items": {

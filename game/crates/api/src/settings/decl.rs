@@ -267,6 +267,10 @@ pub struct NativeUse {
     pub not_pickable: Vec<i64>,
     /// The capability whose number its values stop at (`"choiceTop"`: [`CHOICE_TOPS`], [`choice_top`]).
     pub choice_top: Option<String>,
+    /// No row anywhere (`"hidden"`): a setting the game or a native side keeps for itself (Auto (this PC)'s
+    /// fingerprint, the memory budget) or a developer's choice that was an environment switch. Kept, listed
+    /// (`--list-settings`) and set for a run (`LONGSHOT_SET`, `--set`) like any other; never in the menu or a mod's page.
+    pub hidden: bool,
 }
 
 impl NativeUse {

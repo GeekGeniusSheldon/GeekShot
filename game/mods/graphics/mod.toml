@@ -28,7 +28,7 @@ label = "Fullscreen"
 help = "Fills the whole screen with the game, without the window's border. The same as F11."
 store = "options"
 presetExempt = true
-abi = ["renderer"]
+abi = ["renderer", "host"]
 place = { tab = "graphics", before = "fullscreen_monitor" }
 
 [[settings]]
@@ -41,7 +41,7 @@ label = "Fullscreen monitor"
 help = "Choose the screen used by Fullscreen, F11 and Alt+Enter. Auto uses the window's current monitor."
 store = "options"
 presetExempt = true
-abi = ["renderer"]
+abi = ["renderer", "host"]
 place = { tab = "graphics", section = "screen" }
 
 [[settings]]
@@ -283,6 +283,49 @@ abi = ["renderer"]
 place = { tab = "graphics" }
 
 [[settings]]
+id = "memory_budget"
+type = "choice"
+options = ["Auto", "Minimum", "Low", "Balanced", "High", "Ultra"]
+label = "Memory budget"
+help = "The Quality preset whose mip trimming the renderer keeps (the preset Custom came from, Auto (this PC)'s tier): set by the Quality preset, Auto (this PC) and Set up for a weak laptop."
+store = "options"
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "auto_for"
+type = "text"
+maxLength = 16
+default = ""
+label = "Auto (this PC) chose for"
+help = "The fingerprint (hex) of the hardware Auto (this PC) chose its settings for: chosen again when this PC's is another."
+store = "options"
+presetExempt = true
+hidden = true
+
+[[settings]]
+id = "auto_tuned"
+type = "text"
+maxLength = 16
+default = ""
+label = "Auto (this PC) tuned for"
+help = "The fingerprint (hex) of the hardware Auto (this PC)'s measuring in play settled on: measured again when it is not auto_for."
+store = "options"
+presetExempt = true
+hidden = true
+
+[[settings]]
+id = "auto_steps"
+type = "text"
+maxLength = 16
+default = ""
+label = "Auto (this PC) steps"
+help = "Auto (this PC)'s steps in play so far and whether one was down (\"2,1\"): at most two, never up after down."
+store = "options"
+presetExempt = true
+hidden = true
+
+[[settings]]
 id = "reshade_preset"
 type = "choice"
 options = ["Off", "Warm", "Cool", "User"]
@@ -498,6 +541,7 @@ label = "DLSS 5 Custom set"
 help = "The DLSS 5 rows as you last set them, which the DLSS 5 preset's Custom gives back (the game keeps it: no row)."
 store = "options"
 presetExempt = true
+hidden = true
 
 [[settings]]
 id = "dlss5_resolution"
@@ -775,3 +819,89 @@ needs = "simTurf"
 shownIf = "sim_turf_actor_renderer"
 abi = ["renderer"]
 place = { tab = "sim_turf_settings", order = 4 }
+
+# (the renderer's texture and memory rules over this PC's defaults, each a switch before: hidden, set for a run with LONGSHOT_SET)
+[[settings]]
+id = "dead_target_sweep_presents"
+type = "slider"
+min = 0
+max = 600
+step = 1
+default = 0
+label = "Dead target sweep"
+help = "How often, in presents, dead transient render targets are looked for. 0 Auto: 1, every present. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "dead_target_unused_presents"
+type = "slider"
+min = 0
+max = 600
+step = 1
+default = 0
+label = "Dead target age"
+help = "The presents a dead transient render target must go unused before it is let go. 0 Auto: 1. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "compact_pct"
+type = "slider"
+min = 0
+max = 90
+step = 1
+default = 0
+label = "Compaction share"
+help = "The share of the VRAM allowance, in percent, the compaction holds the texture count at, held to 50-90. 0 Auto: 80. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "capture_min_mb"
+type = "slider"
+min = 0
+max = 64
+step = 1
+default = 0
+label = "Smallest capture buffer"
+help = "The smallest capture buffer size class in MB (16: as before). 0 Auto: 2. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+
+[[settings]]
+id = "astc_bc_all"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "All big ASTC as BC3"
+help = "Every large decoded ASTC texture kept as BC3 (On), or only the coarse-block ones (Off). Auto: on when the driver's VRAM allowance is small or the GPU is integrated. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "mirror_heat"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Hot pools first"
+help = "The hottest wanted pool takes the room of mirrors bound at least four times less, every 64 submissions (On), or the mirrors go first come, first served (Off). Auto: on for cards of 6.5 GB or less. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]

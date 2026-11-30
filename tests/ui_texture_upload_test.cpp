@@ -21,7 +21,6 @@ struct { VkDevice device{}; bool hdr=false; bool offscreen=false; } dev;
 uint64_t retirement=0, timeline_done=0;
 uint64_t vk_retirement_value() { return retirement; }
 uint64_t vk_timeline_completed() { return timeline_done; }
-struct { int hdr_white=200; } opts;
 Col hdr10_of(Col c, float) { std::abort(); return c; }
 bool srgb_target=false, coherent=false;
 int64_t presents=0;

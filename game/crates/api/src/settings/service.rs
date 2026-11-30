@@ -45,9 +45,9 @@ use crate::manifest::{ModManifest, Version};
 use crate::storage::{Refused, Storage};
 use crate::value::{Json, Value};
 
-/// The options file's lines that are Longshot's own and no setting declares (the renderer's and the host's bookkeeping:
-/// the devices' ids and names, Auto (this PC)'s hardware and tuning, the memory budget, the file's version, the
-/// controls' lines): a mod's setting can't be kept under one.
+/// The options file's lines that are Longshot's own (its bookkeeping: the devices' ids and names, Auto (this PC)'s
+/// hardware and tuning and the memory budget, the graphics mod's hidden settings; the file's version, the controls'
+/// lines): a player's mod's setting can't be kept under one.
 pub const OWN_LINES: [&str; 16] = [
     "options_version",
     "memory_budget",
@@ -66,6 +66,16 @@ pub const OWN_LINES: [&str; 16] = [
     "vram_budget",
     "toggle_set",
 ];
+/// The options file the latest [`Settings`] was made over: [`options_line`]'s.
+static OPTIONS_NOW: std::sync::RwLock<Option<Arc<dyn OptionsFile>>> = std::sync::RwLock::new(None);
+
+/// The options file's line of `key` as the run has it (its value over the file's), `None` for none or before the
+/// settings service starts: what a row's text reads of a line no setting's value holds (a missing device's name).
+#[must_use]
+pub fn options_line(key: &str) -> Option<String> {
+    OPTIONS_NOW.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.line(key)
+}
+
 /// Changes waiting at once; more are dropped (logged): a mod hears of them as its next change.
 pub const CHANGES: usize = 256;
 /// The Sound volume row's key.
@@ -358,16 +368,15 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
             }
         }
         Codec::Monitor | Codec::Device => {
-            let (id_key, name_key) = device_keys(n.codec)?;
+            let (id_key, _) = device_keys(n.codec)?;
             let id = options.line(id_key).unwrap_or_default();
             if id.trim().is_empty() {
                 J::from(0)
-            } else if n.codec == Codec::Monitor {
-                let name = options.line(name_key?)?;
-                let caps = host_sys::settings_link::capabilities()?;
-                J::from(caps.monitors().iter().position(|m| *m == name.trim_end())? + 1)
             } else {
-                return None; // (the audio outputs' list is the host's, not in the capabilities)
+                // (the device by its id, where this PC's list has it now: the renderer's capabilities)
+                let caps = host_sys::settings_link::capabilities()?;
+                let ids = if n.codec == Codec::Monitor { caps.monitor_ids() } else { caps.output_ids() };
+                J::from(ids.iter().position(|m| *m == id.trim_end())? + 1)
             }
         }
         Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
@@ -437,19 +446,39 @@ fn options_lines(s: &SettingSpec, v: &J) -> Result<Vec<(String, String)>, String
             vec![(s.id.clone(), text)]
         }
         Codec::Monitor | Codec::Device => {
-            if index() != 0 {
-                return Err("a device is chosen in the menu (its id is the renderer's or the host's)".into());
-            }
+            // (the device kept by its id and its name (for while it is unplugged), from this PC's lists: the capabilities)
             let (id_key, name_key) = device_keys(n.codec).ok_or("no device lines")?;
-            let mut out = vec![(id_key.to_owned(), String::new())];
-            out.extend(name_key.map(|k| (k.to_owned(), String::new())));
+            let (id, name) = match usize::try_from(index() - 1) {
+                Err(_) => (String::new(), String::new()),
+                Ok(i) => {
+                    let caps = host_sys::settings_link::capabilities().ok_or("no devices known yet")?;
+                    let (ids, names) = if n.codec == Codec::Monitor {
+                        (caps.monitor_ids(), caps.monitors())
+                    } else {
+                        (caps.output_ids(), caps.outputs())
+                    };
+                    (
+                        ids.get(i).cloned().ok_or("not one of this PC's devices")?,
+                        names.get(i).cloned().unwrap_or_default(),
+                    )
+                }
+            };
+            let mut out = vec![(id_key.to_owned(), id)];
+            out.extend(name_key.map(|k| (k.to_owned(), name)));
             out
         }
         Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
             let mut out = vec![(s.id.clone(), index().saturating_add(n.first).to_string())];
+            // (a card or a microphone kept by its id too, so it is found again wherever this PC lists it: gpu_choice.h)
+            let caps = || host_sys::settings_link::capabilities();
             if n.codec == Codec::Gpu {
-                // (by its place alone: the renderer finds its card again and writes it, gpu_choice.h)
-                out.push(("gpu_device_id".to_owned(), String::new()));
+                let card = usize::try_from(index() - 1).ok().and_then(|i| caps()?.gpu_ids().get(i).cloned());
+                out.push(("gpu_device_id".to_owned(), card.unwrap_or_default()));
+            }
+            if n.codec == Codec::Mic {
+                // (Off and Default first, then the microphones)
+                let mic = usize::try_from(index() - 2).ok().and_then(|i| caps()?.mics().get(i).cloned());
+                out.push(("microphone_device".to_owned(), mic.unwrap_or_default()));
             }
             out
         }
@@ -705,6 +734,7 @@ impl Settings {
     /// A service over the options file. `setting_switch`: the build's table's switches of system mods' settings.
     #[must_use]
     pub fn new(options: Arc<dyn OptionsFile>, setting_switch: SettingSwitch) -> Self {
+        *OPTIONS_NOW.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&options));
         Settings {
             options,
             setting_switch,
@@ -955,9 +985,6 @@ impl Settings {
         let s = s.clone();
         let kept = Kept::of(s.store);
         if self.put(storage, id, m.version, &s, kept, Some(value), false)? {
-            if kept == Kept::Options {
-                host_sys::options::changed();
-            }
             self.queue(id, key, Source::Mod);
             self.menu_dirty |= s.place.is_some();
         }
@@ -1027,7 +1054,7 @@ impl Settings {
         save_open: bool,
         storage: &Storage,
     ) -> Vec<SettingRow> {
-        let mut specs: Vec<SettingSpec> = m.settings.clone();
+        let mut specs: Vec<SettingSpec> = m.settings.iter().filter(|s| !s.native.hidden).cloned().collect();
         if m.asks(Permission::Audio) {
             specs.push(sound_volume());
         }
@@ -1145,9 +1172,6 @@ impl Settings {
         let (i, n) = self.native_spec(id, key).ok_or_else(|| unknown(key))?;
         let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
         if self.put(storage, id, ver, &s, kept, Some(&to_json(value)), false)? {
-            if kept == Kept::Options {
-                host_sys::options::changed();
-            }
             self.queue(id, key, Source::Mod);
             self.menu_dirty = true;
         }
@@ -1442,7 +1466,10 @@ impl Settings {
         let mut rows = Vec::new();
         for (id, n) in self.native.iter().filter(|(id, _)| !self.hidden.contains(*id)) {
             // (a script mod's settings with a place: a native mod's every one)
-            for (d, s) in n.decls.iter().zip(&n.specs).filter(|(_, s)| !n.script || s.place.is_some()) {
+            // (a hidden setting has no row: kept and set for a run alone)
+            for (d, s) in
+                n.decls.iter().zip(&n.specs).filter(|(d, s)| !d.native.hidden && (!n.script || s.place.is_some()))
+            {
                 let mut v = self.run_value(storage, id, n.ver, s, Kept::of(d.store));
                 // (locked by another setting: the reason, and the value it shows meanwhile; its own is kept)
                 let declared = self.declared_lock(storage, id, d);

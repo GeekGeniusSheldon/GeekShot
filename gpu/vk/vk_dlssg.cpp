@@ -179,21 +179,15 @@ int env_switch(const char* name) {   // (-1: unset)
     return e && *e ? atoi(e) : -1;
 }
 
-/// The rows that decide the start, as the run has them: the game's values through the host (the run's --set or LONGSHOT_SET
-/// over the settings file's: the menu's options are not loaded yet, as vk_main.cpp's Present queue), else the options
-/// file's line. Frame generation's mode (0 Off, 1 Auto, 2 Fixed) and its multiplier make Start's framegen (0, 1, or 2 to 8).
-/// No such setting: the row's default
-int saved_row(const char* key, int otherwise) {
-    if (host && host->game_setting_get) return host->game_setting_get(key);   // (game/game.h: the run's value)
-    if (char t[32]; options_line(key, t, sizeof t)) return atoi(t);        // (vk_paths.h: no game, the file's)
-    return otherwise;
-}
-
+/// The rows that decide the start, as the run started with them (the game's snapshot, the run's --set or LONGSHOT_SET over
+/// the settings file's). Frame generation's mode (0 Off, 1 Auto, 2 Fixed) and its multiplier make Start's framegen (0, 1, or
+/// 2 to 8)
 void saved_rows(dlssg_rules::Start& s) {
-    const int mode = std::clamp(saved_row("frame_generation", 0), 0, 2);
-    s.framegen = mode < 2 ? mode : std::clamp(saved_row("frame_generation_multiplier", 2), 2, 8);
-    s.framegen_by = std::clamp(saved_row("frame_generation_by", 1), 0, 2);
-    s.upscaler = std::clamp(saved_row("dlss", 0), 0, 8);
+    const LsSettings& at = settings_start();
+    const int mode = std::clamp(at.frame_generation, 0, 2);
+    s.framegen = mode < 2 ? mode : std::clamp(at.frame_generation_multiplier, 2, 8);
+    s.framegen_by = std::clamp(at.frame_generation_by, 0, 2);
+    s.upscaler = std::clamp(at.dlss, 0, 8);
 }
 
 /// The run's switches (dlssg_rules.h Start), each read as the code it belongs to reads it

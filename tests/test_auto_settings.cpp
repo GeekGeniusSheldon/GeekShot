@@ -122,102 +122,36 @@ int main() {
     moved.vram_mb += 3;   // (the heap's size wobbles by a few MB between drivers)
     expect(fingerprint(h, 0x10de, 0x2782) == fingerprint(moved, 0x10de, 0x2782), "a few MB more memory: the same fingerprint");
 
-    // (the upscaler that runs: DLSS or FSR 4 chosen from the build, but not running on this PC)
     expect(kTierResolution[1] == 4 && kTierResolution[2] == 2 && kTierResolution[3] == 1 && ur::percent(kTierResolution[2]) == 75,
            "the tiers' own Render resolution: 50%, 75%, then 100%");
-    {
-        Hardware rtx = h;
-        rtx.dlss_built = true;
-        const Choice q = choose(rtx);   // (High, DLSS Quality 67%)
-        const int chosen = ur::snap_render(q.upscaler, q.resolution);
-        expect(resolution_for(q, GAME, chosen, chosen) == kTierResolution[q.tier],
-               "DLSS chosen, the game's own runs: back to the tier's own (100%)");
-        expect(resolution_for(q, DLSS, chosen, chosen) == 0, "DLSS chosen and running: as it is");
-        expect(resolution_for(q, DLSS, kTierResolution[q.tier], chosen) == q.resolution,
-               "DLSS running again at the tier's own: back to the choice");
-        const int tuned = ur::step(GAME, kTierResolution[q.tier], 1);
-        expect(resolution_for(q, GAME, tuned, chosen) == 0, "a step the tuning made: left alone");
-        Hardware six_fsr;
-        six_fsr.vendor = AMD, six_fsr.rdna4 = true, six_fsr.fsr4_built = true, six_fsr.vram_mb = 6144;
-        const Choice l = choose(six_fsr);   // (Low, FSR 4 Performance 50%)
-        expect(l.tier == 2 && resolution_for(l, GAME, ur::snap_render(l.upscaler, l.resolution),
-                                             ur::snap_render(l.upscaler, l.resolution)) == kTierResolution[2],
-               "FSR 4 chosen at Low, the game's own runs: Low's own 75%");
-        expect(resolution_for(choose(r6600), GAME, 1, 1) == 0, "the game's own chosen: as it is");
-    }
 
-    // (the tuning in play)
-    expect(best_step(DLSS) == RES_QUALITY && best_step(FSR4) == RES_QUALITY && best_step(3) == RES_QUALITY &&
-           best_step(GAME) == 1 && best_step(6) == 1, "the ceiling: Quality with an upscaler, 100% with the game's own or Off");
+    // (measured in play: facts for the game's tuning, longshot-game engine_rules auto_tune, whose tests hold the steps, the
+    // ceiling and the no-seesaw rule)
+    const auto windows = [](Tuning& t, float gpu, float draws, float fps) {
+        Load l = LOAD_NONE;
+        for (int i = 0; i < kWindows; i++) l = measure(t, gpu, draws, fps, 60);
+        return l;
+    };
     {
         Tuning t;
-        for (int i = 0; i < kWindows - 1; i++) expect(tune(t, 17.5f, 900, 52, 60, true, true) == WAIT, "gathering");
-        expect(tune(t, 17.5f, 900, 52, 60, true, true) == LIGHTER, "frames missed, the GPU over 90% of 16.7 ms: one step lighter");
-        expect(t.gpu_mid == 17.5f && t.fps_mid == 52, "the middle values the verdict was made on, for the log");
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 6.0f, 900, 60, 60, true, true);
-        expect(tune(t, 6.0f, 900, 60, 60, true, true) == KEEP && t.done, "after a step down, never back up: done");
+        for (int i = 0; i < kWindows - 1; i++) expect(measure(t, 17.5f, 900, 52, 60) == LOAD_NONE, "gathering");
+        expect(measure(t, 17.5f, 900, 52, 60) == LOAD_OVER, "frames missed, the GPU over 90% of 16.7 ms: over");
+        expect(t.gpu_mid == 17.5f && t.fps_mid == 52 && t.n == 0, "the middle values said on, for the log; gathered again");
     }
     {
         Tuning t;
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 15.8f, 900, 60, 60, true, true);
-        expect(tune(t, 15.8f, 900, 60, 60, true, true) == KEEP && t.done,
-               "the cap held with the GPU at 95%: the picture kept (no step down without missed frames)");
+        expect(windows(t, 15.8f, 900, 60) == LOAD_HELD, "the cap held with the GPU at 95%: held (no step down without missed frames)");
+        expect(windows(t, 5.0f, 900, 60) == LOAD_ROOM, "the cap held, the GPU at 30%: room");
+        expect(windows(t, 7.0f, 900, 45) == LOAD_CPU, "45 fps with the GPU at 7 ms: the CPU holds it");
+        expect(windows(t, 5.0f, 900, 50) == LOAD_CPU, "frames missed with the GPU idle: the CPU, never room");
+        expect(windows(t, 17.0f, 900, 40) == LOAD_OVER,
+               "40 fps, the GPU at 17 ms of 16.7: over, the GPU's limit though under 75% of the 25 ms frame shown");
+        expect(windows(t, 14.0f, 900, 50) == LOAD_CPU, "50 fps, the GPU at 14 ms (under 0.9 of 16.7 and 0.75 of 20): the CPU");
     }
     {
         Tuning t;
-        for (int i = 0; i < kWindows; i++) tune(t, 20, 100, 30, 60, true, true);   // (a menu: under 150 draws)
-        expect(t.n == 0 && !t.done, "menus and loading screens do not count");
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 7.0f, 900, 45, 60, true, true);
-        expect(tune(t, 7.0f, 900, 45, 60, true, true) == CPU_BOUND && t.done, "45 fps with the GPU at 7 ms: the CPU holds it");
-    }
-    {
-        Tuning t;
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 5.0f, 900, 60, 60, true, true);
-        expect(tune(t, 5.0f, 900, 60, 60, true, true) == HEAVIER, "the cap held, the GPU at 30%: one step heavier");
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 5.0f, 900, 60, 60, true, false);
-        expect(tune(t, 5.0f, 900, 60, 60, true, false) == KEEP, "at the best step: no further");
-    }
-    {
-        Tuning t;
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 5.0f, 900, 50, 60, true, true);
-        expect(tune(t, 5.0f, 900, 50, 60, true, true) == CPU_BOUND, "frames missed with the GPU idle: never a step up");
-    }
-    {
-        Tuning t;
-        int lighter = 0;
-        for (int r = 0; r < 5; r++)
-            for (int i = 0; i < kWindows; i++) lighter += tune(t, 25.0f, 900, 40, 60, true, true) == LIGHTER;
-        expect(lighter == kMaxSteps && t.done, "at most two steps");
-    }
-    {
-        Tuning t;
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 18.0f, 900, 55, 60, false, true);
-        expect(tune(t, 18.0f, 900, 55, 60, false, true) == KEEP, "no lighter step left: keep");
-    }
-    {
-        // (40 fps under a 60 cap with the GPU at 17 ms, over the 16.7 ms budget: the GPU's limit, not the CPU's, though it is
-        // under 75% of the 25 ms frame shown)
-        Tuning t;
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 17.0f, 900, 40, 60, true, true);
-        expect(tune(t, 17.0f, 900, 40, 60, true, true) == LIGHTER, "40 fps, the GPU at 17 ms of 16.7: one step lighter");
-    }
-    {
-        Tuning t;
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 14.0f, 900, 50, 60, true, true);
-        expect(tune(t, 14.0f, 900, 50, 60, true, true) == CPU_BOUND && t.steps == 0,
-               "50 fps, the GPU at 14 ms (under 0.9 of 16.7 and 0.75 of 20): the CPU holds it, nothing changed");
-    }
-    {
-        // (the steps kept across restarts, as menu_init restores them from auto_steps=: after a step down, a new run with the cap
-        // held and the GPU idle does not step back up)
-        Tuning t;
-        t.steps = 1, t.went_down = true;
-        for (int i = 0; i < kWindows - 1; i++) tune(t, 5.0f, 900, 60, 60, true, true);
-        expect(tune(t, 5.0f, 900, 60, 60, true, true) == KEEP, "restored after a step down: never back up");
-        Tuning u;
-        u.steps = kMaxSteps;
-        for (int i = 0; i < kWindows - 1; i++) tune(u, 25.0f, 900, 40, 60, true, true);
-        expect(tune(u, 25.0f, 900, 40, 60, true, true) == KEEP, "restored at two steps: no third");
+        for (int i = 0; i < kWindows; i++) expect(measure(t, 20, 100, 30, 60) == LOAD_NONE, "a menu: under 150 draws");
+        expect(t.n == 0, "menus and loading screens do not count");
     }
 
     if (failures) return EXIT_FAILURE;

@@ -6,11 +6,14 @@ Synthetic records only. No Vulkan, game, or ETW API. Run with --source ROOT.
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 def block(text, marker):
     start = text.index(marker)
@@ -42,16 +45,9 @@ def main():
 #include <cstdio>
 #include "nvn_api.h"
 #include "longshot_env.h"
-static struct { int hdr = 0, hdr_tonemap = 0; } opts;
 #include <cstring>
-// (the game's settings' lines as vk_paths.h options_line gives them: the hdr system mod's hdr and hdr_tone_mapper, #2434)
-static bool options_line(const char* key, char* out, size_t cap) {
-    const int v = !std::strcmp(key, "hdr") ? opts.hdr : !std::strcmp(key, "hdr_tone_mapper") ? opts.hdr_tonemap : -1;
-    if (v < 0) return false;
-    std::snprintf(out, cap, "%d", v);
-    return true;
-}
-#include <cstring>
+// (the game's snapshot as scene_targets_rgba16f reads it, settings_start(): the hdr system mod's hdr and hdr_tone_mapper)
+@SETTINGS@#include <cstring>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -125,6 +121,7 @@ int main(int argc,char** argv) {
  return failures?1:0;
 }
 '''
+    fixture=fixture.replace('@SETTINGS@',SETTINGS_CXX)
     with tempfile.TemporaryDirectory(prefix='state-reader-counts-') as tmp:
         folder = Path(tmp)
         source = folder / 'fixture.cpp'

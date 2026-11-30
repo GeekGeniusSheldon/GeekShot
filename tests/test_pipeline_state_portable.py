@@ -16,11 +16,14 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 
 def block(text, marker, semicolon=False):
@@ -79,16 +82,9 @@ def main():
 #include <cstring>
 #include <iterator>
 #include "longshot_env.h"
-static struct { int hdr = 0, hdr_tonemap = 0; } opts;
 #include <cstring>
-// (the game's settings' lines as vk_paths.h options_line gives them: the hdr system mod's hdr and hdr_tone_mapper, #2434)
-static bool options_line(const char* key, char* out, size_t cap) {
-    const int v = !std::strcmp(key, "hdr") ? opts.hdr : !std::strcmp(key, "hdr_tone_mapper") ? opts.hdr_tonemap : -1;
-    if (v < 0) return false;
-    std::snprintf(out, cap, "%d", v);
-    return true;
-}
-#include <string>
+// (the game's snapshot as scene_targets_rgba16f reads it, settings_start(): the hdr system mod's hdr and hdr_tone_mapper)
+@SETTINGS@#include <string>
 #include <vector>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 // the made-up GPUs: A samples ASTC and has mesh shaders; B decodes ASTC and runs mesh programs as the compute fallback
@@ -218,8 +214,8 @@ int main(int argc, char** argv) {
         int version = 0;
         gpu_b = true;
         CHECK(argc == 5);
-        opts.hdr = std::atoi(argv[2]);
-        opts.hdr_tonemap = std::atoi(argv[3]);
+        mkwvk::test_settings().hdr = std::atoi(argv[2]);
+        mkwvk::test_settings().hdr_tone_mapper = std::atoi(argv[3]);
         const bool promoted = std::atoi(argv[4]) != 0;
         const std::vector<StateRec> got = state_list_read(dir + "/v2.bin", &version);
         CHECK(version == 2 && got.size() == (promoted ? 2u : 1u));
@@ -276,7 +272,7 @@ int main(int argc, char** argv) {
     with tempfile.TemporaryDirectory(prefix='state-portable-') as tmp:
         folder = Path(tmp)
         source, exe = folder / 'fixture.cpp', folder / 'fixture.exe'
-        source.write_text(fixture, encoding='utf-8')
+        source.write_text(fixture.replace('@SETTINGS@', SETTINGS_CXX), encoding='utf-8')
         subprocess.run([args.cxx, '-std=c++20', '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-D_CRT_SECURE_NO_WARNINGS', '-I', str(args.headers),
                         '-I', str(ROOT / 'gpu/render'), '-I', str(ROOT / 'gpu/vk/compat'), '-I', str(ROOT / 'gpu/vk'), str(source), '-o', str(exe)], check=True)
         for value, hdr, tone, promoted in (

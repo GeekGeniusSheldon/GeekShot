@@ -1,8 +1,8 @@
-//! What the engine's settings do to each other, the game's now that it owns them: the Quality preset's
-//! tables and Auto (this PC), the Render resolution held to the Upscaler's stops, and the run's environment switches
-//! over the saved values. Each was the renderer's (the Quality presets were `gpu/vk/menu/preset.cpp`'s, the Render
-//! resolution's stops are still `gpu/vk/upscaler_rows.h`'s, which the renderer snaps to); a test below holds the stops'
-//! tables to the renderer's.
+//! What the engine's settings do to each other, the game's alone: the Quality preset's tables, Auto (this PC) (its
+//! choice at a start, its Render resolution for the upscaler that runs, its tuning in play), Set up for a weak laptop, a
+//! low-spec first start, and the Render resolution held to the Upscaler's stops. The renderer reports facts (this PC's
+//! hardware, what it measured in play) and runs the values it is given; it makes none of these rules. The Render
+//! resolution's steps are also the renderer's (`gpu/vk/upscaler_rows.h`, which it runs): a test holds the two together.
 //!
 //! Values here are the options file's (a choice's `first` plus its index), as [`crate::options_store`] reads them.
 
@@ -204,7 +204,7 @@ pub fn running_upscaler(u: i64, has: impl Fn(&str) -> bool) -> i64 {
     }
 }
 
-/// The Quality preset's tiers' rows (the renderer's `apply_preset` once), Minimum to Ultra: Render resolution, Window scaling
+/// The Quality preset's tiers' rows, Minimum to Ultra: Render resolution, Window scaling
 /// filter, Sharpness, Frame pacing, Game speed and Profile.
 pub const PRESETS: [[i64; 6]; 5] = [
     [4, 2, 30, 1, 1, 1], // Minimum (4GB VRAM / iGPU)
@@ -231,7 +231,7 @@ pub struct AutoChoice {
     pub resolution: i64,
 }
 
-/// The lines a Quality preset `p` sets (the renderer's `apply_preset` and `apply_auto` once), given the Upscaler row's value now and whether
+/// The lines a Quality preset `p` sets, given the Upscaler row's value now and whether
 /// an upscaler runs here. Custom (0) sets `memory_budget` alone; Auto (6) with no choice yet sets nothing. The preset
 /// itself is not among them (the caller set it); the Shadow resolution's Auto is [`SHADOW_RESOLUTION`]'s.
 #[must_use]
@@ -272,6 +272,204 @@ pub fn preset_lines(p: i64, dlss: i64, has: impl Fn(&str) -> bool, auto: AutoCho
 
 /// The shadows system mod's setting a tier sets to its Auto (0): `(mod's key, value)`.
 pub const SHADOW_RESOLUTION: (&str, i32) = ("shadow_resolution", 0);
+
+/// Set up for a weak laptop (the Debug tab's button, on integrated graphics): Minimum's rows and mip trimming, the
+/// handheld profile, then lighter still: the game's own upscaler at its share nearest 33 %, the plain window scale, no
+/// made frames, Intel's shaders built one at a time and quick compute builds; the Quality preset Custom, and the Shadow
+/// resolution's Auto ([`SHADOW_RESOLUTION`]). An i3-1115G4's UHD Graphics ran Kokiri Forest and the Deku Tree at 3-6 fps
+/// docked at 2048 x 1152 without it.
+#[must_use]
+pub fn weak_laptop_lines() -> Vec<(&'static str, i64)> {
+    vec![
+        ("frame_pacing", 1),
+        ("game_speed", 1),
+        ("handheld_profile", 1),
+        ("memory_budget", 1),
+        ("dlss", up::GAME),
+        ("resolution", snap_render(up::GAME, 6)),
+        ("upscaling", 0),
+        ("sharpness", 0),
+        ("frame_generation", 0),
+        ("intel_shader_compiles", 2),
+        ("intel_quick_compute_builds", 1),
+        ("quality_preset", 0),
+    ]
+}
+
+/// A first start on a PC the renderer runs as low spec (`RX_VK_LOW_SPEC`, its capabilities' `low_spec`): Minimum's
+/// rows, then the plain window scale, Minimum's mip trimming; the preset left as it is. `dlss`: the Upscaler row's value,
+/// `has`: what runs here. With the Shadow resolution's Auto ([`SHADOW_RESOLUTION`]).
+#[must_use]
+pub fn low_spec_lines(dlss: i64, has: impl Fn(&str) -> bool) -> Vec<(&'static str, i64)> {
+    vec![
+        ("resolution", snap_render(running_upscaler(dlss, has), 4)),
+        ("frame_pacing", 1),
+        ("game_speed", 1),
+        ("handheld_profile", 1),
+        ("upscaling", 0),
+        ("sharpness", 0),
+        ("memory_budget", 1),
+    ]
+}
+
+/// Whether Auto (this PC) sets its rows once the renderer knows the card: on a first start (no settings file) unless
+/// `auto_off` (`RX_VK_AUTO_PRESET=0`, or a low-spec start); else on Auto when the hardware's `fingerprint` is not the
+/// one it chose for before (`auto_for`, 0 none). A fingerprint of 0 (not known) sets nothing.
+#[must_use]
+pub fn auto_chooses(first: bool, preset: i64, fingerprint: u64, auto_for: u64, auto_off: bool) -> bool {
+    if fingerprint == 0 || (first && auto_off) {
+        return false;
+    }
+    first || (preset == AUTO_PRESET && fingerprint != auto_for)
+}
+
+/// The Render resolution Auto (this PC) moves to when the upscaler that runs is not the one it chose
+/// (`resolution_for`): the tier's own while another runs and the resolution is still the choice's; the choice's again
+/// once its upscaler runs and the resolution is the tier's own. `running`: the upscaler that runs for the Upscaler row,
+/// `res` the Render resolution now; `None`: nothing to move.
+#[must_use]
+pub fn auto_resolution_for(auto: AutoChoice, running: i64, res: i64) -> Option<i64> {
+    if !(1..=5).contains(&auto.tier) || auto.upscaler == up::GAME || auto.resolution == 0 {
+        return None;
+    }
+    let own = usize::try_from(auto.tier - 1).ok().and_then(|i| PRESETS.get(i)).map_or(0, |r| r[0]);
+    let chosen = snap_render(auto.upscaler, auto.resolution);
+    let e = engine(running);
+    let to = if e != auto.upscaler && res == chosen && own != chosen {
+        own
+    } else if e == auto.upscaler && res == own && own != chosen {
+        auto.resolution
+    } else {
+        return None;
+    };
+    let to = snap_render(running, to);
+    (to != res).then_some(to)
+}
+
+/// What the renderer measured in play over its last windows (`LsRendererStatus.auto_load`, `gpu/vk/auto_settings.h`
+/// `measure`): a fact, whatever the settings say; what to do with it is [`auto_tune`]'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Load {
+    /// Frames missed (under 95 % of the cap) with the GPU over 90 % of the cap's frame time.
+    Over,
+    /// Frames missed, the GPU under 90 % of it and idle a quarter of the frame shown or more: the CPU holds it.
+    CpuBound,
+    /// The cap held, the GPU under 50 % of its frame time.
+    Room,
+    /// Neither.
+    Held,
+}
+
+impl Load {
+    /// The status's number (`LS_LOAD_*`); `None` for 0, nothing measured yet.
+    #[must_use]
+    pub fn of(n: u8) -> Option<Self> {
+        Some(match n {
+            1 => Self::Over,
+            2 => Self::CpuBound,
+            3 => Self::Room,
+            4 => Self::Held,
+            _ => return None,
+        })
+    }
+}
+
+/// The most steps Auto (this PC)'s tuning makes on one PC.
+pub const AUTO_MAX_STEPS: i64 = 2;
+
+/// Auto (this PC)'s tuning so far, kept in the `auto_steps` setting (`<steps>,<went_down>`) so a restart keeps the
+/// no-seesaw rule: at most [`AUTO_MAX_STEPS`] steps, never one up after one down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tuning {
+    /// The steps made.
+    pub steps: i64,
+    /// One of them was down.
+    pub went_down: bool,
+}
+
+impl Tuning {
+    /// `auto_steps`'s text read (`"2,1"`); none for anything else.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut it = text.trim().split(',').map(|p| p.trim().parse::<i64>().ok());
+        match (it.next().flatten(), it.next().flatten()) {
+            (Some(s), Some(d)) => Self { steps: s.max(0), went_down: d != 0 },
+            _ => Self::default(),
+        }
+    }
+
+    /// As `auto_steps` keeps it.
+    #[must_use]
+    pub fn text(self) -> String {
+        format!("{},{}", self.steps, u8::from(self.went_down))
+    }
+}
+
+/// What the tuning does with a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tuned {
+    /// The Render resolution to this: one step lighter or heavier.
+    Step(i64),
+    /// The CPU holds the frame rate: nothing changed, done for this run (not for good: early in play pipelines may
+    /// still compile and textures stream in).
+    CpuBound,
+    /// Done on this PC (`auto_tuned` set to `auto_for`), the resolution kept.
+    Settled,
+}
+
+/// The largest Render resolution the tuning raises to (`best_step`): Quality (67 %) for DLSS, FSR 3.1 and FSR 4, 100 %
+/// for the game's own and Off; never a full-scale Native, whose larger images 8 GB cards ran out of memory with.
+#[must_use]
+pub fn best_step(u: i64) -> i64 {
+    if matches!(u, up::DLSS | up::FSR3 | up::FSR4) { QUALITY } else { 1 }
+}
+
+/// `step`: the upscaler `u`'s Render resolution step after `v` (`dir` > 0: the next, smaller one) or before it.
+#[must_use]
+pub fn step(u: i64, v: i64, dir: i64) -> i64 {
+    if full_scale(u) {
+        return v;
+    }
+    let s = steps(u);
+    let n = s.len();
+    if let Some(i) = s.iter().position(|&x| x == v) {
+        return s[(i + if dir > 0 { 1 } else { n - 1 }) % n];
+    }
+    // (not a step: where it would sit, Auto first and then the larger shares first)
+    let p = percent(v);
+    let mut pos = 1;
+    while pos < n && percent(s[pos]) > p {
+        pos += 1;
+    }
+    if dir > 0 { s[pos % n] } else { s[pos - 1] }
+}
+
+/// Auto (this PC)'s tuning in play (the renderer's `auto_settings.h` rules, the game's now): `u` the upscaler that runs,
+/// `res` the Render resolution. One step smaller where frames are missed and the GPU is why; one larger, up to
+/// [`best_step`], with room to spare and no step down before; at most [`AUTO_MAX_STEPS`]; else settled. `None`: no steps
+/// to move along (Native, or Auto's dynamic share): nothing done.
+#[must_use]
+pub fn auto_tune(load: Load, u: i64, res: i64, t: &mut Tuning) -> Option<Tuned> {
+    if full_scale(u) || percent(res) == 0 {
+        return None;
+    }
+    let (lighter, heavier) = (step(u, res, 1), step(u, res, -1));
+    let can_lighter = lighter != 0 && percent(lighter) < percent(res);
+    let can_heavier = heavier != 0 && percent(heavier) > percent(res) && percent(heavier) <= percent(best_step(u));
+    Some(match load {
+        Load::Over if can_lighter && t.steps < AUTO_MAX_STEPS => {
+            t.steps += 1;
+            t.went_down = true;
+            Tuned::Step(lighter)
+        }
+        Load::CpuBound => Tuned::CpuBound,
+        Load::Room if can_heavier && !t.went_down && t.steps < AUTO_MAX_STEPS => {
+            t.steps += 1;
+            Tuned::Step(heavier)
+        }
+        _ => Tuned::Settled,
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -330,6 +528,81 @@ mod tests {
         let tiers = c_array(&repo_file("gpu/vk/auto_settings.h"), "kTierResolution");
         assert_eq!(tiers[0], 0);
         assert_eq!(tiers[1..], PRESETS.map(|r| r[0]));
+    }
+
+    #[test]
+    fn auto_chooses_on_a_first_start_and_when_the_hardware_changes() {
+        assert!(auto_chooses(true, 0, 7, 0, false), "a first start");
+        assert!(!auto_chooses(true, 0, 7, 0, true), "RX_VK_AUTO_PRESET=0 or a low-spec first start: the defaults kept");
+        assert!(!auto_chooses(true, 0, 0, 0, false), "no fingerprint yet: nothing");
+        assert!(auto_chooses(false, AUTO_PRESET, 7, 6, false), "on Auto, another PC");
+        assert!(!auto_chooses(false, AUTO_PRESET, 7, 7, false), "on Auto, the same PC");
+        assert!(!auto_chooses(false, 3, 7, 6, false), "another preset: Auto never comes back by itself");
+    }
+
+    #[test]
+    fn autos_render_resolution_follows_the_upscaler_that_runs() {
+        // (High with DLSS Quality 67 % chosen: the game's own runs instead (an old driver), back to the tier's own 100 %;
+        // DLSS again, back to the choice; a step the tuning made is left alone)
+        let high = AutoChoice { tier: 4, upscaler: up::DLSS, resolution: 3 };
+        let chosen = snap_render(up::DLSS, 3);
+        assert_eq!(auto_resolution_for(high, up::GAME, chosen), Some(1));
+        assert_eq!(auto_resolution_for(high, up::DLSS, chosen), None, "DLSS chosen and running: as it is");
+        assert_eq!(auto_resolution_for(high, up::DLSS, 1), Some(chosen), "DLSS running again at the tier's own");
+        assert_eq!(auto_resolution_for(high, up::GAME, step(up::GAME, 1, 1)), None, "a step the tuning made");
+        // (Low with FSR 4 Performance 50 %, the game's own runs: Low's own 75 %)
+        let low = AutoChoice { tier: 2, upscaler: up::FSR4, resolution: 4 };
+        assert_eq!(auto_resolution_for(low, up::GAME, snap_render(up::FSR4, 4)), Some(2));
+        let own = AutoChoice { tier: 3, upscaler: up::GAME, resolution: 0 };
+        assert_eq!(auto_resolution_for(own, up::GAME, 1), None, "the game's own chosen: as it is");
+    }
+
+    #[test]
+    fn autos_tuning_steps_at_most_twice_and_never_back_up() {
+        let mut t = Tuning::default();
+        // (the game's own at 100 %: frames missed with the GPU the cause, one step lighter, 75 %)
+        assert_eq!(auto_tune(Load::Over, up::GAME, 1, &mut t), Some(Tuned::Step(2)));
+        assert_eq!((t.steps, t.went_down), (1, true));
+        assert_eq!(auto_tune(Load::Room, up::GAME, 2, &mut t), Some(Tuned::Settled), "after a step down, never up");
+        let mut t = Tuning::default();
+        assert_eq!(auto_tune(Load::Room, up::GAME, 2, &mut t), Some(Tuned::Step(1)), "room: one step heavier");
+        assert_eq!(auto_tune(Load::Room, up::GAME, 1, &mut t), Some(Tuned::Settled), "at the best step: no further");
+        let mut t = Tuning::default();
+        assert_eq!(
+            auto_tune(Load::Room, up::DLSS, 3, &mut t),
+            Some(Tuned::Settled),
+            "DLSS's best is Quality, never Native"
+        );
+        let mut t = Tuning { steps: AUTO_MAX_STEPS, went_down: true };
+        assert_eq!(auto_tune(Load::Over, up::GAME, 3, &mut t), Some(Tuned::Settled), "two steps: no third");
+        let mut t = Tuning::default();
+        assert_eq!(
+            auto_tune(Load::CpuBound, up::GAME, 1, &mut t),
+            Some(Tuned::CpuBound),
+            "the CPU holds it: nothing changed"
+        );
+        assert_eq!(t.steps, 0);
+        assert_eq!(auto_tune(Load::Over, up::GAME, 4, &mut t), Some(Tuned::Settled), "no lighter step left: kept");
+        assert_eq!(auto_tune(Load::Over, up::DLAA, 1, &mut t), None, "Native: no steps");
+        assert_eq!(auto_tune(Load::Over, up::DLSS, 0, &mut t), None, "Auto's dynamic share: no steps");
+        assert_eq!(Tuning::parse("2,1"), Tuning { steps: 2, went_down: true });
+        assert_eq!(Tuning::parse(""), Tuning::default());
+        assert_eq!(Tuning { steps: 1, went_down: false }.text(), "1,0");
+    }
+
+    #[test]
+    fn a_weak_laptop_is_minimums_rows_and_lighter_still() {
+        let lines = weak_laptop_lines();
+        let get = |k: &str| lines.iter().find(|l| l.0 == k).map(|l| l.1);
+        assert_eq!(get("dlss"), Some(up::GAME));
+        assert_eq!(get("resolution"), Some(snap_render(up::GAME, 6)));
+        assert_eq!((get("upscaling"), get("sharpness"), get("frame_generation")), (Some(0), Some(0), Some(0)));
+        assert_eq!((get("memory_budget"), get("quality_preset")), (Some(1), Some(0)), "Minimum's trimming, Custom");
+        let low = low_spec_lines(up::GAME, |_| true);
+        assert!(
+            low.contains(&("resolution", 4)) && low.contains(&("memory_budget", 1)) && low.contains(&("upscaling", 0))
+        );
+        assert!(low.iter().all(|l| l.0 != "quality_preset"), "a low-spec start leaves the preset");
     }
 
     #[test]

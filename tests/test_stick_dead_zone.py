@@ -63,6 +63,7 @@ def main():
     decl = setting("stick_dead_zone")
     check(decl is not None and decl.get("type") == "choice" and decl.get("store") == "options",
           "system/controls (game/mods/controls/mod.toml) declares no stick_dead_zone choice kept in the options file")
+    check(not decl.get("default"), "the option's default is not 0 (Default)")
     check(decl.get("options") == ["Default (24%)", "5%", "10%", "15%", "20%", "30%"] and decl.get("default", 0) == 0,
           "stick_dead_zone's choices are not Default (24%) ... 30%, Default first")
     check(decl.get("presetExempt") is True, "stick_dead_zone is not presetExempt: it would set the quality preset to Custom")

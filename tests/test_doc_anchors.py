@@ -23,7 +23,7 @@ RULES = "docs/dev/reference/architecture.md#rules-from-mkw"
 FG_RULES = "docs/dev/reference/architecture.md#frame-generations-presents"
 REQUIRED = [
     ("gpu/vk/vk_replay.cpp", "/// A submit on the replay thread: replayed as far", RULES),
-    ("gpu/vk/vk_memory.cpp", "// (and the game's pools up to RX_VK_CAPTURE_POOL_MB", RULES),
+    ("gpu/vk/vk_memory.cpp", "// (and the game's pools up to capture_pool_mb", RULES),
     ("gpu/vk/vk_replay.cpp", "void register_texture_queued(", RULES),
     ("gpu/vk/vk_replay.cpp", "// (the GPU's time as the game measures it", RULES),
     ("gpu/vk/vk_draw.cpp", "/// A clear after draws of the open pass", RULES),

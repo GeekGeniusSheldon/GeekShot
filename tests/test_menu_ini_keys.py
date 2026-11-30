@@ -6,10 +6,10 @@ A key was made from the row's label, so renaming a row moved its setting to a ne
 control bridge script asking for the old name got nothing). Now each setting's key is its id, whatever its label. This check
 fails when one of FROZEN's keys is no mod's saved setting (gone or renamed), when a saved key is new (add it to FROZEN on
 purpose), when two mods declare one key, and when a key moved to another owner: FROZEN holds each key with the value its
-row saved, a renderer row's ("&opts.x", an area mod's setting since the cutover) or a system mod's ("game:<owner>", the
-mod's folder upper-cased, and MOVED for a row that moved into one), so two keys swapped fail too. A key nothing reads
-since the clean break (RETIRED: Discord's discord_status) still counts, so no setting takes it again. No game, no
-compiler.
+row saved, a renderer row's ("&opts.x", an area mod's setting since the cutover; "&env:<switch>", a renderer switch an area
+mod's hidden setting replaced) or a system mod's ("game:<owner>", the mod's folder upper-cased, and MOVED for a row that
+moved into one), so two keys swapped fail too. A key nothing reads since the clean break (RETIRED: Discord's
+discord_status) still counts, so no setting takes it again. No game, no compiler.
 
     python -I -B tests/test_menu_ini_keys.py
 """
@@ -48,7 +48,12 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "dlss": "&opts.dlss",
     "dlss5": "&opts.dlss5",
     "dlss5_preset": "&preset_ui",   # (main's DLSS 5 preset row: its setting, saved since #2434)
-    "dlss5_custom": "&opts.dlss5_custom",   # (main's dlss5_custom= line: the player's Custom set, the graphics mod's)
+    "dlss5_custom": "&opts.dlss5_custom",   # (main's dlss5_custom= line: the player's Custom set, the graphics mod's hidden setting)
+    # (main's own lines of the renderer, hidden settings of the graphics mod since area 2: Auto (this PC)'s and the budget)
+    "memory_budget": "&opts.budget",
+    "auto_for": "&auto_for",
+    "auto_tuned": "&auto_tuned",
+    "auto_steps": "&auto_tuning.steps",
     "dlss5_resolution": "&opts.dlss5_resolution",
     "dlss5_detail": "&opts.dlss5_detail",
     "dlss5_colour": "&opts.dlss5_colour",
@@ -186,6 +191,61 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "walk_mode": "&opts.walk_mode",
     "walk_speed": "&opts.walk_speed",
     "write-backs_line": "&opts.fps_dev_show[10]",
+    # (the device policy's switches, hidden settings of the developer mod since area 2 (2026-11-30): what the switch was)
+    "buffer_mirrors": "&env:RX_VK_MIRROR",
+    "split_ub_flush": "&env:RX_VK_SPLIT_UBFLUSH",
+    "ub_snapshot": "&env:RX_VK_UB_SNAPSHOT",
+    "batch_submits": "&env:RX_VK_BATCH",
+    "compute_builds_serial": "&env:RX_VK_COMPUTE_SERIAL",
+    "pcache_fetch_lock": "&env:RX_VK_PCACHE_FETCH_LOCK",
+    "split_before_draw": "&env:RX_VK_SPLIT_BEFORE_DRAW",
+    "occlusion_copy": "&env:RX_VK_OCC_COPY",
+    "acquire_ahead": "&env:RX_VK_ACQUIRE_AHEAD",
+    "mesh_strict_fmul": "&env:RX_VK_MESH_STRICT_FMUL",
+    "bc_copy_per_layer": "&env:RX_VK_BC_COPY_PER_LAYER",
+    "a2c_in_pipeline": "&env:RX_VK_A2C_IN_PIPELINE",
+    "fsr4_tune": "&env:RX_VK_FSR4_TUNE",
+    "position_invariant": "&env:RX_VK_NO_INVARIANT",
+    "capture_spare_mb": "&env:RX_VK_CAP_SPARE_MB",
+    "staging_keep_mb": "&env:RX_VK_STAGING_KEEP_MB",
+    "background_workers": "&env:RX_VK_WORKERS",
+    "fetch_bounds": "&env:RX_VK_FETCH_BOUNDS",
+    "nan_bits": "&env:RX_VK_NAN_BITS",
+    "gather_offset": "&env:RX_VK_GATHER_OFFSET",
+    # (renderer tuning switches, hidden settings of the developer mod since area 2 (2026-11-30))
+    "batch_max": "&env:RX_VK_BATCH_MAX",
+    "evict_min_unused": "&env:RX_VK_EVICT_MIN_UNUSED",
+    "mirror_hot_mb": "&env:RX_VK_MIRROR_HOT_MB",
+    "descriptor_pool_div": "&env:RX_VK_DESC_POOL_DIV",
+    "framegen_radius": "&env:RX_VK_FRAMEGEN_RADIUS",
+    # (more renderer tuning switches, hidden settings of the developer mod since area 2 (2026-11-30))
+    "capture_eager_captures": "&env:RX_VK_CAPTURE_EAGER",
+    "capture_pool_mb": "&env:RX_VK_CAPTURE_POOL_MB",
+    "bc_idle_seconds": "&env:RX_VK_BC_IDLE_S",
+    "bare_read_mb": "&env:RX_VK_BARE_READ_MB",
+    "dmabuf_piece_mb": "&env:RX_VK_DMABUF_PIECE_MB",
+    "mirror_heat_cap_kb": "&env:RX_VK_MIRROR_HEAT_CAP_KB",
+    "mirror_small_pct": "&env:RX_VK_MIRROR_SMALL_PCT",
+    "texture_capture_max_mb": "&env:RX_VK_TEX_CAPTURE_MAX_MB",
+    "load_workers_loading": "&env:RX_VK_LOAD_WORKERS_LOADING",
+    "batch_poll_us": "&env:RX_VK_BATCH_POLL_US",
+    "clear_cpu_max_bytes": "&env:RX_VK_CLEAR_CPU_MAX",
+    "queue_hold_ms": "&env:RX_VK_HOLD_MS",
+    "malloc_trim_mb": "&env:RX_VK_MALLOC_TRIM_MB",
+    "keep_finalized_mb": "&env:RX_VK_KEEP_FINALIZED_MB",
+    "astc_bc_min_mb": "&env:RX_VK_ASTC_BC_MB",
+    "staging_idle_seconds": "&env:RX_VK_STAGING_IDLE_S",
+    "wait_hold_us": "&env:RX_VK_WAIT_HOLD_US",
+    "play_save_start_mb": "&env:RX_VK_PLAY_SAVE_START_MB",
+    "load_workers": "&env:RX_VK_LOAD_WORKERS",
+    # (renderer tuning switches, hidden settings of the graphics mod since area 2 (2026-11-30))
+    "dead_target_sweep_presents": "&env:RX_VK_DEAD_EVERY",
+    "dead_target_unused_presents": "&env:RX_VK_DEAD_MIN_UNUSED",
+    "compact_pct": "&env:RX_VK_COMPACT_PCT",
+    "capture_min_mb": "&env:RX_VK_CAP_MIN_MB",
+    # (renderer hw rules at their sites, hidden settings of the graphics mod since area 2 (2026-11-30))
+    "astc_bc_all": "&env:RX_VK_ASTC_BC_ALL",
+    "mirror_heat": "&env:RX_VK_MIRROR_HEAT",
 }
 
 # (the rows that moved into system mods: the value FROZEN names is kept now by the owning mod's setting of the same key,

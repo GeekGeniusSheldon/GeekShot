@@ -360,6 +360,11 @@ fn setting() -> J {
             json!({"enum": crate::settings::decl::CHOICE_TOPS, "description":
                 "(Longshot's own area mods only; choice or slider) the capability whose number its values stop at"}),
         ),
+        (
+            "hidden",
+            json!({"type": "boolean", "description": "(Longshot's own area mods only) no row anywhere: kept, listed \
+                   and set for a run, never shown"}),
+        ),
     ]);
     json!({"type": "object", "required": ["id", "type", "label"], "properties": properties, "allOf": all})
 }

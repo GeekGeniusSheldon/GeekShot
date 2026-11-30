@@ -40,33 +40,26 @@ bool framegen_by_dlss_offered() { return dlss_fg_unavailable() == FG_SKIP_NONE; 
 /// Frame generation by with nothing to choose: RX_VK_DLSS_FG=1 chooses DLSS FG for the run (vk_dlss.cpp dlss_fg_forced)
 bool framegen_by_fixed() { return dlss_fg_forced(); }
 
-namespace {
-int fg_last_fixed = 2; // (remembered fixed multiplier across Off/Auto/Fixed mode switches)
-std::atomic<int> framegen_target_now{0}; // (synchronized Visual FPS target snapshot for vk_framegen.cpp)
-} // namespace
-
 /// Why frame_generation_multiplier cannot change here now (a text key), nullptr when it can: its row's locked() and the capabilities'
 static const char* lock_frame_generation_multiplier() { return fgr::fixed_top(dlss_fg_most()) <= 2 ? "DLSS Frame Generation runs at 2x on this GPU." : nullptr; }
 
-int menu_framegen_target() { return framegen_target_now.load(std::memory_order_relaxed); }
-void sync_framegen_target() { framegen_target_now.store(std::clamp(opts.framegen_target, 0, 4), std::memory_order_relaxed); }
-// (#2434: Frame generation from the game's snapshot: Off, Auto, or Fixed at its own multiplier's line)
+// (the Visual FPS target as Auto frame generation reads it, vk_framegen.cpp: the game's, any thread)
+int menu_framegen_target() { return std::clamp(settings_now().frame_generation_target, 0, 4); }
+// (#2434: Frame generation from the game's snapshot: Off, Auto, or Fixed at its own multiplier's line, at most what DLSS FG
+// makes on this GPU. The renderer holds it while an Output resolution preview is under way: held_now)
 MENU_SETTINGS(framegen, "frame_generation", "frame_generation_multiplier") {
-    const int mode = std::clamp(now.frame_generation, 0, 2);
-    const int v = mode < 2 ? mode : std::clamp(now.frame_generation_multiplier, 2, fgr::fixed_top(dlss_fg_most()));
-    if (take_setting(opts.framegen, v, 0, 8) && opts.framegen >= 2) fg_last_fixed = opts.framegen;
+    const int v = now.frame_generation < 2 ? now.frame_generation
+                                           : std::min(now.frame_generation_multiplier, fgr::fixed_top(dlss_fg_most()));
+    take_setting(opts.framegen, v);
 }
 
-// (#2434: these rows' values from the game's snapshot; they have no effect of their own, the renderer reads them where it uses them)
-MENU_SETTINGS(framegen_rows, "frame_generation_target", "frame_generation_by", "frame_rate_cap", "nvidia_reflex", "amd_anti-lag_2", "frame_pacing") {
-    take_setting(opts.framegen_target, now.frame_generation_target, 0, 4);
-    framegen_target_now.store(opts.framegen_target, std::memory_order_relaxed);
-    take_setting(opts.framegen_by, now.frame_generation_by, 0, 2);
-    take_setting(opts.fps_cap, now.frame_rate_cap, -2, 6);   // (-2 45, -1 30, 0 60 ... 6 Uncapped: fps_stats.h)
-    take_setting(opts.reflex, now.nvidia_reflex, 0, 2);
-    take_setting(opts.antilag, now.amd_anti_lag_2, 0, 1);
-    menu_antilag_changed(opts.antilag);
-    take_setting(opts.pace, now.frame_pacing, 0, 1);
+// (#2434: Frame generation by and NVIDIA Reflex, which the renderer holds (with nothing to choose, an Output resolution
+// preview), and AMD Anti-Lag 2 handed to the presentation threads. The Visual FPS target, the frame rate cap and Frame
+// pacing are read from the snapshot where they are used)
+MENU_SETTINGS(framegen_rows, "frame_generation_by", "nvidia_reflex", "amd_anti-lag_2") {
+    take_setting(opts.framegen_by, now.frame_generation_by);
+    take_setting(opts.reflex, now.nvidia_reflex);
+    menu_antilag_changed(now.amd_anti_lag_2);
 }
 
 namespace {

@@ -266,19 +266,17 @@ void game_setting_text(const char *key, int value, char *out, size_t cap);
    (host/game_settings.h). Any thread */
 struct LsSettings;
 const struct LsSettings *game_settings(void);
-/* The settings as this run started with them (what applies at the next start is read from it), NULL before game_init:
-   host/rx_backend.c hands both to the renderer when it loads it. Valid for the run */
+/* The settings as this run started with them (what applies at the next start, or is read once, is read from it): the
+   settings file read at the first call, so never NULL in a run, from the very start of main (host/game_settings.h
+   HOS_SETTING_START); host/rx_backend.c hands both to the renderer when it loads it. Valid for the run */
 const struct LsSettings *game_settings_at_start(void);
-/* The options file read at start: each key and its text as the file holds it (the renderer's ini reader hands over
-   every line it does not own; any thread, before game_init too). The game's keys to write back: those the game side
-   read or set (index i, NULL past the last; index 0 takes a new list), their text, and whether a key is one of them
-   (the renderer's writer leaves those out of the file's lines it keeps, so no key is written twice) */
-void game_options_load(const char *key, const char *value);
+/* The settings file's lines for the host's bindings reader (the controls' pad_ and key_ lines, which no setting holds):
+   each key in turn (index i, NULL past the last; index 0 takes a new list) and its text as the file holds it. Any
+   thread, before game_init too */
 const char *game_options_key(int i);
 void game_options_value(const char *key, char *out, size_t cap);
 /* the settings not at their defaults, a line each "<label>: <value> (default: <value>)", NUL-ended: the bug report's */
 void game_settings_changed(char *out, size_t cap);
-int game_options_has(const char *key);
 
 /* ---- post-process passes: the mods' screen effects and output effects; the renderer draws them, the game decides which
    (game/DESIGN.md, "The post-process interface"; MkwVkHost version 60: GamePass has no params) */

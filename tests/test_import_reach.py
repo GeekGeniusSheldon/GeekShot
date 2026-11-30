@@ -20,6 +20,8 @@ import tempfile
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 # (tests/import_reach_test.cpp: one case each, each in a process of its own; "header" only where import_reach.h exists)
 CASES = ["span", "lookup", "query", "note", "drain", "background", "prefetch", "retire"]
 ADD = "std::map<uint64_t, Pool>::iterator imported_add("
@@ -77,7 +79,7 @@ def main():
     for problem in failed:
         print("FAIL", problem, flush=True)
     types, code, reach = excerpts(memory)
-    fixture = (ROOT / "tests/import_reach_test.cpp").read_text(encoding="utf-8")
+    fixture = SETTINGS_CXX + (ROOT / "tests/import_reach_test.cpp").read_text(encoding="utf-8")
     fixture = fixture.replace("/* TYPES */", types).replace("/* ACTUAL */", code)
     with tempfile.TemporaryDirectory(prefix="import-reach-") as temp:
         cpp = Path(temp) / "fixture.cpp"

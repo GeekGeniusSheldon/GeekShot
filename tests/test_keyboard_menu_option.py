@@ -89,7 +89,8 @@ static int take_key_press(int key) {
     pending_key=0;
     return 1;
 }
-static struct { int menu_shortcut=2; } opts;
+struct LsSettings { int menu_shortcut=2; } now_settings;   // (the game's snapshot)
+static const LsSettings& settings_now() { return now_settings; }
 static struct Host { uint32_t version=81; int (*take_key_press)(int); int (*keyboard_counts)(int); } h, *host=&h;
 // the pressed-key slot of want_key in the poll's press[], as the poll's key order has it
 #define ACCEPTED() (want_key==VK_ESCAPE ? press[5] : want_key==VK_RETURN ? press[7] \
@@ -158,9 +159,9 @@ int main() {
         if (!drained()) fail("emergency menu shortcut blocked (queued)",key);
     }
     // Insert with its shortcut row off: the window records it, the menu declines it, consumed either way
-    opts.menu_shortcut=1; want_key=VK_INSERT; mode=2; pad_count_now=1; win_keydown(VK_INSERT);
+    now_settings.menu_shortcut=1; want_key=VK_INSERT; mode=2; pad_count_now=1; win_keydown(VK_INSERT);
     if (drained()) fail("Insert accepted with its shortcut row off",VK_INSERT);
-    opts.menu_shortcut=2;
+    now_settings.menu_shortcut=2;
     // (issue #1563) an arrow held while Auto refused it must not start repeating when the controller goes away
     want_key=VK_UP; fake_t=1000000000LL; mode=0; pad_count_now=1; current_key=VK_UP;
     polled(VK_UP);                                  // refused: the pad is there

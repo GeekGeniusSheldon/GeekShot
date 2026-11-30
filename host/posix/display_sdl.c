@@ -346,7 +346,7 @@ static void refresh_monitors(void) {
     hos_monitor_publish(window_monitors,window_monitor_count,window!=NULL);
 }
 /* On Linux the SDL/main thread publishes the snapshot before starting the game's thread. */
-void hos_monitor_prepare(void) { hos_monitor_load(); }
+void hos_monitor_prepare(void) {}
 
 static int create_surface(void *w, void *instance, void *surface) { return hos_sdl_vulkan_surface(w, instance, surface); }
 static void drawable_size(void *w, int *width, int *height) {
@@ -509,10 +509,19 @@ int hos_display_init(void) {
         fprintf(stderr, "display: SDL_Init: %s: no window\n", hos_sdl_error());
         return -1;
     }
-    int w, h;
+    int w = 0, h = 0;
     if (hos_sdl_desktop_size(&w, &h)) hos_posix_window[1] = w, hos_posix_window[2] = h;
-    hos_monitor_load();
     refresh_monitors();
+    /* (the screen's shape before the game's settings are first read, here on the main thread before the game's: an older
+       file's Aspect ratio migrates to it, longshot-game options_store.rs migrate's version 6. The current or main
+       monitor's, since the saved fullscreen monitor is itself a setting; hos_main.c sets it the same way on Windows) */
+    {
+        extern float hos_screen_ratio;
+        int mw = w, mh = h;
+        (void)hos_monitor_main_size(&mw, &mh);
+        if (mh > 0) hos_screen_ratio = (float)mw / (float)mh;
+    }
+    hos_monitor_load();
     if (hos_monitor_screen_size(&w,&h)) hos_posix_window[1]=w,hos_posix_window[2]=h;
     sdl_ready = 1;
     return 1;

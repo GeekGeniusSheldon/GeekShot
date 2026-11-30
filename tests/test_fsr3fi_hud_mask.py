@@ -38,6 +38,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block, between  # noqa: E402
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -69,7 +70,7 @@ constexpr int kMaxMult = 8;
 '''
 
 STUBS = r'''
-struct { int framegen = 2, hdr_peak = 1000, hdr = 0; } opts;
+struct { int framegen = 2, hdr = 0; } opts;
 struct { bool hdr = false; } dev;
 constexpr uint32_t FG_HUD_COMP_SPV[] = {0};
 constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {0};
@@ -437,7 +438,7 @@ def main():
                           if m in fg or m not in LAYER_HELPERS)
     with tempfile.TemporaryDirectory(prefix="fsr3fi-hud-mask-") as temp:
         cpp, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
-        cpp.write_text(PREFIX + structs + STUBS + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + PREFIX + structs + STUBS + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-Wno-unused-function", "-Wno-unused-parameter", "-pthread", "-I" + str(a.headers), str(cpp),
                         "-o", str(exe)], check=True)

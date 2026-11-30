@@ -204,7 +204,7 @@ static void refresh_monitors(void) {
     EnumDisplayMonitors(NULL,NULL,collect_monitor,0);
     hos_monitor_publish(window_monitors,window_monitor_count,hwnd!=NULL);
 }
-void hos_monitor_prepare(void) { hos_monitor_load(); refresh_monitors(); }
+void hos_monitor_prepare(void) { refresh_monitors(); }
 static HMONITOR fullscreen_target(HWND w) {
     char wanted[512]; hos_monitor_wanted(wanted);
     int pick=hos_monitor_find(window_monitors,window_monitor_count,wanted);

@@ -150,7 +150,6 @@ static volatile int present_interval = 1;
    The row applies in play: fps_refresh reads it (frame_rate_cap) at each present, and realtime_step gives the game back its
    own limiter and step when the cap returns to 60. HOS_FPS_MAX=30, 45 or <61-1000> goes over the row for a run.
    No row selection or override: 60, as on the console. */
-int hos_ini_option(const char *key, int otherwise);   /* (nn_applet.c) */
 enum { FPS_UNCAPPED = 1000, FPS_MOVIE = 240 };   /* (FPS_MOVIE: the pacing while a movie plays, issue #73, below) */
 /* (longshot, issue #73: the wall time of the movie player's last update, ns, 0 before the first: the game side stamps it
    at each update of a movie player (the site movie.frameCount, f_83b7c710; game/game.h game_movie_seen_ns) and
@@ -175,7 +174,7 @@ static void fps_refresh(void) {
         read = 1;
         const char *e = getenv("HOS_FPS_MAX");
         env = e ? fps_of(atoi(e)) : 0;
-        start = hos_ini_option("frame_rate_cap", 0);
+        start = HOS_SETTING_START(frame_rate_cap, 0);
         movie_pace = env_on_or("HOS_MOVIE_PACE", 1);   /* (0: the movie pacing off) */
         /* (longshot, issue 1113: off for a run that records or plays an input recording from its start, whose frames are the
            game clock's at the 60 cap: a movie's wall-clock pacing would leave the Per frame step, and its frames with it) */

@@ -1,14 +1,13 @@
-"""A Debug row read before the menu loads (gpu/vk/vk_draw.cpp menu_env_on): Descriptor reuse on by default from options_version 4.
+"""A Debug row read before the menu loads (gpu/vk/vk_draw.cpp menu_env_on): the start's value, a switch over it.
 
-The real menu_env_on and desc_reuse_level from gpu/vk/vk_draw.cpp are compiled over a stub game path (the fixture's
-folder); each case writes a longshot_options.ini (or none) and checks the level the game takes for descriptor reuse
-(2 the row's On, on by default since options_version 4: an older file wrote its 0 as the off default it then was; 1 its
-Off; 0 never) and sampler_cache (off by default, no version rule):
+The real menu_env_on and desc_reuse_level from gpu/vk/vk_draw.cpp are compiled over a stub of the start's snapshot
+(settings_start); each case gives the snapshot's descriptor_reuse and sampler_cache and checks the level the renderer takes
+for descriptor reuse (2 the row's On, 1 its Off, 0 never) and the sampler cache:
 
-- no file: the default; a file without the line: the default;
-- options_version 3 with descriptor_reuse=0: on (the old default, moved); 4 with 0: off (chosen); 4 with 1: on;
-- RX_VK_DESC_REUSE over all of it, with the row's values (0/off its Off, 1 its On) and never;
-- the rows applying in play (menu_debug_rows): the menu's values over the file's, unless RX_VK_DESC_REUSE holds the level.
+- the start's values as they are (an older file's old default moved by the game first: longshot-game options_store.rs
+  migrate, whose test an_older_files_values_move_as_the_renderer_moved_them holds descriptor_reuse's version 4);
+- RX_VK_DESC_REUSE over them, with the row's values (0/off its Off, 1 its On) and never;
+- the rows applying in play (menu_debug_rows): the menu's values over the start's, unless RX_VK_DESC_REUSE holds the level.
 
 python -I -B tests/test_menu_env_on.py [--cxx clang++]
 """
@@ -34,21 +33,11 @@ FIXTURE = r"""
 #include <string>
 #include "longshot_env.h"
 using DWORD = unsigned long;
-// (vk_paths.h options_line: the game's lines, here the fixture's longshot_options.ini as the game hands them)
-static bool options_line(const char* key, char* out, size_t cap) {
-    FILE* f = fopen("./longshot_options.ini", "r");
-    if (!f) return false;
-    const size_t klen = strlen(key);
-    char line[80];
-    bool found = false;
-    while (fgets(line, sizeof line, f)) {
-        if (strncmp(line, key, klen) || line[klen] != '=') continue;
-        snprintf(out, cap, "%s", line + klen + 1);
-        out[strcspn(out, "\r\n")] = 0;
-        found = true;
-    }
-    fclose(f);
-    return found;
+// (the start's snapshot, menu/settings_apply.h settings_start: the case's values)
+struct LsSettings { int descriptor_reuse, sampler_cache; };
+static const LsSettings& settings_start() {
+    static const LsSettings s{atoi(getenv("TEST_DESC_REUSE")), atoi(getenv("TEST_SAMPLER_CACHE"))};
+    return s;
 }
 static void logf(const char*, ...) {}
 BODY
@@ -76,20 +65,16 @@ int main(int argc, char **argv) {
 }
 """
 
-# (longshot_options.ini's text or None for no file, RX_VK_DESC_REUSE or None, descriptor reuse level, sampler cache)
+# (the start's descriptor_reuse and sampler_cache, RX_VK_DESC_REUSE or None, descriptor reuse level, sampler cache)
 CASES = (
-    (None, None, 2, 0),
-    ("output_res=1\noptions_version=4\n", None, 2, 0),
-    ("descriptor_reuse=0\nsampler_cache=0\noptions_version=3\n", None, 2, 0),
-    ("descriptor_reuse=0\nsampler_cache=1\n", None, 2, 1),
-    ("descriptor_reuse=0\nsampler_cache=1\noptions_version=4\n", None, 1, 1),
-    ("options_version=4\ndescriptor_reuse=1\n", None, 2, 0),
-    ("descriptor_reuse=0\noptions_version=4\n", "1", 2, 0),
-    ("descriptor_reuse=1\noptions_version=4\n", "0", 1, 0),
-    ("descriptor_reuse=1\noptions_version=4\n", "off", 1, 0),
-    (None, "0", 1, 0),
-    (None, "never", 0, 0),
-    ("descriptor_reuse=1\noptions_version=4\n", "never", 0, 0),
+    (1, 0, None, 2, 0),
+    (0, 1, None, 1, 1),
+    (1, 1, None, 2, 1),
+    (0, 0, "1", 2, 0),
+    (1, 0, "0", 1, 0),
+    (1, 0, "off", 1, 0),
+    (0, 0, "never", 0, 0),
+    (1, 0, "never", 0, 0),
 )
 
 
@@ -98,7 +83,7 @@ def main():
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
-    body = block(draw, "bool menu_env_on(const char* env_name, const char* ini_key_name, bool def = false, int since = 0) {")
+    body = block(draw, "bool menu_env_on(const char* env_name, int start_value) {")
     # (the rows' atomics and menu_debug_rows, outside the file's anonymous namespace, then the level and the sampler cache's switch)
     start = draw.index("std::atomic<int> desc_reuse_row{-1}")
     level = draw[start:draw.index(block(draw, "int desc_reuse_level() {"))] + block(draw, "int desc_reuse_level() {")
@@ -109,20 +94,16 @@ def main():
         source.write_text(FIXTURE.replace("BODY", body).replace("LEVEL", level), encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                         "-I", str(ROOT / "gpu/vk/compat"), str(source), "-o", str(exe)], check=True)
-        for text, env_value, reuse, sampler in CASES:
-            ini = work / "longshot_options.ini"
-            if ini.exists():
-                ini.unlink()
-            if text is not None:
-                ini.write_text(text, encoding="ascii")
+        for start_reuse, start_sampler, env_value, reuse, sampler in CASES:
             env = os.environ.copy()
+            env["TEST_DESC_REUSE"], env["TEST_SAMPLER_CACHE"] = str(start_reuse), str(start_sampler)
             env.pop("RX_VK_DESC_REUSE", None)
             env.pop("RX_VK_SAMPLER_CACHE", None)
             if env_value is not None:
                 env["RX_VK_DESC_REUSE"] = env_value
             subprocess.run([str(exe), str(reuse), str(sampler)], cwd=work, env=env, check=True)
-    print("PASS: Descriptor reuse on by default and for options files before version 4; a version 4 choice kept; "
-          "RX_VK_DESC_REUSE with the row's values, and never; Sampler cache unchanged; both rows in play")
+    print("PASS: the start's Descriptor reuse and Sampler cache; RX_VK_DESC_REUSE with the row's values, and never; both rows "
+          "in play")
 
 
 if __name__ == "__main__":

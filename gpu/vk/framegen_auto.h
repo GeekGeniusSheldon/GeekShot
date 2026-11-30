@@ -7,7 +7,7 @@
 
 namespace mkwvk::framegen_auto {
 
-// Visual FPS target stops for the Insert menu's "Visual FPS target" row (opts.framegen_target):
+// Visual FPS target stops for the Insert menu's "Visual FPS target" row (the settings' frame_generation_target, menu_framegen_target):
 // 0 = Display Hz (monitor refresh), 1 = 60, 2 = 72, 3 = 90, 4 = 120.
 inline constexpr int kTargetStops[] = {0, 60, 72, 90, 120};
 inline constexpr int kTargetCount = (int)(sizeof kTargetStops / sizeof kTargetStops[0]);

@@ -85,7 +85,9 @@ constexpr int kMaxMult = 8;
 '''
 
 HUD_STUBS = r'''
-struct { int framegen = 2, hdr_peak = 1000, hdr = 0; } opts;
+struct { int framegen = 2, hdr = 0; } opts;
+struct LsSettings { int hdr_peak_brightness = 1000; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 struct { bool hdr = false; } dev;
 constexpr uint32_t FG_HUD_COMP_SPV[] = {0};
 [[maybe_unused]] constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {5};
@@ -366,7 +368,9 @@ struct Layers { int aspect = 0, level = 0, first = 0, count = 0; };
 struct VkImageBlit { Layers srcSubresource, dstSubresource; Offset srcOffsets[2], dstOffsets[2]; };
 struct Extent { uint32_t width = 0, height = 0, depth = 0; };
 struct VkImageCopy { Layers srcSubresource; Offset srcOffset; Layers dstSubresource; Offset dstOffset; Extent extent; };
-struct { int upscale = 0, sharpness = 0, framegen = 0; } opts;
+struct { int upscale = 0, framegen = 0; } opts;
+struct LsSettings { int sharpness = 0; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 constexpr int MKWVK_FX_STAGE_SDR = 1;
 bool output_fx = false;   // (the mods' output effects of the SDR picture, the CRT filter's among them: vk_effects.h)
 int fx_present(bool) { return 0; }
@@ -412,7 +416,7 @@ VkImage output_stage(int, VkImageView src, uint32_t, uint32_t, uint32_t, uint32_
 }
 // PRODUCTION_FUNCTIONS
 static void reset() {
-    scale = {}; opts = {}; wide_now = WideSides{}; output_fx = false;
+    scale = {}; opts = {}; now_settings = {}; wide_now = WideSides{}; output_fx = false;
     blits = copies = dispatches = crt_calls = 0;
     last_push_bytes = last_pipe_push = 0;
     last_sampled_view = crt_source = 0;
@@ -420,7 +424,7 @@ static void reset() {
 }
 int main() {
     // 16:9 crop inside 16:10 texture with Lanczos2 + RCAS: must sample src directly with zero crop blit/copy.
-    reset(); opts.upscale = 2; opts.sharpness = 50;
+    reset(); opts.upscale = 2; now_settings.sharpness = 50;
     const int crop169[] = {0, 80, 2560, 1440};
     CHECK(framegen_scale(1, 12, 11, 2560, 1600, crop169, 2880, 1620, false));
     if (blits != 0 || copies != 0 || last_sampled_view != 12) {

@@ -1,7 +1,8 @@
-// A module's settings applied from the game's snapshot (game/settings_abi.h), not from its rows: the game owns
-// every setting, and a module reads the fields it acts on and runs its own effects when one is not what the renderer
-// holds. A module registers its applier with MENU_SETTINGS(name, "key", ...): the keys are the fields it takes, which
-// menu_settings_apply then leaves to it.
+// The renderer and the game's settings (game/settings_abi.h): the game owns every setting and every rule, and the renderer
+// reads its snapshot where it uses a value (settings_now(); settings_start() for a value that takes a restart or is read
+// once for the run). A module registers an applier with MENU_SETTINGS(name, "key", ...) only for what the renderer does
+// when a value moves (an effect: the samplers made again, the host told, a value handed to another thread) or for a value
+// it holds itself (a preview in trial, a module's lock, the environment): the keys are the fields it takes.
 #pragma once
 
 #include "../../../game/game.h"   // (LsSettings, game/settings_abi.h)
@@ -12,7 +13,7 @@
 namespace mkwvk::menu {
 
 /// A module's applier: now the game's snapshot, at_start the start's (a field that takes a restart is read from it).
-/// Called on the menu's lock, after menu_init, at every snapshot.
+/// Called on the menu's lock at every snapshot after menu_init, and once in menu_init's start pass (starting()).
 using SettingsApply = void (*)(const LsSettings& now, const LsSettings& at_start);
 struct SettingsApplier {
     const char* name;
@@ -23,10 +24,8 @@ struct SettingsApplier {
 int add_settings_applier(const char* name, std::initializer_list<const char*> keys, SettingsApply apply);
 /// Every registered applier, in registration order
 const std::vector<SettingsApplier>& settings_appliers();
-/// The snapshot handed over before menu_init, the values this run started from; nullptr when there was none
-const LsSettings* first_snapshot();
-/// The start pass (#2434: menu_init's, over the first snapshot): the appliers take their values and run no effect, as
-/// a line read did; menu_init's own steps follow
+/// The start pass is under way (menu_init's, over the snapshot the game handed over before it: settings_now() and
+/// settings_start()): every applier takes its held values and runs no effect; menu_init's own steps follow
 bool starting();
 
 /// A button of the renderer's, pressed by its key (#2434: LS_ACTION_PRESS, the game's typed press), apart from the
@@ -54,13 +53,20 @@ const std::vector<Lock>& locks();
 } // namespace mkwvk::menu
 
 namespace mkwvk {
+/// The game's settings now: the latest snapshot the game handed over (MkwVkRenderer.settings_apply; the game keeps each
+/// one it hands out for the run), read per use and never kept. Before the first (a renderer with no game: a test) every
+/// field is 0. Any thread
+const LsSettings& settings_now();
+/// The settings as this run started with them: a setting that applies at the next start is read from here. As
+/// settings_now before the first snapshot. Any thread
+const LsSettings& settings_start();
 /// The renderer holds a value now (an output preview in trial, a module's lock, the environment): a snapshot leaves it,
 /// and the next one tries again
 bool menu_value_held(const int* value);
-/// held set to v, kept in lo..hi, when it differs and the renderer does not hold it (menu_value_held, and the module's
-/// own lock when it has one: MENU_LOCK's function): true when it moved (run the effect)
-inline bool take_setting(int& held, int v, int lo, int hi, const char* (*lock)() = nullptr) {
-    v = v < lo ? lo : v > hi ? hi : v;
+/// The renderer's own held value set to the game's v (in its range already: the game clamps, options_store held) when it
+/// differs and the renderer does not hold it (menu_value_held, and the module's own lock when it has one: MENU_LOCK's
+/// function): true when it moved (run the effect)
+inline bool take_setting(int& held, int v, const char* (*lock)() = nullptr) {
     if (menu::starting()) return held = v, false;   // (the start pass: taken, no effect)
     if (held == v || menu_value_held(&held) || (lock && lock())) return false;
     held = v;

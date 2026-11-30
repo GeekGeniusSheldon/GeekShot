@@ -43,7 +43,8 @@ List frame;
 std::vector<Texture*> live;
 bool upload(VkCommandBuffer, Texture&) { calls += "U"; return can_make; }
 struct { std::vector<VkImageView> swap_views; std::vector<VkImage> swap_images; bool hdr = false; } dev;
-struct { int hdr_white = 200; } opts;
+struct LsSettings { int hdr_paper_white = 200; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 int64_t presents = 0;
 bool ready = true, srgb_target = false;
 VkFormat pipeline_format = VK_FORMAT_B8G8R8A8_UNORM;

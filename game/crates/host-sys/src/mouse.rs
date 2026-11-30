@@ -20,7 +20,7 @@ pub struct Pointer {
 /// The native mouse camera's host half (host/mouse_native.c): its switches and rows, the mouse's motion, and the
 /// handshake with the controller's reads. The game side's mouse look (game-core's `camera::mouse`) turns the camera.
 pub mod camera {
-    /// Whether the native mouse camera is on (the menu's Mouse camera, or `HOS_MOUSE_NATIVE`).
+    /// Whether the native mouse camera is on (the menu's Mouse camera).
     #[must_use]
     pub fn on() -> bool {
         #[cfg(not(feature = "fake"))]

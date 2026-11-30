@@ -8,6 +8,7 @@
 // later target is drawn over its storage. The game then reuses some lap's storage: the CPU writes over it. Which of them does the pass let
 // go of, with the textures within the budget (a sweep: nothing is over it) and over it?
 #include <algorithm>
+#include "settings_stand_in.h"   // (settings_start(): evict_min_unused, the cut pass's)
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>

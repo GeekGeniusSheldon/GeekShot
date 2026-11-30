@@ -107,15 +107,18 @@ run (`LONGSHOT_SET`, the game's `--set` and `--settings <file.toml>`, which are 
 The log's `options: the settings file is <path>` says which. Only `compile_shaders=`, the build's choice, stays in the game
 folder's own file, where `longshot-builder --compile-shaders` writes it.
 
-`gpu/vk/vk_menu.cpp` (`save`) writes the whole file at every change:
+The game writes the whole file a moment after a change (longshot-game `settings_now.rs`; one table per mod,
+`settings_file.rs`); nothing else writes it:
 
-- Each row as `<key>=<number>`: its module's row's own `.key` (`frame_generation=2`, `invert_camera_x=1`;
-  [the Insert menu](architecture.md#the-insert-menu)). Output resolution is `output_res=<width>x<height>`.
-  `tests/test_menu_ini_keys.py` keeps the keys players' files hold.
-- On/off rows are `0` and `1`. A value outside a row's range is clamped when read.
-- Also `options_version=6`, `memory_budget=`, device choices by ID (`gpu_device_id=`, `audio_output_device_id=`,
-  `microphone_device=`, `fullscreen_monitor_id=`), and the controls (`pad_<button>`, `key_<button>`, `toggle_<button>`;
-  the settings page's [Controls](../../user/graphics-and-controls.md#controls)).
+- Each setting under its key, its declaration's id (`frame_generation`, `invert_camera_x`; a choice by its name).
+  Output resolution is `output_res = "<width>x<height>"`. `tests/test_menu_ini_keys.py` keeps the keys players' files
+  hold.
+- Also the graphics mod's hidden settings (`memory_budget`, Auto (this PC)'s `auto_for`, `auto_tuned`, `auto_steps`), the
+  device choices by id and name (`gpu_device_id`, `audio_output_device_id`, `microphone_device`, `fullscreen_monitor_id`),
+  and the controls (`pad_<button>`, `key_<button>`, under `[lines]`; `toggle_<button>`; the settings page's
+  [Controls](../../user/graphics-and-controls.md#controls)).
+- An older file's moves (its `options_version`, the controls' old defaults among them) are made once, as it is read:
+  `options_store.rs` `migrate` and `migrate_controls`.
 
 Keys whose numbers are not obvious from the row:
 
@@ -177,7 +180,6 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `HOS_TEST_ALLOC_REFUSE=<label text>` | Refuse host allocations whose label contains the text, to see what a player sees at the commit limit |
 | `RX_VK_UI_GAME_FONT=0` | The menu, counter and start-up screen in the included Libertinus, even where the game's files have its own fonts |
 | `RX_VK_UI_PROMPTS=pad\|keys` | The menu's button prompts for a controller or the keyboard, whatever was used last (screenshots) |
-| `RX_VK_ACQUIRE_AHEAD=0/1` | Acquire ahead, for an A/B: the presenter thread asks for the window's next image right after each present instead of the render thread at the next one. On by default with every driver; `0` off (#1458's order, each image asked for at its present). `1` also logs `vk: the window's image (600 presents)`. It acts only where there is a window (not with `HOS_HEADLESS=1`), and not under frame generation or V-Sync On ([threads](threads.md#the-presenter-thread)) |
 
 ### Settings for one run
 
@@ -191,9 +193,7 @@ took each one's place).
 | `HOS_FULLSCREEN=0/1` | Fullscreen |
 | `HOS_ASPECT=<ratio>`, `HOS_HANDHELD=1` | Aspect ratio, handheld profile |
 | `HOS_FPS_MAX=<30, 45 or 61..1000>` | Game frame rate cap |
-| `HOS_PAD_SPEAKER_VOLUME=<0-200>`, `HOS_PAD_SPEAKER_HEADPHONE_MODE=<0-2>` | Controller speaker: Speaker volume, Headphones on the controller (0 Off, 1 Controller sounds, 2 All sound). The kinds of sound's rows are the controller-speaker system mod's settings (`game/mods/controller-speaker`): no switch |
 | `RX_VK_DEVICE=<n>` | GPU device (the index of `vk: device <n>` in the log) |
-| `RX_VK_FIFO=1`, `RX_VK_IMMEDIATE=1` | V-Sync on, off |
 | `RX_VK_DLSS=0/1/2`, `RX_VK_FSR4=0/1/2`, `RX_VK_XESS=0/1/2`, `RX_VK_FSR=0/1` | Upscaler: `0` never, `1` the upscaler, `2` its native AA |
 | `RX_VK_FSR4_STANDIN=0` | No FSR 4 on a GPU AMD's library lists no FSR 4 model for (by default the INT8 Lite provider stands in there) |
 | `RX_VK_FRAMEGEN=0`, `RX_VK_DLSS_FG=0/1`, `RX_VK_FSR_FG=0/1`, `RX_VK_DLSSG=0` | Frame generation (`RX_VK_FRAMEGEN=0` keeps it off whatever the menu says; `RX_VK_DLSSG=0` keeps DLSS FG on NGX in a build with NVIDIA Streamline: [upscalers](upscalers.md#dlss-fg-through-streamline)) |
@@ -208,6 +208,15 @@ mod, or nothing, the behaviour now fixed. A run that still sets one gets the `GO
 (`gpu/vk/switches.def`); the three renamed `HOS_OOT_*`, `HOS_PRESENT_POLL`, `RX_VK_GRASS_DISTANCE` and the
 controller speaker's kinds of sound have none.
 
+The device policy's switches (the hw rules of `gpu/vk/device_policy.h`) are hidden settings of the developer system mod
+since 2026-11-30, read once as the run starts (`device_policy_settings`): a yes/no rule is a choice, `Auto` (this PC's
+default), `Off` or `On` (or its index, `0` to `2`), a number is `0` (Auto) or its value. The log's `vk: policy:` lines
+mark with `*` a value one of them set and name it on the last line. `longshot --list-settings` lists them; an A/B sets one
+for a run, `LONGSHOT_SET=system/developer:batch_submits=On`. `RX_VK_ASTC_CPU` (a kill switch), `RX_VK_QUEUE_PRIORITY`
+(levels the Game queue priority row has not) and `RX_VK_EQ_BIAS` (a fraction) stay switches. A few of the renderer's tuning numbers went the same way
+(`batch_max`, `evict_min_unused`, `mirror_hot_mb`, `descriptor_pool_div`, `framegen_radius`): `0` is Auto, the built-in
+value.
+
 | Switch | Now |
 |---|---|
 | `HOS_DISCORD` | `HOS_SYSTEM_MODS_OFF=discord` leaves the Discord system mod out |
@@ -219,6 +228,9 @@ controller speaker's kinds of sound have none.
 | `HOS_FRAME_CARRY` | nothing: a step that is not a whole frame always keeps its fractions |
 | `HOS_HUD_FULL_RATIO`, `HOS_HUD_MAX_RATIO` | nothing: the widescreen system mod draws the 16:9 HUD smaller below 3:2 and stops its side moves past 12:5 |
 | `HOS_MODS` | the profile's `mods/` (`LONGSHOT_PROFILE`), and a development run's `LONGSHOT_DEV_MODS` |
+| `HOS_MOUSE_INVERT_X` | `LONGSHOT_SET=system/controls:invert_mouse_horizontal=1` |
+| `HOS_MOUSE_INVERT_Y` | `LONGSHOT_SET=system/controls:invert_mouse_vertical=1` |
+| `HOS_MOUSE_NATIVE` | `LONGSHOT_SET=system/controls:mouse_camera=<0 As the stick, 1 Native, 2 Off>` |
 | `HOS_OCB_HOLD_MS` | nothing: the preload hold is 2 s |
 | `HOS_OOT_BARRIER_WAIT`, `HOS_OOT_FIRST_NIGHT_FIX`, `HOS_OOT_TRACE_SAVES` | renamed `HOS_GAME_BARRIER_WAIT`, `HOS_GAME_FIRST_NIGHT_FIX`, `HOS_GAME_TRACE_SAVES` |
 | `HOS_OOT_CHEATS` | `LONGSHOT_SET=system/cheats:debug_tools=1` |
@@ -226,7 +238,9 @@ controller speaker's kinds of sound have none.
 | `HOS_OOT_TELEPORT_EVENT`, `HOS_OOT_TELEPORT_STARTER` | nothing: the Debug tab's teleport runs `Dm_SY_BancChangeGo`, with its starter |
 | `HOS_OUTPUT_RES` | `LONGSHOT_SET=system/graphics:output_res=<width>x<height>` |
 | `HOS_PAD_SPEAKER_AGONY`, `_BOTTLE`, `_FAIRY`, `_FISHING`, `_ITEM`, `_LOW_HEALTH`, `_NAVI_SOUND`, `_NAVI_VOICE`, `_OCARINA`, `_PICKUP`, `_TARGET`, `_UI` | the controller-speaker system mod's settings, `LONGSHOT_SET=system/controller-speaker:pad_speaker_<kind>=<0 to 2>` |
+| `HOS_PAD_SPEAKER_HEADPHONE_MODE` | `LONGSHOT_SET=system/audio:pad_speaker_headphones=<0 Off, 1 Controller sounds, 2 All sound>` |
 | `HOS_PAD_SPEAKER_OCARINA_RUMBLE` | the ocarina route's `rumble` (the controller-speaker mod's, 50) |
+| `HOS_PAD_SPEAKER_VOLUME` | `LONGSHOT_SET=system/audio:pad_speaker_volume=<0 to 200>` |
 | `HOS_PRESENT_POLL` | nothing: the experiment is gone (the present poll sleeps its step, `present.pollSleep`) |
 | `HOS_REALTIME_STEP` | `LONGSHOT_SET=system/gameplay:game_speed=<0 Per frame, 1 Real time>` |
 | `HOS_REALTIME_WINDOW` | nothing: the real-time step averages 5 frames |
@@ -236,24 +250,78 @@ controller speaker's kinds of sound have none.
 | `HOS_VOICE_OPTION_FOLLOW` | the Voice language system mod (turning it off is what `=0` did) |
 | `HOS_WIDE_UI` | the widescreen system mod's HUD layout setting |
 | `HOS_WIDE_UI_LOG` | nothing: the widescreen system mod logs no plan changes |
+| `RX_VK_A2C_IN_PIPELINE` | `LONGSHOT_SET=system/developer:a2c_in_pipeline=<Auto, Off or On>` |
+| `RX_VK_ACQUIRE_AHEAD` | `LONGSHOT_SET=system/developer:acquire_ahead=<Auto, Off or On>` |
+| `RX_VK_ANISO` | `LONGSHOT_SET=system/graphics:anisotropic_filtering=<0 Game's, 1 2x, 2 4x, 3 8x, 4 16x>` |
+| `RX_VK_ASTC_BC_ALL` | `LONGSHOT_SET=system/graphics:astc_bc_all=<Auto, Off or On>` |
+| `RX_VK_ASTC_BC_MB` | `LONGSHOT_SET=system/developer:astc_bc_min_mb=<n + 1> (0 Auto)` |
 | `RX_VK_ASTC_RGBA8` | `LONGSHOT_SET=system/developer:astc_as_rgba8=<true or false>` |
+| `RX_VK_BARE_READ_MB` | `LONGSHOT_SET=system/developer:bare_read_mb=<n> (0 Auto)` |
+| `RX_VK_BATCH` | `LONGSHOT_SET=system/developer:batch_submits=<Auto, Off or On>` |
+| `RX_VK_BATCH_MAX` | `LONGSHOT_SET=system/developer:batch_max=<n> (0 Auto)` |
+| `RX_VK_BATCH_POLL_US` | `LONGSHOT_SET=system/developer:batch_poll_us=<n + 1> (0 Auto)` |
+| `RX_VK_BC_COPY_PER_LAYER` | `LONGSHOT_SET=system/developer:bc_copy_per_layer=<Auto, Off or On>` |
+| `RX_VK_BC_IDLE_S` | `LONGSHOT_SET=system/developer:bc_idle_seconds=<n> (0 Auto)` |
+| `RX_VK_CAPTURE_EAGER` | `LONGSHOT_SET=system/developer:capture_eager_captures=<n> (0 Auto)` |
+| `RX_VK_CAPTURE_POOL_MB` | `LONGSHOT_SET=system/developer:capture_pool_mb=<n + 1> (0 Auto)` |
+| `RX_VK_CAP_MIN_MB` | `LONGSHOT_SET=system/graphics:capture_min_mb=<n> (0 Auto)` |
+| `RX_VK_CAP_SPARE_MB` | `LONGSHOT_SET=system/developer:capture_spare_mb=<n + 1> (0 Auto, 1 the old 0: no limit)` |
 | `RX_VK_CASCADE_BIAS` | `LONGSHOT_SET=system/shadows:sun_shadow_bias=<units>,<slope>` |
+| `RX_VK_CLEAR_CPU_MAX` | `LONGSHOT_SET=system/developer:clear_cpu_max_bytes=<n + 1> (0 Auto)` |
+| `RX_VK_COMPACT_PCT` | `LONGSHOT_SET=system/graphics:compact_pct=<n> (0 Auto)` |
 | `RX_VK_COMPUTE_QUICK_FIRST` | `LONGSHOT_SET=system/developer:intel_quick_compute_builds=<0 or 1>` |
+| `RX_VK_COMPUTE_SERIAL` | `LONGSHOT_SET=system/developer:compute_builds_serial=<Auto, Off or On>` |
+| `RX_VK_DEAD_EVERY` | `LONGSHOT_SET=system/graphics:dead_target_sweep_presents=<n> (0 Auto)` |
+| `RX_VK_DEAD_MIN_UNUSED` | `LONGSHOT_SET=system/graphics:dead_target_unused_presents=<n> (0 Auto)` |
+| `RX_VK_DESC_POOL_DIV` | `LONGSHOT_SET=system/developer:descriptor_pool_div=<n> (0 Auto)` |
 | `RX_VK_DLSS_NR` | `LONGSHOT_SET=system/graphics:dlss5=<true or false>` |
 | `RX_VK_DLSS_NR_MODEL` | `LONGSHOT_SET=system/graphics:dlss5_model=<auto, nvidia or fp16>` |
 | `RX_VK_DLSS_PRE_BLOOM` | `LONGSHOT_SET=system/graphics:dlss_pre_bloom=<true or false>` |
+| `RX_VK_DMABUF_PIECE_MB` | `LONGSHOT_SET=system/developer:dmabuf_piece_mb=<n> (0 Auto)` |
+| `RX_VK_EVICT_MIN_UNUSED` | `LONGSHOT_SET=system/developer:evict_min_unused=<n> (0 Auto)` |
+| `RX_VK_FETCH_BOUNDS` | `LONGSHOT_SET=system/developer:fetch_bounds=<Auto, Off or On>` |
+| `RX_VK_FIFO` | `LONGSHOT_SET=system/graphics:vsync=1 (On)` |
 | `RX_VK_FRAMEGEN_MULT` | `LONGSHOT_SET=system/graphics:frame_generation=2,system/graphics:frame_generation_multiplier=<2 to 8>` |
+| `RX_VK_FRAMEGEN_RADIUS` | `LONGSHOT_SET=system/developer:framegen_radius=<n> (0 Auto)` |
 | `RX_VK_FSR4_MODEL` | `LONGSHOT_SET=system/graphics:fsr4_model=<auto-amd-s or lite-int8>` |
+| `RX_VK_FSR4_TUNE` | `LONGSHOT_SET=system/developer:fsr4_tune=<Auto or Off>` |
+| `RX_VK_GATHER_OFFSET` | `LONGSHOT_SET=system/developer:gather_offset=<Auto, Off or On>` |
 | `RX_VK_GRASS_DISTANCE` | `LONGSHOT_SET=system/grass:grass_distance=<0 to 3>` |
+| `RX_VK_HOLD_MS` | `LONGSHOT_SET=system/developer:queue_hold_ms=<n + 1> (0 Auto)` |
+| `RX_VK_IMMEDIATE` | `LONGSHOT_SET=system/graphics:vsync=2 (Off)` |
+| `RX_VK_KEEP_FINALIZED_MB` | `LONGSHOT_SET=system/developer:keep_finalized_mb=<n + 1> (0 Auto)` |
+| `RX_VK_LOAD_WORKERS` | `LONGSHOT_SET=system/developer:load_workers=<n + 1> (0 Auto)` |
+| `RX_VK_LOAD_WORKERS_LOADING` | `LONGSHOT_SET=system/developer:load_workers_loading=<n> (0 Auto)` |
 | `RX_VK_LOG_CASCADE_BIAS` | nothing: the sun's shadow bias is the Shadows system mod's |
+| `RX_VK_MALLOC_TRIM_MB` | `LONGSHOT_SET=system/developer:malloc_trim_mb=<n + 1> (0 Auto)` |
 | `RX_VK_MASK_BLEND` | `LONGSHOT_SET=system/shadows:tree_shadow_smoothing=<percent>` |
 | `RX_VK_MASK_RADIUS` | `LONGSHOT_SET=system/shadows:tree_shadow_radius=<r>` |
+| `RX_VK_MESH_STRICT_FMUL` | `LONGSHOT_SET=system/developer:mesh_strict_fmul=<Auto, Off or On>` |
+| `RX_VK_MIRROR` | `LONGSHOT_SET=system/developer:buffer_mirrors=<Auto, Off or On>` |
+| `RX_VK_MIRROR_HEAT` | `LONGSHOT_SET=system/graphics:mirror_heat=<Auto, Off or On>` |
+| `RX_VK_MIRROR_HEAT_CAP_KB` | `LONGSHOT_SET=system/developer:mirror_heat_cap_kb=<n> (0 Auto)` |
+| `RX_VK_MIRROR_HOT_MB` | `LONGSHOT_SET=system/developer:mirror_hot_mb=<n> (0 Auto)` |
+| `RX_VK_MIRROR_SMALL_PCT` | `LONGSHOT_SET=system/developer:mirror_small_pct=<n> (0 Auto)` |
+| `RX_VK_NAN_BITS` | `LONGSHOT_SET=system/developer:nan_bits=<Auto, Off or On>` |
 | `RX_VK_NO_INTEL_SERIAL` | `LONGSHOT_SET=system/developer:intel_shader_compiles=side-by-side` (was `=1`) or `one-at-a-time` (was `=0`) |
+| `RX_VK_NO_INVARIANT` | `LONGSHOT_SET=system/developer:position_invariant=<Auto or Off>` |
+| `RX_VK_OCC_COPY` | `LONGSHOT_SET=system/developer:occlusion_copy=<Auto, Off or On>` |
 | `RX_VK_PACE` | `LONGSHOT_SET=system/developer:frame_pacing=<0 or 1>` |
+| `RX_VK_PCACHE_FETCH_LOCK` | `LONGSHOT_SET=system/developer:pcache_fetch_lock=<Auto, Off or On>` |
+| `RX_VK_PLAY_SAVE_START_MB` | `LONGSHOT_SET=system/developer:play_save_start_mb=<n + 1> (0 Auto)` |
 | `RX_VK_PRESENT_QUEUE` | `LONGSHOT_SET=system/developer:present_queue=<true or false>` |
 | `RX_VK_PSYCHOV35_DLSS` | nothing: the tone mapper is the hdr system mod's, and the upscalers take the RGBA16F scene whenever the scene buffer is one |
+| `RX_VK_ROBUST` | `LONGSHOT_SET=system/developer:robust_buffers=<Auto, Off or On>` |
 | `RX_VK_SHADOW_BIAS` | `LONGSHOT_SET=system/shadows:character_shadow_bias=<units>,<slope>` |
+| `RX_VK_SPLIT_BEFORE_DRAW` | `LONGSHOT_SET=system/developer:split_before_draw=<Auto, Off or On>` |
+| `RX_VK_SPLIT_UBFLUSH` | `LONGSHOT_SET=system/developer:split_ub_flush=<Auto, Off or On>` |
+| `RX_VK_STAGING_IDLE_S` | `LONGSHOT_SET=system/developer:staging_idle_seconds=<n + 1> (0 Auto)` |
+| `RX_VK_STAGING_KEEP_MB` | `LONGSHOT_SET=system/developer:staging_keep_mb=<n + 1> (0 Auto, 1 the old 0: none kept)` |
+| `RX_VK_TEX_CAPTURE_MAX_MB` | `LONGSHOT_SET=system/developer:texture_capture_max_mb=<n> (0 Auto)` |
+| `RX_VK_UB_SNAPSHOT` | `LONGSHOT_SET=system/developer:ub_snapshot=<Auto, Off or On>` |
 | `RX_VK_UPSCALE` | `LONGSHOT_SET=system/graphics:upscaling=<0 to 2>` |
+| `RX_VK_WAIT_HOLD_US` | `LONGSHOT_SET=system/developer:wait_hold_us=<n + 1> (0 Auto)` |
+| `RX_VK_WORKERS` | `LONGSHOT_SET=system/developer:background_workers=<n> (0 Auto)` |
 
 ### The controller speaker
 
@@ -343,7 +411,6 @@ above): the device line (`vk: <GPU>, Vulkan ...; mesh shaders ...`) says `used`,
 
 | Switch | What it does |
 |---|---|
-| `RX_VK_MIRROR=0/1` | VRAM mirrors of the game's buffer pools (on for discrete GPUs) |
 | `RX_VK_VRAM_MB=<MB>` | The texture budget, in place of the hardware rule |
 | `RX_VK_TEST_VRAM_MB=<MiB>` | Treat the card as having at most this much VRAM, the driver's allowance included, to play a smaller card's whole policy (4096 makes a small card: the textures' smaller top levels, half-float HDR nits) |
 | `RX_VK_TEST_ALLOWED_MB=<MiB>` | Cap the VRAM allowance the renderer sees, to exercise eviction |

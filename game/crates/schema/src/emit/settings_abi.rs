@@ -22,7 +22,7 @@ use crate::paths;
 use crate::system_mods;
 
 /// The bytes of a device's id field, its NUL included.
-pub const ID_BYTES: usize = 128;
+pub const ID_BYTES: usize = 512;
 
 /// The area mods: the folders of `game/mods/` that declare the engine's own settings, their fields first.
 pub const AREAS: [&str; 6] = ["audio", "controls", "developer", "gameplay", "graphics", "interface"];
@@ -276,16 +276,17 @@ pub fn rust(fields: &[Field]) -> String {
     }
     o.push_str("            _ => return false,\n        }\n        true\n    }\n\n");
     o.push_str(
-        "    /// A device's id set, cut to [`ID_BYTES`] - 1 bytes at a character's end; false: no id of that key.\n    \
+        "    /// A device's id set; one of [`ID_BYTES`] bytes or more is left empty (the default device), never cut into\n    \
+         /// another id. False: no id of that key.\n    \
          pub fn set_id(&mut self, key: &str, id: &str) -> bool {\n        let field = match key {\n",
     );
     for f in fields.iter().filter(|f| matches!(f.codec.as_str(), "device" | "monitor" | "mic" | "gpu")) {
         let _ = writeln!(o, "            {:?} => &mut self.{}_id,", f.key, f.name);
     }
     o.push_str(
-        "            _ => return false,\n        };\n        let mut n = id.len().min(ID_BYTES - 1);\n        \
-         while !id.is_char_boundary(n) {\n            n -= 1;\n        }\n        *field = [0; ID_BYTES];\n        \
-         field[..n].copy_from_slice(&id.as_bytes()[..n]);\n        true\n    }\n}\n",
+        "            _ => return false,\n        };\n        *field = [0; ID_BYTES];\n        \
+         if id.len() < ID_BYTES {\n            field[..id.len()].copy_from_slice(id.as_bytes());\n        }\n        \
+         true\n    }\n}\n",
     );
     o
 }

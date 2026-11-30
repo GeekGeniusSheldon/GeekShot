@@ -43,7 +43,8 @@ class ProgramHooks(unittest.TestCase):
         self.assertTrue(in_order(members, ["clipboard_put", "game_program_hooks", "game_programs_seen", "scene_rgba16f"]))
         # (later versions' members after them: the game's settings, #2434 f)
         self.assertEqual(members[members.index("scene_rgba16f"):],
-                         ["scene_rgba16f", "game_settings_changed", "keyboard_counts", "turf_actor_position"])
+                         ["scene_rgba16f", "game_settings_changed", "keyboard_counts", "turf_actor_position",
+                          "game_language"])
         self.assertEqual(host_sets(host_table(read(ROOT / "host" / "rx_backend.c")),
                                    [("clipboard_put", "host_clipboard_put"), ("game_program_hooks", "game_program_hooks"),
                                     ("game_programs_seen", "game_programs_seen"), ("scene_rgba16f", "host_scene_rgba16f")]), [])

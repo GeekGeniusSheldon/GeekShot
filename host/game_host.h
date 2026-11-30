@@ -217,9 +217,6 @@ int hos_trust_set(const char *id, const char *key, const char *value);
 /* (host/control.c, host/control.h) a control bridge client the builder listens for, handed over on the game's channel
    (Linux an fd, Windows a handle value): 1 the bridge's from now on, 0 not taken (the caller closes it) */
 int hos_control_adopt(intptr_t h);
-/* (host/game_host.c) longshot_options.ini written again by the Insert menu's writer, the game side's lines with it: one of
-   them changed without the menu */
-void hos_options_save(void);
 /* (host/game_host.c) Whether the player's input is not the game's now (the Insert menu open, another window in front); and
    whether the key of a Windows key code (VK_*, 1 to 255) is down for the game now: never while the input is not its */
 int hos_input_taken(void);
@@ -242,7 +239,8 @@ int hos_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_
 int hos_fs_save_root(char *out, size_t cap);   /* the save folder's host path, held until hos_fs_save_end: 1, or 0 before it is mounted */
 void hos_fs_save_end(void);                      /* lets go of what hos_fs_save_root held */
 const char *hos_game_language(void);             /* the game's language as the player chose it */
-const char *hos_game_language_id(void);          /* that, or the id of a game language a mod adds when it is one */
+const char *hos_game_language_id(void);
+const char *hos_game_language_chosen(void);      /* hos_game_language once chosen, NULL before (the renderer's) */          /* that, or the id of a game language a mod adds when it is one */
 
 /* ---- the mods' controller (host/pad_mods.c, host/pad_sdl.c). Buttons are the HID's bits (A 0, B 1, X 2, Y 3, LS 4, RS 5,
    L 6, R 7, ZL 8, ZR 9, Plus 10, Minus 11, Left 12, Up 13, Right 14, Down 15); sticks -32767 to 32767 an axis, y up. Main

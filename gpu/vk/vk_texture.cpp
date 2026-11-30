@@ -942,7 +942,7 @@ VkImage bc_scratch2 = VK_NULL_HANDLE;
 VmaAllocation bc_scratch2_alloc = nullptr;
 VkImageView bc_scratch2_view = VK_NULL_HANDLE;
 bool bc_scratch2_fresh = false;
-// (the scratch and its buffer, 20 MB a layer, are made when an upload first needs them and given back after RX_VK_BC_IDLE_S seconds
+// (the scratch and its buffer, 20 MB a layer, are made when an upload first needs them and given back after bc_idle_seconds seconds
 // (20) without one: a title or a load decodes hundreds of textures through them, steady gameplay few (the "given back" line says
 // whether it did).
 // 0: kept for good once made. They have memory objects of their own, so that freeing gives the VRAM back: VMA keeps the empty
@@ -953,9 +953,9 @@ uint64_t bc_last_value = 0;   // (the recording that last used them: they go onc
 std::atomic<bool> bc_have{false};
 uint32_t bc_idle_s() {
     // (longshot) 0 by default, kept once made: given back after an idle time, garbled/rainbow textures follow on 4-8 GB cards
-    // (they go with RX_VK_BC_IDLE_S=0, not with RX_VK_NO_EVICT=1). Its cost: 20-36 MB of VRAM held after the first decode.
-    // RX_VK_BC_IDLE_S=<seconds>: given back after that long
-    static const uint32_t v = getenv("RX_VK_BC_IDLE_S") ? (uint32_t)atoi(getenv("RX_VK_BC_IDLE_S")) : 0;
+    // (they go with bc_idle_seconds=0, not with RX_VK_NO_EVICT=1). Its cost: 20-36 MB of VRAM held after the first decode.
+    // bc_idle_seconds=<seconds>: given back after that long
+    static const uint32_t v = (uint32_t)std::max(0, settings_start().bc_idle_seconds);   // (0: never)
     return v;
 }
 bool low_vram_texture_mips();   // (below: a card of small VRAM makes no small scratch)
@@ -1067,8 +1067,8 @@ bool bc_ready() {
     static int state = 0;
     if (state) return state > 0;
     state = -1;
-    // (the Developer section's ASTC as RGBA8 row, the run's value: no BC3, the AMD texture workaround)
-    if (!astc_ready() || opts.astc_rgba8 != 0 || !dev.features.textureCompressionBC) return false;
+    // (the Developer section's ASTC as RGBA8 setting, as the run started: no BC3, the AMD texture workaround)
+    if (!astc_ready() || settings_start().astc_as_rgba8 != 0 || !dev.features.textureCompressionBC) return false;
     bool bc7 = bc7_enabled();
     VkFormat bc_format = bc7 ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
     VkFormatProperties fp{};
@@ -1255,7 +1255,7 @@ bool bc_scratch_layout(VkCommandBuffer cmd, bool resized = false) {
     vkCmdPipelineBarrier2(cmd, &di);
     return true;
 }
-/// (every present: the scratch unused for RX_VK_BC_IDLE_S seconds goes with the images the GPU is done with)
+/// (every present: the scratch unused for bc_idle_seconds seconds goes with the images the GPU is done with)
 void bc_scratch_idle() {
     if (!bc_have.load(std::memory_order_relaxed) || !bc_idle_s()) return;
     std::lock_guard lk(bc_mu);
@@ -3447,14 +3447,14 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     }
     x.samples = d.samples > 1 ? (VkSampleCountFlagBits)d.samples : VK_SAMPLE_COUNT_1_BIT;
     {   // (decoded ASTC as BC3: 2D, at most the scratch's size; from blocks of 6 x 6 texels up (2.25 bits a texel or
-        // less: BC3's 8 keep what they have) from 2 MB as RGBA8 (RX_VK_ASTC_BC_MB), the finer ones (UI, characters)
+        // less: BC3's 8 keep what they have) from 2 MB as RGBA8 (astc_bc_min_mb), the finer ones (UI, characters)
         // only from 64 MB)
-        static const uint64_t low = (uint64_t)(getenv("RX_VK_ASTC_BC_MB") ? atoi(getenv("RX_VK_ASTC_BC_MB")) : 1) << 20;
+        static const uint64_t low = (uint64_t)(settings_start().astc_bc_min_mb > 0 ? settings_start().astc_bc_min_mb - 1 : 1) << 20;   // (0 Auto, else n + 1)
         // (on a card the driver gives under 6 GB, the finer ones too: decoded ASTC drawn every frame can pass a 4 GB card's
         // allowance alone (1.75 GB in Goron City), and it pages at a few fps. As BC3, a quarter. 8 GB cards and integrated
-        // GPUs too: astc_bc_policy.h. RX_VK_ASTC_BC_ALL=1 or 0 says so on any card)
+        // GPUs too: astc_bc_policy.h. The astc_bc_all setting, On or Off, says so on any card)
         static const bool all = [] {
-            if (const char* e = getenv("RX_VK_ASTC_BC_ALL")) return e[0] == '1';
+            if (const int32_t v = settings_start().astc_bc_all; v == 1 || v == 2) return v == 2;   // (0 Auto, 1 Off, 2 On)
             uint64_t used = 0, allowed = 0;
             if (!vram_usage(&used, &allowed)) allowed = 0;
             const bool integrated = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
@@ -4503,8 +4503,8 @@ Texture* texture_touch(Texture* tex, bool for_sampling) {
         }
         // (its storage joins the submit-time capture: what the game writes into it after a submit is not taken for it)
         // (any size: the capture copies only the pages the CPU wrote, and the big CPU-streamed textures were read as the
-        // game had rewritten them a frame or two later. RX_VK_TEX_CAPTURE_MAX_MB=<n>: only up to that, 8 before)
-        static const uint64_t cap_max = getenv("RX_VK_TEX_CAPTURE_MAX_MB") ? (uint64_t)atoi(getenv("RX_VK_TEX_CAPTURE_MAX_MB")) << 20 : (2ull << 30);
+        // game had rewritten them a frame or two later. texture_capture_max_mb=<n>: only up to that, 8 before)
+        static const uint64_t cap_max = settings_start().texture_capture_max_mb > 0 ? (uint64_t)settings_start().texture_capture_max_mb << 20 : (2ull << 30);   // (0 Auto)
         if (tex->gpu < (1ull << 40) && tex->guest_size < cap_max) memory_note_texture_upload(tex->gpu, tex->guest_size);
         if (verify_dim().first && tex->width == verify_dim().first && tex->height == verify_dim().second)
             tex->verify_hash = guest_hash(*tex, true);
@@ -6079,19 +6079,19 @@ uint64_t linux_pressure_shortfall(uint64_t* seq) {
     return linux_shortfall_bytes.load(std::memory_order_acquire);
 }
 
-// (longshot) The dead transient targets' switches (texture_frame's eviction reads them too).
-// RX_VK_DEAD_EVERY=<presents>: how often they are looked for; RX_VK_DEAD_MIN_UNUSED
+// (longshot) The dead transient targets' settings (texture_frame's eviction reads them too), each 0 Auto, 1.
+// dead_target_sweep_presents=<presents>: how often they are looked for; dead_target_unused_presents
 uint64_t dead_every_presents() {
-    static const uint64_t n = getenv("RX_VK_DEAD_EVERY") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_DEAD_EVERY"))) : 1;
+    static const uint64_t n = settings_start().dead_target_sweep_presents > 0 ? (uint64_t)settings_start().dead_target_sweep_presents : 1;
     return n;
 }
 uint64_t dead_min_unused_presents() {
-    static const uint64_t n = getenv("RX_VK_DEAD_MIN_UNUSED") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_DEAD_MIN_UNUSED"))) : 1;
+    static const uint64_t n = settings_start().dead_target_unused_presents > 0 ? (uint64_t)settings_start().dead_target_unused_presents : 1;
     return n;
 }
 uint64_t st_dead_swept, st_dead_swept_bytes;   // (let go by dead_targets_sweep so far)
 /// (longshot) Between the eviction's passes (dead_targets.h): the render targets another target was drawn over from another start
-/// since their last use (target_overlap.h), unused for RX_VK_DEAD_MIN_UNUSED presents and done with by the GPU, let go as that
+/// since their last use (target_overlap.h), unused for dead_target_unused_presents presents and done with by the GPU, let go as that
 /// pass lets them go: nothing written back (their storage is another target's now), their images to the target pool
 void dead_targets_sweep(uint64_t completed) {
     const uint64_t need = dead_min_unused_presents();
@@ -6377,9 +6377,9 @@ void texture_frame(uint64_t completed) {
         // hundreds of MB to over a GB (the course maps, the terrain's ASTC arrays), and that host memory was kept)
         // (longshot: 128 where the driver allows 6.5 GB or less, device_policy.h staging_keep. On one with resizable BAR the arenas are VRAM: VMA puts a host-visible buffer the GPU
         // reads (STORAGE: the ASTC decoder) in DEVICE_LOCAL | HOST_VISIBLE. The RTX 4050 Laptop held 4 idle ones, 256 MB of 5.7 GB, through
-        // all of Kokiri gameplay, which stages ~nothing. A scene change makes the ones it needs again. RX_VK_STAGING_KEEP_MB=256: as before)
+        // all of Kokiri gameplay, which stages ~nothing. A scene change makes the ones it needs again. staging_keep_mb=257: as before)
         static const uint64_t keep = []() -> uint64_t {
-            if (dev.policy.set(Sw::staging_keep)) return dev.policy.staging_keep;   // (the switch, read by device_policy_env)
+            if (dev.policy.set(Sw::staging_keep)) return dev.policy.staging_keep;   // (the setting, read by device_policy_settings)
             uint64_t used = 0, allowed = 0;   // (the rule, asked with the allowance now, at the first frame)
             return policy_rule::staging_keep(vram_usage(&used, &allowed) ? allowed : 0);
         }();
@@ -6387,9 +6387,9 @@ void texture_frame(uint64_t completed) {
         for (auto it = arenas.begin(); it != arenas.end();) {
             const bool idle = it->value <= completed && it->value != rec_value;
             // (and one nothing has staged into for 30 s, or 5 s while Linux memory pressure is on: Kokiri Forest's gameplay stages
-            // next to nothing, and the 64 MB it kept are VRAM behind the BAR. A load makes one again. RX_VK_STAGING_IDLE_S=<n>:
-            // that long, 0: kept)
-            static const int64_t idle_s = getenv("RX_VK_STAGING_IDLE_S") ? atoll(getenv("RX_VK_STAGING_IDLE_S")) : 30;
+            // next to nothing, and the 64 MB it kept are VRAM behind the BAR. A load makes one again. staging_idle_seconds=<n + 1>:
+            // that long, 1: kept)
+            static const int64_t idle_s = settings_start().staging_idle_seconds > 0 ? settings_start().staging_idle_seconds - 1 : 30;   // (0 Auto, else n + 1)
             // always keep at least 2 warm arenas against stale eviction, against 70-108 ms vkAllocateMemory stalls
             const int64_t wait_s = linux_pressed && idle_s > 5 ? 5 : idle_s;
             const bool stale = wait_s && std::chrono::steady_clock::now() - it->used_at > std::chrono::seconds(wait_s);
@@ -6425,7 +6425,7 @@ void texture_frame(uint64_t completed) {
         // (glibc's heap: what its arenas hold free. The shader translation and the loads' decoding leave their garbage spread through
         // the threads' arenas (26 of them, 1.2 GB resident in Kokiri Forest, the heap's growth in a scene change never going back),
         // and a free chunk's pages are the process's till malloc_trim gives them to the system. Asked on a worker, when 192 MB or
-        // more are free (64 MB while Linux memory pressure is on): RX_VK_MALLOC_TRIM_MB=<n>: that many, 0: never; the "vk: malloc:"
+        // more are free (64 MB while Linux memory pressure is on): malloc_trim_mb=<n + 1>: that many, 1: never; the "vk: malloc:"
         // line says what the arenas hold)
         // (every 1800 presents, or every 600 while Linux memory pressure is on so long as the last trim gave at least 16 MB back
         // or free arena bytes grew by 64 MB since it: mallinfo2 walks every free chunk of every arena with its lock held)
@@ -6437,7 +6437,7 @@ void texture_frame(uint64_t completed) {
             if (check_malloc && !busy.exchange(true)) {
                 const bool pressed_now = linux_pressed;
                 jobs_push([log_malloc, pressed_now] {
-                    static const uint64_t trim_mb = getenv("RX_VK_MALLOC_TRIM_MB") ? (uint64_t)atoll(getenv("RX_VK_MALLOC_TRIM_MB")) : 192;
+                    static const uint64_t trim_mb = settings_start().malloc_trim_mb > 0 ? (uint64_t)settings_start().malloc_trim_mb - 1 : 192;   // (0 Auto, else n + 1)
                     const uint64_t threshold_mb = pressed_now && trim_mb > 64 ? 64 : trim_mb;
                     const struct mallinfo2 a = mallinfo2();
                     const uint64_t free_mb = (uint64_t)(a.fordblks >> 20);
@@ -6651,12 +6651,12 @@ void texture_frame(uint64_t completed) {
     // rule's joins it below. The hold's pass lets a texture unused for the eviction's own time go for that part, as a pass
     // does with the compaction off: vram_compact::hold_target)
     uint64_t rule_budget = budget;
-    // (longshot, RX_VK_COMPACT) and the count is held at RX_VK_COMPACT_PCT% of the allowance (85; 50 to 90), as it will be once a
+    // (longshot, RX_VK_COMPACT) and the count is held at compact_pct% of the allowance (80; 50 to 90), as it will be once a
     // run has given the textures' free space back: within ~0.8 GB of what the driver allows the GPU's frame went from ~10 ms
     // to 13-20 ms with the shadows in place, the driver itself short. At 85 a five-minute walk across Hyrule Field at DLAA
     // 2560 x 1440 had 11-12 frames over 33 ms against 34-49 uncompacted, and a 1% low of 37 fps against 26-29
     if (compact_on() && known) {
-        static const uint64_t pct = getenv("RX_VK_COMPACT_PCT") ? (uint64_t)std::clamp(atoi(getenv("RX_VK_COMPACT_PCT")), 50, 90) : 80;
+        static const uint64_t pct = settings_start().compact_pct > 0 ? (uint64_t)std::clamp(settings_start().compact_pct, 50, 90) : 80;   // (0 Auto)
         const uint64_t held = vram_compact::held_budget(budget, total_bytes, used, reclaim, allowed, pct, active_floor);
         // (and what goes is the excess alone. Over its budget the cache is cut to 7/8 of it, below: right for a budget that
         // is a size, but this one is "what the textures hold less the excess", crossed again whenever anything else grows.
@@ -6925,7 +6925,7 @@ void texture_frame(uint64_t completed) {
     // frame, so turning the camera made new ones each frame ~1.2 MB from the last, each a new image. Left for the 600-present
     // sweep or the budget, ~200 dead ones (1.2 GB) filled an 8 GB card's VRAM in Hyrule Field, the driver paged it out and the
     // GPU's frame went from 15 to 35 ms
-    // (longshot) every present (RX_VK_DEAD_EVERY; 10 before, 60 before that): the target pool gets the dead ones as the game makes
+    // (longshot) every present (dead_target_sweep_presents; 10 before, 60 before that): the target pool gets the dead ones as the game makes
     // new ones. Every 10 presents a burst of ten frames' dead targets came back at once, went over the pool's bound and were
     // destroyed, and the next frames made new ones (target_pool.h). The choice is cheap: 1930 textures ordered in 0.3 ms, 251
     // chosen in 0.2 (RTX 5070, Ryzen 7 9800X3D). This pass itself runs at every tenth present only (dead_targets.h): on the
@@ -6944,14 +6944,14 @@ void texture_frame(uint64_t completed) {
     uint64_t longest = 0;
     for (const Texture* t : by_start) longest = std::max(longest, t->guest_size);
     std::unordered_set<Texture*> gone;
-    // (over the budget, what goes has gone unused for RX_VK_EVICT_MIN_UNUSED frames, 60 by default; it was 8. On an
+    // (over the budget, what goes has gone unused for evict_min_unused frames, 60 by default; it was 8. On an
     // 8 GB laptop card the VRAM sits at the driver's limit, the budget shrinks and this runs every 10 frames: with 8,
     // ~300 textures in a few minutes of Kokiri Forest were evicted and made again, all of them within 60 frames (200
     // within 10), uploaded and decoded again each time; and a 260 x 260 one the GPU renders and the game samples every
     // 40 frames came back empty each time (22 times; the lit ground black for a frame, a tiled pattern over the ground).
     // With 60: 2. The textures that are really done with still go, 52 frames later)
     static const uint64_t min_unused =
-        getenv("RX_VK_EVICT_MIN_UNUSED") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_EVICT_MIN_UNUSED"))) : 60;
+        settings_start().evict_min_unused > 0 ? (uint64_t)settings_start().evict_min_unused : 60;   // (0 Auto)
     // (longshot) a render target another image has since been drawn over (same storage, another size or format:
     // The game's dynamic resolution makes a new set at each size in the same pool memory) holds nothing any more: it
     // goes like any other. Kept, they were 3.6 GB of 4.5 GB rendered, VRAM near the driver's limit, and the
@@ -6983,7 +6983,7 @@ void texture_frame(uint64_t completed) {
     };
     // (the transient targets: a frame's own, not sampled again, their storage drawn over by another since. 16 frames left
     // ~500 MB of them in Hyrule Castle Town's market at 20 fps (59 768 x 432 RGBA16F, 135 384 x 384, 41 1536 x 864 at a
-    // time), VRAM at the driver's limit; the GPU's own use is checked below (last_value). RX_VK_DEAD_MIN_UNUSED=<frames>, 1 (3
+    // time), VRAM at the driver's limit; the GPU's own use is checked below (last_value). dead_target_unused_presents=<frames>, 1 (3
     // before: with the GPU's own wait on top, a dead target came back to the pool four or five frames late, and the game had made
     // a new one of its shape every frame meanwhile; 80 % of the images made new had last frame's one of their shape alive and unused)
     static const uint64_t dead_min_unused = dead_min_unused_presents();
@@ -6992,11 +6992,11 @@ void texture_frame(uint64_t completed) {
     // tiles' 260 x 260 RG8 normal maps: drawn when a chunk comes in, finalized when it goes out of range, made again and sampled as
     // they are when it comes back. On the console the texels are still in that memory; here they are only in the image, and one
     // evicted comes back empty (made again over storage the GPU rendered, not uploaded): streaks over the ground in square patches
-    // after a while of play. Kept, up to RX_VK_KEEP_FINALIZED_MB (512 by default; 0:
-    // evicted), the least recently used beyond that going. (Not written back into the memory instead: the game
+    // after a while of play. Kept, up to keep_finalized_mb (128 by default; 1, the value
+    // plus one: evicted), the least recently used beyond that going. (Not written back into the memory instead: the game
     // may have put other things there since, and a write-back over scene data can crash it)
     static const uint64_t keep_finalized_max =
-        (uint64_t)(getenv("RX_VK_KEEP_FINALIZED_MB") ? std::max(0, atoi(getenv("RX_VK_KEEP_FINALIZED_MB"))) : 128) << 20;
+        (uint64_t)(settings_start().keep_finalized_mb > 0 ? settings_start().keep_finalized_mb - 1 : 128) << 20;   // (0 Auto, else n + 1)
     const auto keep_finalized = [&](const Texture* tex) {
         if (!keep_finalized_max || !tex->gpu_written || !tex->released || !tex->first_written ||
             tex->first_written != tex->last_written || tex->bytes > (4ull << 20) || finalized_obsolete(*tex))

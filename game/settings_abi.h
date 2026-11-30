@@ -3,8 +3,8 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0x17b8c0d1ded59e56ull   /* the fields' hash: a snapshot of another is refused */
-#define LS_SETTINGS_ID_BYTES 128
+#define LS_SETTINGS_LAYOUT 0xbe8f69fa96427b69ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
    each change (MkwVkRenderer.settings_apply), the host reads the latest (game.h game_settings). Each field is the
@@ -75,13 +75,57 @@ typedef struct LsSettings {
     int32_t threaded_rendering;              /* threaded_rendering (developer: renderer, at the next start) */
     int32_t present_queue;                   /* present_queue (developer: renderer, at the next start) */
     int32_t game_queue_priority;             /* game_queue_priority (developer: renderer, at the next start) */
+    int32_t buffer_mirrors;                  /* buffer_mirrors (developer: renderer, at the next start) */
+    int32_t split_ub_flush;                  /* split_ub_flush (developer: renderer, at the next start) */
+    int32_t ub_snapshot;                     /* ub_snapshot (developer: renderer, at the next start) */
+    int32_t batch_submits;                   /* batch_submits (developer: renderer, at the next start) */
+    int32_t compute_builds_serial;           /* compute_builds_serial (developer: renderer, at the next start) */
+    int32_t pcache_fetch_lock;               /* pcache_fetch_lock (developer: renderer, at the next start) */
+    int32_t split_before_draw;               /* split_before_draw (developer: renderer, at the next start) */
+    int32_t occlusion_copy;                  /* occlusion_copy (developer: renderer, at the next start) */
+    int32_t acquire_ahead;                   /* acquire_ahead (developer: renderer, at the next start) */
+    int32_t mesh_strict_fmul;                /* mesh_strict_fmul (developer: renderer, at the next start) */
+    int32_t bc_copy_per_layer;               /* bc_copy_per_layer (developer: renderer, at the next start) */
+    int32_t a2c_in_pipeline;                 /* a2c_in_pipeline (developer: renderer, at the next start) */
+    int32_t fsr4_tune;                       /* fsr4_tune (developer: renderer, at the next start) */
+    int32_t position_invariant;              /* position_invariant (developer: renderer, at the next start) */
+    int32_t capture_spare_mb;                /* capture_spare_mb (developer: renderer, at the next start) */
+    int32_t staging_keep_mb;                 /* staging_keep_mb (developer: renderer, at the next start) */
+    int32_t background_workers;              /* background_workers (developer: renderer, at the next start) */
+    int32_t fetch_bounds;                    /* fetch_bounds (developer: renderer, at the next start) */
+    int32_t nan_bits;                        /* nan_bits (developer: renderer, at the next start) */
+    int32_t gather_offset;                   /* gather_offset (developer: renderer, at the next start) */
+    int32_t batch_max;                       /* batch_max (developer: renderer, at the next start) */
+    int32_t evict_min_unused;                /* evict_min_unused (developer: renderer, at the next start) */
+    int32_t mirror_hot_mb;                   /* mirror_hot_mb (developer: renderer, at the next start) */
+    int32_t descriptor_pool_div;             /* descriptor_pool_div (developer: renderer, at the next start) */
+    int32_t framegen_radius;                 /* framegen_radius (developer: renderer, at the next start) */
+    int32_t capture_eager_captures;          /* capture_eager_captures (developer: renderer, at the next start) */
+    int32_t capture_pool_mb;                 /* capture_pool_mb (developer: renderer, at the next start) */
+    int32_t bc_idle_seconds;                 /* bc_idle_seconds (developer: renderer, at the next start) */
+    int32_t bare_read_mb;                    /* bare_read_mb (developer: renderer, at the next start) */
+    int32_t dmabuf_piece_mb;                 /* dmabuf_piece_mb (developer: renderer, at the next start) */
+    int32_t mirror_heat_cap_kb;              /* mirror_heat_cap_kb (developer: renderer, at the next start) */
+    int32_t mirror_small_pct;                /* mirror_small_pct (developer: renderer, at the next start) */
+    int32_t texture_capture_max_mb;          /* texture_capture_max_mb (developer: renderer, at the next start) */
+    int32_t load_workers_loading;            /* load_workers_loading (developer: renderer, at the next start) */
+    int32_t batch_poll_us;                   /* batch_poll_us (developer: renderer, at the next start) */
+    int32_t clear_cpu_max_bytes;             /* clear_cpu_max_bytes (developer: renderer, at the next start) */
+    int32_t queue_hold_ms;                   /* queue_hold_ms (developer: renderer, at the next start) */
+    int32_t malloc_trim_mb;                  /* malloc_trim_mb (developer: renderer, at the next start) */
+    int32_t keep_finalized_mb;               /* keep_finalized_mb (developer: renderer, at the next start) */
+    int32_t astc_bc_min_mb;                  /* astc_bc_min_mb (developer: renderer, at the next start) */
+    int32_t staging_idle_seconds;            /* staging_idle_seconds (developer: renderer, at the next start) */
+    int32_t wait_hold_us;                    /* wait_hold_us (developer: renderer, at the next start) */
+    int32_t play_save_start_mb;              /* play_save_start_mb (developer: renderer, at the next start) */
+    int32_t load_workers;                    /* load_workers (developer: renderer, at the next start) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
     int32_t nfc_tag;                         /* nfc_tag (gameplay: renderer, host) */
     int32_t anisotropic_filtering;           /* anisotropic_filtering (graphics: renderer) */
-    int32_t fullscreen;                      /* fullscreen (graphics: renderer) */
-    int32_t fullscreen_monitor;              /* fullscreen_monitor (graphics: renderer) */
-    char fullscreen_monitor_id[LS_SETTINGS_ID_BYTES]; /* fullscreen_monitor (graphics: renderer) */
+    int32_t fullscreen;                      /* fullscreen (graphics: renderer, host) */
+    int32_t fullscreen_monitor;              /* fullscreen_monitor (graphics: renderer, host) */
+    char fullscreen_monitor_id[LS_SETTINGS_ID_BYTES]; /* fullscreen_monitor (graphics: renderer, host) */
     int32_t vsync;                           /* vsync (graphics: renderer) */
     int32_t upscaling;                       /* upscaling (graphics: renderer) */
     int32_t frame_generation;                /* frame_generation (graphics: renderer) */
@@ -99,6 +143,7 @@ typedef struct LsSettings {
     int32_t output_res_h;                    /* output_res (graphics: renderer, host, at the next start) */
     int32_t handheld_profile;                /* handheld_profile (graphics: renderer, host, at the next start) */
     int32_t quality_preset;                  /* quality_preset (graphics: renderer) */
+    int32_t memory_budget;                   /* memory_budget (graphics: renderer) */
     int32_t reshade_preset;                  /* reshade_preset (graphics: renderer) */
     int32_t reshade_user_pick;               /* reshade_user_pick (graphics: renderer) */
     int32_t dlss;                            /* dlss (graphics: renderer) */
@@ -124,6 +169,12 @@ typedef struct LsSettings {
     int32_t sim_turf_actor_blades;           /* sim_turf_actor_blades (graphics: renderer) */
     int32_t sim_turf_actor_reach;            /* sim_turf_actor_reach (graphics: renderer) */
     int32_t sim_turf_actor_fade_start;       /* sim_turf_actor_fade_start (graphics: renderer) */
+    int32_t dead_target_sweep_presents;      /* dead_target_sweep_presents (graphics: renderer, at the next start) */
+    int32_t dead_target_unused_presents;     /* dead_target_unused_presents (graphics: renderer, at the next start) */
+    int32_t compact_pct;                     /* compact_pct (graphics: renderer, at the next start) */
+    int32_t capture_min_mb;                  /* capture_min_mb (graphics: renderer, at the next start) */
+    int32_t astc_bc_all;                     /* astc_bc_all (graphics: renderer, at the next start) */
+    int32_t mirror_heat;                     /* mirror_heat (graphics: renderer, at the next start) */
     int32_t game_language;                   /* game_language (interface: renderer, host, at the next start) */
     int32_t menu_language;                   /* menu_language (interface: renderer) */
     int32_t menu_size;                       /* menu_size (interface: renderer) */
@@ -136,6 +187,7 @@ typedef struct LsSettings {
     int32_t hdr_paper_white;                 /* hdr_paper_white (hdr: renderer) */
     int32_t hdr_peak_brightness;             /* hdr_peak_brightness (hdr: renderer) */
     int32_t hdr_contrast;                    /* hdr_contrast (hdr: renderer) */
+    int32_t hdr_tone_mapper;                 /* hdr_tone_mapper (hdr: renderer) */
     int32_t sprint;                          /* sprint (sprint-walk: renderer) */
 } LsSettings;
 
@@ -183,6 +235,50 @@ typedef struct LsSettings {
     X(threaded_rendering, "threaded_rendering") \
     X(present_queue, "present_queue") \
     X(game_queue_priority, "game_queue_priority") \
+    X(buffer_mirrors, "buffer_mirrors") \
+    X(split_ub_flush, "split_ub_flush") \
+    X(ub_snapshot, "ub_snapshot") \
+    X(batch_submits, "batch_submits") \
+    X(compute_builds_serial, "compute_builds_serial") \
+    X(pcache_fetch_lock, "pcache_fetch_lock") \
+    X(split_before_draw, "split_before_draw") \
+    X(occlusion_copy, "occlusion_copy") \
+    X(acquire_ahead, "acquire_ahead") \
+    X(mesh_strict_fmul, "mesh_strict_fmul") \
+    X(bc_copy_per_layer, "bc_copy_per_layer") \
+    X(a2c_in_pipeline, "a2c_in_pipeline") \
+    X(fsr4_tune, "fsr4_tune") \
+    X(position_invariant, "position_invariant") \
+    X(capture_spare_mb, "capture_spare_mb") \
+    X(staging_keep_mb, "staging_keep_mb") \
+    X(background_workers, "background_workers") \
+    X(fetch_bounds, "fetch_bounds") \
+    X(nan_bits, "nan_bits") \
+    X(gather_offset, "gather_offset") \
+    X(batch_max, "batch_max") \
+    X(evict_min_unused, "evict_min_unused") \
+    X(mirror_hot_mb, "mirror_hot_mb") \
+    X(descriptor_pool_div, "descriptor_pool_div") \
+    X(framegen_radius, "framegen_radius") \
+    X(capture_eager_captures, "capture_eager_captures") \
+    X(capture_pool_mb, "capture_pool_mb") \
+    X(bc_idle_seconds, "bc_idle_seconds") \
+    X(bare_read_mb, "bare_read_mb") \
+    X(dmabuf_piece_mb, "dmabuf_piece_mb") \
+    X(mirror_heat_cap_kb, "mirror_heat_cap_kb") \
+    X(mirror_small_pct, "mirror_small_pct") \
+    X(texture_capture_max_mb, "texture_capture_max_mb") \
+    X(load_workers_loading, "load_workers_loading") \
+    X(batch_poll_us, "batch_poll_us") \
+    X(clear_cpu_max_bytes, "clear_cpu_max_bytes") \
+    X(queue_hold_ms, "queue_hold_ms") \
+    X(malloc_trim_mb, "malloc_trim_mb") \
+    X(keep_finalized_mb, "keep_finalized_mb") \
+    X(astc_bc_min_mb, "astc_bc_min_mb") \
+    X(staging_idle_seconds, "staging_idle_seconds") \
+    X(wait_hold_us, "wait_hold_us") \
+    X(play_save_start_mb, "play_save_start_mb") \
+    X(load_workers, "load_workers") \
     X(game_speed, "game_speed") \
     X(pause_in_background, "pause_in_background") \
     X(nfc_tag, "nfc_tag") \
@@ -201,6 +297,7 @@ typedef struct LsSettings {
     X(ultrawide, "ultrawide") \
     X(handheld_profile, "handheld_profile") \
     X(quality_preset, "quality_preset") \
+    X(memory_budget, "memory_budget") \
     X(reshade_preset, "reshade_preset") \
     X(reshade_user_pick, "reshade_user_pick") \
     X(dlss, "dlss") \
@@ -226,6 +323,12 @@ typedef struct LsSettings {
     X(sim_turf_actor_blades, "sim_turf_actor_blades") \
     X(sim_turf_actor_reach, "sim_turf_actor_reach") \
     X(sim_turf_actor_fade_start, "sim_turf_actor_fade_start") \
+    X(dead_target_sweep_presents, "dead_target_sweep_presents") \
+    X(dead_target_unused_presents, "dead_target_unused_presents") \
+    X(compact_pct, "compact_pct") \
+    X(capture_min_mb, "capture_min_mb") \
+    X(astc_bc_all, "astc_bc_all") \
+    X(mirror_heat, "mirror_heat") \
     X(menu_language, "menu_language") \
     X(menu_size, "menu_size") \
     X(menu_theme, "menu_theme") \
@@ -237,6 +340,7 @@ typedef struct LsSettings {
     X(hdr_paper_white, "hdr_paper_white") \
     X(hdr_peak_brightness, "hdr_peak_brightness") \
     X(hdr_contrast, "hdr_contrast") \
+    X(hdr_tone_mapper, "hdr_tone_mapper") \
     X(sprint, "sprint") \
     /* (end) */
 

@@ -47,14 +47,6 @@ inline const char* device_note(bool offered, bool used, int mode, bool radv) {
     return "offered by the driver but not used";
 }
 
-/// A line of longshot_options.ini: the old row's mesh_shaders= with Native (1) or Compute (2), which is no longer
-/// read (the log says so once, and the menu's next save drops the line). *value: what it held
-inline bool old_ini_choice(const char* line, int* value) {
-    if (std::strncmp(line, "mesh_shaders=", 13)) return false;
-    *value = std::atoi(line + 13);
-    return *value == 1 || *value == 2;   // (what the row read: 0 to 2, anything else Automatic)
-}
-
 /// (longshot, https://github.com/NotRexed/Hookshot/issues/996) The GPUs whose task + mesh draws take the compute fallback by
 /// default; vk_main.cpp asks only on Windows, where AMD's driver timed out on the native task + mesh path of RDNA 2. Navi 22
 /// first (an RX 6700 XT), then Navi 21: on an RX 6800 XT (driver 0x800161) the native path lost the device within minutes at

@@ -106,9 +106,16 @@ def main():
     display = (ROOT / "gpu/vk/menu/display.cpp").read_text(encoding="utf-8")
     funcs = ["bool can_monitors() {", "std::string output_name_key(const char* text)", "void refresh_monitors() {"]
     source = PREFIX + "\n".join(block(menu, name) for name in funcs) + FIXTURE
-    # (the renderer's own lines, the monitor's id and name, handed to the game, which writes them; read at the start)
-    assert "own_lines.monitor_id = monitor_want" in menu and "own_lines.monitor_name" in menu
-    assert 'if (!strcmp(line, "fullscreen_monitor_id")) monitor_want = monitor_choice::id_key(eq + 1)' in menu
+    # (the monitor's id and name lines are the game's, written from this PC's lists in the capabilities (service.rs
+    # options_lines); the renderer reads the id from the game's snapshot at the start, never writes a line)
+    service = (ROOT / "game/crates/api/src/settings/service.rs").read_text(encoding="utf-8")
+    lines = service[service.index("fn options_lines("):]
+    lines = lines[lines.index("Codec::Monitor | Codec::Device => {"):]
+    lines = lines[:lines.index("\n        }\n")]
+    assert "device_keys(n.codec)" in lines and "caps.monitor_ids(), caps.monitors()" in lines, "the game writes the monitor lines"
+    init = block(menu, "void menu_init() {")
+    assert "monitor_want = monitor_choice::id_key(now.fullscreen_monitor_id);" in init, "the start's monitor from the snapshot"
+    assert '"fullscreen_monitor_id"' not in menu and '"fullscreen_monitor_name"' not in menu, "the renderer writes no monitor line"
     follow = block(menu, "void outputs_follow_screen()")
     assert "previous_monitor == current_monitor" in follow  # equal-sized different monitors refresh modes
     # (#2434: the game owns the row: system/graphics declares it, Auto then the monitors, saved as the monitor's id and name

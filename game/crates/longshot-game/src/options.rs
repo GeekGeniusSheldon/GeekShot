@@ -1,8 +1,8 @@
-//! The calls through which the renderer and the host's C reach `longshot_options.ini`, which the game owns
-//! (`crate::settings_now`, opened at `game_init`, or at the first of these calls when one comes first):
-//! `game_options_key` and `game_options_value` list the file's lines for the renderer's reader (`menu_init`),
-//! `game_options_load` takes each line its writer makes ([`crate::settings_now::DocOptions::from_renderer`]), and
-//! `game_setting_line`/`game_setting_by_run` give a line as the run has it.
+//! The calls through which the host's C reads the settings file's lines, which the game owns (`crate::settings_now`,
+//! opened at `game_init`, or at the first of these calls when one comes first): `game_options_key` and
+//! `game_options_value` list them for the host's bindings reader (the controls' `pad_` and `key_` lines, no setting's),
+//! and `game_setting_line`/`game_setting_by_run` give a line as the run has it. A setting's value is read from the
+//! snapshot (`game_settings`, `game_settings_at_start`), never from a line; nothing writes a line back but the game.
 
 use core::ffi::{CStr, c_char};
 use std::sync::Arc;
@@ -50,42 +50,14 @@ pub(crate) unsafe fn put_text(text: &str, out: *mut c_char, cap: usize) {
     }
 }
 
-/// A line of the options file the renderer's reader does not own: its key and its text as the file holds them. Any
-/// thread; may come before `game_init`.
-///
-/// # Safety
-///
-/// `key` and `value` null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_options_load(key: *const c_char, value: *const c_char) {
-    // SAFETY: the caller's contract.
-    let (Some(key), value) = (unsafe { c_str(key) }, unsafe { c_str(value) }) else { return };
-    if key.is_empty() {
-        return;
-    }
-    early_doc().from_renderer(key, value.unwrap_or(""));
-}
-
-/// The game's key at index `i` for the renderer's writer, NULL past the last. Index 0 takes a new list (the pointers of
+/// The game's key at index `i` for the host's bindings reader, NULL past the last. Index 0 takes a new list (the pointers of
 /// the one before stay valid until the next index 0).
 #[unsafe(no_mangle)]
 pub extern "C" fn game_options_key(i: core::ffi::c_int) -> *const c_char {
     usize::try_from(i).map_or(core::ptr::null(), |i| crate::settings_now::listed_key(&early_doc(), i))
 }
 
-/// Whether the game side writes the line of `key` back (1): the renderer's writer leaves it out of the lines it keeps.
-///
-/// # Safety
-///
-/// `key` null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_options_has(key: *const c_char) -> core::ffi::c_int {
-    // SAFETY: the caller's contract.
-    let Some(k) = (unsafe { c_str(key) }) else { return 0 };
-    core::ffi::c_int::from(early_doc().line(k).is_some())
-}
-
-/// A game key's text to write (`""` for no such line), into `out` of `cap` bytes.
+/// A key's text as the file holds it (`""` for no such line), into `out` of `cap` bytes.
 ///
 /// # Safety
 ///

@@ -72,7 +72,7 @@ def main():
     need("stats_asked.compare_exchange_weak(" in body(menu, "int menu_frame_stats("), "a mod's read does not ask for its detail")
     target = body(menu, "double fps_target_ms()")
     cap = body(menu, "int fps_cap_now()")   # (the cap in effect: the target's, and the performance summary's label)
-    need("fps_stats::cap_rate(opts.fps_cap" in cap and "HOS_FPS_MAX" in cap and "fps_cap_now()" in target
+    need("fps_stats::cap_rate(settings_now().frame_rate_cap" in cap and "HOS_FPS_MAX" in cap and "fps_cap_now()" in target
          and "menu_vsync() == 1" in target,
          "the target is not the Game frame rate cap row's (HOS_FPS_MAX over it), or the display's with V-Sync On")
     need("draw_fps" not in menu, "the renderer still draws a counter of its own")

@@ -22,6 +22,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+from area_settings import SETTINGS_CXX   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -55,7 +56,7 @@ def main():
     fixture = (ROOT / "tests/staging_burst_test.cpp").read_text(encoding="utf-8").replace("/* ACTUAL */", actual)
     with tempfile.TemporaryDirectory(prefix="staging-burst-") as temp:
         cpp, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
-        cpp.write_text(fixture, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + fixture, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-I" + str(a.headers), str(cpp), "-o", str(exe)], check=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_STAGING_")}

@@ -13,10 +13,11 @@ Compute for mesh programs by RADV and not by "AMD off Windows"; one program's bu
 compute builds serial by Intel's, not by the vendors; batched submits' GCN by the one definition). Where the study of these
 rules doubts another one, the PC's comment says so and the value is today's all the same. The sizes are in whole MB.
 
-Then the switches (device_policy_env) through their one rule, on made-up environments: unset or empty is the PC's
-default, 0, off, false and no are off, any other value on; a number is digits only, in its range, and anything else is
-ignored and named in the notes; the two that can only turn their rule off; what follows the mirrors follows the switch.
-Each case's comment says where a value means something else than it did before the one rule.
+Then the settings over the defaults (device_policy_settings: the system/developer mod's hidden settings, each a choice,
+0 Auto, 1 Off, 2 On, or a number, 0 Auto, held to its range; the two that can only turn their rule off; what follows the
+mirrors follows the setting), and the three switches still over them (device_policy_env: RX_VK_ASTC_CPU,
+RX_VK_QUEUE_PRIORITY, RX_VK_EQ_BIAS) through their one rule, on made-up environments: unset or empty is the PC's default,
+0, off, false and no are off, any other value on; a number that is none in its range is ignored and named in the notes.
 
 Then the rules' edges (policy_rule), the log block (six "vk: policy:" lines a PC, each under 900 characters, whatever
 the driver calls itself), and the source: create_device fills the facts and makes the policy before the device, the start
@@ -337,8 +338,33 @@ PCS = [
 SW = ["astc_on_cpu", "batch_submits", "compute_builds_serial", "pcache_fetch_lock", "split_before_draw", "ub_snapshot",
       "split_ub_flush", "occ_copy", "mirrors", "fsr4_tune", "position_invariant", "equal_depth_bias", "cap_spare_max",
       "staging_keep", "workers", "acquire_ahead", "mesh_fallback_strict_fmul", "bc_copy_per_layer",
-      "a2c_in_pipeline", "replay_queue_priority"]
+      "a2c_in_pipeline", "replay_queue_priority", "fetch_bounds", "nan_bits", "gather_offset"]
+# (the settings device_policy_settings reads, by key: its choices (0 Auto, 1 Off, 2 On; the two that only turn their rule
+# off: 0 Auto, 1 Off) and its numbers (0 Auto). A case's lower-case keys are these, its upper-case ones switches)
+SETTINGS = ["buffer_mirrors", "split_ub_flush", "ub_snapshot", "batch_submits", "compute_builds_serial", "pcache_fetch_lock",
+            "split_before_draw", "occlusion_copy", "acquire_ahead", "mesh_strict_fmul", "bc_copy_per_layer", "a2c_in_pipeline",
+            "fsr4_tune", "position_invariant", "capture_spare_mb", "staging_keep_mb", "background_workers", "fetch_bounds",
+            "nan_bits", "gather_offset"]
+NUMBER_SETTINGS = {"capture_spare_mb", "staging_keep_mb", "background_workers"}
 ENV_FIELDS = SW + ["import_chunk_mb", "texture_budget"]
+
+
+def case_sets(environment):
+    """A case's environment and settings as the fixture's statements: its switches (upper case) into env, its settings
+    (lower case, SETTINGS) into settings, both cleared first"""
+    out = "env.clear(); settings = LsSettings{};"
+    for k, v in environment.items():
+        out += (' settings.%s = %d;' % (k, v)) if k.islower() else (' env["%s"] = "%s";' % (k, v))
+    return out
+
+
+def shown(key, value):
+    """How the notes name a setting's or a switch's value: a choice's name, a number, a switch's text"""
+    if not key.islower():
+        return value
+    if key in NUMBER_SETTINGS:
+        return str(max(1, min(value, 16 if key == "background_workers" else 8192)))
+    return {1: "Off", 2: "On"}.get(value, "?")
 GCN_WIN = "RX 580 2048SP (8 GB), AMD's Windows driver (GCN)"
 NVIDIA, RADV, B580, UHD, AMD_WIN, RAPHAEL, SMALL = (
     "RTX 3090 (24 GB), NVIDIA's Linux driver, 24 threads", "RX 6800 XT, RADV", "Arc B580, Intel's Windows driver 101.9154",
@@ -348,68 +374,77 @@ NVIDIA, RADV, B580, UHD, AMD_WIN, RAPHAEL, SMALL = (
 # and the switches whose value must be named as ignored. "was": what the value did before the one rule
 ENV = [
     (NVIDIA, {}, {}, [], []),
-    # yes/no: the off words off, anything else on, unset or empty the default
-    (NVIDIA, {"RX_VK_BATCH": "1"}, {"batch_submits": 1}, ["batch_submits"], []),
-    (NVIDIA, {"RX_VK_BATCH": "on"}, {"batch_submits": 1}, ["batch_submits"], []),      # (was off: read as a number)
-    (NVIDIA, {"RX_VK_BATCH": "true"}, {"batch_submits": 1}, ["batch_submits"], []),    # (was off)
-    (NVIDIA, {"RX_VK_BATCH": "00"}, {"batch_submits": 1}, ["batch_submits"], []),      # (was off: no off word, so on)
-    (RADV, {"RX_VK_BATCH": "0"}, {"batch_submits": 0}, ["batch_submits"], []),
-    (RADV, {"RX_VK_BATCH": " OFF "}, {"batch_submits": 0}, ["batch_submits"], []),
-    (RADV, {"RX_VK_BATCH": "no"}, {"batch_submits": 0}, ["batch_submits"], []),
-    (RADV, {"RX_VK_BATCH": "False"}, {"batch_submits": 0}, ["batch_submits"], []),
-    (RADV, {"RX_VK_BATCH": ""}, {}, [], []),                                           # (was off: empty is the default now)
-    (NVIDIA, {"RX_VK_COMPUTE_SERIAL": "true"}, {"compute_builds_serial": 1}, ["compute_builds_serial"], []),   # (was off: not a 1)
-    (NVIDIA, {"RX_VK_COMPUTE_SERIAL": "2"}, {"compute_builds_serial": 1}, ["compute_builds_serial"], []),      # (was off)
-    (AMD_WIN, {"RX_VK_MESH_STRICT_FMUL": "0"}, {"mesh_fallback_strict_fmul": 0}, ["mesh_fallback_strict_fmul"], []),
-    (NVIDIA, {"RX_VK_MESH_STRICT_FMUL": "1"}, {"mesh_fallback_strict_fmul": 1}, ["mesh_fallback_strict_fmul"], []),
-    (AMD_WIN, {"RX_VK_BC_COPY_PER_LAYER": "0"}, {"bc_copy_per_layer": 0}, ["bc_copy_per_layer"], []),
-    (AMD_WIN, {"RX_VK_BC_COPY_PER_LAYER": ""}, {}, [], []),
-    (NVIDIA, {"RX_VK_BC_COPY_PER_LAYER": "1"}, {"bc_copy_per_layer": 1}, ["bc_copy_per_layer"], []),
-    (GCN_WIN, {"RX_VK_A2C_IN_PIPELINE": "0"}, {"a2c_in_pipeline": 0}, ["a2c_in_pipeline"], []),
-    (GCN_WIN, {"RX_VK_A2C_IN_PIPELINE": ""}, {}, [], []),
-    (AMD_WIN, {"RX_VK_A2C_IN_PIPELINE": "1"}, {"a2c_in_pipeline": 1}, ["a2c_in_pipeline"], []),
-    (UHD, {"RX_VK_COMPUTE_SERIAL": "0"}, {"compute_builds_serial": 0}, ["compute_builds_serial"], []),
-    (UHD, {"RX_VK_COMPUTE_SERIAL": "off"}, {"compute_builds_serial": 0}, ["compute_builds_serial"], []),
-    (UHD, {"RX_VK_COMPUTE_SERIAL": ""}, {}, [], []),                                   # (was off)
+    # a choice: 0 Auto (the PC's default), 1 Off, 2 On; a value no choice has is Auto
+    (NVIDIA, {"batch_submits": 2}, {"batch_submits": 1}, ["batch_submits"], []),
+    (RADV, {"batch_submits": 1}, {"batch_submits": 0}, ["batch_submits"], []),
+    (RADV, {"batch_submits": 0}, {}, [], []),
+    (RADV, {"batch_submits": 3}, {}, [], []),
+    (NVIDIA, {"compute_builds_serial": 2}, {"compute_builds_serial": 1}, ["compute_builds_serial"], []),
+    (UHD, {"compute_builds_serial": 1}, {"compute_builds_serial": 0}, ["compute_builds_serial"], []),
+    (UHD, {"compute_builds_serial": 0}, {}, [], []),
+    (AMD_WIN, {"mesh_strict_fmul": 1}, {"mesh_fallback_strict_fmul": 0}, ["mesh_fallback_strict_fmul"], []),
+    (NVIDIA, {"mesh_strict_fmul": 2}, {"mesh_fallback_strict_fmul": 1}, ["mesh_fallback_strict_fmul"], []),
+    (AMD_WIN, {"bc_copy_per_layer": 1}, {"bc_copy_per_layer": 0}, ["bc_copy_per_layer"], []),
+    (AMD_WIN, {"bc_copy_per_layer": 0}, {}, [], []),
+    (NVIDIA, {"bc_copy_per_layer": 2}, {"bc_copy_per_layer": 1}, ["bc_copy_per_layer"], []),
+    (GCN_WIN, {"a2c_in_pipeline": 1}, {"a2c_in_pipeline": 0}, ["a2c_in_pipeline"], []),
+    (GCN_WIN, {"a2c_in_pipeline": 0}, {}, [], []),
+    (AMD_WIN, {"a2c_in_pipeline": 2}, {"a2c_in_pipeline": 1}, ["a2c_in_pipeline"], []),
+    (NVIDIA, {"pcache_fetch_lock": 2, "split_before_draw": 2, "ub_snapshot": 2},
+     {"pcache_fetch_lock": 1, "split_before_draw": 1, "ub_snapshot": 1}, ["pcache_fetch_lock", "split_before_draw", "ub_snapshot"], []),
+    (B580, {"pcache_fetch_lock": 1, "split_before_draw": 1, "ub_snapshot": 1, "occlusion_copy": 1},
+     {"pcache_fetch_lock": 0, "split_before_draw": 0, "ub_snapshot": 0, "occ_copy": 0},
+     ["pcache_fetch_lock", "split_before_draw", "ub_snapshot", "occ_copy"], []),
+    (B580, {"pcache_fetch_lock": 0, "split_before_draw": 0, "ub_snapshot": 0, "occlusion_copy": 0}, {}, [], []),
+    (NVIDIA, {"occlusion_copy": 2}, {"occ_copy": 1}, ["occ_copy"], []),
+    # the mirrors, and what follows them: the import chunk, and on Intel the uniform updates at each part's end
+    (NVIDIA, {"buffer_mirrors": 1}, {"mirrors": 0, "import_chunk_mb": 16}, ["mirrors"], []),
+    (B580, {"buffer_mirrors": 1}, {"mirrors": 0, "import_chunk_mb": 16, "split_ub_flush": 0}, ["mirrors"], []),
+    (B580, {"buffer_mirrors": 1, "split_ub_flush": 2}, {"mirrors": 0, "import_chunk_mb": 16}, ["mirrors", "split_ub_flush"], []),
+    (UHD, {"buffer_mirrors": 2}, {"mirrors": 1, "import_chunk_mb": 4, "split_ub_flush": 1}, ["mirrors"], []),
+    (UHD, {"split_ub_flush": 2}, {"split_ub_flush": 1}, ["split_ub_flush"], []),
+    (NVIDIA, {"split_ub_flush": 1}, {"split_ub_flush": 0}, ["split_ub_flush"], []),
+    (NVIDIA, {"split_ub_flush": 0}, {}, [], []),
+    # the two that only turn their rule off (0 Auto, 1 Off; 2 is no value of theirs: Auto)
+    (AMD_WIN, {"fsr4_tune": 1}, {"fsr4_tune": 0}, ["fsr4_tune"], []),
+    (AMD_WIN, {"fsr4_tune": 2}, {}, [], []),
+    (NVIDIA, {"fsr4_tune": 2}, {}, [], []),                                            # (never on off AMD's GPUs)
+    (AMD_WIN, {"position_invariant": 1}, {"position_invariant": 0}, ["position_invariant"], []),
+    (AMD_WIN, {"position_invariant": 2}, {}, [], []),
+    (AMD_WIN, {"position_invariant": 0}, {}, [], []),
+    # numbers: 0 Auto, else the value held to the range
+    (NVIDIA, {"background_workers": 1}, {"workers": 1}, ["workers"], []),
+    (NVIDIA, {"background_workers": 16}, {"workers": 16}, ["workers"], []),
+    (NVIDIA, {"background_workers": 17}, {"workers": 16}, ["workers"], []),
+    (NVIDIA, {"background_workers": 0}, {}, [], []),
+    (NVIDIA, {"background_workers": -3}, {}, [], []),
+    (SMALL, {"capture_spare_mb": 65}, {"cap_spare_max": 64}, ["cap_spare_max"], []),
+    (SMALL, {"capture_spare_mb": 1}, {"cap_spare_max": -1}, ["cap_spare_max"], []),   # (the old 0: no limit)
+    (SMALL, {"capture_spare_mb": 0}, {}, [], []),
+    (SMALL, {"staging_keep_mb": 257}, {"staging_keep": 256}, ["staging_keep"], []),
+    (SMALL, {"staging_keep_mb": 1}, {"staging_keep": 0}, ["staging_keep"], []),
+    (SMALL, {"staging_keep_mb": 0}, {}, [], []),
+    # acquire ahead: on by default with every driver; Off turns it off, On marks it set (the A/B runs' On)
+    (AMD_WIN, {"acquire_ahead": 1}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
+    (AMD_WIN, {"acquire_ahead": 2}, {}, ["acquire_ahead"], []),
+    (AMD_WIN, {"acquire_ahead": 0}, {}, [], []),
+    (NVIDIA, {"acquire_ahead": 1}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
+    (SMALL, {"acquire_ahead": 2}, {}, ["acquire_ahead"], []),
+    (RADV, {"acquire_ahead": 1}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
+    (UHD, {"acquire_ahead": 1}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
+    # the translation's three fixes, either way on any GPU
+    (NVIDIA, {"fetch_bounds": 2, "nan_bits": 2, "gather_offset": 2}, {"fetch_bounds": 1, "nan_bits": 1, "gather_offset": 1},
+     ["fetch_bounds", "nan_bits", "gather_offset"], []),
+    (AMD_WIN, {"fetch_bounds": 1, "gather_offset": 1}, {"fetch_bounds": 0, "gather_offset": 0}, ["fetch_bounds", "gather_offset"], []),
+    (AMD_WIN, {"fetch_bounds": 0, "nan_bits": 0, "gather_offset": 0}, {}, [], []),
+    # the switches still: ASTC on the CPU (a kill switch), by the one rule
     (RAPHAEL, {"RX_VK_ASTC_CPU": "1"}, {"astc_on_cpu": 1, "texture_budget": 7162}, ["astc_on_cpu"], []),
     (RAPHAEL, {"RX_VK_ASTC_CPU": "0"}, {}, ["astc_on_cpu"], []),
     (RAPHAEL, {"RX_VK_ASTC_CPU": ""}, {}, [], []),                                     # (empty is the default)
     (UHD, {"RX_VK_ASTC_CPU": "1"}, {"astc_on_cpu": 1}, ["astc_on_cpu"], []),           # (<= 16 GB RAM: budget cap stays 2560 MB)
     (NVIDIA, {"RX_VK_ASTC_CPU": "yes"}, {"astc_on_cpu": 1}, ["astc_on_cpu"], []),
-    (NVIDIA, {"RX_VK_PCACHE_FETCH_LOCK": "1", "RX_VK_SPLIT_BEFORE_DRAW": "1", "RX_VK_UB_SNAPSHOT": "1"},
-     {"pcache_fetch_lock": 1, "split_before_draw": 1, "ub_snapshot": 1}, ["pcache_fetch_lock", "split_before_draw", "ub_snapshot"], []),
-    (B580, {"RX_VK_PCACHE_FETCH_LOCK": "0", "RX_VK_SPLIT_BEFORE_DRAW": "no", "RX_VK_UB_SNAPSHOT": "off", "RX_VK_OCC_COPY": "0"},
-     {"pcache_fetch_lock": 0, "split_before_draw": 0, "ub_snapshot": 0, "occ_copy": 0},
-     ["pcache_fetch_lock", "split_before_draw", "ub_snapshot", "occ_copy"], []),
-    (B580, {"RX_VK_PCACHE_FETCH_LOCK": "", "RX_VK_SPLIT_BEFORE_DRAW": "", "RX_VK_UB_SNAPSHOT": "", "RX_VK_OCC_COPY": ""},
-     {}, [], []),                                                                      # (each was off)
-    (NVIDIA, {"RX_VK_OCC_COPY": "on"}, {"occ_copy": 1}, ["occ_copy"], []),             # (was off: read as a number)
-    # the mirrors, and what follows them: the import chunk, and on Intel the uniform updates at each part's end
-    (NVIDIA, {"RX_VK_MIRROR": "0"}, {"mirrors": 0, "import_chunk_mb": 16}, ["mirrors"], []),
-    (NVIDIA, {"RX_VK_MIRROR": "off"}, {"mirrors": 0, "import_chunk_mb": 16}, ["mirrors"], []),
-    (B580, {"RX_VK_MIRROR": "0"}, {"mirrors": 0, "import_chunk_mb": 16, "split_ub_flush": 0}, ["mirrors"], []),
-    (B580, {"RX_VK_MIRROR": "0", "RX_VK_SPLIT_UBFLUSH": "1"}, {"mirrors": 0, "import_chunk_mb": 16}, ["mirrors", "split_ub_flush"], []),
-    (UHD, {"RX_VK_MIRROR": "yes"}, {"mirrors": 1, "import_chunk_mb": 4, "split_ub_flush": 1}, ["mirrors"], []),   # (was off)
-    (UHD, {"RX_VK_SPLIT_UBFLUSH": "1"}, {"split_ub_flush": 1}, ["split_ub_flush"], []),
-    (NVIDIA, {"RX_VK_SPLIT_UBFLUSH": "0"}, {"split_ub_flush": 0}, ["split_ub_flush"], []),
-    (NVIDIA, {"RX_VK_SPLIT_UBFLUSH": ""}, {}, [], []),                                 # (was off)
-    # the two that only turn their rule off
-    (AMD_WIN, {"RX_VK_FSR4_TUNE": "0"}, {"fsr4_tune": 0}, ["fsr4_tune"], []),
-    (AMD_WIN, {"RX_VK_FSR4_TUNE": "off"}, {"fsr4_tune": 0}, ["fsr4_tune"], []),
-    (AMD_WIN, {"RX_VK_FSR4_TUNE": "1"}, {}, [], []),
-    (AMD_WIN, {"RX_VK_FSR4_TUNE": "abc"}, {}, [], []),                                 # (was off: a word that is no number)
-    (NVIDIA, {"RX_VK_FSR4_TUNE": "1"}, {}, [], []),                                    # (never on off AMD's GPUs)
-    (AMD_WIN, {"RX_VK_NO_INVARIANT": "1"}, {"position_invariant": 0}, ["position_invariant"], []),
-    (AMD_WIN, {"RX_VK_NO_INVARIANT": "0"}, {}, [], []),
-    (AMD_WIN, {"RX_VK_NO_INVARIANT": ""}, {}, [], []),
-    # numbers: digits only, in the range; anything else ignored and named
-    (NVIDIA, {"RX_VK_WORKERS": "1"}, {"workers": 1}, ["workers"], []),
-    (NVIDIA, {"RX_VK_WORKERS": "16"}, {"workers": 16}, ["workers"], []),
-    (NVIDIA, {"RX_VK_WORKERS": "0"}, {}, [], ["RX_VK_WORKERS"]),                       # (was 1)
-    (NVIDIA, {"RX_VK_WORKERS": "17"}, {}, [], ["RX_VK_WORKERS"]),                      # (was 16)
-    (NVIDIA, {"RX_VK_WORKERS": "four"}, {}, [], ["RX_VK_WORKERS"]),                    # (was 1)
-    (NVIDIA, {"RX_VK_WORKERS": " 4"}, {}, [], ["RX_VK_WORKERS"]),                      # (was 4)
-    (NVIDIA, {"RX_VK_WORKERS": ""}, {}, [], []),                                       # (was 1)
+    (NVIDIA, {"RX_VK_ASTC_CPU": " OFF "}, {}, ["astc_on_cpu"], []),
+    # a number with a fraction (RX_VK_EQ_BIAS): digits and one point, 0 to 65536; anything else ignored and named
     (NVIDIA, {"RX_VK_EQ_BIAS": "32"}, {"equal_depth_bias": "32"}, ["equal_depth_bias"], []),
     (UHD, {"RX_VK_EQ_BIAS": "0"}, {"equal_depth_bias": "0"}, ["equal_depth_bias"], []),
     (UHD, {"RX_VK_EQ_BIAS": "12.5"}, {"equal_depth_bias": "12.5"}, ["equal_depth_bias"], []),
@@ -418,25 +453,6 @@ ENV = [
     (UHD, {"RX_VK_EQ_BIAS": "1e2"}, {}, [], ["RX_VK_EQ_BIAS"]),                        # (was 100)
     (UHD, {"RX_VK_EQ_BIAS": "64."}, {}, [], ["RX_VK_EQ_BIAS"]),
     (UHD, {"RX_VK_EQ_BIAS": ""}, {}, [], []),                                          # (was off)
-    (SMALL, {"RX_VK_CAP_SPARE_MB": "0"}, {"cap_spare_max": -1}, ["cap_spare_max"], []),   # (0: no limit, as before)
-    (SMALL, {"RX_VK_CAP_SPARE_MB": "64"}, {"cap_spare_max": 64}, ["cap_spare_max"], []),
-    (SMALL, {"RX_VK_CAP_SPARE_MB": ""}, {}, [], []),                                   # (was no limit)
-    (SMALL, {"RX_VK_CAP_SPARE_MB": "-5"}, {}, [], ["RX_VK_CAP_SPARE_MB"]),             # (was a huge limit)
-    (SMALL, {"RX_VK_CAP_SPARE_MB": "lots"}, {}, [], ["RX_VK_CAP_SPARE_MB"]),           # (was no limit)
-    (SMALL, {"RX_VK_STAGING_KEEP_MB": "256"}, {"staging_keep": 256}, ["staging_keep"], []),
-    (SMALL, {"RX_VK_STAGING_KEEP_MB": "0"}, {"staging_keep": 0}, ["staging_keep"], []),
-    (SMALL, {"RX_VK_STAGING_KEEP_MB": "-1"}, {}, [], ["RX_VK_STAGING_KEEP_MB"]),       # (was a huge size: every arena kept)
-    (SMALL, {"RX_VK_STAGING_KEEP_MB": "abc"}, {}, [], ["RX_VK_STAGING_KEEP_MB"]),      # (was 0)
-    # acquire ahead: on by default with every driver; 0 turns it off, any other value on (the A/B runs' =1)
-    (AMD_WIN, {"RX_VK_ACQUIRE_AHEAD": "0"}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
-    (AMD_WIN, {"RX_VK_ACQUIRE_AHEAD": "off"}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
-    (AMD_WIN, {"RX_VK_ACQUIRE_AHEAD": "1"}, {}, ["acquire_ahead"], []),
-    (AMD_WIN, {"RX_VK_ACQUIRE_AHEAD": ""}, {}, [], []),                               # (was off: empty is the default now)
-    (NVIDIA, {"RX_VK_ACQUIRE_AHEAD": "0"}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
-    (NVIDIA, {"RX_VK_ACQUIRE_AHEAD": "1"}, {}, ["acquire_ahead"], []),
-    (SMALL, {"RX_VK_ACQUIRE_AHEAD": "on"}, {}, ["acquire_ahead"], []),
-    (RADV, {"RX_VK_ACQUIRE_AHEAD": "0"}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
-    (UHD, {"RX_VK_ACQUIRE_AHEAD": "0"}, {"acquire_ahead": 0}, ["acquire_ahead"], []),
     # the replay's queue's global priority: none asked by default without frame generation at the start (FGENV below has
     # it); the off words ask none, a level's name (any case, spaces around it not counted) asks that level, anything else
     # is ignored
@@ -733,6 +749,7 @@ static void log_block(int k, const DevicePolicy& p, const DeviceFacts& f) {
     device_policy_log(p, f, [&](const char* line) { std::printf("LOG %d %zu %s\n", k, std::strlen(line), line); });
 }
 static std::map<std::string, std::string> env;   // (a case's environment, in place of the process's)
+static LsSettings settings{};   // (a case's settings as the run started: all 0, Auto, but what the case sets)
 static const char* get(const char* name) {
     auto it = env.find(name);
     return it == env.end() ? nullptr : it->second.c_str();
@@ -762,6 +779,7 @@ static void fg_case(int i, const D& d, int fg, bool row) {
     set_framegen(f, fg);
     set_row(f, row);
     DevicePolicy p = device_policy(f);
+    device_policy_settings(p, f, settings);
     device_policy_env(p, f, get);
     std::printf("FGENV %d %lld %u\n", i, queue_priority_of(p), (unsigned)p.set_by_switch);
     log_block(2000 + i, p, f);
@@ -770,16 +788,18 @@ static void fg_case(int i, const D& d, int fg, bool row) {
 static void env_case(int i, const D& d) {
     const DeviceFacts f = facts_of(d);
     DevicePolicy p = device_policy(f);
+    device_policy_settings(p, f, settings);
     device_policy_env(p, f, get);
     std::printf("ENV %d astc_on_cpu=%d batch_submits=%d compute_builds_serial=%d pcache_fetch_lock=%d split_before_draw=%d "
                 "ub_snapshot=%d split_ub_flush=%d occ_copy=%d mirrors=%d fsr4_tune=%d position_invariant=%d equal_depth_bias=%g "
                 "cap_spare_max=%lld staging_keep=%lld workers=%u acquire_ahead=%d mesh_fallback_strict_fmul=%d bc_copy_per_layer=%d a2c_in_pipeline=%d "
-                "replay_queue_priority=%lld import_chunk_mb=%u texture_budget=%lld set=%u notes=%s\n",
+                "replay_queue_priority=%lld fetch_bounds=%d nan_bits=%d gather_offset=%d import_chunk_mb=%u texture_budget=%lld set=%u "
+                "notes=%s\n",
                 i, (int)p.astc_on_cpu, (int)p.batch_submits, (int)p.compute_builds_serial, (int)p.pcache_fetch_lock,
                 (int)p.split_before_draw, (int)p.ub_snapshot, (int)p.split_ub_flush, (int)p.occ_copy, (int)p.mirrors, (int)p.fsr4_tune,
                 (int)p.position_invariant, (double)p.equal_depth_bias, mbs(p.cap_spare_max), mbs(p.staging_keep), p.workers, (int)p.acquire_ahead,
                 (int)p.mesh_fallback_strict_fmul, (int)p.bc_copy_per_layer, (int)p.a2c_in_pipeline, queue_priority_of(p),
-                (unsigned)p.import_chunk_mb, mbs(p.texture_budget), (unsigned)p.set_by_switch, p.switch_notes);
+                (int)p.fetch_bounds, (int)p.nan_bits, (int)p.gather_offset, (unsigned)p.import_chunk_mb, mbs(p.texture_budget), (unsigned)p.set_by_switch, p.switch_notes);
     if (i == 0 || p.set_by_switch) log_block(1000 + i, p, f);   // (the block with switches set: still six lines under their length)
 }
 template <class P>
@@ -817,17 +837,15 @@ int main() {
         const DevicePolicy p = device_policy(none);
         std::printf("NONE %d %d %u %lld %lld\n", (int)p.mirrors, p.auto_tier, p.workers, mbs(p.texture_budget), mbs(p.mirror_budget));
     }
-    {   // (every switch set at once, with long values: the notes are cut, not overrun)
+    {   // (every setting and switch set at once, the switches with long values: the notes are cut, not overrun)
         env.clear();
         const std::string wordy(200, '9');
-        for (const char* name : {"RX_VK_MIRROR", "RX_VK_SPLIT_UBFLUSH", "RX_VK_UB_SNAPSHOT", "RX_VK_ASTC_CPU", "RX_VK_BATCH",
-                                 "RX_VK_COMPUTE_SERIAL", "RX_VK_PCACHE_FETCH_LOCK", "RX_VK_SPLIT_BEFORE_DRAW", "RX_VK_OCC_COPY",
-                                 "RX_VK_FSR4_TUNE", "RX_VK_NO_INVARIANT", "RX_VK_EQ_BIAS", "RX_VK_CAP_SPARE_MB",
-                                 "RX_VK_STAGING_KEEP_MB", "RX_VK_WORKERS", "RX_VK_ACQUIRE_AHEAD", "RX_VK_MESH_STRICT_FMUL",
-                                 "RX_VK_BC_COPY_PER_LAYER", "RX_VK_A2C_IN_PIPELINE", "RX_VK_QUEUE_PRIORITY"})
-            env[name] = wordy;
+        for (const char* name : {"RX_VK_ASTC_CPU", "RX_VK_EQ_BIAS", "RX_VK_QUEUE_PRIORITY"}) env[name] = wordy;
+        settings = LsSettings{};
+@@ALL_SETTINGS@@
         const DeviceFacts f = facts_of(devices[0]);
         DevicePolicy p = device_policy(f);
+        device_policy_settings(p, f, settings);
         device_policy_env(p, f, get);
         std::printf("NOTES %zu\n", std::strlen(p.switch_notes));
         log_block(-2, p, f);
@@ -849,22 +867,10 @@ int main() {
     }
 @@FGENV@@
 @@RULES@@
-    {   // (the two parsers alone)
-        uint64_t n = 7;
+    {   // (the number switch's parser alone)
         double v = 7;
         std::string got;
         const auto say = [&](bool ok) { got += ok ? '1' : '0'; };
-        say(policy_rule::parse_number("12", 1, 16, n));
-        say(n == 12);
-        say(policy_rule::parse_number("16", 1, 16, n));
-        say(policy_rule::parse_number("17", 1, 16, n));
-        say(policy_rule::parse_number("0", 1, 16, n));
-        say(policy_rule::parse_number("", 0, 16, n));
-        say(policy_rule::parse_number("1 ", 0, 16, n));
-        say(policy_rule::parse_number("+1", 0, 16, n));
-        say(policy_rule::parse_number("99999999999999999999999", 0, ~0ull, n));   // (past 64 bits: not a wrapped number)
-        say(policy_rule::parse_number("18446744073709551615", 0, ~0ull, n));
-        got += ' ';
         say(policy_rule::parse_decimal("0.5", 10, v));
         say(v == 0.5);
         say(policy_rule::parse_decimal("10", 10, v));
@@ -919,10 +925,10 @@ def check_source():
                             'env_on("HOS_HEADLESS"));') < create.index("dev.policy = device_policy(pf);"):
         raise SystemExit("FAIL: create_device: frame generation at the start (framegen_at_start: the menu's, RX_VK_FRAMEGEN and a "
                          "run with no window over it) is not in the facts before the policy is made")
-    # (and so is the Debug tab's Game queue priority row, loaded by menu_init, RX_VK_QUEUE_PRIORITY over it: Low asks low
+    # (and so is the Debug tab's Game queue priority as the run started, RX_VK_QUEUE_PRIORITY over it: Low asks low
     # where the rules let it, Off nothing)
-    if not 0 <= create.find("pf.game_queue_low = opts.game_queue_priority != 0;") < create.index("dev.policy = device_policy(pf);"):
-        raise SystemExit("FAIL: create_device: the Game queue priority row (opts.game_queue_priority) is not in the facts "
+    if not 0 <= create.find("pf.game_queue_low = settings_start().game_queue_priority != 0;") < create.index("dev.policy = device_policy(pf);"):
+        raise SystemExit("FAIL: create_device: the Game queue priority (the start's game_queue_priority) is not in the facts "
                          "(game_queue_low) before the policy is made")
     if not create.index("vkCreateDevice(dev.physical, &ci") \
             < create.find("if (fg_restart && menu_row_takes_restart(&opts.framegen)) framegen_hold();"):
@@ -1014,12 +1020,23 @@ def check_source():
         raise SystemExit("FAIL: vk_main.cpp has the float add's families again: device_policy.h's list is the one")
     if "1536ull << 20" in sources["vk_texture.cpp"]:
         raise SystemExit("FAIL: vk_texture.cpp has the integrated GPUs' RAM table again: device_policy.h's is the one")
-    # (a switch device_policy_env reads is read nowhere else: one rule for what its values mean)
+    # (the settings device_policy_settings reads are the check's, each a hidden setting of the developer mod; a switch
+    # device_policy_env reads is read nowhere else: one rule for what its values mean; together they set every field of Sw)
     header = (VK / "device_policy.h").read_text(encoding="utf-8")
+    by_settings = block(header, "inline void device_policy_settings(")
+    keys = re.findall(r'\bs\.([a-z0-9_]+)\b', by_settings)
+    if sorted(keys) != sorted(SETTINGS):
+        raise SystemExit("FAIL: device_policy_settings reads %s, the check knows %s" % (sorted(keys), sorted(SETTINGS)))
+    developer = (ROOT / "game" / "mods" / "developer" / "mod.toml").read_text(encoding="utf-8")
+    for key in keys:
+        decl = developer.split('id = "%s"' % key, 1)[1].split("[[settings]]", 1)[0] if 'id = "%s"' % key in developer else ""
+        if "hidden = true" not in decl or 'abi = ["renderer"]' not in decl:
+            raise SystemExit("FAIL: %s is no hidden setting of the developer mod for the renderer" % key)
     env = block(header, "template <class Get> void device_policy_env(")
     switches = sorted(set(re.findall(r'"(RX_VK_[A-Z0-9_]+)"', env)))
-    if len(switches) != len(SW):
-        raise SystemExit("FAIL: device_policy_env reads %d switches and the check knows %d fields: %s" % (len(switches), len(SW), switches))
+    if len(switches) + len(keys) != len(SW):
+        raise SystemExit("FAIL: device_policy_env reads %d switches and device_policy_settings %d settings, and the check "
+                         "knows %d fields: %s" % (len(switches), len(keys), len(SW), switches))
     for path in sorted(VK.glob("*.cpp")) + sorted(VK.glob("*.h")):
         # (vk_shader.cpp names switches only to hash their text into the translator's stamp: it decides nothing by them)
         if path.name in ("device_policy.h", "vk_shader.cpp"):
@@ -1106,23 +1123,24 @@ def main():
     names = [pc["name"] for pc in PCS]
     cases = []
     for i, (pc, environment, changed, marked, ignored) in enumerate(ENV):
-        unknown = (set(changed) - set(ENV_FIELDS)) | (set(marked) - set(SW))
-        if unknown or any('"' in v or "\\" in v for v in environment.values()):
+        unknown = (set(changed) - set(ENV_FIELDS)) | (set(marked) - set(SW)) | \
+                  {k for k in environment if k.islower() and k not in SETTINGS}
+        if unknown or any(isinstance(v, str) and ('"' in v or "\\" in v) for v in environment.values()):
             raise SystemExit("FAIL: the switches' case %d names %s, or a value the fixture cannot hold" % (i, sorted(unknown)))
-        sets = "".join(' env["%s"] = "%s";' % kv for kv in environment.items())
-        cases.append("    env.clear();%s env_case(%d, devices[%d]);" % (sets, i, names.index(pc)))
+        cases.append("    %s env_case(%d, devices[%d]);" % (case_sets(environment), i, names.index(pc)))
     draw = block((VK / "vk_draw.cpp").read_text(encoding="utf-8"), "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
     hook = block(draw, "if (dev.policy.maxwell_bc4_pass_split")
     if not draw.index("cp = program_for(") < draw.index(hook) < draw.index("begin_pass(cmd, at);") < draw.index("vkCmdDraw"):
         raise SystemExit("FAIL: the Maxwell hook must be in draw after program selection and before the pass and draw")
     fg_cases = []
     for i, (pc, fg, row, environment, _, _) in enumerate(FGENV):
-        sets = "".join(' env["%s"] = "%s";' % kv for kv in environment.items())
-        fg_cases.append("    env.clear();%s fg_case(%d, devices[%d], %d, %s);" % (sets, i, names.index(pc), fg,
-                                                                                 "true" if row else "false"))
+        fg_cases.append("    %s fg_case(%d, devices[%d], %d, %s);" % (case_sets(environment), i, names.index(pc), fg,
+                                                                      "true" if row else "false"))
+    all_settings = "\n".join("        settings.%s = %d;" % (k, 1000000 if k in NUMBER_SETTINGS else 2) for k in SETTINGS)
     source = FIXTURE.replace("@@DRAW_HOOK@@", hook).replace("@@DEVICES@@", "\n".join(c_row(pc) for pc in PCS)).replace("@@PRINTS@@", prints) \
                     .replace("@@RULES@@", rules).replace("@@ENV@@", "\n".join(cases)) \
-                    .replace("@@FG_LEVELS@@", ", ".join(str(fg) for fg in FG_LEVELS)).replace("@@FGENV@@", "\n".join(fg_cases))
+                    .replace("@@FG_LEVELS@@", ", ".join(str(fg) for fg in FG_LEVELS)).replace("@@FGENV@@", "\n".join(fg_cases)) \
+                    .replace("@@ALL_SETTINGS@@", all_settings)
     if "game_queue_low_unused(" not in (VK / "device_policy.h").read_text(encoding="utf-8"):
         source = "#define NO_LOW_UNUSED 1   /* (no rule says why the row's Low asks nothing: low_unused fails) */\n" + source
     with tempfile.TemporaryDirectory(prefix="device-policy-") as tmp:
@@ -1231,8 +1249,8 @@ def main():
                 failures.append("%s: the notes do not say %s was ignored: %s" % (what, name, notes))
         if notes.count(" ignored (") != len(ignored):
             failures.append("%s: the notes say more was ignored than was: %s" % (what, notes))
-        for name in marked:   # (a switch that set a field is named with its value)
-            if not any("%s=%s" % (switch, value) in notes for switch, value in environment.items()):
+        for name in marked:   # (a setting or a switch that set a field is named with its value)
+            if not any("%s=%s" % (k, shown(k, v)) in notes for k, v in environment.items()):
                 failures.append("%s: the notes do not name the switch that set %s: %s" % (what, name, notes))
         if (i == 0 or marked) and len(logs.get(1000 + i, [])) != 6:
             failures.append("%s: its log block is not six lines" % what)
@@ -1270,8 +1288,8 @@ def main():
         failures.append("the log block marks a value as set by its switch with no switch set")
     if notes_length != 319:
         failures.append("every switch set with a long value: the notes are %s characters, expected 319 (cut at their room)" % notes_length)
-    if parsed != "1110000001 1110000":
-        failures.append("parse_number and parse_decimal: %s, expected 1110000001 1110000" % parsed)
+    if parsed != "1110000":
+        failures.append("parse_decimal: %s, expected 1110000" % parsed)
     for k in list(range(len(PCS))) + [-1, -2] + [1000 + i for i in range(len(ENV)) if 1000 + i in logs] + \
              [2000 + i for i in range(len(FGENV))]:
         lines = logs.get(k, [])

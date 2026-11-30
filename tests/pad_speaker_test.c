@@ -110,6 +110,8 @@ int main(int argc, char **argv) {
     int pad_a, pad_b;
     CHECK(argc == 2);
     routes_default();
+    /* (play and legacy: the Speaker volume at 50, the mixer's own level, half of twice) */
+    if (!strcmp(argv[1], "play") || !strcmp(argv[1], "legacy")) menu_volume = 50;
     if (!strcmp(argv[1], "wrap")) {
         hos_pad_speaker_pad(&pad_a, 1);
         CHECK(hos_pad_speaker_active());
@@ -233,7 +235,7 @@ int main(int argc, char **argv) {
         puts("pad speaker: each fix turned back for a run: the bass, the earlier curve, the 40 ms ring");
         return 0;
     }
-    CHECK(!strcmp(argv[1], "play"));   /* HOS_PAD_SPEAKER_VOLUME=50: the mixer's own level (half of twice) */
+    CHECK(!strcmp(argv[1], "play"));   /* the Speaker volume at 50: the mixer's own level (half of twice) */
 
     /* nothing opens without a pad, on a wireless pad, or while the pad has no four-channel endpoint */
     hos_pad_speaker_pad(NULL, 0); second();

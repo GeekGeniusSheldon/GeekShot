@@ -21,6 +21,8 @@ const char* lang_name(int index);
 /// that is not blank or a comment and names a language the game has), any case, "en-US" when none does. The menu's Auto
 /// follows it until the next start
 const std::string& game_language();
+/// The host's answer to that (MkwVkHost.game_language, set at the renderer's start; null: the rule above, read here)
+extern const char* (*played_language)();
 
 /// The game's languages, as longshot-builder LANGUAGES lists them (game_language='s codes), each by its own name
 int game_lang_count();

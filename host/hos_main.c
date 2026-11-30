@@ -35,6 +35,7 @@ void hos_tracy_start(void) {
 #include "env_own.h"       /* (the names only the real environment sets: env_sandbox_own) */
 #include "prepare_args.h"   /* (the supervised --prepare-shaders run's arguments) */
 #include "hos_wide_size.h"   /* (the widescreen picture's size, shared with the Insert menu) */
+#include "game_settings.h"   /* (the Aspect ratio as the run started: HOS_SETTING_START) */
 #include "ws_floor.h"        /* (the game's memory kept in RAM: HOS_WS_FLOOR_MB) */
 #include "../gpu/vk/vk_api.h"
 #include "longshot_profile.h"
@@ -803,6 +804,7 @@ static void removed_switch_notes(void) {
 
 
 float hos_aspect_ratio = 0;   /* (the window's default shape: host/display.c) */
+float hos_screen_ratio = 0;   /* (the main screen's shape, width over height, set before the game's settings are read: 0 none) */
 /* (the widescreen system mod, game/mods/widescreen) read by the widescreen hook sites in the game's code; 0: the game's own 16:9 */
 volatile uint64_t hos_wide_out, hos_wide_scene;
 volatile float hos_wide_ratio, hos_wide_squeeze, hos_wide_margin;
@@ -1294,18 +1296,24 @@ static int game_main(int argc, char **argv) {
         const char *e = getenv("HOS_ASPECT");
         float want = e ? (float)atof(e) : 0.0f;
         if (!e) {
-            /* (the Aspect ratio's ultrawide= and options_version=, -1 / 0 without them: the game's lines, host/options_path.h) */
-            const int ultrawide = hos_options_int("ultrawide", -1);
-            int saved = ultrawide < 0 ? -1 : ultrawide != 0, version = hos_options_int("options_version", 0);
             void hos_monitor_prepare(void);
             int hos_monitor_screen_size(int *,int *);
-            hos_monitor_prepare();
+            int hos_monitor_main_size(int *,int *);
+            hos_monitor_prepare();   /* (the monitors, without the settings) */
             int sw=0,sh=0;
+            /* (the screen's shape before the game's settings are read: an older file's 16:9 on a screen narrower than 16:9
+               moves to the monitor's shape there, longshot-game options_store.rs migrate's version 6. The current or main
+               monitor's, since the saved fullscreen monitor is itself a setting) */
+            if (!hos_monitor_main_size(&sw,&sh)) {
+                sw=GetSystemMetrics(SM_CXSCREEN); sh=GetSystemMetrics(SM_CYSCREEN);
+            }
+            if (hos_screen_ratio <= 0.0f) hos_screen_ratio = sh > 0 ? (float)sw / (float)sh : 0.0f;   /* (Linux: set by the SDL init) */
+            /* (then the settings: the saved fullscreen monitor's size, when it is the one the run starts on) */
             if (!hos_monitor_screen_size(&sw,&sh)) {
                 sw=GetSystemMetrics(SM_CXSCREEN); sh=GetSystemMetrics(SM_CYSCREEN);
             }
-            /* (no line: the monitor's shape; an older file's 16:9 on a screen narrower than 16:9 too: hos_aspect_on) */
-            const int on = hos_aspect_on(saved, version, sw, sh);
+            /* (the Aspect ratio as the run started with it: the monitor's shape unless it says the game's 16:9) */
+            const int on = HOS_SETTING_START(ultrawide, 1) != 0;
             if (on && sh > 0) want = (float)sw / (float)sh;
         }
         extern volatile uint64_t hos_wide_out, hos_wide_scene;

@@ -249,7 +249,7 @@ drawn with a white texel or skipped; say so in the log once.
   | HDR10 (PQ, Rec. 2020) | `s` to Rec. 2020 (the matrix of `vk_paint.cpp` `hdr10_of`), times the paper white's nits / 10000, PQ-encoded (ST 2084) |
   | scRGB (FP16, 1.0 = 80 nits) | `c` times the paper white's nits / 80 (no renderer of ours has one yet) |
 
-  The paper white is the Insert menu's HDR white (`opts.hdr_white`, 80 to 400 nits). Blending happens in the target's
+  The paper white is the HDR mod's (its `hdr_paper_white` setting, 80 to 400 nits). Blending happens in the target's
   encoding (gamma, or PQ), as the old overlays' did; an sRGB view blends in linear light.
 - **Headless** (no window): the UI is ticked with no input at the shots' size and drawn into each shot as the overlays are
   (`menu_record_image`).

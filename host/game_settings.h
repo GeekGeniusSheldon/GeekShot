@@ -24,6 +24,15 @@ static inline int hos_input_held(void) {
         hos_s_ ? hos_s_->field : (otherwise);                                                                       \
     })
 
+/* The setting `field` as this run started with it (game.h game_settings_at_start: the settings file read at the first ask,
+   so from the very start of main on), else `otherwise` with no game (a test's host): what is read once, at the start, or
+   takes a restart */
+#define HOS_SETTING_START(field, otherwise)                                                                         \
+    __extension__({                                                                                                 \
+        const LsSettings *hos_s0_ = game_settings_at_start();                                                       \
+        hos_s0_ ? hos_s0_->field : (otherwise);                                                                     \
+    })
+
 /* The Controls page's Toggle column as the hold mask host/nn_hid.c reads: bit n the Switch button n (HOS_SW_*, its
    bind_names order), Plus and Minus never; none before the game's first snapshot */
 static inline uint32_t hos_hold_toggles(const LsSettings *s) {

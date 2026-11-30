@@ -32,7 +32,16 @@ def source_contracts():
     assert tick.count('refresh_outputs();') == 1, 'Device discovery must not poll on the render-frame path'
     assert 'if (open_now.load()) refresh_outputs();' in tick, 'Refresh on explicit menu opening'
     module = (ROOT / 'gpu/vk/menu/audio.cpp').read_text(encoding='utf-8')
-    assert 'output_forced()' in module and '"audio_output_device_id"' in menu and '"audio_output_device_name"' in menu
+    # (the device's id and name lines are the game's, written from this PC's lists in the capabilities (service.rs
+    # options_lines); the renderer reads the id from the game's snapshot, never writes a line)
+    service = (ROOT / 'game/crates/api/src/settings/service.rs').read_text(encoding='utf-8')
+    lines = service[service.index('fn options_lines('):]
+    lines = lines[lines.index('Codec::Monitor | Codec::Device => {'):]
+    lines = lines[:lines.index('\n        }\n')]
+    assert 'device_keys(n.codec)' in lines and 'caps.output_ids(), caps.outputs()' in lines, 'the game writes the device lines'
+    assert 'Codec::Device => Some(("audio_output_device_id", Some("audio_output_device_name"))),' in service
+    assert 'output_forced()' in module and 'now.output_device_id' in module
+    assert '"audio_output_device_id"' not in menu and '"audio_output_device_name"' not in menu, 'the renderer writes no device line'
     assert int(re.search(r'#define MKWVK_API_VERSION (\d+)', api).group(1)) >= 26
     assert api.index('int (*take_text)') < api.index('int (*audio_output_count)')
     backend = (ROOT / 'host/rx_backend.c').read_text(encoding='utf-8')

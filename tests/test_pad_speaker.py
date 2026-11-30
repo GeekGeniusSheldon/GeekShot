@@ -37,9 +37,8 @@ def main():
         base = {k: v for k, v in os.environ.items() if k not in SWITCHES}
         for mode, env in (("off", {"HOS_PAD_SPEAKER": "0"}),
                           ("modes", {}),
-                          ("menu", {}), ("ride", {}), ("ride_other", {}), ("wrap", {}), ("reject", {}), ("play", {"HOS_PAD_SPEAKER_VOLUME": "50"}),
-                          ("legacy", {"HOS_PAD_SPEAKER_HPF": "0", "HOS_PAD_SPEAKER_LIMITER": "0", "HOS_PAD_SPEAKER_LOW_LATENCY": "0",
-                                      "HOS_PAD_SPEAKER_VOLUME": "50"})):
+                          ("menu", {}), ("ride", {}), ("ride_other", {}), ("wrap", {}), ("reject", {}), ("play", {}),
+                          ("legacy", {"HOS_PAD_SPEAKER_HPF": "0", "HOS_PAD_SPEAKER_LIMITER": "0", "HOS_PAD_SPEAKER_LOW_LATENCY": "0"})):
             subprocess.run([str(exe), mode], check=True, timeout=60, env={**base, **env})
     # the mixer hands it every frame, and both ways out of the game give the jack back
     audio = (ROOT / "host/nn_audio.c").read_text(encoding="utf-8")

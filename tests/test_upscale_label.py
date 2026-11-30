@@ -20,8 +20,8 @@ def main():
     if not row or row.get("options") != ["Off", "Catmull-Rom", "Lanczos"]:
         raise SystemExit("FAIL: the upscale row is not Off, Catmull-Rom and Lanczos")
     display = (ROOT / "gpu/vk/menu/display.cpp").read_text(encoding="utf-8")
-    if "take_setting(opts.upscale, now.upscaling, 0, 2);" not in display:
-        raise SystemExit("FAIL: the renderer does not hold the upscale row to its three values")
+    if "take_setting(opts.upscale, now.upscaling);" not in display:
+        raise SystemExit("FAIL: the renderer does not take the upscale row from the game's snapshot")
     now = (ROOT / "game/crates/longshot-game/src/settings_now.rs").read_text(encoding="utf-8")
     if "system/graphics:upscaling=9" not in now:
         raise SystemExit("FAIL: a run's upscaling (LONGSHOT_SET) is not held to the row's range")

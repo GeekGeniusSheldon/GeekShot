@@ -1,8 +1,7 @@
-"""The V-Sync row chooses the swapchain's present mode, at once; RX_VK_FIFO and RX_VK_IMMEDIATE go over it for a run.
+"""The V-Sync row chooses the swapchain's present mode, at once (a run sets it with LONGSHOT_SET=system/graphics:vsync=...).
 
 Auto is what the renderer chose before the row (mailbox where the driver has it; on Windows immediate when it has no
-mailbox), On is FIFO and Off immediate. The row is saved as vsync= and no Quality preset sets it. The environment's
-switches apply where the mode is chosen (menu_vsync), so they never reach longshot_options.ini. Compile menu_vsync with
+mailbox), On is FIFO and Off immediate. The row is saved as vsync= and no Quality preset sets it. Compile menu_vsync with
 the menu's Options, run create_swapchain's own choice of mode over the lists drivers give (as on Windows and on Linux),
 and check the swapchain and present code by their text. No game or GPU is needed.
 
@@ -55,21 +54,16 @@ static int unsetenv(const char* name) { return _putenv_s(name, ""); }
 Options opts;
 namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
 /* VSYNC */
-int main(int argc, char** argv) {
-    const int run = argc > 1 ? std::atoi(argv[1]) : -1;   // (the environment's choice for the run, -1: none: the row's)
+int main() {
     CHECK(opts.vsync == 0);   // (Auto: the renderer's choice before the row)
     for (int v = 0; v <= 2; v++) {
         opts.vsync = v;
-        CHECK(menu_vsync() == (run >= 0 ? run : v) && opts.vsync == v);   // (for the run; the row keeps the player's)
+        CHECK(menu_vsync() == v && opts.vsync == v);
         headset::is = true;   // (the window must not pace the headset's frames: Auto is Off, the player's On stays)
-        CHECK(menu_vsync() == (run >= 0 ? run : v ? v : 2) && opts.vsync == v);
+        CHECK(menu_vsync() == (v ? v : 2) && opts.vsync == v);
         headset::is = false;
     }
-    unsetenv("RX_VK_FIFO");   // (read once, at the first present: a run's switches are its own from the start)
-    unsetenv("RX_VK_IMMEDIATE");
-    opts.vsync = 1;
-    CHECK(menu_vsync() == (run >= 0 ? run : 1));
-    std::puts("PASS: V-Sync: the row's choice, the environment's over it for a run");
+    std::puts("PASS: V-Sync: the row's choice");
 }
 """
 
@@ -245,8 +239,6 @@ def main():
                          "the Quality preset alone)")
     swap = block(main_cpp, "bool create_swapchain(")
     need(swap, r"menu_vsync\(\)", "create_swapchain does not ask the V-Sync row")
-    if "RX_VK_FIFO" in swap.replace("RX_VK_FIFO=1 On", "") or 'getenv("RX_VK_IMMEDIATE")' in swap:
-        raise SystemExit("FAIL: create_swapchain reads RX_VK_FIFO / RX_VK_IMMEDIATE itself: menu_vsync does")
     need(swap, r"if \(vsync != 1\)", "V-Sync On does not keep FIFO")
     need(swap, r"want_immediate = vsync == 2", "V-Sync Off does not ask for immediate")
     present = block(replay, "void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view,\n                              bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {")
@@ -308,14 +300,7 @@ def main():
             command = [args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                        "-I", str(ROOT / "gpu" / "vk" / "compat"), str(src), "-o", str(exe)]
         subprocess.run(command, cwd=tmp, check=True)
-        env = {k: v for k, v in os.environ.items() if k not in ("RX_VK_FIFO", "RX_VK_IMMEDIATE")}
-        # (the switches are read once, so a process each: none, =0 off by env_on's rule, FIFO, immediate, both)
-        for switches, run in (({}, -1), ({"RX_VK_FIFO": "0"}, -1), ({"RX_VK_FIFO": "1"}, 1), ({"RX_VK_IMMEDIATE": "1"}, 2),
-                              ({"RX_VK_FIFO": "1", "RX_VK_IMMEDIATE": "1"}, 1), ({"RX_VK_IMMEDIATE": "off"}, -1)):
-            subprocess.run([str(exe), str(run)], check=True, env=dict(env, **switches))
-        r = subprocess.run([str(exe), "-1"], env=dict(env, RX_VK_FIFO="1"), capture_output=True, text=True)
-        if r.returncode == 0:
-            raise SystemExit("FAIL: RX_VK_FIFO=1 passes as the row's choice: the fixture proves nothing")
+        subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":

@@ -397,11 +397,12 @@ CHOICE_FIXTURE = r'''
 #include <cstdio>
 #include <cstdlib>
 namespace mkwvk {
-static struct { int threaded_rendering = 0; } opts;
+struct LsSettings { int threaded_rendering = 0; };
+static LsSettings start_settings;   // (the start's snapshot: the row as the run started)
+static const LsSettings& settings_start() { return start_settings; }
 static unsigned fake_cores = 0;
 static bool fake_mirrors = false;
 static int mirrors_asked = 0;
-static void menu_init() {}
 static unsigned usable_cpus() { return fake_cores * 2; }
 static unsigned usable_cores() { return fake_cores; }
 static bool pools_mirrored() { mirrors_asked++; return fake_mirrors; }
@@ -416,7 +417,7 @@ static void logf(const char* f, ...) {
 }
 int main(int argc, char** argv) {
     if (argc != 4) return 2;
-    mkwvk::opts.threaded_rendering = std::atoi(argv[1]);
+    mkwvk::start_settings.threaded_rendering = std::atoi(argv[1]);
     mkwvk::fake_cores = (unsigned)std::atoi(argv[2]);
     mkwvk::fake_mirrors = std::atoi(argv[3]) != 0;
     const mkwvk::threaded::Choice& c = mkwvk::threaded_choice();
@@ -514,21 +515,17 @@ def check_sources(s):
     if "kAutoCpus" in rule:
         bad.append("threaded_rendering.h: kAutoCpus, the logical processors' threshold, is back")
 
-    # (the row: Auto by default, read once so it takes a restart)
-    if "    int threaded_rendering = 0;" not in s["menu_h"]:
-        bad.append("vk_menu.h: the Threaded rendering option is not Auto (0) out of the box")
-    # (#2434 f: the row is system/graphics' declaration on the Debug tab, Auto, On, Off, taking a restart; the renderer's
-    # threads module takes the start's value. Its per-choice lines (hn_threaded's Auto line) went with the renderer's rows)
+    # (#2434 f: the row is system/graphics' declaration on the Debug tab, Auto (0) by default, On, Off, taking a restart;
+    # the renderer reads the start's value (threaded_choice, below). Its per-choice lines went with the renderer's rows)
     sys.path.insert(0, str(ROOT / "tests"))
     from area_settings import setting
     row = setting("threaded_rendering")
     if not row or row.get("options") != ["Auto", "On", "Off"] or row.get("restart") is not True or row["place"]["tab"] != "debug":
         bad.append("no Threaded rendering row (Auto, On, Off) on the Debug tab, or it no longer takes a restart")
+    elif row.get("default"):
+        bad.append("the Threaded rendering row is not Auto (0) out of the box")
     elif "after a restart" not in row.get("help", ""):
         bad.append("the Threaded rendering row's help does not say it applies after a restart")
-    threads = (ROOT / "gpu" / "vk" / "menu" / "threads.cpp").read_text(encoding="utf-8")
-    if "take_setting(opts.threaded_rendering, at_start.threaded_rendering, 0, 2);" not in threads:
-        bad.append("gpu/vk/menu/threads.cpp: the renderer does not take the start's Threaded rendering")
 
     # (resolved once, from the cores, the mirrors asked where Auto picked the threads, describe's line logged; each reader
     # its half)
@@ -540,8 +537,8 @@ def check_sources(s):
     doc_end = menu.find(marker)
     if doc_start >= 0 and doc_end > doc_start and "GCN" in menu[doc_start:doc_end]:
         bad.append("vk_menu.cpp: threaded_choice() comment still lists GCN among unmirrored GPUs (discrete GCN has mirrors)")
-    for need in ("static const threaded::Choice choice = [] {", "menu_init();", "const unsigned cpus = usable_cpus(), cores = usable_cores();",
-                 "threaded::choose(opts.threaded_rendering, cores, unsafe != nullptr)",
+    for need in ("static const threaded::Choice choice = [] {", "const unsigned cpus = usable_cpus(), cores = usable_cores();",
+                 "threaded::choose(settings_start().threaded_rendering, cores, unsafe != nullptr)",
                  'const char* capture = getenv("RX_VK_CAPTURE");',
                  'capture && atoi(capture) == 0 ? "RX_VK_CAPTURE" :', '"RX_VK_LOW_SPEC"',
                  '"RX_VK_DUMP"', '"RX_VK_BENCH"', "if (threaded::auto_picked(c) && !pools_mirrored()) {",
@@ -760,8 +757,8 @@ BROKEN = [
      "return e ? atoi(e) : menu_recorder_thread() ? 1 : 0;", "readers"),
     ("the row over RX_VK_RECORDER", "recorder", 'if (!e && g_setting_thread && g_setting_thread()) e = "thread";',
      'if (g_setting_thread && g_setting_thread()) e = "thread";', "readers"),
-    ("the menu counting logical processors", "menu", "threaded::choose(opts.threaded_rendering, cores, unsafe != nullptr)",
-     "threaded::choose(opts.threaded_rendering, cpus, unsafe != nullptr)", "source"),
+    ("the menu counting logical processors", "menu", "threaded::choose(settings_start().threaded_rendering, cores, unsafe != nullptr)",
+     "threaded::choose(settings_start().threaded_rendering, cpus, unsafe != nullptr)", "source"),
     ("the capture's test inverted (Auto on with the capture off)", "menu", "capture && atoi(capture) == 0 ?",
      "capture && atoi(capture) != 0 ?", "source"),
     ("the capture's switch not read", "menu", 'const char* capture = getenv("RX_VK_CAPTURE");',

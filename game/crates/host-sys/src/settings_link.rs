@@ -9,13 +9,15 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 18;
+pub const CAPS_LAYOUT: u32 = 20;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
 pub const CAPS_SIZES: usize = 64;
 /// `LS_CAPS_NAMES`: the monitors and the GPUs, at most.
 pub const CAPS_NAMES: usize = 8;
 /// `LS_CAPS_NAME_BYTES`: a name's bytes, its NUL included.
 pub const CAPS_NAME_BYTES: usize = 128;
+/// `LS_CAPS_ID_BYTES`: a device's id's bytes, its NUL included (`settings_abi::ID_BYTES`): a longer one is not listed.
+pub const CAPS_ID_BYTES: usize = 512;
 /// `LS_CAPS_LIST`: a longer list's entries, at most.
 pub const CAPS_LIST: usize = 16;
 /// `LS_CAPS_LANGS`: the languages, at most.
@@ -129,7 +131,8 @@ pub struct LsCapabilities {
     pub n_sizes: u16,
     pub n_monitors: u16,
     pub n_gpus: u16,
-    pub reserved2: u16,
+    pub low_spec: u8,
+    pub auto_preset_off: u8,
     pub sizes: [LsSize; CAPS_SIZES],
     pub monitors: [[u8; CAPS_NAME_BYTES]; CAPS_NAMES],
     pub gpus: [[u8; CAPS_NAME_BYTES]; CAPS_NAMES],
@@ -155,6 +158,12 @@ pub struct LsCapabilities {
     pub menu_langs: [[u8; CAPS_NAME_BYTES]; CAPS_LANGS],
     pub game_langs: [[u8; CAPS_NAME_BYTES]; CAPS_LANGS],
     pub nfc_tags: [[u8; CAPS_NAME_BYTES]; CAPS_LIST],
+    pub auto_fingerprint: u64,
+    pub boot_output_w: u32,
+    pub boot_output_h: u32,
+    pub output_ids: [[u8; CAPS_ID_BYTES]; CAPS_NAMES],
+    pub monitor_ids: [[u8; CAPS_ID_BYTES]; CAPS_NAMES],
+    pub gpu_ids: [[u8; CAPS_ID_BYTES]; CAPS_NAMES],
 }
 
 impl Default for LsCapabilities {
@@ -174,7 +183,8 @@ impl Default for LsCapabilities {
             n_sizes: 0,
             n_monitors: 0,
             n_gpus: 0,
-            reserved2: 0,
+            low_spec: 0,
+            auto_preset_off: 0,
             sizes: [LsSize::default(); CAPS_SIZES],
             monitors: [[0; CAPS_NAME_BYTES]; CAPS_NAMES],
             gpus: [[0; CAPS_NAME_BYTES]; CAPS_NAMES],
@@ -200,6 +210,12 @@ impl Default for LsCapabilities {
             menu_langs: [[0; CAPS_NAME_BYTES]; CAPS_LANGS],
             game_langs: [[0; CAPS_NAME_BYTES]; CAPS_LANGS],
             nfc_tags: [[0; CAPS_NAME_BYTES]; CAPS_LIST],
+            auto_fingerprint: 0,
+            boot_output_w: 0,
+            boot_output_h: 0,
+            output_ids: [[0; CAPS_ID_BYTES]; CAPS_NAMES],
+            monitor_ids: [[0; CAPS_ID_BYTES]; CAPS_NAMES],
+            gpu_ids: [[0; CAPS_ID_BYTES]; CAPS_NAMES],
         }
     }
 }
@@ -291,6 +307,24 @@ impl LsCapabilities {
     pub fn gpus(&self) -> Vec<String> {
         names(&self.gpus, self.n_gpus)
     }
+
+    /// The audio output devices' ids, each beside its name in [`Self::outputs`].
+    #[must_use]
+    pub fn output_ids(&self) -> Vec<String> {
+        names(&self.output_ids, self.n_outputs)
+    }
+
+    /// The monitors' ids, each beside its name in [`Self::monitors`].
+    #[must_use]
+    pub fn monitor_ids(&self) -> Vec<String> {
+        names(&self.monitor_ids, self.n_monitors)
+    }
+
+    /// The graphics cards' ids (`vendor:device:index`), each beside its name in [`Self::gpus`].
+    #[must_use]
+    pub fn gpu_ids(&self) -> Vec<String> {
+        names(&self.gpu_ids, self.n_gpus)
+    }
 }
 
 /// The first `n` of the names, each up to its NUL, read as UTF-8 (a byte that is not: replaced).
@@ -299,7 +333,7 @@ fn list<const N: usize>(texts: &[[u8; CAPS_NAME_BYTES]; N], n: u16) -> Vec<Strin
     texts.iter().take(usize::from(n).min(N)).map(|b| c_text(b)).collect()
 }
 
-fn names(list: &[[u8; CAPS_NAME_BYTES]; CAPS_NAMES], n: u16) -> Vec<String> {
+fn names<const B: usize>(list: &[[u8; B]; CAPS_NAMES], n: u16) -> Vec<String> {
     list.iter()
         .take(usize::from(n).min(CAPS_NAMES))
         .map(|b| {
@@ -334,13 +368,11 @@ pub struct LsRendererStatus {
     pub mic_state: i32,
     pub mic_levels: [i32; 2],
     pub menu_lang: [u8; 16],
-    pub memory_budget: i32,
-    pub auto_steps: i32,
-    pub auto_went_down: u8,
-    pub lines_known: u8,
     pub close_asked: u8,
     pub pipeline_list: u8,
-    pub auto_asked: u32,
+    pub auto_load: u8,
+    pub binds_serial: u8,
+    pub auto_load_serial: u32,
     pub fg_maker: u8,
     pub fg_unavailable: u8,
     pub fg_skip: u8,
@@ -348,15 +380,7 @@ pub struct LsRendererStatus {
     pub dlss_why: u8,
     pub hdr_sdr_why: u8,
     pub nfc_scan: u8,
-    pub laptop_applied: u8,
-    pub auto_for: u64,
-    pub auto_tuned: u64,
-    pub gpu_device_id: [u8; STATUS_TEXT_BYTES],
-    pub microphone_device: [u8; STATUS_TEXT_BYTES],
-    pub audio_output_device_id: [u8; STATUS_TEXT_BYTES],
-    pub audio_output_device_name: [u8; STATUS_TEXT_BYTES],
-    pub fullscreen_monitor_id: [u8; STATUS_TEXT_BYTES],
-    pub fullscreen_monitor_name: [u8; STATUS_TEXT_BYTES],
+    pub reserved5: u8,
     pub nfc_scan_name: [u8; STATUS_TEXT_BYTES],
     pub row_bits: u32,
     pub dlss_env_preset: u8,
@@ -412,13 +436,11 @@ impl Default for LsRendererStatus {
             mic_state: 0,
             mic_levels: [0; 2],
             menu_lang: [0; 16],
-            memory_budget: 0,
-            auto_steps: 0,
-            auto_went_down: 0,
-            lines_known: 0,
             close_asked: 0,
             pipeline_list: 0,
-            auto_asked: 0,
+            auto_load: 0,
+            binds_serial: 0,
+            auto_load_serial: 0,
             fg_maker: 0,
             fg_unavailable: 0,
             fg_skip: 0,
@@ -426,15 +448,7 @@ impl Default for LsRendererStatus {
             dlss_why: 0,
             hdr_sdr_why: 0,
             nfc_scan: 0,
-            laptop_applied: 0,
-            auto_for: 0,
-            auto_tuned: 0,
-            gpu_device_id: [0; STATUS_TEXT_BYTES],
-            microphone_device: [0; STATUS_TEXT_BYTES],
-            audio_output_device_id: [0; STATUS_TEXT_BYTES],
-            audio_output_device_name: [0; STATUS_TEXT_BYTES],
-            fullscreen_monitor_id: [0; STATUS_TEXT_BYTES],
-            fullscreen_monitor_name: [0; STATUS_TEXT_BYTES],
+            reserved5: 0,
             nfc_scan_name: [0; STATUS_TEXT_BYTES],
             row_bits: 0,
             dlss_env_preset: 0,
@@ -448,10 +462,11 @@ impl Default for LsRendererStatus {
 /// The game's settings handed to the renderer: `now` as the game holds them, `at_start` as this run started with
 /// them (a setting that applies at the next start is read from it). True: taken; false: no renderer, one before
 /// version 71, or a snapshot of another layout.
-pub fn apply(now: &LsSettings, at_start: &LsSettings) -> bool {
+pub fn apply(now: &'static LsSettings, at_start: &'static LsSettings) -> bool {
     #[cfg(not(feature = "fake"))]
     {
-        // SAFETY: both point at whole snapshots for the call's length; the renderer copies what it reads.
+        // SAFETY: both point at whole snapshots kept for the run (`'static`): the renderer keeps the pointers and reads
+        // their fields per use.
         unsafe { crate::ffi::rx_settings_apply(now, at_start) == 1 }
     }
     #[cfg(feature = "fake")]
@@ -1072,7 +1087,8 @@ mod tests {
                 "n_sizes",
                 "n_monitors",
                 "n_gpus",
-                "reserved2",
+                "low_spec",
+                "auto_preset_off",
                 "sizes",
                 "monitors",
                 "gpus",
@@ -1097,7 +1113,13 @@ mod tests {
                 "aspects",
                 "menu_langs",
                 "game_langs",
-                "nfc_tags"
+                "nfc_tags",
+                "auto_fingerprint",
+                "boot_output_w",
+                "boot_output_h",
+                "output_ids",
+                "monitor_ids",
+                "gpu_ids"
             ]
         );
         assert_eq!(
@@ -1123,13 +1145,11 @@ mod tests {
                 "mic_state",
                 "mic_levels",
                 "menu_lang",
-                "memory_budget",
-                "auto_steps",
-                "auto_went_down",
-                "lines_known",
                 "close_asked",
                 "pipeline_list",
-                "auto_asked",
+                "auto_load",
+                "binds_serial",
+                "auto_load_serial",
                 "fg_maker",
                 "fg_unavailable",
                 "fg_skip",
@@ -1137,15 +1157,7 @@ mod tests {
                 "dlss_why",
                 "hdr_sdr_why",
                 "nfc_scan",
-                "laptop_applied",
-                "auto_for",
-                "auto_tuned",
-                "gpu_device_id",
-                "microphone_device",
-                "audio_output_device_id",
-                "audio_output_device_name",
-                "fullscreen_monitor_id",
-                "fullscreen_monitor_name",
+                "reserved5",
                 "nfc_scan_name",
                 "row_bits",
                 "dlss_env_preset",
@@ -1164,10 +1176,12 @@ mod tests {
                 + 3 * CAPS_WHY_BYTES
                 + CAPS_LOCKS * (CAPS_KEY_BYTES + CAPS_WHY_BYTES)
                 + 16
-                + (2 * CAPS_LIST + 2 * CAPS_LANGS) * CAPS_NAME_BYTES,
+                + (2 * CAPS_LIST + 2 * CAPS_LANGS) * CAPS_NAME_BYTES
+                + 16
+                + 3 * CAPS_NAMES * CAPS_ID_BYTES,
             "no padding: a multiple of 8"
         );
-        assert_eq!(std::mem::size_of::<LsRendererStatus>(), 120 + 7 * STATUS_TEXT_BYTES);
+        assert_eq!(std::mem::size_of::<LsRendererStatus>(), 96 + STATUS_TEXT_BYTES);
         assert!(CAPS_H.contains(&format!("#define LS_STATUS_TEXT_BYTES {STATUS_TEXT_BYTES} ")));
         assert_eq!(names(c_fields("LsRendererAction")), ["size", "layout", "kind", "value", "on", "reserved", "key"]);
         assert_eq!(names(c_fields("LsEffectStatus")), ["point", "on", "player_on", "state", "gpu_us", "why"]);

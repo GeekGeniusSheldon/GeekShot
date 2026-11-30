@@ -173,6 +173,7 @@ bool serial_builds_on() { return false; }
 #include "precompile_save.h"
 thread_local precompile_save::Outcome pcache_save_outcome;
 using SaveOutcome = precompile_save::Outcome;
+#include "settings_stand_in.h"   // (settings_start(): the play save's growth, play_save_start_mb)
 #include "pipeline_cache_save.inc"
 #ifdef CACHE_VECTOR_BASELINE
 #undef fwrite

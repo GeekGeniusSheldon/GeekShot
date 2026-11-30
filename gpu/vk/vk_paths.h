@@ -99,9 +99,6 @@ inline std::string log_path(const char* name) { return game_sub_path(organized_g
 /// --user names, else beside the game), "" when it has none (no file: every row at its default). Without the host (a tool), the
 /// game folder's. vk_main.cpp. The build's compile_shaders= stays in the game folder's file (vk_draw.cpp compile_all)
 std::string options_path();
-/// A line of the game's settings, as longshot_options.ini held it (the game reads settings.toml: MkwVkHost.game_options_value):
-/// its text into out, whether there is one
-bool options_line(const char* key, char* out, size_t cap);
 /// The game folder as a path, game_module_path's rule. On Windows from GetModuleFileNameW: a folder with characters outside
 /// the ANSI code page, or longer than kPathCap, is still the right one (open it with std::filesystem or the streams)
 inline std::filesystem::path game_dir_path() {

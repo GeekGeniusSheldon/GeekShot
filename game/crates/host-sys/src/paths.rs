@@ -99,16 +99,16 @@ pub fn ab_value(name: &'static core::ffi::CStr, normal: i32) -> i32 {
     }
 }
 
-/// The picture's shape the host started the game at (`hos_aspect_ratio`, width over height), `None` when it has
-/// none or `HOS_ASPECT` chose it (a debugging switch: not the screen's shape).
+/// The main screen's shape (`hos_screen_ratio`, width over height), which the host sets before it first reads the
+/// game's settings; `None` when it has none or `HOS_ASPECT` chose the picture's (a debugging switch: no screen's shape).
 #[must_use]
-pub fn started_aspect() -> Option<f32> {
+pub fn screen_aspect() -> Option<f32> {
     if switch("HOS_ASPECT").is_some() {
         return None;
     }
     #[cfg(not(feature = "fake"))]
-    // SAFETY: a float the host sets once before game_init, read after it.
-    let a = unsafe { core::ptr::read_volatile(&raw const crate::ffi::hos_aspect_ratio) };
+    // SAFETY: a float the host sets once, before the settings are first read, and never after.
+    let a = unsafe { core::ptr::read_volatile(&raw const crate::ffi::hos_screen_ratio) };
     #[cfg(feature = "fake")]
     let a = switch("LONGSHOT_FAKE_ASPECT").and_then(|t| t.parse::<f32>().ok()).unwrap_or(0.0);
     (a > 0.0).then_some(a)

@@ -135,7 +135,6 @@ DWORD GetModuleFileNameA(HMODULE m, LPSTR out, DWORD cap) {
 }
 const char *hos_options_file(void) { return getenv("T_OPTIONS") ? getenv("T_OPTIONS") : ""; }
 /* The game's settings interface, standing in for its TOML reader in this sandbox-only harness. */
-int game_options_has(const char *key) { return strcmp(key, "headset") == 0; }
 void game_options_value(const char *key, char *out, size_t cap) {
     int graphics = 0, on = 0;
     FILE *f = fopen(hos_options_file(), "r");

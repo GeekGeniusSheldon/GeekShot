@@ -123,7 +123,7 @@ static int choose_face(const char *dir) {
     snprintf(path, sizeof path, "%sprompts/keyboard", dir);
     keyboard_built = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
     game_prompts_keyboard_built(keyboard_built);   /* (the texts' sticks: game_core::prompts) */
-    choice = hos_options_int("button_prompts", 0);   /* (the game's lines: host/options_path.h) */
+    choice = HOS_SETTING_START(button_prompts, 0);   /* (the start's: the game's settings, host/game_settings.h) */
     if (choice >= 1 && choice <= HOS_PROMPT_N) return choice - 1;
     /* Auto: the first controller SDL opens (it scans every second: up to 1.5 s for one, at the game's start) */
     char name[128] = "";

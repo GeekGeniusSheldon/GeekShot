@@ -37,7 +37,7 @@
 #include "ui_draw.h"
 #include "vk_game_font.h"   // (the game's own menu font, for the UI's fallbacks)
 #include "vk_paint.h"       // (the lists; user_texture, user_texture_kept: the pages' and images' textures)
-#include "vk_menu.h"        // (opts.menu_theme, menu_is_open)
+#include "vk_menu.h"        // (settings_now: the Menu theme; menu_is_open)
 #include "vk_menu_hit.h"    // (to_image, to_column: the pointer in the window image's pixels, the menu column's)
 #include "vk_menu_keys.h"   // (the buttons that confirm and go back)
 #include "vk_world_depth.h"  // (World roots tested against the scene's depth)
@@ -531,7 +531,7 @@ static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)
 void ui_tick() {
     if (!usable()) return;
     tell_fonts();
-    if (theme_told != opts.menu_theme && host->ui_theme) host->ui_theme(opts.menu_theme), theme_told = opts.menu_theme;
+    if (const int theme = settings_now().menu_theme; theme_told != theme && host->ui_theme) host->ui_theme(theme), theme_told = theme;
     const uint32_t last = asked.load(std::memory_order_relaxed);
     MkwUiInput in{};
     in.version = MKW_UI_VERSION;

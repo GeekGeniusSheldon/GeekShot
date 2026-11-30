@@ -95,11 +95,12 @@ def check_source():
     need('s.upscaler_switch = env_switch("RX_VK_FSR") > 0 ? 3 : dlss > 0 ? (dlss >= 2 ? 2 : 1) : fsr4 > 0 ? (fsr4 >= 2 ? 5 : 4)' in
          block(dlssg, "void run_switches(dlssg_rules::Start& s) {"),
          "vk_dlssg.cpp run_switches: a switch's Upscaler not in vk_temporal.cpp temporal_mode's order (RX_VK_FSR=1, then RX_VK_DLSS, RX_VK_FSR4)")
-    # the rows as saved are read under the keys the menu saves them by (saved_row: the game's setting, else the file's line)
+    # the rows as the run started with them, from the game's snapshot (settings_start()), under the keys the menu saves them by
     saved = block(dlssg, "void saved_rows(dlssg_rules::Start& s) {")
     keys = (ROOT / "tests" / "test_menu_ini_keys.py").read_text(encoding="utf-8")
+    need("settings_start()" in saved and "settings_now()" not in saved, "vk_dlssg.cpp saved_rows: not the start's snapshot")
     for key in ("frame_generation", "frame_generation_by", "dlss"):
-        need('saved_row("%s",' % key in saved, "vk_dlssg.cpp saved_rows: %s is not read" % key)
+        need(re.search(r"\bat\.%s\b" % key, saved), "vk_dlssg.cpp saved_rows: %s is not read" % key)
         need(re.search(r'"%s"' % key, keys), "tests/test_menu_ini_keys.py: no %s key, which vk_dlssg.cpp's saved_rows reads" % key)
 
     # the hold: only for a game frame while DLSS-G makes frames; the toggle only where it fits and a second after the last,

@@ -80,12 +80,11 @@ def glsl_functions(text, names, consts):
 
 def check_grading():
     # (the row: 50 to 200%, 100% (none) out of the box, kept in the options file as hdr_contrast, its name's key)
-    # (#2434 f: the row is the hdr system mod's declaration; the renderer takes it from the game's snapshot)
+    # (#2434 f: the row is the hdr system mod's declaration; the renderer reads it from the game's snapshot, framegen_hdr)
     decl = next((s for s in mod_manifest.read(ROOT / "game" / "mods" / "hdr").get("settings", []) if s["id"] == "hdr_contrast"), None)
     if not decl or (decl.get("type"), decl.get("min"), decl.get("max"), decl.get("step"), decl.get("default"), decl.get("unit")) != \
             ("slider", 50, 200, 5, 100, "%") or \
-            "opts.hdr_contrast = std::clamp(now.hdr_contrast, 50, 200);" not in (VK / "vk_menu.cpp").read_text(encoding="utf-8") or \
-            "int hdr_contrast = 100;" not in (VK / "vk_menu.h").read_text(encoding="utf-8"):
+            "std::clamp(s.hdr_contrast, 50, 200) / 100.0f" not in (VK / "vk_framegen.cpp").read_text(encoding="utf-8"):
         sys.exit("FAIL: the HDR contrast row is not 50 to 200% in steps of 5, 100% by default")
     text = (SHADERS / "hdr_encode.comp").read_text(encoding="utf-8")
     # (the push constants: the shader's, and framegen_hdr's struct in the same order, 48 bytes)

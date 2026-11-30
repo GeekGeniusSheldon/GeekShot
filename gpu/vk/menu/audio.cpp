@@ -1,6 +1,6 @@
-// The Insert menu's Audio tab (#1633), after the game volume rows (system/audio, the host's): where the game plays sound (the host's
-// playback devices, host/audio_output_devices.h), the speakers it mixes for (host/nn_audio.c au_menu_output), and the
-// microphone the ocarina hears (host/nn_audio_in.c), its gain and a live test of it. The device lists and the choices are this
+// The Insert menu's Audio tab (#1633), after the game volume rows (system/audio's, the host's): where the game plays
+// sound (the host's playback devices, host/audio_output_devices.h), the speakers it mixes for (host/nn_audio.c
+// au_menu_output), and the microphone the ocarina hears (host/nn_audio_in.c), its gain and a live test of it. The device lists and the choices are this
 // module's; vk_menu.cpp keeps their lines in the options file and draws the test's meter (menu/audio.h).
 #include "menu/caps_name.h"   // (a name cut on a UTF-8 character's boundary)
 #include "menu_module.h"
@@ -129,7 +129,7 @@ int mic_levels[2] = {}, mic_test_state = 0;
 void mic_test_tick(bool focused) {
     if (!focused || !menu_on_tab("audio") || opts.mic == 0) mic_testing = false;
     mic_levels[0] = mic_levels[1] = 0;
-    mic_test_state = host && host->mic_test ? host->mic_test(mic_testing, opts.microphone_gain, mic_levels) : 0;
+    mic_test_state = host && host->mic_test ? host->mic_test(mic_testing, settings_now().microphone_gain, mic_levels) : 0;
     if (!(mic_test_state & 1)) mic_testing = false;
 }
 
@@ -143,9 +143,9 @@ void mic_test_press() {
 
 
 // (#2434: the devices from the game's snapshot by their ids, as menu_init chose them from the lines, the rows' places
-// following them (refresh_outputs, refresh_mics))
-MENU_SETTINGS(audio, "output_device", "microphone", "microphone_gain") {
-    take_setting(opts.microphone_gain, now.microphone_gain, 0, 400);
+// following them (refresh_outputs, refresh_mics). The Speaker layout and the Microphone gain are read from the snapshot
+// where they are used, the host's and mic_test_tick)
+MENU_SETTINGS(audio, "output_device", "microphone") {
     if (menu::starting()) return;   // (the start pass: the devices are menu_init's, from the same lines)
     {
         const std::string id = output_id_key(now.output_device_id);
@@ -176,6 +176,8 @@ void menu_caps_audio(LsCapabilities* out) {
     out->n_outputs = 0;
     for (const OutputChoice& o : output_devices) {
         if (out->n_outputs >= LS_CAPS_NAMES) break;
+        if (o.id.size() >= LS_CAPS_ID_BYTES) continue;   // (not listed: its id would be cut into another the host cannot find)
+        caps_name(out->output_ids[out->n_outputs], LS_CAPS_ID_BYTES, o.id.c_str());   // (the game keeps the chosen one's id)
         caps_name(out->outputs[out->n_outputs++], LS_CAPS_NAME_BYTES, o.name.c_str());
     }
     out->n_mics = 0;

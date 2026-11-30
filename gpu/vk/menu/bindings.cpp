@@ -35,6 +35,7 @@ void apply_pad_layout(int layout) {
             if (done) break;
         }
         opts.prompts = 1;   // (Switch: the Button prompts row)
+        binds_moved();
         return;
     }
     static const int face[4] = {HOS_SW_A, HOS_SW_B, HOS_SW_X, HOS_SW_Y};
@@ -54,6 +55,7 @@ void apply_pad_layout(int layout) {
             }
         if (done) break;
     }
+    binds_moved();   // (the game reads the layout's bindings back)
 }
 int detect_pad_layout() {
     if (!can_bind()) return opts.pad_layout;
@@ -84,7 +86,7 @@ void pad_layout_chosen(int v) {
 
 // (#2434: the Layout preset from the game's snapshot: bound, then read back, Custom when it could not be had whole)
 MENU_SETTINGS(bindings, "layout_preset") {
-    if (take_setting(opts.pad_layout, now.layout_preset, 0, 4)) pad_layout_chosen(opts.pad_layout);
+    if (take_setting(opts.pad_layout, now.layout_preset)) pad_layout_chosen(opts.pad_layout);
 }
 
 } // namespace mkwvk

@@ -983,7 +983,8 @@ fn kind_of(
 
 /// The fields of [`NativeUse`] (Longshot's own system mods only: a player's mod refused any of them).
 fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, String> {
-    const FIELDS: [&str; 14] = [
+    const FIELDS: [&str; 15] = [
+        "hidden",
         "abi",
         "needs",
         "choiceNeeds",
@@ -1107,6 +1108,15 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
         return Err("\"choiceTop\" is for a choice or a slider".into());
     }
     n.choice_top = one_of("choiceTop", 32, crate::settings::decl::CHOICE_TOPS)?;
+    n.hidden = f.flag("hidden")?;
+    if n.hidden && (spec.place.is_some() || matches!(spec.kind, SettingType::Button)) {
+        return Err("a hidden setting has no row: no \"place\", and no button".into());
+    }
+    if n.hidden && !matches!(spec.store, Store::Options | Store::Run) {
+        return Err(
+            "a hidden setting is kept in the options file or for the run (store = \"options\" or \"run\")".into()
+        );
+    }
     Ok(n)
 }
 

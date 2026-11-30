@@ -839,7 +839,7 @@ void coopmat_init() {
         Shader::Backend::SPIRV::frag_nan_guard = !e || std::atoi(e) != 0;
     }
     if (Shader::Backend::SPIRV::frag_nan_guard) logf("vk: colour outputs NaN-guarded");
-    // (device_policy.h position_invariant: every vendor but NVIDIA, unless RX_VK_NO_INVARIANT is on)
+    // (device_policy.h position_invariant: every vendor but NVIDIA, unless position_invariant is on)
     Shader::Backend::SPIRV::position_invariant = dev.policy.position_invariant;
     if (Shader::Backend::SPIRV::position_invariant) logf("vk: positions invariant (not an NVIDIA card)");
     Shader::Backend::SPIRV::global_table_loop = table_loop_wanted(dev.driver_id, dev.features.shaderStorageBufferArrayDynamicIndexing,

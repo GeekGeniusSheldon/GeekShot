@@ -201,3 +201,618 @@ restart = true
 presetExempt = true
 abi = ["renderer"]
 place = { tab = "debug", after = "save_pipeline_list", order = 5 }
+
+# (the device policy's rules over this PC's defaults, each a switch before: hidden, set for a run with LONGSHOT_SET, gpu/vk/device_policy.h device_policy_settings)
+
+[[settings]]
+id = "buffer_mirrors"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Buffer-pool mirrors"
+help = "VRAM mirrors of the game's buffer pools. Auto: on discrete GPUs, off on integrated ones (device_policy.h mirrors). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "split_ub_flush"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Uniform writes at each part"
+help = "Uniform updates written into game memory at each submission part's end (On) or only at the last part's (Off). Auto: off on Intel without buffer-pool mirrors, on elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "ub_snapshot"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Uniform buffer snapshot"
+help = "Each uniform buffer copied into the stream as submitted (On) or bound where the game keeps it (Off). Auto: on for Intel, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "batch_submits"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Batched submits"
+help = "The replay's queue submits held and sent together. Auto: on with Mesa RADV except GCN 1-4 and discrete RDNA 4 cards, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "compute_builds_serial"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Compute builds one at a time"
+help = "Compute pipelines built one at a time on a thread of their own. Auto: on with Intel's Windows driver, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "pcache_fetch_lock"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Pipeline cache fetch lock"
+help = "Pipeline cache data fetched only while no pipeline build uses a cache. Auto: on for Intel on Windows, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "split_before_draw"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Parts end before a draw"
+help = "A submission's part ends only right before a plain draw (On), or after its 120th draw or dispatch (Off). Auto: on for Intel, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "occlusion_copy"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Occlusion results copied"
+help = "Occlusion query results copied to a host buffer (On) or read from the query pool (Off). Auto: on for Intel discrete cards on Intel's Windows driver, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "acquire_ahead"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Acquire ahead"
+help = "The window's next image asked for right after each present, on the presenter thread (On; set, the image waits are logged every 600 presents), or at its present, #1458's order (Off). Auto: on with every driver; never with frame generation or V-Sync On. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "mesh_strict_fmul"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Mesh fallback strict multiplies"
+help = "The mesh fallback's NoContraction f32 multiplies emitted as fma(a, b, -0.0) so AMD's proprietary compiler cannot reassociate them (On), or as OpFMul (Off). Auto: on for AMD's proprietary shader compiler (RDNA 1 and 2 on Windows), off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "bc_copy_per_layer"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "BC copies per layer"
+help = "Non-4-aligned multi-layer BC re-encodes copied one region a layer (On) or as one multi-layer region (Off). Auto: on with AMD's Windows driver, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "a2c_in_pipeline"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Alpha to coverage in the pipeline"
+help = "Alpha-to-coverage kept in the graphics pipeline (On) instead of dynamic state (Off). Auto: on with AMD's Windows driver on GCN (Polaris, Vega), off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "fsr4_tune"
+type = "choice"
+options = ["Auto", "Off"]
+label = "FSR 4 tuning"
+help = "Off runs AMD's FSR 4 passes as AMD made them instead of the tuned rebuilds. Auto: tuned on AMD GPUs. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "position_invariant"
+type = "choice"
+options = ["Auto", "Off"]
+label = "Invariant positions"
+help = "Off leaves out the invariant decoration on vertex positions. Auto: on for every card but NVIDIA's. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "capture_spare_mb"
+type = "slider"
+min = 0
+max = 8193
+step = 1
+default = 0
+label = "Spare capture buffers"
+help = "The MB of spare capture buffers kept for reuse, plus 1: 1 no limit, 65 64 MB. 0 Auto: 32 MB on cards allowing 6.5 GB or less, no limit elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "staging_keep_mb"
+type = "slider"
+min = 0
+max = 8193
+step = 1
+default = 0
+label = "Idle staging kept"
+help = "The MB of idle staging arenas kept instead of freed, plus 1: 1 none, 257 256 MB. 0 Auto: 128 MB when the driver allows 6.5 GB or less, 256 MB elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "background_workers"
+type = "slider"
+min = 0
+max = 16
+step = 1
+default = 0
+label = "Background workers"
+help = "Background workers for shader translation and pipeline builds, 1 to 16. 0 Auto: 6 with 16 hardware threads or more, else a third of them, 2 to 4. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "fetch_bounds"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Texel fetches bounded"
+help = "Out-of-bounds texel fetches answered with zero in the shader. Auto: on for every GPU but NVIDIA's. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "nan_bits"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "NaN tests by bits"
+help = "isnan as a test of the value's bits rather than OpIsNan. Auto: on for AMD's proprietary shader compiler (RDNA 1 and 2 on Windows), off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "gather_offset"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Gather offset"
+help = "The 1/512-texel nudge on texture gathers. Auto: on with AMD's, Intel's, Qualcomm's and Turnip drivers, off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+# (renderer tuning numbers, each a switch before: hidden, 0 Auto, the built-in value the renderer keeps)
+
+[[settings]]
+id = "batch_max"
+type = "slider"
+min = 0
+max = 256
+step = 1
+default = 0
+label = "Batched submit size"
+help = "The most command buffers held in one batched submit before it is sent. 0 Auto: 32. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "evict_min_unused"
+type = "slider"
+min = 0
+max = 9999
+step = 1
+default = 0
+label = "Eviction age"
+help = "The frames a texture must go unused before an over-budget eviction may take it. 0 Auto: 60. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "mirror_hot_mb"
+type = "slider"
+min = 0
+max = 4096
+step = 1
+default = 0
+label = "Hot mirror heat"
+help = "The heat, in MB of bound bytes decayed, a buffer pool needs to take the last part of the mirror budget the small cap keeps. 0 Auto: 64. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "descriptor_pool_div"
+type = "slider"
+min = 0
+max = 32
+step = 1
+default = 0
+label = "Descriptor pool share"
+help = "Each recording's descriptor pool an n-th (1 to 32) of its size, for the memory the driver keeps. 0 Auto: 1, full size. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "framegen_radius"
+type = "slider"
+min = 0
+max = 16
+step = 1
+default = 0
+label = "Frame generation search radius"
+help = "The built-in frame generation's block-matching search radius, in quarter texels (1 to 16). 0 Auto: 8. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+# (more renderer tuning numbers, each a switch before: hidden; a number 0 Auto, or where 0 means something, 0 Auto and else the value plus one)
+
+[[settings]]
+id = "capture_eager_captures"
+type = "slider"
+min = 0
+max = 9999
+step = 1
+default = 0
+label = "New pools in the captures"
+help = "Keeps a newly made pool in the captures only for its first n captures. 0: no limit. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "capture_pool_mb"
+type = "slider"
+min = 0
+max = 4097
+step = 1
+default = 0
+label = "Pools captured from the start"
+help = "The largest game pool, in MB, that joins the captures from when it is made. 0 Auto: 64; else the value plus one (1: none). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "bc_idle_seconds"
+type = "slider"
+min = 0
+max = 3600
+step = 1
+default = 0
+label = "BC scratch idle"
+help = "Seconds of disuse after which the ASTC-to-BC scratch images are given back. 0: never. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "bare_read_mb"
+type = "slider"
+min = 0
+max = 4096
+step = 1
+default = 0
+label = "Bare read reach"
+help = "How far, in MB, a size-less read-only storage buffer table entry is bound towards its pool's end. 0 Auto: min(maxStorageBufferRange, 1 GB) less 64 KB, at least 1 MB. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "dmabuf_piece_mb"
+type = "slider"
+min = 0
+max = 4096
+step = 1
+default = 0
+label = "Dma-buf piece"
+help = "Caps each dma-buf piece of a pool at n MB, to try the sparse multi-piece path with the kernel limit raised. 0 Auto: udmabuf's size limit. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "mirror_heat_cap_kb"
+type = "slider"
+min = 0
+max = 9999
+step = 1
+default = 0
+label = "Mirror heat per binding"
+help = "The most a single binding adds to its pool's heat, in KB. 0 Auto: 1024. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "mirror_small_pct"
+type = "slider"
+min = 0
+max = 100
+step = 1
+default = 0
+label = "Small mirrors' share"
+help = "The share of the mirror budget the mirrors of pools under mirror_hot_mb of heat may fill, in percent (100: no cap). 0 Auto: 70. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "texture_capture_max_mb"
+type = "slider"
+min = 0
+max = 8192
+step = 1
+default = 0
+label = "Texture capture limit"
+help = "The largest uploaded texture, in MB, whose storage joins the submit-time memory capture. 0 Auto: 2048. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "load_workers_loading"
+type = "slider"
+min = 0
+max = 16
+step = 1
+default = 0
+label = "Load workers while loading"
+help = "Load workers while the game is taken to be loading (at least load_workers', at most 16). 0 Auto: as in play. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "batch_poll_us"
+type = "slider"
+min = 0
+max = 10000
+step = 1
+default = 0
+label = "Batch poll"
+help = "A progress poll sends held submits only once the oldest has waited this many microseconds. 0 Auto: 2000; else the value plus one (1: always). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "clear_cpu_max_bytes"
+type = "slider"
+min = 0
+max = 4097
+step = 1
+default = 0
+label = "Clears on the CPU"
+help = "The largest buffer clear, in bytes, also applied on the CPU in stream order. 0 Auto: 256; else the value plus one (1: every clear left to the GPU). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "queue_hold_ms"
+type = "slider"
+min = 0
+max = 1001
+step = 1
+default = 0
+label = "Stopped queue hold"
+help = "How long, in ms, a queue stopped at a wait is held before it is made to go on. 0 Auto: 50; else the value plus one. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "malloc_trim_mb"
+type = "slider"
+min = 0
+max = 4097
+step = 1
+default = 0
+label = "Malloc trim"
+help = "The MB of free malloc arena memory that start a malloc_trim on a worker. 0 Auto: 192 (64 while Linux memory pressure is on); else the value plus one (1: never trims). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "keep_finalized_mb"
+type = "slider"
+min = 0
+max = 4097
+step = 1
+default = 0
+label = "Finalized textures kept"
+help = "The MB of small finalized GPU-drawn textures kept from eviction. 0 Auto: 128; else the value plus one (1: none kept). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "astc_bc_min_mb"
+type = "slider"
+min = 0
+max = 1025
+step = 1
+default = 0
+label = "ASTC to BC from"
+help = "The size as RGBA8, in MB, from which a coarse-block decoded ASTC texture is re-encoded as BC3. 0 Auto: 1; else the value plus one. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "staging_idle_seconds"
+type = "slider"
+min = 0
+max = 3601
+step = 1
+default = 0
+label = "Staging idle"
+help = "Seconds a staging arena may go unused before it counts as stale and is freed. 0 Auto: 30 (5 while Linux memory pressure is on); else the value plus one (1: kept). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "wait_hold_us"
+type = "slider"
+min = 0
+max = 10000
+step = 1
+default = 0
+label = "Wait hold"
+help = "How long, in microseconds, a game wait that needs stopped work gives another queue's submit before forcing it on. 0 Auto: 3000; else the value plus one. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "play_save_start_mb"
+type = "slider"
+min = 0
+max = 4097
+step = 1
+default = 0
+label = "Play file save start"
+help = "The growth, in MB, of the start's pipeline cache past which it is written again in play. 0 Auto: 64; else the value plus one (1: any growth). Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
+id = "load_workers"
+type = "slider"
+min = 0
+max = 17
+step = 1
+default = 0
+label = "Load workers"
+help = "Worker threads that load programs and pipelines during play (0 to 16; 0 none, a measurement). 0 Auto: 2; else the value plus one. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]

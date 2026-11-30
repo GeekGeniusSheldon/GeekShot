@@ -7,6 +7,7 @@
 #include "shadow_res.h"
 #include "options_path.h"
 #include "../game/game.h"   /* (hos_mod_language: the game languages the mods add) */
+#include "game_settings.h"   /* (the start's settings: the game language, the handheld profile) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -22,7 +23,7 @@ static int64_t boot_ns;
 HLE(_ZN2nn2oe10InitializeEv) { if (!boot_ns) boot_ns = hos_now_ns(); }
 HLE(_ZN2nn2oe17FinishStartupLogoEv) { hos_log("oe: startup logo finished"); }
 /* GetDesiredLanguage() -> settings::LanguageCode (char[8]) by value: the language the game shows. HOS_LANGUAGE; else the player's
-   choice, game_language= in the settings (the game's line, hos_options_line: system/interface's Game language, which the Insert
+   choice, game_language= in the settings (the game's setting as the run started, HOS_SETTING_START: system/interface's Game language, which the Insert
    menu and the launcher set for the profile, and longshot-builder seeds with the build's language when there is none, never
    over a choice: game/crates/longshot-game options_store.rs Codec::Language, build-driver folder.rs put_language); else a
    language.txt beside the exe that a build from before left and no build has moved into the settings yet (build-driver
@@ -36,14 +37,17 @@ static const struct { const char *code, *name; } languages[] = {
     {"ja", "Japanese"},              {"ko", "Korean"},                {"zh-Hans", "Chinese (Simplified)"}, {"zh-Hant", "Chinese (Traditional)"},
 };
 static int ini_text(const char *key, char *out, size_t size);
-/* The settings' game_language, in the game's spelling, when it names a language the game has (any case), or as written when
-   it is a game language a mod on adds or its code's first part is the game's (docs/modding/i18n.md#game-languages): whether it
-   does */
+/* The settings' Game language as the run started with it: one of the game's by its value (its place in languages plus one,
+   longshot-game options_store.rs language_value); any other (a game language a mod adds, its value past the game's, or a
+   code the game does not have, 0) by the game's line, as written when a mod on adds it or its code's first part is the
+   game's (docs/modding/i18n.md#game-languages): whether one is chosen */
 static int chosen_language(char *out, size_t size) {
+    const int v = HOS_SETTING_START(game_language, 0);
+    if (v >= 1 && v <= (int)(sizeof languages / sizeof *languages)) return snprintf(out, size, "%s", languages[v - 1].code), 1;
     char text[80], base[16];
     if (!ini_text("game_language", text, sizeof text)) return 0;
     text[strcspn(text, " \t\r\n")] = 0;
-    for (size_t i = 0; i < sizeof languages / sizeof *languages; i++)
+    for (size_t i = 0; i < sizeof languages / sizeof *languages; i++)   /* (no snapshot yet: the line's own code) */
         if (!_stricmp(text, languages[i].code)) return snprintf(out, size, "%s", languages[i].code), 1;
     if (text[0] && strlen(text) < size && hos_mod_language(text, base, sizeof base)) return snprintf(out, size, "%s", text), 1;
     if (text[0]) hos_log("oe: the settings' game_language \"%s\" is not a language the game has, nor one a mod on adds: passed over", text);
@@ -51,8 +55,17 @@ static int chosen_language(char *out, size_t size) {
 }
 /* The language chosen when a mod adds it (its id, "en-US-x-retold"; the game is told its base, lang): "" otherwise */
 static char language_id[40];
+static char lang[8];   /* (the language the game is told, once it is chosen: language_lock) */
+static SRWLOCK language_lock = SRWLOCK_INIT;
+static const char *choose_language(void);
+/* Chosen once, under a lock: the game's thread and the renderer's ask */
 static const char *desired_language(void) {
-    static char lang[8];
+    AcquireSRWLockExclusive(&language_lock);
+    const char *l = choose_language();
+    ReleaseSRWLockExclusive(&language_lock);
+    return l;
+}
+static const char *choose_language(void) {
     if (lang[0]) return lang;
     char want[40] = "";
     const char *from = "the default";
@@ -121,6 +134,14 @@ static const char *desired_language(void) {
 }
 /* (longshot) the game's language for the game side (game/crates/longshot-game, content.read's own language) */
 const char *hos_game_language(void) { return desired_language(); }
+/* (longshot) that, for the renderer (MkwVkHost.game_language), once the game chose it, NULL before: an earlier choice,
+   before the mods' game languages are known, would keep a mod's language from the game for the run */
+const char *hos_game_language_chosen(void) {
+    AcquireSRWLockShared(&language_lock);
+    const char *l = lang[0] ? lang : NULL;
+    ReleaseSRWLockShared(&language_lock);
+    return l;
+}
 /* (longshot) the language chosen, a mod's game language's id when it is one (the game is told hos_game_language) */
 const char *hos_game_language_id(void) {
     desired_language();
@@ -133,23 +154,17 @@ HLE(_ZN2nn2oe18GetDesiredLanguageEv) {
 }
 /* HOS_HANDHELD=1: handheld (the 1080p screen: 1080p output and the game's handheld resolutions) instead of docked
    (MKW docked composes 3840 x 2160) */
-int hos_ini_option(const char *key, int otherwise);
-#define ini_option hos_ini_option
-/* (longshot) An option's text in longshot_options.ini (the Insert menu's choices, gpu/vk/vk_menu.cpp; where it is:
-   host/options_path.c), the last line that sets it, its line end cut: whether there was one */
+/* (longshot) The Output resolution's line as the run has it (output_res=, the run's LONGSHOT_SET over the file's): whether
+   there is one. A line, not the snapshot's size: "0x0", the game's own chosen, is no new install's none */
 static int ini_text(const char *key, char *out, size_t size) {
     if (!size) return 0;
     return hos_options_line(key, out, size);   /* (the game's lines: host/options_path.h) */
-}
-int hos_ini_option(const char *key, int otherwise) {   /* (longshot: the Insert menu's choice, gpu/vk/vk_menu.cpp; nn_vi.c reads it too) */
-    char text[80];
-    return ini_text(key, text, sizeof text) ? atoi(text) : otherwise;
 }
 static int handheld(void) {
     static int v = -1;
     if (v < 0) {
         const char *e = getenv("HOS_HANDHELD");
-        v = e ? !env_value_off(e) : ini_option("handheld_profile", 0) != 0;
+        v = e ? !env_value_off(e) : HOS_SETTING_START(handheld_profile, 0) != 0;
     }
     return v;
 }

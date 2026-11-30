@@ -32,14 +32,15 @@ def main():
     a = p.parse_args()
     ui = (ROOT / "gpu/vk/vk_ui_theme.h").read_text(encoding="utf-8")
     menu = menu_sources()   # (vk_menu.cpp and its modules' rows, #1633)
-    header = (ROOT / "gpu/vk/vk_menu.h").read_text(encoding="utf-8")
 
-    check("int menu_size = 2;" in header, "Menu size is not Medium by default")
-    # (#2434 f: the row is the interface area mod's declaration; the renderer takes it as 1 to 3, menu_settings.cpp)
+    # (#2434 f: the row is the interface area mod's declaration; the renderer reads it from the game's snapshot where it
+    # draws, and ui::unit takes any other value as Medium)
     row = setting("menu_size")
     check(row is not None and row.get("options") == ["Small", "Medium", "Large"] and row.get("first") == 1
           and row.get("default") == 1, "the Menu size row is not Small to Large (saved 1 to 3), Medium by default")
-    check("take_setting(opts.menu_size, now.menu_size, 1, 3);" in menu, "the renderer does not take Menu size as 1 to 3")
+    check(menu.count("ui::unit((float)h, settings_now().menu_size, ") == 2 and "ui::unit(c.h, settings_now().menu_size, " in menu,
+          "the renderer does not draw at the game's Menu size")
+    check("if (size < 1 || size > 3) size = 2;" in ui, "a Menu size out of 1 to 3 is not Medium")
     check("auto_pad" not in menu and "auto_large" not in menu, "Menu size still follows the input")
     store = (ROOT / "game/crates/longshot-game/src/options_store.rs").read_text(encoding="utf-8")
     check('doc.value_text("menu_size").is_some_and(|t| atoi(t) == 0)' in store and 'set(values, "menu_size", 2);' in store,

@@ -802,8 +802,8 @@ VkDescriptorPool make_pool(uint32_t shift = 0) {
     // 24 or 48 pools at once, and the driver may keep host memory for all of that. A pool that runs out is followed by another of the same
     // size (cur->extra), so a smaller one is safe, and costs a pool made and destroyed per recording in a scene that needs more: the
     // streams' line counts those (pools_extra), which is what says how small is too small.
-    // RX_VK_DESC_POOL_DIV=<n> (1..32): a n-th of both)
-    static const uint32_t div0 = getenv("RX_VK_DESC_POOL_DIV") ? (uint32_t)std::clamp(atoi(getenv("RX_VK_DESC_POOL_DIV")), 1, 32) : 1;
+    // the descriptor_pool_div setting, <n> (1..32; 0 Auto, 1): a n-th of both)
+    static const uint32_t div0 = (uint32_t)std::clamp(settings_start().descriptor_pool_div, 1, 32);
     const uint32_t div = div0 << std::min(shift, 4u);
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 32768 / div}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16384 / div},
@@ -1014,7 +1014,7 @@ std::string pcache_dir;
 // then leaves the save to the next one; after kFetchPutOffs saves put off in a row it queues, for a bounded time. With the lock
 // on, the window's close waits a bounded time too: a build stuck in the driver costs the play file, not the close. With it off,
 // every wait is as before (a build on AMD's Windows driver can take 5-13 s: the close waits for it rather than lose the file).
-// RX_VK_PCACHE_FETCH_LOCK=0: off, =1: on any GPU
+// pcache_fetch_lock=Off: off, =On: on on any GPU
 std::shared_timed_mutex pcache_fetch_mu;
 bool pcache_fetch_lock_on() {
     static const bool on = dev.policy.pcache_fetch_lock;   // (device_policy.h: Intel's Windows driver, then the switch; once)
@@ -1022,7 +1022,7 @@ bool pcache_fetch_lock_on() {
 }
 /// compute pipelines built one at a time, on a thread of their own (jobs_push_serial): by default with Intel's
 /// Windows driver, whose compiler freezes the PC with several at once (device_policy.h compute_builds_serial; not Mesa's
-/// driver). RX_VK_COMPUTE_SERIAL=1 or 0 says so on any GPU
+/// driver). compute_builds_serial=On or Off says so on any GPU
 bool serial_builds_on() {
     static const bool on = dev.policy.compute_builds_serial;
     return on;
@@ -2641,13 +2641,10 @@ bool state_v2_resolve(const StateRec2& v, StateRec& r) {
 /// the hdr system mod's tone mapper that asks for the RGBA16F scene in play (game/mods/hdr: hdr 2, hdr_tone_mapper 1),
 /// unless HOS_SCENE_RGBA16F=0. The shader preparation then builds a list's pipelines for both formats
 bool scene_targets_rgba16f() {
-    // (the settings' lines, not the mod's ask in play: the Builder's preparation has no swapchain to say the display is HDR, nor
-    // a frame for the mod to ask in; on an SDR display the extra pipelines are only unused)
-    const auto line = [](const char* key) {
-        char t[32];
-        return options_line(key, t, sizeof t) ? atoi(t) : 0;
-    };
-    return env_on_or("HOS_SCENE_RGBA16F", 1) && line("hdr") == 2 && line("hdr_tone_mapper") == 1;
+    // (the settings as the run started, not the mod's ask in play: the Builder's preparation has no swapchain to say the
+    // display is HDR, nor a frame for the mod to ask in; on an SDR display the extra pipelines are only unused)
+    const LsSettings& s = settings_start();
+    return env_on_or("HOS_SCENE_RGBA16F", 1) && s.hdr == 2 && s.hdr_tone_mapper == 1;
 }
 /// The records of a state list of either version, each resolved for this device (none when it is not one). *version: the file's
 /// (0: not a list). Only its pipelines: the compute programs it names (StateRec2::kCompute) have nothing to resolve and are read by
@@ -3854,13 +3851,10 @@ uint32_t anisotropy_row() {
     const int v = opts.anisotropy;
     return v >= 0 && v < 5 ? times[v] : 16u;
 }
-// RX_VK_ANISO=<n> over the row for a run (0: the game's own). Part of every sampler's key below, so no cached sampler is one made
-// for another n; a change of the row moves the samplers' generation (samplers_changed), so sampler_for's tables and the
-// descriptors kept by reuse take the new ones
-uint32_t aniso_override() {
-    static const int env = getenv("RX_VK_ANISO") ? std::clamp(atoi(getenv("RX_VK_ANISO")), 0, 16) : -1;
-    return env >= 0 ? (uint32_t)env : anisotropy_row();
-}
+// The row's anisotropy (0: the game's own). Part of every sampler's key below, so no cached sampler is one made for another
+// n; a change of the row moves the samplers' generation (samplers_changed), so sampler_for's tables and the descriptors
+// kept by reuse take the new ones
+uint32_t aniso_override() { return anisotropy_row(); }
 // (longshot) The upscalers' texture LOD bias. The game draws its 3D at 3/4 of the output and gives its world's materials a LOD bias of
 // -0.5 for that (sampler_make's log line). An upscaler that draws from another share adds to the samplers the game biases below 0
 // (upscaler_rows.h upscale_lod_bias_for): DLSS, DLAA, FSR 3.1, FSR 4 and FSR 4's native AA use log2(render / output) - 1 in all
@@ -4278,7 +4272,7 @@ thread_local VkBuffer grid_patch_buf = VK_NULL_HANDLE;   // (the stream c0 went 
 
 int desc_reuse_level();   // (below: RX_VK_DESC_REUSE and the Descriptor reuse row)
 /// (longshot) Whether a uniform buffer is copied into the stream as submitted rather than bound where the game keeps it
-/// (RX_VK_UB_SNAPSHOT; the reason in uniform_range). On by default on Intel, its iGPUs and its discrete Arc cards alike
+/// (ub_snapshot; the reason in uniform_range). On by default on Intel, its iGPUs and its discrete Arc cards alike
 bool ub_snapshot_wanted() {
     return dev.policy.ub_snapshot;   // (device_policy.h: Intel, then the switch)
 }
@@ -4502,7 +4496,7 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
                 FINE_N(FC_UBO_OVERLAY, 1);
                 return {cur->stream, at, n};
             }
-        // (RX_VK_UB_SNAPSHOT=1: the contents as they are now, in the stream, not the pool the GPU reads later)
+        // (ub_snapshot=On: the contents as they are now, in the stream, not the pool the GPU reads later)
         // (on by default on Intel: when the GPU reads the game's memory itself as it runs the frame, the game has by then
         // written the next frame's uniforms over the ones submitted (the per-object matrices are in memory it reuses frame
         // after frame). The depth prepass drew the Kokiri ground with other objects' matrices, out of sight: the depth there
@@ -4510,9 +4504,9 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         // have VRAM mirrors, shows the same for another reason: bind_descriptors' delta push. There a push that carries some
         // of a draw's uniform buffer writes and leaves others out as unchanged draws with wrong data; the snapshot's copies are
         // new at every draw, so every one of them is pushed (with the snapshot off, RX_VK_PUSH_ALL=1 draws it right too:
-        // ub_snapshot_wanted). Other GPUs with no mirror (AMD APUs, GCN, RX_VK_MIRROR=0) keep the default off until it is
+        // ub_snapshot_wanted). Other GPUs with no mirror (AMD APUs, GCN, buffer_mirrors=Off) keep the default off until it is
         // measured there.
-        // RX_VK_UB_SNAPSHOT=0: off)
+        // ub_snapshot=Off: off)
         static const bool snapshot = ub_snapshot_wanted();
         // (but a range the GPU writes earlier in this submission, in any of its parts, or in an earlier submission the GPU
         // has not done yet, is bound in place, where the GPU reads it after that write: guest memory and the captures, which
@@ -4627,18 +4621,12 @@ bool slow_desc_timing() {
     return on;
 }
 
-// (longshot) one switch read two ways, like the Robust buffers row of vk_main.cpp: the environment variable says it for test
-// runs (any value, 0 off); else the row's line in longshot_options.ini in the user folder; else off.
-/// (the row's value in longshot_options.ini, read before the menu has loaded it; the environment's switch first. def: no
-/// file, no line, or a file older than options_version since (one whose line was only ever the old default, vk_menu.cpp
-/// load))
-bool menu_env_on(const char* env_name, const char* ini_key_name, bool def = false, int since = 0) {
+// (longshot) one switch read over a row: the environment variable says it for test runs (any value, 0 off); else the row's
+// value as the run started (the game's snapshot: an older file's old default moved already, longshot-game options_store.rs
+// migrate)
+bool menu_env_on(const char* env_name, int start_value) {
     if (const char* e = getenv(env_name)) return !env_value_off(e);   // (longshot_env.h: the switches' one rule)
-    char t[32];   // (the game's lines: vk_paths.h options_line)
-    const int v = options_line(ini_key_name, t, sizeof t) ? atoi(t) : -1;
-    const int version = options_line("options_version", t, sizeof t) ? atoi(t) : 0;
-    if (v < 0 || version < since) return def;
-    return v != 0;
+    return start_value != 0;
 }
 /// (longshot) How far a draw keeps the descriptors (and the banks) of the draw before it, one switch for the three it had:
 ///   2  the Descriptor reuse row's On (the default since options_version 4): kept through registrations of the texture slots
@@ -4664,7 +4652,7 @@ int desc_reuse_level() {
     if (start < 0) {
         const char* e = getenv("RX_VK_DESC_REUSE");
         env = e != nullptr;
-        start = e && !strcmp(e, "never") ? 0 : menu_env_on("RX_VK_DESC_REUSE", "descriptor_reuse", true, 4) ? 2 : 1;
+        start = e && !strcmp(e, "never") ? 0 : menu_env_on("RX_VK_DESC_REUSE", settings_start().descriptor_reuse) ? 2 : 1;
         if (start == 2)
             logf("vk: descriptor slotgen ready: draws keep their descriptors through the registrations of slots they do not "
                  "sample (menu: Descriptor reuse)");
@@ -4688,7 +4676,7 @@ bool sampler_cache_on() {
     static bool env = false;
     if (start < 0) {
         env = getenv("RX_VK_SAMPLER_CACHE") != nullptr;
-        start = menu_env_on("RX_VK_SAMPLER_CACHE", "sampler_cache");
+        start = menu_env_on("RX_VK_SAMPLER_CACHE", settings_start().sampler_cache);
         if (start) logf("vk: sampler cache ready: sampler ids answer their parameters without the registrations' lock (menu: Sampler cache)");
     }
     const int row = env ? -1 : sampler_cache_row.load(std::memory_order_relaxed);
@@ -4886,10 +4874,10 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 // anywhere in: bound to the pool's end, as far as a storage buffer reaches (at most 1 GB). The game's froxel fog
                 // finds its light probes this way, up to ~130 MB past the pointer: the probes past the binding read 0 and the
                 // fog took an overbright constant from them (the white haze, zones overexposed or too dark). Written ones keep
-                // 1 MB. RX_VK_BARE_READ_MB=<MB> caps it (1: the written ones' 1 MB)
+                // 1 MB. bare_read_mb=<MB> caps it (1: the written ones' 1 MB)
                 static const uint64_t bare_read = [] {
                     const uint64_t reach = std::min<uint64_t>(dev.props.limits.maxStorageBufferRange, 1ull << 30);
-                    const uint64_t cap = getenv("RX_VK_BARE_READ_MB") ? (uint64_t)atoll(getenv("RX_VK_BARE_READ_MB")) << 20 : reach;
+                    const uint64_t cap = settings_start().bare_read_mb > 0 ? (uint64_t)settings_start().bare_read_mb << 20 : reach;   // (0 Auto)
                     return std::max<uint64_t>(1ull << 20, std::min(cap, reach - std::min<uint64_t>(reach, 64ull << 10)));
                 }();
                 if (d.count > 1 && !size && addr && !(addr & 3) && host->gpu_guest(addr))
@@ -5451,7 +5439,7 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
         // (longshot) With the uniform copies shared within a recording (ub_snap_dedup_mode), a draw's uniform buffer writes are
         // often the ones pushed for the draw before. Intel Arc's driver draws wrong when a push carries some of a draw's uniform
         // buffer writes and leaves others out as unchanged: objects with other objects' matrices, as with the snapshot off
-        // (RX_VK_UB_SNAPSHOT=0). Pushing those left out along with them puts it right; adding them to a push with no uniform
+        // (ub_snapshot=Off). Pushing those left out along with them puts it right; adding them to a push with no uniform
         // buffer write, or to a draw that pushes nothing, does not. The banks and c1, left out unchanged beside a draw's own new
         // copies, draw right: what tells the two apart is not known. So every uniform buffer write is pushed, the textures and
         // storage buffers only when changed
@@ -13731,8 +13719,8 @@ void pipeline_cache_save(bool force) {
             // grows by there (a stage library the driver's own cache answered, copied into it) had it written whole at every
             // save all the same, 2.4 GB 25 times in a 10-minute first visit for 9 MB more. Past the threshold it is written,
             // so a folder prepared before the warm pass keeps its libraries through a crash. The window's close does not write it
-            // (pipeline_cache_close saves the generation only); a forced save does: Restart now, the prepare. RX_VK_PLAY_SAVE_START_MB=<n>: the growth it is written at in play (64; 0: any, as before))
-            static const size_t play_grown = (size_t)(getenv("RX_VK_PLAY_SAVE_START_MB") ? std::max<long long>(0, atoll(getenv("RX_VK_PLAY_SAVE_START_MB"))) : 64) << 20;
+            // (pipeline_cache_close saves the generation only); a forced save does: Restart now, the prepare. play_save_start_mb=<n + 1>: the growth it is written at in play (64; 1: any, as before))
+            static const size_t play_grown = (size_t)(settings_start().play_save_start_mb > 0 ? settings_start().play_save_start_mb - 1 : 64) << 20;   // (0 Auto, else n + 1)
             const auto put_off_now = [&] {
                 const int times = ++put_off;
                 if (times <= 4 || times % 16 == 0)

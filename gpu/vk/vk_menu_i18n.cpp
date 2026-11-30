@@ -20,6 +20,8 @@
 
 namespace mkwvk::i18n {
 
+const char* (*played_language)() = nullptr;
+
 namespace {
 struct Lang {
     const char* code;   // (the game's: a game language of this code, or of its first part, picks it with Auto)
@@ -94,9 +96,6 @@ std::string read_language_txt() {
     }
     return found;
 }
-/// The settings' game_language (the player's choice: the Game language row's, or the launcher's for the profile), as
-/// host/nn_applet.c reads it: the file's last game_language= line, when it names a language the game has; a game language a
-/// mod adds (its id, "en-US-x-retold") as its code's first part the game has, en-US; "" otherwise
 /// A code's language the game has, any case: itself, else its code with the last subtags taken off (a mod's game
 /// language, en-US-x-retold: en-US), else "". Only the text up to the first blank counts
 std::string played_code(std::string v) {
@@ -108,16 +107,27 @@ std::string played_code(std::string v) {
         v.erase(dash);
     }
 }
+/// The settings' Game language as the run started (the player's choice: the Game language row's, or the launcher's for the
+/// profile), when it is one of the game's; "" otherwise (none chosen, or a game language a mod adds: played_language)
 std::string settings_language() {
-    // (the game's line: it keeps the settings, settings.toml, and hands the renderer their lines, vk_paths.h options_line)
-    char line[256];
-    if (!options_line("game_language", line, sizeof line)) return "";
-    return played_code(line);
+    // (the game's setting as the run started: its place in the game's languages plus one, 0 none chosen; the same order as
+    // kGameLangs, longshot-game options_store.rs GAME_LANGUAGES)
+    const int v = settings_start().game_language;
+    // (past them, a game language a mod adds, the row keeps as it is: the language it is played in is the host's,
+    // played_language)
+    return v >= 1 && v <= kGameLangCount ? kGameLangs[v - 1].code : "";
 }
 /// The language the game runs in, read once (host/nn_applet.c's rule): HOS_LANGUAGE, else the settings' game_language, else
 /// a language.txt a build from before left (the next build moves one into the settings: build-driver folder.rs), any case, English
 /// (US) when none names one the game has. It changes only with a restart, so the menu's Auto stays on it
 const std::string& game_language_started() {
+    // (the host's once it chose it: a game language a mod adds is played in its base, which no snapshot value says)
+    static std::once_flag host_once;
+    static std::string host_lang;
+    if (const char* played = played_language ? played_language() : nullptr; played && *played) {
+        std::call_once(host_once, [played] { host_lang = played_code(played); });
+        if (!host_lang.empty()) return host_lang;
+    }
     static const std::string lang = [] {
         const char* env = getenv("HOS_LANGUAGE");
         std::string want = env ? played_code(env) : settings_language();
@@ -172,7 +182,7 @@ bool set_game_language(int index) {
 }
 
 int lang_now() {
-    if (opts.menu_lang > 0) return std::clamp(opts.menu_lang - 1, 0, kLangCount - 1);
+    if (const int menu_lang = settings_now().menu_language; menu_lang > 0) return std::clamp(menu_lang - 1, 0, kLangCount - 1);
     // (Auto: the language the game runs in (not the Game language row's next one), its code, else its first part (fr-CA: fr,
     // en-GB: en), else English)
     static const int started = [] {

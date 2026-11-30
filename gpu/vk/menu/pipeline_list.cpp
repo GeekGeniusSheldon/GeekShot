@@ -324,7 +324,7 @@ std::vector<std::string> share_values(long long pipelines, bool v2, long long co
     v[0] = menu_version();   // (builder/crates/build-compile gives the version to gpu/vk/vk_version.cpp alone)
     v[1] = share_os() + "; " + dev.props.deviceName + ", driver " + driver_text();
     const Out o = shown_output();
-    v[2] = ps::output_text(o.w, o.h, opts.handheld != 0, output_choice(opts.output_res) == 0, aspect_follows_host(opts.ultrawide));
+    v[2] = ps::output_text(o.w, o.h, settings_start().handheld_profile != 0, output_choice(opts.output_res) == 0, aspect_follows_host(opts.ultrawide));
     v[3] = std::string(share_upscaler()) + ", " + share_resolution(opts.resolution);   // (the report's English)
     v[4] = std::string(share_framegen(opts.framegen)) + " / " + share_hdr(opts.hdr);
     std::vector<std::string> mods;

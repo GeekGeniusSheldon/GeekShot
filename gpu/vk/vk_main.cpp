@@ -27,6 +27,7 @@
 #include "vk_draw.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
+#include "vk_menu_i18n.h"   // (i18n::played_language: the host's game language)
 #include "vk_new.h"
 #include "cxx_escape.h"
 #include "renderer_guard.h"
@@ -123,13 +124,6 @@ int display_refresh_mhz();   // (below, outside the unnamed namespace)
 std::vector<std::string> gpu_device_names;
 std::vector<gpu_choice::Card> gpu_device_cards;
 const MkwVkHost* host;
-bool options_line(const char* key, char* out, size_t cap) {
-    if (!cap) return false;
-    out[0] = 0;
-    if (!host || !host->game_options_has || !host->game_options_value || !host->game_options_has(key)) return false;
-    host->game_options_value(key, out, cap);
-    return true;
-}
 
 std::string options_path() {
     if (host && host->options_path) {
@@ -442,18 +436,8 @@ bool create_device() {
     }
     // (how task and mesh programs run, mesh_mode.h: RX_VK_MESH_SHADERS=native or compute, a launch switch; unset,
     // Automatic. RX_VK_FORCE_MESH_FALLBACK=1, a test, is Compute over it: mesh shaders not used where they are, so the no-mesh
-    // fallback the GTX 10xx and RX 5000 cards run can be tried on any GPU. A mesh_shaders= line in longshot_options.ini
-    // does not choose: it is only told of in the log)
-    static const mesh_rule::Choice mesh_choice = [] {
-        if (char t[32]; options_line("mesh_shaders", t, sizeof t)) {   // (vk_paths.h)
-            const std::string line = std::string("mesh_shaders=") + t;
-            int old = 0;
-            if (mesh_rule::old_ini_choice(line.c_str(), &old))
-                logf("vk: mesh_shaders=%d in the settings is no longer read (the Mesh shaders row left the menu): "
-                     "set RX_VK_MESH_SHADERS=native or compute in longshot_env.txt to choose", old);
-        }
-        return mesh_rule::choose(getenv("RX_VK_MESH_SHADERS"), getenv("RX_VK_FORCE_MESH_FALLBACK"));
-    }();
+    // fallback the GTX 10xx and RX 5000 cards run can be tried on any GPU)
+    static const mesh_rule::Choice mesh_choice = mesh_rule::choose(getenv("RX_VK_MESH_SHADERS"), getenv("RX_VK_FORCE_MESH_FALLBACK"));
     const int mesh_mode = mesh_choice.mode;
     // (longshot) RADV's native task/mesh path deadlocks the GPU: the gfx ring and RADV's gang compute ring
     // end up waiting on each other, and a mesh-only draw hangs with the compute queue empty (devcoredumps on an
@@ -567,16 +551,11 @@ bool create_device() {
     // family that cannot present to the window leaves it off.
     // Off by default: it loses the GPU on some NVIDIA cards (RTX 4090, RTX 5080) seconds after frame generation starts, a
     // fault never placed; the row Off (LONGSHOT_SET=system/developer:present_queue=false for a run) stops it.
-    // The Debug tab's Present queue row chooses: the game's value as the run has it (the run's --set or LONGSHOT_SET over the
-    // file's), read here at the start through the host: the menu's options are not loaded yet.
+    // The Debug tab's Present queue row chooses: the game's value as the run started (the run's --set or LONGSHOT_SET over the
+    // file's).
     uint32_t compute_family = UINT32_MAX;
     {
-        bool want = false;
-        if (host && host->game_setting_get) {
-            want = host->game_setting_get("present_queue") != 0;   // (game/game.h: the run's value)
-        } else if (char t[32]; options_line("present_queue", t, sizeof t)) {   // (vk_paths.h: no game, the file's)
-            want = atoi(t) != 0;
-        }
+        const bool want = settings_start().present_queue != 0;
         for (uint32_t i = 0; want && i < n && compute_family == UINT32_MAX; i++)
             if ((families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && !(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
                 compute_family = i;
@@ -699,14 +678,10 @@ bool create_device() {
     // (bounds-checked buffer access: an out-of-range access dropped instead of faulting the device. On by default: the GPU
     // culling pass 53caac5f can fault the device while a save loads, and the scene's lighting reads garbage for single frames
     // (black flashes); with it, neither, at the same GPU time.
-    // The 'Robust buffers' row of longshot_options.ini chooses (0 Auto: on, on every vendor; 1 Off; 2 On); RX_VK_ROBUST=0 or 1
-    // over it. Off is null descriptors only: some NVIDIA cards run slower with it on)
-    static const bool robust = []() -> bool {
-        if (const char* e = getenv("RX_VK_ROBUST")) return atoi(e) != 0;
-        int v = 0;   // (Auto)
-        if (char t[32]; options_line("robust_buffers", t, sizeof t)) v = atoi(t);   // (vk_paths.h)
-        return v != 1;   // (Auto and On: on)
-    }();
+    // The Robust buffers row chooses, as the run started (0 Auto: on, on every vendor; 1 Off; 2 On;
+    // LONGSHOT_SET=system/developer:robust_buffers=<value> for a run). Off is null descriptors only: some NVIDIA cards run
+    // slower with it on)
+    static const bool robust = settings_start().robust_buffers != 1;   // (Auto and On: on)
     const bool robust_ok = robust && robust2.robustBufferAccess2 && f.features.robustBufferAccess;
     robust2.robustBufferAccess2 = robust_ok ? VK_TRUE : VK_FALSE;
     robust2.robustImageAccess2 = VK_FALSE;
@@ -886,17 +861,16 @@ bool create_device() {
         // over it; RX_VK_FRAMEGEN=0 keeps it off for the run, and so does a run with no window, HOS_HEADLESS as the host
         // reads it: vk_framegen.cpp framegen_on, never offscreen)
         pf.framegen = policy_rule::framegen_at_start(opts.framegen, getenv("RX_VK_FRAMEGEN"), env_on("HOS_HEADLESS"));
-        // (the Debug tab's Game queue priority row, loaded by the same menu_init, RX_VK_QUEUE_PRIORITY over it: Low asks low
-        // for the replay's queue where device_policy.h's rules let it, Off, the default, nothing)
-        pf.game_queue_low = opts.game_queue_priority != 0;
+        // (the Debug tab's Game queue priority as the run started, RX_VK_QUEUE_PRIORITY over it: Low asks low for the
+        // replay's queue where device_policy.h's rules let it, Off, the default, nothing)
+        pf.game_queue_low = settings_start().game_queue_priority != 0;
         dev.policy = device_policy(pf);
-        // (and the switches over them, read once, by one rule: device_policy_env)
+        // (and the system/developer mod's hidden settings over them, as the run started, then the three switches still
+        // over them, each read once by one rule: device_policy_settings, device_policy_env)
+        device_policy_settings(dev.policy, pf, settings_start());
         device_policy_env(dev.policy, pf, [](const char* name) -> const char* { return getenv(name); });
         // (alpha-to-coverage in the pipeline, not dynamic state: AMD's Windows driver on GCN applies it when the state says off)
         if (dev.policy.a2c_in_pipeline) dev.eds3_a2c = false;
-        // (longshot) the translation's vendor and driver workarounds (device_policy.h fetch_bounds, nan_bits, gather_offset),
-        // each forced by its RX_VK_ switch
-        device_policy_fixes_env(dev.policy, [](const char* name) -> const char* { return getenv(name); });
         native_zstd_default.store(dev.policy.native_zstd_keep_core ? 2 : 1, std::memory_order_release);
         logf("vk: vendor fixes for %s (%s): out-of-bounds texel fetches 0 %d, NaN tests by bits %d, gather offset %d",
              dev.driver.driverName, dev.driver.driverInfo, (int)dev.policy.fetch_bounds, (int)dev.policy.nan_bits,
@@ -1298,8 +1272,8 @@ bool create_swapchain(uint32_t width, uint32_t height) {
                 " (is HDR on in the display settings?)", ""};
             static_assert(sizeof why / sizeof *why == hdr_sdr_count, "create_swapchain: a line for each HdrSdrWhy");
             if (dev.hdr)
-                logf("vk: HDR: an HDR10 surface (format %d), paper white %d nits, peak %d nits", (int)fmt.format, opts.hdr_white,
-                     opts.hdr_peak);
+                logf("vk: HDR: an HDR10 surface (format %d), paper white %d nits, peak %d nits", (int)fmt.format,
+                     settings_now().hdr_paper_white, settings_now().hdr_peak_brightness);
             else if (headset_on)
                 logf("vk: HDR: the headset is on: SDR");
             else
@@ -1317,7 +1291,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     if (invalidate_lost_surface(result)) return false;
     if (result != VK_SUCCESS || modes.empty())
         logf("vk: querying present modes failed (VkResult %d, count %u); trying mandatory FIFO mode", (int)result, n);
-    // (longshot) the Insert menu's V-Sync (menu_vsync: RX_VK_FIFO=1 On, RX_VK_IMMEDIATE=1 Off for a run): On is FIFO, as on a
+    // (longshot) the Insert menu's V-Sync (menu_vsync): On is FIFO, as on a
     // card or driver with vsync forced; Auto and Off as below. FIFO is the one mode every driver has
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     const int vsync = menu_vsync();
@@ -2358,6 +2332,7 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     }
     host_storage = *h;
     host = &host_storage;
+    i18n::played_language = host->game_language;   // (the language the game plays in, as the host chose it)
     std::set_new_handler(new_refused);   // (a refused C++ allocation waits, then says out of memory)
     // (a C++ exception out of the renderer: said with its type and what(), then out of memory or the FATAL line: cxx_escape.h)
     cxx_escape::g_hooks.log = [](const char* line) { logf("%s", line); };

@@ -112,7 +112,7 @@ def check_sources():
     assert row["place"]["after"] == model["place"]["after"] == res["place"]["after"] and \
         model["place"]["order"] < row["place"]["order"] < res["place"]["order"], "the row under DLSS model, with the upscaler rows"
     assert row.get("shownIf") == "dlss" and row.get("needs") == "dlaa", "the row's shown condition"
-    assert "take_setting(opts.dlss_pre_bloom, now.dlss_pre_bloom, 0, 1, lock_dlss_pre_bloom);" in module and \
+    assert "take_setting(opts.dlss_pre_bloom, now.dlss_pre_bloom, lock_dlss_pre_bloom);" in module and \
         "ur::pre_bloom_fixed(upscaler())" in module and "RX_VK_DLSS_PRE_BLOOM" not in module, "the row's lock"
     assert "mode == ur::DLAA" in wanted, "pre_bloom_wanted: DLAA only"
 

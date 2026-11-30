@@ -171,7 +171,7 @@ unsafe extern "C" {
 
     // ---- the host's features on the game's sites ----
 
-    /// host/mouse_native.c: 1 while the native mouse camera is on (the menu's Mouse camera, or `HOS_MOUSE_NATIVE`).
+    /// host/mouse_native.c: 1 while the native mouse camera is on (the menu's Mouse camera).
     pub fn hos_mouse_cam_on() -> c_int;
     /// host/mouse_native.c: 1 while the mouse's horizontal (`axis` 0) or vertical (1) motion is inverted.
     pub fn hos_mouse_cam_invert(axis: c_int) -> c_int;
@@ -280,9 +280,9 @@ unsafe extern "C" {
     pub fn hos_game_language_id() -> *const c_char;
     /// host/nn_video.c: every movie's totals this session, for the performance summary (five numbers).
     pub fn hos_movie_stats(out: *mut i64);
-    /// host/hos_main.c: the picture's shape the host started the game at (its camera aspect), 0 when none; set before
-    /// `game_init` and not changed after it.
-    pub static hos_aspect_ratio: f32;
+    /// host/hos_main.c: the main screen's shape, width over height, 0 when none; set before the game's settings are
+    /// first read and not changed after it.
+    pub static hos_screen_ratio: f32;
     /// host/hos_main.c: the widescreen picture's size, `h << 32 | w`, set at the start; 0 for none (16:9) (a C
     /// `volatile uint64_t`).
     pub static hos_wide_out: core::sync::atomic::AtomicU64;
@@ -323,8 +323,6 @@ unsafe extern "C" {
 
     /// The game side's change of an option the menu shows (`rx_option_set`: the Debug tab's inventory counts and age).
     pub fn rx_option_set(id: c_int, value: c_int);
-    /// `longshot_options.ini` written again by the Insert menu's writer, the game side's lines with it.
-    pub fn hos_options_save();
 
     // ---- the game's settings as a typed snapshot (host/rx_backend.c, version 71: settings_link.rs) ----
 

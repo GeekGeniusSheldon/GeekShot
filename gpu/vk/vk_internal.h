@@ -39,7 +39,7 @@ enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
 void logf_at(LogLevel level, const char* fmt, ...);
 void new_refused();                       // (vk_main.cpp: the renderer's new_handler)
 void new_refuse_test(int64_t presents);   // (vk_main.cpp: HOS_TEST_ALLOC_REFUSE's allocation, at the replay's present)
-void queue_flush_locked();   // (vk_replay.cpp, RX_VK_BATCH: held submits out; dev.present_mu held)
+void queue_flush_locked();   // (vk_replay.cpp, batch_submits: held submits out; dev.present_mu held)
 void queue_flush();          // (the same, taking dev.present_mu)
 bool replay_flush_upload(VkCommandBuffer& cur);   // (vk_replay.cpp: submits the recording's upload command buffer chunk and advances cur)
 // (longshot) held submits out, then vkDeviceWaitIdle with the present queue's lock taken too (dev.present_mu held): the device's
@@ -471,14 +471,14 @@ bool memory_rb_refresh(VkCommandBuffer up);
 void memory_rb_recording_begun();   // (longshot) at a recording's start, on its thread: the submission it joins (memory_rb_refresh)
 /// (longshot) a range a program may write in the mirror that is not bound as written (not copied back): memory_rb_refresh
 void memory_note_gpu_write(uint64_t gpu, uint64_t size);
-/// (longshot, RX_VK_UB_SNAPSHOT's guard, vk_memory.cpp) the GPU writes this thread's recordings have noted that guest memory
+/// (longshot, ub_snapshot's guard, vk_memory.cpp) the GPU writes this thread's recordings have noted that guest memory
 /// may not have yet: the submission being recorded's, in all its parts, and earlier submissions' until the GPU has done them.
 /// Begun at a submission's start (not at a part's); asked by uniform_range for a uniform range (0 none, 1 in the submission
 /// being recorded, 2 in an earlier one the GPU has not done)
 void memory_gpu_writes_begin();
 int memory_gpu_written(uint64_t guest, uint64_t size);
 bool memory_gpu_writes_any();
-/// (vk_draw.cpp) whether uniform buffers are copied into the stream as submitted (RX_VK_UB_SNAPSHOT; every Intel GPU)
+/// (vk_draw.cpp) whether uniform buffers are copied into the stream as submitted (ub_snapshot; every Intel GPU)
 bool uniform_snapshot_on();
 /// (vk_replay.cpp) The GPU's progress on the recordings' timeline, and a wait for it to reach v
 uint64_t vk_timeline_completed();

@@ -90,33 +90,29 @@ def main():
     row = setting("intel_quick_compute_builds")
     need(row is not None and row.get("type") == "toggle" and row.get("default") is True and row.get("needs") == "intel"
          and row["place"]["tab"] == "debug", "no Intel quick compute builds row, on by default, for Intel graphics only")
-    intel = (ROOT / "gpu/vk/menu/intel.cpp").read_text(encoding="utf-8")
-    need("take_setting(opts.intel_quick, now.intel_quick_compute_builds, 0, 1);" in intel, "the renderer does not take the row")
-    need("bool intel_quick_compute() { return opts.intel_quick != 0 && intel_compiler_row(); }" in menu,
-         "the quick builds do not follow the row, or run where it is hidden (Mesa's ANV ignores DISABLE_OPTIMIZATION)")
-    header = (ROOT / "gpu/vk/vk_menu.h").read_text(encoding="utf-8")
-    need("int intel_quick = 1;" in header, "quick compute builds are not on by default")
+    need("bool intel_quick_compute() { return settings_now().intel_quick_compute_builds != 0 && intel_compiler_row(); }" in menu,
+         "the quick builds do not follow the game's row, or run where it is hidden (Mesa's ANV ignores DISABLE_OPTIMIZATION)")
 
-    # (the weak laptop button: system/graphics' declaration, integrated graphics only (needs "laptop": LS_CAP_LAPTOP), its
-    # press laptop.cpp's MENU_PRESS; the lightest rows handed to the game as the player's, saved)
-    laptop = (ROOT / "gpu/vk/menu/laptop.cpp").read_text(encoding="utf-8")
+    # (the weak laptop button: a declaration of the game's, integrated graphics only (needs "laptop": LS_CAP_LAPTOP); its
+    # press is the game's (settings_host: the SettingsAtStart weak_laptop), its rows a preset of engine_rules' own)
     button = setting("weak_laptop")
-    need(button is not None and button.get("type") == "button" and button.get("needs") == "laptop" and
-         'MENU_PRESS(weak_laptop, "weak_laptop", false) { weak_laptop_apply(); }' in laptop, "no Set up for a weak laptop button")
+    need(button is not None and button.get("type") == "button" and button.get("needs") == "laptop",
+         "no Set up for a weak laptop button")
     need("if (dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) bits |= LS_CAP_LAPTOP;" in menu,
          "the weak laptop button shows on a dedicated card")
-    apply = block(menu, "void weak_laptop_apply() {")
-    for want, why in (("opts.pace = 1, opts.realtime = 1, opts.handheld = 1, opts.budget = 1;", "Minimum's rows and mip trimming"),
-                      ("opts.resolution = ur::snap_render(upscaler(), 6);", "Render resolution 33%"),
-                      ("opts.upscale = 0, opts.sharpness = 0;", "the plain window scale"),
-                      ("opts.framegen = 0;", "frame generation off"),
-                      ("opts.intel_compiles = 2, opts.intel_quick = 1;", "Intel's shaders one at a time, quick compute builds"),
-                      ("opts.preset = 0;", "the Quality preset left on Custom"),
-                      ("for (const auto& [k, v] : lines) hand_line(k, v);", "the game's settings"),
-                      ("save();", "saved")):
-        need(want in apply, "the weak laptop button does not set " + why)
-    auto = (ROOT / "gpu/vk/auto_settings.h").read_text(encoding="utf-8")
-    need("RES_ULTRA_PERFORMANCE = 6" in auto, "the button's 33% is not auto_settings.h's RES_ULTRA_PERFORMANCE")
+    rules = (ROOT / "game/crates/longshot-game/src/engine_rules.rs").read_text(encoding="utf-8")
+    lines = block(rules, "pub fn weak_laptop_lines() ")
+    for want, why in (('("frame_pacing", 1)', "Minimum's frame pacing"), ('("handheld_profile", 1)', "the handheld profile"),
+                      ('("memory_budget", 1)', "Minimum's mip trimming"),
+                      ('("resolution", snap_render(up::GAME, 6))', "Render resolution near 33%"),
+                      ('("upscaling", 0)', "the plain window scale"), ('("frame_generation", 0)', "frame generation off"),
+                      ('("intel_shader_compiles", 2)', "Intel's shaders one at a time"),
+                      ('("intel_quick_compute_builds", 1)', "quick compute builds"),
+                      ('("quality_preset", 0)', "the Quality preset left on Custom")):
+        need(want in lines, "the weak laptop button does not set " + why)
+    host = (ROOT / "game/crates/api/src/services/settings_host.rs").read_text(encoding="utf-8")
+    need('key == "weak_laptop" && self.hosts().at_start.is_some_and(|a| a.weak_laptop())' in host,
+         "the weak laptop press is not the game's")
     print("PASS: Intel's serial compute builds draw without the optimizer first, and the weak laptop button sets the lightest rows")
 
 

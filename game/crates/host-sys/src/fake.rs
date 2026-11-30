@@ -77,7 +77,6 @@ struct Host {
     switches: HashMap<String, String>,
     renderer_options: HashMap<i32, i32>,
     render: Render,
-    options_changed: u32,
     taps: Vec<String>,
     pad: PadHost,
     keys: HashMap<String, bool>,
@@ -675,16 +674,6 @@ pub fn set_renderer_option(id: i32, value: i32) {
 
 pub(crate) fn renderer_option(id: i32) -> Option<i32> {
     with(|h| h.renderer_options.get(&id).copied())
-}
-
-pub(crate) fn options_changed() {
-    with(|h| h.options_changed += 1);
-}
-
-/// How many times the options file was asked to be written again.
-#[must_use]
-pub fn options_changed_count() -> u32 {
-    with(|h| h.options_changed)
 }
 
 pub(crate) fn tap(presses: &str) {

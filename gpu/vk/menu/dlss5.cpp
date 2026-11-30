@@ -6,7 +6,7 @@
 // DLSS). It runs behind a temporal Upscaler (DLSS, DLAA or FSR). On an RTX 50 with both files the DLSS 5 model setting
 // chooses which one runs, after a restart (LS_CAP_DLSS5_MODEL). The defaults are the Default preset's (menu/dlss5.h);
 // the preset row and the player's Custom set are the game's (game/crates/api/src/settings/dlss5.rs).
-// The renderer takes the game's settings here (MENU_SETTINGS) and hands them to vk_dlss.cpp (dlss5_publish).
+// The renderer hands the game's settings to vk_dlss.cpp here (dlss5_publish) at each snapshot (MENU_SETTINGS).
 #include "menu_module.h"
 
 #include "menu/dlss5.h"
@@ -20,53 +20,37 @@
 
 namespace mkwvk {
 
-namespace {
-int model_at_start = 0;   // (the DLSS 5 model setting as the run started)
-}
-
 void dlss5_publish() {
     // (RX_VK_DLSS_NR_DEBUG: a view of the model's inputs or output for this run, never saved)
     static const int debug = [] {
         const char* e = getenv("RX_VK_DLSS_NR_DEBUG");
         return e && *e ? std::clamp(atoi(e), 0, 5) : 0;
     }();
+    const LsSettings& s = settings_now();
     DlssNrControls c;
-    c.requested = opts.dlss5 != 0;
-    c.model.intensity = opts.dlss5_intensity, c.model.structure = opts.dlss5_local_structure;
-    c.model.tone = opts.dlss5_local_tone, c.model.skin = opts.dlss5_skin;
-    c.model.style = opts.dlss5_style, c.model.mask = opts.dlss5_auto_mask;
+    c.requested = s.dlss5 != 0;
+    c.model.intensity = s.dlss5_intensity, c.model.structure = s.dlss5_local_structure;
+    c.model.tone = s.dlss5_local_tone, c.model.skin = s.dlss5_skin;   // (below 0: Follows local structure)
+    c.model.style = s.dlss5_style, c.model.mask = s.dlss5_auto_mask;
     c.model.preset = 2;   // (the model's fastest, as the Bloodborne port always asks for it)
     c.model.ui = 1;
-    c.model.strengths = opts.dlss5_strengths == 2;   // (Applied; As in OptiScaler is the model's own, as Model defaults)
-    c.detail = opts.dlss5_detail, c.color = opts.dlss5_colour, c.highlight = opts.dlss5_highlight;
+    c.model.strengths = s.dlss5_strengths == 2;   // (Applied; As in OptiScaler is the model's own, as Model defaults)
+    c.detail = s.dlss5_detail, c.color = s.dlss5_colour, c.highlight = s.dlss5_highlight;
     c.debug = debug;
-    c.scale = opts.dlss5_resolution;
-    // (the DLSS 5 model as the run started: the setting applies after a restart, menu_settings_dlss5)
-    c.model_file = model_at_start;
+    c.scale = s.dlss5_resolution;
+    // (the DLSS 5 model as the run started: the setting applies after a restart)
+    c.model_file = settings_start().dlss5_model;
     dlss_nr_publish(c);
 }
 
-// (the game's snapshot: each DLSS 5 setting taken, kept in its range, and the controls handed to the renderer; the model
-// file only as the run started)
+// (the game's snapshot: DLSS 5's controls handed to the renderer, NGX asked again when it is turned on)
 MENU_SETTINGS(dlss5, "dlss5", "dlss5_resolution", "dlss5_detail", "dlss5_colour", "dlss5_style", "dlss5_strengths",
               "dlss5_intensity", "dlss5_local_structure", "dlss5_local_tone", "dlss5_skin", "dlss5_auto_mask",
               "dlss5_highlight", "dlss5_model") {
-    const int was_on = opts.dlss5;
-    take_setting(opts.dlss5, now.dlss5, 0, 1);
-    take_setting(opts.dlss5_resolution, now.dlss5_resolution, 25, 100);
-    take_setting(opts.dlss5_detail, now.dlss5_detail, 0, 200);
-    take_setting(opts.dlss5_colour, now.dlss5_colour, 0, 200);
-    take_setting(opts.dlss5_style, now.dlss5_style, 0, 2);
-    take_setting(opts.dlss5_strengths, now.dlss5_strengths, 0, 2);
-    take_setting(opts.dlss5_intensity, now.dlss5_intensity, 0, 200);
-    take_setting(opts.dlss5_local_structure, now.dlss5_local_structure, 0, 200);
-    take_setting(opts.dlss5_local_tone, now.dlss5_local_tone, 0, 200);
-    take_setting(opts.dlss5_skin, now.dlss5_skin, -100, 200);   // (below 0: Follows local structure)
-    take_setting(opts.dlss5_auto_mask, now.dlss5_auto_mask, 0, 1);
-    take_setting(opts.dlss5_highlight, now.dlss5_highlight, 10, 80);
-    take_setting(opts.dlss5_model, now.dlss5_model, 0, 2);
-    model_at_start = std::clamp(at_start.dlss5_model, 0, 2);
-    if (opts.dlss5 && !was_on) dlss_nr_retry();   // (On: NGX is asked again, a failure before forgotten)
+    static int on = 0;   // (DLSS 5 on at the snapshot before)
+    if (take_setting(on, now.dlss5)) {
+        if (on) dlss_nr_retry();   // (On: NGX is asked again, a failure before forgotten)
+    }
     dlss5_publish();
 }
 

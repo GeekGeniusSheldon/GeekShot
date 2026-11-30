@@ -76,7 +76,8 @@ struct VkGraphicsPipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
 struct VkComputePipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
 void logf(const char*, ...) {}
 struct { struct { uint32_t vendorID = 0x8086, deviceID = 0, driverVersion = 0; } props; } dev;
-struct { int intel_compiles = 0; } opts;
+struct LsSettings { int intel_shader_compiles = 0; } start_settings;   // (the start's snapshot: the row as the run started)
+const LsSettings& settings_start() { return start_settings; }
 VkResult intel_gate_busy() { return VK_PIPELINE_COMPILE_REQUIRED; }
 struct ComputeTurn {
     explicit ComputeTurn(const VkComputePipelineCreateInfo&) {}
@@ -107,7 +108,7 @@ VkResult create_cached(VkResult (*create)(VkPipelineCache, const CI*, VkPipeline
 MAIN = r"""
 int main(int argc, char** argv) {
     if (argc != 6) return 2;
-    opts.intel_compiles = atoi(argv[1]);
+    start_settings.intel_shader_compiles = atoi(argv[1]);
     dev.props.deviceID = (uint32_t)strtoul(argv[2], nullptr, 0);
     dev.props.driverVersion = (uint32_t)strtoul(argv[3], nullptr, 0);
     const bool lane = atoi(argv[4]) != 0, graphics = argv[5][0] == 'g';

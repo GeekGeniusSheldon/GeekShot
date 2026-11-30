@@ -2,7 +2,7 @@
 draw (no game/GPU required): maybe_split asks for the end (part_end_wanted) and replay() makes it (split_part) before a
 NOP_DRAW, NOP_DRAW_IDX or NOP_DRAW_INDIRECT that will be recorded, so no cut leaves a part beginning with a mesh draw or a dispatch. On an
 Intel Arc B580 a command buffer that began with mesh draws drew the plain draws after them as exploded triangles (white
-shards while moving). RX_VK_SPLIT_BEFORE_DRAW=0 ends a part where maybe_split says, at once.
+shards while moving). The split_before_draw setting at Off ends a part where maybe_split says, at once.
 
 python -I -B tests/test_split_before_draw.py
 """
@@ -38,19 +38,17 @@ def order(where, text, needles):
 
 def main():
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    row = next((l for l in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8").splitlines()
-                if l.startswith("SW(RX_VK_SPLIT_BEFORE_DRAW,")), "")
 
-    # the switch: on by default on Intel, RX_VK_SPLIT_BEFORE_DRAW either way elsewhere
+    # the rule: on by default on Intel, the split_before_draw setting either way elsewhere
     on = block(replay, "bool part_ends_before_draw() {")
-    # (device_policy.h's split_before_draw: the rule, then the switch by device_policy_env's one rule, off words off and any
-    # other value on, as it was but for an empty value, now the PC's default; tests/test_device_policy.py runs both)
+    # (device_policy.h's split_before_draw: the rule, then the developer mod's hidden setting by device_policy_settings: 0
+    # Auto, 1 Off, 2 On; tests/test_device_policy.py runs both)
     need("part_ends_before_draw", on, ["return dev.policy.split_before_draw;"])
     policy = (ROOT / "gpu/vk/device_policy.h").read_text(encoding="utf-8")
-    need("device_policy.h", policy, ['flag(Sw::split_before_draw, "RX_VK_SPLIT_BEFORE_DRAW", p.split_before_draw);',
+    need("device_policy.h", policy, ['choice(Sw::split_before_draw, "split_before_draw", s.split_before_draw, p.split_before_draw);',
                                      "p.split_before_draw = f.intel();"])
 
-    # maybe_split only asks; the old behaviour (the end at once) is what the switch's off does
+    # maybe_split only asks; the old behaviour (the end at once) is what the setting's Off does
     ask = block(replay, "void maybe_split(VkCommandBuffer& cmd) {")
     order("maybe_split", ask, ["++part_work < need", "if (part_ends_before_draw())", "part_end_wanted = true;", "return;",
                                "split_part(cmd);"])
@@ -77,9 +75,11 @@ def main():
     if replay.count("rec_parts = 0, part_work = 0, part_end_wanted = false;") != 2:
         raise SystemExit("a submission's start no longer takes back the part's end asked for in the one before")
 
-    need("gpu/vk/switches.def: RX_VK_SPLIT_BEFORE_DRAW's row", row,
-         ["1 ends a submission's part only right before a plain draw", "0 after its 120th draw or dispatch"])
-    print("ok: a part ends right before a plain draw (RX_VK_SPLIT_BEFORE_DRAW), never before a mesh draw or a dispatch")
+    developer = (ROOT / "game/mods/developer/mod.toml").read_text(encoding="utf-8")
+    decl = developer.split('id = "split_before_draw"', 1)[-1].split("[[settings]]", 1)[0]
+    need("game/mods/developer/mod.toml: split_before_draw", decl,
+         ["ends only right before a plain draw (On), or after its 120th draw or dispatch (Off)", "hidden = true"])
+    print("ok: a part ends right before a plain draw (split_before_draw), never before a mesh draw or a dispatch")
 
 
 if __name__ == "__main__":

@@ -13,10 +13,10 @@
 
 namespace mkwvk {
 
-// (#2434: these rows' values from the game's snapshot, a restart row's from the start's; they have no effect of their own, the renderer reads them where it uses them)
-MENU_SETTINGS(gpu_rows, "gpu_device", "astc_as_rgba8") {
-    take_setting(opts.gpu_device, at_start.gpu_device, 0, 8);
-    take_setting(opts.astc_rgba8, at_start.astc_as_rgba8, 0, 1);
+// (#2434: the GPU device as the run started, a restart's: menu_set_gpu_count finds the card it names. Robust buffers and
+// ASTC as RGBA8 are read from the start's snapshot where they are used)
+MENU_SETTINGS(gpu_rows, "gpu_device") {
+    take_setting(opts.gpu_device, at_start.gpu_device);
 }
 
 } // namespace mkwvk

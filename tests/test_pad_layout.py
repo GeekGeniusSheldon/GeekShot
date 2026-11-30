@@ -88,6 +88,8 @@ extern "C" int hos_binding(int set, int button, int slot);
 extern "C" void hos_bind(int set, int button, int slot, int code);
 struct Host { int (*binding)(int, int, int); void (*bind)(int, int, int, int); } host_value{hos_binding, hos_bind}, *host = &host_value;
 bool can_bind() { return true; }
+int binds_moves;   // (read by none: the layout's own checks are the host table's)
+static void binds_moved() { binds_moves++; }   // (menu_module.h: the game reads the moved bindings' lines back)
 struct { int pad_layout = 0; int prompts = 0; } opts;
 /* OWN */
 /* APPLY */
@@ -176,7 +178,7 @@ class PadLayoutTests(unittest.TestCase):
         module = (ROOT / "gpu" / "vk" / "menu" / "bindings.cpp").read_text(encoding="utf-8")
         chosen = block(module, module.index("void pad_layout_chosen(int v)"))
         self.assertLess(chosen.index("apply_pad_layout(v);"), chosen.index("opts.pad_layout = detect_pad_layout();"))
-        self.assertIn("if (take_setting(opts.pad_layout, now.layout_preset, 0, 4)) pad_layout_chosen(opts.pad_layout);", module,
+        self.assertIn("if (take_setting(opts.pad_layout, now.layout_preset)) pad_layout_chosen(opts.pad_layout);", module,
                       "the Layout preset row no longer takes its value from detect_pad_layout after the preset")
 
     def test_presets(self):

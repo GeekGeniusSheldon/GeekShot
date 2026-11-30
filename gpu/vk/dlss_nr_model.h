@@ -18,7 +18,7 @@ namespace mkwvk::dlss_nr {
 
 enum class Model { none, nvidia, fp16 };
 
-/// The DLSS 5 model row's choices (opts.dlss5_model). Auto is NVIDIA's file on an RTX 50, as the Bloodborne port's Auto
+/// The DLSS 5 model setting's choices (the settings' dlss5_model, as the run started). Auto is NVIDIA's file on an RTX 50, as the Bloodborne port's Auto
 enum ModelChoice { kModelAuto = 0, kModelNvidia = 1, kModelFp16 = 2 };
 
 /// The DLSS 5 files found: NVIDIA's (<ngx folder>/nvngx_dlssnr.dll) and the known FP16 one (<ngx folder>/fp16/nvngx_dlssnr.dll)

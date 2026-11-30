@@ -235,7 +235,7 @@ fsr4_models::KnownModule probe_models(const std::string& dir) {
 /// folded into immediate constants and its local scratch arrays forwarded away (spirv_unroll.h), built one at a time on a
 /// thread of their own into their own pipeline cache and bound in place of the library's once made (~0.15-0.35 s standalone /
 /// 0.33-0.69 s in-game and <60 MB each cold, milliseconds from the pipeline cache after). On an RX 6700 XT at 720p -> 1440p:
-/// 9.01 -> 3.52 ms SDR / 8.11 -> 3.33 ms HDR standalone, and 4.54 -> 3.70 ms in-game (Hyrule Field). RX_VK_FSR4_TUNE=0: as
+/// 9.01 -> 3.52 ms SDR / 8.11 -> 3.33 ms HDR standalone, and 4.54 -> 3.70 ms in-game (Hyrule Field). fsr4_tune=Off: as
 /// AMD made them. On AMD's GPUs only.
 /// The tail is kept per buffer: a pipeline reads it only in the buffer it was rewritten against, while that buffer lives and
 /// every binding of it seen takes the tail in (offset 0, the whole buffer). Otherwise (the buffer destroyed, a binding that
@@ -376,7 +376,7 @@ bool on() {
     static const bool v = dev.policy.fsr4_tune;   // (device_policy.h: AMD's GPUs, unless the switch says off)
     return v;
 }
-/// The context being made is not tuned (non-AMD GPU or RX_VK_FSR4_TUNE=0): create_buffer, create_shader_module and
+/// The context being made is not tuned (non-AMD GPU or fsr4_tune=Off): create_buffer, create_shader_module and
 /// create_compute_pipelines pass through. cmd_dispatch is not gated: an older Auto context's tail is still served
 void suppress(bool on) { suppressed.store(on, std::memory_order_relaxed); }
 void set_lite(bool on) { lite_context.store(on, std::memory_order_relaxed); }

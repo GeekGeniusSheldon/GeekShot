@@ -11,6 +11,7 @@ import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block, between   # noqa: E402
+from area_settings import SETTINGS_CXX   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -35,7 +36,7 @@ def main():
     assert slots_max, "gpu/vk/vk_internal.h: constexpr int kPresentSlotsMax"
     ring = (f"constexpr int kPresentSlotsMax = {slots_max.group(1)};\n" +
             block(replay, "int present_slots_for(", where="gpu/vk/vk_replay.cpp"))
-    fixture = (ROOT / "tests/ui_texture_upload_test.cpp").read_text(encoding="utf-8")
+    fixture = SETTINGS_CXX + (ROOT / "tests/ui_texture_upload_test.cpp").read_text(encoding="utf-8")
     fixture = fixture.replace("/* RING */", ring).replace("/* TEXTURE */", texture).replace("/* STATE */", state)
     fixture = fixture.replace("/* UPLOADER */", actual)
     cases = ["rgba-create", "alpha-create", "rgba-dirty", "alpha-dirty", "failure-buffer", "failure-image", "failure-view",

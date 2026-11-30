@@ -10,11 +10,10 @@
    walk (game_walk_read: the movement keys tilt the stick less). Only while the game's window is in front (the key state is
    global).
    Mouse (after a click in the window, display.c; Esc releases): its motion is the right stick (mouse panning,
-   mouse_stick), or with the Insert menu's "Mouse camera" set to Native (HOS_MOUSE_NATIVE=1 or 0 overrides it) turns
+   mouse_stick), or with the Insert menu's "Mouse camera" set to Native turns
    the camera itself (mouse_native.c); left button Y (attack), right button ZL (shield, lock on). - and = change its sensitivity (x0.8 /
    x1.25, shown in the title bar, kept by the Insert menu's Mouse sensitivity row); HOS_MOUSE_SENS=<x> sets it,
-   HOS_MOUSE_INVERT_Y=1 (or the menu's Invert mouse vertical) flips up/down, HOS_MOUSE_INVERT_X=1 (or its Invert mouse
-   horizontal) left/right.
+   the menu's Invert mouse vertical flips up/down, its Invert mouse horizontal left/right.
 
    Controllers count only while the game's window is in front, like the keyboard, unless the Insert menu's "Controller in
    background" is on (or HOS_INPUT_BACKGROUND=1; =0 keeps them to the window in front whatever the menu says): then a
@@ -267,7 +266,7 @@ static void host_drag_read(int32_t stick[4]) {
 static int invert = -1;
 static void mouse_setup(void) {   /* (once: the sensitivity kept in <user>/mouse_sens.txt, HOS_MOUSE_SENS, the inversion) */
     if (invert < 0) {
-        invert = env_on("HOS_MOUSE_INVERT_Y");
+        invert = 0;
         hos_mouse_sens = 1.0;
         char path[512];
         snprintf(path, sizeof path, "%s/mouse_sens.txt", hos_user_dir ? hos_user_dir : "user");
@@ -301,14 +300,9 @@ static int mouse_stick(int32_t *rx, int32_t *ry, int pointing) {
     static int captured, was_pointing;
     mouse_setup();
     mouse_sens_keys();
-    static int env_invert = -1;   /* (HOS_MOUSE_INVERT_Y, or Controls' Invert mouse vertical) */
-    if (env_invert < 0) env_invert = invert;
-    invert = env_invert || HOS_SETTING(invert_mouse_vertical, 0);
-    /* (HOS_MOUSE_INVERT_X, or Controls' Invert mouse horizontal: left and right, as
-       the camera's own angles take it in mouse_native.c) */
-    static int env_invert_x = -1;
-    if (env_invert_x < 0) env_invert_x = env_on("HOS_MOUSE_INVERT_X");
-    const int invert_x = env_invert_x || HOS_SETTING(invert_mouse_horizontal, 0);
+    invert = HOS_SETTING(invert_mouse_vertical, 0);   /* (Controls' Invert mouse vertical) */
+    /* (Controls' Invert mouse horizontal: left and right, as the camera's own angles take it in mouse_native.c) */
+    const int invert_x = HOS_SETTING(invert_mouse_horizontal, 0);
     const int64_t now = hos_now_ns();
     if (now >= next_tick) {
         int32_t dx, dy;
@@ -688,7 +682,7 @@ static void binds_load(void) {
     int changed = 0;
     if (first) {
         char line[80];
-        int version = 0, had_keys = 0, walk_named = 0;   /* (options_version: 3 since the mouse's buttons are bindings) */
+        int walk_named = 0;   /* (an older file's controls' moves are the game's: longshot-game options_store.rs migrate_controls) */
         for (int n = 0;; n++) {
             const char *k = n ? game_options_key(n) : first;
             if (!k) break;
@@ -698,7 +692,6 @@ static void binds_load(void) {
             char *eq = strchr(line, '=');
             if (!eq) continue;
             *eq = 0;
-            if (!strcmp(line, "options_version")) version = atoi(eq + 1);
             if (!strcmp(line, "sprint")) InterlockedExchange(&sprint_on, atoi(eq + 1) > 0);
             if (!strcmp(line, "sprint_auto_bind")) {
                 const long flags = strtol(eq + 1, NULL, 10);
@@ -706,7 +699,6 @@ static void binds_load(void) {
                     InterlockedExchange(&sprint_auto, (LONG)flags);
             }
             const int pad = !strncmp(line, "pad_", 4), keys = !strncmp(line, "key_", 4);
-            had_keys |= keys;
             for (int i = 0; (pad || keys) && i < HOS_KEY_N; i++) {
                 if (strcmp(line + 4, bind_names[i]) || (pad && !has_pad(i))) continue;
                 changed++;
@@ -722,17 +714,6 @@ static void binds_load(void) {
                 }
             }
         }
-        /* An options file from before version 3 wrote key_y and key_zl without the mouse's buttons, which pressed Y and ZL
-           by themselves then: they go into the second slot when it is empty and no other control has them */
-        if (version < 3 && had_keys) {
-            static const int mouse_to[2][2] = {{HOS_SW_Y, VK_LBUTTON}, {HOS_SW_ZL, VK_RBUTTON}};
-            for (int m = 0; m < 2; m++) {
-                int taken = 0;
-                for (int i = 0; i < HOS_KEY_N; i++)
-                    for (int k = 0; k < 2; k++) taken |= key_bind[i][k] == mouse_to[m][1];
-                if (!taken && !key_bind[mouse_to[m][0]][1]) key_bind[mouse_to[m][0]][1] = mouse_to[m][1];
-            }
-        }
         /* A file from before the Walk control: its default key (Caps Lock) stays off when the file gives it to another
            control, which kept it alone before */
         if (!walk_named) {
@@ -744,14 +725,6 @@ static void binds_load(void) {
                 hos_log("hid: no Walk key: longshot_options.ini gives its default key (%d) to another control",
                         key_default[HOS_KEY_WALK][0]);
             }
-        }
-        /* Plus was Tab and Enter until options_version 8. Enter is the key Steam Input's Desktop layout sends for a
-           pad's A when the game is started outside Steam, so every A press also opened the game's pause menu (#1992,
-           #1563): the old default pair moves to Tab alone. A file whose Plus is not that pair was chosen and is kept */
-        if (version < 8 && key_bind[HOS_SW_PLUS][0] == VK_TAB && key_bind[HOS_SW_PLUS][1] == VK_RETURN) {
-            key_bind[HOS_SW_PLUS][1] = 0;
-            hos_log("hid: Plus is Tab alone: Enter, which controller software sends for a pad's A, is no longer its "
-                    "second key (#1992)");
         }
     }
     if (changed) hos_log("hid: %d controls from longshot_options.ini", changed);
@@ -1556,10 +1529,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
        stick; also the stick while the game does not give the camera free control (a menu, a lock-on, the pause menu,
        other cameras: mouse_native.c) and while a button it takes the stick for is held: ZR (the bow's aim), L (the
        item wheel) or R, where the mouse points as it does in As the stick */
-    static const char *native_env;
-    static int native_looked;
-    if (!native_looked) native_looked = 1, native_env = getenv("HOS_MOUSE_NATIVE");
-    const int mode = native_env ? !env_value_off(native_env) : HOS_SETTING(mouse_camera, 0);   /* (2: Off, the mouse never captured) */
+    const int mode = HOS_SETTING(mouse_camera, 0);   /* (2: Off, the mouse never captured) */
     /* (longshot) The Deck's built-in controls expose a mouse as well as a pad, and Steam's Desktop layout drives it
        with their right stick too, so while those controls give gameplay input the mouse's motion must steer nothing:
        Native's camera hook is not asked for, and the stick path's motion is dropped below. The mouse is still taken

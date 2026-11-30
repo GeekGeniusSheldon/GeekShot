@@ -88,11 +88,10 @@ def main():
     row = setting("intel_shader_compiles")
     need(row is not None and row.get("options") == ["Auto", "Side by side", "One at a time"] and not row.get("default"),
          "the row no longer has three values with Auto, 0, the default")
-    need("take_setting(opts.intel_compiles, at_start.intel_shader_compiles, 0, 2);" in menu,
-         "the renderer does not take the row as 0 to 2 at the start")
-    need("int intel_compiles = 0;" in (VK / "vk_menu.h").read_text(encoding="utf-8"), "the row's default is not Auto")
-    need("intel_side_by_side_chosen(opts.intel_compiles, dev.props.deviceID, dev.props.driverVersion)"
-         in block(menu, "bool intel_compiles_side_by_side() {"), "the gate is not asked with the row, the GPU and its driver")
+    need(row is not None and row.get("restart") is True, "the row does not take a restart")
+    need("intel_side_by_side_chosen(settings_start().intel_shader_compiles, dev.props.deviceID, dev.props.driverVersion)"
+         in block(menu, "bool intel_compiles_side_by_side() {"),
+         "the gate is not asked with the row as the run started, the GPU and its driver")
     print("ok: %d cases: Auto is side by side on the Arc B-series from 101.9154, one at a time on other Intel GPUs; "
           "the row's Side by side and One at a time hold on any" % len(CASES))
 

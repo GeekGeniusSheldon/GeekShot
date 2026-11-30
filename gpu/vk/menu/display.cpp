@@ -53,9 +53,9 @@ namespace {
 // (#2434: the Fullscreen monitor from the game's snapshot, by its id, as menu_init chose it from the lines: the row's
 // place follows the id (refresh_monitors), never the other way round. Fullscreen and the window's rows as they are)
 MENU_SETTINGS(display, "fullscreen", "fullscreen_monitor", "vsync", "upscaling") {
-    take_setting(opts.fullscreen, now.fullscreen, 0, 1);
-    take_setting(opts.vsync, now.vsync, 0, 2);
-    take_setting(opts.upscale, now.upscaling, 0, 2);
+    take_setting(opts.fullscreen, now.fullscreen);   // (the window's too: fullscreen_tick takes F11's from it)
+    take_setting(opts.vsync, now.vsync);   // (held while an Output resolution preview is under way: held_now)
+    take_setting(opts.upscale, now.upscaling);   // (held where nothing is scaled: lock_upscaling)
     if (menu::starting()) return;   // (the start pass: the monitor is menu_init's, from the same line)
     const std::string id = monitor_choice::id_key(now.fullscreen_monitor_id);
     if (id != monitor_want && can_monitors()) {

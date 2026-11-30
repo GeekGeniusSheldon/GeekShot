@@ -47,7 +47,7 @@ PREFIX = r'''#include <algorithm>
 #include <cstdlib>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 constexpr int kMaxMult = 8;
-struct { int framegen = 1; int framegen_target = 0; } opts;
+struct { int framegen = 1; } opts;
 int framegen_now() { return opts.framegen; }   // (vk_framegen.cpp: the row's, as no DLSS FG top caps it here)
 static int refresh_mhz = 60000;
 int display_refresh_mhz() { return refresh_mhz; }
@@ -684,12 +684,9 @@ def main():
                    "have_gpu_delta, pace_bad"):
         if needle not in source:
             raise SystemExit(f"FAIL: vk_framegen.cpp missing {needle}")
-    vk_menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-    if "sync_framegen_target();" not in vk_menu:
-        raise SystemExit("FAIL: gpu/vk/vk_menu.cpp missing sync_framegen_target();")
+    # (the target is the game's, read from its snapshot on any thread as Auto frame generation asks: settings_now)
     menu_fg = (ROOT / "gpu" / "vk" / "menu" / "framegen.cpp").read_text(encoding="utf-8")
-    for needle in ('"frame_generation_target"', "std::atomic<int> framegen_target_now", "int menu_framegen_target()",
-                   "framegen_target_now.store(", "take_setting(opts.framegen_target, now.frame_generation_target"):
+    for needle in ("int menu_framegen_target() { return std::clamp(settings_now().frame_generation_target, 0, 4); }",):
         if needle not in menu_fg:
             raise SystemExit(f"FAIL: gpu/vk/menu/framegen.cpp missing {needle}")
     gfx_mod = (ROOT / "game" / "mods" / "graphics" / "mod.toml").read_text(encoding="utf-8")

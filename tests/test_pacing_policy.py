@@ -47,7 +47,6 @@ void hos_log(const char*, ...) {}
 void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.h's game/game.h: nothing added here)
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
-int hos_ini_option(const char*, int fallback) { return fallback; }
 bool per_frame = false;
 int setting_value(const char* field, int fallback) {
     if (!std::strcmp(field, "frame_rate_cap")) return opts.fps_cap;
@@ -101,6 +100,12 @@ struct VkSwapchainCreateInfoKHR {
 };
 enum { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
 struct { int surface = 1; } dev;
+'''
+
+# (the renderer's read of the game's snapshot, settings_now: the cap the host's rx_option has, the row's one value)
+SNAPSHOT = r'''
+LsSettings now_settings;
+const LsSettings& settings_now() { now_settings.frame_rate_cap = opts.fps_cap; return now_settings; }
 '''
 
 CHECKS = r'''
@@ -297,7 +302,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="clang++")
     args = parser.parse_args()
-    fixture = "\n".join((STUBS, HOS_SETTING_C, source_cuts(), CHECKS))
+    fixture = "\n".join((STUBS, HOS_SETTING_C, SNAPSHOT, source_cuts(), CHECKS))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HOS_", "RX_VK_"))}
     with tempfile.TemporaryDirectory(prefix="pacing-policy-") as tmp:
         source = Path(tmp) / "fixture.cpp"

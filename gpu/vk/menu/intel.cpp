@@ -4,7 +4,6 @@
 // renderer asks of them (intel_compiles_side_by_side, intel_quick_compute) is here too.
 #include "menu_module.h"
 
-#include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
 #include "intel_compiles.h"   // (intel_side_by_side_chosen)
 #include "vk_internal.h"   // (dev: the device's vendor, model and driver)
 
@@ -23,21 +22,15 @@ bool intel_compiler_row() {
 }
 
 // (what the renderer asks: vk_internal.h)
-bool intel_compiles_side_by_side() {   // (the row as the run started: menu_init. Asked once the device is made)
-    return intel_side_by_side_chosen(opts.intel_compiles, dev.props.deviceID, dev.props.driverVersion);
+bool intel_compiles_side_by_side() {   // (the setting as the run started: it takes a restart. Asked once the device is made)
+    return intel_side_by_side_chosen(settings_start().intel_shader_compiles, dev.props.deviceID, dev.props.driverVersion);
 }
 // (the shader preparation's graphics builds: Auto is side by side there from driver 101.9175 too, intel_compiles.h)
 bool intel_prepare_side_by_side() {
-    return intel_prepare_side_by_side_chosen(opts.intel_compiles, dev.props.deviceID, dev.props.driverVersion);
+    return intel_prepare_side_by_side_chosen(settings_start().intel_shader_compiles, dev.props.deviceID, dev.props.driverVersion);
 }
 // (Intel's Windows driver only, where the row shows: Mesa's ANV ignores DISABLE_OPTIMIZATION, same instructions, spills and
 // compile time on an Iris Xe, its slow part register allocation at SIMD32)
-bool intel_quick_compute() { return opts.intel_quick != 0 && intel_compiler_row(); }
-
-// (#2434: these rows' values from the game's snapshot, a restart row's from the start's; they have no effect of their own, the renderer reads them where it uses them)
-MENU_SETTINGS(intel_rows, "intel_shader_compiles", "intel_quick_compute_builds") {
-    take_setting(opts.intel_compiles, at_start.intel_shader_compiles, 0, 2);
-    take_setting(opts.intel_quick, now.intel_quick_compute_builds, 0, 1);
-}
+bool intel_quick_compute() { return settings_now().intel_quick_compute_builds != 0 && intel_compiler_row(); }
 
 } // namespace mkwvk

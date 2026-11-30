@@ -244,7 +244,11 @@ pub fn parse_size(text: &str) -> (u32, u32) {
 pub fn read_values(doc: &OptionsDoc, decls: &[SettingDecl]) -> BTreeMap<String, Saved> {
     let mut out = BTreeMap::new();
     for d in decls {
-        if d.store != Store::Options || matches!(d.native.codec, Codec::View | Codec::OutputText) {
+        // (a text's line is kept as it is: no number of it)
+        if d.store != Store::Options
+            || matches!(d.native.codec, Codec::View | Codec::OutputText)
+            || matches!(d.kind, SettingKind::Text { .. })
+        {
             continue;
         }
         let line = line_key(d);
@@ -368,6 +372,17 @@ pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: O
         values.insert("frame_generation_multiplier".to_owned(), Saved::Int(fg.clamp(2, 8)));
         set(values, "frame_generation", 2);
     }
+    // (a file from before memory_budget: the mip trimming of its preset, Minimum to Ultra; Auto's is its tier's, the
+    // game's once the card is known)
+    if !has("memory_budget")
+        && let Some(p) = int(values, "quality_preset").filter(|p| (1..=5).contains(p))
+    {
+        set(values, "memory_budget", p);
+    }
+    // (7: Sprint's Toggle on by default; a file from before wrote toggle_sprint=0, the held default then)
+    if doc.has_options() && version.is_none_or(|v| v < 7) && doc.value_text("toggle_sprint") != Some("1") {
+        values.insert("bind_sprint".to_owned(), Saved::Int(1));
+    }
     let Some(version) = version else {
         // (no options_version at all: a file from before version 2, whose Game speed was the old default)
         if doc.has_options() {
@@ -379,7 +394,40 @@ pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: O
     move_old(values, version, aspect, &mut set);
 }
 
-/// Versions 4 to 6's moves (7's, Sprint's Toggle, is a `toggle_` line: the controls').
+/// What the host's `binds_load` changed in an older file's controls' lines (`options_version` below 3 and 8), in the
+/// document: they are the host's lines, kept as text. Before 3 the mouse's buttons were no bindings, and `key_y` and
+/// `key_zl` written without them pressed Y and ZL by themselves: each goes into its control's empty second slot when no
+/// other control has it. Before 8 Plus was Tab and Enter, and Enter is what controller software sends for a pad's A
+/// (#1992): that old default pair is Tab alone. A pair the player chose is kept.
+pub fn migrate_controls(doc: &mut OptionsDoc) {
+    const VK_LBUTTON: i64 = 1;
+    const VK_RBUTTON: i64 = 2;
+    const VK_TAB: i64 = 9;
+    const VK_RETURN: i64 = 13;
+    let version = doc.value_text("options_version").map_or(0, atoi);
+    let keys = |doc: &OptionsDoc, k: &str| {
+        doc.value_text(k).map(|t| {
+            let mut it = t.split(',');
+            (it.next().map_or(0, atoi), it.next().map_or(0, atoi))
+        })
+    };
+    let names: Vec<String> = doc.keys().into_iter().filter(|k| k.starts_with("key_")).map(str::to_owned).collect();
+    if version < 3 && !names.is_empty() {
+        for (control, code) in [("key_y", VK_LBUTTON), ("key_zl", VK_RBUTTON)] {
+            // (a control with no line has its default: Y's left button, ZL's right one, so it is taken)
+            let Some((first, second)) = keys(doc, control) else { continue };
+            let taken = names.iter().any(|n| keys(doc, n).is_some_and(|(a, b)| a == code || b == code));
+            if !taken && second == 0 {
+                doc.set(control, &format!("{first},{code}"));
+            }
+        }
+    }
+    if version < 8 && keys(doc, "key_plus") == Some((VK_TAB, VK_RETURN)) {
+        doc.set("key_plus", &format!("{VK_TAB},0"));
+    }
+}
+
+/// Versions 4 to 6's moves.
 fn move_old(
     values: &mut BTreeMap<String, Saved>,
     version: i64,
@@ -455,6 +503,23 @@ pub fn optional_owners() -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device's id reaches the host whole (a monitor's key can take 511 bytes), or not at all: never cut into an id
+    /// the host cannot find again, which would lose the player's choice at the next start.
+    #[test]
+    fn device_ids_whole_or_left_empty() {
+        let id_of = |field: &[u8]| std::ffi::CStr::from_bytes_until_nul(field).unwrap().to_str().unwrap().to_owned();
+        let long = format!("\\\\?\\DISPLAY#{}", "é".repeat(150));
+        assert!(long.len() > 127 && long.len() < host_sys::settings_abi::ID_BYTES);
+        let too_long = "x".repeat(host_sys::settings_abi::ID_BYTES);
+        let values = BTreeMap::from([
+            ("fullscreen_monitor".to_owned(), Saved::Device(2, long.clone())),
+            ("output_device".to_owned(), Saved::Device(1, too_long)),
+        ]);
+        let s = snapshot(&values, 1);
+        assert_eq!(id_of(&s.fullscreen_monitor_id), long);
+        assert_eq!(id_of(&s.output_device_id), "");
+    }
 
     /// A player's file of every FROZEN key the area mods keep (odd ones included), and lines the game does not know.
     const FILE: &str = "fps_counter=2\r\nautosave:=0\namd_anti-lag_2=1\nwrite-backs_line=0\noutput_res=3840x2160\n\
@@ -554,6 +619,23 @@ mod tests {
         assert_eq!(ultrawide("ultrawide=0\n", Some(1.6)), wide, "no options_version: older still");
         assert_eq!(ultrawide("options_version=6\nultrawide=0\n", Some(1.6)), kept, "from 6 on: chosen");
         assert_eq!(ultrawide("options_version=5\nultrawide=1\n", Some(2.39)), wide, "the monitor's shape saved: kept");
+    }
+
+    #[test]
+    fn migrate_controls_moves_an_older_files_controls() {
+        let moved = |text: &str| {
+            let mut doc = OptionsDoc::parse(text);
+            migrate_controls(&mut doc);
+            doc.render()
+        };
+        // (before version 3: Y and ZL get the mouse's buttons when no control has them and their second is free)
+        assert_eq!(moved("key_y=89,0\nkey_zl=81,0\n"), "key_y=89,1\nkey_zl=81,2\n");
+        assert_eq!(moved("key_y=89,0\nkey_a=1,0\n"), "key_y=89,0\nkey_a=1,0\n", "the left button taken: Y kept");
+        assert_eq!(moved("options_version=3\nkey_y=89,0\n"), "options_version=3\nkey_y=89,0\n", "from 3 on: chosen");
+        // (before version 8: Plus's Tab and Enter, Steam Input's Desktop layout's A, becomes Tab alone, #1992)
+        assert_eq!(moved("options_version=7\nkey_plus=9,13\n"), "options_version=7\nkey_plus=9,0\n");
+        assert_eq!(moved("options_version=8\nkey_plus=9,13\n"), "options_version=8\nkey_plus=9,13\n", "chosen");
+        assert_eq!(moved("options_version=7\nkey_plus=13,0\n"), "options_version=7\nkey_plus=13,0\n", "Enter alone");
     }
 
     #[test]

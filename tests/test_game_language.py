@@ -6,10 +6,10 @@ builder moves a leftover one into the settings (builder/crates/build-driver fold
 the one chosen in the game's menu.
 
 - host/nn_applet.c desired_language (what the game shows): HOS_LANGUAGE, else the settings' game_language (the game's
-  line, host/options_path.h hos_options_line), else language.txt, else English (US); a code any case, one the game does not
+  snapshot as the run started, HOS_SETTING_START: the code's place in the game's languages), else language.txt, else English (US); a code any case, one the game does not
   have passed over;
 - gpu/vk/vk_menu_i18n.cpp (the Insert menu's Game language): the language the game started in by the same rule, the
-  settings' line read through the game (vk_paths.h options_line); a choice (set_game_language, the game's setting taken
+  settings' value in the game's snapshot as the run started (settings_start()); a choice (set_game_language, the game's setting taken
   from its snapshot: gpu/vk/menu/language.cpp) is the row's, and language.txt is left as the build wrote it;
 - host/options_path.c: a profile's older settings file that holds only game_language= (a build's or the launcher's, written
   before the game ever started with that profile) is not yet the player's settings: the game folder's file from before is
@@ -34,6 +34,7 @@ from srccut import between, block  # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "{cc}", "--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
+SETTINGS_ABI = '#include "%s"' % (ROOT / "game" / "settings_abi.h").as_posix()   # (LsSettings, the game's snapshot)
 WINDOWS = sys.platform == "win32"
 EXE = "longshot.exe" if WINDOWS else "longshot"
 
@@ -53,18 +54,30 @@ static char exe[1024];
 static DWORD hos_game_path_a(char *out, DWORD cap) { snprintf(out, cap, "%s", exe); return (DWORD)strlen(out); }
 static int hos_organized_build(void) { return 0; }
 const char *hos_options_file(void) { const char *p = getenv("T_OPTIONS"); return p ? p : ""; }
-/* (the game's line of the settings, as host/options_path.h hos_options_line gives it: the file's last key= line) */
-static int hos_options_line(const char *key, char *out, size_t cap) {
+/* (the settings file's last key= line; 0 with no file, as a host with no game: no snapshot) */
+static int settings_line(const char *key, char *out, size_t cap) {
     FILE *f = fopen(hos_options_file(), "r");
     if (!f || !cap) { if (f) fclose(f); return 0; }
     char line[256];
-    int found = 0;
     const size_t k = strlen(key);
+    out[0] = 0;
     while (fgets(line, sizeof line, f))
-        if (!strncmp(line, key, k) && line[k] == '=') snprintf(out, cap, "%.*s", (int)strcspn(line + k + 1, "\r\n"), line + k + 1), found = 1;
+        if (!strncmp(line, key, k) && line[k] == '=') snprintf(out, cap, "%.*s", (int)strcspn(line + k + 1, "\r\n"), line + k + 1);
     fclose(f);
-    return found;
+    return 1;
 }
+/* (a line of the settings, as host/options_path.h hos_options_line gives it: the file's last key= line, 0 with none) */
+static int hos_options_line(const char *key, char *out, size_t cap) {
+    char text[256];
+    if (!settings_line(key, text, sizeof text) || !text[0]) return 0;
+    return snprintf(out, cap, "%s", text), 1;
+}
+@SETTINGS@
+/* (the start's snapshot as the game makes it from the settings, host/game_settings.h HOS_SETTING_START: game_language its
+   line's code, any case, as its place in the game's languages plus one, 0 none or a code it does not have; options_store.rs
+   language_value. Defined after the cut, whose languages it reads) */
+const LsSettings *game_settings_at_start(void);
+#define HOS_SETTING_START(field, otherwise) (game_settings_at_start() ? game_settings_at_start()->field : (otherwise))
 void hos_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); printf("log: "); vprintf(fmt, ap); printf("\n"); va_end(ap); }
 static int hos_atomic_write(const char *path, const void *data, size_t size) {
     FILE *f = fopen(path, "wb");
@@ -80,8 +93,23 @@ static int hos_mod_language(const char *code, char *out, size_t cap) {
     if (!strncasecmp(code, "fr-", 3)) return snprintf(out, cap, "fr"), 2;
     return 0;
 }
+typedef int SRWLOCK;   /* (one thread here: the language's lock does nothing) */
+#define SRWLOCK_INIT 0
+static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static void ReleaseSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static void AcquireSRWLockShared(SRWLOCK *l) { (void)l; }
+static void ReleaseSRWLockShared(SRWLOCK *l) { (void)l; }
 @INI_TEXT@
 @DESIRED@
+const LsSettings *game_settings_at_start(void) {
+    static LsSettings s;
+    char text[64] = "";
+    if (!settings_line("game_language", text, sizeof text)) return NULL;
+    text[strcspn(text, " \t")] = 0;
+    for (size_t i = 0; i < sizeof languages / sizeof *languages; i++)
+        if (!_stricmp(languages[i].code, text)) s.game_language = (int32_t)i + 1;
+    return &s;
+}
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     snprintf(exe, sizeof exe, "%s", argv[1]);
@@ -92,6 +120,7 @@ int main(int argc, char **argv) {
 '''
 
 MENU = r'''
+@SETTINGS@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -108,18 +137,9 @@ namespace mkwvk {
 std::string game_module_string() { return getenv("T_EXE"); }
 bool organized_game() { return false; }
 std::string options_path() { const char* p = getenv("T_OPTIONS"); return p ? p : ""; }
-// (the game's line of the settings, as vk_paths.h options_line gives it: the file's last key= line)
-bool options_line(const char* key, char* out, size_t cap) {
-    FILE* f = fopen(options_path().c_str(), "r");
-    if (!f || !cap) { if (f) fclose(f); return false; }
-    char line[256];
-    bool found = false;
-    const size_t k = strlen(key);
-    while (fgets(line, sizeof line, f))
-        if (!strncmp(line, key, k) && line[k] == '=') snprintf(out, cap, "%.*s", (int)strcspn(line + k + 1, "\r\n"), line + k + 1), found = true;
-    fclose(f);
-    return found;
-}
+// (the start's snapshot as the game makes it from the settings, settings_start(): game_language its line's code, any case,
+// as its place in the game's languages plus one; options_store.rs language_value. The cut's kGameLangs, defined after it)
+const LsSettings& settings_start();
 }
 static int hos_atomic_write(const char* path, const void* data, size_t size) {
     FILE* f = fopen(path, "wb");
@@ -128,8 +148,28 @@ static int hos_atomic_write(const char* path, const void* data, size_t size) {
     return fclose(f) == 0 && ok;
 }
 namespace mkwvk::i18n {
+// (the host's answer, MkwVkHost.game_language: T_PLAYED; unset, none, and the renderer's own rule)
+const char* (*played_language)() = [] { return (const char*)getenv("T_PLAYED"); };
 @CUT@
 }  // namespace mkwvk::i18n
+static bool same_code(const char* a, const char* b) {
+    while (*a && std::tolower((unsigned char)*a) == std::tolower((unsigned char)*b)) a++, b++;
+    return !*a && !*b;
+}
+const LsSettings& mkwvk::settings_start() {
+    static LsSettings s{};
+    static bool made = false;
+    if (made) return s;
+    made = true;
+    FILE* f = fopen(options_path().c_str(), "r");
+    char line[256], text[64] = "";
+    while (f && fgets(line, sizeof line, f))
+        if (!strncmp(line, "game_language=", 14)) snprintf(text, sizeof text, "%.*s", (int)strcspn(line + 14, " \t\r\n"), line + 14);
+    if (f) fclose(f);
+    for (int i = 0; i < mkwvk::i18n::kGameLangCount; i++)
+        if (same_code(mkwvk::i18n::kGameLangs[i].code, text)) s.game_language = i + 1;
+    return s;
+}
 using namespace mkwvk::i18n;
 int main(int argc, char** argv) {
     printf("started: %s\n", game_language().c_str());
@@ -199,13 +239,13 @@ def host_program():
     src = (ROOT / "host" / "nn_applet.c").read_text(encoding="utf-8")
     desired = between(src, "static const struct { const char *code, *name; } languages[] = {", "HLE(_ZN2nn2oe18GetDesiredLanguageEv)")
     return HOST.replace("@INI_TEXT@", block(src, "static int ini_text(const char *key, char *out, size_t size) {")
-                        ).replace("@DESIRED@", desired)
+                        ).replace("@DESIRED@", desired).replace("@SETTINGS@", SETTINGS_ABI)
 
 
 def menu_program():
     src = (ROOT / "gpu" / "vk" / "vk_menu_i18n.cpp").read_text(encoding="utf-8")
     cut = between(src, "namespace {\nstruct GameLang {", "\nint lang_now() {")
-    return MENU.replace("@CUT@", cut)
+    return MENU.replace("@CUT@", cut).replace("@SETTINGS@", SETTINGS_ABI)
 
 
 def copy_program():
@@ -215,7 +255,7 @@ def copy_program():
 
 
 def run(exe, *args, **env):
-    e = {k: v for k, v in os.environ.items() if k not in ("HOS_LANGUAGE", "T_OPTIONS", "T_EXE", "LONGSHOT_PROFILE")}
+    e = {k: v for k, v in os.environ.items() if k not in ("HOS_LANGUAGE", "T_OPTIONS", "T_EXE", "T_PLAYED", "LONGSHOT_PROFILE")}
     e.update(env)
     r = subprocess.run([str(exe), *args], env=e, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -313,8 +353,10 @@ def main():
         expect(line(menu_run("game_language=zh-Hans\n", "en-US", HOS_LANGUAGE="ko"), "started"), "ko", "the menu: HOS_LANGUAGE first")
         expect(line(menu_run("game_language=ja\n", "en-US", HOS_LANGUAGE="fr-x-retold"), "started"), "fr",
                "the menu: HOS_LANGUAGE naming a mod's game language, as its code's first part the game has")
-        expect(line(menu_run("game_language=fr-CA-x-retold\n", "de"), "started"), "fr-CA",
-               "the menu: a mod's game language as its code's first part the game has (its Auto's language)")
+        expect(line(menu_run("game_language=fr-CA-x-retold\n", "de", T_PLAYED="fr-CA"), "started"), "fr-CA",
+               "the menu: a mod's game language, in the language the host plays it in (its Auto's language)")
+        expect(line(menu_run("game_language=ja\n", "de", T_PLAYED="en-GB"), "started"), "en-GB",
+               "the menu: the host's language over the renderer's own rule")
         out = menu_run("fps=60\n", "en-US", "zh-Hans")
         expect(line(out, "set"), "1", "the menu: the row's choice is taken")
         expect(out.splitlines()[-1], "index: zh-Hans", "the menu: the row shows the choice after it")

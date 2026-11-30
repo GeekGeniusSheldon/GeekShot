@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 18u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 20u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -45,6 +45,7 @@ enum {
 #define LS_CAPS_SIZES 64     /* output sizes, at most */
 #define LS_CAPS_NAMES 8      /* monitors, GPUs, at most */
 #define LS_CAPS_NAME_BYTES 128
+#define LS_CAPS_ID_BYTES 512   /* a device\'s id, its NUL included (LS_SETTINGS_ID_BYTES): a longer one is not listed */
 #define LS_STATUS_TEXT_BYTES 256   /* a status line's text (a device's id or name), its NUL included */
 
 typedef struct LsSize {
@@ -84,7 +85,8 @@ typedef struct LsCapabilities {
     uint16_t n_sizes;         /* the Output resolution's sizes after the game's own, smallest first */
     uint16_t n_monitors;
     uint16_t n_gpus;
-    uint16_t reserved2;
+    uint8_t low_spec;         /* 1: the renderer runs a low-VRAM profile (RX_VK_LOW_SPEC): a first start takes its rows */
+    uint8_t auto_preset_off;  /* 1: a first start keeps the defaults, not Auto (this PC) (RX_VK_AUTO_PRESET=0) */
     LsSize sizes[LS_CAPS_SIZES];
     char monitors[LS_CAPS_NAMES][LS_CAPS_NAME_BYTES];   /* names as the system gives them: data, never a sentence */
     char gpus[LS_CAPS_NAMES][LS_CAPS_NAME_BYTES];
@@ -112,7 +114,26 @@ typedef struct LsCapabilities {
     char menu_langs[LS_CAPS_LANGS][LS_CAPS_NAME_BYTES];   /* each by its own name */
     char game_langs[LS_CAPS_LANGS][LS_CAPS_NAME_BYTES];
     char nfc_tags[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];  /* names as the files have them */
+    /* facts the game's rules go by (longshot-game engine_rules): this PC for Auto (this PC), the start's size */
+    uint64_t auto_fingerprint; /* the hardware Auto (this PC) chooses for (auto_settings.h fingerprint): the game chooses
+                                  again when its auto_for setting is another, 0 not known */
+    uint32_t boot_output_w;   /* the Output resolution the run started at with none chosen (hos_output_default: the game's */
+    uint32_t boot_output_h;   /* 2560x1440, or the main screen's where it has fewer pixels): a new install's, 0 none */
+    /* the devices' ids, each beside its name above: the game keeps the chosen one's id (and name) */
+    char output_ids[LS_CAPS_NAMES][LS_CAPS_ID_BYTES];
+    char monitor_ids[LS_CAPS_NAMES][LS_CAPS_ID_BYTES];
+    char gpu_ids[LS_CAPS_NAMES][LS_CAPS_ID_BYTES];   /* gpu_choice.h card_id: "vendor:device:index" */
 } LsCapabilities;
+
+/* (LsRendererStatus.auto_load: gpu/vk/auto_settings.h measure, the middle of 8 play windows of 120 presents; the cap the
+   game runs to, or the display's refresh uncapped) */
+enum {
+    LS_LOAD_NONE = 0,      /* nothing measured yet */
+    LS_LOAD_OVER = 1,      /* frames missed (under 95% of the cap), the GPU over 90% of the cap's frame time */
+    LS_LOAD_CPU = 2,       /* frames missed, the GPU under 90% of it and idle a quarter of the frame shown: the CPU holds it */
+    LS_LOAD_ROOM = 3,      /* the cap held, the GPU under 50% of its frame time */
+    LS_LOAD_HELD = 4       /* neither */
+};
 
 /* (LsRendererStatus.upscaler: the vendor's upscaler that runs now) */
 enum { LS_RUNNING_NONE = 0, LS_RUNNING_DLSS = 1, LS_RUNNING_FSR = 2, LS_RUNNING_XESS = 3 };
@@ -138,17 +159,14 @@ typedef struct LsRendererStatus {
     int32_t mic_state;        /* the microphone test: 0 off, then the host's states */
     int32_t mic_levels[2];    /* its incoming and adjusted levels, 0 to 1000 */
     char menu_lang[16];       /* the menu's language now, its BCP-47 code (Auto worked out to the game's), NUL-ended */
-    /* the options file's lines that are the renderer's own and no setting declares, which the game writes in
-       their old format (longshot-game settings_now.rs renderer_lines): known once the renderer has made them */
-    int32_t memory_budget;    /* memory_budget=: the preset Custom came from, whose mip trimming it keeps */
-    int32_t auto_steps;       /* auto_steps=<steps>,<went_down>: Auto (this PC)'s tuning steps so far, 0 none */
-    uint8_t auto_went_down;
-    uint8_t lines_known;      /* 1: the fields below and above are the renderer's (0 before its first save) */
     uint8_t close_asked;      /* the player closed the menu while the game holds its close (LS_ACTION_HOLD_CLOSE): it is
                                  still open, the game's question next */
     uint8_t pipeline_list;    /* Save my pipeline list: 0 not saved this run, 1 saving, 2 saved, 3 not saved (its press) */
-    uint32_t auto_asked;      /* moves on each time the renderer asks the game for Auto (this PC)'s settings (a first start, the
-                                 hardware changed): the game sets the Quality preset Auto and its rows (engine_rules) */
+    uint8_t auto_load;        /* LS_LOAD_*: what the last play windows measured, under the Quality preset Auto (this PC):
+                                 the game's tuning steps the Render resolution by it (engine_rules auto_tune) */
+    uint8_t binds_serial;     /* moves on when the renderer moved the host's bindings (the Controls page's Reset to defaults):
+                                 the game reads their lines back */
+    uint32_t auto_load_serial; /* moves on with each measurement: the game takes each once */
     /* (the rows' lines the game words, #2434: the renderer's state, each by its own enum) */
     uint8_t fg_maker;         /* who makes the frames now: vk_framegen.h FgMaker (0 none, 1 built-in, 2 DLSS, 3 FSR 3.1,
                                  4 DLSS paused) */
@@ -158,15 +176,7 @@ typedef struct LsRendererStatus {
     uint8_t dlss_why;         /* why DLSS does not run here: vk_dlss.h DlssWhy */
     uint8_t hdr_sdr_why;      /* why the picture stays SDR with HDR on: vk_internal.h HdrSdrWhy, 0 it does not */
     uint8_t nfc_scan;         /* the NFC Scan row's scan: host/nn_nfp.c SCAN_* (0 none ... 6 not read or not written) */
-    uint8_t laptop_applied;   /* Set up for a weak laptop was applied this run */
-    uint64_t auto_for;        /* auto_for=%016llx: the hardware Auto (this PC) chose for, 0 none */
-    uint64_t auto_tuned;      /* auto_tuned=%016llx: and measured in play for, 0 none */
-    char gpu_device_id[LS_STATUS_TEXT_BYTES];            /* gpu_device_id=: the GPU device row's card, "" none */
-    char microphone_device[LS_STATUS_TEXT_BYTES];        /* microphone_device=: the chosen microphone's name, cut */
-    char audio_output_device_id[LS_STATUS_TEXT_BYTES];   /* audio_output_device_id= and _name=: the output device */
-    char audio_output_device_name[LS_STATUS_TEXT_BYTES];
-    char fullscreen_monitor_id[LS_STATUS_TEXT_BYTES];    /* fullscreen_monitor_id= and _name=: Fullscreen's monitor */
-    char fullscreen_monitor_name[LS_STATUS_TEXT_BYTES];
+    uint8_t reserved5;
     char nfc_scan_name[LS_STATUS_TEXT_BYTES];   /* the scanned tag's file name (nfc_scan 2: saved), cut */
     uint32_t row_bits;        /* LS_ROW_*: the rows' state the game words (a device not connected, the filter not needed) */
     uint8_t dlss_env_preset;  /* RX_VK_DLSS_PRESET for the DLSS model now: 0 not set, '0' NVIDIA's default, else its letter */
@@ -317,12 +327,13 @@ typedef struct LsFrameStats {
 #endif
 LS_CAPS_ASSERT(sizeof(LsSize) == 12, "LsSize");
 LS_CAPS_ASSERT(sizeof(LsLocked) == 160, "LsLocked");
-LS_CAPS_ASSERT(sizeof(LsCapabilities) == 21576, "LsCapabilities");
+LS_CAPS_ASSERT(sizeof(LsCapabilities) == 33880, "LsCapabilities");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, sizes) == 44, "LsCapabilities.sizes");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, nfc_tags) == 19528, "LsCapabilities.nfc_tags");
-LS_CAPS_ASSERT(sizeof(LsRendererStatus) == 1912, "LsRendererStatus");
+LS_CAPS_ASSERT(offsetof(LsCapabilities, auto_fingerprint) == 21576, "LsCapabilities.auto_fingerprint");
+LS_CAPS_ASSERT(sizeof(LsRendererStatus) == 352, "LsRendererStatus");
 LS_CAPS_ASSERT(offsetof(LsRendererStatus, mic_levels) == 48, "LsRendererStatus.mic_levels");
-LS_CAPS_ASSERT(offsetof(LsRendererStatus, gpu_device_id) == 112, "LsRendererStatus.gpu_device_id");
+LS_CAPS_ASSERT(offsetof(LsRendererStatus, nfc_scan_name) == 88, "LsRendererStatus.nfc_scan_name");
 LS_CAPS_ASSERT(sizeof(LsRendererAction) == 32, "LsRendererAction (64-bit targets alone)");
 LS_CAPS_ASSERT(offsetof(LsRendererAction, key) == 24, "LsRendererAction.key");
 LS_CAPS_ASSERT(sizeof(LsEffectStatus) == 136, "LsEffectStatus");

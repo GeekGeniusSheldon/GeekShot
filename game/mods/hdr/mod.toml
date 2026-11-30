@@ -76,6 +76,7 @@ label = "HDR tone mapper"
 help = "With Native, how the game's scene meets the peak brightness. Vanilla: the game's own curve. PsychoV35: RenoDX's tone mapper, the same mid grey with highlights that roll off into the peak and keep their colour."
 store = "options"
 presetExempt = true
+abi = ["renderer"]
 shownIf = "hdr"
 shownIn = [2]
 place = { tab = "graphics", section = "hdr", order = 50 }

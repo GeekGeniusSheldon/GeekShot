@@ -33,7 +33,7 @@
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "vk_draw.h"          // (extern_guarded_graphics, extern_guarded_shader_module)
 #include "vk_game_font.h"     // (the game's font files; stb_truetype, a static copy)
-#include "vk_menu.h"          // (opts.hdr_white: the overlays' white on an HDR10 display)
+#include "vk_menu.h"          // (settings_now's hdr_paper_white: the overlays' white on an HDR10 display)
 #include "vk_menu_i18n.h"     // (the menu's language: the letters its fonts need, script_fonts)
 #include "shaders/paint_frag_spv.h"
 #include "shaders/paint_gradient_frag_spv.h"
@@ -832,7 +832,7 @@ void pixels(const Texture& tex, int x, int y, int w, int h, unsigned char* dst) 
         const unsigned char* src = tex.pixels.data() + ((size_t)(y + row) * tex.w + x) * bpp;
         unsigned char* out = dst + (size_t)row * w * bpp;
         if (tex.format == Format::kRgba8 && dev.hdr) {   // (a colour image, as HDR10 shows it)
-            const float white = (float)std::clamp(opts.hdr_white, 80, 400);
+            const float white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
             for (int i = 0; i < w; i++) {
                 Col c;
                 memcpy(&c, src + i * 4, 4);
@@ -1242,7 +1242,7 @@ void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w,
         return;
     }
     Colours colours;
-    colours.mode = mode, colours.hdr = dev.hdr && !srgb_target, colours.white = (float)std::clamp(opts.hdr_white, 80, 400);
+    colours.mode = mode, colours.hdr = dev.hdr && !srgb_target, colours.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
     if (off.list && off.image && off.view && off.w && off.h && off.list->IdxBuffer.Size) {   // (its glyphs and images are up)
         Colours plain;   // (the labels: linear for an sRGB target alone; the scene's own passes after the world layer
                          // apply the Colour vision mode and HDR10 to them)

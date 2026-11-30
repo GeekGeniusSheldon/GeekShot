@@ -16,7 +16,6 @@ void hos_options_carry(void);
 /* A line of the game's settings, as longshot_options.ini held it (key=text: the game's lines, game/game.h; the game reads
    settings.toml for them at the first ask), the run's value over the file's: its text into out, whether there is one. Any
    thread, from the start on (after hos_options_choose) */
-int game_options_has(const char *key);
 const char *game_options_key(int i);   /* (each key in turn, NULL past the last: index 0 takes a new list) */
 void game_options_value(const char *key, char *out, size_t cap);
 /* (the run's value: the game's --set and LONGSHOT_SET over the file's, game/crates/longshot-game/src/options.rs) */

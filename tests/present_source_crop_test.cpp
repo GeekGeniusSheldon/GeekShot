@@ -25,7 +25,9 @@ using VmaAllocation = void*;
 constexpr int kMaxMult = 8;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 /* ACTUAL_STATE */
-struct { int framegen = 2, hdr_white = 200, hdr_peak = 1000, hdr_contrast = 100; } opts;
+struct { int framegen = 2; } opts;
+struct LsSettings { int hdr_paper_white = 200, hdr_peak_brightness = 1000, hdr_contrast = 100; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 struct { bool push_descriptor = true; std::mutex present_mu; } dev;
 constexpr bool vkCmdPushDescriptorSetKHR = true;
 constexpr uint32_t HDR_ENCODE_COMP_SPV[] = {0}, HDR_NITS_COMP_SPV[] = {0}, HDR_NITS32_COMP_SPV[] = {0},

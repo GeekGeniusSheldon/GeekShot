@@ -20,7 +20,7 @@
    endpoint is open only while some route plays there.
 
    HOS_PAD_SPEAKER=0: never opened. HOS_PAD_SPEAKER=1: opened even with every route Off (testing).
-   HOS_PAD_SPEAKER_VOLUME=<0-200>: the volume in percent, over the menu's. HOS_PAD_SPEAKER_GAIN=<0-7>: its preamp gain
+   HOS_PAD_SPEAKER_GAIN=<0-7>: its preamp gain
    (default 4). HOS_PAD_SPEAKER_BUFFER_MS=<5-100>: the ring's target before the sync (default 20).
    Each of the crackle and delay fixes can be turned back for a run: HOS_PAD_SPEAKER_HPF=0 (the bass kept),
    HOS_PAD_SPEAKER_LIMITER=0 (the earlier sample-by-sample curve), HOS_PAD_SPEAKER_LOW_LATENCY=0 (the earlier 40 ms ring). HOS_PAD_SPEAKER_PATH=<0-3>: the pad's output path (default 3: the speaker alone; 2: speaker and jack).
@@ -30,7 +30,7 @@
    menu's Headphones on the controller at All sound (the default, as on the console) the whole game's mix goes to them in
    stereo and the TV plays silence; at Controller sounds the routed sounds go to them instead of the speaker; Off leaves
    them out of it (the speaker plays, as before). HOS_PAD_SPEAKER_HEADPHONES=0 or 1: unplugged or plugged for a run, over
-   what the pad says (a pad that does not say: unplugged). HOS_PAD_SPEAKER_HEADPHONE_MODE=<0-2>: the menu's row for a run.
+   what the pad says (a pad that does not say: unplugged).
    The Controller sync below 0 holds the TV's copy of the Controller + TV sounds back instead (host/nn_audio.c), for a
    pad that plays later than the TV. While a sound of a route with a rumble below 100 (the ocarina's notes) plays on the
    pad, its vibration is scaled by it (game_pad_route_rumble). */
@@ -117,14 +117,14 @@ static void settings(void) {
         any |= value != HOS_PAD_SPEAKER_OFF;
     }
     const int v = HOS_SETTING(pad_speaker_volume, 100);
-    InterlockedExchange(&volume, env_int("HOS_PAD_SPEAKER_VOLUME", v < 0 ? 0 : v > 200 ? 200 : v, 0, 200));
+    InterlockedExchange(&volume, v < 0 ? 0 : v > 200 ? 200 : v);
     int sync = HOS_SETTING(pad_speaker_sync, 0);
     sync = sync < -100 ? -100 : sync > 150 ? 150 : sync;   /* (below 0: the TV waits, above: the pad) */
     const int ms = env_int("HOS_PAD_SPEAKER_BUFFER_MS", low_latency() ? 20 : 40, 5, 100) + (sync > 0 ? sync : 0);
     InterlockedExchange(&target, HOS_PAD_SPEAKER_RATE / 1000 * ms);
     InterlockedExchange(&tv_delay, sync < 0 ? HOS_PAD_SPEAKER_RATE / 1000 * -sync : 0);
     const int hm = HOS_SETTING(pad_speaker_headphones, HOS_PAD_HEADPHONES_ALL);
-    InterlockedExchange(&hp_mode, env_int("HOS_PAD_SPEAKER_HEADPHONE_MODE", hm < 0 ? 0 : hm > 2 ? 2 : hm, 0, 2));
+    InterlockedExchange(&hp_mode, hm < 0 ? 0 : hm > 2 ? 2 : hm);
     const int hv = HOS_SETTING(pad_speaker_headphone_volume, 80);
     InterlockedExchange(&hp_volume, hv < 0 ? 0 : hv > 100 ? 100 : hv);
     InterlockedExchange(&any_route, any);

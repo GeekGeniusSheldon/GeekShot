@@ -34,13 +34,11 @@ def main():
     backend = (ROOT/'host/rx_backend.c').read_text(encoding='utf-8')
     # (vk_menu.cpp and its modules, their rows as table lines, #1633: the Audio tab's are gpu/vk/menu/audio.cpp's)
     menu = menu_sources(ROOT)
-    header = (ROOT/'gpu/vk/vk_menu.h').read_text(encoding='utf-8')
     assert int(re.search(r'#define MKWVK_API_VERSION (\d+)', api).group(1)) >= 25   # (25: the microphone test; later versions append)
     assert api.index('int (*take_text)') < api.index('int (*audio_output_state)') < api.index('int (*mic_test)')
     table = host_table(backend)
     assert (table.get('take_text'), table.get('audio_output_state'), table.get('mic_test')) == \
         ('host_take_text', 'hos_audio_output_state', 'hos_mic_test')
-    assert 'int microphone_gain = 100;' in header
     # (#2434 f: the rows are system/audio's declarations; the live meter is the renderer's status, mic_state and
     # mic_levels, which settings-host hands the menu mod (status_json's "mic") to draw as a bar: nothing saved)
     gain, test = setting('microphone_gain'), setting('test_microphone')
@@ -56,10 +54,10 @@ def main():
     assert 'static const bool menu_scripted = getenv("RX_VK_MENU_SCRIPT") != nullptr;' in menu
     assert '~MicTick() { mic_test_tick(focused); }' in menu and 'mic_tick{mine || menu_scripted}' in menu
     assert 'mic_testing = !mic_testing;' in menu
-    # (the test is session-only: the renderer saves nothing of it, and its gain is the game's setting, taken from the
-    # snapshot by the audio module)
-    assert 'mic_testing' not in block(menu, 'void save()')
-    assert 'take_setting(opts.microphone_gain, now.microphone_gain, 0, 400);' in menu
+    # (the test is session-only: the renderer writes no setting, and its gain is the game's setting, read from the
+    # snapshot as the test runs)
+    assert 'void save()' not in menu
+    assert 'host->mic_test(mic_testing, settings_now().microphone_gain, mic_levels)' in block(menu, 'void mic_test_tick(bool focused) {')
 
     with tempfile.TemporaryDirectory(prefix='mic-test-gain-') as folder:
         work = Path(folder)
@@ -136,7 +134,9 @@ int page = 0, calls, enabled_seen, gain_seen;
 // (the page the menu system mod shows, as the game tells it when it moves: LS_ACTION_PAGE)
 std::mutex page_read_mu;
 std::string page_read = "audio";
-struct { int mic = 1, microphone_gain = 100; } opts;
+struct { int mic = 1; } opts;
+struct LsSettings { int microphone_gain = 100; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 int fake_test(int on, int gain, int *levels) {
     calls++; enabled_seen = on; gain_seen = gain;
     levels[0] = on ? 100 : 0; levels[1] = on ? 200 : 0;
@@ -147,7 +147,7 @@ struct Host { int (*mic_test)(int,int,int*); } host_value{fake_test}, *host = &h
 @HELPER@
 int main() {
     mic_test_tick(true); assert(!enabled_seen); // entering Audio alone never starts capture
-    mic_testing = true; opts.microphone_gain = 200;
+    mic_testing = true; now_settings.microphone_gain = 200;
     mic_test_tick(true); assert(enabled_seen && gain_seen == 200 && mic_levels[1] == 200);
     mic_test_tick(false); assert(!mic_testing && !enabled_seen && !mic_levels[1]);
     mic_testing = true; open_now = false; mic_test_tick(true); assert(!mic_testing && !enabled_seen);

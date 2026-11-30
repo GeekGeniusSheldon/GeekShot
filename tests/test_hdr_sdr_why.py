@@ -17,12 +17,15 @@ import argparse
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 
 def block(text, marker):
@@ -38,6 +41,7 @@ def block(text, marker):
 
 
 FIXTURE = r"""
+/* SETTINGS */
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -51,7 +55,7 @@ enum VkColorSpaceKHR { VK_COLOR_SPACE_SRGB_NONLINEAR_KHR = 0, VK_COLOR_SPACE_HDR
 struct VkSurfaceFormatKHR { VkFormat format; VkColorSpaceKHR colorSpace; };
 /* ENUM */
 struct Device { bool swapchain_colorspace = true, hdr = false; HdrSdrWhy hdr_sdr_why = hdr_sdr_none; } dev;
-struct Options { int hdr = 1, hdr_white = 200, hdr_peak = 1000; } opts;
+struct Options { int hdr = 1; } opts;
 namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
 int windows_says = -1;   // (system_hdr_on's answer: 1 on, 0 off, -1 not known)
 const char* windows_display = "Screen A";   // (and the display it names)
@@ -75,6 +79,7 @@ VkFormat pick(const std::vector<VkSurfaceFormatKHR>& formats) {
     return fmt.format;
 }
 int main() {
+    mkwvk::test_settings().hdr_paper_white = 200, mkwvk::test_settings().hdr_peak_brightness = 1000;   // (the hdr mod's)
     const std::vector<VkSurfaceFormatKHR> sdr{{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}};
     std::vector<VkSurfaceFormatKHR> hdr = sdr;
     hdr.push_back({VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT});
@@ -232,7 +237,7 @@ def main():
     # not where the extension or the driver gives no HDR10 surface)
     if "if (dev.hdr || (dev.hdr_sdr_why != hdr_sdr_no_extension && dev.hdr_sdr_why != hdr_sdr_driver)) bits |= LS_CAP_HDR;" not in menu:
         raise SystemExit("FAIL: the capabilities do not say where HDR can be had")
-    compile_and_run(args.cxx, FIXTURE.replace("/* ENUM */", enum.group(0)).replace("/* PICK */", pick), "why")
+    compile_and_run(args.cxx, FIXTURE.replace("/* SETTINGS */", SETTINGS_CXX).replace("/* ENUM */", enum.group(0)).replace("/* PICK */", pick), "why")
 
     if os.name == "nt":
         begin = main_cpp.find("#ifdef _WIN32\n// (longshot) Windows 11 24H2's advanced colour info")

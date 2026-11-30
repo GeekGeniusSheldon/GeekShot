@@ -1,6 +1,6 @@
 """The dead transient render targets are looked for at every present, not only at the eviction's pass every tenth.
 
-RX_VK_DEAD_EVERY has defaulted to 1 ("every present") since the target pool's bound grew, but the code that read it sat behind
+dead_target_sweep_presents has defaulted to 1 ("every present") since the target pool's bound grew, but the code that read it sat behind
 texture_frame's `if (frame_no % 10) return;` and so ran at every tenth present: a frame's dead targets waited up to nine more
 presents and came back to the pool ten frames' worth at once. gpu/vk/dead_targets.h now says when the pass runs and when the
 sweep between the passes does; this compiles it (and target_pool.h's idle rule) with a small fixture and checks the presents
@@ -39,18 +39,18 @@ int main() {
         const bool pass = dead_targets::pass_due(f), sweep = dead_targets::sweep_due(f, 1, true);
         looked += pass || sweep, both += pass && sweep;
     }
-    CHECK("at RX_VK_DEAD_EVERY=1 the dead targets are looked for at every present", looked == 100);
+    CHECK("at dead_target_sweep_presents=1 the dead targets are looked for at every present", looked == 100);
     CHECK("never by both at one present", both == 0);
 
-    // (RX_VK_DEAD_EVERY=10: the pass alone, as it was in effect before)
+    // (dead_target_sweep_presents=10: the pass alone, as it was in effect before)
     looked = 0;
     for (unsigned long long f = 1; f <= 100; f++) looked += dead_targets::sweep_due(f, 10, true);
-    CHECK("at RX_VK_DEAD_EVERY=10 the sweep never runs", looked == 0);
+    CHECK("at dead_target_sweep_presents=10 the sweep never runs", looked == 0);
 
     // (every second present: 2, 4, 6, 8 of each ten)
     looked = 0;
     for (unsigned long long f = 1; f <= 100; f++) looked += dead_targets::sweep_due(f, 2, true);
-    CHECK("at RX_VK_DEAD_EVERY=2 the sweep runs at the even presents between", looked == 40);
+    CHECK("at dead_target_sweep_presents=2 the sweep runs at the even presents between", looked == 40);
     CHECK("0 is taken as 1", dead_targets::sweep_due(3, 0, true));
 
     // (off: RX_VK_NO_EVICT)
@@ -62,7 +62,7 @@ int main() {
     CHECK("unused for a present and the GPU done", dead_targets::candidate(12, 10, 1, 500, 500, true));
     CHECK("not while the GPU may still use it", !dead_targets::candidate(12, 10, 1, 501, 500, true));
     CHECK("not one of several levels or layers", !dead_targets::candidate(12, 10, 1, 500, 500, false));
-    CHECK("RX_VK_DEAD_MIN_UNUSED=3 keeps one unused for two", !dead_targets::candidate(12, 10, 3, 500, 500, true));
+    CHECK("dead_target_unused_presents=3 keeps one unused for two", !dead_targets::candidate(12, 10, 3, 500, 500, true));
     CHECK("and lets one unused for three go", dead_targets::candidate(13, 10, 3, 500, 500, true));
 
     // (the pool's idle time)
@@ -92,7 +92,7 @@ def wiring():
     need(gate >= 0, "texture_frame's gate is dead_targets::pass_due")
     if gate >= 0:
         body = frame[gate:frame.index("return;", gate)]
-        need("dead_targets::sweep_due(frame_no, dead_every_presents()," in body, "the gate asks sweep_due with RX_VK_DEAD_EVERY")
+        need("dead_targets::sweep_due(frame_no, dead_every_presents()," in body, "the gate asks sweep_due with dead_target_sweep_presents")
         need("dead_targets_sweep(completed);" in body, "the gate calls the sweep before it returns")
         need('env_on("RX_VK_NO_EVICT")' in body and "dead_every_presents(), evicting)" in body, "the sweep is off with RX_VK_NO_EVICT")
         need(frame.index("pool_trim();") < gate, "the pool is trimmed before the gate, every present")
@@ -128,7 +128,7 @@ def wiring():
     for part in ("flush_textures", "flush_texture(", "readback"):
         need(part not in sweep, "the sweep writes nothing back (%s)" % part)
     every = block(tex, "uint64_t dead_every_presents()")
-    need('getenv("RX_VK_DEAD_EVERY")' in every and ": 1;" in every, "RX_VK_DEAD_EVERY defaults to 1")
+    need('settings_start().dead_target_sweep_presents' in every and ": 1;" in every, "dead_target_sweep_presents defaults to 1")
     trim = block(tex, "size_t pool_trim()")
     need('target_pool::idle_presents(getenv("RX_VK_POOL_IDLE"), reuse_memory_level(),' in trim,
          "RX_VK_POOL_IDLE defaults to target_pool.h's (idle_presents: kIdlePresents, or kIdlePresentsReuse with the take by size)")

@@ -31,7 +31,9 @@ float ratio = 43.0f / 18.0f;
 int aspect_calls = 0;
 float aspect_callback() { ++aspect_calls; return ratio; }
 Host h{aspect_callback}; Host* host = &h;
-struct { int upscale = 0, sharpness = 0, framegen = 0, hdr_contrast = 100; } opts;
+struct { int upscale = 0, framegen = 0; } opts;
+struct LsSettings { int sharpness = 0, hdr_contrast = 100; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
 std::atomic<uint32_t> present_kind{0};
 bool scaled = false;
@@ -106,7 +108,7 @@ int main(int argc, char** argv) {
     const int crop[] = {16, 8, 2560, 1440}; present(1, 4096, 2160, crop);
     if (enabled) CHECK(messages.back().find("crop=supplied:16,8 2560x1440 content=2560x1440") != std::string::npos);
     const size_t before_requests = messages.size();
-    opts.upscale = 2; opts.sharpness = 50; present(1, 4096, 2160, crop);
+    opts.upscale = 2; now_settings.sharpness = 50; present(1, 4096, 2160, crop);
     CHECK(messages.size() == before_requests);
     scaled = true; present(1, 4096, 2160, crop);
     if (enabled) CHECK(messages.back().find("route=scaled view=1 filter-request=2 sharpness-request=50") != std::string::npos);
@@ -118,8 +120,8 @@ int main(int argc, char** argv) {
     const int before_native_pq = hdr_calls;
     present(1, 4096, 2160, crop); CHECK(hdr_calls == before_native_pq + 1);   // (Native: the HDR pass, at 100% too)
     if (enabled) CHECK(messages.back().find("route=hdr") != std::string::npos);
-    opts.hdr_contrast = 150; present(1, 4096, 2160, crop); CHECK(hdr_calls == before_native_pq + 2);   // (graded)
-    opts.hdr_contrast = 100;
+    now_settings.hdr_contrast = 150; present(1, 4096, 2160, crop); CHECK(hdr_calls == before_native_pq + 2);   // (graded)
+    now_settings.hdr_contrast = 100;
     dev.hdr = false; present_native_pq = false; encoded = false;
     present(1, 4096, 2160, crop);   // (SDR again: the game's route back to scaled)
     if (enabled) CHECK(messages.back().find("route=scaled") != std::string::npos);
@@ -142,7 +144,7 @@ int main(int argc, char** argv) {
     host = nullptr; present();
     if (enabled) CHECK(messages.back().find("host-aspect=unavailable:0") != std::string::npos);
     const size_t before_slider = messages.size();
-    for (int i = 0; i < 1000; ++i) { opts.sharpness = i % 101; present(); }
+    for (int i = 0; i < 1000; ++i) { now_settings.sharpness = i % 101; present(); }
     CHECK(messages.size() == before_slider);
     ++dev.swap_extent.width; present();
     CHECK(messages.size() == before_slider + size_t(enabled));

@@ -139,7 +139,7 @@ pub fn declare(services: &Services, a: &J) -> Result<J, String> {
 /// `game/mods`, read as the game reads its system mods), in the declarations' shape `declare` takes, each with its
 /// mod's id, its place (`page`, `section`, `after`, `before`, `order`) and its conditions (`needs`, `shownIf`,
 /// `choiceNeeds`): the rows the menu lays out in the game. `unplaced`: the settings with no place instead (a row of
-/// their mod's own page alone), each `{ mod, key, kind }`.
+/// their mod's own page alone), each `{ mod, key, kind }`. A hidden setting is in neither.
 pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, String> {
     let what = if unplaced { "menu.unplacedSettings" } else { "menu.systemSettings" };
     let mods = root.parent().ok_or_else(|| format!("{what}: the tested mod has no folder around it"))?;
@@ -158,6 +158,10 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
             continue;
         }
         for s in m.get("settings").and_then(J::as_array).into_iter().flatten() {
+            // (a hidden setting is no row anywhere, placed or not: the game never hands it to the menu)
+            if s.get("hidden").and_then(J::as_bool) == Some(true) {
+                continue;
+            }
             let Some(place) = s.get("place") else {
                 if unplaced {
                     out.push(json!({ "mod": id, "key": text(s, "id"), "kind": text(s, "type") }));

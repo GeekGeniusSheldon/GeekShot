@@ -3,7 +3,7 @@
 // in each strings/<lang>.json, or is on UNTRANSLATED with why, or is the same word in the languages SAME_IN_SOME
 // lists; a key those lists hold that the menu no longer shows comes off them.
 
-import { PAGES, TABS } from "../src/layout.ts";
+import { OWN, PAGES, TABS } from "../src/layout.ts";
 import s_de from "../strings/de.json" with { type: "json" };
 import s_es from "../strings/es.json" with { type: "json" };
 import s_es_419 from "../strings/es-419.json" with { type: "json" };
@@ -32,6 +32,9 @@ const UNTRANSLATED: Record<string, string> = {
   "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades.":
     "the Simulated turf link's help (#2772): English until it is translated, as the page's rows",
   "DLSS 5": "DLSS 5 (experimental, #2503): English until it is translated",
+  "[EXPERIMENTAL] Opens the DLSS 5 page: the DLSS 5 preset, model resolution, detail and colour strength, style, the model's strengths, the skin mask, the highlight guard and, on an RTX 50 card with both files, the DLSS 5 model.":
+    "the DLSS 5 link's help (experimental, #2503): English until it is translated, as its label",
+  [OWN.no_recordings.help]: "the empty Play recording page's help: English until it is translated",
   "A": "a button",
   "B": "a button",
   "X": "a button",
@@ -98,18 +101,27 @@ const SAME_IN_SOME: Record<string, string[]> = {
   "Volume": ["fr", "it", "nl", "pt-BR"],
 };
 
-/** Every key the menu shows from the declarations and the layout (one with no letters is the same in all). */
+/** Every key the menu shows from the declarations and the layout, a link's and an own line's help too (view.ts
+ *  translates each); one with no letters is the same in all. */
 function keysNow(game: Game): Set<string> {
   // (the menu's own lines: the Microphone level meter and the empty Play recording page's)
-  const keys = new Set<string>(["Microphone level", "No recordings yet"]);
+  const keys = new Set<string>();
+  for (const o of Object.values(OWN) as { label: string; help?: string }[]) {
+    keys.add(o.label);
+    if (o.help)
+      keys.add(o.help);
+  }
   for (const d of game.menu.systemSettings() as { mod: string; label: string }[])
     if (AREAS.has(d.mod) && d.label)
       keys.add(d.label);
   for (const p of [...TABS, ...PAGES]) {
     keys.add(p.label);
-    for (const e of p.entries)
+    for (const e of p.entries) {
       if ("label" in e)
         keys.add(e.label);
+      if ("help" in e && e.help)
+        keys.add(e.help);
+    }
   }
   return new Set([...keys].filter((k) => /[A-Za-z]/.test(k)));
 }

@@ -1,6 +1,6 @@
-"""Compile and run the Quality preset Auto (this PC)'s rules (gpu/vk/auto_settings.h; no game/GPU), and check that the menu and
-the renderer still use them: the preset row reaches Auto, a first start starts on it, and the hardware is read once the window is
-known.
+"""Compile and run the Quality preset Auto (this PC)'s choice and its measuring in play (gpu/vk/auto_settings.h; no game/GPU),
+and check that the renderer reports them as facts (its capabilities and status) and makes no rule of its own: the preset row
+reaches Auto, the hardware is read once the window is known, and the game's engine_rules keeps the rules.
 
 python -I -B tests/test_auto_settings.py [--cxx g++]
 """
@@ -40,18 +40,15 @@ def check_source():
     preset = setting("quality_preset")
     if not preset or preset.get("options", [])[-1:] != ["Auto (this PC)"] or len(preset["options"]) != 7:
         raise SystemExit("system/graphics: the Quality preset row does not end in Auto (this PC), its seventh")
-    need("vk_menu.cpp", menu, ["if (first) opts.preset = kAutoPreset;",
-                               "::auto_settings::choose(hw)", "if (fp == auto_for)",
-                               # (the renderer's own lines, auto_for, auto_tuned and auto_steps, handed to the game, which
-                               # writes them: settings_now.rs's the_renderers_own_lines_come_back_byte_for_byte)
-                               "own_lines.auto_for = auto_for, own_lines.auto_tuned = auto_tuned;",
-                               "own_lines.auto_steps = auto_for ? auto_tuning.steps : 0",
-                               # (the measured tuning in play: from the replay's windows, finished once for this PC, its steps
-                               # kept across restarts)
-                               "::auto_settings::tune(tuning,", 'if (!strcmp(line, "auto_steps"))',
-                               # (the hardware changed: the renderer's part, gpu/vk/menu/preset.cpp auto_chosen, checked
-                               # by behaviour in test_menu_hooks.py)
-                               "auto_chosen();   // (the hardware changed"])
+    # (the renderer reports the facts, Auto's choice and this PC's fingerprint in its capabilities, what it measured in play
+    # in its status; the rules are the game's: longshot-game engine_rules auto_chooses, auto_resolution_for and auto_tune,
+    # held by its tests, and settings_now.rs take_facts)
+    need("vk_menu.cpp", menu, ["::auto_settings::choose(hw)", "auto_fp = ::auto_settings::fingerprint(hw, props.vendorID, props.deviceID);",
+                               "out->auto_fingerprint = auto_fp;", "::auto_settings::measure(auto_tuning,",
+                               "out->auto_load = auto_load.load(std::memory_order_relaxed);"])
+    for gone in ("hand_line(", "auto_chosen", "apply_auto", "apply_preset", "game_options_load"):
+        if gone in menu:
+            raise SystemExit("vk_menu.cpp: %s is back: the game makes Auto (this PC)'s rules and keeps its lines" % gone)
     need("vk_menu.h", (ROOT / "gpu/vk/vk_menu.h").read_text(encoding="utf-8"), ["constexpr int kAutoPreset = 6;"])
     if "constexpr int kAutoPreset" in menu:
         raise SystemExit("vk_menu.cpp defines kAutoPreset again: vk_menu.h has it")
@@ -61,14 +58,15 @@ def check_source():
         raise SystemExit("auto_settings.h: Auto sets the Output resolution (a new install's first menu close asks to restart)")
     if "auto_output" in menu:
         raise SystemExit("auto_output= is written again (Auto sets no Output resolution)")
-    # (the CPU holding the frame rate ends the tuning for this run only: no auto_tuned for it)
     tune = body(menu, "void menu_auto_tune(double gpu_ms, double draws, double fps) {")
-    need("menu_auto_tune", tune, ["::auto_settings::resolution_for(c, ur::engine(u), v,"])
-    cpu = tune[tune.index("verdict == ::auto_settings::CPU_BOUND) {"):]
-    cpu = cpu[:cpu.index("} else {")]
-    if "auto_tuned" in cpu or "return;" not in cpu:
-        raise SystemExit("menu_auto_tune: the CPU-bound verdict must end this run's tuning without auto_tuned")
-    # (the tiers' own Render resolution in auto_settings.h: test_auto_settings.cpp)
+    # (measured only under Auto, Frame generation off: the windows gathered again when the picture changes)
+    need("menu_auto_tune", tune, ["s.quality_preset != kAutoPreset || framegen_running()", "auto_tuning = {}"])
+    # (the tiers' own Render resolution in auto_settings.h is the game's presets': engine_rules PRESETS' first column)
+    rules = (ROOT / "game/crates/longshot-game/src/engine_rules.rs").read_text(encoding="utf-8")
+    table = rules[rules.index("pub const PRESETS"):]
+    tiers = [line.split("[")[1].split(",")[0] for line in table[:table.index("\n];")].splitlines()[1:6]]
+    if "constexpr int kTierResolution[] = {0, %s};" % ", ".join(tiers) not in (ROOT / "gpu/vk/auto_settings.h").read_text(encoding="utf-8"):
+        raise SystemExit("auto_settings.h kTierResolution is not engine_rules PRESETS' Render resolutions: %s" % tiers)
     # (a preset chosen through the game, the bridge or a mod runs the game's copy of these rules: longshot-game
     # engine_rules.rs preset_lines, whose tests check the Upscaler comes first and the Output resolution never)
     main = (ROOT / "gpu/vk/vk_main.cpp").read_text(encoding="utf-8")

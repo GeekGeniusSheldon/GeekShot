@@ -181,6 +181,8 @@ extern "C" int sprint_moved_while_on(void) { return moved_while_on; }
 struct Host { int version; int (*binding)(int, int, int); void (*bind)(int, int, int, int); } host_value{39, hos_binding, bind_checked},
     *host = &host_value;
 static bool can_bind() { return true; }
+int binds_moves;   // (read by none: the layout's own checks are the host table's)
+static void binds_moved() { binds_moves++; }   // (menu_module.h: the game reads the moved bindings' lines back)
 %s
 extern "C" void sprint_layout(int on) { apply_sprint_layout(on != 0); }
 """
@@ -333,10 +335,14 @@ class SprintWiringTests(unittest.TestCase):
         bindings = (ROOT / "game" / "crates" / "host-sys" / "src" / "bindings.rs").read_text(encoding="utf-8")
         self.assertIn("|| button == SPRINT", bindings, "the Controls page has no Toggle for Sprint")
         self.assertIn("pub const SPRINT: i32 = 31;", bindings, "host-sys's Sprint is not HOS_KEY_SPRINT")
-        # (#2434 d: the game owns the file: an older one (below options_version 7) gets Sprint's Toggle on as it moves,
-        # longshot-game settings_now.rs open)
-        settings_now = (ROOT / "game" / "crates" / "longshot-game" / "src" / "settings_now.rs").read_text(encoding="utf-8")
-        self.assertIn('doc.set("toggle_sprint", "1");', settings_now, "an older file does not get Sprint's Toggle on")
+        # (#2434 d: the game owns the file: an older one (below options_version 7, toggle_sprint= not 1) gets Sprint's
+        # Toggle on as it moves, longshot-game options_store.rs migrate)
+        store = (ROOT / "game" / "crates" / "longshot-game" / "src" / "options_store.rs").read_text(encoding="utf-8")
+        migrate = store[store.index("pub fn migrate("):]
+        migrate = migrate[:migrate.index("\n}\n")]
+        self.assertIn("v < 7", migrate, "the Sprint move is not tied to the files below options_version 7")
+        self.assertIn('values.insert("bind_sprint".to_owned(), Saved::Int(1));', migrate,
+                      "an older file does not get Sprint's Toggle on")
         # (the renderer's toggle_set tells the host Sprint's Toggle, host/nn_hid.c's hos_bind keeping it)
         menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
         self.assertIn("host->bind(HOS_BIND_SPRINT_TOGGLE, 0, 0, on);", menu, "the host cannot see Sprint's Toggle")

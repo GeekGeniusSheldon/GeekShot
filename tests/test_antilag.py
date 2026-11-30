@@ -67,11 +67,10 @@ if "menu_antilag()" not in wanted_fn or "opts.antilag" in wanted_fn:
 menu_fg = (ROOT / "gpu" / "vk" / "menu" / "framegen.cpp").read_text(encoding="utf-8")
 if "std::atomic<int> live_antilag" not in menu_fg:
     errors.append("gpu/vk/menu/framegen.cpp: AMD Anti-Lag 2's choice is not kept in an atomic for the presentation threads")
-# (the row's value comes from the game's snapshot: framegen_rows' settings applier takes it, then publishes it)
+# (the row's value comes from the game's snapshot: framegen_rows' settings applier publishes it for those threads)
 rows = block(menu_fg, "MENU_SETTINGS(framegen_rows,")
-take = rows.find("take_setting(opts.antilag,")
-if take < 0 or rows.find("menu_antilag_changed(opts.antilag);", take) < 0:
-    errors.append("gpu/vk/menu/framegen.cpp: framegen_rows does not publish opts.antilag via menu_antilag_changed() after taking it")
+if "menu_antilag_changed(now.amd_anti_lag_2);" not in rows:
+    errors.append("gpu/vk/menu/framegen.cpp: framegen_rows does not publish the snapshot's amd_anti_lag_2 via menu_antilag_changed()")
 
 replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
 # (present ahead, #1720: present_image's present is its end, present_out, which present_commit also runs)

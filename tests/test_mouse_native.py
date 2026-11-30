@@ -4,7 +4,7 @@ The turn itself, the player camera's yaw and pitch from the mouse's motion, is g
 game-free tests there (cargo test -p game-core camera::mouse). The camera's update (f_80644c80, its entry: the hook site
 camera.update) calls it through the core's engine callback (game/crates/game-core's engine.rs), unless a camera rig drives the
 player's facing that frame. What the host keeps is checked here, compiled on its own: the switches and the menu's rows
-(Mouse camera, option 6; Invert mouse vertical, 8; horizontal, 61, or HOS_MOUSE_INVERT_X=1), the mouse's motion with a
+(Mouse camera, option 6; Invert mouse vertical, 8; horizontal, 61), the mouse's motion with a
 test script's (a mod's pointer capture leaves it alone), and the handshake with the controller's reads: until the camera
 has run, or 150 ms after it last did, or while its state is not 3 or 4 or the game holds a button it takes the right
 stick for (hos_mouse_native_free), the motion is the right stick's (hos_mouse_native gives -1).
@@ -76,13 +76,8 @@ int hos_mouse_cam_held(void);
 int hos_mouse_cam_take(int32_t *dx, int32_t *dy);
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
-int main(int argc, char **argv) {
+int main(void) {
     fake_heap = (uint8_t *)calloc(64, 4096);
-    if (argc > 1 && !strcmp(argv[1], "env")) {   /* HOS_MOUSE_INVERT_X=1, the menu's row off: inverted */
-        CHECK(hos_mouse_cam_invert(0) && !hos_mouse_cam_invert(1));
-        if (!fails) printf("PASS\n");
-        return fails != 0;
-    }
     move_x = 5, move_y = 3;
     CHECK(hos_mouse_native() == -1);   /* no camera has run yet: the stick takes it */
     CHECK(move_x == 5 && move_y == 3);
@@ -171,10 +166,6 @@ class MouseNativeTests(unittest.TestCase):
                                    text=True, capture_output=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=30)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            # (the switch is read once a run: its own process)
-            run = subprocess.run([str(binary), "env"], text=True, capture_output=True, timeout=30,
-                                 env=dict(os.environ, HOS_MOUSE_INVERT_X="1"))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 

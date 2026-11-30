@@ -37,15 +37,18 @@ def main():
     dlss = applier[applier.index("if (take_setting(opts.dlss,"):applier.index("if (take_setting(opts.dlss_model,")]
     if "opts.resolution" in dlss:
         fail("the upscaler module's applier writes the Render resolution when the Upscaler changes")
-    if "take_setting(opts.resolution, now.resolution, 0, ur::kValues - 1, lock_resolution)" not in applier:
+    if "take_setting(opts.resolution, now.resolution, lock_resolution)" not in applier:
         fail("the upscaler module does not take the Render resolution from the snapshot as it is")
     now = (ROOT / "game/crates/longshot-game/src/settings_now.rs").read_text(encoding="utf-8")
     rules = block(now, "fn rules_after(&self, key: &str) {")
     if re.search(r'key == "dlss"', rules):
         fail("settings_now.rs rules_after: an Upscaler change moves another line")
     tune = block(menu, "void menu_auto_tune(double gpu_ms, double draws, double fps) {")
-    if "if (opts.preset != kAutoPreset || !auto_for) return;" not in tune or 'hand_line("resolution", opts.resolution);' not in tune:
-        fail("menu_auto_tune: Auto's tuning moves the Render resolution outside Auto (this PC), or not as the game's setting")
+    if "opts.resolution" in tune or "s.quality_preset != kAutoPreset" not in tune:
+        fail("menu_auto_tune: the renderer moves the Render resolution itself, or measures outside Auto (this PC)")
+    facts = block(now, "pub fn take_facts(&self) {")
+    if "on_auto" not in facts or 'self.put("resolution"' not in facts:
+        fail("settings_now.rs take_facts: Auto's tuning does not move the Render resolution as the game's setting, on Auto alone")
     rules_rs = (ROOT / "game/crates/longshot-game/src/engine_rules.rs").read_text(encoding="utf-8")
     for test in ("fn a_preset_snaps_its_resolution_to_the_upscaler()", "fn the_render_resolution_tables_are_the_renderers()"):
         if test not in rules_rs:

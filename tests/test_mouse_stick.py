@@ -1,5 +1,5 @@
 """The mouse as the right stick (host/nn_hid.c's mouse_stick) swaps left and right with the menu's Invert mouse horizontal
-(option 61, or HOS_MOUSE_INVERT_X=1), as it swaps up and down with its Invert mouse vertical (option 8).
+(option 61), as it swaps up and down with its Invert mouse vertical (option 8).
 
 mouse_stick and what it calls (the panning's move and tick, the set-up) are cut out of the source and compiled with
 stand-ins for the mouse, the clock and the menu's options. A movement to the right pushes the stick right (x > 0) and one
@@ -65,15 +65,7 @@ static void moved(int32_t dx, int32_t dy, int pointing) {
     rx = ry = 0;
     if (!mouse_stick(&rx, &ry, pointing)) printf("FAIL: the captured mouse gave no stick\n"), fails++;
 }
-int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "env")) {   /* HOS_MOUSE_INVERT_X=1, the menu's row off */
-        moved(100, 0, 0);
-        CHECK(rx < 0 && ry == 0);
-        moved(0, 100, 0);
-        CHECK(rx == 0 && ry < 0);
-        if (!fails) printf("PASS\n");
-        return fails != 0;
-    }
+int main(void) {
     for (int pointing = 0; pointing <= 1; pointing++) {
         menu_invert = menu_invert_x = 0;
         moved(100, 0, pointing);
@@ -131,8 +123,7 @@ def main():
         if build.returncode:
             raise SystemExit("the cut of host/nn_hid.c does not compile:\n" + build.stderr)
         env = {k: v for k, v in os.environ.items() if not k.startswith("HOS_MOUSE_")}
-        # (the switch is read once a run: its own process)
-        for name, argv, run_env in (("the menu's rows", [], env), ("HOS_MOUSE_INVERT_X=1", ["env"], dict(env, HOS_MOUSE_INVERT_X="1"))):
+        for name, argv, run_env in (("the menu's rows", [], env),):
             run = subprocess.run([str(binary)] + argv, text=True, capture_output=True, timeout=30, env=run_env)
             if run.returncode:
                 raise SystemExit("%s: %s" % (name, (run.stdout + run.stderr).strip()))

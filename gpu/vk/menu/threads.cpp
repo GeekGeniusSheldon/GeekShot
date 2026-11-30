@@ -12,16 +12,12 @@
 #include "threaded_rendering.h"
 #include <string>
 
-#include "menu/settings_apply.h"   // (#2434: MENU_SETTINGS)
+#include "menu/settings_apply.h"   // (#2434: MENU_LOCK)
 
 namespace mkwvk {
 
-// (#2434: these rows' values from the game's snapshot, a restart row's from the start's; they have no effect of their own, the renderer reads them where it uses them)
-MENU_SETTINGS(threads_rows, "threaded_rendering", "game_queue_priority") {
-    take_setting(opts.threaded_rendering, at_start.threaded_rendering, 0, 2);
-    take_setting(opts.game_queue_priority, at_start.game_queue_priority, 0, 1);
-}
-
+// (#2434: the three take a restart: the renderer reads them from the start's snapshot where it makes the threads and
+// the device, settings_start())
 namespace {
 /// (Game queue priority locked while RX_VK_QUEUE_PRIORITY holds it: set to a value the device takes, device_policy_env's
 /// level name or off word, it chooses the replay's queue's level for the run over the row)

@@ -2,13 +2,16 @@
 
 A game launched outside Steam keeps Steam Input's Desktop layout over its window: the pad's A arrives as Enter, B and
 Menu as Escape and View as Tab, on top of the pad SDL reads. host/nn_hid.c binds the keyboard's Enter to Plus (the
-game's pause) until options_version 8, so every A press opened the pause menu. The pad itself maps by position (an Xbox
+game's pause) until options_version 8, so every A press opened the pause menu. The game moves an older file's Plus off
+Enter (game/crates/longshot-game options_store.rs migrate_controls: Tab+Enter becomes Tab alone, its Rust test
+migrate_controls_moves_an_older_files_controls) before the host reads the bindings. The pad itself maps by position (an Xbox
 pad's bottom button is the Switch's B) and its Start is Plus; nothing in host/pad_sdl.c or bound_pad_buttons can make A
 Plus.
 
 host/nn_hid.c's binding table, binds_load and bound_down are compiled with fakes for the options file and the key states
-(as tests/test_bound_keys.py compiles them), once per file: the reporter's longshot_options.ini, a file that chose
-Enter for Plus, and no file.
+(as tests/test_bound_keys.py compiles them), once per file: the reporter's longshot_options.ini as the game hands it to
+the host after its move, a file that chose Enter for Plus, and no file. A source check: migrate_controls makes the move,
+and its Rust test is there.
 
 python -I -B tests/test_plus_binding.py [--cc gcc]
 """
@@ -129,8 +132,9 @@ int main(int argc, char **argv) {
 }
 """
 
-# the reporter's file (from #1992), the pad and key lines that matter
-REPORTER = "options_version=6\npad_a=1\npad_b=0\npad_x=3\npad_y=2\npad_plus=6\nkey_a=69,0\nkey_b=16,0\nkey_plus=9,13\n"
+# the reporter's file (from #1992), the pad and key lines that matter, as the game hands it to the host: key_plus=9,13 (Tab
+# and Enter, options_version 6) moved to Tab alone by migrate_controls, and the file's version moved on
+REPORTER = "options_version=8\npad_a=1\npad_b=0\npad_x=3\npad_y=2\npad_plus=6\nkey_a=69,0\nkey_b=16,0\nkey_plus=9,0\n"
 # a player who put Plus on Enter first in an older build: not the default pair, so it is theirs
 CHOSEN = "options_version=6\npad_a=1\npad_b=0\npad_plus=6\nkey_plus=13,9\n"
 
@@ -142,6 +146,15 @@ def main():
     cc = parse_compiler(a.cc) if a.cc else compiler_command("CC", "gcc", "clang")
     if not cc or not cc[0]:
         raise SystemExit("missing C compiler (set CC or install gcc or clang)")
+    # (the move is the game's, made before the host reads: Plus's Tab+Enter, below options_version 8, becomes Tab alone)
+    store = (ROOT / "game" / "crates" / "longshot-game" / "src" / "options_store.rs").read_text(encoding="utf-8")
+    migrate = block(store, "pub fn migrate_controls(")
+    if 'version < 8 && keys(doc, "key_plus") == Some((VK_TAB, VK_RETURN))' not in migrate or \
+            'doc.set("key_plus", &format!("{VK_TAB},0"));' not in migrate:
+        raise SystemExit("options_store.rs migrate_controls: an older file's Plus keeps Enter (Tab+Enter is not moved to Tab)")
+    if "fn migrate_controls_moves_an_older_files_controls()" not in store or \
+            'moved("options_version=7\\nkey_plus=9,13\\n"), "options_version=7\\nkey_plus=9,0\\n"' not in store:
+        raise SystemExit("options_store.rs: no test that migrate_controls moves Plus's Tab+Enter to Tab")
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
     code = [block(hid, "static int kmap_down("),
             between(hid, "static const char *const bind_names[HOS_KEY_N]", "void hos_bind(int set, int button, int slot, int code) {"),

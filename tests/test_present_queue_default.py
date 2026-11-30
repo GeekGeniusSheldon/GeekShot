@@ -9,9 +9,9 @@ FG, mailbox and FIFO), and the crashes stopped with the queue off (#1491, anothe
 v2.0.9 had turned it off after an RTX 4090 on 621.14 had a black screen with it (Hookshot issue 1161). So it is opt-in.
 
 The behaviour (gpu/vk/vk_main.cpp create_device's queue choice, cut out and compiled, its Windows branch included on any
-host): the row's value as the game has it for the run (host->game_setting_get("present_queue"): the run's --set or
+host): the row's value in the game's snapshot as the run started (settings_start().present_queue: the run's --set or
 LONGSHOT_SET over the file's), Off: no family, for NVIDIA's driver 621.24 and newer too; On: the first compute family
-without graphics, none where there is no such family; without the game, the file's present_queue= line.
+without graphics, none where there is no such family; before the game's snapshot (all zero), Off.
 The text checks: the row is the developer mod's declaration (a toggle, off, applied after a restart, the Quality preset
 left alone, on the Debug tab) the threads module takes at the start; RX_VK_PRESENT_QUEUE is a GONE switch; the
 device-lost message names the row while the queue is in use; DLSS Frame Gen's exit wait bounds the queues' own locks too (a
@@ -29,13 +29,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between  # noqa: E402
-from area_settings import setting  # noqa: E402
+from area_settings import SETTINGS_CXX, setting  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
 FIXTURE = r"""
+/* SETTINGS */
 #define VK_NO_PROTOTYPES   // (the device call below is the fixture's own)
 #include <vulkan/vulkan.h>
 #include <cstdint>
@@ -49,17 +50,7 @@ FIXTURE = r"""
 static VkDriverId driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
 static struct { VkPhysicalDevice physical = nullptr; VkPhysicalDeviceProperties props{}; } dev;
 static void logf(const char*, ...) {}
-static int row = 0;   // (the Present queue row as the game has it for the run)
-static int line = -1;   // (the file's present_queue= line without the game: -1 none)
-struct FakeHost { int (*game_setting_get)(const char*); };
-static int get_row(const char* key) { return std::strcmp(key, "present_queue") ? 0 : row; }
-static const FakeHost with_game{get_row};
-static const FakeHost* host = &with_game;
-static bool options_line(const char* key, char* out, size_t cap) {
-    if (std::strcmp(key, "present_queue") || line < 0) return false;
-    std::snprintf(out, cap, "%d", line);
-    return true;
-}
+static int& row = mkwvk::test_settings().present_queue;   // (the Present queue row in the game's snapshot as the run started)
 static void vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2* p) {
     auto* d = static_cast<VkPhysicalDeviceDriverProperties*>(p->pNext);
     if (d) d->driverID = driver_id;
@@ -97,13 +88,8 @@ int main() {
     row = 1;
     expect("AMD, the row On", choose(nvidia), 2);
     expect("no compute-only family, the row On", choose(no_compute), none);
-    host = nullptr, row = 0;   // (no game: the file's line)
-    line = 1;
-    expect("no game, present_queue=1", choose(nvidia), 2);
-    line = 0;
-    expect("no game, present_queue=0", choose(nvidia), none);
-    line = -1;
-    expect("no game, no line", choose(nvidia), none);
+    mkwvk::test_settings() = LsSettings{};   // (before the game's snapshot: all zero, Off)
+    expect("no snapshot yet", choose(nvidia), none);
     if (fails) return 1;
     std::puts("PASS: the presents' own queue only when the Present queue row asks for it");
     return 0;
@@ -120,7 +106,7 @@ def main():
     choice = between(main_cpp, "uint32_t compute_family = UINT32_MAX;", "    static const float priorities[2] = {1.0f, 1.0f};",
                      where="gpu/vk/vk_main.cpp create_device")
     # (the Windows branch, where there is one, on any host: the default it sets is what is checked)
-    fixture = FIXTURE.replace("/* CHOICE */", choice.replace("#ifdef _WIN32", "#if 1"))
+    fixture = FIXTURE.replace("/* SETTINGS */", SETTINGS_CXX).replace("/* CHOICE */", choice.replace("#ifdef _WIN32", "#if 1"))
     with tempfile.TemporaryDirectory(prefix="present-queue-default-") as tmp:
         cpp, exe = Path(tmp) / "fixture.cpp", Path(tmp) / ("fixture.exe" if os.name == "nt" else "fixture")
         cpp.write_text(fixture, encoding="utf-8")
@@ -130,8 +116,10 @@ def main():
         run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20, cwd=tmp)
         sys.stdout.write(run.stdout)
         assert run.returncode == 0, "create_device's queue choice: the presents' own queue only when the Present queue row asks"
-    assert "host->game_setting_get(\"present_queue\")" in choice and "getenv(" not in choice, \
-        "create_device: the row as the game has it for the run, no switch"
+    assert "settings_start().present_queue" in choice and "getenv(" not in choice, \
+        "create_device: the row as the game had it when the run started, no switch"
+    assert "opts.present_queue" not in (ROOT / "gpu" / "vk" / "vk_main.cpp").read_text(encoding="utf-8"), \
+        "vk_main.cpp: the row read from a copy of the renderer's, not the game's"
     decl = setting("present_queue")
     assert decl and decl.get("type") == "toggle" and not decl.get("default") and decl.get("restart") and \
         decl.get("presetExempt") and decl["place"]["tab"] == "debug", \

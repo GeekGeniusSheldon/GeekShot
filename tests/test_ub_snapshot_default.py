@@ -1,4 +1,4 @@
-"""The uniform snapshot (gpu/vk/vk_draw.cpp ub_snapshot_wanted, RX_VK_UB_SNAPSHOT) is on by default on every Intel GPU,
+"""The uniform snapshot (gpu/vk/vk_draw.cpp ub_snapshot_wanted, the ub_snapshot setting) is on by default on every Intel GPU,
 its discrete Arc cards with VRAM mirrors included, and off elsewhere; uniform_range asks it. The decision compiled alone
 against a table; no game or GPU required.
 
@@ -33,36 +33,35 @@ def block(text, marker):
     return text[start:end]
 
 
-# RX_VK_UB_SNAPSHOT's value (None: unset), the GPU's vendor, and whether the uniforms are snapshotted
+# The ub_snapshot setting's value (the developer mod's hidden choice: 0 Auto, 1 Off, 2 On), the GPU's vendor, and whether
+# the uniforms are snapshotted
 VENDORS = {"intel": 0x8086, "amd": 0x1002, "nvidia": 0x10DE}
-CASES = ([(None, "intel", 1), (None, "amd", 0), (None, "nvidia", 0)] +
-         [(v, g, 1) for v in ("1", "on", "yes") for g in VENDORS] +
-         [(v, g, 0) for v in ("0", "off", "false", "no") for g in VENDORS] +
-         # (an empty value is the PC's default, by device_policy.h's one rule for the switches; it was off)
-         [("", "intel", 1), ("", "amd", 0), ("", "nvidia", 0)])
-# The decision is device_policy.h's (ub_snapshot: the rule, then the switch by device_policy_env), which ub_snapshot_wanted
-# returns: the fixture makes the policy of a GPU of that vendor with the switch's value in place of the environment, and
-# asks the function cut from vk_draw.cpp
+CASES = ([(0, "intel", 1), (0, "amd", 0), (0, "nvidia", 0)] +
+         [(2, g, 1) for g in VENDORS] + [(1, g, 0) for g in VENDORS] +
+         # (a value no choice has is Auto: the PC's default)
+         [(3, "intel", 1), (3, "amd", 0), (3, "nvidia", 0)])
+# The decision is device_policy.h's (ub_snapshot: the rule, then the setting by device_policy_settings), which
+# ub_snapshot_wanted returns: the fixture makes the policy of a GPU of that vendor with the setting's value, and asks the
+# function cut from vk_draw.cpp
 FIXTURE = r"""
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "device_policy.h"
 static struct { mkwvk::DevicePolicy policy; } dev;
-static const char* the_value;   // (the switch's value, nullptr: unset; read in place of the environment)
-static const char* fake_getenv(const char* name) { return strcmp(name, "RX_VK_UB_SNAPSHOT") ? nullptr : the_value; }
 @@DECISION@@
 int main(int argc, char** argv) {
-    // (argv: value or -unset, the vendor, 1 snapshotted or 0)
+    // (argv: the setting's value, the vendor, 1 snapshotted or 0)
     for (int i = 1; i + 2 < argc; i += 3) {
-        the_value = strcmp(argv[i], "-unset") ? argv[i] : nullptr;
+        LsSettings s{};
+        s.ub_snapshot = atoi(argv[i]);
         mkwvk::DeviceFacts f;
         f.vendor_id = (unsigned)strtoul(argv[i + 1], nullptr, 0);
         dev.policy = mkwvk::device_policy(f);
-        mkwvk::device_policy_env(dev.policy, f, fake_getenv);
+        mkwvk::device_policy_settings(dev.policy, f, s);
         const bool got = ub_snapshot_wanted();
         if (got != (atoi(argv[i + 2]) != 0)) {
-            printf("FAIL: RX_VK_UB_SNAPSHOT=[%s], vendor 0x%04x: %s\n", the_value ? the_value : "(unset)",
+            printf("FAIL: ub_snapshot=%d, vendor 0x%04x: %s\n", (int)s.ub_snapshot,
                    (unsigned)f.vendor_id, got ? "snapshotted" : "bound in place");
             return 1;
         }
@@ -104,14 +103,14 @@ def main():
             raise SystemExit("FAIL: ub_snapshot_wanted did not build alone")
         argv = []
         for value, gpu, want in CASES:
-            argv += ["-unset" if value is None else value, hex(VENDORS[gpu]), str(want)]
+            argv += [str(value), hex(VENDORS[gpu]), str(want)]
         r = subprocess.run([str(exe), *argv], capture_output=True, text=True, timeout=30)
         if r.returncode:
             print(r.stdout + r.stderr)
             raise SystemExit("FAIL: the uniform snapshot's default is wrong (on for every Intel GPU, mirrors or not; off "
-                             "elsewhere; RX_VK_UB_SNAPSHOT by the switches' rule)")
-    print("decision: %d cases: unset, on for Intel (discrete Arc included), off for AMD and NVIDIA; RX_VK_UB_SNAPSHOT by "
-          "the switches' rule" % len(CASES))
+                             "elsewhere; the ub_snapshot setting either way)")
+    print("decision: %d cases: Auto, on for Intel (discrete Arc included), off for AMD and NVIDIA; the ub_snapshot "
+          "setting either way" % len(CASES))
     print("PASS")
 
 

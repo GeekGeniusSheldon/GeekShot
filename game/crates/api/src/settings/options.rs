@@ -1,8 +1,8 @@
 //! The player's settings file's lines (`settings.toml`, which `longshot-game`'s `settings_file` writes as one table per
 //! mod), as the game side reads and writes them: the settings kept there (`Store::Options`).
 //!
-//! `longshot-game` implements [`OptionsFile`] over it, the renderer's own lines in it too.
-//! Each line is `key=text`; the game side's values are written in these forms, which the renderer's reader takes:
+//! `longshot-game` implements [`OptionsFile`] over it; the native sides read the values from its snapshot, never a line.
+//! Each line is `key=text`, the game side's values written in these forms:
 //!
 //! | Setting | Text |
 //! |---|---|

@@ -1,6 +1,6 @@
 // (longshot) The pipeline cache written before the title after a start that compiled its noted pipelines (vk_draw.cpp
 // precompile_run), and what a forced save did, in words (pipeline_cache_save). In play the cache is written only once it has
-// grown 64 MB (RX_VK_PLAY_SAVE_START_MB). A start that compiled every noted pipeline under new keys grew it far less on RADV:
+// grown 64 MB (play_save_start_mb). A start that compiled every noted pipeline under new keys grew it far less on RADV:
 // 4.3 MB for 32,438 pipelines on a Steam Deck, because Mesa keeps a pipeline as its key and the hashes of its shaders, and the
 // shaders' code was already in the cache. Unwritten, the next start had to find them all again in the driver's own folder.
 // RX_VK_PRECOMPILE_SAVE_S=<s>: the precompile's build time that writes it (30; 0: never). Standard library only:

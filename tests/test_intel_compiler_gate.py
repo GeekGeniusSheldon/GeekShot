@@ -58,7 +58,7 @@ def main():
     # (vk_menu.cpp and its modules, their rows as table lines: menu_text, #1633)
     menu = menu_sources(ROOT)
     side = block(menu, "bool intel_compiles_side_by_side() {")
-    need("return intel_side_by_side_chosen(opts.intel_compiles, dev.props.deviceID, dev.props.driverVersion);" in side,
+    need("return intel_side_by_side_chosen(settings_start().intel_shader_compiles, dev.props.deviceID, dev.props.driverVersion);" in side,
          "the lock does not read the Intel shader compiles row (its Auto with the GPU and the driver: intel_compiles.h)")
     # (#2434: RX_VK_NO_INTEL_SERIAL is gone; LONGSHOT_SET=system/developer:intel_shader_compiles=side-by-side or
     # one-at-a-time sets the row for a run, the game's run layer)

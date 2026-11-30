@@ -1,6 +1,6 @@
 // The Insert menu's upscaler and Quality preset modules (gpu/vk/menu/upscaler.cpp, preset.cpp) built as the renderer builds
-// them, over stand-ins for what they ask the renderer (below): the rows' help lines, their locks (MENU_LOCK) and appliers
-// (MENU_SETTINGS), and Auto (this PC)'s renderer part (auto_chosen). No game or GPU.
+// them, over stand-ins for what they ask the renderer (below): the rows' help lines, their locks
+// (MENU_LOCK) and appliers (MENU_SETTINGS); the Quality presets' rules are the game's (engine_rules, its tests). No game or GPU.
 // Built and run by tests/test_menu_hooks.py; preset.cpp is its own translation unit, upscaler.cpp is included here for its
 // file-local hn_* and lock_* functions.
 #include "../../gpu/vk/menu/upscaler.cpp"
@@ -233,17 +233,6 @@ void check_appliers() {
     need(opts.dlss == ur::DLSS && hooks::drs_resets == 0, "the start pass runs the upscaler applier's effects");
 }
 
-// Auto (this PC) chosen: its tier kept as the budget, this PC's fingerprint, the tuning begun again
-void check_presets() {
-    hooks::reset();
-    auto_choice = {};
-    auto_choice.tier = 2;
-    auto_fp = 99, auto_for = 1, auto_tuned = 5, auto_tuning.steps = 2;
-    auto_chosen();
-    need(opts.budget == 2 && auto_for == 99 && auto_tuned == 0 && auto_tuning.steps == 0,
-         "auto_chosen: the tier, this PC's fingerprint or the tuning begun again is missing");
-}
-
 } // namespace
 
 int main() {
@@ -256,7 +245,6 @@ int main() {
     check_upscaler_help();
     check_resolution_and_model_help();
     check_appliers();
-    check_presets();
     if (failures) {
         std::fprintf(stderr, "%d menu hook check(s) failed\n", failures);
         return 1;

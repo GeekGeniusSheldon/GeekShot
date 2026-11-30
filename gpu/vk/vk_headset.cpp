@@ -7,6 +7,7 @@
 // The session is on the replay's own queue: the runtime may use it inside the calls held() makes (XR_KHR_vulkan_enable), each
 // under dev.present_mu as the replay's submits are and none of them with a wait inside (vk_headset_picture.h queue_hold).
 #include "vk_headset.h"
+#include "menu/settings_apply.h"   // (settings_start: the Headset row as the run started)
 
 #include <algorithm>
 #include <chrono>
@@ -142,11 +143,10 @@ void say_no_process() {
 
 // ---- the start ----
 
-/// The Headset row from the game's settings, before the menu is loaded.
+/// The Headset row as the run started (the game's snapshot), before the menu is loaded.
 bool asked() {
     if (env_on("LONGSHOT_PREPARE_ONLY")) return false;   // (the Builder's shader preparation: no game)
-    char value[32];
-    return options_line("headset", value, sizeof value) && atoi(value) != 0;
+    return settings_start().headset != 0;
 }
 
 PFN_xrGetInstanceProcAddr open_loader() {

@@ -60,10 +60,6 @@ int hos_trust_set(const char *id, const char *key, const char *value) {
     return game_builder_trust(id, key, value);
 }
 
-/* The options file written again (the Insert menu's writer, gpu/vk/vk_menu.cpp save, through rx_option_set's
-   HOS_OPT_OPTIONS_SAVE), with the game side's own lines as it has them now (game.h's game_options_value): a setting kept in
-   the file changed without the menu. On the calling thread, under the menu's lock */
-void hos_options_save(void) { rx_option_set(HOS_OPT_OPTIONS_SAVE, 1); }
 
 #ifndef _WIN32
 int hos_bridge_key_held(void);   /* (posix/win32_posix.c: a key the control bridge pushed is held now) */

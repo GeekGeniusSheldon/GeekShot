@@ -27,7 +27,7 @@ def check_source(src):
     """The eviction pass still uses the rule"""
     for needle in ('#include "target_overlap.h"', "target_overlap::ShiftedOver over{lo, hi, tex->last_frame};",
                    "const bool overwritten = shifted || drawn_over(tex);", "return !drawn_over(tex) && !drawn_over_shifted(tex);",
-                   'getenv("RX_VK_DEAD_MIN_UNUSED")', "if (tex->last_value > completed)"):
+                   'settings_start().dead_target_unused_presents', "if (tex->last_value > completed)"):
         if needle not in src:
             raise SystemExit("vk_texture.cpp no longer has: " + needle)
 

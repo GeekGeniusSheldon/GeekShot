@@ -5,32 +5,27 @@
 #include "auto_settings.h"
 
 #include "vk_internal.h"
+#include "menu/settings_apply.h"   // (settings_now, settings_start: the game's settings, read where they are used)
 
 
 namespace mkwvk {
 
-// (out of the box every feature is off: what the game does on its own. The ini beside the executable keeps a player's choices)
+/// The values the renderer holds itself, apart from the game's snapshot: each is a setting's value as the renderer runs it
+/// while it differs from the game's (an Output resolution preview in trial, a module's lock, the environment, the
+/// window's own fullscreen, a device or card found by its id), or the renderer's own state (the preset's memory tier,
+/// the controls' Toggle column). Every other setting is read from the snapshot where it is used: settings_now().<field>,
+/// settings_start().<field> for one that takes a restart or is read once for the run. The appliers (MENU_SETTINGS) set
+/// these from the snapshot
 struct Options {
     int framegen = 0;     // made frames: 0 off, 1 Auto (to the display's refresh), or 2 to 8 times the game's frames
-    int framegen_target = 0;  // (longshot) Auto frame generation's Visual FPS target: 0 Display Hz, 1 60, 2 72, 3 90, 4 120 (framegen_auto.h)
     int framegen_by = 0;  // (longshot) who makes them at 2x and up: 0 DLSS FG (NVIDIA DLSS Frame Generation), 1 Built-in FG
                           // (the renderer's own, vk_framegen.cpp; vk_dlss.cpp dlss_fg_wanted), 2 FSR 3.1 FG (AMD FSR 3.1's
                           // frame interpolation, vk_fsr3fi.cpp asked). At 0, FSR 3.1 makes what DLSS-G does not (Frame
                           // generation's Auto); where DLSS-G cannot run, 0 is FSR 3.1 FG and the row has it and Built-in FG.
                           // An options file's 0 from before was Auto, DLSS FG where it runs: the same default
-    int pace = 0;         // frames shown on an even line (vk_framegen.cpp)
     int vsync = 0;        // (longshot) V-Sync, the swapchain's present mode (vk_main.cpp create_swapchain, made again at once): 0 Auto
-                          // (mailbox where the driver has it), 1 On (FIFO), 2 Off (immediate). RX_VK_FIFO / RX_VK_IMMEDIATE over it
-    int threaded_rendering = 0;   // (longshot) Threaded rendering (threaded_rendering.h): 0 Auto (by the CPU's cores: both threads
-                          // from 4 when buffer pools are mirrored, the recorder thread alone with 6 or more without mirrors, off
-                          // with fewer; off everywhere were threaded::kAutoEnabled off), 1 On (the
-                          // render thread and the recorder thread), 2 Off. Read once, at the start (menu_render_thread,
-                          // menu_recorder_thread); RX_VK_ASYNC and RX_VK_RECORDER, when set, over it
+                          // (mailbox where the driver has it), 1 On (FIFO), 2 Off (immediate)
     int hdr = 0;          // (longshot) HDR10 out (vk_framegen.cpp framegen_hdr): 0 off, 1 the SDR picture expanded, 2 the game's own (native) HDR; when the display has it (the swapchain made again at once)
-    int hdr_white = 200;  // HDR paper white, nits (the picture's white)
-    int hdr_peak = 1000;  // HDR peak brightness, nits (its brightest highlights)
-    int hdr_contrast = 100;   // HDR contrast in percent around mid grey, as RenoDX grades it; 100 none (vk_framegen.cpp framegen_hdr)
-    int fps_cap = 0;      // (longshot) Game frame rate cap: -2 45, -1 30, 0 60, 1–5 90–240, 6 Uncapped (system/graphics frame_rate_cap; host/nn_vi.c)
     int resolution = 0;   // the 3D's (Render resolution): 0 Auto (the game's dynamic resolution), else a share of the output,
                           // 1..6 = 100%, 75%, 67%, 50%, 58%, 33% (upscaler_rows.h; the hook sites dynres.*, render.fixedScale*)
     int output_res = 0;   // the game's whole frame, docked: 0 its 2048x1152, then the sizes the screen offers (vk_menu.cpp outputs,
@@ -38,7 +33,6 @@ struct Options {
                           // once, at the start (host/nn_applet.c)
     int upscale = 0;      // to the window (Window scaling filter, saved as upscaling): 0 off (the plain copy), 1 Catmull-Rom, 2 Lanczos
     int reflex = 0;       // NVIDIA Reflex: 0 off, 1 on, 2 on + boost (vk_reflex.cpp; NVIDIA GPUs with VK_NV_low_latency2)
-    int antilag = 0;      // AMD Anti-Lag 2: 0 off, 1 on (vk_antilag.cpp; AMD GPUs with VK_AMD_anti_lag)
     int dlss = 0;         // the Upscaler (its name from before FSR: options files and the tests' stand-ins keep it): 0 the game's
                           // own network, 1 NVIDIA DLSS, 2 NVIDIA DLAA (a build with NVIDIA's SDK only), 3 AMD FSR 3.1 (vk_fsr3.cpp),
                           // 4 AMD FSR 4, 5 its native AA (a build with FSR 4 only). upscaler_rows.h; vk_temporal.cpp. Saved as dlss
@@ -49,71 +43,27 @@ struct Options {
                           // network; upscaler_rows.h FSR4_MODEL_LITE; vk_fsr4.cpp). A run's LONGSHOT_SET over it
     int dlss_pre_bloom = 0;   // (longshot) DLAA before the bloom: 0 off (DLAA after the game's bloom and tone map), 1 on
                               // (vk_temporal.cpp pre_bloom_wanted; DLAA only). Saved as dlss_pre_bloom
-    int sharpness = 0;    // 0 to 100
-    // (longshot) DLSS 5, NVIDIA's neural rendering after the upscaler (gpu/vk/menu/dlss5.cpp: its rows, shown only with NVIDIA's
-    // nvngx_dlssnr.dll found; vk_dlss.cpp dlss_nr_chain). Its values at first are the Default preset's (menu/dlss5.h);
-    // a row that shows 0 to 2 holds hundredths
-    int dlss5 = 0;                     // Off, On
-    int dlss5_resolution = 65;         // the model's working size: 25 to 100 % of the picture, in fives
-    int dlss5_detail = 164;            // how far the picture moves to the model's, 0 to 200
-    int dlss5_colour = 126;            // how much of the model's colour comes too, 0 to 200
-    int dlss5_style = 2;               // 0 Standard, 1 Natural, 2 Cinematic
-    int dlss5_strengths = 2;           // 0 as in OptiScaler, 1 the model's defaults, 2 applied (the four below reach it)
-    int dlss5_intensity = 162;         // the model's own strength, 0 to 200
-    int dlss5_local_structure = 122;   // 0 to 200
-    int dlss5_local_tone = 114;        // 0 to 200
-    int dlss5_skin = 74;               // below 0 (the setting's -2) follows the local structure, else 0 to 200
-    int dlss5_auto_mask = 1;           // the model's automatic skin mask: Off, On
-    int dlss5_highlight = 17;          // the most the model may brighten or darken a pixel: 10 to 80 tenths (1.7x)
-    int dlss5_model = 0;               // the file that runs it on an RTX 50 with both (dlss_nr_model.h): 0 Auto (NVIDIA's),
-                                       // 1 NVIDIA's, 2 the community FP16 one; after a restart
     int anisotropy = 4;   // (longshot) Anisotropic filtering: 0 the game's own (1x or 2x), 1 2x, 2 4x, 3 8x, 4 16x (the
-                          // device's limit at most; gpu/vk/vk_draw.cpp aniso_override, RX_VK_ANISO over it)
-    int realtime = 1;     // game time follows the clock (host/nn_vi.c); 0: per frame (slower frames, slower game)
-    int handheld = 0;     // the game's handheld profile: ~4 fps, softer; read once, at the start (host/nn_applet.c)
+                          // device's limit at most; gpu/vk/vk_draw.cpp aniso_override)
     int ultrawide = 1;    // the Aspect ratio row. Saved as ultrawide=, read once, at the start (host/hos_main.c): 1 the monitor's own
                           // shape (the default), 0 the game's 16:9 (an older file's 0 on a screen narrower than 16:9 moves to 1,
                           // options_version 6: host/hos_wide_size.h hos_aspect_on). In the menu, from menu_init on: a place in
                           // vk_menu.cpp's output_shapes, the shapes of the sizes offered, the monitor's own marked; another shape than
                           // 16:9 and the monitor's is output_res's own (outputs_sync, save)
-    int menu_shortcut = 2;   // 0 Insert or F1, 1 F1 only, 2 Insert, F1 or Esc (F1 always opens the menu). 2 by default, as a PC
-                             // game's pause menu; an older file's 0, the default it then was, moves to 2 (options_version 5)
-    int menu_theme = 0;   // (longshot) the overlays' look: 0 Modern dark, 1 Classic (the game's tan and gold; gpu/vk/vk_ui_theme.h set_theme)
-    int menu_size = 2;   // (longshot) the overlays' size: 1 Small, 2 Medium, 3 Large (gpu/vk/vk_ui_theme.h unit; an older file's 0 Auto: Medium)
     int fullscreen = 0;   // borderless, at the monitor's size: F11 is the same setting
     int gpu_device = 0;   // graphics card index: 0 Auto, 1..N device 0..N-1 (gpu/vk/vk_main.cpp; RX_VK_DEVICE)
-    int sprint_toggle = 1; // the Controls page's Toggle for Sprint (toggle_sprint=): 1, the default, a
+    int sprint_toggle = 1; // the Controls page's Toggle for Sprint (toggle_sprint=, HOS_OPT_SPRINT_TOGGLE): 1, the default, a
                            // press turns it on and the next or Link's state off; 0: Sprint while its key or button is held
-    int input_replay_sync = 1;   // Drift correction (menu/input_recording.cpp): 0 Off, 1 every update, 2 every second, 3 every 5 s
-    int rumble = 100;     // Vibration strength: percent of what the game asks for, 25 to 200 (host/pad_sdl.c; rumble_strength=)
     int hold_toggle = 0;  // enabled Switch buttons (1 << HOS_SW_*); persisted as toggle_<button>, not one mask entry
     int pad_layout = 0;   // 0 Nintendo (default), 1 Xbox / PC, 2 Swap Face Buttons, 3 Switch 2 Pro (every button the pad's own), 4 Custom
-    int pad_menu = 1;     // the controller's button that opens and closes the Insert menu: 0 none, 1 Home, 2 GL, 3 GR (the back buttons)
     int prompts = 0;      // the button icons: 0 Auto (the controller), 1 Switch, 2 Xbox, 3 PS4, 4 PS5, 5 Steam Deck (host/prompts.c)
-    int game_queue_priority = 0;   // (longshot) Game queue priority (Debug tab): 0 Off, none asked; 1 Low, the replay's queue at
-                                   // global priority low with NVIDIA's driver on Windows and a fixed frame generation multiplier
-                                   // at the start (device_policy.h replay_queue_priority; RX_VK_QUEUE_PRIORITY over it). Read
-                                   // once, at the start (vk_main.cpp create_device)
-    int descriptor_reuse = 1;  // (on by default since options_version 4) a draw keeps its descriptors through other slots' registrations (gpu/vk/vk_draw.cpp; RX_VK_DESC_REUSE)
-    int sampler_cache = 0;     // sampler ids answer their parameters without the registrations' lock (gpu/vk/vk_draw.cpp; RX_VK_SAMPLER_CACHE)
-    int astc_rgba8 = 0;   // (longshot) big ASTC textures kept as decoded RGBA8, not re-encoded to BC3 (gpu/vk/vk_texture.cpp
-                          // bc_ready): the AMD texture workaround. Read once, at the start
-    int intel_compiles = 0;   // (longshot) Intel's shader compiler on Windows: 0 Auto (side by side where it was measured,
-                              // intel_compiles.h, else one thread at a time), 1 side by side, 2 one at a time (vk_internal.h
-                              // IntelDriverGate). Read once, at the start
-    int intel_quick = 1;   // (longshot) Intel's one-at-a-time compute builds: a dispatch's pipeline first without the optimizer,
-                           // the optimized one bound once made (vk_draw.cpp compute_optimize)
     int preset = 0;       // quality preset: 0 Custom, 1 Minimum (4GB), 2 Low (6GB), 3 Balanced (8GB), 4 High (12GB), 5 Ultra (16GB+),
                           // 6 Auto (this PC), kAutoPreset (its tier: budget)
     int budget = 0;       // the preset the settings came from, kept when another row turns the preset to Custom: Minimum's (1)
                           // trims the textures' mips on a small card (vk_texture.cpp low_vram_texture_mips). Saved as memory_budget;
                           // 0: none, and Custom goes by Auto (this PC)'s tier (menu_memory_tier). No preset or row sets the
                           // VRAM budgets: one rule by the card (texture_budget.h, mirror_budget.h)
-    int game_lang = 0;    // the game's language at the next start (vk_menu_i18n.h game_lang_code): the settings' game_language (menu/language.cpp)
-    int menu_lang = 0;    // this menu's language: 0 Auto (the game's own), else the menu's languages[menu_lang - 1]
-                          // (vk_menu_i18n.cpp). Saved as menu_language
     int mic = 1;          // (longshot) the ocarina's microphone: 0 Off, 1 the system's default, 2.. a device as host->mic_name lists it (host/nn_audio_in.c)
-    int microphone_gain = 100; // software capture gain, 0..400%; leaves the system's input volume alone
     int reshade = 0;      // (longshot) the ReShade preset: 0 Off, 1 Warm, 2 Cool, 3 User (its file in reshade/selected.txt), 4.. the others (reshade/fx_builtin.h)
 };
 extern Options opts;
@@ -131,8 +81,7 @@ void menu_auto_tune(double gpu_ms, double draws, double fps);   // (the replay's
 bool menu_drs_enabled();   // (RX_VK_DRS=0 or HOS_RES_SCALE set: false, lets vk_replay skip the 1 s DRS window)
 void menu_drs_tick(double gpu_ms, double draws, double native_fps);   // (~1 s native-present windows: host DRS for Render resolution = Auto)
 void drs_reset();   // (reset host DRS controller and republish atomic snapshot when upscaler/resolution/preset changes)
-/// (longshot) The V-Sync row as this run applies it: RX_VK_FIFO=1 is On and RX_VK_IMMEDIATE=1 Off, whatever the row says
-/// (for the run only: the row keeps the player's choice). 0 Auto, 1 On, 2 Off
+/// (longshot) The V-Sync row as this run applies it: Auto is Off while a headset runs. 0 Auto, 1 On, 2 Off
 int menu_vsync();
 /// The colour correction the Insert menu's palette takes now: the Colour vision system mod's mode (its `colour_vision`
 /// setting; 0 Off, 1 Protan, 2 Deutan, 3 Tritan; 0 with the mod off). Its output effect corrects the picture. Any thread
@@ -170,11 +119,13 @@ int menu_control_state(char* out, size_t cap);
 /// (longshot) The scene buffer is RGBA16F now, not the game's R11G11B10F: a mod asked for it with Native HDR (the host's
 /// hos_scene_rgba16f, the hook site render.sceneFormat; MkwVkHost.scene_rgba16f, version 73). The upscalers take it then
 bool scene_rgba16f();
-int menu_framegen_target();   // renderer's atomic snapshot of the Visual FPS target row
+int menu_framegen_target();   // (the Visual FPS target: the game's frame_generation_target, 0 to 4)
+bool resolution_auto();       // (the game's dynamic resolution: Resolution Auto)
 int resolution_scale();       // (the fixed path's scale in 1/10000: the Resolution row's, as a twelfth of the output)
 bool effective_resolution_auto();   // (runtime resolution Auto after host DRS)
 int effective_resolution_scale();   // (runtime scale in 1/10000 after host DRS, RX_VK_DRS=0 restores resolution_scale())
-void menu_option_set(int id, int value);   // (from the game's side: the host's HOS_OPT_* notices, vk_api.h)
+/// (from the host: HOS_OPT_VIBRATION_STATUS, _RESHADE_SPLIT and _BACKGROUND_PAUSED)
+void menu_option_set(int id, int value);
 /// (version 71, #2434) The game's settings as it holds them: each row set as the snapshot says (one that takes a restart from
 /// at_start's), without a save. 1 taken; 0 a snapshot of another layout. Any thread
 int menu_settings_apply(const LsSettings* now, const LsSettings* at_start);

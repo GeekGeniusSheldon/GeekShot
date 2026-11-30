@@ -14,6 +14,7 @@ import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+from area_settings import SETTINGS_CXX   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -51,7 +52,13 @@ struct Texture {
     VkImageType type = VK_IMAGE_TYPE_2D;
 };
 struct { bool sparse_images = false; VkPhysicalDevice physical{}; VkPhysicalDeviceProperties props{}; } dev;
-struct { int preset = 1, budget = 1; } opts;
+struct { int preset = 1; } opts;
+// (the preset as the menu holds it, opts.preset, and as the game's snapshot has it, quality_preset and memory_budget: the
+// tier menu_memory_tier reads)
+static void choose(int preset, int budget) {
+    opts.preset = preset;
+    mkwvk::test_settings().quality_preset = preset, mkwvk::test_settings().memory_budget = budget;
+}
 constexpr int kAutoPreset = 6;   // (gpu/vk/vk_menu.h: the Quality preset Auto (this PC), its tier's budgets in budget)
 struct { int tier = 0; } auto_choice;   // (vk_menu.cpp: Auto (this PC)'s choice for this PC, made at the start)
 @TIER@
@@ -80,8 +87,7 @@ void check_image(const Texture& x, int skip, int width, int levels) {
 int main(int argc, char** argv) {
     CHECK(argc == 16);
     auto_choice.tier = std::atoi(argv[15]);
-    opts.preset = std::atoi(argv[1]);
-    opts.budget = std::atoi(argv[12]);
+    choose(std::atoi(argv[1]), std::atoi(argv[12]));
     dev.props.deviceType = std::atoi(argv[13]) ? VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU : VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     ram = std::strtoull(argv[14], nullptr, 10) << 20;
     allowed = std::strtoull(argv[2], nullptr, 10) << 20;
@@ -99,9 +105,9 @@ int main(int argc, char** argv) {
     if (std::atoi(argv[10])) {
         // The budget is cached, but choosing Minimum in the menu must still
         // change defaults for textures made afterwards, and switching back too.
-        opts.preset = 1, opts.budget = 1;
+        choose(1, 1);
         Texture minimum{3072,3072,1,12}; trim(minimum,&t); check_image(minimum,2,768,10);
-        opts.preset = 2, opts.budget = 2;
+        choose(2, 2);
         Texture low{3072,3072,1,12}; trim(low,&t); check_image(low,0,3072,12);
     }
     std::printf("PASS %s\n",argv[11]);
@@ -190,7 +196,7 @@ int main(int argc, char** argv) {
     with tempfile.TemporaryDirectory(prefix="low-vram-mips-") as tmp:
         cpp = Path(tmp) / "fixture.cpp"
         exe = Path(tmp) / ("fixture.exe" if os.name == "nt" else "fixture")
-        cpp.write_text(fixture, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + fixture, encoding="utf-8")
         cmd = [a.cxx, "-std=c++20", "-O2", "-I", str(ROOT)]
         if a.headers:
             cmd += ["-I", a.headers]

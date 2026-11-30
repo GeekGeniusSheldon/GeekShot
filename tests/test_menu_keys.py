@@ -125,7 +125,7 @@ def main():
         subprocess.run([str(exe)], check=True)
 
     # (Insert, F1 or Esc: Esc on a closed menu opens it, and that press does not also go back a page)
-    need(tick, r"const bool esc_opens = opts\.menu_shortcut == 2 && press\[5\] && !open_now\.load\(\);\s*"
+    need(tick, r"const bool esc_opens = settings_now\(\)\.menu_shortcut == 2 && press\[5\] && !open_now\.load\(\);\s*"
                r"if \(esc_opens\) press\[5\] = false;", "Esc does not open a closed menu with the Esc shortcut")
     need(tick, r"\} else if \(press\[0\] \|\| press\[6\] \|\| esc_opens\) \{\s*open_now = !open_now\.load\(\)",
          "the Esc shortcut's press does not open the menu")

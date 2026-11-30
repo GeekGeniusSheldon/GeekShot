@@ -186,6 +186,8 @@ def main():
     for name in gone_names:
         if name in names:
             bad.append("%s is both a switch and a removed one" % name)
+    for name in sorted({n for n in gone_names if gone_names.count(n) > 1}):
+        bad.append("%s is removed twice (two GONE rows)" % name)
     read = literals()
     for name in sorted(read):
         if name in PREFIXES:

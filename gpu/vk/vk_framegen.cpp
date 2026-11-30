@@ -2,7 +2,7 @@
 // between by a display thread, so a game at 60 fps is shown at 120 (a Fixed multiplier of 3: 180). The WebGPU
 // renderer's (gpu/render/rx_framegen.cpp, whose comments explain it), on Vulkan:
 //   1. each frame is copied (it may be drawn over next frame) and reduced to quarter-size luma;
-//   2. block matching: a vector per 16x16 pixels within +-32 pixels (RX_VK_FRAMEGEN_RADIUS quarter texels, default
+//   2. block matching: a vector per 16x16 pixels within +-32 pixels (the framegen_radius setting's quarter texels, default
 //      8), then a 3x3 median of them;
 //   3. each in-between frame at time t blends the last frame moved back along t and the new one forward along 1 - t.
 // Recorded into the present's own recording, after the game's work; the display thread shows the made frames and
@@ -454,7 +454,7 @@ bool init() {
     const auto undo = [] { drop_setup(); return false; };
     if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return false;
     const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    const int radius = getenv("RX_VK_FRAMEGEN_RADIUS") ? std::clamp(atoi(getenv("RX_VK_FRAMEGEN_RADIUS")), 1, 16) : 8;
+    const int radius = settings_start().framegen_radius > 0 ? std::min(settings_start().framegen_radius, 16) : 8;   // (0 Auto)
     const VkSpecializationMapEntry me{0, 0, 4};
     const VkSpecializationInfo spec{1, &me, 4, &radius};
     if (!make_pipe(fg.copy, BUILTIN_SPV_ARGS(FG_COPY_COMP_SPV), {S, I}, 16) ||
@@ -917,7 +917,7 @@ void display_main() {
         // was the stutter, whatever the frame rate. Every frame now has its place on an even line, the recent frame time
         // apart, a frame early waiting for it: never more than one game frame behind what the game handed over, and a line
         // that has fallen behind what came starts again from now. Frame pacing off: as they come.
-        const bool pace = opts.pace != 0;
+        const bool pace = settings_now().frame_pacing != 0;
         s.auto_timed = j.set->shown >= 0;   // (Auto: each frame at its own refresh's time)
         s.shown = s.auto_timed ? j.set->shown : j.set->made + 1;
         // (longshot) FIFO's catch-up: a set whose game frame would come over a refresh late leaves made frames out, spread
@@ -991,7 +991,7 @@ void display_main() {
         }
         Taken& s = taken[0];
         const Job& j = s.j;
-        const bool pace = opts.pace != 0;
+        const bool pace = settings_now().frame_pacing != 0;
         // (taken early: its copies that the set before left no images for)
         copy_up_to(s, (int)dev.swap_spare.load(std::memory_order_relaxed));
         const bool first = s.ahead && s.pending[0].used;   // (its first copy made ahead)
@@ -1229,7 +1229,8 @@ int fx_present(bool pq) { return pq ? MKWVK_FX_PRESENT_NATIVE : dev.hdr ? MKWVK_
 FxOutputFrame fx_frame(int stage, bool pq) {
     FxOutputFrame f;
     f.stage = stage, f.present = fx_present(pq);
-    f.paper_white = (float)std::clamp(opts.hdr_white, 80, 500), f.peak = (float)std::clamp(opts.hdr_peak, 400, 10000);
+    const LsSettings& s = settings_now();
+    f.paper_white = (float)std::clamp(s.hdr_paper_white, 80, 500), f.peak = (float)std::clamp(s.hdr_peak_brightness, 400, 10000);
     f.world = world_now.load(std::memory_order_relaxed);
     return f;
 }
@@ -1252,7 +1253,7 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
     // (a picture larger than the window takes the pass even with the filter Off: the blit's linear filter reads 2 x 2 of the
     // picture whatever the shrink, and fine detail shimmered)
     const bool shrink = source.w > dw || source.h > dh;
-    const bool scaling = opts.upscale || opts.sharpness || wide.side || shrink;
+    const bool scaling = opts.upscale || settings_now().sharpness || wide.side || shrink;
     // (the mods' output effects of the SDR picture, the CRT filter's among them; asked while the game presents Native HDR,
     // those that take only the SDR picture are marked bypassed: never applied to PQ codes)
     const bool outfx = fx_output_any(MKWVK_FX_STAGE_SDR, fx_present(pq));
@@ -1330,7 +1331,7 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
         to_general(cmd, scale.scaled.image);
     }
     struct { int mode; float sharp; float x0, x1; int side; int crop[4]; } pc{
-        opts.upscale, opts.sharpness / 100.0f, wide.x0, 1.0f - wide.x0, wide.side,
+        opts.upscale, settings_now().sharpness / 100.0f, wide.x0, 1.0f - wide.x0, wide.side,
         {(int)source.x, (int)source.y, (int)source.w, (int)source.h}};
     if (wide.side == 1) {   // (the blurred sides: first the picture at 1/8, each pixel the mean of its 8 x 8, which they blur)
         // (the checked source rectangle, as the crop above: the picture src now holds)
@@ -1362,7 +1363,7 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
         reported = true;
         logf("vk: upscale dispatched: mode %d, sharpness %d%% (of RCAS's strongest, neighbours one source pixel apart), source %ux%u, "
              "crop request %d,%d %dx%d, destination %ux%u",
-             opts.upscale, opts.sharpness, sw, sh, crop ? crop[0] : 0, crop ? crop[1] : 0,
+             opts.upscale, settings_now().sharpness, sw, sh, crop ? crop[0] : 0, crop ? crop[1] : 0,
              crop ? crop[2] : (int)sw, crop ? crop[3] : (int)sh, dw, dh);
     }
     if (outfx)
@@ -1411,9 +1412,10 @@ VkImage framegen_hdr(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
     const float x0 = source.x / (float)sw, y0 = source.y / (float)sh;
     const float x1 = (source.x + source.w) / (float)sw, y1 = (source.y + source.h) / (float)sh;
     // (hdr_encode.comp's push constants: the crop, paper white, peak, knee, mode, contrast, exposure (1: none), pad)
+    const LsSettings& s = settings_now();
     const struct { float uv[4]; float white, peak, knee, mode, contrast, exposure, pad0, pad1; } pc{
-        {x0, y0, x1, y1}, (float)std::clamp(opts.hdr_white, 80, 500), (float)std::clamp(opts.hdr_peak, 400, 10000), 0.6f,
-        pq ? 1.0f : 0.0f, std::clamp(opts.hdr_contrast, 50, 200) / 100.0f, 1.0f, 0.0f, 0.0f};
+        {x0, y0, x1, y1}, (float)std::clamp(s.hdr_paper_white, 80, 500), (float)std::clamp(s.hdr_peak_brightness, 400, 10000), 0.6f,
+        pq ? 1.0f : 0.0f, std::clamp(s.hdr_contrast, 50, 200) / 100.0f, 1.0f, 0.0f, 0.0f};
     // (the mods' output effects that take nits: the picture graded into linear nits (hdr_nits.comp, hdr_encode.comp's light
     // before PQ), their passes over it, then PQ (hdr_pq.comp). Without one, the one pass as before)
     if (fx_output_any(MKWVK_FX_STAGE_NITS, fx_present(pq))) {
@@ -1758,7 +1760,7 @@ int fsr3fi_frames(VkCommandBuffer cmd, OutSet& set, int cur, uint32_t uw, uint32
     }
     in.color_format = fg.color_format;
     in.native_pq = native_pq;
-    in.max_luminance = native_pq ? (float)std::clamp(opts.hdr_peak, 400, 10000) : 1.0f;
+    in.max_luminance = native_pq ? (float)std::clamp(settings_now().hdr_peak_brightness, 400, 10000) : 1.0f;
     in.width = uw, in.height = uh;
     in.depth = f.depth, in.motion = f.motion;
     in.render_width = f.width, in.render_height = f.height;

@@ -1,4 +1,4 @@
-/* (longshot) Native mouse look (the Insert menu's "Mouse camera", off by default; HOS_MOUSE_NATIVE=1 or 0 overrides it):
+/* (longshot) Native mouse look (the Insert menu's "Mouse camera", off by default):
    the captured mouse turns the player camera's own yaw and pitch, in degrees, with no dead zone, no response curve, no
    smoothing and no top speed, in place of the mouse as the right stick (nn_hid.c's mouse_stick).
 
@@ -27,9 +27,8 @@
    wheel, a lock-on, the bow's aim, the pause menu, cutscenes with another camera, a build the patch did not find its
    place in) the motion is the right stick as before, so the game's own menus, selections and aiming still take it.
 
-   The sensitivity is the mouse's (the menu's Mouse sensitivity, - and =): 0.1 degrees a count at 1. HOS_MOUSE_INVERT_Y=1
-   or the menu's Invert mouse vertical flips up and down; HOS_MOUSE_INVERT_X=1 or its Invert mouse horizontal flips left
-   and right. The game's own camera inversion turns the right stick around, which the mouse is not here, and so do the
+   The sensitivity is the mouse's (the menu's Mouse sensitivity, - and =): 0.1 degrees a count at 1. The
+   menu's Invert mouse vertical flips up and down, its Invert mouse horizontal left and right. The game's own camera inversion turns the right stick around, which the mouse is not here, and so do the
    menu's Invert camera X and Y (a pad's stick): these two rows are the mouse's. */
 #include "hos.h"
 #include <stdint.h>
@@ -56,25 +55,11 @@ static volatile LONG last_state = -1;   /* (the last camera's state at +0x204) *
 static volatile LONG camera_left_free = 1;     /* (nn_hid.c: the game leaves the camera to the player this frame) */
 static volatile LONG stick_held;        /* (nn_hid.c: the camera's keys or a pad turn the camera this frame) */
 
-/* the menu's Mouse camera (option 6), or HOS_MOUSE_NATIVE */
-static int native_on(void) {
-    static const char *env;
-    static int looked;
-    if (!looked) looked = 1, env = getenv("HOS_MOUSE_NATIVE");
-    return env ? !env_value_off(env) : HOS_SETTING(mouse_camera, 0) == 1;   /* (2: Off) */
-}
+/* the menu's Mouse camera */
+static int native_on(void) { return HOS_SETTING(mouse_camera, 0) == 1; }   /* (2: Off) */
 
-static int invert_y(void) {
-    static int env = -1;
-    if (env < 0) env = env_on("HOS_MOUSE_INVERT_Y");
-    return env || HOS_SETTING(invert_mouse_vertical, 0);   /* (the menu's Invert mouse vertical) */
-}
-
-static int invert_x(void) {
-    static int env = -1;
-    if (env < 0) env = env_on("HOS_MOUSE_INVERT_X");
-    return env || HOS_SETTING(invert_mouse_horizontal, 0);   /* (Controls' Invert mouse horizontal) */
-}
+static int invert_y(void) { return HOS_SETTING(invert_mouse_vertical, 0); }   /* (Controls' Invert mouse vertical) */
+static int invert_x(void) { return HOS_SETTING(invert_mouse_horizontal, 0); }   /* (Controls' Invert mouse horizontal) */
 
 /* Whether the game gives the camera to the player now: its update ran within the last 150 ms, its state is one the
    right stick turns (3 or 4), and none of the buttons the game takes the stick for is held. Otherwise the mouse is the
@@ -96,7 +81,7 @@ void hos_mouse_native_stick(int held) { InterlockedExchange(&stick_held, held ? 
 
 /* ---- the game side's mouse look (game/crates/game-core's camera::mouse, through host-sys's mouse), at each camera update ---- */
 
-/* 1 while the native mouse camera is on (the menu's Mouse camera, or HOS_MOUSE_NATIVE) */
+/* 1 while the native mouse camera is on (the menu's Mouse camera) */
 int hos_mouse_cam_on(void) { return native_on(); }
 
 /* the menu's Invert mouse horizontal (axis 0) or vertical (1), or their switches */
@@ -135,7 +120,7 @@ int hos_mouse_cam_take(int32_t *dx, int32_t *dy) {
    wheel, a lock-on, the bow, the wheels, no player camera: the right stick takes it) */
 int hos_mouse_native(void) {
     static int said;
-    if (!said) said = 1, hos_log("mouse native: on (the menu's Mouse camera, or HOS_MOUSE_NATIVE)");
+    if (!said) said = 1, hos_log("mouse native: on (the menu's Mouse camera)");
     if (!free_look()) return -1;
     int32_t dx, dy;
     const int captured = hos_mouse_take(&dx, &dy);   /* (only to know the capture: the motion is the camera's) */

@@ -820,7 +820,7 @@ def check_sources(source, main_cpp):
     assert record.index("const bool gap = ") < record.index("fixed_clock(fg.clock") < record.index("fixed_dues("), \
         "framegen_record: the hitch known before the set's place, the place before its times"
     assert "set->shown" not in body, "framegen_record: a fixed set keeps shown < 0; display_main decides on its times"
-    assert "opts.pace" not in body, "framegen_record: the times do not depend on Frame pacing"
+    assert "opts.pace" not in body and "frame_pacing" not in body, "framegen_record: the times do not depend on Frame pacing"
     assert record.index("if (auto_rate)") < record.index("fixed_dues("), "framegen_record: Auto keeps its own slots"
     assert record.index("note_maker(maker);") < record.index("fixed_dues("), \
         "framegen_record: the set's made frames are known before its times"

@@ -66,17 +66,15 @@ void apply_sprint_layout(bool on) {
     }
     host->bind(HOS_BIND_SPRINT_AUTO, 0, 0, 0);
     host->bind(HOS_BIND_SPRINT_ON, 0, 0, 0);
+    binds_moved();   // (the game reads the moved bindings' lines back)
 }
 
 // (#2434: Sprint from the game's snapshot, wherever it was changed (the menu, LONGSHOT_SET, the control bridge): its
-// controls follow it. The value the run started from (the first snapshot) moves nothing: the file's bindings already
+// controls follow it. The value the run started from (the start's snapshot) moves nothing: the file's bindings already
 // follow it)
 MENU_SETTINGS(sprint, "sprint") {
     static int held = -1;
-    if (held < 0) {
-        const LsSettings* first = menu::first_snapshot();
-        held = (first ? first->sprint : now.sprint) != 0;
-    }
+    if (held < 0) held = at_start.sprint != 0;
     const int on = now.sprint != 0;
     if (on == held) return;
     held = on;

@@ -370,10 +370,9 @@ const PLACED: Record<string, readonly string[]> = {
 const tagOf = (e: Line): string => typeof e === "string" ? e : "heading" in e ? `# ${e.heading}` : "link" in e
   ? `> ${e.link}` : `= ${e.own}`;
 
-/** The system mods' settings that are no row of the menu, and why: each looked at when it is added. */
-const NOT_ROWS: Record<string, string> = {
-  dlss5_custom: "the game's own state: the DLSS 5 preset row's Custom gives it back (settings/dlss5.rs)",
-};
+/** The system mods' settings that are no row of the menu, and why: each looked at when it is added. (A hidden setting,
+ *  `hidden = true`, is none: the menu is never handed it, and its manifest refuses it a place.) */
+const NOT_ROWS: Record<string, string> = {};
 /** The kinds the menu has no input for: a keybind is rebound on the Mods tab's Keybinds page, every mod's together. */
 const NOT_ROW_KINDS = new Set(["keybind"]);
 

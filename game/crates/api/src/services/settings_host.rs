@@ -431,15 +431,18 @@ fn choices_of(r: &MenuRow, caps: Option<&LsCapabilities>) -> Vec<J> {
     out
 }
 
-/// The chosen device of `list` while it is not connected, as the old rows named it, `None` while it is.
+/// The chosen device of `list` while it is not connected (the renderer's status says so), by the name the options file
+/// keeps, as the old rows named it; `None` while it is.
 fn missing_choice(list: &str, s: &link::LsRendererStatus) -> Option<J> {
     let (bit, name, fallback) = match list {
-        "audioOutputs" => (link::ROW_OUTPUT_MISSING, &s.audio_output_device_name[..], Some("Selected output")),
-        "monitors" => (link::ROW_MONITOR_MISSING, &s.fullscreen_monitor_name[..], Some("Selected monitor")),
-        "microphones" => (link::ROW_MIC_MISSING, &s.microphone_device[..], None),
+        "audioOutputs" => (link::ROW_OUTPUT_MISSING, "audio_output_device_name", Some("Selected output")),
+        "monitors" => (link::ROW_MONITOR_MISSING, "fullscreen_monitor_name", Some("Selected monitor")),
+        "microphones" => (link::ROW_MIC_MISSING, "microphone_device", None),
         _ => return None,
     };
-    (s.row_bits & bit != 0).then(|| lines::not_connected(&link::c_text(name), fallback))
+    (s.row_bits & bit != 0).then(|| {
+        lines::not_connected(crate::settings::service::options_line(name).unwrap_or_default().trim_end(), fallback)
+    })
 }
 
 /// A row's whole number as the options file and the menu hold it.
@@ -1021,7 +1024,7 @@ impl Services {
                 }
             }
             "weak_laptop" => {
-                if let Some(t) = status.and_then(lines::laptop_text) {
+                if let Some(t) = lines::laptop_text(self.hosts().at_start.is_some_and(|a| a.laptop_applied())) {
                     j["text"] = t;
                 }
             }
@@ -1557,6 +1560,9 @@ impl SettingsHostApi for Services {
                 _ => 1,
             });
             self.settings_host.borrow_mut().recordings.press(key, super::recordings::sync_of(drift));
+            promise.resolve(Value::Bool(true));
+        } else if key == "weak_laptop" && self.hosts().at_start.is_some_and(|a| a.weak_laptop()) {
+            // (Set up for a weak laptop: the game's rules, a preset of its own, engine_rules weak_laptop_lines)
             promise.resolve(Value::Bool(true));
         } else if link::action(link::Action::Press(key)) == 1 {
             // (the renderer's buttons: its MENU_PRESS table)

@@ -36,6 +36,8 @@ from pathlib import Path
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 TOOL = ROOT / "scripts" / "pipeline_states.py"
 K1, K2, K3 = 0x1111222233334444, 0xAAAABBBBCCCCDDDD, 0x0123456789ABCDEF
 
@@ -305,16 +307,9 @@ FIXTURE_HEAD = r'''
 #include <iterator>
 #include "longshot_env.h"
 #include "nvn_api.h"
-static struct { int hdr = 0, hdr_tonemap = 0; } opts;
 #include <cstring>
-// (the game's settings' lines as vk_paths.h options_line gives them: the hdr system mod's hdr and hdr_tone_mapper, #2434)
-static bool options_line(const char* key, char* out, size_t cap) {
-    const int v = !std::strcmp(key, "hdr") ? opts.hdr : !std::strcmp(key, "hdr_tone_mapper") ? opts.hdr_tonemap : -1;
-    if (v < 0) return false;
-    std::snprintf(out, cap, "%d", v);
-    return true;
-}
-#include <mutex>
+// (the game's snapshot as scene_targets_rgba16f reads it, settings_start(): the hdr system mod's hdr and hdr_tone_mapper)
+@SETTINGS@#include <mutex>
 #include <string>
 #include <type_traits>
 #include <unordered_set>
@@ -574,7 +569,7 @@ def check_game(tool, draw, cxx):
         block(draw, "static void cut_part_record(") if "static void cut_part_record(" in draw else "",
         block(draw, "void state_open_locked()"), block(draw, "void state_record_compute(uint64_t key)").replace("env_on(", "fixture_env_on(")))
     head, _, tail = FIXTURE_MAIN.partition("@READERS@")
-    fixture = FIXTURE_HEAD + readers.replace("@STUBS@", head) + tail
+    fixture = FIXTURE_HEAD.replace("@SETTINGS@", SETTINGS_CXX) + readers.replace("@STUBS@", head) + tail
     g = graphics(tool, 5, 6)
     with tempfile.TemporaryDirectory(prefix="state-computes-") as tmp:
         folder = Path(tmp)

@@ -5,11 +5,14 @@ python -I -B tests/test_framegen_resources.py --headers path/to/Vulkan-Headers/i
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 
 def function(source, signature):
@@ -40,7 +43,7 @@ def main():
     fixture = template.replace("/* ACTUAL_STRUCTS */", structs).replace("/* ACTUAL_FUNCTIONS */", functions)
     with tempfile.TemporaryDirectory(prefix="framegen-resources-") as temp:
         unit, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
-        unit.write_text(fixture, encoding="utf-8")
+        unit.write_text(SETTINGS_CXX + fixture, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-pthread", "-I" + str(a.headers), str(unit), "-o", str(exe)], check=True)
         subprocess.run([str(exe), a.phase], check=True, timeout=30)

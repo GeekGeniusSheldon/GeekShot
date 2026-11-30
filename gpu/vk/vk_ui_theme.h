@@ -28,7 +28,7 @@ inline Col kInk = rgba(240, 232, 214), kSoft = rgba(214, 204, 184), kGold = rgba
            kBox = rgba(36, 28, 19, 248);
 inline float kRound = 0;   // (cells' and boxes' corners, points: square in Classic)
 enum Theme { kModernDark = 0, kClassic = 1 };
-/// The Menu theme's palette (opts.menu_theme): Modern dark, slate greys with a soft blue for the selection; Classic, the game's
+/// The Menu theme's palette (the settings' menu_theme): Modern dark, slate greys with a soft blue for the selection; Classic, the game's
 /// own pause menu's tan and gold. Each text keeps its 4.5:1 on its background in both
 inline void set_theme(int theme) {
     if (theme == kClassic) {

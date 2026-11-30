@@ -43,13 +43,15 @@ def main():
     if "gpu_choice::menu_of_card(gpu_device_cards, gpu_saved_card)" not in count or \
             count.index("menu_of_card") > count.index("opts.gpu_device = at;"):
         raise SystemExit("menu_set_gpu_count: the saved card is not found in the list before the row is set")
-    # (the renderer's own line, the card, handed to the game, which writes it: a missing card kept)
-    own = menu[menu.index("own_lines.gpu_device_id ="):]
-    own = own[:own.index(";")]
-    if "gpu_choice::card_id(gpu_device_cards, opts.gpu_device - 1)" not in own or "gpu_card_missing ? gpu_saved_card" not in own:
-        raise SystemExit("the GPU row's card is not handed to the game (gpu_device_id=), or a missing card dropped")
-    if 'if (!strcmp(line, "gpu_device_id")) gpu_saved_card' not in menu:
-        raise SystemExit("menu_init: gpu_device_id= is not read")
+    # (the card the game keeps, gpu_device_id=, read from the start's snapshot; the game writes it when the row is set, from
+    # the capabilities' ids, card_id: a missing card is kept, as no write touches it)
+    if "gpu_saved_card.assign(card, strcspn(card," not in menu or "settings_start().gpu_device_id" not in menu:
+        raise SystemExit("menu_init: the start's gpu_device_id is not the card looked for")
+    if "gpu_choice::card_id(gpu_device_cards, (int)i)" not in menu:
+        raise SystemExit("menu_capabilities: the GPUs' ids (gpu_choice.h card_id) are not given beside their names")
+    service = (ROOT / "game" / "crates" / "api" / "src" / "settings" / "service.rs").read_text(encoding="utf-8")
+    if 'out.push(("gpu_device_id".to_owned(), card.unwrap_or_default()));' not in service:
+        raise SystemExit("the game does not keep the chosen card's id (gpu_device_id=) from the capabilities")
     # (#2434: the game owns the row and the file: system/graphics declares it, Auto then the renderer's GPUs, applied at the
     # next start, outside the quality preset; the game saves the card as gpu_device_id= beside its place, options_store.rs)
     decl = setting("gpu_device")

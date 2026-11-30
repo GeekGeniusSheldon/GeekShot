@@ -32,6 +32,7 @@
 #include "load_default.h"
 #include "vk_programs.h"
 #include "descriptor_array_census.h"
+#include "menu/settings_apply.h"   // (settings_start: the load workers' settings)
 
 namespace mkwvk {
 
@@ -314,13 +315,14 @@ void load_publish(const std::shared_ptr<LoadJob>& job) {
     jobs_in_flight.fetch_sub(1, std::memory_order_release);
 }
 /// How many jobs may run at once. In play the workers must not take time from the game's threads (an emulator measured 49
-/// against 60 frames a second with background builds competing): RX_VK_LOAD_WORKERS (2). While no frame has been presented for
-/// kLoadGapMs the game is taken to be loading, and RX_VK_LOAD_WORKERS_LOADING run (the same number unless set: the signal is
+/// against 60 frames a second with background builds competing): the load_workers setting (2). While no frame has been presented for
+/// kLoadGapMs the game is taken to be loading, and load_workers_loading run (the same number unless set: the signal is
 /// not proven enough to lift the cap by default)
 int workers_cap(bool loading) {
     // (0, a measurement: no worker at all, so only what a draw or dispatch asks for is loaded, by the draw itself)
-    static const int play = std::clamp(getenv("RX_VK_LOAD_WORKERS") ? atoi(getenv("RX_VK_LOAD_WORKERS")) : 2, 0, 16);
-    static const int load = std::clamp(getenv("RX_VK_LOAD_WORKERS_LOADING") ? atoi(getenv("RX_VK_LOAD_WORKERS_LOADING")) : play, play, 16);
+    // (the load_workers setting: 0 Auto, 2, else n + 1; load_workers_loading: 0 Auto, as in play)
+    static const int play = std::clamp(settings_start().load_workers > 0 ? settings_start().load_workers - 1 : 2, 0, 16);
+    static const int load = std::clamp(settings_start().load_workers_loading > 0 ? settings_start().load_workers_loading : play, play, 16);
     return loading ? load : play;
 }
 std::atomic<int> workers_running{0};

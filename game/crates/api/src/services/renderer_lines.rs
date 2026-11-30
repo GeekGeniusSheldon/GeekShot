@@ -231,9 +231,9 @@ pub(super) fn nfc_scan_hint(s: &LsRendererStatus) -> Option<J> {
     }))
 }
 
-/// Set up for a weak laptop's text once applied this run.
-pub(super) fn laptop_text(s: &LsRendererStatus) -> Option<J> {
-    (s.laptop_applied != 0).then(|| text_json("Applied"))
+/// Set up for a weak laptop's text once `applied` this run.
+pub(super) fn laptop_text(applied: bool) -> Option<J> {
+    applied.then(|| text_json("Applied"))
 }
 
 /// The Upscaler's line at the game's own network (`hint` its own): with why DLSS, FSR 4 and XeSS are not offered,
@@ -668,10 +668,8 @@ mod tests {
 
     #[test]
     fn the_weak_laptop_says_applied() {
-        let mut s = status();
-        assert_eq!(laptop_text(&s), None);
-        s.laptop_applied = 1;
-        assert_eq!(laptop_text(&s), Some(text_json("Applied")));
+        assert_eq!(laptop_text(false), None);
+        assert_eq!(laptop_text(true), Some(text_json("Applied")));
     }
 
     #[test]

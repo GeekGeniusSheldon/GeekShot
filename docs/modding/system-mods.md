@@ -438,8 +438,10 @@ core's site through its manifest's `sites`, and the shared game access stays in 
 A built-in mod's settings are any mod's ([settings](settings.md)): `store` (`"options"`: kept in the player's `settings.toml`
 under its id, which never changes; `"run"`: never kept), `place`, `presetExempt`, `shownIf`, `lockedBy`, `defaultText` and `hints`
 are fields every mod's setting may have, and a script mod's and a Rust mod's are read and kept by the same code. What a
-built-in mod's alone may have is a `"button"`, and, until input movies name settings by key, a `legacyId` (its old
-option number).
+built-in mod's alone may have is a `"button"`, `hidden = true` (no row anywhere, neither in the Insert menu nor on the
+mod's page: a value the game keeps for itself, such as Auto (this PC)'s fingerprint, or a developer's choice that was
+an environment switch; kept, listed by `longshot --list-settings` and set for a run with `LONGSHOT_SET` like any other),
+and, until input movies name settings by key, a `legacyId` (its old option number).
 
 **The registry.** `longshot-game`'s `build.rs` walks `game/mods/*/` and makes the registry of the native mods
 (`longshot-game/src/registry.rs`): for each folder with a `Cargo.toml` or a manifest with no `runtime`, its `mod.toml` checked by the game's reader

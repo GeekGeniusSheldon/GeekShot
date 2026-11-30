@@ -26,7 +26,7 @@ fn only_what_differs_from_the_defaults_is_written_under_its_mod() {
     assert!(!text.contains("vsync"), "at its default: no line\n{text}");
     assert!(!text.contains("options_version"), "{text}");
     assert_eq!(t[LINES]["pad_a"].as_str(), Some("1,2"));
-    assert_eq!(t[LINES]["memory_budget"].as_integer(), Some(3));
+    assert_eq!(t["system/graphics"]["memory_budget"].as_str(), Some("balanced"), "a hidden setting, under its mod");
     assert_eq!(t["someone/mod"]["from_a_mod"].as_str(), Some("hello"));
     assert!(text.starts_with('#'), "its header");
 }

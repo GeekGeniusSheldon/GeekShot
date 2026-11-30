@@ -47,13 +47,6 @@ int main() {
     CHECK(choose("native", "1").mode == 2 && !strcmp(choose("native", "1").why, "RX_VK_FORCE_MESH_FALLBACK"));
     CHECK(choose(nullptr, "1").mode == 2);
     CHECK(choose("native", "0").mode == 1 && choose(nullptr, "0").mode == 0);
-    // (the old ini line: Native and Compute are told of, chosen by nothing; Automatic's 0 and other lines are not)
-    int v = -1;
-    CHECK(mesh_rule::old_ini_choice("mesh_shaders=1\n", &v) && v == 1);
-    CHECK(mesh_rule::old_ini_choice("mesh_shaders=2\n", &v) && v == 2);
-    CHECK(!mesh_rule::old_ini_choice("mesh_shaders=0\n", &v));
-    CHECK(!mesh_rule::old_ini_choice("mesh_shaders=7\n", &v));
-    CHECK(!mesh_rule::old_ini_choice("vram_budget=2\n", &v));
     // (the device line: what the driver offers and what this run does, apart. Its readers take the text before
     // "; mesh shaders", so the note has no ';' of its own)
     using mesh_rule::device_note;
@@ -94,10 +87,9 @@ def check_source():
     device = block(main_cpp, "bool create_device() {")
     if 'mesh_rule::choose(getenv("RX_VK_MESH_SHADERS"), getenv("RX_VK_FORCE_MESH_FALLBACK"))' not in device:
         raise SystemExit("FAIL: create_device does not take the mode from RX_VK_MESH_SHADERS through mesh_mode.h's rule")
-    # (the old line is only looked at to be named in the log: nothing read from the file reaches the choice)
-    if re.search(r"atoi\(line \+ 13\)", device) or "mesh_rule::old_ini_choice(line.c_str(), &old)" not in device \
-            or 'options_line("mesh_shaders", t, sizeof t)' not in device:
-        raise SystemExit("FAIL: create_device reads mesh_shaders= from the settings (options_line) other than to name it in the log")
+    # (no line of the settings file reaches the choice: the old row's mesh_shaders= is no setting)
+    if "mesh_shaders" in device.replace("mesh_shaders=native", ""):
+        raise SystemExit("FAIL: create_device reads a mesh_shaders= line of the settings")
     if 'logf("vk: mesh shaders: %s, from %s: %s"' not in device or "mesh_choice.why" not in device:
         raise SystemExit("FAIL: the log line does not say where the mesh mode came from")
     # (Automatic's rule for RADV is kept. It asked for AMD off Windows; it asks the driver the deadlock is in, issue 2245,

@@ -11,14 +11,12 @@
 //!   whole snapshot. The run holds one per distinct set of values (a change back to values held before publishes that
 //!   one again): a few hundred bytes each, bounded by the player's changes.
 //!
-//! Two kinds of change come in:
-//!
-//! - **The game's** (a mod, the control bridge, the menu through the settings service: [`OptionsFile::set_line`]): what
-//!   the engine's settings do to each other is made here ([`crate::engine_rules`]: the Quality preset's rows, Custom
-//!   once a row a preset sets is changed), then the snapshot goes to the renderer and the host.
-//! - **The renderer's** (its own lines, `game_options_load`,
-//!   [`DocOptions::from_renderer`]): its own lines as its writer made them, the rows' effects already made. They go to
-//!   the host's snapshot only: the renderer has them.
+//! Every change is the game's (a mod, the control bridge, the menu through the settings service:
+//! [`OptionsFile::set_line`]): what the engine's settings do to each other is made here ([`crate::engine_rules`]: the
+//! Quality preset's rows, Custom once a row a preset sets is changed, Auto (this PC), Set up for a weak laptop), then the
+//! snapshot goes to the renderer and the host. The renderer writes nothing back: it reports facts (its capabilities and
+//! status: this PC's hardware, what it measured in play), and the game's rules take them at its frame ([`frame`]).
+//! The host's bindings are read back into the controls' lines after each snapshot (a Layout preset applied).
 //!
 //! The file is `settings.toml` (one table per mod, only what differs from the defaults: [`crate::settings_file`]); a
 //! profile's `settings.ini` from before is read once, its old versions moved, and written as `settings.toml`.
@@ -65,19 +63,40 @@ pub struct DocOptions {
     /// The last write failed, and said so in the log (once, until a write succeeds again).
     unwritten: AtomicBool,
     generation: AtomicU64,
-    /// The keys as the renderer last listed them (`game_options_key` hands out pointers into it).
+    /// The keys as the host's bindings reader last listed them (`game_options_key` hands out pointers into it).
     listed: Mutex<Vec<CString>>,
     /// Dynamic resolution's last fixed Render resolution, for its Off (the renderer's row kept it: #2434).
     last_fixed: std::sync::atomic::AtomicI64,
-    /// The renderer's last ask for Auto (this PC)'s settings taken (`LsRendererStatus.auto_asked`).
-    auto_seen: std::sync::atomic::AtomicU32,
     /// The owners of the lines the built-in mods do not declare (a script mod's), by key: their tables in the file.
     owners: Mutex<BTreeMap<String, String>>,
     /// The lines the built-in mods declare, and their mods.
     schema: settings_file::Schema,
-    /// A snapshot owed to the renderer at the game's next frame ([`frame`]): settings the game set while the renderer
-    /// handed it its lines (Auto (this PC)'s rows), which the renderer has not made yet.
-    owed: AtomicBool,
+    /// There was no settings file at the start (a new install): Auto (this PC) chooses once the card is known.
+    first_start: bool,
+    /// The file had an Output resolution at the start (else a new install's is the size the run started at).
+    output_chosen: bool,
+    /// The renderer's facts as the game's rules last took them ([`DocOptions::take_facts`]).
+    facts: Facts,
+}
+
+/// What the game's rules took of the renderer's facts so far this run (atomics: read from the menu's rows while the
+/// game's frame takes them).
+#[derive(Debug, Default)]
+struct Facts {
+    /// The capabilities were taken once (Auto (this PC) at the start, a new install's Output resolution).
+    started: AtomicBool,
+    /// The renderer's last move of the host's bindings taken (`LsRendererStatus.binds_serial`).
+    binds_serial: std::sync::atomic::AtomicU8,
+    /// A new install's Output resolution was taken ([`DocOptions::output_fact`]).
+    output_taken: AtomicBool,
+    /// The vendor's upscaler that ran when last seen (`LsRendererStatus.upscaler`).
+    running_family: std::sync::atomic::AtomicU8,
+    /// The last measurement in play taken (`LsRendererStatus.auto_load_serial`).
+    load_serial: std::sync::atomic::AtomicU32,
+    /// Auto (this PC)'s tuning is done for this run (settled, or the CPU holds the frame rate).
+    tuned: AtomicBool,
+    /// Set up for a weak laptop was applied this run.
+    laptop: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -101,10 +120,7 @@ impl DocOptions {
         let version = doc.value_text("options_version").map_or(0, options_store::atoi);
         options_store::migrate(&doc, &mut values, aspect);
         options_store::write_values(&mut doc, &decls, &values);
-        // (7: Sprint's Toggle on by default; a file from before wrote toggle_sprint=0, the held default then)
-        if had && version < 7 && doc.value_text("toggle_sprint") != Some("1") {
-            doc.set("toggle_sprint", "1");
-        }
+        options_store::migrate_controls(&mut doc);
         let moved = had && version != OPTIONS_VERSION;
         if moved {
             doc.set("options_version", &OPTIONS_VERSION.to_string());
@@ -156,6 +172,8 @@ impl DocOptions {
                 (k.clone(), text)
             })
             .collect();
+        let doc_has_settings = doc.has_options();
+        let output_chosen = doc.value_text("output_res").is_some();
         Self {
             doc: Mutex::new(doc),
             path,
@@ -168,10 +186,11 @@ impl DocOptions {
             generation: AtomicU64::new(0),
             listed: Mutex::new(Vec::new()),
             last_fixed: std::sync::atomic::AtomicI64::new(engine_rules::QUALITY),
-            auto_seen: std::sync::atomic::AtomicU32::new(0),
-            owed: AtomicBool::new(false),
             owners: Mutex::new(owners),
             schema: settings_file::Schema::native(),
+            first_start: !doc_has_settings,
+            output_chosen,
+            facts: Facts::default(),
         }
     }
 
@@ -343,46 +362,201 @@ impl DocOptions {
         changed
     }
 
-    /// A line as the renderer's writer made it (its rows, its own lines: `memory_budget`, `auto_for`, the controls'
-    /// `pad_`, `key_` and `toggle_`): kept, and the host's snapshot made again. Nothing else follows from it: the
-    /// renderer made the rows' effects.
-    pub fn from_renderer(&self, key: &str, text: &str) {
-        let text = text.trim_end_matches(['\r', '\n']);
-        let mut changed = !key.is_empty() && self.put(key, text);
-        // (a new install's size, menu_init's: the start's, not a change for the restart question)
-        if key == "output_res" && LINES_AT_START.get().is_some_and(|l| !l.contains_key("output_res")) {
-            let (w, h) = options_store::parse_size(text);
-            let _ = OUTPUT_HANDED.set((i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0)));
+    /// The renderer's facts taken by the game's rules, at the game's frame ([`frame`]): once the card is known (its
+    /// capabilities), Auto (this PC) at the start (a first start, or the hardware it chose for changed), a low-spec
+    /// first start's rows and a new install's Output resolution; then each measurement in play (its status), Auto (this
+    /// PC)'s Render resolution for the upscaler that runs and its tuning. Nothing comes back from the renderer but
+    /// these facts: what follows is set here, as the player's change would be, and the snapshot goes out again.
+    pub fn take_facts(&self) {
+        let facts = &self.facts;
+        let status = host_sys::settings_link::status();
+        let serial = status.as_ref().map_or(0, |s| s.auto_load_serial);
+        // (the host's bindings moved by the renderer, Reset to defaults: their lines read back)
+        let binds = status.as_ref().map_or(0, |s| s.binds_serial);
+        if facts.binds_serial.swap(binds, Ordering::AcqRel) != binds {
+            self.controls_changed();
         }
-        // (the renderer's own lines, typed in its status: made before its lines, whose options_version says so)
-        if key == "options_version"
-            && let Some(st) = host_sys::settings_link::status().filter(|s| s.lines_known != 0)
+        // (the vendor's upscaler that runs: a change can move Auto's Render resolution, whatever the tuning does)
+        let running_family = status.as_ref().map_or(0, |s| s.upscaler);
+        let started = facts.started.load(Ordering::Acquire);
+        let output_taken = facts.output_taken.load(Ordering::Acquire);
+        if started
+            && output_taken
+            && serial == facts.load_serial.load(Ordering::Acquire)
+            && running_family == facts.running_family.load(Ordering::Acquire)
         {
-            for (k, v) in renderer_lines(&st) {
-                changed |= self.put(k, &v);
-            }
-            // (#2434: Auto (this PC) asked for, a first start or the hardware changed: its preset and rows the game's)
-            if self.auto_seen.swap(st.auto_asked, Ordering::AcqRel) != st.auto_asked {
-                // (its restart rows count as the player's Later: the first close of the menu asks nothing)
-                AUTO_COUNT.fetch_add(1, Ordering::AcqRel);
-                self.put("quality_preset", &engine_rules::AUTO_PRESET.to_string());
-                self.rules_after("quality_preset");
-                changed = true;
-                // (the renderer makes these rows from the snapshot: sent at the next frame, never from inside its save)
-                self.owed.store(true, Ordering::Release);
-            }
-        }
-        // (#2434: the controls' lines and the Layout preset the game's, from the host's bindings, at the renderer's
-        // save: a preset chosen, or a binding changed, reads back as what the inputs make, Custom when not one whole)
-        if key == "options_version" {
-            changed |= self.put_controls();
-        }
-        if !changed {
             return;
         }
-        self.dirty.store(true, Ordering::Release);
-        self.publish_host();
-        writer_wake();
+        let Some(caps) = host_sys::settings_link::capabilities() else { return };
+        let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
+        let has = |n: &str| caps.has(n);
+        let auto = AutoChoice {
+            tier: i64::from(caps.auto_tier),
+            upscaler: i64::from(caps.auto_upscaler),
+            resolution: i64::from(caps.auto_resolution),
+        };
+        let mut changed = false;
+        // (a new install's Output resolution, as soon as the capabilities are there)
+        if !output_taken {
+            facts.output_taken.store(true, Ordering::Release);
+            changed |= self.output_fact(&caps);
+        }
+        // (the card's facts once Auto (this PC)'s profile is made: the window known, auto_settings.h's hardware read)
+        if !started && caps.auto_fingerprint == 0 {
+            if changed {
+                self.changed();
+            }
+            return;
+        }
+        if !started {
+            facts.started.store(true, Ordering::Release);
+            changed |= self.start_facts(&caps, auto);
+        }
+        let measured = facts.load_serial.swap(serial, Ordering::AcqRel) != serial;
+        let ran_other = facts.running_family.swap(running_family, Ordering::AcqRel) != running_family;
+        if measured || ran_other || !started {
+            let on_auto = int("quality_preset") == engine_rules::AUTO_PRESET
+                && self.line("auto_for").is_some_and(|t| !t.trim().is_empty());
+            let running = engine_rules::running_upscaler(int("dlss"), has);
+            let res = int("resolution");
+            // (Auto's Render resolution for the upscaler that runs, when it is not the one Auto chose)
+            if let Some(to) = engine_rules::auto_resolution_for(auto, running, res).filter(|_| on_auto) {
+                changed |= self.put("resolution", &to.to_string());
+                host_sys::log::info(&format!(
+                    "game: Auto (this PC): upscaler {running} runs, not the {} chosen: Render resolution {res} -> {to}",
+                    auto.upscaler
+                ));
+            } else if measured
+                && on_auto
+                && !facts.tuned.load(Ordering::Acquire)
+                && self.line("auto_tuned") != self.line("auto_for")
+                && status.as_ref().is_some_and(|s| s.fg_running == 0)
+                && let Some(load) = status.as_ref().and_then(|s| engine_rules::Load::of(s.auto_load))
+            {
+                changed |= self.tune(load, running, res);
+            }
+        }
+        if changed {
+            self.changed();
+        }
+    }
+
+    /// The facts of the card once it is known ([`Self::take_facts`]): true when a line changed.
+    fn start_facts(&self, caps: &host_sys::settings_link::LsCapabilities, auto: AutoChoice) -> bool {
+        let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
+        let mut changed = false;
+        // (an older file's GPU device by its place alone: its card kept from now on, as this run found it, gpu_choice.h)
+        if int("gpu_device") > 0
+            && self.line("gpu_device_id").is_none_or(|t| t.trim().is_empty())
+            && let Some(card) = usize::try_from(int("gpu_device") - 1).ok().and_then(|i| caps.gpu_ids().get(i).cloned())
+        {
+            changed |= self.put("gpu_device_id", &card);
+        }
+        // (a low-spec first start: Minimum's rows at once, the plain scale; the preset left as it is)
+        if self.first_start && caps.low_spec != 0 {
+            for (k, v) in engine_rules::low_spec_lines(int("dlss"), |n| caps.has(n)) {
+                changed |= self.put(k, &v.to_string());
+            }
+            let (k, v) = engine_rules::SHADOW_RESOLUTION;
+            crate::menu::set(k, v);
+        }
+        let fingerprint = caps.auto_fingerprint;
+        let auto_for = self.line("auto_for").and_then(|t| u64::from_str_radix(t.trim(), 16).ok()).unwrap_or(0);
+        let off = caps.auto_preset_off != 0 || caps.low_spec != 0;
+        let preset = int("quality_preset");
+        if engine_rules::auto_chooses(self.first_start, preset, fingerprint, auto_for, off) {
+            // (its restart rows count as the player's Later: the first close of the menu asks nothing)
+            AUTO_COUNT.fetch_add(1, Ordering::AcqRel);
+            self.put("quality_preset", &engine_rules::AUTO_PRESET.to_string());
+            self.rules_after("quality_preset");
+            changed = true;
+            host_sys::log::info(&format!(
+                "game: Auto (this PC): {}: tier {}, upscaler {}, Render resolution {}",
+                if self.first_start { "first start" } else { "the hardware changed" },
+                auto.tier,
+                auto.upscaler,
+                auto.resolution
+            ));
+        } else if preset == engine_rules::AUTO_PRESET && int("memory_budget") == 0 && (1..=5).contains(&auto.tier) {
+            // (a file from the VRAM budget row, set under Auto: its tier's mip trimming again)
+            changed |= self.put("memory_budget", &auto.tier.to_string());
+        }
+        changed
+    }
+
+    /// A new install's Output resolution, once the capabilities are there ([`Self::take_facts`]): true when set.
+    fn output_fact(&self, caps: &host_sys::settings_link::LsCapabilities) -> bool {
+        let mut changed = false;
+        // (a new install's Output resolution: the size the host started at, the game's 2560x1440 or the screen's where
+        // smaller, kept from now on so the two never part; the start's, not a change for the restart question. Not
+        // handheld, nor with a size the run sets)
+        let handheld = host_sys::paths::switch("HOS_HANDHELD").map_or_else(
+            || AT_START.get().is_some_and(|s| s.handheld_profile != 0),
+            |t| !matches!(t.trim(), "" | "0" | "off" | "false" | "no"),
+        );
+        let chosen = self.output_chosen || self.set_by_run("output_res");
+        if !chosen && !handheld && caps.boot_output_w > 0 && caps.boot_output_h > 0 {
+            let (w, h) = (caps.boot_output_w, caps.boot_output_h);
+            let _ = OUTPUT_HANDED.set((i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0)));
+            changed |= self.put("output_res", &format!("{w}x{h}"));
+            host_sys::log::info(&format!(
+                "game: the Output resolution: none chosen, {w}x{h} (the game's 2560x1440, or the screen's where smaller)"
+            ));
+        }
+        changed
+    }
+
+    /// Auto (this PC)'s tuning takes a measurement ([`engine_rules::auto_tune`]): true when a line changed.
+    fn tune(&self, load: engine_rules::Load, running: i64, res: i64) -> bool {
+        let mut t = engine_rules::Tuning::parse(&self.line("auto_steps").unwrap_or_default());
+        match engine_rules::auto_tune(load, running, res, &mut t) {
+            None => false,
+            Some(engine_rules::Tuned::Step(to)) => {
+                host_sys::log::info(&format!(
+                    "game: Auto (this PC), measured in play ({load:?}): Render resolution {res} -> {to}"
+                ));
+                // (its steps kept, so a restart before the next verdict keeps the no-seesaw rule)
+                self.put("resolution", &to.to_string()) | self.put("auto_steps", &t.text())
+            }
+            Some(engine_rules::Tuned::CpuBound) => {
+                // (this run only: early in play pipelines may still be compiling and textures streaming in)
+                self.facts.tuned.store(true, Ordering::Release);
+                host_sys::log::info(&format!(
+                    "game: Auto (this PC), measured in play: the CPU holds the frame rate: Render resolution {res} kept \
+                     for this run"
+                ));
+                false
+            }
+            Some(engine_rules::Tuned::Settled) => {
+                self.facts.tuned.store(true, Ordering::Release);
+                host_sys::log::info(&format!(
+                    "game: Auto (this PC), measured in play: settled, Render resolution {res} kept"
+                ));
+                let auto_for = self.line("auto_for").unwrap_or_default();
+                self.put("auto_tuned", &auto_for)
+            }
+        }
+    }
+
+    /// Set up for a weak laptop pressed ([`engine_rules::weak_laptop_lines`]): its rows set as one preset of the game's.
+    pub fn weak_laptop(&self) {
+        for (k, v) in engine_rules::weak_laptop_lines() {
+            self.put(k, &v.to_string());
+        }
+        let (k, v) = engine_rules::SHADOW_RESOLUTION;
+        crate::menu::set(k, v);
+        self.facts.laptop.store(true, Ordering::Release);
+        host_sys::log::info(
+            "game: Set up for a weak laptop: the game's own upscaler at its smallest share, the plain window scale, the \
+             handheld profile (after a restart), Minimum's mip trimming",
+        );
+        self.changed();
+    }
+
+    /// Whether Set up for a weak laptop was applied this run.
+    #[must_use]
+    pub fn laptop_applied(&self) -> bool {
+        self.facts.laptop.load(Ordering::Acquire)
     }
 
     /// The controls' lines and the Layout preset put as the host's bindings make them: true when one changed.
@@ -441,8 +615,21 @@ impl DocOptions {
                 upscaler: i64::from(c.auto_upscaler),
                 resolution: i64::from(c.auto_resolution),
             });
-            let lines = engine_rules::preset_lines(int("quality_preset"), int("dlss"), has, auto);
+            let preset = int("quality_preset");
+            let lines = engine_rules::preset_lines(preset, int("dlss"), has, auto);
             let tier = lines.iter().any(|(k, _)| *k == "resolution");
+            // (Auto (this PC) chosen, on its row or by the game at a start: for this PC's hardware, its tuning begun again)
+            if preset == engine_rules::AUTO_PRESET
+                && let Some(fp) = caps.as_ref().map(|c| c.auto_fingerprint).filter(|f| *f != 0)
+            {
+                self.put("auto_for", &format!("{fp:016x}"));
+                for k in ["auto_tuned", "auto_steps"] {
+                    if self.line(k).is_some() {
+                        self.put(k, "");
+                    }
+                }
+                self.facts.tuned.store(false, Ordering::Release);
+            }
             for (k, v) in lines {
                 let text = v.to_string();
                 let held = self.decl(k).and_then(|d| held_text(d, &text)).unwrap_or(text);
@@ -478,29 +665,24 @@ impl DocOptions {
 
     fn changed(&self) {
         self.dirty.store(true, Ordering::Release);
-        let now = self.snapshot();
-        let at_start = AT_START.get_or_init(|| now.clone());
-        if !host_sys::settings_link::apply(&now, at_start) {
-            host_sys::log::info(
-                "game: the renderer did not take the settings snapshot (none yet, or before version 71)",
-            );
+        if !self.republish() {
+            host_sys::log::info("game: the renderer did not take the settings snapshot (none yet)");
         }
-        self.publish_host();
         writer_wake();
     }
 
-    /// The snapshot made again and handed to the renderer and the host, with nothing owed to the file.
-    fn republish(&self) {
-        let now = self.snapshot();
+    /// The snapshot made again and published: the host's ([`game_settings`]), then handed to the renderer, which reads
+    /// it per use (both kept for the run). Nothing owed to the file. False: the renderer did not take it.
+    fn republish(&self) -> bool {
+        let now = self.publish_host();
         let at_start = AT_START.get_or_init(|| now.clone());
-        let _ = host_sys::settings_link::apply(&now, at_start);
-        self.publish_host();
+        host_sys::settings_link::apply(now, at_start)
     }
 
     /// The latest snapshot made the host's ([`game_settings`]): one held before with the same values (but for its
-    /// generation) published again, else a new one held for the rest of the run. Never freed: a C reader may hold any
-    /// pointer handed out.
-    fn publish_host(&self) {
+    /// generation) published again, else a new one held for the rest of the run. Never freed: a C reader (the host, the
+    /// renderer) may hold any pointer handed out, which is why it is `'static`.
+    fn publish_host(&self) -> &'static LsSettings {
         let mut held = lock(&RING);
         let now = self.snapshot();
         let same = |b: &LsSettings| LsSettings { generation: now.generation, ..b.clone() } == now;
@@ -515,6 +697,8 @@ impl DocOptions {
         NOW.store(at.cast_mut(), Ordering::Release);
         // (after the snapshot is the host's: a reader that sees this revision sees the settings it stands for)
         REVISION.fetch_add(1, Ordering::Release);
+        // SAFETY: `at` points into a box RING holds for the rest of the run, never freed nor moved.
+        unsafe { &*at }
     }
 }
 
@@ -672,7 +856,7 @@ pub fn open() -> Arc<DocOptions> {
         let doc = DocOptions::open(
             host_sys::paths::options_file(),
             options_store::area_decls(),
-            host_sys::paths::started_aspect(),
+            host_sys::paths::screen_aspect(),
             &overrides,
         );
         let _ = AT_START.set(doc.snapshot());
@@ -698,7 +882,7 @@ pub fn open() -> Arc<DocOptions> {
 /// at their defaults while it is off). Nothing is written: the file's lines are as they were.
 fn switched() {
     if let Some(doc) = DOC.get() {
-        doc.republish();
+        let _ = doc.republish();
     }
 }
 
@@ -717,12 +901,10 @@ pub fn flush() {
 
 static WAKE: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
 
-/// The game's frame (the acquire phase): a snapshot owed to the renderer sent ([`DocOptions::from_renderer`]'s).
+/// The game's frame (the acquire phase): the renderer's facts taken by the game's rules ([`DocOptions::take_facts`]).
 pub fn frame() {
-    if let Some(doc) = opened()
-        && doc.owed.swap(false, Ordering::AcqRel)
-    {
-        doc.changed();
+    if let Some(doc) = opened() {
+        doc.take_facts();
     }
 }
 
@@ -872,6 +1054,14 @@ impl api::services::host::SettingsAtStart for AtStart {
         flush();
     }
 
+    fn weak_laptop(&self) -> bool {
+        opened().map(|d| d.weak_laptop()).is_some()
+    }
+
+    fn laptop_applied(&self) -> bool {
+        opened().is_some_and(|d| d.laptop_applied())
+    }
+
     fn preview_held(&self) -> bool {
         let handheld = AT_START.get().is_some_and(|s| s.handheld_profile != 0);
         let env = opened().is_some_and(|d| lock(&d.overrides).contains_key("output_res"));
@@ -886,14 +1076,22 @@ pub extern "C" fn game_settings() -> *const LsSettings {
     NOW.load(Ordering::Acquire).cast_const()
 }
 
-/// The settings as this run started with them (a setting that applies at the next start is read from it), NULL before
-/// `game_init`: the host hands it to the renderer with [`game_settings`] when it loads it. Valid for the run.
+/// The settings as this run started with them (a setting that applies at the next start is read from it): the host's
+/// start-time reads, and the renderer's with [`game_settings`] when the host loads it. The settings file is read now
+/// when nothing read it yet (a host read before `game_init`: the Aspect ratio at boot), so it is never NULL in a run.
+/// Valid for the run. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_settings_at_start() -> *const LsSettings {
+    let _ = open();
     AT_START.get().map_or(core::ptr::null(), core::ptr::from_ref)
 }
 
-/// The renderer's listing of the document's keys (`game_options_key`): index 0 lists them again; NULL past the last.
+/// Held by a test that sets the fake renderer's capabilities or status (`fake_set`): one such test at a time.
+#[cfg(test)]
+pub(crate) static FAKE_LINK: Mutex<()> = Mutex::new(());
+
+/// The listing of the document's keys for the host's bindings reader (`game_options_key`): index 0 lists them again;
+/// NULL past the last.
 #[must_use]
 pub fn listed_key(doc: &DocOptions, i: usize) -> *const core::ffi::c_char {
     let mut listed = lock(&doc.listed);
@@ -901,45 +1099,6 @@ pub fn listed_key(doc: &DocOptions, i: usize) -> *const core::ffi::c_char {
         *listed = doc.keys().into_iter().filter_map(|k| CString::new(k).ok()).collect();
     }
     listed.get(i).map_or(core::ptr::null(), |k| k.as_ptr())
-}
-
-/// The options file's lines that are the renderer's own and no setting declares (its status, `LsRendererStatus`), as
-/// the renderer wrote them before the game owned the file, in that order: the devices' ids and names, `memory_budget`,
-/// the GPU device's card, Auto (this PC)'s hardware and tuning. A line whose value is none is not written (an old one
-/// is kept, as the renderer's hand-over kept it).
-#[must_use]
-pub fn renderer_lines(s: &host_sys::settings_link::LsRendererStatus) -> Vec<(&'static str, String)> {
-    use host_sys::settings_link::c_text;
-    let mut out = Vec::new();
-    let mic = c_text(&s.microphone_device);
-    if !mic.is_empty() {
-        out.push(("microphone_device", mic));
-    }
-    let output = c_text(&s.audio_output_device_id);
-    if !output.is_empty() {
-        out.push(("audio_output_device_id", output));
-        out.push(("audio_output_device_name", c_text(&s.audio_output_device_name)));
-    }
-    let monitor = c_text(&s.fullscreen_monitor_id);
-    if !monitor.is_empty() {
-        out.push(("fullscreen_monitor_id", monitor));
-        out.push(("fullscreen_monitor_name", c_text(&s.fullscreen_monitor_name)));
-    }
-    out.push(("memory_budget", s.memory_budget.to_string()));
-    let card = c_text(&s.gpu_device_id);
-    if !card.is_empty() {
-        out.push(("gpu_device_id", card));
-    }
-    if s.auto_for != 0 {
-        out.push(("auto_for", format!("{:016x}", s.auto_for)));
-    }
-    if s.auto_tuned != 0 {
-        out.push(("auto_tuned", format!("{:016x}", s.auto_tuned)));
-    }
-    if s.auto_for != 0 && s.auto_steps != 0 {
-        out.push(("auto_steps", format!("{},{}", s.auto_steps, u8::from(s.auto_went_down != 0))));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -967,45 +1126,6 @@ mod tests {
         assert_eq!(started_size((1280, 720), Some((1920, 1080))), (1280, 720), "a size chosen: the start's own");
     }
 
-    #[test]
-    fn the_renderers_own_lines_come_back_byte_for_byte() {
-        use host_sys::settings_link::{LsRendererStatus, STATUS_TEXT_BYTES};
-        let put = |to: &mut [u8; STATUS_TEXT_BYTES], t: &str| to[..t.len()].copy_from_slice(t.as_bytes());
-        let mut st = LsRendererStatus {
-            lines_known: 1,
-            memory_budget: 3,
-            auto_steps: 2,
-            auto_went_down: 1,
-            ..Default::default()
-        };
-        st.auto_for = 0x10de_2204_0000_00a1;
-        st.auto_tuned = 0x0000_0000_0000_00ff;
-        put(&mut st.gpu_device_id, "10de:2204:0");
-        put(&mut st.microphone_device, "USB Microphone");
-        put(&mut st.audio_output_device_id, "{0.0.0.00000000}.{9f1c}");
-        put(&mut st.audio_output_device_name, "Speakers (Realtek)");
-        put(&mut st.fullscreen_monitor_id, "DISPLAY1");
-        put(&mut st.fullscreen_monitor_name, "LG ULTRAGEAR");
-        let lines = renderer_lines(&st);
-        let text: String = lines.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
-        // (what save() wrote, the same lines in the same order and format)
-        let before = "microphone_device=USB Microphone\naudio_output_device_id={0.0.0.00000000}.{9f1c}\n\
-                      audio_output_device_name=Speakers (Realtek)\nfullscreen_monitor_id=DISPLAY1\n\
-                      fullscreen_monitor_name=LG ULTRAGEAR\nmemory_budget=3\ngpu_device_id=10de:2204:0\n\
-                      auto_for=10de2204000000a1\nauto_tuned=00000000000000ff\nauto_steps=2,1\n";
-        assert_eq!(text, before);
-        // (a file saved before: its lines set again at the same values leave it as it was, byte for byte)
-        let file = format!("vsync=1\n{before}options_version=8\npad_a=0\n");
-        let mut doc = OptionsDoc::parse(&file);
-        for (k, v) in &lines {
-            doc.set(k, v);
-        }
-        assert_eq!(doc.render(), file);
-        // (none yet: no device lines, no card, no Auto lines; memory_budget always)
-        let none = renderer_lines(&LsRendererStatus { lines_known: 1, ..Default::default() });
-        assert_eq!(none, [("memory_budget", "0".to_owned())]);
-    }
-
     use super::*;
 
     fn doc(text: &str, overrides: &[(String, String)]) -> DocOptions {
@@ -1013,24 +1133,109 @@ mod tests {
     }
 
     #[test]
-    fn auto_asked_by_the_renderer_sets_its_rows_and_owes_the_renderer_a_snapshot() {
-        use host_sys::settings_link::{LsCapabilities, LsRendererStatus, fake_applied, fake_set};
-        let caps = LsCapabilities { auto_tier: 3, auto_upscaler: 0, ..Default::default() };
-        fake_set(Some(caps), Some(LsRendererStatus { lines_known: 1, auto_asked: 1, ..Default::default() }));
-        let d = doc("quality_preset=0\nresolution=4\n", &[]);
-        d.from_renderer("options_version", "9");
-        assert!(has_line(&d, "quality_preset=6"), "Auto (this PC)");
-        assert!(d.owed.load(Ordering::Acquire), "a snapshot owed at the next frame, not sent from inside the save");
+    fn auto_chooses_on_a_first_start_once_the_card_is_known_and_keeps_its_fingerprint() {
+        let _one = lock(&FAKE_LINK);
+        use host_sys::settings_link::{LsCapabilities, fake_applied, fake_set};
+        let caps = LsCapabilities {
+            vendor: 0x10de,
+            auto_tier: 3,
+            auto_upscaler: 0,
+            auto_fingerprint: 0x10de_2204_0000_00a1,
+            ..Default::default()
+        };
+        fake_set(Some(caps.clone()), None);
+        let d = doc("", &[]);
+        assert!(d.first_start, "no file: a first start");
+        d.take_facts();
+        assert!(has_line(&d, "quality_preset=6"), "Auto (this PC): {}", d.text());
+        assert!(has_line(&d, "auto_for=10de2204000000a1"), "chosen for this PC: {}", d.text());
+        assert!(has_line(&d, "memory_budget=3"), "its tier's mip trimming: {}", d.text());
         use api::services::host::SettingsAtStart as _;
         assert!(AtStart.auto_count() >= 1, "counted: its restart rows are the player's Later");
-        d.from_renderer("options_version", "9");
-        assert!(d.owed.swap(false, Ordering::AcqRel), "the same ask is not taken twice, the first still owed");
-        // (what changed() hands the renderer: the fake's last applied snapshot is shared by every test in the binary,
-        // and another test's change can land between the two calls, so the snapshot is read from the document)
-        d.changed();
         assert!(fake_applied().is_some(), "a snapshot handed to the renderer");
         assert_eq!(d.snapshot().quality_preset, 6, "the renderer given Auto's rows");
+        // (a later start on the same PC: nothing chosen again; on another card: chosen again)
+        let same = doc(&d.text(), &[]);
+        assert!(!same.first_start);
+        same.set_line("resolution", "2");
+        same.put("quality_preset", "6");
+        same.take_facts();
+        assert!(has_line(&same, "resolution=2"), "the same PC: its rows left: {}", same.text());
+        fake_set(Some(LsCapabilities { auto_fingerprint: 0x1002_73bf_0000_0001, ..caps.clone() }), None);
+        let other = doc(&same.text(), &[]);
+        other.take_facts();
+        assert!(has_line(&other, "auto_for=100273bf00000001"), "another card: chosen again: {}", other.text());
+        // (RX_VK_AUTO_PRESET=0, the renderer says: a first start keeps the defaults)
+        fake_set(Some(LsCapabilities { auto_preset_off: 1, ..caps }), None);
+        let off = doc("", &[]);
+        off.take_facts();
+        assert!(!has_line(&off, "quality_preset=6"), "{}", off.text());
         fake_set(None, None);
+    }
+
+    #[test]
+    fn a_new_installs_output_resolution_is_the_size_the_run_started_at() {
+        let _one = lock(&FAKE_LINK);
+        use host_sys::settings_link::{LsCapabilities, fake_set};
+        let caps = LsCapabilities {
+            vendor: 0x10de,
+            auto_fingerprint: 1,
+            auto_preset_off: 1,
+            boot_output_w: 2560,
+            boot_output_h: 1440,
+            ..Default::default()
+        };
+        fake_set(Some(caps), None);
+        let d = doc("", &[]);
+        d.take_facts();
+        assert!(has_line(&d, "output_res=2560x1440"), "{}", d.text());
+        let chosen = doc("output_res=1920x1080\n", &[]);
+        chosen.take_facts();
+        assert!(has_line(&chosen, "output_res=1920x1080"), "a size chosen is kept: {}", chosen.text());
+        fake_set(None, None);
+    }
+
+    #[test]
+    fn auto_tunes_in_play_from_the_renderers_measurements() {
+        let _one = lock(&FAKE_LINK);
+        use host_sys::settings_link::{LsCapabilities, LsRendererStatus, fake_set};
+        let caps = LsCapabilities { vendor: 0x10de, auto_tier: 3, auto_fingerprint: 0xab, ..Default::default() };
+        let status =
+            |load, serial| LsRendererStatus { auto_load: load, auto_load_serial: serial, ..Default::default() };
+        fake_set(Some(caps.clone()), Some(status(1, 1)));
+        // (on Auto, chosen for this PC, the game's own network at 100%: frames missed, the GPU the cause)
+        let d = doc("quality_preset=6\nauto_for=00000000000000ab\ndlss=0\nresolution=1\n", &[]);
+        d.take_facts();
+        assert!(has_line(&d, "resolution=2") && has_line(&d, "auto_steps=1,1"), "one step lighter: {}", d.text());
+        d.take_facts();
+        assert!(has_line(&d, "resolution=2"), "the same measurement is taken once: {}", d.text());
+        // (room to spare now: never up after a step down; settled)
+        fake_set(Some(caps), Some(status(3, 2)));
+        d.take_facts();
+        assert!(has_line(&d, "resolution=2"), "no seesaw: {}", d.text());
+        assert!(has_line(&d, "auto_tuned=00000000000000ab"), "settled on this PC: {}", d.text());
+        fake_set(None, None);
+    }
+
+    #[test]
+    fn set_up_for_a_weak_laptop_is_a_preset_of_the_games() {
+        let _one = lock(&FAKE_LINK);
+        host_sys::fake::reset();
+        let d = doc("quality_preset=5\ndlss=1\nframe_generation=1\n", &[]);
+        assert!(!d.laptop_applied());
+        d.weak_laptop();
+        for line in [
+            "quality_preset=0",
+            "dlss=0",
+            "upscaling=0",
+            "frame_generation=0",
+            "memory_budget=1",
+            "handheld_profile=1",
+            "intel_shader_compiles=2",
+        ] {
+            assert!(has_line(&d, line), "{line}: {}", d.text());
+        }
+        assert!(d.laptop_applied(), "its row says Applied");
     }
 
     fn has_line(d: &DocOptions, line: &str) -> bool {
@@ -1239,8 +1444,11 @@ mod tests {
         // (the same values again publish no new one: a run holds one snapshot per distinct set of values)
         d.set_line("volume", "45");
         assert_eq!(held_at(45), 1, "an unchanged snapshot is held once");
+        assert_eq!(d.snapshot().volume, 45);
+        // (game_settings is the run's last publish, which a test beside this one may have made: held, not compared)
         // SAFETY: the published snapshot is never freed in the run.
-        assert_eq!(unsafe { game_settings().as_ref() }.map(|s| s.volume), Some(45));
+        let last = unsafe { game_settings().as_ref() }.map(|s| s.volume);
+        assert!(last.is_some_and(|v| held_at(v) >= 1), "game_settings hands out a held snapshot");
     }
 
     #[test]
@@ -1310,7 +1518,9 @@ mod tests {
                 d.native.codec,
                 api::settings::Codec::View | api::settings::Codec::Language | api::settings::Codec::OutputText
             );
-            if d.store != Store::Options || !kept || !frozen.iter().any(|k| *k == d.key) {
+            // (a text's line, Auto (this PC)'s fingerprints and steps, is kept as it is: written below)
+            let text_kind = matches!(d.kind, api::settings::SettingKind::Text { .. });
+            if d.store != Store::Options || !kept || text_kind || !frozen.iter().any(|k| *k == d.key) {
                 continue;
             }
             let saved = &options_store::read_values(&OptionsDoc::default(), std::slice::from_ref(d))[d.key.as_ref()];
@@ -1338,7 +1548,7 @@ mod tests {
         assert!(unknown.is_empty(), "FROZEN keys no built-in mod declares: {unknown:?}");
         text.push_str(
             "audio_output_device_id={0.0.1.00000000}.{abc}\naudio_output_device_name=Speakers\nfullscreen_monitor_id=DISPLAY2\n\
-             fullscreen_monitor_name=LG\nmicrophone_device=USB Mic\ngpu_device_id=10de:2204\nmemory_budget=3\n\
+             fullscreen_monitor_name=LG\nmicrophone_device=USB Mic\ngpu_device_id=10de:2204\n\
              auto_for=00ab00cd00ef0012\nauto_tuned=00ab00cd00ef0012\nauto_steps=2,1\noptions_version=9\n\
              pad_a=1,2\ntoggle_a=0\nkey_a=65,0\ntoggle_sprint=1\nsprint_auto_bind=3\nfrom_a_mod=hello\n",
         );
@@ -1394,15 +1604,15 @@ mod tests {
             "upscaling=9 left out: the file's"
         );
         assert_eq!(d.line("game_speed").as_deref(), Some("0"), "the service reads the run's value");
-        // (the renderer hands back the value it was given: nothing changes, nothing is written)
-        d.from_renderer("game_speed", "0");
-        d.from_renderer("output_res", "1920x1080");
+        // (the run's own value set again: nothing changes, nothing is written)
+        d.set_line("game_speed", "0");
+        d.set_line("output_res", "1920x1080");
         assert_eq!(d.text(), file.as_str());
         assert!(!d.dirty.load(Ordering::Acquire));
         // (another value, the player's: the switch's layer comes off it, and the player's is saved)
-        d.from_renderer("game_speed", "1");
+        d.set_line("game_speed", "1");
         assert_eq!(d.snapshot().game_speed, 1);
-        d.from_renderer("game_speed", "0");
+        d.set_line("game_speed", "0");
         assert!(has_line(&d, "game_speed=0"), "now the player's");
         assert_eq!(d.snapshot().output_res_w, 1920, "the other switches still hold");
         assert!(has_line(&d, "output_res=3840x2160"));

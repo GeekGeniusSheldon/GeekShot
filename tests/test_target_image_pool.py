@@ -59,11 +59,11 @@ class TargetImagePoolTests(unittest.TestCase):
     def test_the_dead_targets_are_swept_every_present_after_one_unused(self):
         frame = block(self.tex, "void texture_frame(uint64_t completed)")
         every = block(self.tex, "uint64_t dead_every_presents()")
-        self.assertIn('getenv("RX_VK_DEAD_EVERY")', every)
-        self.assertIn(": 1;", every[every.index('getenv("RX_VK_DEAD_EVERY")'):])
+        self.assertIn('settings_start().dead_target_sweep_presents', every)
+        self.assertIn(": 1;", every[every.index('settings_start().dead_target_sweep_presents'):])
         self.assertIn("(sweep && frame_no % dead_every)", frame)
         unused = block(self.tex, "uint64_t dead_min_unused_presents()")
-        self.assertIn(": 1;", unused[unused.index('getenv("RX_VK_DEAD_MIN_UNUSED")'):])
+        self.assertIn(": 1;", unused[unused.index('settings_start().dead_target_unused_presents'):])
         # (and the pass that reads them is not the only one that looks: it runs at every tenth present, and on the presents
         # between the sweep does. tests/test_dead_targets_sweep.py has the presents)
         self.assertIn("dead_targets_sweep(completed);", frame)
