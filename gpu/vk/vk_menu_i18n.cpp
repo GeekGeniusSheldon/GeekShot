@@ -1,7 +1,7 @@
 // (longshot) The Insert menu's languages (vk_menu_i18n.h): the Menu language row's list and the game's language. The
 // translations are the menu system mod's (game/mods/menu/strings/<lang>.json, longshot/i18n): the renderer gives every
-// text in English and the language's code (renderer_setting_text("menu_language", MKWVK_TEXT_LANG_CODE)), so tr is the
-// text itself here. What the renderer draws itself (the FPS counter, the start-up screen) is English.
+// text in English and the language's code (LsRendererStatus.menu_lang), so tr is the text itself
+// here.
 #include "vk_menu_i18n.h"
 
 #include <algorithm>

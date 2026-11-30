@@ -311,18 +311,11 @@ pub struct SettingDecl {
   through the host, as today.
 - **The `HOS_OPT_*` ids go away** on the game side: code reads a typed setting by key (`cx.settings().get::<bool>("sprint")`).
   `legacy_id` is kept only so an input movie that recorded an option change by number still replays.
-- **The menu.** Each game row's declaration says its place (tab, section, `after`/`before`, order); each row's
-  data (key, label, help, kind, range or choices, section, `after`/`before`) goes to the renderer through `game.h`
-  (`GameSettingRow`, `game_setting_row`, its default included for the bug report's changes), with a getter, a setter
-  and the value's text in the setting's `Format`. The renderer
-  only draws, through `MkwVkHost`'s game entries (version 49). A row that needs ImGui of
-  its own (the Mods page's list) stays drawn by the renderer, its data through `game.h`.
-- **The renderer's own settings, declared.** The other way round, the renderer declares every row of its Insert menu
-  (`MkwVkRenderer`'s `renderer_setting_*`, version 57: key, kind, label, help, range or choices, page and section, in the
-  menu's order, the game's rows among them) and keeps each row's effect; the **Menu** system mod (`mods/menu`, TypeScript, through
-  `longshot/settings-host`) draws them with the mods' UI and sends the player's changes back by key, as the Insert
-  menu's body; the contract and what is left are
-  [docs/dev/reference/settings-declarations.md](../docs/dev/reference/settings-declarations.md).
+- **The menu.** Each setting's declaration says its place (tab, section, `after`/`before`, order). The **Menu** system
+  mod (`mods/menu`, TypeScript) reads every declaration and row through `longshot/settings-host`, draws them with the
+  mods' UI as the Insert menu's body and sends the player's changes back by key. The renderer draws no row: it is handed
+  the settings as a typed snapshot and says what this PC can run
+  ([docs/dev/reference/settings-declarations.md](../docs/dev/reference/settings-declarations.md)).
 - **The engine's settings, the game's (#2434).** The renderer's and the host's settings are declared by the area mods
   (`game/mods/<area>`, [settings.md](../docs/modding/settings.md#the-engines-settings)) with their FROZEN keys; the game
   reads and writes `longshot_options.ini` (`longshot-game` `options_store`: lines kept in place, values by codec, the

@@ -543,7 +543,7 @@ void mods_debug_keys() {
     for (const auto& k : keys)
         if (host->take_key_press(k.second)) ui_debug_toggle(k.first.c_str());
 }
-/// (longshot) The Mods tab's Open debug page line (mods-tab's edit "debug": renderer_setting_set("@debug:<mod id>", 1)):
+/// (longshot) The Mods tab's Open debug page line (mods-tab's edit "debug": renderer_action LS_ACTION_DEBUG):
 /// the menu closes, and UI hosts that mod's debug page in play
 std::atomic<bool> close_for_debug{false};
 /// The game holds the menu's close for its question (the restart's): a close the player makes sets close_asked
@@ -551,9 +551,8 @@ std::atomic<bool> close_for_debug{false};
 std::atomic<bool> close_held{false}, close_asked{false}, close_wanted{false};
 
 // ---- (longshot) the Insert menu's body drawn by the mods' UI: the menu system mod's tree (game/mods/menu, TypeScript: its tabs
-// and rows from the renderer's declarations, longshot/settings-host) and, in its Mods tab's slot, the Mods tab system mod's
-// (game/mods/mods-tab, longshot/mods-host), hosted while the Menu drawn by mods row is on (gpu/vk/menu/mod_ui_menu.cpp), so
-// the two drawings can be compared in the game before the old one goes. When a menu system mod does not run (its script did
+// and rows from the game's settings, longshot/settings-host) and, in its Mods tab's slot, the Mods tab system mod's
+// (game/mods/mods-tab, longshot/mods-host). When a menu system mod does not run (its script did
 // not start), UI hosts the engine's fallback page in system/menu's place (engine:menu-fallback,
 // game/crates/longshot-game/src/menu_fallback.rs, no mod; game_ui::core::Host's fallback). The menu keeps its frame: the
 // banner, opening and closing, the help box, the prompts; the keys go to the page (vk_ui.cpp ui_tick): Back to its "@no"
