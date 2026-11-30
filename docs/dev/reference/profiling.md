@@ -48,7 +48,11 @@ It sets these defaults; a switch you set yourself keeps your value (`RX_VK_PASS_
 
 The folder also gets `cpu.csv` (the process's CPU and memory, and the system's available memory, every second),
 `events.txt` (each wait of `HOS_VCORE_LOG_MS`, default 50 ms, or more for a virtual core, with its cause), and
-`process.json` plus `longshot_options.ini` (the run's switches and settings). All times are on the host's clock
+`process.json` plus `longshot_options.ini` (the run's switches and settings), and `symbols`: the renderer's function
+symbols (`longshot_vk.so`'s ELF symbol table on Linux, written without binutils; the code section of `longshot_vk.map` on
+Windows when it is beside the game), as `<hex offset> <name>` lines, about 1.3 MB of text (230 KB zipped) for a current Linux
+build. It never holds the game module's (`longshot`, `longshot.exe`) symbols: nothing made from the game leaves the PC. It
+is written once, at the start, on its own thread; one `# no symbols: <why>` line says there were none. All times are on the host's clock
 (`hos_now_ns`), so samples, frames, presents and events line up.
 
 Read it:
@@ -73,8 +77,10 @@ It also writes two files for browser viewers (both read the file locally, nothin
 Traces are several MB a minute; `--from-s`/`--to-s` keep the part that matters, `--no-trace` writes none.
 
 **Symbols.** The scripts name frames from the same build: `--maps <folder>`, else the game folder the profile is in
-(Linux: `longshot` and `longshot_vk.so` beside it), else `RX_MAPS=<folder>` (Windows: a folder with that
-build's `longshot.map` and `longshot_vk.map`). Without them frames stay `module+offset`.
+(Linux: `longshot` and `longshot_vk.so` beside it), else the profile folder's own `symbols` file, else `RX_MAPS=<folder>`
+(Windows: a folder with that build's `longshot.map` and `longshot_vk.map`). A tester's zip, unpacked anywhere, therefore
+names the renderer's frames (`longshot_vk:<function>`) without the build; the game's frames stay `longshot+<offset>` until you
+pass `--maps` of the same build on a PC that has it. Without any, frames stay `module+offset`.
 
 **Cost.** The sampler interrupts every thread every 2 ms, and pass timing makes the GPU finish each pass before the next.
 Read the GPU numbers as shares, not as an unprofiled frame's time, and never take frame-rate numbers from this mode.

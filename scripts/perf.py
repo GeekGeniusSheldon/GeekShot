@@ -16,7 +16,7 @@ Other recordings:
 
 --maps <folder>: the build's symbols, to name the frames: on Linux the game folder (its longshot and longshot_vk.so), on
 Windows a folder with longshot.map and longshot_vk.map of the same build. By default RX_MAPS, else build-linux/dev-work/build (report:
-the game folder the profile folder is in). The profiling/ package beside this file holds the readers; `<subcommand>
+the game folder the profile folder is in, else the folder's own `symbols` file: the renderer's symbols the run wrote). The profiling/ package beside this file holds the readers; `<subcommand>
 --help` says more of each. The pages and files name lifted functions by their guest address: keep them on this PC (cpu
 without --guest-map makes the view that may be published).
 """
@@ -96,16 +96,25 @@ def parser():
     return p
 
 
+def names_near(maps, path):
+    """symbols.Names for --maps, else (a sample file in a profile folder with its own `symbols`) that folder, else the default"""
+    if not maps:
+        d = os.path.dirname(os.path.abspath(path))
+        if symbols.has_symbols_file(os.path.join(d, symbols.SYMBOLS_FILE)):
+            maps = d
+    return symbols.Names(maps)
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
     if a.command == "report":
         report.run(a)
     elif a.command == "threads":
-        analyses.threads(a.samples, symbols.Names(a.maps), a.top)
+        analyses.threads(a.samples, names_near(a.maps, a.samples), a.top)
     elif a.command == "renderer":
-        analyses.renderer(a.samples, symbols.Names(a.maps), a.top)
+        analyses.renderer(a.samples, names_near(a.maps, a.samples), a.top)
     elif a.command == "stacks":
-        analyses.stacks(a.stacks, symbols.Names(a.maps), a.top, a.skip, a.only)
+        analyses.stacks(a.stacks, names_near(a.maps, a.stacks), a.top, a.skip, a.only)
     elif a.command == "chain":
         chain.run(a.recording, a.samples, a.top, a.maps)
     elif a.command == "ab":

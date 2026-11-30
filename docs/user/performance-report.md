@@ -44,7 +44,7 @@ Send the team, on [Discord](https://discord.gg/magicbean) or with a [report](htt
 - your **graphics card and driver version**.
 
 Send nothing else from the game folder: no game files, keys or saves. The profile folder holds only times, the names of the
-game's threads, addresses in its code and your game settings, nothing of yours.
+game's threads, addresses in its code, the names of the renderer's functions (`symbols`) and your game settings, nothing of yours.
 
 ## 4. Turn it off again
 
