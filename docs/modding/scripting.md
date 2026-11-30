@@ -83,7 +83,7 @@ builds = ["*"]
 
 | Field | What to put |
 |---|---|
-| `id` | `owner/name`. Before you publish, the owner is `local`; on the portal it is your account |
+| `id` | `owner/name`. Before you publish, the owner is `local`; a published mod goes out under your own name |
 | `api` | The API version you wrote for: `version.api` in the game, the one `types/longshot.d.ts` was written for. The game checks it before it reads a line of your code: while the API is 0.x, a mod written for another minor version stays off, and the log and the Mods tab say so (never an import that fails) |
 | `runtime`, `entry` | `"js"` and the module that runs first: its source, `src/main.ts` (or `.tsx`, or a `.js`) |
 | `permissions` | What the mod needs, from the [permission table](#permissions). The player is asked for these when enabling it |
@@ -346,8 +346,9 @@ for the network (`game.net.server`: [the network](net.md)) are there, and so are
 ## The dev loop
 
 The loop is: edit, `Longshot.exe mod check --types` (and your editor's red marks), `mod test` against the fake game,
-`mod run` to play the game with the mod's folder linked in (it reloads the mod when a file changes), and `mod pack`
-(or `publish`) to share it. Each is the builder's ([the tools](tools.md)).
+`mod run` to play the game with the mod's folder linked in (it reloads the mod when a file changes), and a git
+repository, `publish` or `pack` to share it ([publishing](publishing.md)). The commands are the builder's ([the
+tools](tools.md)).
 
 | Command | Does |
 |---|---|
@@ -361,9 +362,8 @@ The loop is: edit, `Longshot.exe mod check --types` (and your editor's red marks
 | `Longshot.exe mod publish [folder] ...` | Check, pack and the release's repo entry, signed ([publishing](publishing.md)) |
 
 Screen effects' shaders are compiled with glslang by hand ([glslang](tools.md#screen-effects-glslang)). The game's test
-mode runs the tests in the real game ([testing](testing.md#in-the-game)). Not in the builder's tools yet: the commands
-that drove a running game (`reload`, `restart`, `log`, `eval`; [what they do not do
-yet](tools.md#what-the-builders-tools-do-not-do-yet)).
+mode runs the tests in the real game ([testing](testing.md#in-the-game)). While the game runs, `status`, `log`,
+`reload`, `restart`, `eval`, `shot` and the input commands talk to it ([the running game](tools.md#the-running-game)).
 
 `pack` puts in `mod.toml`, `src/` (what the game compiles and runs; not its `*.test.ts` or `.d.ts` files)
 and the mod's other files (its data, assets, README, LICENSE, a library's `mod.d.ts`, `vendor/`), and leaves out
@@ -373,7 +373,7 @@ game's own archive reader, so a name or a size the game would refuse fails here 
 
 In the game, a folder mod reloads when its files change ([hot reload](dev.md), for everyone), keeping what you ask it
 to across the reload (`dev.keep`), and the mod inspector (F8) shows each mod's frame time, heap and faults;
-the mod's log lines and faults are in the game's log (`logs/longshot_log.txt`). A fault's line,
+the mod's log lines and faults are in the game's log (`longshot_log.txt`: `Longshot.exe mod where` prints its path). A fault's line,
 and a warning or error you log with an error's stack, name your source's line and column (`at tick (src/main.ts:12:5)`):
 the game keeps the source map of every module it compiles ([source maps](dev.md#source-maps)).
 
@@ -822,10 +822,10 @@ of time) cannot be caught at all.
 
 ## Running it in the game
 
-Put the mod's folder in the profile's `mods` folder, as it is (`Longshot.exe mod run` loads each folder of the game
-folder's `mods` folder instead, as a development mod): there is no build first, since the game compiles `src/` as
-it loads it. It goes in directly as `mods/<name>/` (a manual mod), or as `mods/<owner>/<name>/` of its id ([Ids](manifest.md#ids) says why a folder elsewhere is refused); or put in its package from `Longshot.exe mod pack` (a
-`mods/<name>/` ([Ids](manifest.md#ids) says why a folder elsewhere is refused); or put in its package from `Longshot.exe mod pack` (a
+Put the mod's folder in the profile's `mods` folder, as it is (`Longshot.exe mod run` instead links the mod's own
+folder in where it is, as a development mod): there is no build first, since the game compiles `src/` as it loads it.
+It goes in directly as `mods/<name>/` (a manual mod), or as `mods/<owner>/<name>/` of its id ([Ids](manifest.md#ids)
+says why a folder elsewhere is refused); or put in its package from `Longshot.exe mod pack` (a
 `.lsmod`, or a `.zip` with `mod.toml` at its root). The game finds it at its next start and gives it a row in the
 Insert menu's Mods tab under its id. Then:
 

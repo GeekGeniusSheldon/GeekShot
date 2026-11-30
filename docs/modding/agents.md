@@ -3,9 +3,11 @@
 A coding agent (Claude Code, Codex, any agent that runs commands) can make a Longshot mod with you from nothing but the
 launcher's builder and your game: no Longshot checkout, no Node, no Python. The builder is the tool: `Longshot.exe mod
 <command>` makes a mod, checks and type-checks it, runs its tests over a fake game, plays the game with it linked in,
-and packs it ([the tools](tools.md)).
+and publishes it ([the tools](tools.md)).
 
-This page is for you and for the agent. Tell the agent "I want to make a mod for Longshot: read
+This page is for the agent. The person's side (what to tell the agent, what stays theirs) is in [Your first
+mod](getting-started.md#make-it-with-a-coding-agent). Tell the agent "I want to make a mod for Longshot that ...:
+Longshot's program is <path>; read
 https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/agents.md", and it has what it needs.
 
 ## The builder's command line
@@ -17,13 +19,13 @@ that takes a mod's folder takes it as its first argument (default: the folder yo
 | Command | What it does |
 |---|---|
 | `Longshot.exe mod init [folder] [--id OWNER/NAME]` | A new mod: `mod.toml`, `src/main.ts` (it logs Link's hearts), `tsconfig.json`, the API's types, a `.gitignore` and a README |
-| `Longshot.exe mod types [folder]` | The API's types written again: `types/longshot.d.ts`, `types/longshot-testing.d.ts`, `types/longshot-env.d.ts` |
+| `Longshot.exe mod types [folder]` | The API's types written again: `types/longshot.d.ts`, `types/longshot-testing.d.ts`, `types/longshot-env.d.ts`, `types/mod.schema.json` |
 | `Longshot.exe mod check [folder] [--types]` | The mod as the game would take it: its manifest and the lint rules, its modules compiled and linked, its assets and sites; `--types`: TypeScript 7's type check too (tsgo) |
 | `Longshot.exe mod format [folder] [--check]` | Its sources formatted |
-| `Longshot.exe mod schema` | `mod.toml`'s JSON Schema (`init` and `types` write it to `types/mod.schema.json`; `mod.toml`'s `"$schema"` names it) |
+| `Longshot.exe mod schema` | `mod.toml`'s JSON Schema (`init` and `types` write it to `types/mod.schema.json`; `mod.toml`'s first line, `#:schema`, names it) |
 | `Longshot.exe mod test [folder] [--filter TEXT] [--echo]` | Its tests, headless, on the game's engine over a fake game: seconds, no game run |
 | `Longshot.exe mod run [folder] [-- game arguments]` | The game played with the mod's folder linked in, in dev mode, reloaded when a file changes |
-| `Longshot.exe mod pack [folder]` | The `.lsmod` a player installs |
+| `Longshot.exe mod pack [folder] [--out FILE]` | The mod in one file, an `.lsmod`: to hand to a player or host as a release file (a mod shared from git needs none: [Your first mod](getting-started.md#9-check-and-share-it)) |
 | `Longshot.exe mod vendor`, `anim`, `publish`, `data` | [The tools](tools.md) |
 
 With `--output json` before `mod` (`Longshot.exe --output json mod check`), a command prints one JSON document and
@@ -35,12 +37,13 @@ tools](tools.md)).
 
 - These guides, in Longshot's repository ([`docs/modding/`](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding)). Start with
   [getting-started.md](getting-started.md), [scripting.md](scripting.md) and [the API guide](api-guide.md).
-- The examples, forty-one small mods with their tests ([`docs/modding/examples/`](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/examples); [the
+- The examples, forty-eight small mods, nearly all with their tests ([`docs/modding/examples/`](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/examples); [the
   list](examples.md)). The game folder carries neither.
-- In the game folder, `logs/longshot_log.txt`: the game's log, where a mod's log lines and faults go.
+- `longshot_log.txt`, the game's log, where a mod's log lines and faults go: `mod where` prints its path.
 
 The API's types are the mod's own: `mod init` writes them into its `types/`, and `mod types` writes them again after a
-Longshot update or a change of `mod.toml`'s `requires` or `settings`.
+Longshot update or a change of `mod.toml`'s `requires` or `settings`. `types/longshot.d.ts` is the whole API as this
+Longshot has it, with its documentation: read it before guessing a name, and prefer it to an older guide.
 
 ## The loop
 
@@ -52,24 +55,38 @@ Longshot update or a change of `mod.toml`'s `requires` or `settings`.
 3. `mod test`: the mod's tests over the fake game, in seconds. This is the agent's main way to see what the mod does.
 4. `mod run` plays the game with the mod's folder linked in, in dev mode. The game asks you to turn the mod on and to
    accept its code: you answer it, in the game. While it runs, saving a file reloads the mod by itself (a change of
-   `mod.toml` waits for the next start). The command ends when the game does; the mod's log lines and faults are in
-   the game's log.
-5. `mod pack` for the `.lsmod`.
+   `mod.toml` waits for the next start). The command ends when the game does, so run it in the background and watch
+   the game with `mod status` and `mod log` ([below](#watching-the-running-game)).
+5. To share it: the id's owner changed from `local` to the person's name, the folder pushed to a git repository and
+   each release tagged with its version (`v0.1.0`). Players add that repository as a source and install from it; no
+   package is needed. `mod publish` adds a release to a repo's index, and `mod pack` makes an `.lsmod` only for a
+   file handed out or hosted ([Your first mod](getting-started.md#9-check-and-share-it)).
 
 Keep the mod's folder under version control (`git init` in it).
 
-## What an agent can no longer drive
+## Watching the running game
 
-The game exe's own `longshot mod` commands are gone, and with them the control bridge's: an agent cannot read a running
-mod's state or log through a command (`status`, `log`), reload or restart it (`reload`, `restart`), run code in it
-(`eval`), take a screenshot (`shot`), drive the game (`press`, `stick`, `sequence`, `teleport`, `wait`, `raw`) or close
-it (`stop`). Nor are there `dev`, `doctor`, `where`, `new` (use `init`), `lint` (part of `check`) or `allow`. The ones
-with no replacement are not in the builder's tools yet ([what they do not
-do yet](tools.md#what-the-builders-tools-do-not-do-yet)).
+While `mod run` plays the game, the same program talks to it over the game's control bridge, so an agent can see what
+the mod does without asking you each time. Run these from another terminal (or with `mod run` in the background); they
+find the game `run` started by themselves ([the running game](tools.md#the-running-game)):
 
-So what the mod does in the game is yours to see: the agent works from `check --types`, `test` and the game's log, and
-asks you to play and say what you saw. The tests in the real game run in its test mode, which you start
-([testing](testing.md#in-the-game)).
+| Command | What it gives |
+|---|---|
+| `Longshot.exe mod status` | The game (its state, map, frame rate) and each mod's state and faults, and any question of a mod's waiting for the player |
+| `Longshot.exe mod log [id] [--lines N] [--follow]` | A mod's last log lines, or the new ones as they come |
+| `Longshot.exe mod wait <STATE or EVENT>` | Waits for `play`, `in_play`, `map NAME`, `frames N` and the like |
+| `Longshot.exe mod shot [PATH]` | A screenshot of the next frame |
+| `Longshot.exe mod reload [id]`, `restart [id]` | The mod loaded again, or started again from its entry |
+| `Longshot.exe mod eval <code>` | Code run in the mod's own runtime, its result printed. Only when the game was started with `mod run --eval` |
+| `Longshot.exe mod press`, `stick`, `sequence`, `teleport` | Drive the game: buttons, sticks, input scripts, a destination |
+| `Longshot.exe mod stop` | The game closed |
+
+`mod where` says where the profile, the game, its log and the bridge are; `mod doctor` says what is missing. With
+`--output json` each prints one JSON document.
+
+Even so, the agent sees the game only through its log, its status and screenshots: ask the person to play the mod and
+say what they saw. The tests in the real game run in its test mode, which the person starts
+([testing](testing.md#in-the-game)), since it plays their newest save.
 
 ## What stays yours
 
@@ -78,8 +95,8 @@ Some things only you do, in the game, with your own keys, mouse or controller:
 - turning a mod on, and accepting a mod's code when it is new or changed;
 - granting a permission the mod asks for.
 
-No command and no agent can answer those questions for you, and the tools never write your `mods.json` or any trust
-file. An agent tells you before a question will come, asks before it adds a permission, and never adds an unsafe one
+No command and no agent can answer those questions for you: your profile's `trust.json` gains an acceptance or a grant
+only from your Accept, in the game or in the builder's own window (`mod allow`). An agent tells you before a question will come, asks before it adds a permission, and never adds an unsafe one
 (`native`, `memory.read`, `memory.write`, `hooks.unsafe`, `exefs`) unless you ask for it by name
 ([permissions](permissions.md), [unsafe mods](unsafe.md)).
 

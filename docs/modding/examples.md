@@ -1,15 +1,15 @@
 # Example mods
 
-Forty-three example script mods and two with no script live in [`docs/modding/examples/`](examples) (lib-and-dependent holds two), each
+Forty-six example script mods and two with no script live in [`docs/modding/examples/`](examples) (lib-and-dependent holds two), each
 with its `mod.toml`, its code, its tests in the fake game and a README. They use only API 0.1 (the
 [reference](reference.md)), and hold no game data: map and flag names and placement ids in them are made up; item names
 are the game's own actor names, which the repository already holds ([items.md](../dev/reference/items.md)).
 
 Every script mod is **TypeScript**, laid out as [the guide](scripting.md#getting-started) says: `src/main.ts` (`src/main.tsx`
-for a UI in TSX: first-mod, damage-tuner, enemy-hud, enemy-names, minimap, link-hud, memory-viewer and ui-cases), tests in
+for a UI in TSX: first-mod, damage-tuner, enemy-hud, enemy-names, minimap, link-hud, memory-viewer, ui-cases and ui-demo), tests in
 `test/*.test.ts` typed with `satisfies Tests` (from `"longshot/testing"`), the `tsconfig.json` `Longshot.exe mod init`
 writes (with `"jsx": "react-jsx"` and `"jsxImportSource": "longshot/ui"` for TSX), and `entry = "src/main.ts"` (or
-`.tsx`) in `mod.toml` (seven-rupee's, custom-enemy's and magic-item's content modules too: `"content":
+`.tsx`) in `mod.toml` (seven-rupee's, custom-enemy's and magic-item's content modules too: `content =
 "src/content.ts"`; red-cucco, puffed-cucco, kept-chest and tough-octoroks have only a content module, `src/content.ts`, and no entry). There is no
 `dist/` and no `package.json`: the game compiles each example's `src/` as it loads it. first-mod is the mod [your first
 mod](getting-started.md) builds step by step, whole.
@@ -33,7 +33,7 @@ examples' tests use parts of it the builder has not taken over, and fail there f
 
 | Example | What it shows | Its tests |
 |---|---|---|
-| [first-mod](examples/first-mod) | The mod [your first mod](getting-started.md) builds step by step: an `update` listener that logs Link's hearts, a TSX HUD (`mount`, `Hud`, `useGame`) that turns red at a number of hearts the player chooses (a declared slider setting read with `useSetting`), run from `src/` with nothing built; its tests read the log and the HUD and change the setting (`game.setSetting`) | `Longshot.exe mod test docs/modding/examples/first-mod` |
+| [first-mod](examples/first-mod) | The mod [your first mod](getting-started.md) builds step by step: an `update` listener that logs Link's hearts, a TSX HUD (`mount`, `Text`, `useGame`) that turns red at a number of hearts the player chooses (a declared slider setting read with `useSetting`), run from `src/` with nothing built; its tests read the log and the HUD and change the setting (`game.setSetting`) | `Longshot.exe mod test docs/modding/examples/first-mod` |
 | [heart-log](examples/heart-log) | The smallest useful mod, the one [the guide](scripting.md) walks through: imports of the API's modules, one permission, the two features it requires, an `update` listener reading `player.state()` (null when there is no Link), and the TypeScript layout (`src/`, which the game compiles) | `Longshot.exe mod test docs/modding/examples/heart-log` |
 | [speedrun-timer](examples/speedrun-timer) | Both events of a frame, each for its job (`frame` counts time, `update` reads `state()`), map changes and modes, and `requires` for the features it cannot do without | `Longshot.exe mod test docs/modding/examples/speedrun-timer` |
 | [save-tally](examples/save-tally) | [Storage](storage.md) in its three scopes, each a `Store` (`global`, `profile`, `save` of `longshot/storage`): per save (committed when the game saves, back with a reload, copied and deleted with the slot), across all saves, per mod list; a migration by `dataVersion` when the mod starts and at `save.loaded`, and a newer version's data refused (`NewerDataError`) | `Longshot.exe mod test docs/modding/examples/save-tally` |

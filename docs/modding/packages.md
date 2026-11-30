@@ -1,7 +1,8 @@
 # Packing a mod: `.lsmod` and `.zip`
 
-A mod reaches players as one file: a **package**, `<owner>.<name>_<version>.lsmod` (or a `.zip` with `mod.toml` at its
-root, read the same way). It is an ordinary zip archive. This page says how to make one that Longshot takes, every rule the
+A mod can reach players as one file: a **package**, `<owner>.<name>_<version>.lsmod` (or a `.zip` with `mod.toml` at
+its root, read the same way). It is an ordinary zip archive. A mod shared from a git repository needs none
+([sources](publishing.md#the-kinds-of-source)). This page says how to make one that Longshot takes, every rule the
 archive reader checks (with the exact message it gives when it refuses), and where an unpacked mod goes.
 
 What goes in `mod.toml` is in [manifest.md](manifest.md).
@@ -27,8 +28,8 @@ What goes in `mod.toml` is in [manifest.md](manifest.md).
 A `.zip` with no `mod.toml` at its root is not read by the game: unpack an emulator mod's `.zip` into a folder of
 `mods/` ([using mods](../user/using-mods.md#install-a-mod)).
 
-While you develop, use a folder mod: nothing to pack, and the files are read where they are. Pack when you publish or
-share.
+While you develop, use a folder mod: nothing to pack, and the files are read where they are. Pack when you hand out
+the mod as a file, or host release files for a source or a repo.
 
 ## Making a package
 

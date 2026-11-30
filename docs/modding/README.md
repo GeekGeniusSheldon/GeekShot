@@ -19,20 +19,20 @@ Most mods are script mods, often with some files of their own.
 
 ## Where to start
 
-1. **[Your first mod](getting-started.md)**: a tutorial, from `Longshot.exe mod init` to a packed mod: `mod.toml`, a
-   script, the game's reload, tests, a HUD, a setting, check and pack. It needs only the launcher's builder and a game
-   it built: the builder's `Longshot.exe mod` commands make, check, test, run and pack a mod ([the tools](tools.md)).
-   No Node, no checkout, no build step: the game compiles a mod's TypeScript itself. TypeScript 7 (tsgo), the type
+1. **[Your first mod](getting-started.md)**: a tutorial, from `Longshot.exe mod init` to a mod ready to share:
+   `mod.toml`, a script, the game's reload, tests, a HUD, a setting, a check and sharing it. It needs only the
+   launcher's builder and a game it built: the builder's `Longshot.exe mod` commands make, check, test, run and publish
+   a mod ([the tools](tools.md)). No Node, no checkout, no build step: the game compiles a mod's TypeScript itself. TypeScript 7 (tsgo), the type
    checker, is optional.
 2. **[Using the Longshot API](api-guide.md)**: the modules, and the ideas they share: events, handles, features,
    filters, data rules, claims, the frame's order, budgets, permissions, multiplayer.
-3. **[The example mods](examples.md)**: forty-one small mods with their tests, from
+3. **[The example mods](examples.md)**: forty-eight small mods, nearly all with their tests, from
    [`first-mod`](examples/first-mod) (the tutorial's) and [`heart-log`](examples/heart-log) to a
    library and a mod that calls it, a WebSocket client, a worker, a chest randomizer, a photo mode, a new enemy, a skin,
    and test mods that break every rule.
 
 With a coding agent: [making mods with a coding agent](agents.md). The builder's `Longshot.exe mod` commands make a
-mod, check and type-check it, run its tests over the fake game, play the game with it linked in, and pack it.
+mod, check and type-check it, run its tests over the fake game, play the game with it linked in, and publish it.
 
 ## Guides
 
