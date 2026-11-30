@@ -37,4 +37,23 @@ static inline int hos_maps_exec_line(const char *line, unsigned int dev_major, u
     return 1;
 }
 
+/* The device /proc/self/maps shows for the executable: that of a line whose inode is the executable's and whose path is
+   exe_path (readlink of /proc/self/exe, " (deleted)" and all, as maps writes it). On a btrfs subvolume it is not the device
+   stat() gives the executable (the subvolume's anonymous one, 0:60, against the file system's, 00:1f), so the mappings are
+   matched by this one; 0 when the line is not the executable's */
+static inline int hos_maps_exe_device(const char *line, const char *exe_path, uint64_t inode, unsigned int *dev_major,
+                                      unsigned int *dev_minor) {
+    unsigned int maj, min;
+    unsigned long long ino;
+    int at = 0;
+    if (!exe_path || !*exe_path || !inode ||
+        sscanf(line, "%*s %*s %*s %x:%x %llu%n", &maj, &min, &ino, &at) != 3 || ino != inode) return 0;
+    const char *path = line + at;
+    while (*path == ' ' || *path == '\t') path++;
+    const size_t n = strlen(exe_path);
+    if (strncmp(path, exe_path, n) || (path[n] && path[n] != '\n')) return 0;
+    *dev_major = maj, *dev_minor = min;
+    return 1;
+}
+
 #endif

@@ -47,11 +47,22 @@ static int read_ranges(Range *r, int cap) {
     FILE *f = fopen("/proc/self/maps", "re");
     if (!f) return 0;
     char line[4096];
+    /* (the executable's device as maps shows it, found by its path: on a btrfs subvolume stat's is another, and nothing
+       matched it. stat's where the path is not found) */
+    unsigned int dev_major = major(exe.st_dev), dev_minor = minor(exe.st_dev);
+    char path[4096];
+    const ssize_t len = readlink("/proc/self/exe", path, sizeof path - 1);
+    if (len > 0) {
+        path[len] = 0;
+        while (fgets(line, sizeof line, f))
+            if (hos_maps_exe_device(line, path, (uint64_t)exe.st_ino, &dev_major, &dev_minor)) break;
+        rewind(f);
+    }
     int n = 0;
     uint64_t bytes = 0;
     while (n < cap && fgets(line, sizeof line, f)) {
         uint64_t lo, hi;
-        if (!hos_maps_exec_line(line, major(exe.st_dev), minor(exe.st_dev), (uint64_t)exe.st_ino, &lo, &hi) ||
+        if (!hos_maps_exec_line(line, dev_major, dev_minor, (uint64_t)exe.st_ino, &lo, &hi) ||
             hi - lo > kMaxBytes - bytes) continue;
         r[n].lo = lo, r[n].hi = hi, bytes += hi - lo, n++;
     }

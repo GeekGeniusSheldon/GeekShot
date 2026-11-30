@@ -44,6 +44,10 @@ def main():
             subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread",
                                  str(ROOT / "tests/code_warm_pass_test.c"), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
+            # (the game on a btrfs subvolume: stat's device is not the one /proc/self/maps shows)
+            subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread",
+                                 str(ROOT / "tests/code_warm_btrfs_test.c"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":
