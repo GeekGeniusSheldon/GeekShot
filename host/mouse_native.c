@@ -16,7 +16,9 @@
    below), put back into the camera every frame: the camera's update still runs inside the frame -- its easing, its
    follow, its collision -- but what it does to the angles never adds up over the frames. The game's own right stick is
    let through: while the camera's keys or a pad turn it (nn_hid.c, hos_mouse_native_stick), its angles become the mouse's
-   new start.
+   new start. A map's load does the same (settling below): while it loads, while its arrival's events play and for a few
+   updates after, the camera's angles at each update are the mouse's start, so the new map's camera stands where the game
+   put it, behind Link, not where the mouse held it in the map left (Longshot #1728).
 
    The motion is added before the camera reads its input, so the game's own collision, lock-on and scripted cameras still
    follow. The camera is the mouse's only while the game gives it free control: the hook ran within the last 150 ms, the
@@ -49,6 +51,7 @@ void hos_input_movie_cam_end(const MovieCam *c);
 void hos_mouse_give_back(int32_t dx, int32_t dy);                               /* display.c */
 int rx_option(int id, int otherwise);
 double hos_mouse_sensitivity(void);   /* (nn_hid.c: the menu's Mouse sensitivity) */
+int hos_oot_map_moment(uint32_t *map);   /* (game/oot_tools.c: bit 0 a map loads, bit 1 an event plays; the map's hash) */
 
 enum { LIMITS_AT = 0x178, PITCH_AT = 0x18c, YAW_AT = 0x1a4, STATE_AT = 0x204 };
 #define LIVE_NS 150000000LL   /* (the hook ran this recently: the camera takes the mouse) */
@@ -56,6 +59,9 @@ enum { LIMITS_AT = 0x178, PITCH_AT = 0x18c, YAW_AT = 0x1a4, STATE_AT = 0x204 };
 /* (the camera's state at +0x204: 3 while it follows Link by itself, where the right stick takes it over, 4 the player's) */
 #define STATE_FOLLOWS 3
 #define STATE_PLAYER 4
+/* (the camera's updates after a map's load and its arrival's events in which the game's angles are still the mouse's
+   start: the new map's camera is put behind Link over its first frames) */
+#define SETTLE_UPDATES 30
 
 static volatile LONG64 last_hook_ns;
 static volatile LONG64 last_camera;
@@ -65,6 +71,8 @@ static volatile LONG stick_held;        /* (nn_hid.c: the camera's keys or a pad
 static uint64_t own_camera;             /* (the camera target_yaw and target_pitch belong to) */
 static float target_yaw, target_pitch;  /* (the mouse's angles: the game's own follow is undone every frame) */
 static int target_ok;
+static int after_load, settle;          /* (a load seen, and the updates of its settle left: settling) */
+static uint32_t last_map;               /* (the map's name's hash at the last update that read one) */
 static long long applied, cameras_seen;
 
 static float getf(uint64_t a) { float f; memcpy(&f, GP(a), 4); return f; }
@@ -121,6 +129,31 @@ void hos_mouse_native_free(int free) { InterlockedExchange(&game_free, free ? 1 
    mouse both turn the camera instead of undoing each other. */
 void hos_mouse_native_stick(int held) { InterlockedExchange(&stick_held, held ? 1 : 0); }
 
+/* Whether the game's angles are the mouse's start at this update because a map loaded (Longshot #1728): while it loads
+   (or at the update that sees the map's name changed: a load over between two updates, on a fast PC, while the camera ran
+   within 150 ms and in state 3 throughout), while its arrival's events play, and for SETTLE_UPDATES after them. The
+   camera is the same object across the load and keeps its yaw in the map's own frame: the new map puts it behind Link,
+   and the angles the mouse held in the map left, put back over that, point another way there. Events alone (Navi's
+   words as Link walks) never start it, so the game's follow does not creep back in while one plays. */
+static int settling(void) {
+    uint32_t map = 0;
+    const int moment = hos_oot_map_moment(&map);
+    const int changed = last_map && map && map != last_map;
+    if (map) last_map = map;
+    if (changed || (moment & 1)) {
+        after_load = 1, settle = SETTLE_UPDATES;
+        return 1;
+    }
+    if (!after_load) return 0;
+    if (moment & 2) {
+        settle = SETTLE_UPDATES;
+        return 1;
+    }
+    if (settle > 0) settle--;
+    if (!settle) after_load = 0;
+    return 1;
+}
+
 /* f_80644c80's entry (the site camera.update, through game/oot_sites.c): cam is the player camera, the game's thread.
    (longshot, issue 1113) An input recording takes each update's decisions down (HOS_INPUT_RECORD: whether the mouse camera was
    on, whether the game left the camera free, whether a stick turned it, and the degrees the mouse turned it by), and a
@@ -149,6 +182,8 @@ void hos_mouse_camera(uint64_t cam) {
         if (movie >= 0) hos_input_movie_cam_end(&mc);   /* (recorded: also a replay's, when it is recorded too) */
         return;
     }
+    /* (read at every update, whatever the camera's state: a load may pass while another camera has the view) */
+    const int settling_now = settling();
     /* Only while it is the view: following Link (3) or turned by the player (4). Aiming the slingshot in first person
        leaves this camera updating with its state 0 while another one draws (traced at Hyrule Castle); shops are reported
        the same. In any other state the mouse is the right stick, which those views turn by (the hook counts as not
@@ -183,8 +218,8 @@ void hos_mouse_camera(uint64_t cam) {
     }
     if (InterlockedExchange64(&last_camera, (LONG64)cam) != (LONG64)cam && cameras_seen++ < 8)
         hos_log("mouse native: the player camera at %#llx turns with the mouse", (unsigned long long)cam);
-    /* (a new camera, or one the game's own stick turned: its angles now are where the mouse starts from) */
-    if (!target_ok || own_camera != cam || held) {
+    /* (a new camera, one the game's own stick turned, or a new map's: its angles now are where the mouse starts from) */
+    if (!target_ok || own_camera != cam || held || settling_now) {
         own_camera = cam;
         target_yaw = getf(cam + YAW_AT);
         target_pitch = getf(cam + PITCH_AT);

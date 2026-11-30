@@ -75,6 +75,8 @@ int hos_input_movie_active(void) { return 0; }
 int hos_input_movie_cam_begin(MovieCam *c, uint32_t *block, uint32_t *inputs) { (void)c, (void)block, (void)inputs; return -1; }
 void hos_input_movie_cam_end(const MovieCam *c) { (void)c; }
 double hos_mouse_sensitivity(void) { return hos_mouse_sens; }
+/* (game/oot_tools.c: no map loads, no event, no map read) */
+int hos_oot_map_moment(uint32_t *map) { *map = 0; return 0; }
 int hos_mouse_native(void);
 void hos_mouse_native_free(int free);
 void hos_mouse_native_stick(int held);

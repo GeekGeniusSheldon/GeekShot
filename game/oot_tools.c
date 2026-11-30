@@ -1314,6 +1314,25 @@ int hos_oot_loading(void) {
     return game_flag_bool(game_flags_mgr(), 0xef2b60c2u, &loading) && loading;   /* Sequence_IsLoadingBanc */
 }
 
+/* (host/mouse_native.c: the native mouse look starts again from the game's angles across a map's load, Longshot #1728)
+   What the map is doing now: bit 0 a map loads (Sequence_IsLoadingBanc), bit 1 an event plays (EventMgr's event at +0x68,
+   what SeqQueryIsEventRunning reads), and the map's name's hash (Sequence_CurrentBanc) in *map, 0 when not read or none.
+   Any thread: bounded reads */
+int hos_oot_map_moment(uint32_t *map) {
+    const uint64_t mgr = game_flags_mgr();
+    int loading = 0, moment = 0;
+    if (game_flag_bool(mgr, 0xef2b60c2u, &loading) && loading) moment |= 1;   /* Sequence_IsLoadingBanc */
+    uint64_t holder = 0, events = 0, event = 0;
+    const void *p = hos_guest_range(OOT_EVENTMGR_SLOT, 8);
+    if (p) memcpy(&holder, p, 8);
+    if (holder >= 0x100000 && (p = hos_guest_range(holder, 8))) memcpy(&events, p, 8);
+    if (events >= 0x100000 && (p = hos_guest_range(events + 0x68, 8))) memcpy(&event, p, 8);
+    if (event) moment |= 2;
+    char name[64];
+    *map = game_flag_text(mgr, 0x1d6189dau, name, sizeof name) && name[0] ? game_flag_hash(name, strlen(name)) : 0;
+    return moment;
+}
+
 int hos_oot_player_seen(void) {
 #if defined(_WIN32) || defined(__linux__)   /* (the debug tools: host/posix has what they call) */
     const int64_t seen = __atomic_load_n(&flight_player_seen, __ATOMIC_RELAXED);
