@@ -1,6 +1,7 @@
-//! `mod init [folder] [--id OWNER/NAME]`: a new mod in the folder (made when it is not there): its `mod.toml` (naming
+//! `mod init [folder] [--id OWNER/NAME] [--test]`: a new mod in the folder (made when it is not there): its `mod.toml` (naming
 //! its JSON Schema on its first line, `#:schema`), a `src/main.ts` to change into the mod, a `tsconfig.json` for TypeScript 7's `tsgo`,
-//! the API's types and the schema's local copy (`types/`, as `mod types` writes them), a `.gitignore` and a README.
+//! the API's types and the schema's local copy (`types/`, as `mod types` writes them), a `.gitignore` and a README;
+//! with `--test`, a starter test too (`test/main.test.ts`, which `mod test` runs).
 //! Nothing needs Node or npm: the game compiles `src/` itself as it loads it.
 //!
 //! The id is `--id`'s (`owner/name`; `owner.name`, a repository's form, is taken too), else `local/<the folder's
@@ -33,6 +34,9 @@ const TSCONFIG: &str = include_str!("../../../../../docs/modding/template/tsconf
 /// Its `.gitignore`.
 const GITIGNORE: &str = include_str!("../../../../../docs/modding/template/gitignore.tmpl");
 
+/// Its starter test, with `--test`.
+const MAIN_TEST: &str = include_str!("../../../../../docs/modding/template/test/main.test.ts");
+
 const README: &str = "# {{title}}
 
 A Longshot script mod (`{{id}}`), made with `Longshot.exe mod init`. It writes Link's hearts to the log when they
@@ -44,8 +48,13 @@ change: change it into your own.
   is a copy of it).
 - `types/`: the API's types for your editor and TypeScript 7's `tsgo`, written by `Longshot.exe mod types`.
 
-`Longshot.exe mod check` checks it as the game would take it (`--types`: with tsgo too), `mod run` plays it, and
-`mod pack` makes its `.lsmod`.
+`Longshot.exe mod check` checks it as the game would take it (`--types`: with tsgo too), and `mod run` plays it.
+
+To share it, first put your own name as its id's owner if it is still `local` (`id = \"yourname/...\"`). Then push
+this folder to a git repository and tag each release with its version (`git tag v0.1.0`, then push the tag): players
+add the repository's URL as a source and install the mod from it, and each new tag is an update. `mod publish` adds a
+release to a repo of many mods, and `mod pack` makes an `.lsmod`, the mod in one file (docs/modding/getting-started.md,
+step 9).
 ";
 
 /// The id `--id` gives, as `owner/name`.
@@ -109,7 +118,7 @@ fn fill(text: &str, id: &str, title: &str) -> String {
 
 /// Runs `mod init`.
 pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
-    let a = Args::parse("init", args, &[], &["--id"])?;
+    let a = Args::parse("init", args, &["--test"], &["--id"])?;
     let dir = moddir::folder(a.at_most("init", 1)?);
     if dir.join(NAME).exists() {
         return Err(Error::Failed(format!("{}: a mod is there already ({NAME}): nothing was written", dir.display())));
@@ -124,13 +133,16 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
     if let Err(e) = api::manifest::parse_toml(manifest.as_bytes(), api::manifest::Reader::Player) {
         return Err(Error::Failed(format!("the new mod's {NAME} is refused by the game: {e}")));
     }
-    let files = [
+    let mut files = vec![
         (NAME, manifest.clone()),
         ("src/main.ts", fill(MAIN_TS, &id, &title)),
         ("tsconfig.json", TSCONFIG.to_owned()),
         (".gitignore", GITIGNORE.to_owned()),
         ("README.md", fill(README, &id, &title)),
     ];
+    if a.has("--test") {
+        files.push(("test/main.test.ts", fill(MAIN_TEST, &id, &title)));
+    }
     let (mut written, mut kept) = (Vec::new(), Vec::new());
     for (rel, text) in &files {
         let path = dir.join(rel);
@@ -184,12 +196,35 @@ mod tests {
         let man = m.manifest.as_ref().expect("the game reads it");
         assert_eq!(man.id, "local/heart-log");
         assert_eq!(man.name, "Heart Log");
+        // (its README says how to share it: a git repository and its tags, a repo, or one file)
+        let readme = std::fs::read_to_string(dir.join("README.md")).expect("written");
+        assert!(readme.starts_with("# Heart Log\n"), "{readme}");
+        for say in ["git tag v0.1.0", "as a source", "`mod publish`", "`mod pack`"] {
+            assert!(readme.contains(say), "{say}: {readme}");
+        }
         let mut report = Report::default();
         crate::cmd::check::check(&m, &mut report).expect("checked");
         assert_eq!(report.count(Severity::Error), 0, "{:?}", report.findings);
         // (a second init is refused: nothing is written over)
         let (r, _) = b.run(&["init", &d]);
         assert!(matches!(r, Err(Error::Failed(_))));
+        // (no starter test without --test)
+        assert!(!dir.join("test").exists());
+    }
+
+    #[test]
+    fn init_test_writes_a_starter_test_that_mod_test_passes() {
+        let s = Scratch::new("init-test");
+        let dir = s.path().join("heart-log");
+        let d = dir.to_string_lossy().into_owned();
+        let b = FakeBuilder::new("init-test");
+        let (r, text) = b.run(&["init", &d, "--test"]);
+        assert!(r.is_ok(), "{text}");
+        let test = std::fs::read_to_string(dir.join("test/main.test.ts")).expect("written");
+        assert!(!test.contains("{{"), "{test}");
+        let (r, text) = b.run(&["test", &d]);
+        assert!(r.is_ok(), "{text}");
+        assert!(text.contains("2 passed, 0 failed"), "{text}");
     }
 
     #[test]

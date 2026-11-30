@@ -1,9 +1,13 @@
 # Mods
 
-Longshot loads mods that replace or add the game's files: textures, models, texts, sounds and other data. Mods that
-change the game's code with patch files work too, once the game has been built again with them
-([below](#mods-that-change-the-games-code)). This page covers installing mods, turning them off, their order and
-checking that they loaded.
+Longshot plays mods of two kinds: mods made for Longshot (a folder or a file with a `mod.toml`), which can add to the
+game with scripts, and mods made for emulators, which replace or add the game's files: textures, models, texts,
+sounds and other data. Mods that change the game's code with patch files work too, once the game has been built again
+with them ([below](#mods-that-change-the-games-code)).
+
+You can get mods two ways: **from a source**, which Longshot installs and keeps up to date for you, or **as a file or a
+folder** you put in your profile yourself. This page covers both, turning mods off, their order and checking that
+they loaded.
 
 ## Before you start
 
@@ -11,31 +15,80 @@ checking that they loaded.
   See [where Longshot keeps them](saves.md#where-longshot-keeps-them).
 - **Stop the game.** Mods are found once, when the game starts: add, remove, rename or edit them with the game
   closed, then start it again.
+- **Each profile has its own mods.** The game plays a profile (the launcher's, or the builder's default `profile/`)
+  and loads only that profile's mods. A `mods` folder in the game folder is not read.
 
-## Install a mod
+## Install mods from a source
 
-1. **Open your profile's folder.** The game plays a profile (the launcher's, or the builder's default `profile/`),
-   and loads only that profile's mods: each profile has its own. A `mods` folder in the game folder is not read.
-2. **Open its `mods` folder**, beside its `profile.json`, or make it if there isn't one yet.
-3. **Put each mod in a folder of its own** inside `mods`, with the mod's `romfs` folder in it (and its `exefs` and
-   `cheats` folders, when it has them):
+A **source** is where a mod's author shares it. There is no central store: anyone can host one, and you add the ones
+you want. A source is one of:
 
-   ```text
-   mods/
-     01-hd-textures/
-       romfs/
-         ...
-     02-new-music/
-       romfs/
-         ...
-   ```
+- a **git repository** with a mod in it (on any forge), whose tags are its versions;
+- a **repo**, a list of many mods (a `longshot-repo.json`), signed by its author;
+- a link to an **`.lsmod` file**, one mod in one file.
 
-   Most mods made for emulators already come in this layout: unpack them into `mods` as they are. Their deeper
-   layouts work too, such as `mods/contents/<title id>/<name>/romfs`.
-4. **Start the game.**
+**In the launcher**, open **Mods**, add the source's URL under **Repositories**, then find its mods in **Discover** and
+install them.
 
-An update of the game keeps your profile and its `mods` folder. A mod made for an older version of the game files may need an update
-of its own.
+**From the command line**, the same with `Longshot.exe mod` (add `--profile DIR` to pick the profile):
+
+```text
+Longshot.exe mod source add https://git.example.org/mooki/heart-tracker
+Longshot.exe mod source add https://git.example.org/mooki/heart-tracker --yes
+Longshot.exe mod search heart
+Longshot.exe mod install mooki/heart-tracker
+```
+
+- `source add` shows what the URL is (a single mod or a repo, its name, its key and its mods) and adds nothing:
+  check it, then run it again with `--yes` to add it, as above. A mod in a sub-folder of a repository is added with
+  `--path DIR`.
+- Adding a repo accepts its key: from then on, Longshot takes that repo's list only when it is signed with that key.
+  If the key changes, the repo is refused until you accept the new one: check with its author first, then run
+  `source add <url> --accept-key KEY --yes` again.
+- `install <id>` (the id `search` shows, from the mod's `mod.toml`) brings the newest version, with any other mods
+  it needs, checks its files against what the source listed, and switches it on. `--version V` installs another version.
+- `update` brings every installed mod's newest version (`update <id>`: one mod's). `pin <id> <version>` installs that
+  version if the mod is on another one, then keeps it there; `unpin <id>` lets it move again.
+- `remove <id>` takes a mod out of the profile. `source list`, `source remove <url>` and `source order` manage your
+  sources: when two sources offer the same mod, the first one in your order is used.
+
+Installed mods are kept in Longshot's own store (in the builder's cache), not in your profile's `mods` folder, so
+profiles share them. `mod gc` clears the versions no profile uses any more.
+
+Only add sources you trust. A mod's details (`mod details <id>`, or its page in the launcher) list its versions, its
+licences and the code it carries, and Longshot asks you before a mod's code goes into the game or reaches the network
+([below](#turn-a-mod-off)).
+
+## Add a mod of your own
+
+Open your profile's folder, then its `mods` folder beside its `profile.json` (make it if there isn't one yet). It can
+hold:
+
+- **an `.lsmod` file**, or a `.zip` with `mod.toml` at its root: put it in `mods` as it is;
+- **a Longshot mod's folder**, the one with `mod.toml` in it;
+- **an emulator mod**: a folder of its own with the mod's `romfs` folder in it (and its `exefs` and `cheats` folders,
+  when it has them):
+
+  ```text
+  mods/
+    01-hd-textures/
+      romfs/
+        ...
+    02-new-music/
+      romfs/
+        ...
+  ```
+
+  Most mods made for emulators already come in this layout: unpack them into `mods` as they are. Their deeper layouts
+  work too, such as `mods/contents/<title id>/<name>/romfs`. One with an `exefs` folder is imported first
+  ([below](#mods-that-change-the-games-code)).
+
+Or let Longshot copy it in: the launcher's **Add mods** (a file, a folder, or an import from an emulator), or
+`Longshot.exe mod add <file.lsmod | folder>` for a Longshot mod and `Longshot.exe mod import <folder | file.zip>` for
+an emulator mod. `Longshot.exe mod emulators` lists the emulators on this PC and their mods for this game.
+
+An update of the game keeps your profile and its `mods` folder. A mod made for an older version of the game files may
+need an update of its own.
 
 ## Turn a mod off
 
@@ -49,7 +102,7 @@ then says "Started without mods (safe start)". Your list is kept as it is, and a
 
 With the game closed you can also rename a mod's folder so that it starts with `_` or `-`, for example
 `_02-new-music`. Everything inside it is then left out, and the mod is not on the tab. Remove the `_` to bring it
-back. Delete the folder to remove the mod for good.
+back. Delete the folder (or `Longshot.exe mod remove mods/<folder>`) to remove the mod for good.
 
 When you switch on a mod that talks to the internet or to your home network, Longshot asks you first in a window of
 its own (not the game's menu): "A mod asks for the network", naming the mod and what it wants to reach. Say yes only
@@ -153,8 +206,6 @@ listed as such.
   writes into the game's code when it starts (exlaunch and similar): Longshot cannot run that start-up yet, so that kind
   is left out, and the mod's page in the Mods tab says so for each module on its **Code modules** line ("built in",
   "waits for a build" or "left out: ... not supported yet").
-- **Installers.** Nothing downloads or unpacks mods for you: you put them in the `mods` folder, and the Mods tab
-  switches and orders what is there.
 
 Longshot rewords one of the game's texts for a PC (a hint that names the console's built-in microphone). A mod that
 has its own copy of that text file wins over the rewording.

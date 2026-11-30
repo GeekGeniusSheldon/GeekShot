@@ -196,7 +196,8 @@ The rest are in [the running game](tools.md#the-running-game). In the game, **F8
 
 ## 6. Test it
 
-Tests let you check the mod without playing. Make `test/main.test.ts`:
+Tests let you check the mod without playing. Make `test/main.test.ts` (or start the mod with `Longshot.exe mod init
+--test`, which writes this file for you):
 
 ```ts
 import type { FakeGame, Tests } from "longshot/testing";

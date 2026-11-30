@@ -58,7 +58,9 @@ use out::Out;
 pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json] mod <command> [options]
 
   Making a mod:
-    init [folder] [--id OWNER.NAME]     a new mod: manifest, src/main.ts, tsconfig.json, the API types
+    init [folder] [--id OWNER.NAME] [--test]
+                                        a new mod: manifest, src/main.ts, tsconfig.json, the API types;
+                                        --test: a starter test too (test/main.test.ts, for mod test)
     types [folder] [--game] [--lib]     the API types (types/longshot.d.ts) refreshed; --game: the types of your
                                         own game's actor components and tree nodes (never commit or ship them);
                                         --lib: a library's mod.d.ts, from its exports

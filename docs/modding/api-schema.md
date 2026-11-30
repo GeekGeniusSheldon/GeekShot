@@ -103,7 +103,7 @@ game/mods/<name>/                        the system mods: a Rust crate each, or 
 docs/modding/                            the guide, and the reference and permission table (generated)
   examples/                              example mods with their tests (examples.md); heart-log is the guide's.
                                          all TypeScript (src/, .tsx for a UI; test/*.test.ts; no dist/)
-    template/                            what `Longshot.exe mod init` writes (its mod.toml, src/main.ts, tsconfig.json)
+    template/                            what `Longshot.exe mod init` writes (its mod.toml, src/main.ts, tsconfig.json, .gitignore; --test: test/main.test.ts)
 ```
 
 Each crate's own tests are beside its code (`cargo test -p api`, `-p script`, `-p schema`: the schema's in
