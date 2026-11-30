@@ -248,7 +248,7 @@ def main():
                      "InterlockedCompareExchange", "InterlockedExchange", "__atomic_load_n", "__atomic_store_n",
                      "__atomic_compare_exchange_n",
                      "__builtin_ctz", "malloc", "calloc", "realloc", "free", "memset", "memcpy", "memmove", "getenv", "env_on",
-                     "hos_now_ns", "offsetof"}
+                     "env_on_or", "hos_now_ns", "offsetof"}
     not_calls = {"if", "for", "while", "switch", "return", "sizeof", "case", "SLEEP_LETS_MW_LOCK_GO"}
 
     def code_of(s):   # (comments blanked: words in them are not calls)
