@@ -283,3 +283,186 @@ fn a_cut_goes_where_fewest_edges_cross_and_not_through_a_loop() {
     assert!(pcs.contains(&0x8000_0000) && pcs.contains(&0x8000_0008), "{first}");
     assert!(cost(&chain(12)) > 12);
 }
+
+#[test]
+fn stack_derived_register_stores_drop_their_marks() {
+    let mut f = Function::new(PC);
+    let b = f.start;
+    let sp0 = f.push(b, Op::Get(Loc::Sp));
+    let frame = f.push(b, Op::Const { ty: Type::I64, value: 64 });
+    let sp1 = f.push(b, Op::Bin(BinOp::Sub, sp0, frame));
+    f.push(b, Op::Set(Loc::Sp, sp1));
+    let sp = f.push(b, Op::Get(Loc::Sp));
+    let off = f.push(b, Op::Const { ty: Type::I64, value: 16 });
+    let ptr = f.push(b, Op::Bin(BinOp::Add, sp, off));
+    f.push(b, Op::Set(Loc::X(0), ptr));
+    let x0 = f.push(b, Op::Get(Loc::X(0)));
+    let val = f.push(b, Op::Get(Loc::X(1)));
+    f.push(b, Op::Store { addr: x0, value: val, space: mir::Space::Guest, order: None });
+    f.push(b, Op::Mark { addr: x0, bytes: 8 });
+    f.terminate(b, Term::Return);
+    f.verify().unwrap();
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert!(marks(&f).is_empty(), "in-frame stack-derived store mark should be eliminated: {f}");
+}
+
+#[test]
+fn stack_derived_store_outside_allocation_keeps_its_mark() {
+    // 1. Store through SP + large offset outside a 64-byte stack frame keeps its mark.
+    let mut f = Function::new(PC);
+    let b = f.start;
+    let sp0 = f.push(b, Op::Get(Loc::Sp));
+    let frame = f.push(b, Op::Const { ty: Type::I64, value: 64 });
+    let sp1 = f.push(b, Op::Bin(BinOp::Sub, sp0, frame));
+    f.push(b, Op::Set(Loc::Sp, sp1));
+    let sp = f.push(b, Op::Get(Loc::Sp));
+    let val = f.push(b, Op::Get(Loc::X(1)));
+
+    // Outside above frame: SP + 0x100000
+    let big = f.push(b, Op::Const { ty: Type::I64, value: 0x10_0000 });
+    let far = f.push(b, Op::Bin(BinOp::Add, sp, big));
+    f.push(b, Op::Set(Loc::X(0), far));
+    let x0 = f.push(b, Op::Get(Loc::X(0)));
+    f.push(b, Op::Store { addr: x0, value: val, space: mir::Space::Guest, order: None });
+    f.push(b, Op::Mark { addr: x0, bytes: 8 });
+
+    // Partially crossing the end of the 64-byte frame: [SP + 60, SP + 68)
+    let edge = f.push(b, Op::Const { ty: Type::I64, value: 60 });
+    let partial = f.push(b, Op::Bin(BinOp::Add, sp, edge));
+    f.push(b, Op::Set(Loc::X(2), partial));
+    let x2 = f.push(b, Op::Get(Loc::X(2)));
+    f.push(b, Op::Store { addr: x2, value: val, space: mir::Space::Guest, order: None });
+    f.push(b, Op::Mark { addr: x2, bytes: 8 });
+
+    // Below SP: SP - 8
+    let neg = f.push(b, Op::Const { ty: Type::I64, value: 8 });
+    let below = f.push(b, Op::Bin(BinOp::Sub, sp, neg));
+    f.push(b, Op::Set(Loc::X(3), below));
+    let x3 = f.push(b, Op::Get(Loc::X(3)));
+    f.push(b, Op::Store { addr: x3, value: val, space: mir::Space::Guest, order: None });
+    f.push(b, Op::Mark { addr: x3, bytes: 8 });
+
+    f.terminate(b, Term::Return);
+    f.verify().unwrap();
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert_eq!(marks(&f), [8, 8, 8], "out-of-frame stack-derived marks must be preserved: {f}");
+
+    // 2. Without an explicit stack allocation in the block, SP + 16 is not proven on the stack.
+    let mut g = Function::new(PC);
+    let gb = g.start;
+    let gsp = g.push(gb, Op::Get(Loc::Sp));
+    let goff = g.push(gb, Op::Const { ty: Type::I64, value: 16 });
+    let gptr = g.push(gb, Op::Bin(BinOp::Add, gsp, goff));
+    g.push(gb, Op::Set(Loc::X(0), gptr));
+    let gx0 = g.push(gb, Op::Get(Loc::X(0)));
+    let gval = g.push(gb, Op::Get(Loc::X(1)));
+    g.push(gb, Op::Store { addr: gx0, value: gval, space: mir::Space::Guest, order: None });
+    g.push(gb, Op::Mark { addr: gx0, bytes: 8 });
+    g.terminate(gb, Term::Return);
+    g.verify().unwrap();
+    share_marks(&mut g);
+    g.verify().unwrap();
+    assert_eq!(marks(&g), [8], "unbounded SP-derived store without frame allocation must keep its mark: {g}");
+}
+
+#[test]
+fn ordered_atomic_and_exclusive_stack_marks_are_preserved() {
+    let mut f = Function::new(PC);
+    let b = f.start;
+    let sp0 = f.push(b, Op::Get(Loc::Sp));
+    let frame = f.push(b, Op::Const { ty: Type::I64, value: 64 });
+    let sp1 = f.push(b, Op::Bin(BinOp::Sub, sp0, frame));
+    f.push(b, Op::Set(Loc::Sp, sp1));
+    let sp = f.push(b, Op::Get(Loc::Sp));
+    let val = f.push(b, Op::Get(Loc::X(1)));
+
+    // Direct SP ordered store (STLR X1, [SP])
+    f.push(b, Op::Store { addr: sp, value: val, space: mir::Space::Guest, order: Some(mir::Order::SeqCst) });
+    f.push(b, Op::Mark { addr: sp, bytes: 8 });
+
+    // Stack-derived register ordered store (X0 = SP + 16; STLR X1, [X0])
+    let off16 = f.push(b, Op::Const { ty: Type::I64, value: 16 });
+    let ptr16 = f.push(b, Op::Bin(BinOp::Add, sp, off16));
+    f.push(b, Op::Set(Loc::X(0), ptr16));
+    let x0 = f.push(b, Op::Get(Loc::X(0)));
+    f.push(b, Op::Store { addr: x0, value: val, space: mir::Space::Guest, order: Some(mir::Order::SeqCst) });
+    f.push(b, Op::Mark { addr: x0, bytes: 8 });
+
+    // Stack-derived register atomic RMW (X2 = SP + 24)
+    let off24 = f.push(b, Op::Const { ty: Type::I64, value: 24 });
+    let ptr24 = f.push(b, Op::Bin(BinOp::Add, sp, off24));
+    f.push(b, Op::Set(Loc::X(2), ptr24));
+    let x2 = f.push(b, Op::Get(Loc::X(2)));
+    f.push(b, Op::AtomicRmw { op: mir::Rmw::Add, addr: x2, value: val, order: mir::Order::SeqCst });
+    f.push(b, Op::Mark { addr: x2, bytes: 8 });
+
+    // Stack-derived register exclusive store followed by a mark (X3 = SP + 32)
+    let off32 = f.push(b, Op::Const { ty: Type::I64, value: 32 });
+    let ptr32 = f.push(b, Op::Bin(BinOp::Add, sp, off32));
+    f.push(b, Op::Set(Loc::X(3), ptr32));
+    let x3 = f.push(b, Op::Get(Loc::X(3)));
+    f.push(b, Op::Stxr { addr: x3, bytes: 8, value: val });
+    f.push(b, Op::Mark { addr: x3, bytes: 8 });
+
+    f.terminate(b, Term::Return);
+    f.verify().unwrap();
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert_eq!(marks(&f), [8, 8, 8, 8], "ordered/atomic/exclusive stack marks must be preserved: {f}");
+}
+
+#[test]
+fn self_loop_invariant_mark_is_hoisted_to_exit_block() {
+    let mut f = Function::new(PC);
+    let loop_b = f.start;
+    let done_b = f.add_block(PC + 16);
+    let x0 = f.push(loop_b, Op::Get(Loc::X(0)));
+    let val = f.push(loop_b, Op::Get(Loc::X(1)));
+    f.push(loop_b, Op::Store { addr: x0, value: val, space: mir::Space::Guest, order: None });
+    f.push(loop_b, Op::Mark { addr: x0, bytes: 8 });
+    let cond = f.push(loop_b, Op::Const { ty: Type::I1, value: 1 });
+    f.terminate(
+        loop_b,
+        Term::Branch {
+            cond,
+            then: mir::Edge::new(mir::Dest::Block(loop_b), false),
+            otherwise: mir::Edge::new(mir::Dest::Block(done_b), false),
+        },
+    );
+    f.terminate(done_b, Term::Return);
+    f.verify().unwrap();
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert!(marks(&f).is_empty(), "unpolled loop body should have no invariant marks left: {f}");
+    let total_marks: usize =
+        f.blocks().flat_map(|(_, blk)| blk.insts.iter()).filter(|&&v| matches!(f.inst(v).op, Op::Mark { .. })).count();
+    assert_eq!(total_marks, 1, "hoisted mark should appear once in exit trampoline: {f}");
+}
+
+#[test]
+fn polled_self_loop_keeps_its_mark_in_loop_body() {
+    let mut f = Function::new(PC);
+    let loop_b = f.start;
+    let done_b = f.add_block(PC + 16);
+    let x0 = f.push(loop_b, Op::Get(Loc::X(0)));
+    let val = f.push(loop_b, Op::Get(Loc::X(1)));
+    f.push(loop_b, Op::Store { addr: x0, value: val, space: mir::Space::Guest, order: None });
+    f.push(loop_b, Op::Mark { addr: x0, bytes: 8 });
+    let cond = f.push(loop_b, Op::Const { ty: Type::I1, value: 1 });
+    f.terminate(
+        loop_b,
+        Term::Branch {
+            cond,
+            then: mir::Edge::new(mir::Dest::Block(loop_b), true),
+            otherwise: mir::Edge::new(mir::Dest::Block(done_b), false),
+        },
+    );
+    f.terminate(done_b, Term::Return);
+    f.verify().unwrap();
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert_eq!(marks(&f), [8], "polled loop must keep its mark before the back-edge poll: {f}");
+    assert_eq!(f.block_count(), 2, "polled loop should not create an exit trampoline: {f}");
+}

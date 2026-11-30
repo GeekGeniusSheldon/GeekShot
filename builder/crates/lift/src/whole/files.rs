@@ -33,12 +33,91 @@ pub fn config_h(o: &llvm::Options) -> String {
     )
 }
 
-/// `table.c`: every function's entry and code, ascending (a64_rt.c's `a64_lookup` searches it), and each hooked
-/// address's `f_<address>`, a tail call of its host function.
+const PH_K1: u64 = 0x9E37_79B9_7F4A_7C15;
+const PH_C: u64 = 0x517C_C1B7_2722_0A95;
+
+#[inline]
+fn ph_slot(addr: u32, pilot: u8, num_slots: u32) -> usize {
+    let h = u64::from(addr).wrapping_mul(PH_K1);
+    let hx = h ^ u64::from(pilot).wrapping_mul(PH_C);
+    (((hx as u32 as u64).wrapping_mul(u64::from(num_slots))) >> 32) as usize
+}
+
+/// Build a read-only PtrHash (SEA 2025) lookup table for `fns` (32-bit guest addresses).
+/// Returns `(bucket_shift, num_slots, pilots, slot_addrs)` or `None` if empty / fallback needed.
+fn build_ptrhash(fns: &[u32]) -> Option<(u32, u32, Vec<u8>, Vec<u32>)> {
+    let n = fns.len();
+    if n == 0 {
+        return None;
+    }
+    let mut log_b = 4u32;
+    while ((1usize << log_b) * 3) < n && log_b < 24 {
+        log_b += 1;
+    }
+    let num_buckets = 1usize << log_b;
+    let bucket_shift = 64 - log_b;
+
+    // Try compact load factor (0.95) first, relax slightly if a dense bucket ever clashes.
+    for &extra_pct in &[6usize, 15, 35] {
+        let num_slots = (n + (n * extra_pct) / 100 + 16) as u32;
+        let mut buckets: Vec<(usize, Vec<u32>)> = (0..num_buckets).map(|i| (i, Vec::new())).collect();
+        for &a in fns {
+            let h = u64::from(a).wrapping_mul(PH_K1);
+            let b = (h >> bucket_shift) as usize;
+            buckets[b].1.push(a);
+        }
+        buckets.sort_unstable_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+
+        let mut pilots = vec![0u8; num_buckets];
+        let mut slots = vec![0u32; num_slots as usize];
+        let mut tmp = Vec::with_capacity(32);
+        let mut ok = true;
+
+        for (bid, keys) in &buckets {
+            if keys.is_empty() {
+                break;
+            }
+            let mut found = false;
+            for p in 0u16..256 {
+                tmp.clear();
+                let mut clash = false;
+                for &k in keys {
+                    let s = ph_slot(k, p as u8, num_slots);
+                    if slots[s] != 0 || tmp.contains(&s) {
+                        clash = true;
+                        break;
+                    }
+                    tmp.push(s);
+                }
+                if !clash {
+                    pilots[*bid] = p as u8;
+                    for (&k, &s) in keys.iter().zip(tmp.iter()) {
+                        slots[s] = k;
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return Some((bucket_shift, num_slots, pilots, slots));
+        }
+    }
+    None
+}
+
+/// `table.c`: every function's entry and code, ascending (a64_rt.c's `a64_lookup` searches it), a build-time
+/// PtrHash table for O(1) indirect call resolution, and each hooked address's `f_<address>`, a tail call of its host
+/// function.
 pub fn table_c(plan: &Plan) -> String {
     let fns: BTreeSet<u64> = plan.functions.keys().chain(plan.hooks.keys()).copied().collect();
-    let mut s = String::with_capacity(fns.len() * 64);
-    s.push_str("/* Written by longshot-builder: the function table and the hooked addresses. */\n#include \"a64.h\"\n");
+    let fns32: Vec<u32> = fns.iter().filter_map(|&a| u32::try_from(a).ok().filter(|&x| x != 0)).collect();
+    let mut s = String::with_capacity(fns.len() * 96);
+    s.push_str("/* Written by longshot-builder: the function table, PtrHash index, and hooked addresses. */\n#include \"a64.h\"\n");
     for a in &fns {
         let _ = writeln!(s, "void f_{a:08x}(Ctx *A64_NOESC);");
     }
@@ -52,6 +131,43 @@ pub fn table_c(plan: &Plan) -> String {
         let _ = writeln!(s, "f_{a:08x},");
     }
     s.push_str("};\n");
+
+    // Emit read-only PtrHash tables for O(1) a64_lookup
+    if fns32.len() == fns.len()
+        && let Some((bucket_shift, num_slots, pilots, slots)) = build_ptrhash(&fns32)
+    {
+        let _ = writeln!(s, "const uint32_t a64_ph_bucket_shift = {bucket_shift};");
+        let _ = writeln!(s, "const uint32_t a64_ph_num_slots = {num_slots};");
+        s.push_str("const uint8_t a64_ph_pilots[] = {\n");
+        for chunk in pilots.chunks(32) {
+            for &p in chunk {
+                let _ = write!(s, "{p},");
+            }
+            s.push('\n');
+        }
+        s.push_str("};\nconst uint32_t a64_ph_addr[] = {\n");
+        for &a in &slots {
+            let _ = writeln!(s, "0x{a:08x},");
+        }
+        s.push_str("};\nconst A64Fn a64_ph_ptr[] = {\n");
+        for &a in &slots {
+            if a != 0 {
+                let _ = writeln!(s, "f_{a:08x},");
+            } else {
+                s.push_str("0,\n");
+            }
+        }
+        s.push_str("};\n");
+    } else {
+        s.push_str(
+            "const uint32_t a64_ph_bucket_shift = 0;\n\
+             const uint32_t a64_ph_num_slots = 0;\n\
+             const uint8_t a64_ph_pilots[] = { 0 };\n\
+             const uint32_t a64_ph_addr[] = { 0 };\n\
+             const A64Fn a64_ph_ptr[] = { 0 };\n",
+        );
+    }
+
     let names: BTreeSet<&String> = plan.hooks.values().collect();
     for n in names {
         let _ = writeln!(s, "void {n}(Ctx *A64_NOESC);");

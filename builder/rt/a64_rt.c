@@ -16,43 +16,67 @@
 
 #define A64_WEAK __attribute__((weak))
 
-/* (gen/table.c: every function's entry, ascending, and its code) */
+/* (gen/table.c: every function's entry, ascending, its code, and its read-only PtrHash O(1) index) */
 extern const uint32_t a64_fn_count;
 extern const uint32_t a64_fn_addr[];
 extern const A64Fn a64_fn_ptr[];
+extern const uint32_t a64_ph_bucket_shift;
+extern const uint32_t a64_ph_num_slots;
+extern const uint8_t a64_ph_pilots[];
+extern const uint32_t a64_ph_addr[];
+extern const A64Fn a64_ph_ptr[];
 
 uint8_t a64_dirty[A64_DIRTY_PAGES];
 
-/* ---- the lookup: a direct-mapped cache before a binary search of the table. A slot is one 64-bit word (the address
-   << 32 | the function as an offset from a64_lookup), written and read whole: a racing thread sees an old entry or a
-   new one, never a mix. */
-static uint64_t lookup_cache[1 << 18];
-#define A64_NO_FN 0x7FFFFFFF   /* a slot's offset for an address with no function */
+/* ---- the lookup: 16 KB L1d-resident direct-mapped fast path (2048 entries, 1 load) backed by read-only O(1)
+   PtrHash (SEA 2025) on miss (eliminates both the old 2 MB L2-thrashing cache and O(log N) binary search). */
+#define A64_PH_K1 0x9E3779B97F4A7C15ULL
+#define A64_PH_C  0x517CC1B727220A95ULL
+#define A64_L1_SLOTS 2048u
+#define A64_NO_FN 0x7FFFFFFF
+static uint64_t a64_l1_cache[A64_L1_SLOTS];
 
 A64_WEAK A64Fn a64_lookup_host(uint64_t addr) { (void)addr; return NULL; }
 
-static void remember(uint64_t *slot, uint32_t a, A64Fn f) {
+static inline void a64_l1_store(uint64_t *slot, uint32_t a, A64Fn f) {
     const intptr_t delta = (intptr_t)f - (intptr_t)&a64_lookup;
     if (delta == (int32_t)delta && (int32_t)delta != A64_NO_FN)
         __atomic_store_n(slot, (uint64_t)a << 32 | (uint32_t)(int32_t)delta, __ATOMIC_RELAXED);
 }
 
 A64Fn a64_lookup(uint64_t addr) {
-    if (addr >> 32 || !addr) return NULL;   /* (code lies below 4 GB: never a truncated match) */
+    if (__builtin_expect((addr >> 32) != 0 || !addr, 0)) return NULL;   /* (code lies below 4 GB) */
     const uint32_t a = (uint32_t)addr;
-    uint64_t *slot = &lookup_cache[(a >> 2 ^ a >> 20) & 0x3FFFF];
-    const uint64_t e = __atomic_load_n(slot, __ATOMIC_RELAXED);
-    if ((uint32_t)(e >> 32) == a)
+    uint64_t *l1 = &a64_l1_cache[((a >> 2) ^ (a >> 13)) & (A64_L1_SLOTS - 1u)];
+    const uint64_t e = __atomic_load_n(l1, __ATOMIC_RELAXED);
+    if (__builtin_expect((uint32_t)(e >> 32) == a, 1))
         return (int32_t)(uint32_t)e == A64_NO_FN ? NULL : (A64Fn)((intptr_t)&a64_lookup + (int32_t)(uint32_t)e);
-    uint32_t lo = 0, hi = a64_fn_count;
-    while (lo < hi) {
-        const uint32_t mid = (lo + hi) >> 1;
-        if (a64_fn_addr[mid] < a) lo = mid + 1;
-        else hi = mid;
+
+    A64Fn f = NULL;
+    const uint32_t nslots = a64_ph_num_slots;
+    if (__builtin_expect(nslots != 0, 1)) {
+        const uint64_t h = (uint64_t)a * A64_PH_K1;
+        uint64_t b;
+#if defined(__x86_64__) && defined(__BMI2__)
+        __asm__("shrx %2, %1, %0" : "=r"(b) : "r"(h), "r"((uint64_t)a64_ph_bucket_shift));
+#else
+        b = h >> a64_ph_bucket_shift;
+#endif
+        const uint64_t p = (uint64_t)a64_ph_pilots[b];
+        const uint64_t hx = h ^ (p * A64_PH_C);
+        const uint32_t slot = (uint32_t)(((uint64_t)(uint32_t)hx * (uint64_t)nslots) >> 32);
+        f = (a64_ph_addr[slot] == a) ? a64_ph_ptr[slot] : a64_lookup_host(addr);
+    } else {
+        uint32_t lo = 0, hi = a64_fn_count;
+        while (lo < hi) {
+            const uint32_t mid = (lo + hi) >> 1;
+            if (a64_fn_addr[mid] < a) lo = mid + 1;
+            else hi = mid;
+        }
+        f = lo < a64_fn_count && a64_fn_addr[lo] == a ? a64_fn_ptr[lo] : a64_lookup_host(addr);
     }
-    A64Fn f = lo < a64_fn_count && a64_fn_addr[lo] == a ? a64_fn_ptr[lo] : a64_lookup_host(addr);
-    if (f) remember(slot, a, f);
-    else __atomic_store_n(slot, (uint64_t)a << 32 | (uint32_t)A64_NO_FN, __ATOMIC_RELAXED);   /* (misses too) */
+    if (f) a64_l1_store(l1, a, f);
+    else __atomic_store_n(l1, (uint64_t)a << 32 | (uint32_t)A64_NO_FN, __ATOMIC_RELAXED);
     return f;
 }
 
