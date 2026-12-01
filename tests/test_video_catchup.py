@@ -66,6 +66,9 @@ static void hos_log(const char *f, ...) { (void)f; }
 static int64_t clock_ns = 0;
 static int64_t movie_totals[5];   /* (nn_video.c's: the performance summary's counts) */
 static int64_t hos_now_ns(void) { return clock_ns; }
+static int64_t hos_background_held_ns(void) { return 0; }
+static int64_t movie_now(void) { return hos_now_ns() - hos_background_held_ns(); }
+static int worker_enabled(void) { return 0; }   /* (these fixtures test the legacy Acquire path) */
 static void *hos_guest_range(uint64_t a, uint64_t n) { (void)a, (void)n; return NULL; }
 static int hos_vcore_away(void) { return 0; }
 static void hos_vcore_back(void) {}
@@ -74,7 +77,9 @@ static void ReleaseSRWLockExclusive(SRWLOCK *l) { l->locked = 0; }
 static int sleeps;
 static void hos_sleep_ns(int64_t ns) { sleeps++; clock_ns += ns; (void)ns; }
 
+typedef void *HANDLE;
 @TYPES@
+static void overflow_fill(Dec *d) { (void)d; }
 
 static void picture_free(Picture *p) { free(p->rgba), free(p->nv12); memset(p, 0, sizeof *p); }
 static void pool_rgba(Pool *o) { (void)o; }
@@ -180,6 +185,7 @@ def main():
                        through(src, "typedef struct {\n    int w, h, format, count;", "} Pool;"),
                        through(src, "typedef struct { uint8_t *rgba, *nv12;", "} Picture;"),
                        through(src, "typedef struct Pending {", "} Pending;"),
+                       through(src, "typedef struct Overflow {", "} Overflow;"),
                        through(src, "typedef void (*mf_av1_picture_fn)", "int64_t pts);"),
                        through(src, "typedef struct {\n    const char *name;", "} Av1Decoder;"),
                        through(src, "typedef struct {\n    AVCodecContext *ctx;", "} Dec;"),

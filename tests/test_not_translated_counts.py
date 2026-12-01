@@ -77,6 +77,7 @@ void logf_at(LogLevel level, const char* fmt, ...) {
     va_end(a);
 }
 @@NETWORK@@
+void left_out_remember(uint64_t) {}   // (the rejection cache is another test's subject)
 @@COUNTERS@@
 struct Program { uint64_t key = 0; bool failed = false; };
 struct Code { int stage = -1; uint64_t key = 0; std::string why; };

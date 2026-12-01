@@ -49,11 +49,11 @@ def lock_block(source):
 
 
 def init_block(source):
-    start_marker = "bool pcache_load_off() {"
-    end_marker = "\nstruct Targets {"
-    if source.count(start_marker) != 1 or source.count(end_marker) != 1:
-        raise SystemExit("FAIL: the pipeline cache's init in gpu/vk/vk_draw.cpp was not found")
-    return source[source.index(start_marker):source.index(end_marker)]
+    return "\n".join(function(source, marker, name) for marker, name in (
+        ("bool pcache_load_off() {", "pcache_load_off"),
+        ("bool pcache_drop_stale() {", "pcache_drop_stale"),
+        ("void pcache_init() {", "pcache_init"),
+    ))
 
 
 def saved_now_block(source):

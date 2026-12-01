@@ -267,6 +267,9 @@ Dropped check(const std::string&, uint64_t, bool (*)(uint64_t) = nullptr) { retu
 #include "nvidia_cache_limit.h"
 bool programs_load_at_create() { return false; }
 nvidia_cache_limit::Limit nvidia_limit() { return {}; }
+// The movie pipeline is outside this pipeline-cache fixture.
+bool movie_upscale_prewarm() { return true; }
+void movie_upscale_prewarm_dispatch() {}
 // (init's conditional read uses the read-result stub; play writes keep the real mapped-file writer)
 #define PipelineCacheFile ReadPart
 #include "pcache_init.inc"

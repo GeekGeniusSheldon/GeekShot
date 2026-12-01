@@ -1324,12 +1324,21 @@ static void sleep_away(int64_t ns, int guest) {
     HOS_CHAIN(HOS_CHAIN_AWAKE, (uint64_t)ns);
 }
 void hos_sleep_ns(int64_t ns) { sleep_away(ns, 0); }
+/* (longshot) A thread's high-resolution sleep timer. It is created on the thread's first sleep that needs one; a worker
+   thread that ends must close it, or its handle (and on POSIX the timer object behind it) outlives the thread. */
+static _Thread_local HANDLE sleep_timer_handle;
+static _Thread_local int sleep_timer_tried;
+void hos_sleep_thread_cleanup(void) {
+    if (sleep_timer_handle) {
+        CloseHandle(sleep_timer_handle);
+        sleep_timer_handle = NULL;
+    }
+    sleep_timer_tried = 0;
+}
 static void sleep_ns(int64_t ns, int guest) {
     /* A high-resolution waitable timer (one per thread) sleeps to within ~0.5 ms without spinning; Sleep() rounds to
        the timer resolution, so without one the last millisecond is spun (threads that sleep in short steps, the
        vibration thread for one, used 15% of a core spinning). */
-    static _Thread_local HANDLE timer;
-    static _Thread_local int tried;
     int64_t until = hos_now_ns() + ns;
 #ifdef __EMSCRIPTEN__
     /* The web has no high-resolution timer, and its clock is a call into JavaScript: spinning to the deadline below
@@ -1395,15 +1404,15 @@ static void sleep_ns(int64_t ns, int guest) {
         }
         InterlockedDecrement(&short_pollers);   /* (enough of them poll already: the timer, below) */
     }
-    if (!tried) {
-        tried = 1;
-        timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!sleep_timer_tried) {
+        sleep_timer_tried = 1;
+        sleep_timer_handle = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     }
-    if (timer) {
+    if (sleep_timer_handle) {
         LARGE_INTEGER due;
         due.QuadPart = -(ns / 100 > 0 ? ns / 100 : 1);   /* relative, 100 ns units */
-        if (SetWaitableTimerEx(timer, &due, 0, NULL, NULL, NULL, 0)) {
-            WaitForSingleObject(timer, INFINITE);
+        if (SetWaitableTimerEx(sleep_timer_handle, &due, 0, NULL, NULL, NULL, 0)) {
+            WaitForSingleObject(sleep_timer_handle, INFINITE);
             return;
         }
     }

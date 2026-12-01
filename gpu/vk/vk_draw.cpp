@@ -1393,6 +1393,172 @@ bool pcache_drop_stale() {
     }();
     return dropped;
 }
+static bool movie_upscale_prewarm();
+
+static VkPipeline movie_upscale_pipe = VK_NULL_HANDLE;
+static VkPipelineLayout movie_upscale_layout = VK_NULL_HANDLE;
+static VkSampler movie_upscale_linear = VK_NULL_HANDLE;
+static bool movie_upscale_tried = false;
+static bool movie_upscale_made = false;
+
+static bool movie_upscale_init() {
+    if (movie_upscale_tried) return movie_upscale_made;
+    movie_upscale_tried = true;
+    VkDescriptorSetLayoutBinding bind[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                                            {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+    li.bindingCount = 2, li.pBindings = bind;
+    VkDescriptorSetLayout set{};
+    vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &set);
+    const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 8};
+    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pi.setLayoutCount = 1, pi.pSetLayouts = &set, pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &pr;
+    vkCreatePipelineLayout(dev.device, &pi, nullptr, &movie_upscale_layout);
+    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    const auto spv = BUILTIN_SPV(MOVIE_UPSCALE_COMP_SPV);
+    mi.codeSize = spv.size, mi.pCode = spv.code;
+    VkShaderModule m{};
+    {
+        IntelDriverGate gate;   // (the module's only: texture_compute_pipeline takes the same lock)
+        if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
+    }
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
+    ci.layout = movie_upscale_layout;
+    // (vk_texture.cpp: through the pipeline cache, and without the optimizer where the driver refuses it. Asked once,
+    // optimized, here: an Arc A580 on 101.9175 refused the typed upscale helper's, a network's output a blit, #1874)
+    if (!m || texture_compute_pipeline(ci, movie_upscale_pipe) != VK_SUCCESS) movie_upscale_pipe = VK_NULL_HANDLE;
+    vkDestroyShaderModule(dev.device, m, nullptr);
+    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    si.maxLod = 0.25f;
+    vkCreateSampler(dev.device, &si, nullptr, &movie_upscale_linear);
+    movie_upscale_made = movie_upscale_pipe != VK_NULL_HANDLE;
+    return movie_upscale_made;
+}
+
+static bool movie_upscale_prewarm() {
+    static bool logged = false;
+    if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return false;
+    const bool ok = movie_upscale_init();
+    if (!logged) {
+        logged = true;
+        logf("vk: movie upscale pipeline prewarmed: %s", ok ? "yes" : "no");
+    }
+    return ok;
+}
+
+
+
+// One tiny dispatch of the movie upscale shader at startup: the first real dispatch otherwise
+// pays the driver's shader compile (213.9 ms in the v3.2.0 log) while the movie clock runs.
+static void movie_upscale_prewarm_dispatch() {
+    if (!movie_upscale_made) return;
+    const VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
+    VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = fmt;
+    ici.extent = {8, 8, 1};
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage img[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkDeviceMemory mem[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkImageView view[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    bool ok = true;
+    for (int i = 0; i < 2 && ok; i++) {
+        if (vkCreateImage(dev.device, &ici, nullptr, &img[i]) != VK_SUCCESS) { ok = false; break; }
+        VkMemoryRequirements req{};
+        vkGetImageMemoryRequirements(dev.device, img[i], &req);
+        uint32_t type = UINT32_MAX;
+        for (uint32_t k = 0; k < dev.memory.memoryTypeCount; k++)
+            if ((req.memoryTypeBits & (1u << k)) && (dev.memory.memoryTypes[k].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) { type = k; break; }
+        if (type == UINT32_MAX) { ok = false; break; }
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = req.size;
+        ai.memoryTypeIndex = type;
+        if (vkAllocateMemory(dev.device, &ai, nullptr, &mem[i]) != VK_SUCCESS) { ok = false; break; }
+        if (vkBindImageMemory(dev.device, img[i], mem[i], 0) != VK_SUCCESS) { ok = false; break; }
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = img[i];
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = fmt;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(dev.device, &vi, nullptr, &view[i]) != VK_SUCCESS) { ok = false; break; }
+    }
+    if (ok) {
+        VkCommandPoolCreateInfo cpci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        cpci.queueFamilyIndex = dev.queue_family;
+        if (vkCreateCommandPool(dev.device, &cpci, nullptr, &pool) != VK_SUCCESS) ok = false;
+        if (ok) {
+            VkCommandBufferAllocateInfo cba{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            cba.commandPool = pool;
+            cba.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            cba.commandBufferCount = 1;
+            if (vkAllocateCommandBuffers(dev.device, &cba, &cmd) != VK_SUCCESS) ok = false;
+        }
+        if (ok) {
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            if (vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS) ok = false;
+            if (ok) {
+                VkImageMemoryBarrier2 ib[2]{};
+                for (int i = 0; i < 2; i++) {
+                    ib[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                    ib[i].srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+                    ib[i].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                    ib[i].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                    ib[i].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    ib[i].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    ib[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    ib[i].image = img[i];
+                    ib[i].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                    ib[i].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+                }
+                VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                di.imageMemoryBarrierCount = 2, di.pImageMemoryBarriers = ib;
+                vkCmdPipelineBarrier2(cmd, &di);
+                VkDescriptorImageInfo in_info{movie_upscale_linear, view[0], VK_IMAGE_LAYOUT_GENERAL};
+                VkDescriptorImageInfo out_info{VK_NULL_HANDLE, view[1], VK_IMAGE_LAYOUT_GENERAL};
+                VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+                w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w[0].pImageInfo = &in_info;
+                w[1].dstBinding = 1, w[1].descriptorCount = 1, w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, w[1].pImageInfo = &out_info;
+                const uint32_t size[2] = {8, 8};
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, movie_upscale_pipe);
+                vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, movie_upscale_layout, 0, 2, w);
+                vkCmdPushConstants(cmd, movie_upscale_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 8, size);
+                vkCmdDispatch(cmd, 1, 1, 1);
+                if (vkEndCommandBuffer(cmd) != VK_SUCCESS) ok = false;
+            }
+        }
+        if (ok) {
+            VkCommandBufferSubmitInfo csi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+            csi.commandBuffer = cmd;
+            VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+            si.commandBufferInfoCount = 1;
+            si.pCommandBufferInfos = &csi;
+            if (vkQueueSubmit2(dev.queue, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS) ok = false;
+            else if (vkQueueWaitIdle(dev.queue) != VK_SUCCESS) ok = false;
+        }
+    }
+    if (pool) vkDestroyCommandPool(dev.device, pool, nullptr);
+    for (int i = 0; i < 2; i++) {
+        if (view[i]) vkDestroyImageView(dev.device, view[i], nullptr);
+        if (img[i]) vkDestroyImage(dev.device, img[i], nullptr);
+        if (mem[i]) vkFreeMemory(dev.device, mem[i], nullptr);
+    }
+    logf("vk: movie upscale dispatch prewarmed: %s", ok ? "yes" : "no");
+}
+
+
 void pcache_init() {
     if (pcache) return;
     const std::string dir = pcache_dir = cache_path("");   // (the shader cache folder, with its separator: vk_paths.h)
@@ -1429,6 +1595,8 @@ void pcache_init() {
     size_t held = 0;
     PcacheFetch fetch(-1);
     if (pcache && vkGetPipelineCacheData(dev.device, pcache, &held, nullptr) == VK_SUCCESS) pcache_saved_size = held;
+    movie_upscale_prewarm();
+    movie_upscale_prewarm_dispatch();
 }
 
 struct Targets {
@@ -10808,44 +10976,10 @@ bool movie_upscale(VkCommandBuffer cmd, uint32_t in_handle, uint32_t out_handle,
     const VkImageView in = texture_view_of(in_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &a, &la);
     const VkImageView to = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_R8G8B8A8_UNORM, &b, &lb);
     if (!in || !to || !b) return false;
-    static VkPipeline pipe = VK_NULL_HANDLE;
-    static VkPipelineLayout layout = VK_NULL_HANDLE;
-    static VkSampler linear = VK_NULL_HANDLE;
-    static const bool made = [] {
-        VkDescriptorSetLayoutBinding bind[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-                                                {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
-        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-        li.bindingCount = 2, li.pBindings = bind;
-        VkDescriptorSetLayout set{};
-        vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &set);
-        const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 8};
-        VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        pi.setLayoutCount = 1, pi.pSetLayouts = &set, pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &pr;
-        vkCreatePipelineLayout(dev.device, &pi, nullptr, &layout);
-        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        const auto spv = BUILTIN_SPV(MOVIE_UPSCALE_COMP_SPV);
-        mi.codeSize = spv.size, mi.pCode = spv.code;
-        VkShaderModule m{};
-        {
-            IntelDriverGate gate;   // (the module's only: texture_compute_pipeline takes the same lock)
-            if (guarded_shader_module(&mi, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
-        }
-        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
-        ci.layout = layout;
-        // (vk_texture.cpp: through the pipeline cache, and without the optimizer where the driver refuses it. Asked once,
-        // optimized, here: an Arc A580 on 101.9175 refused the typed upscale helper's, a network's output a blit, #1874)
-        if (!m || texture_compute_pipeline(ci, pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
-        vkDestroyShaderModule(dev.device, m, nullptr);
-        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        si.magFilter = si.minFilter = VK_FILTER_LINEAR;
-        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        si.maxLod = 0.25f;
-        vkCreateSampler(dev.device, &si, nullptr, &linear);
-        return pipe != VK_NULL_HANDLE;
-    }();
-    if (!made) return false;
+    if (!movie_upscale_init()) return false;
+    const VkPipeline pipe = movie_upscale_pipe;
+    const VkPipelineLayout layout = movie_upscale_layout;
+    const VkSampler linear = movie_upscale_linear;
     const VkDescriptorImageInfo in_info{linear, in, VK_IMAGE_LAYOUT_GENERAL};
     const VkDescriptorImageInfo out_info{VK_NULL_HANDLE, to, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};

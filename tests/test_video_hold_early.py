@@ -155,6 +155,7 @@ def main():
                        catchup.through(src, "typedef struct {\n    int w, h, format, count;", "} Pool;"),
                        catchup.through(src, "typedef struct { uint8_t *rgba, *nv12;", "} Picture;"),
                        catchup.through(src, "typedef struct Pending {", "} Pending;"),
+                       catchup.through(src, "typedef struct Overflow {", "} Overflow;"),
                        catchup.through(src, "typedef void (*mf_av1_picture_fn)", "int64_t pts);"),
                        catchup.through(src, "typedef struct {\n    const char *name;", "} Av1Decoder;"),
                        catchup.through(src, "typedef struct {\n    AVCodecContext *ctx;", "} Dec;"),

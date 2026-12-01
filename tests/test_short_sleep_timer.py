@@ -32,6 +32,7 @@ CHOICE = "static int hos_short_sleep_timer(const char *asked, int threads) {"
 AWAY = "static void sleep_away(int64_t ns, int guest) {"
 HOST = "void hos_sleep_ns(int64_t ns) { sleep_away(ns, 0); }\n"
 SLEEP = "static void sleep_ns(int64_t ns, int guest) {"
+CLEANUP = "void hos_sleep_thread_cleanup(void) {"
 GUEST = "void hos_sleep_logged(int64_t ns, uint64_t lr) {"
 POLLERS = "static volatile LONG short_pollers;"
 
@@ -72,6 +73,7 @@ typedef int SRWLOCK;
 #define TIMER_ALL_ACCESS 0x1F0003
 static int64_t now_ns = 1000;
 static int yields, timer_waits, sleeps, logged, threads, groups = 1, affinity_calls, core_yields, aways, backs;
+static int closed;
 static int64_t timer_due;
 static int64_t hos_now_ns(void) { return now_ns; }
 enum { HOS_CHAIN_WAIT = 1, HOS_CHAIN_WOKE, HOS_CHAIN_SIGNAL, HOS_CHAIN_SLEEP, HOS_CHAIN_AWAKE, HOS_CHAIN_PRESENT };
@@ -102,6 +104,8 @@ static HANDLE CreateWaitableTimerExW(void *a, void *n, DWORD flags, DWORD access
     (void)a, (void)n, (void)flags, (void)access;
     return (HANDLE)(uintptr_t)2;
 }
+static _Thread_local HANDLE sleep_timer_handle;
+static _Thread_local int sleep_timer_tried;
 static BOOL SetWaitableTimerEx(HANDLE t, const LARGE_INTEGER *due, LONG period, void *f, void *arg, void *ctx, DWORD tol) {
     (void)t, (void)period, (void)f, (void)arg, (void)ctx, (void)tol;
     timer_due = -due->QuadPart * 100;
@@ -113,6 +117,7 @@ static DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
     now_ns += timer_due + 500000;   /* (the timer wakes about half a millisecond late) */
     return 0;
 }
+static BOOL CloseHandle(HANDLE h) { (void)h; closed++; return 1; }
 static void hos_log(const char *fmt, ...) { (void)fmt; logged++; }
 static void hos_vcore_yield(void) { core_yields++; }
 static int hos_vcore_away(void) { aways++; return 1; }
@@ -125,6 +130,7 @@ static void sleep_ns(int64_t ns, int guest);
 @AWAY@
 @HOST@
 @SLEEP@
+@CLEANUP@
 @GUEST@
 
 /* one sleep under a millisecond: whether it waited on the timer; never back early, and back at its time when it yields */
@@ -192,6 +198,11 @@ int main(int argc, char **argv) {
     hos_sleep_ns(2000000);
     hos_sleep_logged(1000000, 0x8009a478);
     CHECK(timer_waits == waits + 2 && yields == y && sleeps == 0);
+    CHECK(sleep_timer_handle != NULL);
+    hos_sleep_thread_cleanup();
+    CHECK(closed == 1 && sleep_timer_handle == NULL);
+    hos_sleep_thread_cleanup();
+    CHECK(closed == 1);
     /* a sleep of 0 gives the core to a waiter and the processor to another thread: no wait */
     waits = timer_waits, y = yields;
     const int a = aways;
@@ -219,7 +230,7 @@ def main():
 
     src = (ROOT / "host" / "hos_thread.c").read_text(encoding="utf-8")
     parts = {"@PROCS@": block(src, PROCS), "@CHOICE@": block(src, CHOICE), "@POLLERS@": block(src, POLLERS), "@AWAY@": block(src, AWAY), "@SLEEP@": block(src, SLEEP),
-             "@GUEST@": block(src, GUEST)}
+             "@CLEANUP@": block(src, CLEANUP), "@GUEST@": block(src, GUEST)}
     check(HOST in src, "host/hos_thread.c has no '%s'" % HOST.strip())
     parts["@HOST@"] = HOST
     # (the game's sleeps reach hos_sleep_logged: nn::os::SleepThread and the kernel's)
