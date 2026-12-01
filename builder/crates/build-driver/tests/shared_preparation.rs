@@ -160,6 +160,20 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
     fs::write(root.join("store/spirv.idx"), &index).unwrap();
     fs::write(root.join("store/spirv.pack"), &pack).unwrap();
     assert!(!stale(&first));
+    // Play grows both caches: the first start saves the pipeline cache with what the preparation left to it (the mesh
+    // fallback's compute pipelines), a later start writes the play files into it, and each program translated in play is
+    // appended to the program cache. None of that is a reason to prepare again at the next Play.
+    let grow = |name: &str, more: &[u8]| {
+        let mut bytes = fs::read(cache.join(name)).unwrap();
+        bytes.extend_from_slice(more);
+        fs::write(cache.join(name), bytes).unwrap();
+    };
+    grow("longshot_vk_pipelines.bin", b" and the first start's own");
+    assert!(!stale(&first), "the game's own save of a larger pipeline cache keeps the preparation");
+    assert!(!stale(&second), "and keeps it for another installation sharing the cache");
+    grow("longshot_programs.bin", b"a program translated in play");
+    assert!(!stale(&first), "a program the game appended to the program cache keeps the preparation");
+    assert!(!stale(&second));
     fs::write(cache.join("longshot_vk_pipelines.bin"), b"partial").unwrap();
     assert!(stale(&first), "a stale local record cannot bless a replaced pipeline cache");
     assert!(stale(&second));
