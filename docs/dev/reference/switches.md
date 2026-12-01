@@ -177,6 +177,7 @@ These override a menu row for the run only (kind `player`).
 | Switch | Menu row |
 |---|---|
 | `HOS_FULLSCREEN=0/1` | Fullscreen |
+| `HOS_FULLSCREEN_FRAMED=0` | Windows: the plain borderless fullscreen window. On by default, the fullscreen window keeps its caption's style bits with no frame area: the same picture and the same flips; for AMD's Windows driver, which rested the GPU's clock under the plain fullscreen window ([`host/fullscreen_style.h`](../../../host/fullscreen_style.h)) |
 | `HOS_OUTPUT_RES=<w>x<h>`, `HOS_ASPECT=<ratio>`, `HOS_HANDHELD=1` | Output resolution, Aspect ratio, handheld profile |
 | `HOS_DYNRES=0/1`, `HOS_REALTIME_STEP=0/1`, `HOS_TEXT_SPEED=0..3` | Resolution (Auto), Game speed, Text speed |
 | `HOS_FPS_MAX=<30, 45 or 61..1000>` | Game frame rate cap |

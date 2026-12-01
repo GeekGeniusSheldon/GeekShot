@@ -24,6 +24,7 @@ void rx_close_asked(void);   /* host/rx_backend.c */
 #include "display_pointer.h"
 #include "launcher_startup.h"
 #include "fullscreen_monitor.h"
+#include "fullscreen_style.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -209,6 +210,36 @@ static HMONITOR fullscreen_target(HWND w) {
     return pick>=0?window_monitor_handles[pick]:MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST);
 }
 
+/* Whether the fullscreen window is the framed one now (HOS_FULLSCREEN_FRAMED, and its mark was taken): what the window
+   procedure goes by, not the switch, which the plain fallback window also runs under. The window thread's alone. */
+static int framed_fullscreen;
+/* HOS_FULLSCREEN_FRAMED (fullscreen_style.h): read once, said once when it asks for anything */
+static int fullscreen_framed(void) {
+    static int mode = -1;
+    if (mode < 0) {
+        mode = env_on_or("HOS_FULLSCREEN_FRAMED", 1) ? 1 : 0;   /* (on unless set off: 0, off, false, no) */
+        hos_log(mode ? "display: framed fullscreen: the fullscreen window keeps its caption's style, with no frame area (HOS_FULLSCREEN_FRAMED=0: plain)"
+                     : "display: HOS_FULLSCREEN_FRAMED=0: the fullscreen window is the plain borderless one");
+    }
+    return mode;
+}
+/* The framed fullscreen window drawn by the desktop (another window over it, Alt+Tab): square corners and no border line,
+   as the plain one; back to Windows' own when it is a window again. Where dwmapi has no such attribute nothing happens. */
+static void fullscreen_frame_plain(HWND w, int on) {
+    static HRESULT (WINAPI *set_attribute)(HWND, DWORD, LPCVOID, DWORD);
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        const HMODULE dwm = LoadLibraryExA("dwmapi.dll", NULL, 0x00000800);   /* (LOAD_LIBRARY_SEARCH_SYSTEM32: Windows' own only) */
+        if (dwm) set_attribute = (HRESULT (WINAPI *)(HWND, DWORD, LPCVOID, DWORD))(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    }
+    if (!set_attribute) return;
+    const DWORD corner = on ? 1 : 0;                       /* DWMWCP_DONOTROUND : DWMWCP_DEFAULT */
+    const DWORD border = on ? 0xFFFFFFFEu : 0xFFFFFFFFu;   /* DWMWA_COLOR_NONE : DWMWA_COLOR_DEFAULT */
+    set_attribute(w, 33, &corner, sizeof corner);          /* DWMWA_WINDOW_CORNER_PREFERENCE */
+    set_attribute(w, 34, &border, sizeof border);          /* DWMWA_BORDER_COLOR */
+}
+
 static void set_fullscreen(HWND w, int on) {
     if (!on && !fullscreen) return;
     const LONG style = GetWindowLongA(w, GWL_STYLE);
@@ -222,21 +253,32 @@ static void set_fullscreen(HWND w, int on) {
             windowed_place.length = sizeof windowed_place;
             if (!GetWindowPlacement(w,&windowed_place)) return;
         }
-        SetWindowLongA(w,GWL_STYLE,style&~WS_OVERLAPPEDWINDOW);
-        if (GetWindowLongA(w,GWL_STYLE)!=(style&~WS_OVERLAPPEDWINDOW)) {
+        const int framed=fullscreen_framed();
+        const LONG fullscreen_style=(LONG)hos_fullscreen_style(style,WS_OVERLAPPEDWINDOW,framed);
+        SetWindowLongA(w,GWL_STYLE,fullscreen_style);
+        if (GetWindowLongA(w,GWL_STYLE)!=fullscreen_style) {
             hos_log("display: fullscreen style request failed");
             return;
         }
-        const int was_fullscreen=fullscreen;
+        const int was_fullscreen=fullscreen, was_framed=framed_fullscreen;
+        framed_fullscreen=framed;   /* (before the move: its WM_NCCALCSIZE is the framed window's already) */
         fullscreen=1; /* re-entrant WM_DPICHANGED must not apply a windowed suggested rectangle */
         if (!SetWindowPos(w,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,
                           mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_NOOWNERZORDER|SWP_FRAMECHANGED)) {
             SetWindowLongA(w,GWL_STYLE,style);
             fullscreen=was_fullscreen;
+            framed_fullscreen=was_framed;
             hos_log("display: fullscreen monitor request failed (%lu)",(unsigned long)GetLastError());
             return;
         }
         fullscreen=1;
+        if (framed && !SetPropA(w,HOS_FS_FRAMED_PROP,(HANDLE)1)) {
+            /* (unmarked, the Insert menu's row would read its caption as a window: the plain fullscreen window instead) */
+            hos_log("display: the framed fullscreen window could not be marked (%lu): the plain one",(unsigned long)GetLastError());
+            framed_fullscreen=0;
+            SetWindowLongA(w,GWL_STYLE,style&~WS_OVERLAPPEDWINDOW);
+            SetWindowPos(w,NULL,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_FRAMECHANGED);
+        } else if (framed) fullscreen_frame_plain(w,1);
     } else {
         SetWindowLongA(w, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
         fullscreen=0;
@@ -250,6 +292,10 @@ static void set_fullscreen(HWND w, int on) {
         if (!SetWindowPos(w, NULL, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED))
             hos_log("display: refreshing restored window frame failed (%lu)",(unsigned long)GetLastError());
+        /* (the mark goes last: until here the Insert menu's row still reads fullscreen, as on a failed restore above) */
+        RemovePropA(w,HOS_FS_FRAMED_PROP);
+        if (framed_fullscreen) fullscreen_frame_plain(w,0);
+        framed_fullscreen=0;
     }
     if (mouse_captured) { mouse_capture(w,0); mouse_capture(w,1); }
     refresh_monitors();
@@ -524,6 +570,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SYSCOMMAND:
+        /* (asked only of the framed fullscreen window: the plain one makes no call here) */
+        if (fullscreen && framed_fullscreen && hos_fullscreen_refuses_command(1, 1, IsIconic(w), (unsigned long)wp)) return 0;
         if ((wp & 0xFFF0) == SC_SCREENSAVE && !(wp & SCF_ISSECURE) &&
             renderer && GetForegroundWindow() == w && !IsIconic(w)) {
             BOOL secure = TRUE;   /* unknown or protected policy keeps Windows' normal handling */
@@ -659,6 +707,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             ValidateRect(w, NULL);
             return 0;
         }
+        break;
+    case WM_NCCALCSIZE:   /* (HOS_FULLSCREEN_FRAMED: the framed fullscreen window's client area is the whole window) */
+        if (fullscreen && framed_fullscreen && hos_fullscreen_no_frame_area(1, 1, IsIconic(w))) return 0;
         break;
     case WM_ERASEBKGND:
         return renderer ? 1 : DefWindowProcA(w, msg, wp, lp);

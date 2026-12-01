@@ -61,6 +61,7 @@ SW(HOS_FS_OVERLAY, diag, string, "no overlay", "A test: a game data file found i
 SW(HOS_FS_TRACE, diag, bool, "off", "Logs every file the game opens or does not find.")
 SW(HOS_FS_WATCH, diag, string, "off", "Logs file reads that land in the guest address range <lo hex>:<hi hex>.")
 SW(HOS_FULLSCREEN, player, bool, "the options file's fullscreen=", "Starts fullscreen (1) or windowed (0) for a run, over the saved Fullscreen row, which is left alone.")
+SW(HOS_FULLSCREEN_FRAMED, kill, bool, "on: the fullscreen window keeps its caption's style bits (Windows)", "=0: the plain borderless fullscreen window, no frame style. On (the default): the fullscreen window keeps its caption's style bits with no frame area; the same picture, flipped the same way. AMD's Windows driver rested an RX 9070 XT's clock at about half in play under the plain fullscreen window, not under this one (host/fullscreen_style.h).")
 SW(HOS_GAME_INTERVAL, kill, bool, "off: a frame is shown as soon as it is ready (with Game speed Real time)", "=1 paces presents to the 1-4 vsync interval the game asks for, as before.")
 SW(HOS_GPU_ALLOC_REST, kill, bool, "on: once one of a material block's allocations had to come from its heap's parent, the rest of that build takes its memory from that parent", "=0: only that allocation comes from the parent; the build asks its full heap for the rest, as before.")
 SW(HOS_GPU_ALLOC_RETRY, kill, bool, "on: a failed material-block allocation is retried in the heap's parents", "=0: allocations from a full heap are not retried in its parents, as shipped.")

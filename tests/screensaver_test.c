@@ -159,6 +159,19 @@ static void game_menu_press(LPARAM lp, LONG bit) { (void)lp; (void)bit; unexpect
 static void menus_mouse(HWND w, int insert_open, int game_open) { (void)w; (void)insert_open; (void)game_open; unexpected(); }
 static void gm_cursor_off(HWND w) { CHECK("the cursor is turned off over the game's window", w == game); cursor_offs++; }
 
+/* (HOS_FULLSCREEN_FRAMED, host/fullscreen_style.h: unset here, so the window procedure's two uses of it answer nothing
+   and ask nothing of the window; tests/test_fullscreen_monitor_platform.py runs the rules) */
+#ifndef WM_NCCALCSIZE
+#define WM_NCCALCSIZE 0x0083
+#endif
+static int framed_fullscreen;
+static int hos_fullscreen_no_frame_area(int in_fullscreen, int framed, int minimized) {
+    (void)in_fullscreen; (void)framed; (void)minimized; unexpected(); return 0;
+}
+static int hos_fullscreen_refuses_command(int in_fullscreen, int framed, int minimized, unsigned long command) {
+    (void)in_fullscreen; (void)framed; (void)minimized; (void)command; unexpected(); return 0;
+}
+
 /* ACTUAL_WNDPROC */
 
 static void reset(void) {
