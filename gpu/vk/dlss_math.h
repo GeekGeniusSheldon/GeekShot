@@ -87,6 +87,41 @@ inline bool reprojection(const float* current, const float* previous, float out[
     return true;
 }
 
+/// A camera cut: this frame's picture shows little of what the frame before's did (a cutscene's next shot, another
+/// place), so the history and the motion of the frame before mean nothing for it. reproject: this frame's clip space
+/// to the frame before's (reprojection); projection: this frame's (row major), for the depths. 75 points across the screen
+/// (x and y at -0.8 to 0.8), at 2, 8 and 32 units from the camera (metres in this game), are taken back to the frame
+/// before: a point was seen there when it was on that screen and its distance then was within 1.25 times its distance now.
+/// Fewer than 15 seen (a fifth) is a cut. In the game a cutscene's next shot leaves 0 to 5 seen, and the camera's quick
+/// swing behind Link 25 to 36 a frame, for several frames: 15 is between them. A cut is also a turn of more than about 65
+/// degrees in a frame (the game's 45-degree field of view) or a jump of about 8 metres along the view; a run, a ride, the
+/// hookshot's pull, a turn of 45 degrees in a frame or an orbit of 60 degrees around Link is not. false when the
+/// projection is not a perspective one with the w row 0 0 -1 0 (the scene's). seen: how many were (when not null)
+inline bool camera_cut(const float reproject[16], const float projection[16], int* seen = nullptr) {
+    if (seen) *seen = 0;
+    if (projection[12] != 0.0f || projection[13] != 0.0f || projection[14] != -1.0f || projection[15] != 0.0f)
+        return false;
+    static constexpr float place[5] = {-0.8f, -0.4f, 0.0f, 0.4f, 0.8f}, distance[3] = {2.0f, 8.0f, 32.0f};
+    int n = 0, all = 0;
+    for (const float d : distance) {
+        // (a point at distance d: w = d, so its depth in clip space over w; x and y are taken as they are, any offset of
+        // the projection's centre being a part of where the point is on the screen)
+        const float z = -projection[10] + projection[11] / d;
+        for (const float y : place)
+            for (const float x : place) {
+                all++;
+                float b[4];   // (the point in the frame before's clip space, over this frame's w: b[3] = then's / now's)
+                for (int r = 0; r < 4; r++)
+                    b[r] = reproject[r * 4] * x + reproject[r * 4 + 1] * y + reproject[r * 4 + 2] * z + reproject[r * 4 + 3];
+                if (!(b[3] > 0.8f && b[3] < 1.25f)) continue;   // (behind it, or much nearer or further then)
+                const float bx = b[0] / b[3], by = b[1] / b[3];
+                if (bx >= -1.0f && bx <= 1.0f && by >= -1.0f && by <= 1.0f) n++;
+            }
+    }
+    if (seen) *seen = n;
+    return 5 * n < all;
+}
+
 /// A view-projection's jitter taken off (row major): a jitter moves clip x and y by jitter * w, so jitter times the w row
 /// comes off the first two rows
 inline void unjitter(float m[16], const float jitter[2]) {

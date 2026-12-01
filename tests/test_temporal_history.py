@@ -1,5 +1,7 @@
 """Compile real reprojection math and both upscalers' history decisions and reset sinks (DLSS, FSR 4, XeSS and FSR 3.1);
-no SDK or GPU."""
+no SDK or GPU. A camera cut (vk_temporal.cpp temporal_camera_cut, gpu/vk/dlss_math.h camera_cut) starts them all again
+with no motion, and with RX_VK_DLSS_CUT=0 none; fg_inputs, the chain's motion for FSR 3.1's frame interpolation with no
+engine drawing, asks the same test."""
 import argparse
 from pathlib import Path
 import re
@@ -29,6 +31,16 @@ def main():
     fsr = (a.source / "gpu/vk/vk_fsr3_inputs.cpp").read_text(encoding="utf-8")
     fixture = (ROOT / "tests/temporal_history_test.cpp").read_text(encoding="utf-8")
     assert "engine.e->evaluate(cmd, f)" in chain, "the shared frame must reach the selected engine"
+    # (longshot) the camera-cut test: one function, its switch, and every place that makes the camera's motion asks it
+    # (draw_engine and FSR 3.1's prepare through the compiled fragments below; fg_inputs here)
+    def body(text, signature):
+        start = text.index(signature)
+        return text[start:text.index("\n}\n", start)]
+    cut = body(chain, "bool temporal_camera_cut(")
+    assert 'env_switch("RX_VK_DLSS_CUT") != 0' in cut and "dlss_math::camera_cut(reproject, projection" in cut, \
+        "temporal_camera_cut must be dlss_math::camera_cut unless RX_VK_DLSS_CUT=0"
+    assert "!temporal_camera_cut(pc.reproject, cam.projection)" in body(chain, "void fg_inputs("), \
+        "fg_inputs' motion for FSR 3.1's frame interpolation must stop at a camera cut"
     chain_sink = re.search(r"f\.reset = [^;]+;", chain).group()
     dlss_sink = re.search(r"ep\.InReset = [^;]+;", dlss).group()
     fsr4_sink = re.search(r"d\.reset = [^;]+;", fsr4).group()

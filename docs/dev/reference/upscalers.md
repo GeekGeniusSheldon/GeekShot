@@ -185,6 +185,15 @@ The chain starts a new history (`reset`) in the same frame when any of these hol
 - it is the first frame, or more than two frames have passed since the last evaluation;
 - camera reprojection fails: a non-finite input or result, or a coefficient outside float range
   (`dlss_math::reprojection`). Without a valid reprojection, the old picture has no mapping to the new camera;
+- the camera cuts (`dlss_math::camera_cut`, through `temporal_camera_cut`): 75 points across the screen, at 2, 8 and 32
+  units from the camera, are taken back to the frame before, and fewer than 15 of them were on its screen at about the
+  same distance (within 1.25 times). In the game a cutscene's next shot leaves 0 to 5 seen, and the camera's quick swing
+  behind Link 25 to 36 a frame: the swing is not a cut, nor is a turn of 45 degrees in one frame; a turn of more than
+  about 65 degrees or a jump of about 8 metres along the view is. That frame has no motion either, so every user of
+  the motion starts again together: the engines and DLSS 5 (`f.reset`), DLSS Frame Generation through NGX (`f.reset`)
+  and through Streamline (the motion), and FSR 3.1's frame interpolation, whose own inputs (`vk_fsr3_inputs.cpp`) ask
+  the same test. The log says `vk: upscaler: a camera cut at frame N (K so far)` for the first 20 cuts of a run, then
+  for every 100th (a cut is counted every time, logged or not); `RX_VK_DLSS_CUT=0` turns the test off for an A/B;
 - a different engine draws (the previous engine is released);
 - the engine made its feature or context again (`prepare` returned 2);
 - the scene's format, the PsychoV35 route, or DLAA's before/after-bloom position changed. A change of position
@@ -192,7 +201,8 @@ The chain starts a new history (`reset`) in the same frame when any of these hol
   frame's motion is reprojected from the frame the engine drew at the other position (`moved`), not zeros;
 - the previous evaluation failed with `retry` set.
 
-Valid consecutive camera motion keeps history. There is no camera-cut heuristic beyond these.
+Valid consecutive camera motion keeps history: walking, riding, the hookshot's pull, the camera's swing behind Link and
+a fast turn of the camera are not cuts.
 
 After 120 frames with no engine evaluation (menus, Off), `temporal_idle` releases the engine's feature or context and the
 chain's images.

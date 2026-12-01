@@ -20,10 +20,17 @@ static void mul(const float* a, const float* b, float* out) {   // (row major 4x
 static void apply(const float* m, const float* v, float* out) {
     for (int r = 0; r < 4; r++) out[r] = m[r * 4] * v[0] + m[r * 4 + 1] * v[1] + m[r * 4 + 2] * v[2] + m[r * 4 + 3] * v[3];
 }
-/// A camera as the game's: a perspective projection (w row 0 0 -1 0) after a view of yaw and a position, plus a jitter
-static void camera(float yaw, float x, float z, const float jitter[2], float out[16]) {
+/// The game's projection: 45 degrees high, 16:9, near 0.1, far 1000, depth -1 to 1 (w row 0 0 -1 0)
+static void projection(float p[16]) {
     const float f = 2.41421f, a = 16.0f / 9.0f, n = 0.1f, fa = 1000.0f;
-    float p[16] = {f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, -(fa + n) / (fa - n), -2 * fa * n / (fa - n), 0, 0, -1, 0};
+    const float q[16] = {f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, -(fa + n) / (fa - n), -2 * fa * n / (fa - n), 0, 0, -1, 0};
+    std::memcpy(p, q, sizeof q);
+}
+/// A camera as the game's: its projection after a view of yaw and a position (x, z; y 0, looking down -z at yaw 0), plus
+/// a jitter
+static void camera(float yaw, float x, float z, const float jitter[2], float out[16]) {
+    float p[16];
+    projection(p);
     p[2] += jitter[0] * -1.0f, p[6] += jitter[1] * -1.0f;   // (sead's offset: in the third column, times -w's -1)
     const float c = std::cos(yaw), s = std::sin(yaw);
     const float v[16] = {c, 0, -s, -(c * x - s * z), 0, 1, 0, 0, s, 0, c, -(s * x + c * z), 0, 0, 0, 1};
@@ -137,6 +144,47 @@ int main() {
         motion(mb, xb, yb, db, none, 1536, 864, vb);
         motion(ma, xa, ya, db, j1, 1536, 864, va);
         CHECK("the turn's motion", std::fabs(vb[0]) > 1.0f && near(va[0], vb[0], 0.05f) && near(va[1], vb[1], 0.05f));
+    }
+
+    // a camera cut (camera_cut): the frame before (yaw0 at x0, z0) saw less than half of this frame's picture (yaw at x, z;
+    // forward is -(sin yaw, cos yaw)); seen: how many of the 75 points it saw
+    {
+        float p[16];
+        projection(p);
+        const auto cut = [&](float yaw0, float x0, float z0, float yaw, float x, float z, const float* jitter, int* seen) {
+            float c[16], b[16], m[16];
+            camera(yaw, x, z, jitter, c), camera(yaw0, x0, z0, none, b);
+            return dm::reprojection(c, b, m) && dm::camera_cut(m, p, seen);
+        };
+        const float yaw = 0.3f, x = 1.0f, z = 2.0f, fx = -std::sin(yaw), fz = -std::cos(yaw);   // (f: forward)
+        int seen = -1;
+        CHECK("a still camera: no cut, every point seen", !cut(yaw, x, z, yaw, x, z, none, &seen) && seen == 75);
+        CHECK("a still camera with a jitter: no cut", !cut(yaw, x, z, yaw, x, z, jit, &seen) && seen == 75);
+        CHECK("a walk (0.1 a frame, a small turn): no cut", !cut(yaw, x, z, yaw + 0.01f, x + 0.1f * fx, z + 0.1f * fz, none, &seen));
+        CHECK("the hookshot's pull (0.6 a frame): no cut", !cut(yaw, x, z, yaw, x + 0.6f * fx, z + 0.6f * fz, none, &seen));
+        CHECK("a sideways step (0.3): no cut", !cut(yaw, x, z, yaw, x + 0.3f * fz, z - 0.3f * fx, none, &seen));
+        CHECK("a fast turn (30 degrees in a frame): no cut", !cut(yaw, x, z, yaw + 0.5236f, x, z, none, &seen) && seen > 37);
+        CHECK("the same the other way", !cut(yaw, x, z, yaw - 0.5236f, x, z, none, &seen));
+        CHECK("a turn of 45 degrees in a frame: no cut", !cut(yaw, x, z, yaw + 0.7854f, x, z, none, &seen));
+        // (the camera's quick swing behind Link: in the game 25 to 36 points seen a frame, for several frames. Here an orbit
+        // of 50 degrees in a frame around a point 4 metres ahead, the camera still facing it)
+        {
+            const float cx = x + 4 * fx, cz = z + 4 * fz, a = yaw + 0.8727f;   // (the point; the camera's yaw after)
+            CHECK("the swing behind Link: no cut",
+                  !cut(yaw, x, z, a, cx + 4 * std::sin(a), cz + 4 * std::cos(a), none, &seen) && seen >= 15);
+        }
+        CHECK("a turn of 70 degrees: a cut", cut(yaw, x, z, yaw + 1.2217f, x, z, none, &seen) && seen < 15);
+        CHECK("a turn of 90 degrees: a cut", cut(yaw, x, z, yaw + 1.5708f, x, z, none, &seen) && seen == 0);
+        CHECK("the reverse shot (180 degrees): a cut, nothing seen", cut(yaw, x, z, yaw + 3.1416f, x, z, none, &seen) && seen == 0);
+        CHECK("4 metres forward: no cut (the far points still match)", !cut(yaw, x, z, yaw, x + 4 * fx, z + 4 * fz, none, &seen));
+        CHECK("10 metres forward: a cut", cut(yaw, x, z, yaw, x + 10 * fx, z + 10 * fz, none, &seen));
+        CHECK("10 metres back: a cut", cut(yaw, x, z, yaw, x - 10 * fx, z - 10 * fz, none, &seen));
+        CHECK("another place altogether: a cut", cut(yaw, x, z, -1.2f, x + 30.0f, z - 12.0f, jit, &seen));
+        float m[16], c[16];
+        camera(yaw + 3.1416f, x, z, none, c), camera(yaw, x, z, none, plain);
+        const float ortho[16] = {0.0984f, 0, 0, 5.78f, 0, 0.1535f, 0, 0.31f, 0, 0, -0.11f, 10.66f, 0, 0, 0, 1};
+        CHECK("the reverse shot's reprojection", dm::reprojection(c, plain, m) && dm::camera_cut(m, p));
+        CHECK("not a perspective projection: no decision", !dm::camera_cut(m, ortho, &seen) && seen == 0);
     }
 
     // the jitter as DLSS takes it: render pixels, y down
