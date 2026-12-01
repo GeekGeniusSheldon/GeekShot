@@ -18,7 +18,12 @@ its own. Checked:
   the presenter drained and the queue's lock held, and the frames are copied again after it, one each present;
 - the window hidden 20 s: the swapchain made again a few times, further apart each time (at most 4 s), not at every present;
   frames shown within 5 s of the window being seen again;
-- a swapchain that cannot be made (a window with no size): not tried again at every present.
+- a busy presenter keeps the held chain without attempting a remake; a failed remake leaves no chain, so the next presents
+  retry creation until it succeeds.
+
+- #2727: the old swapchain, its image held, let go (retire_swapchain) before the new one is made, so it is never passed as
+  oldSwapchain: with it, AMD's Windows driver (26.11.2, RX 9060 XT and 9070 XT) did not return from vkCreateSwapchainKHR for
+  20 s, or ever, with the queue's lock held all that time.
 
 Broken variants that must fail are in BROKEN below.
 
@@ -109,13 +114,30 @@ uint64_t next_fence = 500;
 template<class T> bool has(const std::vector<T>& v, T x) { for (T y : v) if (y == x) return true; return false; }
 template<class T> void drop(std::vector<T>& v, T x) { for (size_t i = 0; i < v.size(); i++) if (v[i] == x) { v.erase(v.begin() + (long)i); return; } }
 void engine_lets_go() { for (VkFence f : in_use) signaled.push_back(f); in_use.clear(); }
+bool readiness_fails_once = false;
+bool swapchain_made_ready() {   // (a busy presenter can finish between two readiness checks)
+    if (readiness_fails_once) { readiness_fails_once = false; return false; }
+    return drained;
+}
+VkSwapchainKHR chains = 1;   // (the swapchains made so far)
+void retire_swapchain() {   // (vk_main.cpp: the device idle, the chain destroyed; its held image with it)
+    if (!dev.present_mu.held) problem("the swapchain let go without the queue's lock");
+    if (!drained) problem("the swapchain let go with the presenter not drained first");
+    if (dev.swapchain) dev.swapchain = VK_NULL_HANDLE, dev.swapchain_generation++;
+}
 bool create_swapchain(uint32_t, uint32_t) {
     ++remake_tries;
+    if (!swapchain_made_ready()) return false;
     if (!drained) problem("the swapchain made again with the presenter not drained first");
     if (!dev.present_mu.held) problem("the swapchain made again without the queue's lock");
+    // (#2727: AMD's Windows driver, given a swapchain with an image held as oldSwapchain, did not return from
+    // vkCreateSwapchainKHR for 20 s, or ever: the queue's lock held all that time, the recorder and the game stopped)
+    if (dev.swapchain)
+        problem("the swapchain made again for a held image with the old one as oldSwapchain (its image still held: AMD's "
+                "vkCreateSwapchainKHR waited 20 s for it, #2727)");
     if (remake_fails) return false;
     ++remakes;
-    dev.swapchain_generation++, dev.swapchain++, next_image = 0;
+    dev.swapchain_generation++, dev.swapchain = ++chains, next_image = 0;
     in_use.clear();   // (the old swapchain's images: never let go, their fences never signaled)
     return true;
 }
@@ -150,6 +172,12 @@ FIXTURE_TAIL = r'''
 void present(Frame& f) {
     const int64_t fence_t0 = 0;
     (void)fence_t0;
+    // (present_image_with_trial's no-swapchain recovery, before the acquire section)
+    if (!dev.swapchain) {
+        present_thread_drain();
+        std::lock_guard qk(dev.present_mu);
+        if (!create_swapchain(dev.swap_extent.width, dev.swap_extent.height)) return;
+    }
 @@ACQUIRE@@
 @@SUBMIT@@
     (void)si;
@@ -208,17 +236,28 @@ int main() {
     shown = true;
     if (until_copied(5000 * kMs) < 0) problem("the window seen again after 20 s hidden: no frame in 5 s");
     for (int i = 0; i < 5; i++) step();
-    // 5. a swapchain that cannot be made: not tried at every present
+    // 5. A busy presenter keeps the held chain; after a failed remake, each present retries until creation succeeds.
     shown = false;
     remake_fails = true;
     const int t5 = remake_tries;
-    for (int64_t t0 = now_ns; now_ns - t0 < 5000 * kMs;) step();
-    if (remake_tries - t5 > 4) problem("a swapchain that cannot be made tried again at every present");
-    if (remake_tries == t5) problem("a held image never let go: no swapchain asked for in 5 s");
+    readiness_fails_once = true;
+    for (int64_t t0 = now_ns; readiness_fails_once && now_ns - t0 < 5000 * kMs;) step();
+    if (readiness_fails_once) problem("a held image never let go: no readiness check in 5 s");
+    if (remake_tries != t5 || !dev.swapchain) problem("a busy presenter did not keep the held swapchain");
+    for (int64_t t0 = now_ns; remake_tries == t5 && now_ns - t0 < 5000 * kMs;) step();
+    if (remake_tries != t5 + 1 || dev.swapchain) problem("a failed remake did not leave the swapchain gone");
+    const int t5_failed = remake_tries;
+    for (int i = 0; i < 3; i++) step();
+    if (remake_tries != t5_failed + 3 || dev.swapchain) problem("a missing swapchain was not retried each present");
+    remake_fails = false;
+    shown = true;
+    step();
+    if (!dev.swapchain || remake_tries != t5_failed + 4) problem("a missing swapchain was not restored on retry");
+    if (until_copied(100 * kMs) < 0) problem("after recovery from a failed remake: no frame copied");
     if (problems) return 1;
     std::printf("PASS (%s): a hold the system ends itself left as it is; a held image never let go makes the swapchain again "
-                "within 1.5 s, frames copied after it; remakes kept apart while hidden; a failed remake not retried at "
-                "each present\n", PLATFORM);
+                "within 1.5 s, frames copied after it; remakes kept apart while hidden; a busy presenter keeps the chain; "
+                "a failed remake is retried each present until recovery\n", PLATFORM);
     return 0;
 }
 '''
@@ -229,8 +268,10 @@ BROKEN = [
      "if (held_remake_due(now - held_since, remakes)) {", "if (false) {"),
     ("the remakes not kept further apart",
      "return held_ns >= kHeldRemakeNs << (remakes < 2 ? remakes : 2);", "return held_ns >= kHeldRemakeNs;"),
-    ("a failed remake tried again at every present",
-     "                held_since = now;   // (not made,", "                (void)0;   // (not made,"),
+    ("the held image's swapchain passed as oldSwapchain (main before #2727)",
+     "                retire_swapchain();", "                (void)0;"),
+    ("a failed readiness check falls through to creation",
+     "                if (!swapchain_made_ready()) return;", "                (void)swapchain_made_ready();"),
 ]
 
 
