@@ -4381,7 +4381,9 @@ void ub_snap_check(UbSnap* memo, bool hit, uint64_t addr, uint8_t* dst, uint64_t
 }
 // (longshot) The Grass distance row (opts.grass_distance): how far the short decorative blades reach (Kokiri Forest's
 // tufts, the moss on its stones). The game draws them from patches that a compute program picks around Link (383a566958350efe), its
-// scene buffer's word 75 the radius (22 m), and each blade goes through a random cut by its distance in the task stage of
+// scene buffer's word 75 the radius (22 m); where 383a doesn't run (Zora's Domain) the game's GPU culling, b612216258832b9c,
+// hands them out within the same word 75 (30 m there), so both programs' copy is scaled: with b612's left alone, the fades
+// moved past its radius and whole patches popped in at its edge. Each blade goes through a random cut by its distance in the task stage of
 // both programs that draw it: 43ec86f35fd937b9 (the colour) and 8a8304edb7bdf4bf (a pass over the same blades), words 46 and
 // 47 of their scene buffer (the shaders' c3) giving a fade from 12 to 22 m. At n times the reach the radius is n times as
 // large and both fades n times as far: the copy the GPU reads is changed, never the game's memory. Only a positive value of

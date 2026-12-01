@@ -301,8 +301,9 @@ takes one away; a bottle with something in it stays.
   Link walks: the map near Link stays put in the world instead of following the view. The steady fit is a little coarser
   than the game's own fit standing still, so below Highest the game's fit is kept ([developer switches](../dev/reference/switches.md)).
 - **Grass distance** sets how far the short grass blades reach: the starting forest's tufts and the moss on its stones. The game
-  picks patches within 22 m of Link and thins blades by distance from the camera, from 12 m to about 20 m. 2x, 3x and 4x
-  extend their radius and fades by that factor. Game's, the default, keeps the console's reach. The change applies at once.
+  picks patches within 22 m of Link (30 m in Zora's Domain) and thins blades by distance from the camera, from 12 m to about
+  20 m. 2x, 3x and 4x extend their radius and fades by that factor. Game's, the default, keeps the console's reach. The
+  change applies at once.
   This row does not change the large-scale simulated turf controlled by **Simulated turf**. Saved as `grass_distance`;
   `RX_VK_GRASS_DISTANCE=<n>` (1 to 8) overrides the row for one run.
 - **GPU device** matters on a PC with more than one graphics card: Auto prefers a dedicated one. The card you choose is
