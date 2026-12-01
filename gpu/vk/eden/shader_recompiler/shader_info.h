@@ -196,6 +196,7 @@ inline constexpr u32 kSimTurfStorageBit = 0x80000000u, kSimTurfStoragePool = 0x4
 
 struct TextureBufferDescriptor {
     bool has_secondary;
+    bool shift_single_word{};
     u32 cbuf_index;
     u32 cbuf_offset;
     u32 shift_left;
@@ -235,6 +236,7 @@ struct TextureDescriptor {
     bool is_multisample;
     bool is_integer;
     bool has_secondary;
+    bool shift_single_word{};
     u32 cbuf_index;
     u32 cbuf_offset;
     u32 shift_left;

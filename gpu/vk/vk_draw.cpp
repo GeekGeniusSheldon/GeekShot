@@ -4106,6 +4106,8 @@ uint32_t handle_of(const NvnState& s, const Stage& st, const D& d, uint32_t k) {
             const uint32_t b = stage_cbuf_word(s, st, d.secondary_cbuf_index, d.secondary_cbuf_offset + k * step)
                                << d.secondary_shift_left;
             h = a | b;
+        } else if (d.shift_single_word) {
+            h <<= d.shift_left;
         }
     }
     return h;

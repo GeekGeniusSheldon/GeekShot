@@ -49,7 +49,7 @@ struct Stage { int nvn_stage=2; std::vector<uint8_t> c1; };
 namespace Shader {
 struct TextureDescriptor {
  uint32_t handle_program=~0U,cbuf_index=1,cbuf_offset=0,size_shift=3;
- bool has_secondary=false;
+ bool has_secondary=false,shift_single_word=false;
  uint32_t shift_left=0,secondary_cbuf_index=3,secondary_cbuf_offset=0,secondary_shift_left=8;
 };
 struct ImageDescriptor { uint32_t handle_program=~0U,cbuf_index=1,cbuf_offset=0,size_shift=3; };
@@ -91,6 +91,9 @@ int main() {
  all(1,13,0,"short inline"); all(3,13,0,"bounded user");
  all(4,0,0,"unbound user"); all(19,0,0,"unsupported bank");
  s.ubo[2][0].size=0; all(3,12,14,"unsized binding"); s.ubo[2][0].size=16;
+ t={}; t.shift_single_word=true; t.shift_left=2;
+ eq(descriptor_handle(s,st,t),1U<<2,"single shifted inline word");
+ eq(handle_of(s,st,t,1),9U<<2,"single shifted array element");
  t={}; t.has_secondary=true;
  eq(descriptor_handle(s,st,t),1U|(2U<<8),"secondary user");
  eq(handle_of(s,st,t,1),9U|(10U<<8),"array step primary and secondary");
