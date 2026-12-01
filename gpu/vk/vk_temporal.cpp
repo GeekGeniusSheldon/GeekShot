@@ -1137,9 +1137,14 @@ void temporal_reset_failure() {
 
 void temporal_idle() {
     State& s = st();
-    if (!s.holding.load(std::memory_order_relaxed) && !dlss_nr_pending()) return;
+    const bool closing = dlss_nr_closing();
+    if (!s.holding.load(std::memory_order_relaxed) && !dlss_nr_pending() && !closing) return;
     std::lock_guard lk(s.mu);
     dlss_nr_idle();
+    if (closing) {   // (the exit, dlss_nr_close: what DLSS 5 let go freed once its frames are done, also with no upscale now)
+        free_dead(false);
+        return;
+    }
     if (!s.holding.load(std::memory_order_relaxed)) return;
     const uint64_t now = texture_frame_no();
     if (now - s.asked <= 120) return;   // (in use, or off for under 120 frames (2 s): kept, a row stepped through comes back at once)

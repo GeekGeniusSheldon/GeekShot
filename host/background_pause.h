@@ -17,6 +17,8 @@ int64_t hos_background_held_ns(void);
 int hos_background_pause_wait(unsigned ms);
 /* The window's focus or its minimised state changed (host/display.c, host/posix/display_sdl.c): a held game looks again */
 void hos_background_focus_changed(void);
+/* The player asked to quit (host/rx_backend.c rx_close_asked): a held game goes on, and is never held again */
+void hos_background_close_asked(void);
 /* 1 while the game's window is minimised (host/display.c; 0 where it is not known: host/posix/display_sdl.c) */
 int hos_window_minimized(void);
 

@@ -20,6 +20,12 @@ and performance summary (gpu/vk/vk_menu.cpp, vk_fps.cpp); the audio mixer fades 
 while held (host/nn_audio.c); the window's focus changes wake a held game (host/display.c, host/posix/display_sdl.c); and
 the row is the Gameplay tab's, right after Game speed, a Toggle, off out of the box, with an option id no other option has.
 
+A close ends a hold: host/background_pause.c from its state on and host/rx_backend.c's rx_close_asked (which every exit goes
+through) are compiled with stand-ins for Windows' window and event calls, and the game minimised and held is closed. The
+game goes on, woken before the renderer's close (which waits for frames presented: DLSS 5 is let go once its frames are
+done on the GPU, gpu/vk/vk_dlss.cpp dlss_nr_close), and is never held again while it closes. Held, the process would end
+with DLSS 5 made, and the exit could fault the GPU.
+
     python -I -B tests/test_pause_background.py [--cc gcc]
 """
 import argparse
@@ -150,6 +156,104 @@ static struct { int pause_background; } opts;
 static const char* hn_background(int v, int variant) {
     static const char* const t[] = {"Only while the game's window has the focus.", "Also behind other windows."};
     return variant <= 0 && v >= 0 && v < 2 ? t[v] : NULL;
+}
+"""
+
+# (a close while held: background_pause.c from its state on, and rx_close_asked, on one thread. The window thread's acts
+# (the window restored, a close asked) are run at a chosen look of the held game's wait, as they come while it waits)
+CLOSE_FIXTURE = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %%d %%s\n", __LINE__, #x); exit(1); } } while (0)
+typedef void *HANDLE;
+typedef void *HWND;
+typedef void *HMODULE;
+typedef long LONG;
+typedef intptr_t LONG_PTR;
+typedef unsigned long DWORD;
+typedef int SRWLOCK;
+#define SRWLOCK_INIT 0
+#define TRUE 1
+#define FALSE 0
+#define GWL_EXSTYLE (-20)
+#define WS_EX_TOOLWINDOW 0x00000080L
+#define WS_EX_NOACTIVATE 0x08000000L
+enum { HOS_OPT_PAUSE_BACKGROUND = 1, HOS_OPT_BACKGROUND_PAUSED = 2 };
+static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static void ReleaseSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static int64_t wall;
+static int64_t hos_now_ns(void) { return wall += 50000000; }   /* (50 ms on at each look at the clock) */
+static void hos_log(const char *fmt, ...) { (void)fmt; }
+static void hos_log_flush(void) {}
+static int env_on(const char *name) { (void)name; return 0; }
+static int minimised, holds_ended;
+static int rx_option(int id, int otherwise) { return id == HOS_OPT_PAUSE_BACKGROUND ? 1 : otherwise; }
+static void rx_option_set(int id, int value) { if (id == HOS_OPT_BACKGROUND_PAUSED && value) holds_ended++; }
+int hos_window_minimized(void) { return minimised; }
+static int game_window;
+static HWND GetForegroundWindow(void) { return &game_window; }
+static DWORD GetWindowThreadProcessId(HWND w, DWORD *pid) { (void)w; *pid = 7; return 1; }
+static DWORD GetCurrentProcessId(void) { return 7; }
+static LONG_PTR GetWindowLongPtrA(HWND w, int i) { (void)w; (void)i; return 0; }
+static int event_slots[8], events, wake_signalled;
+static HANDLE CreateEventA(void *a, int manual, int initial, const char *name) {
+    (void)a; (void)manual; (void)initial; (void)name;
+    return events < 8 ? &event_slots[events++] : NULL;
+}
+static int CloseHandle(HANDLE h) { (void)h; return 1; }
+static DWORD GetLastError(void) { return 0; }
+static int is_wake(HANDLE h) { return h == &event_slots[1]; }   /* (made second: pause_wake) */
+static int SetEvent(HANDLE h) { if (is_wake(h)) wake_signalled = 1; return 1; }
+static int ResetEvent(HANDLE h) { (void)h; return 1; }
+static void Sleep(DWORD ms) { (void)ms; }
+static int looks, act_at;
+static void (*act)(void);
+static const char *stage = "";
+static DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
+    (void)ms;
+    looks++;
+    if (looks == act_at) act();
+    if (is_wake(h)) wake_signalled = 0;   /* (auto-reset: taken by the wait) */
+    if (looks > act_at + 100) {
+        fprintf(stderr, "FAIL: the game is still held 100 looks after %%s\n", stage);
+        exit(1);
+    }
+    return 0;
+}
+static int renderer_closes, renderer_saw_wake;
+static void mkwvk_close_asked(void) { renderer_closes++; renderer_saw_wake = wake_signalled; }
+static void *GetProcAddress(HMODULE m, const char *name) { (void)m; (void)name; return (void *)mkwvk_close_asked; }
+static HMODULE vk_module = &game_window;
+#ifndef _WIN32
+static int rx_end_claim;   /* (as rx_backend.c: the close's claim, off Windows only) */
+#endif
+void hos_crash_quit_asked(void) {}
+%s
+static void restored(void) { minimised = 0; hos_background_focus_changed(); }
+static void closed(void) { rx_close_asked(); }   /* (the window's close: still minimised) */
+int main(void) {
+    for (int i = 0; i < 3; i++) hos_background_pause_point();   /* (in front once: a start never holds) */
+    CHECK(looks == 0 && holds_ended == 0);
+
+    /* minimised: held; the window restored at the third look ends the hold (the fixture's own check) */
+    minimised = 1, act = restored, act_at = 3, stage = "the window was restored";
+    for (int i = 0; i < 20 && holds_ended < 1; i++) hos_background_pause_point();
+    CHECK(holds_ended == 1 && looks == 3 && !hos_background_paused());
+
+    /* minimised again and held; closed (from the taskbar) at the third look: the game goes on, woken before the
+       renderer's close waits for its frames */
+    minimised = 1, act = closed, act_at = looks + 3, stage = "a close was asked";
+    for (int i = 0; i < 20 && holds_ended < 2; i++) hos_background_pause_point();
+    CHECK(holds_ended == 2 && !hos_background_paused());
+    CHECK(renderer_closes == 1);
+    CHECK(renderer_saw_wake);
+
+    /* still minimised while it closes: never held again */
+    const int at = looks;
+    for (int i = 0; i < 20; i++) hos_background_pause_point();
+    CHECK(looks == at && holds_ended == 2 && !hos_background_paused());
+    return 0;
 }
 """
 
@@ -318,11 +422,22 @@ def main():
         subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(src), "-o", str(exe)],
                        check=True)
         subprocess.run([str(exe)], check=True)
+    rx = read("host", "rx_backend.c")
+    held = pause[pause.index("enum { PAUSE_LOOK_MS = 250 };"):] + "\n" + block(rx, rx.index("void rx_close_asked(void) {"))
+    with tempfile.TemporaryDirectory(prefix="pause-background-close-") as tmp:
+        src, exe = Path(tmp) / "pause_close.c", Path(tmp) / "pause_close.exe"
+        src.write_text(CLOSE_FIXTURE % held, encoding="utf-8")
+        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(src), "-o", str(exe)],
+                       check=True)
+        if subprocess.run([str(exe)]).returncode:
+            raise SystemExit("background_pause.c, rx_backend.c: a close does not end the hold (the game held, DLSS 5 is "
+                             "left made as the process ends)")
     print("PASS: Pause in background holds the game behind another window or minimised, only with its row on and after the "
           "window was in front once, Controller in background kept off while it is on (its hint saying so, and ending), "
           "an overlay over the "
           "game not counted; the game holds first at its acquire on an event, its sound fades and stops, the renderer drops "
-          "the frame across the hold, and the row is the Gameplay tab's, off by default")
+          "the frame across the hold, a close ends a hold before the renderer's close and none follows, and the row is the Gameplay "
+          "tab's, off by default")
 
 
 if __name__ == "__main__":

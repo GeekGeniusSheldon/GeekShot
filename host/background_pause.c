@@ -1,8 +1,8 @@
 /* (longshot) Pause in background: the Insert menu's Gameplay tab (gpu/vk/menu/gameplay.cpp, HOS_OPT_PAUSE_BACKGROUND, off
    by default).
    While another window has the focus, or the game's window is minimised, the game holds at the start of its next frame and
-   stays held until its window is in front again: no game logic, no frames rendered or presented, no sound, and the CPU and
-   the GPU all but idle.
+   stays held until its window is in front again, or the player asks to quit (hos_background_close_asked): no game logic,
+   no frames rendered or presented, no sound, and the CPU and the GPU all but idle.
 
    Where it holds: hos_vi_native_acquire (host/nn_vi.c), the first host code of every game frame (play, menus, loads and
    movies alike), on the game's main thread, outside the game's locks, its virtual core already given up: where the console
@@ -75,6 +75,7 @@ static int pause_due(int wanted, int64_t now, int64_t *since) {
 static HANDLE pause_wake;      /* (auto-reset: the window's focus changed) */
 static HANDLE pause_resumed;   /* (manual-reset: set while the game runs) */
 static volatile LONG pause_held;
+static volatile LONG pause_closing;   /* (the player asked to quit: hos_background_close_asked. Never held again) */
 static SRWLOCK pause_time_lock = SRWLOCK_INIT;
 static int64_t pause_total_ns, pause_from_ns;   /* (the holds so far, and when the one now began, 0 none: the lock's) */
 
@@ -106,7 +107,8 @@ static int pause_now_wanted(int *minimized) {
     static int was_front;
     *minimized = hos_window_minimized();
     const int front = game_window_in_front() && !*minimized;
-    const int wanted = pause_wanted(rx_option(HOS_OPT_PAUSE_BACKGROUND, 0), was_front, front, *minimized);
+    const int wanted = !__atomic_load_n(&pause_closing, __ATOMIC_ACQUIRE) &&
+                       pause_wanted(rx_option(HOS_OPT_PAUSE_BACKGROUND, 0), was_front, front, *minimized);
     was_front |= front;
     return wanted;
 }
@@ -124,6 +126,14 @@ int hos_background_pause_wait(unsigned ms) {
 void hos_background_focus_changed(void) {
     HANDLE e = __atomic_load_n(&pause_wake, __ATOMIC_ACQUIRE);
     if (e) SetEvent(e);
+}
+
+/* The player asked to quit (host/rx_backend.c rx_close_asked, before the renderer's close): a held game goes on and is
+   never held again, so the close's work that waits for frames to be presented gets them, as in play (DLSS 5 let go
+   once its frames are done on the GPU: gpu/vk/vk_dlss.cpp dlss_nr_close); held, the process would end with it made */
+void hos_background_close_asked(void) {
+    __atomic_store_n(&pause_closing, 1, __ATOMIC_RELEASE);
+    hos_background_focus_changed();
 }
 
 void hos_background_pause_point(void) {
@@ -176,5 +186,6 @@ void hos_background_pause_point(void) {
     rx_option_set(HOS_OPT_BACKGROUND_PAUSED, 1);   /* (before this frame's present: the frame across the hold is no frame) */
     __atomic_store_n(&pause_held, 0, __ATOMIC_RELEASE);
     SetEvent(pause_resumed);
-    hos_log("pause: the game goes on after %.1f s held", (double)(hos_now_ns() - from) / 1e9);
+    hos_log("pause: the game goes on after %.1f s held%s", (double)(hos_now_ns() - from) / 1e9,
+            __atomic_load_n(&pause_closing, __ATOMIC_ACQUIRE) ? " (the game is closing)" : "");
 }

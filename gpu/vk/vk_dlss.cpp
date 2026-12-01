@@ -136,6 +136,11 @@ DlssWhy dlss_why() {
 
 namespace {
 
+// (the process is about to exit, dlss_nr_close: DLSS 5 is made no more, and what it made is let go on the recording thread,
+// once the frames that used it are done on the GPU)
+std::atomic<bool> nr_closing{false};
+std::atomic<uint64_t> nr_close_presents{0};   // (the frames presented since, counted by the recording thread: still drawing?)
+
 struct Image : TemporalImage { VmaAllocation memory = nullptr; uint64_t nr_bytes = 0; };
 
 // Only Dev instruments NR. Query slots stay owned by deferred callbacks until the
@@ -1520,8 +1525,14 @@ void dlss_nr_retry() { dlss_nr_check(true); }
 bool dlss_nr_pending() { return nr_refresh.load(std::memory_order_relaxed); }
 
 void dlss_nr_idle() {
-    if (!dlss_nr_pending() && !nr_resources.load(std::memory_order_relaxed)) return;
+    const bool closing = nr_closing.load(std::memory_order_acquire);
+    if (!dlss_nr_pending() && !nr_resources.load(std::memory_order_relaxed) && !closing) return;
     std::lock_guard lock(st().mu);
+    if (closing) {   // (the exit, dlss_nr_close: let go now, also on a frame with no upscale, a menu or the title)
+        nr_close_presents.fetch_add(1, std::memory_order_relaxed);
+        if (nr_resources.load(std::memory_order_relaxed)) drop_nr();
+        return;
+    }
     // (a check asked for, also while DLSS 5 is Off: NGX is asked on this recording thread only)
     if (dlss_nr_pending()) nr_preflight();
     if (!temporal_wanted() && texture_frame_no()-st().nr_last_eval>120) drop_nr();
@@ -1532,6 +1543,10 @@ bool dlss_nr_chain(VkCommandBuffer cmd, TemporalFrame& f, bool native_hdr, Tempo
     if (!nr_metrics.requested.load(std::memory_order_relaxed) && !nr_resources.load(std::memory_order_relaxed)) return false;
     State& s=st();
     std::lock_guard lock(s.mu);
+    if (nr_closing.load(std::memory_order_acquire)) {   // (the exit, dlss_nr_close: nothing made again, what was made let go)
+        if (nr_resources.load(std::memory_order_relaxed)) drop_nr();
+        return false;
+    }
     { std::lock_guard controls(nr_controls_mutex); s.nr_controls=nr_controls; }
     const bool hdr_route = native_hdr;
     if (!s.nr_controls.requested) {   // (Off, whatever RX_VK_DLSS_NR_DEBUG asks: its views are of DLSS 5 On)
@@ -1611,6 +1626,50 @@ bool dlss_nr_chain(VkCommandBuffer cmd, TemporalFrame& f, bool native_hdr, Tempo
     if (!nr_composite(cmd,w,h,neural)) return failed(dlss_nr::Issue::render_failed,"compositing");
     result=s.nr_composed;
     return true;
+}
+
+bool dlss_nr_closing() { return nr_closing.load(std::memory_order_acquire); }
+
+void dlss_nr_close() {
+    // (NVIDIA's model, or the community file through the direct path, keeps its own GPU memory. Left made at the exit, the
+    // process ended while frames that used it were still on the GPU, and its library let that memory go as it was unloaded:
+    // the driver's "MMU Fault" and a GPU reset at about one exit in ten with DLSS 5 On (none with it Off), once a reset that
+    // never came back. Here it is made no more, and the recording thread lets it go as it lets it go in play (drop_nr): its
+    // release (temporal_later) runs once the frames that used it are done on the GPU. Waited for here while frames come, 2 s
+    // at most: a renderer that stopped presenting (0.5 s with none: a hung renderer, Windows ending the session in its 4 s)
+    // leaves it to the process's end, as before. DLSS 5's lock is tried, never waited for: a recording thread stalled in
+    // NGX with it held, in the model's making or its run, leaves the exit to the same limits)
+    nr_closing.store(true, std::memory_order_release);
+    State& s = st();
+    enum class Seen { busy, settled, made };
+    const auto look = [&s] {
+        std::unique_lock lock(s.mu, std::try_to_lock);
+        if (!lock.owns_lock()) return Seen::busy;
+        return !nr_resources.load(std::memory_order_relaxed) && (!s.nr_retiring || s.nr_retiring->load(std::memory_order_acquire))
+                   ? Seen::settled : Seen::made;
+    };
+    Seen seen = look();
+    if (seen == Seen::settled) return;   // (never made this run, or let go already)
+    const auto started = std::chrono::steady_clock::now();
+    auto last_present = started;
+    uint64_t presents = nr_close_presents.load(std::memory_order_relaxed);
+    bool made = seen == Seen::made, done = false, stalled = false;
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        seen = look();
+        made |= seen == Seen::made;
+        if ((done = seen == Seen::settled)) break;
+        const auto now = std::chrono::steady_clock::now();
+        const uint64_t p = nr_close_presents.load(std::memory_order_relaxed);
+        if (p != presents) { presents = p; last_present = now; }
+        if (now - last_present >= std::chrono::milliseconds(500)) { stalled = true; break; }
+        if (now - started >= std::chrono::seconds(2)) break;
+    }
+    if (done && !made) return;   // (the lock only busy at first: nothing of DLSS 5's was there to let go)
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    if (done) logf("vk: DLSS 5 Neural Rendering: let go for the exit (%lld ms, its frames done on the GPU)", (long long)ms);
+    else logf("vk: DLSS 5 Neural Rendering: not let go for the exit (%s): left to the process's end",
+              stalled ? "no frame presented for 0.5 s" : "its frames not done on the GPU within 2 s");
 }
 
 bool dlss_built() { return true; }
@@ -2362,6 +2421,8 @@ bool dlss_nr_model_offered() { return false; }
 
 void dlss_nr_idle() {}
 bool dlss_nr_pending() { return false; }
+bool dlss_nr_closing() { return false; }
+void dlss_nr_close() {}
 bool dlss_nr_chain(VkCommandBuffer, TemporalFrame&, bool, TemporalImage&) { return false; }
 bool dlss_nr_offered() { return false; }
 bool dlss_built() { return false; }

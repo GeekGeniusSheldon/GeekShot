@@ -24,6 +24,11 @@ bool dlss_built();
 int dlss_nr_scale();
 void dlss_nr_idle();
 bool dlss_nr_pending();   // (a check asked for (dlss_nr_retry) waits for the recording thread)
+/// Before the process exits (mkwvk_close_asked): DLSS 5 made no more, and what it made let go by the recording thread once
+/// the frames that used it are done on the GPU, waited for (2 s at most)
+void dlss_nr_close();
+/// dlss_nr_close was asked: each present lets DLSS 5's memory go (vk_temporal.cpp temporal_idle)
+bool dlss_nr_closing();
 /// The model over the upscaler's picture (vk_temporal.cpp draw_engine): true with result the picture to show instead of
 /// f.output; false, nothing done (off, not available, or failed: the upscaler's picture is shown)
 bool dlss_nr_chain(VkCommandBuffer cmd, TemporalFrame& f, bool native_hdr, TemporalImage& result);

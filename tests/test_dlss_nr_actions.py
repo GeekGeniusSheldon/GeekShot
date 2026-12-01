@@ -39,6 +39,8 @@ struct State {
 State& st() { return state; }
 std::atomic<bool> nr_refresh{false};
 std::atomic<bool> nr_resources{false};
+std::atomic<bool> nr_closing{false};   // (dlss_nr_close's: never set here, no exit)
+std::atomic<uint64_t> nr_close_presents{0};
 std::atomic<dlss_nr::Issue> issue{dlss_nr::Issue::missing_runtime};
 auto dlss_nr_issue() { return issue.load(); }
 void nr_issue_set(dlss_nr::Issue v) { issue=v; }
@@ -55,6 +57,8 @@ struct State { std::mutex mu; std::atomic<bool> holding{false}; } state;
 State& st() { return state; }
 bool dlss_nr_pending() { return ::dlss_nr_pending(); }
 void dlss_nr_idle() { ::dlss_nr_idle(); }
+bool dlss_nr_closing() { return ::nr_closing.load(); }   // (no exit here: the closing branch is test_dlss_nr_exit.py's)
+void free_dead(bool) { assert(false); }
 """+idle_prefix+'}\n'+r"""
 int main() {
     // Neither a periodic UI read nor Retry waits on the renderer's non-recursive mutex.

@@ -62,6 +62,7 @@ struct State {
 State& st() { return state; }
 std::mutex nr_controls_mutex;
 std::atomic<bool> nr_resources{false};
+std::atomic<bool> nr_closing{false};   // (dlss_nr_close's: the process exits)
 struct { std::atomic<bool> requested{true}; } nr_metrics;   // (dlss_nr_publish's: the DLSS 5 row On)
 dlss_nr::Issue issue=dlss_nr::Issue::none;
 auto dlss_nr_issue() { return issue; }
@@ -105,7 +106,7 @@ void fresh() {
     state.nr_scaled=false;state.nr_hdr_active=false;state.nr_proxy_pipe=state.nr_proxy_set=state.nr_proxy_layout=0;
     state.nr_failed=false; state.nr_feature=1;state.nr_inputs=state.point=0;
     state.nr_last_check={}; state.nr_last_debug=0; state.nr_running=true; state.nr_scale={};
-    issue=dlss_nr::Issue::none; nr_resources=true; nr_metrics.requested=true;
+    issue=dlss_nr::Issue::none; nr_resources=true; nr_metrics.requested=true; nr_closing=false;
     checks=drops=allocations=dispatches=evaluations=composites=barriers=0;
     image_ok=pipeline_ok=evaluate_ok=true;
 }
@@ -170,6 +171,9 @@ int main() {
     // (RX_VK_DLSS_NR_DEBUG's buffer views: no model, the composite draws them)
     fresh();nr_controls.debug=4;assert(dlss_nr_chain(1,f,false,out));
     assert(!evaluations&&composites==1&&out.view==state.nr_composed.view);
+    // (the exit, dlss_nr_close: nothing run or made, what was made let go)
+    fresh();nr_closing=true;assert(!dlss_nr_chain(1,f,false,out));
+    assert(drops==1&&!checks&&!allocations&&!dispatches&&!evaluations&&!composites);
 }
 '''
     with tempfile.TemporaryDirectory(prefix="nr-chain-") as tmp:
