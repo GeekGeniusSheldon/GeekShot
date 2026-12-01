@@ -14,9 +14,29 @@ void fg_latency_swapchain_gone();
 /// NGX was not asked for the sets, and the renderer's own or AMD FSR 3.1 made every frame with DLSS FG chosen. A saved value
 /// past it is kept (another engine runs it), and is shown and run as that top. Off and Auto are as they are.
 /// framegen_now is 0 while NVIDIA Streamline makes DLSS FG's frames (vk_dlssg.h): it shows them itself, and none of the
-/// renderer's frame generation runs (its sets, its display thread, its swapchain images)
+/// renderer's frame generation runs (its sets, its display thread, its swapchain images).
+/// At Auto, where DLSS-G makes the frames through NGX and its 2x fits the display at the game's frame rate cap,
+/// framegen_now is DLSS-G's multiplier as framegen_auto_dlss_update settled it: Auto then runs as that fixed multiplier
+/// (its sets, its pacing, V-Sync Auto's FIFO). Elsewhere Auto is 1, the renderer's own (AMD FSR 3.1 or the built-in one)
 int framegen_capped(int framegen, int dlss_most);
 int framegen_now();
+/// (longshot) Each present, on the replay's thread before framegen_record (vk_replay.cpp): Auto's multiplier by NVIDIA DLSS
+/// Frame Generation, framegen_rows.h auto_dlss_multiplier of the display's refresh (display_refresh_mhz), the game's frame
+/// rate cap (vk_menu.h menu_fps_cap) and DLSS-G's most (vk_dlss.h dlss_fg_most), taken once the rule's value has held for
+/// 2 s (at once on choosing Auto, at NGX's first answer, and when DLSS-G stops making frames). The log says each change.
+/// RX_VK_FG_AUTO_DLSS=0: Auto is the renderer's own, as before. Not while NVIDIA Streamline makes the frames
+void framegen_auto_dlss_update();
+/// (longshot) Why Auto is the renderer's own where DLSS FG is chosen, for the Frame generation by row (menu/framegen.cpp):
+/// 1 DLSS FG's 2x does not fit the display at the game's frame rate cap (the rule's 1), 2 RX_VK_FG_AUTO_DLSS=0, else 0
+/// (not Auto, Auto at DLSS FG's multiplier, or DLSS-G makes none: vk_dlss.h dlss_fg_skip says why)
+int framegen_auto_dlss_why();
+/// (longshot) Whether DLSS-G's feature stays made while Auto is the renderer's own because DLSS FG's 2x does not fit the
+/// display at the cap (the rule's 1): the way back to DLSS-G, at the next change of the cap or the display, then makes no
+/// feature on the replay's thread (139 to 246 ms on an RTX 4090, and 39 to 69 ms to let it go: a long frame each time).
+/// Its video memory stays taken meanwhile. Only once Auto has run DLSS-G since it was chosen: a feature a Fixed multiplier
+/// made is let go when Auto comes at 1. Off, a fixed multiplier and DLSS FG making no frames (the rule's 0) let it go
+/// (vk_replay.cpp do_present, vk_dlss.h dlss_fg_idle)
+bool framegen_auto_dlss_keeps();
 /// (longshot) Frame generation's value as a restart compares it, where its row takes one: 1 at a fixed multiplier (2x and
 /// up), 0 at Off and Auto (menu/framegen.cpp)
 int framegen_restart_value(int v);

@@ -13,6 +13,11 @@ the renderer's own made them, which held the game at the refresh over the multip
 the multiplier as it runs stops at the runtime's most + 1 while DLSS-G makes the frames (vk_framegen.cpp framegen_now and
 vk_dlss.cpp dlss_fg_most, the real ones too): 4x there runs as 2x, made by DLSS-G, and Auto is FIFO for it; dlss_fg_runs
 still says no to a set of more frames than the runtime makes.
+
+Frame generation's Auto with Frame generation by DLSS FG, where DLSS FG's 2x fits the display at the game's frame rate cap,
+runs DLSS-G at the fixed multiplier the rule settled on (vk_framegen.cpp auto_dlss_settled): framegen_now gives it, so
+the swapchain is made for DLSS-G and V-Sync Auto is FIFO, as at that fixed multiplier. Settled at 1 (2x does not fit), 0
+(not DLSS FG's) or not yet, and once NGX gave up, Auto is the renderer's own, as before.
 """
 import argparse
 import os
@@ -93,6 +98,9 @@ int dlssg_frames_most() { return streamline ? 1 : 0; }
 bool fg_chosen() { return asked; }
 bool fg_asked() { return fg_chosen() && !dlssg_active(); }
 int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
+// (vk_framegen.cpp: Auto's multiplier by DLSS FG as the rule settled it, framegen_auto_dlss_update; -1 none, 0 not DLSS
+// FG's, 1 its 2x does not fit the display at the game's frame rate cap)
+std::atomic<int> auto_dlss_settled{-1};
 bool dlss_fg_wanted() { return asked; }
 bool temporal = true;       // (a temporal Upscaler chosen: DLSS-G's inputs, vk_temporal.cpp)
 bool temporal_wanted() { return temporal; }
@@ -196,6 +204,35 @@ int main() {
         return std::fprintf(stderr, "FAIL: 4x without a temporal Upscaler runs at %dx, DLSS-G's swapchain %d\n", framegen_now(),
                             (int)swapchain_dlssg()), 1;
     temporal = true;
+    // (Frame generation's Auto with Frame generation by DLSS FG, where DLSS FG's 2x fits the display at the game's frame rate
+    // cap: the multiplier the rule settled on (vk_framegen.cpp auto_dlss_settled), DLSS-G's, so V-Sync Auto is FIFO for it.
+    // Settled at 1 (2x does not fit), 0 (not DLSS FG's) or none yet (-1): the renderer's own Auto, as before, mailbox. A
+    // settled multiplier with DLSS-G's most gone to 0 (given up) is not run: the renderer's Auto)
+    asked = true, why = DLSS_OK, fgs().start_failed = false, fgs().most_known = 1, opts.framegen = 1, row = 0;
+    struct AutoCase { unsigned most; bool given_up; int settled; int now; bool dlssg; } autos[] = {
+        {1, false, 2, 2, true},    // (an RTX 40: 2x)
+        {5, false, 4, 4, true},    // (an RTX 50 at 240 Hz and a cap of 60: 4x)
+        {1, false, 1, 1, false},   // (2x does not fit: the renderer's Auto)
+        {1, false, 0, 1, false},
+        {1, false, -1, 1, false},
+        {1, true, 2, 1, false},    // (NGX gave up since: the renderer's Auto, before the rule settles at 0)
+    };
+    for (const AutoCase& c : autos) {
+        fgs().most_known = c.most, fgs().start_failed = c.given_up, auto_dlss_settled = c.settled;
+        if (framegen_now() != c.now || swapchain_framegen() != (c.now >= 2 ? c.now : 0) || swapchain_dlssg() != c.dlssg ||
+            choose(all) != (c.dlssg ? F : M))
+            return std::fprintf(stderr, "FAIL: Auto with DLSS FG's multiplier settled at %d (its most %u, given up %d): runs at "
+                                "%dx (wanted %dx), the swapchain for DLSS-G %d (wanted %d), V-Sync Auto chose mode %d\n",
+                                c.settled, c.most, (int)c.given_up, framegen_now(), c.now, (int)swapchain_dlssg(),
+                                (int)c.dlssg, (int)choose(all)), 1;
+    }
+    fgs().start_failed = false, fgs().most_known = 1, auto_dlss_settled = 2;
+    opts.framegen = 3;   // (a fixed multiplier: the row's, whatever Auto's settled at)
+    if (framegen_now() != 2) return std::fprintf(stderr, "FAIL: 3x of a runtime that makes 1 runs at %dx\n", framegen_now()), 1;
+    opts.framegen = 1, streamline = true;   // (NVIDIA Streamline makes the frames: none are the renderer's, Auto too)
+    if (framegen_now() != 0 || swapchain_dlssg())
+        return std::fprintf(stderr, "FAIL: Auto through Streamline runs the renderer's at %dx\n", framegen_now()), 1;
+    streamline = false, auto_dlss_settled = -1;
     // (through NVIDIA Streamline: its loader makes the frames and shows them, so the swapchain is made as without frame
     // generation, at any multiplier, and V-Sync Auto chooses as without it; the multiplier's row still stops at its most)
     streamline = true, asked = true, row = 0;

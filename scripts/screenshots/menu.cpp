@@ -92,6 +92,8 @@ bool temporal_off() { return false; }
 int temporal_row() { return opts.dlss; }   // (no Streamline: the Upscaler row runs as set, nothing waits for the restart)
 FgMaker framegen_maker() { return static_cast<FgMaker>(0); }
 int framegen_running() { return opts.framegen; }   // (no device: the row waits for no restart, so its value is what runs)
+int framegen_now() { return opts.framegen; }       // (no DLSS-G: Auto is the renderer's own)
+int framegen_auto_dlss_why() { return 0; }
 namespace bug_report {
 State state() { return kIdle; }
 std::string shown() { return {}; }

@@ -1812,6 +1812,16 @@ int fps_cap_now() {
     static const int env_max = getenv("HOS_FPS_MAX") ? std::max(1, atoi(getenv("HOS_FPS_MAX"))) : 0;
     return fps_stats::cap_rate(opts.fps_cap, env_max);
 }
+/// (longshot) The frame rate cap in effect (fps_cap_now) for the threads that read it without menu_mu (menu_fps_cap): the
+/// replay's, once a present (vk_framegen.cpp framegen_auto_dlss_update), and the performance summary. The row is written
+/// under menu_mu by menu_tick (the display thread's present with frame generation on) and by the control bridge; taking
+/// menu_mu on the replay's thread would wait for a whole menu_tick. Published under it at menu_init, so the first present
+/// has the options file's cap, at every menu_tick, after its input and the bridge's settings, as fps_level_now is, and at
+/// the bridge's own setting (menu_setting_set), for a run with no menu_tick (HOS_HEADLESS)
+std::atomic<int> fps_cap_published{60};
+void publish_fps_cap() {
+    fps_cap_published.store(fps_cap_now(), std::memory_order_relaxed);
+}
 double fps_target_ms() {
     const int cap = fps_cap_now();
     const bool fifo = menu_vsync() == 1 && framegen_running() == 0;
@@ -4448,6 +4458,7 @@ void menu_init() {
     if (opts.preset == kAutoPreset && !has_memory_budget) opts.budget = 0;   // (Auto: its tier's, menu_auto_for_gpu)
     menu_debug_rows(opts.descriptor_reuse, opts.sampler_cache);   // (the Debug rows that apply in play: what was loaded)
     fps_level_now.store(fps_stats::level_of(opts.show_fps), std::memory_order_relaxed);
+    publish_fps_cap();   // (the file's cap, before the first present reads it: menu_fps_cap)
     output_field_show();   // (longshot: Custom output size, the size of the player's own, as the file has it)
     // (the environment over the saved rows, for this run only: env_override, save)
     if (const char* e = getenv("RX_VK_FRAMEGEN_MULT")) env_override(&opts.framegen, std::min(std::max(atoi(e), 2), 8));
@@ -4626,7 +4637,7 @@ bool menu_row_takes_restart(const int* value) {
 bool menu_is_open() { return open_now.load(std::memory_order_relaxed); }
 int menu_grass_distance() { return grass_distance_now.load(std::memory_order_relaxed); }
 double menu_target_ms() { return fps_target_ms(); }   // (the performance summary's: perf_report.cpp)
-int menu_fps_cap() { return fps_cap_now(); }          // (likewise: its fps_cap label)
+int menu_fps_cap() { return fps_cap_published.load(std::memory_order_relaxed); }   // (likewise: its fps_cap label)
 bool scene_tonemap_on() { return dev.hdr && opts.hdr == 2 && opts.hdr_tonemap == 1; }
 // (the tools off on the Debug tab: flight, the free camera and heart protection put away; -1, heart protection never set, is the
 // host's own HOS_OOT_PROTECT_HEARTS)
@@ -5019,6 +5030,7 @@ int menu_setting_set(const char* key, int value, MkwVkSetting* out) {
         const bool absolute = r.value == &opts.framegen || r.value == &opts.fps_cap;
         set_row(r, want, absolute ? 0 : want > *r.value ? 1 : -1);
     }
+    publish_fps_cap();   // (at once, for a run with no menu_tick: HOS_HEADLESS; menu_fps_cap)
     menu_refresh = true;
     bridge_fill(i, out);
     return 1;
@@ -5946,6 +5958,7 @@ void menu_tick() {
         }
     }
     fps_level_now.store(fps_stats::level_of(opts.show_fps), std::memory_order_relaxed);   // (what vk_fps.cpp measures)
+    publish_fps_cap();   // (what the replay's thread reads: menu_fps_cap)
     menu_antilag_changed(opts.antilag);   // (what vk_antilag.cpp reads across presentation threads)
     if (opts.show_fps) {
         static int64_t next = 0, last_game = 0, last_shown = 0;

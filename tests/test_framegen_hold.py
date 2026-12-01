@@ -61,6 +61,18 @@ int dlss_fg_most() { return most; }
 static int sl_steps = 0;    /* (NVIDIA Streamline makes DLSS FG's frames for the first sl_steps steps, then gives up) */
 static int step_at = 0;
 bool dlssg_active() { return step_at < sl_steps; }
+/* (Frame generation's Auto by DLSS FG, vk_framegen.cpp framegen_auto_dlss_update, in the cut but not run here: none
+   settled, so Auto is the renderer's own; test_framegen_auto_dlss.py checks it) */
+bool env_value_off(const char*) { return false; }
+namespace framegen_rows {
+struct AutoSettle { int value = -1; };
+int auto_dlss_multiplier(int, int, int) { return 0; }
+int auto_settle(AutoSettle& s, int, long long) { return s.value; }
+}
+int display_refresh_mhz() { return 60000; }
+int menu_fps_cap() { return 60; }
+long long now_ns() { return 0; }
+void logf(const char*, ...) {}
 int ROW_RESTART(int v);     /* (the row's restart_value in the game's build, gpu/vk/menu/framegen.cpp) */
 static int start_kind = -1; /* (the menu's slot: the row's restart_value at the start; -1 no slot) */
 bool menu_row_takes_restart(const int* value) {

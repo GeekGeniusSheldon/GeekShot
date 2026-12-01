@@ -529,7 +529,8 @@ read the rule before you simplify that code.
 
 ## Frame generation's presents
 
-These rules apply to a fixed frame generation multiplier. Breaking any of them looks as if frame generation were off:
+These rules apply to a fixed frame generation multiplier, and to Auto where it runs DLSS FG at one
+([Auto by DLSS FG](upscalers.md#auto-by-dlss-fg)). Breaking any of them looks as if frame generation were off:
 the FPS counter and the display thread's counts say the frames were made on time, but the screen shows the game's
 frame rate. `tests/test_framegen_fixed_pace.py` runs the timing functions through a model of the display loop.
 

@@ -260,12 +260,39 @@ who makes the frames. `framegen_record` in [`vk_framegen.cpp`](../../../gpu/vk/v
 
 | Order | Maker | Inputs | When |
 |---|---|---|---|
-| 1 | NVIDIA DLSS Frame Generation (NGX) | The chain's depth, motion and camera, copied by `dlss_fg_inputs` after a successful evaluation | Fixed multiplier only, up to the runtime's most frames + 1 (`dlss_fg_most`). Needs a temporal upscaler drawing; without one the set is skipped with `FG_SKIP_INPUTS` |
+| 1 | NVIDIA DLSS Frame Generation (NGX) | The chain's depth, motion and camera, copied by `dlss_fg_inputs` after a successful evaluation | Fixed multiplier only, up to the runtime's most frames + 1 (`dlss_fg_most`); Auto runs as one where its 2x fits (below). Needs a temporal upscaler drawing; without one the set is skipped with `FG_SKIP_INPUTS` |
 | 2 | AMD FSR 3.1 interpolation | Its own scene depth and camera motion, replaced by the chain's motion when the chain makes one (`temporal_fg_inputs` makes it even with no engine drawing) | FSR 3.1 FG chosen, or DLSS FG where DLSS-G does not run (`fsr3fi::frames_wanted`). Fixed or Auto |
 | 3 | Built-in interpolation | Colour only: block-matched optical flow (`RX_VK_FRAMEGEN_RADIUS`) | Whatever the others did not make |
 
 With DLSS FG chosen and no upscaler picture (the game's menus, movies, loading screens), the set is shown as the game's
 frame alone (`dlss_fg_holds`, `FgMaker::DlssPaused`), not handed to another maker.
+
+### Auto by DLSS FG
+
+DLSS-G makes fixed multipliers only. With DLSS FG chosen and NGX's answer in (`dlss_fg_most` > 0), Auto runs DLSS-G at
+a fixed multiplier: `framegen_now` gives it, so the sets, the pacing (`fixed_dues`, `pace_lead`), `dlss_fg_inputs` and
+V-Sync Auto's FIFO (`swapchain_dlssg`) are a fixed multiplier's.
+
+- **The rule** (`framegen_rows.h` `auto_dlss_multiplier`): the highest M from 2 to the runtime's most + 1 with
+  cap × M ≤ refresh × 1.005, the refresh from `display_refresh_mhz` (60 Hz when not known) and the cap from
+  `menu_fps_cap`. The slack takes a /1.001 mode (119.88 Hz) as its round rate. Uncapped takes 2x from 120 Hz. Where 2x
+  does not fit (the rule's 1), Auto stays the renderer's own: a frame for each refresh, by FSR 3.1 or the built-in one.
+- **When it is taken** (`auto_settle`, in `framegen_auto_dlss_update`, once a present on the replay's thread before
+  `framegen_record`): the rule's value once it has held for 2 s, so a refresh that comes and goes does not make the sets
+  and the swapchain again each time. At once on choosing Auto, at NGX's first answer and when DLSS-G stops making
+  frames. The value is one atomic (`auto_dlss_settled`), written by that thread alone. The log says each change
+  (`vk: frame generation: Auto by DLSS FG at ...`).
+- **DLSS-G's feature** stays made while Auto is the renderer's own because 2x does not fit (`framegen_auto_dlss_keeps`,
+  in `do_present` before `dlss_fg_idle`): making it on the way back took 139 to 246 ms on the replay's thread, and
+  letting it go 39 to 69 ms (an RTX 4090), a long frame at each change of the cap. Its video memory stays taken
+  meanwhile (0.5 to 0.6 GB at 5120x1440). It is kept only once Auto has run DLSS-G since it was chosen: a feature a
+  Fixed multiplier made is let go when Auto comes at 1 (on a 60 Hz display, say, where the way back is cap 30 alone).
+  Off, a fixed multiplier and the rule's 0 (DLSS FG makes no frames) let it go, as before. The first time Auto reaches
+  DLSS-G in play still makes it. The display's refresh is read for Auto alone: Off and Fixed ask Windows nothing for it.
+- `RX_VK_FG_AUTO_DLSS=0` keeps Auto the renderer's own. Under NVIDIA Streamline (`dlssg_active`) none of this runs: its
+  own rows decide.
+- The Frame generation row reads `Auto (DLSS FG)`; the Frame generation by row says why DLSS FG does not make Auto's
+  frames (`framegen_auto_dlss_why`: 2x past the display, or the switch).
 
 The shared frame-generation history and output images use `RGB10A2` for Native HDR (PQ) and `RGBA8` for SDR input.
 The format follows the frames through generation and presentation. A format change drains the pending sets and restarts

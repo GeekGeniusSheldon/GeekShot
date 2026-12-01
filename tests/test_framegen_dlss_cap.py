@@ -13,8 +13,8 @@ dlss_fg_most gives the runtime's most only while DLSS-G is asked for and can run
 build without it);
 multiplier(), swapchain_framegen(), swapchain_dlssg(), create_swapchain's set_too_big and present_image's swapchain key
 take framegen_now(); the row shows the capped value and its arrows step from it, up to the top (past it round to Off, as
-past 8x); the control bridge's value is set as asked. At Auto the row names who makes its frames (FSR 3.1 FG or Built-in
-FG: DLSS FG makes fixed multipliers only). The real hn_framegen is compiled and run too: its 2x hint names AMD FSR 3.1
+past 8x); the control bridge's value is set as asked. At Auto the row names who makes its frames (FSR 3.1 FG, Built-in
+FG, or DLSS FG at Auto by DLSS FG). The real hn_framegen is compiled and run too: its 2x hint names AMD FSR 3.1
 only where FSR 3.1 makes the frame, not while DLSS FG makes it (an RTX 40 with DLSS FG at a fixed multiplier, on a
 temporal Upscaler, runs at 2x).
 
@@ -127,8 +127,8 @@ def check_sources(framegen, main_cpp, dlss, menu, replay):
     tx = block(menu, "const char* tx_framegen(int v) {", where="gpu/vk/vk_menu.cpp")
     tx_mult = block(menu, "const char* tx_framegen_mult(int v) {", where="gpu/vk/menu/framegen.cpp")
     assert "framegen_capped(" in tx_mult and "dlss_fg_most()" in tx_mult, "tx_framegen_mult: a saved value past the top shows as the top"
-    assert "framegen_maker()" in tx and '"Auto (FSR 3.1 FG)"' in tx and '"Auto (Built-in FG)"' in tx, \
-        "tx_framegen: Auto names who makes its frames (DLSS FG makes fixed multipliers only)"
+    assert "framegen_maker()" in tx and '"Auto (FSR 3.1 FG)"' in tx and '"Auto (Built-in FG)"' in tx \
+        and '"Auto (DLSS FG)"' in tx, "tx_framegen: Auto names who makes its frames (FSR 3.1 FG, Built-in FG or DLSS FG)"
     # (the mode row wraps Off / Auto / Fixed; the multiplier slider stops at DLSS FG's top)
     step = block(menu, "int framegen_step(int now, int dir) {", where="gpu/vk/menu/framegen.cpp")
     mult_step = block(menu, "int framegen_mult_step(int now, int dir) {", where="gpu/vk/menu/framegen.cpp")

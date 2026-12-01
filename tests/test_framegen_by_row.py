@@ -115,6 +115,8 @@ DlssWhy dlss_why() { return why_dlss; }
 bool dlss_fg_forced() { return forced; }
 FgMaker framegen_maker() { return maker; }
 int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
+int auto_why = 0;   // (vk_framegen.cpp framegen_auto_dlss_why: 1 DLSS FG's 2x past the display, 2 RX_VK_FG_AUTO_DLSS=0)
+int framegen_auto_dlss_why() { return auto_why; }
 bool temporal_wanted() { return temporal_on; }
 bool temporal_scene_now() { return scene_now; }
 int dlss_fg_skip(unsigned* most) {
@@ -161,6 +163,7 @@ int failures = 0;
 bool starts(const char* s, const char* with) { return s && !std::strncmp(s, with, std::strlen(with)); }
 void reset_run() {
     unavailable = FG_SKIP_NONE, why_dlss = DLSS_OK, forced = false, maker = FgMaker::None, skip_now = FG_SKIP_NONE;
+    auto_why = 0;
     streamline = false, restart_needed = false, keeps_out = false;
 }
 int main() {
@@ -228,8 +231,20 @@ int main() {
           "make is not said");
     maker = FgMaker::BuiltIn, skip_now = FG_SKIP_NONE;   // (nothing known: the choice's own line, not the switch's)
     CHECK(starts(line(0), "NVIDIA DLSS Frame Generation (RTX 40"), "no reason known: not the choice's own line");
-    opts.framegen = 1, skip_now = FG_SKIP_NONE;   // (Frame generation's Auto: the renderer's own always)
-    CHECK(starts(line(0), "Not DLSS FG now: DLSS Frame Generation makes a fixed 2x"), "Frame generation's Auto not said");
+    // (Frame generation's Auto: DLSS FG at a fixed multiplier where its 2x fits the display at the game's cap, else the
+    // renderer's own, and the row says why)
+    opts.framegen = 1, skip_now = FG_SKIP_NONE, auto_why = 1;
+    CHECK(starts(line(0), "Not DLSS FG now: Its 2x is more frames than this display shows at the game's frame rate cap"),
+          "Auto the renderer's own, DLSS FG's 2x past the display: not said");
+    auto_why = 2;
+    CHECK(starts(line(0), "Not DLSS FG now: Frame generation's Auto makes its frames without it for this run "
+                          "(RX_VK_FG_AUTO_DLSS=0)"), "Auto the renderer's own by its switch: not said");
+    auto_why = 0, skip_now = FG_SKIP_INPUTS;   // (Auto at DLSS FG's multiplier, a set DLSS-G did not make: as a fixed one)
+    CHECK(starts(line(0), "Not DLSS FG now: No picture from a temporal Upscaler"), "Auto at DLSS FG's multiplier: "
+          "why DLSS-G made none is not said");
+    maker = FgMaker::Dlss;
+    CHECK(starts(line(0), "NVIDIA DLSS Frame Generation (RTX 40"), "Auto by DLSS FG: not the choice's own line");
+    maker = FgMaker::BuiltIn, skip_now = FG_SKIP_NONE, auto_why = 0;
     opts.framegen = 3;
     // (NVIDIA Streamline, loaded before Vulkan: a choice that starts or stops it says so, before every other line; NGX's
     // DLSS-G is not asked for while it makes the frames)
@@ -468,7 +483,7 @@ def main():
         "/* FIXED */": block(menu, "bool framegen_by_fixed() {"),
         "/* WHYTEXT */": block(menu, "const char* dlss_why_text(int why) {") +
                           "\nconst char* menu_dlss_why_text(int why) { return dlss_why_text(why); }   // (#1633: vk_menu.cpp's forwarder)",
-        "/* SKIPTEXT */": block(menu, "const char* framegen_skip_text(int why, unsigned most) {"),
+        "/* SKIPTEXT */": block(menu, "constexpr int kAutoNoFit ="),   # (its Auto reason, then framegen_skip_text)
         "/* DLSSNAME */": block(menu, "const char* framegen_dlss_name() {"),
         "/* MAKERNAME */": block(menu, "const char* framegen_maker_name() {"),
         "/* TEXT */": block(menu, "const char* tx_framegen_by(int v) {"),

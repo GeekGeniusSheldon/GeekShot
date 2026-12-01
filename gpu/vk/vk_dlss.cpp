@@ -2143,7 +2143,7 @@ void dlss_fg_inputs(VkCommandBuffer cmd, const TemporalFrame& f, const float pro
     Fg& g = fgs();
     std::lock_guard lk(g.mu);
     if (g.closed || !fg_start(g)) return;
-    if (framegen_running() < 2) return void(g.have_last = false);   // (not a fixed multiplier: the next inputs start a history)
+    if (framegen_now() < 2) return void(g.have_last = false);   // (no fixed multiplier running: the next inputs start a history)
     const uint32_t rw = f.render_w, rh = f.render_h;
     if (!f.depth.image || !f.motion.image || !rw || !rh) return;
     // the camera without the jitter: view = P^-1 * VP, the camera's frame its inverse
