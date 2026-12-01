@@ -66,18 +66,29 @@ static void hos_log(const char *fmt, ...) { if (strstr(fmt, "ran without a core"
 static const char *hos_profiling_dir(void) { return 0; }
 static void hos_profiling_event(const char *fmt, ...) { (void)fmt; }
 static int hos_cores(void) { return 2; }
-static int sleeps;
-static void (*on_sleep)(void);   /* (what the other threads do during one look: only the test sets it) */
-/* (no other thread runs here, except what on_sleep does: a wait for a core lets the clock go on, 1 ms a look, as the real one
-   times out) */
+static int sleeps, ticks;
+static void (*on_sleep)(void);   /* (what the other threads do during one simulated ms: only the test sets it) */
+static PCONDITION_VARIABLE sleeping_cv;
+static int cv_woken;
+/* (no other thread runs here, except what on_sleep does: advance 1 ms per loop step up to ms and stop early on WakeConditionVariable) */
 static BOOL SleepConditionVariableSRW(PCONDITION_VARIABLE cv, PSRWLOCK lk, DWORD ms, unsigned long f) {
-    (void)cv, (void)lk, (void)f;
-    now_ns += (int64_t)(ms ? ms : 1) * 1000000;
+    (void)lk, (void)f;
     sleeps++;
-    if (on_sleep) on_sleep();
-    return 1;
+    sleeping_cv = cv;
+    cv_woken = 0;
+    const DWORD n = ms ? ms : 1;
+    for (DWORD i = 0; i < n; i++) {
+        now_ns += 1000000;
+        ticks++;
+        if (on_sleep) on_sleep();
+        if (cv_woken) break;
+    }
+    sleeping_cv = NULL;
+    return cv_woken;
 }
-static void WakeConditionVariable(PCONDITION_VARIABLE cv) { (void)cv; }
+static void WakeConditionVariable(PCONDITION_VARIABLE cv) {
+    if (cv && cv == sleeping_cv) cv_woken = 1;
+}
 static unsigned locks;
 static void AcquireSRWLockExclusive(PSRWLOCK l) { (void)l; ++locks; }
 static void ReleaseSRWLockExclusive(PSRWLOCK l) { (void)l; }
@@ -114,7 +125,7 @@ static int replaced, picked_better;
 static void enqueue(HosThread *t) { t->vc_since = now_ns; t->vc_queued = 1; vc_queue[vc_nq++] = t; }
 static void reset(uint64_t sa_mask) {
     memset(vc_owner, 0, sizeof vc_owner), vc_nq = 0, memset(&vc_st, 0, sizeof vc_st);
-    on_sleep = NULL, sleeps = replaced = picked_better = 0, escapes_logged = 0;
+    on_sleep = NULL, sleeps = ticks = replaced = picked_better = 0, escapes_logged = 0;
     thread(&sa, "better0", 16, sa_mask), thread(&sb, "better1", 17, 2), thread(&sw, "starved", 28, 2);
     cur = &sw;
 }
@@ -131,10 +142,37 @@ static void checkpoint(void) {
     hos_vcore_checkpoint();
     cur = saved;
 }
-/* before the starved time the better waiter still gets the core: one release at look 300, one at 301 */
+/* before the starved time the better waiter still gets the core: one release at tick 300, one at 301 */
 static void order(void) {
-    if (sleeps == 300) vc_release(vc_owner[1]), picked_better = vc_owner[1] == &sb;
-    else if (sleeps == 301 && vc_owner[1] == &sb) vc_release(&sb);
+    if (ticks == 300) vc_release(vc_owner[1]), picked_better = vc_owner[1] == &sb;
+    else if (ticks == 301 && vc_owner[1] == &sb) vc_release(&sb);
+}
+static int change_kind, kick_tick;
+static void change_during_wait(void) {
+    if (ticks == 10) {
+        if (change_kind == 0) vc_set_affinity(&sw, -2, 3);
+        else if (change_kind == 1) vc_thread_priority(&sw, 1, 10);
+        else vc_thread_priority(&sa, 1, 40);
+    }
+    if (change_kind && sa.vc_kick) {
+        kick_tick = ticks;
+        vc_release(&sa);
+    }
+}
+static void changed_waiter(void) {
+    for (change_kind = 0; change_kind < 3; change_kind++) {
+        reset(2);
+        vc_take(&sa, 1);
+        kick_tick = 0;
+        on_sleep = change_during_wait;
+        hos_vcore_back();
+        if (!change_kind)
+            check(sw.vc_held == 1 && ticks == 10, "affinity change wakes the waiter to take a free core");
+        else
+            check(sw.vc_held == 2 && kick_tick <= 12 && kick_tick >= 10,
+                  "priority change wakes the waiter to request the holder's core");
+    }
+    on_sleep = NULL;
 }
 static void starvation(int off) {
     reset(2);   /* better threads take the core in turns */
@@ -143,10 +181,10 @@ static void starvation(int off) {
     hos_vcore_back();
     check(replaced > 100, "the better threads took the core in turns while sw waited");
     if (off) {
-        check(escapes_logged == 1 && !sw.vc_held && sleeps > 2000, "turn taking: without the boost sw escapes after 2 s");
+        check(escapes_logged == 1 && !sw.vc_held && ticks >= 2000 && sleeps < 10, "turn taking: without the boost sw escapes after 2 s");
     } else {
         check(escapes_logged == 0 && sw.vc_held == 2, "turn taking: the starved thread gets the core, no escape");
-        check(sleeps > 1000 && sleeps < 1100, "and not before it has waited 1 s");
+        check(ticks > 1000 && ticks < 1100 && sleeps < 10, "and not before it has waited 1 s");
     }
 
     reset(3);   /* a better thread runs on, and answers a request at its checkpoints */
@@ -154,10 +192,10 @@ static void starvation(int off) {
     on_sleep = checkpoint;
     hos_vcore_back();
     if (off) {
-        check(escapes_logged == 1 && !sw.vc_held && sa.vc_held == 2, "holder runs on: without the boost sw escapes");
+        check(escapes_logged == 1 && !sw.vc_held && sa.vc_held == 2 && sleeps < 10, "holder runs on: without the boost sw escapes");
     } else {
         check(escapes_logged == 0 && sw.vc_held == 2, "a holder that runs on gives the core to the starved thread");
-        check(sa.vc_held == 1 && sleeps > 1000 && sleeps < 1100, "and takes the other core after it, not before 1 s");
+        check(sa.vc_held == 1 && ticks > 1000 && ticks < 1100 && sleeps < 10, "and takes the other core after it, not before 1 s");
     }
 
     reset(2);   /* before the starved time nothing changes: the better waiter first */
@@ -239,6 +277,7 @@ int main(int argc, char **argv) {
     cur = &u;
     check(hos_vcore_away() == 0, "a thread that never escaped and holds no core takes none after a block");
     starvation(0);
+    changed_waiter();
     if (!bad) puts("ok");
     return bad;
 }

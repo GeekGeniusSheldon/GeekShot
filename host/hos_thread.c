@@ -129,6 +129,7 @@ static void pin_by_core(HosThread *t) {
 }
 #if !defined(__EMSCRIPTEN__)
 static void vc_set_affinity(HosThread *t, int ideal, uint64_t mask);
+static int vc_thread_priority(HosThread *t, int set, int value);
 static void vc_note_mask_change_locked(HosThread *t);
 static int vc_mask_changed(uint64_t old_mask, uint64_t new_mask);
 #endif
@@ -168,7 +169,13 @@ int hos_cores(void) {
     static int n;
     if (!n) {
         const char *e = getenv("HOS_CORES");
-        n = e && atoi(e) >= 1 && atoi(e) <= 8 ? atoi(e) : 6;   /* (mkw-recomp: a Switch 2 application's six) */
+        int def_cores = 6;
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+        if (GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) >= 8) def_cores = 8;
+#elif defined(_SC_NPROCESSORS_ONLN)
+        if (sysconf(_SC_NPROCESSORS_ONLN) >= 8) def_cores = 8;
+#endif
+        n = e && atoi(e) >= 1 && atoi(e) <= 8 ? atoi(e) : def_cores;   /* (8 on >=8-core PCs, else Switch 2's 6) */
         if (!e && hos_game_cores()) n = hos_game_cores();   /* (totk_cores.c: the game set up for more cores) */
     }
     return n;
@@ -185,9 +192,13 @@ int hos_thread_core(HosThread *t) {
 void hos_thread_stack(HosThread *t, uint64_t *addr, uint64_t *size) { *addr = t->stack; *size = t->stack_size; }
 
 int hos_thread_priority(HosThread *t, int set, int value) {
+#if !defined(__EMSCRIPTEN__)
+    return vc_thread_priority(t, set, value);
+#else
     int old = t->priority;
     if (set) t->priority = value;
     return old;
+#endif
 }
 
 /* (longshot) The game's log is always its own longshot_log.txt (host/log_gate.h); the stderr it was started with, if it was
@@ -602,6 +613,13 @@ Ctx *hos_boot_main_thread(uint64_t stack_size) {
     __atomic_store_n(&t->serial, 1, __ATOMIC_RELAXED);
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &t->handle, 0, FALSE,
                     DUPLICATE_SAME_ACCESS);   /* a real handle, for the profiler */
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    {
+        const char *e = getenv("HOS_PROCESS_PRIORITY");
+        if (!env_on("HOS_NO_PRIORITIES") && !(e && env_value_off(e)))
+            SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    }
+#endif
     SetThreadDescription(GetCurrentThread(), L"MainThread");   /* (HOS_SAMPLE finds threads by it) */
 #ifdef TRACY_ENABLE
     HT_THREAD_NAME("MainThread");
@@ -1869,6 +1887,18 @@ static HosThread *vc_queue[1024];
 static int vc_nq;
 static struct { int64_t takes, waits, wait_ns, max_ns, escapes, kicks, yields, boosts, long_waits, since; } vc_st;
 
+/* Priority changes can affect every waiter's choice of holder and the order of grants. */
+static int vc_thread_priority(HosThread *t, int set, int value) {
+    AcquireSRWLockExclusive(&vc_lock);
+    const int old = t->priority;
+    if (set && old != value) {
+        t->priority = value;
+        for (int i = 0; i < vc_nq; i++) WakeConditionVariable(&vc_queue[i]->vc_cv);
+    }
+    ReleaseSRWLockExclusive(&vc_lock);
+    return old;
+}
+
 int hos_vcores_on(void) {
     static int on = -1;
     if (on < 0) {
@@ -1990,6 +2020,7 @@ static void vc_set_affinity(HosThread *t, int ideal, uint64_t mask) {
     t->mask_set = 1;
     pin_by_core(t);
     if (!was_set || vc_mask_changed(old_mask, mask)) vc_note_mask_change_locked(t);
+    if (t->vc_queued) WakeConditionVariable(&t->vc_cv);
     ReleaseSRWLockExclusive(&vc_lock);
 }
 static void vc_take(HosThread *t, int c) {
@@ -2116,7 +2147,8 @@ static void vc_acquire(HosThread *t) {
     t->vc_by[0] = 0;
     int how = 1;   /* (vc_long_wait: 0 a grant, 1 found free, 2 an escape) */
     t->vc_queued = 1;
-    if (vc_nq < 1024) {
+    const int registered = vc_nq < 1024;
+    if (registered) {
         vc_queue[vc_nq] = t;
         __atomic_store_n(&vc_nq, vc_nq + 1, __ATOMIC_RELEASE);
     }
@@ -2128,28 +2160,34 @@ static void vc_acquire(HosThread *t) {
            t is starved (HOS_VCORE_STARVE_US), the worst holder there is, whatever its priority. The holder sees the
            request at its next nn::os call or SVC, or at a loop header (the interrupt polls) */
         const unsigned m = vc_allowed(t);
-        HosThread *worst = NULL;
-        for (int k = 0; k < vc_cores(); k++) {
+        const int64_t now = hos_now_ns();
+        const int64_t waited_now = now - t0;
+        HosThread *worst = NULL, *eq = NULL, *worst_any = NULL;
+        for (unsigned mask = m; mask; mask &= mask - 1) {
+            const int k = __builtin_ctz(mask);
             HosThread *h = vc_owner[k];
-            if ((m >> k & 1) && h && h->priority > t->priority && (!worst || h->priority > worst->priority)) worst = h;
+            if (!h) continue;
+            if (h->priority > t->priority && (!worst || h->priority > worst->priority)) worst = h;
+            if (!eq && h->priority == t->priority) eq = h;
+            if (!worst_any || h->priority > worst_any->priority) worst_any = h;
         }
-        if (!worst && hos_now_ns() - t0 > slice)
-            for (int k = 0; k < vc_cores() && !worst; k++)
-                if ((m >> k & 1) && vc_owner[k] && vc_owner[k]->priority == t->priority) worst = vc_owner[k];
-        if (!worst && t->vc_starved)
-            for (int k = 0; k < vc_cores(); k++) {
-                HosThread *h = vc_owner[k];
-                if ((m >> k & 1) && h && (!worst || h->priority > worst->priority)) worst = h;
-            }
+        if (!worst && waited_now > slice) worst = eq;
+        if (!worst && t->vc_starved) worst = worst_any;
         if (worst) {
             if (!worst->vc_kick) {
                 __atomic_store_n(&worst->vc_kick, worst->priority > t->priority ? 1 : 2, __ATOMIC_RELAXED);
-                worst->vc_kick_at = hos_now_ns();
+                worst->vc_kick_at = now;
                 vc_st.kicks++;
             }
             vc_wake_holder(worst);   /* (also repairs a request whose interrupt was already taken) */
         }
-        SleepConditionVariableSRW(&t->vc_cv, &vc_lock, 1, 0);
+        const int64_t esc_limit = worst ? esc_better : esc_eq;
+        const int64_t next_ns = waited_now <= slice ? slice : (starve > 0 && waited_now <= starve ? starve : esc_limit);
+        const int64_t cap_ns = next_ns < esc_limit ? next_ns : esc_limit;
+        const int64_t rem_ns = cap_ns - waited_now;
+        const int64_t wait_ms_raw = rem_ns / 1000000 + 1;
+        const DWORD wait_ms = (DWORD)(!registered ? 1 : wait_ms_raw > 1000 ? 1000 : wait_ms_raw < 1 ? 1 : wait_ms_raw);
+        const BOOL woken = SleepConditionVariableSRW(&t->vc_cv, &vc_lock, wait_ms, 0);
         if (t->vc_held) {   /* granted by a release */
             how = 0;
             break;
@@ -2161,6 +2199,7 @@ static void vc_acquire(HosThread *t) {
         }
         const int64_t waited = hos_now_ns() - t0;
         if (starve > 0 && waited > starve) t->vc_starved = 1;
+        if (woken) continue;   /* affinity or priority may have changed: reconsider before escaping */
         if (waited > (worst ? esc_better : esc_eq)) {
             vc_dequeue(t);
             t->vc_starved = 0;
