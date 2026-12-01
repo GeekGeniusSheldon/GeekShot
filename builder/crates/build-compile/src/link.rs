@@ -54,6 +54,10 @@ fn stats(paths: &[PathBuf]) -> Option<Vec<(PathBuf, Stat)>> {
 fn link_inputs(cmd: &[String], output: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (mut objs, mut others) = (Vec::new(), Vec::new());
     for arg in cmd {
+        // Skip the output before a Windows drive colon can be parsed as an option delimiter.
+        if Path::new(arg) == output {
+            continue;
+        }
         if let Some(rsp) = arg.strip_prefix('@').filter(|r| Path::new(r).is_file()) {
             if let Ok(text) = std::fs::read_to_string(rsp) {
                 objs.extend(
@@ -375,6 +379,23 @@ mod tests {
             said: "ld.lld: error: undefined symbol: f\n  x undefined symbol: g\n".into(),
         };
         assert_eq!(l.undefined().len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_letter_in_the_output_is_not_a_linker_option() {
+        // Cargo runs the package tests in the package directory. These existing files stand in for
+        // the output and a named input, so the drive-relative spelling resolves on the same drive.
+        let output = std::path::absolute("Cargo.toml").unwrap();
+        let input = std::path::absolute("src/link.rs").unwrap();
+        assert!(output.is_file() && input.is_file());
+        let cmd = vec![
+            "clang".into(),
+            "-o".into(),
+            output.display().to_string(),
+            format!("-Xlink=/order:@{}", input.display()),
+        ];
+        assert_eq!(link_inputs(&cmd, &output), (Vec::new(), vec![input]));
     }
 
     #[test]
