@@ -70,6 +70,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "fps_counter_size": "&opts.fps_size",
     "frame_generation": "&opts.framegen",
     "frame_generation_by": "&opts.framegen_by",
+    "dlss_fg_through": "&opts.dlss_fg_through",   # (who runs DLSS FG: NVIDIA Streamline or NGX)
     "frame_generation_multiplier": "&fg_mult_ui",
     "frame_pacing": "&opts.pace",
     "frame_rate_cap": "&opts.fps_cap",

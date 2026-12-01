@@ -50,6 +50,15 @@ int dlssg_restart_needed();
 /// rows ask DLSS FG, and the Upscaler is a temporal one other than DLSS or DLAA (FSR 3.1, FSR 4, XeSS), so NGX makes DLSS
 /// FG's frames. False until the device is made
 bool dlssg_upscaler_keeps_out();
+/// What the DLSS FG through row shows (dlssg_rules.h ThroughRow), from the rows as they are and the run's switches: hidden
+/// unless DLSS FG's frames could be made both ways here (Streamline's files beside longshot.exe pass dlssg_load's checks,
+/// on an NVIDIA GPU DLSS FG runs on as far as NGX knows, and NGX's DLSS-G runtime is in a folder NGX looks in: vk_dlss.h
+/// dlss_fg_runtime_found), or the run started at NGX and DLSS runs here, so the player can choose Streamline again where
+/// NGX's own DLSS-G said no (dlssg_rules.h through_offered). THROUGH_HIDDEN until the device is made
+int dlssg_through_row();
+/// Whether the DLSS FG through row alone takes a restart (dlssg_rules.h through_restart): 1, else 0, the row's restart
+/// value; dlssg_restart_needed then leaves it out, so only that row says After restart. 0 until the device is made
+int dlssg_through_restart();
 
 /// Reflex through Streamline while it is active (vk_reflex.cpp's own Reflex is off then): the frame's latency markers and its
 /// sleep

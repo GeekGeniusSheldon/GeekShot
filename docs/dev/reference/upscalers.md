@@ -297,14 +297,16 @@ The game draws its HUD into the same picture as the scene, after the gameplay up
 
 In a Windows build with NVIDIA Streamline's headers (every Windows build with DLSS), with Streamline's runtime beside
 `longshot.exe`, DLSS FG's frames are made and presented by Streamline's DLSS-G plugin
-([`vk_dlssg.cpp`](../../../gpu/vk/vk_dlssg.cpp)) instead of NGX's DLSS-G called from `framegen_record`. There is no row
-for it: the Frame generation rows choose it.
+([`vk_dlssg.cpp`](../../../gpu/vk/vk_dlssg.cpp)) instead of NGX's DLSS-G called from `framegen_record`. The Frame
+generation rows ask for it, and where both can run, the DLSS FG through row (`dlss_fg_through`, below) chooses
+Streamline or NGX.
 
 **When it starts.** Streamline hooks the instance, the device, the swapchain and the present (manual hooking), so
 `dlssg_load` runs before Vulkan is loaded (`load_global`) and decides from the rows as saved in `longshot_options.ini`
 ([`dlssg_rules.h`](../../../gpu/vk/dlssg_rules.h)): Frame generation Fixed, Frame generation by DLSS FG and the Upscaler
 DLSS or DLAA (`kStreamlineUpscalers`; `RX_VK_DLSS`, `RX_VK_FSR4`, `RX_VK_XESS` and `RX_VK_FSR` over the row, in
-`temporal_mode`'s order). With another Upscaler the frames are made as without Streamline: NGX's DLSS-G where that
+`temporal_mode`'s order), and DLSS FG through at Streamline (`dlss_fg_through=0`, the default; at NGX the log says
+`vk: Streamline: not started: the DLSS FG through row chooses NVIDIA's NGX`). With another Upscaler the frames are made as without Streamline: NGX's DLSS-G where that
 Upscaler's engine runs, else the renderer's own frame generation. FSR 3.1 and XeSS, which run on an NVIDIA GPU, so do
 without Streamline's pacing: a choice, to extend `kStreamlineUpscalers` if one of them should have it. Started with FSR 4
 on an NVIDIA GPU, Streamline gave up, and its DLSS-G plugin still presented every frame through a swapchain of
@@ -324,13 +326,30 @@ whole run.
 FG while it runs: no other frames can be made beside it), applies at the next start. The Frame generation by row
 carries it (`dlssg_restart_needed` is its restart value), so closing the menu asks, and its line says what the restart
 changes; the restart line and question call it Frame generation (Streamline) (the row's `restart_name`: Frame
-generation and the Upscaler change it too). Frame generation Off needs none. Once Streamline's loader is the
+generation and the Upscaler change it too). Frame generation Off needs none. A restart the DLSS FG through row alone
+takes (`dlssg_rules::through_restart`: with that row as the run started there would be none) is that row's own
+(`dlssg_through_restart` its restart value, which `dlssg_restart_needed` leaves out), so one row says After restart.
+The row only decides the start: changed while Streamline runs, Streamline goes on making the frames until the
+restart (`asked()` still holds). Once Streamline's loader is the
 renderer's (Running or Gave up), the Upscaler row's change to another Upscaler than DLSS or DLAA waits for the restart
 too: DLSS goes on until then
 (`dlssg_upscaler`, which `temporal_row` asks in place of the row for `temporal_mode`, `temporal_off`, `fsr3_chosen`,
 the preview and the report), and the row says After restart (`upscaler_waits` is its restart value). Changed to FSR 4
 at once, Streamline gave up and its DLSS-G plugin still presented every frame. A change between DLSS and DLAA, or any
 change without Streamline, is at once.
+
+**The DLSS FG through row** (`menu/framegen.cpp`, `dlssg_through_row`, `dlssg_rules::through_row`). Shown where DLSS
+FG's frames could be made both ways: `could_start` (Streamline's files beside `longshot.exe` with NVIDIA's signature,
+the same `verifyEmbeddedSignature` as `dlssg_load`'s: its answer where Streamline started, else made once at the start
+on a thread of its own, never on the menu's, as WinTrust can take long building the certificate chain; `signed_ok`
+reads it; an NVIDIA GPU; DLSS FG running here as far as NGX knows) and NGX's DLSS-G runtime in a folder NGX looks in
+(`dlss_fg_runtime_found`: under Streamline NGX's DLSS-G is never asked, so the file is what says NGX could make the
+frames), with Frame generation on by DLSS FG and a temporal Upscaler; the rows are asked first. Locked, its line saying
+why: `RX_VK_DLSSG=0` (NGX for the run, the row reads NGX), Frame generation's Auto, an Upscaler Streamline is not
+started with. A saved NGX needs NGX's DLSS-G runtime (`through_saved`): without it (the launcher's builds share one
+options file) the start and the rows take Streamline, and the log says so. A run started at NGX keeps the row where
+NGX's own DLSS-G says no (`through_offered`, `through_could`: Streamline's files and DLSS running are enough), so a
+player can choose Streamline again without editing the options file.
 
 **What the menu says.** Running, DLSS FG's name on the Frame generation by row is DLSS FG (Streamline)
 (`framegen_dlss_name`); the FPS counter says DLSS FG (`framegen_maker_name`: under the banner while the menu is open, a

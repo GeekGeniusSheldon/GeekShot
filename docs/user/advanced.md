@@ -33,7 +33,9 @@ whether each started, and why not.
   folder. An update keeps them. A Windows build with DLSS also has NVIDIA Streamline's headers (MIT, in Longshot), and with
   Streamline's files put beside `longshot.exe` by `scripts/fetch.py streamline --game` (a developer's tool, in a
   checkout of Longshot's sources: [setup](../dev/setup.md#upscaler-sdks-optional)) it shows DLSS Frame Generation's
-  frames through Streamline; `RX_VK_DLSSG=0` in `longshot_env.txt` leaves Streamline out. A launcher that offers
+  frames through Streamline. To have NVIDIA's NGX make them instead, set the Graphics tab's **DLSS FG through** row to
+  NGX (after a restart; the row shows where both Streamline's files and NGX's `nvngx_dlssg.dll` are there);
+  `RX_VK_DLSSG=0` in `longshot_env.txt` leaves Streamline out for a run, whatever the row says. A launcher that offers
   Streamline has the build put its files there itself, once you accepted NVIDIA's licenses for them ([the
   build](../dev/reference/build.md#the-upscalers-runtimes)): they stay on your PC; never share that game folder. On
   Linux, NVIDIA's library loads the `ngx` folder's runtimes only from a folder whose whole path is plain ASCII: for a

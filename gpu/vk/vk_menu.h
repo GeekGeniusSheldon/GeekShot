@@ -18,7 +18,10 @@ struct Options {
                           // frame interpolation, vk_fsr3fi.cpp asked). At 0, FSR 3.1 makes what DLSS-G does not (Frame
                           // generation's Auto); where DLSS-G cannot run, 0 is FSR 3.1 FG and the row has it and Built-in FG.
                           // An options file's 0 from before was Auto, DLSS FG where it runs: the same default
-    int pace = 0;         // frames shown on an even line (vk_framegen.cpp)
+    int dlss_fg_through = 0;   // (longshot) who runs DLSS FG's frames (the DLSS FG through row, menu/framegen.cpp): 0 NVIDIA
+                          // Streamline where its files are there and it starts, 1 NVIDIA's NGX. Streamline starts before Vulkan
+                          // from the line as saved, so a change applies after a restart; RX_VK_DLSSG=0 over it
+    int pace = 0;        // frames shown on an even line (vk_framegen.cpp)
     int vsync = 0;        // (longshot) V-Sync, the swapchain's present mode (vk_main.cpp create_swapchain, made again at once): 0 Auto
                           // (mailbox where the driver has it), 1 On (FIFO), 2 Off (immediate). RX_VK_FIFO / RX_VK_IMMEDIATE over it
     int threaded_rendering = 0;   // (longshot) Threaded rendering (threaded_rendering.h): 0 Auto (by the CPU's cores: both threads

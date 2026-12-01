@@ -254,7 +254,7 @@ struct {
 bool device_idle_for_probe_locked() { note("idle"); return true; }
 void present_probe_retire() {}
 // (the rows, the Insert menu, the FPS counter and the temporal chain's engine: vk_menu.h, vk_temporal.h)
-struct { int framegen = 0, framegen_by = 0, dlss = 0, reflex = 0; } opts;
+struct { int framegen = 0, framegen_by = 0, dlss = 0, reflex = 0, dlss_fg_through = 0; } opts;
 bool menu_open = false, engine_runs = true;
 bool menu_is_open() { return menu_open; }
 void menu_note_frame(bool, int) {}
@@ -267,6 +267,7 @@ enum DlssWhy { DLSS_OK, DLSS_NO_RUNTIME };
 enum FsrWhy { FSR_OK, FSR_NO_MODEL };
 enum XessWhy { XESS_OK };
 DlssWhy dlss_why() { return engine_runs ? DLSS_OK : DLSS_NO_RUNTIME; }
+bool dlss_fg_runtime_found() { return true; }   // (NGX's DLSS-G runtime there: the DLSS FG through row as saved, rows_now)
 FsrWhy fsr4_why() { return FSR_NO_MODEL; }
 XessWhy xess_why() { return XESS_OK; }
 namespace fsr3 {
@@ -643,9 +644,11 @@ def main():
     # dlssg_load: nothing of Streamline is loaded unless the rows as saved ask DLSS FG for frames (dlssg_rules.h) and its
     # files are there, on a PC with an NVIDIA GPU, sl.interposer.dll with NVIDIA's signature, by its full path
     load = block(sl, "PFN_vkGetInstanceProcAddr dlssg_load() {")
+    # (where Streamline does not start, its signature is checked on a thread of its own for the menu, nothing loaded:
+    # tests/test_dlss_fg_through.py; the check before the load is the one in the start's own order)
     ordered(load, "run_switches(s.start), saved_rows(s.start);", "if (!n || n >= exe.size()) return nullptr;",
             "if (!dlssg_rules::starts(s.start) || !s.could) return nullptr;", "if (!nvidia_adapter()) return nullptr;",
-            "verifyEmbeddedSignature(path.c_str())", "LoadLibraryW(path.c_str())", "s.init(pref",
+            "const bool signature = sl::security::verifyEmbeddedSignature(path.c_str());", "LoadLibraryW(path.c_str())", "s.init(pref",
             "s.supported(sl::kFeatureDLSS_G, sl::AdapterInfo{})", "s.loaded.store(true), s.active.store(true)",
             what="dlssg_load: Streamline is loaded before every check, or said to run before it started")
     need('"slShutdown"' in load and "!s.shutdown" in load, "dlssg_load: Streamline starts without its slShutdown")
@@ -780,15 +783,23 @@ def main():
     keeps = block(sl, "bool dlssg_upscaler_keeps_out() {")
     need(keeps.split("{", 1)[1].lstrip().startswith("if (!dev.device) return false;") and
          "dlssg_rules::upscaler_keeps_out(run_of(s), could_start(s), rows_now(s))" in keeps and
-         "const dlssg_rules::Run run = run_of(s);" in needed and "const bool could = could_start(s);" in needed,
+         "const dlssg_rules::Run run = run_of(s);" in needed and "const bool could = could_start_or_pending(s);" in needed,
          "dlssg_upscaler_keeps_out: not dlssg_rules.h's rule on the restart's start and could")
     # (how the start went, and whether it could start: the restart's own, as dlssg_restart_needed had them inline)
     run_of = block(sl, "dlssg_rules::Run run_of(const State& s) {")
     need("return s.active.load() ? dlssg_rules::RUNNING : s.loaded.load() ? dlssg_rules::GAVE_UP : "
          "dlssg_rules::NOT_STARTED;" in run_of, "run_of: not Running while active, Gave up once loaded, else Not started")
+    # (its files there with NVIDIA's signature, the same check as dlssg_load's, kept from it or made once: signed_ok)
     could = block(sl, "bool could_start(const State& s) {")
-    need("return s.could && dev.props.vendorID == 0x10DE && dlss_fg_unavailable() == FG_SKIP_NONE;" in could,
-         "could_start: not its files there, an NVIDIA GPU and DLSS FG running here as far as NGX knows")
+    need("return s.could && dev.props.vendorID == 0x10DE && dlss_fg_unavailable() == FG_SKIP_NONE && signed_ok(s);" in could,
+         "could_start: not its files there with NVIDIA's signature, an NVIDIA GPU and DLSS FG running here as far as NGX "
+         "knows")
+    pending = block(sl, "bool could_start_or_pending(const State& s) {")
+    need("s.signature.load(std::memory_order_acquire) != 0" in pending and
+         "dlss_fg_unavailable() == FG_SKIP_NONE" in pending and "dev.props.vendorID == 0x10DE" in pending,
+         "restart: a pending signature must remain possible, while a failed signature must not")
+    # (the Frame generation rows choose it, and the DLSS FG through row, menu/framegen.cpp, who runs it: no row or option
+    # of Streamline's own in the menu's core; tests/test_dlss_fg_through.py checks that row)
     for name in ("vk_menu.cpp", "vk_menu.h"):
         need("dlssg" not in read(name), "%s: a row or an option of Streamline's own (the Frame generation rows choose it)" % name)
 

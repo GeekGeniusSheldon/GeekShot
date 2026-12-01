@@ -196,7 +196,131 @@ int main() {
         }
     }
 
+    // ---- the DLSS FG through row: Streamline or NGX ----
+    // (at NGX Streamline does not start, where it would at Streamline; the rows still ask DLSS FG for its frames, so a change
+    // while it runs leaves it making them until the restart. The row alone keeps it out: said in the log)
+    {
+        Start s = asking();
+        CHECK(s.through == kThroughStreamline && starts(s) && !through_keeps_out(s));
+        s.through = kThroughNgx;
+        CHECK(!starts(s) && asked(s) && possible(s) && frames(s, 1) == 1);
+        CHECK(through_keeps_out(s));
+        s.framegen = 1;   // (Auto: Streamline would not start either way)
+        CHECK(!starts(s) && !through_keeps_out(s));
+        s = asking();
+        s.through = kThroughNgx, s.killed = true;   // (RX_VK_DLSSG=0 keeps it out, not the row)
+        CHECK(!starts(s) && !through_keeps_out(s));
+        s = asking();
+        s.through = kThroughNgx, s.upscaler = 3;   // (FSR 3.1 keeps it out, not the row; and not the Upscaler's line's either)
+        CHECK(!through_keeps_out(s) && !upscaler_keeps_out(NOT_STARTED, true, s));
+    }
+    // (the restart: who names it. Exactly the restart restart_needed asks for, one row at a time: the DLSS FG through row
+    // where it alone takes it (with it as the run started there is none), the Frame generation by row otherwise)
+    for (int run = NOT_STARTED; run <= GAVE_UP; run++)
+        for (int could = 0; could <= 1; could++)
+            for (int start_through = 0; start_through <= 1; start_through++)
+                for (int through = 0; through <= 1; through++)
+                    for (int fg = 0; fg <= 8; fg++)
+                        for (int by = 0; by <= 2; by++)
+                            for (int up = 0; up <= 8; up++) {
+                                Start s = asking();
+                                s.through = through, s.framegen = fg, s.framegen_by = by, s.upscaler = up;
+                                const bool needed = restart_needed((Run)run, could == 1, s);
+                                const bool own = through_restart((Run)run, could == 1, s, start_through);
+                                CHECK(!own || needed);
+                                if (through == start_through) CHECK(!own);   // (the row as it started: never its)
+                            }
+    {
+        // (Streamline runs; the row to NGX: its restart, Streamline making the frames until then)
+        Start s = asking();
+        s.through = kThroughNgx;
+        CHECK(restart_needed(RUNNING, true, s) && through_restart(RUNNING, true, s, kThroughStreamline));
+        CHECK(frames(s, 1) == 1);
+        // (and Frame generation by to Built-in FG too: the Frame generation by row's, it would take one with the row back)
+        s.framegen_by = 1;
+        CHECK(restart_needed(RUNNING, true, s) && !through_restart(RUNNING, true, s, kThroughStreamline));
+        // (and Frame generation Off: none, nothing is made either way)
+        s = asking();
+        s.through = kThroughNgx, s.framegen = 0;
+        CHECK(!restart_needed(RUNNING, true, s) && !through_restart(RUNNING, true, s, kThroughStreamline));
+        // (NGX started the run; the row to Streamline where it could start: its restart; where it could not, none)
+        s = asking();
+        CHECK(through_restart(NOT_STARTED, true, s, kThroughNgx));
+        CHECK(!through_restart(NOT_STARTED, false, s, kThroughNgx));
+        // (NGX because of Frame generation by FSR 3.1 FG at the start, the row at Streamline: DLSS FG back is the Frame
+        // generation by row's restart)
+        CHECK(!through_restart(NOT_STARTED, true, s, kThroughStreamline) && restart_needed(NOT_STARTED, true, s));
+        // (it gave up on this GPU: no restart, whatever the row)
+        s.through = kThroughNgx;
+        CHECK(!through_restart(GAVE_UP, true, s, kThroughStreamline));
+    }
+    // (what the row shows: hidden without both makers here, at Frame generation Off, by another than DLSS FG, without a
+    // temporal Upscaler or with a switch that leaves no DLSS FG; locked at RX_VK_DLSSG=0, Auto and another Upscaler)
+    {
+        CHECK(through_row(true, asking()) == THROUGH_CHOICE);
+        CHECK(through_row(false, asking()) == THROUGH_HIDDEN);
+        for (int fg = 0; fg <= 8; fg++) {
+            Start s = asking();
+            s.framegen = fg;
+            CHECK(through_row(true, s) == (fg == 0 ? THROUGH_HIDDEN : fg == 1 ? THROUGH_AUTO : THROUGH_CHOICE));
+        }
+        for (int by = 0; by <= 2; by++) {
+            Start s = asking();
+            s.framegen_by = by;
+            CHECK(through_row(true, s) == (by == 0 ? THROUGH_CHOICE : THROUGH_HIDDEN));
+            s.dlss_fg_forced = true;   // (RX_VK_DLSS_FG=1: DLSS FG whatever the row)
+            CHECK(through_row(true, s) == THROUGH_CHOICE);
+        }
+        for (int up = 0; up <= 8; up++) {
+            Start s = asking();
+            s.upscaler = up;
+            CHECK(through_row(true, s) == (up == 0 || up == 6 ? THROUGH_HIDDEN : up == 1 || up == 2 ? THROUGH_CHOICE
+                                                                                                    : THROUGH_UPSCALER));
+        }
+        Start s = asking();
+        s.killed = true;
+        CHECK(through_row(true, s) == THROUGH_SWITCH);
+        s.framegen = 1;   // (the switch first: it holds the row whatever else)
+        CHECK(through_row(true, s) == THROUGH_SWITCH);
+        for (int i = 1; i < 4; i++) {   // (--prepare-shaders, RX_VK_DLSS=0 or RX_VK_DLSS_FG=0, RX_VK_FRAMEGEN=0: nothing to run)
+            Start k = asking();
+            (i == 1 ? k.prepare_only : i == 2 ? k.dlss_fg_off : k.framegen_off) = true;
+            CHECK(through_row(true, k) == THROUGH_HIDDEN);
+        }
+        s = asking();
+        s.built = false;
+        CHECK(through_row(true, s) == THROUGH_HIDDEN);
+    }
+
+    // (a saved NGX needs NGX's DLSS-G runtime: without it, Streamline. The restarts' could, and the row's two makers: a
+    // run started at NGX keeps the row where NGX's own DLSS-G said no, so the player can choose Streamline again)
+    {
+        CHECK(through_saved(kThroughNgx, true) == kThroughNgx);
+        CHECK(through_saved(kThroughNgx, false) == kThroughStreamline);
+        CHECK(through_saved(kThroughStreamline, true) == kThroughStreamline);
+        CHECK(through_saved(kThroughStreamline, false) == kThroughStreamline);
+        for (int files = 0; files <= 1; files++)
+            for (int fg = 0; fg <= 1; fg++)
+                for (int dlss = 0; dlss <= 1; dlss++)
+                    for (int ngx = 0; ngx <= 1; ngx++)
+                        for (int start = 0; start <= 1; start++) {
+                            const bool could = through_could(files, fg, dlss, start);
+                            const bool offered = through_offered(files, fg, dlss, ngx, start);
+                            CHECK(could == (files && (fg || (start == kThroughNgx && dlss))));
+                            if (start == kThroughStreamline) CHECK(offered == (files && fg && ngx));
+                            else CHECK(offered == could);
+                            if (!files) CHECK(!could && !offered);   // (never without Streamline's files passing)
+                        }
+        // (started at NGX, NGX's DLSS-G refused here, DLSS runs: the row shows and its Streamline takes a restart)
+        Start s = asking();
+        CHECK(through_offered(true, false, true, true, kThroughNgx) && through_could(true, false, true, kThroughNgx));
+        CHECK(through_restart(NOT_STARTED, through_could(true, false, true, kThroughNgx), s, kThroughNgx));
+        // (started at Streamline, NGX's DLSS-G runtime missing: no NGX to offer)
+        CHECK(!through_offered(true, true, true, false, kThroughStreamline));
+    }
+
     std::puts("PASS: Streamline starts where the saved rows ask DLSS FG for frames, and a change of them that needs it, or no "
-              "longer does, takes a restart; another Upscaler than DLSS or DLAA keeps it out, the row's to change");
+              "longer does, takes a restart; another Upscaler than DLSS or DLAA keeps it out, the row's to change; the DLSS "
+              "FG through row at NGX keeps it out, and names the restart it alone takes");
     return 0;
 }

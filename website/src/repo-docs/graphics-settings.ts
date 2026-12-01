@@ -21,6 +21,7 @@ export const BADGES = [
   { test: /shown where DLSS runs/i, label: 'Where DLSS runs', shown: true },
   { test: /\bshown with NVIDIA DLSS\b/i, label: 'With NVIDIA DLSS', shown: true },
   { test: /\bshown only with NVIDIA's `nvngx_dlssnr\.dll`/i, label: 'With a DLSS 5 file', shown: true },
+  { test: /\bshown only with both NVIDIA Streamline's files\b/i, label: "With Streamline's and NGX's DLSS FG files", shown: true },
   { test: /\bshown while DLSS 5 is On\b/i, label: 'While DLSS 5 is On', shown: true },
   { test: /\bshown while Frame generation is on\b/i, label: 'While Frame generation is on', shown: true },
   { test: /\bshown while Dynamic resolution is Off\b/i, label: 'While Dynamic resolution is Off', shown: true },

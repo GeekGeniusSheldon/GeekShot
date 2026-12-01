@@ -103,6 +103,11 @@ int dlss_fg_skip(unsigned* most = nullptr);
 int dlss_fg_unavailable();
 /// (longshot) RX_VK_DLSS_FG=1 for the run: DLSS-G asked for whatever the Frame generation by row says (the row shows it so)
 bool dlss_fg_forced();
+/// (longshot) Whether NGX's DLSS Frame Generation runtime (nvngx_dlssg.dll; libnvidia-ngx-dlssg.so.* on Linux) is in one of
+/// the folders NGX looks for its runtimes in (RX_VK_DLSS_DIR, the game folder's ngx, the user's), looked for once a run.
+/// The DLSS FG through row (vk_dlssg.h dlssg_through_row) offers NGX only with it there: under NVIDIA Streamline NGX's
+/// DLSS-G is never asked, so this is what says NGX could make the frames after a restart
+bool dlss_fg_runtime_found();
 /// (longshot) NGX asked once a run whether DLSS-G runs here (its runtime, the GPU and the driver), before any present needs
 /// it, so the Frame generation by row knows its choices: at the start-up screen on a thread of its own (vk_menu.cpp
 /// probe_upscalers_soon), and when the menu opens on the present thread (menu_tick, present_image_mu held). The answer is
