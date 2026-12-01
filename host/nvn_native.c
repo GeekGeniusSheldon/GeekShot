@@ -523,12 +523,24 @@ static uint64_t scratch_map(uint64_t size, uint64_t lr) {
     ReleaseSRWLockExclusive(&lock);
     return r;
 }
+/* (longshot) nvnBufferMap answering 0: the game may write at it unchecked (thread PlacementMgr crashed writing at guest
+   0xa0, Kakariko and Castle Town). Which 0 it was (no buffer, or a pool with no storage: virtual, finalized or
+   reused), and who asked, the first 4 times: a warning, so it stands out above a crash that follows. */
+static void map_null(const Ctx *c, const char *why, const nvn_buffer *o, const nvn_pool *pool) {
+    static volatile LONG told;
+    if (InterlockedIncrement(&told) > 4) return;
+    hos_log_at(HOS_LOG_WARN,
+               "nvn: nvnBufferMap of %s (lr %#llx, buffer %#llx magic %#x, pool %#llx magic %#x flags %#x size %#llx): 0",
+               why, (unsigned long long)c->x[30], (unsigned long long)c->x[0], o ? o->magic : 0u,
+               (unsigned long long)h2g(pool), pool ? pool->magic : 0u, pool ? pool->flags : 0u,
+               (unsigned long long)(pool ? pool->size : 0));
+}
 NV(nvnBufferMap) {
+    if (!c->x[0]) { map_null(c, "no buffer", NULL, NULL); RET(0); return; }   /* (before P(0): see no_pool) */
     const nvn_buffer *o = (const nvn_buffer *)P(0);
-    if (!o) { RET(0); return; }
     if (!o->pool) { RET(scratch_map(o->size ? o->size : 0x1000, c->x[30])); return; }
     const nvn_pool *pool = POOL(o->pool);
-    if (!pool->mem) { RET(0); return; }
+    if (!pool->mem) { map_null(c, "a pool with no storage", o, pool); RET(0); return; }
     RET(pool->mem + (uint64_t)o->off);
 }
 NV(nvnBufferGetAddress) {
