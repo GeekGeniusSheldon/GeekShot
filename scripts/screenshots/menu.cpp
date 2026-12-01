@@ -61,6 +61,8 @@ bool dlssg_upscaler_keeps_out() { return false; }
 int dlssg_through_row() { return 0; }
 int dlssg_through_restart() { return 0; }
 int framegen_capped(int framegen, int) { return framegen; }
+// (the Frame generation row's restart in the game, vk_framegen.cpp: with no Streamline making frames, the row's own value)
+int framegen_restart_now(int v) { return framegen_restart_value(v); }
 // No FSR 4 (the FSR 4 model row): no switch over it, no Lite, nothing to set
 int fsr4_model_env() { return -1; }
 bool fsr4_lite_available() { return false; }
