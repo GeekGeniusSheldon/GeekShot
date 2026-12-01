@@ -144,6 +144,36 @@ int main() {
         CHECK("RX_VK_POOL_IDLE as set", idle_presents("120", 0, false) == 120 && idle_presents("16", 2, true) == 16);
         CHECK("at least 1", idle_presents("0", 2, true) == 1 && idle_presents("-5", 0, false) == 1);
     }
+    {   // (RX_VK_TARGET_POOL_HOLD: target_pool::Demand, how often one shape was asked for)
+        using mkwvk::target_pool::Demand;
+        static_assert(Demand::kWindow == 128 && Demand::kPresents == 3);
+        Demand at_start;
+        for (unsigned long long p = 0; p < 3; ++p) at_start.asked(p);
+        CHECK("present 0 counts as one of the three", at_start.stock(2) == 1);
+        Demand d;
+        for (int i = 0; i < 5; i++) d.asked(10);
+        d.asked(20);
+        CHECK("many in one present count as one present", d.stock(20) == 0);
+        d.asked(30);
+        CHECK("three presents: the stock is the most one present asked for", d.stock(30) == 5);
+        d.asked(40);
+        CHECK("the peak counts to the window's end", d.stock(138) == 5);
+        CHECK("then the next largest in the window", d.stock(139) == 1);
+        CHECK("its three last presents out of the window: none", d.stock(149) == 0);
+        CHECK("not asked for in the window: stale", !d.stale(168) && d.stale(169));
+        Demand rise;
+        rise.asked(1), rise.asked(2), rise.asked(2), rise.asked(3), rise.asked(3), rise.asked(3);
+        CHECK("a later, larger present replaces an earlier peak", rise.stock(3) == 3 && rise.peaks.size() == 1);
+        // (RX_VK_TARGET_POOL_HOLD=<presents>: the window)
+        using mkwvk::target_pool::hold_window;
+        CHECK("unset, empty or 1: 128 presents", hold_window(nullptr) == 128 && hold_window("") == 128 && hold_window("1") == 128);
+        CHECK("0 or less: off", hold_window("0") == 0 && hold_window("-4") == 0);
+        CHECK("a number: that window, at least 3", hold_window("500") == 500 && hold_window("2") == 3);
+        Demand wide;
+        wide.asked(10, 500), wide.asked(20, 500), wide.asked(20, 500), wide.asked(30, 500);
+        CHECK("a wider window keeps the stock longer", wide.stock(500, 500) == 2 && wide.stock(500) == 0);
+        CHECK("and stays known longer", !wide.stale(530, 500) && wide.stale(531, 500));
+    }
     if (!fails) std::puts("PASS: a pooled render target's memory takes a new image of the same memory type, aligned, up to 1.5 times "
                           "its size, never dedicated memory, once it has waited a present");
     return fails ? 1 : 0;
@@ -218,9 +248,15 @@ uint64_t pool_bytes, pool_n, st_pool_reused, st_pool_resized, st_pool_stolen, st
 uint64_t st_miss[(int)target_pool::Miss::count], st_small_gap_pct;
 std::atomic<uint64_t> dead_pooled_n{0};
 uint64_t target_block_bytes() { return 16ull << 20; }
+bool hold_on = false;   // (RX_VK_TARGET_POOL_HOLD, set by the cases)
+uint64_t hold_window_now = 128;   // (RX_VK_TARGET_POOL_HOLD's window, set by the cases)
+uint64_t pool_hold_window() { return hold_on ? hold_window_now : 0; }
+bool pool_hold_on() { return hold_on; }
+std::unordered_map<uint64_t, target_pool::Demand> pool_demand;
 @UNINDEX@
 @DESTROY@
 @PUT@
+@HELD@
 @TRIM@
 @TAKE@
 @TAKE_MEMORY@
@@ -385,6 +421,75 @@ int run() {
         CHECK("then a fitting need takes it", take_memory(image, allocation) && allocation == &allocs[6]);
         CHECK("out of its key's bucket and the index", !target_pool.count(71) && by_class.empty() && pool_n == 0);
     }
+    // (RX_VK_TARGET_POOL_HOLD: a shape asked for in 3 of the last 128 presents keeps as many images as one present asked for)
+    {
+        by_class.clear(), pool_demand.clear(), taken_by_size.clear();
+        need.size = 4 * MB, need.alignment = 4096;
+        // (key 95 asked for at presents 6000, 6001 (twice) and 6002: its stock is 2)
+        auto ask = [&](uint64_t key, uint64_t at, int times) {
+            frame_no = at;
+            for (int i = 0; i < times; i++) pool_take(key, image, allocation, v2);   // (the pool has none: each a miss)
+        };
+        auto two_of_95 = [&](uint64_t at) {   // (its two images back in the pool)
+            frame_no = at;
+            dead_one(6, 95, 4 * MB), dead_one(7, 95, 4 * MB);
+        };
+        // (off: nothing asked is recorded, and the trim and the take by size as before)
+        ask(95, 6000, 1), ask(95, 6001, 2), ask(95, 6002, 1);
+        CHECK("off: no demand recorded", pool_demand.empty());
+        two_of_95(6002);
+        frame_no = 6004;
+        CHECK("off: a take by size takes one", take_memory(image, allocation) && pool_n == 1);
+        frame_no = 6002 + target_pool::kIdlePresentsReuse + 1;
+        pool_trim();
+        CHECK("off: the other idles out", pool_n == 0);
+
+        hold_on = true;
+        ask(95, 7000, 1), ask(95, 7001, 2);
+        CHECK("asked for in two presents: no stock yet", pool_demand.count(95) && pool_demand[95].stock(7001) == 0);
+        ask(95, 7002, 1);
+        CHECK("in three: its stock is the most one present asked for", pool_demand[95].stock(7002) == 2);
+        two_of_95(7002);
+        frame_no = 7004;
+        const uint64_t held = st_miss[(int)target_pool::Miss::held];
+        CHECK("a held image is not taken by size", !take_memory(image, allocation) && pool_n == 2 &&
+              st_miss[(int)target_pool::Miss::held] == held + 1);
+        frame_no = 7002 + target_pool::kIdlePresentsReuse + 1;
+        pool_trim();
+        CHECK("a held image does not idle out", pool_n == 2);
+        // (a third image beyond the stock: the oldest idles out, the stock stays)
+        frame_no = 7010;
+        dead_one(5, 95, 4 * MB);
+        frame_no = 7010 + target_pool::kIdlePresentsReuse + 1;
+        pool_trim();
+        CHECK("over the stock: one let go, the stock kept", pool_n == 2);
+        frame_no = 7000 + target_pool::Demand::kWindow;   // (7000, the oldest of its last three presents, still in the window)
+        pool_trim();
+        CHECK("held to the window's end", pool_n == 2);
+        // (one present later 7000 is out: no stock, and its images go as before)
+        frame_no++;
+        CHECK("out of the window: no stock", pool_demand[95].stock(frame_no) == 0);
+        CHECK("then a take by size gets one", take_memory(image, allocation) && pool_n == 1);
+        pool_trim();
+        CHECK("and the other idles out", pool_n == 0);
+        // (over the pool's bound, and VRAM critical: held images go as any)
+        ask(95, 7200, 1), ask(95, 7201, 2), ask(95, 7202, 1);
+        two_of_95(7202);
+        frame_no = 7203;
+        cap_bytes = 4 * MB;
+        pool_trim();
+        CHECK("over the bound: held images go too", pool_n == 1 && pool_bytes == 4 * MB);
+        cap_bytes = 1ull << 30, pool_pressure = 2;
+        pool_trim();
+        CHECK("VRAM critical: held images go too", pool_n == 0);
+        pool_pressure = 0;
+        // (a shape not asked for in the window is forgotten at the next multiple of the window)
+        frame_no = 7202 + target_pool::Demand::kWindow + 1;
+        frame_no += target_pool::Demand::kWindow - frame_no % target_pool::Demand::kWindow;
+        pool_trim();
+        CHECK("a stale shape is forgotten", !pool_demand.count(95));
+        hold_on = false;
+    }
     if (!fails) std::puts("PASS: pool_take_memory takes the smallest fit that waited a present, from the pool alone, and counts "
                           "the misses it causes");
     return fails ? 1 : 0;
@@ -415,7 +520,9 @@ def compile_and_run(test, source, extra=()):
         built = subprocess.run([cxx, "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", str(ROOT / "gpu" / "vk"), *extra,
                                 str(src), "-o", str(exe)], capture_output=True, text=True)
         test.assertEqual(built.returncode, 0, built.stderr)
-        result = subprocess.run([str(exe)], capture_output=True, text=True)
+        # (the cut code reads its switches with getenv and the checks expect their defaults: none of the shell's goes in)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_")}
+        result = subprocess.run([str(exe)], capture_output=True, text=True, env=env)
         print(result.stdout, end="")
         test.assertEqual(result.returncode, 0, result.stdout)
 
@@ -437,6 +544,7 @@ class TakeTests(unittest.TestCase):
                   .replace("@UNINDEX@", block(tex, "void pool_unindex(std::list<Pooled>::iterator it)"))
                   .replace("@DESTROY@", block(tex, "void pool_destroy(Pooled& p)"))
                   .replace("@PUT@", block(tex, "void pool_put(Dead& d)"))
+                  .replace("@HELD@", block(tex, "bool pool_held(uint64_t key)"))
                   .replace("@TRIM@", block(tex, "size_t pool_trim()"))
                   .replace("@TAKE@", block(tex, "bool pool_take(uint64_t key, VkImage& image"))
                   .replace("@TAKE_MEMORY@", block(tex, "bool pool_take_memory(ImageNeed& need"))
@@ -514,7 +622,8 @@ class ReuseMemoryTests(unittest.TestCase):
         for part in ("vk: render targets not reused by size: %llu with the pool empty (%llu of them with targets still in the ",
                      "dead queue), %llu with none in it a present yet, %llu with none of a kind they can use, %llu with all smaller ",
                      "(the largest %llu%% short on average), %llu with all bigger (over 1.5 times), %llu with some of each, %llu over ",
-                     "a block, %llu refused by the driver, %llu not bound; the pool let go of %llu over its bound and %llu idle"):
+                     "a block, %llu refused by the driver, %llu not bound, %llu with every one that fit held for its own shape ",
+                     "(RX_VK_TARGET_POOL_HOLD); the pool let go of %llu over its bound and %llu idle"):
             self.assertIn(part, self.tex)
         self.assertIn("SW(RX_VK_TARGET_REUSE_MEMORY, hw, int,", switches(self))
         for part in ("`RX_VK_TARGET_REUSE_MEMORY=1`, the default",

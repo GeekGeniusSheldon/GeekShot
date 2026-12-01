@@ -438,8 +438,30 @@ void pool_unindex(std::list<Pooled>::iterator it) {
     if (auto at = std::find(c->second.begin(), c->second.end(), it); at != c->second.end()) c->second.erase(at);
     if (c->second.empty()) by_class.erase(c);
 }
+// (longshot) RX_VK_TARGET_POOL_HOLD=<presents>: a shape the game asks for again and again in that window keeps its images in
+// the pool (target_pool.h Demand); unset or 1: 128 presents; 0: as before
+uint64_t pool_hold_window() {
+    static const uint64_t v = [] {
+        const uint64_t w = target_pool::hold_window(getenv("RX_VK_TARGET_POOL_HOLD"));
+        if (w) logf("vk: render target pool: a shape asked for in %llu of the last %llu presents keeps its images (RX_VK_TARGET_POOL_HOLD)",
+                    (unsigned long long)target_pool::Demand::kPresents, (unsigned long long)w);
+        return w;
+    }();
+    return v;
+}
+bool pool_hold_on() { return pool_hold_window() != 0; }
+// (under pool_mu) how often each shape was asked for (RX_VK_TARGET_POOL_HOLD)
+std::unordered_map<uint64_t, target_pool::Demand> pool_demand;
+/// (under pool_mu) Whether the pooled images of `key` are all within its stock: kept for it (RX_VK_TARGET_POOL_HOLD)
+bool pool_held(uint64_t key) {
+    if (!pool_hold_on()) return false;
+    const auto d = pool_demand.find(key);
+    const auto bucket = target_pool.find(key);
+    return d != pool_demand.end() && bucket != target_pool.end() && bucket->second.size() <= d->second.stock(frame_no, pool_hold_window());
+}
 bool pool_take(uint64_t key, VkImage& image, VmaAllocation& allocation, std::unordered_map<uint64_t, VkImageView>& views) {
     std::lock_guard lk(pool_mu);
+    if (pool_hold_on()) pool_demand[key].asked(frame_no, pool_hold_window());
     auto it = target_pool.find(key);
     if (it == target_pool.end() || it->second.empty()) {
         if (auto t = taken_by_size.find(key); t != taken_by_size.end()) st_pool_stolen++, taken_by_size.erase(t);
@@ -524,7 +546,8 @@ bool pool_take_memory(ImageNeed& need, VkImage& image, VmaAllocation& allocation
             if (c == by_class.end()) continue;
             const auto it = c->second.front();
             if (target_pool::takeable_by_size(frame_no, it->since, target_pool::kSizeTakeIdle) &&
-                target_pool::fits(it->alloc_bytes, it->alloc_offset, it->memory_type, it->dedicated, mr.size, mr.alignment, types))
+                target_pool::fits(it->alloc_bytes, it->alloc_offset, it->memory_type, it->dedicated, mr.size, mr.alignment, types) &&
+                !pool_held(it->key))
                 best = it;
         }
     const bool from_class = best != pool_by_age.end();
@@ -534,6 +557,10 @@ bool pool_take_memory(ImageNeed& need, VkImage& image, VmaAllocation& allocation
         const target_pool::Fit f = takeable ? target_pool::verdict(it->alloc_bytes, it->alloc_offset, it->memory_type, it->dedicated,
                                                                    mr.size, mr.alignment, types)
                                             : target_pool::Fit::fits;
+        if (takeable && f == target_pool::Fit::fits && pool_held(it->key)) {   // (kept for its own shape: RX_VK_TARGET_POOL_HOLD)
+            seen.held++;
+            continue;
+        }
         target_pool::add(seen, takeable, f, it->alloc_bytes);
         if (takeable && f == target_pool::Fit::fits && (best == pool_by_age.end() || it->alloc_bytes < best->alloc_bytes)) best = it;
     }
@@ -577,21 +604,30 @@ size_t pool_trim() {
     const uint64_t cap = (pool_pressure >= 2) ? 0 : (pool_pressure == 1) ? (full_cap / 2) : full_cap;
     const size_t most = (pool_pressure > 0) ? 64 : 16;
     size_t n = 0;
-    while (!pool_by_age.empty() && n < most) {
-        Pooled& oldest = pool_by_age.front();
+    // (over the bound: the oldest, held or not; then the idle ones from the oldest, but the images held for their shape stay:
+    // RX_VK_TARGET_POOL_HOLD. Off: the walk never skips, so it always takes the oldest, as before)
+    auto at = pool_by_age.begin();
+    while (at != pool_by_age.end() && n < most) {
+        Pooled& oldest = *at;
         if (pool_bytes <= cap && !target_pool::idle_out(frame_no, oldest.since, idle)) break;
+        if (pool_bytes <= cap && pool_held(oldest.key)) {
+            ++at;
+            continue;
+        }
         if (pool_bytes <= cap) st_pool_idle_out++;   // (TEST, local)
         ++(pool_bytes > cap ? st_pool_trim_cap : st_pool_trim_idle);
-        pool_unindex(pool_by_age.begin());
+        pool_unindex(at);
         auto bucket = target_pool.find(oldest.key);
-        bucket->second.pop_front();
+        if (auto it = std::find(bucket->second.begin(), bucket->second.end(), at); it != bucket->second.end()) bucket->second.erase(it);
         if (bucket->second.empty()) target_pool.erase(bucket);
         pool_destroy(oldest);
         pool_bytes -= oldest.bytes;
         --pool_n;
-        pool_by_age.pop_front();
+        at = pool_by_age.erase(at);
         ++n;
     }
+    if (pool_hold_on() && frame_no % pool_hold_window() == 0)   // (shapes not asked for in the window forgotten)
+        std::erase_if(pool_demand, [](const auto& entry) { return entry.second.stale(frame_no, pool_hold_window()); });
     for (auto t = taken_by_size.begin(); t != taken_by_size.end();)
         t = target_pool::idle_out(frame_no, t->second, idle) ? taken_by_size.erase(t) : std::next(t);
     return n;
@@ -6542,11 +6578,12 @@ void texture_frame(uint64_t completed) {
                 logf("vk: render targets not reused by size: %llu with the pool empty (%llu of them with targets still in the "
                      "dead queue), %llu with none in it a present yet, %llu with none of a kind they can use, %llu with all smaller "
                      "(the largest %llu%% short on average), %llu with all bigger (over 1.5 times), %llu with some of each, %llu over "
-                     "a block, %llu refused by the driver, %llu not bound; the pool let go of %llu over its bound and %llu idle",
+                     "a block, %llu refused by the driver, %llu not bound, %llu with every one that fit held for its own shape "
+                     "(RX_VK_TARGET_POOL_HOLD); the pool let go of %llu over its bound and %llu idle",
                      n(Miss::empty) + n(Miss::empty_dead_waiting), n(Miss::empty_dead_waiting), n(Miss::too_new), n(Miss::unusable),
                      n(Miss::too_small), n(Miss::too_small) ? (unsigned long long)(st_small_gap_pct / st_miss[(int)Miss::too_small]) : 0ull,
                      n(Miss::too_big), n(Miss::between), n(Miss::over_block), n(Miss::requirements), n(Miss::not_bound),
-                     (unsigned long long)st_pool_trim_cap, (unsigned long long)st_pool_trim_idle);
+                     n(Miss::held), (unsigned long long)st_pool_trim_cap, (unsigned long long)st_pool_trim_idle);
             }
         }
         logf("vk: VRAM: %llu MB used of %llu MB allowed (%llu MB of it free in the blocks); textures %llu MB (budget %llu "
