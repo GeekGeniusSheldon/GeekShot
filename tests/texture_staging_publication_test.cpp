@@ -60,6 +60,7 @@ void consume(VkCommandBuffer) {
     }
 }
 VkCommandBuffer upload_cmd() { return VK_NULL_HANDLE; }
+thread_local bool bc3_group_inside = false;   // (the texel route's group: upload_cmd leaves it pending while an ASTC upload records)
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
 bool overlaps(const Ranges* r, uint64_t a, uint64_t b) {
     return !r || std::any_of(r->begin(), r->end(), [=](auto x) { return a < x.second && b > x.first; });

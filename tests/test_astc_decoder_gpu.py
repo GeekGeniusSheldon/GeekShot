@@ -15,6 +15,9 @@ hand-built blocks, and demands every texel equal to texdecode's. An illegal bloc
 partition with an HDR endpoint mode magenta (as texdecode and astcenc). On a failure it prints a table of how many blocks of each
 class are equal, one step off and further off; --table prints it always.
 
+On a device the whole check runs twice: through the pipeline that reads the footprint from push constants, then (--spec) through
+one specialized a footprint (specialization constants 1 and 2), as the renderer makes them: both bit-exact.
+
 python -I -B tests/test_astc_decoder_gpu.py --headers <Vulkan headers> [--device llvmpipe] [--table]
 """
 import argparse
@@ -70,6 +73,10 @@ def main():
         result = subprocess.run(cmd, timeout=600 if args.gpu else 60, env=env)
         if result.returncode:
             raise SystemExit(result.returncode)
+        if args.gpu:   # (again through the pipelines the renderer makes a footprint: the specialized decoder decodes alike)
+            result = subprocess.run(cmd + ["--spec"], timeout=600, env=env)
+            if result.returncode:
+                raise SystemExit(result.returncode)
     return 0
 
 

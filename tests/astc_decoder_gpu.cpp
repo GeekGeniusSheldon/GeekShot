@@ -9,6 +9,9 @@
 //   2. whole levels of those blocks: layers, edge blocks clipped, GOB blocks of 1, 2 and 4 GOBs;
 //   3. the hand-built blocks of astc_hand_blocks.h (every footprint, odd sizes, void extents, illegal blocks, 1 to 4 partitions,
 //      two weight planes, a weight grid as big as the footprint, LDR colour modes 0, 4, 6, 8, 10, 12, 13).
+//   4. the texel route of the BC3 re-encode (vk_texture.cpp, RX_VK_ASTC_BC_TEXELS): the decoder built with ASTC_TO_TEXELS stores the
+//      same texels in a buffer, and bc3_from_texels.comp's BC3 blocks, decoded on the CPU, are within 0.1 dB of Eden's encoder's
+//      PSNR (bc_encoder.comp, the image route's) or better, colour and alpha, each footprint.
 // An illegal block, and an HDR void extent, decode to transparent black, the renderer's colour (upload_inner's texdecode call);
 // a partition with an HDR endpoint mode to magenta, as texdecode and astcenc do.
 #define VK_NO_PROTOTYPES
@@ -18,6 +21,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +42,9 @@
 
 #include "astc_hand_blocks.h"
 #include "host_shaders/astc_decoder_comp_spv.h"
+#include "host_shaders/astc_texels_comp_spv.h"
+#include "host_shaders/bc3_from_texels_comp_spv.h"
+#include "host_shaders/bc_encoder_comp_spv.h"
 #include "texdecode/texdecode.h"
 
 #define CHECK(x)                                                                                                      \
@@ -386,7 +393,7 @@ struct Table {
     X(vkCmdPushConstants)                                                                                             \
     X(vkCmdDispatch)                                                                                                  \
     X(vkCmdPipelineBarrier)                                                                                           \
-    X(vkCmdCopyImageToBuffer)                                                                                         \
+    X(vkCmdCopyImageToBuffer) X(vkCmdCopyBufferToImage)                                                                                         \
     X(vkCreateFence)                                                                                                  \
     X(vkDestroyFence)                                                                                                 \
     X(vkResetFences)                                                                                                  \
@@ -503,6 +510,8 @@ struct Buf {
     void* ptr = nullptr;
 };
 
+bool g_spec = false;   // (--spec: every level decoded by the pipeline specialized for its footprint)
+
 struct Gpu {
     void* loader = nullptr;
     VkInstance instance{};
@@ -512,6 +521,9 @@ struct Gpu {
     VkDescriptorSetLayout set_layout{};
     VkPipelineLayout pipe_layout{};
     VkPipeline pipeline{};
+    VkShaderModule shader_module{};
+    std::map<uint32_t, VkPipeline> spec_pipes;   // (--spec: the decoder specialized a footprint, as the renderer makes it)
+    bool spec = false;
     VkDescriptorPool pool{};
     VkDescriptorSet set{};
     VkCommandPool cmd_pool{};
@@ -651,7 +663,7 @@ struct Gpu {
         cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT, cpci.stage.module = shader, cpci.stage.pName = "main";
         cpci.layout = pipe_layout;
         CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline) == VK_SUCCESS);
-        vkDestroyShaderModule(device, shader, nullptr);
+        shader_module = shader;
         const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         dpci.maxSets = 1, dpci.poolSizeCount = 2, dpci.pPoolSizes = sizes;
@@ -754,7 +766,7 @@ struct Gpu {
         barrier.image = image, barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, l.layers};
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
                              &barrier);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_for(l.push.block_dims[0], l.push.block_dims[1]));
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_layout, 0, 1, &set, 0, nullptr);
         vkCmdPushConstants(cmd, pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(AstcPush), &l.push);
         vkCmdDispatch(cmd, (l.bx + 7u) / 8u, (l.by + 7u) / 8u, l.layers);
@@ -783,9 +795,30 @@ struct Gpu {
         return out;
     }
 
+    /// The pipeline for a footprint: --spec, the decoder with specialization constants 1 and 2 set to it (made once); else the one
+    /// that reads it from the push constants
+    VkPipeline pipeline_for(uint32_t bw, uint32_t bh) {
+        if (!spec) return pipeline;
+        VkPipeline& p = spec_pipes[bw << 8 | bh];
+        if (!p) {
+            const uint32_t dims[2] = {bw, bh};
+            const VkSpecializationMapEntry entries[2] = {{1, 0, sizeof(uint32_t)}, {2, sizeof(uint32_t), sizeof(uint32_t)}};
+            const VkSpecializationInfo si{2, entries, sizeof dims, dims};
+            VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT, cpci.stage.module = shader_module, cpci.stage.pName = "main";
+            cpci.stage.pSpecializationInfo = &si;
+            cpci.layout = pipe_layout;
+            CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpci, nullptr, &p) == VK_SUCCESS);
+        }
+        return p;
+    }
+
     void close() {
         if (!loader) return;
         if (device) {
+            for (auto& [k, p] : spec_pipes) vkDestroyPipeline(device, p, nullptr);
+            if (shader_module) vkDestroyShaderModule(device, shader_module, nullptr);
             vkDestroyFence(device, fence, nullptr);
             vkDestroyCommandPool(device, cmd_pool, nullptr);
             vkDestroyDescriptorPool(device, pool, nullptr);
@@ -887,10 +920,294 @@ int run_cpu_only(const std::vector<Vector>& vectors) {
     return 0;
 }
 
+// ---- (Longshot) the texel route of the BC3 re-encode (vk_texture.cpp, RX_VK_ASTC_BC_TEXELS): the decoder built with ASTC_TO_TEXELS
+// storing into a buffer, then bc3_from_texels.comp encoding from it. Its texels equal the image route's (texdecode's) bit for bit;
+// its BC3 blocks, decoded here on the CPU, are compared with Eden's encoder (bc_encoder.comp, the image route's) on the same texels:
+// no footprint may lose more than 0.1 dB of colour or alpha PSNR against it
+struct Bc3Pipes {
+    VkDescriptorSetLayout set[3]{};
+    VkPipelineLayout layout[3]{};
+    VkPipeline pipe[3]{};   // [0] the texel decoder, [1] bc3_from_texels, [2] Eden's encoder
+    VkDescriptorPool pool{};
+    VkDescriptorSet ds[3]{};
+};
+
+/// BC3 blocks (16 bytes each, row after row of whole blocks, layer after layer) decoded to w x h x layers RGBA8, as a BC3 decoder
+/// does: the colour block's four colours always (BC3), the alpha block's eight or six values with integer division
+std::vector<uint8_t> bc3_decode(const uint8_t* blocks, uint32_t w, uint32_t h, uint32_t layers) {
+    const uint32_t cols = (w + 3) / 4, rows = (h + 3) / 4;
+    std::vector<uint8_t> out((size_t)w * h * layers * 4);
+    const auto e5 = [](uint32_t q) { return (q << 3) | (q >> 2); };
+    const auto e6 = [](uint32_t q) { return (q << 2) | (q >> 4); };
+    for (uint32_t z = 0; z < layers; z++)
+        for (uint32_t by = 0; by < rows; by++)
+            for (uint32_t bx = 0; bx < cols; bx++) {
+                const uint8_t* b = blocks + (((size_t)z * rows + by) * cols + bx) * 16;
+                uint32_t a[8];
+                a[0] = b[0], a[1] = b[1];
+                if (a[0] > a[1]) {
+                    for (int k = 2; k < 8; k++) a[k] = ((8 - k) * a[0] + (k - 1) * a[1]) / 7;
+                } else {
+                    for (int k = 2; k < 6; k++) a[k] = ((6 - k) * a[0] + (k - 1) * a[1]) / 5;
+                    a[6] = 0, a[7] = 255;
+                }
+                uint64_t abits = 0;
+                for (int k = 0; k < 6; k++) abits |= (uint64_t)b[2 + k] << (8 * k);
+                const uint32_t c0 = b[8] | b[9] << 8, c1 = b[10] | b[11] << 8;
+                const uint32_t idx = b[12] | b[13] << 8 | b[14] << 16 | (uint32_t)b[15] << 24;
+                uint32_t pal[4][3];
+                const uint32_t p0[3] = {e5(c0 >> 11), e6((c0 >> 5) & 63), e5(c0 & 31)}, p1[3] = {e5(c1 >> 11), e6((c1 >> 5) & 63), e5(c1 & 31)};
+                for (int c = 0; c < 3; c++)
+                    pal[0][c] = p0[c], pal[1][c] = p1[c], pal[2][c] = (2 * p0[c] + p1[c]) / 3, pal[3][c] = (p0[c] + 2 * p1[c]) / 3;
+                for (uint32_t t = 0; t < 16; t++) {
+                    const uint32_t x = bx * 4 + t % 4, y = by * 4 + t / 4;
+                    if (x >= w || y >= h) continue;
+                    uint8_t* o = &out[(((size_t)z * h + y) * w + x) * 4];
+                    const uint32_t ci = idx >> (2 * t) & 3;
+                    o[0] = (uint8_t)pal[ci][0], o[1] = (uint8_t)pal[ci][1], o[2] = (uint8_t)pal[ci][2];
+                    o[3] = (uint8_t)a[abits >> (3 * t) & 7];
+                }
+            }
+    return out;
+}
+
+struct Err {
+    double rgb = 0, a = 0;
+    uint64_t n = 0;
+    void add(const std::vector<uint8_t>& got, const std::vector<uint8_t>& want) {
+        for (size_t i = 0; i < got.size(); i += 4) {
+            for (int c = 0; c < 3; c++) rgb += std::pow((double)got[i + c] - want[i + c], 2);
+            a += std::pow((double)got[i + 3] - want[i + 3], 2);
+            n++;
+        }
+    }
+    static double psnr(double sse, double count) { return sse <= 0 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 * count / sse); }
+    double psnr_rgb() const { return psnr(rgb, 3.0 * n); }
+    double psnr_a() const { return psnr(a, (double)n); }
+};
+
+bool make_bc3_pipes(Gpu& gpu, Bc3Pipes& p) {
+    struct Spec { const uint32_t* code; size_t bytes; VkDescriptorType b0; uint32_t push; };
+    const Spec specs[3] = {{ASTC_TEXELS_COMP_SPV, sizeof ASTC_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sizeof(AstcPush) + 12},
+                           {BC3_FROM_TEXELS_COMP_SPV, sizeof BC3_FROM_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16},
+                           {BC_ENCODER_COMP_SPV, sizeof BC_ENCODER_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 24}};
+    const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}};
+    VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dpci.maxSets = 3, dpci.poolSizeCount = 2, dpci.pPoolSizes = sizes;
+    CHECK(vkCreateDescriptorPool(gpu.device, &dpci, nullptr, &p.pool) == VK_SUCCESS);
+    for (int i = 0; i < 3; i++) {
+        const VkDescriptorSetLayoutBinding b[2] = {{0, specs[i].b0, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                                                   {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        li.bindingCount = 2, li.pBindings = b;
+        CHECK(vkCreateDescriptorSetLayout(gpu.device, &li, nullptr, &p.set[i]) == VK_SUCCESS);
+        const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, specs[i].push};
+        VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pli.setLayoutCount = 1, pli.pSetLayouts = &p.set[i], pli.pushConstantRangeCount = 1, pli.pPushConstantRanges = &pr;
+        CHECK(vkCreatePipelineLayout(gpu.device, &pli, nullptr, &p.layout[i]) == VK_SUCCESS);
+        VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        smci.codeSize = specs[i].bytes, smci.pCode = specs[i].code;
+        VkShaderModule m{};
+        CHECK(vkCreateShaderModule(gpu.device, &smci, nullptr, &m) == VK_SUCCESS);
+        VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT, cpci.stage.module = m, cpci.stage.pName = "main";
+        cpci.layout = p.layout[i];
+        CHECK(vkCreateComputePipelines(gpu.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &p.pipe[i]) == VK_SUCCESS);
+        vkDestroyShaderModule(gpu.device, m, nullptr);
+        VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        dsai.descriptorPool = p.pool, dsai.descriptorSetCount = 1, dsai.pSetLayouts = &p.set[i];
+        CHECK(vkAllocateDescriptorSets(gpu.device, &dsai, &p.ds[i]) == VK_SUCCESS);
+    }
+    return true;
+}
+
+void free_bc3_pipes(Gpu& gpu, Bc3Pipes& p) {
+    for (int i = 0; i < 3; i++) {
+        vkDestroyPipeline(gpu.device, p.pipe[i], nullptr);
+        vkDestroyPipelineLayout(gpu.device, p.layout[i], nullptr);
+        vkDestroyDescriptorSetLayout(gpu.device, p.set[i], nullptr);
+    }
+    vkDestroyDescriptorPool(gpu.device, p.pool, nullptr);
+}
+
+void bind_buffers(Gpu& gpu, VkDescriptorSet ds, VkBuffer b0, VkBuffer b1) {
+    VkDescriptorBufferInfo bi[2] = {{b0, 0, VK_WHOLE_SIZE}, {b1, 0, VK_WHOLE_SIZE}};
+    VkWriteDescriptorSet w[2]{};
+    for (int i = 0; i < 2; i++) {
+        w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, w[i].dstSet = ds, w[i].dstBinding = (uint32_t)i;
+        w[i].descriptorCount = 1, w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[i].pBufferInfo = &bi[i];
+    }
+    vkUpdateDescriptorSets(gpu.device, 2, w, 0, nullptr);
+}
+
+template<class Record>
+void submit(Gpu& gpu, Record record) {
+    CHECK(vkResetCommandBuffer(gpu.cmd, 0) == VK_SUCCESS);
+    VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    cbbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    CHECK(vkBeginCommandBuffer(gpu.cmd, &cbbi) == VK_SUCCESS);
+    record(gpu.cmd);
+    CHECK(vkEndCommandBuffer(gpu.cmd) == VK_SUCCESS);
+    CHECK(vkResetFences(gpu.device, 1, &gpu.fence) == VK_SUCCESS);
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.commandBufferCount = 1, si.pCommandBuffers = &gpu.cmd;
+    CHECK(vkQueueSubmit(gpu.queue, 1, &si, gpu.fence) == VK_SUCCESS);
+    CHECK(vkWaitForFences(gpu.device, 1, &gpu.fence, VK_TRUE, 60000000000ull) == VK_SUCCESS);
+}
+
+void compute_barrier(VkCommandBuffer cmd, VkPipelineStageFlags src, VkPipelineStageFlags dst) {
+    VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    b.srcAccessMask = src == VK_PIPELINE_STAGE_TRANSFER_BIT ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_SHADER_WRITE_BIT;
+    b.dstAccessMask = dst == VK_PIPELINE_STAGE_HOST_BIT ? VK_ACCESS_HOST_READ_BIT : VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, src, dst, 0, 1, &b, 0, nullptr, 0, nullptr);
+}
+
+/// The texel route on one level: the texels (decoded on the GPU into a buffer) and the BC3 blocks it makes of them
+std::pair<std::vector<uint8_t>, std::vector<uint8_t>> texel_route(Gpu& gpu, Bc3Pipes& p, const Level& l) {
+    const uint32_t cols = (l.w + 3) / 4, rows = (l.h + 3) / 4;
+    const size_t texel_bytes = (size_t)l.w * l.h * l.layers * 4, block_bytes = (size_t)cols * rows * l.layers * 16;
+    Buf in = gpu.make_buf(l.swz.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    std::memcpy(in.ptr, l.swz.data(), l.swz.size());
+    Buf tex = gpu.make_buf(texel_bytes + 64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    Buf out = gpu.make_buf(block_bytes + 64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    std::memset(tex.ptr, 0x5A, texel_bytes + 64), std::memset(out.ptr, 0x5A, block_bytes + 64);
+    bind_buffers(gpu, p.ds[0], in.buffer, tex.buffer);
+    bind_buffers(gpu, p.ds[1], tex.buffer, out.buffer);
+    // (the texels from word 4, the blocks from block 2: the offsets the renderer's shared buffers use)
+    struct { AstcPush a; uint32_t w, h, at; } dp{l.push, l.w, l.h, 4};
+    const uint32_t ep[4] = {4, l.w, l.h, 2};
+    submit(gpu, [&](VkCommandBuffer cmd) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe[0]);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout[0], 0, 1, &p.ds[0], 0, nullptr);
+        vkCmdPushConstants(cmd, p.layout[0], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof dp, &dp);
+        vkCmdDispatch(cmd, (l.bx + 7u) / 8u, (l.by + 7u) / 8u, l.layers);
+        compute_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe[1]);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout[1], 0, 1, &p.ds[1], 0, nullptr);
+        vkCmdPushConstants(cmd, p.layout[1], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof ep, ep);
+        vkCmdDispatch(cmd, (cols + 7) / 8, (rows + 7) / 8, l.layers);
+        compute_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT);
+    });
+    std::vector<uint8_t> texels(texel_bytes), blocks(block_bytes);
+    std::memcpy(texels.data(), (uint8_t*)tex.ptr + 16, texel_bytes);
+    std::memcpy(blocks.data(), (uint8_t*)out.ptr + 32, block_bytes);
+    CHECK(((uint8_t*)tex.ptr)[0] == 0x5A && ((uint8_t*)out.ptr)[0] == 0x5A);   // (nothing before the offsets written)
+    gpu.free_buf(in), gpu.free_buf(tex), gpu.free_buf(out);
+    return {texels, blocks};
+}
+
+/// Eden's encoder (the image route's) on the same texels, in an RGBA8 image: its BC3 blocks
+std::vector<uint8_t> eden_route(Gpu& gpu, Bc3Pipes& p, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, uint32_t layers) {
+    const uint32_t cols = (w + 3) / 4, rows = (h + 3) / 4;
+    const size_t block_bytes = (size_t)cols * rows * layers * 16;
+    Buf src = gpu.make_buf(rgba.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    std::memcpy(src.ptr, rgba.data(), rgba.size());
+    Buf out = gpu.make_buf(block_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    VkImageCreateInfo imci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    imci.imageType = VK_IMAGE_TYPE_2D, imci.format = VK_FORMAT_R8G8B8A8_UNORM, imci.extent = {w, h, 1u}, imci.mipLevels = 1;
+    imci.arrayLayers = layers, imci.samples = VK_SAMPLE_COUNT_1_BIT, imci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, imci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage image{};
+    CHECK(vkCreateImage(gpu.device, &imci, nullptr, &image) == VK_SUCCESS);
+    VkMemoryRequirements req{};
+    vkGetImageMemoryRequirements(gpu.device, image, &req);
+    uint32_t type = find_memory_type(gpu.mem, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (type == UINT32_MAX) type = find_memory_type(gpu.mem, req.memoryTypeBits, 0);
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.allocationSize = req.size, mai.memoryTypeIndex = type;
+    VkDeviceMemory image_mem{};
+    CHECK(vkAllocateMemory(gpu.device, &mai, nullptr, &image_mem) == VK_SUCCESS);
+    CHECK(vkBindImageMemory(gpu.device, image, image_mem, 0) == VK_SUCCESS);
+    VkImageViewCreateInfo ivci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    ivci.image = image, ivci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY, ivci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ivci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, layers};
+    VkImageView view{};
+    CHECK(vkCreateImageView(gpu.device, &ivci, nullptr, &view) == VK_SUCCESS);
+    VkDescriptorImageInfo ii{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorBufferInfo bi{out.buffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet wr[2]{};
+    wr[0].sType = wr[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, wr[0].dstSet = wr[1].dstSet = p.ds[2];
+    wr[0].dstBinding = 0, wr[0].descriptorCount = 1, wr[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, wr[0].pImageInfo = &ii;
+    wr[1].dstBinding = 1, wr[1].descriptorCount = 1, wr[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, wr[1].pBufferInfo = &bi;
+    vkUpdateDescriptorSets(gpu.device, 2, wr, 0, nullptr);
+    const uint32_t pc[6] = {cols, rows, w, h, 1, 0};
+    submit(gpu, [&](VkCommandBuffer cmd) {
+        VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, ib.image = image;
+        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, layers};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+        VkBufferImageCopy c{};
+        c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers}, c.imageExtent = {w, h, 1};
+        vkCmdCopyBufferToImage(cmd, src.buffer, image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        compute_barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe[2]);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout[2], 0, 1, &p.ds[2], 0, nullptr);
+        vkCmdPushConstants(cmd, p.layout[2], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+        vkCmdDispatch(cmd, (cols + 7) / 8, (rows + 7) / 8, layers);
+        compute_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT);
+    });
+    std::vector<uint8_t> blocks(block_bytes);
+    std::memcpy(blocks.data(), out.ptr, block_bytes);
+    vkDestroyImageView(gpu.device, view, nullptr);
+    vkDestroyImage(gpu.device, image, nullptr);
+    vkFreeMemory(gpu.device, image_mem, nullptr);
+    gpu.free_buf(src), gpu.free_buf(out);
+    return blocks;
+}
+
+/// Section 4: every footprint's vector level, linear and sRGB, and a clipped level of them (edges not on a block); false: failed
+bool check_texel_route(Gpu& gpu, const std::vector<Vector>& vectors) {
+    Bc3Pipes p;
+    make_bc3_pipes(gpu, p);
+    bool failed = false;
+    uint64_t texels = 0;
+    std::printf("BC3 PSNR by footprint (texel route / Eden's encoder), colour and alpha, dB:\n");
+    for (const auto& fp : kFootprints) {
+        const uint32_t bw = fp[0], bh = fp[1];
+        Err mine, eden;
+        for (int mode = 0; mode < 2; mode++) {
+            std::vector<uint32_t> index;
+            const Level whole = vector_level(vectors, bw, bh, mode == 1, index);
+            const Level clipped = make_level(bw, bh, whole.w - 3, whole.h - 2, 2, 1, true, mode == 1,
+                                             [&] {
+                                                 std::vector<uint8_t> b((size_t)whole.bx * whole.by * 2 * 16);
+                                                 for (size_t k = 0; k < b.size() / 16; k++)
+                                                     std::memcpy(&b[k * 16], vectors[index[(k * 7) % index.size()]].block, 16);
+                                                 return b;
+                                             }());
+            for (const Level* l : {&whole, &clipped}) {
+                const std::vector<uint8_t> want = reference(*l);
+                auto [got, blocks] = texel_route(gpu, p, *l);
+                if (got != want) {
+                    std::printf("FAIL: the texel route's texels differ from texdecode's, %ux%u %s, %ux%u x%u\n", bw, bh, mode ? "sRGB" : "linear",
+                                l->w, l->h, l->layers);
+                    failed = true;
+                }
+                texels += want.size() / 4;
+                mine.add(bc3_decode(blocks.data(), l->w, l->h, l->layers), want);
+                const std::vector<uint8_t> theirs = eden_route(gpu, p, want, l->w, l->h, l->layers);
+                eden.add(bc3_decode(theirs.data(), l->w, l->h, l->layers), want);
+            }
+        }
+        const bool worse = mine.psnr_rgb() < eden.psnr_rgb() - 0.1 || mine.psnr_a() < eden.psnr_a() - 0.1;
+        std::printf("  %2ux%-2u colour %6.2f / %6.2f   alpha %6.2f / %6.2f%s\n", bw, bh, mine.psnr_rgb(), eden.psnr_rgb(), mine.psnr_a(),
+                    eden.psnr_a(), worse ? "   WORSE" : "");
+        failed |= worse;
+    }
+    free_bc3_pipes(gpu, p);
+    if (!failed)
+        std::printf("PASS: %llu texels through the texel route: bit-exact texels, BC3 within 0.1 dB of Eden's encoder or better, 14 footprints\n",
+                    (unsigned long long)texels);
+    return !failed;
+}
+
 int run_gpu(const std::vector<Vector>& vectors, const char* device, bool print_table) {
     check_vectors_cpu(vectors);
     check_hand_blocks_cpu();
     Gpu gpu;
+    gpu.spec = g_spec;
     const int opened = gpu.open(device);
     if (opened) {
         gpu.close();
@@ -999,13 +1316,17 @@ int run_gpu(const std::vector<Vector>& vectors, const char* device, bool print_t
         }
     }
 
+    // 4. the texel route of the BC3 re-encode (once: it makes its own pipelines, specialized or not)
+    if (!g_spec && !check_texel_route(gpu, vectors)) failed = true;
+
     gpu.close();
     if (validation_errors.load() != 0) {
         std::fprintf(stderr, "FAIL: %d Vulkan validation error(s)\n", validation_errors.load());
         return 1;
     }
     if (failed) return 1;
-    std::printf("PASS: the GPU ASTC decoder equals astcenc and texdecode on the GPU\n");
+    std::printf("PASS: the GPU ASTC decoder equals astcenc and texdecode on the GPU%s\n",
+                g_spec ? ", specialized a footprint (specialization constants 1 and 2)" : "");
     return 0;
 }
 
@@ -1020,14 +1341,15 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--device") && i + 1 < argc) gpu = true, device = argv[++i];
         else if (!std::strcmp(argv[i], "--cpu-only")) gpu = false;
         else if (!std::strcmp(argv[i], "--table")) table = true;
+        else if (!std::strcmp(argv[i], "--spec")) g_spec = true;
         else if (!vectors_arg) vectors_arg = i;
         else {
-            std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING]] [--table]\n", argv[0]);
+            std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING] [--spec]] [--table]\n", argv[0]);
             return 2;
         }
     }
     if (!vectors_arg) {
-        std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING]] [--table]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING] [--spec]] [--table]\n", argv[0]);
         return 2;
     }
 #ifdef _WIN32

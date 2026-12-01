@@ -62,6 +62,8 @@
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "host_shaders/astc_decoder_comp_spv.h"
 #include "host_shaders/bc_encoder_comp_spv.h"
+#include "host_shaders/astc_texels_comp_spv.h"
+#include "host_shaders/bc3_from_texels_comp_spv.h"
 #include "host_shaders/bc7_encoder_comp_spv.h"
 #include "bc_levels.h"
 #include "astc_bc_policy.h"
@@ -646,7 +648,11 @@ thread_local uint64_t up_astc_texels = 0;
 uint32_t epoch = 0;
 int64_t st_uploads, st_astc, st_bytes;
 
+void bc3_group_flush();   // (the texel route's pending BC3 encodes and copies: below)
+thread_local bool bc3_group_inside = false;   // (upload_astc_gpu is recording: its own upload_cmd() leaves the group pending)
+/// The recording's upload command buffer. Any upload but a texel-route BC3 one records after the group's pending encodes and copies
 VkCommandBuffer upload_cmd() {
+    if (!bc3_group_inside) bc3_group_flush();
     if (!up_used) {
         up_used = true;
         full_barrier(up_cmd);   // (after the work submitted before: it may still read what is replaced)
@@ -782,6 +788,17 @@ bool astc_nvn_srgb(int nvn) {
 VkDescriptorSetLayout astc_set = VK_NULL_HANDLE;
 VkPipelineLayout astc_layout = VK_NULL_HANDLE;
 VkPipeline astc_pipe = VK_NULL_HANDLE;
+/// (longshot, RX_VK_ASTC_SPEC: on unless =0) The decoder a footprint, the footprint its specialization constants 1 and 2: the
+/// driver folds the weight grid's steps and unrolls the texel loops. Made with
+/// astc_pipe before the game; a footprint whose pipeline is refused takes astc_pipe, which reads the footprint from push constants
+constexpr uint8_t kAstcFootprints[14][2] = {{4, 4}, {5, 4}, {5, 5}, {6, 5}, {6, 6}, {8, 5}, {8, 6},
+                                            {8, 8}, {10, 5}, {10, 6}, {10, 8}, {10, 10}, {12, 10}, {12, 12}};
+VkPipeline astc_spec_pipe[14] = {};
+VkPipeline astc_pipe_for(uint32_t bw, uint32_t bh) {
+    for (int i = 0; i < 14; i++)
+        if (kAstcFootprints[i][0] == bw && kAstcFootprints[i][1] == bh && astc_spec_pipe[i]) return astc_spec_pipe[i];
+    return astc_pipe;
+}
 /// (longshot) ASTC decoded on the CPU, not by the GPU decoder: RX_VK_ASTC_CPU by the switches' rule (off by default, as
 /// upload_astc_gpu splits large GPU ASTC uploads across bounded submissions via RX_VK_ASTC_CHUNK_MPX so Kokiri Forest's
 /// two 1365 x 1365 x 90 ASTC arrays no longer hold the GPU past Windows' 2 s WDDM timeout). When RX_VK_ASTC_CPU=1 forces CPU
@@ -831,13 +848,27 @@ bool astc_ready() {
     ci.stage.pName = "main";
     ci.layout = astc_layout;
     const VkResult r = texture_compute_pipeline(ci, astc_pipe);
-    vkDestroyShaderModule(dev.device, m, nullptr);
     if (r != VK_SUCCESS) {   // (said: on an Arc A580 its refusal was in no line, only in a frame's uploads of 30 s on the CPU)
+        vkDestroyShaderModule(dev.device, m, nullptr);
         logf("vk: the GPU ASTC decoder's pipeline was not made (%d): ASTC is decoded on the CPU", (int)r);
         return false;
     }
+    uint32_t specialized = 0;
+    const char* spec_env = getenv("RX_VK_ASTC_SPEC");
+    if (!(spec_env && env_value_off(spec_env))) {
+        const VkSpecializationMapEntry entries[2] = {{1, 0, sizeof(uint32_t)}, {2, sizeof(uint32_t), sizeof(uint32_t)}};
+        for (int i = 0; i < 14; i++) {
+            const uint32_t dims[2] = {kAstcFootprints[i][0], kAstcFootprints[i][1]};
+            const VkSpecializationInfo spec{2, entries, sizeof dims, dims};
+            ci.stage.pSpecializationInfo = &spec;
+            if (texture_compute_pipeline(ci, astc_spec_pipe[i]) == VK_SUCCESS) specialized++;
+            else astc_spec_pipe[i] = VK_NULL_HANDLE;
+        }
+    }
+    vkDestroyShaderModule(dev.device, m, nullptr);
     state = 1;
-    logf("vk: ASTC is decoded on the GPU (Eden's decoder, Switch 2 tiling)");
+    logf("vk: ASTC is decoded on the GPU (Eden's decoder, Switch 2 tiling; %u of 14 footprints specialized, RX_VK_ASTC_SPEC)",
+         specialized);
     return true;
 }
 
@@ -1472,6 +1503,326 @@ uint64_t astc_chunk_texels() {
     return v;
 }
 
+// ---- (longshot) the texel route of the BC3 re-encode (RX_VK_ASTC_BC_TEXELS: on unless =0). The decoder built with ASTC_TO_TEXELS
+// (astc_texels_comp_spv.h, specialized a footprint as the decoder is) stores a run's texels into bc3t_texels, one word each, and
+// bc3_from_texels.comp (Longshot's own encoder: principal axis and least-squares endpoints) encodes them into bc3t_out, which is
+// copied into the texture: no RGBA8 scratch image, and no image between the two. A recording's BC3 uploads in a row form one group
+// (bc3_group): each one's decodes are recorded as it is uploaded, past the group's earlier ones in both buffers, and its encodes
+// and copies wait; the group then records a barrier, every encode, a barrier, every copy, a barrier: three full barriers a group
+// where the image route has three a run. Flushed when a buffer would overflow, before an upload chunk is handed over, before any
+// other upload records (upload_cmd), before a texture already in the group is uploaded again, and at the recording's end
+// (texture_uploads_recorded). RX_VK_ASTC_BC_GROUP=0: flushed after each texture. The image route stays for BC7, for the textures
+// resized for AMD's uneven levels, and where the route's pipelines or buffers could not be made
+struct Bc3TexelsPush {   // (the decoder's: its eleven words, then the texel buffer's level)
+    AstcPush astc;
+    uint32_t level_w, level_h, out_offset;
+};
+struct Bc3EncodePush {   // (bc3_from_texels.comp's)
+    uint32_t in_offset, width, height, out_offset;
+};
+constexpr uint64_t kBc3tTexelWords = (uint64_t)kBcDim * kBcDim;   // (16 MB: a 2048 x 2048 level, the largest a BC3 texture has)
+constexpr uint64_t kBc3tOutBlocks = 1ull << 20;                     // (16 MB of 16-byte blocks)
+VkDescriptorSetLayout bc3t_set = VK_NULL_HANDLE;
+VkPipelineLayout bc3t_layout = VK_NULL_HANDLE;
+VkPipeline bc3t_dec = VK_NULL_HANDLE, bc3t_dec_spec[14] = {}, bc3t_enc = VK_NULL_HANDLE;
+VkBuffer bc3t_texels = VK_NULL_HANDLE, bc3t_out = VK_NULL_HANDLE;
+/// The encoder's workgroup rows (8 blocks a row): one wave, 64 lanes (8 rows) where the GPU's subgroup is 64 wide, else 32 (4 rows);
+/// its specialization constant 3. RX_VK_ASTC_BC_ROWS=<4|8> overrides it
+uint32_t bc3t_rows() {
+    static const uint32_t rows = [] {
+        const char* e = getenv("RX_VK_ASTC_BC_ROWS");
+        if (e && (!std::strcmp(e, "4") || !std::strcmp(e, "8"))) return (uint32_t)std::atoi(e);
+        return dev.subgroup_size >= 64 ? 8u : 4u;
+    }();
+    return rows;
+}
+VmaAllocation bc3t_texels_alloc = nullptr, bc3t_out_alloc = nullptr;
+
+/// The route's pipelines and buffers (made once, before the game: texture_pipelines_warm); false: the image route
+bool bc3t_ready() {
+    static int state = 0;
+    if (state) return state > 0;
+    state = -1;
+    const char* off = getenv("RX_VK_ASTC_BC_TEXELS");
+    if ((off && env_value_off(off)) || !astc_ready()) return false;
+    const VkDescriptorSetLayoutBinding b[2] = {{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                                               {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+    li.bindingCount = 2;
+    li.pBindings = b;
+    if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &bc3t_set) != VK_SUCCESS) return false;
+    const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Bc3TexelsPush)};
+    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pi.setLayoutCount = 1;
+    pi.pSetLayouts = &bc3t_set;
+    pi.pushConstantRangeCount = 1;
+    pi.pPushConstantRanges = &pr;
+    if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &bc3t_layout) != VK_SUCCESS) return false;
+    const auto make = [](const uint32_t* code, size_t bytes, const uint32_t* dims, VkPipeline& pipe) {
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mi.codeSize = bytes;
+        mi.pCode = code;
+        VkShaderModule m = VK_NULL_HANDLE;
+        {
+            IntelDriverGate gate;   // (the module's only: texture_compute_pipeline takes the same lock)
+            if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) return false;
+        }
+        const VkSpecializationMapEntry entries[2] = {{1, 0, sizeof(uint32_t)}, {2, sizeof(uint32_t), sizeof(uint32_t)}};
+        const VkSpecializationInfo spec{2, entries, 2 * sizeof(uint32_t), dims};
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        ci.stage.module = m;
+        ci.stage.pName = "main";
+        ci.stage.pSpecializationInfo = dims ? &spec : nullptr;
+        ci.layout = bc3t_layout;
+        const VkResult r = texture_compute_pipeline(ci, pipe);
+        vkDestroyShaderModule(dev.device, m, nullptr);
+        if (r != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+        return r == VK_SUCCESS;
+    };
+    const auto dec = BUILTIN_SPV(ASTC_TEXELS_COMP_SPV);
+    const auto enc = BUILTIN_SPV(BC3_FROM_TEXELS_COMP_SPV);
+    const uint32_t rows[2] = {bc3t_rows(), 0};
+    const auto make_enc = [&] {   // (the encoder's one constant: its rows, id 3)
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mi.codeSize = enc.size;
+        mi.pCode = enc.code;
+        VkShaderModule m = VK_NULL_HANDLE;
+        {
+            IntelDriverGate gate;
+            if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) return false;
+        }
+        const VkSpecializationMapEntry entry{3, 0, sizeof(uint32_t)};
+        const VkSpecializationInfo spec{1, &entry, sizeof(uint32_t), rows};
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        ci.stage.module = m;
+        ci.stage.pName = "main";
+        ci.stage.pSpecializationInfo = &spec;
+        ci.layout = bc3t_layout;
+        const VkResult r = texture_compute_pipeline(ci, bc3t_enc);
+        vkDestroyShaderModule(dev.device, m, nullptr);
+        return r == VK_SUCCESS;
+    };
+    if (!make(dec.code, dec.size, nullptr, bc3t_dec) || !make_enc()) {
+        logf("vk: the texel route's pipelines were not made: big ASTC textures go to BC3 through the RGBA8 scratch");
+        return false;
+    }
+    const char* spec = getenv("RX_VK_ASTC_SPEC");   // (specialized a footprint as the decoder is; none where RX_VK_ASTC_SPEC=0)
+    if (!(spec && env_value_off(spec)))
+        for (int i = 0; i < 14; i++) {
+            const uint32_t dims[2] = {kAstcFootprints[i][0], kAstcFootprints[i][1]};
+            make(dec.code, dec.size, dims, bc3t_dec_spec[i]);
+        }
+    // (in VRAM, else in system memory, as the image route's output buffer)
+    const auto buffer = [](uint64_t bytes, VkBufferUsageFlags usage, VkBuffer& buf, VmaAllocation& alloc) {
+        return create_device_buffer(bytes, usage, buf, alloc, true) || create_buffer(bytes, usage, false, buf, alloc, nullptr, true);
+    };
+    if (!buffer(kBc3tTexelWords * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bc3t_texels, bc3t_texels_alloc) ||
+        !buffer(kBc3tOutBlocks * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bc3t_out, bc3t_out_alloc)) {
+        logf("vk: no memory for the texel route's buffers (32 MB): big ASTC textures go to BC3 through the RGBA8 scratch");
+        return false;
+    }
+    state = 1;
+    logf("vk: big ASTC textures go to BC3 by the texel route (a texel buffer, Longshot's encoder; RX_VK_ASTC_BC_TEXELS=0: the "
+         "RGBA8 scratch)");
+    return true;
+}
+
+VkPipeline bc3t_dec_for(uint32_t bw, uint32_t bh) {
+    for (int i = 0; i < 14; i++)
+        if (kAstcFootprints[i][0] == bw && kAstcFootprints[i][1] == bh && bc3t_dec_spec[i]) return bc3t_dec_spec[i];
+    return bc3t_dec;
+}
+
+struct Bc3Group {
+    struct Encode {
+        uint32_t texels_at, blocks_at, w, h, n;
+    };
+    struct Copy {
+        VkImage image;
+        std::vector<VkBufferImageCopy> regions;
+    };
+    VkCommandBuffer cmd = VK_NULL_HANDLE;   // (the command buffer its decodes went into; none: the group is empty)
+    uint64_t texels_at = 0, blocks_at = 0;  // (the next free word of bc3t_texels, block of bc3t_out)
+    std::vector<Encode> encodes;
+    std::vector<Copy> copies;
+};
+thread_local Bc3Group bc3_group;
+
+bool bc3_group_on() {
+    static const bool on = [] { const char* e = getenv("RX_VK_ASTC_BC_GROUP"); return !(e && env_value_off(e)); }();
+    return on;
+}
+
+void bc3_group_flush() {
+    Bc3Group& g = bc3_group;
+    if (!g.cmd) return;
+    const VkCommandBuffer cmd = g.cmd;
+    GprofSpan span(cmd, "astc BC3 encodes + copies (a group of textures)");
+    if (!g.encodes.empty()) {
+        full_barrier(cmd);   // (the decodes' texels before the encoder reads them)
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bc3t_enc);
+        VkDescriptorBufferInfo bufs[2] = {{bc3t_texels, 0, VK_WHOLE_SIZE}, {bc3t_out, 0, VK_WHOLE_SIZE}};
+        VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+        for (uint32_t i = 0; i < 2; i++)
+            w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[i].pBufferInfo = &bufs[i];
+        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bc3t_layout, 0, 2, w);
+        for (const Bc3Group::Encode& e : g.encodes) {
+            const Bc3EncodePush ep{e.texels_at, e.w, e.h, e.blocks_at};
+            vkCmdPushConstants(cmd, bc3t_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof ep, &ep);
+            vkCmdDispatch(cmd, ((e.w + 3) / 4 + 7) / 8, ((e.h + 3) / 4 + bc3t_rows() - 1) / bc3t_rows(), e.n);
+        }
+        descriptors_disturbed();   // (the draw path pushes its own again)
+    }
+    if (!g.copies.empty()) {
+        full_barrier(cmd);   // (the blocks before the copies read them)
+        for (const Bc3Group::Copy& c : g.copies)   // (each texture at most once in a group: no two copies write one image)
+            vkCmdCopyBufferToImage(cmd, bc3t_out, c.image, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)c.regions.size(), c.regions.data());
+    }
+    // (both buffers written again only after everything above read them, a failed texture's decodes too; the images before what reads them)
+    full_barrier(cmd);
+    g.encodes.clear(), g.copies.clear();
+    g.texels_at = g.blocks_at = 0;
+    g.cmd = VK_NULL_HANDLE;
+}
+
+/// The texel route's upload of a BC3 texture (upload_astc_gpu's, after it staged the blocks): false and astc_fail, failed
+bool upload_texel_route(Texture& tex, VkCommandBuffer& cmd, const Staging& s, uint64_t stride, uint64_t tail0, uint64_t tail,
+                        const std::vector<uint32_t>& layers, uint64_t alignment, std::optional<GprofSpan>& span, const char* span_label,
+                        int64_t& record_out) {
+    const uint64_t limit = dev.props.limits.maxStorageBufferRange;
+    const uint64_t chunk_texels = astc_chunk_texels();
+    // (the texel route: each run's decode into bc3t_texels past the group's earlier ones, its encode and its copy regions left to
+    // the group (bc3_group); this texture's join the group when it is done, or at a flush, so a flush always holds the encodes and
+    // copies of the decodes before it)
+    Bc3Group& group = bc3_group;
+    if (group.cmd && group.cmd != cmd) bc3_group_flush();   // (none is left across command buffers: a safeguard)
+    for (const Bc3Group::Copy& c : group.copies)
+        if (c.image == tex.image) {   // (the same texture again: its earlier copies first, so the two stay in order)
+            bc3_group_flush();
+            break;
+        }
+    std::vector<VkBufferImageCopy> regions;
+    std::vector<Bc3Group::Encode> encodes;
+    const auto join = [&] {
+        group.encodes.insert(group.encodes.end(), encodes.begin(), encodes.end());
+        if (!regions.empty()) group.copies.push_back({tex.image, std::move(regions)});
+        encodes.clear(), regions.clear();
+    };
+    for (uint32_t level = 0; level < tex.levels; ++level) {
+        const LevelGeo g = level_geo(tex, level);
+        const uint64_t off = g.offset - tail0;
+        if (off >= tail || !g.swizzled) {
+            astc_fail = "invalid mip range";
+            return false;
+        }
+        const uint64_t bytes = std::min(g.swizzled, tail - off);
+        if (bytes > limit) {
+            astc_fail = "mip exceeds storage buffer limit";
+            return false;
+        }
+        const uint32_t iw = std::max(1u, tex.width >> level), ih = std::max(1u, tex.height >> level);
+        const uint32_t cols = (iw + 3) / 4, rows = (ih + 3) / 4;
+        const uint64_t words = (uint64_t)iw * ih, blocks = (uint64_t)cols * rows;
+        if (words > kBc3tTexelWords || blocks > kBc3tOutBlocks) {
+            astc_fail = "a level larger than the texel route's buffers";
+            return false;
+        }
+        const uint64_t max_layers = std::min<uint64_t>(dev.props.limits.maxComputeWorkGroupCount[2], 1 + (limit - bytes) / stride);
+        const bool repack = off % dev.props.limits.minStorageBufferOffsetAlignment != 0 || bytes < g.swizzled;
+        // (a run: as many layers as both buffers hold, and no longer than the upload chunk holds)
+        const uint32_t a_run = (uint32_t)std::min<uint64_t>({kBc3tTexelWords / words, kBc3tOutBlocks / blocks,
+                                                           chunk_texels ? std::max<uint64_t>(1, chunk_texels / words) : ~0ull});
+        Bc3TexelsPush tp{};
+        tp.astc.block_dims[0] = tex.block_w;
+        tp.astc.block_dims[1] = tex.block_h;
+        tp.astc.layer_stride = (uint32_t)stride;
+        tp.astc.blocks_x = g.tw;
+        tp.astc.blocks_y = g.th;
+        tp.astc.x_shift = 9 + g.tile_h + g.tile_d;
+        tp.astc.block_size = ((g.tw * 16 + 63) >> 6) << tp.astc.x_shift;
+        tp.astc.block_height = g.tile_h;
+        tp.astc.block_height_mask = (1u << g.tile_h) - 1;
+        tp.astc.native_tiling = 1;
+        tp.astc.srgb = astc_nvn_srgb(tex.nvn_format) ? 1u : 0u;
+        tp.level_w = iw, tp.level_h = ih;
+        for (size_t k0 = 0; k0 < layers.size();) {
+            size_t k1 = k0 + 1;
+            while (!repack && k1 < layers.size() && k1 - k0 < a_run && k1 - k0 < max_layers && layers[k1] == layers[k1 - 1] + 1) ++k1;
+            const uint32_t n = (uint32_t)(k1 - k0);
+            const uint64_t from = k0 * stride + off;
+            VkDescriptorBufferInfo bi{s.buffer, s.offset + from, (n - 1) * stride + bytes};
+            if (repack) {
+                const Staging mip = staging(bytes, alignment);
+                if (!mip.buffer) {
+                    astc_fail = "no aligned staging for mip";
+                    return false;
+                }
+                std::memcpy(mip.data, s.data + from, bytes);
+                flush_mapped_range(mip.allocation, mip.offset, bytes);
+                bi = {mip.buffer, mip.offset, bytes};
+            }
+            const uint64_t step_texels = std::max<uint64_t>(words * n, 65536ull);
+            const bool chunk_full = step_texels > chunk_texels || up_astc_texels > chunk_texels - step_texels;
+            if (chunk_texels && up_astc_texels && chunk_full) {
+                join();   // (replay_flush_upload flushes the group: a submission holds whole groups)
+                span.reset();
+                const int64_t flush_t0 = step_now();
+                if (replay_flush_upload(cmd)) {
+                    up_cmd = cmd;   // (replay_flush_upload may advance to a fresh CB in upload_pool)
+                    last_barrier_cmd = VK_NULL_HANDLE;   // (new or reset CB: emit initial full barrier)
+                    full_barrier(cmd);
+                }
+                if (flush_t0) {
+                    const int64_t d = step_now() - flush_t0;
+                    step_ns[5].fetch_add(d, std::memory_order_relaxed), step_ns[6].fetch_add(1, std::memory_order_relaxed), record_out += d;
+                }
+                span.emplace(cmd, span_label);
+                up_astc_texels = 0;
+            }
+            if (group.texels_at + words * n > kBc3tTexelWords || group.blocks_at + blocks * n > kBc3tOutBlocks) {
+                join();
+                bc3_group_flush();
+            }
+            group.cmd = cmd;
+            tp.out_offset = (uint32_t)group.texels_at;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bc3t_dec_for(tex.block_w, tex.block_h));
+            VkDescriptorBufferInfo ob{bc3t_texels, 0, VK_WHOLE_SIZE};
+            VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+            w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[0].pBufferInfo = &bi;
+            w[1].dstBinding = 1, w[1].descriptorCount = 1, w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[1].pBufferInfo = &ob;
+            vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bc3t_layout, 0, 2, w);
+            descriptors_disturbed();
+            vkCmdPushConstants(cmd, bc3t_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof tp, &tp);
+            vkCmdDispatch(cmd, (g.tw + 7) / 8, (g.th + 7) / 8, n);
+            encodes.push_back({(uint32_t)group.texels_at, (uint32_t)group.blocks_at, iw, ih, n});
+            // (the buffer's rows and layers in whole blocks (#2015); AMD's Windows driver: one region a layer where the level
+            // is not a multiple of 4, as bc_encode_into's copy, #2006)
+            const uint64_t at = group.blocks_at * 16;
+            if (dev.policy.bc_copy_per_layer && n > 1 && ((iw & 3) || (ih & 3))) {
+                for (uint32_t j = 0; j < n; ++j)
+                    regions.push_back({at + (uint64_t)j * blocks * 16, cols * 4, rows * 4,
+                                       {VK_IMAGE_ASPECT_COLOR_BIT, level, layers[k0] + j, 1}, {0, 0, 0}, {iw, ih, 1}});
+            } else {
+                regions.push_back({at, cols * 4, rows * 4, {VK_IMAGE_ASPECT_COLOR_BIT, level, layers[k0], n}, {0, 0, 0}, {iw, ih, 1}});
+            }
+            group.texels_at += words * n;
+            group.blocks_at += blocks * n;
+            up_astc_texels += step_texels;
+            k0 = k1;
+        }
+    }
+    join();
+    if (!bc3_group_on()) bc3_group_flush();
+    st_astc++;
+    return true;
+
+}
+
 bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("texture upload_astc_gpu");
@@ -1523,6 +1874,8 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
         ~RecordDone() { if (t0) step_ns[3].fetch_add(step_now() - t0 - out, std::memory_order_relaxed); }
     } record_done{record_t0, record_out};
     st_bytes += (int64_t)staged;
+    bc3_group_inside = true;   // (this upload's own upload_cmd() leaves the texel route's group pending: it may join it)
+    struct GroupInside { ~GroupInside() { bc3_group_inside = false; } } group_inside;
     VkCommandBuffer cmd = upload_cmd();
     const uint64_t limit = dev.props.limits.maxStorageBufferRange;
     const uint64_t chunk_texels = astc_chunk_texels();
@@ -1537,6 +1890,8 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
     std::optional<GprofSpan> span;
     span.emplace(cmd, span_label);
     span->bytes = staged;
+    if (tex.bc && !tex.bc_resized && !bc7_enabled() && bc3t_ready())
+        return upload_texel_route(tex, cmd, s, stride, tail0, tail, layers, alignment, span, span_label, record_out);
     if (tex.bc) {
         if (!bc_scratch_layout(cmd, tex.bc_resized)) {
             astc_fail = "no memory for the BC3 scratch";
@@ -1694,7 +2049,7 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
                 view = small ? bc_small_layer[group_small] : bc_scratch_view;
                 target = small ? bc_small_layer_u[group_small] : bc_scratch_uview;
             }
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, astc_pipe);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, astc_pipe_for(tex.block_w, tex.block_h));
             VkDescriptorImageInfo ii{VK_NULL_HANDLE, target, VK_IMAGE_LAYOUT_GENERAL};
             VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
             w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -1785,6 +2140,7 @@ bool unswizzle_ready() {
 void texture_pipelines_warm() {
     const auto t0 = std::chrono::steady_clock::now();
     const bool astc = astc_ready(), bc = bc_ready(), unswizzle = unswizzle_ready();
+    if (bc) bc3t_ready();   // (the texel route's, which logs its own line)
     logf("vk: texture pipelines made before the game in %.0f ms (ASTC decoder %s, BC encoder %s, GPU unswizzle %s)",
          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), astc ? "yes" : "no",
          bc ? "yes" : "no", unswizzle ? "yes" : "no");
@@ -3487,7 +3843,11 @@ void texture_begin_recording(VkCommandBuffer upload, uint64_t value) {
 VkCommandBuffer upload_command_buffer() {
     return upload_cmd();
 }
+void texture_upload_chunk_ending() {
+    bc3_group_flush();
+}
 bool texture_uploads_recorded() {
+    bc3_group_flush();   // (the texel route's pending encodes and copies, before the closing barrier)
     if (memory_rb_refresh(up_cmd)) up_used = true;   // (readback pages from guest memory, last of the uploads)
     memory_table_flush();   // (vk_memory.cpp: the page table's changes, after this recording's mirror copies)
     if (up_used) full_barrier(up_cmd);   // (before the recording that reads them)

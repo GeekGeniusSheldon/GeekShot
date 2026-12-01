@@ -120,6 +120,9 @@ void texture_resident_flush(Texture* tex);
 void texture_begin_recording(VkCommandBuffer upload_cmd, uint64_t value);
 /// true when anything was recorded into the upload command buffer since texture_begin_recording
 bool texture_uploads_recorded();
+/// (longshot) Before an upload command buffer ends mid-recording (replay_flush_upload): the texel route's pending BC3 group is
+/// recorded into it, so none is left for a command buffer that is no longer recording
+void texture_upload_chunk_ending();
 /// The recording's upload command buffer, to record into (its first use orders it after the work before)
 VkCommandBuffer upload_command_buffer();
 /// A copy of an RGBA8 region (decoded ASTC kept as RGBA8) into a texture kept as BC3: through the encoder

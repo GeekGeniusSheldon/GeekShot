@@ -26,8 +26,13 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+// (Longshot) The block footprint as specialization constants 1 and 2: the renderer makes a pipeline a footprint
+// (vk_texture.cpp astc_ready), so the driver folds the weight grid's steps and unrolls the texel loops. 0, a pipeline made
+// without them: the push constants' footprint
+layout(constant_id = 1) const uint kSpecBlockW = 0u;
+layout(constant_id = 2) const uint kSpecBlockH = 0u;
 BEGIN_PUSH_CONSTANTS
-UNIFORM(1) uvec2 block_dims;
+UNIFORM(1) uvec2 push_block_dims;
 UNIFORM(2) uint layer_stride;
 UNIFORM(3) uint block_size;
 UNIFORM(4) uint x_shift;
@@ -37,15 +42,35 @@ UNIFORM(7) uint native_tiling;
 UNIFORM(8) uint blocks_x;
 UNIFORM(9) uint blocks_y;
 UNIFORM(10) uint srgb;
+#ifdef ASTC_TO_TEXELS
+UNIFORM(11) uint level_w;      // (the texel buffer's level: its size, and its first word)
+UNIFORM(12) uint level_h;
+UNIFORM(13) uint out_offset;
+#endif
 END_PUSH_CONSTANTS
+#define block_dims (kSpecBlockW != 0u ? uvec2(kSpecBlockW, kSpecBlockH) : push_block_dims)
+// (a block's texel loops run to the footprint, a constant when specialized, and stop at the image's edge)
+#define TEXEL_LOOP(v, edge, dim) for (uint v = 0u; v < dim; ++v) if (v >= edge) break; else
 
 layout(binding = BINDING_INPUT_BUFFER, std430) readonly restrict buffer InputBufferU32 {
     uvec4 astc_data[];
 };
 
+#ifdef ASTC_TO_TEXELS
+// (Longshot, built with ASTC_TO_TEXELS: astc_texels_comp_spv.h) The texels go into a buffer, one word each (R | G << 8 | B << 16 |
+// A << 24), layer after layer, row after row of level_w x level_h, from out_offset words: what bc3_texels.comp encodes. No image
+layout(binding = BINDING_OUTPUT_IMAGE, std430) writeonly restrict buffer OutputTexels {
+    uint out_texels[];
+};
+void StoreTexel(ivec3 at, uvec4 v) {
+    out_texels[out_offset + (uint(at.z) * level_h + uint(at.y)) * level_w + uint(at.x)] = v.x | (v.y << 8u) | (v.z << 16u) | (v.w << 24u);
+}
+#else
 // The texels are stored as their bytes, through an R8G8B8A8_UINT view of the (R8G8B8A8_UNORM, MUTABLE_FORMAT) image: an integer
 // store keeps the bits as they are, where a UNORM store of n / 255.0 is exact only on a driver that rounds to nearest.
 layout(binding = BINDING_OUTPUT_IMAGE, rgba8ui) uniform writeonly restrict uimage2DArray dest_image;
+#define StoreTexel(at, v) imageStore(dest_image, at, v)
+#endif
 
 const uint GOB_SIZE_X_SHIFT = 6u;
 const uint GOB_SIZE_Y_SHIFT = 3u;
@@ -392,7 +417,7 @@ uint UnquantizeColorValue(uint encoding, uint bitlen, uint bitval, uint D) {
     return (A & 0x80u) | (T >> 2u);
 }
 
-uint UnquantizeTexelWeight(uint encoding, uint bitlen, uint bitval, uint D) {
+uint UnquantizeTexelWeightArith(uint encoding, uint bitlen, uint bitval, uint D) {
     if (encoding == JUST_BITS) {
         if (bitlen >= 1u && bitlen <= 5u) {
             // The specification's table: the weight's bits replicated to six, then 1 added above 32.
@@ -429,6 +454,30 @@ uint UnquantizeTexelWeight(uint encoding, uint bitlen, uint bitval, uint D) {
         return res + (res > 32u ? 1u : 0u);
     }
     return 0u;
+}
+
+// (Longshot) The texel weights' unquantized values, a table: kWeightAt[encoding * 6 + bits] is where the range's values start
+// (0xFFFF: none in the table, a range texel weights never use), value D << bits | bitval there. Made from
+// UnquantizeTexelWeightArith above (every value of every range), which the decoder's fixture holds bit-exact
+const uint kWeightAt[18] = uint[](
+    0u, 1u, 3u, 7u, 15u, 31u,
+    63u, 68u, 78u, 65535u, 65535u, 65535u,
+    98u, 101u, 107u, 119u, 65535u, 65535u
+);
+const uint kWeightLut[143] = uint[](
+    0u, 0u, 64u, 0u, 21u, 43u, 64u, 0u, 9u, 18u, 27u, 37u, 46u, 55u, 64u, 0u,
+    4u, 8u, 12u, 17u, 21u, 25u, 29u, 35u, 39u, 43u, 47u, 52u, 56u, 60u, 64u, 0u,
+    2u, 4u, 6u, 8u, 10u, 12u, 14u, 16u, 18u, 20u, 22u, 24u, 26u, 28u, 30u, 34u,
+    36u, 38u, 40u, 42u, 44u, 46u, 48u, 50u, 52u, 54u, 56u, 58u, 60u, 62u, 64u, 0u,
+    16u, 32u, 48u, 64u, 0u, 64u, 7u, 57u, 14u, 50u, 21u, 43u, 28u, 36u, 0u, 64u,
+    16u, 48u, 3u, 61u, 19u, 45u, 6u, 58u, 23u, 41u, 9u, 55u, 26u, 38u, 13u, 51u,
+    29u, 35u, 0u, 32u, 64u, 0u, 64u, 12u, 52u, 25u, 39u, 0u, 64u, 17u, 47u, 5u,
+    59u, 23u, 41u, 11u, 53u, 28u, 36u, 0u, 64u, 8u, 56u, 16u, 48u, 24u, 40u, 2u,
+    62u, 11u, 53u, 19u, 45u, 27u, 37u, 5u, 59u, 13u, 51u, 22u, 42u, 30u, 34u
+);
+uint UnquantizeTexelWeight(uint encoding, uint bitlen, uint bitval, uint D) {
+    const uint at = bitlen < 6u ? kWeightAt[encoding * 6u + bitlen] : 0xFFFFu;
+    return at != 0xFFFFu ? kWeightLut[at + ((D << bitlen) | bitval)] : UnquantizeTexelWeightArith(encoding, bitlen, bitval, D);
 }
 
 void EmitDecodedValue(uint tid, uint encoding, uint num_bits, uint bit_val, uint qt_val, bool is_color) {
@@ -806,7 +855,7 @@ ivec3 image_extent;
 void FillError(ivec3 coord, uint max_x, uint max_y) {
     for (uint j = 0u; j < max_y; ++j) {
         for (uint i = 0u; i < max_x; ++i) {
-            imageStore(dest_image, coord + ivec3(int(i), int(j), 0), uvec4(0u));
+            StoreTexel(coord + ivec3(int(i), int(j), 0), uvec4(0u));
         }
     }
 }
@@ -821,7 +870,7 @@ void FillVoidExtentLDR(ivec3 coord, uint max_x, uint max_y) {
     const uvec4 color = uvec4(r, g, b, a);
     for (uint j = 0u; j < max_y; ++j) {
         for (uint i = 0u; i < max_x; ++i) {
-            imageStore(dest_image, coord + ivec3(int(i), int(j), 0), color);
+            StoreTexel(coord + ivec3(int(i), int(j), 0), color);
         }
     }
 }
@@ -1074,7 +1123,7 @@ void DecompressBlock(ivec3 coord, uint tid) {
     const uvec4 C0_3 = num_partitions > 3u ? ReplicateByteTo16(ep0_3) : uvec4(0u);
     const uvec4 C1_3 = num_partitions > 3u ? ReplicateByteTo16(ep1_3) : uvec4(0u);
 
-    for (uint j = 0u; j < max_y; ++j) {
+    TEXEL_LOOP(j, max_y, block_dims.y) {
         uint row_v0 = 0u, ft = 0u;
         if (direct_grid) {
             row_v0 = j * size_params.x;
@@ -1089,7 +1138,7 @@ void DecompressBlock(ivec3 coord, uint tid) {
         const uint row_d = num_partitions > 3u ? (pp.s8 * j + pp.o4) : 0u;
         const int y = coord.y + int(j);
 
-        for (uint i = 0u; i < max_x; ++i) {
+        TEXEL_LOOP(i, max_x, block_dims.x) {
             uint primary_w, secondary_w = 0u;
             if (direct_grid) {
                 const uint idx = row_v0 + i;
@@ -1166,7 +1215,7 @@ void DecompressBlock(ivec3 coord, uint tid) {
             const uvec4 Cf = (C0 * (uvec4(64u) - wv) + C1 * wv + uvec4(32u)) >> 6u;
             // The texel is the top eight bits of the 16-bit result (astcenc's 8-bit decode truncates), channels (a, r, g, b) to (r, g, b, a).
             const uvec4 out_rgba = Cf.yzwx >> 8u;
-            imageStore(dest_image, ivec3(coord.x + int(i), y, coord.z), out_rgba);
+            StoreTexel(ivec3(coord.x + int(i), y, coord.z), out_rgba);
         }
     }
 }
@@ -1200,7 +1249,11 @@ void main() {
     offset += swizzle;
 
     const ivec3 coord = ivec3(gl_GlobalInvocationID * uvec3(block_dims, 1u));
+#ifdef ASTC_TO_TEXELS
+    image_extent = ivec3(int(level_w), int(level_h), 0x40000000);
+#else
     image_extent = imageSize(dest_image);
+#endif
     if (any(greaterThanEqual(coord, image_extent))) {
         return;
     }

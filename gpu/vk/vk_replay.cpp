@@ -8724,6 +8724,7 @@ uint32_t early_check_collect_begin() { return early_check_on() ? ++ec_full_begun
 
 bool replay_flush_upload(VkCommandBuffer& cur) {
     if (!cur) return false;
+    texture_upload_chunk_ending();   // (the BC3 group's encodes and copies, before cur can end)
     Recording* r = nullptr;
     if (rec_cur && rec_cur->upload == cur && !rec_cur->submitted) {
         r = rec_cur;

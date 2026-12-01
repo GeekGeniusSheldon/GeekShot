@@ -179,7 +179,10 @@ def crt(glslang_path=None, check=False):
 # ---- host: gpu/vk/host_shaders/*_comp_spv.h ----
 
 HOST_DIR = ROOT / "gpu/vk/host_shaders"
-HOST_SHADERS = ("astc_decoder", "bc7_encoder", "bc_encoder", "block_linear_unswizzle_2d", "turf_population")
+HOST_SHADERS = ("astc_decoder", "bc3_from_texels", "bc7_encoder", "bc_encoder", "block_linear_unswizzle_2d", "turf_population")
+# (longshot) A header built from another shader's source with a define: (its name, the source's name, the define). The texel
+# route's decoder (vk_texture.cpp, RX_VK_ASTC_BC_TEXELS): astc_decoder.comp storing into a buffer
+HOST_BUILT_AGAIN = (("astc_texels", "astc_decoder", "-DASTC_TO_TEXELS"),)
 HOST_TARGET_ENV = "vulkan1.1"   # (as Eden builds them: the bytes match only with this target)
 
 
@@ -193,16 +196,22 @@ def host(glslang_path=None, check=False):
     glslang = need_glslang(glslang_path)
     bad, made = [], {}
     with tempfile.TemporaryDirectory(prefix="host-shaders-") as tmp:
-        for name in HOST_SHADERS:
+        for name, source, define in [(n, n, None) for n in HOST_SHADERS] + list(HOST_BUILT_AGAIN):
             header = HOST_DIR / (name + "_comp_spv.h")
             out = Path(tmp) / header.name
-            comp = HOST_DIR / (name + ".comp")
-            run_glslang([glslang, "-V", "--quiet", "--target-env", HOST_TARGET_ENV, "--vn", name.upper() + "_COMP_SPV",
-                         "-o", str(out), str(comp)], comp.name)
+            comp = HOST_DIR / (source + ".comp")
+            run_glslang([glslang, "-V", "--quiet", "--target-env", HOST_TARGET_ENV, *([define] if define else []), "--vn",
+                         name.upper() + "_COMP_SPV", "-o", str(out), str(comp)], comp.name)
             new = out.read_text(encoding="utf-8")
             old = header.read_text(encoding="utf-8") if header.exists() else ""
             if not check:
-                made[header] = host_opening(old) + new
+                # (a new header: its source's opening comment, and for one built again which build it is)
+                opening = host_opening(old)
+                if not header.exists():
+                    lines = comp.read_text(encoding="utf-8").splitlines()
+                    lead = lines[:next((i for i, l in enumerate(lines) if l and not l.startswith("//")), len(lines))]
+                    opening = "".join(l + "\n" for l in lead if l) + (f"// This header: {comp.name} built with {define}.\n" if define else "")
+                made[header] = opening + new
             elif spirv_words(new) != spirv_words(old) and not other_version(header.name, old, new):
                 bad.append(header.name)
     if bad:
@@ -210,7 +219,7 @@ def host(glslang_path=None, check=False):
                          % ", ".join(bad))
     for header, text in made.items():
         header.write_text(text, encoding="utf-8", newline="\n")
-    print(f"host shaders: {len(HOST_SHADERS)} {'match' if check else 'written'}")
+    print(f"host shaders: {len(HOST_SHADERS) + len(HOST_BUILT_AGAIN)} {'match' if check else 'written'}")
 
 
 # ---- fsr3: gpu/vk/shaders/fsr3_*_comp_spv.h ----

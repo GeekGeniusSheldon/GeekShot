@@ -91,6 +91,7 @@ struct Recording {
 Recording recordings[1];
 Recording* rec_cur = &recordings[0];
 
+static void texture_upload_chunk_ending() {}   // (the texel route's BC3 group: none here)
 static int g_submits = 0;
 static int g_async_submits = 0;
 static int g_fence_submits = 0;
