@@ -601,20 +601,19 @@ pub fn earlier_saves(version: &Path, get: impl Fn(&str) -> Option<String>) -> Ve
 /// both change with no change to the file (a btrfs subvolume's or a removable drive's device number at each mount, an
 /// exFAT or network drive's made-up inodes), and the game was built again at every start after a reboot.
 pub fn game_stamp(game: &Path) -> String {
-    let one = |p: &Path| -> Option<String> {
-        let m = std::fs::metadata(p).ok()?;
+    let of = |m: &std::fs::Metadata| -> Option<String> {
         let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
         Some(format!("{} {t}", m.len()))
     };
     if !game.is_dir() {
-        return one(game).unwrap_or_default();
+        return std::fs::metadata(game).ok().and_then(|m| of(&m)).unwrap_or_default();
     }
     let dump = || -> Option<String> {
         let mut key = build_core::key::Key::new();
-        key.text("exefs/main", &one(&game.join("exefs/main"))?);
-        let romfs = game.join("romfs");
-        for path in build_core::fsx::files_under(&romfs).ok()? {
-            key.part("path", path.as_os_str().as_encoded_bytes()).text("metadata", &one(&romfs.join(path))?);
+        key.text("exefs/main", &of(&std::fs::metadata(game.join("exefs/main")).ok()?)?);
+        // (the sizes and times of the listing, not a `metadata` of each file: the same text, with no file opened)
+        for (path, meta) in build_core::fsx::files_under_with_metadata(&game.join("romfs")).ok()? {
+            key.part("path", path.as_os_str().as_encoded_bytes()).text("metadata", &of(&meta)?);
         }
         Some(key.hex())
     };
@@ -1502,6 +1501,28 @@ mod tests {
         p.game = None;
         assert_eq!(options(&d, &prof, &p, "b1").unwrap_err().code(), "profile_unreadable");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_dump_s_stamp_is_what_it_was_when_each_file_was_opened_for_it() {
+        let dump = scratch("stamp-same");
+        std::fs::create_dir_all(dump.join("exefs")).unwrap();
+        std::fs::create_dir_all(dump.join("romfs/scene")).unwrap();
+        std::fs::write(dump.join("exefs/main"), b"main").unwrap();
+        std::fs::write(dump.join("romfs/scene/object"), b"old").unwrap();
+        std::fs::write(dump.join("romfs/top"), b"t").unwrap();
+        let one = |p: &Path| {
+            let m = std::fs::metadata(p).unwrap();
+            let t = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            format!("{} {t}", m.len())
+        };
+        let mut key = build_core::key::Key::new();
+        key.text("exefs/main", &one(&dump.join("exefs/main")));
+        for path in build_core::fsx::files_under(&dump.join("romfs")).unwrap() {
+            key.part("path", path.as_os_str().as_encoded_bytes())
+                .text("metadata", &one(&dump.join("romfs").join(path)));
+        }
+        assert_eq!(game_stamp(&dump), key.hex());
     }
 
     #[test]

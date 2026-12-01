@@ -231,24 +231,52 @@ pub fn through_link(dir: &Path, rel: &str) -> Option<String> {
     None
 }
 
+/// Each file under `dir` (not a folder), as its path relative to `dir`, its entry in its folder's listing and its path.
+fn walk_files(
+    base: &Path,
+    dir: &Path,
+    each: &mut dyn FnMut(PathBuf, &fs::DirEntry, &Path) -> Result<()>,
+) -> Result<()> {
+    for entry in fs::read_dir(dir).at(dir)? {
+        let entry = entry.at(dir)?;
+        let path = entry.path();
+        let kind = entry.file_type().at(&path)?;
+        if kind.is_dir() {
+            walk_files(base, &path, each)?;
+        } else {
+            each(path.strip_prefix(base).unwrap_or(&path).to_path_buf(), &entry, &path)?;
+        }
+    }
+    Ok(())
+}
+
 /// Every file under `dir`, relative to it, sorted (a stable order: what the caches and the lists are made from).
 pub fn files_under(dir: &Path) -> Result<Vec<PathBuf>> {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-        for entry in fs::read_dir(dir).at(dir)? {
-            let entry = entry.at(dir)?;
-            let path = entry.path();
-            let kind = entry.file_type().at(&path)?;
-            if kind.is_dir() {
-                walk(base, &path, out)?;
-            } else {
-                out.push(path.strip_prefix(base).unwrap_or(&path).to_path_buf());
-            }
-        }
-        Ok(())
-    }
     let mut out = Vec::new();
-    walk(dir, dir, &mut out)?;
+    walk_files(dir, dir, &mut |rel, _, _| {
+        out.push(rel);
+        Ok(())
+    })?;
     out.sort();
+    Ok(out)
+}
+
+/// [`files_under`], each with the metadata `fs::metadata` gives it (a link's target's). The size and time come from the
+/// folder's own listing, which Windows gives with the names: a file is not opened for them, as it was by a `metadata` of
+/// each path (a tree of tens of thousands of files took seconds on a PC that had not read it lately, and an antivirus
+/// program saw each open).
+pub fn files_under_with_metadata(dir: &Path) -> Result<Vec<(PathBuf, fs::Metadata)>> {
+    let mut out = Vec::new();
+    walk_files(dir, dir, &mut |rel, entry, path| {
+        let meta = if entry.file_type().at(path)?.is_symlink() {
+            fs::metadata(path).at(path)?
+        } else {
+            entry.metadata().at(path)?
+        };
+        out.push((rel, meta));
+        Ok(())
+    })?;
+    out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
@@ -322,6 +350,23 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn files_with_their_metadata_are_the_files_and_what_metadata_says_of_each() {
+        let d = scratch("with-metadata");
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::write(d.join("a/b/one"), b"1").unwrap();
+        fs::write(d.join("two"), b"22").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(d.join("two"), d.join("link")).unwrap();
+        let found = files_under_with_metadata(&d).unwrap();
+        assert_eq!(found.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), files_under(&d).unwrap());
+        for (rel, meta) in &found {
+            let own = fs::metadata(d.join(rel)).unwrap();
+            assert_eq!((meta.len(), meta.modified().unwrap()), (own.len(), own.modified().unwrap()), "{rel:?}");
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
