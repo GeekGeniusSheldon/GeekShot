@@ -1491,3 +1491,17 @@ function = "f_80587c80"
 offset = 0x390
 signature_offset = 0x388
 signature = "12137909 721d055f 32100129 1a890108"
+
+[[site]]
+name = "pool.descFlags"
+function = "f_80966440"
+offset = 0x130
+signature_offset = 0x128
+signature = "f0021a28 910003e0 52800441 f947f908 f9400108 d63f0100"
+
+[[site]]
+name = "pool.eventFlags"
+function = "f_80f69040"
+offset = 0x24c
+signature_offset = 0x244
+signature = "9001ea28 910163e0 52800241 f947f908 f9400108 d63f0100 52820000 52820002"

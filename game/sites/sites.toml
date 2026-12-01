@@ -1413,3 +1413,19 @@ at = "after"
 shape = "data"
 thread = "worker"
 args = ["w8:u32:sceneFlags", "w9:u32:performanceFlags"]
+
+[[site]]
+name = "pool.descFlags"
+doc = "Set NVN memory pool flags (w1 = 0x22) for the unmapped descriptor pool: 0x21 marks it CPU_NO_ACCESS on PC"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:flags"]
+
+[[site]]
+name = "pool.eventFlags"
+doc = "Set NVN memory pool flags (w1 = 0x12) for the 4 KB NVNevent pool: 0x11 marks it CPU_NO_ACCESS on PC"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:flags"]

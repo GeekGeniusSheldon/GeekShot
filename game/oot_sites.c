@@ -769,3 +769,21 @@ int hos_site_foliage_impostor_flags(Ctx *A64_NOESC c) {
     c->x[9] = (performance & ~skip_fade) | (scene & skip_fade);
     return 0;
 }
+
+static int hos_pool_flags_sites_on(void) {
+    static int v = -1;
+    if (v < 0) v = env_on_or("HOS_POOL_FLAGS_SITES", 1);
+    return v;
+}
+
+/* pool.descFlags (replace mov w1, #0x22 in f_80966440): unmapped descriptor pool becomes CPU_NO_ACCESS (0x21). */
+int hos_site_pool_desc_flags(Ctx *A64_NOESC c) {
+    c->x[1] = hos_pool_flags_sites_on() ? 0x21ULL : 0x22ULL;
+    return 0;
+}
+
+/* pool.eventFlags (replace mov w1, #0x12 in f_80f69040): 4 KB NVNevent pool becomes CPU_NO_ACCESS (0x11). */
+int hos_site_pool_event_flags(Ctx *A64_NOESC c) {
+    c->x[1] = hos_pool_flags_sites_on() ? 0x11ULL : 0x12ULL;
+    return 0;
+}

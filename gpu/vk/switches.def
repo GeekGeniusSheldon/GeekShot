@@ -194,6 +194,7 @@ SW(HOS_PGO, diag, string, "unset: no counter dumps", "In an RX_PGO=gen build, <f
 SW(HOS_PIN, attempt, string, "off: no affinity by thread name", "Sets host CPU affinity by thread name: <name part>=<hex mask>,... with * for the rest.")
 SW(HOS_PIN_BY_CORE, attempt, bool, "off: game threads are not pinned by core number", "=1 runs each game thread on the host's logical core 2 x its guest core number.")
 SW(HOS_POLL_SLEEP_NS, attempt, int, "0: off, sleeps last as asked", "Caps guest sleeps of up to 100 us at the given ns.")
+SW(HOS_POOL_FLAGS_SITES, kill, bool, "on: unmapped descriptor and event pools at f_80966440 and f_80f69040 are flagged CPU_NO_ACCESS", "=0 keeps original NVN2 flags.")
 SW(HOS_POWER_THROTTLING, kill, bool, "Windows power throttling is turned off for the process", "Non-zero leaves Windows' power throttling (EcoQoS, timer resolution) as the OS sets it.")
 SW(HOS_PREFAULT, attempt, bool, "off: heap pages fault in as the game touches them", "=1 touches new heap pages when the heap grows, so the game's first touches are not page faults.")
 SW(HOS_PRESENT_NOWAIT, hw, bool, "follows the renderer's render thread: on with Threaded rendering/RX_VK_ASYNC, off otherwise", "The game's two present-done event polls are answered 1 at once (1) or read from the GPU (0).")

@@ -336,3 +336,9 @@ HOS_SITE_OUTCOME(ui_titlePrepare, "ui.titlePrepare")
 HOS_SITE_OUTCOME(ui_titleDraw, "ui.titleDraw")
 
 HOS_SITE_ENGINE(foliage_impostorFlags, "foliage.impostorFlags", hos_site_foliage_impostor_flags)
+
+/* Phase D: PC NVN2 pool-flag specialization for unmapped GPU-only pools (game/oot_sites.c). */
+HOS_SITE_ENGINE(pool_descFlags, "pool.descFlags", hos_site_pool_desc_flags)
+HOS_SITE_ENGINE(pool_eventFlags, "pool.eventFlags", hos_site_pool_event_flags)
+HOS_SITE_OUTCOME(pool_descFlags, "pool.descFlags")
+HOS_SITE_OUTCOME(pool_eventFlags, "pool.eventFlags")
