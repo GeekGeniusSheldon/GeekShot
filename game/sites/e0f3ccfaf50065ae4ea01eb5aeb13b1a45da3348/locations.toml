@@ -1505,3 +1505,22 @@ function = "f_80f69040"
 offset = 0x24c
 signature_offset = 0x244
 signature = "9001ea28 910163e0 52800241 f947f908 f9400108 d63f0100 52820000 52820002"
+
+# Software occlusion heightfield tile rasterizer + Hi-Z pyramid (game/oot_occ_raster.c): f_808226e0's cell-raster
+# and mip-build loops (+0x48c..+0x117c).
+[[site]]
+name = "occ.raster"
+function = "f_808226e0"
+offset = 0x48c
+to = 0x117c
+signature_offset = 0x48c
+signature = "7100047f 5400000b/ff00001f 1b097c62 aa1f03e1 d503201f f9432a6e"
+guards = [
+    { offset = 0x117c, signature = "39400669 37000009/fff8001f 6d5323e9 6d522beb" },
+]
+
+[[site]]
+name = "occ.rasterEnd"
+function = "f_808226e0"
+in = "occ.raster"
+offset = 0x117c

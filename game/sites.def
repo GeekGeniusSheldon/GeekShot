@@ -342,3 +342,8 @@ HOS_SITE_ENGINE(pool_descFlags, "pool.descFlags", hos_site_pool_desc_flags)
 HOS_SITE_ENGINE(pool_eventFlags, "pool.eventFlags", hos_site_pool_event_flags)
 HOS_SITE_OUTCOME(pool_descFlags, "pool.descFlags")
 HOS_SITE_OUTCOME(pool_eventFlags, "pool.eventFlags")
+
+/* Software occlusion heightfield rasterizer and Hi-Z pyramid: game/oot_occ_raster.c */
+HOS_SITE_ENGINE(occ_raster, "occ.raster", hos_site_occ_raster)
+HOS_SITE(occ_rasterEnd, "occ.rasterEnd")
+HOS_SITE_OUTCOME(occ_raster, "occ.raster")

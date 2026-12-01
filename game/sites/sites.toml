@@ -1429,3 +1429,18 @@ at = "replace"
 shape = "data"
 thread = "worker"
 args = ["w1:u32:flags"]
+
+[[site]]
+name = "occ.raster"
+doc = "Software occlusion heightfield rasterizer and Hi-Z pyramid (f_808226e0, x19 self, w8 pixel count): non-zero, host did the body"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:self"]
+
+[[site]]
+name = "occ.rasterEnd"
+doc = "Software occlusion rasterizer body and Hi-Z pyramid ended (its way out)"
+at = "before"
+shape = "event"
+thread = "worker"

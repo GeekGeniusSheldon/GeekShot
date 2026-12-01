@@ -342,6 +342,9 @@ BROKEN_C = [
 WIRED = {
     # (read at each walk of the write marks; the pages found, their order and the marks cleared are the same either way)
     "HOS_COLLECT_WIDE": "host/rx_backend.c",
+    # (read once at each f_808226e0 entry (iy == 0); the host kernel writes the exact same heightfield and Hi-Z pyramid bits
+    # as the lifted loop and keeps no state across calls)
+    "HOS_NATIVE_OCC_RASTER": "game/oot_occ_raster.c",
     # (read at each barrier sleep and each OR's wake; the game's loop looks at its masks again after a wait or a sleep alike,
     # and a wake skipped while off costs a waiter its 1 ms timeout at most)
     "HOS_OOT_BARRIER_WAIT": "game/oot_barrier.c",
