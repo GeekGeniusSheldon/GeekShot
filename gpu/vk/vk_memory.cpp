@@ -2103,6 +2103,10 @@ bool wb_spans_on() {
     static const bool on = env_on_or("RX_VK_WB_SPANS", 1);
     return on;
 }
+bool wb_learn_fast_on() {
+    static const bool on = env_on_or("RX_VK_WB_LEARN_FAST", 1);
+    return on;
+}
 WbPages wb_ext;                  // (lo | hi << 32 of the page's last note when it covered the page in part; 0: the whole page)
 WbPages wb_rest_v, wb_rest_p;    // (the page's value and part before that note: its other bytes' newest at most)
 /// A note over [lo, hi) of page p only, before the page takes its value
@@ -2179,6 +2183,7 @@ uint64_t memory_writeback_value(uint64_t guest, uint64_t size, bool* ever, uint6
     if (part) *part = 0;
     if (whole) *whole = 0;
     if (!size) return 0;
+    if (wb_learn_fast_on() && !memory_writeback_ever(guest, size)) return 0;
     std::lock_guard lk(wb_pages_mu);
     if (wb_pages.empty()) return 0;
     const uint64_t first = guest >> kPageShift, last = (guest + size - 1) >> kPageShift;
@@ -5107,10 +5112,14 @@ uint64_t wb_cap() {
     }();
     return v;
 }
+// (longshot) pages ever followed by wb_table (below 512 GB), read lock-free before taking wb_learn_mu
+PageMarks<kPages, kChunkPages> wb_followed_ever;
 // (a written binding [lo, hi): false, write it all back; true, only the guest ranges in keep, the parts the CPU has touched)
 bool wb_leave_out(uint64_t lo, uint64_t hi, std::vector<std::pair<uint64_t, uint64_t>>& keep) {
     if (!wb_cap()) return false;
     std::lock_guard lk(wb_learn_mu);
+    if (hi > lo && hi - lo > wb_cap() && lo < (kPages << kPageShift))
+        wb_followed_ever.mark(lo >> kPageShift, (hi - 1) >> kPageShift);
     if (!wb_table.plan(lo, hi, wb_cap(), mirror_epoch, keep)) return false;   // (mirror_epoch: the submission)
     uint64_t kept = 0;
     for (const auto& k : keep) kept += k.second - k.first;
@@ -5119,6 +5128,10 @@ bool wb_leave_out(uint64_t lo, uint64_t hi, std::vector<std::pair<uint64_t, uint
 }
 void memory_note_cpu_access(uint64_t guest, uint64_t size, bool write) {
     if (!size || !wb_cap()) return;
+    constexpr uint64_t kLimit = kPages << kPageShift;
+    if (wb_learn_fast_on() && guest < kLimit && size <= kLimit - guest &&
+        !wb_followed_ever.any(guest >> kPageShift, (guest + size - 1) >> kPageShift))
+        return;
     bool stale;
     {
         std::lock_guard lk(wb_learn_mu);
@@ -5135,6 +5148,9 @@ void memory_note_cpu_access(uint64_t guest, uint64_t size, bool write) {
 void memory_note_cpu_read(uint64_t guest, uint64_t size) { memory_note_cpu_access(guest, size, false); }
 bool memory_wb_followed(uint64_t lo, uint64_t hi) {
     if (!wb_cap()) return false;
+    if (wb_learn_fast_on() && lo < hi && hi <= (kPages << kPageShift) &&
+        !wb_followed_ever.any(lo >> kPageShift, (hi - 1) >> kPageShift))
+        return false;
     std::lock_guard lk(wb_learn_mu);
     return wb_table.followed(lo, hi);
 }

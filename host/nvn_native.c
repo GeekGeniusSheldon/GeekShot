@@ -411,7 +411,8 @@ NV(nvnMemoryPoolInvalidateMappedRange) {   /* the CPU is about to read what the 
     HT_ZONE_TEXTF(tz, "%llu bytes, lr %#llx", (unsigned long long)U64(2), (unsigned long long)c->x[30]);
 #endif
     const nvn_pool *o = (const nvn_pool *)P(0);
-    if ((int64_t)U64(1) >= 0) rx_nvn_invalidate(o->gpu + U64(1), U64(2));
+    if (U64(2) && (int64_t)U64(1) >= 0 && !(o->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) && o->mem)
+        rx_nvn_invalidate(o->gpu + U64(1), U64(2));
 }
 NV(nvnMemoryPoolSetDebugLabel) {}
 /* NVNmappingRequest (0x28 bytes): physical pool (guest pointer), physical offset, virtual offset, size, storage class */
@@ -544,7 +545,11 @@ NV(nvnBufferInvalidateMappedRange) {
     HT_ZONE_TEXTF(tz, "%llu bytes, lr %#llx", (unsigned long long)U64(2), (unsigned long long)c->x[30]);
 #endif
     const nvn_buffer *o = (const nvn_buffer *)P(0);
-    if (o->pool) rx_nvn_invalidate(POOL(o->pool)->gpu + (uint64_t)o->off + U64(1), U64(2));
+    if (o->pool && U64(2) && (int64_t)U64(1) >= 0) {
+        const nvn_pool *p = POOL(o->pool);
+        if (!(p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) && p->mem)
+            rx_nvn_invalidate(p->gpu + (uint64_t)o->off + U64(1), U64(2));
+    }
 }
 NV(nvnBufferSetDebugLabel) {}
 

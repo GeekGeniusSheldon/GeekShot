@@ -4573,14 +4573,24 @@ struct DescWriter {
         Texture* tex;
         size_t img_index;
     };
+    struct UboEntry {
+        uint32_t write_idx, buf_idx;
+        uint8_t nvn_stage, slot, st_index;
+    };
     std::vector<VkWriteDescriptorSet> writes;
     std::vector<VkDescriptorBufferInfo> bufs;
     std::vector<VkDescriptorImageInfo> imgs;
     std::vector<VkBufferView> views;
     std::vector<DepthSample> depth_samples;   // (all sampled depth/stencil textures and their imgs[] slot)
+    std::vector<UboEntry> ubo_entries;
     const Program* prog = nullptr;   // (the program they were built for: a dispatch builds its own over a draw's)
+    uint64_t build_id = 0;
+    bool ubo_delta_safe = false;
     void reset() {
         writes.clear(), bufs.clear(), imgs.clear(), views.clear(), depth_samples.clear();
+        ubo_entries.clear();
+        build_id = 0;
+        ubo_delta_safe = false;
     }
 };
 TLS_OBJECT(dw, DescWriter)
@@ -4696,6 +4706,10 @@ int desc_reuse_level() {
     return level;
 }
 bool desc_slotgen_on() { return desc_reuse_level() == 2; }
+bool desc_delta_on() {
+    static const bool on = env_on_or("RX_VK_DESC_DELTA", 1);
+    return on;
+}
 /// (longshot) the Sampler cache row / RX_VK_SAMPLER_CACHE=1: what a sampler id holds is kept next to its version on the replay
 /// thread, so resolving an id that was not registered anew takes no lock (the registrations' mutex contends with the texture streaming)
 /// The row applies in play (menu_debug_rows): what is kept is checked by the slot's version, so entries from before it was
@@ -4853,6 +4867,33 @@ void tex_desc_memo_begin_recording() {
 
 VkSampler tex_desc_zero_sampler(bool is_depth) { return sampler_for(0, is_depth, false); }
 
+bool program_ubo_delta_safe(const Program& p) {
+    if (p.stages.size() > 8) return false;
+    auto bad_tex = [](const auto& list) {
+        for (const auto& d : list) {
+            if (d.cbuf_index >= 3 || d.handle_program != ~0U) return true;
+            if constexpr (requires { d.has_secondary; })
+                if (d.has_secondary && d.secondary_cbuf_index >= 3) return true;
+        }
+        return false;
+    };
+    for (const Stage& st : p.stages) {
+        if (st.nvn_stage == 5 || st.nvn_stage < 0 || st.nvn_stage >= 8) return false;
+        const Shader::Info& info = st.info;
+        if (info.native_global_bounds) return false;
+        for (const auto& d : info.storage_buffers_descriptors) {
+            if (d.is_written || d.cbuf_index >= 3 || (d.cbuf_index == 0 && d.cbuf_offset == 0xff0) ||
+                Shader::IsSimTurfStorage(d))
+                return false;
+        }
+        if (bad_tex(info.texture_buffer_descriptors) || bad_tex(info.image_buffer_descriptors) ||
+            bad_tex(info.texture_descriptors))
+            return false;
+        if (!info.image_descriptors.empty()) return false;
+    }
+    return true;
+}
+
 void build_descriptors(const NvnState& s, const Program& p) {
 #ifdef TRACY_ENABLE
     HT_SCOPE_DRAW("build_descriptors");
@@ -4863,6 +4904,9 @@ void build_descriptors(const NvnState& s, const Program& p) {
     DescWriter& out = dw();
     out.reset();
     out.prog = &p;
+    static thread_local uint64_t build_seq = 0;
+    out.build_id = ++build_seq;
+    out.ubo_delta_safe = program_ubo_delta_safe(p);
     desc_fp().clear(), desc_fp_dummy = false;   // (Descriptor reuse: the samplers' generation is read before the first handle,
     desc_fp_on = desc_slotgen_on();             // (the row read once for the whole build: it changes in play)
     desc_samp_seen = sampler_registrations_generation();   // (so one registered during the build still forces the next rebuild)
@@ -4902,15 +4946,20 @@ void build_descriptors(const NvnState& s, const Program& p) {
         return w;
     };
     const uint64_t salign = storage_binding_align();   // (the translator's: vk_internal.h)
-    for (const Stage& st : p.stages) {
+    for (size_t si = 0; si < p.stages.size(); si++) {
+        const Stage& st = p.stages[si];
         const Shader::Info& info = st.info;
         const int ns = st.nvn_stage;
         for (const auto& d : info.constant_buffer_descriptors) {
+            const uint32_t write_idx = (uint32_t)out.writes.size();
             VkWriteDescriptorSet w = write(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, d.count);
             const size_t first = out.bufs.size();
             for (uint32_t k = 0; k < d.count; k++) {
                 const auto t0 = slow_desc_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                const uint32_t buf_idx = (uint32_t)out.bufs.size();
                 out.bufs.push_back(uniform_range(s, st, d.index + k));
+                if (out.ubo_delta_safe && d.index + k >= 3)
+                    out.ubo_entries.push_back({write_idx, buf_idx, (uint8_t)ns, (uint8_t)(d.index + k), (uint8_t)si});
                 if (slow_desc_timing()) slow_descriptor(t0, "uniform buffer", d.index + k, out.bufs.back().range);
             }
             w.pBufferInfo = &out.bufs[first];
@@ -5557,6 +5606,20 @@ void build_descriptors(const NvnState& s, const Program& p) {
     }
 }
 
+void update_ubo_descriptors(const NvnState& s, const Program& p, std::vector<uint32_t>& dirty_writes) {
+    DescWriter& wr = dw();
+    for (const DescWriter::UboEntry& e : wr.ubo_entries) {
+        const auto t0 = slow_desc_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        const VkDescriptorBufferInfo bi = uniform_range(s, p.stages[e.st_index], e.slot);
+        if (slow_desc_timing()) slow_descriptor(t0, "uniform buffer", e.slot, bi.range);
+        VkDescriptorBufferInfo& cur_bi = wr.bufs[e.buf_idx];
+        if (bi.buffer != cur_bi.buffer || bi.offset != cur_bi.offset || bi.range != cur_bi.range) {
+            cur_bi = bi;
+            if (dirty_writes.empty() || dirty_writes.back() != e.write_idx) dirty_writes.push_back(e.write_idx);
+        }
+    }
+}
+
 /// Binds the descriptors built: pushed, or a set from the recording's pool
 // (push descriptors keep what is not pushed again: a program drawn again pushes only the bindings that changed,
 // while nothing else was bound at its bind point in this command buffer)
@@ -5830,6 +5893,59 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
     }
     vkUpdateDescriptorSets(dev.device, (uint32_t)wr.writes.size(), wr.writes.data(), 0, nullptr);
     vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
+    return true;
+}
+
+bool bind_descriptors_ubo_delta(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p,
+                                const std::vector<uint32_t>& dirty_writes) {
+#ifdef TRACY_ENABLE
+    HT_SCOPE_DRAW("bind_descriptors");
+#endif
+    DescWriter& wr = dw();
+    if (wr.writes.empty()) return true;
+    Pushed& ps = pushed()[bp == VK_PIPELINE_BIND_POINT_COMPUTE];
+    static const bool whole = env_on("RX_VK_PUSH_ALL");
+    if (whole || !p.push || ps.cmd != cmd || ps.layout != p.layout || ps.n != wr.writes.size() || p.fallback)
+        return bind_descriptors(cmd, bp, p);
+    if (dirty_writes.empty()) {
+        FINE_N(FC_PUSH_NONE, 1);
+        return true;
+    }
+    static thread_local std::vector<VkWriteDescriptorSet> changed;
+    changed.clear();
+    for (const uint32_t wi : dirty_writes) {
+        const uint64_t* end = ps.words.data() + (wi + 1 < ps.at.size() ? ps.at[wi + 1] : ps.words.size());
+        const int same = words_same_store(wr.writes[wi], ps.words.data() + ps.at[wi], end);
+        if (same < 0) {
+            ps.cmd = VK_NULL_HANDLE;
+            return bind_descriptors(cmd, bp, p);
+        }
+        if (!same) changed.push_back(wr.writes[wi]);
+    }
+    static const bool ub_every = ub_snapshot_wanted() && ub_snap_dedup_mode() == 1;
+    if (ub_every && !changed.empty()) {
+        changed.clear();
+        for (size_t i = 0; i < wr.writes.size(); i++) {
+            if (wr.writes[i].descriptorType != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) continue;
+            const uint64_t* end = ps.words.data() + (i + 1 < ps.at.size() ? ps.at[i + 1] : ps.words.size());
+            const int same = words_same_store(wr.writes[i], ps.words.data() + ps.at[i], end);
+            if (same < 0) {
+                ps.cmd = VK_NULL_HANDLE;
+                return bind_descriptors(cmd, bp, p);
+            }
+            changed.push_back(wr.writes[i]);
+        }
+    }
+    if (!changed.empty()) {
+        if (g_fine) {
+            fine_n[FC_PUSH_DELTA]++, fine_n[FC_PUSH_WRITES] += (int64_t)changed.size();
+            for (const VkWriteDescriptorSet& w : changed) fine_n[FC_PUSH_DESCS] += w.descriptorCount;
+        }
+        FINE_SCOPE(FT_PUSHCALL);
+        vkCmdPushDescriptorSetKHR(cmd, bp, p.layout, 0, (uint32_t)changed.size(), changed.data());
+    } else {
+        FINE_N(FC_PUSH_NONE, 1);
+    }
     return true;
 }
 
@@ -6115,6 +6231,9 @@ struct DescBound {
     bool valid = false;
     const Program* prog = nullptr;
     uint64_t bind = 0, reg = 0, ub = 0, dgen = 0;
+    uint64_t build_id = 0;
+    uint64_t tex_gen[8]{}, ssbo_gen[8]{}, ubo_gen[8]{};
+    uint8_t stage_mask = 0;
     // (Descriptor reuse: the versions of the slots the last build resolved, the samplers' generation it saw, and whether it
     // sampled an unregistered slot; the same draw keeps its descriptors while none of those moved)
     std::vector<uint64_t> fp;
@@ -6367,6 +6486,31 @@ bool desc_slots_kept(const DescBound& k, uint64_t reg_gen) {
     if (k.fp_dummy && k.reg != reg_gen) return false;      // (views without bumping any slot, so they alone stay silent)
     for (const uint64_t e : k.fp)
         if (texture_slot_version((int)(e & 0xFFFFF)) != (uint32_t)(e >> 20)) return false;
+    return true;
+}
+void desc_stages_record(DescBound& k, const NvnState& s, const Program& p) {
+    uint8_t mask = 0;
+    for (const Stage& st : p.stages)
+        if (st.nvn_stage >= 0 && st.nvn_stage < 8) mask |= (uint8_t)(1u << st.nvn_stage);
+    k.stage_mask = mask;
+    k.build_id = dw().build_id;
+    const uint64_t* ug = state_ubo_gen(s);
+    for (int i = 0; i < 8; i++) {
+        k.tex_gen[i] = s.tex_gen[i];
+        k.ssbo_gen[i] = s.ssbo_gen[i];
+        k.ubo_gen[i] = ug ? ug[i] : 0;
+    }
+}
+bool desc_stages_match(const DescBound& k, const NvnState& s, const Program& p, bool allow_ubo_diff) {
+    (void)p;
+    const uint64_t* ug = allow_ubo_diff ? nullptr : state_ubo_gen(s);
+    if (!allow_ubo_diff && !ug) return false;
+    for (int ns = 0; ns < 8; ns++) {
+        if (!(k.stage_mask & (1u << ns))) continue;
+        if (ns == 5) return false;
+        if (k.tex_gen[ns] != s.tex_gen[ns] || k.ssbo_gen[ns] != s.ssbo_gen[ns]) return false;
+        if (!allow_ubo_diff && k.ubo_gen[ns] != ug[ns]) return false;
+    }
     return true;
 }
 /// wm_sig: what the draw's program makes of the write masks (program_wm_sig)
@@ -10070,16 +10214,32 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                               std::find(gfx_depth_sampled().begin(), gfx_depth_sampled().end(), at.depth) !=
                                   gfx_depth_sampled().end();
     const bool same_desc = !no_reuse && !early_rebind && !prev_depth_fb && !may_depth_fb &&
-                           cb.desc.valid && cb.desc.prog == &p && cb.desc.bind == s.bind_gen &&
+                           cb.desc.valid && cb.desc.prog == &p &&
+                           (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
                            cb.desc.ub == ub_gen && cb.desc.dgen == dgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
                            (!p.fallback || dw().prog == &p);
+    const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !early_rebind &&
+                           !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
+                           cb.desc.dgen == dgen &&
+                           (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
+                           dw().prog == &p && dw().build_id == cb.desc.build_id &&
+                           dw().ubo_delta_safe && !dw().ubo_entries.empty() &&
+                           desc_stages_match(cb.desc, s, p, true) && !dump_on() && !watched(p.key);
     if (p.fallback && !same_desc && dw().prog != &p && cb.desc.valid && cb.desc.prog == &p) {
         static std::atomic<int> told{0};
         if (told++ < 3) logf("vk: fallback: %016llx's descriptors built again after a dispatch", (unsigned long long)p.key);
     }
     if (same_desc && slotgen && cb.desc.reg != reg_gen) st_desc_slotgen_saves++;   // (the global check would have rebuilt)
-    if (!same_desc) {
+    static thread_local std::vector<uint32_t> dirty_ubo_writes;
+    if (ubo_delta) {
+        PROF_HOT(PROF_DESC);
+        dirty_ubo_writes.clear();
+        const UbReadsScope ub_reads;
+        ub_prog_key = p.key;
+        update_ubo_descriptors(s, p, dirty_ubo_writes);
+        ub_prog_key = 0;
+    } else if (!same_desc) {
         PROF_HOT(PROF_DESC);
         FINE_N(FC_BUILDS, 1);
         trace_tex_hit = nullptr, trace_tex_mask = 0;
@@ -10107,8 +10267,10 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (!same_desc) gfx_sampled() = draw_sampled();
     if (!same_desc) {
         cb.desc.valid = false;
-        gfx_depth_sampled().clear();
-        for (const auto& ds : dw().depth_samples) gfx_depth_sampled().push_back(ds.tex);
+        if (!ubo_delta) {
+            gfx_depth_sampled().clear();
+            for (const auto& ds : dw().depth_samples) gfx_depth_sampled().push_back(ds.tex);
+        }
     }
     // (longshot) NVIDIA DLAA before the game's bloom and tone map: the frame's draws into the scene and those that read it, and
     // at the bloom's first draw DLAA on the scene, before this draw reads it (vk_temporal.cpp, pre_bloom.h). Its passes and
@@ -10249,7 +10411,11 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     if (!same_desc || pre_recorded) {   // (longshot: after DLAA's commands, its pushes are gone: temporal_pre_bloom)
         FINE_SCOPE(FT_BINDDESC);
-        if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
+        if (ubo_delta && !pre_recorded) {
+            if (!bind_descriptors_ubo_delta(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p, dirty_ubo_writes)) SKIP_HERE();
+        } else {
+            if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
+        }
         cb.desc.valid = true, cb.desc.prog = &p, cb.desc.bind = s.bind_gen, cb.desc.reg = reg_gen;
         cb.desc.ub = ub_gen, cb.desc.dgen = dgen;
         cb.desc.depth_feedback = depth_fb;
@@ -10257,6 +10423,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (desc_fp_on)   // (Descriptor reuse: what its handles resolved; the next such draw may keep it through other slots' churn)
             cb.desc.fp = desc_fp(), cb.desc.fp_dummy = desc_fp_dummy, cb.desc.samp = desc_samp_seen,
             cb.desc.destroy = desc_destroy_seen;
+        desc_stages_record(cb.desc, s, p);
     } else {
         st_desc_reused++;
     }

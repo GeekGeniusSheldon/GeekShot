@@ -702,6 +702,9 @@ void prepare_restart_forgive();
 void prepare_left_workers_note();   // (longshot, vk_draw.cpp) predict_run or precompile_run left workers inside the driver
 bool prepare_left_workers();
 void fill_replay_table(MkwVkRenderer& t);     // vk_replay.cpp
+struct NvnState;
+/// Per-stage uniform-buffer binding generation sidecar for NvnState (vk_replay.cpp), kept out of vk_state.h so NvnState layout stays unchanged.
+const uint64_t* state_ubo_gen(const NvnState& s);
 
 } // namespace mkwvk
 

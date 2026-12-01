@@ -1215,12 +1215,20 @@ void post_part_submit(const PartSubmit& s) {
 
 // ---- NVN state (the draw path's, vk_state.h) ----
 NvnState state;
+std::array<uint64_t, 8> state_ubo_gen_arr{};
 // (each of the game's queues has one of its own, as the console's channels do: their command buffers are replayed in
 // turns at their event waits (submit_job), and one's draws went on with what another's had set. A queue seen first
 // starts from the state the replay was at, as all of them did before. The queue-less replays (RX_VK_ASYNC=0, the
 // bench) keep the one above.)
 std::unordered_map<uint64_t, NvnState> qstates;
+std::unordered_map<const NvnState*, std::array<uint64_t, 8>> q_ubo_gens;
 NvnState* cur_state = &state;
+uint64_t* cur_ubo_gen = state_ubo_gen_arr.data();
+uint64_t* ubo_gen_for(const NvnState& s) {
+    if (&s == cur_state) return cur_ubo_gen;
+    if (&s == &state) return state_ubo_gen_arr.data();
+    return q_ubo_gens[&s].data();
+}
 /// (longshot) The first query of the oldest occlusion run still open in a queue's state other than except (UINT64_MAX: none)
 uint64_t occ_open_oldest(const NvnState* except) {
     uint64_t m = UINT64_MAX;
@@ -1236,17 +1244,23 @@ void use_queue_state(uint64_t queue) {
     if (queue) {
         auto it = qstates.find(queue);
         if (it == qstates.end()) {
+            std::array<uint64_t, 8> prev_ubo{};
+            std::copy_n(cur_ubo_gen, 8, prev_ubo.begin());
             it = qstates.emplace(queue, *cur_state).first;
+            q_ubo_gens.emplace(&it->second, prev_ubo);
             occ_state_copied(it->second);   // (longshot: the other queue's open occlusion run is not this one's)
         }
         s = &it->second;
     }
     if (s == cur_state) return;
     cur_state = s;
+    uint64_t* ug = (s == &state) ? state_ubo_gen_arr.data() : q_ubo_gens[s].data();
+    cur_ubo_gen = ug;
     static uint64_t gen_base = 0;
     gen_base += 1ull << 32;
     s->bind_gen = gen_base, s->rt_serial = gen_base;
     for (int k = 0; k < kNvnStages; k++) s->tex_gen[k] = gen_base, s->ssbo_gen[k] = gen_base;
+    for (int k = 0; k < 8; k++) ug[k] = gen_base;
 }
 
 /// payload's copy of a payload shorter than its type, rare: a function of its own, so that the compiler can't merge it with the
@@ -1453,6 +1467,12 @@ void ub_prune(uint64_t done) {
 uint64_t ub_generation() {
     return ub_gen;
 }
+const uint64_t* state_ubo_gen(const NvnState& s) {
+    if (&s == cur_state) return cur_ubo_gen;
+    if (&s == &state) return state_ubo_gen_arr.data();
+    auto it = q_ubo_gens.find(&s);
+    return it != q_ubo_gens.end() ? it->second.data() : nullptr;
+}
 void ub_thread_off() {
     ub_limit = 0;
 }
@@ -1477,11 +1497,27 @@ struct UbGapCache {
     size_t first = 0, lim = 0;
     bool on = false;
 };
-thread_local UbGapCache ub_gap_cache;
+bool ub_gap8_on() {
+    static const bool on = env_on_or("RX_VK_UB_GAP8", 1);
+    return on;
+}
+thread_local UbGapCache ub_gap_cache[8];
+thread_local uint64_t ub_gap_epoch = 0;
+thread_local size_t ub_gap_count = 0, ub_gap_next = 0;
 bool ub_gap_holds(uint64_t addr, uint64_t n, size_t first, size_t lim) {
-    return n && ub_gap_cache.on && ub_gap_cache.epoch == ub_list_epoch.load(std::memory_order_relaxed) &&
-           ub_gap_cache.first == first && ub_gap_cache.lim == lim && addr >= ub_gap_cache.lo &&
-           addr + n >= addr && addr + n <= ub_gap_cache.hi;
+    if (!n || addr + n < addr) return false;
+    const uint64_t epoch = ub_list_epoch.load(std::memory_order_relaxed);
+    if (!ub_gap8_on()) {
+        const UbGapCache& c = ub_gap_cache[0];
+        return c.on && c.epoch == epoch && c.first == first && c.lim == lim && addr >= c.lo && addr + n <= c.hi;
+    }
+    if (ub_gap_epoch != epoch) return false;
+    const uint64_t end = addr + n;
+    for (size_t i = 0; i < ub_gap_count; i++) {
+        const UbGapCache& c = ub_gap_cache[i];
+        if (c.on && c.epoch == epoch && c.first == first && c.lim == lim && addr >= c.lo && end <= c.hi) return true;
+    }
+    return false;
 }
 bool ub_try_gap(size_t first, size_t lim, uint64_t addr, uint64_t n) {
     if (first > lim) return false;
@@ -1493,7 +1529,31 @@ bool ub_try_gap(size_t first, size_t lim, uint64_t addr, uint64_t n) {
     uint64_t lo = 0, hi = 0;
     if (!ub_gap(from, to, addr, n, &lo, &hi)) return false;
     if (ub_list_epoch.load(std::memory_order_relaxed) != epoch) return false;   // (the list changed: do not keep the gap)
-    ub_gap_cache = {epoch, lo, hi, first, lim, true};
+    if (!ub_gap8_on()) {
+        ub_gap_cache[0] = {epoch, lo, hi, first, lim, true};
+        return true;
+    }
+    if (ub_gap_epoch != epoch) {
+        ub_gap_epoch = epoch;
+        ub_gap_count = 0;
+        ub_gap_next = 0;
+    }
+    for (size_t i = 0; i < ub_gap_count; i++) {
+        if (ub_gap_cache[i].first == first && ub_gap_cache[i].lim == lim && ub_gap_cache[i].lo == lo &&
+            ub_gap_cache[i].hi == hi) {
+            ub_gap_cache[i].epoch = epoch;
+            ub_gap_cache[i].on = true;
+            return true;
+        }
+    }
+    size_t slot;
+    if (ub_gap_count < 8) {
+        slot = ub_gap_count++;
+    } else {
+        slot = ub_gap_next;
+        ub_gap_next = (ub_gap_next + 1) & 7;
+    }
+    ub_gap_cache[slot] = {epoch, lo, hi, first, lim, true};
     return true;
 }
 // (a draw reads the same uniform words as the draw before it. The gap is what says later updates missed the word:
@@ -2064,6 +2124,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                 if (!buf_unchanged(u.stage, u.index, u.addr, u.size, b.stage, index, b.r[i].address, b.r[i].size)) {
                     s.bind_gen++;
                     if (b.ssbo) s.ssbo_gen[b.stage] = s.bind_gen;
+                    else ubo_gen_for(s)[b.stage] = s.bind_gen;
                 }
                 u.stage = b.stage, u.index = index, u.addr = b.r[i].address, u.size = b.r[i].size;
             }
@@ -2084,6 +2145,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                 if (!buf_unchanged(u.stage, u.index, u.addr, u.size, b.stage, b.index, b.addr, b.size)) {
                     s.bind_gen++;
                     if (h.op == NOP_BIND_SSBO) s.ssbo_gen[b.stage] = s.bind_gen;
+                    else ubo_gen_for(s)[b.stage] = s.bind_gen;
                 }
                 u = b;
             }

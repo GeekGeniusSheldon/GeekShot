@@ -89,7 +89,38 @@ static void marks() {
     std::puts("PASS: marks by page, across words and chunks never made, the window's end");
 }
 
+// Read the tables directly: the production lookups can themselves return early from the marks being checked.
+static bool wb_agrees(uint64_t g, uint64_t size) {
+    bool ever = false;
+    if (size) {
+        std::lock_guard lk(wbt::wb_pages_mu);
+        wbt::wb_pages.max_in(g >> wbt::kPageShift, (g + size - 1) >> wbt::kPageShift, &ever);
+    }
+    return wbt::memory_writeback_ever(g, size) == ever;
+}
+
+static bool vw_agrees(uint64_t g, uint64_t size) {
+    bool listed = false;
+    if (size) {
+        std::lock_guard lk(vwt::vw_mu);
+        for (const auto& [lo, hi] : vwt::vw)
+            if (lo < g + size && hi > g) { listed = true; break; }
+    }
+    return !listed || vwt::texture_gpu_written_ever(g, size);
+}
+
 static void agree_wb() {
+    constexpr uint64_t P = 1ull << wbt::kPageShift;
+    wbt::wb_pages_note(10 * P + 1, 12 * P + 1, 1, 0);
+    for (uint64_t p = 10; p <= 12; p++) CHECK(wb_agrees(p * P, 1));
+    // Simulate a two-page note whose last covered page was omitted from the marks.
+    wbt::wb_pages_note(20 * P, 21 * P, 1, 0);
+    {
+        std::lock_guard lk(wbt::wb_pages_mu);
+        wbt::wb_pages.set(21, 1);
+    }
+    CHECK(wb_agrees(20 * P, 1) && !wb_agrees(21 * P, 1));
+    wbt::wb_ever.mark(21, 21);
     std::mt19937_64 r(7);
     const uint64_t span = wbt::kPages << wbt::kPageShift;
     for (int round = 0; round < 4000; round++) {
@@ -98,17 +129,31 @@ static void agree_wb() {
             wbt::wb_pages_note(lo, hi, 1 + r() % 50, r() % 2);
         }
         const uint64_t g = r() % (span + 0x4000), size = r() % 3 ? 1 + r() % 0x3000 : 0;
-        bool ever = true;
-        wbt::memory_writeback_value(g, size, &ever, nullptr, nullptr);
-        CHECK(wbt::memory_writeback_ever(g, size) == ever);
+        CHECK(wb_agrees(g, size));
     }
-    std::puts("PASS: memory_writeback_ever is memory_writeback_value's ever, range by range");
+    std::puts("PASS: memory_writeback_ever agrees with the locked pages, range by range");
 }
 
 static void agree_vw() {
     std::mt19937_64 r(11);
     std::vector<std::unique_ptr<vwt::Texture>> ts;
     const uint64_t top = 1ull << 39;
+    vwt::Texture covered;
+    covered.gpu = 0x1001, covered.guest_size = 0x2000;
+    vwt::vw_note(covered);
+    CHECK(vw_agrees(0x1001, 1) && vw_agrees(0x2000, 1) && vw_agrees(0x3000, 1));
+    // Simulate a two-page listed texture with its last page missing from the marks.
+    vwt::vw_ever.mark(0x14, 0x14);
+    {
+        std::lock_guard lk(vwt::vw_mu);
+        vwt::vw[0x14000] = 0x16000;
+    }
+    CHECK(vw_agrees(0x14000, 1) && !vw_agrees(0x15000, 1));
+    {
+        std::lock_guard lk(vwt::vw_mu);
+        vwt::vw.erase(0x14000);
+        vwt::vw.erase(covered.gpu);
+    }
     auto addr = [&] { return r() % 4 ? r() % (64ull << 20) : top - (r() % (8ull << 20)); };   // (some at 512 GB's edge)
     for (int round = 0; round < 6000; round++) {
         const unsigned k = (unsigned)(r() % 10);
@@ -131,12 +176,12 @@ static void agree_vw() {
         }
         const uint64_t g = addr(), size = r() % 5 ? 1 + r() % 0x20000 : 0;
         // (an empty range: invalidate returns before it asks, and texture_gpu_written_in answers for the point lo)
-        if (size && vwt::texture_gpu_written_in(g, size)) CHECK(vwt::texture_gpu_written_ever(g, size));
+        CHECK(vw_agrees(g, size));
         CHECK(!vwt::texture_gpu_written_ever(g, 0));
     }
     CHECK(vwt::texture_gpu_written_ever(top - 0x1000, 0x2000) && vwt::texture_gpu_written_ever(top, 0x40) &&
           vwt::texture_gpu_written_ever(0x1000, ~0ull));   // (past 512 GB, or wrapping: not followed)
-    std::puts("PASS: texture_gpu_written_ever wherever texture_gpu_written_in, and past 512 GB");
+    std::puts("PASS: texture_gpu_written_ever wherever the locked list has a texture, and past 512 GB");
 }
 
 static void threads() {

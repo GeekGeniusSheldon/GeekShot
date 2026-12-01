@@ -55,7 +55,8 @@ def main():
     direct_note = block(source, "void note_direct_write(") if "void note_direct_write(" in source else ""
     # (wb_ever, the marks wb_pages_note sets for invalidate_quick: gpu/vk/page_marks.h)
     marks = '#include "%s"\nusing mkwvk::PageMarks;' % (ROOT / "gpu/vk/page_marks.h").as_posix()
-    actual = "\n\n".join([marks, pages, block(source, "void wb_pages_note("), block(source, "uint64_t memory_writeback_value("),
+    wb_ever_fn = block(source, "bool memory_writeback_ever(") if "bool memory_writeback_ever(" in source else ""
+    actual = "\n\n".join([marks, pages, block(source, "void wb_pages_note("), wb_ever_fn, block(source, "uint64_t memory_writeback_value("),
         block(source, "uint64_t gpu_bind_stamp("), block(source, "uint32_t bind_slot("), block(source, "bool bind_memo_hit("),
         block(source, "struct BindMemo {", True), "thread_local BindMemo bind_memo[256];", direct_note,
         block(source, "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"),
