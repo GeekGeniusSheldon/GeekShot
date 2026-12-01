@@ -687,7 +687,7 @@ pub fn run_with(
     match crate::output::take(&mut args) {
         Ok(asked) => crate::output::set(asked),
         Err(why) => {
-            crate::usage_error(why, json);
+            let _ = crate::usage_error(why, json);
             return 2;
         }
     };

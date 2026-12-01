@@ -897,14 +897,14 @@ fn exe_resources(o: &Options, l: &Layout) -> Result<Vec<PathBuf>> {
     let shell = match std::fs::read(o.root.join("assets/longshot-desktop.ico")) {
         Ok(ico) => Ok(ico),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::read(o.root.join("assets/longshot.ico")),
-        Err(e) => return Err(Error::io(&o.root.join("assets/longshot-desktop.ico"), e)),
+        Err(e) => return Err(Error::io(o.root.join("assets/longshot-desktop.ico"), e)),
     };
     if let Ok(ico) = shell {
         let shell = res::ico_images(&ico)?;
         let window = match std::fs::read(o.root.join("assets/longshot-window.ico")) {
             Ok(ico) => res::ico_images(&ico)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(Error::io(&o.root.join("assets/longshot-window.ico"), e)),
+            Err(e) => return Err(Error::io(o.root.join("assets/longshot-window.ico"), e)),
         };
         let brand = o.work.join("longshot_brand.res");
         generated::write(&brand, &res::icon_res(&shell, &window))?;

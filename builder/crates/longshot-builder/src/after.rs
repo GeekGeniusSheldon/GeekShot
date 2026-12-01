@@ -395,7 +395,7 @@ pub fn diagnostics(exe: &Path, args: &[String]) -> i32 {
     let json = match crate::output::take(&mut args) {
         Ok(output) => output == Some(crate::output::Output::Json),
         Err(error) => {
-            crate::usage_error(error, requested_json);
+            let _ = crate::usage_error(error, requested_json);
             return 2;
         }
     };

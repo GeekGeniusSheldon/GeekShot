@@ -734,7 +734,7 @@ pub fn settle_language(out: &Path, settings: &Path, code: &str) -> Result<(Place
     let (root, config) = (out.join("language.txt"), out.join("config/language.txt"));
     if build_core::game_layout::organized(out) && root.is_file() && !config.exists() {
         use build_core::IoContext;
-        std::fs::create_dir_all(out.join("config")).at(&out.join("config"))?;
+        std::fs::create_dir_all(out.join("config")).at(out.join("config"))?;
         std::fs::rename(&root, &config).at(&config)?;
     }
     Ok((placed, Vec::new()))
