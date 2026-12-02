@@ -440,6 +440,9 @@ instrument's notes) are unset until you bind them to inputs of your own.
 Point at an entry and left-click to choose it (A), right-click to go back (B); the wheel turns the pause menu's pages,
 scrolls lists and zooms the map, and dragging pans the map.
 
+**Item carousel (Windows):** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, the wheel turns the row of items a
+notch at a time, and moving the mouse leaves the choice where it is.
+
 **Rumble:** a Switch Pro Controller plays the game's HD rumble as the console does (on Linux it needs Steam's
 udev rules, the `steam-devices` package on most distributions). A third-party pad in Switch mode that turns it into
 weak rumble or none gets the plain motor rumble with `HOS_HD_RUMBLE=0` in `longshot_env.txt`.

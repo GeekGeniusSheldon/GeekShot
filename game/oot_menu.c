@@ -37,6 +37,16 @@ void hos_input_movie_menu(int kind, uint64_t screen, uint64_t button, const char
 int hos_input_movie_menu_take(uint64_t screen, MovieMenu *out);
 void hos_input_movie_menu_done(int met);
 int hos_input_movie_playing(void);
+/* The item carousel (N_SlideList_00, shown while L or R is held in play: Q or R on the keyboard), its every frame told
+   to the host (host/nn_hid.c): the captured mouse's motion is a pointing right stick while L or R is held, and held over
+   it ran the choice to the row's end, so while the carousel is shown the motion steers nothing; the wheel turns it
+   (item_choice_tick). Windows' alone: Linux has no carousel wheel yet, so there the mouse still steers as it did
+   (Longshot #2672) */
+#define ITEM_CHOICE_VTABLE 0x84c0d430ULL
+void hos_mouse_item_choice_shown(void);   /* (host/nn_hid.c) */
+static void item_choice_seen(uint64_t screen) {
+    if (screen && hos_mem_region(screen, 8) && G64(screen) == ITEM_CHOICE_VTABLE) hos_mouse_item_choice_shown();
+}
 
 /* A guest read, of the pointers the game's objects hold: inside the guest's space (below 1 MB: a null pointer's), it is
    read as the lifted code reads it; a page there not committed yet is committed on the touch (mkw_glue.c
@@ -366,7 +376,6 @@ static void mouse_tick(Ctx *c, uint64_t screen) {
    notch each. Each press after the last one queued has been let go (60 ms down, 60 up: a notch the next frame would
    otherwise press while the last is held, and the game sees one press), at most 0.72 s ahead, so the row stops soon
    after the wheel */
-#define ITEM_CHOICE_VTABLE 0x84c0d430ULL
 int hos_mouse_wheel_take(void);   /* (display.c) */
 static void item_choice_tick(void) {
     static int64_t dpad_free_ns;   /* (when the last press queued here has been let go) */
@@ -752,7 +761,8 @@ static int button_rect(uint64_t button, Rect *r) {
 
 /* ---- The screens f_802f1380 runs for (the HUD's, the menus', the title's: each frame each). The mouse is for the one
    in front: of those that ran in the last 100 ms with a focused button shown (or one gone for under 0.5 s: the map's
-   list loses it for 6 to 24 frames as it moves), the one that came last (a dialog over the menu that opened it). Whether a screen has a focused button is looked at 10 times a second (each look reads its list) */
+   list loses it for 6 to 24 frames as it moves; the panel's pages and the item carousel, which show none, whenever they
+   run), the one that came last (a dialog over the menu that opened it). Whether a screen has a focused button is looked at 10 times a second (each look reads its list) */
 typedef struct { uint64_t screen, vt; int64_t first_ns, seen_ns, lost_ns; int focus, running; unsigned n; } Seen;
 static Seen seen[24];
 static SRWLOCK seen_lock = SRWLOCK_INIT;   /* (the screens' updates run on several of the game's threads at once) */
@@ -784,6 +794,7 @@ static Seen *screen_seen(uint64_t screen, int64_t now) {
 void hos_oot_menu_tick(Ctx *c, uint64_t screen) {
     if (!screen) return;
     sprint_menu_tick(screen);
+    item_choice_seen(screen);
     if (trace < 0) trace = env_on("HOS_MENU_TRACE");
     const int64_t now = hos_now_ns();
     AcquireSRWLockExclusive(&seen_lock);
@@ -820,7 +831,8 @@ void hos_oot_menu_tick(Ctx *c, uint64_t screen) {
     }
     const Seen *front = NULL;
     for (int i = 0; i < (int)(sizeof seen / sizeof *seen); i++)
-        if (seen[i].screen && (seen[i].focus || now - seen[i].lost_ns < 500000000 || panel_page_vt(seen[i].vt) >= 0) &&
+        if (seen[i].screen && (seen[i].focus || now - seen[i].lost_ns < 500000000 || panel_page_vt(seen[i].vt) >= 0 ||
+                               seen[i].vt == ITEM_CHOICE_VTABLE) &&
             seen[i].running && now - seen[i].seen_ns < 100000000 &&
             (!front || seen[i].first_ns > front->first_ns))   /* (its focus gone for under 0.5 s: a list's moment between rows) */
             front = &seen[i];

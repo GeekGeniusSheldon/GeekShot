@@ -83,6 +83,7 @@ void hos_mouse_game_menu(void);
 void hos_mouse_game_menu_gone(void);
 int hos_mouse_game_pointer(int *x, int *y, int *w, int *h, uint32_t *pressed, int *wheel);
 int hos_mouse_wheel_take(void);
+void hos_mouse_item_choice_shown(void);   /* (nn_hid.c) the item carousel ran a frame: the mouse's motion steers nothing */
 int hos_disable_camera_centering(void);
 void hos_mouse_camera(uint64_t cam);   /* the native mouse look, at the player camera's update */
 

@@ -278,6 +278,17 @@ double hos_mouse_sensitivity(void) {
     return s < 0.1 ? 0.1 : s > 5 ? 5 : s;
 }
 
+/* (game/oot_menu.c) The item carousel, shown while L or R is held in play (Q or R on the keyboard), ran a frame: for 100 ms
+   on (its frames come each one) the mouse's motion steers nothing (read_input), since a pointing stick held over runs its
+   choice to the row's end; the wheel turns it. Windows tells the host so; Linux has no carousel wheel yet, so there the
+   mouse still steers as before (Longshot #2672) */
+static volatile LONG64 item_choice_ns;
+void hos_mouse_item_choice_shown(void) { InterlockedExchange64(&item_choice_ns, hos_now_ns()); }
+int hos_mouse_item_choice(void) {
+    const int64_t at = InterlockedCompareExchange64(&item_choice_ns, 0, 0);
+    return at && hos_now_ns() - at < 100000000;
+}
+
 static int mouse_stick(int32_t *rx, int32_t *ry, int pointing) {
     static int64_t next_tick;
     static int32_t shown[2];
@@ -1607,6 +1618,8 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
     if (as_stick) {
         captured = mouse_stick(&mouse[2], &mouse[3], (int)((*buttons | *taps | toggles.latched) >> B_L & 1));
         if (deck_builtin_input) mouse[2] = mouse[3] = 0;   /* (taken for the pointer's sake, never the camera's) */
+        int hos_mouse_item_choice(void);
+        if (hos_mouse_item_choice()) mouse[2] = mouse[3] = 0;   /* (the item carousel: the wheel's, not the motion's) */
         if (captured) stick_max(stick, mouse);
     }
     /* (the side buttons in the game's menus; not with Mouse camera Off, where no button of the mouse is a control) */

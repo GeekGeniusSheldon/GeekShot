@@ -46,7 +46,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ("foreground", "script-background", "script-background-switch", "headless", "noactivate", "live-background",
          "no-script-background", "exclusive-foreground", "exclusive-background", "pads-env", "pads-menu", "pads-off",
          "frame-hold", "live-frame", "reuse-frame", "wall", "zero", "empty", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle",
-         "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "held-input", "sprint-toggle", "stick-directions")
+         "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle",
+         "stick-directions")
 
 
 def main():
@@ -66,7 +67,7 @@ def main():
     if "key(" in behind or "mouse" in behind:
         raise SystemExit("behind another window the keyboard or mouse would reach the game")
     option = replay[replay.index("t.option = "):]
-    option = option[:option.index("};") + 2]
+    option = option[:option.index("\n    };") + 7]   # (the lambda's own end: a table inside it closes with "};" too)
     if "id == 4 ? opts.pad_background" not in option:
         raise SystemExit("the host cannot see the menu's row (option 4)")
     if '"Controller in background", &opts.pad_background' not in menu:
@@ -147,7 +148,8 @@ static void player_used(void) { player_stamps++; }
                                   for name in ("hos_title_input", "hos_frame_step_buttons"))
     env = os.environ.copy()
     for name in list(env):
-        if name.startswith("HOS_INPUT_") or name in ("HOS_HEADLESS", "HOS_WINDOW_NOACTIVATE"):
+        # (HOS_MOUSE_* as well: read_input reads HOS_MOUSE_NATIVE itself, overriding the fixture's mouse_mode)
+        if name.startswith(("HOS_INPUT_", "HOS_MOUSE_")) or name in ("HOS_HEADLESS", "HOS_WINDOW_NOACTIVATE"):
             del env[name]
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
     def run(command, environment=None):
@@ -168,10 +170,11 @@ static void player_used(void) { player_stamps++; }
             raise SystemExit("missing C compiler (set CC or install gcc or clang)")
         run(cc + ["-std=c11", "-include", ENV_ON_H, "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
              "-D_CRT_SECURE_NO_WARNINGS",
-             "-I" + str(folder), str(ROOT / "tests/input_background_test.c"), "-o", str(exe)])
+             "-I" + str(folder), str(ROOT / "tests/input_background_test.c"), "-o", str(exe)]
+            + ([] if os.name == "nt" else ["-lm"]))   # (sqrt, the stick's length: libm is its own library on Linux)
         for case in ((a.case,) if a.case else CASES):
             case_env = dict(env)
-            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "held-input", "sprint-toggle", "stick-directions"):
+            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle", "stick-directions"):
                 case_env["HOS_INPUT_SCRIPT"] = "0:A+LUP/200"
             if case in ("frame-hold", "live-frame", "reuse-frame"):
                 case_env["HOS_INPUT_FRAME_CLOCK"] = "1"
