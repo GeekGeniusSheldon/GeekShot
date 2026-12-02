@@ -6,7 +6,8 @@ game's conditions read, counted to last frame's value again, stayed cleared). Th
 
 - every host->gpu_write in gpu/vk is guest_cpu_write's own, or marked "shadows hear of" with a guest_cpu_wrote after it
 - guest_cpu_write writes and reports; guest_cpu_wrote reports into the replay's list, which shadows_forget_written reads
-- memory_collect_written reports every page it collects (the only report of the game's writes with RX_VK_CAPTURE=0)
+- memory_collect_written reports every page it collects that no capture takes (the only report of the game's writes with
+  RX_VK_CAPTURE=0; a page left to the next capture is reported when that one is taken: tests/test_wb_pending_capture.py)
 - the in-stream clear (NOP_CLEAR_BUF) and the report words write through guest_cpu_write
 - a written binding given the guest buffer of a mirrored pool forgets its pages (shadow_forget)
 
@@ -63,9 +64,12 @@ class ShadowReports(unittest.TestCase):
         self.assertIn("shadow_written_pages", forget)
         self.assertIn("shadow_written_collected_list", forget)
 
-    def test_the_collection_reports_every_page(self):
+    def test_the_collection_reports_every_page_no_capture_takes(self):
         collect = body(self.memory, "void memory_collect_written(")
-        self.assertRegex(collect, r"shadow_written_collected\(pages, n\)")
+        self.assertRegex(collect, r"stamp_page\(pages\[i\], g\);\s+stamped\.push_back\(pages\[i\]\);")
+        self.assertRegex(collect, r"shadow_written_collected\(stamped\.data\(\), \(int64_t\)stamped\.size\(\)\)")
+        take = body(self.memory, "bool take_capture(std::unique_ptr<Capture> c, uint64_t value, uint64_t completed)")
+        self.assertRegex(take, r"shadow_written\(c->pages\.data\(\), \(int64_t\)c->pages\.size\(\)\)")
 
     def test_a_written_binding_past_the_mirror_forgets_its_pages(self):
         bind = body(self.memory, "BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {")
