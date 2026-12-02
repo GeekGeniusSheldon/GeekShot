@@ -1,5 +1,8 @@
 """Exercise FSR 3.1 frame generation's gameplay HUD capture selector without Vulkan.
 
+The picture is found while vk_framegen.cpp framegen_hud_wanted: FSR 3.1's interpolation asked, or NVIDIA DLSS Frame
+Generation through NGX making the frames (its HUD-less colour, #1075).
+
 Run python -I -B tests/test_fsr3fi_hud_capture.py --cxx clang++.
 """
 import argparse
@@ -38,6 +41,9 @@ namespace fsr3fi {
 bool enabled = true;
 bool frames_wanted() { return enabled; }
 }
+// (vk_framegen.cpp's: FSR 3.1's interpolation asked, or NVIDIA DLSS Frame Generation (NGX) making the frames, #1075)
+bool dlss_takes = false;
+bool framegen_hud_wanted() { return fsr3fi::frames_wanted() || dlss_takes; }
 namespace reshade { std::atomic<bool> enabled{false}; }
 
 Texture in_tex{1920, 1080, SCENE}, out_tex{1920, 1080, SCENE};
@@ -86,6 +92,9 @@ int main() {
     out_tex.format = SCENE;
     fsr3fi::enabled = false;
     expect("HUD capture ran with FSR frame generation inactive", full, nullptr);
+    dlss_takes = true;
+    expect("DLSS FG (NGX) making the frames found no pre-HUD picture for its HUD-less colour (#1075)", full, &out_tex);
+    dlss_takes = false;
     reshade::enabled = true;
     expect("ReShade could not find the gameplay picture without frame generation", full, &out_tex);
     std::puts("PASS: FSR 3.1 HUD capture selects the native gameplay picture and keeps its other guards");

@@ -260,7 +260,7 @@ who makes the frames. `framegen_record` in [`vk_framegen.cpp`](../../../gpu/vk/v
 
 | Order | Maker | Inputs | When |
 |---|---|---|---|
-| 1 | NVIDIA DLSS Frame Generation (NGX) | The chain's depth, motion and camera, copied by `dlss_fg_inputs` after a successful evaluation | Fixed multiplier only, up to the runtime's most frames + 1 (`dlss_fg_most`); Auto runs as one where its 2x fits (below). Needs a temporal upscaler drawing; without one the set is skipped with `FG_SKIP_INPUTS` |
+| 1 | NVIDIA DLSS Frame Generation (NGX) | The chain's depth, motion and camera, copied by `dlss_fg_inputs` after a successful evaluation; the picture from before the HUD ([below](#the-hud-for-dlss-fg-ngx)) | Fixed multiplier only, up to the runtime's most frames + 1 (`dlss_fg_most`); Auto runs as one where its 2x fits (below). Needs a temporal upscaler drawing; without one the set is skipped with `FG_SKIP_INPUTS` |
 | 2 | AMD FSR 3.1 interpolation | Its own scene depth and camera motion, replaced by the chain's motion when the chain makes one (`temporal_fg_inputs` makes it even with no engine drawing) | FSR 3.1 FG chosen, or DLSS FG where DLSS-G does not run (`fsr3fi::frames_wanted`). Fixed or Auto |
 | 3 | Built-in interpolation | Colour only: block-matched optical flow (`RX_VK_FRAMEGEN_RADIUS`) | Whatever the others did not make |
 
@@ -329,6 +329,52 @@ The game draws its HUD into the same picture as the scene, after the gameplay up
 5. With no copy this frame (no gameplay upscale, or a picture that is not the presented size), the patched passes guess
    the HUD as pixels unchanged while the scene moves. `RX_VK_FSR_FG_HUD=0` runs AMD's passes unpatched, the HUD moving
    with the scene.
+
+The copies are made while `framegen_hud_wanted()` (`vk_draw.cpp`'s `upscale_picture` asks it too): FSR 3.1 asked
+(`fsr3fi::frames_wanted`, also true at DLSS FG, for the sets DLSS-G does not make), or DLSS FG through NGX making the
+frames (below).
+
+### The HUD for DLSS FG (NGX)
+
+Given the presented picture alone, DLSS-G can move the HUD (the hearts, the minimap and its arrow, the button prompts)
+with the scene's motion in the frames it makes (#1075). NGX takes a HUD-less colour for this (`HUDLess`: the scene
+before any UI, the back buffer itself wherever no UI is), which is exactly `hud.hudless` above.
+
+1. `framegen_record` gives `hud.hudless` to `dlss_fg_frames` (`DlssFgHud`) when `hud_source` made it this present, and
+   `dlss_fg_frames` gives it to NGX as `pHudless`, at the back buffer's size and format (`RGBA8`, `RGB10A2` in Native
+   HDR). Not on a present without a copy (a menu, a movie). `RX_VK_DLSS_FG_HUDLESS=0` gives the picture alone, as before.
+   It does not follow FSR 3.1's own `RX_VK_FSR_FG_HUDLESS`.
+2. Native HDR: the copies are the game's linear picture (`RGBA16F`) and the frame is the game's own HDR10 picture (PQ,
+   Rec. 2020), so `hudless_pq` (`shaders/fg_hudless_pq.comp`) writes the scene under the HUD again, encoded as HDR10
+   as the standards have it and as Longshot's own HDR10 output encodes a linear picture (`hdr_encode.comp`'s Expanded
+   mode with no highlight gain, `vk_imgui.cpp` `hdr10_of`): Rec. 709's primaries to Rec. 2020's (ITU-R BT.2087), 1 at
+   the paper white (`HOS_OPT_HDR_WHITE`, the white the game is given too), then per channel ST 2084's PQ (ITU-R
+   BT.2100) of the light over 10000 nits. Where no HUD is, the HUD-less picture is the presented frame itself.
+   The log says it once (`vk: DLSS Frame Gen (NGX): Native HDR: the HUD-less picture under the HUD encoded as ...`). If
+   its pipeline is not made, Native HDR gets no HUD-less picture.
+3. The copies are made for DLSS-G itself where FSR 3.1 does not ask for them (`RX_VK_FSR_FG=0`, a GPU FSR 3.1 does not
+   run on): `dlss_fg_takes_hud` (DLSS FG asked and running on a temporal upscaler, `dlss_fg_most() > 0`, at a
+   multiplier of 2 or more, `framegen_now() >= 2`: a Fixed one, or Auto's by DLSS FG). Without FSR 3.1 the HUD layer is
+   not made for it.
+4. `RX_VK_DLSS_FG_UIR=1` (off, for an A/B): NGX's UI recomposition is asked at the feature's creation
+   (`UserInterfaceRecompositionEnabled`), and each set is also given the HUD alone as `pUI` (`hud_ui`,
+   `shaders/fg_hud_ui.comp`, `RGBA8`): how opaque each HUD pixel is, `1 - T` where the HUD layer knows its
+   see-through amount, else 1, and its colour premultiplied so that `ui + (1 - a) × hudless` is this frame. DLSS-G then
+   makes its frames from the scene alone and lays the HUD back over them. The layer is made for it then. A feature with
+   UI recomposition wants the HUD alone with each HUD-less picture, so a set without it (its pass or image not made, no
+   copy this present, Native HDR, where no HUD alone is made) is made by a feature without UI recomposition, made again
+   so; after 6 such changes in a run UI recomposition stays off (`kFgUirChangesOff`, the log says it).
+5. NGX's 600-present line counts the sets DLSS-G made with the HUD-less picture (and with the HUD alone).
+
+What the copies cost at the output size: `hud.before` and `hud.after`, two of each at the picture's size and format
+(`B10G11R11`: 4 bytes a pixel; `RGBA16F`: 8), `hud.source` and `hud.hudless` (4 bytes), and with the layer `hud.fit`
+(8) and `hud.layer` (4, or 8 in HDR): 36 bytes a pixel in SDR, about 133 MB at 2560×1440 and 300 MB at 3840×2160. At DLSS
+FG on a GPU FSR 3.1 also runs on (`fsr3fi::capable`), all of them were made before the HUD-less picture was given, for
+FSR 3.1's fallback: giving it adds nothing. Without FSR 3.1, 24 bytes a pixel without the layer; `RX_VK_DLSS_FG_UIR=1`
+adds `hud.ui` (4) and the layer.
+
+DLSS FG through Streamline (below) gets no HUD-less tag yet: its frames are made at Streamline's present, not in
+`framegen_record`.
 
 ### DLSS FG through Streamline
 

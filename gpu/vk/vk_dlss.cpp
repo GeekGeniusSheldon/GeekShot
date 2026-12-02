@@ -132,6 +132,15 @@ DlssWhy dlss_why() {
     return w < 0 ? DLSS_OK : (DlssWhy)w;
 }
 
+bool dlss_fg_hudless_wanted() {
+    static const bool on = env_switch("RX_VK_DLSS_FG_HUDLESS") != 0;
+    return on;
+}
+bool dlss_fg_uir() {
+    static const bool on = env_switch("RX_VK_DLSS_FG_UIR") > 0;
+    return on && dlss_fg_hudless_wanted();
+}
+
 #ifdef LONGSHOT_NGX
 
 namespace {
@@ -1746,6 +1755,10 @@ struct FgHint {
     bool pending = false;
 };
 
+// (#1075, RX_VK_DLSS_FG_UIR=1: after this many features made again in a run as the HUD alone came and went, UI
+// recomposition stays off, so a HUD alone that comes and goes does not make a feature set after set)
+constexpr int kFgUirChangesOff = 6;
+
 struct Fg {
     std::mutex mu;
     bool tried = false, ok = false;   // (NGX's answer: once)
@@ -1756,6 +1769,8 @@ struct Fg {
     uint32_t fw = 0, fh = 0;          // (the picture its feature was made for)
     int create_failures = 0;
     int refusals = 0;                 // (sets NGX refused in a row: kFgRefusalsOff of them give frame generation up)
+    bool uir = false;                 // (#1075: its feature was made with UI recomposition)
+    int uir_changes = 0;              // (features made again as the HUD alone came and went: kFgUirChangesOff)
     bool closed = false;
     // (read without mu, each present: a feature held (dlss_fg_idle), and NGX's answer a no or its feature given up after
     // three failed creations or kFgRefusalsOff refused sets in a row (dlss_fg_runs))
@@ -1779,7 +1794,7 @@ struct Fg {
     uint64_t last_sequence = 0;       // (the present sequence NGX last made a set at: one between them is a new history)
     // (every 600 presents: what made each set)
     uint64_t presents = 0, made = 0, no_inputs = 0, refused = 0, too_many = 0, not_blended = 0, resets = 0, still = 0,
-             no_interp = 0;
+             no_interp = 0, hudless = 0, ui = 0;   // (hudless, ui: sets made with the HUD-less picture, with the HUD alone)
     uint64_t sets_made = 0;   // (all the run's)
     FgHint hint[4];           // (NGX's "do not show this one" byte, a ring)
 };
@@ -2195,7 +2210,8 @@ void dlss_fg_inputs(VkCommandBuffer cmd, const TemporalFrame& f, const float pro
 
 int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, VkFormat color_format,
                    uint32_t w, uint32_t h, int count,
-                   const VkImage* out, const VkImageView* out_views, bool blend, uint64_t sequence) {
+                   const VkImage* out, const VkImageView* out_views, bool blend, uint64_t sequence,
+                   const DlssFgHud* hud) {
     if (!fg_possible()) return skip(FG_SKIP_OFF);
     Fg& g = fgs();
     std::lock_guard lk(g.mu);
@@ -2207,12 +2223,14 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
     if (++g.presents % 600 == 0) {
         logf("vk: DLSS Frame Gen (NGX): of the last 600 presents %llu made by DLSS-G (%llu told to reset, %llu with the camera "
              "still, %llu NGX said not to show); the renderer's own made the rest: %llu without new inputs (no DLSS/DLAA this "
-             "frame), %llu after a gap, %llu asked more than %u frames, %llu refused",
+             "frame), %llu after a gap, %llu asked more than %u frames, %llu refused; %llu of DLSS-G's with the HUD-less "
+             "picture (%llu with the HUD alone too)",
              (unsigned long long)g.made, (unsigned long long)g.resets, (unsigned long long)g.still,
              (unsigned long long)g.no_interp,
              (unsigned long long)g.no_inputs, (unsigned long long)g.not_blended, (unsigned long long)g.too_many, g.most,
-             (unsigned long long)g.refused);
+             (unsigned long long)g.refused, (unsigned long long)g.hudless, (unsigned long long)g.ui);
         g.made = g.no_inputs = g.not_blended = g.too_many = g.refused = g.resets = g.still = g.no_interp = 0;
+        g.hudless = g.ui = 0;
     }
     if (!fg_start(g) || count < 1) return skip(dlss_why() != DLSS_OK ? FG_SKIP_DEVICE : FG_SKIP_START);
     if (g.refusals >= kFgRefusalsOff) {   // (given up: dlss_fg_runs says no from here)
@@ -2238,7 +2256,16 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
     }
     if (g.inputs == g.used || !g.rw) return g.no_inputs++, skip(FG_SKIP_INPUTS);
     g.used = g.inputs;
-    if (g.feature && (g.fw != w || g.fh != h || g.color_format != color_format)) fg_release(g);
+    // (#1075, RX_VK_DLSS_FG_UIR=1) A feature made with UI recomposition wants the HUD alone (pUI) with each HUD-less
+    // picture (NGX). So UI recomposition only for a set given the HUD alone; a set without it (its pass or image not made,
+    // no copy this present, Native HDR) is made by a feature without it, made again so
+    bool uir = dlss_fg_uir() && g.uir_changes < kFgUirChangesOff && hud && hud->hudless && hud->ui;
+    if (g.feature && g.uir != uir && ++g.uir_changes >= kFgUirChangesOff) {
+        logf("vk: DLSS Frame Gen (NGX): UI recomposition off for this run (the HUD alone came and went %d times)",
+             kFgUirChangesOff);
+        uir = false;
+    }
+    if (g.feature && (g.fw != w || g.fh != h || g.color_format != color_format || g.uir != uir)) fg_release(g);
     if (!g.feature) {
         if (g.create_failures >= 3) return g.refused++, skip(FG_SKIP_REFUSED);
         NVSDK_NGX_DLSSG_Create_Params cp{};
@@ -2251,6 +2278,9 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
         NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_InternalWidth, g.rw);
         NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_InternalHeight, g.rh);
         NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_DynamicResolution, 0u);
+        // (#1075, RX_VK_DLSS_FG_UIR=1: its frames made from the HUD-less picture alone and the HUD laid back over them, from
+        // the HUD alone given with it each set (pUI). Asked at the creation only, as NGX has it: uir above)
+        NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, uir ? 1u : 0u);
         ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (NGX records into cmd itself)
         const NVSDK_NGX_Result r = NGX_VK_CREATE_DLSSG(cmd, 1, 1, &g.feature, g.params, &cp);
         note_other_work();
@@ -2263,11 +2293,17 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
             if (g.create_failures >= 3) g.start_failed = true;
             return g.refused++, skip(FG_SKIP_REFUSED);
         }
-        g.fw = w, g.fh = h, g.color_format = color_format;
+        g.fw = w, g.fh = h, g.color_format = color_format, g.uir = uir;
         g.held = true;
         g.last_sequence = 0;
-        logf("vk: DLSS Frame Gen (NGX): feature made for %ux%u from %ux%u inputs, %d made frame(s) a set, color format %u",
-             w, h, g.rw, g.rh, count, (unsigned)color_format);
+        logf("vk: DLSS Frame Gen (NGX): feature made for %ux%u from %ux%u inputs, %d made frame(s) a set, color format %u; "
+             "the HUD-less picture %s, UI recomposition %s",
+             w, h, g.rw, g.rh, count, (unsigned)color_format,
+             dlss_fg_hudless_wanted() ? "given" : "off (RX_VK_DLSS_FG_HUDLESS=0)",
+             uir                                      ? "on (RX_VK_DLSS_FG_UIR=1)"
+             : !dlss_fg_uir()                         ? "off"
+             : g.uir_changes >= kFgUirChangesOff      ? "off for this run (the HUD alone came and went)"
+                                                      : "off (no HUD alone with this set)");
     }
     const VkImageSubresourceRange one{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     NVSDK_NGX_Resource_VK back = NVSDK_NGX_Create_ImageView_Resource_VK(color_view, color, one, color_format, w, h, false);
@@ -2314,6 +2350,19 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
     o.multiFrameCount = (unsigned)count;
     NVSDK_NGX_VK_DLSSG_Eval_Params ep{};
     ep.pBackbuffer = &back, ep.pDepth = &depth, ep.pMVecs = &mvecs;
+    // (#1075) The game draws its HUD into the same picture as the scene: given that picture alone, DLSS-G can move the
+    // hearts, the minimap and its arrow and the button prompts with the scene in the frames it makes. The picture from
+    // before the HUD, the back buffer itself wherever no HUD is (NGX's HUDLess), lets it tell the HUD from the scene;
+    // with UI recomposition asked at creation (dlss_fg_uir), the HUD alone too, which it lays back over each made frame
+    NVSDK_NGX_Resource_VK hudless{}, ui{};
+    if (hud && hud->hudless) {
+        hudless = NVSDK_NGX_Create_ImageView_Resource_VK(hud->hudless_view, hud->hudless, one, color_format, w, h, false);
+        ep.pHudless = &hudless;
+        if (g.uir && hud->ui) {
+            ui = NVSDK_NGX_Create_ImageView_Resource_VK(hud->ui_view, hud->ui, one, VK_FORMAT_R8G8B8A8_UNORM, w, h, false);
+            ep.pUI = &ui;
+        }
+    }
     NVSDK_NGX_Parameter_SetULL(g.params, NVSDK_NGX_DLSSG_Parameter_BackbufferFrameID, sequence);
     // (NGX's hint that this set should not be shown: a byte it writes, read back a few sets later for the count)
     NVSDK_NGX_Resource_VK no_interp{};
@@ -2363,6 +2412,8 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
     g.last_sequence = sequence;
     g.made++;
     g.sets_made++;
+    if (ep.pHudless) g.hudless++;   // (#1075: counted with the sets DLSS-G made, as the 600-present line says)
+    if (ep.pUI) g.ui++;
     skip(FG_SKIP_NONE);
     return count;
 }
@@ -2451,8 +2502,7 @@ int dlss_fg_most() { return 0; }
 void dlss_fg_device_extensions(std::vector<const char*>&, const std::vector<VkExtensionProperties>&) {}
 void dlss_fg_inputs(VkCommandBuffer, const TemporalFrame&, const float*, const float*, const float*, bool) {}
 int dlss_fg_frames(VkCommandBuffer, VkImage, VkImageView, VkFormat, uint32_t, uint32_t, int, const VkImage*,
-                   const VkImageView*, bool,
-                   uint64_t) {
+                   const VkImageView*, bool, uint64_t, const DlssFgHud*) {
     return 0;
 }
 void dlss_fg_idle() {}

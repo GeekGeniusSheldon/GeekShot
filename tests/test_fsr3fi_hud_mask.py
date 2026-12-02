@@ -43,6 +43,9 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYER_HELPERS = ("bool hud_layer_wanted(", "bool hudless_wanted(", "VkFormat hud_layer_format(", "bool hud_layer(")
+# (NVIDIA DLSS Frame Generation's part, #1075: its UI pass among the HUD's helpers, and the gate the copies share)
+DLSS_HELPERS = ("bool hud_ui(", "bool hudless_pq(")
+GATE = ("bool dlss_fg_takes_hud(", "bool framegen_hud_wanted(")
 
 PREFIX = r'''
 #include <algorithm>
@@ -69,7 +72,7 @@ constexpr int kMaxMult = 8;
 '''
 
 STUBS = r'''
-struct { int framegen = 2, hdr_peak = 1000, hdr = 0; } opts;
+struct { int framegen = 2, hdr_peak = 1000, hdr = 0, hdr_white = 200; } opts;
 struct { bool hdr = false; } dev;
 constexpr uint32_t FG_HUD_COMP_SPV[] = {0};
 constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {0};
@@ -77,6 +80,15 @@ constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {0};
 [[maybe_unused]] constexpr uint32_t FG_HUD_COMPOSITE_COMP_SPV[] = {2};
 [[maybe_unused]] constexpr uint32_t FG_HUD_LAYER_RGBA8_COMP_SPV[] = {3};
 [[maybe_unused]] constexpr uint32_t FG_HUD_COMPOSITE_RGBA8_COMP_SPV[] = {4};
+[[maybe_unused]] constexpr uint32_t FG_HUD_UI_COMP_SPV[] = {6};
+// (vk_dlss.cpp's and vk_framegen.cpp's: NVIDIA DLSS Frame Generation through NGX not making the frames here (dlss_fg_most 0),
+// so the HUD copies are FSR 3.1's alone, #1075; its UI recomposition off)
+bool dlss_fg_hudless_wanted() { return true; }
+bool dlss_fg_uir() { return false; }
+int dlss_fg_most() { return 0; }
+int framegen_now() { return 2; }
+// (its Native HDR HUD-less colour, hudless_pq: never asked here, DLSS-G not making the frames)
+[[maybe_unused]] constexpr uint32_t FG_HUDLESS_PQ_COMP_SPV[] = {7};
 #define BUILTIN_SPV_ARGS(words) words, sizeof words
 struct Texture {   // (vk_texture.h's, the fields framegen_hud_before reads)
     VkImage image = VK_NULL_HANDLE;
@@ -427,17 +439,19 @@ def main():
     fg = (a.source / "gpu/vk/vk_framegen.cpp").read_text(encoding="utf-8")
     structs = between(fg, "struct Img {", "int64_t now_ns()")
     hud = between(fg, "struct HudState {", "void hud_retire(")
+    # (the HUD copies' gate, framegen_hud_wanted, and DLSS-G's part in it, before the state: in a source that has them)
+    gate = "".join(block(fg, m) + "\n" for m in GATE if m in fg)
     # (the HUD layer's helpers are hud_source's: a source without them has a hud_source that does not call them, and fails
     # below for what it does, not for what it lacks)
     functions = "\n".join(block(fg, m) for m in ("void hud_retire(", "void hud_free_dead(", "bool hud_image(",
                                                   "bool hud_layer_wanted(", "bool hudless_wanted(",
-                                                  "VkFormat hud_layer_format(", "bool hud_layer(",
+                                                  "VkFormat hud_layer_format(", "bool hud_layer(", "bool hud_ui(", "bool hudless_pq(",
                                                   "bool hud_source(", "void framegen_hud_before(",
                                                   "int fsr3fi_frames(")
-                          if m in fg or m not in LAYER_HELPERS)
+                          if m in fg or m not in LAYER_HELPERS + DLSS_HELPERS)
     with tempfile.TemporaryDirectory(prefix="fsr3fi-hud-mask-") as temp:
         cpp, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
-        cpp.write_text(PREFIX + structs + STUBS + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
+        cpp.write_text(PREFIX + structs + STUBS + gate + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-Wno-unused-function", "-Wno-unused-parameter", "-pthread", "-I" + str(a.headers), str(cpp),
                         "-o", str(exe)], check=True)

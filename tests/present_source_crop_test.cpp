@@ -38,11 +38,14 @@ float hdr_uv[4]{};
 int blits = 0, clears = 0, initializations = 0, sizes = 0, dispatches = 0, copies = 0;
 uint32_t allocated_w = 0, allocated_h = 0;
 namespace fsr3fi { bool wanted = false; bool frames_wanted() { return wanted; } }
-// (NVIDIA DLSS Frame Generation through NGX, vk_dlss.cpp: not asked for here, so the sets are the renderer's own)
+// (NVIDIA DLSS Frame Generation through NGX, vk_dlss.cpp: not asked for here, so the sets are the renderer's own; its HUD
+// (vk_dlss.h DlssFgHud, vk_framegen.cpp hud_for_dlss_fg) none, as no picture is copied here)
 bool dlss_fg_wanted() { return false; }
+struct DlssFgHud {};
+const DlssFgHud* hud_for_dlss_fg(bool, DlssFgHud&) { return nullptr; }
 int dlss_fg_frames(VkCommandBuffer, VkImage, VkImageView, VkFormat format, uint32_t, uint32_t, int, const VkImage*,
-                   const VkImageView*, bool, uint64_t) {
-    CHECK(format == fg.color_format);
+                   const VkImageView*, bool, uint64_t, const DlssFgHud* hud) {
+    CHECK(format == fg.color_format && !hud);
     return 0;
 }
 uint64_t reflex_frame() { return 0; }   // (vk_reflex.cpp: NVIDIA Reflex not on here)
