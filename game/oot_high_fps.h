@@ -13,6 +13,14 @@
    (dropped, the sound clock ran at half the real one). A step of 0 or less (or NaN), and every phase at a cap of 60, run as the
    game has them, and clear the remainder.
    (After zortos293/Lichii PR #1289 by auz466, GPL-3.0: the same gate as a code patch for the emulator.)
+   On a frame the gate holds, phase 0 still runs, with a step of 0 (sound_job_step), and phases 1 and 2 stay held: a sound event
+   the game queues for one frame is taken by phase 0's run of that frame, and held it was lost. At 144 fps the Lens of Truth's
+   on and off sounds (xlink's GlassTruth_On and GlassTruth_Off, queued on the game thread) were often missing; with phase 0 run
+   on every frame none of about 20 toggles was. Phase 0's second half (f_80435860) calls its modules in two loops (vt+0x28, then
+   vt+0x30), then the sound system's update; an in-game run that skipped both loops on held frames still lost the sounds, so
+   they run. Two modules are skipped there (sound_module_held, the sites sound.moduleUpdate and sound.moduleUpdateLate jumping
+   past their calls): the music manager (below), whose clock and change flags count the job's runs, and the song playbacks'
+   note module (f_806aa3b0, below), whose note flag the song cue counts by them. Both stay at 60 Hz, as with the job held.
 
    The music manager (game::Bgm, its update f_83373400) runs inside that job, so at 60 Hz too, but it reads the frame step and
    the frame's seconds from the game's time object itself (+16 and +24), not from phase 0: held to 60 Hz and handed the
@@ -178,6 +186,27 @@ static inline int oot_sound_gate(OotSoundGate *g, uint32_t phase, float step, in
 /* The step phase 0 hands to the sound engine: a whole one while the gate holds the job to whole steps */
 static inline uint32_t oot_sound_step(uint32_t step_bits, int timed) {
     return oot_sound_partial(oot_bits_float(step_bits), timed) ? 0x3f800000u : step_bits;
+}
+
+/* (whether the gate held the job this frame: phase 0 runs for the sound system alone) */
+static inline int oot_sound_held(const OotSoundGate *g) {
+    return !g->run;
+}
+
+/* Whether the job's phase runs, after the gate's choice: phase 0 on every frame, the others on the job's runs */
+static inline int oot_sound_phase_runs(const OotSoundGate *g, uint32_t phase) {
+    return phase == 0 || g->run;
+}
+
+/* The step phase 0 hands to the sound engine: 0 on a frame the gate held, else sound_step's */
+static inline uint32_t oot_sound_job_step(uint32_t step_bits, int held, int timed) {
+    return held ? 0u : oot_sound_step(step_bits, timed);
+}
+
+/* Whether phase 0 skips its call of a module: on a frame the gate held, the modules that count the job's runs (counts_runs:
+   the music manager, the song playbacks' note module) */
+static inline int oot_sound_module_held(int counts_runs, int held) {
+    return held && counts_runs;
 }
 
 /* The frame's seconds the music manager reads beside the step: a whole step's while the gate holds the job (with the step: the

@@ -335,7 +335,7 @@ FLAGS_FRAMES = r"""
 #define FLAGS_AT (0x10000 + 16384 + 2200)
 static Ctx ctx;
 /* one game frame of step (60 / fps; no frame time given at a cap of 60) with the flag byte at flags: the job's phases as the game
-   calls them, the update on phase 1 when the gate runs it */
+   calls them, the update in phase 0 (its first module loop) unless the host skips it on a frame the gate held */
 static void frame(float step, int timed_now, uint8_t flags) {
     const float seconds = step / 60.0f;
     uint32_t b;
@@ -344,7 +344,7 @@ static void frame(float step, int timed_now, uint8_t flags) {
     memcpy(mem + 0x2010, &step, 4);
     mem[FLAGS_AT] = flags;
     for (uint32_t phase = 0; phase < 3; phase++)
-        if (hos_oot_sound_gate(&ctx, phase, 0x84c9e890ULL) && phase == 1) f_83373400(&ctx);
+        if (hos_oot_sound_gate(&ctx, phase, 0x84c9e890ULL) && phase == 0 && !hos_oot_sound_module_held(1)) f_83373400(&ctx);
     mem[FLAGS_AT] = 0;   /* (the battle manager clears them by the next frame) */
 }
 int main(void) {
@@ -380,9 +380,8 @@ def host_file_for_test(source):
 
 
 def hos_sound_functions(source):
-    """game/oot_high_fps.c's hos_oot_sound_* functions that return the float's bits (the step, and the seconds when there)"""
-    names = sorted(set(m.group(1) for m in re.finditer(r"^uint32_t (hos_oot_sound_\w+)\(", source, re.M)))
-    return "\n".join(block(source, "uint32_t %s(" % name) for name in names)
+    """game/oot_high_fps.c's two functions music.time's callback calls: the step's and the seconds' (floats' bits)"""
+    return "\n".join(block(source, "uint32_t %s(" % name) for name in ("hos_oot_sound_step", "hos_oot_sound_seconds"))
 
 
 # (the solver's cut and a store, made up in the lift's form: the cut of s0 into w1, the register the callback reads; OLD_SOLVER
@@ -455,6 +454,9 @@ static void a64_vset64(uint64_t *v, uint64_t value) { v[0] = value; v[1] = 0; }
 static int gate_answer;
 int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot) { (void)c; note(1, phase, slot); return gate_answer; }
 uint32_t hos_oot_sound_step(uint32_t b) { note(2, b, 0); return b * 3u + 1u; }
+/* (sound.jobStep's call since #2721: the step of a run of the job as main's patch had it; the 0 of a frame the gate held is
+   tests/test_sound_held_frames.py's) */
+uint32_t hos_oot_sound_job_step(uint32_t b) { return hos_oot_sound_step(b); }
 uint32_t hos_oot_sound_seconds(uint32_t s, uint32_t b) { note(3, s, b); return s ^ (b << 1); }
 void hos_oot_bgm_begin(void) { note(4, 0, 0); }
 uint64_t hos_oot_bgm_flags(uint64_t at, uint64_t flags) { note(5, at, flags); return flags | 0x80; }

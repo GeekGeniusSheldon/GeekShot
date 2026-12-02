@@ -549,6 +549,24 @@ offset = 0x34
 signature_offset = 0x20
 signature = "35000002/ff00001f 90000008/9f00001f aa0003f3 f9444908 f9400108 bd401100"
 
+# f_80435860, phase 0's second half: the modules' two loops over [x0+232] (vt+40, then vt+48), then the sound system's
+# update (f_8012f9c0). On a frame the gate held, the music manager's and the song playbacks' note module's calls are skipped.
+[[site]]
+name = "sound.moduleUpdate"
+function = "f_80435860"
+offset = 0x44                      # (blr x9: the module's vt+40)
+to = 0x48                          # (subs x22, x22, #8: the next module)
+signature_offset = 0x30
+signature = "f84086a0 f9400009 b9401808 f9401529 12000101 d63f0120 f10022d6"   # (ldr x0, [x21], #8; ldr x9, [x0]; ldr w8, [x0, #0x18]; ldr x9, [x9, #0x28]; and w1, w8, #1; blr x9; subs x22, x22, #8)
+
+[[site]]
+name = "sound.moduleUpdateLate"
+function = "f_80435860"
+offset = 0x74                      # (blr x8: the module's vt+48)
+to = 0x78                          # (add x21, x21, #8: the next module)
+signature_offset = 0x60
+signature = "f94002a0 39406008 37000008/fff8001f f9400008 f9401908 d63f0100 910022b5"   # (ldr x0, [x21]; ldrb w8, [x0, #0x18]; tbnz w8, #0, *; ldr x8, [x0]; ldr x8, [x8, #0x30]; blr x8; add x21, x21, #8)
+
 [[site]]
 name = "music.update"
 function = "f_83373400"

@@ -505,7 +505,7 @@ args = ["w1:u32:steps", "s0:f32:scaled", "s1:f32:perFrame"]
 # what the game computed).
 [[site]]
 name = "sound.job"
-doc = "The sound manager's job is about to run a phase (w2); a callback that answers non-zero holds it (60 Hz above 60 fps)"
+doc = "The sound manager's job is about to run a phase (w2); a callback that answers non-zero holds it (phases 1 and 2 at 60 Hz above 60 fps)"
 can_return = true
 shape = "data"
 thread = "worker"
@@ -518,6 +518,22 @@ at = "after"
 shape = "data"
 thread = "worker"
 args = ["s0:f32:step"]
+
+[[site]]
+name = "sound.moduleUpdate"
+doc = "The sound job's phase 0 is about to call a module's first update (x0 the module); non-zero skips the call"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:module"]
+
+[[site]]
+name = "sound.moduleUpdateLate"
+doc = "The sound job's phase 0 is about to call a module's second update (x0 the module); non-zero skips the call"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:module"]
 
 [[site]]
 name = "music.update"

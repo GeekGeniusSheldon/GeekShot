@@ -13,8 +13,8 @@ An authored update for each playback (the call's lift text, the game's branch on
 is built with the sites' hooks after the calls as the lift lowers them (tests/sitehooks.py) and, side by side, with the text patch's lines they
 replaced (OLD, as main had them), each compiled with game/oot_high_fps.c whole (guest memory, its lock and the switches as stand-ins)
 and a stand-in sound engine that sets the flag for one run at each note of a six-note melody (Zelda's Lullaby's spacing, as
-the game played it at 60 fps). Frames run as the game runs them: the sound job's phases through the host's gate, then both
-playbacks:
+the game played it at 60 fps). Frames run as the game runs them: the sound job's phases through the host's gate (the engine's
+note module, f_806aa3b0, in phase 0 unless the host skips it on a frame the gate held: #2721), then both playbacks:
 - at 120, 144, 165 and 240 fps, at 90, uncapped with each frame's time varying, at 60 and about 60 with a cap above 60, a frame
   slower than 60 fps and a cap of 60, each playback goes on one note at each of the melody's notes after the first, on the sound job's run
   that set it (as at 60 fps);
@@ -135,14 +135,15 @@ static void sound_engine(void) {
     for (int i = 0; i < NOTES; i++)
         if (melody[i] == runs) flag = 0x100000;
 }
-/* one game frame of step (60 / its fps; with no frame time at a cap of 60): the sound job's phases through the gate, then the
-   two playbacks, reads times each */
+/* one game frame of step (60 / its fps; with no frame time at a cap of 60): the sound job's phases through the gate (the
+   engine's note module in phase 0, unless the host skips it on a frame the gate held), then the two playbacks, reads times
+   each */
 static void frame(float step, int timed_now, int reads) {
     const float seconds = step / 60.0f;
     hos_frame_seconds_bits = timed_now ? oot_float_bits(seconds) : 0;
     memcpy(mem + 0x2010, &step, 4);
     for (uint32_t phase = 0; phase < 3; phase++)
-        if (hos_oot_sound_gate(&ctx, phase, 0x84c9e890ULL) && phase == 0) sound_engine();
+        if (hos_oot_sound_gate(&ctx, phase, 0x84c9e890ULL) && phase == 0 && !hos_oot_sound_module_held(1)) sound_engine();
     for (int r = 0; r < reads; r++) {
         f_832b2af0(&ctx);
         f_832b2dc0(&ctx);

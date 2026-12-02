@@ -8,6 +8,8 @@
 /* ---- build e0f3ccfa's addresses the callbacks read (docs/dev/reference/hooks.md: a callback naming an address belongs to that build) */
 #define OOT_TIME_SLOT (0x80435000ULL + (int64_t)75927552 + 2192)   /* (the time object's pointer: 0x84c9e890) */
 #define OOT_CLOTH_CLOCK (0x84d61fc8ULL)   /* (the cloth's clock word) */
+#define OOT_MUSIC_VTABLE (0x84bf67c8ULL)   /* (the music manager's, game::Bgm: its vt+0x28 is f_83373400) */
+#define OOT_SONG_NOTE_VTABLE (0x84bf6df0ULL)   /* (the song playbacks' note module's: its vt+0x30 is f_806aa3b0) */
 #define OOT_SITES_BUILD "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"   /* (the build these values are of) */
 #define OOT_BUTTON_WAIT_SCREEN 0xe8   /* (a screen button wait node's ScreenName input: [[node + 0xe8] & ~3] its name) */
 /* ---- end of the build's addresses */
@@ -247,6 +249,8 @@ int hos_site_solver_steps(Ctx *A64_NOESC c) {
 
 int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot);   /* (game/oot_high_fps.c: the sound job at 60 Hz) */
 uint32_t hos_oot_sound_step(uint32_t step_bits);
+uint32_t hos_oot_sound_job_step(uint32_t step_bits);
+int hos_oot_sound_module_held(int counts_runs);
 uint32_t hos_oot_sound_seconds(uint32_t seconds_bits, uint32_t step_bits);
 void hos_oot_bgm_begin(void);
 uint64_t hos_oot_bgm_flags(uint64_t at, uint64_t flags);
@@ -257,10 +261,18 @@ int hos_site_sound_job(Ctx *A64_NOESC c) {
     return !hos_oot_sound_gate(c, (uint32_t)c->x[2], OOT_TIME_SLOT);
 }
 
-/* sound.jobStep (after ldr s0, [x8, #0x10]): the step the engine gets, a whole one while the gate holds the job */
+/* sound.jobStep (after ldr s0, [x8, #0x10]): the step the engine gets, a whole one while the gate holds the job to whole steps,
+   0 on a frame it held */
 int hos_site_sound_job_step(Ctx *A64_NOESC c) {
-    c->vreg[0][0] = hos_oot_sound_step((uint32_t)c->vreg[0][0]);
+    c->vreg[0][0] = hos_oot_sound_job_step((uint32_t)c->vreg[0][0]);
     return 0;
+}
+
+/* sound.moduleUpdate and sound.moduleUpdateLate (jump, before phase 0's call of a module, x0 the module): non-zero skips the
+   call of the music manager or the song playbacks' note module on a frame the gate held */
+int hos_site_sound_module(Ctx *A64_NOESC c) {
+    const uint64_t vtable = recomp_load64(c, c->x[0]);
+    return hos_oot_sound_module_held(vtable == OOT_MUSIC_VTABLE || vtable == OOT_SONG_NOTE_VTABLE);
 }
 
 /* music.update (entry): the change flags held back since its last run are this run's */

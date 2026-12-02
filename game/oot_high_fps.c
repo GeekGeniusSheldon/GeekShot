@@ -28,6 +28,7 @@ static int fps_log(void) {
 static OotSoundGate sound_gate = OOT_SOUND_GATE_INIT;
 static long long sound_calls, sound_runs;   /* (HOS_FPS_LOG's counts, under sound_lock) */
 static SRWLOCK sound_lock = SRWLOCK_INIT;   /* (the job's phases may come from different threads) */
+static int sound_held;   /* (the gate held the job this frame: phase 0 runs for the sound system alone; set under sound_lock) */
 static uint64_t bgm_flags_at;   /* (the guest address of the music manager's change flags, from its last read; under sound_lock) */
 static uint8_t bgm_held;        /* (the flags seen on frames the gate held the job, since the update last ran; under sound_lock) */
 /* shortcut: one bit set on two held frames between runs is handled once (bit 6 then counts down once); count per bit if that is
@@ -38,7 +39,7 @@ static OotSongCue song_cue[2];     /* (each playback's last read of it; under so
 static long long cue_reads, cue_held;   /* (HOS_FPS_LOG's counts, under sound_lock) */
 
 /* f_80435300's head: phase w2, slot the guest address of the pointer to the object whose +0x10 is the game step (the job's own
-   load). 0: the job returns at once */
+   load). 0: the job returns at once (phases 1 and 2 on a frame the gate holds; phase 0 runs on every frame) */
 int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot) {
     (void)c;
     float step = 1.0f;
@@ -51,6 +52,8 @@ int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot) {
     long long ran = -1;
     AcquireSRWLockExclusive(&sound_lock);
     const int run = oot_sound_gate(&sound_gate, phase, step, t);
+    const int runs = oot_sound_phase_runs(&sound_gate, phase);   /* (this call's answer, read under the lock) */
+    __atomic_store_n(&sound_held, oot_sound_held(&sound_gate), __ATOMIC_RELAXED);
     if (!run && bgm_flags_at) bgm_held |= *(const uint8_t *)GP(bgm_flags_at);   /* (what the update would have read now) */
     if (run && phase == 0) sound_job_runs++;
     if (phase == 0 && fps_log()) {
@@ -61,7 +64,7 @@ int hos_oot_sound_gate(Ctx *c, uint32_t phase, uint64_t slot) {
     if (ran >= 0)
         hos_log("oot: sound job ran %lld of the last 600 frames (step %.3f%s)", ran, step,
                 oot_sound_partial(step, t) ? ", held to 60 Hz" : "");
-    return run;
+    return runs;
 }
 
 /* After f_832b7b50 in a song's playback (site 0: f_832b2af0, the song just played; 1: f_832b2dc0, the ocarina's other melody
@@ -81,9 +84,19 @@ uint64_t hos_oot_song_cue(uint32_t site, uint64_t game) {
     return cue ? game : game & ~(uint64_t)1;
 }
 
-/* The step f_80435300's phase 0 hands to the sound engine, and the music manager's update f_83373400 reads (its float's bits) */
+/* The step the music manager's update f_83373400 reads (its float's bits; it runs only on the job's runs) */
 uint32_t hos_oot_sound_step(uint32_t step_bits) {
     return oot_sound_step(step_bits, timed());
+}
+
+/* The step f_80435300's phase 0 hands to the sound engine: 0 on a frame the gate held */
+uint32_t hos_oot_sound_job_step(uint32_t step_bits) {
+    return oot_sound_job_step(step_bits, __atomic_load_n(&sound_held, __ATOMIC_RELAXED), timed());
+}
+
+/* Whether phase 0 skips its call of a module (counts_runs: the music manager or the song playbacks' note module) */
+int hos_oot_sound_module_held(int counts_runs) {
+    return oot_sound_module_held(counts_runs, __atomic_load_n(&sound_held, __ATOMIC_RELAXED));
 }
 
 /* The frame's seconds f_83373400 reads, with the step beside it (floats' bits) */
