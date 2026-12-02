@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 
 namespace mkwvk::sim_turf_population {
@@ -19,6 +20,24 @@ inline constexpr int default_fade_start = 0;
 inline constexpr int max_reach = 100;
 inline constexpr int max_fade_start = 43;
 inline constexpr float base_fade_power = 1.25f;
+inline constexpr float reference_patch_pitch = 0.25f;
+
+// Density is a per-patch blade budget tuned for Hyrule Field's 0.25-unit patch pitch
+// (where each 32*pitch tile covers 8x8 world units). Because footprint normalization in
+// turf_population.comp is relative to each atlas's own midpoint radius, finer atlases
+// (such as Market_Child's 0.125-unit pitch, 4x4 tiles) pack (0.25 / pitch)^2 as many
+// patches per unit area at the same per-patch quota, exploding pool size and overdraw.
+// Scale the per-patch quota down by area ratio when pitch < 0.25 so world-space blade
+// density stays consistent across areas without inflating coarser atlases.
+inline uint32_t pitch_scaled_quota(int density, float pitch, bool valid_pitch) {
+    // Off (0) or negative values must stay disabled.
+    if (density <= 0) return 0;
+    // Do not scale up coarser atlases or when pitch metadata is invalid.
+    if (!valid_pitch || pitch >= reference_patch_pitch) return static_cast<uint32_t>(density);
+    // Scale by squared pitch ratio (patch area ratio), preserving at least 1 blade when enabled.
+    const float ratio = pitch / reference_patch_pitch;
+    return std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(density) * ratio * ratio)));
+}
 
 struct Settings {
     int density, reach;

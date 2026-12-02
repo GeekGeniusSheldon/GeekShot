@@ -8647,10 +8647,13 @@ bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, u
                                  min_patch_radius >= 0.0f && max_patch_radius > 0.0f && min_patch_radius <= max_patch_radius;
     // Normalize against the middle of this atlas's authored radius range.
     const float reference = valid_footprint ? 2.0f / (min_patch_radius + max_patch_radius) : 1.0f;
+    // Scale per-patch quota by patch area when an atlas uses a finer pitch than 0.25 units
+    // (e.g., Market_Child at 0.125) so world-space density matches Hyrule Field.
+    const uint32_t scaled_quota = actor_valid ? pitch_scaled_quota(quota_value, pitch, valid_pitch) : 0u;
     TurfPopulationControls controls{{actor[0], actor[2]}, valid_pitch ? pitch : 1.0f, radius, fade_start_fraction,
                                     valid_footprint ? min_patch_radius : 1.0f,
                                     valid_footprint ? (max_patch_radius - min_patch_radius) / 255.0f : 0.0f, reference, 0, 0,
-                                    actor_valid ? static_cast<uint32_t>(quota_value) : 0u,
+                                    scaled_quota,
                                     budget, static_cast<uint32_t>(prefix / 4 + 4),
                                     static_cast<uint32_t>(prefix / 4), 0};
     controls.fade_power = applied_fade_power(population.fade_power);
