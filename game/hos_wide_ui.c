@@ -1399,7 +1399,11 @@ void hos_wide_ui_placed(Ctx *c, uint64_t pane) {
         }
     }
     const int map_page = n->map_layout && (n->map_mode == MAP_PAGE || (n->map_mode == MAP_UNSCOPED && n->as_menu));
-    if (!parent && (!n->hud || map_page) && !whole_layout(n) && n->lkind != LK_HELD && ui_fit != 1.0f) {
+    /* (the dungeon's map on the map page, N_DungeonMap_00: made as a root of its own but drawn in the page's root pane,
+       whose fit it takes there; fitted again it was drawn r / (16:9) smaller than the markers the game places over it,
+       off their rooms on 16:10 and narrower, Longshot #2069) */
+    const int fitted_inside = map_page && guest_is(n->pname, "N_DungeonMap_00");
+    if (!parent && (!n->hud || map_page) && !fitted_inside && !whole_layout(n) && n->lkind != LK_HELD && ui_fit != 1.0f) {
         /* (a menu's root on a narrower screen: smaller to fit its width, about the canvas's middle; what is in it is made
            from it) */
         for (int k = 0; k < 9; k++) store_f(c, pane + PANE_XX + 4 * (uint64_t)k, load_f(c, pane + PANE_XX + 4 * (uint64_t)k) * ui_fit);

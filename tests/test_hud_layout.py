@@ -5,7 +5,8 @@ a narrower one's; past 12:5 (a 32:9 screen) they stop at 12:5's sides, and at 48
 one. Narrower than 3:2 (4:3, 5:4) the HUD is drawn smaller, by the ratio over 3:2, and what sits at the top or bottom moves
 out to the screen's top or bottom. The HUD's layouts are known by their root layout's name; every other layout is a menu's,
 kept at its 16:9 shape and not moved: in the middle 16:9 of a wider screen, and on a narrower one drawn smaller from its
-root pane to fit the width. The map page (the minimap's layout showing it) is drawn as a menu's; the text box and its
+root pane to fit the width. The map page (the minimap's layout showing it) is drawn as a menu's, fitted from its root
+pane alone: the dungeon's map, made as a root of its own but drawn in it, is not fitted twice (Longshot #2069); the text box and its
 choices are held where the game puts them at the HUD's size, but for the choices' column, at the canvas's right edge: on a
 screen where the HUD's canvas is wider than the screen (16:10 and narrower) it moves in to the screen's right side, so the
 choices stay on it (Longshot #1050). The text box's button guide is the HUD's. At 16:9 nothing changes. The UI projection's
@@ -72,7 +73,7 @@ static uint64_t mapicons, mapframe, droot, dchoice, dcol, dbox, lroot, lguide;
 static int update_count;
 static float drawn_minimap_scale, map_group_scale, live_key_scale, boss_key_scale, pause_key_scale;
 static float map_group_x, live_key_x;
-static uint64_t maproot, map_group, live_key, boss_key, pause_key;
+static uint64_t maproot, map_group, live_key, boss_key, pause_key, dmap;
 #define MAP_SCREEN (BASE + 0x11000)
 #define MAP_PROJECTION (MAP_SCREEN + 0x1b8 + 8)
 static void draw_map(Ctx *ctx) {
@@ -106,7 +107,7 @@ static void draw_screen(Ctx *ctx) {
     drawn_hud_projection[3] = getf(MAP_PROJECTION + 84);
 }
 static float hx, hy, rx_, ry, bx, mx, my, nx, menux, mrx, mry, mrs, ix, iy;
-static float map_ix, maps, mapfx, ds, dcx, dcy, dbtn, dbx, dby, lgx, lgy;   /* (map_ix: the map's icons' group, at the origin on the map page) */
+static float map_ix, maps, dmaps, mapfx, ds, dcx, dcy, dbtn, dbx, dby, lgx, lgy;   /* (map_ix: the map's icons' group, at the origin on the map page) */
 /* the pane's size as drawn (f_8154ac30: its width in v0, its height in v1) */
 static void drawn_size(uint64_t p, float *w, float *h) {
     *w = getf(p + 0x58), *h = getf(p + 0x5c);
@@ -129,6 +130,12 @@ static void frame(void) {
     putf(maproot + 0x28, 1.0f), putf(maproot + 0x38, 1.0f);   /* (MapMenu_00: the map page, or the HUD's minimap) */
     place(maproot, 0, 0, 0); maps = getf(maproot + 0x28);
     place(mapicons, maproot, map_ix, 0); place(mapframe, maproot, -1700, 0); mapfx = px;
+    /* (the dungeon's map: the game makes its transform as a root of its own, but draws it in the page's root, whose fit it
+       takes from there) */
+    if (dmap) {   /* (tests/test_hud_layout_row.py's frames use this one without it) */
+        putf(dmap + 0x28, 1.0f), putf(dmap + 0x38, 1.0f);
+        place(dmap, 0, 0, 0); dmaps = getf(dmap + 0x28);
+    }
     putf(droot + 0x28, 1.0f), putf(droot + 0x38, 1.0f);   /* (MessageDialog_00: the text box and its choices) */
     place(droot, 0, 0, 0); ds = getf(droot + 0x28);
     place(dbox, droot, 0, -704); dbx = px, dby = py;        /* (the box, across the middle) */
@@ -158,6 +165,7 @@ int main(void) {
     maproot = pane_at(MAP, 11, "RootPane", 0, 0, 0);
     mapicons = pane_at(MAP, 12, "N_MapIcon_00", 60, 60, 0);
     mapframe = pane_at(MAP, 13, "P_Frame_00", 400, 1500, 1);
+    dmap = pane_at(MAP, 24, "N_DungeonMap_00", 60, 80, 0);
     droot = pane_at(DIALOG, 14, "RootPane", 0, 0, 0);
     dchoice = pane_at(DIALOG, 15, "Pa_Btn_00", 940, 226, 1);
     dcol = pane_at(DIALOG, 18, "N_BtnNum_00", 90, 120, 0);
@@ -216,6 +224,10 @@ int main(void) {
     CHECK(near(mrs, r / G) && near(mrx, 100 * r / G) && near(mry, 40 * r / G));
     /* (drawn: the menu's whole width in the screen's) */
     CHECK(near(3840.0f * mrs * hos_ui_qx, 3840.0f));
+    /* (the map page fitted with the menus; the dungeon's map, a root of its own drawn in the page's root, not fitted a second
+       time: fitted twice it was drawn r / G smaller than the markers the game places over it, Longshot #2069) */
+    CHECK(near(maps, r / G));
+    CHECK(dmaps == 1.0f);
     /* (the text box held at the HUD's size in the middle; its choices' column in to the screen's right side, its boxes with
        it and not moved again, as far from the screen's edge as at 16:9 (the canvas's half width there, 1920 / hos_ui_qx).
        Left where the game puts it, its boxes' right 200 units were off the screen, Longshot #1050) */
@@ -236,6 +248,7 @@ int main(void) {
     /* (the map page fitted to the width with the rest of the pause menu, never moved; the text box's choices at the HUD's
        size, as the box, where the game puts them; its button guide in the corner, as the minimap) */
     CHECK(near(maps, r / G / k) && mapfx == -1700 && ds == 1.0f && dbx == 0 && dby == -704 && dcy == -500);
+    CHECK(dmaps == 1.0f);   /* (the dungeon's map: its fit from the page's root alone, Longshot #2069) */
     CHECK(near(dcx, 1460 + ex) && near(dbtn, dcx) && near(1920.0f / hos_ui_qx - (dbtn + 470.0f), 1920.0f - (1460.0f + 470.0f)));
     CHECK(near(lgx, 1600 + ex) && near(lgy, -900 - ey));
     /* drawn: the hearts' place on the screen, in canvas units of the 16:9 size, at the same distance from the top left corner
