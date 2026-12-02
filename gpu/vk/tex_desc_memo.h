@@ -32,6 +32,7 @@ struct Entry {
     VkImageView view;
     Texture* tex;
     uint64_t destroy_gen;
+    uint64_t reg_checked;
     uint32_t handle;
     uint32_t gen_tag;
     uint32_t slot_ver;
@@ -39,7 +40,7 @@ struct Entry {
     uint32_t tex_id;
     uint8_t key_flags;
     uint8_t out_flags;
-    uint8_t pad[10];
+    uint8_t pad[2];
 };
 static_assert(sizeof(Entry) == 64);
 
@@ -125,32 +126,34 @@ inline constexpr uint32_t kSsboTable[kNvnStages] = {0x110, 0x510, 0x410, 0x210, 
 
 template <typename SlotVerFn>
 [[gnu::noinline]] inline void sync_generations_slow(State& st, uint64_t reg_gen, uint64_t samp_gen,
-                                                    SlotVerFn&& slot_ver_fn) {
-    st.gen_tag++;
-    if (st.gen_tag == 0) {
-        std::memset(st.ways, 0, sizeof st.ways);
-        st.gen_tag = 1;
+                                                    SlotVerFn&& slot_ver_fn, bool non_wiping = false) {
+    if (!non_wiping || st.gen_tag == 0 || st.samp_gen != samp_gen) {
+        st.gen_tag++;
+        if (st.gen_tag == 0) {
+            std::memset(st.ways, 0, sizeof st.ways);
+            st.gen_tag = 1;
+        }
+        st.zero_sampler[0] = VK_NULL_HANDLE;
+        st.zero_sampler[1] = VK_NULL_HANDLE;
     }
     st.reg_gen = reg_gen;
     st.samp_gen = samp_gen;
     st.slot0_ver = slot_ver_fn(0);
-    st.zero_sampler[0] = VK_NULL_HANDLE;
-    st.zero_sampler[1] = VK_NULL_HANDLE;
 }
 
 template <typename SlotVerFn>
 [[gnu::always_inline]] inline void sync_generations(State& st, uint64_t reg_gen, uint64_t samp_gen,
-                                                    SlotVerFn&& slot_ver_fn) {
+                                                    SlotVerFn&& slot_ver_fn, bool non_wiping = false) {
     if (st.gen_tag == 0 || st.reg_gen != reg_gen || st.samp_gen != samp_gen) {
-        sync_generations_slow(st, reg_gen, samp_gen, slot_ver_fn);
+        sync_generations_slow(st, reg_gen, samp_gen, slot_ver_fn, non_wiping);
     }
 }
 
-template <typename StillResolvedFn, typename ZeroSampFn, typename TouchFn>
+template <typename StillResolvedFn, typename ZeroSampFn, typename TouchFn, typename SlotVerFn>
 [[gnu::always_inline]] inline bool lookup(State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
                                           uint32_t build_tex_epoch, uint64_t cur_destroy_gen, bool exact_stale,
                                           VkImageView dummy_view, HitResult& out, StillResolvedFn&& still_resolved_fn,
-                                          ZeroSampFn&& zero_samp_fn, TouchFn&& touch_fn) {
+                                          ZeroSampFn&& zero_samp_fn, TouchFn&& touch_fn, SlotVerFn&& slot_ver_fn) {
     if (handle == 0) {
         VkSampler zs = st.zero_sampler[is_depth ? 1 : 0];
         if (!zs) {
@@ -171,6 +174,12 @@ template <typename StillResolvedFn, typename ZeroSampFn, typename TouchFn>
     for (uint8_t w = 0; w < kWays; w++) {
         Entry& e = st.ways[set][w];
         if (e.handle == handle && e.gen_tag == st.gen_tag && e.key_flags == kf) {
+            if (e.reg_checked != st.reg_gen) {
+                if (slot_ver_fn((int)(handle & 0xFFFFFu)) != e.slot_ver) {
+                    return false;
+                }
+                e.reg_checked = st.reg_gen;
+            }
             if (e.destroy_gen != cur_destroy_gen) {
                 if ((e.out_flags & kOutDummy) == 0 && exact_stale && e.tex_id != 0 &&
                     still_resolved_fn(e.tex_id, e.destroy_gen, cur_destroy_gen)) {
@@ -203,10 +212,19 @@ template <typename StillResolvedFn, typename ZeroSampFn, typename TouchFn>
     return false;
 }
 
-template <typename StillResolvedFn>
+template <typename StillResolvedFn, typename ZeroSampFn, typename TouchFn>
+[[gnu::always_inline]] inline bool lookup(State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
+                                          uint32_t build_tex_epoch, uint64_t cur_destroy_gen, bool exact_stale,
+                                          VkImageView dummy_view, HitResult& out, StillResolvedFn&& still_resolved_fn,
+                                          ZeroSampFn&& zero_samp_fn, TouchFn&& touch_fn) {
+    return lookup(st, handle, vt, is_depth, defer_ok, build_tex_epoch, cur_destroy_gen, exact_stale, dummy_view, out,
+                  still_resolved_fn, zero_samp_fn, touch_fn, [](int) -> uint32_t { return 0; });
+}
+
+template <typename StillResolvedFn, typename SlotVerFn>
 inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
                        uint64_t cur_destroy_gen, bool exact_stale, VkImageView dummy_view,
-                       StillResolvedFn&& still_resolved_fn) {
+                       StillResolvedFn&& still_resolved_fn, SlotVerFn&& slot_ver_fn) {
     PeekResult r{};
     if (handle == 0) {
         VkSampler zs = st.zero_sampler[is_depth ? 1 : 0];
@@ -225,6 +243,9 @@ inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, boo
     for (uint8_t w = 0; w < kWays; w++) {
         const Entry& e = st.ways[set][w];
         if (e.handle == handle && e.gen_tag == st.gen_tag && e.key_flags == kf) {
+            if (e.reg_checked != st.reg_gen && slot_ver_fn((int)(handle & 0xFFFFFu)) != e.slot_ver) {
+                return r;
+            }
             if (e.destroy_gen != cur_destroy_gen) {
                 if ((e.out_flags & kOutDummy) != 0 || !exact_stale || e.tex_id == 0 ||
                     !still_resolved_fn(e.tex_id, e.destroy_gen, cur_destroy_gen)) {
@@ -257,6 +278,14 @@ inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, boo
     return r;
 }
 
+template <typename StillResolvedFn>
+inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
+                       uint64_t cur_destroy_gen, bool exact_stale, VkImageView dummy_view,
+                       StillResolvedFn&& still_resolved_fn) {
+    return peek(st, handle, vt, is_depth, defer_ok, cur_destroy_gen, exact_stale, dummy_view, still_resolved_fn,
+                [](int) -> uint32_t { return 0; });
+}
+
 [[gnu::noinline]] inline void store(State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
                                     VkSampler sampler, VkImageView raw_view, Texture* tex, bool depth_img,
                                     uint64_t destroy_gen, uint32_t slot_ver, uint32_t tex_epoch) {
@@ -282,6 +311,7 @@ inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, boo
     e.view = is_dummy ? VK_NULL_HANDLE : raw_view;
     e.tex = is_dummy ? nullptr : tex;
     e.destroy_gen = destroy_gen;
+    e.reg_checked = st.reg_gen;
     e.handle = handle;
     e.gen_tag = st.gen_tag;
     e.slot_ver = slot_ver;

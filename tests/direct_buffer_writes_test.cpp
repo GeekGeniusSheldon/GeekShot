@@ -42,11 +42,17 @@ static bool wb_leave_out(uint64_t, uint64_t, std::vector<std::pair<uint64_t, uin
 static bool wb_skips_log() { return false; }
 static void wb_skip_note(uint64_t, uint64_t) {}
 static bool mirror_on() { return mirrors; }
+static bool desc_span_fast_on() { return true; }
+static thread_local void* tl_span_out = nullptr;
+static void maybe_populate_read_span(Pool&, uint64_t, uint64_t, uint64_t, VkBuffer, bool = false) {}
 static void note_in_place_read(bool = false) {}   // (the readback's part wait: tests/test_readback_part.py checks every such read is noted)
 static void early_in_place_write(uint64_t, uint64_t, uint64_t) {}   // (RX_VK_READBACK_EARLY: tests/test_readback_early.py)
 static Pool* pool_of(uint64_t guest, uint64_t size) {
     ++lookups;
     return have_pool && guest >= pool.lo && guest <= pool.hi && size <= pool.hi - guest ? &pool : nullptr;
+}
+[[maybe_unused]] static Pool* span_memo_live_pool(uint64_t lo, const Pool* p) {
+    return (have_pool && pool.lo == lo && p == &pool) ? &pool : nullptr;
 }
 static bool mirror_make(Pool&) { ++made; return false; }
 static void mirror_sync(Pool& p) { ++synced; p.synced_epoch = mirror_epoch; }

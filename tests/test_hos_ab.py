@@ -350,6 +350,10 @@ WIRED = {
     "HOS_OOT_BARRIER_WAIT": "game/oot_barrier.c",
     # (read at each nn::os::YieldThread; nothing is kept between two yields)
     "HOS_OS_YIELD": "host/hos_thread.c",
+    # (read at each recording's start: when off, gpu_buffer_bind skips the 8-entry pool-span cache, tex_desc_memo wipes
+    # on reg_gen changes, and update_ubo_descriptors resolves every slot; flipping between recordings is safe because
+    # gpu_bind_stamp moves on every submission and lazy slot-version checks still catch stale entries)
+    "RX_VK_DESC_SPAN_FAST": "gpu/vk/vk_draw.cpp",
     # (the renderer's, through MkwVkHost.ab_value: read at each recording's start; each recording converts one way whole, the
     # ring's y and z words are 1 for every value (filled once, slots at 48 bytes): tests/test_mesh_conv.py flips it between
     # recordings)
