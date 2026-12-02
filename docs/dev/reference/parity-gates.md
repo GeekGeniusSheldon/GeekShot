@@ -198,9 +198,9 @@ file on one side only fails.
   it, two runs of one build differ there: the noise records those byte ranges per file, and gate 4 leaves out a
   difference that lies wholly inside one of them (more than 64 such bytes in a file, and the noise is not used). Once a first run has found them (below), the ones that are stable
   belong in the script as named fields, as `CAPTION_DATE_KEYS` is for the caption.
-- The saves the run waits for are the game's own autosaves; the bridge's `quit` does not wait for a save in progress,
-  so the run waits until the folder's listing is the same three times a second apart before it copies the files and
-  ends the game.
+- The saves the run waits for are the game's own autosaves; the bridge's `quit` waits only for a file being written or
+  a commit already running (up to 3 s each), not for a save the game has yet to commit, so the run waits until the
+  folder's listing is the same three times a second apart before it copies the files and ends the game.
 
 Gate 4 does not check that the default profile's save loads in the emulators the docs name. That is a check by
 hand, with `scripts/longshot_saves.py export` ([saves](saves.md)), when a change touches what is saved; the

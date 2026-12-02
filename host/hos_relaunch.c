@@ -222,9 +222,11 @@ void hos_close_finish(void) {
     hos_pad_speaker_shutdown();
     void hos_fs_wait_writes(void);   /* (nn_fs.c: a file the game is writing, up to 3 s) */
     hos_fs_wait_writes();
+    void hos_fs_hold_saves(void);   /* (nn_fs.c: then a save being committed, up to 3 s; none starts after) */
+    hos_fs_hold_saves();
     void hos_sdl_vibration_shutdown(void);
     hos_sdl_vibration_shutdown();
-    hos_log("stop: close work done (a file the game was writing waited for, at most 3 s)");
+    hos_log("stop: close work done (a file being written and a save being committed waited for, at most 3 s each)");
     hos_ab_end();   /* (longshot) HOS_AB: the sides' sums in the log (host/hos_ab.c) */
     game_close_log();   /* (longshot) the game's last log lines (game/game.h): the cloth's HOS_CLOTH_DECLINES counts */
     hos_log_flush();

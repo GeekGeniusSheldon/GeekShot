@@ -52,7 +52,9 @@ void hos_pad_speaker_shutdown(void) { assert(order == 1); speaker_closed++; }   
 void hos_sdl_vibration_shutdown(void) { assert(order == 1 && speaker_closed == vibration_closed + 1); vibration_closed++; }
 static void hos_log_flush(void) { assert(order == 2); order = 3; }
 void hos_crash_clean_end(void) { assert(order == 3); order = 4; clean_ends++; }
-void hos_fs_wait_writes(void) { assert(order == 1); }
+static int writes_waited, saves_held;
+void hos_fs_wait_writes(void) { assert(order == 1); writes_waited++; }
+void hos_fs_hold_saves(void) { assert(order == 1 && writes_waited == saves_held + 1); saves_held++; }   /* (after it) */
 void hos_input_movie_close(void) { assert(order == 1); }   /* (an input recording's end, before the log's flush) */
 void hos_ab_end(void) { assert(order == 2); }   /* (host/hos_ab.c: the A/B's sums after the close work, before the flush) */
 void game_close_log(void) { assert(order == 2); }   /* (game/game.h: the game's last log lines, before the flush) */

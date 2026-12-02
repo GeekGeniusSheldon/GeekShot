@@ -334,7 +334,8 @@ Screenshots and dumps reach gigabytes: look at them on your PC, then delete them
 
 ### Stopping a run
 
-**Quitting is not saving.** No stop route asks the game to save or waits for a save. Save in the game and wait first.
+**Quitting is not saving.** No stop route asks the game to save. The close only lets a file being written and a save
+being committed finish (up to 3 s each). Save in the game and wait first.
 
 | Route | What happens |
 |---|---|

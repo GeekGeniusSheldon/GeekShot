@@ -333,6 +333,23 @@ void hos_fs_wait_writes(void) {
     while (fs_writing() && hos_now_ns() - t0 < 3000000000LL) waited = 1, hos_sleep_ns(10000000);
     if (waited) hos_log("stop: the game was writing a file: waited %.0f ms for it", (double)(hos_now_ns() - t0) / 1e6);
 }
+/* (longshot) Then a save being committed (hos_relaunch.c hos_close_finish, after hos_fs_wait_writes): a Commit holds
+   save_lock from its start to its end, so taking it waits for one running now, up to 3 s, and keeping it until the
+   process exits lets none start after. A Commit cut between its staging and its journal loses that save and leaves
+   its staged file behind */
+void hos_fs_hold_saves(void) {
+    const int64_t t0 = hos_now_ns();
+    int waited = 0;
+    while (!TryAcquireSRWLockExclusive(&save_lock)) {
+        if (hos_now_ns() - t0 >= 3000000000LL) {
+            hos_log("stop: a save was still being committed after 3 s: not waited for");
+            return;
+        }
+        waited = 1;
+        hos_sleep_ns(10000000);
+    }
+    if (waited) hos_log("stop: a save was being committed: waited %.0f ms for it", (double)(hos_now_ns() - t0) / 1e6);
+}
 
 /* (a missing entry is different from a failed lookup: never publish a deletion after an access error) */
 static int save_attr(const char *path, DWORD *at) {

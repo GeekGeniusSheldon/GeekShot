@@ -3,6 +3,7 @@
 Cases (a)-(h) cover failed overwrites, publication, discarded work, crash recovery, incomplete journals,
 delete/rename, staging failure and mount fallback. Extra checks cover links, hostile journals, retries,
 type changes, shared mounts, open writers and traces. --source accepts an unchanged nn_fs.c for the regression proof.
+The close (hos_close_finish, cut from host/hos_relaunch.c) waits for a Commit in progress and lets none start after.
 """
 import argparse
 import json
@@ -18,6 +19,8 @@ import time
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (srccut.py: python -I leaves tests/ off the path)
+from srccut import block   # noqa: E402
 
 if sys.platform == "linux":
     import resource
@@ -157,6 +160,20 @@ BOOL __wrap_DeleteFileA(LPCSTR path) {
     return __real_DeleteFileA(path);
 }
 #endif
+'''
+
+# (the shared close tail, host/hos_relaunch.c's hos_close_finish, compiled in; its other calls do nothing here: what it
+# waits for is nn_fs.c's)
+CLOSE = r'''
+void hos_log(const char *fmt, ...);
+void hos_log_flush(void) {}
+void hos_input_movie_close(void) {}
+void hos_pad_speaker_shutdown(void) {}
+void hos_sdl_vibration_shutdown(void) {}
+void hos_ab_end(void) {}
+void game_close_log(void) {}
+void hos_crash_clean_end(void) {}
+/* HOS_CLOSE_FINISH */
 '''
 
 
@@ -971,11 +988,49 @@ def save_dir_cases(libpath, tmp):
             (base / "five/saves/save").chmod(0o700)
 
 
+def close_worker(libpath, root):
+    """A close while a Commit runs (it holds save_lock from its start to its end): the close waits for it, and no
+    Commit starts after it"""
+    lib = ctypes.CDLL(libpath)
+    f = Fs(lib, Path(root))
+    (f.c / "option.sav").write_bytes(b"old")
+    f.mount()   # (the first mount takes save_lock first: test_hold_save_lock's lock)
+    f.replace("option.sav", b"late")   # (a change for a Commit asked after the close)
+    held, ended = threading.Event(), threading.Event()
+
+    def committing():
+        lib.test_hold_save_lock()
+        held.set()
+        time.sleep(0.3)
+        ended.set()
+        lib.test_release_save_lock()
+
+    threading.Thread(target=committing, daemon=True).start()
+    held.wait()
+    start = time.monotonic()
+    lib.hos_close_finish()
+    assert ended.is_set(), "the close returned %.0f ms in, while a save was still being committed" % (
+        (time.monotonic() - start) * 1000)
+    late = threading.Thread(target=f.commit, daemon=True)
+    late.start()
+    late.join(0.3)
+    assert late.is_alive() and (f.c / "option.sav").read_bytes() == b"old", "a Commit ran after the close"
+    print("PASS (close): the close waits for a Commit in progress and lets none start after it", flush=True)
+    os._exit(0)   # (the late Commit waits for the lock until the process ends, as in the game)
+
+
+def close_cases(libpath, tmp):
+    env = {k: v for k, v in os.environ.items() if k not in ("HOS_SAVE_DIR", "LONGSHOT_PROFILE")}
+    subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--close-worker", str(libpath),
+                    str(tmp / "close")], env=env, check=True, timeout=120)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker", nargs=2, metavar=("LIB", "ROOT"))
     parser.add_argument("--save-dir-worker", nargs=4, metavar=("LIB", "USER", "SAVE_DIR", "WANT"))
     parser.add_argument("--windows-worker", nargs=2, metavar=("LIB", "ROOT"))
+    parser.add_argument("--close-worker", nargs=2, metavar=("LIB", "ROOT"))
     parser.add_argument("--cc", default=os.environ.get("CC", "gcc"))
     parser.add_argument("--source", type=Path, default=ROOT / "host/nn_fs.c")
     parser.add_argument("--case", choices=["a", "all"], default="all")
@@ -985,6 +1040,9 @@ def main():
         return
     if args.save_dir_worker:
         save_dir_worker(*args.save_dir_worker)
+        return
+    if args.close_worker:
+        close_worker(*args.close_worker)
         return
     if args.windows_worker:
         libpath, root = args.windows_worker
@@ -1023,6 +1081,8 @@ def main():
         tmp = Path(temporary)
         (tmp / "a64.h").write_text(A64)
         (tmp / "stubs.c").write_text(STUBS)
+        finish = block((ROOT / "host/hos_relaunch.c").read_text(encoding="utf-8"), "void hos_close_finish(void) {")
+        (tmp / "close.c").write_text(CLOSE.replace("/* HOS_CLOSE_FINISH */", finish))
         if sys.platform == "win32":
             libpath = tmp / "fs.dll"
             subprocess.run([args.cc, "-std=gnu11", "-shared", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
@@ -1040,7 +1100,7 @@ def main():
                  "-include", str(ROOT / "gpu/vk/compat/longshot_env.h")]
         subprocess.run([args.cc, "-std=gnu11", "-fPIC", "-O1", "-Wall", "-Wextra", "-I", str(ROOT / "host/posix"),
                         "-c", str(ROOT / "host/posix/win32_posix.c"), "-o", str(tmp / "posix.o")], check=True)
-        subprocess.run(flags + [str(args.source.resolve()), str(tmp / "stubs.c"), *ROMFS,
+        subprocess.run(flags + [str(args.source.resolve()), str(tmp / "stubs.c"), str(tmp / "close.c"), *ROMFS,
                                str(tmp / "posix.o"), "-Wl,--wrap=MoveFileExA", "-Wl,--wrap=DeleteFileA",
                                "-Wl,--wrap=pthread_rwlock_wrlock", "-Wl,--wrap=pthread_rwlock_rdlock", "-Wl,-Bsymbolic",
                                "-lpthread", "-ldl", "-o", str(libpath)], check=True)
@@ -1048,6 +1108,7 @@ def main():
         if args.case == "all":
             process_cases(libpath, tmp)
             save_dir_cases(libpath, tmp)
+            close_cases(libpath, tmp)
     print("PASS: save commit HLE checks")
 
 
