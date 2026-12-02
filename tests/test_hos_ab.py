@@ -369,6 +369,10 @@ WIRED = {
     # (read live under cpu_words_mu / memory_end_submission / late_fix_reap / shadows_forget_written; cpu_words state is
     # synchronized across mode 0 <-> 1 <-> 2 transitions under cpu_words_mu and produces identical write-back cuts)
     "RX_VK_WB_CPU_WORDS_FAST": "gpu/vk/vk_main.cpp",
+    # (read at each recording's start: when off, uniform_range and read-only SSBOs run the legacy
+    # ub_overlay/grass_words/gpu_buffer_bind paths; when on, inline active-UB envelope bypass, grass_reach guard,
+    # cached SSBO addr/size reuse, and O(1) 64x2-way L1 ReadSpanTable run)
+    "RX_VK_UBO_SSBO_FAST": "gpu/vk/vk_draw.cpp",
 }
 
 

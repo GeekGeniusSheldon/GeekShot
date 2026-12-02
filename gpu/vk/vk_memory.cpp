@@ -71,6 +71,7 @@
 #endif
 #include "vk_draw.h"   // (extern_guarded_shader_module, extern_guarded_compute)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
+#include "ubo_ssbo_fast.h"
 
 namespace mkwvk {
 namespace {
@@ -113,11 +114,7 @@ struct Pool {
     uint64_t retry_epoch = 0;
     uint8_t refusals = 0;
     static uint64_t heat_of(uint64_t size) {
-        static const uint64_t cap = [] {
-            const char* e = getenv("RX_VK_MIRROR_HEAT_CAP_KB");
-            return e && atoll(e) > 0 ? (uint64_t)atoll(e) << 10 : 1ull << 20;
-        }();
-        return std::min(size, cap);
+        return read_span_heat_of(size);
     }
     // (longshot) the GPU wrote it past what is copied back (memory_note_gpu_write: a bare entry's guessed range, the pointer
     // table's, a wide binding's): that is in its mirror alone, so the mirror is never given back (mirrors_give_back)
@@ -4427,6 +4424,13 @@ uint64_t mirror_small_cap() {
 }
 bool mirror_upload = false;   // (a submission is being recorded: its upload command buffer takes the syncs)
 bool mem_check_recording_open() { return mirror_upload; }   // (RX_VK_MEM_CHECK: read where a take or a collection begins)
+inline uint64_t calc_bind_stamp() {
+    return pools_gen.load(std::memory_order_relaxed) ^ (mirror_epoch * 0x9E3779B97F4A7C15ull) ^
+           (mirror_upload ? 0xD6E8FEB86659FD93ull : 0ull);
+}
+inline void update_bind_stamp_fast() {
+    g_bind_stamp_fast.store(calc_bind_stamp(), std::memory_order_relaxed);
+}
 std::vector<Pool*> mirror_wanted, mirror_synced;
 struct WriteBack {
     Pool* pool;
@@ -4944,6 +4948,7 @@ void retire_pool(std::map<uint64_t, Pool>::iterator it) {
     // count 0, the trees' leaf clusters never drawn. So the new mirror inherits them (mirror_make)
     if (old->mstate == Pool::MIRROR_ON) old->inherit_pending = true, old->retired_epoch = mirror_epoch;
     pools_gen++;
+    update_bind_stamp_fast();
     retired_pools.push_back(imported_take(it));
     last_pool = nullptr;
     std::fill(std::begin(pool_cache), std::end(pool_cache), nullptr);
@@ -5580,7 +5585,7 @@ uint64_t gpu_pool_piece(uint64_t gpu, uint64_t n, bool& in_pool) {
 
 // (pools leaving, a mirror made, or the next submission: a remembered read binding is looked up again)
 uint64_t gpu_bind_stamp() {
-    return pools_gen.load(std::memory_order_relaxed) ^ (mirror_epoch * 0x9E3779B97F4A7C15ull);
+    return calc_bind_stamp();
 }
 
 uint32_t bind_slot(uint64_t guest, uint64_t size) {
@@ -5602,6 +5607,33 @@ struct BindMemo {
     BufferRef ref{};
 };
 thread_local BindMemo bind_memo[256];
+thread_local ReadSpan* tl_span_out = nullptr;
+
+// Populates *tl_span_out with the widest contiguous read-only span [lo, hi) sharing the same pool_base
+// and VkBuffer under the current bind stamp, respecting sparse residency and mirror sync state.
+inline void maybe_populate_read_span(Pool& p, uint64_t gpu, uint64_t off, uint64_t size, VkBuffer buf,
+                                     bool sparse_resident = false) {
+    if (!tl_span_out) return;
+    static_assert(Pool::MIRROR_NONE == (uint8_t)ReadSpanMirrorState::None);
+    static_assert(Pool::MIRROR_WANTED == (uint8_t)ReadSpanMirrorState::Wanted);
+    static_assert(Pool::MIRROR_ON == (uint8_t)ReadSpanMirrorState::On);
+    static_assert(Pool::MIRROR_REFUSED == (uint8_t)ReadSpanMirrorState::Refused);
+    const ReadSpanPoolView view{
+        p.lo,
+        p.hi,
+        &p.heat,
+        p.mirror,
+        p.synced_epoch,
+        (ReadSpanMirrorState)p.mstate,
+        p.sparse,
+        sparse_block(p),
+        p.has.data(),
+        p.has.size(),
+        p.last_bound.size(),
+    };
+    mkwvk::maybe_populate_read_span(tl_span_out, view, gpu, off, size, buf, sparse_resident, gpu_bind_stamp(),
+                                    mirror_on(), mirror_upload, mirror_epoch);
+}
 
 void note_direct_write(Pool& p, uint64_t off, uint64_t size) {   // (pools_mu held)
     p.direct_write_epoch = mirror_epoch;
@@ -5628,9 +5660,11 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
         return ref;
     };
     if (!written) {
-        const BindMemo& m = bind_memo[bind_slot(guest, size)];
-        if (bind_memo_hit(guest, size, gpu_bind_stamp(), m.guest, m.size, m.stamp, m.ref.buffer != VK_NULL_HANDLE))
-            return m.ref;
+        if (!tl_span_out) {
+            const BindMemo& m = bind_memo[bind_slot(guest, size)];
+            if (bind_memo_hit(guest, size, gpu_bind_stamp(), m.guest, m.size, m.stamp, m.ref.buffer != VK_NULL_HANDLE))
+                return m.ref;
+        }
     }
     // (a read binding of a pool this thread found before and whose mirror is in use this submission or that has none,
     // without the lock (each draw binds several uniform buffers: the pool's lookup under the lock was ~8% of the replay's
@@ -5643,12 +5677,14 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
         if (p->last_value < mem_rec_value) p->last_value = mem_rec_value;
         __atomic_fetch_add(&p->heat, Pool::heat_of(size), __ATOMIC_RELAXED);   // (longshot: mirrors_by_heat)
         if (!mirror_on() || !mirror_upload || p->mstate == Pool::MIRROR_REFUSED || p->mstate == Pool::MIRROR_WANTED) {
+            maybe_populate_read_span(*p, gpu, off, size, p->buffer, false);
             note_in_place_read(!mirror_upload);
             return remember({p->buffer, off, size, 0});
         }
         if (p->mstate == Pool::MIRROR_ON && p->synced_epoch == mirror_epoch &&
             sparse_has(*p, off, size)) {   // (a sparse mirror's block with no memory: under the lock, below)
             sparse_touch(*p, off, size);
+            maybe_populate_read_span(*p, gpu, off, size, p->mirror, true);
             return remember({p->mirror, off, size, 0});
         }
     }
@@ -5678,6 +5714,7 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
         // (longshot) written by the GPU in guest memory itself, past the mirror (bound outside a recording's uploads): the
         // write-back diff's shadow no longer knows those pages, and reads them again at its next write-back, after this write
         if (written) shadow_forget(*p, off, std::min(size, p->hi - p->lo - off));
+        if (!written) maybe_populate_read_span(*p, gpu, off, size, p->buffer, false);
         note_in_place_read(!mirror_upload);
         return remember({p->buffer, off, size, 0});
     }
@@ -5745,7 +5782,17 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
             if (wb_skips_log()) wb_skip_note(wlo, whi);
         }
     }
+    if (!written) maybe_populate_read_span(*p, gpu, off, size, p->mirror, true);
     return remember({p->mirror, off, size, 0});
+}
+
+BufferRef gpu_buffer_bind_with_span(uint64_t gpu, uint64_t size, ReadSpan* span_out) {
+    if (span_out) *span_out = {};
+    struct Reset {
+        ~Reset() { tl_span_out = nullptr; }
+    } reset;
+    tl_span_out = span_out;
+    return gpu_buffer_bind(gpu, size, false);
 }
 
 // ---- mirrors given back ----
@@ -5967,6 +6014,7 @@ void retired_imports_give_back() {   // (pools_mu held)
             p.pieces.clear();
             p.buffer = VK_NULL_HANDLE, p.memory = VK_NULL_HANDLE, p.address = 0;
             pools_gen++;
+            update_bind_stamp_fast();
             want -= std::min(want, p.hi - p.lo);   // (the short wait ends once the low watermark's worth is queued)
             continue;
         }
@@ -6034,6 +6082,7 @@ void mirror_free(Pool& p) {
     st_mirrors_freed++;
     p.mstate = Pool::MIRROR_NONE;
     pools_gen++;   // (the threads' pool caches: looked up again)
+    update_bind_stamp_fast();
 }
 void mirrors_give_back(uint64_t want_bytes) {   // (pools_mu held)
     // (the mirrors still given back, why, and what the GPU did to them: the first 200, to see which went before a picture fault)
@@ -6219,6 +6268,7 @@ void imports_give_back() {   // (pools_mu held)
         return;
     }
     pools_gen++;
+    update_bind_stamp_fast();
     last_pool = nullptr;
     std::fill(std::begin(pool_cache), std::end(pool_cache), nullptr);
     if (mirror_on()) publish_cap_ranges();
@@ -6444,6 +6494,7 @@ void memory_begin_submission() {
     retired_imports_give_back();
     mirror_epoch++;
     mirror_upload = true;
+    update_bind_stamp_fast();
     mirror_synced.clear();
     writebacks.clear();
     imports_give_back();
@@ -6718,6 +6769,7 @@ bool mirror_make(Pool& pool) {
         }
         p->mstate = Pool::MIRROR_ON;
         pools_gen.fetch_add(1, std::memory_order_relaxed);   // (the binding's buffer changes: guest memory, then this mirror)
+        update_bind_stamp_fast();
         p->synced_gen = gen_now;
         p->synced_epoch = mirror_epoch;
         mirror_synced.push_back(p);
@@ -6872,6 +6924,7 @@ void sparse_grow_all(const std::vector<Pool*>& pools) {
     // the copies' barrier above does not order)
     if (filled && msync_pass_on()) full_barrier(up, "barrier (sparse fill: before the mirror syncs' pass)");
     pools_gen.fetch_add(1, std::memory_order_relaxed);
+    update_bind_stamp_fast();
 }
 
 /// Every live sparse mirror's blocks that one of the game's pools reaches and that have no memory: wanted, so that they get
@@ -6920,6 +6973,7 @@ void sparse_release() {
         if (released) {
             st_sparse_released += (int64_t)released;
             pools_gen.fetch_add(1, std::memory_order_relaxed);
+            update_bind_stamp_fast();
         }
     }
 }
@@ -7831,6 +7885,7 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
     for (Pool* p : mirror_synced) p->synced_gen = gen_now;
     mirror_synced.clear();
     mirror_upload = false;
+    update_bind_stamp_fast();
 }
 
 // ---- (longshot) The mirror syncs' pages from the captures by a compute pass (RX_VK_MSYNC_PASS, on unless set off) ----

@@ -823,6 +823,7 @@ SW(RX_VK_TRACY_DRAWS, diag, bool, "on in a LONGSHOT_TRACY build (no other build 
 SW(RX_VK_TRANSLATE_WAIT_MS, attempt, float, "off: shaders still translating are waited out", "Bounds, in ms a frame per recording thread, the wait for translating shaders before their draws are left out.")
 SW(RX_VK_TS_GLOBAL, attempt, bool, "off: timestamps scaled from each frame's present", "=1 scales GPU timestamps from the first one read rather than from each present.")
 SW(RX_VK_TS_SCALE, tune, float, "0.1", "Scale of the GPU timestamp clock the game's dynamic resolution reads, counted from each present; 1 is the real clock.")
+SW(RX_VK_UBO_SSBO_FAST, kill, enum, "on (1): inline active-UB envelope bypass, grass_reach guard, and O(1) 64x2-way L1 ReadSpanTable for UBO and read-only SSBO binds", "=0 (or off, false, no): off, uses legacy ub_overlay/grass_words/gpu_buffer_bind paths; =check: runs both and logs any mismatch; any other value: on (HOS_AB may flip).")
 SW(RX_VK_UB_CUR_ONLY, attempt, bool, "off: every pending uniform update is overlaid", "=1 overlays only the current submission's uniform updates on a buffer read (an A/B).")
 SW(RX_VK_UB_GAP8, kill, bool, "on: the inline uniform update gap cache holds up to 8 discontiguous gaps per thread", "=0 keeps only a single gap slot per thread, as before.")
 SW(RX_VK_UB_READ_BATCH, kill, enum, "1: a draw's uniform copies read together once", "0 reads each uniform copy where it is asked, as before; 2 does both and counts differences in the log.")

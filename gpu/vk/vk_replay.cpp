@@ -60,6 +60,7 @@
 #include "vk_colour_vision.h"
 
 #include "vk_internal.h"
+#include "ubo_ssbo_fast.h"
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
 #include "longshot_env.h"
 #endif
@@ -1503,6 +1504,21 @@ thread_local size_t ub_limit = SIZE_MAX;   // (the uniform updates a thread's re
 size_t ub_first_of_recording = 0;  // (the current recording's first entry)
 uint64_t rec_value_now = 0;
 
+void ub_active_recompute() {
+    if (ub_updates.empty()) {
+        g_ub_active.set(0, UINT64_MAX, 0);
+        return;
+    }
+    uint64_t lo = UINT64_MAX, hi = 0;
+    for (const UbUpdate& u : ub_updates) {
+        const uint64_t sz = (uint64_t)u.bytes.size();
+        const uint64_t end = (sz > UINT64_MAX - u.dst) ? UINT64_MAX : (u.dst + sz);
+        if (u.dst < lo) lo = u.dst;
+        if (end > hi) hi = end;
+    }
+    g_ub_active.set((uint32_t)std::min<size_t>(ub_updates.size(), UINT32_MAX), lo, hi);
+}
+
 void ub_prune(uint64_t done) {
     if (ub_updates.empty() || ub_updates.front().value > done) return;
     while (!ub_updates.empty() && ub_updates.front().value <= done) {
@@ -1510,6 +1526,7 @@ void ub_prune(uint64_t done) {
         if (ub_first_of_recording) ub_first_of_recording--;
     }
     ub_list_epoch.fetch_add(1, std::memory_order_relaxed);
+    ub_active_recompute();
 }
 
 } // namespace
@@ -2073,6 +2090,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                 UbUpdate up{rec_value_now, u.dst, std::vector<uint8_t>(a + sizeof u, a + sizeof u + u.size)};
                 ub_updates.push_back(std::move(up));
                 ub_list_epoch.fetch_add(1, std::memory_order_relaxed);
+                g_ub_active.push(u.dst, u.size);
                 ub_gen++;
                 st_ub_updates++;
                 if (early && memory_rb_waited_range(host->gpu_guest(u.dst), u.size)) split_after = true;
@@ -2650,6 +2668,7 @@ void bench_frame(int64_t presents) {
     for (int i = 0; i < times; i++) {
         vkDeviceWaitIdle(dev.device);
         ub_updates.resize(ub_before);   // (the last time's uniform updates are written: as if pruned)
+        ub_active_recompute();
         const auto t0 = std::chrono::steady_clock::now();
         for (const auto& h : frame_submits) bench_replay(h);
         ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());

@@ -117,6 +117,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "mesh_conv.h"   // (RX_VK_MESH_CONV: the indirect mesh draws' ring slots and the batch at the game's barriers)
 #include "tex_desc_memo.h"   // (RX_VK_TEX_DESC_MEMO: per-thread 2-way memo for sampled texture descriptors)
 #include "pipe_fast.h"       // (RX_VK_PIPE_FAST: EDS3-aware 256x2 L1 pipeline cache & direct key computation)
+#include "ubo_ssbo_fast.h"   // (RX_VK_UBO_SSBO_FAST: g_ub_active bypass and 64x2-way L1 ReadSpanTable)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -4745,6 +4746,65 @@ void ub_snap_check(UbSnap* memo, bool hit, uint64_t addr, uint8_t* dst, uint64_t
 // those words is changed (the same buffer slot has other numbers in other stages). Large-scale flowing simulated turf is
 // controlled separately by Simulated turf; its demand is served by the adaptive private lists above.
 // RX_VK_GRASS_DISTANCE=<n> (1 to 8) over the row for a run
+thread_local int ubo_ssbo_fast_mode = 1;
+thread_local float rec_grass_reach = 1.0f;
+thread_local ReadSpanTable tl_read_span_table{};
+thread_local uint64_t ubo_ssbo_fast_checks = 0, ubo_ssbo_fast_hits = 0, ubo_ssbo_fast_misses = 0,
+                      ubo_ssbo_fast_ub_bypasses = 0, ubo_ssbo_fast_mismatches = 0;
+
+int parse_ubo_ssbo_fast_env() {
+    const char* e = getenv("RX_VK_UBO_SSBO_FAST");
+    if (!e || !*e) return 1;
+    if (std::strcmp(e, "check") == 0) return 2;
+    return env_value_off(e) ? 0 : 1;
+}
+
+inline void ubo_ssbo_fast_log_summary_if_due() {
+    if (ubo_ssbo_fast_checks && ubo_ssbo_fast_checks % 100000 == 0) {
+        logf("vk: ubo_ssbo_fast check: %llu checks, %llu hits (%.1f%%), %llu misses, %llu ub_bypasses, %llu mismatches",
+             (unsigned long long)ubo_ssbo_fast_checks, (unsigned long long)ubo_ssbo_fast_hits,
+             100.0 * (double)ubo_ssbo_fast_hits / (double)ubo_ssbo_fast_checks,
+             (unsigned long long)ubo_ssbo_fast_misses, (unsigned long long)ubo_ssbo_fast_ub_bypasses,
+             (unsigned long long)ubo_ssbo_fast_mismatches);
+    }
+}
+
+/// Resolves a read-only UBO/SSBO GPU range through the per-thread 64x2-way L1 ReadSpanTable when
+/// RX_VK_UBO_SSBO_FAST is on, validating 1:1 parity against gpu_buffer_bind in =check mode.
+[[gnu::always_inline]] inline BufferRef fast_read_bind(uint64_t addr, uint64_t size) {
+    if (ubo_ssbo_fast_mode == 0) return gpu_buffer_bind(addr, size, false);
+    const uint64_t stamp = g_bind_stamp_fast.load(std::memory_order_relaxed);
+    if (ubo_ssbo_fast_mode == 1) {
+        BufferRef b;
+        if (tl_read_span_table.lookup(addr, size, stamp, b)) return b;
+        ReadSpan span{};
+        b = gpu_buffer_bind_with_span(addr, size, &span);
+        if (span.buf != VK_NULL_HANDLE) tl_read_span_table.insert(addr, span);
+        return b;
+    }
+    BufferRef cached;
+    const bool hit = tl_read_span_table.lookup(addr, size, stamp, cached, false);
+    ReadSpan span{};
+    BufferRef actual = hit ? gpu_buffer_bind(addr, size, false) : gpu_buffer_bind_with_span(addr, size, &span);
+    ubo_ssbo_fast_checks++;
+    if (hit) {
+        ubo_ssbo_fast_hits++;
+        if (cached.buffer != actual.buffer || cached.offset != actual.offset) {
+            ubo_ssbo_fast_mismatches++;
+            if (ubo_ssbo_fast_mismatches <= 20)
+                logf("vk: ubo_ssbo_fast span mismatch (addr=%#llx size=%#llx stamp=%#llx): cached=(%p,%#llx) actual=(%p,%#llx)",
+                     (unsigned long long)addr, (unsigned long long)size, (unsigned long long)stamp,
+                     (void*)cached.buffer, (unsigned long long)cached.offset,
+                     (void*)actual.buffer, (unsigned long long)actual.offset);
+        }
+    } else {
+        ubo_ssbo_fast_misses++;
+        if (span.buf != VK_NULL_HANDLE) tl_read_span_table.insert(addr, span);
+    }
+    ubo_ssbo_fast_log_summary_if_due();
+    return actual;
+}
+
 thread_local uint64_t ub_prog_key = 0;   // (the program whose descriptors build_descriptors is making: draw and dispatch set it)
 float grass_reach() {
     static const char* const env = getenv("RX_VK_GRASS_DISTANCE");
@@ -4753,6 +4813,13 @@ float grass_reach() {
     static const float times[] = {1.0f, 2.0f, 3.0f, 4.0f};
     const int v = menu_grass_distance();
     return v >= 0 && v < 4 ? times[v] : 1.0f;
+}
+void ubo_ssbo_fast_begin_recording() {
+    static const int env = parse_ubo_ssbo_fast_env();
+    // (HOS_AB=RX_VK_UBO_SSBO_FAST=<v>: each recording runs one way whole)
+    const int v = host && host->ab_value ? host->ab_value("RX_VK_UBO_SSBO_FAST", env) : env;
+    ubo_ssbo_fast_mode = std::clamp(v, 0, 2);
+    rec_grass_reach = grass_reach();
 }
 VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_t index) {
     VkDescriptorBufferInfo bi{VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
@@ -4838,11 +4905,22 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         const uint64_t want = used ? std::max<uint64_t>(used, 16) : std::max<uint64_t>(u.size, 16);
         const uint64_t n = std::min<uint64_t>(std::min<uint64_t>(want, u.size ? std::max<uint64_t>(u.size, 16) : want),
                                               dev.props.limits.maxUniformBufferRange);
-        {   // (the Grass distance row: grass_reach)
+        if (index == 3 && ub_prog_key && (ubo_ssbo_fast_mode != 1 || rec_grass_reach != 1.0f)) {   // (the Grass distance row: grass_reach)
             uint16_t words[2];
             int power[2];
-            const int nw = index == 3 && ub_prog_key ? grass_words(ub_prog_key, words, power) : 0;
-            const float reach = nw ? grass_reach() : 1.0f;
+            const int nw = grass_words(ub_prog_key, words, power);
+            const float live_reach = (nw && ubo_ssbo_fast_mode != 1) ? grass_reach() : rec_grass_reach;
+            if (ubo_ssbo_fast_mode == 2 && nw) {
+                ubo_ssbo_fast_checks++;
+                if (live_reach != rec_grass_reach) {
+                    ubo_ssbo_fast_mismatches++;
+                    if (ubo_ssbo_fast_mismatches <= 20)
+                        logf("vk: ubo_ssbo_fast grass_reach mismatch (prog=%016llx): cached=%g live=%g",
+                             (unsigned long long)ub_prog_key, (double)rec_grass_reach, (double)live_reach);
+                }
+                ubo_ssbo_fast_log_summary_if_due();
+            }
+            const float reach = nw ? live_reach : 1.0f;
             if (nw && reach != 1.0f && stream_reserve(n, align)) {
                 uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align);
                 if (at == UINT64_MAX) {
@@ -4863,11 +4941,31 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         }
         // (updates the stream made to this range in this submission or ones still in flight: a copy with them in)
         // (room first: the overlay copies into the stream's mapping, which a move to a bigger stream in the middle would change)
-        if (stream_reserve(n, align))
-            if (const uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align); at != UINT64_MAX) {
-                FINE_N(FC_UBO_OVERLAY, 1);
-                return {cur->stream, at, n};
+        const bool ub_may_overlap = ubo_ssbo_fast_mode == 0 || ub_active_may_overlap(u.addr, n);
+        if (ubo_ssbo_fast_mode != 1 || ub_may_overlap) {
+            if (stream_reserve(n, align))
+                if (const uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align); at != UINT64_MAX) {
+                    if (ubo_ssbo_fast_mode == 2 && !ub_may_overlap) {
+                        ubo_ssbo_fast_checks++;
+                        ubo_ssbo_fast_ub_bypasses++;
+                        ubo_ssbo_fast_mismatches++;
+                        if (ubo_ssbo_fast_mismatches <= 20)
+                            logf("vk: ubo_ssbo_fast ub_active mismatch (addr=%#llx n=%#llx): may_overlap=0 but ub_overlay=%#llx (count=%u lo=%#llx hi=%#llx)",
+                                 (unsigned long long)u.addr, (unsigned long long)n, (unsigned long long)at,
+                                 (unsigned)g_ub_active.count.load(std::memory_order_relaxed),
+                                 (unsigned long long)g_ub_active.lo.load(std::memory_order_relaxed),
+                                 (unsigned long long)g_ub_active.hi.load(std::memory_order_relaxed));
+                        ubo_ssbo_fast_log_summary_if_due();
+                    }
+                    FINE_N(FC_UBO_OVERLAY, 1);
+                    return {cur->stream, at, n};
+                }
+            if (ubo_ssbo_fast_mode == 2 && !ub_may_overlap) {
+                ubo_ssbo_fast_checks++;
+                ubo_ssbo_fast_ub_bypasses++;
+                ubo_ssbo_fast_log_summary_if_due();
             }
+        }
         // (RX_VK_UB_SNAPSHOT=1: the contents as they are now, in the stream, not the pool the GPU reads later)
         // (on by default on Intel: when the GPU reads the game's memory itself as it runs the frame, the game has by then
         // written the next frame's uniforms over the ones submitted (the per-object matrices are in memory it reuses frame
@@ -4885,7 +4983,7 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         // the copy is made from, do not have the GPU's bytes yet: memory_gpu_written)
         const int gpu_written = snapshot && memory_gpu_writes_any()
                                     ? memory_gpu_written(u.addr < (1ull << 40) ? u.addr : host->gpu_guest(u.addr), n) : 0;
-        BufferRef b = snapshot && !gpu_written ? BufferRef{} : gpu_buffer_bind(u.addr, n, false);
+        BufferRef b = snapshot && !gpu_written ? BufferRef{} : fast_read_bind(u.addr, n);
         // (the guard's: after a write in this submission, then in an earlier one; bound in place, copied all the same)
         static std::atomic<int64_t> after_gpu[2][2];
         if (gpu_written) after_gpu[gpu_written - 1][b && !(b.offset & (align - 1)) ? 0 : 1].fetch_add(1, std::memory_order_relaxed);
@@ -5345,6 +5443,8 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 const bool sm_eligible =
                     sm_st && !d.is_written && !Shader::IsSimTurfStorage(d) &&
                     !(d.cbuf_index == 0 && d.cbuf_offset == 0x880 && d.count == 3);
+                uint64_t cached_addr = 0, cached_size = 0;
+                bool have_cached_addr_size = false;
                 if (sm_mode == 1 && sm_eligible) {
                     uint64_t addr = 0, size = 0;
                     if (tex_desc_memo::c0_ssbo_can_read(ns, d.cbuf_index, off)) {
@@ -5369,6 +5469,9 @@ void build_descriptors(const NvnState& s, const Program& p) {
                             continue;
                         }
                     }
+                    cached_addr = addr;
+                    cached_size = size;
+                    have_cached_addr_size = true;
                 }
                 if (Shader::IsSimTurfStorage(d)) {   // adaptive simulated-turf records (sim_turf_private_binding)
                     const uint64_t a = stage_cbuf_word(s, st, 0, off) | (uint64_t)stage_cbuf_word(s, st, 0, off + 4) << 32;
@@ -5391,9 +5494,26 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 // (as EvilOOT, for OoT's culling tables in c4) through the stage's banks as
                 // its program reads them (c1 from the program, c3+ from the bound uniform buffer with the stream's inline updates):
                 // a storage buffer named there read 0 from the driver banks and was bound to nothing
-                const uint64_t addr = stage_cbuf_word(s, st, d.cbuf_index, off) |
-                                      (uint64_t)stage_cbuf_word(s, st, d.cbuf_index, off + 4) << 32;
-                uint64_t size = stage_cbuf_word(s, st, d.cbuf_index, off + 8);
+                const bool reuse_cached_ssbo = ubo_ssbo_fast_mode == 1 && have_cached_addr_size;
+                const uint64_t addr = reuse_cached_ssbo
+                                          ? cached_addr
+                                          : (stage_cbuf_word(s, st, d.cbuf_index, off) |
+                                             (uint64_t)stage_cbuf_word(s, st, d.cbuf_index, off + 4) << 32);
+                uint64_t size = reuse_cached_ssbo
+                                    ? cached_size
+                                    : stage_cbuf_word(s, st, d.cbuf_index, off + 8);
+                if (ubo_ssbo_fast_mode == 2 && have_cached_addr_size) {
+                    ubo_ssbo_fast_checks++;
+                    if (cached_addr != addr || cached_size != size) {
+                        ubo_ssbo_fast_mismatches++;
+                        if (ubo_ssbo_fast_mismatches <= 20)
+                            logf("vk: ubo_ssbo_fast ssbo addr/size mismatch (c%u+%#x): cached=(%#llx,%#llx) actual=(%#llx,%#llx)",
+                                 (unsigned)d.cbuf_index, off, (unsigned long long)cached_addr,
+                                 (unsigned long long)cached_size, (unsigned long long)addr,
+                                 (unsigned long long)size);
+                    }
+                    ubo_ssbo_fast_log_summary_if_due();
+                }
                 // (EvilOOT) a table entry that is a bare pointer (its size word 0, as OoT's culling setup keeps them): bound up to
                 // 1 MB of its pool, as the mesh pointer table's regions are; the shader takes the binding's length as its end.
                 // Not marked written: the 1 MB is a guess past the real buffer, and its copy back to guest memory overwrote
@@ -5451,7 +5571,11 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 // (longshot) a storage buffer table's entries (count > 1, Info::global_tables): the ones past the table's
                 // end are whatever the constant buffer holds there, bound only when they look like a buffer
                 const bool plausible = d.count == 1 || (size && size <= (256ull << 20) && host->gpu_guest(base));
-                BufferRef b = addr && plausible ? gpu_buffer_bind(base, n, d.is_written && !bare) : BufferRef{};
+                BufferRef b = addr && plausible
+                                  ? (ubo_ssbo_fast_mode != 0 && !d.is_written && !bare && !wide_n
+                                         ? fast_read_bind(base, n)
+                                         : gpu_buffer_bind(base, n, d.is_written && !bare))
+                                  : BufferRef{};
                 // a table entry's region that does not fit its pool this moment is bound smaller, down to 1 MB, rather than to
                 // nothing: bound to nothing, then bound again the next frame, its reads flip between the data and 0 and the picture
                 // between bright and dark (past what is bound the shaders' search goes on to the page table)
@@ -7519,6 +7643,7 @@ void draw_flush_recording(int slot) {
 namespace {
 void mesh_conv_begin_recording();   // (below, with the indirect mesh draws' conversion)
 void tex_desc_memo_begin_recording();
+void ubo_ssbo_fast_begin_recording();
 } // namespace
 static void sim_turf_begin_recording(RecordingRes& r) {
     // This slot's previous recording is complete (the recorder waited before reusing it), so its sampled raw reservation
@@ -7566,6 +7691,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     mesh_conv_begin_recording();   // (RX_VK_MESH_CONV read for the recording; the last batch let go)
     tex_desc_memo_begin_recording();   // (RX_VK_TEX_DESC_MEMO read for the recording; HOS_AB flips between recordings)
     pipe_fast_begin_recording();       // (RX_VK_PIPE_FAST read for the recording; HOS_AB flips between recordings)
+    ubo_ssbo_fast_begin_recording();   // (RX_VK_UBO_SSBO_FAST read for the recording; HOS_AB flips between recordings)
     rec_value = value;
     if ((size_t)slot >= res.size()) res.resize((size_t)slot + 1);
     RecordingRes& r = res[slot];
