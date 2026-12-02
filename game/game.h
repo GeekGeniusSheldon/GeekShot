@@ -42,6 +42,7 @@ extern volatile int game_live_action;       /* (test runs) the live input file's
 int game_flight_shortcut_ready(void);       /* Flight's shortcut may toggle: Link seen and no event */
 void game_autoload_input(void);             /* Skip title screen's presses, each input poll (oot_autoload.c) */
 void hos_gameplay_hud_toggle(void);         /* the HUD shown or hidden (hos_wide_ui.c) */
+void game_menu_input(uint64_t buttons);      /* menu close presses (oot_menu.c) */
 /* Sprint (oot_sprint.c): the buttons the game gets, with Sprint's dash held, toggled or let go */
 uint64_t hos_sprint_input(uint64_t buttons, int on, int down, int l3, int toggle, int reset, int blocked);
 

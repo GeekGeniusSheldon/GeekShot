@@ -438,7 +438,7 @@ instrument's notes) are unset until you bind them to inputs of your own.
 
 **Mouse in the game's menus (Windows):** the title screen, the pause menu, the map and the save dialogs free the mouse.
 Point at an entry and left-click to choose it (A), right-click to go back (B); the wheel turns the pause menu's pages,
-scrolls lists and zooms the map, and dragging pans the map.
+and the map screen's on Key Items or over its tabs, scrolls lists and zooms the map, and dragging pans the map.
 
 **Item carousel (Windows):** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, the wheel turns the row of items a
 notch at a time, and moving the mouse leaves the choice where it is.

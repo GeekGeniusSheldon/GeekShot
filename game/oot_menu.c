@@ -359,6 +359,18 @@ static void focus_entry(int i, uint64_t entry, uint64_t button, void *arg);   /*
 /* The mouse's state below is one, and the screens' updates run on several of the game's threads: one at a time (a
    frame the lock is busy is passed, not waited for); the focus hook's writes take it too */
 static SRWLOCK mouse_lock = SRWLOCK_INIT;
+/* Panel wheel turns belong to the panel, not the global HID scheduler. The current turn and one
+   waiting turn are the most that can be outstanding; the next press waits for the page to settle. */
+static int panel_pending;
+static int64_t panel_next_ns;
+static volatile LONG panel_cancel;
+static void panel_clear(void) { panel_pending = 0, panel_next_ns = 0; }
+/* Back, Plus or Minus can close the panel before its screen drops out of the ownership window. */
+void game_menu_input(uint64_t buttons) {
+    const LONG close = (LONG)(buttons & ((1ULL << 1) | (1ULL << 10) | (1ULL << 11)));
+    static volatile LONG previous;
+    if (close & ~InterlockedExchange(&previous, close)) InterlockedExchange(&panel_cancel, 1);
+}
 static void mouse_tick_locked(Ctx *c, uint64_t screen);
 /* (mouse_owner: the thread in mouse_tick: the game's focus handler may run inside its setter) */
 static void mouse_tick(Ctx *c, uint64_t screen) {
@@ -397,6 +409,11 @@ static void item_choice_tick(void) {
 
 static void mouse_tick_locked(Ctx *c, uint64_t screen) {
     /* a left press on a panel page, its click at the release (below) */
+    if (InterlockedExchange(&panel_cancel, 0) || panel_page(screen) < 0) panel_clear();
+    if (panel_page(screen) >= 0 && panel_pending && hos_now_ns() >= panel_next_ns) {
+        hos_hid_tap(panel_pending > 0 ? "0.00:L/75" : "0.00:R/75");
+        panel_pending = 0, panel_next_ns = hos_now_ns() + 300000000;
+    }
     static int ldown, ldrag, lx0, ly0, llx, lly;
     if (peek64(screen) == ITEM_CHOICE_VTABLE) {
         ldown = ldrag = 0;
@@ -465,7 +482,8 @@ static void mouse_tick_locked(Ctx *c, uint64_t screen) {
         if (map && (pressed & HOS_MOUSE_MIDDLE)) hos_hid_tap("0:Y/80");
         if (ldown) moved = 0;   /* (no hover while dragging) */
     }
-    /* the wheel: the pause menu's pages (L, R). Elsewhere it scrolls a list: the focus to the row shown last that way
+    /* the wheel: the pause menu's pages (L, R), and the panel's on Key Items (nothing else takes the wheel there) or
+       over its tab bar (y 900 up, on every page). Elsewhere it scrolls a list: the focus to the row shown last that way
        (the lowest for down), then the pad's down (up) a notch each, which moves the list on by a row as at its end;
        then the focus back to the row the mouse is over */
     static int64_t refocus_ns;
@@ -477,11 +495,24 @@ static void mouse_tick_locked(Ctx *c, uint64_t screen) {
         int n = 0;
         const int k = wheel < 0 ? -wheel : wheel;
         float at = 0;
-        int list = !keys, pan_off = keys;   /* (the wheel scrolls a list, or turns the pages; nothing on Key Items) */
+        int list = !keys, pan_off = keys;   /* (the wheel scrolls a list, or turns the pages) */
+        /* The panel's pages: L or R a notch each (75 ms, as its tab clicks), 0.3 s apart (a press while a page slides
+           in is lost), at most its other two pages */
+        const int panel_turn = page >= 0 && (keys || (!hidden && hit.y > 900 && hit.y < 1080));
+        if (panel_turn) {
+            const int dir = wheel > 0 ? 1 : -1;
+            if (now >= panel_next_ns && !panel_pending) {
+                hos_hid_tap(dir > 0 ? "0.00:L/75" : "0.00:R/75");
+                panel_next_ns = now + 300000000;
+                if (k > 1) panel_pending = dir;
+            } else if (!panel_pending) panel_pending = dir;
+            if (trace) hos_log("menu: panel page %d wheel %d: the pages (%s)", page, wheel, wheel > 0 ? "L" : "R");
+            list = 0, pan_off = 1;
+        }
         /* The Map page, anywhere: a dungeon's floors (the pad's up and down, a notch each) and the world map's zoom (the
            right stick, below): each view takes its own and lets the other be (the world map has nothing on the pad's up
            and down). The view shown is not known */
-        if (map) {
+        if (map && !panel_turn) {
             const char *dir = wheel > 0 ? "UP" : "DOWN";
             for (int i = 0; i < k && i < 4; i++)
                 n += snprintf(taps + n, sizeof taps - (size_t)n, "%s%.2f:%s/75", n ? "," : "", i * 0.25, dir);
@@ -840,12 +871,15 @@ void hos_oot_menu_tick(Ctx *c, uint64_t screen) {
     if (trace && front && front->screen != front_was) hos_log("menu: the mouse is for screen %#llx", (unsigned long long)front->screen);
     front_was = front ? front->screen : 0;
     const int mine = front == me;
+    const int panel_front = front && panel_page_vt(front->vt) >= 0;
     /* (no screen has held the mouse for 50 ms of frames, the HUD's among them in play: the game's menus have closed,
        and the window gives the camera its mouse back now, not after display.c's 300 ms) */
     static int64_t none_since;
     const int gone = !front && none_since && now - none_since > 50000000;
     none_since = front ? 0 : none_since ? none_since : now;
     ReleaseSRWLockExclusive(&seen_lock);
+    /* Clear even when no screen owns the mouse, so a turn cannot survive closing and reopening the panel. */
+    if (!panel_front || hos_input_movie_playing()) InterlockedExchange(&panel_cancel, 1);
     if (gone) hos_mouse_game_menu_gone();
     /* (HOS_INPUT_PLAY: the mouse is the recording's here, not the player's: its focus changes and item choices given at
        the frame they were made at, on their screen; its clicks and scrolls are the recording's pad. The file's button is
@@ -866,6 +900,7 @@ void hos_oot_menu_tick(Ctx *c, uint64_t screen) {
     if (screen == pause_screen_now()) InterlockedIncrement(&ticks);
 }
 #else
+void game_menu_input(uint64_t buttons) { (void)buttons; }
 void hos_input_clear_toggles(void);
 /* Every menu screen's pane-focus hook runs on Linux too, without mouse menu navigation. */
 void hos_oot_menu_focus(Ctx *c, uint64_t screen, uint64_t pane, uint64_t lr) {

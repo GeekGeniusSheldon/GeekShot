@@ -1789,6 +1789,7 @@ static void npad_states(Ctx *c) {
         const MoviePad pad = {word, {stick[0], stick[1], stick[2], stick[3]}, flight, axes, height};
         hos_input_movie_end(&pad);   /* (recording: the frame's pad) */
     }
+    game_menu_input(word);
     int64_t s = ++sampling;
     for (int i = 0; i < count; i++) {
         uint64_t e = out + (uint64_t)i * STATE_SIZE;

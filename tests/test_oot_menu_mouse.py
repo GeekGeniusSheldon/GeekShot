@@ -19,7 +19,9 @@ D-pad's right (down) and left (up), a notch each, one after another, and the mou
 camera's); it does so with none of its buttons focused too (as it opens: a carousel shows its choice so), and each of its
 frames tells the host it is shown (its mouse's motion then steers nothing: host/nn_hid.c). With the cursor hidden (R held counts as the pad in use) the wheel still moves a list, and moving the mouse
 points at nothing. A left press on a panel page is a click at its release, and none when the button was let go
-while the pointer was away (another window in front). Once frames go on with no menu holding the mouse, the window is
+while the pointer was away (another window in front). On the panel (Key Items, Threads of Time, Map) the wheel turns
+the pages (L, R) on Key Items anywhere and over the tab bar on every page; elsewhere on the Map page it keeps the
+floors and the zoom. Once frames go on with no menu holding the mouse, the window is
 told at once. A replay (HOS_INPUT_PLAY) gives the recording's menu choices, not the mouse's: a focus only to a button
 in the screen's list (a guest address from a file: never handed to the game's setter otherwise), an item key only to
 one of Key Items' items and the page's setter; any other is counted as not met.
@@ -106,6 +108,7 @@ int64_t hos_now_ns(void) { return clock_ns; }
 void hos_oot_menu_focus(Ctx *c, uint64_t screen, uint64_t pane, uint64_t lr);
 void hos_oot_menu_tick(Ctx *c, uint64_t screen);
 int hos_oot_menu_sprint_active(void);
+void game_menu_input(uint64_t buttons);
 
 /* the window: 3840 x 2160, so a pixel is a unit of the layout's (x right of the centre, y up) */
 static int ptr_x = 1920, ptr_y = 1080, wheel_next;
@@ -129,7 +132,8 @@ int hos_mouse_game_pointer(int *x, int *y, int *w, int *h, uint32_t *pressed, in
 }
 static char taps[1024];
 void hos_hid_tap(const char *press) { strncat(taps, press, sizeof taps - strlen(taps) - 2), strcat(taps, ";"); }
-void hos_hid_stick(int lx, int ly, int rx, int ry, int hold_ms) { (void)lx, (void)ly, (void)rx, (void)ry, (void)hold_ms; }
+static int sticks;   /* (the stick held: the map's zoom) */
+void hos_hid_stick(int lx, int ly, int rx, int ry, int hold_ms) { (void)lx, (void)ly, (void)rx, (void)ry, (void)hold_ms, sticks++; }
 void hos_hid_drag(int dx, int dy, int right) { (void)dx, (void)dy, (void)right; }
 /* (host/input_movie.c: what the mouse asked of the game is offered to a recording; a replay's choices are movie_q's,
    given to their screen while movie_playing, each said met or not) */
@@ -425,6 +429,87 @@ int main(void) {
     frame(key_items, 950, 1000);
     frame(key_items, 950, 1000);
     CHECK(taps[0] == 0);
+
+    /* The panel's wheel: separate events wait for the preceding page to settle, and at most two
+       turns (including the one in progress) are outstanding. */
+    reset();
+    wheel_next = -1;
+    frame(key_items, 0, 0);
+    CHECK(!strcmp(taps, "0.00:R/75;"));
+    wheel_next = -1;
+    frame(key_items, 0, 0);
+    wheel_next = -1;
+    frame(key_items, 0, 0);
+    CHECK(!strcmp(taps, "0.00:R/75;"));   /* successive frames: one waiting, the third dropped */
+    clock_ns += 200000000LL;
+    frame(key_items, 0, 0);
+    CHECK(!strcmp(taps, "0.00:R/75;"));
+    clock_ns += 100000000LL;
+    frame(key_items, 0, 0);
+    CHECK(!strcmp(taps, "0.00:R/75;0.00:R/75;"));
+    clock_ns += 300000000LL;
+    reset();
+    wheel_next = 1;
+    frame(key_items, -800, -500);
+    CHECK(!strcmp(taps, "0.00:L/75;"));   /* up: the page before */
+    clock_ns += 300000000LL;
+    reset();
+    wheel_next = -5;
+    frame(key_items, 0, 0);
+    CHECK(!strcmp(taps, "0.00:R/75;"));   /* a spin: one now, one waiting */
+    clock_ns += 300000000LL;
+    frame(key_items, 0, 0);
+    CHECK(!strcmp(taps, "0.00:R/75;0.00:R/75;"));
+    clock_ns += 300000000LL;   /* (Key Items stopped: the Map page, the panel's frame alone) */
+    const uint64_t panel = screen_new(0x84c08aa0ULL);
+    frame(panel, 0, 0);
+    reset();
+    sticks = 0;
+    wheel_next = -1;
+    frame(panel, 0, 1000);
+    CHECK(!strcmp(taps, "0.00:R/75;") && sticks == 0);   /* the Map, over the tab bar: the next page, no floor, no zoom */
+    reset();
+    sticks = 0;
+    wheel_next = -1;
+    frame(panel, 0, 0);
+    CHECK(!strcmp(taps, "0.00:DOWN/75;") && sticks == 1);   /* the Map's middle: the floors and the zoom, as before */
+    clock_ns += 300000000LL;
+    const uint64_t threads = screen_new(0x84c04a18ULL);
+    frame(threads, 0, 0);
+    reset();
+    sticks = 0;
+    wheel_next = 1;
+    frame(threads, 300, 1000);
+    CHECK(!strcmp(taps, "0.00:L/75;") && sticks == 0);   /* Threads of Time, over the tab bar: the page before */
+
+    /* Closing before the second turn discards it, including if the panel is opened again. */
+    clock_ns += 300000000LL;
+    reset();
+    wheel_next = -2;
+    frame(threads, 300, 1000);
+    CHECK(!strcmp(taps, "0.00:R/75;"));
+    clock_ns += 150000000LL;
+    const uint64_t close_hud = screen_new(0x84c08300ULL);
+    frame(close_hud, 0, 0);
+    clock_ns += 200000000LL;
+    frame(close_hud, 0, 0);
+    frame(threads, 300, 1000);
+    CHECK(!strcmp(taps, "0.00:R/75;"));
+
+    /* Back closes and Minus reopens within the ownership window: the old screen is still front. */
+    clock_ns += 300000000LL;
+    reset();
+    wheel_next = -2;
+    frame(threads, 300, 1000);
+    game_menu_input(1ULL << 1);   /* B */
+    frame(close_hud, 0, 0);
+    game_menu_input(0);
+    game_menu_input(1ULL << 11);   /* Minus */
+    frame(threads, 300, 1000);
+    game_menu_input(0);
+    clock_ns += 300000000LL;
+    frame(threads, 300, 1000);
+    CHECK(!strcmp(taps, "0.00:R/75;"));
 
     /* Back in play (R let go): only the HUD's screen runs, no menu's. The window is told the menus have closed once
        50 ms of frames have had none: the camera gets its mouse back then, not 300 ms on */
