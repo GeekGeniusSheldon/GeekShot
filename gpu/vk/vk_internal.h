@@ -42,6 +42,9 @@ void new_refuse_test(int64_t presents);   // (vk_main.cpp: HOS_TEST_ALLOC_REFUSE
 void queue_flush_locked();   // (vk_replay.cpp, RX_VK_BATCH: held submits out; dev.present_mu held)
 void queue_flush();          // (the same, taking dev.present_mu)
 bool replay_flush_upload(VkCommandBuffer& cur);   // (vk_replay.cpp: submits the recording's upload command buffer chunk and advances cur)
+void replay_upload_begin();                       // (vk_replay.cpp: lazily begins the recording's upload command buffer before its first command)
+int part_adaptive_mode();                         // (vk_main.cpp, RX_VK_PART_ADAPTIVE: 0 off, 1 on, 2 check; HOS_AB-wired)
+void part_adaptive_close();                       // (vk_replay.cpp: logs RX_VK_PART_ADAPTIVE=check summary at window close)
 // (longshot) held submits out, then vkDeviceWaitIdle with the present queue's lock taken too (dev.present_mu held): the device's
 // every queue is synchronized by the host around it
 void device_wait_idle_locked();

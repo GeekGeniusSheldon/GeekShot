@@ -5282,6 +5282,7 @@ bool memory_rb_refresh(VkCommandBuffer up) {
         by_pool[&p].push_back({a, a, b - a});
     }
     if (by_pool.empty()) return false;
+    up = upload_command_buffer();
     full_barrier(up);   // (after the older submissions' write-backs into guest memory and this one's other uploads)
     GprofSpan gp(up, "rbrefresh copies (readback pages guest -> mirror)");
     gp.items = 0;

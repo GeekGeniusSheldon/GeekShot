@@ -68,6 +68,7 @@
 #include "cxx_escape.h"   // (the replay's threads: their exceptions said, a start that fails at the commit limit stops as out of memory)
 #include "hold_gpu.h"   // (longshot: sync_watch's rule for queues stopped past hold_ms)
 #include "frame_overlap.h"   // (longshot: when the game's frame wait is answered, and where the presents are made)
+#include "part_adaptive_fast.h"
 #include "submit_retry.h"    // (longshot, #1879: a submit refused for want of memory made again)
 #include "shader_recompiler/backend/spirv/mma_layout.h"   // (graphics_table_loads, mesh_fallback_pages: replay_start)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
@@ -302,7 +303,17 @@ struct Recording {
     bool submitted = false;
     uint64_t batch = 0;   // (RX_VK_BATCH: the batch it went out in, waited for on batch_tl; 0: its own fence)
     uint64_t part = 0;    // (its number among the recordings begun: the pages it writes back are noted with it, part_rec)
+    part_adaptive_fast::UploadSlotState upload_state{};
+    int adaptive_mode = 1;
+    bool upload_eager = false;
 };
+thread_local Recording* up_rec = nullptr;
+struct {
+    std::atomic<uint64_t> parts{0};
+    std::atomic<uint64_t> lazy_skips{0};
+    std::atomic<uint64_t> mismatches{0};
+    std::atomic<bool> active{false};
+} part_adaptive_check;
 // (24: the event waits cut a frame's command buffers into pieces, each with recordings of its own, and with 16 the
 // replay waited ~1.5 ms a frame for a slot the GPU still had)
 constexpr int kRecordings = 48;   // (test: 24 before; with RX_VK_BATCH the ring came round to held submits once a frame)
@@ -537,6 +548,7 @@ int64_t st_gpu_ns, st_gpu_max_ns;
 void fo_recording_begin(const Recording& r);
 void fo_recording_end(const Recording& r);
 void fo_collect(const Recording& r, const uint64_t* t);
+bool fo_tracking();
 // (longshot) an A/B within the run (HOS_AB=RX_VK_MESH_CONV=<v>): the GPU time of the recordings made with each value, and the
 // frames presented with each, so that the log can give each side's GPU time a frame (the frame trace has no GPU time column).
 // A recording's value: -1 outside the A/B (its warm-up, none set)
@@ -994,18 +1006,27 @@ Recording& begin_recording(uint64_t value) {
         gpu_time_collect(r);
         gprof_collect(r.slot);
     }
+    const int adaptive_mode = part_adaptive_mode();
+    const bool lazy_upload = part_adaptive_fast::lazy_upload_allowed(
+        adaptive_mode, gprof_on(), fo_tracking(),
+        rec::mode() == rec::THREAD || rec::mode() == rec::DEFER);
+    r.adaptive_mode = adaptive_mode;
+    r.upload_eager = !lazy_upload;
+    if (adaptive_mode == 2) part_adaptive_check.active.store(true, std::memory_order_relaxed);
+    const auto up_plan = part_adaptive_fast::plan_begin_recording(r.upload_state, lazy_upload);
     rec::slot_begin(rec_end_pos[r.slot]);   // (RX_VK_RECORDER_OWN: the slot's own resets below and in draw_begin_recording)
     {
         rec::OwnSlot own;
         vkResetCommandPool(dev.device, r.pool, 0);
-        vkResetCommandPool(dev.device, r.upload_pool, 0);
+        if (up_plan.reset_pool) vkResetCommandPool(dev.device, r.upload_pool, 0);
         r.upload_idx = 0;
         if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(r.cmd, &bi);
-        vkBeginCommandBuffer(r.upload, &bi);
+        if (up_plan.begin_cb) vkBeginCommandBuffer(r.upload, &bi);
     }
+    up_rec = &r;
     gpu_time_begin(r);
     gprof_begin_recording(r.slot, r.cmd, r.upload);
     r.value = value;
@@ -1037,7 +1058,7 @@ struct PartSubmit {
     uint64_t value;    // (the timeline value it signals, when signal_value)
     uint64_t seq;      // (its number on the recordings' timeline; 0: none)
     uint64_t reflex;   // (NVIDIA Reflex: the game frame its work belongs to, reflex_frame() as it was recorded; 0: none)
-    bool uploads, signal_value;
+    bool uploads, signal_value, upload_begun;
 };
 void post_part_submit(const PartSubmit& s);   // (below)
 void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at = 0) {
@@ -1047,11 +1068,28 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     occ_part_lo = UINT64_MAX, occ_part_hi = 0;   // (RX_VK_OCC_COPY: copied only if occ_copy_part did, else read from the pool)
     draw_flush_recording(r.slot);
     const bool uploads = texture_uploads_recorded();
+    const bool upload_begun = part_adaptive_fast::take_upload_end(r.upload_state);
+    if (r.adaptive_mode == 2) {
+        part_adaptive_check.active.store(true, std::memory_order_relaxed);
+        const uint64_t p = part_adaptive_check.parts.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (!uploads && r.upload_idx == 0)
+            part_adaptive_check.lazy_skips.fetch_add(1, std::memory_order_relaxed);
+        bool ok = part_adaptive_fast::verify_upload_submit(upload_begun, uploads, r.upload_idx);
+        if (!r.upload_eager && upload_begun != (uploads || r.upload_idx > 0)) ok = false;
+        if (!ok) part_adaptive_check.mismatches.fetch_add(1, std::memory_order_relaxed);
+        if (p % 2000 == 0) {
+            logf("vk: rx_vk_part_adaptive check: parts=%llu lazy_skips=%llu mismatches=%llu",
+                 (unsigned long long)p,
+                 (unsigned long long)part_adaptive_check.lazy_skips.load(std::memory_order_relaxed),
+                 (unsigned long long)part_adaptive_check.mismatches.load(std::memory_order_relaxed));
+        }
+    }
+    if (up_rec == &r) up_rec = nullptr;
     gprof_submitted(r.slot, uploads || r.upload_idx > 0);
     gpu_time_end(r);
     host_read_barrier(r.cmd);
     if (!rec::parts_wanted()) {   // (RX_VK_RECORDER_PARTS: the recorder ends it instead, part_submit)
-        vkEndCommandBuffer(r.upload);
+        if (upload_begun) vkEndCommandBuffer(r.upload);
         vkEndCommandBuffer(r.cmd);
         rec_end_pos[r.slot] = rec::produced();   // (the ends waited for the recorder: it is past this)
     }
@@ -1109,7 +1147,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     // doc: docs/dev/reference/threads.md#the-hand-off-by-part
     if (rec::parts_wanted()) {
         if (seq && batch_on()) map_recording();
-        return post_part_submit({&r, signal.value, seq, reflex_frame(), uploads, signal_value});
+        return post_part_submit({&r, signal.value, seq, reflex_frame(), uploads, signal_value, upload_begun});
     }
     std::lock_guard lk(dev.present_mu);   // (one queue: submits and presents take turns)
     if (batch_on()) {
@@ -1149,7 +1187,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
 /// (boundary()), and the queue's lock says the recorder waits for it (QueueMutex)
 void part_submit(const PartSubmit& s) {
     Recording& r = *s.r;
-    if (vkEndCommandBuffer(r.upload) == VK_ERROR_DEVICE_LOST) device_lost();
+    if (s.upload_begun && vkEndCommandBuffer(r.upload) == VK_ERROR_DEVICE_LOST) device_lost();
     if (vkEndCommandBuffer(r.cmd) == VK_ERROR_DEVICE_LOST) device_lost();
     if (gtl_on()) gtl_submit_ns[r.slot] = gtl_now();   // (RX_VK_GPU_TIMELINE: the submit's own time, here, not the part's end)
     VkSemaphoreSubmitInfo signals[2] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
@@ -1211,6 +1249,18 @@ void post_part_submit(const PartSubmit& s) {
     rec_ticket[r.slot] = rec::post_part([s] { part_submit(s); });
     if (!rec_ticket[r.slot]) part_submit(s), rec::part_made_here();
     rec_end_pos[r.slot] = rec::produced();   // (the ring's position after its end and submit: R is past it once they are made)
+}
+
+void ensure_upload_begun(Recording& r) {
+    if (!part_adaptive_fast::ensure_upload_begun(r.upload_state)) return;
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    const VkResult res = vkBeginCommandBuffer(r.upload, &bi);
+    if (res != VK_SUCCESS) {
+        logf("vk: lazy upload vkBeginCommandBuffer failed (%d)", (int)res);
+        if (res == VK_ERROR_DEVICE_LOST) device_lost();
+        replay_fatal("lazy upload vkBeginCommandBuffer failed");
+    }
 }
 
 // ---- NVN state (the draw path's, vk_state.h) ----
@@ -2414,7 +2464,13 @@ void maybe_split(VkCommandBuffer& cmd) {
     // idle ~4.9 ms a frame before a frame's first recording with a draw, against 3 ms of work. Ended at the first pass end
     // past RX_VK_PART_FIRST draws, so it costs no pass; 0: as long as any other. An RX 580 was even with it, 19 Nov)
     static const int64_t kPartFirst = std::clamp<int64_t>(env_int("RX_VK_PART_FIRST", 32), 0, kPartMin);
-    const int64_t need = rec_parts == 0 && kPartFirst ? kPartFirst : kPartMin;
+    const int mode = rec_cur ? rec_cur->adaptive_mode : part_adaptive_mode();
+    const int64_t need = part_adaptive_fast::part_threshold(rec_parts, kPartFirst, kPartMin, kPartMax, mode == 1);
+    if (mode == 2) {
+        part_adaptive_check.active.store(true, std::memory_order_relaxed);
+        if (!part_adaptive_fast::verify_part_thresholds(rec_parts, kPartFirst, kPartMin, kPartMax))
+            part_adaptive_check.mismatches.fetch_add(1, std::memory_order_relaxed);
+    }
     if (++part_work < need || !rec_cur || rec_parts + 1 >= kMaxParts || dump_on()) return;
     const bool ceiling = part_work >= kPartMax;
     if (!ceiling && draw_pass_open()) return;   // (the next place the game ends its pass)
@@ -8722,6 +8778,24 @@ void early_check_cpu_pages(const uint32_t* pages, int64_t n, bool full, uint32_t
 }
 uint32_t early_check_collect_begin() { return early_check_on() ? ++ec_full_begun : 0; }
 
+void replay_upload_begin() {
+    if (!up_rec) return;
+    ensure_upload_begun(*up_rec);
+    if (up_rec->adaptive_mode == 2) {
+        part_adaptive_check.active.store(true, std::memory_order_relaxed);
+        if (!up_rec->upload_state.begun || up_rec->upload == VK_NULL_HANDLE)
+            part_adaptive_check.mismatches.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+void part_adaptive_close() {
+    if (!part_adaptive_check.active.load(std::memory_order_relaxed)) return;
+    logf("vk: rx_vk_part_adaptive check: parts=%llu lazy_skips=%llu mismatches=%llu",
+         (unsigned long long)part_adaptive_check.parts.load(std::memory_order_relaxed),
+         (unsigned long long)part_adaptive_check.lazy_skips.load(std::memory_order_relaxed),
+         (unsigned long long)part_adaptive_check.mismatches.load(std::memory_order_relaxed));
+}
+
 bool replay_flush_upload(VkCommandBuffer& cur) {
     if (!cur) return false;
     texture_upload_chunk_ending();   // (the BC3 group's encodes and copies, before cur can end)
@@ -8737,6 +8811,7 @@ bool replay_flush_upload(VkCommandBuffer& cur) {
         }
     }
     if (!r) return false;
+    ensure_upload_begun(*r);
     full_barrier(cur, "barrier (upload chunk)");
     bool need_queue_idle = false;
     const VkResult end_res = vkEndCommandBuffer(cur);
@@ -8801,6 +8876,7 @@ bool replay_flush_upload(VkCommandBuffer& cur) {
                 if (begin_res == VK_ERROR_DEVICE_LOST) device_lost();
                 replay_fatal("upload chunk vkBeginCommandBuffer failed");
             }
+            part_adaptive_fast::mark_upload_begun(r->upload_state);
             return true;
         } else {
             FpsRtWait rt_wait(fps_stats::kRtGpu);
@@ -8837,6 +8913,7 @@ bool replay_flush_upload(VkCommandBuffer& cur) {
         if (begin_res == VK_ERROR_DEVICE_LOST) device_lost();
         replay_fatal("upload chunk vkBeginCommandBuffer failed");
     }
+    part_adaptive_fast::mark_upload_begun(r->upload_state);
     return true;
 }
 

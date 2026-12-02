@@ -656,6 +656,7 @@ thread_local bool bc3_group_inside = false;   // (upload_astc_gpu is recording: 
 VkCommandBuffer upload_cmd() {
     if (!bc3_group_inside) bc3_group_flush();
     if (!up_used) {
+        replay_upload_begin();
         up_used = true;
         full_barrier(up_cmd);   // (after the work submitted before: it may still read what is replaced)
     }
