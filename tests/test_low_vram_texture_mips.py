@@ -30,6 +30,8 @@ def main():
     mip = block(source, "{   // huge textures leave out their top levels:")
     # (its definition: the BC scratch above it declares it too)
     policy = block(source, "bool low_vram_texture_mips() {") if "bool low_vram_texture_mips() {" in source else ""
+    if "bool six_gb_texture_mips() {" in source:
+        policy += "\n" + block(source, "bool six_gb_texture_mips() {")
     menu = (ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8-sig")
     tier = block(menu, "int menu_memory_tier() {") if "int menu_memory_tier() {" in menu else ""
     helpers = "\n".join(block(source, marker) for marker in (
@@ -43,6 +45,12 @@ def main():
 #define _Static_assert static_assert
 #include "gpu/render/rx_nvn.h"
 #include "gpu/vk/compat/longshot_env.h"
+#include "gpu/vk/mirror_budget.h"
+namespace mirror_rule = mkwvk::mirror_rule;
+uint64_t device_vram_bytes() {   // (the card's own memory: 0 where a case names none)
+    const char* v = std::getenv("FIXTURE_VRAM_MB");
+    return v ? std::strtoull(v, nullptr, 10) << 20 : 0;
+}
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"FAIL:%d %s\n",__LINE__,#x); std::exit(1); } } while(0)
 struct Texture {
     uint32_t width, height, depth = 1, levels, layers = 1, skip = 0;
@@ -139,6 +147,16 @@ int main(int argc, char** argv) {
         ("threshold-without-dimension-override", 2, 3674, 1,
          {"RX_VK_TEX_SKIP_MB": "2"}, (1, 1536, 11, 0, 1365, 11), 0),
     ]
+    # 6 GB cards: Low and Minimum leave the levels out, whatever the driver allows past 4.5 GiB; Balanced and up do not
+    six = {"FIXTURE_VRAM_MB": "6144"}
+    cases += [
+        ("six-gb-minimum", 1, 5400, 1, six, minimum, 0),
+        ("six-gb-low", 2, 5400, 1, six, minimum, 0),
+        ("six-gb-auto-at-low-tier", (6, 2), 5400, 1, six, minimum, 0),
+        ("six-gb-balanced", 3, 5400, 1, six, original, 0),
+        ("six-gb-switch-off", 2, 5400, 1, dict(six, RX_VK_LOW_VRAM_MIPS="0"), original, 0),
+        ("eight-gb-low", 2, 7400, 1, {"FIXTURE_VRAM_MB": "8192"}, original, 0),
+    ]
     # Integrated GPUs: (name, preset, driver budget, query, overrides, expected, switch, integrated, RAM in MB). An i3-1115G4's
     # UHD Graphics with 16 GB of RAM reported 16122 MB and was allowed 7402 MB.
     shared = [
@@ -203,7 +221,8 @@ int main(int argc, char** argv) {
                 [c + (0, 32500, 0) for c in cases] + [c + (0,) for c in shared] + \
                 [(n, p, b, 1, o, e, 0, i, r, t) for n, p, o, e, (b, i, r, t) in tiers]:
             env = os.environ.copy()
-            for key in ("RX_VK_LOW_VRAM_MIPS", "RX_VK_TEX_MAX_DIM", "RX_VK_TEX_MAX_MB", "RX_VK_TEX_SKIP_MB"):
+            for key in ("RX_VK_LOW_VRAM_MIPS", "RX_VK_TEX_MAX_DIM", "RX_VK_TEX_MAX_MB", "RX_VK_TEX_SKIP_MB",
+                        "FIXTURE_VRAM_MB"):
                 env.pop(key, None)
             env.update(overrides)
             preset, memory_budget = preset if isinstance(preset, tuple) else (preset, preset)

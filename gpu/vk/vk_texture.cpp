@@ -3389,6 +3389,19 @@ bool low_vram_texture_mips() {
     // the arrivals that decode them again took twice as long, 1.0 against 2.2-2.4 s at the save's load)
     return !disabled && (small || shared) && (opts.preset == 1 || menu_memory_tier() == 1);
 }
+/// (longshot) A 6 GB card (mirror_budget.h six_gb_card) at Low's settings or Minimum's leaves out the same top levels. Low is
+/// what Auto (this PC) picks for it; Balanced and up keep them. A rule of its own beside low_vram_texture_mips, which also
+/// picks the small BC3 scratch: that stays as it was on these cards
+bool six_gb_texture_mips() {
+    static const bool disabled = [] {
+        const char* e = getenv("RX_VK_LOW_VRAM_MIPS");
+        return e && env_value_off(e);
+    }();
+    static const bool six_gb = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+                               mirror_rule::six_gb_card(device_vram_bytes());
+    const int tier = menu_memory_tier();
+    return !disabled && six_gb && (opts.preset == 1 || tier == 1 || tier == 2);
+}
 
 static std::unique_ptr<Texture> probe_texture_metadata() {
     const NewNothrow nothrow;
@@ -3436,7 +3449,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     {   // huge textures leave out their top levels: wider than RX_VK_TEX_MAX_DIM (default 2048) once they would take
         // 64 MB, and down to RX_VK_TEX_MAX_MB (default 1536) whatever their size (MKW's terrain material arrays are
         // 8192 x 8192 x 68 ASTC: 24 GB as RGBA8)
-        const bool small_mips = low_vram_texture_mips();
+        const bool small_mips = low_vram_texture_mips() || six_gb_texture_mips();
         static const char* dim_env = getenv("RX_VK_TEX_MAX_DIM");
         const uint32_t max_dim = dim_env ? (uint32_t)atoi(dim_env) : small_mips ? 1024 : 2048;
         static const uint64_t max_bytes = (uint64_t)(getenv("RX_VK_TEX_MAX_MB") ? atoi(getenv("RX_VK_TEX_MAX_MB")) : 1536) << 20;
@@ -3462,7 +3475,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
             x.sparse = np > 0;
         }
         // (RX_VK_TEX_SKIP_MB: from how many MB as RGBA8 a decoded ASTC texture wider than max_dim loses its top levels;
-        // 8 on Minimum with a small driver budget, otherwise 64. A 3072-square image is about 48 MB decoded:
+        // 8 under the low-VRAM rule and on a 6 GB card at Low or Minimum, otherwise 64. A 3072-square image is about 48 MB decoded:
         // below 64, and too wide for the BC3 scratch. Explicit overrides keep main's existing parsing.)
         static const char* skip_env = getenv("RX_VK_TEX_SKIP_MB");
         const uint64_t skip_from = (uint64_t)(skip_env ? atoi(skip_env) : small_mips ? 8 : 64) << 20;
