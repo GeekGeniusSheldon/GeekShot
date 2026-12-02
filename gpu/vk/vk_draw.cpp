@@ -116,6 +116,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "compute_pin.h"
 #include "mesh_conv.h"   // (RX_VK_MESH_CONV: the indirect mesh draws' ring slots and the batch at the game's barriers)
 #include "tex_desc_memo.h"   // (RX_VK_TEX_DESC_MEMO: per-thread 2-way memo for sampled texture descriptors)
+#include "pipe_fast.h"       // (RX_VK_PIPE_FAST: EDS3-aware 256x2 L1 pipeline cache & direct key computation)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -3314,6 +3315,107 @@ struct PipeFast {
 };
 thread_local PipeFast pipe_fast[2];
 
+static_assert(VK_SHADER_STAGE_VERTEX_BIT == pipe_fast::kVkStageVertexBit &&
+              VK_SHADER_STAGE_FRAGMENT_BIT == pipe_fast::kVkStageFragmentBit);
+TLS_OBJECT(pipe_fast_tls, pipe_fast::StateT<PipeEntry>)
+thread_local int pipe_fast_mode = 1;
+thread_local pipe_fast::Stats pipe_fast_flushed{};
+thread_local uint64_t pipe_fast_recordings = 0;
+std::atomic<uint64_t> st_pf_calls{0}, st_pf_l1_hits{0}, st_pf_l1_misses{0}, st_pf_mine_hits{0},
+    st_pf_loads_hits{0}, st_pf_loads_misses{0}, st_pf_checks{0}, st_pf_key_mismatches{0}, st_pf_mismatches{0};
+
+int parse_pipe_fast_env() {
+    const char* e = getenv("RX_VK_PIPE_FAST");
+    if (!e || !*e) return 1;
+    if (std::strcmp(e, "check") == 0 || std::strcmp(e, "2") == 0) return 2;
+    return env_value_off(e) ? 0 : 1;
+}
+
+void pipe_fast_flush_stats() {
+    if (!pipe_fast_tls_tls) return;
+    const pipe_fast::Stats& cur = pipe_fast_tls_tls->stats;
+    pipe_fast::Stats& prev = pipe_fast_flushed;
+    auto flush = [](std::atomic<uint64_t>& dst, uint64_t now, uint64_t& was) {
+        const uint64_t d = now - was;
+        if (d) {
+            dst.fetch_add(d, std::memory_order_relaxed);
+            was = now;
+        }
+    };
+    flush(st_pf_calls, cur.calls, prev.calls);
+    flush(st_pf_l1_hits, cur.l1_hits, prev.l1_hits);
+    flush(st_pf_l1_misses, cur.l1_misses, prev.l1_misses);
+    flush(st_pf_mine_hits, cur.mine_hits, prev.mine_hits);
+    flush(st_pf_loads_hits, cur.loads_hits, prev.loads_hits);
+    flush(st_pf_loads_misses, cur.loads_misses, prev.loads_misses);
+    flush(st_pf_checks, cur.checks, prev.checks);
+    flush(st_pf_key_mismatches, cur.key_mismatches, prev.key_mismatches);
+    flush(st_pf_mismatches, cur.mismatches, prev.mismatches);
+}
+
+void pipe_fast_log(const char* why) {
+    pipe_fast_flush_stats();
+    const uint64_t calls = st_pf_calls.load(std::memory_order_relaxed);
+    const uint64_t hits = st_pf_l1_hits.load(std::memory_order_relaxed);
+    const uint64_t misses = st_pf_l1_misses.load(std::memory_order_relaxed);
+    const uint64_t mine_hits = st_pf_mine_hits.load(std::memory_order_relaxed);
+    const uint64_t loads_hits = st_pf_loads_hits.load(std::memory_order_relaxed);
+    const uint64_t loads_misses = st_pf_loads_misses.load(std::memory_order_relaxed);
+    const uint64_t checks = st_pf_checks.load(std::memory_order_relaxed);
+    const uint64_t key_mm = st_pf_key_mismatches.load(std::memory_order_relaxed);
+    const uint64_t pe_mm = st_pf_mismatches.load(std::memory_order_relaxed);
+    if (!calls && !checks && !key_mm && !pe_mm) return;
+    const double hit_pct = calls ? (100.0 * (double)hits / (double)calls) : 0.0;
+    logf("vk: [pipe_fast] %s: mode=%d calls=%llu l1_hits=%llu (%.1f%%) l1_misses=%llu mine_hits=%llu "
+         "loads_hits=%llu loads_misses=%llu checks=%llu key_mismatches=%llu mismatches=%llu",
+         why, pipe_fast_mode, (unsigned long long)calls, (unsigned long long)hits, hit_pct,
+         (unsigned long long)misses, (unsigned long long)mine_hits, (unsigned long long)loads_hits,
+         (unsigned long long)loads_misses, (unsigned long long)checks, (unsigned long long)key_mm,
+         (unsigned long long)pe_mm);
+}
+
+void pipe_fast_begin_recording() {
+    static const int env = parse_pipe_fast_env();
+    // (HOS_AB=RX_VK_PIPE_FAST=<v>: each recording runs one way whole; fast L1 and baseline share mine)
+    const int v = host && host->ab_value ? host->ab_value("RX_VK_PIPE_FAST", env) : env;
+    pipe_fast_mode = std::clamp(v, 0, 2);
+    if (pipe_fast_mode != 0) (void)pipe_fast_tls();
+    pipe_fast_flush_stats();
+    if (++pipe_fast_recordings % 60 == 0 && (pipe_fast_mode == 2 || st_pf_checks.load(std::memory_order_relaxed))) {
+        pipe_fast_log("periodic");
+    }
+}
+
+[[gnu::noinline]] void pipe_fast_check_record(pipe_fast::StateT<PipeEntry>& st, const Program& p, const Targets& at,
+                                              uint8_t eds_mask, uint64_t fast_key, uint64_t base_key,
+                                              PipeEntry* fast_pe, PipeEntry* base_pe, bool l1_hit) {
+    st.stats.checks++;
+    if (fast_key != base_key) {
+        st.stats.key_mismatches++;
+        const uint64_t n = st_pf_key_mismatches.fetch_add(1, std::memory_order_relaxed) + 1;
+        pipe_fast_flushed.key_mismatches = st.stats.key_mismatches;
+        if (n <= 20) {
+            logf("vk: [pipe_fast] key mismatch: prog=%016llx var=%016llx fast=%016llx base=%016llx "
+                 "(mesh=%d fb=%d n=%d eds=%#x)",
+                 (unsigned long long)p.key, (unsigned long long)p.variant,
+                 (unsigned long long)fast_key, (unsigned long long)base_key,
+                 p.mesh ? 1 : 0, p.fallback ? 1 : 0, at.n, (unsigned)eds_mask);
+        }
+    }
+    if (fast_pe != base_pe) {
+        st.stats.mismatches++;
+        const uint64_t n = st_pf_mismatches.fetch_add(1, std::memory_order_relaxed) + 1;
+        pipe_fast_flushed.mismatches = st.stats.mismatches;
+        if (n <= 20) {
+            logf("vk: [pipe_fast] pe mismatch: prog=%016llx var=%016llx fast_pe=%p base_pe=%p "
+                 "(l1_hit=%d fast_key=%016llx base_key=%016llx)",
+                 (unsigned long long)p.key, (unsigned long long)p.variant,
+                 (void*)fast_pe, (void*)base_pe, l1_hit ? 1 : 0,
+                 (unsigned long long)fast_key, (unsigned long long)base_key);
+        }
+    }
+}
+
 /// (longshot) the stage a graphics pipeline's vertex input comes from (a fallback program's first stage is a compute one)
 const Shader::Info* vertex_info(const Program& p) {
     for (const Stage& st : p.stages)
@@ -3361,40 +3463,125 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     // the key: what is baked into it (the rest is dynamic state)
     // (longshot: and which variant: p.key is the same for all the variants of a program by its textures' types, and a draw of
     // one ran another's shaders under its own descriptors)
-    uint32_t formats[8]{};
-    uint32_t vattr[16]{}, divs[16]{};
-    uint64_t blend[8]{};
-    for (int i = 0; i < 8 && i < at.n; i++) formats[i] = (uint32_t)at.color_format[i];
-    for (int i = 0; i < 16; i++) vattr[i] = s.vattr[i], divs[i] = s.vstream[i].divisor;
-    for (int i = 0; i < 8; i++) std::memcpy(&blend[i], &s.blend[i], 8);
+    const int mode = pipe_fast_mode;
     const int topo_c = topology_class(topo);
-    const uint32_t blend_en = (uint32_t)s.color.blend_en, chmask = s.chmask.mask, poly = (uint32_t)s.poly.mode;
-    const uint32_t clamp = s.depth_clamp ? 1u : 0u, a2c = s.ms.a2c ? 1u : 0u;
-    for (const PipeFast& f : pipe_fast)
-        if (f.on && f.pe &&
-            pipe_same((uint64_t)(uintptr_t)&p, p.variant, topo_c, (uint32_t)at.samples, at.n, (uint32_t)at.depth_format,
-                      formats, s.nvattr, vattr, divs, blend_en, blend, chmask, poly, clamp, a2c, f.prog, f.variant, f.topo,
-                      f.samples, f.n, f.depth, f.formats, f.nvattr, f.vattr, f.div, f.blend_en, f.blend, f.chmask, f.poly,
-                      f.clamp, f.a2c)) {
-            FINE_N(FC_PIPE_FAST, 1);
-            return f.pe;
-        }
-    auto remember = [&](PipeEntry* e) {
-        if (!e) return e;
+    uint8_t eds_mask = 0;
+    uint16_t vloads_mask = 0;
+    uint32_t fs_write_mask = 0;
+    uint64_t key = 0;
+    mkwvk::pipe_fast::StateT<PipeEntry>* pf_st_ptr = nullptr;
+    auto remember_base = [&](PipeEntry* e, const uint32_t formats[8], const uint32_t vattr[16], const uint32_t divs[16],
+                             uint32_t blend_en, const uint64_t blend[8], uint32_t chmask, uint32_t poly, uint32_t clamp, uint32_t a2c) {
+        if (!e) return;
         if (!(pipe_fast[0].on && pipe_fast[0].pe == e)) pipe_fast[1] = pipe_fast[0];
         PipeFast& f = pipe_fast[0];
         f.on = true, f.pe = e, f.prog = (uint64_t)(uintptr_t)&p, f.variant = p.variant, f.topo = topo_c;
         f.samples = (uint32_t)at.samples, f.n = at.n, f.depth = (uint32_t)at.depth_format, f.nvattr = s.nvattr;
         f.blend_en = blend_en, f.chmask = chmask, f.poly = poly, f.clamp = clamp, f.a2c = a2c;
-        std::memcpy(f.formats, formats, sizeof formats);
-        std::memcpy(f.vattr, vattr, sizeof vattr);
-        std::memcpy(f.div, divs, sizeof divs);
-        std::memcpy(f.blend, blend, sizeof blend);
+        std::memcpy(f.formats, formats, sizeof f.formats);
+        std::memcpy(f.vattr, vattr, sizeof f.vattr);
+        std::memcpy(f.div, divs, sizeof f.div);
+        std::memcpy(f.blend, blend, sizeof f.blend);
+    };
+    if (mode == 0) {
+        uint32_t formats[8]{};
+        uint32_t vattr[16]{}, divs[16]{};
+        uint64_t blend[8]{};
+        for (int i = 0; i < 8 && i < at.n; i++) formats[i] = (uint32_t)at.color_format[i];
+        for (int i = 0; i < 16; i++) vattr[i] = s.vattr[i], divs[i] = s.vstream[i].divisor;
+        for (int i = 0; i < 8; i++) std::memcpy(&blend[i], &s.blend[i], 8);
+        const uint32_t blend_en = (uint32_t)s.color.blend_en, chmask = s.chmask.mask, poly = (uint32_t)s.poly.mode;
+        const uint32_t clamp = s.depth_clamp ? 1u : 0u, a2c = s.ms.a2c ? 1u : 0u;
+        for (const PipeFast& f : pipe_fast)
+            if (f.on && f.pe &&
+                pipe_same((uint64_t)(uintptr_t)&p, p.variant, topo_c, (uint32_t)at.samples, at.n, (uint32_t)at.depth_format,
+                          formats, s.nvattr, vattr, divs, blend_en, blend, chmask, poly, clamp, a2c, f.prog, f.variant, f.topo,
+                          f.samples, f.n, f.depth, f.formats, f.nvattr, f.vattr, f.div, f.blend_en, f.blend, f.chmask, f.poly,
+                          f.clamp, f.a2c)) {
+                FINE_N(FC_PIPE_FAST, 1);
+                return f.pe;
+            }
+        key = pipeline_key(p, s, at, topo);
+        pf_st_ptr = &pipe_fast_tls();
+    } else {
+        pf_st_ptr = &pipe_fast_tls();
+        mkwvk::pipe_fast::StateT<PipeEntry>& pf_st = *pf_st_ptr;
+        auto& mine = pf_st.mine;
+        eds_mask = mkwvk::pipe_fast::make_eds_mask(dev.eds3_blend, dev.eds3_polygon, dev.eds3_clamp, dev.eds3_a2c);
+        pf_st.stats.calls++;
+        PipeEntry* fast_l1_pe = mkwvk::pipe_fast::lookup(pf_st, p, s, at, topo_c, eds_mask);
+        if (fast_l1_pe) {
+            pf_st.stats.l1_hits++;
+            if (mode == 1) {
+                FINE_N(FC_PIPE_FAST, 1);
+                return fast_l1_pe;
+            }
+        } else {
+            pf_st.stats.l1_misses++;
+        }
+        key = mkwvk::pipe_fast::compute_pipeline_key(pf_st, p, s, at, topo_c, eds_mask, &vloads_mask, &fs_write_mask);
+        if (mode == 2) {
+            uint32_t formats[8]{};
+            uint32_t vattr[16]{}, divs[16]{};
+            uint64_t blend[8]{};
+            for (int i = 0; i < 8 && i < at.n; i++) formats[i] = (uint32_t)at.color_format[i];
+            for (int i = 0; i < 16; i++) vattr[i] = s.vattr[i], divs[i] = s.vstream[i].divisor;
+            for (int i = 0; i < 8; i++) std::memcpy(&blend[i], &s.blend[i], 8);
+            const uint32_t blend_en = (uint32_t)s.color.blend_en, chmask = s.chmask.mask, poly = (uint32_t)s.poly.mode;
+            const uint32_t clamp = s.depth_clamp ? 1u : 0u, a2c = s.ms.a2c ? 1u : 0u;
+            PipeEntry* base_l1_pe = nullptr;
+            for (const PipeFast& f : pipe_fast)
+                if (f.on && f.pe &&
+                    pipe_same((uint64_t)(uintptr_t)&p, p.variant, topo_c, (uint32_t)at.samples, at.n, (uint32_t)at.depth_format,
+                              formats, s.nvattr, vattr, divs, blend_en, blend, chmask, poly, clamp, a2c, f.prog, f.variant, f.topo,
+                              f.samples, f.n, f.depth, f.formats, f.nvattr, f.vattr, f.div, f.blend_en, f.blend, f.chmask, f.poly,
+                              f.clamp, f.a2c)) {
+                    base_l1_pe = f.pe;
+                    break;
+                }
+            const uint64_t base_key = pipeline_key(p, s, at, topo);
+            PipeEntry* fast_pe = fast_l1_pe;
+            if (!fast_pe) {
+                if (auto m = mine.find(key); m != mine.end()) fast_pe = m->second;
+                else if (auto it = pipelines.find(key); it != pipelines.end()) fast_pe = it->second.get();
+            }
+            PipeEntry* base_pe = base_l1_pe;
+            if (!base_pe) {
+                if (auto m = mine.find(base_key); m != mine.end()) base_pe = m->second;
+                else if (auto it = pipelines.find(base_key); it != pipelines.end()) base_pe = (mine[base_key] = it->second.get());
+            }
+            pipe_fast_check_record(pf_st, p, at, eds_mask, key, base_key, fast_pe, base_pe, fast_l1_pe != nullptr);
+            key = base_key;
+            if (base_pe) {
+                if (!fast_l1_pe) mkwvk::pipe_fast::store(pf_st, base_pe, p, s, at, topo_c, eds_mask, vloads_mask, fs_write_mask);
+                if (!base_l1_pe) remember_base(base_pe, formats, vattr, divs, blend_en, blend, chmask, poly, clamp, a2c);
+                if (fast_l1_pe) FINE_N(FC_PIPE_FAST, 1);
+                else FINE_X(FC_PIPE_MAP, 1);
+                return base_pe;
+            }
+        }
+    }
+    mkwvk::pipe_fast::StateT<PipeEntry>& pf_st = *pf_st_ptr;
+    auto& mine = pf_st.mine;
+    auto remember = [&](PipeEntry* e) {
+        if (!e) return e;
+        if (mode != 0) mkwvk::pipe_fast::store(pf_st, e, p, s, at, topo_c, eds_mask, vloads_mask, fs_write_mask);
+        if (mode != 1) {
+            uint32_t formats[8]{};
+            uint32_t vattr[16]{}, divs[16]{};
+            uint64_t blend[8]{};
+            for (int i = 0; i < 8 && i < at.n; i++) formats[i] = (uint32_t)at.color_format[i];
+            for (int i = 0; i < 16; i++) vattr[i] = s.vattr[i], divs[i] = s.vstream[i].divisor;
+            for (int i = 0; i < 8; i++) std::memcpy(&blend[i], &s.blend[i], 8);
+            remember_base(e, formats, vattr, divs, (uint32_t)s.color.blend_en, blend, s.chmask.mask,
+                          (uint32_t)s.poly.mode, s.depth_clamp ? 1u : 0u, s.ms.a2c ? 1u : 0u);
+        }
         return e;
     };
-    const uint64_t key = pipeline_key(p, s, at, topo);
-    static thread_local FlatMap<uint64_t, PipeEntry*> mine;   // (entries live as long as the cache)
-    if (auto m = mine.find(key); m != mine.end()) return FINE_X(FC_PIPE_MAP, 1), remember(m->second);
+    if (auto m = mine.find(key); m != mine.end()) {
+        if (mode == 1) pf_st.stats.mine_hits++;
+        return FINE_X(FC_PIPE_MAP, 1), remember(m->second);
+    }
     PROF_EXACT();   // (new to this thread, or new: rare, and a pipeline made can take milliseconds)
     auto it = pipelines.find(key);
     if (it != pipelines.end()) return remember(mine[key] = it->second.get());
@@ -5949,6 +6136,7 @@ std::atomic<bool> st_left_workers{false};
 void prepare_left_workers_note() { st_left_workers.store(true); }
 bool prepare_left_workers() { return st_left_workers.load(); }
 void draw_skip_report(double frames) { skip_report_impl(frames), fine_report(frames); }
+void pipe_fast_close() { pipe_fast_log("close"); }
 void descriptors_disturbed() {
     pushed()[0].cmd = pushed()[1].cmd = VK_NULL_HANDLE;
 }
@@ -7377,6 +7565,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     rec_cmd = cmd;
     mesh_conv_begin_recording();   // (RX_VK_MESH_CONV read for the recording; the last batch let go)
     tex_desc_memo_begin_recording();   // (RX_VK_TEX_DESC_MEMO read for the recording; HOS_AB flips between recordings)
+    pipe_fast_begin_recording();       // (RX_VK_PIPE_FAST read for the recording; HOS_AB flips between recordings)
     rec_value = value;
     if ((size_t)slot >= res.size()) res.resize((size_t)slot + 1);
     RecordingRes& r = res[slot];
