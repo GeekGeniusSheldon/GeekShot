@@ -19,6 +19,7 @@ longshot-builder [play] [--profile <id | dir>] [--safe-start] [-- game args]   #
 longshot-builder build --profile <id | dir> [--game <file.nup>] [settings]     # the settings written to the profile, its game folder made current
 longshot-builder check --game <file.nup>                         # the supported build? (exit 0: yes; 1: no)
 longshot-builder verify (--profile <id | dir> | --out <game folder>) [--repair]   # its files checked against what the build put there
+longshot-builder steam-art --game <game folder>                   # the Steam banner from the player's own movie (below)
 longshot-builder doctor [--profile <id | dir>]                   # what could stop Longshot here, each with its fix (below)
 longshot-builder extract-romfs --game <file.nup> --out <folder>  # the original RomFS exported (below)
 longshot-builder perf-report <game folder> [--send | --tick on|off]   # the performance statistics (profiling.md)
@@ -119,6 +120,21 @@ that run, so a game folder copied or a record edited accepts nothing. An upscale
 in the profile, a vendor's new pin) is left out of the update with an `upscaler_dropped` warning; the game is still
 updated. A record an earlier builder wrote, with its `accepted` list and `id`, still reads: both are ignored, and the
 first play asks for the license again.
+
+### Make the Steam banner in a game folder
+
+```sh
+longshot-builder steam-art --game <game folder>
+```
+
+The banner Steam shows on a game's details page can be made from the player's own movie, without a build. The command
+opens the game folder's romfs — the staged index for a `.nup` install, the linked folder for a dump — decodes the pinned
+frame of the staff-credit movie the recipe names, cuts the 1920x620 band and draws Longshot's mark on it. It writes
+`longshot_hero.png` beside the game's executable, where the launcher reads it.
+
+A whole banner already there is left alone, and the command returns before opening the romfs: asking twice costs nothing.
+A failure leaves the folder as it was. No normal build makes or replaces the banner; a launcher, or a person, asks for it
+when a Steam tile is added or updated.
 
 ### Extract RomFS
 

@@ -18,6 +18,7 @@ pub mod cache;
 pub mod census;
 pub mod draw;
 pub mod font;
+pub mod hero;
 pub mod icon;
 pub mod pipelines;
 pub mod prompts;
@@ -27,6 +28,7 @@ pub mod sarc;
 pub mod share;
 pub mod texts;
 pub mod texture;
+pub mod webm;
 pub mod zs;
 
 use build_core::key::Key;
@@ -111,6 +113,13 @@ impl<'a> Finish<'a> {
         if n > 0 {
             r.log(format!("the shipped pipeline state list: {n} pipelines"));
         }
+        Ok(())
+    }
+
+    /// The game's own banner for the launcher's Steam tile (`hero`), decoded in process. An empty tools root uses
+    /// the embedded mark sources; otherwise they are read from the checkout.
+    pub fn hero(&self, r: &Reporter) -> Result<()> {
+        hero::make(self.romfs, &self.game, &self.root, r)?;
         Ok(())
     }
 

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Each tool's system, name, and the variable that names its folder to the compile (build-compile's options.rs): the
-/// one table of them.
+/// one table of them. (/// installed by its line like the rest but is not here: no compile reads it.)
 pub const TOOLS: [(&str, &str, &str); 8] = [
     ("linux-x64", "llvm", "LONGSHOT_LLVM"),
     ("linux-x64", "sysroot", "LONGSHOT_SYSROOT"),

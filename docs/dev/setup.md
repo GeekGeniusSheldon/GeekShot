@@ -21,7 +21,7 @@ build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOC
 
    `git fetch --unshallow --tags` once gives you the history (`git log`, `git blame`, version names, and Tooling's `scripts/release.py`).
 3. In the checkout, run `mise install`, then `mise run tools` and `mise run setup`. `mise run tools` puts the build
-   tools `tools.lock` pins (the compiler, the sysroot, FFmpeg, SDL and the headers, made by CI from their pins) in the
+   tools `tools.lock` pins (the compiler, the sysroot, FFmpeg and its program, SDL and the headers, made by CI from their pins) in the
    checkout's `tools/`, as a release's `longshot-builder` carries them ([section 3](#3-set-up-the-compiler)): with
    mise.toml's tools, that is everything a build needs. `mise run setup` does what it can without an account,
    ends with a list of what it did and what is left for you, and is safe to run again:

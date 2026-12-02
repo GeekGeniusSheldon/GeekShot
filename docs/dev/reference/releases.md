@@ -276,8 +276,9 @@ never pruned.
 Each archive is made from pinned sources and releases, and comes out the same every time. Everything that makes them
 is in [builder/tools/](../../../builder/tools/make.sh), apart from what uses them: `pins.sh` holds every upstream pin (a
 version and its SHA-256), one recipe per tool makes its folder (`linux-x64/llvm.sh`: LLVM 23.1.5's release trimmed by
-its `trim_llvm`; `linux-x64/ffmpeg.sh`, `sdl2.sh`, `cpm.sh`, `sysroot.sh`; `windows-x64/llvm-mingw.sh`: llvm-mingw's
-release trimmed by `trim_llvm_mingw`; `windows-x64/cpm.sh` with `dav1d.sh`, `sdl.sh`), and `make.sh` runs them and packs
+its `trim_llvm`; `linux-x64/ffmpeg.sh`, `sdl2.sh`, `cpm.sh`, `sysroot.sh`; `windows-x64/llvm-mingw.sh`:
+llvm-mingw's release trimmed by `trim_llvm_mingw`; `windows-x64/cpm.sh` with `dav1d.sh`, `sdl.sh`), and
+`make.sh` runs them and packs
 each with `longshot-builder dev tools make`: sorted, every time and owner fixed, zstd 1.5.7 at `-19 --long=27`. `lib.sh`
 builds that zstd and the nasm FFmpeg and dav1d are assembled with (2.16.03) from their pins, so a PC's own changes
 nothing. `docker.sh` runs `make.sh` in `builder/tools/Dockerfile`'s Ubuntu 22.04 on any distribution.

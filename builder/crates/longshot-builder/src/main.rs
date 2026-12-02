@@ -5,6 +5,7 @@
 //! longshot-builder build --profile <id | dir> [the profile's settings]   (the settings written, then ensure_built)
 //! longshot-builder check --game <file.nup | dump folder>
 //! longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
+//! longshot-builder steam-art --game <game folder>
 //! longshot-builder doctor [--profile <id | dir>]           (doctor.rs)
 //! longshot-builder extract-romfs --game <...> --out <folder>
 //! longshot-builder perf-report <folder> [--send | --tick on|off [--keep-sent on|off]]
@@ -68,6 +69,8 @@ const USAGE: &str =
        longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair] [--jobs N]
                             (the game folder's files checked against what the build put there; --repair, with
                             --profile: put back)
+       longshot-builder steam-art --game <game folder>
+                            (make the Steam banner from the game folder's romfs, unless it already exists)
        longshot-builder doctor [--profile <id | dir>]
                             (what on this PC could stop Longshot building or running, each with its fix)
        longshot-builder extract-romfs --game <file.nup | dump folder> --out <folder>
@@ -203,7 +206,12 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             other => Err(Usage(format!("{arg}: {other:?} is not on or off"))),
         };
         match arg.as_str() {
-            "--game" if matches!(cmd, "build" | "check" | "image" | "index" | "extract-romfs" | "panic-test") => {
+            "--game"
+                if matches!(
+                    cmd,
+                    "build" | "check" | "image" | "index" | "extract-romfs" | "steam-art" | "panic-test"
+                ) =>
+            {
                 a.game = Some(value()?.into())
             }
             "--out"
@@ -346,7 +354,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
                 Some(Usage("perf-report: --keep-sent goes with --tick".into()))
             }
             "perf-report" => need(&a.folder, "a game folder"),
-            "check" => need(&a.game, "--game"),
+            "check" | "steam-art" => need(&a.game, "--game"),
             "extract-romfs" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
             "verify" if a.profile.is_some() == a.out.is_some() => {
                 Some(Usage("verify needs --profile <id | dir> or --out <folder>".into()))
@@ -778,6 +786,7 @@ fn run(a: &Args, r: &Reporter) -> Result<bool> {
     let game = || GameSource::from_path(a.game.as_deref().unwrap_or(Path::new("")));
     match a.command.as_str() {
         "check" => return build::check(&game()?, &st, r),
+        "steam-art" => build_driver::assets::hero_in_game(a.game.as_deref().unwrap_or(Path::new("")), r)?,
         "index" => build::index_only(&game()?, a.out.as_deref().unwrap_or(Path::new(".")), &st, r)?,
         "extract-romfs" => romfs::run(&game()?, a.out.as_deref().unwrap_or(Path::new(".")), r)?,
         "image" => {
@@ -1209,6 +1218,19 @@ mod tests {
     }
 
     #[test]
+    fn steam_art_is_a_player_command_not_a_game_argument() {
+        let a = args("steam-art --game /games/Longshot --output json").ok().expect("steam-art is parsed");
+        assert_eq!(a.game.as_deref(), Some(Path::new("/games/Longshot")));
+        assert!(!a.dev);
+        assert!(!unpacks_carried(&a, |_| None));
+        assert!(args("steam-art").err().unwrap().0.contains("--game"));
+        assert!(args("dev steam-art --game g").is_err());
+        for exe in ["/v/Longshot.exe", "/v/Longshot.x86_64", "/v/longshot-builder"] {
+            assert!(play::wanted(Path::new(exe), &["steam-art".into(), "--game".into(), "/g".into()]).is_none());
+        }
+    }
+
+    #[test]
     fn a_full_drive_is_disk_full_from_any_file_s_error() {
         let full = if cfg!(windows) { [112, 39] } else { [28, if cfg!(target_os = "linux") { 122 } else { 69 }] };
         for code in full {
@@ -1344,7 +1366,7 @@ mod tests {
     #[test]
     fn every_command_it_takes_is_one_play_leaves_alone() {
         let mut taken: Vec<&str> =
-            vec!["build", "check", "verify", "doctor", "extract-romfs", "perf-report", "from-source"];
+            vec!["build", "check", "verify", "steam-art", "doctor", "extract-romfs", "perf-report", "from-source"];
         if cfg!(debug_assertions) {
             taken.push("panic-test");
         }

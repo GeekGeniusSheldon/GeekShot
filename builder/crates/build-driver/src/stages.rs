@@ -140,6 +140,9 @@ pub trait Assets: Sync {
     fn pipelines(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
     /// The SDL window's icon (`out/longshot.png`): Longshot's compact mark, with a legacy fallback.
     fn window_icon(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
+    /// The game's own banner for the launcher's Steam tile (`out/longshot_hero.png`): one pinned frame of the
+    /// player's own movie with Longshot's mark drawn on it, made when this PC has a decoder for it.
+    fn game_banner(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
 }
 
 fn pending(what: &str, missing: &str) -> Error {
@@ -165,6 +168,9 @@ impl Assets for PendingAssets {
     }
     fn window_icon(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
         Err(pending("make the window's icon", "the assets stage"))
+    }
+    fn game_banner(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
+        Err(pending("draw the game's own banner", "the assets stage"))
     }
 }
 

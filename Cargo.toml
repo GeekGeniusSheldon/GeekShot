@@ -41,6 +41,8 @@ license = "GPL-3.0-or-later"
 rust-version = "1.99"
 
 [workspace.dependencies]
+rav1d-safe = "=0.6.0"
+matroska-demuxer = "=0.8.1"
 a64 = { path = "builder/crates/a64" }
 build-assets = { path = "builder/crates/build-assets" }
 build-core = { path = "builder/crates/build-core" }

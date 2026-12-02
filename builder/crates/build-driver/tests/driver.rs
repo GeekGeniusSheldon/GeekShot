@@ -542,6 +542,9 @@ impl build_driver::stages::Assets for TextAssets {
     fn window_icon(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.window_icon(at, r)
     }
+    fn game_banner(&self, at: &build_driver::stages::AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+        PendingAssets.game_banner(at, r)
+    }
 }
 
 #[test]
