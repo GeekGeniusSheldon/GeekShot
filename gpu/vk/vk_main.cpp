@@ -25,6 +25,7 @@
 #include "vk_api.h"
 #include "../../host/launcher_startup.h"
 #include "vk_draw.h"
+#include "vk_texture.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
 #include "vk_new.h"
@@ -2275,6 +2276,7 @@ void mkwvk_close_asked(void) {
     module_ids_flush();
     page_table_census_log("close");   // (the guest pools the page table cannot reach: how many came, vk_memory.cpp)
     page_table_check_close();         // (RX_VK_GP_TABLE: its bindings covered, and with =2 the loads checked, vk_draw.cpp)
+    texture_btree_fast_close();       // (RX_VK_TEX_BTREE_GET_FAST=check: parity summary, vk_texture.cpp)
     present_probe_close();            // (RX_VK_PRESENT_PROBE: its lines queued written, its file flushed and closed, vk_replay.cpp)
     import_stats_log("close");        // (guest-memory imports made, refused by the driver, held after a refusal: vk_memory.cpp)
     fsr4_close();             // (AMD FSR 4's tuned layers: their background builds stopped first, what they made then saved below)

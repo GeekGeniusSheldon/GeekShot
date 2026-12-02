@@ -354,6 +354,9 @@ WIRED = {
     # ring's y and z words are 1 for every value (filled once, slots at 48 bytes): tests/test_mesh_conv.py flips it between
     # recordings)
     "RX_VK_MESH_CONV": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: when mode changes, gpu_wrote and gpu_owned migrate cleanly between legacy std::map and
+    # the 2-level B-Trees via sync_from/sync_to, and TexGetMemo hits validate against destroy_gen)
+    "RX_VK_TEX_BTREE_GET_FAST": "gpu/vk/vk_texture.cpp",
     # (read at each recording's start: when off, sampled texture descriptors resolve directly through handle_hits and
     # sampler_for; when on, per-thread 2-way memo skips duplicate lookups only within unchanged registration/destroy/sampler
     # generations)

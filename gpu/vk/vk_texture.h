@@ -235,6 +235,8 @@ void texture_frame(uint64_t completed_value);
 /// (longshot, #1879: vk_replay.cpp submit_give_back, any thread) The driver refused a submit for want of memory: the next
 /// texture_frame frees every idle staging arena and the reaper's whole queue
 void texture_memory_refused();
+/// (RX_VK_TEX_BTREE_GET_FAST=check) Logs the dual-shadow parity summary when the window closes.
+void texture_btree_fast_close();
 void texture_released(const nvn_tex* t);
 /// (diagnostics: what guest memory holds of a texture's storage now, level by level, logged)
 void texture_log_guest(const Texture* t);
