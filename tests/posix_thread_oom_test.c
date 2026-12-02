@@ -23,6 +23,8 @@ typedef struct { int unused; } fake_pthread_t, fake_mutex_t, fake_cond_t, fake_a
 #define H_THREAD 7
 #define CREATE_SUSPENDED 4
 #define ERROR_NOT_ENOUGH_MEMORY 8L
+#define ERROR_INVALID_PARAMETER 87L
+#define EINVAL 22   /* (errno's, as windows.h brings it in the real file) */
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s\n", scenario, __LINE__, #x); exit(1); } } while (0)
 
 static const char *scenario;
@@ -32,6 +34,9 @@ static void *fake_calloc(size_t n, size_t s) { return refuse_calloc ? NULL : cal
 static void monitor_init(fake_mutex_t *m, fake_cond_t *c) { (void)m, (void)c, inits++; }
 static DWORD error_of(int e) { return (DWORD)e; }
 static void *thread_entry(void *arg);
+/* (the executable's static TLS block: this fixture starts no thread and asks for no stack size, so none) */
+static SIZE_T stack_round(SIZE_T n) { return (n + 0xFFFF) & ~(SIZE_T)0xFFFF; }
+static SIZE_T stack_want(SIZE_T n) { return n ? (n + 0xFFFF) & ~(SIZE_T)0xFFFF : (8u << 20); }
 static int pthread_attr_init(fake_attr_t *a) { (void)a; return 0; }
 static int pthread_attr_destroy(fake_attr_t *a) { (void)a; return 0; }
 static int pthread_attr_setstacksize(fake_attr_t *a, size_t n) { (void)a, (void)n; return 0; }

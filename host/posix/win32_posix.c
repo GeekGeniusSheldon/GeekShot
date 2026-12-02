@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <fnmatch.h>
 #include <limits.h>
+#include <link.h>
 #include <linux/futex.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -290,6 +291,45 @@ static void *thread_entry(void *p) {
     thread_finish(t->fn(t->arg));
     return NULL;
 }
+/* Round a stack request up to a page multiple; 0 when it cannot be represented (a request that large is no stack). */
+static SIZE_T stack_round(SIZE_T n) {
+    const SIZE_T page = 0xFFFF;
+    return n > (SIZE_T)-1 - page ? 0 : (n + page) & ~page;
+}
+/* The executable's static TLS block: glibc keeps it at the top of every thread's stack, so a stack that cannot hold the block
+   plus a guard page and a rest stack is either refused (pthread_create answers EINVAL: HOS_AB's 64 KiB thread never started on
+   the Deck, whose host binary's block is 0x00f1f0 = 61,936 bytes, while the same request starts in a small program) or, on a
+   glibc that takes it, leaves a few KiB of usable stack. This is a floor, not the whole of glibc's reservation: a library
+   loaded at startup brings its own block, so a refused creation is retried larger below. Read from the phdrs, once. */
+static int tls_of_main(struct dl_phdr_info *info, size_t size, void *data) {
+    (void)size;
+    if (info->dlpi_name && info->dlpi_name[0]) return 0;   /* (a library's, not the executable's) */
+    SIZE_T *out = (SIZE_T *)data;
+    for (int i = 0; i < info->dlpi_phnum; i++)
+        if (info->dlpi_phdr[i].p_type == PT_TLS) *out += (SIZE_T)info->dlpi_phdr[i].p_memsz;
+    return 1;
+}
+static SIZE_T static_tls;
+static pthread_once_t static_tls_once = PTHREAD_ONCE_INIT;
+static void static_tls_read(void) { dl_iterate_phdr(tls_of_main, &static_tls); }
+static SIZE_T static_tls_size(void) {
+    pthread_once(&static_tls_once, static_tls_read);
+    return static_tls;
+}
+/* The size a CreateThread request becomes: the executable's static TLS block plus 64 KiB when the request is smaller (glibc
+   puts that block on the thread's stack, and a glibc that accepts the small size leaves a few KiB usable), the request itself
+   when it is already bigger, the executable's 8 MB when none is asked, and 0 when it could not be a stack at all. */
+static SIZE_T stack_want(SIZE_T stack) {
+    if (!stack) return 8u << 20;
+    const SIZE_T want = stack_round(stack);
+    if (!want) return 0;
+    const SIZE_T tls = static_tls_size();
+    if (tls >= (SIZE_T)-1 - (64u << 10)) return want;
+    const SIZE_T floor = tls + (64u << 10);
+    if (floor <= want) return want;
+    const SIZE_T grown = stack_round(floor);
+    return grown ? grown : want;
+}
 HANDLE CreateThread(void *attr, SIZE_T stack, LPTHREAD_START_ROUTINE fn, void *arg, DWORD flags, DWORD *id) {
     (void)attr;
     HThread *t = thread_new();
@@ -301,10 +341,23 @@ HANDLE CreateThread(void *attr, SIZE_T stack, LPTHREAD_START_ROUTINE fn, void *a
     pthread_attr_t a;
     pthread_attr_init(&a);
     /* (Windows' default is the executable's: 8 MB here, as longshot.exe's /stack; guest threads ask 64 MB) */
-    pthread_attr_setstacksize(&a, stack ? (stack + 0xFFFF) & ~(SIZE_T)0xFFFF : (8u << 20));
+    SIZE_T want = stack_want(stack);
+    if (!want) {
+        pthread_attr_destroy(&a);
+        free(t);
+        last_error = ERROR_INVALID_PARAMETER;
+        return NULL;
+    }
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
     if (flags & CREATE_SUSPENDED) fprintf(stderr, "[win32] CreateThread: CREATE_SUSPENDED is not supported: started at once\n");
-    const int r = pthread_create(&t->th, &a, thread_entry, t);
+    int r;
+    for (;;) {   /* (glibc's reservation also counts a startup library's TLS block, which the floor above cannot see) */
+        r = pthread_attr_setstacksize(&a, want) ? EINVAL : pthread_create(&t->th, &a, thread_entry, t);
+        if (r != EINVAL || !stack || want >= (64u << 20)) break;
+        const SIZE_T next = stack_round(want * 2 > (64u << 20) ? (64u << 20) : want * 2);
+        if (!next) break;
+        want = next;
+    }
     pthread_attr_destroy(&a);
     if (r) {
         free(t);
