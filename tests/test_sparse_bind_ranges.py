@@ -1,4 +1,11 @@
-"""Check the actual sparse queue submission with a fake Vulkan queue and semaphore."""
+"""Check the actual sparse queue submission with a fake Vulkan queue and semaphore: sparse_bind_infos cut out of
+gpu/vk/vk_memory.cpp merges binds that meet, signals the binds' timeline, and (#1622) never hands the driver an unbind
+over 8 MiB, each piece of a cut one in a VkSparseBufferMemoryBindInfo of its own (RADV over the kernel's GEM_VA2 loses
+the device on a longer one, and joins an info's unbinds that meet). The cut is RADV's only, another driver gets main's
+ranges, and it falls on the mirrors' block edges: whole blocks within 8 MiB, or one block when a block is larger.
+
+python -I -B tests/test_sparse_bind_ranges.py --headers <Vulkan headers' include folder> [--cxx c++]
+"""
 import argparse
 from pathlib import Path
 import subprocess
@@ -14,6 +21,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 PREFIX = r"""
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -21,7 +29,8 @@ PREFIX = r"""
 #include <mutex>
 #include <vector>
 
-struct { VkDevice device{}; VkQueue queue{}; std::mutex present_mu; } dev;
+struct { VkDevice device{}; VkQueue queue{}; std::mutex present_mu; VkDriverId driver_id = VK_DRIVER_ID_MESA_RADV; } dev;
+VkDeviceSize sparse_unbind_block = 65536;   // (the mirrors' block, as sparse_fill notes it)
 VkSemaphore sparse_tl{};
 std::atomic<uint64_t> sparse_tl_value{0};
 unsigned st_sparse_binds = 0, flushes = 0, calls = 0;
@@ -35,6 +44,7 @@ VkResult vkCreateSemaphore(VkDevice, const VkSemaphoreCreateInfo*, const VkAlloc
 
 constexpr VkDeviceSize page = 65536;
 std::vector<std::vector<VkSparseMemoryBind>> expected;
+std::vector<uintptr_t> expected_buffers;   // (each info's buffer; empty: the i-th info is buffer i + 1)
 bool fail_bind = false;
 VkResult vkQueueBindSparse(VkQueue, uint32_t batches, const VkBindSparseInfo* batch, VkFence) {
     ++calls;
@@ -44,7 +54,7 @@ VkResult vkQueueBindSparse(VkQueue, uint32_t batches, const VkBindSparseInfo* ba
     assert(timeline->signalSemaphoreValueCount == 1 && timeline->pSignalSemaphoreValues[0] == sparse_tl_value+1);
     for (size_t i = 0; i < expected.size(); ++i) {
         const auto& info = batch->pBufferBinds[i];
-        assert(info.buffer == (VkBuffer)(uintptr_t)(i+1));
+        assert(info.buffer == (VkBuffer)(expected_buffers.empty() ? (uintptr_t)(i+1) : expected_buffers[i]));
         assert(info.bindCount == expected[i].size());
         for (size_t j = 0; j < expected[i].size(); ++j) {
             const auto& got = info.pBinds[j];
@@ -89,6 +99,52 @@ int main() {
     assert(sparse_bind_infos(inputs,&signaled) && signaled == 3);
     inputs.clear();
     assert(sparse_bind_infos(inputs) && calls == 4);
+
+    // (#1622) Unbinds go in ranges of at most 8 MiB, each piece of a cut one in an info of its own (RADV joins an info's
+    // consecutive binds that meet): 160 blocks given back one by one (10 MiB) merge to 8 + 2, a mirror's run of 20 MiB
+    // given back in one bind is cut 8 + 8 + 4, a bind with memory stays whole at 16 MiB, and unbinds that do not meet
+    // stay in one info
+    constexpr VkDeviceSize mib = 1ull << 20;
+    std::vector<VkSparseMemoryBind> blocks;
+    for (VkDeviceSize at = 0; at < 10 * mib; at += page) blocks.push_back({at, page, {}, 0, 0});
+    std::vector<VkSparseMemoryBind> run = {{0, 20 * mib, {}, 0, 0}};
+    std::vector<VkSparseMemoryBind> whole = {{0, 16 * mib, a, 0, 0}};
+    std::vector<VkSparseMemoryBind> apart = {{0, mib, {}, 0, 0}, {2 * mib, mib, {}, 0, 0}};
+    expected = {
+        {{0, 8 * mib, {}, 0, 0}}, {{8 * mib, 2 * mib, {}, 0, 0}},
+        {{0, 8 * mib, {}, 0, 0}}, {{8 * mib, 8 * mib, {}, 0, 0}}, {{16 * mib, 4 * mib, {}, 0, 0}},
+        {whole[0]},
+        {apart[0], apart[1]}
+    };
+    expected_buffers = {1, 1, 2, 2, 2, 3, 4};
+    inputs = {
+        {(VkBuffer)(uintptr_t)1, (uint32_t)blocks.size(), blocks.data()},
+        {(VkBuffer)(uintptr_t)2, (uint32_t)run.size(), run.data()},
+        {(VkBuffer)(uintptr_t)3, (uint32_t)whole.size(), whole.data()},
+        {(VkBuffer)(uintptr_t)4, (uint32_t)apart.size(), apart.data()}
+    };
+    assert(sparse_bind_infos(inputs, &signaled) && signaled == 4 && calls == 5);
+    assert(inputs[0].pBinds == blocks.data() && inputs[0].bindCount == blocks.size() && run.front().size == 20 * mib);
+
+    // RADV's only: another driver gets main's ranges, the 160 blocks in one 10 MiB unbind and the 20 MiB run whole
+    dev.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    expected = {{{0, 10 * mib, {}, 0, 0}}, {run[0]}, {whole[0]}, {apart[0], apart[1]}};
+    expected_buffers = {1, 2, 3, 4};
+    assert(sparse_bind_infos(inputs, &signaled) && signaled == 5 && calls == 6);
+
+    // A cut falls on a block's edge: with blocks of 3 MiB RADV gets pieces of 6 MiB, with blocks of 16 MiB one block each
+    dev.driver_id = VK_DRIVER_ID_MESA_RADV;
+    sparse_unbind_block = 3 * mib;
+    std::vector<VkSparseMemoryBind> big = {{0, 15 * mib, {}, 0, 0}};
+    expected = {{{0, 6 * mib, {}, 0, 0}}, {{6 * mib, 6 * mib, {}, 0, 0}}, {{12 * mib, 3 * mib, {}, 0, 0}}};
+    expected_buffers = {5, 5, 5};
+    inputs = {{(VkBuffer)(uintptr_t)5, (uint32_t)big.size(), big.data()}};
+    assert(sparse_bind_infos(inputs, &signaled) && signaled == 6 && calls == 7);
+    sparse_unbind_block = 16 * mib;
+    std::vector<VkSparseMemoryBind> huge = {{0, 48 * mib, {}, 0, 0}};
+    expected = {{{0, 16 * mib, {}, 0, 0}}, {{16 * mib, 16 * mib, {}, 0, 0}}, {{32 * mib, 16 * mib, {}, 0, 0}}};
+    inputs = {{(VkBuffer)(uintptr_t)5, (uint32_t)huge.size(), huge.data()}};
+    assert(sparse_bind_infos(inputs, &signaled) && signaled == 7 && calls == 8);
 }
 """
 
