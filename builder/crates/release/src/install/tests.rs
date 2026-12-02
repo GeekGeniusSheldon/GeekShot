@@ -16,6 +16,8 @@ struct FakeForge {
     files: BTreeMap<String, Vec<u8>>,
     failing: BTreeSet<String>,
     asked: RefCell<Vec<String>>,
+    /// A tag's query answered with this release's JSON instead (a forge that answers with another release).
+    answers: BTreeMap<String, Value>,
 }
 
 fn link(tag: &str, name: &str) -> String {
@@ -29,6 +31,9 @@ impl Net for FakeForge {
             return Ok(Value::Array(self.releases.clone()).to_string());
         }
         if let Some(tag) = url.strip_prefix(&format!("{API}/releases/tags/")) {
+            if let Some(answer) = self.answers.get(tag) {
+                return Ok(answer.to_string());
+            }
             return self
                 .releases
                 .iter()
@@ -398,5 +403,21 @@ fn a_version_the_launcher_installed_is_a_base_by_its_toolchain_json() {
     std::fs::write(old.join("toolchain.json"), rec.to_string()).unwrap();
     let r = run(&f, &nightly(2), &d.join("new"), &[old], &fake_patch);
     assert_eq!(ok(&r).how, How::Delta);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_tag_asked_for_is_the_release_installed() {
+    // (v3.2.0 is not in the list, and the query for its tag answers with v3.1.0: a signed release, but not the one
+    // asked for, so nothing is installed under v3.2.0)
+    let d = scratch("asked-tag");
+    let mut f = FakeForge::default();
+    f.release("v3.1.0", &full(31), &[]);
+    let older = f.releases[0].clone();
+    f.answers.insert("v3.2.0".into(), older);
+    let out = d.join("v3.2.0");
+    let r = run(&f, "v3.2.0", &out, &[], &fake_patch);
+    assert_eq!(r.result.as_ref().map(|got| got.manifest.version.clone()).unwrap_err().code, "no_such_release");
+    assert!(!out.join("Longshot.x86_64").exists() && !out.join(RECORD).exists());
     std::fs::remove_dir_all(&d).unwrap();
 }

@@ -354,7 +354,16 @@ impl<'a> Forge<'a> {
         })?;
         let v: Value = serde_json::from_str(&text)
             .map_err(|e| FetchError::new("release_refused", format!("the release {tag} can't be read: {e}")))?;
-        Ok(Listed::of(&v))
+        // (the signature says a release is Longshot's, not that it is the one asked for: an answer of another tag is
+        // refused, so no older signed release is installed under a newer one's name)
+        let listed = Listed::of(&v);
+        if listed.tag != tag {
+            return Err(FetchError::new(
+                "no_such_release",
+                format!("git.magicbean.dev answered {tag} with the release {}: not the one asked for", listed.tag),
+            ));
+        }
+        Ok(listed)
     }
 
     /// A small file into memory, at most `max` bytes.
