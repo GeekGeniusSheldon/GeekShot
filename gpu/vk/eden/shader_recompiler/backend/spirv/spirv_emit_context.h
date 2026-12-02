@@ -460,6 +460,7 @@ public:
     bool mesh_fallback{};
     bool wants_mesh_fallback{};
     Id mesh_fallback_word_ptr{};   ///< PhysicalStorageBuffer pointer to a block of one u32
+    Id mesh_fallback_vec4_ptr{};   ///< (BC-1a) the same for a block of four u32
     u32 mesh_fallback_payload_member_index{};
     u32 mesh_fallback_records_member_index{};
     u32 mesh_fallback_indirect_input_member_index{};
@@ -467,6 +468,8 @@ public:
     Id MeshFallbackWord(Id address);
     /// (longshot, mma_layout.h mesh_fallback_shared_warp) a pointer to one of the shared warp's counters past the records
     Id MeshFallbackWarpCounter(u32 counter);
+    /// (longshot #1477 BC-1a) the four words at a device address (the mesh fallback's Packed4 runs of four lines)
+    Id MeshFallbackVec4(Id address);
 
     Id load_const_func_u8{};
     Id load_const_func_u16{};
