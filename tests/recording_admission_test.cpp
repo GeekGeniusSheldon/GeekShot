@@ -137,7 +137,20 @@ int desc_reuse_level() { return 2; }   // (vk_draw.cpp: RX_VK_DESC_REUSE and the
 /* BANK_CACHE */
 std::array<std::array<BankCache, kNvnStages>, 2>& bank_cache() { static thread_local std::array<std::array<BankCache, kNvnStages>, 2> b; return b; }
 void make_dummies() {}
+void cmd_fast_begin_recording() {}
 void mesh_conv_begin_recording() {}   // (vk_draw.cpp: RX_VK_MESH_CONV read for the recording, its last batch let go)
+void tex_desc_memo_begin_recording() {}
+bool cmd_fast_on() { return false; }
+VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSetWithTemplate(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, const void*) {}
+struct DescTemplate { VkDescriptorUpdateTemplate set_tpl{}; size_t data_bytes = 0; };
+template <class P> const DescTemplate* desc_template_for(const P&) { return nullptr; }
+template <class W> void pack_template_data(const W&, uint8_t*) {}
+namespace rec {
+inline bool on() { return false; }
+template <class Pack> void update_and_bind_descriptor_set(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, VkCommandBuffer,
+                                                          VkPipelineBindPoint, VkPipelineLayout, size_t, const Pack&) {}
+}
+enum { CK_BindDescriptorSets }; inline void call_count(int) {}
 /* BEGIN */
 #define FINE_SCOPE(...) ((void)0)
 #define FINE_N(...) ((void)0)
@@ -156,7 +169,7 @@ VkDescriptorBufferInfo cached_bank(const NvnState& s, const Stage& st) {
     /* BANK_BRANCH */
     return bi;
 }
-struct Writes { std::vector<VkWriteDescriptorSet> writes{VkWriteDescriptorSet{}}; } writes;
+struct Writes { std::vector<VkWriteDescriptorSet> writes{VkWriteDescriptorSet{}}; std::vector<uint8_t> tpl_data; } writes;
 Writes& dw() { return writes; }
 bool bind_tail() {
     VkCommandBuffer cmd{}; VkPipelineBindPoint bp = VK_PIPELINE_BIND_POINT_GRAPHICS;

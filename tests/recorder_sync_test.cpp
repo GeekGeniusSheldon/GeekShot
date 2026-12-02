@@ -367,6 +367,8 @@ F(vkCmdPushConstants, (VkCommandBuffer cb, VkPipelineLayout l, VkShaderStageFlag
   handle(cb), handle(l), put(f), put(o), put(s); if (readable(v, s / 16)) raw(v, s);)
 F(vkCmdPushDescriptorSetKHR, (VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t set, uint32_t n, const VkWriteDescriptorSet* w),
   handle(cb), put(bp), handle(l), put(set); A(w, n);)
+F(vkCmdPushDescriptorSetWithTemplateKHR, (VkCommandBuffer cb, VkDescriptorUpdateTemplate tpl, VkPipelineLayout l, uint32_t set, const void* d),
+  handle(cb), handle(tpl), handle(l), put(set); if (readable(d, 2)) raw(d, 32);)
 F(vkCmdSetViewport, (VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport* v), handle(cb), put(first); A(v, n);)
 F(vkCmdSetScissor, (VkCommandBuffer cb, uint32_t first, uint32_t n, const VkRect2D* r), handle(cb), put(first); A(r, n);)
 F(vkCmdSetViewportWithCount, (VkCommandBuffer cb, uint32_t n, const VkViewport* v), handle(cb); A(v, n);)
@@ -787,6 +789,14 @@ static void frame() {
         w[0].pImageInfo = &ii, w[1].pBufferInfo = &bi, w[2].pTexelBufferView = &tv;
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 3, w);
         if (g_mutate) poison(&ii), poison(&bi), poison(&tv), poison(w, 3);
+        {
+            uint8_t tdata[32];
+            for (int i = 0; i < 32; i++) tdata[i] = (uint8_t)(0x40 + i);
+            rec::g_template_bytes = sizeof tdata;
+            vkCmdPushDescriptorSetWithTemplateKHR(cmd, H<VkDescriptorUpdateTemplate>(0x5500), layout, 0, tdata);
+            rec::g_template_bytes = 0;
+            if (g_mutate) poison(tdata, sizeof tdata);
+        }
         uint32_t size[3] = {640, 480, 1};
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, size);
         if (g_mutate) poison(size, 3);

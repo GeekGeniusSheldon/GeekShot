@@ -152,8 +152,21 @@ void vkDestroySampler(VkDevice, VkSampler sampler, const VkAllocationCallbacks*)
 /* ACTUAL */
 
 struct Program { bool push = true; VkPipelineLayout layout{}; VkDescriptorSetLayout set_layout{}; };
-struct DescWriter { std::vector<VkWriteDescriptorSet> writes; } descriptor_writes;   // (bind_descriptors names the type)
+struct DescWriter { std::vector<VkWriteDescriptorSet> writes; std::vector<uint8_t> tpl_data; } descriptor_writes;   // (bind_descriptors names the type)
 DescWriter& dw() { return descriptor_writes; }
+bool cmd_fast_on() { return false; }
+void vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer, VkDescriptorUpdateTemplate, VkPipelineLayout, uint32_t, const void*) {}
+void vkUpdateDescriptorSetWithTemplate(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, const void*) {}
+struct DescTemplate { VkDescriptorUpdateTemplate set_tpl{}; VkDescriptorUpdateTemplate push_tpl[2]{}; size_t data_bytes = 0; };
+const DescTemplate* desc_template_for(const Program&) { return nullptr; }
+void pack_template_data(const DescWriter&, uint8_t*) {}
+namespace rec {
+inline bool on() { return false; }
+inline thread_local size_t g_template_bytes = 0;
+template <class Pack> void update_and_bind_descriptor_set(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, VkCommandBuffer,
+                                                          VkPipelineBindPoint, VkPipelineLayout, size_t, const Pack&) {}
+}
+enum { CK_BindDescriptorSets }; inline void call_count(int) {}
 struct Pushed;
 std::array<Pushed, 2>& pushed();
 struct Recording {   // (vk_draw.cpp's RecordingRes: its pools, and what the recording took of them)

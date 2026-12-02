@@ -925,7 +925,84 @@ VkFormat supported_vertex_format(VkFormat f) {
 // (+ the guest page table's address, a task draw's first, and the fallback's two buffer addresses)
 constexpr uint32_t kPushSize = Shader::Backend::SPIRV::MESH_FALLBACK_PUSH_END;
 
+struct DescTemplate {
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkDescriptorUpdateTemplate set_tpl = VK_NULL_HANDLE;
+    VkDescriptorUpdateTemplate push_tpl[2]{};   // [0] graphics, [1] compute
+    size_t data_bytes = 0;
+};
+std::mutex desc_tpl_mu;
+std::unordered_map<const Program*, DescTemplate> desc_tpl_map;
+TLS_OBJECT(desc_tpl_cache, FlatMap<uintptr_t, DescTemplate>)
+
+const DescTemplate* desc_template_for(const Program& p) {
+    if (!p.layout) return nullptr;
+    auto& cache = desc_tpl_cache();
+    if (auto* slot = cache.find((uintptr_t)&p); slot && slot->second.layout == p.layout) return &slot->second;
+    DescTemplate dt{};
+    {
+        std::lock_guard lk(desc_tpl_mu);
+        const auto it = desc_tpl_map.find(&p);
+        if (it == desc_tpl_map.end() || it->second.layout != p.layout) return nullptr;
+        dt = it->second;
+    }
+    cache[(uintptr_t)&p] = dt;
+    return &cache.find((uintptr_t)&p)->second;
+}
+
+void desc_template_destroy(const Program& p) {
+    DescTemplate dt{};
+    {
+        std::lock_guard lk(desc_tpl_mu);
+        const auto it = desc_tpl_map.find(&p);
+        if (it == desc_tpl_map.end()) return;
+        dt = it->second;
+        desc_tpl_map.erase(it);
+    }
+    if (vkDestroyDescriptorUpdateTemplate) {
+        if (dt.set_tpl) vkDestroyDescriptorUpdateTemplate(dev.device, dt.set_tpl, nullptr);
+        for (const VkDescriptorUpdateTemplate t : dt.push_tpl)
+            if (t) vkDestroyDescriptorUpdateTemplate(dev.device, t, nullptr);
+    }
+}
+
+struct BorrowTplGuard {
+    const Program& p;
+    ~BorrowTplGuard() { desc_template_destroy(p); }
+};
+
+size_t build_desc_template_entries(const std::vector<VkDescriptorSetLayoutBinding>& bindings,
+                                   std::vector<VkDescriptorUpdateTemplateEntry>& entries) {
+    entries.reserve(bindings.size());
+    size_t offset = 0;
+    for (const VkDescriptorSetLayoutBinding& b : bindings) {
+        if (!b.descriptorCount) continue;
+        size_t stride = 0;
+        switch (b.descriptorType) {
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: stride = sizeof(VkDescriptorBufferInfo); break;
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: stride = sizeof(VkDescriptorImageInfo); break;
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: stride = sizeof(VkBufferView); break;
+        default: break;
+        }
+        if (!stride) continue;
+        entries.push_back({b.binding, 0, b.descriptorCount, b.descriptorType, offset, stride});
+        offset += (size_t)b.descriptorCount * stride;
+    }
+    return offset;
+}
+
 void ensure_layout(Program& p) {
+    if (p.layout) return;
+    static std::mutex layout_mu;
+    std::lock_guard layout_lk(layout_mu);
     if (p.layout) return;
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     uint64_t total = 0;   // (64-bit: a sum of 32-bit counts)
@@ -960,6 +1037,37 @@ void ensure_layout(Program& p) {
     pi.pPushConstantRanges = &range;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     vkCreatePipelineLayout(dev.device, &pi, nullptr, &layout);
+    DescTemplate dt{};
+    dt.layout = layout;
+    std::vector<VkDescriptorUpdateTemplateEntry> entries;
+    dt.data_bytes = build_desc_template_entries(bindings, entries);
+    if (!entries.empty() && vkCreateDescriptorUpdateTemplate) {
+        if (!p.push && vkUpdateDescriptorSetWithTemplate) {
+            VkDescriptorUpdateTemplateCreateInfo ti{VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO};
+            ti.descriptorUpdateEntryCount = (uint32_t)entries.size();
+            ti.pDescriptorUpdateEntries = entries.data();
+            ti.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
+            ti.descriptorSetLayout = p.set_layout;
+            vkCreateDescriptorUpdateTemplate(dev.device, &ti, nullptr, &dt.set_tpl);
+        } else if (p.push && vkCmdPushDescriptorSetWithTemplateKHR) {
+            auto make_push = [&](VkPipelineBindPoint bp, VkDescriptorUpdateTemplate& out) {
+                VkDescriptorUpdateTemplateCreateInfo ti{VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO};
+                ti.descriptorUpdateEntryCount = (uint32_t)entries.size();
+                ti.pDescriptorUpdateEntries = entries.data();
+                ti.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR;
+                ti.pipelineBindPoint = bp;
+                ti.pipelineLayout = layout;
+                ti.set = 0;
+                vkCreateDescriptorUpdateTemplate(dev.device, &ti, nullptr, &out);
+            };
+            if (!p.compute) make_push(VK_PIPELINE_BIND_POINT_GRAPHICS, dt.push_tpl[0]);
+            if (p.compute || p.fallback) make_push(VK_PIPELINE_BIND_POINT_COMPUTE, dt.push_tpl[1]);
+        }
+    }
+    if (dt.set_tpl || dt.push_tpl[0] || dt.push_tpl[1]) {
+        std::lock_guard lk(desc_tpl_mu);
+        desc_tpl_map[&p] = dt;
+    }
     p.push_stages = stages;
     for (const Stage& st : p.stages) p.uses_render_area |= st.info.uses_render_area;
     p.uses_push = p.uses_render_area;
@@ -1616,6 +1724,7 @@ struct Targets {
     bool has_block_images = false;
     uint32_t width = 0, height = 0;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    uint64_t rt_serial = ~0ull;
 };
 
 /// (longshot) The colour output types a program is translated for: each target's, by its format (Shader::AttributeType). The draw's,
@@ -5038,6 +5147,7 @@ struct DescWriter {
     std::vector<VkDescriptorBufferInfo> bufs;
     std::vector<VkDescriptorImageInfo> imgs;
     std::vector<VkBufferView> views;
+    std::vector<uint8_t> tpl_data;
     std::vector<DepthSample> depth_samples;   // (all sampled depth/stencil textures and their imgs[] slot)
     std::vector<UboEntry> ubo_entries;
     const Program* prog = nullptr;   // (the program they were built for: a dispatch builds its own over a draw's)
@@ -6160,6 +6270,18 @@ struct Pushed {
     std::vector<uint32_t> at;
 };
 TLS_OBJECT(pushed, std::array<Pushed, 2>)   // [graphics, compute]
+
+void pack_template_data(const DescWriter& wr, uint8_t* dst) {
+    for (const VkWriteDescriptorSet& w : wr.writes) {
+        if (!w.descriptorCount) continue;
+        size_t bytes = 0;
+        const void* src = nullptr;
+        if (w.pBufferInfo) bytes = (size_t)w.descriptorCount * sizeof(VkDescriptorBufferInfo), src = w.pBufferInfo;
+        else if (w.pImageInfo) bytes = (size_t)w.descriptorCount * sizeof(VkDescriptorImageInfo), src = w.pImageInfo;
+        else if (w.pTexelBufferView) bytes = (size_t)w.descriptorCount * sizeof(VkBufferView), src = w.pTexelBufferView;
+        if (bytes && src) std::memcpy(dst, src, bytes), dst += bytes;
+    }
+}
 } // namespace
 bool desc_span_fast_on() { return desc_span_fast_mode; }
 std::string state_list_snapshot(bool* present) { return state_list_bytes(present); }   // (vk_draw.h: the menu's)
@@ -6307,8 +6429,10 @@ void prepare_left_workers_note() { st_left_workers.store(true); }
 bool prepare_left_workers() { return st_left_workers.load(); }
 void draw_skip_report(double frames) { skip_report_impl(frames), fine_report(frames); }
 void pipe_fast_close() { pipe_fast_log("close"); }
+void push_constants_disturbed();
 void descriptors_disturbed() {
     pushed()[0].cmd = pushed()[1].cmd = VK_NULL_HANDLE;
+    push_constants_disturbed();
 }
 bool stream_holds(const uint8_t* base, uint64_t at, uint64_t n) {
     return cur && cur->mapped == base && n && at + n >= at && at + n <= cur->used;
@@ -6339,7 +6463,18 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
             }
             {
                 FINE_SCOPE(FT_PUSHCALL);
-                vkCmdPushDescriptorSetKHR(cmd, bp, p.layout, 0, (uint32_t)wr.writes.size(), wr.writes.data());
+                const bool is_compute = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
+                const DescTemplate* dt = cmd_fast_on() ? desc_template_for(p) : nullptr;
+                const VkDescriptorUpdateTemplate push_tpl = dt ? dt->push_tpl[is_compute] : VK_NULL_HANDLE;
+                if (push_tpl && dt->data_bytes) {
+                    wr.tpl_data.resize(dt->data_bytes);
+                    pack_template_data(wr, wr.tpl_data.data());
+                    rec::g_template_bytes = dt->data_bytes;
+                    vkCmdPushDescriptorSetWithTemplateKHR(cmd, push_tpl, p.layout, 0, wr.tpl_data.data());
+                    rec::g_template_bytes = 0;
+                } else {
+                    vkCmdPushDescriptorSetKHR(cmd, bp, p.layout, 0, (uint32_t)wr.writes.size(), wr.writes.data());
+                }
             }
             ps.cmd = cmd, ps.layout = p.layout, ps.n = wr.writes.size();
             ps.words.clear(), ps.at.clear();
@@ -6419,8 +6554,27 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
             default: break;
         }
     }
-    vkUpdateDescriptorSets(dev.device, (uint32_t)wr.writes.size(), wr.writes.data(), 0, nullptr);
-    vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
+    if (cmd_fast_on()) {
+        if (const DescTemplate* dt = desc_template_for(p); dt && dt->set_tpl && dt->data_bytes) {
+            if (rec::on()) {
+                call_count(CK_BindDescriptorSets);
+                rec::update_and_bind_descriptor_set(
+                    dev.device, set, dt->set_tpl, cmd, bp, p.layout, dt->data_bytes,
+                    [&](uint8_t* dst) { pack_template_data(wr, dst); });
+            } else {
+                wr.tpl_data.resize(dt->data_bytes);
+                pack_template_data(wr, wr.tpl_data.data());
+                vkUpdateDescriptorSetWithTemplate(dev.device, set, dt->set_tpl, wr.tpl_data.data());
+                vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
+            }
+        } else {
+            vkUpdateDescriptorSets(dev.device, (uint32_t)wr.writes.size(), wr.writes.data(), 0, nullptr);
+            vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
+        }
+    } else {
+        vkUpdateDescriptorSets(dev.device, (uint32_t)wr.writes.size(), wr.writes.data(), 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
+    }
     return true;
 }
 
@@ -6517,50 +6671,6 @@ const char* checkpoint_kind(char c) {
          : c == 'g' ? "GPU unswizzle of texture"
          : c == 's' ? "mirror syncs' pass, chunk count"
          : "?";
-}
-
-thread_local uint64_t fallback_payload_address = 0, fallback_records_address = 0;   // (the draw's fallback buffers)
-thread_local uint64_t fallback_indirect_input = 0;
-
-void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, uint32_t fallback_first = 0) {
-    checkpoint(cmd, p, at ? 'd' : 'c');
-    {   // (frame overlap, vk_replay.cpp: each draw and dispatch counted here, where every one comes by whatever it pushes.
-        // A dispatch, the mesh fallback's compute stages, and a draw whose program follows pointers through the page table
-        // (a pool never bound has no mirror there) read the game's memory at the GPU's time as far as the replay knows)
-        bool follows = !at;
-        if (at && p.uses_push)
-            for (const Stage& st : p.stages) follows |= st.info.uses_global_memory;
-        frame_overlap_op(follows);
-    }
-    if (!p.uses_push) return;   // (most programs read none: a push a draw was ~5% of the replay's commands)
-    FINE_N(FC_PUSHC, 1);
-    uint8_t data[kPushSize]{};
-    const float one = 1.0f;
-    std::memcpy(data + Shader::Backend::SPIRV::RESCALING_LAYOUT_DOWN_FACTOR_OFFSET, &one, 4);
-    {   // (guest memory's page table, for the pointers compute, task and mesh stages follow)
-        static const uint64_t pages = memory_guest_pages();
-        std::memcpy(data + Shader::Backend::SPIRV::GUEST_PAGES_PUSH_OFFSET, &pages, 8);
-    }
-    if (p.fallback_task) {
-        std::memcpy(data + Shader::Backend::SPIRV::MESH_FIRST_PUSH_OFFSET, &fallback_first, sizeof fallback_first);
-    } else if (at && mesh_args_ready()) {   // (a task program's firsts: entry 0's 0 until its draw says otherwise, never address 0)
-        const uint64_t firsts = mesh_args_address + 12;
-        std::memcpy(data + Shader::Backend::SPIRV::MESH_FIRST_PUSH_OFFSET, &firsts, 8);
-    }
-    if (p.fallback) {   // (the fallback's records and payloads, pushed as addresses)
-        std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_PAYLOAD_PUSH_OFFSET, &fallback_payload_address, 8);
-        std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_RECORDS_PUSH_OFFSET, &fallback_records_address, 8);
-        std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET, &fallback_indirect_input, 8);
-    }
-    if (p.uses_render_area && at) {
-        // (at the block's own offset, 0, as Eden pushes it: the SPIR-V back end declares RenderAreaInfo at offset 0,
-        // over the rescaling words. Placed after RescalingLayout, the shaders read zeros: every full-screen pass
-        // that takes its texel size from it (SMAA's edges, weights and blending) sampled at infinity, and the
-        // title's SMAA flagged 94% of the picture as edges: the red and streaked frames)
-        const float ra[4] = {(float)at->width, (float)at->height, 0.0f, 0.0f};
-        std::memcpy(data + Shader::Backend::SPIRV::RENDERAREA_LAYOUT_OFFSET, ra, sizeof ra);
-    }
-    vkCmdPushConstants(cmd, p.layout, p.push_stages, 0, kPushSize, data);
 }
 
 } // namespace
@@ -6745,6 +6855,7 @@ struct Pass {
     std::vector<const Texture*> sampled;   // First six distinct samples for pass tracing only.
     uint16_t sampled_targets = 0;          // (colour i bit i, depth bit 8: targets earlier draws sampled)
     uint16_t written = 0;                  // (its targets written so far: colour i bit i, depth bit 8)
+    uint64_t rt_serial = ~0ull;
 };
 TLS_OBJECT(pass, Pass)
 /// (vk_replay.cpp maybe_split) whether this thread's command buffer is inside a render pass: a part that ends with none open
@@ -6843,6 +6954,7 @@ Targets targets(NvnState& s) {
         }
     }
     targets_serial = s.rt_serial;
+    at.rt_serial = s.rt_serial;
     cached_targets = at;
     return at;
 }
@@ -6853,6 +6965,7 @@ Targets bare_targets(const NvnState& s, Targets at) {
     at.width = (uint32_t)std::max(1.0f, s.viewport[0][0] + s.viewport[0][2]);
     at.height = (uint32_t)std::max(1.0f, s.viewport[0][1] + s.viewport[0][3]);
     at.width = std::min(at.width, 16384u), at.height = std::min(at.height, 16384u);
+    at.rt_serial = ~0ull;
     return at;
 }
 
@@ -6873,9 +6986,14 @@ VkImageLayout depth_attachment_layout(bool samples_depth, bool writes_depth, boo
 void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth_clear_aspect = 0,
                 VkClearDepthStencilValue depth_clear_val = VkClearDepthStencilValue()) {
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
-    bool same = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
-                ps.n == at.n && ps.width == at.width && ps.height == at.height && !depth_clear_aspect;
-    for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
+    bool same = false;
+    if (cmd_fast_on() && ps.open && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial) {
+        same = (!at.depth || ps.depth_layout == at.depth_layout) && !depth_clear_aspect;
+    } else {
+        same = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
+               ps.n == at.n && ps.width == at.width && ps.height == at.height && !depth_clear_aspect;
+        for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
+    }
     if (same) return;
     end_pass(cmd);
     if (at.has_block_images) {
@@ -6926,6 +7044,7 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     ps.has_block_images = at.has_block_images;
     ps.depth_tex = at.depth, ps.depth_level = at.depth_level, ps.depth_layer = at.depth_layer;
     ps.n = at.n, ps.width = at.width, ps.height = at.height;
+    ps.rt_serial = at.rt_serial;
     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
     ri.renderArea = {{0, 0}, {at.width, at.height}};
     ri.layerCount = 1;
@@ -6991,10 +7110,15 @@ struct CmdBound {
     bool dyn_valid = false;
     DynFast dyn_fast;       // (the inputs dyn was made from; read only while dyn_valid)
     DescBound desc;
+    VkPipelineLayout push_layout = VK_NULL_HANDLE;
+    VkShaderStageFlags push_stages = 0;
+    uint8_t push_data[kPushSize]{};
+    bool push_valid = false;
     /// Commands recorded by something else bound a pipeline and set state of their own, but no index buffer (a masked
     /// clear): the next draw binds its pipeline, vertex streams and descriptors and sets its dynamic state again
     void reset_keeping_index() {
         dyn_valid = false, desc.valid = false, vb_valid = false, pipeline = VK_NULL_HANDLE;
+        push_valid = false, push_layout = VK_NULL_HANDLE, push_stages = 0;
         vertex_set.on = false;   // (the next draw binds its vertex streams again, as vb_valid above asks)
     }
     /// A new command buffer, or commands recorded by something else that may have bound anything (an upscaler's stand-in):
@@ -7005,6 +7129,61 @@ struct CmdBound {
     }
 };
 TLS_OBJECT(bound, CmdBound)
+thread_local uint64_t fallback_payload_address = 0, fallback_records_address = 0;   // (the draw's fallback buffers)
+thread_local uint64_t fallback_indirect_input = 0;
+
+void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, uint32_t fallback_first = 0) {
+    checkpoint(cmd, p, at ? 'd' : 'c');
+    {   // (frame overlap, vk_replay.cpp: each draw and dispatch counted here, where every one comes by whatever it pushes.
+        // A dispatch, the mesh fallback's compute stages, and a draw whose program follows pointers through the page table
+        // (a pool never bound has no mirror there) read the game's memory at the GPU's time as far as the replay knows)
+        bool follows = !at;
+        if (at && p.uses_push)
+            for (const Stage& st : p.stages) follows |= st.info.uses_global_memory;
+        frame_overlap_op(follows);
+    }
+    if (!p.uses_push) return;   // (most programs read none: a push a draw was ~5% of the replay's commands)
+    uint8_t data[kPushSize]{};
+    const float one = 1.0f;
+    std::memcpy(data + Shader::Backend::SPIRV::RESCALING_LAYOUT_DOWN_FACTOR_OFFSET, &one, 4);
+    {   // (guest memory's page table, for the pointers compute, task and mesh stages follow)
+        static const uint64_t pages = memory_guest_pages();
+        std::memcpy(data + Shader::Backend::SPIRV::GUEST_PAGES_PUSH_OFFSET, &pages, 8);
+    }
+    if (p.fallback_task) {
+        std::memcpy(data + Shader::Backend::SPIRV::MESH_FIRST_PUSH_OFFSET, &fallback_first, sizeof fallback_first);
+    } else if (at && mesh_args_ready()) {   // (a task program's firsts: entry 0's 0 until its draw says otherwise, never address 0)
+        const uint64_t firsts = mesh_args_address + 12;
+        std::memcpy(data + Shader::Backend::SPIRV::MESH_FIRST_PUSH_OFFSET, &firsts, 8);
+    }
+    if (p.fallback) {   // (the fallback's records and payloads, pushed as addresses)
+        std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_PAYLOAD_PUSH_OFFSET, &fallback_payload_address, 8);
+        std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_RECORDS_PUSH_OFFSET, &fallback_records_address, 8);
+        std::memcpy(data + Shader::Backend::SPIRV::MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET, &fallback_indirect_input, 8);
+    }
+    if (p.uses_render_area && at) {
+        // (at the block's own offset, 0, as Eden pushes it: the SPIR-V back end declares RenderAreaInfo at offset 0,
+        // over the rescaling words. Placed after RescalingLayout, the shaders read zeros: every full-screen pass
+        // that takes its texel size from it (SMAA's edges, weights and blending) sampled at infinity, and the
+        // title's SMAA flagged 94% of the picture as edges: the red and streaked frames)
+        const float ra[4] = {(float)at->width, (float)at->height, 0.0f, 0.0f};
+        std::memcpy(data + Shader::Backend::SPIRV::RENDERAREA_LAYOUT_OFFSET, ra, sizeof ra);
+    }
+    CmdBound& cb = bound();
+    if (cmd_fast_on() && cb.push_valid && cb.push_layout == p.layout && cb.push_stages == p.push_stages &&
+        std::memcmp(cb.push_data, data, kPushSize) == 0)
+        return;
+    FINE_N(FC_PUSHC, 1);
+    vkCmdPushConstants(cmd, p.layout, p.push_stages, 0, kPushSize, data);
+    if (cmd_fast_on()) {
+        cb.push_layout = p.layout;
+        cb.push_stages = p.push_stages;
+        std::memcpy(cb.push_data, data, kPushSize);
+        cb.push_valid = true;
+    } else {
+        cb.push_valid = false;
+    }
+}
 /// (Descriptor reuse) Whether every slot the last build resolved still holds what it did: no registration since touched a
 /// slot this draw samples, so its descriptors stand through the streaming's churn. A build that sampled an unregistered slot
 /// keeps the old check: a registration is the only thing that could make such a handle resolve, and no slot version moved.
@@ -7558,24 +7737,32 @@ uint16_t draw_hazards(VkCommandBuffer cmd, const Program& p, const NvnState& s, 
         if (at.color[i] && target_write_mask(p, s, i)) writes |= (uint16_t)(1u << i);
     if (depth_writes_enabled(s, at)) writes |= 1u << 8;
     samples = 0;
-    for (const Texture* t : gfx_sampled()) {
-        if (!t) continue;
-        for (int i = 0; i < at.n; ++i)
-            if (at.color[i] == t) samples |= (uint16_t)(1u << i);
-        if (at.depth == t) samples |= 1u << 8;
+    if (!cmd_fast_on() || !gfx_sampled().empty() || !gfx_depth_sampled().empty()) {
+        for (const Texture* t : gfx_sampled()) {
+            if (!t) continue;
+            for (int i = 0; i < at.n; ++i)
+                if (at.color[i] == t) samples |= (uint16_t)(1u << i);
+            if (at.depth == t) samples |= 1u << 8;
+        }
+        if (at.depth && !(samples & (1u << 8)))
+            for (const Texture* t : gfx_depth_sampled())
+                if (at.depth == t) { samples |= 1u << 8; break; }
+        const uint16_t feedback = samples & writes;
+        static std::atomic<int> self_logged{0};
+        if (feedback && self_logged.load(std::memory_order_relaxed) < 12 &&
+            self_logged.fetch_add(1, std::memory_order_relaxed) < 12)
+            logf("vk: a draw (program %016llx) samples targets it writes (mask %#x, %ux%u)",
+                 (unsigned long long)p.key, (unsigned)feedback, at.width, at.height);
     }
-    if (at.depth && !(samples & (1u << 8)))
-        for (const Texture* t : gfx_depth_sampled())
-            if (at.depth == t) { samples |= 1u << 8; break; }
-    const uint16_t feedback = samples & writes;
-    static std::atomic<int> self_logged{0};
-    if (feedback && self_logged.load(std::memory_order_relaxed) < 12 &&
-        self_logged.fetch_add(1, std::memory_order_relaxed) < 12)
-        logf("vk: a draw (program %016llx) samples targets it writes (mask %#x, %ux%u)",
-             (unsigned long long)p.key, (unsigned)feedback, at.width, at.height);
     if (!ps.open) return writes;
-    bool same = ps.depth == at.depth_view && ps.n == at.n && ps.width == at.width && ps.height == at.height;
-    for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
+    if (cmd_fast_on() && !samples && !ps.sampled_targets) return writes;
+    bool same = false;
+    if (cmd_fast_on() && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial) {
+        same = true;
+    } else {
+        same = ps.depth == at.depth_view && ps.n == at.n && ps.width == at.width && ps.height == at.height;
+        for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
+    }
     if (!same) return writes;   // (other targets: begin_pass ends this pass with a barrier anyway)
     const char* kind = (samples & ps.written & ~writes) ? "samples a target the pass wrote" : nullptr;
     if (!kind && writes_sampled_target(writes, ps.sampled_targets))
@@ -7672,6 +7859,7 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
 void clear_stats(int64_t* clears, int64_t* masked) {
     *clears = st_clears, *masked = st_masked_clears;
 }
+void push_constants_disturbed() { bound().push_valid = false; }
 
 namespace {
 } // namespace
@@ -7690,7 +7878,15 @@ namespace {
 void mesh_conv_begin_recording();   // (below, with the indirect mesh draws' conversion)
 void tex_desc_memo_begin_recording();
 void ubo_ssbo_fast_begin_recording();
+thread_local bool g_cmd_fast = true;
+void cmd_fast_begin_recording() {
+    static const int env = env_on_or("RX_VK_CMD_FAST", 1) ? 1 : 0;
+    // (HOS_AB=RX_VK_CMD_FAST=<v>: each recording runs one way whole)
+    const int v = host && host->ab_value ? host->ab_value("RX_VK_CMD_FAST", env) : env;
+    g_cmd_fast = v != 0;
+}
 } // namespace
+bool cmd_fast_on() { return g_cmd_fast; }
 static void sim_turf_begin_recording(RecordingRes& r) {
     // This slot's previous recording is complete (the recorder waited before reusing it), so its sampled raw reservation
     // counters can drive the next safe resize without ever stalling this recording for a GPU readback.
@@ -7734,6 +7930,7 @@ static void sim_turf_prepare_readback(RecordingRes& r) {
 
 void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     rec_cmd = cmd;
+    cmd_fast_begin_recording();      // (RX_VK_CMD_FAST read for the recording; HOS_AB flips between recordings)
     mesh_conv_begin_recording();   // (RX_VK_MESH_CONV read for the recording; the last batch let go)
     desc_span_fast_begin_recording();  // (RX_VK_DESC_SPAN_FAST read for the recording; HOS_AB flips between recordings)
     tex_desc_memo_begin_recording();   // (RX_VK_TEX_DESC_MEMO read for the recording; HOS_AB flips between recordings)
@@ -10796,7 +10993,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (dump_on()) log_dump_draw(s, p, d);
     PROF_HOT(PROF_CMDS);
     texture_watch_prog(p.key);
-    if (!same_desc) gfx_sampled() = draw_sampled();
+    if (!same_desc && (!ubo_delta || !cmd_fast_on())) gfx_sampled() = draw_sampled();
     if (!same_desc) {
         cb.desc.valid = false;
         if (!ubo_delta) {
@@ -10934,6 +11131,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         FINE_SCOPE(FT_BINDPL);
         FINE_N(FC_BIND_PIPE, 1);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl), cb.pipeline = pl;
+        if (cb.push_valid && p.push_stages != cb.push_stages) cb.push_valid = false;
         if (p.fallback) {
             // A static-stride pipeline invalidates the dynamic strides, even with no vertex bindings.
             // Drop both bind-skip caches; the resolved buffer references themselves are still reusable.
@@ -11119,6 +11317,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (mesh_args.buffer == mesh_args_buffer && mesh_args_buffer) {   // (the task programs' firsts: this draw's entries)
                 const uint64_t firsts = mesh_args_address + mesh_args.offset + 12;
                 vkCmdPushConstants(cmd, p.layout, p.push_stages, Shader::Backend::SPIRV::MESH_FIRST_PUSH_OFFSET, 8, &firsts);
+                cb.push_valid = false;
             }
             occ.issue();
             if (cnt && vkCmdDrawMeshTasksIndirectCountEXT)
@@ -11134,6 +11333,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 }
                 const uint64_t firsts = mesh_args_address + (uint64_t)at * 16 + 12;
                 vkCmdPushConstants(cmd, p.layout, p.push_stages, Shader::Backend::SPIRV::MESH_FIRST_PUSH_OFFSET, 8, &firsts);
+                cb.push_valid = false;
             }
             occ.issue();
             vkCmdDrawMeshTasksEXT(cmd, (uint32_t)std::max(d.groups[0], 0), (uint32_t)std::max(d.groups[1], 1),
@@ -11187,8 +11387,15 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (vb_count) {
             FINE_N(FC_VBIND, 1);
             vkCmdBindVertexBuffers2(cmd, vb_first, vb_count, vbufs + vb_first, voffs + vb_first, vsizes + vb_first, vstrides + vb_first);
-            std::memcpy(cb.vb.b, vbufs, sizeof vbufs), std::memcpy(cb.vb.o, voffs, sizeof voffs);
-            std::memcpy(cb.vb.z, vsizes, sizeof vsizes), std::memcpy(cb.vb.s, vstrides, sizeof vstrides);
+            if (cmd_fast_on()) {
+                std::memcpy(cb.vb.b + vb_first, vbufs + vb_first, vb_count * sizeof vbufs[0]);
+                std::memcpy(cb.vb.o + vb_first, voffs + vb_first, vb_count * sizeof voffs[0]);
+                std::memcpy(cb.vb.z + vb_first, vsizes + vb_first, vb_count * sizeof vsizes[0]);
+                std::memcpy(cb.vb.s + vb_first, vstrides + vb_first, vb_count * sizeof vstrides[0]);
+            } else {
+                std::memcpy(cb.vb.b, vbufs, sizeof vbufs), std::memcpy(cb.vb.o, voffs, sizeof voffs);
+                std::memcpy(cb.vb.z, vsizes, sizeof vsizes), std::memcpy(cb.vb.s, vstrides, sizeof vstrides);
+            }
             cb.vb_valid = true;
         }
         vertex_complete = complete;
@@ -12185,6 +12392,7 @@ bool warm_libraries(void (*progress)(size_t done, size_t total)) {
             if (i < loaded.size()) warm(*loaded[i]);
             else
                 program_cache_borrow(keys[i - loaded.size()], [&](Program& p) {
+                    const BorrowTplGuard tpl_guard{p};
                     if (!in_memory.count(mix(p.key, p.variant))) warm(p);
                 });
             done++;
@@ -12270,6 +12478,7 @@ size_t warm_computes_apart(const std::function<void(size_t done, size_t total)>&
                     if (!run_one(lk)) cv.wait_for(lk, std::chrono::milliseconds(100));
                 open_batches--;
                 cv.notify_all();
+                for (auto& p : variants) desc_template_destroy(*p);
             });
             keys_done++;
         }
@@ -12422,6 +12631,7 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
                 pcache_built_since_save++;
             }
         }
+        desc_template_destroy(p);
         if (p.layout) vkDestroyPipelineLayout(dev.device, p.layout, nullptr), p.layout = VK_NULL_HANDLE;
         if (p.set_layout) vkDestroyDescriptorSetLayout(dev.device, p.set_layout, nullptr), p.set_layout = VK_NULL_HANDLE;
         // (compiled on the worker that translated it: each variant moves the bar, its program's share at most. The pass apart
@@ -12710,6 +12920,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         const auto& list = by_prog.at(progs[i]);
         size_t found = 0;
         program_cache_borrow(progs[i], [&](Program& p) {
+            const BorrowTplGuard tpl_guard{p};
             ensure_layout(p);
             for (const NoteRef* r : list) {
                 if (r->variant != p.variant || prepare_stopped() || !pipe_note_at(in, r->at, note.get())) continue;
@@ -12733,6 +12944,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         static thread_local bool off = (ub_thread_off(), true);
         (void)off;
         program_cache_borrow(computes[i], [&](Program& p) {
+            const BorrowTplGuard tpl_guard{p};
             if (!p.compute || p.failed || p.stages.empty() || !p.stages[0].module || prepare_stopped() || taau_key(p.key)) return;
             ensure_layout(p);
             VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);   // (as a dispatch and a load ask for it)
@@ -12967,6 +13179,7 @@ bool notes_lost_by_driver() {
         const NoteRef& r = refs[i * refs.size() / kSample];
         if (!pipe_note_at(f, r.at, note.get())) continue;
         program_cache_borrow(note->prog, [&](Program& p) {
+            const BorrowTplGuard tpl_guard{p};
             if (p.variant != note->variant) return;
             ensure_layout(p);
             bool cold = false;
@@ -13472,6 +13685,7 @@ void predict_run(void (*progress)(size_t done, size_t total)) {
             std::unordered_set<uint64_t> built;
             std::vector<uint64_t> made_keys;
             program_cache_borrow(pre->keys[i], [&](Program& p) {
+                const BorrowTplGuard tpl_guard{p};
                 ensure_layout(p);
                 for (const PipeNote* n : list)
                     if (n->variant == p.variant && !pre->abandoned.load()) {   // (gone on without it: no more of its list)
@@ -13812,6 +14026,7 @@ void predicted_check() {
         size_t asked = 0, kept = 0;
         for (const PipeNote& n : sample)
             program_cache_borrow(n.prog, [&](Program& p) {
+                const BorrowTplGuard tpl_guard{p};
                 if (p.variant != n.variant) return;
                 ensure_layout(p);
                 bool cold = false;
@@ -14191,6 +14406,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     }
     const VkPipeline optimized = p.compute_optimized.load(std::memory_order_acquire);   // (compute_optimize)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, optimized ? optimized : pipe);
+    push_constants_disturbed();
     if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) SKIP_HERE();
     push_constants(cmd, p, nullptr);
     gprof_begin(cmd);

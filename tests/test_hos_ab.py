@@ -354,6 +354,10 @@ WIRED = {
     # on reg_gen changes, and update_ubo_descriptors resolves every slot; flipping between recordings is safe because
     # gpu_bind_stamp moves on every submission and lazy slot-version checks still catch stale entries)
     "RX_VK_DESC_SPAN_FAST": "gpu/vk/vk_draw.cpp",
+    # (the renderer's, through MkwVkHost.ab_value: read once per recording at draw_begin_recording(); each recording runs
+    # one way whole: templates, push-constant dedup, pass target serials, and vertex state slice only skip redundant driver
+    # work or redundant checks within a single recording and keep identical GPU state across recordings)
+    "RX_VK_CMD_FAST": "gpu/vk/vk_draw.cpp",
     # (the renderer's, through MkwVkHost.ab_value: read at each recording's start; each recording converts one way whole, the
     # ring's y and z words are 1 for every value (filled once, slots at 48 bytes): tests/test_mesh_conv.py flips it between
     # recordings)

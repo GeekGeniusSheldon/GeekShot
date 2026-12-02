@@ -379,6 +379,7 @@ struct Targets {
     int n = 0;
     bool has_block_images = false;
     uint32_t width = 1280, height = 720;
+    uint64_t rt_serial = ~0ull;
 };
 struct Pass {
     bool open = false;
@@ -401,7 +402,9 @@ struct Pass {
     std::vector<const Texture*> sampled;
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
+    uint64_t rt_serial = ~0ull;
 };
+static bool cmd_fast_on() { return true; }
 struct NvnState {
     VkRect2D scissor{{0, 0}, {1280, 720}};
 };
