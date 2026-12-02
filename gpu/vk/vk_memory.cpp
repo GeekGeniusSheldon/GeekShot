@@ -41,6 +41,7 @@
 #include "mirror_budget.h"   // (mirror_budget's rule, by the card)
 #include "mirror_trim.h"
 #include "wb_learn.h"
+#include "wb_cpu_words_fast.h"
 #include "mem_check.h"   // (RX_VK_MEM_CHECK: the memory sync's rules, counted)
 #include "late_replay.h"   // (a capture's late pages, completed at its take)
 #include "mirror_inherit.h"
@@ -92,6 +93,8 @@ struct Pool {
     enum : uint8_t { MIRROR_NONE, MIRROR_WANTED, MIRROR_ON, MIRROR_REFUSED } mstate = MIRROR_NONE;
     VkBuffer mirror = VK_NULL_HANDLE;
     VmaAllocation mirror_alloc = nullptr;
+    VkDeviceAddress cached_mirror_address = 0;
+    VkBuffer cached_mirror_buf = VK_NULL_HANDLE;
     uint64_t synced_gen = 0;     // every page stamped up to this generation is in the mirror
     uint64_t synced_epoch = 0;   // the submission that last brought it up to date
     uint64_t last_value = 0;     // (the newest submission that bound it: its mirror is in use until that one is done)
@@ -3120,6 +3123,8 @@ struct LatePage {   // (a page with fixes: until they are done, a read of it on 
     uint64_t fix_part = 0, fix_end = 0;                     // (fix_part: the recording part it was recorded in; fix_end: the table's bytes up to its last fix)
 };
 std::unordered_map<uint32_t, LatePage> late_pages;
+uint64_t late_pages_min_fix = UINT64_MAX;
+wb_cpu_words_fast::Stats st_cw_fast;
 // (pools_mu held; the slots all taken) the snapshots of pages not late for a whole copy in kSnapIdle recordings given back:
 // none whose slot a recording not done yet writes or reads (used: its whole copies, and the fixes late_fix_emit recorded), and
 // none with a late page whose fix is not recorded yet or not done (late_fixes still to be recorded read its slot)
@@ -3420,6 +3425,13 @@ void late_fix_cpu_read(uint32_t page, VkBuffer buffer, uint8_t* slot) {
 // (pools_mu held) the stamps given back and the fixes known done, let go
 void late_fix_reap() {
     static uint64_t reaps;
+    const int mode = wb_cpu_words_fast_mode();
+    if (mode == wb_cpu_words_fast::kOn && (reaps + 1) % 64 != 0 && dead_stamps.empty() && mem_completed < late_pages_min_fix) {
+        ++reaps;
+        return;
+    }
+    const bool check_would_skip = mode == wb_cpu_words_fast::kCheck &&
+                                  (reaps + 1) % 64 != 0 && dead_stamps.empty() && mem_completed < late_pages_min_fix;
     if (++reaps % 64 == 0) {
         stamps_drop_unused();
         std::erase_if(late_shadow_pools, [](uint64_t lo) { return !imported.count(lo); });   // (pools gone: their shadow no longer wanted)
@@ -3428,8 +3440,22 @@ void late_fix_reap() {
         destroy_buffer(dead_stamps.front().buf, dead_stamps.front().alloc);
         dead_stamps.pop_front();
     }
-    for (auto it = late_pages.begin(); it != late_pages.end();)
-        it = it->second.fix_value && it->second.fix_value <= mem_completed ? late_pages.erase(it) : std::next(it);
+    uint64_t min_fix = UINT64_MAX;
+    for (auto it = late_pages.begin(); it != late_pages.end();) {
+        if (it->second.fix_value && it->second.fix_value <= mem_completed) {
+            if (check_would_skip) {
+                st_cw_fast.mismatches.fetch_add(1, std::memory_order_relaxed);
+                logf("vk: wb_cpu_words_fast late_fix_reap MISMATCH: mem_completed=%llu < late_pages_min_fix=%llu skipped fix_value=%llu",
+                     (unsigned long long)mem_completed, (unsigned long long)late_pages_min_fix,
+                     (unsigned long long)it->second.fix_value);
+            }
+            it = late_pages.erase(it);
+        } else {
+            if (it->second.fix_value) min_fix = std::min(min_fix, it->second.fix_value);
+            ++it;
+        }
+    }
+    late_pages_min_fix = min_fix;
 }
 // (pools_mu held) the stamps' new blocks filled and the taken captures' fixes recorded, in the recording's uploads: right
 // before anything copies out of a capture's buffer on the GPU (mirror_sync, mirror_make) and before its write-back.
@@ -3488,6 +3514,7 @@ void late_fix_emit() {
             for (auto& [pg, lp] : late_pages)
                 if (!lp.fix_value) {
                     lp.fix_value = mem_rec_value, lp.fix_map = (LateFix*)t->map + lp.first;
+                    if (lp.fix_value) late_pages_min_fix = std::min(late_pages_min_fix, lp.fix_value);
                     lp.fix_alloc = t->alloc, lp.fix_part = rec_part(), lp.fix_end = (lp.first + lp.n) * sizeof(LateFix);
                     if (!snap_pages.empty())   // (its snapshot's slot read by this recording: not given back before it is done)
                         if (const auto sp = snap_pages.find(pg); sp != snap_pages.end()) sp->second.used = std::max(sp->second.used, mem_rec_value);
@@ -4747,6 +4774,8 @@ std::mutex cpu_words_mu;
 // once when it filled, ~4% of the replay thread in a Kokiri profile; one sorted vector with every write-back's new words
 // merged in moved the whole of it each time, ~2.4% on a 3900X there (11-08): report words come at new addresses all the time)
 std::vector<uint64_t> cpu_words, cpu_words_recent, cpu_words_new;
+wb_cpu_words_fast::CpuWordsPageSet cpu_words_set;
+int cw_last_mode = -1;
 void sorted_merge(std::vector<uint64_t>& into, const uint64_t* b, const uint64_t* e) {
     const size_t mid = into.size();
     into.insert(into.end(), b, e);
@@ -4769,22 +4798,34 @@ void cpu_words_merge() {   // (holding cpu_words_mu)
     }
     cpu_words_new.clear();
 }
-} // namespace
-void memory_cpu_owned(uint64_t guest, uint64_t size) {
-    // (no mirrors: no write-back will ever cut these words out, and they piled up to 65536 to be sorted, merged and dropped)
-    if (!guest || !mirror_on()) return;
-    std::lock_guard lk(cpu_words_mu);
-    if (cpu_words.size() + cpu_words_recent.size() + cpu_words_new.size() > 65536) {   // (as before: forgotten when it gets this big)
-        cpu_words_merge();   // (which leaves cpu_words_new empty)
-        if (cpu_words.size() + cpu_words_recent.size() > 65536) cpu_words.clear(), cpu_words_recent.clear();
+void cw_sync_mode(int mode) {   // (holding cpu_words_mu)
+    if (cw_last_mode == mode) return;
+    if (cw_last_mode == -1) {
+        cw_last_mode = mode;
+        return;
     }
-    for (uint64_t a = guest & ~7ull; a < guest + size; a += 8) cpu_words_new.push_back(a);
-    // (the write itself, guest_cpu_write, has told the write-back diff's shadows)
+    if (cw_last_mode == wb_cpu_words_fast::kOff) {
+        // 0 -> 1 or 0 -> 2: merge baseline and populate cpu_words_set
+        cpu_words_merge();
+        cpu_words_set.clear();
+        for (const uint64_t w : cpu_words) cpu_words_set.insert_range_raw(w, 8);
+        for (const uint64_t w : cpu_words_recent) cpu_words_set.insert_range_raw(w, 8);
+        if (mode == wb_cpu_words_fast::kOn) cpu_words.clear(), cpu_words_recent.clear(), cpu_words_new.clear();
+    } else if (cw_last_mode == wb_cpu_words_fast::kOn) {
+        // 1 -> 0 or 1 -> 2: rebuild sorted baseline from cpu_words_set
+        cpu_words.clear(), cpu_words_recent.clear(), cpu_words_new.clear();
+        cpu_words.reserve(cpu_words_set.total_words);
+        cpu_words_set.for_each_word([&](uint64_t w) { cpu_words.push_back(w); });
+        std::sort(cpu_words.begin(), cpu_words.end());
+        if (mode == wb_cpu_words_fast::kOff) cpu_words_set.clear();
+    } else {
+        // 2 -> 0 or 2 -> 1: drop whichever representation is no longer active
+        if (mode == wb_cpu_words_fast::kOff) cpu_words_set.clear();
+        else cpu_words.clear(), cpu_words_recent.clear(), cpu_words_new.clear();
+    }
+    cw_last_mode = mode;
 }
-namespace {
-// (a write-back's runs with the replay's own words cut out of them: runs of p, offsets in the pool)
-void cut_cpu_words(const Pool& p, std::vector<VkBufferCopy>& runs) {
-    std::lock_guard lk(cpu_words_mu);
+void cut_cpu_words_baseline(const Pool& p, std::vector<VkBufferCopy>& runs) {
     cpu_words_merge();
     if (cpu_words.empty() && cpu_words_recent.empty()) return;
     std::vector<VkBufferCopy> out;
@@ -4805,6 +4846,79 @@ void cut_cpu_words(const Pool& p, std::vector<VkBufferCopy>& runs) {
         if (end > at) out.push_back({at, at, end - at});
     }
     runs.swap(out);
+}
+} // namespace
+void cpu_words_fast_close() {
+    const uint64_t checks = st_cw_fast.checks.load(std::memory_order_relaxed);
+    if (!checks) return;
+    logf("vk: wb_cpu_words_fast memo check: %llu checks, %llu rejects, %llu cuts, %llu sparse_skips, %llu addr_hits, %llu mismatches",
+         (unsigned long long)checks, (unsigned long long)st_cw_fast.fast_rejects.load(std::memory_order_relaxed),
+         (unsigned long long)st_cw_fast.cuts.load(std::memory_order_relaxed),
+         (unsigned long long)st_cw_fast.sparse_skips.load(std::memory_order_relaxed),
+         (unsigned long long)st_cw_fast.addr_hits.load(std::memory_order_relaxed),
+         (unsigned long long)st_cw_fast.mismatches.load(std::memory_order_relaxed));
+}
+void memory_cpu_owned(uint64_t guest, uint64_t size) {
+    // (no mirrors: no write-back will ever cut these words out, and they piled up to 65536 to be sorted, merged and dropped)
+    if (!guest || !mirror_on()) return;
+    const int mode = wb_cpu_words_fast_mode();
+    std::lock_guard lk(cpu_words_mu);
+    cw_sync_mode(mode);
+    if (mode != wb_cpu_words_fast::kOn) {
+        if (cpu_words.size() + cpu_words_recent.size() + cpu_words_new.size() > 65536) {   // (as before: forgotten when it gets this big)
+            cpu_words_merge();   // (which leaves cpu_words_new empty)
+            if (cpu_words.size() + cpu_words_recent.size() > 65536) cpu_words.clear(), cpu_words_recent.clear();
+        }
+        for (uint64_t a = guest & ~7ull; a < guest + size; a += 8) cpu_words_new.push_back(a);
+    }
+    if (mode != wb_cpu_words_fast::kOff) cpu_words_set.insert_range(guest, size);
+    // (the write itself, guest_cpu_write, has told the write-back diff's shadows)
+}
+namespace {
+// (a write-back's runs with the replay's own words cut out of them: runs of p, offsets in the pool)
+void cut_cpu_words(const Pool& p, std::vector<VkBufferCopy>& runs) {
+    const int mode = wb_cpu_words_fast_mode();
+    std::lock_guard lk(cpu_words_mu);
+    cw_sync_mode(mode);
+    if (mode == wb_cpu_words_fast::kOff) {
+        cut_cpu_words_baseline(p, runs);
+        return;
+    }
+    static thread_local std::vector<VkBufferCopy> cw_scratch;
+    if (mode == wb_cpu_words_fast::kOn) {
+        cpu_words_set.cut_runs(p.lo, p.hi, runs, cw_scratch);
+        return;
+    }
+    static thread_local std::vector<VkBufferCopy> orig, fast_out;
+    orig = runs;
+    fast_out = orig;
+    cut_cpu_words_baseline(p, runs);
+    cpu_words_set.cut_runs(p.lo, p.hi, fast_out, cw_scratch);
+    const uint64_t checks = st_cw_fast.checks.fetch_add(1, std::memory_order_relaxed) + 1;
+    const auto eq_copy = [](const VkBufferCopy& a, const VkBufferCopy& b) {
+        return a.srcOffset == b.srcOffset && a.dstOffset == b.dstOffset && a.size == b.size;
+    };
+    if (fast_out.size() == orig.size() && std::equal(fast_out.begin(), fast_out.end(), orig.begin(), eq_copy)) {
+        st_cw_fast.fast_rejects.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        st_cw_fast.cuts.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (runs.size() != fast_out.size() || !std::equal(runs.begin(), runs.end(), fast_out.begin(), eq_copy)) {
+        const uint64_t mm = st_cw_fast.mismatches.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (mm <= 16) {
+            logf("vk: wb_cpu_words_fast MISMATCH on pool %#llx..%#llx: orig=%zu base=%zu fast=%zu set_words=%zu",
+                 (unsigned long long)p.lo, (unsigned long long)p.hi, orig.size(), runs.size(), fast_out.size(),
+                 cpu_words_set.total_words);
+        }
+    }
+    if (checks % 2000 == 0) {
+        logf("vk: wb_cpu_words_fast memo check: %llu checks, %llu rejects, %llu cuts, %llu sparse_skips, %llu addr_hits, %llu mismatches",
+             (unsigned long long)checks, (unsigned long long)st_cw_fast.fast_rejects.load(std::memory_order_relaxed),
+             (unsigned long long)st_cw_fast.cuts.load(std::memory_order_relaxed),
+             (unsigned long long)st_cw_fast.sparse_skips.load(std::memory_order_relaxed),
+             (unsigned long long)st_cw_fast.addr_hits.load(std::memory_order_relaxed),
+             (unsigned long long)st_cw_fast.mismatches.load(std::memory_order_relaxed));
+    }
 }
 
 // ---- a pool remade larger (a 16 MB chunk the game's next pool runs past): the old one leaves the table but stays
@@ -5914,6 +6028,7 @@ void mirror_free(Pool& p) {
     }
     shadow_free(p);
     p.mirror = VK_NULL_HANDLE, p.mirror_alloc = nullptr;
+    p.cached_mirror_address = 0, p.cached_mirror_buf = VK_NULL_HANDLE;
     mirror_bytes -= std::min(mirror_bytes, size);
     st_mirror_bytes_freed += size;
     st_mirrors_freed++;
@@ -7049,6 +7164,8 @@ void shadows_forget_written() {
     if (!shadow_bytes) return;
     // (in this order, each page counted under the first that reports it: the collection's and the replay's counts are what the
     // captures alone would have left known)
+    const int mode = wb_cpu_words_fast_mode();
+    Pool *p0 = nullptr, *p1 = nullptr;
     for (int which = 0; which < 3; which++) {
         std::vector<uint32_t>& pages = which == 0 ? game : which == 1 ? collected : replay;
         int64_t& known = which == 0 ? st_wbd_known_game : which == 1 ? st_wbd_known_collected : st_wbd_known_replay;
@@ -7061,12 +7178,43 @@ void shadows_forget_written() {
         for (uint32_t pg : pages) {
             const uint64_t a = (uint64_t)pg << kPageShift;
             if (!p || a < p->lo || a >= p->hi) {
-                p = nullptr;
-                auto it = imported.upper_bound(a);
-                if (it == imported.begin()) continue;
-                --it;
-                if (a < it->second.hi) p = &it->second;
-                if (!p) continue;
+                if (mode != wb_cpu_words_fast::kOff) {
+                    if (p0 && a >= p0->lo && a < p0->hi) {
+                        p = p0;
+                    } else if (p1 && a >= p1->lo && a < p1->hi) {
+                        p = p1;
+                        std::swap(p0, p1);
+                    } else {
+                        p = nullptr;
+                        auto it = imported.upper_bound(a);
+                        if (it != imported.begin()) {
+                            --it;
+                            if (a < it->second.hi) p = &it->second;
+                        }
+                        if (p) p1 = p0, p0 = p;
+                    }
+                    if (mode == wb_cpu_words_fast::kCheck) {
+                        Pool* actual = nullptr;
+                        auto it = imported.upper_bound(a);
+                        if (it != imported.begin()) {
+                            --it;
+                            if (a < it->second.hi) actual = &it->second;
+                        }
+                        if (p != actual) {
+                            st_cw_fast.mismatches.fetch_add(1, std::memory_order_relaxed);
+                            logf("vk: wb_cpu_words_fast shadows_forget_written MISMATCH for addr %#llx", (unsigned long long)a);
+                            p = actual;
+                        }
+                    }
+                    if (!p) continue;
+                } else {
+                    p = nullptr;
+                    auto it = imported.upper_bound(a);
+                    if (it == imported.begin()) continue;
+                    --it;
+                    if (a < it->second.hi) p = &it->second;
+                    if (!p) continue;
+                }
             }
             if (!p->shadow) continue;
             const uint64_t i = (a - p->lo) >> kPageShift;
@@ -7432,7 +7580,10 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
         GprofSpan gp(cmd, "wb copies (mirror -> guest memory, with its two barriers)");   // (RX_VK_PASS_TIMING)
         gp.items = 0;
         transfer_barrier(cmd);
-        std::vector<VkBufferCopy> runs;
+        const int wb_fast_mode = wb_cpu_words_fast_mode();
+        static thread_local std::vector<VkBufferCopy> runs_tls;
+        std::vector<VkBufferCopy> runs_local;
+        std::vector<VkBufferCopy>& runs = wb_fast_mode != wb_cpu_words_fast::kOff ? runs_tls : runs_local;
         // (the write-back's diff: the runs of pools with a shadow, as chunks of 64 KB at most, for one pass after the loop)
         const bool diff = wb_diff_on() && wbd_pipe_ready();
         if (diff) shadows_forget_written(), shadow_synced_freed(), shadows_reap(), shadows_check_room(), late_fix_shadows_freed(), shadow_synced_known();
@@ -7457,28 +7608,44 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
             cut_cpu_words(*p, runs);
             if (p->sparse) {   // (longshot: never from a sparse mirror's block with no memory, which reads 0. A written binding
                                // that ran past every game pool into one, served from the mirror, has its part there dropped)
-                std::vector<sparse_mirror::Copy> in;
-                for (const VkBufferCopy& r : runs) in.push_back({r.srcOffset, r.dstOffset, r.size});
-                const auto has = [&](uint64_t o) { return o / sparse_block(*p) < p->has.size() && block_has(*p, (size_t)(o / sparse_block(*p))); };
-                const std::vector<sparse_mirror::Copy> out = sparse_mirror::clip(in, sparse_block(*p), has, has);
-                uint64_t before = 0, after = 0;
-                for (const auto& c : in) before += c.size;
-                for (const auto& c : out) after += c.size;
-                if (after != before) {
-                    // (expected where those blocks are all outside every game pool, a binding served from the mirror past a
-                    // pool's end: nothing of the game's there. Told only where a game pool is: not expected)
-                    bool in_pool = false;
-                    for (const auto& c : in)
-                        if (!sparse_gaps_outside_pools(*p, c.src, c.size)) {
-                            in_pool = true;
-                            break;
+                const uint64_t sb = sparse_block(*p);
+                const auto has = [&](uint64_t o) { return o / sb < p->has.size() && block_has(*p, (size_t)(o / sb)); };
+                const bool fast_all = wb_fast_mode != wb_cpu_words_fast::kOff &&
+                                      wb_cpu_words_fast::sparse_all_present(runs, sb, has);
+                if (!(wb_fast_mode == wb_cpu_words_fast::kOn && fast_all)) {
+                    static thread_local std::vector<sparse_mirror::Copy> in_tls;
+                    std::vector<sparse_mirror::Copy> in_local;
+                    std::vector<sparse_mirror::Copy>& in = wb_fast_mode != wb_cpu_words_fast::kOff ? in_tls : in_local;
+                    in.clear();
+                    for (const VkBufferCopy& r : runs) in.push_back({r.srcOffset, r.dstOffset, r.size});
+                    const std::vector<sparse_mirror::Copy> out = sparse_mirror::clip(in, sb, has, has);
+                    uint64_t before = 0, after = 0;
+                    for (const auto& c : in) before += c.size;
+                    for (const auto& c : out) after += c.size;
+                    if (wb_fast_mode == wb_cpu_words_fast::kCheck) {
+                        if (fast_all) st_cw_fast.sparse_skips.fetch_add(1, std::memory_order_relaxed);
+                        if (fast_all != (after == before)) {
+                            st_cw_fast.mismatches.fetch_add(1, std::memory_order_relaxed);
+                            logf("vk: wb_cpu_words_fast sparse_all_present MISMATCH pool %#llx: fast_all=%d before=%llu after=%llu",
+                                 (unsigned long long)p->lo, fast_all ? 1 : 0, (unsigned long long)before, (unsigned long long)after);
                         }
-                    static int logged;
-                    if (in_pool && logged++ < 8)
-                        logf("vk: sparse mirror of pool %#llx: %llu bytes of a write-back reached blocks with no memory where a game "
-                             "pool is: left out", (unsigned long long)p->lo, (unsigned long long)(before - after));
-                    runs.clear();
-                    for (const auto& c : out) runs.push_back({c.src, c.dst, c.size});
+                    }
+                    if (after != before) {
+                        // (expected where those blocks are all outside every game pool, a binding served from the mirror past a
+                        // pool's end: nothing of the game's there. Told only where a game pool is: not expected)
+                        bool in_pool = false;
+                        for (const auto& c : in)
+                            if (!sparse_gaps_outside_pools(*p, c.src, c.size)) {
+                                in_pool = true;
+                                break;
+                            }
+                        static int logged;
+                        if (in_pool && logged++ < 8)
+                            logf("vk: sparse mirror of pool %#llx: %llu bytes of a write-back reached blocks with no memory where a game "
+                                 "pool is: left out", (unsigned long long)p->lo, (unsigned long long)(before - after));
+                        runs.clear();
+                        for (const auto& c : out) runs.push_back({c.src, c.dst, c.size});
+                    }
                 }
             }
             if (runs.empty()) continue;
@@ -7491,9 +7658,35 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
                 shadow_make(*p);
             }
             if (diff && p->shadow && p->address && p->mirror) {
-                VkBufferDeviceAddressInfo mda{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
-                mda.buffer = p->mirror;
-                const VkDeviceAddress mirror_address = vkGetBufferDeviceAddress(dev.device, &mda);
+                VkDeviceAddress mirror_address = 0;
+                if (wb_fast_mode != wb_cpu_words_fast::kOff) {
+                    if (p->mirror == p->cached_mirror_buf && p->cached_mirror_address) {
+                        mirror_address = p->cached_mirror_address;
+                        if (wb_fast_mode == wb_cpu_words_fast::kCheck)
+                            st_cw_fast.addr_hits.fetch_add(1, std::memory_order_relaxed);
+                    } else {
+                        VkBufferDeviceAddressInfo mda{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+                        mda.buffer = p->mirror;
+                        mirror_address = vkGetBufferDeviceAddress(dev.device, &mda);
+                        p->cached_mirror_buf = p->mirror;
+                        p->cached_mirror_address = mirror_address;
+                    }
+                    if (wb_fast_mode == wb_cpu_words_fast::kCheck) {
+                        VkBufferDeviceAddressInfo mda{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+                        mda.buffer = p->mirror;
+                        const VkDeviceAddress actual = vkGetBufferDeviceAddress(dev.device, &mda);
+                        if (mirror_address != actual) {
+                            st_cw_fast.mismatches.fetch_add(1, std::memory_order_relaxed);
+                            logf("vk: wb_cpu_words_fast mirror_address MISMATCH pool %#llx: cached=%#llx actual=%#llx",
+                                 (unsigned long long)p->lo, (unsigned long long)mirror_address, (unsigned long long)actual);
+                            mirror_address = actual;
+                        }
+                    }
+                } else {
+                    VkBufferDeviceAddressInfo mda{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+                    mda.buffer = p->mirror;
+                    mirror_address = vkGetBufferDeviceAddress(dev.device, &mda);
+                }
                 // (a run not in whole words, as a copy of the game's may be: copied whole, its pages then unknown to the shadow)
                 odd.clear();
                 for (const VkBufferCopy& r : runs)

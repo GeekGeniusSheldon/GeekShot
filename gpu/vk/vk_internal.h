@@ -299,6 +299,8 @@ void present_probe_close();   // (vk_replay.cpp: RX_VK_PRESENT_PROBE's lines que
 bool present_probe_has_resources();  // (present_image_mu held, after close)
 void present_probe_retire();  // (after probe close, with present_image_mu held and the device successfully idle)
 void memory_cpu_owned(uint64_t guest, uint64_t size);   // (longshot: words the replay writes on the CPU, left out of write-backs)
+int wb_cpu_words_fast_mode();                            // (vk_main.cpp: RX_VK_WB_CPU_WORDS_FAST, live via host->ab_value)
+void cpu_words_fast_close();                             // (vk_memory.cpp: RX_VK_WB_CPU_WORDS_FAST=check close summary)
 // (longshot) The replay's own CPU writes of guest memory, by GPU address: every one goes through guest_cpu_write (or, for a
 // write made in pieces, host->gpu_write and then guest_cpu_wrote over the whole range), so that the write-back diff's shadows
 // hear of it before this submission's write-back (vk_memory.cpp, "the write-back's diff"). tests/test_wb_diff_cpu_writes.py

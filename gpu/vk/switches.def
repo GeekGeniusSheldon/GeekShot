@@ -851,6 +851,7 @@ SW(RX_VK_WATCH_PROG, diag, string, "empty: nothing watched", "Keeps the last 40 
 SW(RX_VK_WATCH_RANGE, diag, string, "unset: nothing logged", "<lo>:<hi> in hex logs buffer copies, clears, textures and texel reads/writes touching that GPU address range.")
 SW(RX_VK_WATCH_SB, diag, string, "empty: none watched", "Watches a compute program's storage buffer slot and offset (<prog>:<slot>:<offset>, two at most).")
 SW(RX_VK_WATCH_TEX, diag, string, "unset: nothing watched", "Comma list of hex GPU addresses: logs what happens to the textures over them, up to 600 lines.")
+SW(RX_VK_WB_CPU_WORDS_FAST, kill, enum, "on (1): O(1) page-word bitset hash + Bloom filter for cpu_words, cached mirror address, sparse clip fast check, late_fix_reap skip, and MRU shadow forget", "=0 (or off, false, no): uses the previous sorted-vector cpu_words and write-back paths; =check (or 2): runs both and logs any mismatch; any other value: on (HOS_AB may flip).")
 SW(RX_VK_WB_DIFF, kill, bool, "on", "=0 makes write-backs copy every byte again instead of only what changed against a VRAM shadow.")
 SW(RX_VK_WB_LEARN_FAST, kill, bool, "on: write-back learning uses fast-path probation tracking", "=0 uses the previous write-back learning path.")
 SW(RX_VK_WB_MAX_KB, tune, int, "1024 KB", "Size in KB from which a GPU-written binding is written back only where the CPU reads or writes it; 0 turns that off.")

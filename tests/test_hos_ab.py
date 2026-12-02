@@ -363,6 +363,9 @@ WIRED = {
     # sampler_for; when on, per-thread 2-way memo skips duplicate lookups only within unchanged registration/destroy/sampler
     # generations)
     "RX_VK_TEX_DESC_MEMO": "gpu/vk/vk_draw.cpp",
+    # (read live under cpu_words_mu / memory_end_submission / late_fix_reap / shadows_forget_written; cpu_words state is
+    # synchronized across mode 0 <-> 1 <-> 2 transitions under cpu_words_mu and produces identical write-back cuts)
+    "RX_VK_WB_CPU_WORDS_FAST": "gpu/vk/vk_main.cpp",
 }
 
 
