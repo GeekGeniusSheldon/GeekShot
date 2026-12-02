@@ -78,9 +78,10 @@ namespace mkwvk {
 enum CallKind : int { CK_BindPipeline, CK_PushDescriptorSetKHR, CK_PushConstants, CK_BindDescriptorSets, CK_BindVertexBuffers2, CK_BindIndexBuffer, CK_SetViewportWithCount, CK_SetScissorWithCount, CK_SetViewport, CK_SetScissor, CK_SetBlendConstants, CK_SetStencilReference, CK_SetStencilCompareMask, CK_SetStencilWriteMask, CK_SetDepthBias, CK_SetDepthBiasEnable, CK_SetLineWidth, CK_SetDepthBoundsTestEnable, CK_SetCullMode, CK_SetFrontFace, CK_SetPrimitiveTopology, CK_SetPrimitiveRestartEnable, CK_SetDepthTestEnable, CK_SetDepthWriteEnable, CK_SetDepthCompareOp, CK_SetStencilTestEnable, CK_SetStencilOp, CK_SetRasterizerDiscardEnable, CK_SetDepthClampEnableEXT, CK_SetPolygonModeEXT, CK_SetColorBlendEnableEXT, CK_SetColorBlendEquationEXT, CK_SetColorWriteMaskEXT, CK_SetAlphaToCoverageEnableEXT, CK_SetCheckpointNV, kCallKinds };
 extern const char* const call_kind_names[kCallKinds];
 bool call_count_on();
+inline bool g_call_count_on = false;
 extern std::atomic<uint64_t> call_counts[kCallKinds];
 inline void call_count(int k) {
-    if (call_count_on()) call_counts[k].fetch_add(1, std::memory_order_relaxed);
+    if (g_call_count_on) [[unlikely]] call_counts[k].fetch_add(1, std::memory_order_relaxed);
 }
 } // namespace mkwvk
 #define vkCmdBindPipeline(...) (::mkwvk::call_count(::mkwvk::CK_BindPipeline), ::mkwvk::rec::rx_vkCmdBindPipeline(__VA_ARGS__))

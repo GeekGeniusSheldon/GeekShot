@@ -579,9 +579,15 @@ void gpu_time_collect(Recording& r) {
 const char* const call_kind_names[kCallKinds] = {"BindPipeline", "PushDescriptorSetKHR", "PushConstants", "BindDescriptorSets", "BindVertexBuffers2", "BindIndexBuffer", "SetViewportWithCount", "SetScissorWithCount", "SetViewport", "SetScissor", "SetBlendConstants", "SetStencilReference", "SetStencilCompareMask", "SetStencilWriteMask", "SetDepthBias", "SetDepthBiasEnable", "SetLineWidth", "SetDepthBoundsTestEnable", "SetCullMode", "SetFrontFace", "SetPrimitiveTopology", "SetPrimitiveRestartEnable", "SetDepthTestEnable", "SetDepthWriteEnable", "SetDepthCompareOp", "SetStencilTestEnable", "SetStencilOp", "SetRasterizerDiscardEnable", "SetDepthClampEnableEXT", "SetPolygonModeEXT", "SetColorBlendEnableEXT", "SetColorBlendEquationEXT", "SetColorWriteMaskEXT", "SetAlphaToCoverageEnableEXT", "SetCheckpointNV"};
 std::atomic<uint64_t> call_counts[kCallKinds];
 bool call_count_on() {
-    static const bool on = [] { const char* e = getenv("RX_VK_CALL_COUNT"); return e && *e && *e != '0'; }();
+    static const bool on = [] {
+        const char* e = getenv("RX_VK_CALL_COUNT");
+        const bool v = e && *e && *e != '0';
+        g_call_count_on = v;
+        return v;
+    }();
     return on;
 }
+[[maybe_unused]] const bool g_call_count_init = (call_count_on(), true);
 /// (the FPS counter's Breakdown, vk_fps.cpp) the GPU's time in the timed recordings so far: read when their slots come round
 int64_t gpu_time_ns() { return st_gpu_ns; }
 /// (and the replay's waits for a recording slot so far: the GPU behind)
@@ -1040,6 +1046,11 @@ Recording& begin_recording(uint64_t value) {
     texture_begin_recording(r.upload, value);
     draw_begin_recording(r.slot, r.cmd, value);
     rec::slot_done();
+    {   // (HOS_AB=RX_VK_RECORDER_FAST=<v>: each recording encodes one way; consumer decodes both fast POD and legacy closures)
+        static const int env = env_on_or("RX_VK_RECORDER_FAST", 1) ? 1 : 0;
+        const int v = host && host->ab_value ? host->ab_value("RX_VK_RECORDER_FAST", env) : env;
+        rec::g_fast.store(v != 0, std::memory_order_relaxed);
+    }
     return r;
 }
 /// The game reads what the GPU wrote into its memory once the timeline reaches the submission; waiting on the host makes

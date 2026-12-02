@@ -366,6 +366,9 @@ WIRED = {
     # (read at each recording's start: when off, graphics_pipeline uses the baseline pipe_fast[2] + pipeline_key;
     # when on, per-thread EDS3-aware 256x2 MRU L1 cache + 128x2 loads cache + direct compute_pipeline_key, sharing mine)
     "RX_VK_PIPE_FAST": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: when on, hot vkCmd* commands encode compact POD packets with exact-size ring reservation;
+    # when off, the legacy closure encoder runs; the consumer decodes both packet kinds from the ring regardless)
+    "RX_VK_RECORDER_FAST": "gpu/vk/vk_replay.cpp",
     # (read at each recording's start: when off, sampled texture descriptors resolve directly through handle_hits and
     # sampler_for; when on, per-thread 2-way memo skips duplicate lookups only within unchanged registration/destroy/sampler
     # generations)
