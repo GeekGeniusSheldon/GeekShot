@@ -613,6 +613,8 @@
       pick: (index) => { call("ui.pick", index); },
       /** A Scroll's or List's offset now and where it eases to: { offset, target } (virtual px). */
       scroll: (target) => call("ui.scroll", uiTarget(target)),
+      /** The player's Menu theme from the next present: 0 Modern dark, 1 Classic, 2 Modern blue. */
+      theme: (n) => { call("ui.theme", n); },
       /** The picture as the reference renderer draws it: a PNG's bytes. */
       snapshot: () => new Uint8Array(call("ui.snapshot")),
       /** The windows open, back to front: { mod, root, title, open, focused, x, y, width, height } (target px). */

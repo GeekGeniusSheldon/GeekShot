@@ -46,6 +46,10 @@ pub const IPC_MAX: usize = 32;
 pub const SAVE_FLAGS_MAX: usize = 256;
 /// The most bytes of a save flag's id.
 pub const SAVE_FLAG_ID: usize = 64;
+/// Theme files one mod declares (`"themes"`), at most.
+pub const THEMES_PER_MOD: usize = 8;
+/// A theme file's ending (`game_ui::theme::SUFFIX`).
+pub const THEME_SUFFIX: &str = ".theme.toml";
 
 /// Which reader reads a manifest: what ids it may have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,6 +220,9 @@ pub struct ModManifest {
     pub game_languages: Vec<crate::game_languages::GameLanguage>,
     /// (system mods) its `"system"` block.
     pub system: Option<SystemBlock>,
+    /// The Menu themes it adds (`"themes"`): its theme files, each `<id>.theme.toml` by its path in the mod's folder
+    /// (docs/modding/themes.md).
+    pub themes: Vec<String>,
     /// Its published snapshot's layout (`"snapshot"`): the values its rules and handlers read at a hit, empty when it
     /// declares none.
     pub snapshot: site_table::snapshot::Layout,
@@ -727,6 +734,13 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
             return bad("settings", format!("\"{}\": \"shownIf\" names no setting of the mod", short(&s.id, 80)));
         }
         if let Some(s) = settings.iter().find(|s| {
+            s.native.picks.as_ref().is_some_and(|p| {
+                !settings.iter().any(|t| &t.id == p && matches!(t.kind, setting::SettingType::Choice { .. }))
+            })
+        }) {
+            return bad("settings", format!("\"{}\": \"picks\" names no choice of the mod", short(&s.id, 80)));
+        }
+        if let Some(s) = settings.iter().find(|s| {
             s.locked_by
                 .as_ref()
                 .is_some_and(|l| !l.setting.contains(':') && !settings.iter().any(|t| t.id == l.setting))
@@ -770,6 +784,10 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
     let game_languages = match root.get("gameLanguages") {
         None => Vec::new(),
         Some(v) => read_game_languages(v)?,
+    };
+    let themes = match root.get("themes") {
+        None => Vec::new(),
+        Some(v) => read_themes(v)?,
     };
     let replaces = match root.get("replaces") {
         None => Vec::new(),
@@ -821,9 +839,56 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         save_flags,
         default_language,
         game_languages,
+        themes,
         system: system_block,
         snapshot,
     })
+}
+
+/// `"themes"`: the mod's theme files, each a path in its folder (`/` between folders) ending in `<id>.theme.toml`, the
+/// id 1 to 48 of a-z, 0-9, `.`, `_` and `-` from a letter or a digit, each id once.
+fn read_themes(v: &J) -> Result<Vec<String>, ManifestError> {
+    let f = "themes";
+    let Some(a) = v.as_array() else { return bad(f, "not an array") };
+    if a.len() > THEMES_PER_MOD {
+        return bad(f, format!("more than {THEMES_PER_MOD} themes"));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(a.len());
+    let mut ids: Vec<&str> = Vec::with_capacity(a.len());
+    for x in a {
+        let Some(path) = x.as_str() else { return bad(f, "an entry that is not a string") };
+        // (what every system can hold as a name, and nothing that leaves the folder)
+        let part = |p: &str| {
+            !p.is_empty()
+                && !p.starts_with('.')
+                && !p.ends_with(['.', ' '])
+                && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b))
+        };
+        let (dir_ok, name) = match path.rsplit_once('/') {
+            Some((dir, name)) => (dir.split('/').all(part), name),
+            None => (true, path),
+        };
+        let id = name.strip_suffix(THEME_SUFFIX).filter(|id| {
+            (1..=48).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+                && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        });
+        let Some(id) = id.filter(|_| dir_ok && path.len() <= 200) else {
+            return bad(
+                f,
+                format!(
+                    "\"{}\" is not a theme file in the mod's folder (\"themes/midnight{THEME_SUFFIX}\")",
+                    short(path, 80)
+                ),
+            );
+        };
+        if ids.contains(&id) {
+            return bad(f, format!("the theme \"{id}\" twice"));
+        }
+        ids.push(id);
+        out.push(path.to_owned());
+    }
+    Ok(out)
 }
 
 /// `"gameLanguages"`: the game languages the mod adds, each `{id, name, base}` (docs/modding/i18n.md#game-languages).
@@ -1069,5 +1134,32 @@ mod tests {
         let ok = m(",\"permissions\":[\"storage\"],\"saveFlags\":[{\"id\":\"met\",\"kind\":\"switch\"},{\"id\":\"n\",\"kind\":\"counter\",\"min\":5,\"max\":9}]").unwrap();
         assert_eq!(ok.save_flags[1].default, 5, "the nearer end when 0 is outside");
         assert_eq!(m(",\"saveFlags\":[{\"id\":\"met\",\"kind\":\"switch\"}]").unwrap_err().field, "saveFlags");
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn themes_are_files_of_the_mods_folder_each_id_once() {
+        let m = |themes: &str| {
+            let text = format!("id = \"a/b\"\nname = \"B\"\nversion = \"1.0.0\"\nthemes = {themes}\n");
+            parse_toml(text.as_bytes(), Reader::Player)
+        };
+        let ok = m("[\"themes/midnight.theme.toml\", \"day.theme.toml\"]").expect("read");
+        assert_eq!(ok.themes, ["themes/midnight.theme.toml", "day.theme.toml"]);
+        for bad in [
+            "\"a.theme.toml\"",
+            "[\"a.toml\"]",
+            "[\"../a.theme.toml\"]",
+            "[\"/a.theme.toml\"]",
+            "[\".theme.toml\"]",
+            "[\"Night.theme.toml\"]",
+            "[\"a/x.theme.toml\", \"b/x.theme.toml\"]",
+            "[1]",
+        ] {
+            assert_eq!(m(bad).expect_err(bad).field, "themes", "{bad}");
+        }
     }
 }

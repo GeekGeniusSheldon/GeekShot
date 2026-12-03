@@ -111,4 +111,20 @@ struct PromptOpens {
     }
 };
 
+/// (longshot) A held key's or button's repeats on the hosted page: the first after 0.35 s, then 12 a second, 30 a second
+/// once held 1.5 s. Only a hold whose press was taken repeats: one already down as the menu opens, or one the keyboard
+/// row refused, does not.
+struct HeldRepeats {
+    int64_t since = 0, next = 0;
+    bool taken = false;
+    /// pressed: its press taken this present; down: held now; now: ns. Whether a repeat is due.
+    bool tick(bool pressed, bool down, int64_t now) {
+        if (pressed) taken = true, since = now, next = now + 350000000LL;
+        if (!down) taken = false;
+        if (!taken || pressed || now < next) return false;
+        next = now + (now - since > 1500000000LL ? 33000000LL : 83000000LL);
+        return true;
+    }
+};
+
 } // namespace mkwvk::menu_keys

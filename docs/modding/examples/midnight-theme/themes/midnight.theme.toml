@@ -1,0 +1,39 @@
+# A Menu theme: data only. What it leaves out comes from Modern dark.
+name = "Midnight"
+
+[colors]
+ink = "#dfe6ff"
+inkBright = "#ffffff"
+muted = "#8590b5"
+accent = "#9fb4ff"
+accentInk = "#0a0f24"
+surface = "#0d1024fa"
+surfaceRaised = "#171b36f5"
+surfaceSunken = "#070918fa"
+border = "#2c3360"
+focus = "#7d9bff"
+selected = "#7d9bff"
+hover = "#7d9bff26"
+card = "#080a18e6"
+cardCompact = "#080a18b3"
+sand = "#aab6e6"
+tab = "#1c2142"
+tabHover = "#121530"
+
+[corners]
+radius = 6
+small = 4
+tab = 6
+card = 10
+
+# Tighter rows and spacing than Modern dark's.
+[sizes]
+row = 44
+tab = 50
+space = [0, 3, 6, 9, 12, 18, 24, 36, 48]
+
+[sizes.text]
+small = 19
+body = 24
+large = 29
+title = 33

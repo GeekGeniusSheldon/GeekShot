@@ -41,6 +41,7 @@ How to do one thing, each starting with an example:
 
 - [Mods' UI](ui.md): components in TSX over primitives the game lays out and draws, interned styles with states and
   theme tokens, the kit, the HUD, windows, the settings page, labels over the world, slots, virtualised lists.
+- [Menu themes](themes.md): colours, corners and sizes of your own as a choice of the Menu theme setting, as data.
 - [Settings](settings.md): declared in `mod.toml`, drawn by the game in the Mods tab, read with `longshot/settings`.
 - [Translations](i18n.md): a mod's texts in the player's language, `strings/<lang>.json` and `longshot/i18n`.
 - [Storage](storage.md): a mod's own data in three scopes (with the mod, with the mod list, with the save slot).

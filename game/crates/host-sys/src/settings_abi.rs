@@ -409,7 +409,7 @@ pub const SETTINGS: [(&str, &str, &[&str], bool); 262] = [
     ("menu_language", "int", &["renderer"], false),
     ("menu_size", "int", &["renderer"], false),
     ("compact_menu", "int", &["renderer"], false),
-    ("menu_theme", "int", &["renderer"], false),
+    ("menu_theme", "theme", &["renderer"], false),
     ("menu_shortcut", "int", &["renderer", "host"], false),
     ("controller_menu_button", "int", &["renderer", "host"], false),
     ("compact_menu_key", "int", &["renderer", "host"], false),

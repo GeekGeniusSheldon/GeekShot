@@ -202,7 +202,7 @@
     "gridTemplateColumns", "gridAutoFlow", "gridRow", "gridColumn", "color", "fontSize", "fontWeight", "fontStyle",
     "lineHeight", "letterSpacing", "wordSpacing", "textAlign", "textWrapMode", "background", "borderColor", "borderRadius",
     "boxShadow", "opacity", "accent", "translate", "scale", "rotate", "transition", "enter", "exit", "drift"];
-  const STYLE_STATES = ["hover", "focus", "press", "selected", "disabled"];
+  const STYLE_STATES = ["hover", "focus", "press", "selected", "disabled", "keys"];
   // (CSS's names a mod may reach for, and UI's)
   const STYLE_HINTS = { width: "size: { width }", height: "size: { height }", minWidth: "minSize: { width }",
     maxWidth: "maxSize: { width }", minHeight: "minSize: { height }", maxHeight: "maxSize: { height }",
@@ -264,7 +264,7 @@
     return out;
   }
 
-  const isColor = (v) => typeof v === "string" && (HEX.test(v) || TOKEN.test(v));
+  const isColor = (v) => typeof v === "string" && (HEX.test(v) || TOKEN.test(v) || v === "transparent");
   const isLength = (v) => finite(v) || (typeof v === "string" && LENGTH_TEXT.test(v));
 
   /** One property's value checked for its shape (its range is the host's to check) */
@@ -294,7 +294,7 @@
         bad(STYLE_ENUMS[k].map((x) => "\"" + x + "\"").join(", "));
     } else if (STYLE_COLORS.includes(k)) {
       if (!isColor(v))
-        bad("a colour: \"#rrggbb\", \"#rrggbbaa\" or a theme token such as \"$accent\"");
+        bad("a colour: \"#rrggbb\", \"#rrggbbaa\", \"transparent\" or a theme token such as \"$accent\"");
     } else if (STYLE_NUMBERS.includes(k)) {
       if (!finite(v))
         bad("a number");
@@ -483,7 +483,7 @@
   }
 
   /** styles({ name: def, ... }): each definition interned, its id by its name (frozen). A def is an object of the
-   *  properties and of the states' blocks (hover, focus, press, selected, disabled) */
+   *  properties and of the states' blocks (hover, focus, press, selected, disabled, keys) */
   function styles(defs) {
     if (defs === null || typeof defs !== "object" || isArray(defs))
       throw new TypeErrorC("styles() takes an object of named styles: styles({ card: { padding: 16 }, title: { ... } })");
@@ -1829,7 +1829,7 @@
 
   const HANDLER_OF = { press: "onPress", change: "onChange", submit: "onSubmit", focus: "onFocus", blur: "onBlur",
     close: "onClose", layout: "onLayout", move: "onMove", resize: "onResize", pointer: "onPointer", open: "onOpen",
-    reset: "onReset", range: "onRange" };
+    reset: "onReset", range: "onRange", help: "onHelp" };
 
   /** The host's events of the last frame: [[nodeId, eventName, payload], ...], each to the handler it holds */
   function onEvents(list) {
@@ -2699,8 +2699,8 @@
     h, Fragment, mount, memo, share: shareValue, styles, measure, settingSpec,
     useState, useReducer, useRef, useMemo, useEffect, useGame, useSetting, useEvent, useHost, useSyncExternalStore, useFrame,
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
-    Slider: E.Slider, Choice: E.Choice, Keybind: E.Keybind, TextInput: E.TextInput, Scroll: E.Scroll, Canvas,
-    ButtonPrompt: E.ButtonPrompt, Window: E.Window, Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
+    SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
+    Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
     hideGameHud, project,
   };
   for (const k of keysOf(ui))

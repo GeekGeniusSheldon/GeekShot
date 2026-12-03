@@ -190,6 +190,11 @@ mod tests {
         assert_eq!(with("presetExempt = true", "presetExempt = 1"), "settings");
         assert_eq!(with("min = 50\n", "min = 50\nnative = {}\n"), "settings", "no \"native\" object any more");
         assert_eq!(with(r#"hints = ["", "Yes."]"#, r#"hints = ["x"]"#), "settings");
+        // (a button picks from a choice of the mod, and nothing else does or is picked from)
+        let picks = |what: &str| format!("label = \"Reset\"\npicks = \"{what}\"");
+        assert!(parse(&ONE.replacen("label = \"Reset\"", &picks("no-clip_mode"), 1)).is_ok());
+        assert_eq!(with("label = \"Reset\"", &picks("field_of_view")), "settings", "a slider is no list");
+        assert_eq!(with("label = \"Mode\"", "label = \"Mode\"\npicks = \"no-clip_mode\""), "settings");
         // (the player's format is the system mods' reader's: a setting it refuses is refused here)
         assert_eq!(with("min = 50", "min = 500"), "settings");
     }

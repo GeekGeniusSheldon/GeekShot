@@ -930,9 +930,26 @@ fn kind_of(
     })
 }
 
+/// A choice's `"headings"`: `{ label, first }` each, `first` an option's index, each past the one before.
+fn headings_of(v: &J, options: usize) -> Result<Vec<(String, i64)>, String> {
+    let why =
+        || "\"headings\" is a list of { label, first }, each first an option's index past the one before".to_owned();
+    let mut out: Vec<(String, i64)> = Vec::new();
+    for h in v.as_array().filter(|l| !l.is_empty() && l.len() <= options).ok_or_else(why)? {
+        let label = h.get("label").and_then(J::as_str).filter(|t| text_ok(t, LABEL_MAX)).ok_or_else(why)?;
+        let first = h
+            .get("first")
+            .and_then(J::as_i64)
+            .filter(|i| usize::try_from(*i).is_ok_and(|i| i < options) && out.last().is_none_or(|(_, b)| i > b))
+            .ok_or_else(why)?;
+        out.push((label.to_owned(), first));
+    }
+    Ok(out)
+}
+
 /// The fields of [`NativeUse`] (Longshot's own system mods only: a player's mod refused any of them).
 fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, String> {
-    const FIELDS: [&str; 28] = [
+    const FIELDS: [&str; 30] = [
         "switchScale",
         "hidden",
         "switch",
@@ -955,6 +972,8 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
         "shownIn",
         "verb",
         "confirm",
+        "picks",
+        "headings",
         "stopsAtEnds",
         "wraps",
         "commitOnRelease",
@@ -1050,6 +1069,14 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
         && !(n.verb.is_none() && matches!(spec.kind, SettingType::Toggle))
     {
         return Err("\"verb\" is for a button (or a choice with a press), \"confirm\" for those or a toggle (asked before it turns on)".into());
+    }
+    if f.has("picks") && !matches!(spec.kind, SettingType::Button) {
+        return Err("\"picks\" is for a button".into());
+    }
+    n.picks = f.short("picks", 80)?;
+    if let Some(v) = f.get("headings") {
+        let SettingType::Choice { options } = &spec.kind else { return Err("\"headings\" is for a choice".into()) };
+        n.headings = headings_of(v, options.len())?;
     }
     n.stops_at_ends = f.flag("stopsAtEnds")?;
     n.wraps = f.flag("wraps")?;

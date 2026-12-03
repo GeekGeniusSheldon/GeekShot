@@ -1,0 +1,54 @@
+# Modern dark: the default Menu theme, the Longshot Launcher's palette (a warm dark brown, cream ink, mustard focus and
+# selection, light gold accents, sage for what is on). A theme is data only; what it leaves out comes from this one.
+# To make your own, copy this file into your mod (docs/modding/themes.md).
+name = "Modern dark"
+
+# "#rrggbb" or "#rrggbbaa" (sRGB, the last two the opacity), or "transparent". The names are the styles' "$" tokens.
+[colors]
+ink = "#f2e3c6"             # text
+inkBright = "#fff6e5"       # text that stands out
+muted = "#c4b092"           # text that stays back
+accent = "#e3b451"
+accentInk = "#1a1209"       # text over the accent
+danger = "#d67656"
+warn = "#d8a840"
+good = "#a9c47e"
+surface = "#211710fa"       # a box over the game
+surfaceRaised = "#33261bf5" # a box over a surface
+surfaceSunken = "#16100bfa" # a well inside a surface
+border = "#4b3b2e"
+focus = "#d8a840"           # the focus ring
+shade = "#080503b9"         # the game behind a window, dimmed
+selected = "#d8a840"        # a selected value's fill
+hover = "#d8a8401e"         # a row under the pointer or with the focus
+backdrop = "#0d0a08"        # the start-up screen's ground
+backdropGlow = "#2d1d12"    # the soft light on it
+wordmark = "#f2e3c6"
+card = "#0d0a08e6"          # the Insert menu's card over the live game
+cardCompact = "#0d0a08b3"   # the same, compact
+sand = "#d8bc8c"            # soft ink: tab titles, chevrons, key caps
+tab = "#211710"             # the selected tab
+tabHover = "#16100b"        # a tab under the pointer
+shadow = "#00000060"
+sandInk = "#000000"         # text on sand
+
+# Corners, virtual px (of a 1920 x 1080 screen), 0 to 999.
+[corners]
+small = 7   # a checkbox's
+radius = 10 # a box's
+tab = 11
+card = 19   # a card over the live game
+pill = 999  # bar ends, badges
+
+# Sizes, virtual px.
+[sizes]
+row = 52    # a control's row, 32 to 96
+tab = 57    # a header tab's height, 36 to 96
+icon = 24   # chevrons, checks, 12 to 48
+space = [0, 4, 8, 12, 16, 24, 32, 48, 64] # the spacing scale, $space.0 to $space.8, each 0 to 96
+
+[sizes.text] # 12 to 48
+small = 21
+body = 27
+large = 32
+title = 36

@@ -125,6 +125,15 @@ int main(int argc, char** argv) {
         open = true;                                           // (closed over it, then opened by the player: not closed for it)
         CHECK(step(0) == 0 && open);
     }
+    {   // (a held key repeats: after 0.35 s, 12 a second, 30 a second once held 1.5 s)
+        HeldRepeats r;
+        const int64_t ms = 1000000;
+        CHECK(!r.tick(true, true, 1000 * ms) && !r.tick(false, true, 1349 * ms) && r.tick(false, true, 1350 * ms));
+        CHECK(!r.tick(false, true, 1432 * ms) && r.tick(false, true, 1433 * ms));
+        CHECK(r.tick(false, true, 2600 * ms) && !r.tick(false, true, 2632 * ms) && r.tick(false, true, 2633 * ms));
+        CHECK(!r.tick(false, false, 2700 * ms) && !r.tick(false, true, 4000 * ms));   // (let go; held with no press taken)
+        CHECK(!r.tick(true, false, 5000 * ms) && !r.tick(false, true, 6000 * ms));    // (tapped between two presents)
+    }
     std::printf("PASS: confirm and back follow A and B\n");
 }
 '''
@@ -184,6 +193,9 @@ def main():
     need(tick, r"prompt_opens\.tick\(serial, was_open\)", "the permission prompt does not open the menu through PromptOpens")
     if re.search(r"asking && !open_now", tick):
         raise SystemExit("FAIL: vk_menu.cpp: the permission prompt opens the menu again at every present while it waits")
+    ui = (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8")
+    if not re.search(r"take_keys\(in, keys, hosting\);\s*repeat_keys\(in, keys, front, now\);", ui):
+        raise SystemExit("FAIL: vk_ui.cpp: the hosted page's held keys do not repeat")
     print("PASS: A and B, Enter and Esc open, leave and close the menu")
 
 

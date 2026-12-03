@@ -257,6 +257,25 @@
       }
     },
     {
+      "else": {
+        "properties": {
+          "settings": {
+            "maxItems": 64
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "id": {
+            "pattern": "^system/"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
       "not": {
         "allOf": [
           {
@@ -1836,6 +1855,7 @@
               "reshadeFiles",
               "reshadePresets",
               "menuLanguages",
+              "menuThemes",
               "gameLanguages",
               "nfcTags"
             ]
@@ -1853,7 +1873,8 @@
               "view",
               "language",
               "outputText",
-              "preset"
+              "preset",
+              "theme"
             ]
           },
           "commitOnRelease": {
@@ -1888,6 +1909,29 @@
             "maximum": 1000,
             "minimum": -1000,
             "type": "integer"
+          },
+          "headings": {
+            "description": "(Longshot's own system mods only; choice) the headings of its options on a picking button's page: each a title and the index of the first option under it, in order",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "first": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "first"
+              ],
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
           },
           "help": {
             "description": "What the help box says when its row is selected, up to 1024 bytes",
@@ -2166,6 +2210,13 @@
             ],
             "description": "(keybind) beside a default that is a key's name: a controller chord for its action while the value has no button (\"L+R\"); (binding) true: the control takes gamepad inputs"
           },
+          "picks": {
+            "description": "(Longshot's own area mods only; button) a choice setting of the mod: the button's row opens a page of one button an option, a press setting the choice then pressing",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
           "place": {
             "additionalProperties": false,
             "description": "Its row in the Insert menu, beside the game's own (else it is on the mod's page alone): tab required; section a heading's id, the tab's top when not given; one of after and before, a row's key; order a whole number, lower first among the rows at the same anchor, 0 when not given",
@@ -2414,7 +2465,6 @@
         ],
         "type": "object"
       },
-      "maxItems": 64,
       "type": "array"
     },
     "sites": {
@@ -2460,6 +2510,16 @@
         }
       },
       "type": "object"
+    },
+    "themes": {
+      "description": "Menu themes the mod adds, at most 8: each a file of the mod's folder, \"<id>.theme.toml\" (docs/modding/themes.md)",
+      "items": {
+        "pattern": "^([A-Za-z0-9_][A-Za-z0-9._ -]*/)*[a-z0-9][a-z0-9._-]{0,47}\\.theme\\.toml$",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "type": "array",
+      "uniqueItems": true
     },
     "version": {
       "description": "This release's version, major.minor.patch: three whole numbers from 0 to 65535 with no leading zeros, no pre-release tag",

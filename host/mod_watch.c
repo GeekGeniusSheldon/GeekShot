@@ -36,8 +36,13 @@ static uint64_t entry_hash(const char *sub, uint64_t size, uint64_t mtime) {
     mix(&e, &mtime, sizeof mtime);
     return e;
 }
+/* a Menu theme's file (<id>.theme.toml): the loader's own look takes its changes in, so no script reloads for one */
+static int theme_file(const char *n) {
+    const size_t len = strlen(n), end = sizeof ".theme.toml" - 1;
+    return len > end && !strcmp(n + len - end, ".theme.toml");
+}
 static int skipped(const char *n, int depth, const char *entry_top) {
-    return n[0] == '.' || !strcmp(n, "node_modules") ||
+    return n[0] == '.' || !strcmp(n, "node_modules") || theme_file(n) ||
            (!depth && entry_top && strcmp(n, entry_top) && (!strcmp(n, "src") || !strcmp(n, "test")));
 }
 

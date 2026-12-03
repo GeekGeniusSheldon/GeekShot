@@ -555,11 +555,14 @@ as a root group of its own until it ends; a mod stopped takes them all down at o
 
 A length is virtual px (a number, of the 1920 x 1080 screen), `"n%"`, `"auto"` where it makes sense, or a size token. A
 colour is `"#rrggbb"`, `"#rrggbbaa"` or a colour token. **Theme tokens are sent as tokens** and resolved by the UI
-thread against the theme the player chose (the Menu theme: Modern dark or Classic, `vk_ui_theme.h`'s palettes): the
+thread against the theme the player chose (the Menu theme: Modern dark, Classic, Modern blue or a mod's; each a data
+file, `theme`, docs/modding/themes.md; a `Box`'s `builtinTheme` draws it and what is under it in the compiled-in Modern
+dark): the
 colours `$ink`, `$inkBright`, `$muted`, `$accent`, `$accentInk`, `$danger`, `$warn`, `$good`, `$surface`, `$surfaceRaised`,
 `$surfaceSunken`, `$border`, `$focus`, `$shade`, `$selected`, `$hover`, `$backdrop`, `$backdropGlow`, `$wordmark`; the
 sizes `$text.small`, `$text.body`, `$text.large`, `$text.title`, `$space.0` to `$space.8`, `$radius`, `$radius.pill`,
-`$row`. A theme change resolves every style again; no mod hears of it.
+`$row`. A theme change resolves every style again (the built-in theme's resolutions are kept apart and stay); no mod
+hears of it.
 
 **Events** (`[nodeId, name, payload]` at the mod's next frame, as today): `press`, `change`, `submit`, `focus`,
 `blur`, `reset`, `close`, `move`, `resize`, `pointer`, `layout` (`{width, height}`: the node's laid-out size, when it

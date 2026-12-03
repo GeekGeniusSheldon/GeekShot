@@ -612,7 +612,7 @@ hintWhen = [
 ]
 type = "toggle"
 shownIf = "dlss"
-shownIn = [1, 2]
+shownIn = [2]
 label = "DLAA before the bloom"
 help = "Where NVIDIA DLAA smooths the picture: after the game's bloom and tone map, or before them. Changes at once."
 store = "options"

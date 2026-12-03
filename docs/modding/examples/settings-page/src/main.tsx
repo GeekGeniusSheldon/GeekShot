@@ -5,9 +5,9 @@
 // scrolling the focus into view and the wheel's glide are the engine's; the frame around a hosted page (its column,
 // help box and controller bar) is the host's. Nothing here is private to the menu.
 
-import { Box, Choice, Slider, Tabs, mount, styles, useState } from "longshot/ui";
+import { Box, mount, styles, useState } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
-import { Checkbox, Field, Link, Page, PageBody, Pages, Section, SubPage } from "longshot/ui/kit";
+import { Checkbox, Choice, Field, Link, Page, PageBody, Pages, Section, Slider, SubPage, Tabs } from "longshot/ui/kit";
 
 const s = styles({ fill: { flexGrow: 1, flexDirection: "column", size: { width: "100%" }, minSize: { height: 0 } } });
 

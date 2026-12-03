@@ -2560,6 +2560,38 @@ fn a_players_mod_stopped_by_its_faults_stays_stopped() {
     assert_eq!(s.started, ["a/hud"]);
 }
 
+// ---- Menu themes
+
+#[test]
+fn the_loading_mods_themes_are_published_and_a_saved_file_is_taken_in() {
+    let _g = crate::themes::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    host_sys::fake::reset();
+    let disk = Arc::new(MemDisk::new());
+    disk.put(
+        "/p/mods/a/night/mod.toml",
+        "id = \"a/night\"\nname = \"Night\"\nversion = \"1.0.0\"\nthemes = [\"themes/midnight.theme.toml\"]\n",
+    );
+    disk.put("/p/mods/a/night/themes/midnight.theme.toml", "name = \"Midnight\"\n[sizes]\nrow = 40\n");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/night\",\"on\":true}]}");
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    l.publish_themes();
+    let row = |n| crate::themes::get(n).size(game_ui::style::SizeToken::Row);
+    assert_eq!(crate::themes::added_names(), ["Midnight"]);
+    assert_eq!(crate::themes::value_of("a/night:midnight"), 3);
+    assert_eq!(row(3), 40.0);
+    assert!(!l.themes_frame(1_000_000_000), "nothing changed");
+    // (a save that is no theme: the values before stay)
+    disk.put("/p/mods/a/night/themes/midnight.theme.toml", "name = \"Midnight\"\n[sizes]\nrow = 1\n");
+    assert!(!l.themes_frame(2_000_000_000));
+    assert_eq!(row(3), 40.0);
+    disk.put("/p/mods/a/night/themes/midnight.theme.toml", "name = \"Midnight 2\"\n[sizes]\nrow = 64\n\n");
+    assert!(!l.themes_frame(2_100_000_000), "not looked at again so soon");
+    assert!(l.themes_frame(3_000_000_000));
+    assert_eq!((row(3), crate::themes::added_names()), (64.0, vec!["Midnight 2".to_owned()]));
+    crate::themes::publish(crate::themes::Themes::default());
+}
+
 // ---- mods added and removed while the game runs (arrive.rs)
 
 /// The builder's `profile_changed`, and the frames it takes effect in.

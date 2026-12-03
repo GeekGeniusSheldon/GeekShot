@@ -264,6 +264,7 @@ impl Session {
         let rings = LogRings::new(true);
         services.set_log_rings(rings.clone());
         let ui = super::ui::new();
+        super::ui::themes(root, &manifest.themes);
         let drawn = Arc::new(super::gfx::FakeWorld::default());
         let post = Arc::new(super::gfx::FakePost::default());
         let programs = Arc::new(super::gfx::FakePrograms::default());

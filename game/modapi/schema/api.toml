@@ -70,8 +70,8 @@ name = "longshot/ui/kit"
 js = "modapi/ui/kit.tsx"
 types = "modapi/ui/longshot-ui.d.ts"
 guide = "ui.md"
-doc = """The kit: Button, Toggle, Row, Column, Card, Section, Badge, Progress, SettingRow and the rest, TypeScript \
-Longshot ships over `longshot/ui`'s primitives and styles, compiled by the game at its first import."""
+doc = """The kit, where a mod takes its controls from: Button, Checkbox, Choice, Slider, Keybind, TextInput, Tabs, \
+Row, Column, Card, Section, Badge, Progress, SettingRow and the rest, TypeScript Longshot ships over `longshot/ui`'s primitives and styles, compiled by the game at its first import."""
 
 [[module]]
 name = "longshot/storage"

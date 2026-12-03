@@ -99,12 +99,12 @@ declare module "longshot/ui" {
 
   /** A theme token: the player's Menu theme decides its value ("$accent", "$space.2", "$text.body"). */
   export type Token = `$${string}`;
-  /** "#rrggbb", "#rrggbbaa" or a colour token: $ink, $inkBright, $muted, $accent, $accentInk, $danger, $warn, $good, $surface,
+  /** "#rrggbb", "#rrggbbaa", "transparent" or a colour token: $ink, $inkBright, $muted, $accent, $accentInk, $danger, $warn, $good, $surface,
    *  $surfaceRaised, $surfaceSunken, $border, $focus, $shade, $selected, $hover, $backdrop, $backdropGlow,
-   *  $wordmark, $card, $cardCompact, $sand, $tab, $tabHover. */
-  export type Color = `#${string}` | Token;
+   *  $wordmark, $card, $cardCompact, $sand, $sandInk, $tab, $tabHover, $shadow. */
+  export type Color = `#${string}` | "transparent" | Token;
   /** Virtual px of the 1920 x 1080 screen, "n%", "auto", or a size token: $text.small ... $text.title, $space.0 ...
-   *  $space.8, $radius, $radius.small, $radius.pill, $radius.card, $radius.tab, $row, $tab. */
+   *  $space.8, $radius, $radius.small, $radius.pill, $radius.card, $radius.tab, $row, $tab, $icon (a control's icon). */
   export type Length = number | `${number}%` | "auto" | Token;
   export interface Shadow {
     x?: number;
@@ -229,14 +229,16 @@ declare module "longshot/ui" {
     translate?: { x?: number; y?: number } | readonly [{ x?: number; y?: number }, { x?: number; y?: number }];
     scale?: number | readonly [number, number];
   }
-  /** A style's definition: its properties, and those that apply while the node (or its nearest Pressable) is in a state,
-   *  in this order over the base: hover, focus, press, selected, disabled. */
+  /** A style's definition: its properties, and those that apply while the node (or its nearest Pressable or Choice) is in
+   *  a state, in this order over the base: hover, focus, press, selected, disabled; then keys, while the player uses the
+   *  keys or the controller rather than the pointer (the whole UI's mode: a Choice's arrows). */
   export interface StyleDef extends StyleProps {
     hover?: StyleProps;
     focus?: StyleProps;
     press?: StyleProps;
     selected?: StyleProps;
     disabled?: StyleProps;
+    keys?: StyleProps;
   }
   /** An interned style's id (from styles()). */
   export type StyleId = number & { readonly __style: unique symbol };
@@ -283,7 +285,8 @@ declare module "longshot/ui" {
     disabled?: boolean;
     /** Its name (256 bytes): the help box's title while it has the focus (the Insert menu's), and a screen reader's. */
     label?: string;
-    /** Shown while it has the focus (the window's help line). */
+    /** Its help: shown under its label on the Insert menu's help card while it has the focus, or is under the pointer,
+     *  in a hosted page (a floating Window shows none). */
     help?: string;
     /** Its name for the focus: the same control across renders keeps the focus. */
     focusKey?: string;
@@ -302,11 +305,18 @@ declare module "longshot/ui" {
    *  are drawn, and take no focus and no pointer (a Section's shut rows). page: its name (128 bytes) as a page: the Scroll
    *  it is in keeps where it was scrolled on it, and it the control focused last in it (by its focusKey), while the game
    *  runs; another page in the same Scroll starts at its own place. */
+  /** part: what it is of the SliderBase it is in, "track" or "fill". */
+  /** builtinTheme: it and everything in it is drawn in the built-in theme (Modern dark as Longshot ships it), whatever
+   *  Menu theme the player chose: for a warning or a question no mod's theme may hide. Give it a background of its own
+   *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
-    focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
+    focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string; part?: "track" | "fill"; builtinTheme?: boolean;
+    /** The label and help of the control the player is at in this root (the focused one, or with the pointer the one
+     *  under it), as they change; both "" for none. The kit's HelpLine shows them. */
+    onHelp?: (help: { label: string; help: string }) => void;
   }): UiNode;
   /** Text: its children, strings and numbers. maxLines cuts it with an ellipsis. */
-  export function Text(props: NodeProps & { maxLines?: number; children?: string | number | boolean | null | undefined |
+  export function Text(props: NodeProps & { maxLines?: number; part?: "value"; children?: string | number | boolean | null | undefined |
     readonly (string | number | boolean | null | undefined)[] }): UiNode;
   /** A PNG of the mod's folder, its pixels times tint ("#ffffff": as it is). */
   export function Image(props: NodeProps & { src: string; fit?: "contain" | "cover" | "fill" | "none"; tint?: Color }): UiNode;
@@ -339,21 +349,26 @@ declare module "longshot/ui" {
   }
   /** A virtualised list: thousands of rows cost the rows that show. Up and Down walk it row by row. */
   export function List<T>(props: ListProps<T>): UiNode;
-  /** A number along a track; its value shown at its end as its own text of the step (options: "Native", "Auto", one
-   *  a step from min) or the number and its unit. displayScale shows the number times it, with as many decimals as it
-   *  has (0.1: 40 shows as 4.0); value, min, max, step and onChange stay unscaled. */
-  export function Slider(props: InputProps & { value: number; min: number; max: number; step?: number;
-    unit?: string; displayScale?: number; options?: readonly string[]; commitOnRelease?: boolean;
+  /** The behaviour of the kit's Slider, with no look of its own: Left and Right step it, the pointer drags along its
+   *  track. Its children are its look: a Box with part "track" is what a drag maps onto the range, one with part
+   *  "fill" inside it is made the value's share of it wide (as dragged), a Text with part "value" shows the value as
+   *  the Slider words it (its options' text of the step, or the number times displayScale and its unit). */
+  export function SliderBase(props: InputProps & ChildrenProps & { value: number; min: number; max: number;
+    step?: number; unit?: string; displayScale?: number; options?: readonly string[]; commitOnRelease?: boolean;
     onChange?: (value: number) => void }): UiNode;
-  /** banner: a menu in the host's banner (the Insert menu's power menu): drawn as its icon (`name`) at the banner's
+  /** The behaviour of the kit's Choice, with no look of its own: its children are its look (they take its states, as a
+   *  Pressable's do). Left and Right step through the options (round at the ends), A opens them as a list over
+   *  everything, the pointer opens that list; the value shown is its children's to draw. banner: a menu in the host's banner (the Insert menu's power menu): drawn as its icon (`name`) at the banner's
    *  action place, reached from the page's top Tabs as their last stop (E past the last tab, Right on the last), its
    *  options a dropdown under it; value -1 chooses none, and onChange(index) is the option picked. */
-  export function Choice(props: InputProps & { options: readonly string[]; value: number;
+  export function ChoiceBase(props: InputProps & { options: readonly string[]; value: number;
     onChange?: (index: number) => void; banner?: boolean; name?: IconName }): UiNode;
-  /** A key (or with pad, a controller's button) the player binds: its name. */
-  export function Keybind(props: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode;
-  /** A text field: typed in Rust (IME included); onChange as it is typed, onSubmit on Enter. */
-  export function TextInput(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
+  /** The behaviour of the kit's Keybind, with no look of its own: A or a click waits for the next key (or with pad, a
+   *  controller's button), Delete clears it (""). Its children are its look; they are `selected` while it waits. */
+  export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean;
+    onChange?: (key: string) => void }): UiNode;
+  /** The behaviour of the kit's TextInput: its text, caret and selection drawn by the engine, its box its style's. A text field: typed in Rust (IME included); onChange as it is typed, onSubmit on Enter. */
+  export function TextInputBase(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
     multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
   /** What scrolls. follow "end": kept at its end while it is there (a log); selected: a child kept in view, by its
    *  index, scrolled to each time it changes. page: as a Box's. */
@@ -414,8 +429,9 @@ declare module "longshot/ui" {
   export function Slot(props: NodeProps & { name: string; epoch?: number }): UiNode;
   /** Another mod's settings page (its "settings" root), drawn here with its own events (ui.settings): the Mods tab's. */
   export function ModPage(props: { of: string; style?: StyleRef }): UiNode;
-  /** Tabs: their titles, their panels as children (the selected one shown); without selected it keeps its own. */
-  export function Tabs(props: NodeProps & ChildrenProps & CursorProps & { titles: readonly string[]; selected?: number;
+  /** The kit's Tabs (import it from longshot/ui/kit); its look is still the engine's. Their titles, their panels as
+   *  children (the selected one shown); without selected it keeps its own. */
+  export function TabsBase(props: NodeProps & ChildrenProps & CursorProps & { titles: readonly string[]; selected?: number;
     onChange?: (index: number) => void }): UiNode;
 
   // ---- making elements, mounting them ----
@@ -517,7 +533,8 @@ declare module "longshot/ui/jsx-runtime" {
 
 declare module "longshot/ui/kit" {
   import type { SettingId } from "longshot";
-  import type { Hint, StyleRef, UiNode } from "longshot/ui";
+  import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
+  import type { TabsBase } from "longshot/ui";
 
   export interface FlexProps {
     gap?: number | string;
@@ -533,18 +550,21 @@ declare module "longshot/ui/kit" {
   }
   export function Row(props: FlexProps): UiNode;
   export function Column(props: FlexProps): UiNode;
+  /** Children down on an opaque ground, drawn in the built-in theme whatever Menu theme the player chose: for a warning
+   *  or a question that a mod's theme must not hide. */
+  export function BuiltinTheme(props: FlexProps): UiNode;
   /** The first child in the flow, the others over it. */
   export function Stack(props: FlexProps): UiNode;
   export function Grid(props: FlexProps & { columns?: number | readonly (number | string)[] }): UiNode;
   export function Spacer(props: { size?: number }): UiNode;
   export function Divider(props: { vertical?: boolean; style?: StyleRef }): UiNode;
-  /** A heading's rows: its title small in the accent, where the rows' labels start (`rule`: a line under it). */
-  /** collapsible (default true): its title a row that shuts and opens it (Enter, A or a click, which leaves the focus
+  /** A heading's rows: its title small in the accent, where the rows' labels start (`rule`: a line under it).
+   *  collapsible (default true): its title a row that shuts and opens it (Enter, A or a click, which leaves the focus
    *  where it was), a chevron at its end; its rows eased shut, and not there while it is (they cost nothing); shut stays
    *  shut for the session, by `id` or title. shut: shut at first, until the player opens it (this session). value: a
    *  muted text on its title row, seen while it is shut (what it holds, what needs the player). */
   export function Section(props: FlexProps & { title: string; rule?: boolean; collapsible?: boolean; id?: string;
-    shut?: boolean; value?: string; valueStyle?: StyleRef }): UiNode;
+    shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean }): UiNode;
   /** A page: the room its surface gives it, whole, its children down (a Tabs filling it, or a PageBody). */
   export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; children?: UiNode }): UiNode;
   /** A page's rows, down, scrolling in the room left (the focus kept in view with a row to spare, momentum for the
@@ -573,8 +593,9 @@ declare module "longshot/ui/kit" {
   /** A raised panel with a soft shadow; over: the Insert menu's card, over the live game, 90% opaque (compact: 70%). */
   export function Card(props: FlexProps & { over?: boolean; compact?: boolean }): UiNode;
   export function Badge(props: { tone?: "plain" | "accent" | "danger"; style?: StyleRef; children?: UiNode }): UiNode;
-  /** A bar filled value / max of the way, in the accent (or tone "danger"). */
-  export function Progress(props: { value: number; max?: number; tone?: "accent" | "danger"; style?: StyleRef }): UiNode;
+  /** A bar filled value / max of the way, in the accent (or its tone, or fillStyle's colour); style is the track's. */
+  export function Progress(props: { value: number; max?: number; tone?: "accent" | "danger" | "warn" | "good";
+    fillStyle?: StyleRef; style?: StyleRef }): UiNode;
   /** label: its name for the help box (the Insert menu's title over its help). */
   export function Button(props: {
     onPress?: () => void; disabled?: boolean; label?: string; help?: string; focusKey?: string; autoFocus?: boolean;
@@ -590,13 +611,63 @@ declare module "longshot/ui/kit" {
     label?: string; value: boolean; onChange?: (value: boolean) => void; disabled?: boolean; help?: string;
     focusKey?: string; autoFocus?: boolean; onReset?: () => void; style?: StyleRef; labelled?: boolean;
   }): UiNode;
-  /** The same as Checkbox (its old name). */
-  export function Toggle(props: {
-    label?: string; value: boolean; onChange?: (value: boolean) => void; disabled?: boolean; help?: string;
-    focusKey?: string; autoFocus?: boolean; onReset?: () => void; style?: StyleRef;
-  }): UiNode;
-  /** A label and a control in the menu's row; with no label, the control spans the row (labels' start to controls' end). */
-  /** compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row. */
+  /** One of `options` by its index `value` (-1: none): with the keys and the pad Left and Right step through them and A
+   *  opens the list; with the pointer, a dropdown. */
+  export function Choice(props: InputProps & { options: readonly string[]; value: number;
+    onChange?: (index: number) => void }): UiNode;
+  /** A number along a track: its value shown at its end as its own text of the step (options) or the number and its
+   *  unit; displayScale shows the number times it. commitOnRelease: onChange once, as a drag ends. */
+  export function Slider(props: InputProps & { value: number; min: number; max: number; step?: number; unit?: string;
+    displayScale?: number; options?: readonly string[]; commitOnRelease?: boolean; onChange?: (value: number) => void }):
+    UiNode;
+  /** A key (or with pad, a controller's button) the player binds: its name; "Press a key" while it waits. */
+  export function Keybind(props: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode;
+  /** A text field (typed in the engine, input methods included): onChange as it is typed, onSubmit on Enter. */
+  export function TextInput(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
+    multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
+  /** Tabs: their titles, their panels as children (the selected one shown); without selected it keeps its own. */
+  export const Tabs: typeof TabsBase;
+  /** Keys on the screen: `layouts`, each rows of characters (a key goes to the next when there are more);
+   *  onKey(character), a space too, and onDelete. focusKey: each key's is `<focusKey>:<character>`. */
+  export function ScreenKeyboard(props: { layouts: readonly (readonly string[])[]; onKey: (character: string) => void;
+    onDelete: () => void; spaceLabel: string; deleteLabel: string; focusKey?: string; style?: StyleRef }): UiNode;
+  /** A search's text field (Enter calls onSubmit) with a button that shows a ScreenKeyboard under it. A page's focus
+   *  does not start on it, and Down from a tab bar passes it: Up from the first row reaches it. focusKey (default "@search") starts "@search". */
+  export function SearchField(props: { value: string; onChange: (value: string) => void;
+    onSubmit?: (value: string) => void; label: string; placeholder?: string; help?: string; keyboardLabel: string;
+    spaceLabel: string; deleteLabel: string; layouts?: readonly (readonly string[])[]; focusKey?: string;
+    style?: StyleRef }): UiNode;
+  /** The items `query` finds, the best first: by the label, then with `keywords`, then with `help`; case and accents
+   *  aside, every word of the query. An empty query finds nothing. */
+  export function searchItems<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
+    query: string, items: readonly T[]): T[];
+  /** One value of a few, each a button of its own across the page, under headings (each before the option whose value is
+   *  its `first`): the one whose value is `value` checked and focused as the list opens; A or a click calls onPick.
+   *  focusKey: each button's is `<focusKey>:<value>`. */
+  export function PickList(props: { options: readonly { readonly value: number; readonly label: string }[];
+    headings?: readonly { readonly label: string; readonly first: number }[]; value?: number;
+    onPick?: (value: number) => void; focusKey?: string; help?: string; disabled?: boolean }): UiNode;
+  /** One row of a Checklist, by its key (its focus key too): a thing had or not, a count along a Slider (set as a drag
+   *  ends), or one of its levels by index. */
+  export type ChecklistItem =
+    & { readonly key: string; readonly label: string; readonly help?: string; readonly disabled?: boolean;
+      readonly autoFocus?: boolean }
+    & (
+      | { readonly kind: "check"; readonly value: boolean }
+      | { readonly kind: "count"; readonly value: number; readonly min?: number; readonly max: number;
+        readonly step?: number }
+      | { readonly kind: "level"; readonly value: number; readonly levels: readonly string[] }
+    );
+  /** What a player has, a row each, under headings. onChange(key, value): a check's 1 or 0, a count, a level's index. */
+  export function Checklist(props: {
+    sections: readonly { readonly title?: string; readonly id?: string; readonly items: readonly ChecklistItem[] }[];
+    onChange?: (key: string, value: number) => void }): UiNode;
+  /** The help of the control the player is at in its window (the focused one, or the one under the pointer): its
+   *  label and its help, muted, as the Insert menu's help card shows them for a hosted page; `placeholder` while none
+   *  has help. */
+  export function HelpLine(props: { placeholder?: string; style?: StyleRef }): UiNode;
+  /** A label and a control in the menu's row; with no label, the control spans the row (labels' start to controls' end).
+   *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row. */
   export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;

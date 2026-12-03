@@ -36,7 +36,7 @@ have the game measure itself first.
 The first time the game meets a pipeline it builds it on the spot, which stutters. Releases prepare a list of known
 pipelines, and every player's play adds to it. To send yours:
 
-1. In the game, open the menu, go to the **Debug** tab and choose **Save my pipeline list** (under Developer).
+1. In the game, open the menu, go to the **Debug** tab, open **Developer** and choose **Save my pipeline list**.
 2. It saves `longshot-pipelines-<date>.zip` in your Downloads folder, copies a filled-in report to the clipboard and
    opens the [Submit your pipelines](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/14) issue.
 3. Attach the zip to a comment there, paste the report and say where you played.

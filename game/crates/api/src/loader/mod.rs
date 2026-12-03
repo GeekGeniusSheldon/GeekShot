@@ -43,6 +43,7 @@ mod state;
 pub mod switch;
 mod switching;
 pub mod tab;
+mod themes;
 pub mod trust;
 
 use std::path::{Path, PathBuf};
@@ -474,6 +475,8 @@ pub struct Loader {
     system_dev: bool,
     /// Hot reload's watch of the mods folder and `profile.json`.
     watch: Arc<Watch>,
+    /// The mods' theme files as last looked at.
+    themes_seen: themes::Seen,
     /// Shift+F8 was down at the last frame.
     reload_key_was: bool,
     /// [`Loader::scan`] ran.
@@ -676,6 +679,7 @@ impl Loader {
             pending_systems: Vec::new(),
             system_dev: false,
             watch,
+            themes_seen: themes::Seen::default(),
             reload_key_was: false,
             scanned: false,
             start_rows: Vec::new(),
@@ -1336,11 +1340,12 @@ impl Loader {
                     Some(root)
                 } else {
                     let p = self.cfg.packages.open(&self.found[c].path).ok()?;
-                    if !p
-                        .names()
-                        .iter()
-                        .any(|n| n.starts_with("romfs/") || n.starts_with("patches/") || n.starts_with(language::DIR))
-                    {
+                    if !p.names().iter().any(|n| {
+                        n.starts_with("romfs/")
+                            || n.starts_with("patches/")
+                            || n.starts_with(language::DIR)
+                            || n.ends_with(manifest::THEME_SUFFIX)
+                    }) {
                         return None;
                     }
                     match self.unpack(c) {
@@ -2633,6 +2638,11 @@ impl Loader {
             reload.frame(main, &crate::services::reload::GameGame);
         }
         self.reload_key();
+        // (a theme file saved, or a mod that gives themes switched: the list published again, the menu's choices and
+        // rows read again)
+        if self.watches() && self.themes_frame(host_sys::time::now_ns()) {
+            services.settings.get_mut().themes_changed();
+        }
         let due = self.watch.frame(main);
         if due.is_empty() {
             return;

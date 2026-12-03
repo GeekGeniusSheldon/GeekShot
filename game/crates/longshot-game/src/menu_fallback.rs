@@ -146,8 +146,8 @@ pub struct Built {
     pub actions: BTreeMap<u32, Action>,
 }
 
-/// The page's styles (the kit's looks, `modapi/ui/kit.tsx`: its Section, Button and Field), by their ids.
-const STYLES: [(u32, &str); 7] = [
+/// The page's styles (the kit's looks, `modapi/ui/kit.tsx`: its Section, Button, Field and Choice), by their ids.
+const STYLES: [(u32, &str); 14] = [
     (PAGE, r#"{"flexDirection":"column","gap":"$space.3"}"#),
     (TITLE, r#"{"color":"$accent","fontSize":"$text.large","fontWeight":"bold"}"#),
     (
@@ -156,11 +156,27 @@ const STYLES: [(u32, &str); 7] = [
     ),
     (
         BUTTON,
-        r##"{"flexDirection":"row","alignItems":"center","justifyContent":"center","gap":"$space.2","minSize":{"height":"$row"},"padding":{"left":"$space.5","right":"$space.5","top":"$space.2","bottom":"$space.2"},"borderRadius":"$radius","background":"$surfaceRaised","border":2,"borderColor":"#00000000","color":"$ink","hover":{"background":"$hover"},"focus":{"borderColor":"$focus","background":"$hover"},"press":{"background":"$accent","color":"$accentInk"},"alignSelf":"start"}"##,
+        r##"{"flexDirection":"row","alignItems":"center","justifyContent":"center","gap":"$space.2","minSize":{"height":"$row"},"padding":{"left":"$space.5","right":"$space.5","top":"$space.2","bottom":"$space.2"},"borderRadius":"$radius","background":"$surfaceRaised","border":2,"borderColor":"transparent","color":"$ink","hover":{"background":"$hover"},"focus":{"borderColor":"$focus","background":"$hover"},"press":{"background":"$accent","color":"$accentInk"},"alignSelf":"start"}"##,
     ),
     (MUTED, r#"{"color":"$muted"}"#),
     (FIELD, r#"{"flexDirection":"row","alignItems":"center","gap":"$space.4","minSize":{"height":"$row"}}"#),
     (FIELD_LABEL, r#"{"flexGrow":1,"flexShrink":0,"maxSize":{"width":"50%"},"color":"$ink"}"#),
+    (
+        CHOICE,
+        r#"{"flexDirection":"row","alignItems":"center","size":{"width":"100%"},"minSize":{"width":0,"height":"$row"},"background":"$surfaceSunken","border":2,"borderColor":"$border","borderRadius":"$radius","color":"$ink","hover":{"borderColor":"$focus"},"focus":{"borderColor":"$focus"}}"#,
+    ),
+    (
+        CHOICE_END,
+        r#"{"alignSelf":"stretch","alignItems":"center","justifyContent":"center","flexShrink":0,"size":{"width":"$row"},"margin":{"right":-2}}"#,
+    ),
+    (CHOICE_BACK, r#"{"display":"none","margin":{"left":-2,"right":0},"keys":{"display":"flex"}}"#),
+    (CHOICE_MARK, r#"{"color":"$sand","fontSize":"$icon"}"#),
+    (CHOICE_NEXT, r#"{"display":"none","keys":{"display":"flex"}}"#),
+    (CHOICE_OPEN, r#"{"keys":{"display":"none"}}"#),
+    (
+        CHOICE_VALUE,
+        r#"{"flexGrow":1,"flexShrink":1,"minSize":{"width":0},"textWrapMode":"noWrap","padding":{"left":14},"keys":{"padding":{"left":0},"textAlign":"center"}}"#,
+    ),
 ];
 const PAGE: u32 = 1;
 const TITLE: u32 = 2;
@@ -169,6 +185,13 @@ const BUTTON: u32 = 4;
 const MUTED: u32 = 5;
 const FIELD: u32 = 6;
 const FIELD_LABEL: u32 = 7;
+const CHOICE: u32 = 8;
+const CHOICE_END: u32 = 9;
+const CHOICE_BACK: u32 = 10;
+const CHOICE_MARK: u32 = 11;
+const CHOICE_NEXT: u32 = 12;
+const CHOICE_OPEN: u32 = 13;
+const CHOICE_VALUE: u32 = 14;
 
 /// A tree being built (UI's ops).
 #[derive(Default)]
@@ -199,6 +222,19 @@ impl Tree {
         let id = self.node(parent, "Box", &format!("\"style\":{PAGE}"));
         self.text(id, title, TITLE);
         self.node(id, "Box", &format!("\"style\":{DIVIDER}"));
+        id
+    }
+
+    /// The kit's Choice: the engine's behaviour (`props`, its options and value among them), the kit's look over it.
+    fn choice(&mut self, parent: u32, props: &str, value: &str) -> u32 {
+        let id = self.node(parent, "Choice", &format!("\"style\":[{CHOICE}],{props}"));
+        let back = self.node(id, "Box", &format!("\"style\":[{CHOICE_END},{CHOICE_BACK}]"));
+        self.node(back, "Icon", &format!("\"name\":\"chevron-left\",\"style\":{CHOICE_MARK}"));
+        let v = self.node(id, "Text", &format!("\"style\":{CHOICE_VALUE},\"maxLines\":1"));
+        self.ops.push(format!("[\"text\",{v},{}]", js(value)));
+        let end = self.node(id, "Box", &format!("\"style\":{CHOICE_END}"));
+        self.node(end, "Icon", &format!("\"name\":\"chevron-right\",\"style\":[{CHOICE_MARK},{CHOICE_NEXT}]"));
+        self.node(end, "Icon", &format!("\"name\":\"chevron-down\",\"style\":[{CHOICE_MARK},{CHOICE_OPEN}]"));
         id
     }
 
@@ -274,17 +310,18 @@ pub fn build_in(lang: &str, facts: &Facts, asking: bool, turned_off: bool) -> Bu
                 .collect::<Vec<_>>()
                 .join(",");
             let index = values.iter().position(|v| v == now).unwrap_or(0);
+            let shown = texts.get(index).map(|o| if facts.native == Some(index) { native_text(&tr, o) } else { tr(o) });
             let label = tr("Output resolution");
             let field = t.node(sec, "Box", &format!("\"style\":{FIELD}"));
             t.text(field, &label, FIELD_LABEL);
-            let id = t.node(
+            let id = t.choice(
                 field,
-                "Choice",
                 &format!(
                     "\"label\":{},\"focusKey\":{},\"options\":[{options}],\"value\":{index},\"onChange\":true",
                     js(&label),
                     js(RESOLUTION)
                 ),
+                shown.as_deref().unwrap_or(""),
             );
             t.actions.insert(id, Action::Resolution(values.clone()));
         }

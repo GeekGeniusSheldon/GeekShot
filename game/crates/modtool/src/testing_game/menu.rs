@@ -107,11 +107,14 @@ fn setting_of(d: &J) -> Result<J, String> {
             ));
         }
     }
-    for k in ["verb", "confirm"] {
+    for k in ["verb", "confirm", "picks"] {
         let t = said(d, k);
         if !t.is_empty() {
             x[k] = json!(t);
         }
+    }
+    if let Some(v) = d.get("headings") {
+        x["headings"] = v.clone();
     }
     // (a list this PC's capabilities continue its choices with, and how it is written: as the area mods' own)
     for k in ["choicesFrom", "codec"] {
@@ -229,6 +232,8 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
                 ("choicesFrom", "choicesFrom"),
                 ("verb", "verb"),
                 ("confirm", "confirm"),
+                ("picks", "picks"),
+                ("headings", "headings"),
             ] {
                 if let Some(v) = s.get(from) {
                     d[to] = v.clone();

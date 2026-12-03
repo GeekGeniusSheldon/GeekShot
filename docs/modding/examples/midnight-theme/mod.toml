@@ -1,0 +1,6 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/midnight-theme"
+name = "Midnight theme"
+version = "0.1.0"
+license = "CC0-1.0"
+themes = ["themes/midnight.theme.toml"]

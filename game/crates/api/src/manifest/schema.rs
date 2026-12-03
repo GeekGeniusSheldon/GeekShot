@@ -320,7 +320,7 @@ fn setting() -> J {
         ),
         (
             "codec",
-            json!({"enum": ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset"],
+            json!({"enum": ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset", "theme"],
                    "description": "(Longshot's own area mods only) how its line in longshot_options.ini is written, \
                                    when not as its whole number"}),
         ),
@@ -337,6 +337,21 @@ fn setting() -> J {
                                    when not every one but 0"}),
         ),
         ("verb", bounded(LABEL_MAX, "(Longshot's own area mods only; button) what its press does, for a prompt")),
+        (
+            "picks",
+            bounded(
+                80,
+                "(Longshot's own area mods only; button) a choice setting of the mod: the button's row opens a page of one button an option, a press setting the choice then pressing",
+            ),
+        ),
+        (
+            "headings",
+            json!({"type": "array", "minItems": 1, "maxItems": OPTIONS_MAX, "items": {"type": "object",
+                   "required": ["label", "first"], "additionalProperties": false, "properties": {
+                       "label": {"type": "string"}, "first": {"type": "integer", "minimum": 0}}},
+                   "description": "(Longshot's own system mods only; choice) the headings of its options on a picking \
+                                   button's page: each a title and the index of the first option under it, in order"}),
+        ),
         (
             "confirm",
             bounded(
@@ -537,6 +552,10 @@ fn rules() -> J {
         // (no multiplayer is local)
         {"if": {"properties": {"multiplayer": {"const": "local"}}},
          "then": {"properties": {"permissions": not_shared.clone(), "optionalPermissions": not_shared}}},
+        // (a player's mod at most SETTINGS_MAX settings, a menu's worth; Longshot's own system mods hold the engine's,
+        // as many as it has)
+        {"if": {"required": ["id"], "properties": {"id": {"pattern": "^system/"}}},
+         "else": {"properties": {"settings": {"maxItems": SETTINGS_MAX}}}},
         // (game data stays on the PC: raw game data and a way off the PC are never held together)
         {"not": {"allOf": [
             lists_hold(json!({"enum": raw})),
@@ -712,7 +731,7 @@ fn properties() -> J {
         ),
         (
             "settings",
-            json!({"type": "array", "maxItems": SETTINGS_MAX, "items": setting(), "description":
+            json!({"type": "array", "items": setting(), "description":
                 "Declared settings, at most 64, each checked as the settings guide says"}),
         ),
         (
@@ -730,6 +749,12 @@ fn properties() -> J {
             "gameLanguages",
             json!({"type": "array", "maxItems": crate::game_languages::PER_MOD, "uniqueItems": true, "items": game_language(),
                    "description": "Game languages the mod adds, at most 8: choices of the Game language row, each                        played in one of the game's languages with the texts of the mod's languages/<id>/"}),
+        ),
+        (
+            "themes",
+            json!({"type": "array", "maxItems": crate::manifest::THEMES_PER_MOD, "uniqueItems": true,
+                   "items": {"type": "string", "pattern": "^([A-Za-z0-9_][A-Za-z0-9._ -]*/)*[a-z0-9][a-z0-9._-]{0,47}\\.theme\\.toml$"},
+                   "description": "Menu themes the mod adds, at most 8: each a file of the mod's folder, \"<id>.theme.toml\" (docs/modding/themes.md)"}),
         ),
         (
             "sites",

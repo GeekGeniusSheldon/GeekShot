@@ -64,7 +64,9 @@ def main():
     p.add_argument("--cxx", default="g++")
     args = p.parse_args()
     src_ui = (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8")
-    fn = block(src_ui, "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)")
+    fn = "".join(block(src_ui, sig) + "\n" for sig in (   # (take_keys and the arrows' moves it asks for)
+        "static uint32_t nav_of(int vk)",
+        "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)"))
     with tempfile.TemporaryDirectory(prefix="ui-debug-key-") as tmp:
         src = Path(tmp) / "fixture.cpp"
         exe = Path(tmp) / ("fixture.exe" if sys.platform == "win32" else "fixture")

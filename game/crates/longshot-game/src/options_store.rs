@@ -291,6 +291,12 @@ pub fn read_values(doc: &OptionsDoc, decls: &[SettingDecl]) -> BTreeMap<String, 
             (Saved::Int(n), Codec::Language) => {
                 *n = doc.value_text(GAME_LANGUAGE_LINE).map_or(0, language_value);
             }
+            // (the Menu theme: a built-in one's number or a mod's key; a theme not there reads as Modern dark)
+            (Saved::Int(n), Codec::Theme) => {
+                if let Some(t) = doc.value_text(line) {
+                    *n = api::themes::value_of(t);
+                }
+            }
             (Saved::Int(n), _) => {
                 if let Some(t) = doc.value_text(line) {
                     *n = held(d, atoi(t));
@@ -334,6 +340,12 @@ pub fn write_values(doc: &mut OptionsDoc, decls: &[SettingDecl], values: &BTreeM
         let line = match v {
             // (the game's language by its code; none chosen, 0, leaves a line there as it is)
             Saved::Int(n) if d.native.codec == Codec::Language => api::game_languages::row_code(*n),
+            // (a mod's theme that is not there reads as 0: its line stays, for when it is back)
+            Saved::Int(0) if d.native.codec == Codec::Theme => {
+                let gone = |t: &str| api::themes::is_key(t) && api::themes::value_of(t) == 0;
+                (!doc.value_text(key).is_some_and(gone)).then(|| "0".to_owned())
+            }
+            Saved::Int(n) if d.native.codec == Codec::Theme => api::themes::line_of(*n),
             Saved::Int(n) => Some(n.to_string()),
             Saved::Size(w, h) => Some(format!("{w}x{h}")),
             Saved::Device(n, _) => d.native.codec.has_line().then(|| n.to_string()),

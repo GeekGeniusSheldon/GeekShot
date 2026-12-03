@@ -198,3 +198,24 @@ fn a_game_language_kept_as_its_rows_number_is_read_as_its_code() {
     // (Auto chosen: no line, so the next build puts its own language there)
     assert!(!write(&lines("game_language=\n"), &s, &BTreeMap::new()).contains("game_language"));
 }
+
+#[test]
+fn the_menu_theme_is_named_and_a_mods_theme_not_there_is_kept() {
+    // (a built-in one by its name, as before; a mod's by its key, which reads as Modern dark while its mod is off but
+    // stays in the file)
+    let s = schema();
+    for (line, named) in [("1", "classic"), ("2", "modern-blue"), ("me/night:midnight", "me/night:midnight")] {
+        let text = write(&lines(&format!("menu_theme={line}\n")), &s, &BTreeMap::new());
+        let t: Table = text.parse().expect("TOML");
+        assert_eq!(t["system/interface"]["menu_theme"].as_str(), Some(named), "{text}");
+        let back = read(&text, &s).expect("read");
+        assert_eq!(back.doc.value_text("menu_theme"), Some(line), "{text}");
+    }
+    assert!(!write(&lines("menu_theme=0\n"), &s, &BTreeMap::new()).contains("menu_theme"), "the default");
+    let decls = crate::options_store::area_decls();
+    let mut doc = lines("menu_theme=me/gone:theme\n");
+    let values = crate::options_store::read_values(&doc, &decls);
+    assert_eq!(values["menu_theme"], crate::options_store::Saved::Int(0));
+    crate::options_store::write_values(&mut doc, &decls, &values);
+    assert_eq!(doc.value_text("menu_theme"), Some("me/gone:theme"));
+}

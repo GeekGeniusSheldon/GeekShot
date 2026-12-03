@@ -129,6 +129,8 @@ pub extern "C" fn game_init() -> c_int {
     // is played in its base, and its mod's texts go into the base's text archive below)
     game_language::publish(&loader);
     api::game_languages::set_active(&host_sys::info::game_language_id());
+    // (the mods' Menu themes, before the options file is read: a mod's theme chosen is its place in the list)
+    loader.publish_themes();
     // (the ReShade presets installed, before the options file is read: its reshade_preset line names one of them.
     // Longshot's own first, then the mods' in load order)
     let _ = reshade_presets::publish(&mut loader);

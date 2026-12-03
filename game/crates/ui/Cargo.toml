@@ -12,6 +12,8 @@ named-enum.workspace = true
 # (the keys' names, one table: a Keybind's value)
 key-names.workspace = true
 serde_json.workspace = true
+# (a theme's file, theme.rs)
+toml.workspace = true
 thiserror.workspace = true
 taffy.workspace = true
 parley.workspace = true

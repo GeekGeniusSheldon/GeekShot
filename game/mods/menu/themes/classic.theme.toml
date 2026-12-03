@@ -1,0 +1,49 @@
+# Classic: the game's own pause menu's tan and gold, its corners smaller than the Modern themes' at every step.
+name = "Classic"
+
+[colors]
+ink = "#f0e8d6"
+inkBright = "#fffaf0"
+muted = "#a89c88"
+accent = "#d6aa60"
+accentInk = "#241808"
+danger = "#ec6e5a"
+warn = "#e0a040"
+good = "#5fd08a"
+surface = "#241c13f8"
+surfaceRaised = "#3c2f20f0"
+surfaceSunken = "#140f09f8"
+border = "#7a6240aa"
+focus = "#de9828"
+shade = "#080502b9"
+selected = "#de9828"
+hover = "#d6aa6034"
+backdrop = "#0e0a06"
+backdropGlow = "#19120a"
+wordmark = "#f6e8cc"
+card = "#1a140de6"
+cardCompact = "#1a140db3"
+sand = "#d6ccb8"
+tab = "#3c2f20"
+tabHover = "#241c13"
+shadow = "#00000060"
+sandInk = "#000000"
+
+[corners]
+small = 3
+radius = 4
+tab = 5
+card = 8
+pill = 6
+
+[sizes]
+row = 52
+tab = 57
+icon = 24
+space = [0, 4, 8, 12, 16, 24, 32, 48, 64]
+
+[sizes.text]
+small = 21
+body = 27
+large = 32
+title = 36

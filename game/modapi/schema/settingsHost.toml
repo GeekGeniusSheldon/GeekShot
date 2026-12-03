@@ -58,6 +58,12 @@ export interface SettingsHostDecl {
   readonly verb: string;
   /** The question asked before a press acts or a toggle turns on (`""` none). */
   readonly confirm: string;
+  /** On a button, the key of the choice it picks from: its row opens a page of one button a choice, a press setting
+   *  that choice and then pressing the button (`""` none). */
+  readonly picks: string;
+  /** On a choice a button picks from, the headings of that page: each a title and the first value under it, in order
+   *  (empty: none). */
+  readonly headings: readonly { readonly label: string; readonly first: number }[];
   /** A slider's unit when its values' texts are its numbers and it (`"%"`, `"°"`; `""` the number alone); null when
    *  they are texts of their own (Native, Auto). */
   readonly unit: string | null;

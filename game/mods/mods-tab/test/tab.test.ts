@@ -238,20 +238,20 @@ export default {
       ["stopped", { page: { status: "stopped", canRestart: true } }, "Stopped"],
       ["failed", { page: { status: "failed", canRestart: true } }, "Failed"],
       ["notLoaded", { page: { status: "notLoaded" } }, "Not loaded"], ["cannot", { page: { status: "cannot" } }, "Cannot run"],
-      ["unsafe", { page: { permissions: unsafe } }, "On, unsafe"], ["on", {}, "On"],
+      ["unsafe", { page: { permissions: unsafe } }, "On"], ["on", {}, "On"],
     ] as const;
     await start(game, { mods: mods.map(([id, m]) => ({ id: `local/${id}`, name: id, ...m })) });
     for (const [id, , said] of mods)
       assert.equal(game.ui.text(key(game, `local/${id}`)), `${id} ${said}`, id);
   },
 
-  "Longshot's own mods: shut in Built-in, its title counting those that need the player; none of the player's said": async (
+  "Longshot's own mods: shut in Built-in, its title just its name; none of the player's said": async (
     game: Game, assert: Assert) => {
     await start(game, { mods: [
       { id: "system/a", name: "A", system: true }, { id: "system/b", name: "B", system: true, page: { status: "failed" } },
       { id: "system/c", name: "C", system: true, page: { status: "waiting" } }] });
     assert.equal(all(game, "No mods of your own yet.").length, 1, "the line saying so");
-    assert.equal(game.ui.text(key(game, "@section:@builtin")), "Built-in 2 need you");
+    assert.equal(game.ui.text(key(game, "@section:@builtin")), "Built-in");
     assert.deepEqual(keys(game).filter((k) => k.startsWith("system/")), [], "shut: its lines not there");
     await press(game, "@section:@builtin");
     assert.deepEqual(keys(game).filter((k) => k.startsWith("system/")), ["system/a", "system/b", "system/c"]);

@@ -92,6 +92,9 @@ impl Kind {
             self,
             Kind::Box
                 | Kind::Pressable
+                | Kind::Choice
+                | Kind::Slider
+                | Kind::Keybind
                 | Kind::List
                 | Kind::Scroll
                 | Kind::Window
@@ -160,6 +163,8 @@ pub mod want {
     pub const RANGE: u32 = 2048;
     /// `onOpen` (a debug page's Window).
     pub const OPEN: u32 = 4096;
+    /// `onHelp` (a Box: the help of its root's control).
+    pub const HELP: u32 = 8192;
 }
 
 /// Where a root is shown.
@@ -353,6 +358,17 @@ fn hints(v: &Value, what: &str) -> R<Arc<[Hint]>> {
         .collect()
 }
 
+/// What a node is of the Slider it is in (`part`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The track the pointer drags along.
+    Track,
+    /// The value's share of the track.
+    Fill,
+    /// The value's text.
+    Value,
+}
+
 /// A node's props, typed; each `None` when not given.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -433,6 +449,13 @@ pub struct NodeProps {
     pub density: Option<f32>,
     /// A Box's `inert`: its controls take no focus and no pointer.
     pub inert: bool,
+    /// A Box's `builtinTheme`: it and everything in it is drawn in the built-in theme ([`crate::style::Theme::builtin`]),
+    /// whatever theme the player chose: a prompt or a warning no mod's theme can hide.
+    pub builtin_theme: bool,
+    /// A Box's or a Text's `part` of the Slider it is in (the kit's look over the engine's behaviour): its track, which
+    /// the pointer's drag maps onto the range; its fill, which the engine makes the value's share of its parent wide;
+    /// or its value, whose text the engine writes (the Slider's `options`' step, or its number and `unit`, as dragged).
+    pub part: Option<Part>,
     /// Its `cursor` (`input::cursor`): the system cursor's shape over it, over the one its kind gives.
     pub cursor: Option<u32>,
     /// A Box's or a Scroll's `page`: the Scroll it is in (or is) keeps an offset for it by this name, and it the
@@ -610,6 +633,8 @@ fn handler(k: &str) -> Option<(u32, Option<&'static [Kind]>)> {
         "onRange" => (want::RANGE, Some(&[K::List])),
         // (a Window opened; a Box at a slot filler's root: the slot it fills chosen again (its `epoch` moved on))
         "onOpen" => (want::OPEN, Some(&[K::Window, K::Box])),
+        // (a Box: the label and help of the control the player is at in its root, as the Insert menu's help card shows)
+        "onHelp" => (want::HELP, Some(&[K::Box])),
         _ => return None,
     })
 }
@@ -700,9 +725,25 @@ impl NodeProps {
                         names.iter().find(|(n, _)| *n == w).map(|(_, c)| *c)
                     };
                 }
+                "part" => {
+                    only(&[K::Box, K::Text])?;
+                    self.part = if off {
+                        None
+                    } else {
+                        Some(match word(v, k, &["track", "fill", "value"])? {
+                            "track" => Part::Track,
+                            "fill" => Part::Fill,
+                            _ => Part::Value,
+                        })
+                    };
+                }
                 "inert" => {
                     only(&[K::Box])?;
                     self.inert = !off && boolean(v, k)?;
+                }
+                "builtinTheme" => {
+                    only(&[K::Box])?;
+                    self.builtin_theme = !off && boolean(v, k)?;
                 }
                 "focusRow" => {
                     // (a Pressable that is its own row: no edge under the pointer)

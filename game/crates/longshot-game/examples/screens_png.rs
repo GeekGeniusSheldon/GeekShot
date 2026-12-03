@@ -88,6 +88,7 @@ fn main() {
             keys: true,
             compact,
             theme: 0,
+            card_radius: None,
             compact_key: Some("Right Shift".into()),
             pad: glyphs != 0,
             dropdown: false,

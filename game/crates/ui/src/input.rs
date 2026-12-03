@@ -267,6 +267,9 @@ pub struct Output {
     /// How many times the player asked for the compact menu, or the full one ([`nav::COMPACT`]), since the start: its
     /// host toggles it once for each more (a count, so an output read twice asks once).
     pub compacts: u32,
+    /// How many times the player asked for Modern dark back from a mod's theme (F10 in the Insert menu, or the compact
+    /// key or button five times), since the start: its host sets the Menu theme to 0 once for each more.
+    pub theme_resets: u32,
 }
 
 impl Output {

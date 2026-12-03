@@ -866,6 +866,7 @@ fn held_text(d: &SettingDecl, text: &str) -> Option<String> {
     match options_store::read_values(&one, std::slice::from_ref(d)).remove(d.key.as_ref())? {
         // (the game's language by its code)
         Saved::Int(n) if d.native.codec == api::settings::Codec::Language => api::game_languages::row_code(n),
+        Saved::Int(n) if d.native.codec == api::settings::Codec::Theme => api::themes::line_of(n),
         Saved::Int(n) | Saved::Device(n, _) => Some(n.to_string()),
         Saved::Size(w, h) => Some(format!("{w}x{h}")),
         Saved::Preset(_, id) => Some(id),
@@ -1016,6 +1017,12 @@ static WAKE: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::
 pub fn frame() {
     if let Some(doc) = opened() {
         doc.take_facts();
+        // (a mod's theme's place in the list moved: the Menu theme's number made again for the renderer)
+        static THEMES: AtomicU64 = AtomicU64::new(0);
+        let themes = api::themes::generation();
+        if THEMES.swap(themes, Ordering::Relaxed) != themes {
+            let _ = doc.republish();
+        }
     }
 }
 

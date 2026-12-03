@@ -38,8 +38,10 @@ WHEN_FIELDS = ("hintWhen", "textWhen", "noteWhen", "lockedWhen", "restartWhen")
 # Developer tools: their rows stay English.
 DEVELOPER_MODS = {"developer", "fps-counter", "mod-inspector"}
 DEVELOPER_TABS = {"debug", "recordings"}
-# The cheats' choices that are the game's own place and item names (English, as on main: menu_i18n.h).
-NAMED_CHOICES = re.compile(r"^(inventory_(equipment|items|masks|upgrades|quest|more_upgrades)|teleport_to|pouch_item)$")
+# The cheats' choices that are the game's own place and item names (English, as on main: menu_i18n.h): Teleport's
+# places, and the inventory's rows (their labels and their tiers).
+NAMED_CHOICES = re.compile(r"^(teleport_to|inv_.*)$")
+NAMED_ROWS = re.compile(r"^inv_")
 
 # Names: the same in every language.
 NAMES = {
@@ -103,7 +105,9 @@ def row_texts():
             place = s.get("place") or {}
             if s.get("hidden") is True or place.get("tab") in DEVELOPER_TABS:
                 continue
-            texts = [s[f] for f in TEXT_FIELDS if isinstance(s.get(f), str)]
+            texts = [s[f] for f in TEXT_FIELDS if isinstance(s.get(f), str)
+                     and not (f == "label" and NAMED_ROWS.match(s["id"]))]
+            texts += [h["label"] for h in s.get("headings") or []]
             for f in LIST_FIELDS:
                 if f == "options" and NAMED_CHOICES.match(s["id"]):
                     continue

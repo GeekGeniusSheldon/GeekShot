@@ -540,6 +540,9 @@ fn encode(d: &api::settings::SettingDecl, text: &str) -> Option<toml::Value> {
     if matches!(d.native.codec, Codec::Size | Codec::Language) {
         return None;
     }
+    if d.native.codec == Codec::Theme {
+        return Some(toml::Value::String(api::themes::file_value(text)));
+    }
     if matches!(d.kind, SettingKind::Toggle) || d.native.codec == Codec::Binding {
         return Some(toml::Value::Boolean(atoi(text) != 0));
     }
@@ -555,6 +558,9 @@ fn encode(d: &api::settings::SettingDecl, text: &str) -> Option<toml::Value> {
 /// A built-in choice's name in the file as its line (its index, from the declaration's first): `None` for any other.
 fn decode_name(d: &api::settings::SettingDecl, v: &toml::Value) -> Option<String> {
     let toml::Value::String(s) = v else { return None };
+    if d.native.codec == api::settings::Codec::Theme {
+        return api::themes::line_from_file(s).ok();
+    }
     let names = d.choice_names()?;
     let i = names.iter().position(|n| *n == api::settings::choice_name(s))?;
     Some((d.native.first + i64::try_from(i).ok()?).to_string())

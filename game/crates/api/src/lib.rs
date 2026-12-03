@@ -17,6 +17,7 @@
 //! - [`watch`]: hot reload's watch of the mods folder and `profile.json`;
 //! - [`textures`]: texture packs and recipes (`gfx.textures`) worked out at the start, for the renderer;
 //! - [`game_languages`]: the game's languages, and those the mods add (`gameLanguages`) for the run.
+//! - `themes`: the Menu themes, the built-in ones and those the mods add (`themes`) for the run.
 
 pub mod bindings;
 #[cfg(feature = "runtime")]
@@ -78,6 +79,8 @@ pub mod system_manifests {
 }
 #[cfg(feature = "runtime")]
 pub mod textures;
+#[cfg(feature = "runtime")]
+pub mod themes;
 #[cfg(feature = "runtime")]
 pub mod title_skip;
 #[cfg(feature = "runtime")]

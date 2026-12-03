@@ -84,6 +84,18 @@ pub fn run(code: i64, from: Origin) -> Result<Option<Action>, CheatError> {
     Ok(Some(action))
 }
 
+/// The cheat action `code` from the Debug tab after those queued before it, one at each of Link's updates (an inventory
+/// edit that takes several): checked as [`run`] checks it.
+pub fn queue(code: i64) -> Result<Option<Action>, CheatError> {
+    let action = decode(code)?;
+    let Some(action) = action else { return Ok(None) };
+    if !open() {
+        return Err(CheatError::ActionsOff(code));
+    }
+    game_core::debug::queue_action(action.code());
+    Ok(Some(action))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

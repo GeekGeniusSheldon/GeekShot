@@ -4,7 +4,7 @@
 // read the same rules (docs/dev/reference/settings-declarations.md).
 
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
-import { OWN, PAGES, TABS } from "./layout.ts";
+import { OWN, PAGES, PICK_VALUES, TABS } from "./layout.ts";
 import type { Panel } from "./layout.ts";
 
 /** The `mod` of a declaration the menu makes itself (a tab, a page, a heading, a link, one of its own lines). */
@@ -13,6 +13,38 @@ export const MENU_OWN = "@menu";
 /** The links that show only while a row is shown and on (layout.ts `shownWith`), by the link's key. */
 const SHOWN_WITH: ReadonlyMap<string, string> = new Map([...TABS, ...PAGES].flatMap((p) =>
   p.entries.flatMap((e) => ("link" in e && e.shownWith ? [[e.link, e.shownWith] as const] : []))));
+
+/** The links' entries of the layout, by key. */
+const LINKS = new Map([...TABS, ...PAGES].flatMap((p) => p.entries.flatMap((e) => ("link" in e ? [[e.link, e] as const] : []))));
+
+/** The row whose value a line shows: a link's (layout.ts `value`) or a picking button's (PICK_VALUES); undefined none. */
+export function valueKeyOf(d: SettingsHostDecl): string | undefined {
+  if (d.kind === "link")
+    return LINKS.get(d.key)?.value;
+  return d.kind === "button" && d.picks ? PICK_VALUES[d.key] : undefined;
+}
+
+/** The page whose rows a link counts (layout.ts `count`); undefined none. */
+export const countPageOf = (d: SettingsHostDecl): string | undefined =>
+  (d.kind === "link" ? LINKS.get(d.key)?.count : undefined);
+
+/** Whether a page's rows are drawn as a Checklist (layout.ts `checklist`). */
+export const isChecklist = (page: string): boolean => PAGES.some((p) => p.key === page && p.checklist === true);
+
+/** "3 / 11": how many of the rows are on (a toggle on, a count or a level past 0), of those shown; "" while any is not
+ *  read, locked, or none is shown. */
+export function ownedOf(states: readonly (SettingsHostRow | null)[]): string {
+  let on = 0, of = 0;
+  for (const s of states) {
+    if (!s || s.locked !== "")
+      return "";
+    if (s.shown) {
+      of++;
+      on += s.value !== 0 ? 1 : 0;
+    }
+  }
+  return of ? `${on} / ${of}` : "";
+}
 
 /** The rows a link shows with (SHOWN_WITH's): a page's layout changes with their value, not only with what is shown. */
 export const SHOWN_WITH_ROWS: ReadonlySet<string> = new Set(SHOWN_WITH.values());
@@ -26,7 +58,7 @@ const NONE: readonly never[] = Object.freeze([]);
 function own(kind: "tab" | "page" | "heading" | "link" | "line", key: string, page: string, section: string,
   label: string, opens = "", help = "", at?: { after?: string; before?: string; order?: number }): SettingsHostDecl {
   return { key, page, section, kind, label, help, lo: 0, hi: 0, step: 1, default: 0, choices: NONE, opens,
-    verb: "", confirm: "", unit: null, displayScale: null, mod: MENU_OWN, after: at?.after ?? null,
+    verb: "", confirm: "", picks: "", headings: NONE, unit: null, displayScale: null, mod: MENU_OWN, after: at?.after ?? null,
     before: at?.before ?? null, order: at?.order ?? 0, notPickable: NONE, shownOrder: NONE, flags: OWN_FLAGS };
 }
 
@@ -121,6 +153,48 @@ function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], tr: (engl
   return out;
 }
 
+/** The pages that hold a tab's section (layout.ts `from`), by page. */
+const FROM = new Map(PAGES.flatMap((p) => (p.from ? [[p.key, p.from] as const] : [])));
+
+/** The tab or page whose declarations hold a page's rows: its tab's for a page of a tab's section, else its own. */
+export const sourceOf = (page: string): string => FROM.get(page)?.tab ?? page;
+
+/** The declarations with each row on the page it is laid out on: a row of a section a page holds (`from`), and a row
+ *  placed after or before one that is there (or a link of that page), on that page; every other where its place says.
+ *  The row's section is the page's top when it named the section the page holds. */
+function moved(decls: readonly SettingsHostDecl[]): SettingsHostDecl[] {
+  const tabs = new Set([...FROM.values()].map((f) => f.tab));
+  const byKey = new Map(decls.filter((d) => tabs.has(d.page) && d.mod !== MENU_OWN).map((d) => [d.key, d]));
+  // (the layout's own links of those pages, which a row may be placed after or before)
+  const linkAt = new Map([...FROM.keys()].flatMap((key) => PAGES.find((p) => p.key === key)!.entries
+    .flatMap((e) => ("link" in e ? [[e.link, key] as const] : []))));
+  const pageOf = (d: SettingsHostDecl, seen: Set<string>): string => {
+    seen.add(d.key);
+    const anchor = d.after ?? d.before;
+    if (anchor && !seen.has(anchor)) {
+      const row = byKey.get(anchor);
+      if (row && row.page === d.page)
+        return pageOf(row, seen);
+      const link = linkAt.get(anchor);
+      if (link && sourceOf(link) === d.page)
+        return link;
+      // (a link of the tab's own: the row stays with it)
+      if (!row && TABS.find((t) => t.key === d.page)?.entries.some((e) => "link" in e && e.link === anchor))
+        return d.page;
+    }
+    for (const [key, from] of FROM)
+      if (from.tab === d.page && from.section === d.section)
+        return key;
+    return d.page;
+  };
+  return decls.map((d) => {
+    if (!tabs.has(d.page) || d.mod === MENU_OWN)
+      return d;
+    const page = pageOf(d, new Set());
+    return page === d.page ? d : { ...d, page, section: d.section === FROM.get(page)!.section ? "" : d.section };
+  });
+}
+
 /** The menu as it lays it out: its tabs and pages first, then each one's lines in order (`panelLines`), from the
  *  settings' declarations (`decls`, keyed by .ini key, each on the page its place names) and the menu's own layout
  *  (layout.ts). `tr` puts the layout's English in the menu's language. */
@@ -134,19 +208,24 @@ export function laidOut(decls: readonly SettingsHostDecl[], tr: (english: string
   if (only !== undefined) {
     if (only === null)
       return out;
-    const panel = TABS.find((p) => p.key === only) ?? PAGES.find((p) => p.key === only);
-    if (!panel)
-      return out;
-    const onPage: SettingsHostDecl[] = [];
-    for (const d of decls)
-      if (d.page === only)
-        onPage.push(d);
-    for (const d of panelLines(panel, onPage, tr))
-      out.push(d);
+    // (a tab's declarations hold its sections' pages' rows too: those pages are laid out with it, the rows moved to
+    //  them first; every other page's rows are where their places say)
+    const shared = FROM.has(only) || [...FROM.values()].some((f) => f.tab === only);
+    const rows = shared ? moved(decls) : decls;
+    for (const panel of [...TABS, ...PAGES]) {
+      if (panel.key !== only && panel.from?.tab !== only)
+        continue;
+      const onPage: SettingsHostDecl[] = [];
+      for (const d of rows)
+        if (d.page === panel.key)
+          onPage.push(d);
+      for (const d of panelLines(panel, onPage, tr))
+        out.push(d);
+    }
     return out;
   }
   const byPage = new Map<string, SettingsHostDecl[]>();
-  for (const d of decls) {
+  for (const d of moved(decls)) {
     const list = byPage.get(d.page);
     if (list)
       list.push(d);
@@ -259,6 +338,125 @@ export interface Asking {
   readonly then: Then;
 }
 
+/** The id of the page a picking button's row opens (the button's `picks`), over the page `page` it is on. */
+export const pickPage = (page: string, button: string) => `pick:${page}:${button}`;
+/** That id's page and button; null for another page. */
+export function pickOf(id: string): { readonly page: string; readonly button: string } | null {
+  const [kind, page, button] = id.split(":");
+  return kind === "pick" && page && button ? { page, button } : null;
+}
+
+/** The Keyboard and Controller pages: the Controls page's bindings, each page its inputs. */
+export const BIND_PAGES: Readonly<Record<string, "keys" | "pad">> = { controls_keys: "keys", controls_pad: "pad" };
+
+/** The tabs' and pages' declarations a search reads: each tab's and page's own, once (the Keyboard and Controller
+ *  pages' are the Controls page's; a page of a tab's section is its tab's). */
+export const SEARCHED: readonly string[] = [...new Set([...TABS, ...PAGES]
+  .filter((p) => p.key !== "mods" && !BIND_PAGES[p.key]).map((p) => p.from?.tab ?? p.key))];
+
+/** A setting a search can find, and the tab's or page's it is on (searchIndex says where that is). */
+export interface Found {
+  /** Its key (a result's, once). */
+  readonly id: string;
+  readonly label: string;
+  readonly help: string;
+  /** Its key's words and, for a link, its page's: English, found in any menu language. */
+  readonly keywords: string;
+  /** The tab or page of the layout it is on, and its heading there ("" none). */
+  readonly panel: string;
+  readonly heading: string;
+  /** The focus key of its input there. */
+  readonly focus: string;
+}
+
+/** Where a result is. */
+export interface Place {
+  /** Its tab's place in the strip, and the page it is on (null: the tab's own). */
+  readonly tab: number;
+  readonly page: View["page"];
+  /** Its tab, pages and heading, in the menu's language ("Graphics › HDR"). */
+  readonly path: string;
+}
+
+/** What a search takes of one page it reads (SEARCHED): its rows and links, and where its links lead. */
+export interface SearchPart {
+  readonly entries: readonly Found[];
+  readonly links: readonly { readonly opens: string; readonly panel: string; readonly label: string }[];
+}
+
+/** The rows and links of the page `source` (SEARCHED), from its declarations laid out: those shown (as the pages show
+ *  them: `stateOf`), on its own tab or page and on those of its sections. `skip` are rows on no page. A page at a
+ *  time, so a search's index is made over several frames. */
+export function searchPart(source: string, decls: readonly SettingsHostDecl[],
+  stateOf: (key: string) => SettingsHostRow | null, skip: readonly string[]): SearchPart {
+  const entries: Found[] = [];
+  const links: { opens: string; panel: string; label: string }[] = [];
+  for (const panel of [...TABS, ...PAGES]) {
+    if (sourceOf(panel.key) !== source)
+      continue;
+    let heading = "";
+    for (const line of pageLines(decls, panel.key, stateOf)) {
+      if ("heading" in line) {
+        heading = line.heading.label;
+        continue;
+      }
+      const row = line.row;
+      if (row.kind === "link")
+        links.push({ opens: row.opens, panel: panel.key, label: row.label });
+      if (row.kind === "line" || skip.includes(row.key))
+        continue;
+      // (a binding is on the Keyboard page, listed from the Controls page's)
+      const binds = row.kind === "binding" || row.key === "bindings_reset";
+      entries.push({ id: row.key, label: row.label, help: row.help,
+        keywords: `${row.key} ${row.opens}`.replace(/[_:-]+/g, " "), panel: binds ? "controls_keys" : panel.key,
+        heading: binds ? "" : heading, focus: row.kind === "binding" ? `${row.key}:key${BIND.keys[0]}` : row.key });
+    }
+  }
+  return { entries, links };
+}
+
+/** Every row and link a search can find in the pages read (`parts`), those on a page a shown link leads to, and where
+ *  each is. `tr` puts the tabs' titles in the menu's language. */
+export function searchIndex(parts: readonly SearchPart[], tr: (english: string) => string):
+  { readonly items: readonly Found[]; readonly placeOf: (f: Found) => Place } {
+  const parent = new Map<string, { readonly panel: string; readonly label: string }>();
+  for (const part of parts)
+    for (const link of part.links)
+      if (!parent.has(link.opens))
+        parent.set(link.opens, link);
+  // (a page's tab and the pages down to it, null for one no shown link leads to: worked out once a page)
+  type Way = { readonly tab: number; readonly pages: readonly { id: string; label: string }[] } | null;
+  const ways = new Map<string, Way>();
+  const wayTo = (panel: string): Way => {
+    let way = ways.get(panel);
+    if (way !== undefined)
+      return way;
+    const tab = TABS.findIndex((x) => x.key === panel);
+    const up = parent.get(panel);
+    ways.set(panel, null);   // (links in a ring lead nowhere)
+    const above = tab < 0 && up ? wayTo(up.panel) : null;
+    way = tab >= 0 ? { tab, pages: [] }
+      : above ? { tab: above.tab, pages: [...above.pages, { id: panel, label: up!.label }] } : null;
+    ways.set(panel, way);
+    return way;
+  };
+  const places = new Map<Found, Place>();
+  return {
+    items: parts.flatMap((part) => part.entries.filter((e) => wayTo(e.panel) !== null)),
+    placeOf: (f) => {
+      let place = places.get(f);
+      if (!place) {
+        const at = wayTo(f.panel)!;
+        places.set(f, place = { tab: at.tab,
+          page: at.pages.reduce<View["page"]>((under, p) => ({ id: p.id, label: p.label, parent: under }), null),
+          path: [tr(TABS[at.tab]!.label), ...at.pages.map((p) => p.label), ...(f.heading ? [f.heading] : [])]
+            .join(" › ") });
+      }
+      return place;
+    },
+  };
+}
+
 /** What is shown: a tab of the strip, a page a link opened (from that tab), a question in the page's stead. */
 export interface View {
   readonly tab: number;
@@ -267,6 +465,8 @@ export interface View {
   readonly asking: Asking | null;
   /** How many times the tab was chosen again while shown (the Mods tab's slot's epoch: its filler back to its top). */
   readonly again?: number;
+  /** The focus key of the control a search's result led to, which takes the focus as its page shows it. */
+  readonly target?: string;
 }
 
 export const START: View = { tab: 0, page: null, asking: null };
@@ -499,13 +699,12 @@ export function valuesOf(d: SettingsHostDecl, most: number, now?: number, upscal
 /** The limits whose "no limit" (their last value: Uncapped) is shown first; their values and ids stay as they are. */
 export const NO_LIMIT_FIRST: ReadonlySet<string> = new Set(["frame_rate_cap"]);
 
-/** The choices with a value shown last (its place among the declaration's): Menu theme's Classic. Their values and ids
- *  stay as they are. */
-const SHOWN_LAST: ReadonlyMap<string, number> = new Map([["menu_theme", 1]]);
+/** How many of Menu theme's choices are built in: the mods' themes come after them. */
+const BUILT_IN_THEMES = 3;
 
 /** A choice's values in the order shown: its declaration's order (`shownOrder`, Render resolution's Auto then lowest to
- *  highest; a value it leaves out after the rest), a limit's "no limit" first (NO_LIMIT_FIRST), a value shown last
- *  (SHOWN_LAST), the rest as declared. `items` (the values' texts, say) follow `values`, one for one; the values keep
+ *  highest; a value it leaves out after the rest), a limit's "no limit" first (NO_LIMIT_FIRST), Menu theme's
+ *  Classic after the Modern ones, the rest as declared. `items` (the values' texts, say) follow `values`, one for one; the values keep
  *  their numbers, so the arrows step through the order shown and a pick sets the value it shows. */
 export function shownOrder<T = number>(d: SettingsHostDecl, values: readonly number[],
   items: readonly T[] = values as unknown as readonly T[]): T[] {
@@ -519,9 +718,9 @@ export function shownOrder<T = number>(d: SettingsHostDecl, values: readonly num
 }
 
 function shownOrderOf<T>(d: SettingsHostDecl, values: readonly T[]): T[] {
-  const last = SHOWN_LAST.get(d.key);
-  if (last !== undefined && last < values.length)
-    return [...values.slice(0, last), ...values.slice(last + 1), values[last]!];
+  // (Menu theme: Classic after the two Modern ones, before the mods' themes; the values keep their numbers)
+  if (d.key === "menu_theme" && values.length >= BUILT_IN_THEMES)
+    return [values[0]!, values[2]!, values[1]!, ...values.slice(BUILT_IN_THEMES)];
   if (!NO_LIMIT_FIRST.has(d.key) || values.length < 2)
     return [...values];
   return [values[values.length - 1]!, ...values.slice(0, -1)];
@@ -559,6 +758,8 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
   stateOf: (key: string) => SettingsHostRow | null): Line[] {
   const out: Line[] = [];
   let pending: SettingsHostDecl | null = null;
+  // (a choice a button picks from is that button's page, not a row of its own)
+  const picked = new Set(decls.filter((d) => d.page === page && d.picks).map((d) => d.picks));
   for (const d of decls) {
     if (d.page !== page)
       continue;
@@ -566,10 +767,14 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
       pending = d;
       continue;
     }
-    if (d.kind === "tab" || d.kind === "page")
+    if (d.kind === "tab" || d.kind === "page" || picked.has(d.key))
       continue;
     const s = rowState(d, stateOf(d.key));
     if (!s || !s.shown)
+      continue;
+    // (a link to a page of the tab's section: only while that page has a row to show)
+    if (d.kind === "link" && FROM.has(d.opens) && !decls.some((x) => x.page === d.opens && x.mod !== MENU_OWN
+      && rowState(x, stateOf(x.key))?.shown))
       continue;
     const withKey = d.kind === "link" ? SHOWN_WITH.get(d.key) : undefined;
     if (withKey !== undefined) {
@@ -586,9 +791,10 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
   return out;
 }
 
-/** The keys of a page's rows (the ones the game answers a state for: not the menu's own lines and links). */
+/** The keys of a page's rows (the ones the game answers a state for: not the menu's own lines and links), a tab's with
+ *  its sections' pages' (its links to them show while they have a row to show). */
 export function pageKeys(decls: readonly SettingsHostDecl[], page: string): string[] {
-  return decls.filter((d) => d.page === page && d.mod !== MENU_OWN && d.kind !== "heading" && d.kind !== "tab"
+  return decls.filter((d) => sourceOf(d.page) === page && d.mod !== MENU_OWN && d.kind !== "heading" && d.kind !== "tab"
     && d.kind !== "page" && d.kind !== "question").map((d) => d.key);
 }
 

@@ -22,7 +22,8 @@
 //!   rows applied to the game's Debug knobs (`game_core::debug`), the cheats found and loaded, their log lines, the Mods
 //!   tab's list published ([`crate::tab`]).
 //! - `frame` (the acquire phase, once each frame the game presents): the switches the
-//!   Mods tab asked for, then the cheats that are on, from the 60th frame.
+//!   Mods tab asked for, then the cheats that are on, from the 60th frame; while Enable cheats is on, every tenth
+//!   frame the inventory's rows and Time of day's hour put at what the game says, each locked while no save is loaded.
 //! - `setting_changed`: the rows applied again.
 //! - `stop`: through the journal, the Debug knobs back to the game as shipped, the cheat action closed and the Mods
 //!   tab's list emptied.
@@ -33,6 +34,7 @@
 //! its own.)
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -41,10 +43,11 @@ use api::journal::Live;
 use api::mods::{Mod, ModCx, ModError};
 use api::services::native::CheatFile;
 use api::services::{ModApi, ModStorage};
-use api::settings::SettingValue;
+use api::settings::{SettingKind, SettingValue};
 use api::storage::Scope;
 
 use crate::cheats::{BuildId, CheatSource, Cheats, MAX_FILE_BYTES, SwitchStore};
+use crate::debug_tab::DebugData;
 use crate::error::CheatError;
 use crate::memory::{Memory, Region, Unmapped};
 use crate::settings::{self, DEBUG_TOOLS, FREE_CAMERA, HEART_PROTECTION, MOVEMENT_SPEED, NO_CLIP_FLIGHT};
@@ -52,6 +55,14 @@ use crate::{command, debug_tab, tab};
 
 /// The mod's id.
 pub const ID: &str = "system/cheats";
+
+/// Why the inventory's rows and Time of day are locked while there is no save to read or change.
+const NO_SAVE: &str = "Load a save first.";
+/// Frames between two looks at the inventory and the clock for the rows.
+const FOLLOW_FRAMES: u32 = 10;
+/// How long a row keeps the player's value once the game has no edit left to make (the game's counts are read twice a
+/// second).
+const SETTLE_NS: i64 = 1_500_000_000;
 
 /// The developer area's Autosave setting (the Debug tab's), turned off as the cheats are turned on.
 const AUTOSAVE_ROW: &str = "autosave:";
@@ -238,15 +249,95 @@ fn insert_menu_open() -> bool {
 
 // ---- the mod ----
 
+/// A row that follows the game: the value it was last given (from the game, or by the player), and until when the
+/// player's value stands while the game has not made it.
+#[derive(Debug, Clone, Default)]
+struct Follow {
+    shown: Option<i64>,
+    wait_until: Option<i64>,
+    /// An inventory row's most ([`CheatsMod::most`]), read once.
+    most: Option<i64>,
+}
+
+impl Follow {
+    /// The value to give the row for the game's `game`, `None` to leave it: while the player's change waits for the game
+    /// (`busy`: edits still queued), until the game has it or [`SETTLE_NS`] passed.
+    fn next(&mut self, game: i64, busy: bool, now: i64) -> Option<i64> {
+        if let Some(until) = self.wait_until {
+            if busy {
+                self.wait_until = Some(now.saturating_add(SETTLE_NS));
+                return None;
+            }
+            if now < until && self.shown != Some(game) {
+                return None;
+            }
+            self.wait_until = None;
+        }
+        if self.shown == Some(game) {
+            return None;
+        }
+        self.shown = Some(game);
+        Some(game)
+    }
+
+    /// The player set the row to `value`.
+    fn set(&mut self, value: i64, now: i64) {
+        self.shown = Some(value);
+        self.wait_until = Some(now.saturating_add(SETTLE_NS));
+    }
+}
+
+/// The player's inventory changes on their way to the game. An edit is worked out from what Link holds, and the game
+/// may make less than was asked (a bag's most, a song's flag written later): so a change made while earlier edits are
+/// not yet in the game's counts is held, and worked out from the counts that show them.
+#[derive(Debug, Default)]
+struct Changes {
+    /// Rows changed and not edited yet: each one's newest value.
+    held: BTreeMap<usize, i64>,
+    /// While edits are out: the counts' read when they were last still queued.
+    out: Option<u64>,
+}
+
+impl Changes {
+    /// The edits to make now for the held changes, none while earlier ones are out: those are done once none is queued
+    /// (`busy`) and the counts were read twice more, so that the later read began after the last of them.
+    fn edits(&mut self, data: &DebugData, counts: &[Option<i32>], read: u64, busy: bool) -> Vec<i32> {
+        if let Some(at) = self.out {
+            if busy {
+                self.out = Some(read);
+                return Vec::new();
+            }
+            if read < at.saturating_add(2) {
+                return Vec::new();
+            }
+            self.out = None;
+        }
+        let held = std::mem::take(&mut self.held);
+        let codes: Vec<i32> = held
+            .into_iter()
+            .filter_map(|(i, want)| Some(data.rows.get(i)?.actions(data, counts, want)))
+            .flatten()
+            .collect();
+        if !codes.is_empty() {
+            self.out = Some(read);
+        }
+        codes
+    }
+}
+
 /// The Cheats mod.
 pub struct CheatsMod {
     cheats: Option<(Cheats, Bases)>,
-    /// Heart protection's row was set this run (by the player, a movie, the bridge).
-    /// The start's own reset of heart protection's row: its change is not the player's.
-    /// The inventory item and its count the Amount row was last set to from the game (`None`: not since the start).
-    amount_shown: Option<(i64, i32)>,
-    /// The inventory section whose row was chosen last: Amount is its item's.
-    inventory_section: usize,
+    /// The inventory's rows, in `debug.json`'s order.
+    inventory: Vec<Follow>,
+    /// The inventory's changes not yet in the game.
+    changes: Changes,
+    /// The hour of Time of day.
+    clock: Follow,
+    /// Whether the inventory's rows and Time of day are locked, `None` not set since the start.
+    locked: Option<(bool, bool)>,
+    /// Frames since the last look at the game for the rows.
+    frames: u32,
     /// The rows as last applied (at the start and each setting's change): read every frame without asking the
     /// settings five times.
     rows: Rows,
@@ -254,7 +345,15 @@ pub struct CheatsMod {
 
 impl CheatsMod {
     pub(crate) fn new() -> Self {
-        CheatsMod { cheats: None, amount_shown: None, inventory_section: 0, rows: Rows::default() }
+        CheatsMod {
+            cheats: None,
+            inventory: vec![Follow::default(); debug_tab::data().rows.len()],
+            changes: Changes::default(),
+            clock: Follow::default(),
+            locked: None,
+            frames: 0,
+            rows: Rows::default(),
+        }
     }
 
     fn rows(&self, cx: &mut ModCx<'_>) -> Rows {
@@ -274,6 +373,10 @@ impl CheatsMod {
     fn apply(&mut self, cx: &mut ModCx<'_>) {
         self.rows = self.rows(cx);
         Knobs::of(self.rows).apply();
+        // (a change held while the tools were on is not made when they come back)
+        if !self.rows.tools {
+            self.changes = Changes::default();
+        }
     }
 
     /// The cheat rows back to their defaults: they hold for the run.
@@ -351,10 +454,11 @@ impl CheatsMod {
 }
 
 impl CheatsMod {
-    /// A choice's index now (0 when it has none).
-    fn choice(cx: &mut ModCx<'_>, key: &str) -> i64 {
+    /// A row's value now as a number: a choice's index, a slider's value, a toggle's 0 or 1 (0 when it has none).
+    fn value(cx: &mut ModCx<'_>, key: &str) -> i64 {
         match cx.settings().get(key) {
             Ok(SettingValue::Int(i)) => i,
+            Ok(SettingValue::Bool(b)) => i64::from(b),
             _ => 0,
         }
     }
@@ -366,46 +470,118 @@ impl CheatsMod {
         }
     }
 
-    /// The inventory item Amount is about (its place in `debug.json`'s items), `-1` none.
-    fn inventory_item(&self, cx: &mut ModCx<'_>) -> i64 {
-        let key = debug_tab::INVENTORY_SECTIONS.get(self.inventory_section).copied().unwrap_or_default();
-        let choice = Self::choice(cx, key);
-        debug_tab::item_at(debug_tab::data(), self.inventory_section, choice)
-            .and_then(|i| i64::try_from(i).ok())
-            .unwrap_or(-1)
+    /// Whether a save is loaded now: the pouch was read (its first item's count) and the game is not on the title.
+    fn save_loaded(counts: &[Option<i32>]) -> bool {
+        counts.first().copied().flatten().is_some()
+            && game_core::state::read().is_some_and(|s| s.mode != game_core::state::Mode::Title)
     }
 
-    /// The Amount row follows the chosen item's count as the game has it (when it moved, or another item was chosen).
-    fn show_amount(&mut self, cx: &mut ModCx<'_>) {
-        let item = self.inventory_item(cx);
+    /// A row's most: its slider's top (1 for a toggle's, its last choice's for a tiered one).
+    fn most(cx: &mut ModCx<'_>, key: &str) -> i64 {
+        let Some(manifest) = cx.manifest() else { return 0 };
+        match manifest.settings.iter().find(|d| d.key == key).map(|d| &d.kind) {
+            Some(SettingKind::Slider { hi, .. }) => *hi,
+            Some(SettingKind::Choice { choices, .. }) => i64::try_from(choices.len()).unwrap_or(1) - 1,
+            _ => 1,
+        }
+    }
+
+    /// The inventory's rows and Time of day's hour at what the game says, and locked while it says nothing.
+    fn follow(&mut self, cx: &mut ModCx<'_>) {
         let counts = game_core::travel::inventory().counts;
-        let have = usize::try_from(item).ok().and_then(|i| counts.get(i).copied().flatten()).unwrap_or(0);
-        if self.amount_shown == Some((item, have)) {
+        let loaded = Self::save_loaded(&counts);
+        #[allow(clippy::cast_possible_truncation, reason = "the clock's hours, 0 up to 24")]
+        let hour = game_core::state::read().and_then(|s| s.hours).map(|h| (h as i64).clamp(0, 23));
+        self.lock(cx, !loaded, hour.is_none());
+        let now = host_sys::time::now_ns();
+        if let Some(hour) = hour
+            && let Some(v) = self.clock.next(hour, false, now)
+        {
+            Self::put(cx, debug_tab::CLOCK_HOUR, &SettingValue::Int(v));
+        }
+        if !loaded {
+            game_core::debug::clear_queued_actions();
+            // (nor is a change held for that save)
+            self.changes = Changes::default();
             return;
         }
-        self.amount_shown = Some((item, have));
-        if let Err(e) = cx.settings().set(debug_tab::INVENTORY_AMOUNT, &SettingValue::Int(i64::from(have))) {
-            host_sys::log::warn(&format!("cheats: the Amount row could not follow the game: {e}"));
+        let data = debug_tab::data();
+        self.send_changes();
+        let busy = game_core::debug::queued_actions() > 0;
+        for (i, (row, follow)) in data.rows.iter().zip(&mut self.inventory).enumerate() {
+            // (a held change stands until its edits are made)
+            if self.changes.held.contains_key(&i) {
+                continue;
+            }
+            let most = *follow.most.get_or_insert_with(|| Self::most(cx, &row.key));
+            let Some(game) = row.value(data, &counts, most) else { continue };
+            let Some(v) = follow.next(game, busy, now) else { continue };
+            let toggle = matches!(cx.settings().get(&row.key), Ok(SettingValue::Bool(_)));
+            let value = if toggle { SettingValue::Bool(v != 0) } else { SettingValue::Int(v) };
+            Self::put(cx, &row.key, &value);
         }
     }
 
-    /// The player set the Amount row: the game's count of the chosen item set to it.
-    fn set_amount(&mut self, cx: &mut ModCx<'_>) {
-        let item = self.inventory_item(cx);
-        let want = i32::try_from(Self::choice(cx, debug_tab::INVENTORY_AMOUNT)).unwrap_or(0);
-        let Some(i) = usize::try_from(item).ok() else { return };
-        let Some(have) = game_core::travel::inventory().counts.get(i).copied().flatten() else {
+    /// A row of the mod's own set to what the game says.
+    fn put(cx: &mut ModCx<'_>, key: &str, value: &SettingValue) {
+        if let Err(e) = cx.settings().set(key, value) {
+            host_sys::log::warn(&format!("cheats: the row {key} could not follow the game: {e}"));
+        }
+    }
+
+    /// The inventory's rows locked or not (`inventory`), and Time of day (`clock`), when that changed.
+    fn lock(&mut self, cx: &mut ModCx<'_>, inventory: bool, clock: bool) {
+        if self.locked == Some((inventory, clock)) {
+            return;
+        }
+        self.locked = Some((inventory, clock));
+        let rows = debug_tab::data().rows.iter().map(|r| (r.key.as_str(), inventory));
+        for (key, locked) in rows.chain([(debug_tab::SET_TIME, clock)]) {
+            if let Err(e) = cx.settings().set_locked(key, locked.then_some(NO_SAVE)) {
+                host_sys::log::warn(&format!("cheats: the row {key} could not be locked: {e}"));
+            }
+        }
+    }
+
+    /// A change of inventory row `i`: the player's makes the game's edits; the row following the game does nothing.
+    fn inventory_changed(&mut self, cx: &mut ModCx<'_>, i: usize) {
+        let data = debug_tab::data();
+        let (Some(row), Some(follow)) = (data.rows.get(i), self.inventory.get_mut(i)) else { return };
+        let want = Self::value(cx, &row.key);
+        // (the mod's own change, following the game; a row never followed starts at its default, 0)
+        if follow.shown == Some(want) {
+            return;
+        }
+        let counts = game_core::travel::inventory().counts;
+        if !Self::save_loaded(&counts) {
             host_sys::log::info("cheats: load a save to edit the inventory");
             return;
-        };
-        if self.amount_shown == Some((item, want)) {
-            return; // (the row following the game, not the player)
         }
-        let amount = debug_tab::data().items.get(i).is_some_and(|it| it.amount);
-        for code in debug_tab::inventory_actions(i, amount, have, want) {
-            Self::act(code);
+        follow.set(want, host_sys::time::now_ns());
+        self.changes.held.insert(i, want);
+        self.send_changes();
+    }
+
+    /// The edits for the held changes queued, when the earlier ones are in the game's counts.
+    fn send_changes(&mut self) {
+        let inventory = game_core::travel::inventory();
+        let busy = game_core::debug::queued_actions() > 0;
+        let sent: Vec<usize> = self.changes.held.keys().copied().collect();
+        let codes = self.changes.edits(debug_tab::data(), &inventory.counts, inventory.read, busy);
+        // (each row sent keeps the player's value while the game takes it, from now)
+        let now = host_sys::time::now_ns();
+        for i in sent.into_iter().filter(|i| !self.changes.held.contains_key(i)) {
+            if let Some(follow) = self.inventory.get_mut(i)
+                && let Some(want) = follow.shown
+            {
+                follow.set(want, now);
+            }
         }
-        self.amount_shown = Some((item, want));
+        for code in codes {
+            if let Err(e) = command::queue(i64::from(code)) {
+                host_sys::log::warn(&format!("cheats: the action {code} is refused: {e}"));
+            }
+        }
     }
 }
 
@@ -431,7 +607,11 @@ impl Mod for CheatsMod {
     fn frame(&mut self, cx: &mut ModCx<'_>) {
         self.switch_asked(cx);
         if self.rows.tools {
-            self.show_amount(cx);
+            self.frames = self.frames.wrapping_add(1);
+            if self.frames >= FOLLOW_FRAMES || self.locked.is_none() {
+                self.frames = 0;
+                self.follow(cx);
+            }
         }
         let Some((cheats, bases)) = self.cheats.as_mut() else { return };
         if !cheats.any_on() {
@@ -444,17 +624,22 @@ impl Mod for CheatsMod {
     }
 
     fn setting_changed(&mut self, cx: &mut ModCx<'_>, key: &str) {
-        if let Some(code) = debug_tab::action_of(key, |k| Self::choice(cx, k)) {
+        if let Some(code) = debug_tab::action_of(key, |k| Self::value(cx, k)) {
+            if key == debug_tab::SET_TIME {
+                // (the hour picked stands while the game takes it)
+                let hour = Self::value(cx, debug_tab::CLOCK_HOUR);
+                self.clock.set(hour, host_sys::time::now_ns());
+            }
             Self::act(code);
             return;
         }
-        match key {
-            debug_tab::INVENTORY_AMOUNT => return self.set_amount(cx),
-            k if debug_tab::INVENTORY_SECTIONS.contains(&k) => {
-                self.inventory_section = debug_tab::INVENTORY_SECTIONS.iter().position(|s| *s == k).unwrap_or(0);
-                self.amount_shown = None;
-                return self.show_amount(cx);
+        if key.starts_with(debug_tab::INVENTORY_PREFIX) {
+            if let Some(i) = debug_tab::data().rows.iter().position(|r| r.key == key) {
+                self.inventory_changed(cx, i);
             }
+            return;
+        }
+        match key {
             k if debug_tab::KEYS.contains(&k) => return,
             // (the tools can change progress: the Debug tab's Autosave, the developer area's setting, goes off with them)
             DEBUG_TOOLS
@@ -497,6 +682,60 @@ mod tests {
         Knobs::OFF.apply();
         assert!(!game_core::debug::flight() && !game_core::debug::tools_on() && !game_core::debug::free_camera());
         assert_eq!(game_core::debug::speed_percent(), 100);
+    }
+
+    #[test]
+    fn a_row_follows_the_game_and_keeps_the_players_value_until_the_game_has_it() {
+        let mut f = Follow::default();
+        assert_eq!(f.next(0, false, 0), Some(0));
+        assert_eq!(f.next(0, false, 1), None, "unchanged");
+        f.set(3, 10);
+        assert_eq!(f.next(0, true, 20), None, "edits still queued");
+        assert_eq!(f.next(0, false, 30), None, "the game's counts not read again yet");
+        assert_eq!(f.next(3, false, 40), None, "the game has it: the row shows it already");
+        assert_eq!(f.next(2, false, 50), Some(2), "then the game's again");
+        f.set(5, 60);
+        assert_eq!(f.next(4, false, 60 + SETTLE_NS), Some(4), "the game never had it: its value after a while");
+    }
+
+    #[test]
+    fn a_change_made_while_edits_are_out_is_worked_out_from_what_the_game_did() {
+        let data = debug_tab::data();
+        let at = |key: &str| data.rows.iter().position(|r| r.key == key).unwrap_or_else(|| panic!("{key} is a row"));
+        let mut counts = vec![Some(0); data.items.len()];
+        let edit = |i: usize, amount: bool, have: i32, want: i32| debug_tab::inventory_actions(i, amount, have, want);
+
+        // a count the game caps: 30 asked of a bag of 20, then 29 and, before that goes, 25
+        let bombs = at("inv_bombs");
+        let item = data.rows[bombs].items[0];
+        let mut c = Changes::default();
+        c.held.insert(bombs, 30);
+        assert_eq!(c.edits(data, &counts, 7, false), edit(item, true, 0, 30), "the first goes at once");
+        c.held.insert(bombs, 29);
+        assert_eq!(c.edits(data, &counts, 7, true), Vec::<i32>::new(), "still queued");
+        c.held.insert(bombs, 25);
+        assert_eq!(c.edits(data, &counts, 9, true), Vec::<i32>::new(), "still queued, however many reads");
+        counts[item] = Some(20);
+        assert_eq!(
+            c.edits(data, &counts, 10, false),
+            Vec::<i32>::new(),
+            "this read may have begun before the last edit"
+        );
+        assert_eq!(c.edits(data, &counts, 11, false), edit(item, true, 20, 25), "from the 20 the game kept");
+
+        // a thing had or not: checked and cleared again is two toggles once the first shows
+        let sword = at("inv_kokiri_sword");
+        let item = data.rows[sword].items[0];
+        let mut c = Changes::default();
+        c.held.insert(sword, 1);
+        assert_eq!(c.edits(data, &counts, 20, false), edit(item, false, 0, 1));
+        c.held.insert(sword, 0);
+        assert_eq!(c.edits(data, &counts, 21, false), []);
+        counts[item] = Some(1);
+        assert_eq!(c.edits(data, &counts, 22, false), edit(item, false, 1, 0));
+        // nothing to edit leaves nothing out
+        assert_eq!(c.edits(data, &counts, 24, false), []);
+        assert_eq!(c.out, None);
     }
 
     #[test]

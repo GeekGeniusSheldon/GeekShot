@@ -22,10 +22,6 @@ use crate::text::{self, Fonts, TextLayout, TextStyle};
 pub const TITLE_BAR: f32 = 54.0;
 /// A Tabs' strip of titles.
 pub const TAB_STRIP: f32 = 52.0;
-/// An input's row.
-pub const ROW: f32 = 60.0;
-/// An input's width with no room given (the menu's column).
-pub const INPUT_W: f32 = 540.0;
 /// A window's width when it gives none.
 pub const WINDOW_W: f32 = 720.0;
 /// A window's padding when its style gives none.
@@ -72,6 +68,8 @@ pub struct Laid {
     pub state: u8,
     /// Its props.
     pub props: Arc<NodeProps>,
+    /// Drawn in the built-in theme ([`Theme::builtin`]): a `builtinTheme` Box's, or inside one.
+    pub builtin: bool,
 }
 
 /// A root laid out: its nodes, parents before children.
@@ -89,6 +87,8 @@ pub struct RootLayout {
 pub struct LayoutCx<'a> {
     /// The theme.
     pub theme: &'a Theme,
+    /// The whole root is drawn in the built-in theme ([`Theme::builtin`]), whatever `theme` is.
+    pub builtin: bool,
     /// The fonts.
     pub fonts: &'a mut Fonts,
     /// The Texts' layouts.
@@ -107,6 +107,8 @@ pub struct LayoutCx<'a> {
     pub sizing: &'a dyn Fn(u32) -> Option<[Option<f32>; 2]>,
     /// The controller's glyphs the ButtonPrompts show (`paint::prompt_text`).
     pub glyphs: u32,
+    /// A Slider's value while it is dragged and not yet the mod's (`commitOnRelease`, or a frame ahead of the mod).
+    pub pending: &'a dyn Fn(u32) -> Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,6 +226,10 @@ struct Build<'d, 'c, 'x, 'r> {
     /// The root fills the width it is laid out in when its style gives it none (a slot's filler, the hosted page):
     /// taffy shrinks a flex root to its content, so a control with no content of its own would be 0 wide.
     fill_width: bool,
+    /// The Slider the nodes being built are in: its value's share of its range, and its value's text.
+    slider: Option<(f32, Option<Arc<str>>)>,
+    /// The node being built is drawn in the built-in theme.
+    builtin: bool,
 }
 
 struct Item {
@@ -235,10 +241,10 @@ struct Item {
     inh: Inherited,
     state: u8,
     props: Arc<NodeProps>,
+    builtin: bool,
 }
 
 impl Build<'_, '_, '_, '_> {
-    #[allow(clippy::too_many_lines)]
     fn node(
         &mut self,
         id: u32,
@@ -248,13 +254,38 @@ impl Build<'_, '_, '_, '_> {
         depth: usize,
         placed: Placed,
     ) -> Option<NodeId> {
+        // (a `builtinTheme` Box: it and what is under it in the built-in theme, its text's colour and size that one's)
+        let outer = self.builtin;
+        let mut inh = *inh;
+        if !outer && self.doc.nodes.get(&id).is_some_and(|n| n.props.builtin_theme) {
+            self.builtin = true;
+            let root = Inherited::root(Theme::builtin());
+            inh.color = root.color;
+            inh.font_size = root.font_size;
+        }
+        let out = self.node_in(id, parent, &inh, up, depth, placed);
+        self.builtin = outer;
+        out
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn node_in(
+        &mut self,
+        id: u32,
+        parent: usize,
+        inh: &Inherited,
+        up: u8,
+        depth: usize,
+        placed: Placed,
+    ) -> Option<NodeId> {
         let n = self.doc.nodes.get(&id)?.clone();
-        let theme = self.cx.theme;
+        let theme = if self.builtin { Theme::builtin() } else { self.cx.theme };
         let disabled = if n.props.disabled { style::state::DISABLED } else { 0 };
         let selected = if n.props.selected { style::state::SELECTED } else { 0 };
-        // (a node inside a Pressable is in its states too: its state blocks apply through it)
+        // (a node inside a Pressable or a Choice is in its states too: its state blocks apply through it)
         let state = (self.cx.state)(id) | disabled | selected | up;
-        let down = if n.kind == Kind::Pressable { state } else { up };
+        let down =
+            if matches!(n.kind, Kind::Pressable | Kind::Choice | Kind::Slider | Kind::Keybind) { state } else { up };
         let empty: Arc<[u32]> = Arc::from([]);
         let ids = n.props.style.clone().unwrap_or(empty);
         let computed = self.doc.styles.resolve(&ids, state, theme);
@@ -278,16 +309,21 @@ impl Build<'_, '_, '_, '_> {
         match n.kind {
             Kind::Text => {
                 let ts = text_style(&mine, p);
+                // (a Slider's value part: the text the Slider gives its value, as dragged)
+                let own = (p.part == Some(crate::ops::Part::Value))
+                    .then(|| self.slider.as_ref().and_then(|s| s.1.clone()))
+                    .flatten();
+                let shown = own.as_ref().unwrap_or(&n.text);
                 let key = (self.doc.serial, id);
                 let scale = self.cx.scale;
                 let fresh = self
                     .cx
                     .texts
                     .get(&key)
-                    .is_none_or(|e| e.text != n.text || e.style != ts || (e.scale - scale).abs() > f32::EPSILON);
+                    .is_none_or(|e| e.text != *shown || e.style != ts || (e.scale - scale).abs() > f32::EPSILON);
                 if fresh {
-                    let layout = text::layout(self.cx.fonts, &n.text, &ts, scale);
-                    self.cx.texts.insert(key, TextEntry { text: Arc::clone(&n.text), style: ts, scale, layout });
+                    let layout = text::layout(self.cx.fonts, shown, &ts, scale);
+                    self.cx.texts.insert(key, TextEntry { text: Arc::clone(shown), style: ts, scale, layout });
                     if let Some(nid) = self.rt.ids.get(&id) {
                         let _ = self.rt.tree.mark_dirty(*nid); // (its measure's answer changed)
                     }
@@ -306,9 +342,9 @@ impl Build<'_, '_, '_, '_> {
                 measure = Some(Measure::Fixed(w, h));
             }
             Kind::Icon => measure = Some(Measure::Fixed(mine.font_size, mine.font_size)),
-            Kind::Slider | Kind::Choice | Kind::Keybind | Kind::TextInput => {
-                let h = if p.multiline { 3.0 * ROW } else { ROW };
-                measure = Some(Measure::Fixed(INPUT_W, h));
+            Kind::TextInput => {
+                // (as tall as a line of its text: its box is its style's (the kit's well, a row tall; three, multiline))
+                measure = Some(Measure::Fixed(0.0, mine.font_size * 1.3));
             }
             Kind::ButtonPrompt => {
                 // (as wide as the cap's text it shows now (the keys' or the pad's glyphs, a key's name), bold at its size
@@ -380,6 +416,12 @@ impl Build<'_, '_, '_, '_> {
                 s.size.height = Dimension::length(h);
             }
         }
+        // (a Slider's fill part: its value's share of its parent wide)
+        if p.part == Some(crate::ops::Part::Fill)
+            && let Some((share, _)) = &self.slider
+        {
+            s.size.width = Dimension::percent(*share);
+        }
         self.seen.insert(id);
         let me = if let Some(&nid) = self.rt.ids.get(&id) {
             if self.rt.tree.style(nid).ok() != Some(&s) {
@@ -408,9 +450,18 @@ impl Build<'_, '_, '_, '_> {
             inh: mine,
             state,
             props: Arc::clone(&n.props),
+            builtin: self.builtin,
         });
         // (what is not shown costs nothing: no node under it is resolved, shaped or laid out)
         let hidden = placed == Placed::Hidden || computed.layout.display == Display::None;
+        let outer = self.slider.clone();
+        if n.kind == Kind::Slider {
+            let value = (self.cx.pending)(id).unwrap_or(p.value);
+            let span = if p.max > p.min { p.max - p.min } else { 1.0 };
+            #[allow(clippy::cast_possible_truncation)]
+            let share = ((value - p.min) / span).clamp(0.0, 1.0) as f32;
+            self.slider = Some((share, crate::paint::slider_text(p, value).map(Arc::from)));
+        }
         if n.kind.has_children() && depth < crate::caps::DEPTH && !hidden {
             let shown = if n.kind == Kind::Tabs { Some((self.cx.tab)(id, p)) } else { None };
             let mut kids = Vec::with_capacity(n.children.len());
@@ -430,6 +481,7 @@ impl Build<'_, '_, '_, '_> {
                 let Some(cn) = self.node(*c, at, &mine, down, depth + 1, place) else { continue };
                 kids.push(cn);
             }
+            self.slider = outer;
             let was = self.rt.tree.children(me).unwrap_or_default();
             if was != kids {
                 let me = self.lose_children(id, at, me, &was, &kids);
@@ -491,8 +543,9 @@ pub fn layout_root(
     cx: &mut LayoutCx<'_>,
     rt: &mut RootTree,
 ) -> RootLayout {
-    let inh = Inherited::root(cx.theme);
+    let inh = Inherited::root(if cx.builtin { Theme::builtin() } else { cx.theme });
     let serial = doc.serial;
+    let builtin = cx.builtin;
     let mut b = Build {
         doc,
         cx,
@@ -501,6 +554,8 @@ pub fn layout_root(
         order: Vec::new(),
         dropped: Vec::new(),
         fill_width: avail[0].is_some(),
+        slider: None,
+        builtin,
     };
     let Some(top) = b.node(root, usize::MAX, &inh, 0, 1, Placed::Own) else {
         return RootLayout::default();
@@ -569,6 +624,7 @@ pub fn layout_root(
             border: [l.border.left, l.border.right, l.border.top, l.border.bottom],
             padding: [l.padding.left, l.padding.right, l.padding.top, l.padding.bottom],
             computed: it.computed,
+            builtin: it.builtin,
             inh: it.inh,
             state: it.state,
             props: it.props,

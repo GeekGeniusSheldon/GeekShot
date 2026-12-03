@@ -128,9 +128,8 @@ export function safeLine(safe: number): { label: string; value: string; help: st
     + "and your mods are kept.") };
 }
 
-/** A mod's state on the list: a fault, or an unsafe permission it holds or needs. */
-/** A mod's state as its line in the list says it, in a word or two; `act`: the player has something to do (or to know:
- *  it runs code that is not sandboxed), drawn in the warning colour, the rest muted. */
+/** A mod's state as its line in the list says it, in a word or two; `act`: the player has something to do (or to know),
+ *  drawn in the warning colour, the rest muted. */
 export function listStatus(r: ModsHostMod): { text: string; act: boolean } {
   if (!r.enabled)
     return { text: t("Off"), act: false };
@@ -148,8 +147,6 @@ export function listStatus(r: ModsHostMod): { text: string; act: boolean } {
     case "cannot": return { text: t("Cannot run"), act: true };
     default: break;
   }
-  if (p?.permissions.some((q) => q.risk === "unsafe" && (q.granted || !q.optional)))
-    return { text: t("On, unsafe"), act: true };
   return { text: t("On"), act: false };
 }
 
@@ -184,7 +181,7 @@ export function about(r: ModsHostMod): [string, string][] {
   }
   const { has, unsafe } = hasOf(r.detail);
   out.push([t("Has"), has || t("Nothing Longshot uses.")]);
-  if (unsafe)
+  if (unsafe && !r.system)   // (Longshot's own: shipped with the game, no warning of theirs)
     out.push([t("Unsafe"), unsafe]);
   if (r.modules)
     out.push([t("Code modules"), r.modules]);

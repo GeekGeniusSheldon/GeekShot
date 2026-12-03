@@ -36,7 +36,7 @@ nothing while nothing changes. The game asks the system for no change notices of
 are walked every 2 s. Mods the launcher installed from the portal (source mods, kept in the builder's cache) never
 change in place and are not watched: an install or an update reaches the game through `profile.json`. A change to a folder
 mod's files, once the folder has been still for 0.3 s (an editor or a copy still writing changes them each walk), is
-checked against what the mod started with (by name, size and time; dot files and `node_modules/` anywhere, and `src/` and
+checked against what the mod started with (by name, size and time; dot files, `node_modules/` and [theme files](themes.md) (`*.theme.toml`, which show without a reload) anywhere, and `src/` and
 `test/` at the top unless the entry is in them, are left out: a mod whose entry is `src/main.ts` has `src/` watched). Changed, at the end of a frame:
 
 1. each TypeScript module of the mod's folder (not `test/`, `node_modules/` or dot names) is compiled first. One that

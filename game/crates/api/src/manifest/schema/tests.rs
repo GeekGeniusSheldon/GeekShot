@@ -152,6 +152,16 @@ fn more_refusals_the_schema_says() {
         assert!(parse(m.to_string().as_bytes(), Reader::Player).is_err(), "taken: {m}");
         assert!(!check.is_valid(&m), "passes the schema: {m}");
     }
+    // (at most SETTINGS_MAX settings of a player's mod; a system mod's as many as it has)
+    let many: Vec<J> = (0..=crate::manifest::setting::SETTINGS_MAX)
+        .map(|i| json!({"id": format!("s{i}"), "type": "toggle", "label": "A"}))
+        .collect();
+    let mut m = with(&script, json!({ "settings": many }));
+    assert!(parse(m.to_string().as_bytes(), Reader::Player).is_err(), "a player's mod's settings past the most");
+    assert!(!check.is_valid(&m), "a player's mod's settings past the most pass the schema");
+    m["id"] = json!("system/b");
+    assert!(parse(m.to_string().as_bytes(), Reader::System).is_ok(), "a system mod's settings are not counted");
+    assert!(check.is_valid(&m), "a system mod's settings fail the schema: {}", why(&check, &m));
     let line = toggle(json!({"id": "a-b", "store": "options", "presetExempt": true,
                              "place": {"tab": "graphics", "section": "screen", "order": 3}}));
     assert!(parse(line.to_string().as_bytes(), Reader::Player).is_ok(), "a player's mod's options line and place");

@@ -11,6 +11,7 @@
 //! sites that read it (player.pose and player.flightRotation) run inside the same update, on the same thread.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
@@ -41,6 +42,12 @@ static HEART_PROTECTION: AtomicBool = AtomicBool::new(false);
 static MENU_ACTION: AtomicI32 = AtomicI32::new(0);
 /// The live input file's `!cheat <action>` waiting (test runs: `game_live_cheat`), 0 none.
 static LIVE_ACTION: AtomicI32 = AtomicI32::new(0);
+
+/// The Debug tab's actions waiting their turn after [`MENU_ACTION`] and [`LIVE_ACTION`], one at each of Link's updates
+/// ([`queue_action`]).
+static QUEUED: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new());
+/// The most actions waiting in [`QUEUED`].
+const QUEUED_MOST: usize = 512;
 
 /// The Debug tools are on: the Cheats mod's row (a run's LONGSHOT_SET too), the mod itself on. Off by default.
 static TOOLS_ON: AtomicBool = AtomicBool::new(false);
@@ -95,9 +102,13 @@ pub fn hearts_protected() -> bool {
     }
 }
 
-/// Sets whether the Debug tools are on (the Cheats mod, as its rows say; off when it stops).
+/// Sets whether the Debug tools are on (the Cheats mod, as its rows say; off when it stops). Off: the actions waiting
+/// are dropped.
 pub fn set_tools_on(on: bool) {
     TOOLS_ON.store(on, Ordering::Relaxed);
+    if !on {
+        clear_queued_actions();
+    }
 }
 
 /// Whether the Debug tools are on, which the rows under them (Damage taken's too) need.
@@ -161,6 +172,26 @@ pub mod movie {
 /// The Debug tab's action, taken at Link's next update (an [`Action`]'s [`Action::code`]); one waiting is replaced.
 pub fn give_action(code: i32) {
     MENU_ACTION.store(code, Ordering::Relaxed);
+}
+
+/// An action after those queued before it, each taken at an update of Link's of its own: none replaces another (an
+/// inventory edit that takes several). Dropped past [`QUEUED_MOST`] waiting.
+pub fn queue_action(code: i32) {
+    let mut q = lock(&QUEUED);
+    if q.len() < QUEUED_MOST {
+        q.push_back(code);
+    }
+}
+
+/// The queued actions not taken yet.
+#[must_use]
+pub fn queued_actions() -> usize {
+    lock(&QUEUED).len()
+}
+
+/// The queued actions dropped (no save to edit).
+pub fn clear_queued_actions() {
+    lock(&QUEUED).clear();
 }
 
 /// The live input file's action (test runs), taken at Link's next update after the Debug tab's.
@@ -403,6 +434,9 @@ impl Tools {
         let mut code = MENU_ACTION.swap(0, Ordering::Relaxed);
         if code == 0 {
             code = LIVE_ACTION.swap(0, Ordering::Relaxed);
+        }
+        if code == 0 {
+            code = lock(&QUEUED).pop_front().unwrap_or(0);
         }
         // (the control bridge's, the API's or the input movie's teleport or age switch: what came of it is kept for
         // its asker)

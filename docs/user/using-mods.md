@@ -100,8 +100,8 @@ need an update of its own.
 
 Open Longshot's menu in the game (<kbd>F1</kbd>) and go to the **Mods** tab (it is there when you have mods). It
 lists your mods first, each with its state at the end of its line (On, Off, or what it needs: Needs your OK, Waits for
-permissions, Stopped, Failed, Not loaded, Cannot run, On, unsafe), and Longshot's own mods under **Built-in**, shut until
-you open it (its title says how many of them need you). Enter on a mod opens its page, whose first row switches it. A
+permissions, Stopped, Failed, Not loaded, Cannot run), and Longshot's own mods under **Built-in**, shut until
+you open it. Enter on a mod opens its page, whose first row switches it. A
 mod of scripts or ReShade presets switches at once. For one that applies at the next start, the list's first lines then
 include **Restart now**, and closing the menu offers the restart too. A mod's **Permissions** page lists what it may do in plain words, the ones it needs first, then the ones
 it may ask for (a checkbox each, which you can switch), the risky ones marked; the help card says more about each.

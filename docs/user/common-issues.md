@@ -190,7 +190,7 @@ Without mesh shaders, Longshot draws through its compute fallback, which leaves 
 
 ### AMD: blocky textures, solid rectangles in the sky, or dark courtyard surfaces
 
-1. **Turn on ASTC as RGBA8:** open the menu (<kbd>F1</kbd>), go to the **Debug** tab, and under **Developer** turn on
+1. **Turn on ASTC as RGBA8:** open the menu (<kbd>F1</kbd>), go to the **Debug** tab, open **Developer** and turn on
    **ASTC as RGBA8**. Restart the game. It keeps those textures as decoded RGBA8 instead of re-encoding them.
 2. **Watch the memory.** It can use much more graphics memory, and stalls when the card runs out. To undo it, turn the
    row off and restart.
@@ -202,7 +202,7 @@ If the row can't be changed, the start sets it for the run (a `LONGSHOT_SET` lin
 
 ### Windows: HDR is on, but the game stays SDR
 
-The **HDR** row in the **Graphics** tab of the menu (<kbd>F1</kbd>) says why under its help ("The picture stays
+The **HDR** row on the **Graphics** tab's **HDR** page in the menu (<kbd>F1</kbd>) says why under its help ("The picture stays
 SDR: ..."), and `longshot_log.txt` has the same in its `vk: HDR:` line.
 
 1. **"HDR is off for this display":** turn on **Use HDR** for the display the game is on, in Windows' **Settings >
@@ -222,7 +222,7 @@ SDR: ..."), and `longshot_log.txt` has the same in its `vk: HDR:` line.
 
 Normal for now: the game prepares each new shader the first time it needs it, and it is smooth the next time you pass.
 You can help remove it for everyone: [send your pipeline list](reporting-and-contributing.md#send-your-pipeline-list)
-(**Debug → Save my pipeline list** in the menu).
+(**Debug → Developer → Save my pipeline list** in the menu).
 
 If it stutters everywhere, for a long time, and the log says `the shaders' preparation was skipped at the build`: delete
 `longshot_prepare_skipped` from the game folder's `cache` folder so the next start prepares them, or build again with

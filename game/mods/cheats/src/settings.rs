@@ -74,6 +74,7 @@ mod tests {
         let keys: Vec<(String, Option<u16>)> = settings()
             .into_iter()
             .filter(|s| !crate::debug_tab::KEYS.contains(&s.key.as_ref()))
+            .filter(|s| !s.key.starts_with(crate::debug_tab::INVENTORY_PREFIX))
             .map(|s| (s.key.into_owned(), s.legacy_id))
             .collect();
         assert_eq!(
@@ -81,8 +82,8 @@ mod tests {
             [
                 ("debug_tools".to_owned(), None),
                 ("heart_protection".to_owned(), Some(32)),
-                ("no-clip_flight".to_owned(), Some(33)),
                 ("movement_speed".to_owned(), Some(36)),
+                ("no-clip_flight".to_owned(), Some(33)),
                 ("free_camera".to_owned(), Some(35)),
             ]
         );

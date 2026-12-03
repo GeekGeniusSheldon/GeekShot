@@ -39,6 +39,10 @@ everyone. This page is what an agent does on top.
 - **Settle every checklist box yourself** from the diff, the checks and the runs. Ask the person you work for at once
   about a box you can't settle: name it, what you found, what you need. Until then it stays unticked with the reason
   beside it, and the pull request stays WIP.
+- **Working on a system mod (`game/mods/`), run the game with its reload on**: `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods`
+  in every run you start, your own or one for the person you work for (`longshot_ctl.py launch --env ...`), so a saved
+  change shows in the running game with no rebuild or restart ([working on a system
+  mod](docs/modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)).
 - **A setting goes in a system mod, with a key.** A menu row is a `[[settings]]` table in a system mod's `mod.toml`
   (`game/mods/<mod>/`), placed by its own `place` (`game/mods/menu/src/layout.ts` keeps the tabs, pages and headings); the renderer or the host reads it
   from the game's snapshot (`LsSettings`), never from a row of its own; the renderer's part of a setting (an applier,

@@ -13,7 +13,6 @@ system = { enabled = "always" }
 id = "debug_tools"
 type = "toggle"
 label = "Enable cheats"
-confirm = "Cheats can change your progress. Use a backup save. Turning cheats on turns off autosave; you can turn it back on in the Debug tab."
 help = "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage."
 default = false
 place = { tab = "cheats", order = 10 }
@@ -26,21 +25,9 @@ type = "toggle"
 label = "Heart protection"
 help = "Protects Link's hearts. Hits can still knock him back."
 default = false
-place = { tab = "cheats", after = "debug_tools", order = 0 }
+place = { tab = "cheats", section = "link", order = 0 }
 store = "run"
 legacyId = 32
-presetExempt = true
-shownIf = "debug_tools"
-
-[[settings]]
-id = "no-clip_flight"
-type = "toggle"
-label = "No-clip flight"
-help = "Enable double-tap Jump for takeoff and landing. Hold Jump to climb or L to descend."
-default = false
-place = { tab = "cheats", after = "debug_tools", order = 10 }
-store = "run"
-legacyId = 33
 presetExempt = true
 shownIf = "debug_tools"
 
@@ -51,9 +38,31 @@ label = "Movement speed"
 help = "How fast Link walks, runs and swims, as a multiple of his own speed. Choose with Left or Right."
 options = ["1x", "1.25x", "1.5x", "2x", "3x"]
 default = 0
-place = { tab = "cheats", after = "debug_tools", order = 110 }
+place = { tab = "cheats", section = "link", order = 30 }
 store = "run"
 legacyId = 36
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "switch_age"
+type = "button"
+label = "Switch age"
+help = "Switches Link between the child and the adult. The map loads again."
+place = { tab = "cheats", section = "link", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "no-clip_flight"
+type = "toggle"
+label = "No-clip flight"
+help = "Enable double-tap Jump for takeoff and landing. Hold Jump to climb or L to descend."
+default = false
+place = { tab = "cheats", section = "movement", order = 0 }
+store = "run"
+legacyId = 33
 presetExempt = true
 shownIf = "debug_tools"
 
@@ -63,7 +72,7 @@ type = "toggle"
 label = "Free camera"
 help = "Move and look with your usual controls. Page Up / Page Down or R / L changes height."
 default = false
-place = { tab = "cheats", after = "debug_tools", order = 70 }
+place = { tab = "cheats", section = "movement", order = 10 }
 store = "run"
 legacyId = 35
 presetExempt = true
@@ -74,7 +83,7 @@ id = "mark_position"
 type = "button"
 label = "Mark position"
 help = "Remembers where Link stands, to come back to with Return to mark."
-place = { tab = "cheats", after = "debug_tools", order = 120 }
+place = { tab = "cheats", section = "movement", order = 20 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
@@ -84,7 +93,18 @@ id = "return_to_mark"
 type = "button"
 label = "Return to mark"
 help = "Takes Link back to the position marked last."
-place = { tab = "cheats", after = "debug_tools", order = 30 }
+place = { tab = "cheats", section = "movement", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "set_time"
+type = "button"
+label = "Time of day"
+picks = "clock_hour"
+help = "The world's clock now, to the hour. Open it and choose an hour to set the clock to it."
+place = { tab = "cheats", section = "world", order = 0 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
@@ -93,7 +113,7 @@ shownIf = "debug_tools"
 id = "clock_hour"
 type = "choice"
 label = "Time of day"
-help = "The hour Set time sets the world's clock to. Choose with Left or Right."
+help = "The hour Time of day sets the world's clock to; while a save is loaded it follows the clock."
 options = [
   "00:00",
   "01:00",
@@ -121,72 +141,18 @@ options = [
   "23:00",
 ]
 default = 12
-place = { tab = "cheats", after = "debug_tools", order = 40 }
+place = { tab = "cheats", section = "world", order = 1 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "set_time"
+id = "teleport"
 type = "button"
-label = "Set time"
-help = "Sets the world's clock to the hour of Time of day."
-place = { tab = "cheats", after = "debug_tools", order = 41 }
-store = "run"
-presetExempt = true
-shownIf = "debug_tools"
-
-[[settings]]
-id = "pouch_item"
-type = "choice"
-label = "Pouch item"
-help = "The item Change quantity changes."
-options = ["Deku Seeds", "Deku Nuts", "Deku Sticks", "Bombs", "Arrows"]
-default = 0
-place = { tab = "cheats", after = "debug_tools", order = 50 }
-store = "run"
-presetExempt = true
-shownIf = "debug_tools"
-
-[[settings]]
-id = "pouch_change"
-type = "choice"
-label = "Change by"
-help = "How many Change quantity adds (or takes away, below zero)."
-options = [
-  "-10",
-  "-9",
-  "-8",
-  "-7",
-  "-6",
-  "-5",
-  "-4",
-  "-3",
-  "-2",
-  "-1",
-  "+1",
-  "+2",
-  "+3",
-  "+4",
-  "+5",
-  "+6",
-  "+7",
-  "+8",
-  "+9",
-  "+10",
-]
-default = 10
-place = { tab = "cheats", after = "debug_tools", order = 51 }
-store = "run"
-presetExempt = true
-shownIf = "debug_tools"
-
-[[settings]]
-id = "change_quantity"
-type = "button"
-label = "Change quantity"
-help = "Adds Change by to the pouch item's amount."
-place = { tab = "cheats", after = "debug_tools", order = 52 }
+label = "Teleport"
+help = "Takes Link to the place you choose. Close the menu to see him arrive. Gerudo Fortress: adult only."
+picks = "teleport_to"
+place = { tab = "cheats", section = "world", order = 10 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
@@ -229,212 +195,806 @@ options = [
   "Gerudo Training Ground",
   "Ganon's Castle",
 ]
+headings = [{ label = "Overworld", first = 0 }, { label = "Dungeons", first = 19 }]
 default = 0
-place = { tab = "cheats", after = "debug_tools", order = 80 }
+place = { tab = "cheats", section = "world", order = 11 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "teleport"
-type = "button"
-label = "Teleport"
-help = "Takes Link to the place of Teleport to. Close the menu to see him arrive."
-place = { tab = "cheats", after = "debug_tools", order = 81 }
+id = "inv_kokiri_sword"
+type = "toggle"
+label = "Kokiri Sword"
+default = false
+place = { tab = "inv_equipment", section = "swords", order = 0 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "switch_age"
-type = "button"
-label = "Switch age"
-help = "Switches Link between the child and the adult. The map loads again."
-place = { tab = "cheats", after = "debug_tools", order = 90 }
+id = "inv_master_sword"
+type = "toggle"
+label = "Master Sword"
+default = false
+place = { tab = "inv_equipment", section = "swords", order = 10 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "inventory_equipment"
-type = "choice"
-label = "Equipment"
-help = "An item of the inventory's Equipment. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
-options = [
-  "Kokiri Sword",
-  "Master Sword",
-  "Giant's Knife",
-  "Biggoron's Sword",
-  "Deku Shield",
-  "Hylian Shield",
-  "Mirror Shield",
-  "Goron Tunic",
-  "Zora Tunic",
-  "Iron Boots",
-  "Hover Boots",
-]
-default = 0
-place = { tab = "cheats", after = "debug_tools", order = 100 }
+id = "inv_giants_knife"
+type = "toggle"
+label = "Giant's Knife"
+default = false
+place = { tab = "inv_equipment", section = "swords", order = 20 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "inventory_items"
-type = "choice"
-label = "Items"
-help = "An item of the inventory's Items. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
-options = [
-  "Deku Sticks",
-  "Deku Nuts",
-  "Bombs",
-  "Bombchus",
-  "Fairy Slingshot",
-  "Deku Seeds",
-  "Fairy Bow",
-  "Arrows",
-  "Fire Arrow",
-  "Ice Arrow",
-  "Light Arrow",
-  "Din's Fire",
-  "Farore's Wind",
-  "Nayru's Love",
-  "Fairy Ocarina",
-  "Ocarina of Time",
-  "Hookshot",
-  "Longshot",
-  "Boomerang",
-  "Lens of Truth",
-  "Magic Beans",
-  "Megaton Hammer",
-  "Empty Bottle",
-  "Zelda's Letter",
-]
-default = 0
-place = { tab = "cheats", after = "debug_tools", order = 101 }
+id = "inv_biggorons_sword"
+type = "toggle"
+label = "Biggoron's Sword"
+default = false
+place = { tab = "inv_equipment", section = "swords", order = 30 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "inventory_masks"
-type = "choice"
-label = "Masks"
-help = "An item of the inventory's Masks. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
-options = [
-  "Keaton Mask",
-  "Skull Mask",
-  "Spooky Mask",
-  "Bunny Hood",
-  "Goron Mask",
-  "Zora Mask",
-  "Gerudo Mask",
-  "Mask of Truth",
-]
-default = 0
-place = { tab = "cheats", after = "debug_tools", order = 102 }
+id = "inv_deku_shield"
+type = "toggle"
+label = "Deku Shield"
+default = false
+place = { tab = "inv_equipment", section = "shields", order = 0 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "inventory_upgrades"
-type = "choice"
-label = "Upgrades"
-help = "An item of the inventory's Upgrades. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
-options = [
-  "Goron's Bracelet",
-  "Silver Gauntlets",
-  "Golden Gauntlets",
-  "Silver Scale",
-  "Golden Scale",
-  "Bomb Bag",
-  "Big Bomb Bag",
-  "Biggest Bomb Bag",
-  "Quiver",
-  "Big Quiver",
-  "Biggest Quiver",
-  "Bullet Bag",
-  "Big Bullet Bag",
-  "Biggest Bullet Bag",
-  "Adult's Wallet",
-  "Giant's Wallet",
-  "Magic Meter",
-  "Double Magic",
-  "Double Defense",
-]
-default = 0
-place = { tab = "cheats", after = "debug_tools", order = 103 }
+id = "inv_hylian_shield"
+type = "toggle"
+label = "Hylian Shield"
+default = false
+place = { tab = "inv_equipment", section = "shields", order = 10 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "inventory_quest"
-type = "choice"
-label = "Quest"
-help = "An item of the inventory's Quest. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
-options = [
-  "Kokiri's Emerald",
-  "Goron's Ruby",
-  "Zora's Sapphire",
-  "Forest Medallion",
-  "Fire Medallion",
-  "Water Medallion",
-  "Shadow Medallion",
-  "Spirit Medallion",
-  "Light Medallion",
-  "Zelda's Lullaby",
-  "Epona's Song",
-  "Saria's Song",
-  "Sun's Song",
-  "Song of Time",
-  "Song of Storms",
-  "Minuet of Forest",
-  "Bolero of Fire",
-  "Serenade of Water",
-  "Nocturne of Shadow",
-  "Requiem of Spirit",
-  "Prelude of Light",
-  "Stone of Agony",
-  "Gerudo's Card",
-  "Gold Skulltula Tokens",
-]
-default = 0
-place = { tab = "cheats", after = "debug_tools", order = 104 }
+id = "inv_mirror_shield"
+type = "toggle"
+label = "Mirror Shield"
+default = false
+place = { tab = "inv_equipment", section = "shields", order = 20 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "inventory_more_upgrades"
-type = "choice"
-label = "More Upgrades"
-help = "An item of the inventory's More Upgrades: the Deku Stick and Deku Nut bags. Amount below shows and sets the item chosen last, here or in another section. Load a save first."
-options = [
-  "Deku Stick Bag",
-  "Big Deku Stick Bag",
-  "Biggest Deku Stick Bag",
-  "Deku Nut Bag",
-  "Big Deku Nut Bag",
-  "Biggest Deku Nut Bag",
-]
-default = 0
-place = { tab = "cheats", after = "debug_tools", order = 105 }
+id = "inv_goron_tunic"
+type = "toggle"
+label = "Goron Tunic"
+default = false
+place = { tab = "inv_equipment", section = "outfit", order = 0 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
-id = "inventory_amount"
+id = "inv_zora_tunic"
+type = "toggle"
+label = "Zora Tunic"
+default = false
+place = { tab = "inv_equipment", section = "outfit", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_iron_boots"
+type = "toggle"
+label = "Iron Boots"
+default = false
+place = { tab = "inv_equipment", section = "outfit", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_hover_boots"
+type = "toggle"
+label = "Hover Boots"
+default = false
+place = { tab = "inv_equipment", section = "outfit", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_deku_sticks"
 type = "slider"
-label = "Amount"
-help = "How many Link has of the inventory item chosen last. For an item he has or not: 0 takes it away, 1 or more gives it."
+label = "Deku Sticks"
 min = 0
-max = 999
+max = 30
 step = 1
 default = 0
-place = { tab = "cheats", after = "debug_tools", order = 106 }
+commitOnRelease = true
+place = { tab = "inv_items", section = "ammunition", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_deku_nuts"
+type = "slider"
+label = "Deku Nuts"
+min = 0
+max = 40
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_items", section = "ammunition", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_bombs"
+type = "slider"
+label = "Bombs"
+min = 0
+max = 40
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_items", section = "ammunition", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_bombchus"
+type = "slider"
+label = "Bombchus"
+min = 0
+max = 50
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_items", section = "ammunition", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_deku_seeds"
+type = "slider"
+label = "Deku Seeds"
+min = 0
+max = 50
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_items", section = "ammunition", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_arrows"
+type = "slider"
+label = "Arrows"
+min = 0
+max = 50
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_items", section = "ammunition", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_magic_beans"
+type = "slider"
+label = "Magic Beans"
+min = 0
+max = 10
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_items", section = "ammunition", order = 60 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_slingshot"
+type = "toggle"
+label = "Fairy Slingshot"
+default = false
+place = { tab = "inv_items", section = "tools", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_bow"
+type = "toggle"
+label = "Fairy Bow"
+default = false
+place = { tab = "inv_items", section = "tools", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_hookshot"
+type = "choice"
+label = "Hookshot"
+options = ["None", "Hookshot", "Longshot"]
+default = 0
+place = { tab = "inv_items", section = "tools", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_boomerang"
+type = "toggle"
+label = "Boomerang"
+default = false
+place = { tab = "inv_items", section = "tools", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_hammer"
+type = "toggle"
+label = "Megaton Hammer"
+default = false
+place = { tab = "inv_items", section = "tools", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_lens_of_truth"
+type = "toggle"
+label = "Lens of Truth"
+default = false
+place = { tab = "inv_items", section = "tools", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_ocarina"
+type = "choice"
+label = "Ocarina"
+options = ["None", "Fairy Ocarina", "Ocarina of Time"]
+default = 0
+place = { tab = "inv_items", section = "tools", order = 60 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_empty_bottles"
+type = "slider"
+label = "Empty Bottle"
+min = 0
+max = 5
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_items", section = "tools", order = 70 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_letter"
+type = "toggle"
+label = "Zelda's Letter"
+default = false
+place = { tab = "inv_items", section = "tools", order = 80 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_fire_arrow"
+type = "toggle"
+label = "Fire Arrow"
+default = false
+place = { tab = "inv_items", section = "magic", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_ice_arrow"
+type = "toggle"
+label = "Ice Arrow"
+default = false
+place = { tab = "inv_items", section = "magic", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_light_arrow"
+type = "toggle"
+label = "Light Arrow"
+default = false
+place = { tab = "inv_items", section = "magic", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_dins_fire"
+type = "toggle"
+label = "Din's Fire"
+default = false
+place = { tab = "inv_items", section = "magic", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_farores_wind"
+type = "toggle"
+label = "Farore's Wind"
+default = false
+place = { tab = "inv_items", section = "magic", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_nayrus_love"
+type = "toggle"
+label = "Nayru's Love"
+default = false
+place = { tab = "inv_items", section = "magic", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_keaton"
+type = "toggle"
+label = "Keaton Mask"
+default = false
+place = { tab = "inv_masks", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_skull"
+type = "toggle"
+label = "Skull Mask"
+default = false
+place = { tab = "inv_masks", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_spooky"
+type = "toggle"
+label = "Spooky Mask"
+default = false
+place = { tab = "inv_masks", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_bunny"
+type = "toggle"
+label = "Bunny Hood"
+default = false
+place = { tab = "inv_masks", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_goron"
+type = "toggle"
+label = "Goron Mask"
+default = false
+place = { tab = "inv_masks", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_zora"
+type = "toggle"
+label = "Zora Mask"
+default = false
+place = { tab = "inv_masks", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_gerudo"
+type = "toggle"
+label = "Gerudo Mask"
+default = false
+place = { tab = "inv_masks", order = 60 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_mask_truth"
+type = "toggle"
+label = "Mask of Truth"
+default = false
+place = { tab = "inv_masks", order = 70 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_gauntlets"
+type = "choice"
+label = "Bracelet and gauntlets"
+options = ["None", "Goron's Bracelet", "Silver Gauntlets", "Golden Gauntlets"]
+default = 0
+place = { tab = "inv_upgrades", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_scale"
+type = "choice"
+label = "Scale"
+options = ["None", "Silver Scale", "Golden Scale"]
+default = 0
+place = { tab = "inv_upgrades", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_wallet"
+type = "choice"
+label = "Wallet"
+options = ["None", "Adult's Wallet", "Giant's Wallet"]
+default = 0
+place = { tab = "inv_upgrades", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_quiver"
+type = "choice"
+label = "Quiver"
+options = ["None", "Quiver", "Big Quiver", "Biggest Quiver"]
+default = 0
+place = { tab = "inv_upgrades", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_bullet_bag"
+type = "choice"
+label = "Bullet Bag"
+options = ["None", "Bullet Bag", "Big Bullet Bag", "Biggest Bullet Bag"]
+default = 0
+place = { tab = "inv_upgrades", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_bomb_bag"
+type = "choice"
+label = "Bomb Bag"
+options = ["None", "Bomb Bag", "Big Bomb Bag", "Biggest Bomb Bag"]
+default = 0
+place = { tab = "inv_upgrades", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_stick_bag"
+type = "choice"
+label = "Deku Stick Bag"
+options = ["None", "Deku Stick Bag", "Big Deku Stick Bag", "Biggest Deku Stick Bag"]
+default = 0
+place = { tab = "inv_upgrades", order = 60 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_nut_bag"
+type = "choice"
+label = "Deku Nut Bag"
+options = ["None", "Deku Nut Bag", "Big Deku Nut Bag", "Biggest Deku Nut Bag"]
+default = 0
+place = { tab = "inv_upgrades", order = 70 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_magic_meter"
+type = "choice"
+label = "Magic Meter"
+options = ["None", "Magic Meter", "Double Magic"]
+default = 0
+place = { tab = "inv_upgrades", order = 80 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_double_defense"
+type = "toggle"
+label = "Double Defense"
+default = false
+place = { tab = "inv_upgrades", order = 90 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_stone_forest"
+type = "toggle"
+label = "Kokiri's Emerald"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_stone_fire"
+type = "toggle"
+label = "Goron's Ruby"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_stone_water"
+type = "toggle"
+label = "Zora's Sapphire"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_medal_forest"
+type = "toggle"
+label = "Forest Medallion"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_medal_fire"
+type = "toggle"
+label = "Fire Medallion"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_medal_water"
+type = "toggle"
+label = "Water Medallion"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_medal_shadow"
+type = "toggle"
+label = "Shadow Medallion"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 60 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_medal_spirit"
+type = "toggle"
+label = "Spirit Medallion"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 70 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_medal_light"
+type = "toggle"
+label = "Light Medallion"
+default = false
+place = { tab = "inv_quest", section = "stones_medallions", order = 80 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_lullaby"
+type = "toggle"
+label = "Zelda's Lullaby"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_eponasong"
+type = "toggle"
+label = "Epona's Song"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_sariasong"
+type = "toggle"
+label = "Saria's Song"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 20 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_sunsong"
+type = "toggle"
+label = "Sun's Song"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 30 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_timesong"
+type = "toggle"
+label = "Song of Time"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 40 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_stormsong"
+type = "toggle"
+label = "Song of Storms"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 50 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_forestminuet"
+type = "toggle"
+label = "Minuet of Forest"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 60 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_firebolero"
+type = "toggle"
+label = "Bolero of Fire"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 70 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_waterserenade"
+type = "toggle"
+label = "Serenade of Water"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 80 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_shadownocturne"
+type = "toggle"
+label = "Nocturne of Shadow"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 90 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_spiritrequiem"
+type = "toggle"
+label = "Requiem of Spirit"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 100 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_song_lightprelude"
+type = "toggle"
+label = "Prelude of Light"
+default = false
+place = { tab = "inv_quest", section = "songs", order = 110 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_stone_of_agony"
+type = "toggle"
+label = "Stone of Agony"
+default = false
+place = { tab = "inv_quest", section = "other", order = 0 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_gerudos_card"
+type = "toggle"
+label = "Gerudo's Card"
+default = false
+place = { tab = "inv_quest", section = "other", order = 10 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "inv_skulltula_tokens"
+type = "slider"
+label = "Gold Skulltula Tokens"
+min = 0
+max = 100
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_quest", section = "other", order = 20 }
 store = "run"
 presetExempt = true
 shownIf = "debug_tools"

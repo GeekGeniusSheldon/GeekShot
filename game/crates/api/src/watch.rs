@@ -13,7 +13,7 @@
 //! nothing changes. Each notice is placed by its path in a table of at most [`FOLDERS`] folders, under a lock:
 //!
 //! - in a folder whose script mod runs ([`Watch::script`]): that mod's reload, once the folder has been quiet
-//!   [`QUIET_NS`] and its files' hash (name, size, time: at most [`WALK_FILES`] files; not `.` names or `node_modules`,
+//!   [`QUIET_NS`] and its files' hash (name, size, time: at most [`WALK_FILES`] files; not `.` names, `node_modules` or Menu theme files (`*.theme.toml`: `loader::themes`' own),
 //!   nor `src/` or `test/` at its top unless its entry is there) changed: an editor's or a build's several writes make
 //!   one reload;
 //! - in the `romfs/` or `patches/` of a folder whose files the start serves ([`Watch::content`]), or anywhere in one
@@ -637,6 +637,10 @@ impl Table {
             }
             Notice::Root(rel) => rel.as_str(),
         };
+        // (a Menu theme's file: the loader's own look takes it in, loader::themes, with nothing reloaded or rescanned)
+        if rel.ends_with(crate::manifest::THEME_SUFFIX) {
+            return;
+        }
         // (the deepest folder it is under: a mod in a mod's folder is its own)
         let mut found: Option<(usize, &str)> = None;
         for (i, f) in self.folders.iter().enumerate() {

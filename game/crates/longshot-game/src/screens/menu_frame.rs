@@ -61,6 +61,8 @@ pub struct FrameIn {
     pub compact: bool,
     /// The Menu theme, for its cards' corners (drawn at the menu's size).
     pub theme: i32,
+    /// That theme's card corners where it is not a built-in one's by its number (`None`: [`Theme::by_number`]'s).
+    pub card_radius: Option<f32>,
     /// The compact key as its cap shows it (the Compact menu key row's: `"Right Shift"`, `"F3"`): `None` with no key
     /// bound, its hint then the pad's alone (`pad`).
     pub compact_key: Option<String>,
@@ -189,7 +191,9 @@ fn card_style(f: &FrameIn, v: &dyn Fn(f32) -> f32) -> String {
     format!(
         "\"background\":\"{}\",\"borderRadius\":{:.1},\"boxShadow\":{{\"x\":0,\"y\":{:.1},\"blur\":{:.1},\"color\":\"$shade\"}}",
         if f.compact { "$cardCompact" } else { "$card" },
-        v(Theme::by_number(f.theme, 0).size(SizeToken::RadiusCard) * d * f.screen().density()),
+        v(f.card_radius.unwrap_or_else(|| Theme::by_number(f.theme, 0).size(SizeToken::RadiusCard))
+            * d
+            * f.screen().density()),
         v(6.0 * d),
         v(24.0 * d),
     )
@@ -472,7 +476,7 @@ fn build(f: &FrameIn) -> Built {
             p,
             "ButtonPrompt",
             &format!(
-                "\"fontSize\":{:.1},\"fontWeight\":\"bold\",\"color\":\"#000000\",\"background\":\"$sand\",\"borderRadius\":\"$radius\",\"size\":{{\"height\":{h:.1}}},\"minSize\":{{\"width\":{h:.1}}},\"padding\":{{\"left\":{:.1},\"right\":{:.1}}},\"alignItems\":\"center\",\"justifyContent\":\"center\"",
+                "\"fontSize\":{:.1},\"fontWeight\":\"bold\",\"color\":\"$sandInk\",\"background\":\"$sand\",\"borderRadius\":\"$radius\",\"size\":{{\"height\":{h:.1}}},\"minSize\":{{\"width\":{h:.1}}},\"padding\":{{\"left\":{:.1},\"right\":{:.1}}},\"alignItems\":\"center\",\"justifyContent\":\"center\"",
                 v(16.0 * d),
                 v(6.0 * d),
                 v(6.0 * d),
@@ -649,6 +653,7 @@ mod tests {
             keys: false,
             compact: false,
             theme: 0,
+            card_radius: None,
             compact_key: Some("Right Shift".into()),
             pad: false,
             dropdown: false,

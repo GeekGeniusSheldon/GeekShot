@@ -208,15 +208,17 @@ def check_sources():
     assert m and tuple(int(x) for x in m.group(1).split(",")) == share.PERCENT, "the Render resolution's shares differ"
     m = re.search(r"constexpr Out kOutputs\[\] = \{(.*?)\};", menu)
     assert m and tuple((int(a), int(b)) for a, b in re.findall(r"\{(\d+), (\d+)\}", m.group(1))) == share.OUTPUTS
-    # the row: system/developer's button on the Debug tab, under the Developer heading of the menu mod's layout (its
+    # the row: system/developer's button on the Developer page the Debug tab links to, of the menu mod's layout (its
     # place's section), labelled Save; its press the pipeline list module's MENU_PRESS; its value (Save, Saved, Not
     # saved) settings-host's from the renderer's status (pipeline_list)
     row = decl_all("save_pipeline_list")
     assert row and row["type"] == "button" and row.get("verb") == "Save" and row["place"]["tab"] == "debug", \
         "the menu has no Save my pipeline list row on the Debug tab"
     layout = (ROOT / "game" / "mods" / "menu" / "src" / "layout.ts").read_text(encoding="utf-8")
-    assert row["place"].get("section") == "developer" and '{ heading: "developer", label: "Developer" }' in layout, \
-        "the row is not under the Debug tab's Developer heading"
+    assert row["place"].get("section") == "developer" and \
+        '{ key: "developer", label: "Developer", from: { tab: "debug", section: "developer" }' in layout and \
+        '{ link: "developer", opens: "developer", label: "Developer",' in layout, \
+        "the row is not on the Debug tab's Developer page"
     assert 'MENU_PRESS(save_pipeline_list, "save_pipeline_list", false) { share_pipeline_list(); }' in menu, \
         "a press of the row does not save the list"
     assert 'return share_value.empty() ? 0 : share_value == "Saved" ? 2 : 3;' in menu, "the row says nothing after a save"

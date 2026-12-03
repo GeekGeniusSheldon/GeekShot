@@ -19,7 +19,11 @@ export type Entry =
   | { readonly heading: string; readonly label: string }
   | Placed & { readonly link: string; readonly opens: string; readonly label: string; readonly help?: string;
       /** A row's key: the link shows only while that row is shown and on (DLSS 5 settings, while DLSS 5 is). */
-      readonly shownWith?: string }
+      readonly shownWith?: string;
+      /** A row's key: the link shows that row's value (while it is not locked). */
+      readonly value?: string;
+      /** A page of the layout: the link shows how many of its rows are on, of how many ("3 / 11"). */
+      readonly count?: string }
   | Placed & { readonly own: "microphone_level" | "no_recordings" };
 
 /** A tab of the strip, or a page a link opens: its id, its title (a key in English), its own lines. */
@@ -27,6 +31,11 @@ export interface Panel {
   readonly key: string;
   readonly label: string;
   readonly entries: readonly Entry[];
+  /** Its rows drawn as the kit's Checklist: what Link has, a row each (the inventory's pages). */
+  readonly checklist?: boolean;
+  /** A page that holds a tab's section: the rows whose place names that tab and section are laid out on this page, and
+   *  the rows placed after or before one of them (view.ts laidOut). A row's place stays as its mod declares it. */
+  readonly from?: { readonly tab: string; readonly section: string };
 }
 
 /** The tabs, in the strip's order (the Mods tab's body is system/mods-tab's slot). */
@@ -34,16 +43,22 @@ export const TABS: readonly Panel[] = [
   { key: "graphics", label: "Graphics", entries: [
     { heading: "resolution", label: "Resolution and upscaling" },
     { link: "dlss5_settings", opens: "dlss5_settings", label: "DLSS 5 settings", shownWith: "dlss5", after: "dlss5",
+      value: "dlss5_preset",
       help: "[EXPERIMENTAL] Opens the DLSS 5 page: the DLSS 5 preset, model resolution, detail and colour strength, style, the model's strengths, the skin mask, the highlight guard and, on an RTX 50 card with both files, the DLSS 5 model." },
     { heading: "framegen", label: "Frame generation and latency" },
     { heading: "screen", label: "Screen" },
-    { heading: "hdr", label: "HDR" },
-    { heading: "accessibility", label: "Accessibility" },
-    { heading: "post_processing", label: "Post-processing" },
-    { heading: "detail", label: "Detail" },
-    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", order: 1000,
-      help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
-    { heading: "gpu", label: "GPU and memory" },
+    // (the rest on pages of their own, each a section of this tab's rows (PAGES' `from`))
+    { heading: "more", label: "More graphics settings" },
+    { link: "graphics_hdr", opens: "graphics_hdr", label: "HDR", value: "hdr",
+      help: "HDR: on or off, paper white, peak brightness, contrast and the tone mapper." },
+    { link: "graphics_post", opens: "graphics_post", label: "Post-processing", value: "reshade_preset",
+      help: "Post-processing: the ReShade presets." },
+    { link: "graphics_detail", opens: "graphics_detail", label: "Detail",
+      help: "Detail: texture filtering, grass, shadows and the simulated turf." },
+    { link: "graphics_accessibility", opens: "graphics_accessibility", label: "Accessibility", value: "colour_vision",
+      help: "Accessibility: colour vision correction." },
+    { link: "graphics_gpu", opens: "graphics_gpu", label: "GPU and memory",
+      help: "GPU and memory: the graphics card and the headset." },
   ] },
   { key: "audio", label: "Audio", entries: [
     { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker", after: "audio_output",
@@ -51,17 +66,19 @@ export const TABS: readonly Panel[] = [
     { own: "microphone_level", after: "test_microphone" },
   ] },
   { key: "gameplay", label: "Gameplay", entries: [
-    { link: "discord_settings", opens: "discord_settings", label: "Discord status", after: "menu_language",
+    { link: "discord_settings", opens: "discord_settings", label: "Discord status", before: "bug_report", order: 650,
       help: "Opens the Discord status page: the status's text, its picture and the picture's text, the Discord application it shows as, and whether other mods may set it. The Discord status mod's switch is its line on the Mods tab." },
+    // (the menu's own look and the languages)
+    { heading: "interface", label: "Interface" },
   ] },
   // (a section for each input a row changes: General what every way of playing shares, its first line the page of
   //  every binding; the keyboard's and the mouse's rows are one section, the menu's keys with them)
   { key: "controls", label: "Controls", entries: [
     { heading: "general", label: "General" },
-    { link: "controls_page", opens: "controls_page", label: "Controls",
+    { link: "controls_page", opens: "controls_page", label: "Controls", value: "layout_preset",
       help: "The layout preset, the button prompts, and which gamepad button and which keys press each of the Switch's buttons." },
     { heading: "controller", label: "Controller" },
-    { link: "motion", opens: "motion", label: "Motion", order: 100,
+    { link: "motion", opens: "motion", label: "Motion", order: 100, value: "motion_controls",
       help: "Motion controls: aiming with the controller's gyroscope, its sensitivity and its inverts." },
     { heading: "keyboard_mouse", label: "Keyboard + Mouse" },
   ] },
@@ -69,11 +86,13 @@ export const TABS: readonly Panel[] = [
   { key: "mods", label: "Mods", entries: [] },
   { key: "debug", label: "Debug", entries: [
     // (the cheats on a page of their own, Debug's first line)
-    { link: "cheats", opens: "cheats", label: "Cheats" },
+    { link: "cheats", opens: "cheats", label: "Cheats", value: "debug_tools" },
     // (the FPS counter's rows after it (their mod's place), then its details' page)
     { link: "fps_details", opens: "fps_details", label: "FPS counter details", after: "fps_counter_size",
       help: "Which lines the FPS counter's Dev level shows, and whether the version and hardware show at every level." },
-    { heading: "developer", label: "Developer" },
+    // (the Developer workaround rows on a page of their own)
+    { link: "developer", opens: "developer", label: "Developer",
+      help: "Workarounds to try when a helper asks you to." },
     { heading: "input_recording", label: "Input recording" },
     { link: "play_recording", opens: "recordings", label: "Play recording", after: "record_input" },
   ] },
@@ -89,6 +108,17 @@ export const PAGES: readonly Panel[] = [
     { own: "no_recordings", after: "last_recording" },
   ] },
   { key: "sim_turf_settings", label: "Simulated turf", entries: [] },
+  { key: "graphics_hdr", label: "HDR", from: { tab: "graphics", section: "hdr" }, entries: [] },
+  { key: "graphics_post", label: "Post-processing", from: { tab: "graphics", section: "post_processing" }, entries: [] },
+  { key: "graphics_detail", label: "Detail", from: { tab: "graphics", section: "detail" }, entries: [
+    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", order: 1000,
+      value: "sim_turf_actor_preset",
+      help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
+  ] },
+  { key: "graphics_accessibility", label: "Accessibility", from: { tab: "graphics", section: "accessibility" },
+    entries: [] },
+  { key: "graphics_gpu", label: "GPU and memory", from: { tab: "graphics", section: "gpu" }, entries: [] },
+  { key: "developer", label: "Developer", from: { tab: "debug", section: "developer" }, entries: [] },
   { key: "discord_settings", label: "Discord status", entries: [] },
   // (the bindings on two pages of their own, the keyboard's and the controller's (the grid of every input on one line
   //  did not fit); the Controls page keeps the general rows, and Reset to defaults and the toggles at its end)
@@ -99,10 +129,45 @@ export const PAGES: readonly Panel[] = [
       help: "Which two gamepad buttons press each of the Switch's buttons, and each control's Toggle." },
     { heading: "bindings", label: "Controls" },
   ] },
-  { key: "cheats", label: "Cheats", entries: [] },
+  // (the cheats grouped by what they act on, the inventory on pages of its own, one a category)
+  { key: "cheats", label: "Cheats", entries: [
+    { link: "inventory", opens: "inventory", label: "Inventory", after: "debug_tools", shownWith: "debug_tools",
+      help: "What Link has: his equipment, items, masks, upgrades and quest things, each to give, take or count." },
+    { heading: "link", label: "Link" },
+    { heading: "movement", label: "Movement" },
+    { heading: "world", label: "World" },
+  ] },
+  { key: "inventory", label: "Inventory", entries: [
+    { link: "inv_equipment", opens: "inv_equipment", label: "Equipment", count: "inv_equipment" },
+    { link: "inv_items", opens: "inv_items", label: "Items", count: "inv_items" },
+    { link: "inv_masks", opens: "inv_masks", label: "Masks", count: "inv_masks" },
+    { link: "inv_upgrades", opens: "inv_upgrades", label: "Upgrades", count: "inv_upgrades" },
+    { link: "inv_quest", opens: "inv_quest", label: "Quest", count: "inv_quest" },
+  ] },
+  { key: "inv_equipment", label: "Equipment", checklist: true, entries: [
+    { heading: "swords", label: "Swords" },
+    { heading: "shields", label: "Shields" },
+    { heading: "outfit", label: "Tunics and boots" },
+  ] },
+  { key: "inv_items", label: "Items", checklist: true, entries: [
+    { heading: "ammunition", label: "Ammunition" },
+    { heading: "tools", label: "Weapons and tools" },
+    { heading: "magic", label: "Magic" },
+  ] },
+  { key: "inv_masks", label: "Masks", checklist: true, entries: [] },
+  { key: "inv_upgrades", label: "Upgrades", checklist: true, entries: [] },
+  { key: "inv_quest", label: "Quest", checklist: true, entries: [
+    { heading: "stones_medallions", label: "Stones and medallions" },
+    { heading: "songs", label: "Songs" },
+    { heading: "other", label: "Other" },
+  ] },
   { key: "controls_keys", label: "Keyboard", entries: [] },
   { key: "controls_pad", label: "Controller", entries: [] },
 ];
+
+/** The picking buttons whose row shows the value of the choice they pick from, by the button's key: its page checks
+ *  that value. */
+export const PICK_VALUES: Readonly<Record<string, string>> = { set_time: "clock_hour" };
 
 /** The menu's own lines' labels and help (keys in English). */
 export const OWN = {

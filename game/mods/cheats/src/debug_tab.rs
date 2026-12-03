@@ -1,83 +1,43 @@
-//! The Debug tab's tools that act: Mark position, Return to mark, Set time, Change quantity, Teleport, Switch age and the
-//! inventory's items. Each is one of the mod's settings (`mod.toml`), drawn by the menu as any mod's rows: a button
-//! acts when pressed ([`action_of`]), the choices beside it say on what (the hour, the pouch item and its change, the
-//! place), and the inventory's Amount shows the chosen item's count, and sets it.
+//! The Debug tab's tools that act: Mark position, Return to mark, Time of day, Teleport, Switch age and the inventory's
+//! rows. Each is one of the mod's settings (`mod.toml`), drawn by the menu as any mod's rows: a button acts when pressed
+//! ([`action_of`]), and a choice it picks from says on what (the hour, the place).
 //!
-//! **Its data** is the mod's own `debug.json`: the inventory's items in the menu's order, by section, each its label,
-//! its pouch name (the game's: `game_core::travel::INVENTORY_ITEMS` holds them in the same order, as an edit names an item by
-//! its place) and its kind (`have`: Link has it or not; `amount`: a count), and the teleport list's sections over
-//! `game_core::travel::DESTINATIONS`. The rows' choices in `mod.toml` are its labels (the tests check the three agree).
+//! **The inventory** is a row a thing ([`InventoryRow`], keys `inv_*`), on a page a category: a toggle for a thing Link
+//! has or not, a slider for a count, a choice for a thing that comes in tiers (None, Quiver, Big Quiver, Biggest
+//! Quiver). The mod keeps each row at what the game says Link holds, and a player's change makes the game's edits
+//! ([`InventoryRow::actions`]).
+//!
+//! **Its data** is the mod's own `debug.json`: `rows`, each inventory row's pouch names (a tiered row's lowest first);
+//! `items`, every pouch name by section with its label and its kind (`have`: Link has it or not; `amount`: a count), in
+//! the order of `game_core::travel::INVENTORY_ITEMS`, as an edit names an item by its place; and the teleport list's
+//! sections over `game_core::travel::DESTINATIONS`, which `mod.toml`'s headings repeat (the tests check all agree).
 
 use std::sync::OnceLock;
 
-use game_core::debug::{AGE_ACTION, HOUR_ACTION, INVENTORY_ACTION, INVENTORY_TOGGLE, POUCH_ACTION, TELEPORT_ACTION};
+use game_core::debug::{AGE_ACTION, HOUR_ACTION, INVENTORY_ACTION, INVENTORY_TOGGLE, TELEPORT_ACTION};
 
 /// Mark position's key.
 pub const MARK_POSITION: &str = "mark_position";
 /// Return to mark's key.
 pub const RETURN_TO_MARK: &str = "return_to_mark";
-/// Time of day's key: the hour Set time sets.
+/// The hour's key: the choice Time of day picks from, kept at the world clock's hour.
 pub const CLOCK_HOUR: &str = "clock_hour";
-/// Set time's key.
+/// Time of day's key: the button that sets the clock to the hour picked.
 pub const SET_TIME: &str = "set_time";
-/// Pouch item's key.
-pub const POUCH_ITEM: &str = "pouch_item";
-/// Change by's key: `-10 ..= -1` then `1 ..= 10`, by index.
-pub const POUCH_CHANGE: &str = "pouch_change";
-/// Change quantity's key.
-pub const CHANGE_QUANTITY: &str = "change_quantity";
 /// Teleport to's key.
 pub const TELEPORT_TO: &str = "teleport_to";
 /// Teleport's key.
 pub const TELEPORT: &str = "teleport";
 /// Switch age's key.
 pub const SWITCH_AGE: &str = "switch_age";
-/// The inventory's sections' rows, in `debug.json`'s order: each chooses an item of its section (a choice holds at
-/// most 64), and Amount is the item chosen last.
-pub const INVENTORY_SECTIONS: [&str; 6] = [
-    "inventory_equipment",
-    "inventory_items",
-    "inventory_masks",
-    "inventory_upgrades",
-    "inventory_quest",
-    "inventory_more_upgrades",
-];
-/// Amount's key: the inventory item's count.
-pub const INVENTORY_AMOUNT: &str = "inventory_amount";
+/// Every inventory row's key starts so.
+pub const INVENTORY_PREFIX: &str = "inv_";
 
-/// Every key of this module's rows.
-pub const KEYS: [&str; 17] = [
-    MARK_POSITION,
-    RETURN_TO_MARK,
-    CLOCK_HOUR,
-    SET_TIME,
-    POUCH_ITEM,
-    POUCH_CHANGE,
-    CHANGE_QUANTITY,
-    TELEPORT_TO,
-    TELEPORT,
-    SWITCH_AGE,
-    INVENTORY_SECTIONS[0],
-    INVENTORY_SECTIONS[1],
-    INVENTORY_SECTIONS[2],
-    INVENTORY_SECTIONS[3],
-    INVENTORY_SECTIONS[4],
-    INVENTORY_SECTIONS[5],
-    INVENTORY_AMOUNT,
-];
+/// Every key of this module's rows but the inventory's.
+pub const KEYS: [&str; 7] = [MARK_POSITION, RETURN_TO_MARK, CLOCK_HOUR, SET_TIME, TELEPORT_TO, TELEPORT, SWITCH_AGE];
 
-/// The most of an item the Amount row sets.
+/// The most of an item a count's row sets.
 pub const AMOUNT_MOST: i32 = 999;
-
-/// The pouch items Change quantity changes, in Pouch item's order (the game's own numbering of them: `0..5`).
-pub const POUCH_ITEMS: usize = 5;
-
-/// Change by's change of its choice `index` (`-10 ..= -1`, then `1 ..= 10`).
-#[must_use]
-pub fn pouch_delta(index: i64) -> i32 {
-    let i = i32::try_from(index.clamp(0, 19)).unwrap_or(0);
-    if i < 10 { i - 10 } else { i - 9 }
-}
 
 /// The action a button's press makes, given the choices beside it (`choice(key)`: a choice's index now), `None` for a
 /// key that is no button of this module's.
@@ -91,10 +51,6 @@ pub fn action_of(key: &str, mut choice: impl FnMut(&str) -> i64) -> Option<i32> 
         MARK_POSITION => 2,
         RETURN_TO_MARK => 3,
         SET_TIME => HOUR_ACTION + index(choice(CLOCK_HOUR), 24),
-        CHANGE_QUANTITY => {
-            let item = index(choice(POUCH_ITEM), POUCH_ITEMS);
-            POUCH_ACTION + item * 32 + pouch_delta(choice(POUCH_CHANGE)) + 10
-        }
         TELEPORT => TELEPORT_ACTION + index(choice(TELEPORT_TO), game_core::travel::DESTINATIONS.len()),
         SWITCH_AGE => AGE_ACTION,
         _ => return None,
@@ -145,38 +101,77 @@ pub struct TeleportSection {
     pub first: usize,
 }
 
+/// An inventory row: its setting's key and the items it stands for, as places in [`DebugData::items`]. One item is a
+/// thing Link has or not, or a count (its [`Item::amount`]); more are its tiers, lowest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryRow {
+    /// Its setting's key.
+    pub key: String,
+    /// Its items.
+    pub items: Vec<usize>,
+}
+
+impl InventoryRow {
+    /// The row's value for what Link holds (`counts`, a count an item, `None` not known): 1 or 0 for a thing he has or
+    /// not, the count (at most `most`), or the highest tier he holds (0 none). `None` while none of its items is known.
+    #[must_use]
+    pub fn value(&self, data: &DebugData, counts: &[Option<i32>], most: i64) -> Option<i64> {
+        let held = |i: usize| counts.get(i).copied().flatten();
+        if self.items.iter().all(|&i| held(i).is_none()) {
+            return None;
+        }
+        Some(match self.items.as_slice() {
+            &[one] if data.items.get(one).is_some_and(|it| it.amount) => {
+                i64::from(held(one).unwrap_or(0)).clamp(0, most.max(0))
+            }
+            &[one] => i64::from(held(one).unwrap_or(0) > 0),
+            tiers => {
+                let top = tiers.iter().rposition(|&i| held(i).unwrap_or(0) > 0);
+                top.and_then(|t| i64::try_from(t + 1).ok()).unwrap_or(0)
+            }
+        })
+    }
+
+    /// The game's edits that make the row's value `want`, in the order they are made. A tiered row takes away every tier
+    /// above the one wanted (every tier for none) and gives the wanted one when Link has it not; the tiers below stay as
+    /// they are.
+    #[must_use]
+    pub fn actions(&self, data: &DebugData, counts: &[Option<i32>], want: i64) -> Vec<i32> {
+        let held = |i: usize| counts.get(i).copied().flatten();
+        let want = i32::try_from(want.clamp(0, i64::from(AMOUNT_MOST))).unwrap_or(0);
+        match self.items.as_slice() {
+            &[one] => {
+                let amount = data.items.get(one).is_some_and(|it| it.amount);
+                held(one).map_or_else(Vec::new, |have| inventory_actions(one, amount, have, want))
+            }
+            tiers => {
+                let want = usize::try_from(want).unwrap_or(0).min(tiers.len());
+                let mut out = Vec::new();
+                for &i in tiers.iter().skip(want).rev() {
+                    if held(i).unwrap_or(0) > 0 {
+                        out.extend(inventory_actions(i, false, 1, 0));
+                    }
+                }
+                if let Some(&i) = want.checked_sub(1).and_then(|w| tiers.get(w))
+                    && held(i) == Some(0)
+                {
+                    out.extend(inventory_actions(i, false, 0, 1));
+                }
+                out
+            }
+        }
+    }
+}
+
 /// `debug.json`, read.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DebugData {
-    /// The inventory's items, in order.
+    /// Every item, in order.
     pub items: Vec<Item>,
+    /// The inventory's rows.
+    pub rows: Vec<InventoryRow>,
     /// The teleport list's sections.
     pub teleport_sections: Vec<TeleportSection>,
-}
-
-/// The item (its place in [`DebugData::items`]) of section `section`'s row at choice `choice`, `None` past either.
-#[must_use]
-pub fn item_at(data: &DebugData, section: usize, choice: i64) -> Option<usize> {
-    let sections = data.sections();
-    let name = &sections.get(section)?.0;
-    let first = data.items.iter().position(|i| &i.section == name)?;
-    let i = first.checked_add(usize::try_from(choice).ok()?)?;
-    data.items.get(i).filter(|it| &it.section == name).map(|_| i)
-}
-
-impl DebugData {
-    /// The items' sections in order, each with its count.
-    #[must_use]
-    pub fn sections(&self) -> Vec<(String, usize)> {
-        let mut out: Vec<(String, usize)> = Vec::new();
-        for i in &self.items {
-            match out.last_mut() {
-                Some((name, n)) if *name == i.section => *n += 1,
-                _ => out.push((i.section.clone(), 1)),
-            }
-        }
-        out
-    }
 }
 
 /// `debug.json` as the mod's folder holds it.
@@ -203,6 +198,17 @@ pub fn parse(text: &str) -> Option<DebugData> {
             });
         }
     }
+    for (key, pouches) in v.get("rows")?.as_object()? {
+        let items = pouches
+            .as_array()?
+            .iter()
+            .map(|p| p.as_str().and_then(|p| data.items.iter().position(|i| i.pouch == p)))
+            .collect::<Option<Vec<usize>>>()?;
+        if items.is_empty() {
+            return None;
+        }
+        data.rows.push(InventoryRow { key: key.clone(), items });
+    }
     for s in v.get("teleportSections")?.as_array()? {
         data.teleport_sections.push(TeleportSection {
             name: s.get("name")?.as_str()?.to_owned(),
@@ -223,14 +229,18 @@ mod tests {
     use super::*;
     use api::settings::SettingKind;
 
-    fn choices(key: &str) -> Vec<String> {
+    fn kind(key: &str) -> SettingKind {
         let m = crate::manifest();
-        let Some(SettingKind::Choice { choices, .. }) =
-            m.settings.iter().find(|d| d.key == key).map(|d| d.kind.clone())
-        else {
-            panic!("{key} is a choice")
-        };
+        m.settings.iter().find(|d| d.key == key).map(|d| d.kind.clone()).unwrap_or_else(|| panic!("{key} is declared"))
+    }
+
+    fn choices(key: &str) -> Vec<String> {
+        let SettingKind::Choice { choices, .. } = kind(key) else { panic!("{key} is a choice") };
         choices.iter().map(|c| (*c).to_owned()).collect()
+    }
+
+    fn row<'a>(d: &'a DebugData, key: &str) -> &'a InventoryRow {
+        d.rows.iter().find(|r| r.key == key).unwrap_or_else(|| panic!("{key} is a row"))
     }
 
     #[test]
@@ -238,39 +248,64 @@ mod tests {
         let d = parse(DEBUG_JSON).expect("debug.json reads");
         let pouches: Vec<&str> = d.items.iter().map(|i| i.pouch.as_str()).collect();
         assert_eq!(pouches, game_core::travel::INVENTORY_ITEMS, "an edit names an item by its place");
-        assert_eq!(d.sections().len(), INVENTORY_SECTIONS.len(), "a row a section");
-        for (k, (name, _)) in d.sections().iter().enumerate() {
-            let labels: Vec<String> = d.items.iter().filter(|i| &i.section == name).map(|i| i.label.clone()).collect();
-            assert_eq!(choices(INVENTORY_SECTIONS[k]), labels, "{name}'s row's choices are its items' labels");
-        }
-        assert_eq!(item_at(&d, 1, 0), Some(d.sections()[0].1), "the Items' first follows the Equipment");
-        assert_eq!(item_at(&d, 0, 99), None);
-        assert_eq!(item_at(&d, 9, 0), None);
         let places: Vec<String> = game_core::travel::DESTINATIONS.iter().map(|p| p.name.to_owned()).collect();
         assert_eq!(choices(TELEPORT_TO), places, "a teleport names its place by its number");
         assert!(d.teleport_sections.iter().all(|s| s.first < places.len()));
+        let m = crate::manifest();
+        let headings = m.settings.iter().find(|s| s.key == TELEPORT_TO).map(|s| s.native.headings.clone());
+        let want: Vec<(String, i64)> =
+            d.teleport_sections.iter().map(|s| (s.name.clone(), i64::try_from(s.first).unwrap_or(-1))).collect();
+        assert_eq!(headings, Some(want), "Teleport's page is headed as debug.json's sections");
         let mut seen = std::collections::BTreeSet::new();
         assert!(d.items.iter().all(|i| seen.insert(i.label.clone())), "no two items share a label");
+    }
+
+    #[test]
+    fn every_item_has_one_row_of_its_kind() {
+        let d = parse(DEBUG_JSON).expect("debug.json reads");
+        let mut used: Vec<usize> = d.rows.iter().flat_map(|r| r.items.iter().copied()).collect();
+        used.sort_unstable();
+        assert_eq!(used, (0..d.items.len()).collect::<Vec<_>>(), "each item in one row");
+        let declared: std::collections::BTreeSet<String> = crate::manifest()
+            .settings
+            .iter()
+            .filter(|s| s.key.starts_with(INVENTORY_PREFIX))
+            .map(|s| s.key.to_string())
+            .collect();
+        let rows: std::collections::BTreeSet<String> = d.rows.iter().map(|r| r.key.clone()).collect();
+        assert_eq!(declared, rows, "a setting a row");
+        for r in &d.rows {
+            let labels: Vec<&str> = r.items.iter().map(|&i| d.items[i].label.as_str()).collect();
+            match kind(&r.key) {
+                SettingKind::Toggle => assert!(r.items.len() == 1 && !d.items[r.items[0]].amount, "{}", r.key),
+                SettingKind::Slider { lo, hi, step } => {
+                    assert!(r.items.len() == 1 && d.items[r.items[0]].amount, "{}", r.key);
+                    assert!(lo == 0 && step == 1 && hi <= i64::from(AMOUNT_MOST), "{}", r.key);
+                }
+                SettingKind::Choice { .. } => {
+                    assert!(r.items.len() > 1, "{}", r.key);
+                    assert_eq!(choices(&r.key)[0], "None");
+                    assert_eq!(choices(&r.key)[1..], labels, "{}'s choices are its tiers' labels", r.key);
+                }
+                other => panic!("{}: {other:?}", r.key),
+            }
+        }
     }
 
     #[test]
     fn the_buttons_make_the_old_panels_actions() {
         let at = |k: &str| match k {
             CLOCK_HOUR => 7,
-            POUCH_ITEM => 3,
-            POUCH_CHANGE => 0,
             TELEPORT_TO => 4,
             _ => 0,
         };
         assert_eq!(action_of(MARK_POSITION, at), Some(2));
         assert_eq!(action_of(RETURN_TO_MARK, at), Some(3));
         assert_eq!(action_of(SET_TIME, at), Some(107));
-        assert_eq!(action_of(CHANGE_QUANTITY, at), Some(200 + 3 * 32 - 10 + 10), "Bombs, -10");
         assert_eq!(action_of(TELEPORT, at), Some(1004));
         assert_eq!(action_of(SWITCH_AGE, at), Some(999));
         assert_eq!(action_of(CLOCK_HOUR, at), None, "a choice acts on nothing");
         assert_eq!(action_of(SET_TIME, |_| 99), Some(123), "clamped to the hours");
-        assert_eq!((pouch_delta(9), pouch_delta(10), pouch_delta(19)), (-1, 1, 10));
     }
 
     #[test]
@@ -281,5 +316,27 @@ mod tests {
         assert_eq!(inventory_actions(0, false, 0, 1), vec![3000 + 200], "an unlock");
         assert_eq!(inventory_actions(0, false, 1, 3), Vec::<i32>::new(), "had it, has it");
         assert_eq!(inventory_actions(0, false, 1, 0), vec![3000 + 200], "a relock");
+    }
+
+    #[test]
+    fn a_tiered_row_reads_the_highest_tier_and_sets_the_one_wanted() {
+        let d = parse(DEBUG_JSON).expect("debug.json reads");
+        let quiver = row(&d, "inv_quiver");
+        let [small, medium, large] = quiver.items[..] else { panic!("three quivers") };
+        let toggle = |i: usize| 3000 + 256 * i32::try_from(i).unwrap_or(0) + 200;
+        let mut counts = vec![Some(0); d.items.len()];
+        assert_eq!(quiver.value(&d, &counts, 3), Some(0));
+        counts[small] = Some(1);
+        counts[large] = Some(1);
+        assert_eq!(quiver.value(&d, &counts, 3), Some(3), "the highest held");
+        assert_eq!(quiver.actions(&d, &counts, 2), vec![toggle(large), toggle(medium)], "above taken, wanted given");
+        assert_eq!(quiver.actions(&d, &counts, 0), vec![toggle(large), toggle(small)], "none: every tier taken");
+        assert_eq!(quiver.actions(&d, &counts, 3), Vec::<i32>::new());
+        assert_eq!(quiver.value(&d, &[], 3), None, "no save: not known");
+        assert_eq!(quiver.actions(&d, &[], 2), Vec::<i32>::new(), "no save: nothing");
+        let bombs = row(&d, "inv_bombs");
+        counts[bombs.items[0]] = Some(70);
+        assert_eq!(bombs.value(&d, &counts, 40), Some(40), "a count past the row's most reads as its most");
+        assert_eq!(row(&d, "inv_bow").value(&d, &counts, 1), Some(0));
     }
 }

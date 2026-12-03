@@ -188,8 +188,8 @@ fn generation_of(rows: &[MenuRow]) -> u64 {
     // (hashed together, then cut to a whole number JavaScript holds exactly, below 2^53: the cut alone would drop a
     // change in the high bits, where the renderer's generation holds the later capabilities, DLSS 5's among them)
     let mut all = std::collections::hash_map::DefaultHasher::new();
-    // (the ReShade presets installed: the preset row's choices)
-    (caps, h, lang, crate::reshade::generation()).hash(&mut all);
+    // (the themes too, whose names are the Menu theme's choices; and the ReShade presets installed, the preset row's)
+    (caps, h, lang, crate::themes::generation(), crate::reshade::generation()).hash(&mut all);
     for (bit, name) in [
         (link::ROW_OUTPUT_MISSING, "audio_output_device_name"),
         (link::ROW_MONITOR_MISSING, "fullscreen_monitor_name"),
@@ -292,6 +292,10 @@ fn size_json(z: &host_sys::settings_link::LsSize) -> J {
 
 /// The choices a row's own go on with (`choicesFrom`), from this PC's capabilities; none for a list they do not carry.
 fn list_choices(list: &str, caps: Option<&LsCapabilities>) -> Vec<J> {
+    // (the mods' themes after the setting's own three, each by its own name: never translated)
+    if list == "menuThemes" {
+        return crate::themes::added_names().iter().map(|n| name_json(n)).collect();
+    }
     let Some(c) = caps else { return Vec::new() };
     match list {
         "outputSizes" => c.sizes().iter().map(size_json).collect(),
@@ -487,6 +491,10 @@ pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
         "key": r.key, "page": r.section.tab, "section": r.section.heading, "kind": kind_name_of(&r.kind),
         "label": text_json(&r.label), "help": text_json(&r.help), "lo": lo, "hi": hi, "step": step, "default": default,
         "choices": choices, "opens": "", "verb": text_of(&r.native.verb), "confirm": text_json(confirm), "unit": unit,
+        "picks": r.native.picks.as_deref().unwrap_or(""),
+        "headings": r.native.headings.iter()
+            .map(|(label, first)| json!({ "label": text_json(label), "first": first.saturating_add(r.native.first) }))
+            .collect::<Vec<_>>(),
         "displayScale": r.format.scale,
         "mod": r.mod_id, "after": r.section.after, "before": r.section.before, "order": r.section.order,
         "notPickable": not_pickable(r, caps),
@@ -569,6 +577,10 @@ fn service_decl_said(
         "key": r.key, "page": r.section.tab, "section": r.section.heading, "kind": kind_name_of(&r.kind),
         "label": label, "help": help, "lo": lo, "hi": hi, "step": step, "default": default,
         "choices": choices, "opens": "", "verb": verb, "confirm": confirm, "unit": unit,
+        "picks": r.native.picks.as_deref().unwrap_or(""),
+        "headings": r.native.headings.iter()
+            .map(|(label, first)| json!({ "label": say_lit(label), "first": first.saturating_add(r.native.first) }))
+            .collect::<Vec<_>>(),
         "displayScale": r.format.scale,
         "mod": r.mod_id, "after": r.section.after, "before": r.section.before, "order": r.section.order,
         "notPickable": not_pickable(r, caps),
@@ -1495,7 +1507,8 @@ impl SettingsHostApi for Services {
         let cache_key = (cx.mod_id.clone(), keys.clone(), pages.clone());
         {
             let sv = self.settings_host.borrow();
-            if cacheable && sv.decls_gen == generation
+            if cacheable
+                && sv.decls_gen == generation
                 && let Some(cached) = sv.decls_cache.get(&cache_key)
             {
                 return Ok(cached.clone());

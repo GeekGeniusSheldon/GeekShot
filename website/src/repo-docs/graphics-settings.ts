@@ -25,6 +25,7 @@ export const BADGES = [
   { test: /shown only on AMD GPUs/i, label: 'AMD GPUs only', shown: true },
   { test: /shown where DLSS runs/i, label: 'Where DLSS runs', shown: true },
   { test: /\bshown with NVIDIA DLSS\b/i, label: 'With NVIDIA DLSS', shown: true },
+  { test: /\bshown with DLAA only\b/i, label: 'With DLAA', shown: true },
   { test: /\bshown only with NVIDIA's `nvngx_dlssnr\.dll`/i, label: 'With a DLSS 5 file', shown: true },
   { test: /\bshown only with both NVIDIA Streamline's files\b/i, label: "With Streamline's and NGX's DLSS FG files", shown: true },
   { test: /\bshown while DLSS 5 is On\b/i, label: 'While DLSS 5 is On', shown: true },
@@ -52,6 +53,11 @@ export function readManifests(texts) {
   return texts.map(text => parseToml(text));
 }
 
+// (the pages that hold a section of the Graphics tab, layout.ts `from`: the table lists their rows with the tab's, each
+// page a section of its own)
+const GRAPHICS_PAGES = PAGES.filter(panel => panel.from?.tab === 'graphics');
+const GRAPHICS_PAGE_KEYS = new Set(GRAPHICS_PAGES.map(panel => panel.key));
+
 // (the menu's tabs and pages, and the links that show only while a row is on: layout.ts `shownWith`)
 const PANELS = new Set([...TABS, ...PAGES].map(panel => panel.key));
 const SHOWN_WITH = new Set([...TABS, ...PAGES].flatMap(panel => panel.entries)
@@ -78,17 +84,27 @@ function declarations(manifests) {
   return decls;
 }
 
+// (of a link and a row of one name, the one the table's line is: "Opens ..." a link's)
+const lineOf = (named, opens) => (named.length > 1 ? named.find(row => row.link === opens) : named[0]);
+
 /// The menu's rows on the tabs the table lists, as the menu lays them out (view.ts laidOut, from layout.ts and the
 /// manifests' declarations): each row, link, heading and own line with its tab's name, key, name, help, restart flag,
 /// heading, its section's id (`section`, '' the tab's top) and `shown`, false for a row the menu can hide. The bindings'
 /// grid has no lines of its own. The order is the menu's, which the settings table follows
 /// (game/mods/menu/test/menu.test.ts), so readGraphicsSettings orders by the table.
 export function readMenuRows(manifests) {
-  return laidOut(declarations(manifests), english => english)
-    .filter(line => TAB_NAMES[line.page] && line.kind !== 'binding')
-    .map(line => ({ tab: TAB_NAMES[line.page], key: line.key, name: line.label, help: line.help, restart: line.restart === true,
-      link: line.kind === 'link',
-      heading: line.kind === 'heading', section: line.section, shown: line.shown !== false && !SHOWN_WITH.has(line.key) }));
+  const lines = laidOut(declarations(manifests), english => english).filter(line => line.kind !== 'binding');
+  const rowOf = (line, tab, section) => ({ tab, key: line.key, name: line.label, help: line.help,
+    restart: line.restart === true, link: line.kind === 'link', heading: line.kind === 'heading', section,
+    shown: line.shown !== false && !SHOWN_WITH.has(line.key) });
+  const rows = lines.filter(line => TAB_NAMES[line.page]).map(line => rowOf(line, TAB_NAMES[line.page], line.section));
+  // (each Graphics page's rows under a heading of the page's title)
+  for (const page of GRAPHICS_PAGES) {
+    rows.push(rowOf({ kind: 'heading', key: page.key, label: page.label, help: '' }, 'Graphics', page.key));
+    rows.push(...lines.filter(line => line.page === page.key && line.kind !== 'tab' && line.kind !== 'page')
+      .map(line => rowOf(line, 'Graphics', page.key)));
+  }
+  return rows;
 }
 
 /// The menu's own help for a card: what the row is. Its restart sentence is the card's badge instead.
@@ -128,8 +144,7 @@ export function readGraphicsSettings(page, manifests) {
   const rows = readMenuRows(manifests);
   const withSource = (setting, tabName) => {
     const named = rows.filter(row => !row.heading && row.tab === tabName && row.name === setting.name);
-    // (of a link and a row of one name, the one the table's line is: "Opens ..." a link's)
-    const row = named.length > 1 ? named.find(row => row.link === (setting.opens === true)) : named[0];
+    const row = lineOf(named, setting.opens === true);
     if (!row) throw new Error(`table/menu ${tabName} coverage mismatch at ${setting.name}`);
     // (the table says "after a restart" exactly where the menu's row takes one)
     if (/after a restart/i.test(setting.choices) !== row.restart) throw new Error(`table/menu restart mismatch at ${setting.name}`);
@@ -146,13 +161,17 @@ export function readGraphicsSettings(page, manifests) {
   const titles = new Map(graphics.filter(row => row.heading).map(row => [row.section, row.name]));
   const groups = [{ name: 'Quality preset', section: '', settings: [] }];
   for (const setting of settings) {
-    const row = graphics.find(row => !row.heading && row.name === setting.name);
+    const opens = /^Opens /.test(setting.choices);
+    const named = graphics.filter(row => !row.heading && row.name === setting.name);
+    const row = lineOf(named, opens);
     if (!row) throw new Error(`table/menu graphics coverage mismatch at ${setting.name}`);
     if (row.section !== groups.at(-1).section) {
       if (!titles.has(row.section) || groups.some(group => group.section === row.section)) throw new Error(`table/menu graphics order mismatch at ${row.name}`);
       groups.push({ name: titles.get(row.section), section: row.section, settings: [] });
     }
-    groups.at(-1).settings.push({ ...withSource(setting, 'Graphics'), id: `setting-${slug(row.name)}` });
+    const { opens: _opens, ...card } = withSource({ ...setting, opens }, 'Graphics');
+    // (a page's link and a row may share a name (HDR): the link's card its own id)
+    groups.at(-1).settings.push({ ...card, id: `setting-${slug(row.name)}${row.link && named.length > 1 ? '-page' : ''}` });
   }
   const listed = new Set(settings.map(setting => setting.name));
   const unlisted = graphics.find(row => !row.heading && !listed.has(row.name));

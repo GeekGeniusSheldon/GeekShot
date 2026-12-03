@@ -12,7 +12,7 @@ import game from "longshot/game";
 import log from "longshot/log";
 import player from "longshot/player";
 import { Text, Window, World, mount, styles, useGame, useState } from "longshot/ui";
-import { Column, Grid, Progress, Row, Toggle } from "longshot/ui/kit";
+import { Checkbox, Column, Grid, Progress, Row } from "longshot/ui/kit";
 import type { Mounted } from "longshot/ui";
 
 const ENEMY = /^Enemy_/;
@@ -119,7 +119,7 @@ function Debug() {
       {open ? (
         <Column gap={16}>
           <Row>
-            <Toggle label="Show the enemies without a label" value={withHidden} onChange={setWithHidden}
+            <Checkbox label="Show the enemies without a label" value={withHidden} onChange={setWithHidden}
               help="Those more than 25 m from Link, or defeated: the labels leave them out." />
           </Row>
           <Table withHidden={withHidden} />

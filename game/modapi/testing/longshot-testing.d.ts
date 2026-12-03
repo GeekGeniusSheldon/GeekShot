@@ -714,6 +714,9 @@ declare module "longshot/testing" {
     pick(index: number): void;
     /** A Scroll's or List's offset now and where it eases to, virtual px. */
     scroll(target: UiTarget): { offset: number; target: number };
+    /** The player's Menu theme from the next present: 0 Modern dark, 1 Classic, 2 Modern blue, then 3 on the tested
+     *  mod's own themes, in its manifest's order. */
+    theme(n: number): void;
     /** The picture as the reference renderer draws it: a PNG's bytes. */
     snapshot(): Uint8Array;
     /** The windows open, back to front (target px; title as the mod gave it). */

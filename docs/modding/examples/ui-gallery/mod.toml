@@ -1,0 +1,19 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/ui-gallery"
+name = "UI gallery"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+permissions = ["ui.window"]
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "loud"
+type = "toggle"
+label = "Loud"
+help = "A setting the mod declares, as its standard row (SettingRow)."
+default = false

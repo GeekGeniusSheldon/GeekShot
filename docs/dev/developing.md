@@ -88,6 +88,9 @@ python -I scripts/dev.py bases            # the bases and when each was last use
 | `disk [--prune]` | What the development data uses on the disk, and what is safe to remove ([below](#disk-what-uses-it-and-what-goes)) |
 | `update ...` | A game folder of yours kept on main ([below](#keep-a-game-on-main)) |
 
+- **Working on a system mod** (`game/mods/`: the Insert menu is one), start the game with
+  `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods`: it runs those mods from your sources and reloads one when you save it, with
+  no rebuild or restart ([working on a system mod](../modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)).
 - A checkout far past its base builds much of what lies between: `dev.py rt` says when.
 - A base built from a .nup has no `romfs` folder: it and its runtimes read the romfs from the .nup through
   `longshot_romfs.idx`, so keep the .nup where it is while you use them (`nup_moved` otherwise).

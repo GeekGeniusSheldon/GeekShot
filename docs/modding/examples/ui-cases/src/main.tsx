@@ -4,10 +4,10 @@
 // a refused batch. Most cases are a Window; the settings cases are the mod's settings page.
 // TSX, compiled by the game as it loads it.
 
-import { Canvas, Icon, Image, List, Slot, Text, TextInput, Window, memo, mount, project, styles, useEffect, useFrame,
-  useGame, useRef, useSetting, useState } from "longshot/ui";
+import { Canvas, Icon, Image, List, Slot, Text, Window, memo, mount, project, styles, useEffect, useFrame, useGame,
+ useRef, useSetting, useState } from "longshot/ui";
 import type { Component, Projected as ProjectedPoint, UiNode } from "longshot/ui";
-import { Badge, Button, Column, Row, SettingRow, Toggle } from "longshot/ui/kit";
+import { Badge, Button, Checkbox, Column, Row, SettingRow, TextInput } from "longshot/ui/kit";
 import player from "longshot/player";
 import log from "longshot/log";
 
@@ -118,7 +118,7 @@ function Rupees() {
 // the settings page's cases (mounted on "settings"): a Toggle bound by useSetting
 function Settings() {
   const [loud, setLoud] = useSetting("loud");
-  return <Column><Toggle label="Loud" value={loud} onChange={setLoud} /></Column>;
+  return <Column><Checkbox label="Loud" value={loud} onChange={setLoud} /></Column>;
 }
 
 // the declared settings as their standard rows: <SettingRow>, bound as useSetting binds them

@@ -27,10 +27,9 @@
 // the corner line; logs() only for what shows them. Nothing runs a frame but at those reads (and the mouse over a graph).
 // TSX, compiled by the game as it loads it (the game build installs src/ as it is, with no Node).
 
-import { Box, Canvas, Choice, Icon, List, Scroll, Slider, Tabs, Text, Window, mount, share, styles, useEffect, useMemo,
-  useRef, useState } from "longshot/ui";
+import { Box, Canvas, Icon, List, Scroll, Text, Window, mount, share, styles, useEffect, useMemo, useRef, useState } from "longshot/ui";
 import type { Draw, DrawColor, Mounted, PointerEvent, Size, StyleRef, UiNode } from "longshot/ui";
-import { Badge, Button, Column, Divider, Grid, Progress, Row } from "longshot/ui/kit";
+import { Badge, Button, Choice, Column, Divider, Grid, Progress, Row, Slider, Tabs } from "longshot/ui/kit";
 import { inspect, logs, reload, restart, self, setEnabled } from "longshot/mods";
 import type { InspectedMod, ModLogLine, ModsSnapshot, SlowFrame } from "longshot/mods";
 import { action } from "longshot/input";

@@ -699,36 +699,65 @@ fn every_example_passes_its_tests() {
     assert!(failed.is_empty(), "{passed} passed, {} failed:\n{}", failed.len(), failed.join("\n"));
 }
 
-/// The Insert menu's system mods (TypeScript, `game/mods/menu` and `game/mods/mods-tab`) pass their own tests on the fake
-/// game: the menu's parity with the C++ menu's every row, the Mods tab's lines and edits; and the system mods that were
-/// Rust (the CRT filter, Colour vision, Area names) theirs: the effects, rows and options lines the Rust mods made; and
-/// the mod inspector its window over stand-ins' numbers (`game.fakeMod`, `game.modStats`, `game.controls`), and the FPS
-/// counter its levels over the fake renderer's statistics (`game.frameStats`).
-#[test]
-fn the_typescript_system_mods_pass_their_tests() {
-    let mods = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods");
-    // (every mod's failures together: one mod's do not hide the next one's)
-    let mut failed = Vec::new();
-    // (LONGSHOT_COST_REPORT=1: each cost test's measured ms, its log line, printed passed or not)
+/// A TypeScript system mod's own tests on the fake game, at least five of them run. A test for each mod, so they run
+/// side by side. `LONGSHOT_COST_REPORT=1`: each cost test's measured ms, its log line, printed passed or not.
+fn system_mod_passes_its_tests(name: &str) {
     let report = std::env::var_os("LONGSHOT_COST_REPORT").is_some_and(|v| v == "1");
     let mut cost = |l: &str| {
         if l.contains("[test info]") && l.contains(" cost: ") {
             println!("{}", l.trim_start());
         }
     };
-    for name in ["menu", "mods-tab", "crt", "colour-vision", "area-names", "mod-inspector", "fps-counter"] {
-        let r = run(&mods.join(name), None, report, &mut cost).expect("a run");
-        failed.extend(
-            r.tests
-                .iter()
-                .filter(|t| t.status.failed())
-                .map(|t| format!("{name}: {}: {}", t.name, t.message.lines().take(12).collect::<Vec<_>>().join(" | "))),
-        );
-        if r.counts().0 < 5 {
-            failed.push(format!("{name}: its tests ran: {:?}", r.counts()));
-        }
-    }
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods").join(name);
+    let r = run(&dir, None, report, &mut cost).expect("a run");
+    let failed: Vec<String> = r
+        .tests
+        .iter()
+        .filter(|t| t.status.failed())
+        .map(|t| format!("{name}: {}: {}", t.name, t.message.lines().take(12).collect::<Vec<_>>().join(" | ")))
+        .collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(r.counts().0 >= 5, "{name}: its tests ran: {:?}", r.counts());
+}
+
+/// The Insert menu (`game/mods/menu`): the menu's parity with the C++ menu's every row.
+#[test]
+fn the_menu_passes_its_tests() {
+    system_mod_passes_its_tests("menu");
+}
+
+/// The Mods tab (`game/mods/mods-tab`): its lines and edits.
+#[test]
+fn the_mods_tab_passes_its_tests() {
+    system_mod_passes_its_tests("mods-tab");
+}
+
+/// The system mods that were Rust: the effects, rows and options lines the Rust mods made.
+#[test]
+fn the_crt_filter_passes_its_tests() {
+    system_mod_passes_its_tests("crt");
+}
+
+#[test]
+fn colour_vision_passes_its_tests() {
+    system_mod_passes_its_tests("colour-vision");
+}
+
+#[test]
+fn area_names_passes_its_tests() {
+    system_mod_passes_its_tests("area-names");
+}
+
+/// The mod inspector: its window over stand-ins' numbers (`game.fakeMod`, `game.modStats`, `game.controls`).
+#[test]
+fn the_mod_inspector_passes_its_tests() {
+    system_mod_passes_its_tests("mod-inspector");
+}
+
+/// The FPS counter: its levels over the fake renderer's statistics (`game.frameStats`).
+#[test]
+fn the_fps_counter_passes_its_tests() {
+    system_mod_passes_its_tests("fps-counter");
 }
 
 /// Skip title screen (`game/mods/skip-title`) passes its own tests on the fake game: its rows, the skip asked for only

@@ -744,7 +744,9 @@ impl Traveller {
         let child = child_now(mgr);
         // (Link's age for the Debug tab's Switch age row, none with no save loaded: Sequence_IsChildhood)
         let age = if loaded { child.map(Age::of_child) } else { None };
-        *lock(&INVENTORY) = Inventory { counts, age };
+        let mut inventory = lock(&INVENTORY);
+        *inventory = Inventory { counts, age, read: inventory.read + 1 };
+        drop(inventory);
         if !loaded && !self.logged.is_empty() {
             // back at the title or the file select: the summary's time there is not the last map's, nor is Link's
             // last place in the field
@@ -1333,9 +1335,11 @@ pub struct Inventory {
     pub counts: Vec<Option<i32>>,
     /// Link's age.
     pub age: Option<Age>,
+    /// Which read of them this is, counted from 1 (0: none yet).
+    pub read: u64,
 }
 
-static INVENTORY: Mutex<Inventory> = Mutex::new(Inventory { counts: Vec::new(), age: None });
+static INVENTORY: Mutex<Inventory> = Mutex::new(Inventory { counts: Vec::new(), age: None, read: 0 });
 
 /// The Inventory page's counts and Link's age as last read (the C's `rx_option_set(GAME_CHEAT_ITEM_BASE + i, ...)`
 /// and `GAME_CHEAT_AGE_ID`: the menu reads these now).

@@ -138,6 +138,9 @@ pub enum Codec {
     /// A text view of `output_res`'s line (Custom output size): the size typed, `WxH`, checked as the game can draw
     /// it and written as `output_res=WxH` (`""`: `0x0`, the game's own).
     OutputText,
+    /// The Menu theme: `menu_theme=<line>`, a built-in theme's number (0 Modern dark, 1 Classic, 2 Modern blue) or a
+    /// mod's theme's `<mod id>:<theme id>`; the value its place in the themes there are (`api::themes`).
+    Theme,
     /// A control of the Controls page (`bind_<name>`): its Toggle column's `toggle_<name>=0|1` line. Its inputs'
     /// lines, `pad_<name>=` and `key_<name>=`, are the game's bindings table (`binds::Table`), written back by it.
     Binding,
@@ -157,6 +160,7 @@ named_enum::named_enum!(Codec {
     View => "view",
     Language => "language",
     OutputText => "outputText",
+    Theme => "theme",
     Binding => "binding",
     Preset => "preset",
 });
@@ -244,6 +248,7 @@ pub const CHOICE_LISTS: &[&str] = &[
     "reshadeFiles",
     "reshadePresets",
     "menuLanguages",
+    "menuThemes",
     "gameLanguages",
     "nfcTags",
 ];
@@ -272,6 +277,12 @@ pub struct NativeUse {
     pub verb: Option<String>,
     /// The question asked before a button acts (`"confirm"`).
     pub confirm: Option<String>,
+    /// A button's list (`"picks"`): a choice setting of the mod, drawn as a page of one button an option; a press there
+    /// sets the choice to it, then presses the button.
+    pub picks: Option<String>,
+    /// The headings of a choice's options on a picking button's page (`"headings"`): each a title and the first option
+    /// under it, in order.
+    pub headings: Vec<(String, i64)>,
     /// A choice held at its ends, as a slider (`"stopsAtEnds"`).
     pub stops_at_ends: bool,
     /// A slider that goes round past its ends (`"wraps"`).

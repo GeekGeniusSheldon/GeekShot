@@ -2,8 +2,8 @@
 // the theme's tokens, with the kit's controls, a virtualised List of 10,000 rows, a TextInput, and labels in Arabic
 // (right to left) and Japanese, shaped by the game.
 
-import { Box, List, Pressable, Text, TextInput, Window, mount, styles, useState } from "longshot/ui";
-import { Badge, Button, Card, Column, Row, Section, Toggle } from "longshot/ui/kit";
+import { Box, List, Pressable, Text, Window, mount, styles, useState } from "longshot/ui";
+import { Badge, Button, Card, Checkbox, Column, Row, Section, TextInput } from "longshot/ui/kit";
 
 const ROWS = 10_000;
 
@@ -14,7 +14,7 @@ const s = styles({
   list: { size: { height: 440 }, background: "$surfaceSunken", borderRadius: "$radius" },
   row: {
     flexDirection: "row", alignItems: "center", gap: "$space.3", size: { height: 44 },
-    padding: { left: "$space.3", right: "$space.3" }, border: 2, borderColor: "#00000000",
+    padding: { left: "$space.3", right: "$space.3" }, border: 2, borderColor: "transparent",
     hover: { background: "$selected" },
     focus: { background: "$selected", borderColor: "$focus" },
     selected: { color: "$accent", fontWeight: "bold" },
@@ -54,7 +54,7 @@ function Tools() {
               onSubmit={setName} />
             <Row><Text>Hello, {name || "…"}</Text></Row>
           </Section>
-          <Toggle label="Loud" value={loud} onChange={setLoud} />
+          <Checkbox label="Loud" value={loud} onChange={setLoud} />
         </Card>
         <List count={ROWS} itemSize={44} selected={picked} onChange={(i: number) => setPicked(i)} style={s.list}
           render={(i: number) => <Row10k index={i} selected={i === picked} onPick={setPicked} />} />

@@ -1,0 +1,49 @@
+# Modern blue: slate greys with a soft blue for the focus and selection, the menu's palette before the launcher's.
+name = "Modern blue"
+
+[colors]
+ink = "#e2e6ee"
+inkBright = "#ffffff"
+muted = "#8c94a4"
+accent = "#8aaeff"
+accentInk = "#080e20"
+danger = "#ec6e5a"
+warn = "#e0a040"
+good = "#5fd08a"
+surface = "#15171efa"
+surfaceRaised = "#1d2029ee"
+surfaceSunken = "#0a0c11f5"
+border = "#ffffff40"
+focus = "#6e94fa"
+shade = "#050609b9"
+selected = "#6e94fa"
+hover = "#8aaeff2c"
+backdrop = "#08090c"
+backdropGlow = "#0e121d"
+wordmark = "#ecf0f8"
+card = "#0e1015e6"
+cardCompact = "#0e1015b3"
+sand = "#bec5d2"
+tab = "#262a36"
+tabHover = "#181b23"
+shadow = "#00000060"
+sandInk = "#000000"
+
+[corners]
+small = 7
+radius = 10
+tab = 11
+card = 19
+pill = 999
+
+[sizes]
+row = 52
+tab = 57
+icon = 24
+space = [0, 4, 8, 12, 16, 24, 32, 48, 64]
+
+[sizes.text]
+small = 21
+body = 27
+large = 32
+title = 36

@@ -15,9 +15,10 @@
 // Back up a page focuses the line that opened it. Read-only (a Safe start): the tab says why and changes nothing.
 // TSX, compiled by the game as it loads it.
 
-import { Box, Choice, Keybind, ModPage, Slider, Text, TextInput, memo, mount, styles, useHost, useRef, useState } from "longshot/ui";
+import { Box, ModPage, Text, memo, mount, styles, useHost, useRef, useState } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
-import { Button, Checkbox, Column, Fact, Field, Link, Note, Pages, Row, Section, SubPage, Toggle } from "longshot/ui/kit";
+import { BuiltinTheme, Button, Checkbox, Choice, Column, Fact, Field, Keybind, Link, Note, Pages, Row, Section, Slider, SubPage,
+ TextInput } from "longshot/ui/kit";
 import * as host from "longshot/mods-host";
 import type { ModsHostArg, ModsHostMod, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
 import log from "longshot/log";
@@ -147,7 +148,7 @@ function CheatLines({ cx, folder }: { cx: Cx; folder: string }) {
   return (
     <>
       {lines.map((c) => c.kind === "data"
-        ? <Toggle key={`cheat${c.index}`} label={c.name} {...focusOf(cx, `@cheat:${c.index}`, c.note)} value={c.on}
+        ? <Checkbox key={`cheat${c.index}`} label={c.name} {...focusOf(cx, `@cheat:${c.index}`, c.note)} value={c.on}
             disabled={!cx.writable} onChange={(on) => edit("cheat", { index: c.index, on })} />
         : <Note key={`cheat${c.index}`} tone={c.kind === "heading" ? "plain" : "muted"}>
             {c.kind === "heading" ? c.name : `${c.name}${c.note ? `: ${c.note}` : ""}`}
@@ -231,23 +232,20 @@ function List({ cx }: { cx: Cx }) {
     );
   };
   const mine = tab.mods.filter((r) => !r.system), builtIn = tab.mods.filter((r) => r.system);
-  const waiting = builtIn.filter((r) => listStatus(r).act).length;
   return (
     <Column>
       {/* (the sandbox off or partial, in the host's words: turned off, not confined and why, files left unprotected) */}
-      {tab.sandbox ? <Note tone="danger">{tab.sandbox}</Note> : null}
+      {tab.sandbox ? <BuiltinTheme><Note tone="danger">{tab.sandbox}</Note></BuiltinTheme> : null}
       {reload ? <ActionLine cx={cx} focus="@reload" name={t("Reload the map to see the change")} value={reload.value}
         help={reload.help} onPress={reload.offered && cx.writable ? () => edit("reloadMap", {}) : null} /> : null}
       {restart ? <ActionLine cx={cx} focus="@restart" name={t("Restart now")} value={restart.value} help={restart.help}
         onPress={() => settle("restart", host.restartToApply())} /> : null}
       {tab.keybinds.length ? <OpenLine cx={cx} focus="@keybinds" name={t("Keybinds")} page={{ kind: "keybinds" }}
         value={clashes > 0 ? t("{n} share a key", { n: clashes }) : t("{n} keys", { n: tab.keybinds.length })} /> : null}
-      {/* (the player's own mods, then Longshot's own in a section shut until the player opens it; what one of those
-          needs is said on its title) */}
+      {/* (the player's own mods, then Longshot's own in a section shut until the player opens it) */}
       {mine.length ? mine.map(line) : <Note tone="muted">{t("No mods of your own yet.")}</Note>}
       {builtIn.length ? (
-        <Section id="@builtin" title={t("Built-in")} shut value={waiting > 0 ? t("{n} need you", { n: waiting }) : undefined}
-          valueStyle={look.attention}>
+        <Section id="@builtin" title={t("Built-in")} shut>
           {builtIn.map(line)}
         </Section>
       ) : null}
@@ -293,7 +291,7 @@ function SettingInput({ cx, modId, s }: { cx: Cx; modId: string; s: ModsHostSett
     onReset: () => set(null) };
   switch (s.type) {
     case "toggle":
-      return <Toggle {...props} value={s.value === true} onChange={set} />;
+      return <Checkbox {...props} value={s.value === true} onChange={set} />;
     case "choice":
       return (
         <Field label={s.label}>
@@ -350,12 +348,17 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   return (
     <Column>
       <Head cx={cx} title={modName(r)}>
-        <Toggle label={statusText(r)} {...focusOf(cx, "@switch", help)} value={r.enabled}
+        <Checkbox label={statusText(r)} {...focusOf(cx, "@switch", help)} value={r.enabled}
           disabled={(r.required && r.enabled) || !cx.writable} onChange={(on) => switchMod(r, on)} />
-        {r.asks && r.warning ? <Note tone="danger">{r.warning}</Note> : null}
-        {r.asks && r.warning && !r.acceptElsewhere ? (
-          <Button {...focusOf(cx, "@accept", r.warning)} disabled={!cx.writable}
-            onPress={() => edit("accept", { id: r.id })}><Text>{t("Accept")}</Text></Button>
+        {/* (a warning and its yes: in the built-in theme, so no mod's theme hides them) */}
+        {r.asks && r.warning ? (
+          <BuiltinTheme>
+            <Note tone="danger">{r.warning}</Note>
+            {!r.acceptElsewhere ? (
+              <Button {...focusOf(cx, "@accept", r.warning)} disabled={!cx.writable}
+                onPress={() => edit("accept", { id: r.id })}><Text>{t("Accept")}</Text></Button>
+            ) : null}
+          </BuiltinTheme>
         ) : null}
         {p && p.permissions.length ? (
           <Link {...focusOf(cx, "@permissions", join(t("What {name} may do: what it needs, granted when it was turned "
@@ -385,7 +388,7 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
       {p && p.effects.length ? (
         <Section title={t("Screen effects")}>
           {p.effects.map((f) => (
-            <Toggle key={`fx${f.index}`} label={t("Effect {n} ({where})", { n: f.index + 1, where: t(EFFECT_POINT[f.point]) })}
+            <Checkbox key={`fx${f.index}`} label={t("Effect {n} ({where})", { n: f.index + 1, where: t(EFFECT_POINT[f.point]) })}
               {...focusOf(cx, `@effect:${f.index}`, join(f.why, f.gpuMs > 0 ? t("{ms} ms of the GPU a frame.", { ms: f.gpuMs.toFixed(2) }) : "",
                 f.on ? "" : t("The mod has it off.")))}
               value={f.playerOn} disabled={!cx.writable}
@@ -426,7 +429,7 @@ function PermissionsPage({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   const all = r.page?.permissions ?? [];
   const one = (p: ModsHostPermission) => {
     const k = all.indexOf(p);
-    const mark = riskMark(p.risk);
+    const mark = r.system && p.risk === "unsafe" ? "" : riskMark(p.risk);   // (Longshot's own: not marked unsafe)
     const how = p.switchable ? (cx.writable ? t("Enter grants it or takes it back.") : "")
       : p.optional ? t("The mod asks for it while it runs.") : t("The mod needs it: it is granted as the mod is turned on.");
     const help = join(toldOf(p), mark ? `${mark}${riskWords(p.risk)}.` : "", how, t("Its name for mods: {id}", { id: p.name }));
@@ -444,8 +447,11 @@ function PermissionsPage({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   return (
     <Column>
       <Head cx={cx} title={t("{name}: Permissions", { name: modName(r) })}>
-        {needed.length ? <Section title={t("Needs")} collapsible={false}>{needed.map(one)}</Section> : null}
-        {asked.length ? <Section title={t("May ask for")} collapsible={false}>{asked.map(one)}</Section> : null}
+        {/* (what the mod may do, its risks said: in the built-in theme, so no mod's theme hides them) */}
+        <BuiltinTheme>
+          {needed.length ? <Section title={t("Needs")} collapsible={false}>{needed.map(one)}</Section> : null}
+          {asked.length ? <Section title={t("May ask for")} collapsible={false}>{asked.map(one)}</Section> : null}
+        </BuiltinTheme>
       </Head>
     </Column>
   );
@@ -504,7 +510,7 @@ function ArgInput({ a, value, set }: { a: ModsHostArg; value: unknown; set: (v: 
   const props = { label: a.label, focusKey: `@arg:${a.name}` };
   switch (a.kind) {
     case "toggle":
-      return <Toggle {...props} value={value === true} onChange={set} />;
+      return <Checkbox {...props} value={value === true} onChange={set} />;
     case "choice": {
       const i = Math.max(a.options.indexOf(String(value)), 0);
       return (
@@ -570,8 +576,9 @@ function Prompt({ tab }: { tab: ModsHostTab }) {
   if (!p)
     return null;
   const says = p.kind === "request" ? "{name} asks for:" : p.kind === "update" ? "{name} now needs:" : "{name} needs:";
+  // (in the built-in theme: no mod's theme can hide or dress up what is asked)
   return (
-    <Column>
+    <BuiltinTheme>
       {/* (its id beside its name: a name is the mod's own to choose, and may be another's, "Longshot" even) */}
       <Section title={`${p.modName} ${p.version}`}>
         <Note>{t(says, { name: `${p.modName} (${p.modId})` })}</Note>
@@ -589,7 +596,7 @@ function Prompt({ tab }: { tab: ModsHostTab }) {
           </Button>
         </Row>
       </Section>
-    </Column>
+    </BuiltinTheme>
   );
 }
 

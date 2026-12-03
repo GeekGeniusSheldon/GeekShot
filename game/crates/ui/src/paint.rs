@@ -34,6 +34,8 @@ pub struct Hit {
     pub props: Arc<NodeProps>,
     /// The Scrolls and Lists it scrolls in, innermost first (a slot filler's: then its slot's).
     pub scrollers: Vec<Key>,
+    /// A Slider's track (its `part: "track"`), target px from its start to its end: what a drag maps to its range.
+    pub track: Option<[f32; 2]>,
 }
 
 impl Hit {
@@ -44,10 +46,17 @@ impl Hit {
         is_section_title(&self.props)
     }
 
-    /// Over a page's rows, not one of them: a Section's title, a page's Back ("@back").
+    /// Over a page's rows, not one of them: a Section's title, a page's Back ("@back"), a search over them (a focus
+    /// key starting "@search": the kit's SearchField). A page's focus does not start on one.
     #[must_use]
     pub fn is_heading(&self) -> bool {
-        self.is_section_title() || self.props.focus_key.as_deref() == Some("@back")
+        self.is_section_title() || self.props.focus_key.as_deref() == Some("@back") || self.is_search()
+    }
+
+    /// A search over a page's rows (a focus key starting "@search").
+    #[must_use]
+    pub fn is_search(&self) -> bool {
+        self.props.focus_key.as_deref().is_some_and(|k| k.starts_with("@search"))
     }
 }
 
@@ -139,8 +148,8 @@ pub struct PopupPaint {
     pub id: u32,
     /// Its list's scroll, virtual px.
     pub scroll: f32,
-    /// The screen, target px.
-    pub screen: [f32; 2],
+    /// The room it may take, target px: left, top, right, bottom (`Core::popup_room`).
+    pub room: [f32; 4],
     /// The cursor's row (the keys' and the pad's, or the one under the pointer).
     pub cursor: usize,
 }
@@ -267,6 +276,7 @@ impl P<'_, '_> {
             visible: a,
             props: Arc::clone(props),
             scrollers: Vec::new(),
+            track: None,
         });
         if let Some(pp) = self.cx.popup.filter(|pp| pp.id == id) {
             self.popups.push((pp, a, Arc::clone(props)));
@@ -277,11 +287,13 @@ impl P<'_, '_> {
     /// (`at`, target px), the one chosen filled with the focus's colour and checked, the cursor's lit with the shared
     /// highlight (strong for the keys and the pad, faint under the pointer), scrolled when long, its scrollbar then.
     fn popup(&mut self, pp: PopupPaint, at: [f32; 4], props: &NodeProps) {
-        let theme = self.cx.theme;
+        // (its Choice's theme: the built-in one in a `builtinTheme` Box)
+        let builtin = self.lay.index.get(&pp.id).and_then(|i| self.lay.nodes.get(*i)).is_some_and(|n| n.builtin);
+        let theme = if builtin { Theme::builtin() } else { self.cx.theme };
         let s = self.cx.scale;
         let col = |t: ColorToken| theme.color(Color::Token(t));
         let n = props.options.len();
-        let (r, row) = crate::widgets::popup_rect(crate::widgets::popup_anchor(at, props, s), n, pp.screen, s);
+        let (r, row) = crate::widgets::popup_place(at, props, pp.room, s);
         let radius = theme.size(crate::style::SizeToken::Radius) * s;
         // (its shadow under it, analytic and dithered: no banding; then the list, a fine edge on it)
         self.out.list.quad(
@@ -394,7 +406,7 @@ impl P<'_, '_> {
     #[allow(clippy::too_many_lines)]
     fn body(&mut self, i: usize, shift: [f32; 2], alpha: f32, clip: u32, scrollers: &[Key], look: Option<Look>) {
         let Some(n) = self.lay.nodes.get(i).cloned() else { return };
-        let Laid { id, kind, rect: v, computed: c, inh, props, border, padding, .. } = n;
+        let Laid { id, kind, rect: v, computed: c, inh, props, border, padding, builtin, .. } = n;
         let value = |p: usize, own: [f32; 4]| look.map_or(own, |l| l.0[p]);
         if c.layout.display == taffy::style::Display::None {
             return;
@@ -417,10 +429,16 @@ impl P<'_, '_> {
         }
         let rtl = inh.direction == Direction::Rtl;
         let radii = c.visual.radius.map(|x| x * s);
-        let theme = self.cx.theme;
+        let theme = if builtin { Theme::builtin() } else { self.cx.theme };
         let key: Key = (self.doc.serial, id);
         if props.want & want::LAYOUT != 0 {
             self.out.sizes.push((id, [v[2], v[3]]));
+        }
+        // (a Slider's track: its Slider's drag maps onto it)
+        if props.part == Some(crate::ops::Part::Track)
+            && let Some(h) = self.out.hits.iter_mut().rev().find(|h| h.kind == Kind::Slider)
+        {
+            h.track = Some([r[0], r[2]]);
         }
         if let Some(p) = &props.page {
             let scroll = if kind == Kind::Scroll { Some(key) } else { scrollers.first().copied() };
@@ -506,21 +524,8 @@ impl P<'_, '_> {
                 visible,
                 props: Arc::clone(&props),
                 scrollers: scrollers.to_vec(),
+                track: None,
             });
-        }
-        let input = matches!(kind, Kind::Slider | Kind::Choice | Kind::Keybind | Kind::TextInput);
-        // (an input with no fill or border of its own sits in a well: sunken, bordered, its border the focus colour
-        // while it has the focus, so every input reads as one at a glance)
-        let well = input && fill[3] <= 0.0 && bw.iter().all(|w| *w <= 0.0);
-        if well {
-            let wr = if radii.iter().all(|x| *x <= 0.0) {
-                [theme.size(crate::style::SizeToken::Radius) * s; 4]
-            } else {
-                radii
-            };
-            // (its edge the highlight's: the focus's colour with the focus, the same faint under the pointer)
-            let edge = if focused || hovered { highlight } else { col(ColorToken::Border) };
-            self.shape(r, col(ColorToken::SurfaceSunken), wr, ([2.0 * s; 4], edge), clip);
         }
         // (the hosted page's top Tabs: their titles in the banner's room, the group's span their hit)
         let bar_cells = self.cx.bar.filter(|b| kind == Kind::Tabs && b.0 == id).map(|b| {
@@ -630,112 +635,14 @@ impl P<'_, '_> {
                     }
                 }
             }
-            Kind::Slider => {
-                let span = if props.max > props.min { props.max - props.min } else { 1.0 };
-                let value = self.cx.widgets.pending.get(&key).copied().unwrap_or(props.value);
-                #[allow(clippy::cast_possible_truncation)]
-                let share = (((value - props.min) / span).clamp(0.0, 1.0)) as f32;
-                let h = r[3] - r[1];
-                let th = (h * 0.2).max(2.0);
-                let mid = (r[1] + r[3]) * 0.5;
-                let pad = h * 0.4;
-                // (its value's text at its end: its own text of the step, or the number and its unit)
-                let text = slider_text(&props, value);
-                let room = if text.is_some() { (r[2] - r[0]) * 0.3 } else { 0.0 };
-                let [tr0, tr1] = slider_track(r, text.is_some(), rtl);
-                if let Some(t) = &text {
-                    let tb =
-                        if rtl { rect(r[0], r[1], r[0] + room, r[3]) } else { rect(r[2] - room, r[1], r[2], r[3]) };
-                    // (its end, so the values of the rows line up on their last digit)
-                    let tb = if rtl {
-                        rect(tb[0] + pad, tb[1], tb[2], tb[3])
-                    } else {
-                        rect(tb[0], tb[1], tb[2] - pad, tb[3])
-                    };
-                    self.label(
-                        t,
-                        tb,
-                        inh.font_size,
-                        400.0,
-                        ink,
-                        if rtl { TextAlign::Start } else { TextAlign::End },
-                        clip,
-                    );
-                }
-                let track = rect(tr0, mid - th * 0.5, tr1, mid + th * 0.5);
-                let tw = track[2] - track[0];
-                let at = if rtl { track[2] - tw * share } else { track[0] + tw * share };
-                self.shape(track, col(ColorToken::Border), [th * 0.5; 4], ([0.0; 4], [0.0; 4]), clip);
-                let fill =
-                    if rtl { rect(at, track[1], track[2], track[3]) } else { rect(track[0], track[1], at, track[3]) };
-                self.shape(fill, accent, [th * 0.5; 4], ([0.0; 4], [0.0; 4]), clip);
-                let k = h * 0.22;
-                self.shape(rect(at - k, mid - k, at + k, mid + k), accent, [k; 4], ([0.0; 4], [0.0; 4]), clip);
-            }
             Kind::Choice => {
-                #[allow(clippy::cast_possible_truncation)]
-                let at = props.value as i64;
-                let idx = usize::try_from(at).unwrap_or(0);
-                let t = props.options.get(idx).map_or("", |o| &**o).to_string();
-                // (each end a square as tall as the control, its chevron in its middle; the value between them, inside
-                //  their room, centred and cut with an ellipsis to the room left. The pointer's look: a dropdown, its
-                //  one chevron (down) at the end, the arrows gone)
-                let h = r[3] - r[1];
-                let mark = (inh.font_size * 0.9 * s).min(h * 0.5);
-                let (pad, end) = (h * 0.5 - mark * 0.5, mark * 0.5);
-                let cell = |x: f32| rect(x - end, r[1] + h * 0.5 - end, x + end, r[1] + h * 0.5 + end);
-                let (lx, rx) = (r[0] + h * 0.5, r[2] - h * 0.5);
-                let chev = fade(sand(theme), a);
-                if self.cx.pointer {
-                    // (its chevron at the end (the left, right to left), the value from the start, 16 in)
-                    let lead = 16.0 * s;
-                    let (at, text) = if rtl {
-                        (lx, rect(lx + end + pad, r[1], r[2] - lead, r[3]))
-                    } else {
-                        (rx, rect(r[0] + lead, r[1], rx - end - pad, r[3]))
-                    };
-                    self.icon("chevron-down", cell(at), chev, clip);
-                    self.label(&t, text, inh.font_size, inh.font_weight, ink, TextAlign::Start, clip);
-                } else {
-                    let (a, b) =
-                        if rtl { ("chevron-right", "chevron-left") } else { ("chevron-left", "chevron-right") };
-                    self.icon(a, cell(lx), chev, clip);
-                    self.icon(b, cell(rx), chev, clip);
-                    self.label(
-                        &t,
-                        rect(lx + end + pad, r[1], rx - end - pad, r[3]),
-                        inh.font_size,
-                        inh.font_weight,
-                        ink,
-                        TextAlign::Center,
-                        clip,
-                    );
-                }
+                // (its look is its children's (the kit's Choice): the engine adds its dropdown, over everything)
                 if let Some(pp) = self.cx.popup.filter(|pp| pp.id == id) {
                     self.popups.push((pp, r, Arc::clone(&props)));
                 }
             }
-            Kind::Keybind => {
-                let waiting = self.cx.widgets.listening == Some(key);
-                let t =
-                    if waiting { "Press a key".to_string() } else { props.text.as_deref().unwrap_or("-").to_string() };
-                if !well {
-                    self.shape(inside, col(ColorToken::SurfaceSunken), radii, ([0.0; 4], [0.0; 4]), clip);
-                }
-                self.label(
-                    &t,
-                    inside,
-                    inh.font_size,
-                    700.0,
-                    if waiting { accent } else { ink },
-                    TextAlign::Center,
-                    clip,
-                );
-            }
             Kind::TextInput => {
-                if !well {
-                    self.shape(inside, col(ColorToken::SurfaceSunken), radii, ([0.0; 4], [0.0; 4]), clip);
-                }
+                // (its well is its style's (the kit's TextInput); the engine draws its text, its caret and its selection)
                 let cut = self.out.list.clip(clip, inside, radii);
                 let pad = 12.0 * s;
                 let tr = rect(inside[0] + pad, inside[1], inside[2] - pad, inside[3]);
@@ -887,9 +794,8 @@ impl P<'_, '_> {
             }
             _ => {}
         }
-        // (the highlight on any other control's own box (a well's is its edge, above; a Tabs' its title's), over its
-        //  fill, under its children)
-        if (focused || hovered) && kind.focusable() && kind != Kind::Tabs && !well {
+        // (the highlight on any control's own box (a Tabs' is its title's), over its fill, under its children)
+        if (focused || hovered) && kind.focusable() && kind != Kind::Tabs {
             self.shape(r, [0.0; 4], radii, ([2.0 * s; 4], highlight), clip);
         }
         if row_lit {

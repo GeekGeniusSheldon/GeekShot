@@ -12,7 +12,8 @@ extern "C" {
 #endif
 
 /* A folder's files as one number: each file's path under it, size and time of writing, in any order (an entry's own hash
-   is added). Not '.' names or node_modules; with entry_top non-NULL, not src or test at the top either unless it is
+   is added). Not '.' names, node_modules or Menu theme files
+   (*.theme.toml: api::loader::themes looks at those); with entry_top non-NULL, not src or test at the top either unless it is
    entry_top (a script mod's: the game loads what is built). At most limit files, 12 folders deep, never through a link */
 uint64_t mod_watch_hash(const char *dir, const char *entry_top, int limit);
 /* A file's size and time of writing as one number, 0 when it is not there */

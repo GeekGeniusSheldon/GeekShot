@@ -58,23 +58,29 @@ and `margin`, `hideWithGame`. A slot's: `mod` and `name` (the slot's owner and i
 | `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`); a built-in icon (`name`) in the text's colour and size, or the game's picture of an item (`item`: `"Item_Bomb"`), `tint` either's |
 | `Pressable` | what the focus reaches and the player presses (`onPress`), with any children; its states are its styles' |
 | `List` | a virtualised list: `items` (or `count`), `itemSize`, `render(item, index)`, `keyOf`, `selected`, `onPress`, `onChange`, `onRange` |
-| `Slider`, `Choice`, `Keybind`, `TextInput` | the inputs: controlled (`value`, `onChange`), each with `disabled`, `label`, `help`, `focusKey`, `autoFocus`, `onFocus`, `onBlur`, `onReset` |
+| `ChoiceBase` | a Choice's behaviour with no look of its own: Left and Right step through `options`, A or a click opens them as a list over everything; its children are its look and take its states (the kit's `Choice` is one) |
+| `SliderBase` | a Slider's behaviour with no look of its own: Left and Right step it, the pointer drags along the child with `part: "track"`; the engine makes the child with `part: "fill"` the value's share of its parent wide, and writes the value (its `options`' step, or its number and `unit`) into the Text with `part: "value"`, as dragged |
+| `KeybindBase` | a Keybind's behaviour with no look of its own: A or a click waits for a key (or with `pad` a controller's button), its children `selected` while it waits; Delete clears it |
+| `TextInputBase` | a text field: the engine types into it (the IME's composition too) and draws its text, caret and selection; its box is its style's |
 | `Scroll` | its children scrolled (`axis`: `"block"`, `"inline"`, `"both"`; `follow: "end"` for a log) |
 | `Canvas` | free drawing, `onDraw(d)` as [below](#free-drawing-canvas), its colours tokens too (`"$accent"`) |
 | `ButtonPrompt` | the player's controller's glyph for an action, or a key cap (`action`, `keyName`) |
 | `Window` | a window: `title`, `x`, `y`, `width`, `height`, `resizable`, `dock` (`"top"`, `"bottom"`, `"start"`, `"end"`), `passInput`, `closeOn`, `onClose`, `onMove`, `onResize` |
-| `Tabs` | `titles` and its panels as children, the `selected` one shown (`onChange`; without `selected` it keeps its own) |
+| `TabsBase` | the kit's `Tabs`, for now drawn by the engine: use the kit's |
 | `World` | a label over a point of the world: `at` (a point, or an actor the game follows), `offset`, `maxDistance`, `fade`, `occlude` (`"hide"`, `"fade"`, `"none"`, `"depth"`: drawn in the scene), `metres`; display only |
 | `Slot` | a place other mods fill by its `name` (`mount(el, { surface: "slot", mod, name })`), as tall as they are; their controls join its window's focus |
 | `ModPage` | another mod's settings page drawn in its place (`of`: its id), with its own events |
 | `Compare` | a before and after split: its two children over each other, each on its side of a divider the player drags (`value`, 0 to 1, `onChange`; Left and Right while it has the focus) |
 
-A `Slider` shows its value at its end: its own text of the step (`options`: `"Native"`, `"Auto"`) or the number and its
+Every input is controlled (`value`, `onChange`) and takes `disabled`, `label`, `help`, `focusKey`, `autoFocus`,
+`onFocus`, `onBlur` and `onReset`. Disabled, every kit input is dimmed as a disabled Button is. The `*Base` primitives are what the kit's controls are made of: a mod takes its
+controls from the kit ([below](#the-kit)), and a `*Base` only to build a control of its own look. A `Slider` shows its value at its end: its own text of the step (`options`: `"Native"`, `"Auto"`) or the number and its
 `unit`. A `Window` with `fullscreen` fills the screen and is never dragged. A `Scroll` keeps its `selected` child (an
 index) in view, and a `Scroll` or a `List` with `follow: "end"` stays at its end until the player scrolls back from it.
 
-The game does the behaviour of each in Rust: hovering and pressing, dragging a slider or a window, typing into a text
-field (with the IME's composition), scrolling, the focus. The mod hears what the player did as events, and the values shown are the mod's.
+The game does the behaviour of each in Rust, with as little look of its own as it can: hovering and pressing, the
+focus and the controller's navigation, dragging a slider or a window, typing into a text field (with the IME's
+composition), a key captured, a dropdown's list over everything, scrolling and virtual lists. The look is the kit's. The mod hears what the player did as events, and the values shown are the mod's.
 
 ### The mouse cursor
 
@@ -114,22 +120,25 @@ const s = styles({
 ```
 
 - **States.** `hover`, `focus`, `press`, `selected` and `disabled` are blocks of properties that apply, in that order
-  over the base, while the node is in that state: a `Pressable`'s own, or for anything inside one, its nearest
-  `Pressable`'s (a `Text` in a button turns the button's pressed colour). Nothing runs in the mod for them: the game
-  resolves them as the player moves.
+  over the base, while the node is in that state: a `Pressable`'s (or a `ChoiceBase`'s) own, or for anything inside one, its nearest
+  `Pressable`'s (a `Text` in a button turns the button's pressed colour). `keys` applies after them while the player
+  uses the keys or the controller rather than the pointer, everywhere at once (a `Choice` shows its arrows then, a
+  dropdown's chevron with the pointer). Nothing runs in the mod for them: the game resolves them as the player moves.
 - **Interned.** Each distinct definition is one id, sent to the game once with the first node that names it. Those of
   `styles()` are kept for the run; a plain object given as a `style` is counted by the nodes that name it, and let go
   (the game told, at the end of the frame's batch) once none does. A mod holds 4,096 at a time: make the lasting ones
   with `styles()` at the top of a module, and give widgets their changing numbers as props (`value`) rather than a new
   style each frame, which costs a definition sent and resolved each time.
-- **Tokens.** A colour is `"#rrggbb"`, `"#rrggbbaa"` or a theme token: `$ink`, `$inkBright`, `$muted`, `$accent`,
+- **Tokens.** A colour is `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or a theme token: `$ink`, `$inkBright`, `$muted`, `$accent`,
   `$accentInk`, `$danger`, `$warn`, `$good`, `$surface`, `$surfaceRaised`, `$surfaceSunken`, `$border`, `$focus`, `$shade`, `$selected`,
-  `$hover`, `$card` and `$cardCompact` (a card over the live game, 90% and 70% opaque: the Insert menu's), `$sand` (soft ink: a tab's title, a key cap), `$tab` and `$tabHover` (the selected tab's fill and one under the pointer), `$backdrop`,
+  `$hover`, `$card` and `$cardCompact` (a card over the live game, 90% and 70% opaque: the Insert menu's), `$sand` (soft ink: a tab's title, a Choice's chevrons, a key cap) and `$sandInk` (text on it), `$shadow` (a raised box's soft shadow), `$tab` and `$tabHover` (the selected tab's fill and one under the pointer), `$backdrop`,
   `$backdropGlow`, `$wordmark` (the last three the start-up screen's). A length is virtual px of
   the 1920 x 1080 screen, `"n%"`, `"auto"` or a size token: `$text.small`, `$text.body`, `$text.large`, `$text.title`,
-  `$space.0` to `$space.8`, `$radius`, `$radius.small` (a checkbox's corners), `$radius.pill` (round ends; small corners in Classic), `$radius.card` and `$radius.tab` (a card's over the game and a tab's; every radius is the same in Modern dark and Modern blue, and smaller in Classic), `$row`, `$tab` (a header tab's height). Tokens are
-  sent as tokens and resolved by the game against the theme the player chose (the Menu theme: Modern dark, Modern blue or Classic),
-  so a mod styled by tokens follows it, and a theme change costs the mod nothing.
+  `$space.0` to `$space.8`, `$radius`, `$radius.small` (a checkbox's corners), `$radius.pill` (round ends; small corners in Classic), `$radius.card` and `$radius.tab` (a card's over the game and a tab's; every radius is the same in Modern dark and Modern blue, and smaller in Classic), `$row`, `$tab` (a header tab's height), `$icon` (a control's icon: a chevron, a check). Tokens are
+  sent as tokens and resolved by the game against the theme the player chose (the Menu theme: Modern dark, Modern blue,
+  Classic or one a mod adds, [Menu themes](themes.md)), so a mod styled by tokens follows it, and a theme change costs
+  the mod nothing. A theme gives sizes too (`$row`, `$space.*`, `$text.*`), so lay out by the tokens, not by numbers
+  that only fit Modern dark.
 - **The keys are the libraries' own.** A resolved style is taffy's `Style` (the layout), parley's text properties and a
   small visual of UI's (fill, border colour, corners, shadow, opacity); each key is one of those fields by its own name,
   camelCase, so what taffy's and parley's documentation say of a field holds here. The sides (`padding`, `margin`,
@@ -155,6 +164,29 @@ game/DESIGN.md, "Styles"; the types say each):
   dithers it, so it shows no bands), `opacity`, `accent`, `translate` (`{ x, y }`)
   and `scale`, which move and scale the node as painted, its children with it, keeping its place in the layout;
 - **animation** ([below](#animation)): `transition`, `enter`, `exit`.
+
+### The built-in theme
+
+A warning the player has to read must not depend on the theme they chose, which may be a mod's and may be unreadable.
+A `Box` with `builtinTheme`, and everything in it, is drawn in the built-in Modern dark: its colours, corners and sizes.
+The kit's `BuiltinTheme` is such a box on an opaque ground of its own (a themed ground behind built-in ink could hide it
+as well). The Mods tab draws its permission prompt, a mod's permissions and a code warning with it:
+
+```tsx
+import { Text } from "longshot/ui";
+import { BuiltinTheme, Button, Note } from "longshot/ui/kit";
+
+function Wipe({ onYes }: { onYes: () => void }) {
+  return (
+    <BuiltinTheme padding="$space.4">
+      <Note tone="danger">This deletes every marker you placed.</Note>
+      <Button onPress={onYes}><Text>Delete them</Text></Button>
+    </BuiltinTheme>
+  );
+}
+```
+
+Use it for that alone: everything else should follow the player's theme.
 
 ## Animation
 
@@ -229,15 +261,22 @@ read only while a mod asks. `longshot/time`'s `now()` is the present clock both 
 
 ## The kit
 
-`longshot/ui/kit` is TypeScript Longshot ships, each control a composition of the primitives and `styles()` a mod
-could write itself: `Row`, `Column`, `Stack` (its first child in the flow, the rest over it), `Grid` (`columns`),
+`longshot/ui/kit` is the one place a mod takes its controls from. It is TypeScript Longshot ships, each control a
+composition of the primitives and `styles()` a mod could write itself, its look all theme tokens; the engine's part
+of a control is its behaviour alone. [ui-gallery](examples/ui-gallery) shows every one of them, to try with the mouse,
+the keys and the controller in each theme: `BuiltinTheme` ([above](#the-built-in-theme)), `Row`, `Column`, `Stack` (its first child in the flow, the rest over it), `Grid` (`columns`),
 `Spacer`, `Divider`, `Section` (`title`: a heading's rows, its title small in the accent; `rule`: a line under it; its title a row that shuts and opens it, a chevron at its end, that turns, its rows eased by their height and not there while it is shut (they cost nothing; they are drawn whole before they are eased in), shut for the session by `id` or title; `shut`: shut until the player opens it; `value`: a muted text on its title row, seen while it is shut; a click on the title leaves the focus where it was; `collapsible={false}` for a fixed one; a page's focus starts at its first row, the title over it reached by Up),
-`Card` (`over`: the Insert menu's card over the live game, `compact` for its clearer one), `Badge` (`tone`), `Progress`, `Button` (`variant`: `"secondary"`, a settings row's action drawn as the inputs' well across its room; `"primary"`, an important action in the accent), `Checkbox` (on or off, the launcher's checkbox, with a `label` a whole row that a click anywhere checks; `Toggle` is the same), `Field` (a label and a control in the menu's row: every
+`Card` (`over`: the Insert menu's card over the live game, `compact` for its clearer one), `Badge` (`tone`), `Progress`, `Button` (`variant`: `"secondary"`, a settings row's action drawn as the inputs' well across its room; `"primary"`, an important action in the accent), `Checkbox` (on or off, the launcher's checkbox, with a `label` a whole row that a click anywhere checks; `labelled={false}`: the box alone, as in a `compact` Field), `Choice` (one of `options` by its index: Left and Right step through them with the keys and the pad, A or a click opens them as a dropdown), `Slider` (a number along a track, its value at its end), `Keybind` (a key, or with `pad` a controller button, the player binds), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
 Field's control one width, 55% of the row and at least 280, its label the rest on one line; `compact`: the control as wide as it is, the label taking all the rest (a labelled `Checkbox` is such a row); with no label, the control
 across the row, from the labels' start to the controls' end), `Link` (a link to another page or a row's own action: a
 well across the row, its label, an optional muted `value` and a chevron; `inline` for a row
 the mod lays out itself), `Page` and `PageBody` (a page whole, and its rows scrolling in the room left; `page`: its name, its place kept by it), `Pages` (pages shown one at a time, each whole from its first frame), `SubPage` (a page a link opened: a small Back button before its title, then its rows), `Note` (a line of plain text: `tone` muted or danger, `small`) and `Fact` (a label and its value), both from where the rows' labels start, and
-`SettingRow` (one of the mod's [declared settings](settings.md) as its standard row, bound to its value). The Insert
+`PickList` (one value of a few, each a button of its own under headings, the current one checked and focused:
+a picker page), `SearchField`, `ScreenKeyboard` and `searchItems` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
+`Choice`; [below](#picker-pages-and-checklists)),
+`SettingRow` (one of the mod's [declared settings](settings.md) as its standard row, bound to its value) and
+`HelpLine` (the `label` and `help` of the control the player is at in its window, as the Insert menu's help card shows
+them for a hosted page: a Box's `onHelp` hears them as they change). The Insert
 menu is built from these same parts, as any mod would use them ([A settings page](#a-settings-page)). The containers take `gap`, `padding`, `align`, `justify`, `wrap` and `grow` as props; every control
 takes a `style` given after its own, so a mod restyles one without copying it. The game compiles the kit the first time a
 mod imports it in a run, as it compiles a mod's own TSX.
@@ -247,14 +286,83 @@ under the control (a choice's verb in the Insert menu is a link row: a well acro
 end), never beside a `Slider` or a `Choice`: there Left and Right change the value, so a button beside one is reached
 only by the pointer. `game.ui.reachable()` (Testing it, below) checks a page for such a control.
 
+## Picker pages and checklists
+
+Two pages a menu of many things needs, as the Insert menu's Cheats pages use them. A **picker page** is a `SubPage`
+holding a `PickList`: opened from a `Link` whose `value` shows the choice now, it lists the values, under headings when
+the list is long, with the current one checked and focused. A **checklist** is a `Checklist`: a thing had or not is a
+checkbox, a countable one a slider (set as a drag ends; Left and Right step it), one that comes in levels a `Choice`.
+Both work with the mouse, the keys and the controller.
+
+```tsx
+import { useState } from "longshot/ui";
+import { Checklist, Link, PickList, SubPage } from "longshot/ui/kit";
+
+const HOURS = [6, 12, 18, 0].map((h) => ({ value: h, label: `${String(h).padStart(2, "0")}:00` }));
+
+function Camp({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
+  const [hour, setHour] = useState(12);
+  const [pack, setPack] = useState({ tent: true, torches: 3, boots: 1 });
+  if (open) {
+    return (
+      <SubPage back="Back" title="Meet at" onBack={() => setOpen(false)}>
+        <PickList options={HOURS} headings={[{ label: "Day", first: 6 }, { label: "Night", first: 18 }]} value={hour}
+          onPick={(h) => { setHour(h); setOpen(false); }} />
+      </SubPage>
+    );
+  }
+  return (
+    <>
+      <Link label="Meet at" value={HOURS.find((o) => o.value === hour)?.label} onPress={() => setOpen(true)} />
+      <Checklist sections={[{ title: "Pack", items: [
+        { key: "tent", label: "Tent", kind: "check", value: pack.tent },
+        { key: "torches", label: "Torches", kind: "count", value: pack.torches, max: 10 },
+        { key: "boots", label: "Boots", kind: "level", value: pack.boots, levels: ["None", "Leather", "Iron"] },
+      ] }]} onChange={(key, v) => setPack((p) => ({ ...p, [key]: key === "tent" ? v === 1 : v }))} />
+    </>
+  );
+}
+```
+
+## A search
+
+A long menu wants a search. `SearchField` is its text field, with a button (**ABC**) that shows a `ScreenKeyboard`
+under it, so a controller types too; `searchItems(query, items)` gives the items it finds, the best first: by `label`,
+then with `keywords` (put English names there, so they are found in any language), then with `help`, case and accents
+aside. A field whose `focusKey` starts `@search` (the default) is not where a page's focus starts, and Down from a tab
+bar passes it: Up from the first row reaches it. Put it first in the page's `PageBody`, so it scrolls away with the
+rows, and draw the results under it in the same `PageBody` (hide the rows, `display: "none"`): the field stays the same
+control, so it keeps the focus and the typing as the results come. Show the results as rows, and give the one the player
+picks `autoFocus` where it is; a `Section` with `reveal` opens if shut.
+
+```tsx
+import { useState } from "longshot/ui";
+import { Link, Note, SearchField, searchItems } from "longshot/ui/kit";
+
+const PLACES = [{ label: "Kakariko Village", keywords: "kak" }, { label: "Zora's Domain", help: "Behind the waterfall." }];
+
+function Places({ onPick }: { onPick: (place: string) => void }) {
+  const [query, setQuery] = useState("");
+  const found = query === "" ? PLACES : searchItems(query, PLACES);
+  return (
+    <>
+      <SearchField value={query} onChange={setQuery} label="Search places" placeholder="Search places"
+        keyboardLabel="On-screen keyboard" spaceLabel="Space" deleteLabel="Delete" />
+      {found.map((p) => <Link key={p.label} label={p.label} onPress={() => onPick(p.label)} />)}
+      {found.length ? null : <Note tone="muted">Nothing matches.</Note>}
+    </>
+  );
+}
+```
+
 ## A settings page
 
 A page of settings, as the Insert menu's own pages are, is the kit's parts over the engine's controls
 ([settings-page](examples/settings-page) is one whole, with its tests):
 
 ```tsx
-import { Choice, Slider, mount, useState } from "longshot/ui";
-import { Checkbox, Field, Link, Page, PageBody, Section } from "longshot/ui/kit";
+import { mount, useState } from "longshot/ui";
+import { Checkbox, Choice, Field, Link, Page, PageBody, Section, Slider } from "longshot/ui/kit";
 
 function Look({ onOpen }: { onOpen: () => void }) {
   const [colour, setColour] = useState(0);
@@ -325,10 +433,13 @@ What each part gives, and where it lives:
   `Checkbox` is), show the pointer by their fill alone). Hover never moves the focus, and the focus's `focus` style is the keys' and the pad's too. The focus shows as `:focus-visible` does on the web: in the keys' and the
   pad's mode, never after a click (a TextInput's always, while it is typed into). The last input decides the mode: a
   key or the pad, the keys' mode; the pointer moved, a click or the wheel, the pointer's.
-- **A banner menu** (engine): a `Choice` with `banner` and an icon (`name`) is drawn in the host's banner, at its
-  right end (the Insert menu's power menu: `<Choice banner name="power" options={["Restart", "Quit"]} value={-1}
+- **A banner menu** (engine): a `ChoiceBase` with `banner` and an icon (`name`) is drawn in the host's banner, at its
+  right end (the Insert menu's power menu: `<ChoiceBase banner name="power" options={["Restart", "Quit"]} value={-1}
   onChange={...} />`). It is the tab bar's last stop: E past the last tab or Right on it reaches it, Q or Left goes
   back; Confirm or a click opens its options as a dropdown under it, right-aligned; value -1 chooses none.
+- **Headings and searches** (engine): a page's focus starts at its first row, not on what is over its rows: a
+  `Section`'s title, a sub-page's Back, or a control whose `focusKey` starts `@search`. Up from the first row reaches
+  them.
 - **Page Up and Page Down** (engine): the previous and the next `Section`: its title comes to the top of the view (as far
   as the page scrolls) and has the focus, so the arrows go on from it. A shut section counts, and stays shut; the rows
   before the first title are one too. A page with no sections scrolls by a view. **Home and End** are the previous and
@@ -344,7 +455,7 @@ What each part gives, and where it lives:
   giving its controls a `label` and a `help`, and by being hosted. A page adds its own hints to the bar with
   `hints` on any node (`Page` takes it too): `[{ action: "confirm", label: "Change" }, { action: "key", keyName: "R",
   label: "Reset all" }]`, the focused control's nearest `hints` winning. They show first, with the right glyphs or
-  key caps for the input's mode; the bar's own hints of other actions follow. `game.ui.hints()` reads them in a test. A floating `Window` has no card, help card or bar.
+  key caps for the input's mode; the bar's own hints of other actions follow. `game.ui.hints()` reads them in a test. A floating `Window` has no card, help card or bar: a `HelpLine` in it shows its controls' help.
   The player's Compact menu key (Right Shift unless they bind another) or a pad's Y makes the menu **compact** (a setting, the Gameplay tab's Compact menu; it stays so the next time): the page in a card a
   quarter of the screen wide and half as high at the bottom left, everything in it at a density of 0.625. A page needs nothing for it: on a
   16:9 screen at the Small and Medium Menu sizes its layout is the full size's, scaled (at Large it is narrower) (`game.ui.nav("compact")` toggles it in a test, `game.ui.menu()` says

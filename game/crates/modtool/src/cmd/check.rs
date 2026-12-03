@@ -114,6 +114,7 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
     exefs(m, report);
     strings(m, report);
     game_languages(m, report);
+    themes(m, report);
     declarations(m, report);
     Ok(())
 }
@@ -224,6 +225,17 @@ fn strings(m: &ModDir, report: &mut Report) {
         match std::fs::read(m.dir.join(&rel)).map_err(|e| e.to_string()).and_then(|b| i18n::parse(&b)) {
             Ok(_) => {}
             Err(why) => report.error("strings.json", Some(rel.as_str()), why),
+        }
+    }
+}
+
+/// The Menu themes the mod adds (`themes`): each file there and a theme as the game reads it.
+fn themes(m: &ModDir, report: &mut Report) {
+    let Ok(manifest) = m.manifest.as_ref() else { return };
+    for rel in &manifest.themes {
+        let read = std::fs::read_to_string(m.dir.join(rel)).map_err(|e| e.to_string());
+        if let Err(why) = read.and_then(|text| game_ui::theme::parse(&text)) {
+            report.error("themes.file", Some(rel), why);
         }
     }
 }
