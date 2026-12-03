@@ -1392,19 +1392,34 @@ pub fn removal_cut(delta: i32, held: Option<i32>) -> i32 {
     }
 }
 
-/// The bag an add of ammunition `name` needs first: the smallest of its bags, when none of them is held (`counts`, each
-/// bag's count in [`AMMO_BAGS`]' order, `None` not known; with none known, none is given). `None` for anything else.
+/// The weapons that shoot ammunition, and it: the Fairy Bow and the Fairy Slingshot. Unlocked with none of its bags
+/// held, every arrow or seed picked up after stayed 0 (#2416), so a weapon added gives its smallest bag first, as the
+/// game's chest does.
+pub const WEAPON_AMMO: &[(&str, &str)] =
+    &[("Weapon_Range_Bow", "Item_Arrow_Normal"), ("Weapon_Range_SlingShot", "Item_DekuSeed")];
+
+/// The bags that hold `name`, smallest first ([`AMMO_BAGS`]): its own for ammunition, its ammunition's for a weapon
+/// that shoots it ([`WEAPON_AMMO`]), `None` for anything else.
+#[must_use]
+pub fn bags_of(name: &str) -> Option<&'static [&'static str; 3]> {
+    let ammo = WEAPON_AMMO.iter().find(|(weapon, _)| *weapon == name).map_or(name, |&(_, ammo)| ammo);
+    AMMO_BAGS.iter().find(|(a, _)| *a == ammo).map(|(_, bags)| bags)
+}
+
+/// The bag an add of ammunition `name`, or of a weapon that shoots it, needs first: the smallest of its bags, when none
+/// of them is held (`counts`, each bag's count in [`bags_of`]' order, `None` not known; with none known, none is
+/// given). `None` for anything else.
 #[must_use]
 pub fn bag_needed(name: &str, counts: [Option<i32>; 3]) -> Option<&'static str> {
-    let (_, bags) = AMMO_BAGS.iter().find(|(ammo, _)| *ammo == name)?;
+    let bags = bags_of(name)?;
     let known = counts.iter().any(Option::is_some);
     let held = counts.iter().any(|c| c.is_some_and(|n| n > 0));
     (known && !held).then_some(bags[0])
 }
 
 /// Adds or removes ammunition or any other pouch content (the C's pouch add): the event's status, `None` when
-/// nothing was sent. An add of ammunition with none of its bags held gives the smallest bag first (the add alone would
-/// be clamped to nothing), then the add, which the game applies after it. A removal is cut to what Link holds
+/// nothing was sent. An add of ammunition, or of the weapon that shoots it, with none of its bags held gives the
+/// smallest bag first (the add alone would be clamped to nothing), then the add, which the game applies after it. A removal is cut to what Link holds
 /// ([`removal_cut`]).
 pub(crate) fn pouch_add(g: &mut GuestCtx<'_>, name: &str, delta: i32) -> Option<i32> {
     let delta = if delta < 0 { removal_cut(delta, pouch_count(g, name)) } else { delta };
@@ -1412,7 +1427,7 @@ pub(crate) fn pouch_add(g: &mut GuestCtx<'_>, name: &str, delta: i32) -> Option<
         return None;
     }
     if delta > 0
-        && let Some((_, bags)) = AMMO_BAGS.iter().find(|(ammo, _)| *ammo == name)
+        && let Some(bags) = bags_of(name)
     {
         let counts = bags.map(|b| pouch_count(g, b));
         if let Some(bag) = bag_needed(name, counts) {
@@ -1809,6 +1824,10 @@ mod tests {
         assert_eq!(bag_needed("Item_DekuStick", [Some(0), None, None]), Some("Item_StickBag_Small"));
         assert_eq!(bag_needed("Item_Arrow_Normal", [None, None, None]), None, "nothing known: no bag given");
         assert_eq!(bag_needed("Item_Hookshot", [Some(0), Some(0), Some(0)]), None, "no ammunition");
+        // (#2416: the Fairy Bow and the Fairy Slingshot unlocked with no bag: every arrow or seed picked up after stayed 0)
+        assert_eq!(bag_needed("Weapon_Range_Bow", [Some(0), Some(0), Some(0)]), Some("Item_Quiver_Small"), "the Bow");
+        assert_eq!(bag_needed("Weapon_Range_SlingShot", [Some(0), None, None]), Some("Item_BulletBag_Small"));
+        assert_eq!(bag_needed("Weapon_Range_Bow", [Some(0), Some(1), Some(0)]), None, "a Quiver is held");
         assert_eq!(removal_cut(-3, Some(2)), -2);
         assert_eq!(removal_cut(-3, Some(5)), -3);
         assert_eq!(removal_cut(-3, None), -3);
@@ -1817,6 +1836,9 @@ mod tests {
             for bag in bags {
                 assert!(INVENTORY_ITEMS.contains(bag), "{bag} is on the inventory page");
             }
+        }
+        for (weapon, ammo) in WEAPON_AMMO {
+            assert!(INVENTORY_ITEMS.contains(weapon) && bags_of(ammo).is_some(), "{weapon} shoots {ammo}");
         }
     }
 
