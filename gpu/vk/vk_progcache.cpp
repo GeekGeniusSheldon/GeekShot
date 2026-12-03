@@ -1442,11 +1442,10 @@ void program_cache_borrow(uint64_t key, const std::function<void(Program&)>& fn)
 }
 
 // (longshot) Which programs' graphics modules program_cache_drop_modules let go, and which of those did not make again: kept
-// here and not in Program, whose size is part of the translator's stamp (vk_shader.cpp translator_stamp, abi[]): members added
-// there made every player prepare every shader again at the first start after the update (251.6 s on a Steam Deck). By key and
-// variant, with the program let go beside them: one borrowed for the prepare (program_cache_borrow) has the same key and
-// variant as the one in play, and its own modules. The programs in play live for the session, so an entry does not outlive
-// its program. mu is taken last (after shader_mu and light_mu), and nothing is taken under it
+// here and not in Program, by key and variant, with the program let go beside them: one borrowed for the prepare
+// (program_cache_borrow) has the same key and variant as the one in play, and its own modules. The programs in play live
+// for the session, so an entry does not outlive its program. mu is taken last (after shader_mu and light_mu), and nothing
+// is taken under it
 namespace module_remake {
 struct KeyVariant {
     uint64_t key = 0, variant = 0;

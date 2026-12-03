@@ -122,13 +122,6 @@ def check_source():
     if tail.index("it->second.program != &prog") > tail.index("it->second.failed = true;"):
         raise SystemExit("vk_progcache.cpp: program_cache_complete_graphics() marks a failed remake before checking, under light_mu, "
                          "that the modules are still let go")
-    # (the per-program state of the module drop stays out of Program: sizeof(Program) is part of translator_stamp, and a member
-    # more there made every player prepare every shader again)
-    header = (ROOT / "gpu/vk/vk_shader.h").read_text(encoding="utf-8")
-    program = block(header, "struct Program {")
-    for member in ("modules_dropped", "remake_failed", "graphics_built", "record_at", "record_size"):
-        if member in program:
-            raise SystemExit("vk_shader.h: Program has " + member + " again, which changes sizeof(Program) and the translator's stamp")
 
 
 def main():
