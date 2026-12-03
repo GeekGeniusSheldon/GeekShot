@@ -49,7 +49,7 @@ It sets these defaults; a switch you set yourself keeps your value (`RX_VK_PASS_
 
 The folder also gets `cpu.csv` (the process's CPU and memory, and the system's available memory, every second),
 `events.txt` (each wait of `HOS_VCORE_LOG_MS`, default 50 ms, or more for a virtual core, with its cause), and
-`process.json` plus `longshot_options.ini` (the run's switches and settings), and `symbols`: the renderer's function
+`process.json` plus `settings.toml` (the run's switches and settings), and `symbols`: the renderer's function
 symbols (`longshot_vk.so`'s ELF symbol table on Linux, written without binutils; the code section of `longshot_vk.map` on
 Windows when it is beside the game), as `<hex offset> <name>` lines, about 1.3 MB of text (230 KB zipped) for a current Linux
 build. It never holds the game module's (`longshot`, `longshot.exe`) symbols: nothing made from the game leaves the PC. It

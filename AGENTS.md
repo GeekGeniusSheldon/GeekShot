@@ -41,8 +41,9 @@ everyone. This page is what an agent does on top.
   beside it, and the pull request stays WIP.
 - **A setting goes in a system mod, with a key.** A menu row is a `[[settings]]` table in a system mod's `mod.toml`
   (`game/mods/<mod>/`), placed by its own `place` (`game/mods/menu/src/layout.ts` keeps the tabs, pages and headings); the renderer or the host reads it
-  from the game's snapshot (`LsSettings`), never from a row of its own. A saved setting's key is its line in the options
-  file: a new key goes in `tests/test_menu_ini_keys.py`'s FROZEN, and a setting renamed or moved keeps its key
+  from the game's snapshot (`LsSettings`), never from a row of its own; the renderer's part of a setting (an applier,
+  a button, a lock) goes in a file of `gpu/vk/menu/`. A saved setting's key is its line in the profile's `settings.toml`:
+  a new key goes in `tests/test_menu_ini_keys.py`'s FROZEN, and a setting renamed or moved keeps its key
   ([the Insert menu](docs/dev/reference/architecture.md#the-insert-menu)).
 - **Mark your pull request ready yourself** (`pr ready`), in the same session, once `pr status` passes and
   [Ready for review](docs/dev/standards.md#ready-for-review-out-of-wip) holds. Leave `pr ready --force` unused.

@@ -17,9 +17,9 @@ Nothing else reads that layout from a profile:
   a build or an update of the profile says it with the warning `mod_needs_import`, and so does play at each start
   (an event with `--output json`, a line on stderr, a message that does not wait with `--output user`), naming the
   folders and `Longshot.exe mod import` ([events](build-events.md#codes)).
-- **The game's loader** below (`host/mods.c`) still reads a game folder's `mods/` in the emulators' layout for its RomFS
-  files and cheats, until the Mod API's loader takes its place; such a mod's ExeFS patches are not built in, and the
-  Mods tab says they are not in the game.
+- **The game's loader** below (`api::loader`) also takes a folder of the emulators' layout (`romfs`, `exefs`, `cheats`)
+  for its RomFS files and cheats; such a mod's ExeFS patches are not built in, and the Mods tab says they are not in
+  the game.
 
 | Code | What it does |
 |---|---|

@@ -1,6 +1,6 @@
 # game-sites
 
-The hook-site runtime: what runs where the lifted game calls out to the game side. The builder places a hook at each site of the site tables; the hook tests a flag and calls the site's slot. This crate defines those flags and slots (from `game/sites.def`, by `build.rs`) and everything behind them.
+The hook-site runtime: what runs where the lifted game calls out to the game side. The builder places a hook at each site of the site tables; the hook tests a flag and calls the site's slot. This crate defines those flags and slots (from the site tables, `game/sites/sites.toml` and the built-in mods' `sites.toml`, by `build.rs`) and everything behind them.
 
 ## Main parts
 

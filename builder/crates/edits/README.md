@@ -12,8 +12,8 @@ function builder (`lift`) writes in as it builds the function.
   `FunctionEdits::key`; `Edits`, a map by entry; `EditError`.
 - [`src/code.rs`](src/code.rs): the small statement language an edit is written in (`Stmt`, `Expr`, `Cond`, `Target`,
   `Wrap`) and its translation into mid IR (`emit`, through `Emit`, which the function builder implements).
-- [`src/site.rs`](src/site.rs): each `sites::Placed` as code by its form, over the host's ABI (`game/sites.h`:
-  `hos_site_on_<ident>`, `hos_site_fn_<ident>`, `hos_site_callee`).
+- [`src/site.rs`](src/site.rs): each `sites::Placed` as code by its form, over the game side's ABI (the flags and slots
+  `game-sites` makes from the site tables: `hos_site_on_<ident>`, `hos_site_fn_<ident>`; `hos_site_callee`).
 - [`src/entry_hooks.rs`](src/entry_hooks.rs): the host's `ENTRY_HOOK_SYM` hooks (`host/hos.h`), each found where the
   SDK's module exports its symbol.
 

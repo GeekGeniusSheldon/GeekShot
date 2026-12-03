@@ -443,13 +443,13 @@ stable release predates that layout, Settings explains the limitation and direct
 
 ## Pull requests' and main's builds
 
-A pull request's head, or main's or mod-api's newest commit, has no release, and no CI builds one for it: the Longshot
+A pull request's head, or main's newest commit, has no release, and no CI builds one for it: the Longshot
 Launcher builds it on the player's PC, by that commit's own builder, so the version is always made by that commit's own
 plan, compile steps and third-party list, never the nightly's (a nightly's `from-source` knows the nightly's plan: a
-pull request that adds or drops a third-party library, mod-api's no imgui, failed with `No such file or directory`).
+pull request that adds or drops a third-party library failed with `No such file or directory`).
 The launcher (its `src/game/local_builder/`, its docs/pull-requests.md) does the one part no builder can, getting the
 first copy of it, with the `build-tools` crate `longshot-builder from-source` uses too (a copy of it in the launcher's
-repository, checked against this one: a git dependency would clone all of Longshot at a commit mod-api rewrites):
+repository, checked against this one: a git dependency would clone all of Longshot at a commit a rebase rewrites):
 
 1. **The source:** the commit's archive from the forge's API, or one it was given (a merge of several pull requests),
    checked and unpacked. A commit too old to build is refused, saying why: no Rust builder, or a `tools.lock` that does

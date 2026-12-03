@@ -588,7 +588,7 @@ The memory budget and its `vk: budget:` lines are in [architecture](architecture
 ### Sun shadows
 
 The Shadows system mod's two settings, Shadow resolution and Steady sun shadows
-(`shadow_resolution`, `shadow_steady_fit` in `longshot_options.ini`), do what `HOS_SHADOW_STABLE` did; it is gone. The steady fit
+(`shadow_resolution`, `shadow_steady_fit` in `settings.toml`), do what `HOS_SHADOW_STABLE` did; it is gone. The steady fit
 (`game/mods/shadows`, its `src/hooks.rs`, at the hook sites `shadow.fitBasis` and `shadow.fitBox`) keeps
 its basis independent of the camera, following the sun by the smallest turn from a point moving in whole texels, and
 fits a steady square around the slice's bounding sphere on whole texels. The log says `shadow: the sun's nearest

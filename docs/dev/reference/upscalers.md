@@ -351,7 +351,7 @@ before any UI, the back buffer itself wherever no UI is), which is exactly `hud.
 2. Native HDR: the copies are the game's linear picture (`RGBA16F`) and the frame is the game's own HDR10 picture (PQ,
    Rec. 2020), so `hudless_pq` (`shaders/fg_hudless_pq.comp`) writes the scene under the HUD again, encoded as HDR10
    as the standards have it and as Longshot's own HDR10 output encodes a linear picture (`hdr_encode.comp`'s Expanded
-   mode with no highlight gain, `vk_imgui.cpp` `hdr10_of`): Rec. 709's primaries to Rec. 2020's (ITU-R BT.2087), 1 at
+   mode with no highlight gain, `vk_paint.cpp` `hdr10_of`): Rec. 709's primaries to Rec. 2020's (ITU-R BT.2087), 1 at
    the paper white (`HOS_OPT_HDR_WHITE`, the white the game is given too), then per channel ST 2084's PQ (ITU-R
    BT.2100) of the light over 10000 nits. Where no HUD is, the HUD-less picture is the presented frame itself.
    The log says it once (`vk: DLSS Frame Gen (NGX): Native HDR: the HUD-less picture under the HUD encoded as ...`). If
@@ -389,7 +389,7 @@ generation rows ask for it, and where both can run, the DLSS FG through row (`dl
 Streamline or NGX.
 
 **When it starts.** Streamline hooks the instance, the device, the swapchain and the present (manual hooking), so
-`dlssg_load` runs before Vulkan is loaded (`load_global`) and decides from the rows as saved in `longshot_options.ini`
+`dlssg_load` runs before Vulkan is loaded (`load_global`) and decides from the settings the run started with (`settings_start()`)
 ([`dlssg_rules.h`](../../../gpu/vk/dlssg_rules.h)): Frame generation Fixed, Frame generation by DLSS FG and the Upscaler
 DLSS or DLAA (`kStreamlineUpscalers`; `RX_VK_DLSS`, `RX_VK_FSR4`, `RX_VK_XESS` and `RX_VK_FSR` over the row, in
 `temporal_mode`'s order), and DLSS FG through at Streamline (`dlss_fg_through=0`, the default; at NGX the log says

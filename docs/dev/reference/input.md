@@ -3,7 +3,7 @@
 The game sees one Pro Controller on Npad No. 1. [`host/nn_hid.c`](../../../host/nn_hid.c) builds it by merging every
 source: SDL controllers, XInput, the keyboard and the mouse. Buttons map by position (the bottom face button is the
 Switch's bottom one, B). The player's bindings come from the Insert menu's Controls page and are saved in
-`longshot_options.ini` (`binds_load`). Player-facing controls are in [Settings](../../user/graphics-and-controls.md).
+the settings file, `settings.toml`, which the host reads through the game (`host/nn_hid.c` `binds_load`). Player-facing controls are in [Settings](../../user/graphics-and-controls.md).
 
 | Source | Code | Notes |
 |---|---|---|

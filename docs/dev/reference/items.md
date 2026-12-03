@@ -22,7 +22,7 @@ its return (bit 0 of w0: whether the add happened). They run on the game's threa
 per-thread stack, since the add calls itself to grow a wallet or a quiver) and handed over at the next poll on the main
 thread, which fires `items.granted`.
 
-The game's reason numbers map to Longshot's (`REASONS` in `game/src/items.rs`): 0 `pickedUp`, 1 `used`, 2 `putBack`,
+The game's reason numbers map to Longshot's (`REASONS` in `game/crates/game-core/src/items.rs`): 0 `pickedUp`, 1 `used`, 2 `putBack`,
 3 `broke`, 4 `sold`, 5 `bought`, 6 `borrowed`, 7 `event`, 8 `sequence`, 9 `script`, 10 `museumTrade`, 11
 `museumReturn`; any other number is `unknown`.
 

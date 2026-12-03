@@ -25,5 +25,3 @@ Longshot.exe mod test docs/modding/examples/save-tally
 It is TypeScript, laid out as [the guide](../../scripting.md#getting-started) says:
 [src/main.ts](src/main.ts) and its tests in `test/*.test.ts`. The game loads `src/` from this folder and
 compiles it as it loads it: there is nothing to build.
-
-The same mod runs in the real runtime with a stub host in `tests/test_modstore.py`.

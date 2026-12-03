@@ -408,7 +408,7 @@ table: [the values and tables](#the-values-and-tables-the-rules-read)). Off is a
 | `spawn_rules_max`, `spawn_rules_life` | `xN:ptr:target`, `xN:ptr:cell`, `wN:u32:value` | a table | while a table is published, `value = hos_rules_spawn_max(...)` / `hos_rules_spawn_life(...)`: the mods' actor-life rules at a life component's set-up |
 | `query_answer` | `xN:ptr:node`, `wN:u32:answer` | a table | while a table is published, `answer = hos_query_answer(c, table, node, answer)`: a behaviour-tree query's answer, the mods' for an actor a mod answered for (one table a query) |
 
-A table names a template and its registers, never code. Templates are added to `Rule` (`builder/crates/sites/src/table.rs`)
+A table names a template and its registers, never code. Templates are added to `Rule` (`game/crates/site-table/src/table.rs`)
 and their lowering to `builder/crates/edits/src/site.rs` (a value's) or `builder/crates/edits/src/rules.rs` (a table's)
 with their first user. A rule over a table hands the context, the table and its registers to the game side's function
 for it (`game/crates/longshot-game`'s `tables.rs`, each a `#[no_mangle]` export that casts the table back to the `game-core`
@@ -764,9 +764,8 @@ list): `thread.wrapperEntry`, `thread.coreTlsKey` and `thread.coreTlsOwner` (`ho
 game's thread wrapper and its core cache). No game
 address of a build is written in the host's C for these; a build that names none leaves that code inert.
 
-The grass system mod finds each area's simulated turf from `turf.sceneManager` and knows it by `turf.resourceVtable`
-(`game/mods/grass/src/turf.rs`, beside the resource's offsets); the renderer's turf page had both written in its C++. A
-build that names neither leaves the turf as the game has it.
+`turf.sceneManager` and `turf.resourceVtable` are still in the list, from the grass system mod's per-area turf profiles;
+those are gone (the simulated turf is the renderer's, `gpu/vk/menu/sim_turf.cpp`), and nothing reads the two now.
 
 ## Adding a site
 
@@ -793,8 +792,9 @@ build that names neither leaves the turf as the game has it.
    (by the names in `game_core::layout`, never a number), and returns the site's answer (0 where its form takes none). A
    system mod's handler goes through the API (`hooks.unsafe`). A host feature whose state is the host's C (the
    renderer's, the NVN layer's) keeps its callback in C, `int hos_site_<what>(Ctx *c)` declared in `host/game_host.h`,
-   and the core installs it as a `Handler::C` (`host_sys::sites`, listed in `game_core::engine`): `host/render_sites.c`'s, and
-   the present's ([below](#the-present-and-the-output-preview)).
+   and the core installs it as a `Handler::C` (`host_sys::sites`, listed in `game_core::engine`): the zstd decode's
+   (`host/hos_zstd.c`), and the present's (`host/nvn_native.c`, `host/hos_thread.c`;
+   [below](#the-present-and-the-output-preview)).
 5. After a lift, read the hooked function: `gen/edits.txt` names it and what changes it, and its unit's `.ll` holds
    it (a `return` site's wrapper `f_<entry>` and its body `f_1<entry>`). It is lifted code: it stays in your work
    folder, on your PC.

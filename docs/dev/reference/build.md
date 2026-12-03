@@ -871,7 +871,7 @@ development folder's `store/`):
   release's own library is built by `scripts/longshot_builder.py game-rust` in a folder of its own.
 
 **CI publishing the store's entries (a design, not built).** The key is a pure function of the tree and the toolchain,
-so a CI job can fill the store ahead of developers: after a push to `main` or `mod-api`, a job of the pinned
+so a CI job can fill the store ahead of developers: after a push to `main`, a job of the pinned
 toolchain builds the library for each target (a `dev rust-key --target <triple>` command, still to write, would print
 the key without building) and uploads `libs/<key>/` to a store server (the Forgejo package registry as a generic
 package named by the key, or the release server's object bucket). A build's miss would then look up `<key>` there

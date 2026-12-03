@@ -511,7 +511,7 @@ The built-in mods are checked as the build takes them instead (`modtool`'s `chec
   (`scan_systems`) makes the row: its grants, its required flag, the system-only refusal for every other row, no dev
   watch; native system mods come from the compile-time list in `longshot-game`. The loader puts system mods first,
   keeps them from being moved, and writes their switch only once changed (`put_systems`); it reads `profile.json` for their switches with no mod of the player's and in Safe start too (Safe start
-  never writing). The Mods tab (`gpu/vk/vk_menu.cpp` `mod_lines`) groups them under **Built in**, by their `system/`
+  never writing). The Mods tab (the mods-tab system mod, `game/mods/mods-tab`) groups them under **Built-in**, by their `system/`
   id: only the loader gives one.
 - **The Discord status.** All of it is `game/mods/discord` (TypeScript: `src/` ships as it is, and the game compiles it); its
   tests, in the fake game against a fake Discord (`game.ipc`), are `test/`. The engine's part is generic:
@@ -521,5 +521,5 @@ The built-in mods are checked as the build takes them instead (`modtool`'s `chec
   other mods is `src/mods.ts` (the slots) and `src/main.ts`'s exports; its tests' callers are `test/callers/`, and
   `test/fake-discord.js` the fake Discord client a dependent's tests use too.
 - **Tests.** `api::system`'s: the embedded files are the shipped ones and hash to the table; `api::system_disk`'s: the
-  embedded files are read and the game folder's never. `game/crates/api/src/loader/tests.rs`: the switch from `profile.json`. `game/crates/api/vectors/resolve.json`'s "system mods:" cases. `tests/test_mods_menu.py`: the Built in group. `tests/mod_vectors`: a
+  embedded files are read and the game folder's never. `game/crates/api/src/loader/tests.rs`: the switch from `profile.json`. `game/crates/api/vectors/resolve.json`'s "system mods:" cases. `game/mods/mods-tab/test/tab.test.ts`: the Built-in group. `game/crates/api/src/manifest/schema/tests.rs`: a
   `system/` id refused by the manifest reader. The inspector's own tests: `game/mods/mod-inspector/test/`.

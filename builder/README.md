@@ -35,7 +35,13 @@ Each has a README: what it does, its main parts, what it uses, the rules it keep
 | [build-compile](crates/build-compile/README.md) | The compile: units, keys, the object store, the scheduler, the links |
 | [build-assets](crates/build-assets/README.md) | The finish's assets: texts, button prompts, shader list, pipeline lists, icons |
 | [build-driver](crates/build-driver/README.md) | The driver: the stages in order, the work folder, the stores, the game folder |
-| [steam](crates/steam/README.md) | Longshot as a non-Steam game in Steam's library: `shortcuts.vdf`, the tile's id and art |
+| [build-tools](crates/build-tools/README.md) | `tools.lock` read, its tools downloaded, checked and unpacked: everything that builds Longshot and its builder |
+| [blobstore](crates/blobstore/README.md) | Files kept once by their content (a blob a file's bytes, by their SHA-256) |
+| [launcher-profile](crates/launcher-profile/README.md) | A launcher profile's folder (`profile.json`, `settings.ini`, `saves/`, `mods/`), given to the builder and the game |
+| [crash](crates/crash/README.md) | After the game ends: whether it crashed, the crash window's decisions, the crash and build reports, the diagnostics bundle |
+| [ui](crates/ui/README.md) | The builder's windows under `--output user` (Slint, software rendering) |
+| [net-broker](crates/net-broker/README.md) | Mods' network engine, run in the builder as the game's broker |
+| [release](crates/release/README.md) | Longshot's releases as a player's builder installs them: `fetch` |
 | [longshot-builder](crates/longshot-builder/README.md) | The command the launcher runs, and `dev`: the lifter's own commands, for developers |
 | [longshot-packager](crates/longshot-packager/README.md) | What packages a release of longshot-builder, run by the release's jobs, never shipped |
 | [synthetic-game](crates/synthetic-game/README.md) | The builder end to end on a synthetic game |
@@ -58,8 +64,14 @@ graph TD
         build_compile[build-compile]
         build_assets[build-assets]
         game_files[game-files]
-        steam
+        crash
+        ui
+        release
+        net_broker[net-broker]
         build_core[build-core]
+        build_tools[build-tools]
+        launcher_profile[launcher-profile]
+        blobstore
         gen_shaders[gen-shaders]
     end
     subgraph lifter
@@ -77,18 +89,28 @@ graph TD
     end
 
     longshot_builder --> build_driver
-    longshot_builder --> steam
+    longshot_builder --> gen_shaders
+    longshot_builder --> release
+    longshot_builder --> ui
     longshot_packager --> build_driver
-    steam --> build_core
+    longshot_packager --> release
     synthetic_game -.-> build_driver
     synthetic_game -.->|testkit| game_files
 
     build_driver --> build_assets
     build_driver --> build_compile
+    build_driver --> crash
+    build_driver --> net_broker
     build_driver --> lift
     build_assets --> game_files
     build_compile --> build_core
+    crash --> build_core
+    ui --> crash
+    release --> build_core
     game_files --> build_core
+    blobstore --> build_core
+    build_core --> build_tools
+    build_core --> launcher_profile
 
     lift --> edits
     lift --> sem

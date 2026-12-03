@@ -12,7 +12,7 @@ The line is two headers, one each way. `tests/test_game_boundary.py` checks it.
 | Header | What it is | Who includes it |
 |---|---|---|
 | [`host/game_host.h`](../host/game_host.h) | What the host gives the game: guest memory and `Ctx`, calling guest code (`game_call`), the RomFS and the file readers, logging, the settings (`game_settings()`, `rx_status`), input, the frame's clock, the input recordings, the button prompts, the mods' network engine (`hos_net_*`), the run's switches and quit | `game/` only (with the lift's runtime, `a64.h`) |
-| [`game/game.h`](game.h) | What the game gives the host and the renderer: its start (`game_init`), the frame's hooks, input hooks, the control bridge's game commands, the Mods and Cheats pages, the performance summary, the files mods replace, the game's rows of the Insert menu, the system mods' IPC endpoints the network engine opens (`game_system_ipc`) | `host/` and `gpu/` (with [`game/options.h`](options.h), the game's option ids) |
+| [`game/game.h`](game.h) | What the game gives the host and the renderer: its start (`game_init`), the frame's hooks, input hooks, the control bridge's game commands, the Mods and Cheats pages, the performance summary, the files mods replace, the game's rows of the Insert menu, the system mods' IPC endpoints the network engine opens (`game_system_ipc`) | `host/` and `gpu/` (with [`game/settings_abi.h`](settings_abi.h) and [`game/settings_caps.h`](settings_caps.h): the settings' snapshot, the renderer's capabilities and status) |
 
 A file of `host/` or `gpu/` names no `game_` or `hos_game_` symbol: the game's hooks go by `game.h`'s generic names.
 
@@ -31,15 +31,16 @@ A file of `host/` or `gpu/` names no `game_` or `hos_game_` symbol: the game's h
   system mod draws through `longshot/settings-host`; its own links and lines come from its layout, and the Play
   recording page's rows from the recordings service. What the mods serve is the Rust's (`content::layers`, published by
   the loader at `game_init`).
-- **The headers:** `game.h` (what the game gives the host and the renderer), `options.h` (the game's option ids the
-  renderer still keeps), `phases.h` (the frame phases' C names).
+- **The headers:** `game.h` (what the game gives the host and the renderer), `phases.h` (the frame phases' C names),
+  `settings_abi.h` (the settings' snapshot, made by `schema-gen`) and `settings_caps.h` (the renderer's capabilities
+  and status).
 
 ## What does not belong here
 
 - Anything a second game would need the same: the Horizon layer, the file system, the threads, the renderer's
   passes. Those stay in `host/` and `gpu/`, and the game reaches them through `game_host.h`.
-- A row of the Insert menu that changes the picture, not the game (upscalers, HDR, the frame rate cap): the renderer's,
-  in `gpu/vk/menu/`.
+- What a setting that changes the picture, not the game, does (upscalers, HDR, the frame rate cap): the renderer's, in
+  `gpu/vk/menu/`. The setting itself is declared here, in an area mod (`mods/graphics`).
 - Anything made from the game's files: no game files, keys or anything built from them go in this repository
   ([CONTRIBUTING.md](../CONTRIBUTING.md#the-rule-with-no-exceptions)). The tables hold names, offsets and a few masked
   words per site, nothing else of the game.
@@ -206,8 +207,8 @@ What stands in for something not in this tree yet, or binds what will move:
 - Longshot's own registries as the engine resolves them (`api::services::shared`, the Mods tab's Keybinds, Commands and
   HUD layout pages): the Keybinds page lists script mods' keybind settings and `keybinds` entries, not a native system
   mod's keybind settings (the game's own settings rows have them), and not Longshot's own bindings (the Controls tab's);
-  a palette's `text` argument is always its default (the Mods tab types none). The pages are the Mods tab's own lines
-  (`gpu/vk/vk_menu.cpp`), not the menu model's rows, as the rest of the Mods tab is. None of it has run in the game.
+  a palette's `text` argument is always its default (the Mods tab types none). The pages are the mods-tab system mod's
+  (`game/mods/mods-tab/src/view.ts`). None of it has run in the game.
 - `<Icon item>` reads an item's icon as `UI/Tex/Icon/<item>.bntx.zs` (`longshot-game`'s `textures.rs`, the path the
   content stage writes a new item's icon to), its first plain 2D texture's level 0 through the renderer's decoder; not
   seen in a game run, so an item whose icon the game keeps elsewhere shows an empty place.

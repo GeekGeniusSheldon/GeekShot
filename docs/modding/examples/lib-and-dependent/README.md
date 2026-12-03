@@ -43,11 +43,10 @@ What it shows:
 - **Two TypeScript modules, one import.** The library's entry imports `./format.js`, which the game (and the fake
   game) finds as `src/format.ts`: a `.js` name that is not there is its `.ts`. Its tests import the helper the same way
   (`../src/format.js`).
-- **Packing.** `tests/test_mod_examples.py` packs `lib/` and `dependent/` into `.lsmod` archives with Python's zipfile,
-  holding what `Longshot.exe mod pack` puts in (`mod.toml`, `src/`, the library's `mod.d.ts`, the README; not tests or
-  the TypeScript settings), as [packages.md](../../packages.md#making-a-package) shows, and checks that Longshot's archive reader
-  takes them (and its manifest reader their `mod.toml`), and refuses a copy with a `..` name or a name twice. It also
-  checks that the resolve cases use exactly these files.
+- **Packing.** `Longshot.exe mod pack` packs `lib/` and `dependent/` into `.lsmod` archives (`mod.toml`, `src/`, the
+  library's `mod.d.ts`, the README; not tests or the TypeScript settings), as
+  [packages.md](../../packages.md#making-a-package) shows. The resolve cases above copy these files' manifests by hand:
+  change both together.
 
 The tests in the fake game: the library says it is ready, needs no permission, `count` picks the word, and with the
 dependent beside it (`game.addMod("../dependent")`) it counts each call and a listening stand-in (`game.fakeMod`)

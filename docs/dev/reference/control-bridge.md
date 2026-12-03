@@ -277,15 +277,14 @@ written under another name and renamed, so the reply's path is complete.
 
 ### option_get and option_set
 
-A `name` is the row's key in `longshot_options.ini` (`text_speed`) or its displayed name (`"Text speed"`), any case,
+A `name` is the row's key in `settings.toml` (`text_speed`) or its displayed name (`"Text speed"`), any case,
 with space or `-` read as `_`. The rows are those the menu shows on this PC with a value: no headings, no Debug tab
 tools. Each row is `{key, name, tab, value, min, max, step, restart, fixed, text}`; `restart` means it applies at the
 next start, `fixed` means there is nothing to choose on this PC. Frame generation's `restart` is true where the replay's
 queue's global priority follows it at the start: the Debug tab's Game queue priority row at Low (`game_queue_priority=1`;
 Off, the default, never), NVIDIA's driver on Windows, whose queue family lists the levels, with
 `RX_VK_QUEUE_PRIORITY` unset and frame generation not kept off by `RX_VK_FRAMEGEN=0`, in a window (never with
-`--headless`, where frame generation does not run), and with a restart slot left in the menu (`menu_restart.h` kMax; the
-log says `no room for one more row that takes a restart` when there is none). Turned on or off (Off or Auto against 2x
+`--headless`, where frame generation does not run). Turned on or off (Off or Auto against 2x
 and up) it then runs as it was until the next start, while Off to Auto or one multiplier to another applies at once. Not
 while NVIDIA Streamline makes DLSS FG's frames (a Windows game built with it, `vk_dlssg.h` `dlssg_active`): they follow
 the row as it is, so each change applies at once and the row asks for no restart for the queue (Fixed to Off takes none,
@@ -293,7 +292,7 @@ as Streamline's own restart has it); the replay's queue keeps its level until th
 should Streamline give up during the run, the row holds again from the value it ran at (`vk_framegen.h` `framegen_hold`).
 
 `option_set` goes through the menu's own setter, as Left and Right do: clamped to the range, Quality preset turned to
-Custom where the menu would, a restart noted, saved to `longshot_options.ini`. Rows with their own step list (Upscaler,
+Custom where the menu would, a restart noted, saved to `settings.toml`. Rows with their own step list (Upscaler,
 Render resolution, output resolution) are stepped until they reach `value`; if no step does, nothing changes and the
 reply is `failed`. A `fixed` row also replies `failed`. For Render resolution, `value` is the saved scale choice and
 `text` the active upscaler's supported size.
@@ -302,7 +301,7 @@ A mod's setting the menu has no row of (a script system mod's, such as the CRT f
 the mod starts) is found among the game side's settings, every mod's as its settings service lists them: a toggle, a
 slider or a choice, listed once after the menu's rows. `option_set` sets it as the player does, made at the game's next
 frame (`value` cut to its range; `option` holds the value asked for) and kept where the setting keeps it (its line of
-`longshot_options.ini` for `"store": "options"`).
+`settings.toml` for `"store": "options"`).
 
 For a Grass distance farm run (the grass system mod's setting), leave `LONGSHOT_SET` without `system/grass:grass_distance`
 so it does not hold the row. With `CTL` and `HOS_CONTROL` set as in the client example below, use `$CTL option set grass_distance 1` for 2x or

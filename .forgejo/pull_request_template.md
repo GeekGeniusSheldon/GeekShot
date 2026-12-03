@@ -37,7 +37,7 @@ Setup: <OS, GPU, driver; the scene and settings; what was measured, how>
 ## Risks
 
 <!-- What could break, and where; how to turn it off (a switch) or that a revert is enough; what a player notices
-     after updating (saves, longshot_options.ini, the caches), or "nothing". Any cost (speed, memory, a setup that
+     after updating (saves, settings.toml, the caches), or "nothing". Any cost (speed, memory, a setup that
      worked before) is measured above and named here. -->
 
 <what could break, how to turn it off, what changes after updating>

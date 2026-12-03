@@ -53,7 +53,7 @@ correct. Extend the source list when the UI gains a dependency or moves to anoth
 | Change | Author's action | Reviewer checks |
 |---|---|---|
 | Longshot menu labels, layout, defaults or available controls | Run the source review below; inspect the affected guide and recapture if it no longer matches. | Correct visible labels and navigation, platform/capability caveats and version caption. |
-| Menu font, ImGui, capture backend or fixture | Rebuild the UI-only fixture and inspect its output; update capture provenance if replacing the PNG. | Only bundled redistributable fonts, real menu code, no game assets, private paths or save data. |
+| Menu font, the mods' UI (which draws the menu), or capture backend | Recapture from a game run with the menu open (below: there is no UI-only fixture now) and inspect it; update capture provenance if replacing the PNG. | Only bundled redistributable fonts, real menu code, no game assets, private paths or save data. |
 | Launcher screens, navigation, file/save workflow or release | Review from the candidate Launcher checkout with `--launcher-source`; open a companion Longshot documentation PR when needed. | Windows/Linux behavior and exact action names against that release, using empty or synthetic state. |
 | Implementation-only change with identical visible behavior | Retain the capture only after comparison; record the newer reviewed revision/hashes and the reason for retaining it. | Evidence that the affected controls and written steps still match; no automatic hash refresh. |
 
