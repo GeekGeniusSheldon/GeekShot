@@ -40,7 +40,7 @@ pub struct GameRead {
 pub struct Patches {
     /// The patch files, as the image stage reads them back (game-files' `patches::to_json`).
     pub files: Vec<u8>,
-    /// The list the game folder keeps (`exefs_patches.txt`: game/mods.c says which mods wait for a build).
+    /// The list the game folder keeps (`exefs_patches.txt`: the game's loader, api::loader::exefs, says which mods wait for a build).
     pub list: String,
     /// How many files apply (code or data); 0: the image is the game's own.
     pub applied: usize,
@@ -133,7 +133,7 @@ pub struct AssetPlaces<'a> {
 /// The finish's game-derived files. Each writes into the game folder, reading the game's files through the romfs as
 /// the game reads them (its index, or its linked folder), and keeps what it made while its inputs stay the same.
 pub trait Assets: Sync {
-    /// The texts that name the console, reworded for a PC in every language (`out/texts`, game/texts.c).
+    /// The texts that name the console, reworded for a PC in every language (`out/texts`, served by content::texts).
     fn texts(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
     /// The button prompts of other controllers, the game's icon font redrawn (`out/prompts`, host/prompts.c).
     fn prompts(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;

@@ -2,7 +2,8 @@
    once. Buttons map by position (the Xbox bottom face button is the Switch's bottom one, B).
 
    (longshot) What presses each button, on a gamepad and on the keyboard, is the player's: the Insert menu's Controls
-   page (gpu/vk/vk_menu.cpp) changes it, kept in longshot_options.ini (binds_load). The defaults:
+   page (the controls area mod, game/mods/controls) changes it, kept in the settings file, settings.toml, read
+   through the game (binds_load). The defaults:
    Keyboard (totk-pc-recomp's layout): WASD left stick, arrows or IJKL right stick (camera), Space X (jump), E A
    (action), Shift B (run/cancel), Q L (abilities), R R, Z ZL, X or F ZR (bow), Ctrl left-stick click (crouch), C
    right-stick click (first person), Tab Plus (not Enter: controller software sends Enter for a pad's A, #1992), M Minus

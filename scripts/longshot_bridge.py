@@ -316,7 +316,8 @@ def test_run_env(env):
     return out
 
 
-# (the game's program by an older build's name, before it was longshot-game: main's runtimes until the mod API merges)
+# (the game's program by an older build's name, before it was longshot-game: runtimes built before the mod API (#2822),
+# which dev PCs still keep warm; drop it once none is in use)
 OLD_GAME_EXE = "longshot.exe" if WINDOWS else "longshot"
 GAME_NAMES = (GAME_EXE, OLD_GAME_EXE)
 

@@ -55,7 +55,6 @@ RENDERER = (
     "game/*.h",
     "third_party/fidelityfx/*",
     "third_party/fonts/*",
-    "third_party/imgui/*",
     "third_party/reshade_fx/*",
     "third_party/stb_image/*",
     "third_party/streamline/*",

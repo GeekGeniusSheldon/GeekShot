@@ -9,7 +9,7 @@
                    thread's CPU, blocked and virtual-core time, with at_ns, the present on this clock
      cpu.csv       every second: the process's CPU time and resident memory, and the system's available memory
      events.txt    timed events the log has no time for: each wait of HOS_VCORE_LOG_MS or more for a virtual core, its cause
-     process.json  the run's switches (RX_, HOS_, LONGSHOT_), and longshot_options.ini, the settings as the run started
+     process.json  the run's switches (RX_, HOS_, LONGSHOT_), and settings.toml, the settings as the run started
      symbols       the renderer module's (longshot_vk.so / longshot_vk.dll, our own code, never the game's `longshot`) function
                    symbols as "<hex offset> <name>" lines (names as the binary has them, mangled), so the folder can be
                    named anywhere (scripts/profiling/symbols.py reads it); one "# no symbols: <why>" line when there are none

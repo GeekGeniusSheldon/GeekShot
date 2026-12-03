@@ -17,8 +17,8 @@ BUILDER = "builder/crates/longshot-builder/src"
 # (each command, from the file whose dispatcher matches its name)
 COMMANDS = {
     f"{BUILDER}/main.rs": [
-        "build", "check", "perf-report", "verify", "steam-art", "steam-shortcut", "doctor", "from-source", "panic-test", "dev",
-        "diagnostics", "fetch", "self-update", "info", "mod", "help", "extract-romfs", "game", "sandbox-revoke",
+        "build", "check", "perf-report", "verify", "steam-art", "doctor", "from-source", "panic-test", "dev",
+        "diagnostics", "fetch", "info", "mod", "help", "extract-romfs", "game", "sandbox-revoke",
     ],
     f"{BUILDER}/play.rs": ["play"],
 }

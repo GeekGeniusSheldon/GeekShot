@@ -1,5 +1,5 @@
 /* Calling the game's functions (host/game_call.c): game_call, the one way host code and the game's own (game/) call
-   guest code. The game's flags and the points of its frame where host code runs are the game's (game/flags.h,
+   guest code. The game's flags and the points of its frame where host code runs are the game's (game_core::flags,
    game/phases.h). */
 #ifndef LONGSHOT_GAME_CALL_H
 #define LONGSHOT_GAME_CALL_H

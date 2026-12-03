@@ -152,12 +152,7 @@ def source(tour, a):
         if '"%s"' % name not in env_src and name not in ("HOS_CONTROL",):
             fail("%s: no switch of that name in the game's source" % name)
     keys = {"output_res", "vsync", "resolution", "frame_rate_cap", "upscaling", "dlss", "handheld_profile", "ultrawide"}
-    for row in re.findall(r'\{TAB_[A-Z]+, "([^"]+)", &opts\.', menu):
-        keys.add(row.lower().replace(" ", "_"))
-    # (and the game's settings, saved under their keys: the system mods' (game/mods/*/src: a key is a `&str` constant), and
-    # game/menu/rows.c's rows while it is there)
-    if (ROOT / "game" / "menu" / "rows.c").exists():
-        keys.update(re.findall(r'\.key = "([^"]+)"', text("game/menu/rows.c")))
+    # (and the game's settings, saved under their keys: the system mods' (game/mods/*/src: a key is a `&str` constant)
     for p in sorted((ROOT / "game" / "mods").glob("*/src/*.rs")):
         keys.update(re.findall(r'&str = "([a-z0-9_\-]+)";', p.read_text(encoding="utf-8")))
     for p in mod_manifest.folders(ROOT / "game" / "mods"):   # (a system mod's settings: their ids)

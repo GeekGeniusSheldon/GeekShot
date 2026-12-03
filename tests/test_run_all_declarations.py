@@ -147,8 +147,8 @@ class Reader(unittest.TestCase):
 
 class Runner(unittest.TestCase):
     def test_game_layout_windows_windres_preflight(self):
-        # (main's tests/test_game_layout.py declaration; on mod-api the game folder's layout is Rust, its test cargo's:
-        # the declaration is kept here as a fixture of the per-OS preflight)
+        # (the old tests/test_game_layout.py's declaration, gone with the C game folder's layout (its test is cargo's now):
+        # kept here as a fixture of the per-OS preflight)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = os.path.join(tmp.name, "test_game_layout.py")

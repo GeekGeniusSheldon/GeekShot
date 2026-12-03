@@ -71,9 +71,9 @@ class WindowsOnLinuxTests(unittest.TestCase):
         self.assertIn("renderer: ${{ steps.files.outputs.renderer || steps.files.outputs.code || 'true' }}", ci)
         changes = module("ci_changes_under_test", ROOT / "scripts" / "ci_changes.py")
         for f in ("gpu/vk/vk_draw.cpp", "host/hos_tracy.h", "host/posix/win32_posix.c", "tools.lock", "builder/Cargo.toml",
-                  "third_party/imgui/imgui.cpp", ".forgejo/workflows/ci.yml"):
+                  "third_party/fonts/README.md", ".forgejo/workflows/ci.yml"):
             self.assertTrue(changes.needs_renderer([f]), f)
-        for f in ("docs/dev/reference/ci.md", "host/hos_main.c", "game/phases.c", "website/index.html",
+        for f in ("docs/dev/reference/ci.md", "host/hos_main.c", "game/crates/game-core/src/lib.rs", "website/index.html",
                   ".forgejo/workflows/release.yml"):
             self.assertFalse(changes.needs_renderer([f]), f)
         self.assertTrue(changes.needs_renderer([]))   # (no file: unsure, it runs)

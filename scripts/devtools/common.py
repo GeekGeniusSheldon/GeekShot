@@ -225,7 +225,7 @@ def copy_tree(src, dst, skip=()):
 def organized_game(game):
     """Whether game is a folder longshot-builder organized (its data/image.bin): its logs and traces are then in
     diagnostics/logs/ and its crash records in diagnostics/bug-reports/ (gpu/vk/vk_paths.h organized_game and log_path,
-    game/game_layout.c); a folder it did not organize keeps them in logs/ and bug-reports/"""
+    game/crates/longshot-game/src/layout.rs); a folder it did not organize keeps them in logs/ and bug-reports/"""
     return os.path.isfile(os.path.join(game, "data", "image.bin"))
 
 

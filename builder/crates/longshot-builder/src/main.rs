@@ -1382,7 +1382,7 @@ fn main() -> ExitCode {
         on_panic(Format::Json, Vec::new());
     }
     // (a program cut short or damaged does nothing but say so, as an `error` event with `--output json`, so a launcher
-    // downloads it again; `dev`, `self-update` and the usage still run)
+    // downloads it again; `dev` and the usage still run)
     if let Some(e) = damaged
         && !matches!(args.first().map(String::as_str), Some("dev" | "--help" | "-h" | "help"))
     {

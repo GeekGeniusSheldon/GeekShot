@@ -344,7 +344,7 @@ class Update(unittest.TestCase):
 
     def test_logs_organized(self):
         # (a folder longshot-builder organized, data/image.bin: the game writes its logs and crash records in diagnostics/,
-        # game/game_layout.c and host/mkw_glue.c)
+        # game/crates/longshot-game/src/layout.rs and host/mkw_glue.c)
         for rel, text in (("data/image.bin", "image"), ("diagnostics/logs/longshot_log.txt", "line"),
                           ("diagnostics/logs/longshot_frames.csv", "f"), ("diagnostics/logs/profile-1/all.txt", "big"),
                           ("diagnostics/bug-reports/pending/crash-1.txt", "crash"),
