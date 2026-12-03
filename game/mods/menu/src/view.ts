@@ -322,6 +322,19 @@ export function isFullScaleUpscaler(u: number): boolean {
   return u === UPSCALER.DLAA || u === UPSCALER.FSR4_AA || u === UPSCALER.XESS_AA;
 }
 
+/** Whether engine `v` of the Upscaler row runs here: itself, or its native AA alone. */
+function upscalerRuns(d: SettingsHostDecl, v: number): boolean {
+  const native = nativeUpscalerOf(v);
+  return !d.notPickable.includes(v) || (native !== null && !d.notPickable.includes(native));
+}
+
+/** The Upscaler row's texts for its engines `values` (their names `texts`): one that does not run here, listed only
+ *  while it is the one chosen, says so (Auto picks by the card, and NVIDIA's runtime may still refuse it). */
+export function upscalerLabels(d: SettingsHostDecl, values: readonly number[], texts: readonly string[],
+  say: (english: string, vars: string[]) => string): string[] {
+  return texts.map((text, i) => upscalerRuns(d, values[i]!) ? text : say("%s (not available)", [text]));
+}
+
 /** The Upscaler (`dlss`) row's values as it lists them: the engines alone (the game's own, DLSS, FSR 3.1, FSR 4, Off,
  *  XeSS), each that runs here (`d.notPickable` leaves out the others, but the engine of `now`). DLAA, FSR 4's and XeSS's
  *  native AA are their engine's 100% on the Render resolution row, so the row shows their engine while they run. */
@@ -332,9 +345,7 @@ export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
     if (isFullScaleUpscaler(v))
       continue;
     // (an engine that does not run here: listed only while it is the one chosen, as every row's value shown only)
-    const runs = !d.notPickable.includes(v) || (nativeUpscalerOf(v) !== null
-      && !d.notPickable.includes(nativeUpscalerOf(v)!));
-    if (v === engine || runs)
+    if (v === engine || upscalerRuns(d, v))
       out.push(v);
   }
   return out;

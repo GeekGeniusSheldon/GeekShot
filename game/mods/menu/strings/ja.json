@@ -9,6 +9,7 @@
  "%d: Device %d": "%d: デバイス %d",
  "%s (%d)": "%s (%d)",
  "%s (monitor's)": "%s（モニター）",
+ "%s (not available)": "%s（使用不可）",
  "%s and %s": "%s と %s",
  "%s is set: it chooses for this run.": "%sが設定されているため、今回の起動ではそれに従います。",
  "%s is used by %s.": "%s は「%s」で使われています。",

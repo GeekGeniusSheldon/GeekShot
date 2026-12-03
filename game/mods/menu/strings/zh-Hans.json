@@ -9,6 +9,7 @@
  "%d: Device %d": "%d: 设备 %d",
  "%s (%d)": "%s (%d)",
  "%s (monitor's)": "%s（显示器）",
+ "%s (not available)": "%s（不可用）",
  "%s and %s": "%s 和 %s",
  "%s is set: it chooses for this run.": "已设置%s：本次运行由其决定。",
  "%s is used by %s.": "%s 已被 %s 使用。",

@@ -10,7 +10,7 @@ import { keptRow, useRow, useStatus, useStatusOf } from "longshot/settings-host/
 import { t } from "longshot/i18n";
 import { BIND, CHOICES, FIXED_RESOLUTION_DEFAULT, RECORDING_ROWS, UPSCALER, askingOf, bindValue, helpOf,
   isFullScaleUpscaler, micTexts, nativeUpscalerOf, pageLines, resolutionChoices, resolutionStopValues, rowState,
-  shownOrder, snapRenderResolution, swapOf, upscalerEngine, upscalerEngines, valuesOf } from "./view.ts";
+  shownOrder, snapRenderResolution, swapOf, upscalerEngine, upscalerEngines, upscalerLabels, valuesOf } from "./view.ts";
 import { set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 
@@ -91,7 +91,8 @@ function UpscalerRow({ d, s, style }: RowProps) {
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} help={help} disabled={disabled}
-        options={textsOf(d, values)} value={Math.max(values.indexOf(engine), 0)} onReset={() => set(d, d.default)}
+        options={upscalerLabels(d, values, textsOf(d, values), t)} value={Math.max(values.indexOf(engine), 0)}
+        onReset={() => set(d, d.default)}
         onChange={(i) => {
           const v = values[i];
           if (v === undefined || v === engine)

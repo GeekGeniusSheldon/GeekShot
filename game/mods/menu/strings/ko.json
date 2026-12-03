@@ -9,6 +9,7 @@
  "%d: Device %d": "%d: 장치 %d",
  "%s (%d)": "%s (%d)",
  "%s (monitor's)": "%s (모니터)",
+ "%s (not available)": "%s (사용 불가)",
  "%s and %s": "%s 및 %s",
  "%s is set: it chooses for this run.": "%s이(가) 설정되어 있어 이번 실행에서는 그 값을 따릅니다.",
  "%s is used by %s.": "%s은(는) %s에서 사용 중입니다.",

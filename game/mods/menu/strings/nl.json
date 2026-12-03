@@ -9,6 +9,7 @@
  "%d: Device %d": "%d: Apparaat %d",
  "%s (%d)": "%s (%d)",
  "%s (monitor's)": "%s (van de monitor)",
+ "%s (not available)": "%s (niet beschikbaar)",
  "%s and %s": "%s en %s",
  "%s is set: it chooses for this run.": "%s is ingesteld: die bepaalt het voor deze sessie.",
  "%s is used by %s.": "%s wordt gebruikt door %s.",

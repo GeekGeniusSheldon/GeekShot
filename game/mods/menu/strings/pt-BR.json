@@ -9,6 +9,7 @@
  "%d: Device %d": "%d: Dispositivo %d",
  "%s (%d)": "%s (%d)",
  "%s (monitor's)": "%s (do monitor)",
+ "%s (not available)": "%s (indisponível)",
  "%s and %s": "%s e %s",
  "%s is set: it chooses for this run.": "%s está definido: ele decide nesta execução.",
  "%s is used by %s.": "%s é usado por %s.",

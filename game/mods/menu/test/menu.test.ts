@@ -10,7 +10,7 @@
 // status), the Microphone level line, the bindings and what goes back to the game.
 
 import { BIND, MENU_OWN, RESOLUTION_PERCENT, UPSCALER, askingOf, isFullScaleUpscaler, laidOut,
-  resolutionChoices, snapRenderResolution, swapOf, tabShown, upscalerEngines, valuesOf } from "../src/view.ts";
+  resolutionChoices, snapRenderResolution, swapOf, tabShown, upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
 import { textsOf } from "../src/shared.ts";
 import { PAGES, TABS } from "../src/layout.ts";
 import type { Entry, Panel } from "../src/layout.ts";
@@ -2495,5 +2495,13 @@ export default {
     assert.deepEqual(upscalerEngines(noNvidia, UPSCALER.DLAA), [0, 1, 3, 6, 7], "the engine chosen stays listed");
     assert.deepEqual(upscalerEngines({ ...dlssDecl, notPickable: [1] }, UPSCALER.GAME), [0, 1, 3, 4, 6, 7],
       "an engine whose native AA alone runs here is listed");
+    // The engine chosen that cannot run here (Auto picks by the card; NVIDIA's runtime may refuse it) says so.
+    const say = (english: string, vars: readonly string[]) => english.replace("%s", vars[0] ?? "");
+    const names = ["Game's own", "NVIDIA DLSS"];
+    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [1, 2] }, [0, 1], names, say),
+      ["Game's own", "NVIDIA DLSS (not available)"], "DLSS chosen and not running here");
+    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [2] }, [0, 1], names, say), names, "DLSS runs: its name");
+    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [1] }, [0, 1], names, say), names,
+      "its native AA runs: its name");
   },
 };

@@ -9,6 +9,7 @@
  "%d: Device %d": "%d: Устройство %d",
  "%s (%d)": "%s (%d)",
  "%s (monitor's)": "%s (монитора)",
+ "%s (not available)": "%s (недоступно)",
  "%s and %s": "%s и %s",
  "%s is set: it chooses for this run.": "Задана переменная %s: в этом запуске выбирает она.",
  "%s is used by %s.": "%s используется действием «%s».",

@@ -9,6 +9,7 @@
  "%d: Device %d": "%d : Périphérique %d",
  "%s (%d)": "%s (%d)",
  "%s (monitor's)": "%s (de l'écran)",
+ "%s (not available)": "%s (non disponible)",
  "%s and %s": "%s et %s",
  "%s is set: it chooses for this run.": "%s est défini : il décide pour cette session.",
  "%s is used by %s.": "%s est utilisé par %s.",
