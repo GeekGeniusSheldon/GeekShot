@@ -520,7 +520,7 @@ impl Host for Player<'_> {
             .flatten();
         let nowhere = build_core::game_log::nowhere();
         // (with a log file or without one: every start's stderr goes through the redacting relay)
-        let _stderr_tee = redacting_tee(log.map(|(_, file)| file), &tails, nowhere);
+        let stderr_tee = redacting_tee(log.map(|(_, file)| file), &tails, nowhere);
         // (the crash block: a crashing game writes its numbers there and waits; the builder reads the game from outside
         // and writes the record after the run, build_core::crash_block, crash::record)
         let block = build_core::crash_block::Block::new()
@@ -576,6 +576,8 @@ impl Host for Player<'_> {
             }
         };
         let restart = channel.map_or(build_driver::channel::Restart::No, GameChannel::end);
+        // (the log finished: the crash record and its report read it whole)
+        drop(stderr_tee);
         if let Some((pid, watch)) = run {
             let paths = crate::after::paths(&crate::after::folder_of(program), profile);
             let end = block.as_ref().map(build_core::crash_block::Block::end).unwrap_or_default();
