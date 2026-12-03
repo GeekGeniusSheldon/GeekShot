@@ -293,6 +293,24 @@ export function isFullScaleUpscaler(u: number): boolean {
   return u === UPSCALER.DLAA || u === UPSCALER.FSR4_AA || u === UPSCALER.XESS_AA;
 }
 
+/** The Upscaler (`dlss`) row's values as it lists them: the engines alone (the game's own, DLSS, FSR 3.1, FSR 4, Off,
+ *  XeSS), each that runs here (`d.notPickable` leaves out the others, but the engine of `now`). DLAA, FSR 4's and XeSS's
+ *  native AA are their engine's 100% on the Render resolution row, so the row shows their engine while they run. */
+export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
+  const engine = upscalerEngine(now);
+  const out: number[] = [];
+  for (let v = d.lo; v <= d.hi; v++) {
+    if (isFullScaleUpscaler(v))
+      continue;
+    // (an engine that does not run here: listed only while it is the one chosen, as every row's value shown only)
+    const runs = !d.notPickable.includes(v) || (nativeUpscalerOf(v) !== null
+      && !d.notPickable.includes(nativeUpscalerOf(v)!));
+    if (v === engine || runs)
+      out.push(v);
+  }
+  return out;
+}
+
 /** Supported fixed `resolution` INI stop values for `upscaler` in strictly ascending scale order. */
 export function resolutionStops(upscaler: number): readonly number[] {
   if (nativeUpscalerOf(upscaler) !== null)
@@ -398,7 +416,8 @@ export function resolutionChoices(
       : native === UPSCALER.FSR4_AA ? "FSR 4 Native AA"
       : "XeSS Native AA";
     choices.push({
-      label: `${tr("Native")} (${suffix})`,
+      // (the 100% stop, as the row names it: the engine's Native, the 3D at full size)
+      label: `${d.choices[1 - d.lo] ?? tr("100%")} (${suffix})`,
       resolution: null,
       upscaler: native,
       percent: 100,

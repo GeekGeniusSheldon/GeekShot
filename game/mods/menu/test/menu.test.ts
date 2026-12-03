@@ -10,7 +10,7 @@
 // status), the Microphone level line, the bindings and what goes back to the game.
 
 import { BIND, MENU_OWN, RESOLUTION_PERCENT, UPSCALER, askingOf, isFullScaleUpscaler, laidOut,
-  resolutionChoices, snapRenderResolution, swapOf, tabShown, valuesOf } from "../src/view.ts";
+  resolutionChoices, snapRenderResolution, swapOf, tabShown, upscalerEngines, valuesOf } from "../src/view.ts";
 import { textsOf } from "../src/shared.ts";
 import { PAGES, TABS } from "../src/layout.ts";
 import type { Entry, Panel } from "../src/layout.ts";
@@ -2310,37 +2310,37 @@ export default {
       {
         name: "NVIDIA DLSS",
         upscaler: UPSCALER.DLSS,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (DLAA)"],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (DLAA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
         name: "NVIDIA DLAA",
         upscaler: UPSCALER.DLAA,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (DLAA)"],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (DLAA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
         name: "AMD FSR 4",
         upscaler: UPSCALER.FSR4,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (FSR 4 Native AA)"],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (FSR 4 Native AA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
         name: "AMD FSR 4 Native AA",
         upscaler: UPSCALER.FSR4_AA,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (FSR 4 Native AA)"],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (FSR 4 Native AA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
         name: "Intel XeSS",
         upscaler: UPSCALER.XESS,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (XeSS Native AA)"],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (XeSS Native AA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
         name: "Intel XeSS Native AA",
         upscaler: UPSCALER.XESS_AA,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (XeSS Native AA)"],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (XeSS Native AA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
     ];
@@ -2371,7 +2371,7 @@ export default {
     // Host/renderer-supplied labels passed into resolutionChoices are preserved (e.g. DLSS mode names).
     const namedLabels = ["Ultra Performance (33%)", "Performance (50%)", "Balanced (58%)", "Quality (67%)", "75%", "83%", "92%"];
     const withNamed = resolutionChoices({ ...resDecl, choices: [] }, UPSCALER.DLSS, 3, (s) => s, namedLabels);
-    assert.deepEqual(withNamed.choices.map((x) => x.label), [...namedLabels, "Native (DLAA)"],
+    assert.deepEqual(withNamed.choices.map((x) => x.label), [...namedLabels, "100% (DLAA)"],
       "resolutionChoices preserves renderer-supplied stop labels");
 
     // Gating Native AA entry/exit when Upscaler (`dlss`) is locked or fixed.
@@ -2379,7 +2379,7 @@ export default {
     assert.deepEqual(lockedDlss.choices.map((x) => x.label), ["33%", "50%", "58%", "67%", "75%", "83%", "92%"],
       "locked dlss omits Native (DLAA) on DLSS");
     const lockedDlaa = resolutionChoices(resDecl, UPSCALER.DLAA, 3, (s) => s, undefined, false);
-    assert.deepEqual(lockedDlaa.choices.map((x) => x.label), ["Native (DLAA)"],
+    assert.deepEqual(lockedDlaa.choices.map((x) => x.label), ["100% (DLAA)"],
       "locked dlss keeps only Native (DLAA) on DLAA");
 
     // Live UI wiring: switching Upscaler updates displayed Render resolution stops and Native/DLAA actions.
@@ -2415,7 +2415,7 @@ export default {
     game.menu.setRow("dlss", { value: UPSCALER.DLSS });
     await reread(game);
     const dlssRes = input(game, "resolution");
-    assert.deepEqual(dlssRes.props.options, ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (DLAA)"],
+    assert.deepEqual(dlssRes.props.options, ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (DLAA)"],
       "DLSS rendered stops include Native (DLAA)");
     assert.equal(dlssRes.value, 3, "67% is index 3 under DLSS");
     const askedBeforeNative = (game.menu.asked as string[]).length;
@@ -2455,7 +2455,7 @@ export default {
     game.menu.setRow("dlss", { value: UPSCALER.DLAA, locked: "Locked upscaler." });
     await reread(game);
     const lockedDlaaInput = input(game, "resolution");
-    assert.deepEqual(lockedDlaaInput.props.options, ["Native (DLAA)"], "locked DLAA shows only Native (DLAA)");
+    assert.deepEqual(lockedDlaaInput.props.options, ["100% (DLAA)"], "locked DLAA shows only Native (DLAA)");
     assert.equal(lockedDlaaInput.props.disabled, true, "locked DLAA disables Render resolution row");
 
     // Renderer/declaration-supplied stop labels flow through textsOf(d, stops) into ResolutionRow, and empty choices hit host.texts.
@@ -2467,10 +2467,33 @@ export default {
     await drawn(game);
     assert.deepEqual(input(game, "resolution").props.options, [
       "Ultra Performance (33%)", "Performance (50%)", "Balanced (58%)", "Quality (67%)", "75%", "83%", "92%",
-      "Native (DLAA)",
+      "100% (DLAA)",
     ], "ResolutionRow preserves declaration/host labels via textsOf");
     const textReadsBefore = game.menu.reads.texts;
     textsOf({ ...resDecl, choices: [] }, [6, 4, 5, 3, 2, 8, 9]);
     assert.ok(game.menu.reads.texts > textReadsBefore, "textsOf calls host.texts when choices are empty");
+
+    // The Upscaler row lists the engines alone; DLAA shows NVIDIA DLSS (its 100% is on Render resolution).
+    game.menu.declare([dlssDecl, resDecl]);
+    game.menu.setRow("dlss", { value: UPSCALER.DLAA, locked: "" });
+    await drawn(game);
+    const ups = input(game, "dlss");
+    assert.deepEqual(ups.props.options, ["Game's own", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4", "Off (no upscaling)",
+      "Intel XeSS"], "the Upscaler row lists the engines alone");
+    assert.equal(ups.value, 1, "DLAA shows NVIDIA DLSS");
+    const askedBeforeEngine = (game.menu.asked as string[]).length;
+    game.ui.change(ups, 1);
+    await reread(game);
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeEngine), [], "choosing DLSS again keeps DLAA");
+    game.ui.change(input(game, "dlss"), 3);
+    await reread(game);
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeEngine), [`set dlss ${UPSCALER.FSR4}`],
+      "another engine is set as it is, scaled");
+    // (the fake game's declarations take no notPickable: the list's rule on its own)
+    const noNvidia = { ...dlssDecl, notPickable: [1, 2, 4, 5] };
+    assert.deepEqual(upscalerEngines(noNvidia, UPSCALER.GAME), [0, 3, 6, 7], "engines that do not run here are left out");
+    assert.deepEqual(upscalerEngines(noNvidia, UPSCALER.DLAA), [0, 1, 3, 6, 7], "the engine chosen stays listed");
+    assert.deepEqual(upscalerEngines({ ...dlssDecl, notPickable: [1] }, UPSCALER.GAME), [0, 1, 3, 4, 6, 7],
+      "an engine whose native AA alone runs here is listed");
   },
 };

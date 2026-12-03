@@ -9,8 +9,8 @@ import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { keptRow, useRow, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import { BIND, CHOICES, FIXED_RESOLUTION_DEFAULT, RECORDING_ROWS, UPSCALER, askingOf, bindValue, helpOf,
-  isFullScaleUpscaler, micTexts, pageLines, resolutionChoices, resolutionStopValues, rowState, shownOrder,
-  snapRenderResolution, swapOf, upscalerEngine, valuesOf } from "./view.ts";
+  isFullScaleUpscaler, micTexts, nativeUpscalerOf, pageLines, resolutionChoices, resolutionStopValues, rowState,
+  shownOrder, snapRenderResolution, swapOf, upscalerEngine, upscalerEngines, valuesOf } from "./view.ts";
 import { set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 
@@ -75,6 +75,29 @@ function ResolutionRow({ d, s, style }: RowProps) {
             set(d, picked.resolution);
           if (picked.upscaler !== null && picked.upscaler !== upscaler && !dlssLocked)
             settle("dlss", host.set("dlss", picked.upscaler));
+        }} />
+    </Field>
+  );
+}
+
+/** The Upscaler row: the engines alone (upscalerEngines), the engine shown while its native AA runs (DLAA shows NVIDIA
+ *  DLSS: its 100% is on the Render resolution row). Choosing the engine that runs keeps its native AA; another engine
+ *  is set as it is (its own, scaled from a smaller 3D), or its native AA where that alone runs here. */
+function UpscalerRow({ d, s, style }: RowProps) {
+  const values = upscalerEngines(d, s.value);
+  const engine = upscalerEngine(s.value);
+  const help = helpOf(d, s);
+  const disabled = s.fixed || s.locked !== "";
+  return (
+    <Field label={d.label} style={style}>
+      <Choice label={d.label} focusKey={d.key} help={help} disabled={disabled}
+        options={textsOf(d, values)} value={Math.max(values.indexOf(engine), 0)} onReset={() => set(d, d.default)}
+        onChange={(i) => {
+          const v = values[i];
+          if (v === undefined || v === engine)
+            return;
+          const native = nativeUpscalerOf(v);
+          set(d, d.notPickable.includes(v) && native !== null && !d.notPickable.includes(native) ? native : v);
         }} />
     </Field>
   );
@@ -181,7 +204,8 @@ function SettingLineOf(props: RowProps): UiNode {
             set(d, on ? 1 : 0);
         }} />;
     case "choice": {
-      const RowComp = props.hasDlss && d.key === "resolution" && d.lo === 0 && d.hi === 9 ? ResolutionRow : ChoiceRow;
+      const RowComp = props.hasDlss && d.key === "resolution" && d.lo === 0 && d.hi === 9 ? ResolutionRow
+        : d.key === "dlss" && d.lo === 0 && d.hi === 8 ? UpscalerRow : ChoiceRow;
       if (d.verb) {
         // (a choice a press acts on: its verb a row of its own under it)
         return (
