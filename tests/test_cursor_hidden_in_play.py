@@ -19,6 +19,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
+from area_settings import HOS_SETTING_C  # noqa: E402
+
 RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,7 +90,13 @@ void hos_input_clear_toggles(void) {}
 int GetCursorPos(POINT *p) { p->x = p->y = 0; return 1; }
 static int shapes;
 static void cursor_shape_now(HWND w) { (void)w; shapes++; }
-int rx_option(int id, int otherwise) { (void)id; return otherwise; }
+@SETTINGS@
+int setting_value(const char *field, int otherwise) { (void)field; return otherwise; }
+/* (a clip Windows refuses is asked of the builder: here Windows takes every one) */
+static int builder_clip;
+static DWORD GetLastError(void) { return 0; }
+static int game_builder_clip_cursor(int on) { (void)on; return -1; }
+static void hos_log(const char *fmt, ...) { (void)fmt; }
 int TrackMouseEvent(TRACKMOUSEEVENT *t) { (void)t; return 1; }
 int GetClientRect(HWND w, RECT *r) { (void)w; r->left = r->top = 0, r->right = 1280, r->bottom = 720; return 1; }
 int MapWindowPoints(HWND from, HWND to, POINT *p, UINT n) { (void)from, (void)to, (void)p, (void)n; return 0; }
@@ -195,7 +204,7 @@ class CursorHiddenInPlayTests(unittest.TestCase):
         timer = timer_body[start:timer_body.index("return 0;", start)]
         with tempfile.TemporaryDirectory(prefix="longshot-cursor-") as temp:
             source, executable = Path(temp) / "fixture.c", Path(temp) / "fixture.exe"
-            source.write_text(FIXTURE.replace("@CURSOR@", cursor).replace("@TIMER@", timer), encoding="utf-8")
+            source.write_text(FIXTURE.replace("@SETTINGS@", HOS_SETTING_C).replace("@CURSOR@", cursor).replace("@TIMER@", timer), encoding="utf-8")
             subprocess.run([CC, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable)], check=True)
             run = subprocess.run([str(executable)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

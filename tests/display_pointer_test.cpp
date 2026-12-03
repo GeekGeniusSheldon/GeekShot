@@ -51,6 +51,7 @@ static int captured_before_menu, esc_had_capture;   // (Esc's note: host/display
 [[maybe_unused]] static void hos_log(const char*, ...) {}
 static int64_t hos_now_ns() { return 100000000; }
 static void gm_cursor_off(HWND) {}
+[[maybe_unused]] static void cursor_shape_now(HWND) {}   // (UI's cursor shape, set as a menu opens)
 
 static bool shown = true;
 static void gm_mouse_used() { shown = true; }

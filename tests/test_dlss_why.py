@@ -30,6 +30,7 @@ HEAD = r"""
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -78,6 +79,11 @@ struct { void *instance = nullptr, *physical = nullptr, *device = nullptr; } dev
 void* instance_proc() { return nullptr; }
 void* vkGetDeviceProcAddr = nullptr;
 void ngx_log() {}
+// (NGX's own lines, kept for the log of a start that failed: what ngx_init_locked sets and calls of them)
+std::mutex g_ngx_log_mu;
+bool g_ngx_live = false;
+void ngx_log_failed(const char*) {}
+void ngx_log_started() {}
 bool streamline = false;
 bool dlssg_loaded() { return streamline; }
 int env_switch(const char*) { return -1; }

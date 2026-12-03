@@ -53,7 +53,7 @@ def main():
           "the banner's version (as players see it, version_text) and a run's LONGSHOT_BUILD_NAME are not handed over")
     check('"Longshot"' in frame and "LOGO_SRC" in frame and "&f.version" in frame and "&f.run_name" in frame,
           "the banner is not the Longshot logo and name at its left, the version and the run's name at its right")
-    check("menu_unit_now(th, &in.menu_unit, &in.menu_safe)" in (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8"),
+    check("menu_unit_now(th, &in.menu_unit, &in.menu_safe, &in.menu_share)" in (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8"),
           "the menu's frame is not laid out at the Menu size's unit")
 
     src = "#include <cmath>\n#include <cstdio>\n#include <cstring>\n" + block(ui, "inline float unit(") + r'''

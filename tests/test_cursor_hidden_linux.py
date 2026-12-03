@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import between, block   # noqa: E402
+from area_settings import HOS_SETTING_C  # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "{cc}"]
 
@@ -49,7 +50,8 @@ static volatile int mouse_dx, mouse_dy;
 static int esc_had_capture;
 static void *window;
 static void hos_sdl_relative_mouse(void *w, int on) { (void)w, (void)on; }
-int rx_option(int id, int otherwise) { (void)id; return otherwise; }
+@SETTINGS@
+int setting_value(const char *field, int otherwise) { (void)field; return otherwise; }
 @CAPTURE@
 int64_t hos_player_input_ns(void) { return input_ns; }
 static void pad(void) { input_ns = ++now_ns; }
@@ -132,7 +134,7 @@ class CursorHiddenLinuxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="longshot-cursor-linux-") as temp:
             source, executable = Path(temp) / "fixture.c", Path(temp) / "fixture"
             capture = block(DISPLAY, "static void mouse_capture(int on) {", where="host/posix/display_sdl.c")
-            source.write_text(FIXTURE.replace("@CURSOR@", cursor).replace("@CAPTURE@", capture), encoding="utf-8")
+            source.write_text(FIXTURE.replace("@SETTINGS@", HOS_SETTING_C).replace("@CURSOR@", cursor).replace("@CAPTURE@", capture), encoding="utf-8")
             subprocess.run([CC, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable), "-lm"],
                            check=True)
             run = subprocess.run([str(executable)], capture_output=True, text=True)

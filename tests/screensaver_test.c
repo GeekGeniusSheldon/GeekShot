@@ -101,6 +101,7 @@ static void *SetCursor(void *cursor) { (void)cursor; unexpected(); return NULL; 
 static LONG cursor_shape;   /* (host/display.c: the cursor's shape UI asks for) */
 static void *cursor_of(LONG shape) { (void)shape; unexpected(); return NULL; }
 static void cursor_shape_now(HWND w) { (void)w; unexpected(); }
+static void gm_focus_changed(int focused) { (void)focused; }   /* (the focus messages: the idle cursor's rule, test_cursor_hidden_in_play.py) */
 static void rx_resize(unsigned width, unsigned height) { (void)width; (void)height; unexpected(); }
 static BOOL ValidateRect(HWND w, const RECT *rect) { (void)w; (void)rect; unexpected(); return FALSE; }
 static void hos_restart_ask(void) { unexpected(); }         /* (host/hos_close.c: WM_APP + 9 and WM_CLOSE end the process) */

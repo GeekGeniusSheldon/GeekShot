@@ -41,6 +41,7 @@ static HosPointer pointer, game_pointer;
 static int menu_open, captured_before_menu, esc_had_capture, game_menu_open;
 static void mouse_capture(HWND w, int on) { (void)w; mouse_captured = on; }
 static void gm_cursor_off(HWND w) { (void)w; }
+static void cursor_shape_now(HWND w) { (void)w; }
 static void hos_pointer_reset(HosPointer *p) { (void)p; }
 static void pointer_update(HWND w, uint32_t pressed, int wheel) { (void)w, (void)pressed, (void)wheel; }
 @STATE@
