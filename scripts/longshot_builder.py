@@ -6,8 +6,6 @@ library only.
     python -I scripts/longshot_builder.py build [--target linux|windows] [--profile dist|release] [--llvm-mingw <folder>]
                                               [--linker <cc>] [--cache <folder>] [--out <file>] [--jobs N]
     python -I scripts/longshot_builder.py check <file> [--target linux|windows]
-    python -I scripts/longshot_builder.py program --version <v> --temp <folder> --out <file> [--target ...] [--last <folder>]
-                                              [--llvm-mingw <folder>] [--jobs N]
     python -I scripts/longshot_builder.py llvm-mingw [<folder>] [--name] [--host linux]
     python -I scripts/longshot_builder.py link-tools <folder>
     python -I scripts/longshot_builder.py packager [--linker <cc>] [--cache <folder>] [--work <folder>] [--out <file>]
@@ -31,10 +29,6 @@ release's build jobs builds both: the packager for itself, and the longshot-buil
   SHA-256 and unpacked into <folder>/<name>, each printed as `<name>=<folder>`: what links the Linux longshot-builder
   (`build --linker <llvm>/bin/clang --sysroot <sysroot>`), needed before there is a builder to install them with
   (`longshot-builder dev tools install`). Needs the zstd program (the archives are .tar.zst).
-- `program`: the whole program a platform ships, as the release makes it (the release's longshot.yml may adopt it, a
-  follow-up): `packager`, `tools check`, `build`, `tools install`, the
-  third-party objects, `game-rust`, RenHDrum, `release sources` and `release attach`, then `check`. Caches and the last release's objects (`--last`) are
-  the caller's.
 - `check`: a built program's headers, as `build` checks its own output: x86-64, and a Linux program that loads glibc's
   libraries only (GLIBC_2.35 at most: the game's floor, Ubuntu 22.04), a Windows one with Windows' own only. It reads the program before anything runs it (a Windows one cannot run on
   the Linux runner that built it) and shares scripts/renhdrum.py's readers of ELF and PE headers.
@@ -490,93 +484,6 @@ def cmd_game_rust(a):
     return 0
 
 
-# (these scripts' own folder)
-HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-def program_steps(target, version, temp, out, jobs, last=None, llvm_mingw=None):
-    """The commands `program` runs, in order, as (what, argv, extra environment): the release's build of the program a
-    platform ships, from this checkout, as a release makes it. temp holds everything (the Rust and crates in
-    temp/rust, compiled in temp/rust-work); last is the channel's newest release's objects and pack
-    (`longshot-packager release last-objects`'s --out), taken where unchanged, or none: all compiled."""
-    py = [sys.executable, "-I"]
-    me = py + [os.path.abspath(__file__)]
-    host = os.path.join(temp, "host")
-    packager = os.path.join(host, "longshot-packager")
-    rust = os.path.join(temp, "rust")
-    plat = PLATFORMS[target]
-    j = ["--jobs", str(jobs)]
-    steps = []
-    env = {}
-    if target == "windows":
-        env = {"RX_TARGET": "windows", "LONGSHOT_MINGW": llvm_mingw}
-        built = os.path.join(temp, "longshot-builder.exe")
-        build = me + ["build", "--target", "windows", "--profile", "dist", "--llvm-mingw", llvm_mingw,
-                      "--cache", rust, "--out", built] + j
-        renhdrum_lib = os.path.join(temp, "renhdrum", "renhdrum.dll")
-        renhdrum_cmd = py + [os.path.join(HERE, "renhdrum.py"), "build", "--target", "windows",
-                             "--llvm-mingw", llvm_mingw, "--cache", rust, "--out", renhdrum_lib]
-    else:
-        tools = os.path.join(temp, "link-tools")
-        steps.append(("the linker and sysroot", me + ["link-tools", tools], {}))
-        built = os.path.join(host, "longshot-builder")
-        build = me + ["build", "--target", "linux", "--profile", "dist", "--cache", rust, "--out", built,
-                      "--linker", os.path.join(tools, "llvm", "bin", "clang"),
-                      "--sysroot", os.path.join(tools, "sysroot")] + j
-        renhdrum_lib = os.path.join(temp, "renhdrum", "renhdrum.so")
-        renhdrum_cmd = py + [os.path.join(HERE, "renhdrum.py"), "build", "--target", "linux",
-                             "--linker", "gcc", "--cache", rust, "--out", renhdrum_lib]
-    objects = os.path.join(last, "objects", "third_party_objects") if last else ""
-    if not (objects and os.path.isfile(os.path.join(objects, "set.json"))):
-        objects = "0"
-    work = os.path.join(temp, "third-party-work")
-    set_dir = os.path.join(temp, "third_party_objects")
-    rs = os.path.join(temp, "longshot-rs", plat)
-    pack = os.path.join(temp, "sources.pack")
-    reuse = os.path.join(last, "sources.pack") if last else ""
-    steps += [
-        ("longshot-packager", me + ["packager", "--cache", rust, "--out", packager] + j, {}),
-        ("tools.lock has every tool, each in Longshot's store", [packager, "tools", "check"], {}),
-        ("tools.lock's archives in Longshot's store", [packager, "tools", "check", "--require"], {}),
-        ("longshot-builder, before its pack", build, {}),
-        ("the build tools", [packager, "tools", "install", ROOT, "--system", plat,
-                             "--cache", os.path.join(temp, "tools-cache")], {}),
-        ("the third-party objects", [packager, "compile", "--work", work, "--store", os.path.join(work, "store"),
-                                     "--root", ROOT, "--jobs", str(jobs), "--third-party-objects", set_dir],
-         dict(env, LONGSHOT_THIRD_PARTY_OBJECTS=objects)),
-        ("liblongshot_rs.a", me + ["game-rust", "--target", target, "--cache", rust, "--out", rs] + j
-         + (["--llvm-mingw", llvm_mingw] if target == "windows" else []), {}),
-        ("RenHDrum", renhdrum_cmd, {}),
-        ("the pack", [packager, "release", "sources", "--out", pack, "--version", version,
-                      "--third-party-objects", set_dir,
-                      "--add", "longshot-rs/prebuilt/%s/liblongshot_rs.a=%s" % (plat, os.path.join(rs, "liblongshot_rs.a")),
-                      "--add", "third_party/renhdrum/%s=%s" % (os.path.basename(renhdrum_lib), renhdrum_lib),
-                      "--tools", os.path.join(ROOT, "tools")] + (["--reuse", reuse] if reuse and os.path.isfile(reuse) else []),
-         {}),
-        ("the program with its pack", [packager, "release", "attach", built, pack, "--out", out], {}),
-        ("its headers", me + ["check", out, "--target", target], {}),
-    ]
-    return steps
-
-
-def cmd_program(a):
-    target = a.target or renhdrum.host()
-    temp = os.path.abspath(a.temp)
-    out = os.path.abspath(a.out)
-    llvm_mingw = a.llvm_mingw or os.environ.get("LONGSHOT_MINGW", "")
-    if target == "windows" and not llvm_mingw:
-        fail("program --target windows needs --llvm-mingw <folder> (`llvm-mingw <folder>` unpacks it) or LONGSHOT_MINGW")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    for what, argv, extra in program_steps(target, a.version, temp, out, a.jobs or os.cpu_count() or 1, a.last,
-                                           llvm_mingw):
-        print("longshot_builder: program: %s" % what, flush=True)
-        # (in the tree built: the packager's commands find its tools.lock from there, as from a checkout's root)
-        code = subprocess.run(argv, env=dict(os.environ, **extra), cwd=ROOT).returncode
-        if code:
-            fail("program: %s failed (exit status %d)" % (what, code))
-    return 0
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     s = p.add_subparsers(dest="what", required=True)
@@ -619,16 +526,6 @@ def main(argv=None):
     g.add_argument("--llvm-mingw", help="windows: llvm-mingw's folder, whose clang compiles the crates' C (default: LONGSHOT_MINGW)")
     g.add_argument("--jobs", type=int, help="cargo's jobs")
     g.set_defaults(fn=cmd_game_rust)
-    r = s.add_parser("program", help="the program a platform ships, made as the release makes it: the packager, the "
-                                     "builder, the tools, the third-party objects, the game's Rust, RenHDrum, the pack")
-    r.add_argument("--target", choices=sorted(TARGETS), help="linux or windows (default: this system's)")
-    r.add_argument("--version", required=True, help="the version it carries (a release's tag, pr-<n>-<8 hex>, ...)")
-    r.add_argument("--temp", required=True, help="where all of it is made and kept (a CI job's RUNNER_TEMP)")
-    r.add_argument("--out", required=True, help="the program's path")
-    r.add_argument("--last", help="`longshot-packager release last-objects`'s folder: the objects and pack to reuse")
-    r.add_argument("--llvm-mingw", help="windows: llvm-mingw's folder (default: LONGSHOT_MINGW)")
-    r.add_argument("--jobs", type=int, help="jobs (default: this machine's CPUs)")
-    r.set_defaults(fn=cmd_program)
     c = s.add_parser("check", help="check a longshot-builder program's headers: x86-64, and no library a player lacks")
     c.add_argument("file")
     c.add_argument("--target", choices=sorted(TARGETS), help="its system (default: by its name)")
