@@ -111,7 +111,7 @@ pub fn choose_saves(loader: &Loader) -> profiles::Run {
 
 /// The title skip (`api::title_skip`), armed at `game_init` before the game reads its title: when a loading system
 /// mod's `system.titleSkip` toggle is on for this start (the run's own value, else its options line, else its
-/// default), or the launcher chose a slot.
+/// default). The launcher's slot alone arms nothing.
 pub fn arm_title_skip(loader: &Loader) {
     let options: Arc<dyn api::settings::OptionsFile> = crate::options::early_doc();
     let on = loader.rows().iter().filter(|r| r.system && loader.loads(&r.id)).any(|r| {

@@ -52,8 +52,8 @@ since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
 doc = """This run's title skip: the run starts in a save with no title screen, file list or check and no presses, \
-while the system mod's `system.titleSkip` toggle is on at the start (Skip title screen's), or the launcher chose a \
-slot (`HOS_START_SLOT`). The game's title graph (`Sequence/NormalTitle.module.ainb`) is served changed so that its \
+while the system mod's `system.titleSkip` toggle is on at the start (Skip title screen's); the launcher's \
+slot (`HOS_START_SLOT`) alone starts none. The game's title graph (`Sequence/NormalTitle.module.ainb`) is served changed so that its \
 save branch goes from the title's setup straight to the saved-game load, and once the title has started the save is \
 picked as the file list's card picks it; the game then loads it its own way. The save is the launcher's slot, else \
 the newest one the file list can load (slot_00 to slot_05 with its `progress.sav` and `caption.sav`). `none` when \

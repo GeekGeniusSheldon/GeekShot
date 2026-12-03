@@ -33,8 +33,9 @@ Both are kept in `longshot_options.ini`. No keys.
 
 ## For tests and development
 
-`HOS_START_SLOT=<n>` (the launcher's save picker; a profile's `start_slot`) starts the run in `slot_<nn>` the same
-way, with the row off too. A slot with no save the list can load leaves the title screen, with a log line.
+`HOS_START_SLOT=<n>` (the launcher's save picker; a profile's `start_slot`) picks the save the run starts in while
+the row is on; with the row off the title screen shows, whatever the slot (the launcher keeps the save last picked for
+every run). A slot with no save the list can load leaves the title screen, with a log line.
 
 ## API and permissions
 

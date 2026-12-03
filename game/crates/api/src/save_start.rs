@@ -8,7 +8,7 @@
 //! **The launcher's save slot.** `HOS_START_SLOT=<n>` starts this run on the save in `slot_<nn>` instead of the newest.
 //!
 //! The launcher's save picker sets it for one run; unset, the skip is as before (the newest save, while the row is on).
-//! An explicit slot is followed with the Skip title row off too, and never changes the row. A slot that has no save
+//! An explicit slot is followed only while the Skip title row is on (with it off the title shows), and never changes the row. A slot that has no save
 //! (no `progress.sav`, or an empty one), or a value that is no slot, leaves the title screen's file list for the
 //! player, with a log line: the skip never starts a new game, nor loads another slot, on a choice it cannot follow.
 //!

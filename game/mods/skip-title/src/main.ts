@@ -3,8 +3,8 @@
 //
 // - Skip title screen: the engine's title skip (game/crates/api/src/title_skip.rs), armed at the game's start by
 //   mod.toml's system.titleSkip while this row is on. The game's title graph is served changed so that it goes from
-//   the title's setup straight to the saved-game load, and the save is picked as the file list's card picks it. The launcher's slot (HOS_START_SLOT) is followed with the row
-//   off too. With no save the list can load, the row turns itself off and the title shows.
+//   the title's setup straight to the saved-game load, and the save is picked as the file list's card picks it. The launcher's slot (HOS_START_SLOT) picks the save while the row
+//   is on; with the row off the title shows, whatever the slot. With no save the list can load, the row turns itself off and the title shows.
 // - Skip opening: two rules.skips of the opening's events, Opening_Introduction and Opening_LoadingKokiriForest.
 //
 // Its settings keep the Insert menu's keys, skip_title_screen and skip_opening ("store": "options"), and their rows'
@@ -38,7 +38,7 @@ changed.on(OPENING_KEY, updateOpening);
 // (the skip itself is the engine's, armed as the game starts by mod.toml's system.titleSkip: here its end is said
 // once, and the row turned off when it found no save to start in or could not pick it)
 const slotChosen = saves.start().kind !== "newest";
-if (settings.get(KEY) === true || slotChosen) {
+if (settings.get(KEY) === true) {
   const told = frame.on(() => {
     const skip = saves.titleSkip();
     if (skip.state === "picked" || skip.state === "refused" || skip.state === "failed" || skip.state === "none") {

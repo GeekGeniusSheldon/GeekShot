@@ -3,7 +3,7 @@
 //! for players and tests.
 //!
 //! 1. **The save** ([`arm`], at `game_init`, before the game reads its title: a system mod's `system.titleSkip`
-//!    toggle on, or the launcher's slot): the launcher's slot (`HOS_START_SLOT`, a test's too), else the
+//!    toggle on; the launcher's slot alone arms nothing): the launcher's slot (`HOS_START_SLOT`, a test's too), else the
 //!    newest save the file list can load: a `slot_00` to `slot_05` folder with its `progress.sav` and `caption.sav`,
 //!    the newest by `progress.sav`'s time. (A slot with no `caption.sav` has no record on the list, so the pick would
 //!    fail with the title already gone; slot_06 and up are Master Quest's, which the list's six records do not hold.)
@@ -119,9 +119,11 @@ pub fn choose(saves: &Path, asked: Option<u32>) -> Result<(u32, PathBuf), String
 }
 
 /// Arms this run's skip at the start (`game_init`, and the fake game's mod start) when `on` (a system mod's
-/// `system.titleSkip` toggle) or the launcher chose a slot.
+/// `system.titleSkip` toggle). The launcher's slot (`HOS_START_SLOT`) only says which save the skip starts in: the
+/// launcher keeps the save a player last picked in the profile for every run, so a slot alone, with the toggle off,
+/// leaves the title screen as it was before the Mod API.
 pub fn arm(on: bool) {
-    if on || host_sys::paths::switch(save_start::SWITCH).is_some_and(|v| !v.trim().is_empty()) {
+    if on {
         skip();
     }
 }
@@ -290,6 +292,9 @@ pub fn reset() {
 mod tests {
     use super::*;
 
+    /// The skip is one for the process and the tests run side by side: held by each test that asks for or resets it.
+    static SKIP_TESTS: Mutex<()> = Mutex::new(());
+
     fn saves(name: &str, slots: &[(&str, bool)]) -> PathBuf {
         let root = std::env::temp_dir().join(format!("longshot-title-skip-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -326,6 +331,7 @@ mod tests {
 
     #[test]
     fn another_build_or_no_save_is_refused_and_a_later_ask_keeps_the_first() {
+        let _skip = SKIP_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         let root = saves("none", &[]);
         assert!(choose(&root, None).is_err());
         let _ = std::fs::remove_dir_all(&root);
@@ -343,5 +349,22 @@ mod tests {
         assert_eq!(served("Sequence/NormalTitle.module.ainb", || None), None, "nothing served");
         reset();
         assert_eq!(state().state, TitleSkipState::None);
+    }
+
+    /// The launcher's slot with Skip title screen off starts no skip: the profile keeps the save a player last picked
+    /// for every run, and a player with the row off sees the title screen.
+    #[test]
+    fn a_launcher_slot_with_the_toggle_off_arms_no_skip() {
+        let _skip = SKIP_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        reset();
+        host_sys::fake::reset();
+        host_sys::fake::set_build("test", game_core::layout::title::BUILD);
+        host_sys::fake::set_switch(save_start::SWITCH, "2");
+        arm(false);
+        assert_eq!(state().state, TitleSkipState::None, "the row off: no skip, whatever the launcher's slot");
+        arm(true);
+        assert_ne!(state().state, TitleSkipState::None, "the row on: the skip is asked for");
+        reset();
+        host_sys::fake::reset();
     }
 }

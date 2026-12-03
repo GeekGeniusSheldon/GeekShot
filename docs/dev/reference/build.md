@@ -356,7 +356,7 @@ variable of its own.
 
 The game takes three things from `LONGSHOT_PROFILE` (`host/longshot_profile.h`, [profiles](profiles.md#playing-a-profile-longshot_profile)):
 its saves in `<profile>/saves/` (`save/`, `save-work/`), its settings in `<profile>/settings/settings.ini`, and the save slot it
-starts on, `profile.json`'s `start_slot`. These three come from the profile alone: no switch and no command line
+starts on when Skip title screen is on, `profile.json`'s `start_slot`. These three come from the profile alone: no switch and no command line
 names another place (a developer's or a test's run plays a throwaway profile of its own). The builder makes and tries the profile's folders before it starts the game (step 4 above); a saves folder the
 game cannot make or write after all is a plain fatal error of the game's. The
 shader and pipeline caches are in the builder's cache, shared by every build of the same shader translator on this
