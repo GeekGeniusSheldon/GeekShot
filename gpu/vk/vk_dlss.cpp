@@ -2201,6 +2201,12 @@ void dlss_fg_device_extensions(std::vector<const char*>& want, const std::vector
     NVSDK_NGX_FeatureCommonInfo info{};
     info.PathListInfo.Path = paths.data();
     info.PathListInfo.Length = (unsigned)paths.size();
+    // (NGX's lines kept, and written under a failed answer: 0xbad00001 is both "not on this GPU" (an RTX 30's answer) and
+    // "the GPU's architecture could not be learnt" (_nvngx.dll's NGXCheckArchitectureSupport, through NvAPI: "unsupported hw
+    // detected"), and the launcher's log, which stops at the start-up screen, has no line of DLSS's own start)
+    info.LoggingInfo.LoggingCallback = ngx_log;
+    info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
+    info.LoggingInfo.DisableOtherLoggingSinks = true;
     NVSDK_NGX_FeatureDiscoveryInfo d{};
     d.SDKVersion = NVSDK_NGX_Version_API;
     d.FeatureID = NVSDK_NGX_Feature_FrameGeneration;
@@ -2215,6 +2221,7 @@ void dlss_fg_device_extensions(std::vector<const char*>& want, const std::vector
     const NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(dev.instance, dev.physical, &d, &n, &props);
     if (NVSDK_NGX_FAILED(r)) {
         logf("vk: DLSS Frame Gen (NGX): NGX did not say which device extensions it needs (%#x)", (unsigned)r);
+        ngx_log_failed("DLSS Frame Gen's requirements");
         return;
     }
     static std::deque<std::string> names;   // (the names vkCreateDevice is given: kept for the process's life)

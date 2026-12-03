@@ -55,6 +55,32 @@ pub fn program_data_value(folder: Option<&str>) -> Option<String> {
     path_norm(folder?)
 }
 
+/// The most bytes of lines the game logs of the builder's note, each with its newline (host/sandbox_win_plan.h
+/// `SBXW_NOTE_MAX`).
+const NOTE_MAX: usize = 6144;
+
+/// The builder's lines as the game's hello carries them: all that fit in [`NOTE_MAX`]; when they do not, the first that
+/// fit with a last line saying how many were left out (a grant missing from a cut log is not one the builder did not make).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn note_lines(said: &[String]) -> Vec<String> {
+    if said.iter().map(|l| l.len() + 1).sum::<usize>() <= NOTE_MAX {
+        return said.to_vec();
+    }
+    let cut = |left: usize| format!("sandbox: {left} more lines not logged (the builder's lines are cut at {NOTE_MAX} bytes)");
+    let mut note = Vec::new();
+    let mut n = 0;
+    for (i, line) in said.iter().enumerate() {
+        // (room kept for the last line, as long as it is at most)
+        if n + line.len() + 1 + cut(said.len()).len() + 1 > NOTE_MAX {
+            note.push(cut(said.len() - i));
+            break;
+        }
+        n += line.len() + 1;
+        note.push(line.clone());
+    }
+    note
+}
+
 /// The record's first line (host/sandbox_win_plan.h `SBXW_RECORD_HEAD`).
 const RECORD_HEAD: &str = "# longshot sandbox grants 2\n";
 /// The most grants a record holds (`SBXW_RECORD_MAX`).
@@ -1625,15 +1651,7 @@ mod os {
         {
             let mut s = start_said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // (at most host/sandbox_win_plan.h's SBXW_NOTE_MAX bytes of lines, as the game reads them)
-            s.note.clear();
-            let mut n = 0;
-            for line in &said {
-                n += line.len() + 1;
-                if n > 6144 {
-                    break;
-                }
-                s.note.push(line.clone());
-            }
+            s.note = note_lines(&said);
             s.needs = needs.split('|').filter(|n| !n.is_empty()).map(str::to_owned).collect();
         }
         let handles = pairs.iter().map(|(_, c)| handle_text(c.as_raw_handle())).collect::<Vec<_>>().join(",");
@@ -2208,6 +2226,24 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The builder's lines as the game logs them: all when they fit; when they do not, a last line says how many were
+    /// left out, so a grant missing from a player's log is not taken for one the builder did not make.
+    #[test]
+    fn a_cut_note_says_it_was_cut() {
+        let few: Vec<String> = (0..3).map(|i| format!("sandbox: line {i}")).collect();
+        assert_eq!(note_lines(&few), few, "all of a note that fits");
+        let many: Vec<String> = (0..400).map(|i| format!("sandbox: allowed file-read C:\\folder {i:03}")).collect();
+        let note = note_lines(&many);
+        assert!(note.iter().map(|l| l.len() + 1).sum::<usize>() <= NOTE_MAX, "the note fits in NOTE_MAX");
+        let last = note.last().expect("lines");
+        let kept = note.len() - 1;
+        assert_eq!(note[..kept], many[..kept], "the first lines, in order");
+        assert!(
+            last.starts_with("sandbox: ") && last.contains(&format!("{} more lines", many.len() - kept)),
+            "the last line says how many were left out: {last:?}"
+        );
+    }
 
     /// The ProgramData folder handed to the game: a drive's whole path alone, in the plan's form (#3085).
     #[test]

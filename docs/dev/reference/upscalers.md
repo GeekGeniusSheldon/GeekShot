@@ -152,7 +152,11 @@ DLSS frame generation's first set. A log from the title screen may have no NGX l
 
 NGX's own lines always come to the game, never to NGX's log files (the game folder's `ngx` is read only in the sandbox).
 Without a switch the last 64 are kept and written to `longshot_log.txt` only when NGX fails to start, under
-`vk: NVIDIA DLSS: <why>: NGX's last N lines:`, so a player's first log already says why. `RX_VK_DLSS_LOG=1` sends every
+`vk: NVIDIA DLSS: <why>: NGX's last N lines:`, so a player's first log already says why. The same goes for the question
+asked when the device is made, which device extensions DLSS frame generation needs (`dlss_fg_device_extensions`): it comes
+before the start-up screen, so it is the one NGX answer a launcher's log holds, and its 0xbad00001 is either a GPU frame
+generation does not run on (an RTX 30 or older) or NGX not learning the GPU's architecture ("unsupported hw detected").
+NGX may not say its lines that early; none under the line is no answer. `RX_VK_DLSS_LOG=1` sends every
 line in as it comes, as `ngx:`. Two kinds look like errors and are not:
 
 - `failed to load NGXCore: 126`, twice: NGX looking for `_nvngx.dll` and `nvngx.dll` beside the game, which are not there
