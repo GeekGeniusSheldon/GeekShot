@@ -34,6 +34,17 @@ use crate::files_rules::Access;
 /// The AppContainer's name (its profile is made once, its SID derived from the name after).
 pub const CONTAINER: &str = "Longshot.Game";
 
+/// The ProgramData folder as the builder's Windows gives it, for the confined game (host/sandbox_win_plan.h
+/// `SBXW_PROGRAMDATA_ENV`): the file layer answers `SHGetKnownFolderPath(FOLDERID_ProgramData)` with it where Windows
+/// refuses that to the container. NVIDIA's NGX asks it before anything else, and gives up when refused (#3085).
+pub const PROGRAM_DATA_ENV: &str = "LONGSHOT_SANDBOX_PROGRAMDATA";
+
+/// The value of [`PROGRAM_DATA_ENV`] for a folder Windows named: a drive's whole path in the plan's form ([`path_norm`]),
+/// else none, and the game keeps Windows' answer.
+pub fn program_data_value(folder: Option<&str>) -> Option<String> {
+    path_norm(folder?)
+}
+
 /// The record's first line (host/sandbox_win_plan.h `SBXW_RECORD_HEAD`).
 const RECORD_HEAD: &str = "# longshot sandbox grants 2\n";
 /// The most grants a record holds (`SBXW_RECORD_MAX`).
@@ -369,6 +380,23 @@ mod os {
 
     fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
         s.as_ref().encode_wide().chain([0]).collect()
+    }
+
+    /// The ProgramData folder, as Windows names it to the builder (outside the container): `None` when it does not.
+    fn program_data() -> Option<String> {
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+        let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
+        // SAFETY: FOLDERID_ProgramData is a static GUID; p is Windows' string, read up to its NUL and freed once.
+        unsafe {
+            let hr = SHGetKnownFolderPath(&FOLDERID_ProgramData, KF_FLAG_DEFAULT as u32, std::ptr::null_mut(), &mut p);
+            let out = (hr >= 0 && !p.is_null()).then(|| {
+                let n = (0..).take_while(|&i| *p.add(i) != 0).count();
+                String::from_utf16(std::slice::from_raw_parts(p, n)).ok()
+            });
+            CoTaskMemFree(p.cast());
+            out.flatten()
+        }
     }
 
     /// The container's SID, its profile made the first time.
@@ -1569,6 +1597,7 @@ mod os {
             ("TMP", plan.temp.clone().filter(|t| std::path::Path::new(t).is_dir())),
             ("TEMP", plan.temp.clone().filter(|t| std::path::Path::new(t).is_dir())),
             (crate::crash_block::ENV, block.map(crate::crash_block::Block::env_value)),
+            (super::PROGRAM_DATA_ENV, super::program_data_value(program_data().as_deref())),
         ];
         let env = env_block(cmd, &set);
         let relays = [relay(gout_read, false), relay(gerr_read, true)];
@@ -2130,6 +2159,17 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ProgramData folder handed to the game: a drive's whole path alone, in the plan's form (#3085).
+    #[test]
+    fn program_data_is_a_drive_s_whole_path_alone() {
+        assert_eq!(program_data_value(Some(r"C:\ProgramData")).as_deref(), Some(r"C:\ProgramData"));
+        assert_eq!(program_data_value(Some(r"d:\Datos de programa\")).as_deref(), Some(r"D:\Datos de programa"));
+        for bad in [r"\\server\share\ProgramData", "ProgramData", r"C:\a\..\b", "", "C:\\Pro\tgramData"] {
+            assert_eq!(program_data_value(Some(bad)), None, "{bad:?}");
+        }
+        assert_eq!(program_data_value(None), None);
+    }
 
     /// A dump's writes stop at the cap, checked as they are made (never a file past it written first).
     #[test]

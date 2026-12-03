@@ -659,10 +659,37 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
     return true;
 }
 
+/// NGX's own lines. Live in the log with RX_VK_DLSS_LOG=1; else the last kNgxKept kept, and written to the log only when
+/// NGX fails to start (ngx_log_failed), so a player's first log already says why (#3085: "NGXGetPath failed to obtain
+/// path to models", which only RX_VK_DLSS_LOG showed). NGX calls it from its own threads too
+constexpr size_t kNgxKept = 64;
+std::mutex g_ngx_log_mu;
+std::deque<std::string> g_ngx_kept;
+bool g_ngx_live = false;
 void NVSDK_CONV ngx_log(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) {
     std::string m(message ? message : "");
     while (!m.empty() && (m.back() == '\n' || m.back() == '\r')) m.pop_back();
-    logf("ngx: %s", m.c_str());
+    std::lock_guard lk(g_ngx_log_mu);
+    if (g_ngx_live) {
+        logf("ngx: %s", m.c_str());
+        return;
+    }
+    if (g_ngx_kept.size() == kNgxKept) g_ngx_kept.pop_front();
+    g_ngx_kept.push_back(std::move(m));
+}
+/// NGX's kept lines written to the log once, under why (a start that failed); after, none are kept
+void ngx_log_failed(const char* why) {
+    std::lock_guard lk(g_ngx_log_mu);
+    if (g_ngx_live) return;
+    if (!g_ngx_kept.empty()) logf("vk: NVIDIA DLSS: %s: NGX's last %zu lines:", why, g_ngx_kept.size());
+    for (const auto& m : g_ngx_kept) logf("ngx: %s", m.c_str());
+    g_ngx_kept.clear();
+}
+/// NGX started: the lines kept of its start dropped (later ones are kept as before, the last kNgxKept at most)
+void ngx_log_started() {
+    std::lock_guard lk(g_ngx_log_mu);
+    g_ngx_kept.clear();
+    g_ngx_kept.shrink_to_fit();
 }
 
 namespace fs = std::filesystem;
@@ -819,10 +846,15 @@ bool ngx_init_locked() {
     info.PathListInfo.Path = paths.data();
     info.PathListInfo.Length = (unsigned)paths.size();
     static const bool verbose = env_switch("RX_VK_DLSS_LOG") > 0;
-    info.LoggingInfo.LoggingCallback = verbose ? ngx_log : nullptr;
-    info.LoggingInfo.MinimumLoggingLevel = verbose ? NVSDK_NGX_LOGGING_LEVEL_ON : NVSDK_NGX_LOGGING_LEVEL_OFF;
-    // (NGX also writes its own log files into the data folder; with RX_VK_DLSS_LOG=1 its lines go to ours instead)
-    info.LoggingInfo.DisableOtherLoggingSinks = verbose;
+    {
+        std::lock_guard lk(g_ngx_log_mu);
+        g_ngx_live = verbose;
+    }
+    // (always NGX's lines to ngx_log: live with RX_VK_DLSS_LOG=1, else kept for a failed start. Never its own log files: the
+    // data folder is read only in the sandbox)
+    info.LoggingInfo.LoggingCallback = ngx_log;
+    info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
+    info.LoggingInfo.DisableOtherLoggingSinks = true;
     std::string where;
     for (const auto& d : dirs) where += (where.empty() ? "" : ", ") + shown(d);
     // (for the menu: the runtime is looked for when DLSS does not run. The GPU is the reason only where NGX says the system
@@ -839,6 +871,7 @@ bool ngx_init_locked() {
              g_why == DLSS_NEEDS_RTX ? "this GPU or its driver does not support it"
              : g_why == DLSS_NEEDS_DRIVER ? "it needs a newer driver" : "not said to be the GPU",
              runtime ? kRuntime : "no runtime", where.c_str());
+        ngx_log_failed("NGX did not start");
         return false;
     }
     r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&s.caps);
@@ -846,6 +879,7 @@ bool ngx_init_locked() {
         g_why = runtime_there(dirs, &loadable) ? DLSS_NOT_STARTED : DLSS_NO_RUNTIME;
         logf("vk: NVIDIA DLSS: NGX has no capabilities for this device (%#x; %s in %s)", (unsigned)r,
              g_why == DLSS_NO_RUNTIME ? "no runtime" : kRuntime, where.c_str());
+        ngx_log_failed("no capabilities");
         return false;
     }
     // (NGX's C functions, not NVSDK_NGX_Parameter's virtual ones: its object comes from NVIDIA's MSVC-built library, whose
@@ -884,9 +918,14 @@ bool ngx_init_locked() {
         g_why = needs_driver ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : !loadable ? DLSS_RUNTIME_NOT_ASCII
               : not_found ? DLSS_NO_RUNTIME
               : (unsigned)init == (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound ? DLSS_NOT_STARTED : DLSS_NEEDS_RTX;
+        ngx_log_failed("not available");
         return false;
     }
-    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&s.params)) || !s.params) return false;
+    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&s.params)) || !s.params) {
+        ngx_log_failed("NGX's parameters could not be made");
+        return false;
+    }
+    ngx_log_started();
     logf("vk: NVIDIA DLSS: NGX started (DLSS's runtime: the newest %s in %s)", kRuntime, where.c_str());
     s.ngx_ok = true;
     g_why = DLSS_OK;

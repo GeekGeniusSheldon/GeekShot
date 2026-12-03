@@ -35,6 +35,10 @@ static inline int sbxw_decide(int mode, int in_container, int prepare_only) {
 #define SBXW_PATH_MAX 1024
 /* ---- the confined game's environment, set by the builder ---- */
 #define SBXW_NUP_HANDLE_ENV "LONGSHOT_NUP_HANDLE"       /* (the .nup's handle the builder opened: sbxw_handle_parse) */
+/* (the ProgramData folder as Windows names it to the builder, a drive's whole path: the file layer's answer to
+   SHGetKnownFolderPath(FOLDERID_ProgramData) where Windows refuses it to the container, host/hos_file_windows.c;
+   build_core::sandbox_windows PROGRAM_DATA_ENV) */
+#define SBXW_PROGRAMDATA_ENV "LONGSHOT_SANDBOX_PROGRAMDATA"
 
 /* ---- what the confined side reads of the builder's note (its hello's "note": game_builder_said) ----
    Lines of the log, each "sandbox: ...", at most SBXW_NOTE_MAX bytes: only lines that start so are logged (the note is

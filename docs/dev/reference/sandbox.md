@@ -657,6 +657,17 @@ A pads or files connection that dropped is made again by the channel's `reconnec
 duplicated into the game, at most 64 a slot a run. Everything else the game asks (links, downloads, summaries, mods'
 network) is the builder's channel's.
 
+### ProgramData's path
+
+On some PCs Windows refuses the container `SHGetKnownFolderPath(FOLDERID_ProgramData)` (an RTX 3080's, #3085; why is
+not known). NVIDIA's NGX asks it before anything else, for its models folder, and gives up when refused
+(`NGXGetPath failed to obtain path to models`): no DLSS. The builder asks Windows for that folder outside the container and
+hands it to the game (`LONGSHOT_SANDBOX_PROGRAMDATA`, a drive's whole path); the file layer patches
+`SHGetKnownFolderPath` in every module's shell32 imports and, only where Windows refused ProgramData's path to the
+process's own user, answers with the builder's, said once in the log
+(`sandbox: Windows refused the container ProgramData's path ...`). Only the path is answered: what NGX then opens there
+is Windows' to allow, as on the PCs where the call succeeds. `tests/test_sandbox_program_data_wine.py`.
+
 ### What keeps an ACL
 
 Only what Windows or a driver opens itself as the container, never a folder of the player's: the program's own files

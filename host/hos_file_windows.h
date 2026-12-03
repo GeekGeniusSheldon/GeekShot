@@ -13,3 +13,7 @@ void *hos_file_open_via_builder(const char *path, unsigned long access, unsigned
 long hos_file_served(void);
 long hos_file_denied(void);
 void hos_file_test_force(int on);
+/* where the layer logs (host/sandbox_windows.c: hos_log; none in the tests) */
+void hos_file_set_log(void (*fn)(const char *fmt, ...));
+/* how many times SHGetKnownFolderPath(FOLDERID_ProgramData) was answered with the builder's folder, Windows having refused */
+long hos_file_program_data_answered(void);

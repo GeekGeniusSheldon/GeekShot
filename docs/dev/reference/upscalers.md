@@ -150,8 +150,10 @@ log says `INT8 Lite stands in`. `RX_VK_FSR4_STANDIN=0` leaves FSR 4 off there, a
 NGX starts on demand: when the menu asks whether DLSS can run (`dlss_probe`), at the first DLSS evaluation, or at
 DLSS frame generation's first set. A log from the title screen may have no NGX lines yet.
 
-`RX_VK_DLSS_LOG=1` sends NGX's own lines into `longshot_log.txt` as `ngx:` (instead of NGX's log files in the game
-folder's `ngx`). Two kinds look like errors and are not:
+NGX's own lines always come to the game, never to NGX's log files (the game folder's `ngx` is read only in the sandbox).
+Without a switch the last 64 are kept and written to `longshot_log.txt` only when NGX fails to start, under
+`vk: NVIDIA DLSS: <why>: NGX's last N lines:`, so a player's first log already says why. `RX_VK_DLSS_LOG=1` sends every
+line in as it comes, as `ngx:`. Two kinds look like errors and are not:
 
 - `failed to load NGXCore: 126`, twice: NGX looking for `_nvngx.dll` and `nvngx.dll` beside the game, which are not there
   on purpose, before it loads the driver's.
