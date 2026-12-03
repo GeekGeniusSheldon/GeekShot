@@ -27,10 +27,11 @@ them (build-core's [`report::console`](../build-core/src/report/console.rs)).
   carries, by build-driver's `sources` writer: the same files give the same bytes), `unpack` (a pack into a plain
   folder, checked), `attach` (the pack appended to a linked program and read back), `dry-run <program>` (a player's
   build's dry run, with and without AMD FSR 4, checked), `recomplauncher <full file>` (RecompLauncher's zip: the program
-  as `Longshot.exe`, made a windowed program, or `Longshot`, stored, the same files giving the same bytes);
+  as `Longshot.exe`, made a windowed program, or `Longshot`, stored, the same files giving the same bytes; the release workflow's publish job makes the same zip
+  with a script of its own);
 - [`src/release_objects.rs`](src/release_objects.rs): `last-objects`, the last signed release's third-party objects and
   pack;
-- [`src/release_deltas.rs`](src/release_deltas.rs): `fetch-bases` (the channel's last 5 releases' full files, from the
+- [`src/release_deltas.rs`](src/release_deltas.rs): `fetch-bases` (the channel's last 3 releases' full files, from the
   release API by curl, each checked against its manifest), `deltas` (`zstd --patch-from` from each, checked to give the
   full file back, and the manifest), `files` (a release's stamps, bases, deltas and manifest together);
 - [`src/compile.rs`](src/compile.rs): the two game-free compiles of `longshot-builder dev compile`, through

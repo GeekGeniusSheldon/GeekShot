@@ -7,6 +7,9 @@ no build id; and so when any of those paths has a space in it (a developer's che
 `C:\\Portable Programs\\...`), as cargo splits RUSTFLAGS at every space. The PC's own RUSTFLAGS and
 CARGO_ENCODED_RUSTFLAGS reach nothing.
 
+And strip_archive, what `game-rust --symbols` strips the game's Rust with: each object replaced, a short import left,
+the symbol table pointing at where the members are now.
+
     python -I -B tests/test_longshot_builder.py
 """
 import contextlib
@@ -121,6 +124,43 @@ class Build(unittest.TestCase):
         self.assertNotIn("pc", flags)
         self.assertNotIn("--cfg=pc", flags)
 
+
+
+def member(name, body):
+    header = b"%-16s%-12s%-6s%-6s%-8s%-10d`\n" % (name, b"0", b"0", b"0", b"644", len(body))
+    return header + body + b"\n" * (len(body) & 1)
+
+
+def library(bodies):
+    """A static library of bodies, its symbol table naming one symbol in each, and its long names"""
+    names = b"a_long_member_name.o/\n"
+    symbols = b"".join(b"s%d\0" % i for i in range(len(bodies)))
+    size = 4 + 4 * len(bodies) + len(symbols)
+    at = 8 + 60 + size + (size & 1) + len(member(b"//", names))
+    offsets = []
+    members = []
+    for i, body in enumerate(bodies):
+        offsets.append(at)
+        members.append(member(b"m%d/" % i, body))
+        at += len(members[-1])
+    table = len(bodies).to_bytes(4, "big") + b"".join(o.to_bytes(4, "big") for o in offsets) + symbols
+    return b"!<arch>\n" + member(b"/", table) + member(b"//", names) + b"".join(members)
+
+
+class StripArchive(unittest.TestCase):
+    ELF, COFF, IMPORT = b"\x7fELF", b"\x64\x86", b"\0\0\xff\xff"
+
+    def test_the_objects_are_replaced_and_the_symbol_table_follows(self):
+        bodies = [self.ELF + b"code" + b"debug" * 9, self.IMPORT + b"a.dll", self.COFF + b"cod" + b"debug" * 5]
+        got = lb.strip_archive(library(bodies), lambda body: body.replace(b"debug", b""))
+        # (as the library of the stripped objects would be written: the short import as it was)
+        self.assertEqual(got, library([self.ELF + b"code", bodies[1], self.COFF + b"cod"]))
+
+    def test_what_it_does_not_know_is_refused(self):
+        for bad in (b"not a library", library([b"BC\xc0\xde"]), library([self.ELF])[:100],
+                    b"!<arch>\n" + member(b"/", b"\0" * 4) + member(b"/", b"\0" * 4)):
+            with self.subTest(bad[:20]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                lb.strip_archive(bad, lambda body: body)
 
 
 class OfflineCargoHome(unittest.TestCase):

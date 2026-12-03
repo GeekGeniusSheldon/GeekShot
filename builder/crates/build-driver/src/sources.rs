@@ -47,10 +47,12 @@
 //!
 //! This file is the format's one writer ([`write`], [`tree_entries`], [`tool_entries`]) and its one reader ([`unpack`],
 //! [`unpack_into`]). The writer compresses each member with the zstd program at [`MEMBER_ZSTD`] (one thread, the
-//! frame's checksum), so the same files give the same bytes, and a release's members that did not change keep theirs.
+//! frame's checksum; the game's Rust's member also in blocks that start where its content says, [`RSYNCABLE_ZSTD`], so
+//! a delta resends less of it), so the same files give the same bytes, and a release's members that did not change keep
+//! theirs.
 //! A release's members are made several at once ([`write_with`], one zstd process each, put in the pack in their
 //! order), and each ends with its key, the SHA-256 of its raw bytes' and of what compressed them (the zstd program's
-//! version, [`MEMBER_ZSTD`]): a member of the last release's pack (its signature checked: `release last-objects`)
+//! version, the member's arguments, [`member_args`]): a member of the last release's pack (its signature checked: `release last-objects`)
 //! with this one's name and key, its frame decompressed to these raw bytes, is taken as it is, the bytes compressing
 //! them again would give, and the rest are compressed.
 
@@ -730,6 +732,20 @@ pub const LEFT_OUT: [&str; 8] = [
 ];
 /// The zstd program's arguments for a member: one thread and its checksum, so the same files give the same bytes.
 pub const MEMBER_ZSTD: [&str; 5] = ["-19", "-T1", "-q", "-c", "--check"];
+/// The member that holds the game's Rust: one large library that most releases change in places.
+pub const RSYNCABLE_MEMBER: &str = "tree/longshot-rs";
+/// What [`RSYNCABLE_MEMBER`] is compressed with besides [`MEMBER_ZSTD`]: the frame cut into blocks where the content
+/// says, not every so many bytes (`--rsyncable`; still one frame, which every reader takes), so a change leaves the
+/// compressed bytes of what is far from it as they were, and a delta between releases resends less of the member: for
+/// 0.4 to 0.7 MB more of it. `-B256KB` asks for the smallest blocks; zstd raises it to its own least (512 KB since
+/// 1.5, 1 MB before). It needs a zstd built with threads, as the distributions' are.
+pub const RSYNCABLE_ZSTD: [&str; 2] = ["--rsyncable", "-B256KB"];
+
+/// The zstd program's arguments for the member `name`.
+pub fn member_args(name: &str) -> Vec<&'static str> {
+    let extra: &[&str] = if name == RSYNCABLE_MEMBER { &RSYNCABLE_ZSTD } else { &[] };
+    MEMBER_ZSTD.iter().chain(extra).copied().collect()
+}
 
 /// A member's file: its bytes from a file or given.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -995,12 +1011,13 @@ pub fn pack_bytes(members: &[(String, Vec<u8>)]) -> Vec<u8> {
     head
 }
 
-/// `raw` as one zstd frame, by the zstd program at [`MEMBER_ZSTD`] (the same bytes each time: one thread).
-pub fn compress(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
+/// `raw`, the member `name`'s bytes, as one zstd frame by the zstd program at [`member_args`] (the same bytes each
+/// time: one thread).
+pub fn compress(name: &str, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     use std::process::Stdio;
     let mut child = build_core::child::spawn(
         build_core::child::command(crate::tools::pack::zstd()?)
-            .args(MEMBER_ZSTD)
+            .args(member_args(name))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
@@ -1022,8 +1039,9 @@ pub fn compress(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
 }
 
 /// `raw` as one zstd frame, quickly: the zstd program at `-3` when this PC has one, else ruzstd's fastest level (no
-/// program needed). A pack for this PC alone (`from-source`'s), never a release's: its bytes are not [`compress`]'s.
-pub fn compress_fast(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
+/// program needed). A pack for this PC alone (`from-source`'s), never a release's: its bytes are not [`compress`]'s,
+/// and every member is compressed the same way.
+pub fn compress_fast(_name: &str, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     use std::process::Stdio;
     let Ok(zstd) = crate::tools::pack::zstd() else {
         return Ok(ruzstd::encoding::compress_to_vec(raw, ruzstd::encoding::CompressionLevel::Fastest));
@@ -1050,9 +1068,9 @@ pub fn compress_fast(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// A member's compressor: its raw bytes to one zstd frame ([`compress`] for a release). Called from several threads at
-/// once, one member each.
-pub type Compressor<'a> = &'a (dyn Fn(&[u8]) -> std::result::Result<Vec<u8>, String> + Sync);
+/// A member's compressor: its name and raw bytes to one zstd frame ([`compress`] for a release). Called from several
+/// threads at once, one member each.
+pub type Compressor<'a> = &'a (dyn Fn(&str, &[u8]) -> std::result::Result<Vec<u8>, String> + Sync);
 
 /// The magic of the zstd skippable frame a release's member ends with (zstd's 0x184D2A50 to 0x184D2A5F: every zstd
 /// reader passes over one, and this format's reader never reads past a member's last file). Its 32 bytes are the
@@ -1061,8 +1079,8 @@ pub const KEY_FRAME_MAGIC: u32 = 0x184D_2A5E;
 /// That frame's length: its magic, its size (32, LE), the key.
 pub const KEY_FRAME_LEN: usize = 40;
 
-/// A member's reuse key: the SHA-256 of what compresses it (`settings`: the zstd program's version and [`MEMBER_ZSTD`],
-/// [`release_settings`]) and of its raw bytes' SHA-256. Two members with the same key are the same bytes compressed the
+/// A member's reuse key: the SHA-256 of what compresses it (`settings`: the zstd program's version and the member's
+/// arguments, [`member_settings`]) and of its raw bytes' SHA-256. Two members with the same key are the same bytes compressed the
 /// same way: the same frame.
 pub fn member_key(raw: &[u8], settings: &str) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -1093,7 +1111,12 @@ pub fn split_key(member: &[u8]) -> Option<(&[u8], [u8; 32])> {
     Some((&member[..at], tail[8..].try_into().ok()?))
 }
 
-/// What compresses a release's members, for [`member_key`]: the zstd program's version (its `-V`) and [`MEMBER_ZSTD`].
+/// What compresses the member `name`, for [`member_key`]: the compressor's `version` and [`member_args`].
+pub fn member_settings(version: &str, name: &str) -> String {
+    format!("{version}; {}", member_args(name).join(" "))
+}
+
+/// The zstd program's version (its `-V`), for [`Packing::settings`].
 pub fn release_settings() -> std::result::Result<String, String> {
     let out = build_core::child::command(crate::tools::pack::zstd()?)
         .arg("-V")
@@ -1103,14 +1126,15 @@ pub fn release_settings() -> std::result::Result<String, String> {
     if !out.status.success() || version.is_empty() {
         return Err("zstd -V said no version".into());
     }
-    Ok(format!("{version}; {}", MEMBER_ZSTD.join(" ")))
+    Ok(version)
 }
 
 /// How [`write_with`] makes the members.
 pub struct Packing<'a> {
     /// Each member's compressor.
     pub zstd: Compressor<'a>,
-    /// What `zstd` is ([`release_settings`] for [`compress`]): each member then ends with its key's frame
+    /// The version of what `zstd` is ([`release_settings`] for [`compress`]; each member's key adds its arguments,
+    /// [`member_settings`]): each member then ends with its key's frame
     /// ([`key_frame`]), and the member of `reuse` of the same name and key is taken instead of compressing it again.
     /// None: no key frames, nothing reused (a pack for this PC alone).
     pub settings: Option<String>,
@@ -1199,14 +1223,14 @@ pub fn write_with(
     let old: BTreeMap<&str, &[u8]> = p.reuse.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let make = |(name, entries): &(String, Vec<Entry>)| -> Made {
         let raw = member_bytes(entries)?;
-        let Some(settings) = &p.settings else {
-            return Ok(((p.zstd)(&raw)?, raw.len() as u64, false));
+        let Some(version) = &p.settings else {
+            return Ok(((p.zstd)(name, &raw)?, raw.len() as u64, false));
         };
-        let key = member_key(&raw, settings);
+        let key = member_key(&raw, &member_settings(version, name));
         if let Some(b) = old.get(name.as_str()).and_then(|o| reuse_of(o, &raw, &key)) {
             return Ok((b, raw.len() as u64, true));
         }
-        let mut b = (p.zstd)(&raw)?;
+        let mut b = (p.zstd)(name, &raw)?;
         b.extend(key_frame(&key));
         Ok((b, raw.len() as u64, false))
     };
@@ -1317,10 +1341,10 @@ mod tests {
             .iter()
             .map(|(p, mode, d)| Entry { path: p.to_string(), mode: *mode, body: Body::Bytes(d.to_vec()) })
             .collect();
-        fast_zstd(&member_bytes(&entries).unwrap()).unwrap()
+        fast_zstd("", &member_bytes(&entries).unwrap()).unwrap()
     }
 
-    fn fast_zstd(raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    fn fast_zstd(_name: &str, raw: &[u8]) -> std::result::Result<Vec<u8>, String> {
         Ok(ruzstd::encoding::compress_to_vec(raw, ruzstd::encoding::CompressionLevel::Fastest))
     }
 
@@ -1606,9 +1630,9 @@ mod tests {
     ) -> (Vec<u8>, Written, usize) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = AtomicUsize::new(0);
-        let zstd = |raw: &[u8]| {
+        let zstd = |name: &str, raw: &[u8]| {
             calls.fetch_add(1, Ordering::Relaxed);
-            fast_zstd(raw)
+            fast_zstd(name, raw)
         };
         let out = d.join("sources.pack");
         let p = Packing { zstd: &zstd, settings: Some(settings.into()), reuse, jobs };
@@ -1658,7 +1682,7 @@ mod tests {
         // (a member whose key frame names this one's raw bytes but whose frame is another's: refused)
         let mut lying = old.clone();
         let (frame, key) = split_key(&lying[1].1).unwrap();
-        let mut other = fast_zstd(&member_bytes(&entries(&[("gpu/vk/a.cpp", b"else")])).unwrap()).unwrap();
+        let mut other = fast_zstd("", &member_bytes(&entries(&[("gpu/vk/a.cpp", b"else")])).unwrap()).unwrap();
         assert_ne!(other, frame);
         other.extend(key_frame(&key));
         lying[1].1 = other;
@@ -1690,11 +1714,55 @@ mod tests {
             return;
         }
         let raw = member_bytes(&[Entry { path: "a".into(), mode: 0, body: Body::Bytes(vec![7; 100_000]) }]).unwrap();
-        let one = compress(&raw).unwrap();
-        assert_eq!(compress(&raw).unwrap(), one);
+        let one = compress("tree/x", &raw).unwrap();
+        assert_eq!(compress("tree/x", &raw).unwrap(), one);
         let mut back = Vec::new();
         ruzstd::decoding::StreamingDecoder::new(&one[..]).unwrap().read_to_end(&mut back).unwrap();
         assert_eq!(back, raw);
+    }
+
+    #[test]
+    fn the_game_rust_member_alone_is_rsyncable_and_its_key_says_so() {
+        assert_eq!(member_args("tree/host"), MEMBER_ZSTD, "no other member's bytes or key change");
+        assert_eq!(member_settings("zstd 1", "tools/llvm"), "zstd 1; -19 -T1 -q -c --check");
+        let own = member_settings("zstd 1", RSYNCABLE_MEMBER);
+        assert_eq!(own, "zstd 1; -19 -T1 -q -c --check --rsyncable -B256KB");
+        assert_ne!(member_key(b"raw", &own), member_key(b"raw", &member_settings("zstd 1", "tree/host")));
+    }
+
+    #[test]
+    fn an_rsyncable_member_is_the_same_each_time_and_the_reader_takes_it() {
+        if crate::tools::pack::zstd().is_err() {
+            eprintln!("no zstd program: skipped");
+            return;
+        }
+        let _one = serial();
+        let d = scratch("rsyncable");
+        // (several times zstd's least block: words of a small alphabet in a pseudo-random order, so it compresses and
+        // its content cuts it)
+        let mut x = 0x2545_F491u32;
+        let library: Vec<u8> = (0..6 << 20)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                b"abcdefghijklmnop"[(x >> 28) as usize]
+            })
+            .collect();
+        let tree = entries(&[("longshot-rs/prebuilt/linux-x64/liblongshot_rs.a", &library)]);
+        assert_eq!(group(&tree[0].path), RSYNCABLE_MEMBER);
+        let pack = |name: &str| {
+            let out = d.join(name);
+            let p = Packing { zstd: &compress, settings: Some(release_settings().unwrap()), reuse: &[], jobs: 1 };
+            write_with(&out, &tree, &[], &p).unwrap();
+            std::fs::read(&out).unwrap()
+        };
+        let first = pack("a.pack");
+        assert_eq!(pack("b.pack"), first);
+        // (the product's reader, ruzstd, key frame and all)
+        assert_eq!(unpack_into(&first, &d.join("out")).unwrap(), 1);
+        assert!(std::fs::read(d.join("out").join(&tree[0].path)).unwrap() == library, "the library's bytes");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]

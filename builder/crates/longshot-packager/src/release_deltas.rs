@@ -31,8 +31,9 @@ pub const NAME: &str = "longshot-builder-{v}-{p}";
 pub const DELTA: &str = "longshot-builder-{from}-to-{v}-{p}.zst-patch";
 /// The manifest's name: version, platform.
 pub const MANIFEST: &str = "longshot-builder-{v}-{p}.json";
-/// How many earlier releases of the channel a release has deltas from.
-pub const KEEP: usize = 5;
+/// How many earlier releases of the channel a release has deltas from: each is a builder compared and uploaded per
+/// platform; a launcher further behind applies a chain of them (the release crate's chain.rs) or takes the full file.
+pub const KEEP: usize = 3;
 /// The delta's window log: 1 GB, past any full file (LongshotLauncher's LongshotBuildRelease.DeltaWindowLog).
 pub const LONG: u32 = 30;
 /// The platforms and their full file's extension.

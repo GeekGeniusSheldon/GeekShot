@@ -1,7 +1,8 @@
 //! A chain of deltas, when no single delta of a release fits a file this PC keeps (the Longshot Launcher's
 //! Toolchains.ChainAsync and LongshotBuildRelease.LookBack, ported).
 //!
-//! Each release has deltas from its channel's last [`DELTAS_FROM`] releases (a nightly's from the latest stable too).
+//! Each release has deltas from its channel's last releases (3 of them, longshot-packager's `KEEP`; releases made
+//! before had [`DELTAS_FROM`]), and a nightly's one from the latest stable too.
 //! A chain walks back from the target's manifest a level of hops at a time, through the earlier releases its deltas
 //! were made from, each one's manifest read and checked through its own signed SHA256SUMS. A hop counts only when its
 //! delta is in its release's files and, for an intermediate release, was made from that release's full file. The
@@ -17,7 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The most deltas a chain applies: each hop downloads, patches and checks a builder-sized file, so a longer chain
 /// rarely beats the full file.
 pub const MAX_HOPS: usize = 5;
-/// How many of its channel's last releases a release has deltas from (longshot-packager's release_deltas.rs's `KEEP`).
+/// The most of its channel's last releases a published release has deltas from: 5 until longshot-packager's `KEEP`
+/// became 3. The look-back stays by this, so a chain still passes through the releases made with 5.
 pub const DELTAS_FROM: usize = 5;
 /// How many of the channel's releases before the target a chain may pass through: a chain passes through
 /// `MAX_HOPS - 1` releases, each at most `DELTAS_FROM` before the one after it.

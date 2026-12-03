@@ -261,8 +261,9 @@ inherits = "release"
 lto = "thin"
 codegen-units = 16
 # (no debug info generated: the line tables were most of the program's size, and making them most of its compile, which
-# strip = "debuginfo" then threw away. The symbols stay, so a panic's backtrace names its functions (no files or lines);
-# strip = "debuginfo" still takes out what the standard library comes with)
+# strip = "debuginfo" then threw away. strip = "debuginfo" still takes out what the standard library comes with. The
+# symbols stay here; a release's program is stripped of them after the build, and they are published beside it:
+# scripts/longshot_builder.py build --symbols, docs/dev/reference/releases.md, Symbols)
 debug = false
 strip = "debuginfo"
 

@@ -460,14 +460,15 @@ pack at the end of its file (`builder/crates/build-driver/src/sources.rs`, the p
 
 In the pack's tree is **the game's Rust**, `liblongshot_rs.a` built from that tree for the program's platform, at
 `longshot-rs/prebuilt/<platform>/` (the release builds it, `scripts/longshot_builder.py game-rust`, and adds it,
-`release sources --add`; `from-source` does the same for the builder it makes): a build of the tree the program carries
+`release sources --add`; `from-source` does the same for the builder it makes; a release's has no debug info, [symbols](releases.md#symbols)): a build of the tree the program carries
 links it, and compiles no Rust; a build of any other tree, a checkout's, takes the tree's own from the object store by
 its inputs' key, or compiles it there once with cargo ([the game's Rust in the
 store](build.md#the-games-rust-in-the-store)), on a thread of its own beside the C's compile, the links waiting for it. `longshot-builder dev sources` says whether the program carries it (`the game's Rust: carried for <platform>`).
 
 The pack is made of members, each a zstd frame of its own (`tree/<part>`, `tools/<name>`), so that a release whose tools
 or most of whose sources did not change has the same bytes there, and a delta from the last release is small (about
-760 KB for a one-file change). At the first use the tree is unpacked into `<cache>/sources/<the members' hash>/`, each
+760 KB for a one-file change). The game's Rust is one library in a member of its own, `tree/longshot-rs`, which most
+changes rewrite in places: it alone is compressed with `zstd --rsyncable`, so a delta resends part of it, not all. At the first use the tree is unpacked into `<cache>/sources/<the members' hash>/`, each
 file checked against its SHA-256 and the folder renamed into place once whole; each tool once into
 `<cache>/tools/<name>-<hash>/`, linked from there, so a release with the same tool unpacks nothing of it. That takes
 about 2 s. `longshot-builder dev sources` unpacks it now and prints the folders (a launcher can do it ahead of the first
