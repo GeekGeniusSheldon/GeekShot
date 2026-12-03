@@ -4,17 +4,13 @@ went back instead of opening the debug tools, Motion or Controls.
 
 The mapping is compiled and run for each layout preset's A and B (host/nn_hid.c's defaults: Nintendo, Xbox / PC, Swap Face)
 and for bindings the menu cannot use. Then gpu/vk/vk_menu.cpp is checked for how menu_tick uses it: the pad's confirm and back
-are those positions (press[7], press[5]), RX_VK_MENU_SCRIPT's PADS/PADE/PADW/PADN go through the same mapping, and every page
-link answers to confirm (Enter, A, a click) and back (Esc, B): Motion, Controls, and the debug tools' rows on the Debug tab,
-whose Teleport and Inventory open the map list and the inventory, which go back to the tab. The prompts light the same buttons.
-The real keyboard polling block is also compiled to exercise both shortcut keys with queued presses and with polling.
-The Controls confirmation block and its rebind helper run against test bindings and the real toggle and save helpers.
-With it, menu_tick's Esc block, gpu/vk/vk_menu.h's real Options and the Menu shortcut row's names: out of the box (no
-options file, or one without menu_shortcut=) the shortcut is "Insert, F1 or Esc", and Esc opens a closed menu, as a PC
-game's pause menu, without that press also going back a page; open, the press is left to go back or close it. And
-menu_init's reading of longshot_options.ini: a file from before options_version 5 wrote Insert or F1, the default then,
-whether chosen or not, and loads as Insert, F1 or Esc; F1 only stays, and a file from version 5 on, up to the version
-save() writes now, keeps each choice.
+are those positions (press[7], press[5]), and RX_VK_MENU_SCRIPT's PADS/PADE/PADW/PADN go through the same mapping (the
+pages and their links are the menu system mod's now, game/mods/menu, whose tests check them).
+The Menu shortcut row is system/interface's declaration (#2434 f): Insert or F1, F1 only, Insert, F1 or Esc, the last
+by default, so Esc opens a closed menu as a PC game's pause menu, without that press also going back a page (menu_tick's
+Esc block, read from the source); an options file from before options_version 5 wrote Insert or F1, the default then,
+and loads as Insert, F1 or Esc (longshot-game options_store.rs migrate, whose test
+an_older_files_values_move_as_the_renderer_moved_them runs it).
 
     python -I -B tests/test_menu_keys.py [--cxx g++]
 """
@@ -26,8 +22,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import menu_model_prelude, menu_model_member  , menu_text# noqa: E402
-from srccut import block  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
+from area_settings import setting  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -45,6 +41,7 @@ FIXTURE = r'''#include "gpu/vk/vk_menu_keys.h"
 #include <cctype>
 #include <initializer_list>
 #include <mutex>
+#include <cstdarg>
 #include <string>
 #include <vector>
 #include <cerrno>
@@ -64,119 +61,8 @@ static void expect(int a, int b, int confirm, int back, int line) {
         std::exit(1);
     }
 }
-// KEYBOARD_FIXTURE
-using enum mkwvk::menu_hit::CtlColumn;
-namespace menu_hit = mkwvk::menu_hit;
-constexpr int kControls = 6;
-static int top_rows() { return 2; }
-static unsigned reset_rows = 0b100001;
-static bool control_column_enabled(int row, int col) {
-    if (col == kCtlReset) return (reset_rows >> row) & 1;
-    if (col == kCtlToggle) return row != 2 && row != 3;
-    return true;
-}
-// CONTROL_NAVIGATION
-// CONFIRMATION_STATE
-static struct { int button; } controls[kControls] = {{HOS_SW_A}, {HOS_SW_B}};
-static bool keys_only(int) { return false; }
-// REAL_CONTROL_COLUMN_ENABLED
-static int blocked_reset_row = -1;
-// REBIND_CONTROL
-
-static bool answer_controls(bool back = false, bool confirm = false, bool select = false, int click = -1) {
-    [[maybe_unused]] bool press[18] = {};
-    press[5] = back;
-    press[7] = confirm;
-    press[4] = select;
-    bool changed = false;
-    const bool mouse = click >= 0, moved = false;
-    const float mx = click == 1 ? 30 : 10, my = 10;
-    MkwVkPointer ptr{};
-    menu_hit::Map hits;
-    if (mouse) {
-        hits.clear(0, 0, 40, 20);
-        hits.add(0, 0, 20, 20, menu_hit::kButton, 0);
-        hits.add(20, 0, 40, 20, menu_hit::kButton, 1);
-        ptr.pressed = HOS_MOUSE_LEFT;
-    }
-    // CONFIRMATION_BRANCH
-    return changed;
-}
-
-static void test_confirmations() {
-    host = &queue_host;
-    host->version = 44;
-    opts = Options{};
-    controls[2].button = HOS_KEY_SPRINT;
-    CHECK(!real_control_column_enabled(2, kCtlReset));
-    toggle_set(HOS_KEY_SPRINT, false);
-    CHECK(real_control_column_enabled(2, kCtlReset));
-    toggle_set(HOS_KEY_SPRINT, true);
-    CHECK(!real_control_column_enabled(2, kCtlReset));
-    CHECK(!real_control_column_enabled(0, kCtlReset));
-    toggle_set(HOS_SW_A, true);
-    CHECK(real_control_column_enabled(0, kCtlReset));
-    toggle_set(HOS_SW_A, false);
-    reset_rows = 0b11;
-    binding_a = 'T';
-    binding_b = 'X';
-    toggle_set(HOS_SW_A, true);
-    toggle_set(HOS_SW_B, true);
-    control_confirmation = {ControlAction::ResetRow, 0};
-    CHECK(!answer_controls());
-    CHECK(control_confirmation.action == ControlAction::ResetRow);
-    CHECK(answer_controls(false, true));   // Enter on the default Cancel.
-    CHECK(control_confirmation.action == ControlAction::None && binding_a == 'T' && toggle_on(HOS_SW_A));
-    control_confirmation = {ControlAction::ResetRow, 0};
-    CHECK(answer_controls(false, false, true));
-    CHECK(control_confirmation.choice == 1 && binding_a == 'T');
-    CHECK(answer_controls(false, true));
-    CHECK(binding_a == 'E' && !toggle_on(HOS_SW_A) && binding_b == 'X' && toggle_on(HOS_SW_B));
-
-    binding_a = 'T';
-    binding_b = 'E';
-    toggle_set(HOS_SW_A, true);
-    control_confirmation = {ControlAction::ResetRow, 0};
-    CHECK(answer_controls(false, false, false, 1));
-    CHECK(blocked_reset_row == 0 && binding_a == 'T' && binding_b == 'E' && toggle_on(HOS_SW_A));
-
-    toggle_set(HOS_KEY_SPRINT, true);
-    control_confirmation = {ControlAction::ResetAll};
-    CHECK(answer_controls(false, false, false, 0));   // Click Cancel.
-    CHECK(binding_a == 'T' && binding_b == 'E' && toggle_on(HOS_SW_A) && toggle_on(HOS_KEY_SPRINT));
-    control_confirmation = {ControlAction::ResetAll};
-    CHECK(answer_controls(false, false, false, 1));
-    // (Sprint's Toggle back on, its default; the buttons' off)
-    CHECK(binding_a == 'E' && binding_b == 'V' && !opts.hold_toggle && host_sprint_toggle == 1 && opts.sprint_toggle == 1);
-
-    rebind_control(0, HOS_BIND_KEY, 0, 'V');
-    CHECK(control_confirmation.action == ControlAction::Rebind);
-    CHECK(control_confirmation.conflicts == (UINT64_C(1) << HOS_SW_B) && binding_a == 'E' && binding_b == 'V');
-    CHECK(answer_controls(false, false, true));   // Esc cancels even with Rebind selected.
-    CHECK(answer_controls(true));
-    CHECK(control_confirmation.action == ControlAction::None && binding_a == 'E' && binding_b == 'V');
-    rebind_control(0, HOS_BIND_KEY, 0, 'V');
-    CHECK(answer_controls(false, false, false, 1));
-    CHECK(control_confirmation.action == ControlAction::None && binding_a == 'V' && binding_b == 0);
-    std::puts("PASS: row reset, Reset All and conflict rebind obey the dialog's answer");
-}
-
 int main(int argc, char** argv) {
-    CHECK(argc == 2);   // (the options file to write: in the test's own folder)
-    ini_file = argv[1];
-    test_keyboard();
-    test_esc();
-    test_saved();
-    CHECK(next_control_selection(3, kCtlToggle, 1) == 6);   // two disabled Toggle cells
-    CHECK(next_control_selection(6, kCtlToggle, -1) == 3);
-    CHECK(next_control_selection(2, kCtlReset, 1) == 7);    // four disabled Reset cells
-    CHECK(next_control_selection(7, kCtlReset, -1) == 2);
-    CHECK(next_control_selection(7, kCtlReset, 1) == 2);    // wrap in the same column
-    reset_rows = 1;
-    CHECK(next_control_selection(2, kCtlReset, 1) == 2);    // no other enabled cell
-    CHECK(next_control_selection(7, kCtlKeyboard, 1) == 8); // Reset to defaults still reachable
-    CHECK(next_control_selection(8, kCtlKeyboard, 1) == 0); // Layout preset still reachable
-    test_confirmations();
+    (void)argc, (void)argv;
     expect(kEast, kSouth, kEast, kSouth, __LINE__);    // (Nintendo, the default: A right, B bottom)
     expect(kSouth, kEast, kSouth, kEast, __LINE__);    // (Xbox / PC)
     expect(kWest, kNorth, kWest, kNorth, __LINE__);    // (bound by hand elsewhere on the face)
@@ -196,362 +82,50 @@ int main(int argc, char** argv) {
     CHECK(paste(kEast, kSouth) == kNorth);
     CHECK(paste(kNorth, kEast) == kWest);
     CHECK(paste(kNorth, kWest) == kEast);
+    CHECK(compact(false, kEast, kSouth) == kNorth && compact(false, kSouth, kEast) == kNorth);   // (Y, a triangle: the top)
+    {   // (the compact key: on its release, alone)
+        HeldAlone k;
+        CHECK(!k.tick(true, true, false) && !k.tick(true, true, false) && k.tick(false, true, false) && !k.tick(false, true, false));
+        CHECK(!k.tick(true, true, false) && !k.tick(true, true, true) && !k.tick(false, true, false));   // (Right Shift+Tab)
+        CHECK(!k.tick(true, true, true) && !k.tick(false, true, false));    // (with another in the same present)
+        CHECK(!k.tick(true, true, false) && !k.tick(false, true, true));    // (as it is let go)
+        CHECK(!k.tick(true, false, false) && !k.tick(true, true, false) && !k.tick(false, true, false));   // (down before the menu opened)
+        CHECK(!k.tick(true, true, false) && !k.tick(false, false, false));  // (the menu closed, or the window left, meanwhile)
+        CHECK(!k.tick(true, true, false) && k.tick(false, true, false));    // (and again alone)
+    }
+    // (the Compact menu key bound to a key the menu uses keeps the menu's job; any other makes it compact)
+    for (const int vk : {0x0D, 0x1B, 0x25, 0x28, 0x09, 0x20, int('Q'), int('E'), int('W'), int('A'), int('S'), int('D'), 0x2E, 0x70, 0x2D, 0x01})
+        CHECK(menu_uses(vk));
+    for (const int vk : {0xA1, 0xA3, 0x10, 0x72, int('F'), int('R'), 0x02, 0xC0})
+        CHECK(!menu_uses(vk));
+    CHECK(same_key(0xA1, 0x10) && same_key(0xA0, 0x10) && same_key(0xA1, 0xA1) && !same_key(0xA0, 0xA1) && !same_key(0xA3, 0x10));
+    CHECK(compact(true, kEast, kSouth) == kWest);      // (a Nintendo pad's Y: its left button)
+    CHECK(compact(false, kNorth, kEast) == kWest && compact(true, kWest, kEast) == kNorth);   // (A or B there: a spare one)
     CHECK(dot(kSouth) == 3 && dot(kEast) == 1 && dot(kWest) == 2 && dot(kNorth) == 0);
+    {   // (a mod's permission prompt opens the menu once; the player's close while it waits stands)
+        PromptOpens p;
+        bool open = false;
+        auto step = [&](uint32_t serial) { const int r = p.tick(serial, open); if (r) open = r > 0; return r; };
+        CHECK(step(0) == 0 && !open);
+        CHECK(step(7) == 1 && open);                           // (it comes: the menu opens for it)
+        CHECK(step(7) == 0 && open);
+        open = false;                                          // (the player closes the menu, the prompt not answered)
+        for (int i = 0; i < 100; i++) CHECK(step(7) == 0 && !open);   // (it stays closed: before, it opened at once)
+        open = true;                                           // (opened again by the player, answered)
+        CHECK(step(0) == 0 && open);                           // (the player's own open: the answer leaves it open)
+        open = false;
+        CHECK(step(8) == 1 && open && step(0) == -1 && !open); // (another, answered: closed as it opened for it)
+        CHECK(step(9) == 1 && step(10) == 0 && open && step(0) == -1 && !open);   // (one after another: closed after the last)
+        open = true;
+        CHECK(step(11) == 0 && open && step(0) == 0 && open);   // (already open by the player: neither opened nor closed)
+        open = false;
+        CHECK(step(12) == 1 && open);
+        open = false;
+        CHECK(step(12) == 0 && !open);
+        open = true;                                           // (closed over it, then opened by the player: not closed for it)
+        CHECK(step(0) == 0 && open);
+    }
     std::printf("PASS: confirm and back follow A and B\n");
-}
-'''
-
-
-KEYBOARD = r'''
-enum {
-    VK_INSERT = 0x2d, VK_UP = 0x26, VK_DOWN = 0x28, VK_LEFT = 0x25, VK_RIGHT = 0x27,
-    VK_ESCAPE = 0x1b, VK_F1 = 0x70, VK_RETURN = 0x0d, VK_DELETE = 0x2e, VK_BACK = 8,
-    VK_TAB = 9, VK_PRIOR = 0x21, VK_NEXT = 0x22, VK_HOME = 0x24, VK_END = 0x23, VK_F10 = 0x79
-};
-using HWND = int;
-using DWORD = unsigned;
-#ifdef _WIN32
-static constexpr DWORD INVALID_FILE_ATTRIBUTES = ~0u, FILE_ATTRIBUTE_READONLY = 1, FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
-static constexpr DWORD MOVEFILE_REPLACE_EXISTING = 1;
-static DWORD GetFileAttributesA(const char*) { return INVALID_FILE_ATTRIBUTES; }
-static DWORD GetLastError() { return 0; }
-static bool MoveFileExA(const char* from, const char* to, DWORD) { std::remove(to); return std::rename(from, to) == 0; }
-#endif
-static int down_key, queued_key;
-static bool focused, pad_last;
-// The key-poll extraction contains its lifetime guard. Full mic state is checked in test_microphone_test_gain.py.
-static int mic_lifetime_calls;
-static bool mic_lifetime_focus;
-static void mic_test_tick(bool has_focus) { mic_lifetime_calls++; mic_lifetime_focus = has_focus; }
-// OPTIONS
-static Options opts;
-static HWND GetForegroundWindow() { return 1; }
-static DWORD GetCurrentProcessId() { return 1; }
-static void GetWindowThreadProcessId(HWND, DWORD* pid) { *pid = focused ? 1 : 2; }
-static int GetAsyncKeyState(int key) { return key == down_key ? 0x8000 : 0; }
-static bool take_key_press(int key) {
-    if (key != queued_key) return false;
-    queued_key = 0;
-    return true;
-}
-static int host_sprint_toggle;
-static int binding_a = 'E', binding_b = 'V';
-static void bind_test(int set, int button, int, int value) {
-    if (set == HOS_BIND_SPRINT_TOGGLE) host_sprint_toggle = value;
-    if (set == HOS_BIND_PAD && button == -1) binding_a = 'E', binding_b = 'V';
-}
-static int binding_test(int set, int button, int slot) {
-    if (set == HOS_BIND_SPRINT_TOGGLE) return host_sprint_toggle;
-    if (set == HOS_BIND_KEY && slot == 0) return button == HOS_SW_A ? binding_a : button == HOS_SW_B ? binding_b : 0;
-    return -1;
-}
-static int reset_binding_test(int button) {
-    CHECK(button == HOS_SW_A);
-    if (binding_b == 'E') return 0;
-    binding_a = 'E';
-    return 1;
-}
-static int binding_is_default_test(int button) {
-    return button == HOS_SW_A ? binding_a == 'E' : button == HOS_SW_B ? binding_b == 'V' : 1;
-}
-static int rebind_test(int set, int button, int slot, int code, uint64_t approved, uint64_t* conflicts) {
-    CHECK(set == HOS_BIND_KEY && button == HOS_SW_A && slot == 0 && code == 'V');
-    const uint64_t owner = UINT64_C(1) << HOS_SW_B;
-    if (binding_b == code && approved != owner) { *conflicts = owner; return 0; }
-    binding_a = code;
-    binding_b = 0;
-    return 1;
-}
-static struct {
-    int version;
-    void (*bind)(int, int, int, int);
-    bool (*take_key_press)(int);
-    float (*aspect_ratio)();
-    int64_t (*now_ns)();
-    void (*audio_output_select)(const char*);
-    void (*monitor_select)(const char*);
-    int (*binding)(int, int, int);
-    int (*reset_binding)(int);
-    int (*rebind_control)(int, int, int, int, uint64_t, uint64_t*);
-    int (*binding_is_default)(int);
-    int (*keyboard_counts)(int);   /* (null here: the menu poll's guard covers it; tests/test_keyboard_menu_option.py runs the policy itself) */
-} queue_host{40, bind_test, take_key_press, nullptr, nullptr, nullptr, nullptr, binding_test,
-             reset_binding_test, rebind_test, binding_is_default_test, nullptr}, *host;
-
-static bool keyboard_toggle(int mode, int key, bool queued, bool has_focus = true) {
-    opts.menu_shortcut = mode;
-    focused = has_focus;
-    pad_last = true;
-    host = queued ? &queue_host : nullptr;
-    down_key = queued ? 0 : key;
-    queued_key = queued ? key : 0;
-    // KEY_POLL
-    CHECK(!queued_key);   // Disabled keys still have to be consumed from the host queue.
-    const bool toggle = press[0] || press[6];
-    CHECK(pad_last != toggle);
-    return toggle;
-}
-
-static void test_keyboard() {
-    for (bool queued : {false, true}) {
-        for (int mode = 0; mode <= 2; mode++) {   // (2: Insert, F1 or Esc)
-            CHECK(!keyboard_toggle(mode, 0, queued));
-            CHECK(keyboard_toggle(mode, VK_INSERT, queued) == (mode != 1));
-            CHECK(!keyboard_toggle(mode, VK_INSERT, queued, false));
-            CHECK(keyboard_toggle(mode, VK_F1, queued));   // (F1 always opens the menu)
-            CHECK(!keyboard_toggle(mode, VK_F1, queued, false));
-        }
-    }
-    CHECK(!keyboard_toggle(1, VK_INSERT, false));
-    CHECK(!keyboard_toggle(0, VK_INSERT, false));   // A held key still needs a new press after re-enabling it.
-    CHECK(!keyboard_toggle(0, 0, false));
-    CHECK(keyboard_toggle(0, VK_INSERT, false));
-    const int before = mic_lifetime_calls;
-    CHECK(!keyboard_toggle(0, 0, false, false));
-    CHECK(mic_lifetime_calls == before + 1 && !mic_lifetime_focus);
-    std::puts("PASS: menu shortcuts respect the saved mode, focus and key edges");
-}
-
-// (menu_tick's Esc block, after the keys are read: what it reaches, stubbed)
-static std::atomic<bool> open_now;
-static int page, ask_sel, listening;
-static bool quick_debug, debug_warning, editing, tab_left, tab_right;
-namespace reshade_menu { static bool comparing() { return false; } }
-static constexpr int TAB_DEBUG = 1;
-static int cur_tab, tab_selected[2];
-[[maybe_unused]] static int warp_warning_action;
-static bool changed, tune_mode;   // (tune_mode: the compact bar, open; it opens when its key is held as the menu opens)
-static bool compact_key_held;     // (menu_tick's tune_down: Right Shift, or Right Ctrl, held)
-static std::mutex options_save_mu;
-struct { unsigned w; } output_preview_target{};
-int output_preview_countdown;
-void answer_native_preview(bool) { CHECK(false); }   // This fixture opens and closes the normal menu.
-static bool restart_ask() { return false; }
-static int detect_pad_layout() { return 0; }
-static void dlss_probe() {}
-static void dlss_fg_probe() {}
-static void fsr4_probe() {}
-static void xess_probe() {}
-static void refresh_mics() {}
-static void refresh_outputs() {}   // Playback discovery is covered by test_audio_output_devices.py.
-static void refresh_monitors() {}  // Monitor discovery is covered by test_fullscreen_monitor_menu.py.
-static bool can_outputs() { return false; }
-static bool can_monitors() { return false; }
-static void refresh_nfc() {}
-// TX_MENU_SHORTCUT
-
-// One tick with key pressed (0: none) and the options o, the menu open before it or not: whether it is open after. *back:
-// the Esc press left for menu_tick's pages below (back a page, or close the menu)
-static bool tick_key(const Options& o, int key, bool queued, bool open_before, bool* back) {
-    opts = o;
-    focused = true;
-    host = queued ? &queue_host : nullptr;
-    down_key = queued ? 0 : key;
-    queued_key = queued ? key : 0;
-    // KEY_POLL
-    open_now = open_before;
-    page = 0, listening = 0, changed = false, tune_mode = false;
-    const bool tune_down = compact_key_held;
-    MkwVkPointer ptr{};
-    auto later = [] {};
-    // ESC_BLOCK
-    CHECK(changed == (open_now.load() != open_before) && page == 0 && listening == 0);
-    // (a menu Esc opens is the full menu, or the compact bar with its key held, as with Insert and F1)
-    CHECK(tune_mode == (open_now.load() && !open_before && compact_key_held));
-    (void)ask_sel;
-    (void)tab_left;
-    (void)cur_tab;
-    *back = press[5];
-    return open_now.load();
-}
-// Esc pressed and let go
-static bool esc(const Options& o, bool queued, bool open_before, bool* back) {
-    const bool open = tick_key(o, VK_ESCAPE, queued, open_before, back);
-    bool none = true;
-    CHECK(tick_key(o, 0, queued, open, &none) == open && !none);
-    return open;
-}
-
-static void test_esc() {
-    const Options fresh{};   // (no options file, or none of its lines menu_shortcut=: the struct's defaults, menu_init)
-    CHECK(!std::strcmp(tx_menu_shortcut(fresh.menu_shortcut), "Insert, F1 or Esc"));
-    for (bool queued : {false, true}) {
-        bool back = false;
-        CHECK(esc(fresh, queued, false, &back) && !back);   // (Esc opens a closed menu; that press does not go back too)
-        CHECK(esc(fresh, queued, true, &back) && back);     // (open: the press goes back a page or closes it, further down)
-        for (int mode = 0; mode <= 2; mode++) {   // (each choice as loaded: Esc opens the menu with 2 alone)
-            Options saved = fresh;
-            saved.menu_shortcut = mode;
-            CHECK(esc(saved, queued, false, &back) == (mode == 2) && back == (mode != 2));
-            CHECK(esc(saved, queued, true, &back) && back);
-        }
-        compact_key_held = true;   // (the compact menu key held: Esc opens the compact bar, tick_key checks tune_mode)
-        CHECK(esc(fresh, queued, false, &back) && !back);
-        compact_key_held = false;
-    }
-    std::puts("PASS: out of the box, Esc opens the closed menu (Insert, F1 or Esc); Insert or F1 and F1 only leave it closed");
-}
-
-// (menu_init's reading of longshot_options.ini, stubbed around: the Menu shortcut row as the only row)
-static std::string ini_file;
-static std::string ini_path() { return ini_file; }
-static int parse_output(const char*) { return 0; }
-static std::string mic_want;
-[[maybe_unused]] static std::string gpu_saved_card;   // (menu_init reads gpu_device_id=: gpu_choice.h)
-static std::string output_want, output_saved_name;
-static int monitor_pick;
-static std::string monitor_want, monitor_saved_name;
-static std::string output_id_key(const char* text) { return text; }
-static std::string output_name_key(const char* text) { return text; }
-// (menu/dlss5.cpp: the DLSS 5 Custom set's options line as the module gives it to save(), and as menu_init hands it back)
-static std::string dlss5_line, dlss5_read;
-static int dlss5_reads;
-static std::string dlss5_custom_text() { return dlss5_line; }
-static void dlss5_custom_read(const char* text) { dlss5_read = text, dlss5_reads++; }
-[[maybe_unused]] static uint64_t auto_for = 0, auto_tuned = 0;   // (the Quality preset Auto (this PC)'s fingerprints, which save() writes)
-static struct { int steps = 0; bool went_down = false; } auto_tuning;   // (and its tuning's steps)
-static std::string mic_key(const char* name) { return name; }
-static void mic_tell_host() {}
-static int rumble_step(int v) { return v; }
-struct Row { int tab; const char* name; int* value; int lo, hi; // MODEL_MEMBER
-};
-// INI_KEY
-// BIND_NAMES
-// TOGGLE_HELPERS
-static Row rows[] = {{0, "Menu shortcut", &opts.menu_shortcut, 0, 2}};
-struct Out { unsigned w, h; };
-static int output_pick;
-static int saved_value(int* v) { return *v; }
-static int custom_index() { return 1; }
-static bool env_holds(const int*) { return false; }
-static Out player_custom_output{};
-static Out output_at(int) { return {1280, 800}; }
-static int aspect_started, ultrawide_read;
-static bool aspect_follows_host(int) { return true; }
-namespace gpu_choice { struct Card {}; static std::string card_id(const std::vector<Card>&, int) { return {}; } }
-static std::vector<gpu_choice::Card> gpu_device_cards;
-static bool gpu_card_missing;
-static bool can_bind() { return host && host->binding; }
-static void logf(const char*, ...) {}
-static void apply_sprint_layout(bool) {}
-// SAVE
-static void reset_controls() {
-    // RESET_CONTROLS
-}
-
-// The Menu shortcut after menu_init reads a file with menu_shortcut=<shortcut> and options_version=<version> (-1: no line)
-static int reload() {
-    opts = Options{};
-    mic_want.clear();
-    bool has_options = false;
-    [[maybe_unused]] bool has_memory_budget = false;
-    [[maybe_unused]] bool has_output = false;   // (menu_init's: an output_res= line read)
-    // LOAD_OPTIONS
-    CHECK(has_options);
-    return opts.menu_shortcut;
-}
-static int loaded_as(int shortcut, int version, const char* toggles = "") {
-    if (FILE* w = fopen(ini_file.c_str(), "w")) {
-        fputs("output_res=2560x1440\n", w);
-        fputs(toggles, w);
-        if (shortcut >= 0) fprintf(w, "menu_shortcut=%d\n", shortcut);
-        if (version >= 0) fprintf(w, "options_version=%d\n", version);
-        fclose(w);
-    }
-    return reload();
-}
-
-static int input_option(int id) {
-    // TOGGLE_OPTION
-    return 0;
-}
-
-static void test_saved() {
-    CHECK(Options{}.hold_toggle == 0);
-    CHECK(!has_toggle(HOS_SW_PLUS) && !has_toggle(HOS_SW_MINUS));
-    loaded_as(2, SAVED_VERSION, "toggle_r=1\ntoggle_zl=0\ntoggle_a=9\ntoggle_move_up=1\ntoggle_plus=1\ntoggle_minus=1\ntoggle_walk=1\n");
-    CHECK(opts.hold_toggle == (1 << HOS_SW_R));
-    CHECK(input_option(HOS_OPT_HOLD_TOGGLE) == opts.hold_toggle);
-    CHECK(Options{}.walk_mode == 0 && Options{}.walk_speed == 45);
-    CHECK(opts.walk_mode == 0 && opts.walk_speed == 45);   // toggle_walk is not a Walk mode setting
-    loaded_as(2, SAVED_VERSION, "toggle_r=1\ntoggle_r=0\n");
-    CHECK(opts.hold_toggle == 0);
-    loaded_as(2, SAVED_VERSION, "toggle_sprint=4294967297\n");
-    CHECK(opts.sprint_toggle == 0);
-    loaded_as(2, SAVED_VERSION, "toggle_sprint=1\n");
-    CHECK(opts.sprint_toggle == 1);
-    loaded_as(2, SAVED_VERSION, "toggle_sprint=1junk\n");
-    CHECK(opts.sprint_toggle == 0);
-    host = &queue_host;
-    toggle_set(HOS_KEY_SPRINT, true);
-    save();
-    opts = Options{}; host_sprint_toggle = -1;
-    reload();
-    CHECK(opts.sprint_toggle == 1 && host_sprint_toggle == 1 && input_option(HOS_OPT_SPRINT_TOGGLE) == 1);
-    toggle_set(HOS_KEY_SPRINT, false);
-    reset_controls();
-    CHECK(opts.sprint_toggle == 1 && host_sprint_toggle == 1 && input_option(HOS_OPT_SPRINT_TOGGLE) == 1);
-    opts.sprint_toggle = 0; host_sprint_toggle = -1;
-    reload();
-    CHECK(opts.sprint_toggle == 1 && host_sprint_toggle == 1 && input_option(HOS_OPT_SPRINT_TOGGLE) == 1);
-    // (Sprint's Toggle is on by default: no line, on, and the host told so; Hold chosen in a file saved now, kept; a
-    // file from before options_version 7 wrote toggle_sprint=0, the held default then, whether chosen or not: on)
-    CHECK(Options{}.sprint_toggle == 1);
-    host_sprint_toggle = -1;
-    loaded_as(2, SAVED_VERSION);
-    CHECK(opts.sprint_toggle == 1 && host_sprint_toggle == 1);
-    loaded_as(2, SAVED_VERSION, "toggle_sprint=0\n");
-    CHECK(opts.sprint_toggle == 0 && host_sprint_toggle == 0);
-    for (int old = -1; old < 7; old++) {
-        host_sprint_toggle = -1;
-        loaded_as(2, old, "toggle_sprint=0\n");
-        CHECK(opts.sprint_toggle == 1 && host_sprint_toggle == 1);
-    }
-    CHECK(SAVED_VERSION >= 7);
-    // (from before the version Esc came with, ESC_FROM (-1, no line: before 2): Insert or F1 was the default, written
-    // whether chosen or not, and moves to Insert, F1 or Esc; F1 only was chosen and stays; no line: the default)
-    for (int old = -1; old < ESC_FROM; old++) {
-        CHECK(loaded_as(0, old) == 2);
-        CHECK(loaded_as(1, old) == 1);
-        CHECK(loaded_as(2, old) == 2);
-        CHECK(loaded_as(-1, old) == 2);
-    }
-    // (a file from ESC_FROM on, up to the version save() writes now: each choice kept, Insert or F1 too, picked after the
-    // change; a later bump of save()'s version for another row must not move it again)
-    for (int v = ESC_FROM; v <= SAVED_VERSION; v++) {
-        for (int mode = 0; mode <= 2; mode++) CHECK(loaded_as(mode, v) == mode);
-        CHECK(loaded_as(-1, v) == 2);
-    }
-    // (the DLSS 5 Custom set, menu/dlss5.cpp: save() writes the module's line, once, over the file's old one; no set, no
-    // line; menu_init hands the line it reads to the module)
-    const auto dlss5_lines = [] {
-        int n = 0;
-        if (FILE* r = fopen(ini_file.c_str(), "r")) {
-            char line[512];
-            while (fgets(line, sizeof line, r)) n += !strncmp(line, "dlss5_custom=", 13);
-            fclose(r);
-        }
-        return n;
-    };
-    loaded_as(2, SAVED_VERSION);
-    dlss5_line = "detail:100,style:1";
-    save();
-    CHECK(dlss5_lines() == 1);
-    dlss5_reads = 0, dlss5_read.clear();
-    reload();
-    CHECK(dlss5_reads == 1 && dlss5_read.rfind("detail:100,style:1", 0) == 0);
-    dlss5_line = "detail:120";
-    save();
-    dlss5_reads = 0, dlss5_read.clear();
-    reload();
-    CHECK(dlss5_lines() == 1 && dlss5_reads == 1 && dlss5_read.rfind("detail:120", 0) == 0);
-    dlss5_line.clear();
-    save();
-    dlss5_reads = 0;
-    reload();
-    CHECK(dlss5_lines() == 0 && dlss5_reads == 0);
-    std::puts("PASS: an older file's Insert or F1 moves to Insert, F1 or Esc; F1 only and a file saved now keep theirs");
-    std::puts("PASS: the DLSS 5 Custom set's line: written once by save(), none with no set, handed back by menu_init");
 }
 '''
 
@@ -565,93 +139,37 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
-    menu = menu_text()   # (vk_menu.cpp and its modules' rows, #1633)
+    menu = menu_sources()   # (vk_menu.cpp and its modules' rows, #1633)
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
     # The public header pulls in C-only NVN assertions; use its real enums as test_pad_layout does.
     enums = [re.search(r"enum \{ " + first + r"\b.*?\};", api, re.S).group(0)
-             for first in ("HOS_SW_A", "HOS_KEY_MOVE_UP", "HOS_OPT_HOLD_TOGGLE", "HOS_OPT_SPRINT_TOGGLE", "HOS_BIND_PAD",
+             for first in ("HOS_SW_A", "HOS_KEY_MOVE_UP", "HOS_BIND_PAD",
                            "HOS_MOUSE_LEFT")]
     enums.append(re.search(r"typedef struct MkwVkPointer \{.*?\} MkwVkPointer;", api, re.S).group(0))
+    # (what take_key_press gives, and whether a press counts: the control bridge's whatever has the focus)
+    enums.append(re.search(r"enum \{ MKW_VK_KEY_PRESS_OWN\b.*?\};", api, re.S).group(0))
     tick = menu[menu.index("void menu_tick() {"):]
-    key_poll = tick[tick.index("    enum { K_N ="):tick.index("    // (longshot) the gamepads")]
-    esc_at = tick.index("    const bool esc_opens")
-    # The shortcut fixture stops before the Controls confirmation's cleanup.
-    esc_block = tick[esc_at:tick.index("    if (control_confirmation.action", esc_at)]
-    tx_at = menu.index("const char* tx_menu_shortcut(int v) {")
-    tx = menu[tx_at:menu.index("\n}\n", tx_at) + 3]
-    header = (ROOT / "gpu/vk/vk_menu.h").read_text(encoding="utf-8")
-    options = re.search(r"struct Options \{.*?\n\};", header, re.S)
-    if not options:
-        raise SystemExit("FAIL: vk_menu.h: the menu's Options are missing")
-    # (menu_init's reading of the options file, its moves of old defaults included, and the version save() writes now)
-    init = menu[menu.index("void menu_init() {"):]
-    load_at = init.index('    if (FILE* f = fopen(ini_path().c_str(), "r")) {')
-    load = init[load_at:init.index("    first_start = !has_options;", load_at)]
-    key_at = menu.index("const char* ini_key(const Row& r) {")
-    ini_key = menu[key_at:menu.index("\n}\n", key_at) + 3]
-    saved_version = re.search(r'fprintf\(f, "options_version=(\d+)\\n"\);', menu[menu.index("void save() {"):])
-    if not saved_version:
-        raise SystemExit("FAIL: vk_menu.cpp: save() does not write options_version")
-    # (the version from which a file's Menu shortcut was chosen: menu_init moves an older file's Insert or F1)
-    esc_from = re.search(r"if \(version < (\d+) && opts\.menu_shortcut == 0\) opts\.menu_shortcut = 2;", load)
-    if not esc_from:
-        raise SystemExit("FAIL: vk_menu.cpp: menu_init does not move an older file's Insert or F1 to Insert, F1 or Esc")
-    if int(esc_from.group(1)) > int(saved_version.group(1)):
-        raise SystemExit("FAIL: vk_menu.cpp: save() writes a version below the Menu shortcut's move: a choice would move again")
-    bind_names = re.search(r"const char\* const bind_names\[HOS_KEY_N\] = \{.*?\};", menu, re.S).group(0)
-    replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    toggle_option = (re.search(r"if \(id == HOS_OPT_HOLD_TOGGLE\) return opts.hold_toggle;", replay).group(0) + "\n" +
-                     re.search(r"if \(id == HOS_OPT_SPRINT_TOGGLE\)\s*return [^;]+;", replay).group(0))
-    reset_start = tick.index("                        host->bind(HOS_BIND_PAD, -1, 0, 0);")
-    reset_controls = tick[reset_start:tick.index("\n                    }", reset_start)]
-    keyboard = (KEYBOARD.replace("// OPTIONS", options.group(0)).replace("// TX_MENU_SHORTCUT", tx)
-                .replace("    // KEY_POLL", key_poll + "\n    (void)held_ok;").replace("    // ESC_BLOCK", esc_block)
-                .replace("// INI_KEY", ini_key).replace("// BIND_NAMES", bind_names)
-                .replace("// TOGGLE_HELPERS", menu[menu.index("bool has_toggle(int button) {"):menu.index("// a pad input's name")])
-                .replace("// SAVE", block(menu, "void save()"))
-                .replace("    // RESET_CONTROLS", reset_controls)
-                .replace("// TOGGLE_OPTION", toggle_option).replace("    // LOAD_OPTIONS", load)
-                .replace("SAVED_VERSION", saved_version.group(1)).replace("ESC_FROM", esc_from.group(1)))
-    fixture = (FIXTURE.replace("// API_ENUMS", "\n".join(enums)).replace("// KEYBOARD_FIXTURE", keyboard)
-               .replace("// CONTROL_NAVIGATION", block(menu, "int next_control_selection("))
-               .replace("// CONFIRMATION_STATE", menu[menu.index("enum class ControlAction"):menu.index("bool control_column_enabled(")])
-               .replace("// REAL_CONTROL_COLUMN_ENABLED", block(menu, "bool control_column_enabled(").replace("control_column_enabled(", "real_control_column_enabled(", 1))
-               .replace("// REBIND_CONTROL", block(menu, "void rebind_control(int row,"))
-               .replace("// CONFIRMATION_BRANCH", block(tick, "else if (control_confirmation.action != ControlAction::None)").removeprefix("else ")))
+    row = setting("menu_shortcut")
+    if not row or row.get("options") != ["Insert or F1", "F1 only", "Insert, F1 or Esc"] or row.get("default") != 2 or \
+            row["place"]["tab"] != "controls" or not row.get("presetExempt"):
+        raise SystemExit("FAIL: the Menu shortcut row is not Insert or F1, F1 only, Insert, F1 or Esc (the default), on the "
+                         "Controls tab, outside the presets")
+    store = (ROOT / "game/crates/longshot-game/src/options_store.rs").read_text(encoding="utf-8")
+    if 'if version < 5 && matches!(values.get("menu_shortcut"), Some(Saved::Int(0))) {' not in store:
+        raise SystemExit("FAIL: options_store.rs: the game does not move an older file's Insert or F1 to Insert, F1 or Esc")
+    fixture = FIXTURE.replace("// API_ENUMS", "\n".join(enums))
     with tempfile.TemporaryDirectory(prefix="menu-keys-") as tmp:
         cpp, exe = Path(tmp) / "fixture.cpp", Path(tmp) / "fixture"
-        cpp.write_text(menu_model_prelude() + fixture.replace("// MODEL_MEMBER", menu_model_member()), encoding="utf-8")
+        cpp.write_text(fixture, encoding="utf-8")
         # (_CRT_SECURE_NO_WARNINGS: the MSVC CRT's fopen deprecation, as the game's own Windows build passes)
         subprocess.run([a.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS", "-I" + str(ROOT), str(cpp),
                         "-o", str(exe)], check=True)
-        subprocess.run([str(exe), str(Path(tmp) / "longshot_options.ini")], check=True)
+        subprocess.run([str(exe)], check=True)
 
-    need(menu, r'\{TAB_CONTROLS, "Menu shortcut", &opts\.menu_shortcut, 0, 2, 1, tx_menu_shortcut,[^}]*nullptr, false, true\}',
-         "the shortcut choice must be saved in Controls and exempt from presets")
-    need(block(menu, "bool control_column_enabled("),
-         r"if \(col == kCtlToggle\) return has_toggle\(controls\[row\]\.button\);",
-         "Plus and Minus must have disabled Toggle cells")
-    need(menu, r"const bool disabled = !control_column_enabled\(i, col\);",
-         "Controls cells must use the same enabled columns as keyboard navigation")
-    need(block(menu, "bool control_column_enabled("),
-         r"\(has_toggle\(button\) && toggle_on\(button\) != toggle_default\(button\)\) \|\| !host->binding_is_default\(button\)",
-         "a row at its binding defaults must be resettable when its Toggle differs from its default")
-    need(block(menu, "void draw_controls("), r"if \(!disabled\) hits.add\([^;]+kCtlCell",
-         "disabled Toggle and Reset cells must not appear in the hit map")
-    need(tick, r"const bool cell = hit.part == menu_hit::kCtlCell && control_column_enabled\(hit.index, hit.side\);",
-         "mouse hit handling must recheck already-rendered cells")
-    need(tick, r"next_control_selection\(csel, ccol, press\[1\] \? -1 : 1\)",
-         "vertical navigation must use the column-aware row selection")
-    need(tick, r"while \(!control_column_enabled\(i, ccol\)\);",
-         "keyboard navigation must skip Plus and Minus Toggle cells")
-    need(tick, r"if \(i == kControls\) control_confirmation = \{ControlAction::ResetAll\};",
-         "Reset to defaults must ask first")
-    need(tick, r"else if \(col == kCtlReset\) control_confirmation = \{ControlAction::ResetRow, i\};",
-         "Reset for a single row must ask first")
     # (Insert, F1 or Esc: Esc on a closed menu opens it, and that press does not also go back a page)
-    need(tick, r"const bool esc_opens = opts\.menu_shortcut == 2 && press\[5\] && !open_now\.load\(\);\s*"
+    need(tick, r"const bool esc_opens = settings_now\(\)\.menu_shortcut == 2 && press\[5\] && !open_now\.load\(\);\s*"
                r"if \(esc_opens\) press\[5\] = false;", "Esc does not open a closed menu with the Esc shortcut")
-    need(tick, r"\} else if \(press\[0\] \|\| press\[6\] \|\| esc_opens\) \{\s*quick_debug = false;\s*open_now = !open_now\.load\(\)",
+    need(tick, r"\} else if \(press\[0\] \|\| press\[6\] \|\| esc_opens\) \{\s*open_now = !open_now\.load\(\)",
          "the Esc shortcut's press does not open the menu")
     # (the pad: confirm and back from A's and B's bindings, every tick, not fixed positions)
     need(tick, r"menu_keys::confirm_back\(host->binding\(HOS_BIND_PAD, HOS_SW_A, 0\), host->binding\(HOS_BIND_PAD, HOS_SW_B, 0\)",
@@ -662,39 +180,11 @@ def main():
         raise SystemExit("FAIL: vk_menu.cpp: a fixed face button still confirms or goes back")
     need(tick, r'"PADS", "PADE", "PADW", "PADN".*?press\[5\] \|= p == pad_back, press\[7\] \|= p == pad_confirm',
          "RX_VK_MENU_SCRIPT's pad presses do not go through the same mapping")
-    need(tick, r"const bool can_clear_control = page == 1 && listening == 0 && control_confirmation\.action == ControlAction::None;",
-         "controller Clear must be limited to the idle Controls grid")
-    need(tick, r"press\[8\] \|= can_clear_control && pad\(pad_paste\);", "controller Clear must use the spare face button")
-    need(tick, r"press\[8\] \|= can_clear_control && p == pad_paste;", "scripted controller Clear must use the same mapping")
-    need(menu, r'\{ui::kClear, "Clear"\}', "the Controls footer must show the controller Clear prompt")
-    need(menu, r"c\.paste_dot = menu_keys::dot\(pad_paste\)", "the Clear glyph must use the mapped face button")
-    # (the page links on the tabs: confirm opens them)
-    need(tick, r"else if \(r\.cheat >= 0\) cheat_press\(r\.cheat, press, changed\)", "the debug tools' rows do not act on the Debug tab")
-    need(tick, r"press\[7\] && is_motion_row\(r\)\) cur_tab = TAB_MOTION", "Motion does not open on confirm")
-    need(tick, r"press\[7\] && !r\.value && can_bind\(\)\) page = 1", "Controls does not open on confirm")
-    need(tick, r"press\[5\] && cur_tab == TAB_MOTION\) cur_tab = TAB_CONTROLS", "back does not leave the Motion page")
-    # (a click on a link row is confirm)
-    need(tick, r"else if \(!d\.value\) press\[7\] = true;", "a click on a page row does not open it")
-    # (the debug tools, rows of the Debug tab: confirm on Teleport opens its list, on Inventory the editor; the list pages go
-    # back to the tab, which kept its selection; no page of their own any more)
-    cheats = menu[menu.index("void cheat_press(int i,"):menu.index("void menu_tick() {")]
-    need(cheats, r"press\[7\] && i == 8\) page = 3", "confirm on Teleport does not open the map list")
-    need(cheats, r"press\[7\] && i == 10\) page = 4", "confirm on Inventory does not open the editor")
-    if "page == 2" in tick or "page = 2" in tick:
-        raise SystemExit("FAIL: vk_menu.cpp: the debug tools' old page is still reached")
-    for page in ("4", "3"):
-        page_block = tick[tick.index("open_now.load() && page == %s" % page):]
-        need(page_block[:1500], r"if \(press\[5\]\) page = 0", "back from page %s does not return to the Debug tab" % page)
-    need(menu, r'\{TAB_DEBUG, "Developer", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, false, true, -1, true\}',
-         "the Debug tab has no Developer heading")
-    for name in ("Descriptor reuse", "Sampler cache", "Robust buffers", "ASTC as RGBA8"):
-        need(menu, r'\{TAB_DEBUG, "%s"' % name, name + " is not on the Debug tab")
-    need(tick, r"while \(heading_at\(selected\)\)", "the selection does not step over a heading")
-    # (the prompts: the buttons lit are the same ones, and the rows say what confirm does)
-    need(menu, r"c\.confirm_dot = menu_keys::dot\(pad_confirm\), c\.back_dot = menu_keys::dot\(pad_back\)",
-         "the prompts do not light A's and B's buttons")
-    need(menu, r'"Open list"', "the Teleport row's prompt does not say it opens the list")
-    print("PASS: A and B, Enter and Esc, and clicks open and leave every page")
+    # (a mod's permission prompt opens the menu through PromptOpens alone: once, so the player's close stands)
+    need(tick, r"prompt_opens\.tick\(serial, was_open\)", "the permission prompt does not open the menu through PromptOpens")
+    if re.search(r"asking && !open_now", tick):
+        raise SystemExit("FAIL: vk_menu.cpp: the permission prompt opens the menu again at every present while it waits")
+    print("PASS: A and B, Enter and Esc open, leave and close the menu")
 
 
 if __name__ == "__main__":

@@ -62,6 +62,13 @@ struct {
     // which tests/test_device_policy.py holds device_policy() to)
     struct { bool warp64 = false, frag_shuffle_fallback = false, gather_offset = false; } policy;
 } dev;
+// (the frag_shuffle_fallback setting as the game sets it from RX_VK_FRAG_SHUFFLE_FALLBACK: 0 Auto, an off word Off (1), else On (2))
+struct { int frag_shuffle_fallback = 0; } settings;
+const auto& settings_start() {
+    const char* e = getenv("RX_VK_FRAG_SHUFFLE_FALLBACK");
+    settings.frag_shuffle_fallback = !e ? 0 : e[0] == '0' ? 1 : 2;
+    return settings;
+}
 
 using Shader::Stage;
 using Id = uint32_t;

@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes TLD.MS, a multisampled texture's texel (native op 0xb66, bit 78).
 
-Three of OoT's fragment programs stopped at it as "native texel fetch mode or descriptor binding": the lowering refused
+Three of the game's fragment programs stopped at it as "native texel fetch mode or descriptor binding": the lowering refused
 every bit from 76 up but the offsets one. 2D at level zero is Maxwell TLDS 2D.LZ.MS (encoding 6: x, y in Ra, Ra+1, the
 sample index in Rb), which the Maxwell frontend already reads as an ImageFetch with a sample, and the texture pass then
 declares the image multisampled. Other dimensions, a level, offsets with it, an odd Ra and RZ as the sample stay refused.

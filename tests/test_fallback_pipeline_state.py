@@ -16,7 +16,11 @@ in CmdBound, as the fixture does: the structs are cut from it).
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +59,10 @@ struct Program {
     bool mesh = false, fallback = false;
     std::vector<Stage> stages;
     VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkShaderStageFlags push_stages = 0;
 };
+constexpr uint32_t kPushSize = 128;   // (vk_draw.cpp's is the SPIR-V back end's: no push is made here)
+bool cmd_fast_on() { return true; }   // (RX_VK_CMD_FAST, as shipped)
 bool program_modules_dropped(const Program&) { return false; }
 // Plain fields model the state consumed below; NVN's packed command ABI is not under test.
 struct nvn_va_st { uint32_t fmt = 0, stream = 0, offset = 0; };
@@ -337,7 +344,7 @@ def main():
     cache = cache.replace("/* BIND_VERTICES */", source[start:end] + "    (void)vertex_complete;\n")
     with tempfile.TemporaryDirectory(prefix="longshot-fallback-pipeline-") as temp:
         cpp, exe = Path(temp) / "pipeline.cpp", Path(temp) / "pipeline.exe"
-        cpp.write_text(fixture + cache + MAIN, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + fixture + cache + MAIN, encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror",
                         "-Wno-missing-field-initializers", "-I", str(args.headers), "-I", str(ROOT / "gpu/vk"),
                         str(cpp), "-o", str(exe)], check=True)

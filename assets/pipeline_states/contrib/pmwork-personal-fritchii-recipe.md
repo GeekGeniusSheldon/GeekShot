@@ -4,7 +4,7 @@ Hashes, formats and draw state only: no game code or data (assets/pipeline_state
 
 - Who: pmwork-personal, converted from Fritchii's shader recipe (Frizti/Fritchii)
 - GPU and driver: the recipe's recordings: NVIDIA, drivers 610.88 and 621.01; version 2 records, for every GPU
-- Build: Fritchii v5.5's recipe for OoT v131072 (cache v54), converted against main at f915af9's lists
+- Build: Fritchii v5.5's recipe for the game's v131072 (cache v54), converted against main at f915af9's lists
 - Settings: none: target formats as the game asks for them, blend, masks, polygon mode and depth clamp from the recipe's render states
 - Route: Fritchii's recorded sessions and predicted states; only pipelines whose vertex input and program variant main's lists already fix, or that take none (mesh draws, programs without textures)
 - Pipelines: 1461
@@ -12,7 +12,7 @@ Hashes, formats and draw state only: no game code or data (assets/pipeline_state
 ## How it was made
 
 Not recorded by Hookshot: converted from the records another emulator keeps. Fritchii (a Lichii fork) ships a "recipe" for
-OoT: the pipelines its testers' sessions drew, and states it predicts, with each shader named by a fingerprint and no code
+The game: the pipelines its testers' sessions drew, and states it predicts, with each shader named by a fingerprint and no code
 (`nx2_recipe.h`, `nx2_shader_extract.h` on its `oot-gather-fix` branch). The fingerprint (SHA-256 of the stage's control
 section with four bytes masked, then its code area) and Longshot's code key (`vk_shader.cpp` `code_key`) hash the same bytes,
 so the converter's own `longshot_shaders.bin` names the recipe's shaders by code key (41,165 of 41,216). The render state

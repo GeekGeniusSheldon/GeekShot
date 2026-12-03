@@ -1,9 +1,11 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <new>
 #include <set>
@@ -24,6 +26,7 @@ struct ViewMap : std::unordered_map<uint64_t, VkImageView> {
         return std::unordered_map<uint64_t, VkImageView>::emplace(key, view);
     }
 };
+struct PackImage;   // (a texture pack's image: none here, pack_view below)
 struct Texture {
     VkImage image = reinterpret_cast<VkImage>(uintptr_t(1));
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -32,6 +35,7 @@ struct Texture {
     uint32_t width=64, height=64, levels=4, skip=0, layers=2, depth=8, id=1;
     uint64_t gpu=0x1000, view_failed_frame=0; bool astc=false, bc=false, cube=false;
     ViewMap views;
+    PackImage* pack = nullptr;
 };
 struct nvn_texdesc { unsigned swizzle_r=0, swizzle_g=1, swizzle_b=2, swizzle_a=3; int format=42; };
 struct nvn_tex { nvn_texdesc d; };
@@ -40,7 +44,7 @@ struct nvn_view {
     uint32_t base_level=0, nlevels=0, min_layer=0, nlayers=0; unsigned swz[4]{0,1,2,3};
 };
 enum class ViewUse { Sample, Attachment, Storage };
-struct { VkDevice device{}; bool view_2d_of_3d=true; } dev;
+struct { VkDevice device{}; bool view_2d_of_3d=true, maintenance5=false; struct { bool bc_array_no_cube = false; } policy; } dev;   // (policy: device_policy.h's, #2821's cube rule)
 uint64_t frame_no=1;
 uint64_t mix(uint64_t a, uint64_t b) { return (a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2))); }
 int view_nvn_format(const nvn_tex* t, const nvn_view*) { return t->d.format; }
@@ -52,6 +56,9 @@ bool is_bc(VkFormat f) { return f == VK_FORMAT_BC3_UNORM_BLOCK || f == VK_FORMAT
 bool is_depth_format(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT; }
 bool is_astc(VkFormat f) { return f >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; }
 void logf(const char*, ...) {}
+VkImageView pack_view(Texture*, VkImageViewType, VkFormat, const unsigned*, uint32_t, uint32_t, uint32_t, uint32_t, VkFormat*) {
+    return VK_NULL_HANDLE;   // (texture packs, vk_texture.cpp: never reached, no texture has one here)
+}
 // Diagnostic toggles are outside this allocation/cache fixture; do not inherit the runner's environment.
 const char* getenv(const char*) { return nullptr; }
 bool env_on(const char* name) { const char* v = getenv(name); return v && !env_value_off(v); }   // (the switches through the stand-in)

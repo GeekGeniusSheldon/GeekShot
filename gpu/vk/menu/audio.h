@@ -8,6 +8,7 @@ namespace mkwvk {
 // (the Output device row: its value, and the device it stands for, by its endpoint ID and the name it had)
 extern int output_pick;
 extern std::string output_want, output_saved_name;
+extern bool output_missing, mic_missing;   // (the chosen output, or microphone, is not connected)
 bool can_outputs();
 bool output_forced();   // (HOS_AUDIO_DEVICE chooses the device for this run: the row is not changed)
 std::string output_id_key(const char* text);   // (an options file's endpoint ID, as the host takes it, or none)

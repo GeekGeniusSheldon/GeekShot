@@ -41,15 +41,16 @@ void *rh_usb_owner(void);
 enum { RH_SPEAKER_NONE = 0, RH_SPEAKER_GAME = 1, RH_SPEAKER_JACK = 2 };
 int rh_usb_speaker(int want, int gain);
 
-/* A DualSense over Bluetooth: report 0x36 (or 0x32) every 10.7 ms through a second handle on its HID device */
-int rh_bt_open(void *pad, const char *hid_path);
+/* A DualSense over Bluetooth: report 0x36 (or 0x32) every 10.7 ms through a second handle on its HID device
+   (hos_sdl_pad_hid_open: with the builder's pads, the builder writes each report) */
+int rh_bt_open(void *pad);
 int rh_bt_alive(void);
 void rh_bt_close(void);
 void *rh_bt_owner(void);
 
 /* A Steam Controller (2026)'s grips: report 0x88 through a second handle on its HID device (cable: 1 its 8 kHz format,
    0 Bluetooth's or its dongle's 4 kHz) */
-int rh_steam_open(void *pad, const char *hid_path, int cable);
+int rh_steam_open(void *pad, int cable);
 int rh_steam_alive(void);
 void rh_steam_close(void);
 void *rh_steam_owner(void);

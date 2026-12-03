@@ -16,7 +16,7 @@ timeout of 0 gives none. The presenter runs right after each hand-over, or late 
 at all (stuck). Each platform's side of the source's _WIN32 lines is compiled on its own.
 
 On by default with every driver (device_policy.h's acquire_ahead, which tests/test_device_policy.py checks on its made-up
-PCs); RX_VK_ACQUIRE_AHEAD=0 or =1 is read over it (device_policy_env). Each platform side runs six ways: a policy that says
+PCs); acquire_ahead Off or On is read over it (device_policy_settings). Each platform side runs six ways: a policy that says
 off (none does now; kept so the off path stays checked) and the default on, each with the switch unset, =0 and =1. Checked:
 
 - off: one acquire in each present, on the render thread, before its copy, waited for there (#1458's order); none on the
@@ -103,7 +103,7 @@ struct QueueLock {   // (dev.present_mu, the queue's: the replay's submits take 
     bool try_lock() { return held ? false : (held = true); }
 };
 enum class Sw { acquire_ahead };
-struct Policy {   // (device_policy.h's acquire_ahead: the PC's default, RX_VK_ACQUIRE_AHEAD over it; main sets it)
+struct Policy {   // (device_policy.h's acquire_ahead: the PC's default, acquire_ahead over it; main sets it)
     bool acquire_ahead = false, by_switch = false;
     bool set(Sw) const { return by_switch; }
 };
@@ -167,6 +167,9 @@ void remake() {   // (the swapchain made again)
     dev.swapchain_generation++, dev.swapchain++, next_image = 0, out_of_date = false;
 }
 bool create_swapchain(uint32_t, uint32_t) { remake(); return true; }
+bool present_thread_drain();
+bool swapchain_made_ready() { return present_thread_drain(); }   // (vk_replay.cpp's: drained first)
+void retire_swapchain() {}   // (#2727: let go before it is made again: create_swapchain's remake, here)
 void engine_lets_go() { for (auto& s : fences) if (s.at == kNever) s.at = now_ns; }
 void hide() {   // (the window hidden: what is out and not given back yet stays so, an image asked for ahead too)
     shown = false;
@@ -370,11 +373,11 @@ const std::string* last_log(const char* start) {
 int main() {
     model_nvidia = std::getenv("MODEL_NVIDIA") != nullptr;
     if (model_nvidia) dev.props.vendorID = 0x10de;
-    {   // (the mode: the driver's default, then the switch over it by device_policy_env's rule, for the values the check sets)
+    {   // (the mode: the driver's default, then the acquire_ahead setting over it by device_policy_settings' rule: 1 Off, 2 On)
         const char* d = std::getenv("MODEL_DEFAULT_ON");
         dev.policy.acquire_ahead = d && std::strcmp(d, "1") == 0;
-        if (const char* e = std::getenv("RX_VK_ACQUIRE_AHEAD"); e && *e)
-            dev.policy.acquire_ahead = std::strcmp(e, "0") != 0, dev.policy.by_switch = true;
+        if (const char* e = std::getenv("MODEL_SETTING"); e && (!std::strcmp(e, "1") || !std::strcmp(e, "2")))
+            dev.policy.acquire_ahead = std::strcmp(e, "2") == 0, dev.policy.by_switch = true;
     }
     const bool on = dev.policy.acquire_ahead, counted = on && dev.policy.by_switch;
     presenter.started = true;   // (the model runs the presenter itself: presenter_run)
@@ -400,12 +403,12 @@ int main() {
         const std::string* l = last_log("vk: the window's image (600 presents): waited for ");
         double ms = -1;
         if (!counted && l)
-            problem("a counter line for the window's image without RX_VK_ACQUIRE_AHEAD set to on (a player's log gets none)");
+            problem("a counter line for the window's image without acquire_ahead set to on (a player's log gets none)");
         else if (counted && (!l || std::sscanf(l->c_str(), "vk: the window's image (600 presents): waited for %lf", &ms) != 1))
-            problem("RX_VK_ACQUIRE_AHEAD=1: no counter line for the window's image after 600 presents");
+            problem("acquire_ahead=On: no counter line for the window's image after 600 presents");
         else if (counted && (ms > 0.01 || l->find("asked for a present ahead") == std::string::npos ||
                              l->find(" 0 waited for there") == std::string::npos))
-            problem("RX_VK_ACQUIRE_AHEAD=1: the counter line does not say the images were asked for ahead and found free");
+            problem("acquire_ahead=On: the counter line does not say the images were asked for ahead and found free");
     }
     {   // (the first present's line: which way it went, and why; once)
         int said = 0;
@@ -417,8 +420,8 @@ int main() {
                                 : "vk: acquire ahead: off by default with this driver";
         if (said != 1) problem("the first present's line on which way acquire ahead went is not said once");
         else if (first->rfind(want, 0) != 0) problem("the first present's line does not say which way it went, and why");
-        else if (dev.policy.by_switch && first->find("set by RX_VK_ACQUIRE_AHEAD") == std::string::npos)
-            problem("the first present's line does not say RX_VK_ACQUIRE_AHEAD set it");
+        else if (dev.policy.by_switch && first->find("set by the acquire_ahead setting") == std::string::npos)
+            problem("the first present's line does not say acquire_ahead set it");
     }
     // 2. the image back 20 ms after its acquire, frames of 10 ms: none dropped
     delay_ns = 20 * kMs;
@@ -734,17 +737,17 @@ def fixture(replay, windows, mode):
             + platform_side(ahead, windows) + presenter + "\n" + body)
 
 
-# (the policy's default: off, which no driver has now; on, every driver's), and RX_VK_ACQUIRE_AHEAD over it (None: unset)
-MODES = [(False, None), (False, "0"), (False, "1"), (True, None), (True, "0"), (True, "1")]
+# (the policy's default: off, which no driver has now; on, every driver's), and acquire_ahead over it (None: unset)
+MODES = [(False, None), (False, "1"), (False, "2"), (True, None), (True, "1"), (True, "2")]
 
 
 def build_and_run(cxx, replay, windows, temp, name, modes, quiet=False, nvidia=False):
-    """Compiles the fixture and runs it in each of modes (the driver's default, RX_VK_ACQUIRE_AHEAD): whether every run passed
+    """Compiles the fixture and runs it in each of modes (the driver's default, acquire_ahead): whether every run passed
     (None: the fixture did not compile, said)"""
     cpp, exe = Path(temp) / (name + ".cpp"), Path(temp) / (name + ".exe")
     ok = True
     for default_on, value in modes:
-        src = fixture(replay, windows, "default %s, RX_VK_ACQUIRE_AHEAD=%s" % ("on" if default_on else "off",
+        src = fixture(replay, windows, "default %s, acquire_ahead=%s" % ("on" if default_on else "off",
                                                                             value if value is not None else "unset"))
         cpp.write_text(src, encoding="utf-8")
         c = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-variable",
@@ -754,13 +757,13 @@ def build_and_run(cxx, replay, windows, temp, name, modes, quiet=False, nvidia=F
             print("FAIL (%s): the fixture does not compile" % name)
             return None
         env = dict(os.environ)
-        env.pop("RX_VK_ACQUIRE_AHEAD", None)
+        env.pop("MODEL_SETTING", None)
         env.pop("MODEL_NVIDIA", None)
         if nvidia:
             env["MODEL_NVIDIA"] = "1"
         env["MODEL_DEFAULT_ON"] = "1" if default_on else "0"
         if value is not None:
-            env["RX_VK_ACQUIRE_AHEAD"] = value
+            env["MODEL_SETTING"] = value
         r = subprocess.run([str(exe)], env=env, timeout=60, capture_output=quiet, text=True)
         ok &= r.returncode == 0
     return ok
@@ -782,7 +785,7 @@ def main():
                 print("FAIL: the broken variant '%s' finds its place %d times, not once (the source changed?)" % (what, replay.count(old)))
                 failed = True
                 continue
-            ran = build_and_run(a.cxx, replay.replace(old, new), True, temp, "broken", modes[0] if modes else ((False, "1"),),
+            ran = build_and_run(a.cxx, replay.replace(old, new), True, temp, "broken", modes[0] if modes else ((False, "2"),),
                                 quiet=True)
             if ran is None or ran:   # (a variant that does not compile proves nothing either)
                 print("FAIL: the broken variant '%s' %s" % (what, "does not compile" if ran is None else

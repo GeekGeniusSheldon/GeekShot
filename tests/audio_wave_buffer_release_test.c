@@ -18,7 +18,7 @@ static void *hos_guest_range(uint64_t a, uint64_t n) { return a < sizeof guest &
 #define HLE(sym) void imp_##sym(Ctx *c)
 #define AUT(...) ((void)0)
 static void hos_log(const char *format, ...) { (void)format; }
-/* The sound a wave buffer starts (host/audio_source.c stands behind this in the game): the class the test names, for
+/* The sound a wave buffer starts (host/audio_source.c stands behind this in the game): the route the test names, for
    the samples' address it expects; -1 for a buffer that starts no asset. */
 enum { AUDIO_SOURCE_NONE };
 static int hos_pad_speaker_active(void) { return 1; }
@@ -28,7 +28,6 @@ static int source_answer = -1, source_asked;
 static uint64_t source_data;
 static int hos_audio_source_of(uint64_t data, uint32_t *crc) { source_asked++, source_data = data, *crc = 0x1234; return source_answer; }
 static int hos_audio_source_trace(void) { return 0; }
-static const char *hos_audio_source_name(int cls) { (void)cls; return ""; }
 
 /* Single-threaded test boundaries: the mixer's frames run between the game's calls, as its thread can. */
 static int lock_depth;

@@ -1,0 +1,2474 @@
+{
+  "$id": "https://longshot.magicbean.dev/schemas/mod.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "sites": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "sites"
+        ]
+      },
+      "then": {
+        "required": [
+          "api"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "exports": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "exports"
+        ]
+      },
+      "then": {
+        "required": [
+          "runtime"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "net": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "net"
+        ]
+      },
+      "then": {
+        "required": [
+          "runtime"
+        ]
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "permissions": {
+                "contains": {
+                  "const": "ipc"
+                }
+              }
+            },
+            "required": [
+              "permissions"
+            ]
+          },
+          {
+            "properties": {
+              "optionalPermissions": {
+                "contains": {
+                  "const": "ipc"
+                }
+              }
+            },
+            "required": [
+              "optionalPermissions"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "required": [
+          "ipc"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reads": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "reads"
+        ]
+      },
+      "then": {
+        "allOf": [
+          {
+            "required": [
+              "runtime"
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "permissions": {
+                    "contains": {
+                      "const": "settings.read"
+                    }
+                  }
+                },
+                "required": [
+                  "permissions"
+                ]
+              },
+              {
+                "properties": {
+                  "optionalPermissions": {
+                    "contains": {
+                      "const": "settings.read"
+                    }
+                  }
+                },
+                "required": [
+                  "optionalPermissions"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "permissions": {
+                "contains": {
+                  "const": "settings.read"
+                }
+              }
+            },
+            "required": [
+              "permissions"
+            ]
+          },
+          {
+            "properties": {
+              "optionalPermissions": {
+                "contains": {
+                  "const": "settings.read"
+                }
+              }
+            },
+            "required": [
+              "optionalPermissions"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "reads": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "reads"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "saveFlags": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "saveFlags"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "permissions": {
+                "contains": {
+                  "const": "storage"
+                }
+              }
+            },
+            "required": [
+              "permissions"
+            ]
+          },
+          {
+            "properties": {
+              "optionalPermissions": {
+                "contains": {
+                  "const": "storage"
+                }
+              }
+            },
+            "required": [
+              "optionalPermissions"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "multiplayer": {
+            "const": "local"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "optionalPermissions": {
+            "not": {
+              "contains": {
+                "enum": [
+                  "state.write",
+                  "items.grant",
+                  "content.add",
+                  "actors.spawn",
+                  "actors.remove"
+                ]
+              }
+            }
+          },
+          "permissions": {
+            "not": {
+              "contains": {
+                "enum": [
+                  "state.write",
+                  "items.grant",
+                  "content.add",
+                  "actors.spawn",
+                  "actors.remove"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "permissions": {
+                    "contains": {
+                      "enum": [
+                        "romfs.read",
+                        "memory.read",
+                        "stats.system"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "permissions"
+                ]
+              },
+              {
+                "properties": {
+                  "optionalPermissions": {
+                    "contains": {
+                      "enum": [
+                        "romfs.read",
+                        "memory.read",
+                        "stats.system"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "optionalPermissions"
+                ]
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "permissions": {
+                        "contains": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "net:*",
+                                "net.lan",
+                                "ipc",
+                                "discord.status"
+                              ]
+                            },
+                            {
+                              "pattern": "^net:",
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "permissions"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "optionalPermissions": {
+                        "contains": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "net:*",
+                                "net.lan",
+                                "ipc",
+                                "discord.status"
+                              ]
+                            },
+                            {
+                              "pattern": "^net:",
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "optionalPermissions"
+                    ]
+                  }
+                ]
+              },
+              {
+                "properties": {
+                  "net": {
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "net"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "dependentRequired": {
+    "content": [
+      "runtime"
+    ],
+    "entry": [
+      "runtime"
+    ],
+    "ipc": [
+      "runtime"
+    ]
+  },
+  "dependentSchemas": {
+    "content": {
+      "properties": {
+        "permissions": {
+          "contains": {
+            "enum": [
+              "content.add",
+              "content.patch"
+            ]
+          }
+        }
+      },
+      "required": [
+        "permissions"
+      ]
+    },
+    "ipc": {
+      "properties": {
+        "permissions": {
+          "contains": {
+            "enum": [
+              "ipc"
+            ]
+          }
+        }
+      },
+      "required": [
+        "permissions"
+      ]
+    },
+    "runtime": {
+      "anyOf": [
+        {
+          "required": [
+            "entry"
+          ]
+        },
+        {
+          "required": [
+            "content"
+          ]
+        }
+      ],
+      "required": [
+        "api"
+      ]
+    }
+  },
+  "description": "A Longshot mod's manifest: who the mod is, which version it is, what it needs and what it asks for (docs/modding/manifest.md). Fields Longshot does not know are ignored",
+  "properties": {
+    "$schema": {
+      "description": "This schema, for editors; Longshot ignores it",
+      "type": "string"
+    },
+    "api": {
+      "description": "The Modding API version the mod was written for, major.minor (\"0.3\"). Required with runtime or sites",
+      "pattern": "^(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\\.(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+      "type": "string"
+    },
+    "author": {
+      "description": "Who made it, as the Mods tab shows it: 1 to 128 bytes, no control characters",
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string"
+    },
+    "claims": {
+      "description": "Things only one mod may own at a time (\"camera\", \"input.pad\", \"items.rewards\"): lower case letters, digits and _ . : / -, up to 128 bytes",
+      "items": {
+        "maxLength": 128,
+        "pattern": "^[a-z0-9][a-z0-9_.:/-]*$",
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "content": {
+      "allOf": [
+        {
+          "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$"
+        },
+        {
+          "pattern": ".\\.(?:js|ts|mjs|tsx|mts)$"
+        }
+      ],
+      "description": "The mod's content module, a .ts, .tsx, .mts, .js or .mjs file inside the mod, run once while the game starts to declare what the mod adds. Only with runtime, and with content.add in permissions (or content.patch, for a module of typed patches alone)",
+      "maxLength": 1024,
+      "type": "string"
+    },
+    "defaultLanguage": {
+      "description": "Which of the mod's languages fills in the others, a code like \"USen\" (two capitals, two lower-case letters)",
+      "pattern": "^[A-Z]{2}[a-z]{2}$",
+      "type": "string"
+    },
+    "dependencies": {
+      "description": "Other mods and the Longshot release: [prefix] <id> [<operator> <version>]. Prefixes: none (required), ? (optional), (?) (hidden optional), ! (incompatible, no version), ~ (required, without ordering); operators <, <=, =, >=, >; longshot names the Longshot release and takes no prefix",
+      "items": {
+        "pattern": "^ *(?:(?:\\(\\?\\)|\\?|~)? *[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*(?: *(?:<=|>=|<|>|=) *(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\\.(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])){0,2})?|! *[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*|longshot(?: *(?:<=|>=|<|>|=) *(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\\.(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])){0,2})?) *$",
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "description": {
+      "description": "What the mod does, a sentence or two (1 to 1024 bytes): the launcher shows it when the mod is selected, and a repo's index carries it. Longshot's built-in mods each have one",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string"
+    },
+    "entry": {
+      "description": "The script that starts the mod, a path inside the mod: a TypeScript module (\"src/main.ts\", .tsx, .mts), which the game compiles as it loads it, or a JavaScript one (\"main.js\"). Required with runtime, unless content",
+      "maxLength": 1024,
+      "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$",
+      "type": "string"
+    },
+    "exports": {
+      "description": "The names of the entry module's functions other mods may call: JavaScript names (letters, digits, _, $, not starting with a digit), not default, at most 256. Only with runtime",
+      "items": {
+        "maxLength": 64,
+        "not": {
+          "const": "default"
+        },
+        "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$",
+        "type": "string"
+      },
+      "maxItems": 256,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "game": {
+      "description": "builds: [\"*\"] for every game build (the stable API), or a list of game build ids for an unsafe mod tied to them",
+      "properties": {
+        "builds": {
+          "anyOf": [
+            {
+              "const": [
+                "*"
+              ]
+            },
+            {
+              "items": {
+                "pattern": "^[0-9a-f]{8,64}$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          ],
+          "description": "[\"*\"], or game build ids (8 to 64 lower-case hex digits); \"*\" cannot be mixed with ids"
+        }
+      },
+      "type": "object"
+    },
+    "gameLanguages": {
+      "description": "Game languages the mod adds, at most 8: choices of the Game language row, each                        played in one of the game's languages with the texts of the mod's languages/<id>/",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "description": "The game's language it is played in: what the game is told, and whose texts its own change",
+            "enum": [
+              "en-US",
+              "en-GB",
+              "fr",
+              "fr-CA",
+              "de",
+              "it",
+              "es",
+              "es-419",
+              "pt-BR",
+              "nl",
+              "pl",
+              "ru",
+              "ja",
+              "ko",
+              "zh-Hans",
+              "zh-Hant"
+            ]
+          },
+          "id": {
+            "description": "Its id, a language code none of the game's languages has (\"sv\",                        \"en-US-x-retold\"): what the settings keep. Its texts are in languages/<id>/",
+            "maxLength": 35,
+            "not": {
+              "enum": [
+                "en-US",
+                "en-GB",
+                "fr",
+                "fr-CA",
+                "de",
+                "it",
+                "es",
+                "es-419",
+                "pt-BR",
+                "nl",
+                "pl",
+                "ru",
+                "ja",
+                "ko",
+                "zh-Hans",
+                "zh-Hant"
+              ]
+            },
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name on the Game language row (\"English (Retold)\")",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "base"
+        ],
+        "type": "object"
+      },
+      "maxItems": 8,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "id": {
+      "description": "The mod's id, owner/name: each half 1 to 64 of a-z, 0-9, ., _ and -, starting and ending with a letter or a digit, no two of . _ - together. longshot/ and system/ are Longshot's own",
+      "maxLength": 129,
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+      "type": "string"
+    },
+    "ipc": {
+      "description": "(Longshot's own system mods only, for now) the local endpoints the mod may connect to: 1 to 32 patterns, \"unix:<path>\" or \"pipe:<name>\", with {a-b} ranges and $XDG_RUNTIME_DIR, $TMPDIR, $HOME. Needs the permission ipc, which needs it. Only with runtime",
+      "items": {
+        "maxLength": 200,
+        "pattern": "^(?:unix:(?:/|\\$XDG_RUNTIME_DIR/|\\$TMPDIR/|\\$HOME/)|pipe:)[A-Za-z0-9._{}/-]+$",
+        "type": "string"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "license": {
+      "description": "The licence, ideally an SPDX id (MIT, GPL-3.0-or-later). 1 to 128 bytes. The portal requires it",
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string"
+    },
+    "multiplayer": {
+      "default": "local",
+      "description": "Who in a room needs the mod: local (each player's choice), all (everyone, the same version), host (only the host). A mod with state.write, items.grant, content.add, actors.spawn or actors.remove, in either permission list, cannot be local",
+      "enum": [
+        "local",
+        "all",
+        "host"
+      ]
+    },
+    "name": {
+      "description": "The name players see: 1 to 128 bytes, no control characters",
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string"
+    },
+    "native": {
+      "description": "native mods are no longer supported: a mod's own compiled code does not run in Longshot (a mod that needs native speed is a script with data rules or its own hook sites)",
+      "not": {}
+    },
+    "net": {
+      "description": "The servers the mod may reach: \"wss://host[:port]\", \"https://host[:port]\" (lower case, no path), or \"*\" for any. Each is also the permission net:<origin>, required unless optionalPermissions lists it. At most 64. Only with runtime",
+      "items": {
+        "anyOf": [
+          {
+            "const": "*"
+          },
+          {
+            "pattern": "^(?:https|wss)://[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
+            "type": "string"
+          }
+        ]
+      },
+      "maxItems": 64,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "optionalPermissions": {
+      "description": "What it may ask for while running. None may also be in permissions",
+      "items": {
+        "anyOf": [
+          {
+            "const": "state.read",
+            "description": "Can see what happens in your game"
+          },
+          {
+            "const": "settings.read",
+            "description": "Can see the settings of other mods it names"
+          },
+          {
+            "const": "storage",
+            "description": "Can keep its own data on this PC"
+          },
+          {
+            "const": "state.write",
+            "description": "Can change your game and what gets saved"
+          },
+          {
+            "const": "actors.read",
+            "description": "Can see the characters and enemies around you"
+          },
+          {
+            "const": "actors.write",
+            "description": "Can change the characters, enemies and things around you: their health, where they are, which way they face, how they move, whether they are seen, what they hold on to and what their behaviour is told"
+          },
+          {
+            "const": "actors.pose",
+            "description": "Can change how characters stand: turn, move and scale the bones of their bodies"
+          },
+          {
+            "const": "actors.animate",
+            "description": "Can change how characters move: play their animations and faces, change how fast they play and cancel the game's own"
+          },
+          {
+            "const": "actors.spawn",
+            "description": "Can make characters, enemies and things appear in your game, and take away the ones it made"
+          },
+          {
+            "const": "actors.remove",
+            "description": "Can take away characters, enemies and things that are in your game"
+          },
+          {
+            "const": "items.read",
+            "description": "Can see the items you find and the places you take them from"
+          },
+          {
+            "const": "input.read",
+            "description": "Can see the buttons you press on your controller"
+          },
+          {
+            "const": "input.write",
+            "description": "Can press buttons for you, and change what your controller does"
+          },
+          {
+            "const": "camera.write",
+            "description": "Can move the camera, pause the game and hide its HUD"
+          },
+          {
+            "const": "content.add",
+            "description": "Can add new items, characters and places to your game"
+          },
+          {
+            "const": "content.read",
+            "description": "Can read the names and data of the game's actors and texts"
+          },
+          {
+            "const": "items.grant",
+            "description": "Can give you items, and keeps a list of what it gave"
+          },
+          {
+            "const": "audio",
+            "description": "Can play its own sounds"
+          },
+          {
+            "const": "audio.game",
+            "description": "Can change how loud the game's own music, sounds and voices are"
+          },
+          {
+            "const": "audio.pad",
+            "description": "Can choose which of the game's sounds play from your controller's speaker"
+          },
+          {
+            "const": "ui.hud",
+            "description": "Can draw on your screen over the game"
+          },
+          {
+            "const": "ui.window",
+            "description": "Can open its own windows"
+          },
+          {
+            "const": "ui.settings",
+            "description": "Can show its own page in the Mods tab"
+          },
+          {
+            "const": "gfx.world",
+            "description": "Can draw its own shapes and labels in the game's world"
+          },
+          {
+            "const": "gfx.shader",
+            "description": "Can run its own graphics effects on your GPU"
+          },
+          {
+            "const": "gfx.capture",
+            "description": "Can save screenshots of the game to your screenshots folder"
+          },
+          {
+            "const": "gfx.seen",
+            "description": "Can tell which of the game's graphics programs were drawn lately"
+          },
+          {
+            "const": "gfx.afterdraw",
+            "description": "Can run its own graphics effects on the game's images while it draws"
+          },
+          {
+            "const": "gfx.pipeline",
+            "description": "Can change how the game's graphics are drawn (depth bias)"
+          },
+          {
+            "const": "gfx.curve",
+            "description": "Can change the colours of the game's picture (its tone map)"
+          },
+          {
+            "const": "gfx.constants",
+            "description": "Can change numbers the game's graphics programs read (draw distances)"
+          },
+          {
+            "const": "net:*",
+            "description": "Can talk to any server on the internet"
+          },
+          {
+            "const": "net.lan",
+            "description": "Can talk to devices on your home network"
+          },
+          {
+            "const": "mods.inspect",
+            "description": "(Longshot's own system mods only) Can see how your other mods run: their time, memory, faults and log"
+          },
+          {
+            "const": "mods.control",
+            "description": "(Longshot's own system mods only) Can restart your other mods and switch them on and off"
+          },
+          {
+            "const": "romfs.read",
+            "description": "Can read the game's own files on this PC (never with the network)"
+          },
+          {
+            "const": "memory.read",
+            "description": "Can read all of the running game's memory. Full access to the running game: only for mods you trust"
+          },
+          {
+            "const": "memory.write",
+            "description": "Can change the running game's memory directly, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
+          },
+          {
+            "const": "hooks.unsafe",
+            "description": "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust"
+          },
+          {
+            "const": "ipc",
+            "description": "(Longshot's own system mods only) Can talk to other programs on this PC through the local sockets or pipes it names"
+          },
+          {
+            "const": "discord.status",
+            "description": "Can change your Discord status, which your Discord friends see"
+          },
+          {
+            "const": "gfx.textures",
+            "description": "Can change how the game looks with its own pictures"
+          },
+          {
+            "const": "content.patch",
+            "description": "Can change the game's data in checked ways"
+          },
+          {
+            "const": "save.flags",
+            "description": "Can change what your game saves and how"
+          },
+          {
+            "const": "exefs",
+            "description": "Changes the game's own code. Full access to the running game: only for mods you trust"
+          },
+          {
+            "const": "settings.host",
+            "description": "(Longshot's own system mods only) Can change every setting of the Insert menu"
+          },
+          {
+            "const": "mods.host",
+            "description": "(Longshot's own system mods only) Can switch your mods on and off, change their settings and permissions, and restart the game"
+          },
+          {
+            "const": "hooks.observe",
+            "description": "Can see what happens at places in the game's code Longshot names"
+          },
+          {
+            "const": "hooks.change",
+            "description": "Can change values at places in the game's code Longshot names"
+          },
+          {
+            "const": "stats.read",
+            "description": "Can see how fast the game runs: its frame rate and frame times"
+          },
+          {
+            "const": "stats.system",
+            "description": "Can see what this PC is: the names of its processor, graphics card and driver, which can identify it (never with the network)"
+          },
+          {
+            "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
+            "pattern": "^net:(?:https|wss)://[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
+            "type": "string"
+          }
+        ]
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "permissions": {
+      "description": "What the mod must be granted to be enabled",
+      "items": {
+        "anyOf": [
+          {
+            "const": "state.read",
+            "description": "Can see what happens in your game"
+          },
+          {
+            "const": "settings.read",
+            "description": "Can see the settings of other mods it names"
+          },
+          {
+            "const": "storage",
+            "description": "Can keep its own data on this PC"
+          },
+          {
+            "const": "state.write",
+            "description": "Can change your game and what gets saved"
+          },
+          {
+            "const": "actors.read",
+            "description": "Can see the characters and enemies around you"
+          },
+          {
+            "const": "actors.write",
+            "description": "Can change the characters, enemies and things around you: their health, where they are, which way they face, how they move, whether they are seen, what they hold on to and what their behaviour is told"
+          },
+          {
+            "const": "actors.pose",
+            "description": "Can change how characters stand: turn, move and scale the bones of their bodies"
+          },
+          {
+            "const": "actors.animate",
+            "description": "Can change how characters move: play their animations and faces, change how fast they play and cancel the game's own"
+          },
+          {
+            "const": "actors.spawn",
+            "description": "Can make characters, enemies and things appear in your game, and take away the ones it made"
+          },
+          {
+            "const": "actors.remove",
+            "description": "Can take away characters, enemies and things that are in your game"
+          },
+          {
+            "const": "items.read",
+            "description": "Can see the items you find and the places you take them from"
+          },
+          {
+            "const": "input.read",
+            "description": "Can see the buttons you press on your controller"
+          },
+          {
+            "const": "input.write",
+            "description": "Can press buttons for you, and change what your controller does"
+          },
+          {
+            "const": "camera.write",
+            "description": "Can move the camera, pause the game and hide its HUD"
+          },
+          {
+            "const": "content.add",
+            "description": "Can add new items, characters and places to your game"
+          },
+          {
+            "const": "content.read",
+            "description": "Can read the names and data of the game's actors and texts"
+          },
+          {
+            "const": "items.grant",
+            "description": "Can give you items, and keeps a list of what it gave"
+          },
+          {
+            "const": "audio",
+            "description": "Can play its own sounds"
+          },
+          {
+            "const": "audio.game",
+            "description": "Can change how loud the game's own music, sounds and voices are"
+          },
+          {
+            "const": "audio.pad",
+            "description": "Can choose which of the game's sounds play from your controller's speaker"
+          },
+          {
+            "const": "ui.hud",
+            "description": "Can draw on your screen over the game"
+          },
+          {
+            "const": "ui.window",
+            "description": "Can open its own windows"
+          },
+          {
+            "const": "ui.settings",
+            "description": "Can show its own page in the Mods tab"
+          },
+          {
+            "const": "gfx.world",
+            "description": "Can draw its own shapes and labels in the game's world"
+          },
+          {
+            "const": "gfx.shader",
+            "description": "Can run its own graphics effects on your GPU"
+          },
+          {
+            "const": "gfx.capture",
+            "description": "Can save screenshots of the game to your screenshots folder"
+          },
+          {
+            "const": "gfx.seen",
+            "description": "Can tell which of the game's graphics programs were drawn lately"
+          },
+          {
+            "const": "gfx.afterdraw",
+            "description": "Can run its own graphics effects on the game's images while it draws"
+          },
+          {
+            "const": "gfx.pipeline",
+            "description": "Can change how the game's graphics are drawn (depth bias)"
+          },
+          {
+            "const": "gfx.curve",
+            "description": "Can change the colours of the game's picture (its tone map)"
+          },
+          {
+            "const": "gfx.constants",
+            "description": "Can change numbers the game's graphics programs read (draw distances)"
+          },
+          {
+            "const": "net:*",
+            "description": "Can talk to any server on the internet"
+          },
+          {
+            "const": "net.lan",
+            "description": "Can talk to devices on your home network"
+          },
+          {
+            "const": "mods.inspect",
+            "description": "(Longshot's own system mods only) Can see how your other mods run: their time, memory, faults and log"
+          },
+          {
+            "const": "mods.control",
+            "description": "(Longshot's own system mods only) Can restart your other mods and switch them on and off"
+          },
+          {
+            "const": "romfs.read",
+            "description": "Can read the game's own files on this PC (never with the network)"
+          },
+          {
+            "const": "memory.read",
+            "description": "Can read all of the running game's memory. Full access to the running game: only for mods you trust"
+          },
+          {
+            "const": "memory.write",
+            "description": "Can change the running game's memory directly, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
+          },
+          {
+            "const": "hooks.unsafe",
+            "description": "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust"
+          },
+          {
+            "const": "ipc",
+            "description": "(Longshot's own system mods only) Can talk to other programs on this PC through the local sockets or pipes it names"
+          },
+          {
+            "const": "discord.status",
+            "description": "Can change your Discord status, which your Discord friends see"
+          },
+          {
+            "const": "gfx.textures",
+            "description": "Can change how the game looks with its own pictures"
+          },
+          {
+            "const": "content.patch",
+            "description": "Can change the game's data in checked ways"
+          },
+          {
+            "const": "save.flags",
+            "description": "Can change what your game saves and how"
+          },
+          {
+            "const": "exefs",
+            "description": "Changes the game's own code. Full access to the running game: only for mods you trust"
+          },
+          {
+            "const": "settings.host",
+            "description": "(Longshot's own system mods only) Can change every setting of the Insert menu"
+          },
+          {
+            "const": "mods.host",
+            "description": "(Longshot's own system mods only) Can switch your mods on and off, change their settings and permissions, and restart the game"
+          },
+          {
+            "const": "hooks.observe",
+            "description": "Can see what happens at places in the game's code Longshot names"
+          },
+          {
+            "const": "hooks.change",
+            "description": "Can change values at places in the game's code Longshot names"
+          },
+          {
+            "const": "stats.read",
+            "description": "Can see how fast the game runs: its frame rate and frame times"
+          },
+          {
+            "const": "stats.system",
+            "description": "Can see what this PC is: the names of its processor, graphics card and driver, which can identify it (never with the network)"
+          },
+          {
+            "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
+            "pattern": "^net:(?:https|wss)://[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
+            "type": "string"
+          }
+        ]
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "reads": {
+      "description": "Other mods' settings the mod reads, read only: \"<mod id>:<setting id>\", at most 32 (settings.get with that id, and settings.readChanged). Needs the permission settings.read, which needs it; the prompt and the Mods tab name each. Only with runtime",
+      "items": {
+        "maxLength": 160,
+        "pattern": "^[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*:[a-z][a-z0-9_-]*$",
+        "type": "string"
+      },
+      "maxItems": 32,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "replaces": {
+      "anyOf": [
+        {
+          "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+          "type": "string"
+        },
+        {
+          "items": {
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      ],
+      "description": "Ids this mod used to have (after a rename or a transfer), so settings and saves carry over. Not its own id"
+    },
+    "requires": {
+      "description": "API features the mod cannot run without (\"player.state.life\"): parts joined by ., each a lower-case letter followed by letters, digits and _",
+      "items": {
+        "maxLength": 128,
+        "pattern": "^[a-z][A-Za-z0-9_]*(?:\\.[a-z][A-Za-z0-9_]*)*$",
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "runtime": {
+      "description": "\"js\" is the only runtime. Leave it out for a mod that runs no code",
+      "enum": [
+        "js"
+      ]
+    },
+    "saveFlags": {
+      "description": "The mod's own save flags, at most 256. Needs storage. Kept with the save slot in storage.save",
+      "items": {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "switch"
+            }
+          }
+        },
+        "properties": {
+          "default": {
+            "description": "Its value until set: within its range (0 when that is in it, else the nearer end)",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer"
+          },
+          "id": {
+            "description": "1 to 64 of letters, digits, ., _ and -; unique in the mod",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "switch: 0 or 1; counter: a whole number in its range",
+            "enum": [
+              "switch",
+              "counter"
+            ]
+          },
+          "max": {
+            "description": "(counter) Its highest, a whole number of 32 bits (2147483647 when not given)",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer"
+          },
+          "min": {
+            "description": "(counter) Its lowest, a whole number of 32 bits (0 when not given)",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "then": {
+          "properties": {
+            "max": false,
+            "min": false
+          }
+        },
+        "type": "object"
+      },
+      "maxItems": 256,
+      "type": "array"
+    },
+    "saves": {
+      "default": "shared",
+      "description": "Whether the mod's saves are the game's own slots or a set of their own",
+      "enum": [
+        "shared",
+        "separate"
+      ]
+    },
+    "settings": {
+      "description": "Declared settings, at most 64, each checked as the settings guide says",
+      "items": {
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "choice"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "options": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "choice"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "hints": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "slider",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "defaultText": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "slider",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "displayScale": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "slider",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "min": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "slider",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "max": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "slider",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "step": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "slider",
+                      "number"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "unit": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "text"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "maxLength": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "text"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "secret": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "keybind",
+                      "binding"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "pad": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "enum": [
+                      "binding"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "toggle": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "toggle"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "choice"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "options"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "slider"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "min",
+                "max"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "number"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "text"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "maxLength": 4096,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "keybind"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "pattern": "^(?:[A-Z0-9]|Num[0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$",
+                          "type": "string"
+                        },
+                        {
+                          "enum": [
+                            "MouseLeft",
+                            "MouseRight",
+                            "MouseMiddle",
+                            "Mouse4",
+                            "Mouse5",
+                            "Backspace",
+                            "Tab",
+                            "Enter",
+                            "Shift",
+                            "Ctrl",
+                            "Alt",
+                            "CapsLock",
+                            "Space",
+                            "PageUp",
+                            "PageDown",
+                            "End",
+                            "Home",
+                            "Left",
+                            "Up",
+                            "Right",
+                            "Down",
+                            "Delete",
+                            "Num*",
+                            "Num+",
+                            "Num-",
+                            "Num.",
+                            "Num/",
+                            "LShift",
+                            "RShift",
+                            "LCtrl",
+                            "RCtrl",
+                            "LAlt",
+                            "RAlt",
+                            ";",
+                            "=",
+                            ",",
+                            "-",
+                            ".",
+                            "/",
+                            "`",
+                            "[",
+                            "\\",
+                            "]",
+                            "'"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "pattern": "^(?:[A-Z0-9]|Num[0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$",
+                                  "type": "string"
+                                },
+                                {
+                                  "enum": [
+                                    "MouseLeft",
+                                    "MouseRight",
+                                    "MouseMiddle",
+                                    "Mouse4",
+                                    "Mouse5",
+                                    "Backspace",
+                                    "Tab",
+                                    "Enter",
+                                    "Shift",
+                                    "Ctrl",
+                                    "Alt",
+                                    "CapsLock",
+                                    "Space",
+                                    "PageUp",
+                                    "PageDown",
+                                    "End",
+                                    "Home",
+                                    "Left",
+                                    "Up",
+                                    "Right",
+                                    "Down",
+                                    "Delete",
+                                    "Num*",
+                                    "Num+",
+                                    "Num-",
+                                    "Num.",
+                                    "Num/",
+                                    "LShift",
+                                    "RShift",
+                                    "LCtrl",
+                                    "RCtrl",
+                                    "LAlt",
+                                    "RAlt",
+                                    ";",
+                                    "=",
+                                    ",",
+                                    "-",
+                                    ".",
+                                    "/",
+                                    "`",
+                                    "[",
+                                    "\\",
+                                    "]",
+                                    "'"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "pad": {
+                          "anyOf": [
+                            {
+                              "description": "A controller button, or a chord joined with +, such as \"ZR\" or \"L+R\"",
+                              "maxLength": 32,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "color"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "pattern": "^#[0-9A-Fa-f]{6}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "button"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "binding"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "codec": false,
+                "default": {
+                  "type": "boolean"
+                },
+                "pad": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "store"
+              ]
+            }
+          },
+          {
+            "else": {
+              "properties": {
+                "id": {
+                  "pattern": "^[a-z][A-Za-z0-9_]{0,63}$"
+                }
+              }
+            },
+            "if": {
+              "required": [
+                "store"
+              ]
+            },
+            "then": {
+              "properties": {
+                "id": {
+                  "pattern": "^[a-z][A-Za-z0-9_:-]{0,63}$"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "store"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "scope"
+                ]
+              }
+            }
+          }
+        ],
+        "properties": {
+          "abi": {
+            "description": "(Longshot's own area mods only) the native sides that read it: each puts its field in the generated LsSettings snapshot (game/settings_abi.h)",
+            "items": {
+              "enum": [
+                "renderer",
+                "host"
+              ]
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "choiceNeeds": {
+            "description": "(Longshot's own area mods only; choice) a capability per option, \"\" always offered: an option whose capability is missing is listed only while it is the value",
+            "items": {
+              "enum": [
+                "",
+                "dlss",
+                "dlaa",
+                "fsr3",
+                "fsr4",
+                "fsr4Aa",
+                "xess",
+                "xessAa",
+                "dlssFg",
+                "builtinFg",
+                "fsr3Fg",
+                "framegen",
+                "hdr",
+                "reflex",
+                "antiLag",
+                "intel",
+                "presentQueue",
+                "gyro",
+                "nfc",
+                "microphone",
+                "laptop",
+                "fsr4Lite",
+                "dlss5",
+                "dlss5Model",
+                "simTurf"
+              ]
+            },
+            "type": "array"
+          },
+          "choiceTop": {
+            "description": "(Longshot's own area mods only; choice or slider) the capability whose number its values stop at",
+            "enum": [
+              "dlssFgMost"
+            ]
+          },
+          "choicesFrom": {
+            "description": "(Longshot's own area mods only; choice) the list its choices continue with after its options",
+            "enum": [
+              "outputSizes",
+              "aspects",
+              "monitors",
+              "gpus",
+              "audioOutputs",
+              "microphones",
+              "reshadePresets",
+              "menuLanguages",
+              "gameLanguages",
+              "nfcTags"
+            ]
+          },
+          "codec": {
+            "description": "(Longshot's own area mods only) how its line in longshot_options.ini is written, when not as its whole number",
+            "enum": [
+              "int",
+              "size",
+              "device",
+              "monitor",
+              "mic",
+              "gpu",
+              "aspect",
+              "view",
+              "language",
+              "outputText"
+            ]
+          },
+          "commitOnRelease": {
+            "description": "(Longshot's own area mods only) a heavy slider, set when its drag ends",
+            "type": "boolean"
+          },
+          "confirm": {
+            "description": "(Longshot's own area mods only; button, choice with a press, or toggle) the question asked before it acts (a toggle: before it turns on)",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "default": {
+            "description": "Its value until the player changes it (each type's: settings.md)"
+          },
+          "defaultText": {
+            "description": "(slider, number) its row's text at its default (\"100% (original)\")",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "displayScale": {
+            "description": "(slider, number) its value shown times this, with as many decimals as it has (at most 4): 0.1 shows a value kept in tenths, 40, as 4.0; kept and set unscaled",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000.0,
+            "type": "number"
+          },
+          "first": {
+            "description": "(Longshot's own area mods only; choice) the first option's value in the file and the snapshot: the value is first plus the index",
+            "maximum": 1000,
+            "minimum": -1000,
+            "type": "integer"
+          },
+          "help": {
+            "description": "What the help box says when its row is selected, up to 1024 bytes",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "hidden": {
+            "description": "(Longshot's own area mods only) no row anywhere: kept, listed and set for a run, never shown",
+            "type": "boolean"
+          },
+          "hideWhen": {
+            "description": "(Longshot's own area mods only) an expression over the facts: its row hidden while it holds",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "hintWhen": {
+            "description": "(Longshot's own area mods only) its line by the facts now: the first rule that holds, over its own (a list of { when, text, vars } or { when, from })",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "a text fact, in place of text",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "the English text, letter-exact: the menu's strings are keyed by it",
+                  "type": "string"
+                },
+                "vars": {
+                  "description": "its values: expressions, or texts of their own",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "when": {
+                  "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "hints": {
+            "description": "(choice) a line of help an option, shown under its row; settings.setHints changes them",
+            "items": {
+              "maxLength": 1024,
+              "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "id": {
+            "description": "A lower-case letter, then letters, digits and _ (and - with a store), at most 64; unique in the mod. What get and set take, and with store options its line's key in longshot_options.ini",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "label": {
+            "description": "Its row's name, 1 to 128 bytes, no control character",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "legacyId": {
+            "description": "(Longshot's own system mods only, until input movies name settings by key) its old HOS_OPT_* number",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lockedBy": {
+            "additionalProperties": false,
+            "description": "Its row locked while this other setting is on (not 0): greyed out, why under its help, the player's changes refused, showing value meanwhile (its own value without one). The setting's value is kept",
+            "properties": {
+              "setting": {
+                "description": "One of the mod's own by its id, or another mod's as <mod id>:<setting id>",
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              "value": {
+                "description": "The value its row shows while locked: one the setting takes"
+              },
+              "why": {
+                "description": "Why it is locked, shown under its help",
+                "maxLength": 1024,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "setting",
+              "why"
+            ],
+            "type": "object"
+          },
+          "lockedWhen": {
+            "description": "(Longshot's own area mods only) why it is locked by the facts now: the first rule that holds (a list of { when, text, vars } or { when, from })",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "a text fact, in place of text",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "the English text, letter-exact: the menu's strings are keyed by it",
+                  "type": "string"
+                },
+                "vars": {
+                  "description": "its values: expressions, or texts of their own",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "when": {
+                  "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "max": {
+            "description": "(slider, number) Its highest; a slider's is required",
+            "type": "number"
+          },
+          "maxLength": {
+            "default": 256,
+            "description": "(text) Its most bytes, 1 to 4096 (256 when not given)",
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min": {
+            "description": "(slider, number) Its lowest; a slider's is required, and less than max",
+            "type": "number"
+          },
+          "native": {
+            "description": "Gone: its fields (store, presetExempt, shownIf, hints, defaultText) are the setting's own",
+            "not": {}
+          },
+          "needs": {
+            "description": "(Longshot's own area mods only) a capability of this PC its row needs to be shown at all",
+            "enum": [
+              "dlss",
+              "dlaa",
+              "fsr3",
+              "fsr4",
+              "fsr4Aa",
+              "xess",
+              "xessAa",
+              "dlssFg",
+              "builtinFg",
+              "fsr3Fg",
+              "framegen",
+              "hdr",
+              "reflex",
+              "antiLag",
+              "intel",
+              "presentQueue",
+              "gyro",
+              "nfc",
+              "microphone",
+              "laptop",
+              "fsr4Lite",
+              "dlss5",
+              "dlss5Model",
+              "simTurf"
+            ]
+          },
+          "notPickable": {
+            "description": "(Longshot's own area mods only; choice) options shown but never picked: the arrows pass them",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "noteWhen": {
+            "description": "(Longshot's own area mods only) (a choice) a note beside each of its values, `value` that value: the first rule that holds (a list of { when, text, vars } or { when, from })",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "a text fact, in place of text",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "the English text, letter-exact: the menu's strings are keyed by it",
+                  "type": "string"
+                },
+                "vars": {
+                  "description": "its values: expressions, or texts of their own",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "when": {
+                  "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "options": {
+            "description": "(choice) 1 to 64 labels, none twice; the value is an option's index",
+            "items": {
+              "description": "An option's label",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "pad": {
+            "anyOf": [
+              {
+                "description": "A controller button, or a chord joined with +, such as \"ZR\" or \"L+R\"",
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "description": "(keybind) beside a default that is a key's name: a controller chord for its action while the value has no button (\"L+R\"); (binding) true: the control takes gamepad inputs"
+          },
+          "place": {
+            "additionalProperties": false,
+            "description": "Its row in the Insert menu, beside the game's own (else it is on the mod's page alone): tab required; section a heading's id, the tab's top when not given; one of after and before, a row's key; order a whole number, lower first among the rows at the same anchor, 0 when not given",
+            "not": {
+              "required": [
+                "after",
+                "before"
+              ]
+            },
+            "properties": {
+              "after": {
+                "description": "The row's key it goes after",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              "before": {
+                "description": "The row's key it goes before",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              "order": {
+                "description": "Lower first among the rows at the same anchor, 0 when not given",
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              },
+              "section": {
+                "description": "A heading's id, the tab's top when not given",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              "tab": {
+                "description": "The Insert menu's tab",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tab"
+            ],
+            "type": "object"
+          },
+          "presetExempt": {
+            "description": "Quality presets leave its row alone",
+            "type": "boolean"
+          },
+          "renamedFrom": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              }
+            ],
+            "description": "its old id, or its old ids (newest first): a value kept under one and none under its id is read as this setting's once, and written back under its id"
+          },
+          "restart": {
+            "description": "true: it applies at the next start, and its row says so (the mod still reads the new value at once)",
+            "type": "boolean"
+          },
+          "restartLabel": {
+            "description": "(Longshot's own area mods only) its name in the restart question",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "restartWhen": {
+            "description": "(Longshot's own area mods only) an expression over the facts: a restart applies it while it holds",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "scope": {
+            "description": "Where its value is kept: global (once on this PC), profile (the default: with the mod list) or save (with the save slot)",
+            "enum": [
+              "global",
+              "profile",
+              "save"
+            ]
+          },
+          "secret": {
+            "description": "(text) Shown as dots, never logged",
+            "type": "boolean"
+          },
+          "shownIf": {
+            "description": "Its row shown only while this setting is on (not 0): one of the mod's own by its id, or another mod's as <mod id>:<setting id>",
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string"
+          },
+          "shownIn": {
+            "description": "(Longshot's own area mods only) the values of shownIf's setting that show the row, when not every one but 0",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "shownOrder": {
+            "description": "(Longshot's own area mods only; choice) its options' indexes, each once, in the order its list shows them: the values and the saved settings keep their numbers",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "step": {
+            "description": "(slider, number) More than 0 (a slider's 1 when not given, at most 10000 steps); the value is on a step from min (or 0)",
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "stopsAtEnds": {
+            "description": "(Longshot's own area mods only) a choice held at its ends",
+            "type": "boolean"
+          },
+          "store": {
+            "description": "In place of scope: options, kept in longshot_options.ini under its id (a key no other mod's setting holds, and none of Longshot's own); run, kept for the run alone",
+            "enum": [
+              "options",
+              "run"
+            ]
+          },
+          "switch": {
+            "description": "(Longshot's own area mods only) the environment switch that sets it for a run, as LONGSHOT_SET would",
+            "pattern": "^(RX|HOS|LONGSHOT)_[A-Z0-9_]+$",
+            "type": "string"
+          },
+          "switchAdd": {
+            "description": "(Longshot's own area mods only; slider, with switch) added to the switch's value: 1 where 0 is Auto",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "switchScale": {
+            "description": "(Longshot's own area mods only; slider, with switch) the switch's value times this, then switchAdd",
+            "type": "integer"
+          },
+          "switchValues": {
+            "description": "(Longshot's own area mods only; choice, with switch) the switch's value per option, \"\" for none",
+            "items": {
+              "maxLength": 32,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "textWhen": {
+            "description": "(Longshot's own area mods only) its value's text by the facts now: the first rule that holds, over its own (a list of { when, text, vars } or { when, from })",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "a text fact, in place of text",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "the English text, letter-exact: the menu's strings are keyed by it",
+                  "type": "string"
+                },
+                "vars": {
+                  "description": "its values: expressions, or texts of their own",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "when": {
+                  "description": "an expression over the facts (docs/dev/reference/settings-declarations.md); left out, always",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "toggle": {
+            "description": "(binding; Longshot's own built-in mods only) the control has a Toggle column: its value",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "toggle, choice, slider, number, text, keybind or color (button and binding: Longshot's own built-in mods only)",
+            "enum": [
+              "toggle",
+              "choice",
+              "slider",
+              "number",
+              "text",
+              "keybind",
+              "color",
+              "button",
+              "binding"
+            ]
+          },
+          "unit": {
+            "description": "(slider, number) Its unit, up to 16 bytes",
+            "maxLength": 16,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "valueFrom": {
+            "description": "(Longshot's own area mods only) the fact its row shows as its value (a view of other settings)",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "verb": {
+            "description": "(Longshot's own area mods only; button) what its press does, for a prompt",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "wraps": {
+            "description": "(Longshot's own area mods only) a slider that goes round",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label"
+        ],
+        "type": "object"
+      },
+      "maxItems": 64,
+      "type": "array"
+    },
+    "sites": {
+      "description": "Kept for the spec's inline form of a mod's own sites; not read yet. A mod's own hook sites are its sites.toml beside mod.toml, with the permission hooks.unsafe (Longshot's own built-in Rust mods: the sites their handlers use)",
+      "type": "array"
+    },
+    "snapshot": {
+      "additionalProperties": {
+        "pattern": "^(f32|i32|u32|bool)(\\[([1-9]|[1-5][0-9]|6[0-4])\\])?$",
+        "type": "string"
+      },
+      "description": "The values the mod's rules and handlers read at a hit, by name and type (f32, i32, u32 or bool, or a table of 1 to 64 of one: \"f32[8]\"), at most 256 values in all. Its script publishes them whole with longshot/hooks' publish",
+      "maxProperties": 64,
+      "propertyNames": {
+        "pattern": "^[a-z][A-Za-z0-9]{0,31}$"
+      },
+      "type": "object"
+    },
+    "sourceCode": {
+      "description": "Where the mod's source can be read, an https:// web address (its folder in a repository, or its own repository): the launcher links to it, and a repo's index carries it",
+      "maxLength": 1024,
+      "pattern": "^https://[^/\\s][^\\s]*$",
+      "type": "string"
+    },
+    "system": {
+      "additionalProperties": false,
+      "description": "(Longshot's own system mods only) how it starts; only a system mod's is read",
+      "properties": {
+        "enabled": {
+          "description": "always: loads with no mod of the player's too; with-mods (the default): only beside one",
+          "enum": [
+            "always",
+            "with-mods"
+          ]
+        },
+        "required": {
+          "description": "The player cannot switch it off",
+          "type": "boolean"
+        },
+        "titleSkip": {
+          "description": "One of its toggle settings: on at the start, the run starts in the newest save past the title screen",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "version": {
+      "description": "This release's version, major.minor.patch: three whole numbers from 0 to 65535 with no leading zeros, no pre-release tag",
+      "pattern": "^(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\\.(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\\.(?:0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "version"
+  ],
+  "title": "Longshot mod.toml",
+  "type": "object"
+}

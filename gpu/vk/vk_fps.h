@@ -86,5 +86,8 @@ fps_stats::Summary fps_summary(int64_t now, int64_t window, int64_t low_window);
 /// count columns: per column its slowest frame (copied into frames[c], ms 0 for none) and whether it built pipelines or left
 /// draws out; returns the slowest frame time shown
 float fps_graph(int64_t now, int count, fps_stats::Frame* frames, bool* marks, double* scroll = nullptr);
+/// The frames presented after since (fps_clock's), within the graph's window back from now, oldest first: the newest cap at
+/// most into out, their count (longshot/stats history's raw frames, MkwVkRenderer.frame_samples)
+int fps_samples(int64_t since, int64_t now, int cap, fps_stats::Frame* out);
 
 } // namespace mkwvk

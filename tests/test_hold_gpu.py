@@ -1,7 +1,7 @@
 """Queues stopped at a wait are not made to go while a thread of the game's waits for the GPU (gpu/vk/hold_gpu.h).
 
 The order's watch thread (gpu/vk/vk_replay.cpp sync_watch) makes queues stopped for longer than hold_ms go past their
-waits: a game that polls for that work would wait for ever otherwise. But OoT's main thread waits once a frame for the GPU
+waits: a game that polls for that work would wait for ever otherwise. But the game's main thread waits once a frame for the GPU
 to finish the frame before (nvnSyncWait, its own queue's recorded work), and makes the signal the stopped queues wait for
 after that wait. When the GPU took longer than hold_ms (a load's uploads), the stopped queues were made to go and the frame
 was drawn with what the game had not written yet: the lit scene and Link dark for a frame (issue 366). Now they are held on
@@ -42,8 +42,8 @@ def need(cond, why):
 
 def check_source():
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    row = next((l for l in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8").splitlines()
-                if l.startswith("SW(RX_VK_HOLD_GPU_MS,")), "")
+    toml = (ROOT / "game/mods/renderer-settings/mod.toml").read_text(encoding="utf-8")
+    row = next((b for b in toml.split("[[settings]]") if 'id = "hold_gpu_ms"' in b and 'switch = "RX_VK_HOLD_GPU_MS"' in b), "")
     need('#include "hold_gpu.h"' in replay, "vk_replay.cpp no longer includes hold_gpu.h")
 
     waiter = block(replay, "struct GpuWaiter {")
@@ -69,10 +69,11 @@ def check_source():
     force = watch[watch.index("case hold_gpu::Choice::Force:"):]
     need("drain(3);" in force and watch.count("drain(3);") == 1, "the stopped queues are made to go only where the rule says so")
     need(watch.index("schedule();") < watch.index("hold_gpu::choose("), "the look at the queues comes before the hold's question")
-    need('getenv("RX_VK_HOLD_GPU_MS")' in watch, "the bound's switch is read in sync_watch")
+    need("settings_start().hold_gpu_ms" in watch, "the bound's setting (hold_gpu_ms, RX_VK_HOLD_GPU_MS) is read in sync_watch")
     need("(double)hold_ms()" in watch, "the bound is never under hold_ms")
 
-    need("<ms>" in row, "gpu/vk/switches.def has no row for the hold's switch, or it does not say its value is <ms>")
+    need("in whole ms" in row and "switchAdd = 1" in row,
+         "renderer-settings has no hold_gpu_ms setting for the hold's switch, or it does not say its value is whole ms plus one")
 
 
 def main():

@@ -1,8 +1,8 @@
 // (longshot) The FPS counter's measurements (vk_fps.h): the game's frames, present to present on the thread that presents,
-// into a ring of the last seconds; from Breakdown on, where each frame's time went. OoT simulates on its main thread and
+// into a ring of the last seconds; from Breakdown on, where each frame's time went. The game simulates on its main thread and
 // records its frame on its presentation thread, which presents: the parts are that thread's. The renderer's time is its
 // entries' (submit, present, finish, which replay on the calling thread), less the waits inside them; the waits for the GPU
-// are the recording slots', the fences', the swapchain's frame fence, OoT's own present poll (the host's, MkwVkHost
+// are the recording slots', the fences', the swapchain's frame fence, the game's own present poll (the host's, MkwVkHost
 // slept_ns) and a present that waited for the frame's copy (NVIDIA on Linux: vk_replay.cpp present_out; the presenter
 // thread's wait for it); the pacing is the window acquire's sleep, the game's other sleeps, vsync (the swapchain's acquire
 // and present) and Reflex's or Anti-Lag 2's wait; the game is the rest, its own code on that thread and its waits for its
@@ -168,6 +168,19 @@ void fps_presented() {
 fs::Summary fps_summary(int64_t now, int64_t window, int64_t low_window) {
     std::lock_guard lk(ring_mu);
     return fs::summarize(ring, now, window, low_window);
+}
+
+int fps_samples(int64_t since, int64_t now, int cap, fs::Frame* out) {
+    if (cap <= 0) return 0;
+    std::lock_guard lk(ring_mu);
+    int n = 0;   // (the newest frames after since, within the graph's window: at most cap)
+    while (n < ring.size() && n < cap) {
+        const fs::Frame& f = ring.back(n);
+        if (f.at_ns <= since || now - f.at_ns > fs::kGraphWindow) break;
+        n++;
+    }
+    for (int i = 0; i < n; i++) out[i] = ring.back(n - 1 - i);   // (oldest first)
+    return n;
 }
 
 float fps_graph(int64_t now, int count, fs::Frame* frames, bool* marks, double* scroll) {

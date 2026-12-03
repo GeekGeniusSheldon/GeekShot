@@ -553,13 +553,13 @@ static void recreate_bt_dsp(int percent) {
     ReleaseSRWLockExclusive(&life);
 }
 static void bt_close_locked(DWORD timeout);
-int rh_bt_open(void *pad, const char *hid_path) {
-    if (!rh_ok || !hid_path || !*hid_path) return 0;
+int rh_bt_open(void *pad) {
+    if (!rh_ok || !hos_sdl_pad_hid_can(pad)) return 0;
     AcquireSRWLockExclusive(&life);
     int ok = 0;
     if (bt_thread && !bt_run) bt_close_locked(0);
     if (!closed && !bt_pad) {
-        void *hid = hos_sdl_hid_open(hid_path);
+        void *hid = hos_sdl_pad_hid_open(pad);
         const int p = (int)gain_percent;
         RenHdcDualSenseDsp *dsp = hid ? rh.dualsense_dsp_create(p < 10 ? 10 : p > 100 ? 100 : p, false) : NULL;
         if (dsp) {
@@ -665,13 +665,13 @@ static DWORD WINAPI sv_main(LPVOID unused) {
     return 0;
 }
 static void sv_close_locked(DWORD timeout);
-int rh_steam_open(void *pad, const char *hid_path, int cable) {
-    if (!rh_ok || !hid_path || !*hid_path) return 0;
+int rh_steam_open(void *pad, int cable) {
+    if (!rh_ok || !hos_sdl_pad_hid_can(pad)) return 0;
     AcquireSRWLockExclusive(&life);
     int ok = 0;
     if (sv_thread && !sv_run) sv_close_locked(0);
     if (!closed && !sv_pad) {
-        void *hid = hos_sdl_hid_open(hid_path);
+        void *hid = hos_sdl_pad_hid_open(pad);
         const int p = (int)gain_percent;
         /* (crisp notes on, and RenHDrum's 40 ppm drift compensation, as its guide says) */
         RenHdcDualSenseDsp *dsp = hid ? rh.valve_grip_dsp_create_ex(p < 10 ? 10 : p > 100 ? 100 : p, true, true) : NULL;

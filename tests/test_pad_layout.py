@@ -77,6 +77,7 @@ static LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG c) { LONG 
 static void Sleep(int ms) { (void)ms; }
 static void hos_log(const char *f, ...) { (void)f; }
 static const char *hos_options_file(void) { return ""; }   /* (no options file: the defaults; host/options_path.c) */
+#include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
 /* TABLE */
 """
 
@@ -87,6 +88,8 @@ extern "C" int hos_binding(int set, int button, int slot);
 extern "C" void hos_bind(int set, int button, int slot, int code);
 struct Host { int (*binding)(int, int, int); void (*bind)(int, int, int, int); } host_value{hos_binding, hos_bind}, *host = &host_value;
 bool can_bind() { return true; }
+int binds_moves;   // (read by none: the layout's own checks are the host table's)
+static void binds_moved() { binds_moves++; }   // (menu_module.h: the game reads the moved bindings' lines back)
 struct { int pad_layout = 0; int prompts = 0; } opts;
 /* OWN */
 /* APPLY */
@@ -171,11 +174,11 @@ def sources(root):
 
 class PadLayoutTests(unittest.TestCase):
     def test_the_row_takes_what_the_preset_gave(self):
-        # (the row's own on_change, gpu/vk/menu/bindings.cpp: the preset bound, then the row read back from the bindings)
+        # (#2434 f: the game's Layout preset taken by gpu/vk/menu/bindings.cpp's applier: the preset bound, then read back)
         module = (ROOT / "gpu" / "vk" / "menu" / "bindings.cpp").read_text(encoding="utf-8")
         chosen = block(module, module.index("void pad_layout_chosen(int v)"))
         self.assertLess(chosen.index("apply_pad_layout(v);"), chosen.index("opts.pad_layout = detect_pad_layout();"))
-        self.assertIn(".on_change = MENU_HOOK(pad_layout_chosen)", module,
+        self.assertIn("if (take_setting(opts.pad_layout, now.layout_preset)) pad_layout_chosen(opts.pad_layout);", module,
                       "the Layout preset row no longer takes its value from detect_pad_layout after the preset")
 
     def test_presets(self):
@@ -190,7 +193,7 @@ class PadLayoutTests(unittest.TestCase):
             (tmp / "menu.cpp").write_text(fixture, encoding="utf-8")
             binary = tmp / ("t.exe" if sys.platform == "win32" else "t")
             build = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-I", str(ROOT / "gpu" / "vk"),
-                                    "-I", str(ROOT / "gpu"),
+                                    "-I", str(ROOT / "gpu"), "-I", str(ROOT / "tests" / "fixtures"),
                                     "-c", str(tmp / "hid.c"), "-o", str(tmp / "hid.o")], text=True, capture_output=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             build = subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", str(tmp / "menu.cpp"), str(tmp / "hid.o"), "-o", str(binary)],

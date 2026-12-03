@@ -3,15 +3,16 @@
 
     dev.py ab --env NAME=VALUE [...]            a switch, set against unset, on one runtime (no build)
     dev.py ab --a NAME=VALUE --b NAME=VALUE     a switch, two values
-    dev.py ab                                   this checkout's committed change (its pack) against its base (main)
+    dev.py ab                                   this checkout's committed change against its base (main)
        [--scene NAME | --save FOLDER [--slot NN] | --route ROUTE [--sync N]] [--seconds 60] [--runs 3] [--warmup 10]
        [--options FILE] [--dynamic]
        [--set NAME=VALUE] [--framegen] [--vsync] [--headless] [--runtime DIR] [--separate] [--allow KEY] [--dirty]
        [--threads] [--dry-run] [--scenes]
 
 What it does:
-  - builds (a change): `dev.py base` (only when missing), `dev.py pack` (the pack layer builds only what changed), and the
-    two runtimes (rt-<checkout>, rt-base), each refreshed in place only when it no longer matches its base and pack;
+  - builds (a change): `dev.py base` (only when missing) and the two runtimes, `dev.py rt` (rt-<checkout>: this checkout
+    built over the base, incrementally) and `dev.py rt --empty` (rt-base), each refreshed in place unless it is current,
+    its caches kept;
   - each game run is one job of the PC's queue in timing mode (the control bridge's supervisor started through
     `dev.py queue run --mode timing`), started once, from a save in a user folder of the run's own, the title skipped by
     the game's Skip title screen row, the scene reached with the Debug tab's teleport and age switch, then a warm-up
@@ -55,6 +56,7 @@ SCENES = {
     "hyrule-field-night": ("kokiri-start", "Hyrule Field", "child", 22, "Hyrule Field at 22:00, child"),
     "market": ("kokiri-start", "Market", "child", None, "Market, child (crowded)"),
     "kakariko": ("kokiri-start", "Kakariko Village", "child", None, "Kakariko Village, child"),
+    "lost-woods": ("kokiri-start", "Lost Woods", "child", None, "Lost Woods, child (the heaviest cloth: #2036's scene)"),
     "lake-hylia": ("kokiri-start", "Lake Hylia", "adult", None, "Lake Hylia, adult (water)"),
     "deku-tree": ("kokiri-start", "Inside the Deku Tree", "child", None, "Inside the Deku Tree, child (a dungeon)"),
     "fire-temple": ("kokiri-start", "Fire Temple", "adult", None, "Fire Temple, adult (heat haze)"),
@@ -62,11 +64,10 @@ SCENES = {
 DEFAULT_SCENE = "hyrule-field"
 # (what every run sets alike: the cap off, the frame trace the numbers come from, sound at volume 0, no Discord thread,
 # the window behind the one in front)
-COMMON_ENV = {"HOS_FPS_MAX": "1000", "RX_VK_FRAME_TRACE": "1", "HOS_AUDIO_MUTE": "1", "HOS_DISCORD": "0",
+COMMON_ENV = {"HOS_FPS_MAX": "1000", "RX_VK_FRAME_TRACE": "1", "HOS_AUDIO_MUTE": "1", "HOS_SYSTEM_MODS_OFF": "discord",
               "HOS_WINDOW_NOACTIVATE": "1"}
-# (the pinned options file's rows set for every run: the title skipped (game/oot_autoload.c: A as the game waits on the title,
-# its file list and its check, the sites menu.buttonWait; by the clock on a build without them), V-Sync Off, frame
-# generation Off)
+# (the pinned options file's rows set for every run: the title skipped (the Skip title system mod, game/mods/skip-title:
+# straight into the newest save, no title screen), V-Sync Off, frame generation Off)
 SKIP_TITLE, VSYNC_OFF, FRAMEGEN_OFF = ("skip_title_screen", 1), ("vsync", 2), ("frame_generation", 0)
 # (and the Render resolution at 67 %, DLSS's and FSR's Quality share (gpu/vk/upscaler_rows.h kPercent[3]), where the options
 # file leaves it at Auto: the game's dynamic resolution sizes the 3D to the GPU's load, so a change that saves GPU time comes
@@ -80,7 +81,8 @@ COLD = {"pipe_waits": 0, "pipelines_ms": 1.0, "translate_ms": 1.0}
 QUIET_S, WARM_MAX_S = 5, 120
 AB_PERIOD_S = 3
 NAME = re.compile(r"[A-Z][A-Z0-9_]*")
-WIRED = re.compile(r'hos_ab_value\("([A-Z0-9_]+)"')
+# (a reader's hos_ab_value("NAME", ...) in C or C++, host_sys's ab_value(c"NAME", ...) in the game side's Rust)
+WIRED = re.compile(r'(?:\bhos_ab_value\(|\bab_value\(c)"([A-Z0-9_]+)"')
 INT = re.compile(r"-?\d+")
 AB_LINE = re.compile(r"\bab: ")   # (host/hos_ab.c's lines)
 SLOW_MS = 50.0   # (a frame this long or longer is a hitch a player sees)
@@ -100,6 +102,12 @@ UNREADY_ROW_TEXT = "Load an area"   # (gpu/vk/menu/sim_turf_settings.h decimal: 
 MENU_KEY = re.compile(r"options file's (\w+)=|\((\w+) in the options file\)")
 # (a runtime's frame trace, in its logs folder: diagnostics/logs/ in one longshot-builder organized, common.game_diagnostics)
 TRACE = "longshot_frames.csv"
+
+
+def trace_path(runtime):
+    """Where the game writes its frame trace (gpu/vk/vk_paths.h log_path): diagnostics/logs/ in an organized game folder
+    (data/image.bin there), else logs/"""
+    return common.game_diagnostics(runtime, "logs/" + TRACE)
 
 
 def die(text):
@@ -130,12 +138,12 @@ def differing(a, b):
 
 def wired_switches(root=common.ROOT):
     """The switches HOS_AB can flip within a run: those whose reader calls hos_ab_value("NAME", ...) (host/hos_ab.c), in
-    host/, gpu/ or the game's code (game/)"""
+    host/, gpu/ or the game's code (game/: its Rust through host_sys's ab_value(c"NAME", ...))"""
     names = set()
     for top in ("host", "game", "gpu"):
         for d, _, files in os.walk(os.path.join(root, top)):
             for f in files:
-                if f.endswith((".c", ".cpp", ".h")):
+                if f.endswith((".c", ".cpp", ".h", ".rs")):
                     with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
                         names.update(WIRED.findall(fh.read()))
     return names
@@ -201,6 +209,10 @@ def menu_rows(names, root=common.ROOT):
             m = re.match(r"SW\(([A-Z0-9_]+),", line)
             if m and m.group(1) in names:
                 keys.update(k for found in MENU_KEY.findall(line) for k in found if k)
+            # (a switch that sets a setting for the run: SETTING(NAME, "system/<mod>:<key>"), the key its row saves)
+            s = re.match(r'SETTING\(([A-Z0-9_]+), "[^":]+:([a-z0-9_]+)"\)', line)
+            if s and s.group(1) in names:
+                keys.add(s.group(2))
     return keys
 
 
@@ -548,58 +560,26 @@ def noisy_suffix(r):
 
 # ---- runtimes and commits ----
 
-def runtime_current(d, rt, pack):
-    """The runtime rt is what `dev.py packs rt d rt [pack]` would make now: the same base, the same pack, the same modules
-    and generated files (pack.json); a stale one is made again"""
-    try:
-        with open(os.path.join(rt, "dev_packs.json"), encoding="utf-8") as f:
-            made = json.load(f)
-        b = packs.read_base(d)
-        meta = {"files": {}, "generated": [], "deleted": []}
-        if pack:
-            with open(os.path.join(d, "packs", pack, "pack.json"), encoding="utf-8") as f:
-                meta = json.load(f)
-    except (OSError, ValueError):
-        return False
-    if made.get("base") != b["commit"] or made.get("packs") != ([pack] if pack else []):
-        return False
-    for m in packs.MODULES:   # (the pack's module, else the base's: base.json's hash of it)
-        want = meta["files"].get(m[0]) or b.get("modules", {}).get(m[0])
-        if not want or made.get("modules", {}).get(m[0]) != want:
-            return False
-    return all(os.path.isfile(os.path.join(rt, rel)) and packs.same_file(os.path.join(d, "packs", pack, "files", rel),
-                                                                         os.path.join(rt, rel))
-               for rel in meta["generated"]) and not any(os.path.lexists(os.path.join(rt, rel)) for rel in meta["deleted"])
-
-
 def fresh_runtime(empty):
-    """build-linux/rt-<checkout> (or rt-base), refreshed in place when stale (build.cmd_rt, `packs rt`): its caches stay, the
-    pipelines and programs a run built, stamped, and the renderer leaves out a stale one"""
-    d, pack = build.base_for(), None if empty else build.pack_name()
-    rt = os.path.join(build.own_dir(), "rt-" + (pack or "base"))
-    if runtime_current(d, rt, pack):
+    """build-linux/rt-<checkout> (or rt-base): kept when it is current (build.runtime_current: the nearest base, and the
+    commit, changed files and build switches it was made from), else refreshed in place (build.cmd_rt: longshot-builder
+    builds or copies only what changed); its caches stay, the pipelines and programs a run built"""
+    rt = build.runtime_dir(empty)
+    if build.runtime_current(empty):
         say("%s is current: kept, warm" % rt)
-        return rt
-    build.cmd_rt(argparse.Namespace(empty=empty))
+    else:
+        build.cmd_rt(argparse.Namespace(empty=empty))
     return rt
 
 
 def checkout_commit(dirty_ok):
-    """This checkout's commit, as the After column names it; uncommitted files stop it (a pack counts them, so the hash
+    """This checkout's commit, as the After column names it; uncommitted files stop it (the runtime builds them, so the hash
     would not name what ran) unless dirty_ok"""
     commit, _ = vcs.commit(common.ROOT)
     dirty = not vcs.clean(common.ROOT)
     if dirty and not dirty_ok:
         die("uncommitted changes: commit them first, so the After column's hash names what ran (--dirty: measure anyway)")
     return commit + ("+uncommitted" if dirty else "")
-
-
-def default_runtime():
-    for name in ("rt-" + build.pack_name(), "rt-base"):
-        rt = os.path.join(build.own_dir(), name)
-        if os.path.isdir(rt):
-            return rt
-    return os.path.join(build.own_dir(), "rt-" + build.pack_name())
 
 
 # ---- a run ----
@@ -669,9 +649,11 @@ def run_one(plan, side, k, pinned):
     s, scene = plan["sides"][side], plan["scene"]
     d = os.path.join(plan["folder"], "%s%d" % (side, k))
     os.makedirs(d)
-    trace = common.game_diagnostics(s["runtime"], "logs/" + TRACE)
+    trace = trace_path(s["runtime"])
     if os.path.exists(trace):
         os.remove(trace)
+    # (made here: main's game writes the trace to diagnostics/logs/ in an organized folder but makes only logs/)
+    os.makedirs(os.path.dirname(trace), exist_ok=True)
     opts, no_env, live = os.path.join(d, "options.ini"), os.path.join(d, "empty-env.txt"), os.path.join(d, "live.txt")
     shutil.copyfile(pinned, opts)
     open(no_env, "w").close()
@@ -680,7 +662,7 @@ def run_one(plan, side, k, pinned):
     env.update(HOS_ENV_FILE=no_env)
     if scene["hour"] is not None:   # (the Debug tab's clock: a live input line, with the Debug tab's tools on)
         open(live, "w").close()
-        env.update(HOS_INPUT_LIVE=live, HOS_OOT_CHEATS="1")
+        env.update(HOS_INPUT_LIVE=live, LONGSHOT_SET="system/cheats:debug_tools=1")
     desc = "%s: %s · %s" % (side, s["label"], scene["name"])
     noise_file = os.path.join(d, "noise.jsonl")   # (the queue's samples of how busy the PC was: judged on the measured stretch)
     wrapper = [sys.executable, "-I", os.path.join(common.SCRIPTS, "dev.py"), "queue", "run", "ab-%s%d" % (side, k),
@@ -892,20 +874,22 @@ def cmd_ab(a):
     folder = os.path.join(common.dev_path("runs"), "ab", time.strftime("%Y%m%d-%H%M%S-") + label + "-" + scene["name"])
     if change:
         if a.dry_run:
-            hashes, rts = {"A": "<base>", "B": "<this checkout>"}, {
-                "A": os.path.join(build.own_dir(), "rt-base"), "B": os.path.join(build.own_dir(), "rt-" + build.pack_name())}
-            say("would build: dev.py base (when missing), dev.py pack, and each runtime when stale")
+            hashes, rts = {"A": "<base>", "B": "<this checkout>"}, {"A": build.runtime_dir(True), "B": build.runtime_dir()}
+            say("would build: dev.py base (when missing), dev.py rt and dev.py rt --empty")
         else:
             hashes = {"B": checkout_commit(a.dirty)}
             build.cmd_base(argparse.Namespace(rev=None))
-            build.cmd_pack(argparse.Namespace())
             rts = {"B": fresh_runtime(False), "A": fresh_runtime(True)}
             hashes["A"] = packs.read_base(build.base_for())["commit"]
     else:
-        rt = os.path.abspath(a.runtime) if a.runtime else default_runtime()
+        rt = os.path.abspath(a.runtime) if a.runtime else build.default_runtime()
         if not os.path.isdir(rt):
             (say if a.dry_run else die)("no runtime at %s: dev.py rt makes one, or name one with --runtime" % rt)
         rts, hashes = {"A": rt, "B": rt}, {}
+        if a.a_runtime:   # (two builds compared, each side its own runtime: a main built apart from the shared base)
+            rts["A"] = os.path.abspath(a.a_runtime)
+            if not os.path.isdir(rts["A"]):
+                (say if a.dry_run else die)("no runtime at %s (--a-runtime)" % rts["A"])
     plan = make_plan(a_env, b_env, change, scene, a.seconds, a.runs, a.warmup, common_env, how, why, hashes, rts, folder,
                      a.allow or ())
     print(plan_text(plan), flush=True)
@@ -917,7 +901,7 @@ def cmd_ab(a):
     os.makedirs(folder)
     with open(os.path.join(folder, "plan.json"), "w", encoding="utf-8") as f:
         json.dump(plan, f, indent=1)
-    leaked = sorted(k for k in os.environ if k.startswith(("HOS_", "RX_", "A64_", "OOT_")))
+    leaked = sorted(k for k in os.environ if k.startswith(("HOS_", "RX_", "A64_", "GAME_")))
     if leaked:   # (after the builds, which name these themselves: a switch in this shell would reach both sides unsaid)
         say("left out of the runs (set in this shell): %s; --set passes one to both sides" % ", ".join(leaked))
         for k in leaked:
@@ -979,6 +963,8 @@ def add_commands(sub):
     p.add_argument("--vsync", action="store_true", help="keep the options file's V-Sync")
     p.add_argument("--headless", action="store_true", help="no window (HOS_HEADLESS=1): not what players see")
     p.add_argument("--runtime", metavar="DIR", help="a switch's runtime (default rt-<checkout>, else rt-base)")
+    p.add_argument("--a-runtime", metavar="DIR", help="side A's own runtime (B's is --runtime): two builds compared, "
+                   "with --a and --b naming the sides (a switch neither reads, as LONGSHOT_AB_SIDE=A and =B) and --separate")
     p.add_argument("--separate", action="store_true", help="separate runs even when HOS_AB could flip the switch")
     p.add_argument("--allow", action="append", metavar="KEY", help="a menu row (its options-file key) or switch the runs "
                                                                     "may differ in (a row the change adds)")

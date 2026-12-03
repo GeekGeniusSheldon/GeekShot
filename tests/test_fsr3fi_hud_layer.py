@@ -19,13 +19,12 @@ before. Both functions, compiled as C++, are run over pictures of a HUD pixel th
   - a slow pan (changes behind the HUD near the picture's rounding) and then a turn: no T from the rounding;
   - a scene brighter than the frame's 1 behind the HUD: the presented pixel (the frame clamps it, the made frame too);
   - a fit that is not one (the image's memory before it was written, NaN): started again.
-And the headers: fg_hud_layer_comp_spv.h and fg_hud_composite_comp_spv.h name the hash of the shader each was made from
-(first line), and with glslangValidator are its output byte for byte but glslang's version line. --write makes them.
+And with glslangValidator both shaders compile (gen-shaders makes fg_hud_layer_comp_spv.h and
+fg_hud_composite_comp_spv.h at every build: nothing compiled is checked in).
 
-python -I -B tests/test_fsr3fi_hud_layer.py [--cxx g++] [--glslang glslangValidator] [--write]
+python -I -B tests/test_fsr3fi_hud_layer.py [--cxx g++] [--glslang glslangValidator]
 """
 import argparse
-import hashlib
 import shutil
 import subprocess
 import sys
@@ -46,13 +45,6 @@ PAIRS = [(SHADERS / "fg_hud_layer.comp", SHADERS / "fg_hud_layer_comp_spv.h", "F
           "FG_HUD_COMPOSITE_RGBA8_COMP_SPV", ("-DFG_HUD_LAYER_RGBA8",))]
 
 
-def source_line(comp, var, defines=()):
-    """the header's first line: the shader's hash (line ends as LF, as the checkout has them) and how the header is made"""
-    digest = hashlib.sha256(comp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    return ("// %s sha256 %s (tests/test_fsr3fi_hud_layer.py --write: glslangValidator -V --target-env vulkan1.3 %s--vn %s)\n"
-            % (comp.name, digest, "".join(d + " " for d in defines), var)).encode()
-
-
 def compile_header(glslang, comp, var, out, defines=()):
     r = subprocess.run([glslang, "-V", "--target-env", "vulkan1.3", *defines, "--vn", var, "-o", str(out), str(comp)],
                        capture_output=True, text=True)
@@ -61,12 +53,6 @@ def compile_header(glslang, comp, var, out, defines=()):
     return out.read_bytes()
 
 
-def without_version(header):
-    """glslang's output without its first line (its own version: two glslang builds differ there alone)"""
-    return header.partition(b"\n")[2]
-
-
-# (just enough of GLSL for hud_fit and hud_over)
 SHIM = r'''
 #include <cmath>
 #include <cstdio>
@@ -271,26 +257,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     p.add_argument("--glslang", default="glslangValidator")
-    p.add_argument("--write", action="store_true", help="make the two headers from their shaders")
     a = p.parse_args()
     glslang = shutil.which(a.glslang)
-    if a.write:
-        if not glslang:
-            raise SystemExit("--write needs %s" % a.glslang)
-        with tempfile.TemporaryDirectory(prefix="fg-hud-layer-") as tmp:
-            for comp, header, var, defines in PAIRS:
-                header.write_bytes(source_line(comp, var, defines) +
-                                   compile_header(glslang, comp, var, Path(tmp) / "out.h", defines))
-                print("wrote %s" % header)
-        return
-    for comp, header, var, defines in PAIRS:
-        if not comp.exists() or not header.exists():
-            raise SystemExit("%s or its header is missing: the HUD is laid over the made frames whole, halo and all "
-                             "(#1565)" % comp.name)
-        first = header.read_bytes().partition(b"\n")[0]
-        if first + b"\n" != source_line(comp, var, defines):
-            raise SystemExit("%s was not made from this %s (its first line names another hash or command): "
-                             "python -I -B tests/test_fsr3fi_hud_layer.py --write" % (header.name, comp.name))
+    for comp, _, _, _ in PAIRS:
+        if not comp.exists():
+            raise SystemExit("%s is missing: the HUD is laid over the made frames whole, halo and all (#1565)" % comp.name)
     layer = PAIRS[0][0].read_text(encoding="utf-8")
     over = PAIRS[1][0].read_text(encoding="utf-8")
     if "hud_fit(s1, d1, s0, d0, prev, prev ? imageLoad(fit, g) : vec4(0.0), l);" not in block(layer, "void main()"):
@@ -314,15 +285,12 @@ def main():
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(cpp), "-o",
                         str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-        for comp, header, var, defines in PAIRS:
+        for comp, _, var, defines in PAIRS:
             if glslang:
-                made = compile_header(glslang, comp, var, Path(tmp) / "out.h", defines)
-                if without_version(made) != without_version(header.read_bytes().partition(b"\n")[2]):
-                    raise SystemExit("%s is not glslang's output for %s: python -I -B tests/test_fsr3fi_hud_layer.py --write"
-                                     % (header.name, comp.name))
-                print("%s: glslang's output for this %s" % (header.name, comp.name))
+                compile_header(glslang, comp, var, Path(tmp) / "out.h", defines)
+                print("%s%s: compiles" % (comp.name, "".join(" " + d for d in defines)))
             else:
-                print("%s: names this %s (no %s here to compile it)" % (header.name, comp.name, a.glslang))
+                print("%s: its compile not checked (no %s here)" % (comp.name, a.glslang))
 
 
 if __name__ == "__main__":

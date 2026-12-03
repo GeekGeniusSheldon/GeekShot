@@ -6,10 +6,13 @@
     Session(folder)           a run: info(), connect(), request(), log(), stop(), finish(); list_runs(root)
     copy_save, copy_repo_save a save copied in as a profile's saves; game_exe(game_dir) the executable a folder starts
 
-scripts/longshot_ctl.py is its command line; the tours (scripts/pipeline_tour.py, scripts/memtour.py) and the tests import
-it. Run as a script, it is a run's supervisor (start_session starts it: python -I -B longshot_bridge.py supervise RUN).
+Bridge is the protocol's raw client: requests go by the bridge's own command names and fields
+(docs/dev/reference/control-bridge.md#commands), and the one thing it does for a command is take a shot the game staged
+(a confined game writes nothing where the socket is). The commands' command line is the builder's (`Longshot.exe mod
+<command>`, game/crates/modtool's cmd/live.rs); scripts/longshot_ctl.py hands them to it and keeps the runs. The tours
+(scripts/pipeline_tour.py, scripts/memtour.py), dev.py's tools and the tests import this. Run as a script, it is a run's
+supervisor (start_session starts it: python -I -B longshot_bridge.py supervise RUN).
 """
-import calendar
 import codecs
 import contextlib
 import functools
@@ -18,6 +21,7 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -28,6 +32,8 @@ import uuid
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
+# (the game's program in a game folder, build_core::game_layout::program_name; scripts/devtools/common.py GAME_EXE)
+GAME_EXE = "longshot-game.exe" if WINDOWS else "longshot-game"
 CLIENT_VERSION = "1"
 MANIFEST_VERSION = 1
 LOG_LIMIT = 1024 * 1024
@@ -83,11 +89,89 @@ def open_windows_pipe(name, timeout):
         time.sleep(min(0.02, max(0, deadline - time.monotonic())))
 
 
+SHOT_MAX = 256 << 20   # (a staged shot's bytes, at most: a 8K PNG is far under it)
+
+
+def shot_name():
+    """A name of the client's own for a staged shot: shot-<32 hex>.png"""
+    return "shot-" + uuid.uuid4().hex + ".png"
+
+
+def shot_stage(sock):
+    """The name the game stages a shot under (shot_name): the game writes it in its user folder's temp/ (a confined game
+    writes nothing where the socket is, docs/dev/reference/sandbox.md) and answers with its whole path, which the client
+    then moves. None on Windows (a named pipe, no folder) or for a socket with no folder: a shot with no path asked goes
+    where the game puts it (on Windows one to a path is staged all the same: Bridge.request)"""
+    folder = os.path.dirname(os.path.abspath(sock)) if sock and not WINDOWS else ""
+    return shot_name() if folder else None
+
+
+def shots_folder(sock):
+    """Where a shot with no path asked goes: shots/ beside the socket, as the game's own default"""
+    return os.path.join(os.path.dirname(os.path.abspath(sock)), "shots")
+
+
+def staged_at(path, name):
+    """Whether the game's answer `path` is the shot staged under `name` in a user folder's temp/: a whole path, no '.' or
+    '..' in it, its file `name` and its folder temp/. The client takes (and removes) nothing else the game names"""
+    if not isinstance(path, str) or not os.path.isabs(path) or "\0" in path:
+        return False
+    parts = path.replace("\\", "/").split("/")
+    if any(p in (".", "..") for p in parts):
+        return False
+    return parts[-1] == name and len(parts) >= 3 and parts[-2] == "temp"
+
+
+def take_shot(stage, want):
+    """The staged shot moved to `want`, the path the caller asked for: read through no link (the game can write the
+    folder, so it could put one there), a plain file of at most SHOT_MAX bytes, written whole at `want` (.part, then a
+    rename), the staged file removed either way. False when there was nothing to take. The builder's `mod shot`
+    (game/crates/modtool's cmd/live.rs take_shot) is the same: a change here goes there too"""
+    try:
+        seen = os.lstat(stage)
+        fd = os.open(stage, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(stage)
+        return False
+    try:
+        st = os.fstat(fd)
+        # (Windows has no O_NOFOLLOW: the name was no link, nor any other reparse point (0x400,
+        # FILE_ATTRIBUTE_REPARSE_POINT), when looked at, and the file opened is the one looked at)
+        link = stat.S_ISLNK(seen.st_mode) or getattr(seen, "st_file_attributes", 0) & 0x400
+        if link or (st.st_dev, st.st_ino) != (seen.st_dev, seen.st_ino):
+            return False
+        if not stat.S_ISREG(st.st_mode) or st.st_size > SHOT_MAX:
+            return False
+        with os.fdopen(fd, "rb") as f:
+            fd = None
+            data = f.read(SHOT_MAX + 1)
+        if len(data) > SHOT_MAX:
+            return False
+        folder = os.path.dirname(os.path.abspath(want))
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        part = want + ".part"
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)   # (one a cut write left; a link there is taken away, never followed)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(part, flags, 0o644), "wb") as out:
+            out.write(data)
+        os.replace(part, want)
+        return True
+    finally:
+        if fd is not None:
+            os.close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(stage)
+
+
 class Bridge:
     """One connection: requests with ids, replies matched to them, events kept for watch"""
 
     def __init__(self, path, timeout=10.0, session=None):
         self.path, self.next_id, self.pending = path, 0, b""
+        self.shots = 0   # (shots with no path asked, moved to shots/ beside the socket)
         self.session = session
         try:
             if WINDOWS:
@@ -103,26 +187,6 @@ class Bridge:
 
     def close(self):
         (self.sock or self.pipe).close()
-
-    def server_pid(self):
-        """The pid of the process that serves this connection, as the system says (Windows: the pipe's server,
-        GetNamedPipeServerProcessId; Linux: the socket's peer, SO_PEERCRED); None when it can't tell"""
-        try:
-            if WINDOWS:
-                import ctypes
-                import msvcrt
-                from ctypes import wintypes
-                k = ctypes.WinDLL("kernel32", use_last_error=True)
-                k.GetNamedPipeServerProcessId.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG)]
-                pid = wintypes.ULONG()
-                if k.GetNamedPipeServerProcessId(msvcrt.get_osfhandle(self.pipe.fileno()), ctypes.byref(pid)):
-                    return pid.value or None
-                return None
-            import struct
-            cred = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            return struct.unpack("3i", cred)[0] or None
-        except (OSError, AttributeError, ValueError):
-            return None
 
     def send(self, obj):
         data = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
@@ -181,9 +245,16 @@ class Bridge:
         session = getattr(self, "session", None)
         if session:
             args = session.prepare(cmd, args)
-        if cmd == "sequence" and args.get("units") == "hos" and "script" in args:
-            args["steps"] = hos_steps(args.pop("script"))
-            args.pop("units")
+        # (a shot: staged by the game in its user folder's temp/, which a confined game writes, under the client's name,
+        # and moved here to the path asked, or shots/ beside the socket, by the client, which may write it; on Windows,
+        # a pipe with no folder, a shot to a path)
+        stage = want = None
+        if cmd == "shot":
+            stage = shot_stage(self.path) or (shot_name() if WINDOWS and args.get("path") else None)
+            if stage:
+                want = os.path.abspath(args["path"]) if args.get("path") else None
+                args = {k: v for k, v in args.items() if k != "path"}
+                args["stage"] = stage
         self.next_id += 1
         rid = self.next_id
         req = {"id": rid, "cmd": cmd}
@@ -204,6 +275,21 @@ class Bridge:
                     return {"id": rid, "ok": True, "quitting": True}
                 raise Failed("the game closed the connection", 2)
             if msg.get("id") == rid and "ok" in msg:
+                if stage:
+                    staged = msg.get("path")
+                    if msg.get("ok") and not staged_at(staged, stage):
+                        msg = {"id": rid, "ok": False, "frame": msg.get("frame"), "error": "shot_refused",
+                               "message": "the game named %r, not its temp/ folder's %s: not taken" % (staged, stage)}
+                    elif msg.get("ok"):
+                        if want is None:
+                            self.shots += 1
+                            want = os.path.join(shots_folder(self.path), "shot_%04d_f%06d.png" %
+                                                (self.shots, int(msg.get("present") or 0)))
+                        if not take_shot(staged, want):
+                            msg = {"id": rid, "ok": False, "frame": msg.get("frame"), "error": "shot_missing",
+                                   "message": "the game said the shot was written, but %s held no picture" % staged}
+                        else:
+                            msg = dict(msg, path=want, game_path=staged)
                 if session and msg.get("ok"):
                     session.record(cmd, msg)
                 return msg
@@ -216,114 +302,50 @@ def check(reply):
     return reply
 
 
+# What every run a tool starts (start_session, tours/drive.py start_game) has unless its caller's env says otherwise:
+# the Discord status system mod off (HOS_SYSTEM_MODS_OFF=discord), so no test run sets a live status on the PC's
+# Discord. A player's game is untouched: only these starts set it
+TEST_RUN_ENV = {"HOS_SYSTEM_MODS_OFF": "discord"}
+
+
+def test_run_env(env):
+    """env (the caller's changes, or a whole environment) with TEST_RUN_ENV's names it does not set"""
+    out = dict(env or {})
+    for k, v in TEST_RUN_ENV.items():
+        out.setdefault(k, v)
+    return out
+
+
+# (the game's program by an older build's name, before it was longshot-game: main's runtimes until the mod API merges)
+OLD_GAME_EXE = "longshot.exe" if WINDOWS else "longshot"
+GAME_NAMES = (GAME_EXE, OLD_GAME_EXE)
+
+
+def program_name(game):
+    """The name of game folder game's own program, GAME_EXE or an older build's OLD_GAME_EXE: the one its longshot_build.json
+    lists among its files (the builder's record, a dev.py runtime's too), else the one there (GAME_EXE first); GAME_EXE when
+    none says"""
+    try:
+        with open(os.path.join(game, "longshot_build.json"), encoding="utf-8") as f:
+            listed = json.load(f).get("files")
+    except (OSError, ValueError, AttributeError):
+        listed = None
+    if isinstance(listed, dict):
+        for name in GAME_NAMES:
+            if name in listed:
+                return name
+    for name in GAME_NAMES:
+        if os.path.isfile(os.path.join(game, name)):
+            return name
+    return GAME_EXE
+
+
 def game_exe(game, exe=None):
-    """A builder folder's root executable is the launcher, not the game; a source build has no bin folder"""
+    """The game folder's own program, where the builder puts it (build-driver's game_program): `longshot-game` (`.exe`
+    on Windows), or an older build's `longshot` (program_name)"""
     if exe:
         return os.path.abspath(exe)
-    name = "longshot.exe" if WINDOWS else "longshot"
-    nested = os.path.join(game, "bin", name)
-    if os.path.isfile(nested) or os.path.isdir(os.path.join(game, "bin")):
-        return nested   # (an incomplete builder folder must not fall back to its launcher)
-    return os.path.join(game, name)
-
-
-def hos_steps(script):
-    """HOS seconds/ms to game presents at 60 Hz: nearest frame, halves up; a positive hold is at least one frame"""
-    steps = []
-    for text in script.split(","):
-        if not text.strip():
-            continue
-        match = re.fullmatch(r"\s*([0-9.+eE-]+):([^/,]+)(?:/([0-9.+eE-]+))?\s*", text)
-        if not match:
-            raise Failed("sequence: expected seconds:buttons[/milliseconds]", 2)
-        try:
-            at, held = float(match[1]), float(match[3] or 200)
-        except ValueError:
-            raise Failed("sequence: invalid seconds or milliseconds", 2)
-        if not math.isfinite(at) or not math.isfinite(held) or at < 0 or held <= 0 or at > 3600 or held > 3600000:
-            raise Failed("sequence: time outside 0..3600 seconds or hold outside 0..3600000 ms", 2)
-        steps.append({"at": math.floor(at * 60 + 0.5), "frames": max(1, math.floor(held * 60 / 1000 + 0.5)),
-                      "buttons": match[2].strip()})
-    if not 1 <= len(steps) <= 256:
-        raise Failed("sequence: 1..256 steps", 2)
-    return steps
-
-
-def relaunch(b, timeout):
-    """The game started again (the relaunch command), then its status once its bridge answers on the same socket from the
-    process started again: one whose uptime is no longer than the wait (its bridge started after the ask), not the old one
-    answering before it lets go of the socket (status gives the uptime to 0.1 s: 0.05 s to spare). A connection the old
-    one drops mid-request (Windows: a write to its pipe as it closes, EINVAL) is tried again. b is closed; the status reply
-    has after_s, the seconds it took.
-    In a session (--run DIR) the session follows the game: the run folder's manifest records the relaunch, and then the
-    process that serves the socket again, its pid and birth identity as the system gives them (follow_relaunch), so
-    stop, show and the run's supervisor go on with the game started again. On Linux that is the same process (execve);
-    on Windows it is a new one"""
-    session = getattr(b, "session", None)
-    ticket = None
-    if session:
-        info = session.info()
-        ticket = {"id": uuid.uuid4().hex, "state": "asked", "asked_at": utc_now(), "timeout": timeout,
-                  "from": {"pid": info["pid"], "process_start": info["process_start"]}}
-        session.update(relaunch=ticket)
-    try:
-        check(b.request("relaunch"))
-    except BaseException:
-        if session:
-            session.update(relaunch=dict(ticket, state="refused"))
-        raise
-    path = b.path
-    b.close()
-    t0 = time.monotonic()
-    while True:
-        try:
-            nb = Bridge(path, 2)
-            try:
-                st = nb.request("status", timeout=5)
-                server = nb.server_pid() if session else None
-            finally:
-                nb.close()
-            waited = time.monotonic() - t0
-            if st.get("ok") and st.get("uptime", float("inf")) <= waited + 0.05:
-                st = dict(st, after_s=round(waited, 1))
-                if session:
-                    st["session"] = follow_relaunch(session, ticket, server)
-                return st
-        except (Failed, OSError):
-            pass
-        if time.monotonic() - t0 > timeout:
-            if session:
-                session.update(relaunch=dict(ticket, state="failed", ended_at=utc_now()))
-            raise Failed("the game did not answer again in %.0f s" % timeout, 3)
-        time.sleep(0.2)
-
-
-def follow_relaunch(session, ticket, pid):
-    """The run's manifest moved to the process that answers after a relaunch: pid (the socket's server, from the system)
-    and its birth identity. The same process (Linux: execve keeps both) is kept as it is; one the client can't tell, or one
-    gone already, leaves the run failed to follow (stop and show then refuse, as for any game that is gone).
-    A run that ended meanwhile, or whose supervisor stopped waiting for this ticket (relaunched_game: it is no longer
-    asked), is left as it is: the game started again is not written into a run nobody watches"""
-    birth = process_start(pid)
-    with run_lock(session.folder):
-        info = session._read()
-        current = info.get("relaunch") or {}
-        if info["state"] in ("finished", "failed") or current.get("id") != ticket["id"] or current.get("state") != "asked":
-            raise Failed("relaunched, but the run ended before the game answered again: the run does not follow it: %s"
-                         % session.folder, 3)
-        if birth is None:
-            state = "lost"
-        elif pid == info["pid"] and birth == info["process_start"]:
-            state = "same-process"
-        else:
-            state = "followed"
-            info.update(pid=pid, process_start=birth, relaunches=info.get("relaunches", 0) + 1)
-        info["relaunch"] = dict(ticket, state=state, ended_at=utc_now(), to={"pid": pid, "process_start": birth})
-        write_json(session.manifest, info)
-    if state == "lost":
-        raise Failed("relaunched, but the process serving the socket can't be told: the run no longer follows the game: %s"
-                     % session.folder, 3)
-    return state
+    return os.path.join(game, program_name(game))
 
 
 def utc_now():
@@ -517,6 +539,7 @@ class Session:
                 info.update(state="finished", ended_at=utc_now(), stop_method="observed-exit", save_drain="unknown",
                             process_exited=True)
                 write_json(self.manifest, info)
+        remove_socket_dir(info)
         return info
 
     @session_call
@@ -600,6 +623,29 @@ class Session:
                 time.sleep(0.05)
 
 
+# (a line that says the run is lost: a host FATAL, an unhandled exception; the start's wait ends on it at once instead of
+# at its timeout. A mod that did not start is not one here: the game plays on; game-tests and scenarios watch for theirs)
+FAULT_LINE = re.compile(rb"\bFATAL:|unhandled exception")
+
+
+def log_fault(path, start=0):
+    """The first fault line of the log at path from byte start on (FAULT_LINE), and the offset of the end of its last whole
+    line read: (line or None, offset)"""
+    if not path:
+        return None, start
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read(1 << 22)
+    except OSError:
+        return None, start
+    whole = data[:data.rfind(b"\n") + 1]
+    for line in whole.splitlines():
+        if FAULT_LINE.search(line):
+            return line.decode("utf-8", "replace").strip(), start + len(whole)
+    return None, start + len(whole)
+
+
 def ready_status(reply, level):
     if not reply.get("ok"):
         return False
@@ -614,15 +660,32 @@ def ready_status(reply, level):
         and game.get("loading") is False
 
 
-def wait_ready(session, level, timeout, process):
+class DisplayFailed(Failed):
+    """gamescope exited, or showed no present within its wait, before the game's first frame: the run starts again bare"""
+
+
+def wait_ready(session, level, timeout, process, present_timeout=None, log_start=0):
+    """The first status reply that meets level. With present_timeout (a run under gamescope), an exit before the first
+    present, or no present within present_timeout seconds, raises DisplayFailed instead"""
+    presented = False
+
     def check_exit():
         code = process.poll()
         if code is not None:
+            if present_timeout is not None and not presented:
+                raise DisplayFailed("gamescope exited %d before the game's first present" % code, 2)
             raise Failed("game exited %d before ready=%s" % (code, level), 2)
 
-    deadline, last = time.monotonic() + timeout, "no status reply"
+    start = time.monotonic()
+    deadline, last = start + timeout, "no status reply"
+    log, seen = session.info().get("log"), log_start
     while True:
-        check_exit()   # (also before testing the deadline: an already-exited child is not a readiness timeout)
+        check_exit()
+        if present_timeout is not None and not presented and time.monotonic() - start >= present_timeout:
+            raise DisplayFailed("no present under gamescope within %g s" % present_timeout, 3)   # (also before testing the deadline: an already-exited child is not a readiness timeout)
+        fault, seen = log_fault(log, seen)
+        if fault:
+            raise Failed("the game failed before ready=%s: %s" % (level, fault), 2)
         if (session.folder / "cancel").exists():
             raise Failed("launch cancelled while waiting for readiness", 3)
         left = deadline - time.monotonic()
@@ -640,6 +703,8 @@ def wait_ready(session, level, timeout, process):
             if b:
                 b.close()
         check_exit()   # (a connection failure or reply can arrive after the child exited)
+        if reply is not None and reply.get("ok") and reply.get("frame", 0) >= 1:
+            presented = True
         if reply is not None and ready_status(reply, level):
             return reply
         time.sleep(min(0.05, max(0, deadline - time.monotonic())))
@@ -684,103 +749,6 @@ def terminate_child(process):
         return "terminate"
 
 
-class Adopted:
-    """The game a Windows relaunch started (host/hos_relaunch.c: a new process, not this supervisor's child), held by a
-    handle this supervisor opened while the process's birth identity was the manifest's, so a pid reused later is never
-    waited for or ended. It answers as the Popen child does where supervise, stop_child and terminate_child ask it"""
-
-    def __init__(self, pid, birth):
-        import ctypes
-        from ctypes import wintypes
-        self.k = ctypes.WinDLL("kernel32", use_last_error=True)
-        self.k.OpenProcess.restype = wintypes.HANDLE
-        self.k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        self.k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        self.k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-        self.k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        self.k.CloseHandle.argtypes = [wintypes.HANDLE]
-        self.pid, self.birth, self.returncode = pid, birth, None
-        # (SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION; the identity checked after the handle is
-        # held, so the process the handle names is the one that was checked)
-        self.h = self.k.OpenProcess(0x100000 | 0x0001 | 0x1000, False, pid)
-        if not self.h or process_start(pid) != birth:
-            self.close()
-            raise Failed("the relaunched game is gone or its pid was reused", 2)
-
-    def close(self):
-        if self.h:
-            self.k.CloseHandle(self.h)
-            self.h = None
-
-    def _wait(self, ms):
-        from ctypes import wintypes
-        import ctypes
-        if self.returncode is not None:
-            return True
-        if self.k.WaitForSingleObject(self.h, ms) != 0:
-            return False
-        code = wintypes.DWORD()
-        self.returncode = code.value if self.k.GetExitCodeProcess(self.h, ctypes.byref(code)) else 1
-        return True
-
-    def poll(self):
-        return self.returncode if self._wait(0) else None
-
-    def wait(self, timeout=None):
-        if not self._wait(0xFFFFFFFF if timeout is None else max(0, int(timeout * 1000))):
-            raise subprocess.TimeoutExpired("relaunched game", timeout)
-        return self.returncode
-
-    def terminate(self):
-        if self.returncode is None:
-            self.k.TerminateProcess(self.h, 1)
-
-    kill = terminate
-
-
-def relaunched_game(session, process, birth):
-    """After the game the supervisor watches ended: the game a relaunch of it started, when the client followed it to a new
-    process (follow_relaunch), held as Adopted; else None, and the run ends. A relaunch still being waited for by its
-    client is waited for, as long as the client said it would wait and a little more, counted from the ask (asked_at), so
-    a ticket left asked by a client that ended mid-wait does not hold up a later exit. Giving up marks the ticket failed
-    under the manifest's lock, so a client that follows the game later finds it so and leaves the run alone"""
-    since = time.time()   # (for a ticket without asked_at: from the exit)
-    while True:
-        info = session.info()
-        ticket = info.get("relaunch") or {}
-        mine = ticket.get("from") == {"pid": process.pid, "process_start": birth}
-        if not mine or info.get("stop_request") or ticket.get("state") not in ("asked", "followed"):
-            return None
-        if ticket["state"] == "followed":
-            if not WINDOWS or ticket["to"]["pid"] == process.pid:
-                return None
-            try:
-                return Adopted(info["pid"], info["process_start"])
-            except Failed:
-                return None
-        if time.time() >= relaunch_deadline(ticket, since):
-            with run_lock(session.folder):
-                info = session._read()
-                current = info.get("relaunch") or {}
-                if current.get("id") == ticket.get("id") and current.get("state") == "asked":
-                    info["relaunch"] = dict(current, state="failed", ended_at=utc_now())
-                    write_json(session.manifest, info)
-                    return None
-            continue   # (the client wrote its ticket meanwhile: read again)
-        time.sleep(0.05)
-
-
-def relaunch_deadline(ticket, since):
-    """When a supervisor stops waiting for a relaunch (the system's clock, seconds): the client's --timeout from its ask,
-    and 10 s more, for the client's last try (a 2 s open, a 5 s status) and asked_at's whole seconds; from since when the
-    ticket has no asked_at"""
-    try:
-        asked = calendar.timegm(time.strptime(ticket["asked_at"], "%Y-%m-%dT%H:%M:%SZ"))
-    except (KeyError, TypeError, ValueError):
-        asked = since
-    return asked + float(ticket.get("timeout") or 120) + 10
-
-
 def supervise(folder):
     session, process = Session(folder), None
     info = session.update(owner={"pid": os.getpid(), "birth": process_start(os.getpid())}, state="starting")
@@ -788,41 +756,63 @@ def supervise(folder):
     try:
         if (session.folder / "cancel").exists():
             raise Failed("launch cancelled before admission", 3)
-        with open(info["log"], "ab", buffering=0) as out:
-            process = subprocess.Popen(info["command"], cwd=info["cwd"], env=dict(os.environ, **info["environment"]),
-                                       stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, close_fds=True)
+        env = dict(os.environ, **info["environment"])
+        # (decided here, inside the queue's job, whose mode the run's environment now says)
+        headless = env.get("HOS_HEADLESS", "0") not in ("", "0")
+        prefix, note = gamescope_plan(headless, info["command"], env)
+
+        def launch(prefix, note):
+            # (under gamescope, its own environment; bare, the caller's as it came: the fallback never keeps what
+            #  gamescope_env changed)
+            with open(info["log"], "ab", buffering=0) as out:
+                if note:
+                    out.write(("longshot_bridge: %s\n" % note).encode())
+                at = out.tell()
+                child = subprocess.Popen(prefix + info["command"], cwd=info["cwd"],
+                                         env=gamescope_env(env) if prefix else env, stdin=subprocess.DEVNULL,
+                                         stdout=out, stderr=subprocess.STDOUT, close_fds=True)
+            return child, at
+
+        session.update(display="gamescope-headless" if prefix else "headless" if headless else "windowed",
+                       display_command=prefix or None)
+        process, at = launch(prefix, note)
         birth = process_start(process.pid)
         info = session.update(pid=process.pid, process_start=birth, started_at=utc_now())
-        reply = wait_ready(session, info["ready"], info["ready_timeout"], process)
+        try:
+            reply = wait_ready(session, info["ready"], info["ready_timeout"], process,
+                               gamescope_present_timeout(env, info["ready_timeout"]) if prefix else None, at)
+        except DisplayFailed as e:
+            terminate_child(process)
+            process.wait()
+            session.update(display="windowed", display_command=None, display_fallback=str(e))
+            process, at = launch([], "gamescope failed (%s): running windowed" % e)
+            birth = process_start(process.pid)
+            info = session.update(pid=process.pid, process_start=birth, started_at=utc_now())
+            reply = wait_ready(session, info["ready"], info["ready_timeout"], process, None, at)
         session.update(state="running", ready_reply=reply)
-        while True:
-            while process.poll() is None:
-                info = session.info()
-                request = info.get("stop_request")
-                if request:
-                    if request["pid"] != process.pid or request["process_start"] != birth:
-                        result = {"method": "refused", "process_exited": False, "error": "process identity changed"}
-                    else:
-                        session.update(state="stopping")
-                        result = stop_child(process, info, request["timeout"], request["terminate"])
-                    method = result["method"]
-                    session.update(stop_result=dict(result, id=request["id"]), stop_request=None,
-                                   state="stopping" if result["process_exited"] else "running")
-                if (session.folder / "cancel").exists():
-                    method = "cancel-" + terminate_child(process)
-                time.sleep(0.05)
-            followed = relaunched_game(session, process, birth)
-            if followed is None:
-                break
-            process, birth = followed, followed.birth   # (the game started again: watched and stopped as the first one was)
+        while process.poll() is None:
+            info = session.info()
+            request = info.get("stop_request")
+            if request:
+                if request["pid"] != process.pid or request["process_start"] != birth:
+                    result = {"method": "refused", "process_exited": False, "error": "process identity changed"}
+                else:
+                    session.update(state="stopping")
+                    result = stop_child(process, info, request["timeout"], request["terminate"])
+                method = result["method"]
+                session.update(stop_result=dict(result, id=request["id"]), stop_request=None,
+                               state="stopping" if result["process_exited"] else "running")
+            if (session.folder / "cancel").exists():
+                method = "cancel-" + terminate_child(process)
+            time.sleep(0.05)
     except BaseException as e:
         error, code = str(e), e.code if isinstance(e, Failed) else 2
         if process is not None:
             method = "startup-" + terminate_child(process)
     finally:
-        session.update(state="failed" if error else "finished", error=error, error_code=code, ended_at=utc_now(),
-                       exit_code=process.wait() if process is not None else None, stop_method=method,
-                       process_exited=True, save_drain="unsupported")
+        remove_socket_dir(session.update(state="failed" if error else "finished", error=error, error_code=code,
+                                         ended_at=utc_now(), exit_code=process.wait() if process is not None else None,
+                                         stop_method=method, process_exited=True, save_drain="unsupported"))
     return code
 
 
@@ -970,28 +960,237 @@ def copy_repo_save(name, saves, repo=None):
 
 
 # (a profile the way the game plays it: docs/dev/reference/profiles.md, host/longshot_profile.h)
-PROFILE_FILE, PROFILE_SETTINGS, PROFILE_SAVES = "profile.json", "settings.ini", "saves"
+PROFILE_FILE, PROFILE_SAVES = "profile.json", "saves"
+PROFILE_SETTINGS = os.path.join("settings", "settings.toml")
+# (an older Longshot's longshot_options.ini lines: the game reads them once into settings.toml)
+PROFILE_SETTINGS_OLD = os.path.join("settings", "settings.ini")
+# (where those lines go: the profile's top settings.ini, from before the settings/ folder, which main's game reads and this
+# one's builder moves into settings/settings.ini once (build_core::settings_folder), so dev.py ab's main side runs the
+# same settings)
+PROFILE_SETTINGS_TOP = "settings.ini"
 
 
 @session_call
 def make_profile(folder, name="run", options=None):
     """A profile for one run at folder, the only place the game takes its settings, saves and start slot from
-    (LONGSHOT_PROFILE): profile.json ({"v": 1, "name": name}) when it has none, settings.ini copied from options (a
-    longshot_options.ini's lines: the run's settings) when given, and saves/. A folder of the caller's own keeps what it
-    holds, but settings.ini is never written over. Returns the folder, whole"""
+    (LONGSHOT_PROFILE): profile.json ({"v": 1, "name": name}) when it has none, the run's settings copied from options
+    when given (a settings.toml as the profile's settings/settings.toml; a longshot_options.ini's lines as its top
+    settings.ini, which the game moves to settings/settings.ini and reads once into settings.toml), and saves/. A folder of the caller's own keeps
+    what it holds, but its settings are never written over. Returns the folder, whole"""
     import shutil
     folder = os.path.abspath(folder)
     os.makedirs(os.path.join(folder, PROFILE_SAVES), exist_ok=True)
     if not os.path.exists(os.path.join(folder, PROFILE_FILE)):
         write_json(Path(folder) / PROFILE_FILE, {"v": 1, "name": name})
     if options:
-        settings = os.path.join(folder, PROFILE_SETTINGS)
-        if os.path.lexists(settings):
-            raise Failed("options: %s has its settings already (%s): not written over" % (folder, settings), 2)
+        for have in (PROFILE_SETTINGS, PROFILE_SETTINGS_OLD, PROFILE_SETTINGS_TOP):
+            if os.path.lexists(os.path.join(folder, have)):
+                raise Failed("options: %s has its settings already (%s): not written over"
+                             % (folder, os.path.join(folder, have)), 2)
         if not os.path.isfile(options):
             raise Failed("options: %s is not a file" % options, 2)
+        settings = os.path.join(folder, PROFILE_SETTINGS if options.endswith(".toml") else PROFILE_SETTINGS_TOP)
+        os.makedirs(os.path.dirname(settings), exist_ok=True)
         shutil.copyfile(options, settings)
     return folder
+
+
+# (the queue's modes whose runs are numbers: never under gamescope, which adds its own compositing and frame pacing)
+MEASURED_MODES = ("timing", "timing-cpu", "profile")
+
+
+BUILDER_NAMES = (("longshot-builder.exe", "Longshot.exe") if WINDOWS else
+                 ("longshot-builder", "Longshot", "Longshot.x86_64"))   # (Longshot.x86_64: an older install's name)
+
+
+def builder_for(game, environ=None):
+    """The longshot-builder that starts game folder game's GAME_EXE (`longshot-builder game <program> [args]`: the game
+    refuses any other start): LONGSHOT_BUILD's program; else the one a runtime's dev_packs.json names (dev.py rt's);
+    else one beside the folder or up to two folders above it (a base's or pack's longshot-builder beside game/, a version
+    folder's Longshot above builds/<build>/); else longshot-builder on PATH. Failed when there is none"""
+    env = os.environ if environ is None else environ
+    named = env.get("LONGSHOT_BUILD")
+    if named:
+        if not os.path.isfile(named):
+            raise Failed("LONGSHOT_BUILD names %s, which is not there" % named, 2)
+        return os.path.abspath(named)
+    found = own_builder(game) or shutil.which("longshot-builder")
+    if found:
+        return found
+    raise Failed("no longshot-builder to start the game in %s with (only the builder starts it): set LONGSHOT_BUILD to "
+                 "one" % game, 2)
+
+
+def own_builder(game):
+    """The longshot-builder game folder game carries itself: the one its dev_packs.json names (dev.py rt's), else
+    one beside it or up to two folders above it. None when it has none"""
+    try:
+        with open(os.path.join(game, "dev_packs.json"), encoding="utf-8") as f:
+            made = json.load(f).get("builder")
+        if isinstance(made, str) and os.path.isfile(made):
+            return made
+    except (OSError, ValueError, AttributeError):
+        pass
+    folder = os.path.abspath(game)
+    for _ in range(3):
+        for name in BUILDER_NAMES:
+            if os.path.isfile(os.path.join(folder, name)):
+                return os.path.join(folder, name)
+        folder = os.path.dirname(folder)
+    return None
+
+
+def game_command(game, program, args=(), environ=None):
+    """The command that starts program with args: a game folder's GAME_EXE through builder_for(game)'s `game` (it refuses
+    any other start); an older build's OLD_GAME_EXE (main's, before the mod API: it started itself, with no builder)
+    through the builder its own folder carries, else as it is, never through LONGSHOT_BUILD's (another tree's builder,
+    for this tree's runtimes); any other program (a test's stand-in, a wrapper that plays through a builder itself) as
+    it is"""
+    name = os.path.basename(program)
+    if name not in GAME_NAMES:
+        return [program] + list(args)
+    if name == OLD_GAME_EXE and name != GAME_EXE:
+        builder = own_builder(game)
+        # (Windows' Longshot.exe is a builder's name, and the old program's on a file system that ignores case)
+        if builder and os.path.normcase(os.path.abspath(builder)) == os.path.normcase(os.path.abspath(program)):
+            builder = None
+        return ([builder, "game"] if builder else []) + [program] + list(args)
+    return [builder_for(game, environ), "game", program] + list(args)
+
+
+def starts_itself(command):
+    """Whether command starts an older build's OLD_GAME_EXE as it is, with no builder's `game` (game_command): a game that
+    starts itself again on a restart, outside the builder"""
+    program = game_program(command)
+    return bool(command) and program == command[0] and os.path.basename(program or "") == OLD_GAME_EXE != GAME_EXE
+
+
+def builder_program(command):
+    """The builder command starts the game with (`<builder> game <program> ...`), None when it starts the game itself
+    (a test's stand-in executable)"""
+    if len(command) >= 3 and command[1] == "game" and os.path.basename(command[0]) in BUILDER_NAMES:
+        return command[0]
+    return None
+
+
+def game_program(command):
+    """The game's program in command: what follows a builder's `game` (and its --wait-for-debugger), else command[0]"""
+    if len(command) >= 3 and command[1] == "game" and os.path.basename(command[0]) in BUILDER_NAMES:
+        rest = command[2:]
+        if rest and rest[0] == "--wait-for-debugger":
+            rest = rest[1:]
+        return rest[0] if rest else None
+    return command[0] if command else None
+
+
+def real_game(command):
+    """True when command starts a built game: its program is named GAME_EXE (longshot-game) and is a native executable
+    (ELF), not a script or an interpreter. A test's fake game never is, whatever its environment"""
+    program = game_program(command or [])
+    if not program:
+        return False
+    if os.path.basename(program) not in GAME_NAMES or not os.path.isfile(program):
+        return False
+    try:
+        with open(program, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def gamescope_plan(headless, command, environ=None, which=shutil.which):
+    """The argv a windowed run of the real game (real_game) is started under so it shows on no desktop and several can
+    run side by side: `gamescope --backend headless` (a nested compositor with no output), inside a shared job of the
+    PC's queue (LONGSHOT_JOB_MODE=shared) on Linux. LONGSHOT_GAMESCOPE=0 never, =1 for any windowed run of the game but a
+    measured one; LONGSHOT_GAMESCOPE_SIZE=WxH (1920x1080). Returns (prefix, note): prefix [] for a headless run, a
+    measured mode, a fake game or none of that; note the one log line saying why a wanted gamescope is not used, or None"""
+    env = os.environ if environ is None else environ
+    want = env.get("LONGSHOT_GAMESCOPE", "")
+    mode = env.get("LONGSHOT_JOB_MODE", "")
+    if headless or WINDOWS or want == "0" or mode in MEASURED_MODES or (want != "1" and mode != "shared") \
+            or not real_game(command):
+        return [], None
+    program = which("gamescope")
+    if not program:
+        return [], "gamescope is not installed: running windowed"
+    m = re.fullmatch(r"(\d{3,5})x(\d{3,5})", env.get("LONGSHOT_GAMESCOPE_SIZE", "1920x1080"))
+    w, h = m.groups() if m else ("1920", "1080")
+    return [program, "--backend", "headless", "-W", w, "-H", h, "-w", w, "-h", h, "--"], None
+
+
+def gamescope_env(environ):
+    """The environment a game under gamescope is started with: environ (left as it is) without the desktop's Wayland
+    socket, and SDL on X11, so the game's SDL takes gamescope's Xwayland and nothing reaches the desktop. Only the run
+    under gamescope has it: the windowed fallback is started with environ itself"""
+    out = {k: v for k, v in environ.items() if k != "WAYLAND_DISPLAY"}
+    out.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEODRIVER="x11")
+    return out
+
+
+def gamescope_present_timeout(environ, ready_timeout):
+    """How long a run under gamescope waits for the game's first present before it starts again bare:
+    LONGSHOT_GAMESCOPE_TIMEOUT seconds (60), at most the run's readiness timeout"""
+    try:
+        t = float(environ.get("LONGSHOT_GAMESCOPE_TIMEOUT", "60"))
+    except ValueError:
+        t = 60.0
+    return min(t, float(ready_timeout))
+
+
+SOCKET_PREFIX = "hctl-"
+SOCKET_NAME = "control.sock"
+SOCKET_DIR_STALE = 24 * 3600
+
+
+def remove_socket_dir(info):
+    """The control socket's folder a session made (its manifest's socket_dir, hctl-*) taken away with its socket, once
+    the run is over: left, each run's stayed in the runtime folder (thousands, and the game's sandbox looks at a bounded
+    number of its entries)"""
+    folder = (info or {}).get("socket_dir")
+    if not folder or not os.path.basename(folder).startswith(SOCKET_PREFIX):
+        return
+    with contextlib.suppress(OSError):
+        os.unlink(os.path.join(folder, SOCKET_NAME))
+    with contextlib.suppress(OSError):
+        os.rmdir(folder)
+
+
+def sweep_socket_dirs(runtime, now=None):
+    """Stale hctl-* folders an older run left in runtime: older than a day and empty, or holding only a control socket
+    nobody listens on, removed; anything else left alone. The number removed"""
+    now = time.time() if now is None else now
+    removed = 0
+    try:
+        entries = list(os.scandir(runtime))
+    except OSError:
+        return 0
+    for e in entries:
+        if not e.name.startswith(SOCKET_PREFIX):
+            continue
+        try:
+            if not e.is_dir(follow_symlinks=False) or now - e.stat(follow_symlinks=False).st_mtime < SOCKET_DIR_STALE:
+                continue
+            inside = os.listdir(e.path)
+        except OSError:
+            continue
+        if inside and (inside != [SOCKET_NAME] or socket_listens(os.path.join(e.path, SOCKET_NAME))):
+            continue
+        remove_socket_dir({"socket_dir": e.path})
+        removed += not os.path.lexists(e.path)
+    return removed
+
+
+def socket_listens(path):
+    """True when a process accepts connections on the Unix socket at path"""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(0.2)
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
 
 
 @session_call
@@ -1020,7 +1219,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
         raise Failed("test profile owns its user folder; use --save or --repo-save for a copy, not --user or --data", 2)
     if cwd and not image:
         raise Failed("--cwd needs --image (otherwise the game changes back to its image folder)", 2)
-    changes = dict(env or {})
+    changes = test_run_env(env)
     if any(not k or "=" in k or "\0" in k + v for k, v in changes.items()):
         raise Failed("--env NAME=VALUE", 2)
     if wrapper is not None and (not isinstance(wrapper, list) or not all(isinstance(s, str) and s for s in wrapper)):
@@ -1070,7 +1269,8 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
             runtime = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
             if len(os.fsencode(runtime)) > 48:
                 runtime = "/tmp"
-            socket_dir = tempfile.mkdtemp(prefix="hctl-", dir=runtime)
+            sweep_socket_dirs(runtime)
+            socket_dir = tempfile.mkdtemp(prefix=SOCKET_PREFIX, dir=runtime)
             sock = os.path.join(socket_dir, "control.sock")
     if not WINDOWS:
         sock = os.path.abspath(sock)
@@ -1081,7 +1281,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
         empty = folder / "empty-env.txt"
         empty.touch()
         changes.update(HOS_HEADLESS="1", HOS_AUDIO="0", HOS_ENV_FILE=str(empty))
-    command = [executable]
+    command = game_command(game, executable, environ=dict(os.environ, **changes))
     if image:
         command.append(os.path.abspath(image))
     for flag, value in (("romfs", romfs), ("user", user)):
@@ -1096,7 +1296,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
             "game": game, "executable": executable, "command": command, "cwd": working, "environment": changes,
             "profile": profile, "game_profile": changes["LONGSHOT_PROFILE"], "user": user_path, "save_source": os.path.abspath(save) if save else
             os.path.join(repo_saves_dir(repo), repo_save) if repo_save else None, "repo_save": repo_save, "slot": slot,
-            "socket": sock, "socket_dir": socket_dir, "log": str(log), "pid": None, "process_start": None,
+            "socket": sock, "socket_dir": socket_dir, "builder": builder_program(command), "log": str(log), "pid": None, "process_start": None,
             "owner": {"pid": None, "birth": None}, "created_at": utc_now(), "started_at": None, "ended_at": None,
             "state": "queued", "exit_code": None, "stop_method": None, "save_drain": "unsupported",
             "process_exited": False, "artifacts": [], "ready": ready, "ready_timeout": timeout, "wrapper": wrapper or []}
@@ -1111,7 +1311,8 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
             owner = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                      close_fds=True, **flags)
     except OSError as e:
-        session.update(state="failed", error=str(e), error_code=2, ended_at=utc_now(), process_exited=True)
+        remove_socket_dir(session.update(state="failed", error=str(e), error_code=2, ended_at=utc_now(),
+                                         process_exited=True))
         raise
     session.update(launcher={"pid": owner.pid, "birth": process_start(owner.pid)})
     import threading

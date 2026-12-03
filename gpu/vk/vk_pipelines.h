@@ -15,7 +15,7 @@ namespace mkwvk {
 
 struct Program;
 
-/// A note of longshot_pipelines.bin by its place in the file, with what the programs' index needs of it: the pipeline's key, its
+/// A note of longshot_pipelines.bin by its place in the file (note_pack::kInPacked on it where its record is a packed one), with what the programs' index needs of it: the pipeline's key, its
 /// program and variant, and the vertex input formats and colour output types its program's key was made with
 struct NoteRef {
     uint64_t key = 0, prog = 0, variant = 0;
@@ -23,7 +23,7 @@ struct NoteRef {
     uint32_t vattr[16]{};
     uint8_t color_types[8]{};
 };
-/// Every note's reference, read by position (26 KB a note: none is read whole). A walk of the whole file each call: the start's
+/// Every note's reference. Whole records are read by position (26 KB a note: none is read whole), packed ones in order. A walk of the whole file each call: the start's
 /// own uses go through start_note_refs (vk_draw.cpp), which walks once a start. whole: set true when the file was opened and
 /// walked to its end with no read or seek failing (a file missing, held, failing part way or with another stamp gives false)
 std::vector<NoteRef> pipe_notes_refs(bool* whole = nullptr);

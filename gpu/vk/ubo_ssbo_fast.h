@@ -14,18 +14,16 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
 #include <type_traits>
 
+#include "menu/settings_apply.h"   // (settings_start: mirror_heat_cap_kb)
 #include "vk_internal.h"
 
 namespace mkwvk {
 
 inline uint64_t read_span_heat_cap() noexcept {
-    static const uint64_t cap = [] {
-        const char* e = std::getenv("RX_VK_MIRROR_HEAT_CAP_KB");
-        return e && std::atoll(e) > 0 ? (uint64_t)std::atoll(e) << 10 : (1ull << 20);
-    }();
+    static const uint64_t cap =
+        settings_start().mirror_heat_cap_kb > 0 ? (uint64_t)settings_start().mirror_heat_cap_kb << 10 : 1ull << 20;
     return cap;
 }
 

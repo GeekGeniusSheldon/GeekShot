@@ -43,7 +43,8 @@ Which file runs:
 | RTX 20, 30, 40 | the FP16 file (with or without NVIDIA's) | the FP16 file | not shown |
 | RTX 20, 30, 40 | NVIDIA's only | nothing: the DLSS 5 row's line says NVIDIA's file does not run there and names the FP16 file | not shown |
 
-`RX_VK_DLSS_NR_MODEL=auto`, `nvidia` or `fp16` sets the DLSS 5 model row for one run (only where the row shows).
+`LONGSHOT_SET=system/graphics:dlss5_model=auto` (or `nvidia`, `fp16`) sets the DLSS 5 model row for one run (only where
+the row shows).
 
 ## The rows
 
@@ -56,14 +57,14 @@ The **DLSS 5** rows of the Graphics tab, under the Upscaler's rows (after Sharpn
 
 Without them there is no DLSS 5 row and no message. Turn **DLSS 5** On: **DLSS 5 settings** shows. It opens a page
 (Back returns to Graphics) with **DLSS 5 preset** at the top, the tuning rows below, and at the bottom **DLSS 5 model**
-on an RTX 50 GPU with both files ([above](#rtx-20-30-and-40-the-fp16-file)). The DLSS 5 row's line says what the model
-does now, or why it does not run.
+on an RTX 50 GPU with both files ([above](#rtx-20-30-and-40-the-fp16-file)). The log says what the model does, or why
+it does not run.
 
 The rows are the DLSS 5 rows of the Bloodborne PC port. **DLSS 5 preset** is **Default**: the values below, tuned in
 the game (Kokiri Forest, an RTX 5090 at 5120x2160 with DLAA). Change a row and the preset says **Custom**: the values
 you set are your Custom set. Choose **Default** to put all the rows back; your Custom set is kept, and **Custom** gives
-it back, also after a restart (`dlss5_custom=` in `longshot_options.ini`). A row changed while on Default makes a new
-Custom set. Until you have one, the preset row stays on Default. The preset does not set **DLSS 5 model**.
+it back, also after a restart (`dlss5_custom` in the graphics mod's table of `settings.toml`). A row changed while on
+Default makes a new Custom set. Until you have one, the preset row stays on Default. The preset does not set **DLSS 5 model**.
 
 | Row (DLSS 5 settings page) | What it does | Default |
 |---|---|---|
@@ -75,7 +76,7 @@ Custom set. Until you have one, the preset row stays on Default. The preset does
 | Intensity | The model's own strength (NVIDIA's default 1) | 1.62 |
 | Local structure | The fine structure the model adds | 1.22 |
 | Local tone | The local contrast and shading the model adds | 1.14 |
-| Skin structure | The structure on skin: Follows local structure, or a value of its own | 0.74 |
+| Skin structure | The structure on skin: Follows local structure (its lowest step), or a value of its own | 0.74 |
 | Automatic skin mask | The model finds skin by itself to treat it apart | On |
 | Highlight guard | The most the model may brighten or darken a pixel, as a multiple: keeps bright lights from breaking up | 1.7x |
 
@@ -88,9 +89,10 @@ runtime allocates more of its own).
 
 ## Switches
 
-`RX_VK_DLSS_NR=0/1` turns DLSS 5 off or on for one run. `RX_VK_DLSS_NR_DEBUG=1..5` shows its input, the model's raw
-output, the difference x20, depth or motion vectors, for one run. `RX_VK_DLSS_NR_MODEL=auto/nvidia/fp16` chooses the
-file on an RTX 50 GPU with both, for one run. On Linux the rows show only with
+`LONGSHOT_SET=system/graphics:dlss5=true` (or `false`) turns DLSS 5 on or off for one run (`RX_VK_DLSS_NR` is gone).
+`RX_VK_DLSS_NR_DEBUG=1..5` shows its input, the model's raw
+output, the difference x20, depth or motion vectors, for one run. `LONGSHOT_SET=system/graphics:dlss5_model=<auto,
+nvidia or fp16>` chooses the file on an RTX 50 GPU with both, for one run. On Linux the rows show only with
 `RX_VK_DLSS_NR_LINUX=1`, and the native NGX must offer neural rendering: the Windows file cannot be used there.
 
 ## How it works

@@ -1,20 +1,11 @@
-/* (longshot) The run's save folder: where it keeps its saves (save/<uid>/ and save-work/), in place of the user folder.
-   It is the profile's saves/ (LONGSHOT_PROFILE, which longshot-builder's play sets: host/longshot_profile.h), and only
-   that: no switch and no command line names another (a developer's or a test's run plays a throwaway profile of its
-   own, scripts/longshot_bridge.py). Everything else of the user folder (the recordings, the mouse's sensitivity, the
-   game's cache storage) stays there.
-
-   No profile: the user folder, as before. A profile: its saves/ made when it is not there (and its save/ and save-work/),
-   and written to once to be sure the game may; a profile that is not a whole path (on Windows a drive's or a share's,
-   \\server\share\...), or whose saves/ cannot be made or written, is refused, and the game does not start
-   (hos_main.c's game_main refuses the start, save_dir_unusable): it never falls back to the user folder's saves, which
-   may be another profile's.
-
-   The choice's rules are here (header-only, for the tests); the run's choice is kept by host/nn_fs.c, chosen once at
-   the start, which keeps its saves under hos_saves_root(); the control bridge's save paths come from there
-   (hos_fs_save_root), and so does the skip title's newest save (host/oot_autoload.c). Only the real environment sets
-   the profile: longshot_env.txt cannot (hos_main.c env_line_allowed), as a run's saves are the builder's choice.
-   Docs: docs/dev/reference/profiles.md. */
+/* (longshot) A save folder's rules: a folder's value made a save folder (hos_save_dir_check_from: a whole path, its
+   save/, save-work/ and modstore/ made, written to once), which a mod's save profile takes (host/nn_fs.c
+   hos_saves_profile). The run's own save folder is the builder's choice (build_core::user_folder saves_of, the same
+   rules: the profile's saves/), said in its hello and taken by host/nn_fs.c hos_save_dir_choose; one the builder refused
+   ends the start (hos_main.c's game_main), never a fall back to the user folder's saves, which may be another
+   profile's. Everything else of the user folder (the recordings, the mouse's sensitivity, the game's cache storage)
+   stays there. The mods' per-save data goes with the saves: <folder>/modstore/save/<uid>/slot_NN. Docs:
+   docs/dev/reference/profiles.md. */
 #pragma once
 #include <stddef.h>
 #include <stdio.h>
@@ -96,12 +87,12 @@ static inline int hos_save_dir_check_from(const char *value, const char *label, 
     }
     snprintf(out, cap, "%.*s", (int)n, value);
     char sub[SAVE_DIR_MAX];
-    const char *const subs[] = {"save", "save-work"};
+    const char *const subs[] = {"save", "save-work", "modstore"};   /* (modstore: the mods' per-save data, longshot-game's runtime) */
     if (!hos_save_dir_make(out)) {
         snprintf(why, why_cap, "%s%s: the folder could not be made", label, out);
         return 0;
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         snprintf(sub, sizeof sub, "%s" SAVE_DIR_SEP "%s", out, subs[i]);
         if (!hos_save_dir_make(sub)) {
             snprintf(why, why_cap, "%s%s: its %s folder could not be made", label, out, subs[i]);
@@ -123,14 +114,14 @@ static inline int hos_save_dir_check_from(const char *value, const char *label, 
     return 1;
 }
 /* ---- the run's choice (host/nn_fs.c) ---- */
-/* Chosen once: the profile's saves/ (LONGSHOT_PROFILE: host/longshot_profile.h), else none (the user folder's). 1
-   usable, 0 refused (hos_save_dir_refused says why) */
+/* Taken once, from the builder's hello: the profile's saves/, else none (the user folder's). 1 usable, 0 refused
+   (hos_save_dir_refused says why) */
 int hos_save_dir_choose(void);
 /* Why the save folder was refused, NULL when it was not */
 const char *hos_save_dir_refused(void);
 /* The save folder chosen for this run (the profile's), NULL when none or refused */
 const char *hos_save_dir_chosen(void);
-/* Which chose it: "LONGSHOT_PROFILE" (NULL when none did) */
+/* Which chose it: "the builder" (NULL when none did) */
 const char *hos_save_dir_source(void);
 /* The folder the saves (save/<uid>/, save-work/) are kept in: the one chosen, else the user folder */
 const char *hos_saves_root(void);

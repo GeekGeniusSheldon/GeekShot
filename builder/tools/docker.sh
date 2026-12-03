@@ -7,8 +7,8 @@
 #
 # The checkout is mounted at /src and the build runs as your user, so build-linux/ belongs to you. The linux-x64 work
 # folder is build-linux/docker-deps, apart from a host make's. DOCKER=podman uses Podman. GH_TOKEN, JOBS and
-# LONGSHOT_BUILD are passed through when set (LONGSHOT_BUILD: a static longshot-builder inside the checkout, by its path
-# from it, such as build-linux/longshot-builder from scripts/longshot_builder.py build; the image has no Rust).
+# BUILD_TOOLS are passed through when set (BUILD_TOOLS: a build-tools program inside the checkout, by its path from it,
+# that runs on glibc 2.35; the image has no Rust).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 DOCKER=${DOCKER:-docker}
@@ -42,7 +42,7 @@ fi
 # (its own work folder: the pinned zstd and nasm built on the host link against the host's newer glibc)
 mkdir -p build-linux/docker-deps
 RUN+=(-e DEPS=/src/build-linux/docker-deps)
-for v in GH_TOKEN JOBS LONGSHOT_BUILD; do
+for v in GH_TOKEN JOBS BUILD_TOOLS; do
     [ -n "${!v:-}" ] && RUN+=(-e "$v")
 done
 

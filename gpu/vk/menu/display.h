@@ -12,6 +12,7 @@ namespace mkwvk {
 extern int monitor_pick;
 extern std::vector<monitor_choice::Choice> fullscreen_monitors;
 extern std::string monitor_want, monitor_saved_name;
+extern bool monitor_missing;   // (the chosen monitor is not connected: the row's last entry stands for it)
 bool can_monitors();
 void refresh_monitors();   // (the host's monitors listed again, the row on the chosen one)
 } // namespace mkwvk

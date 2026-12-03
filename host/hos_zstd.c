@@ -51,7 +51,7 @@
 #include "hos.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
-#include "../gpu/vk/vk_api.h"   /* (HOS_OPT_NATIVE_ZSTD; the check -includes both) */
+#include "../gpu/vk/vk_api.h"   /* (the check -includes both) */
 #endif
 #define ZSTD_STATIC_LINKING_ONLY
 #include "zstd.h"
@@ -103,7 +103,7 @@ static int zs_wanted(const char *name) {
     return !e || !*e || env_on(name);
 }
 
-int rx_option(int id, int otherwise);   /* (host/rx_backend.c) */
+#include "game_settings.h"   /* (rx_status) */
 /* HOS_NATIVE_ZSTD unset or empty: the renderer's default for its GPU (device_policy.h native_zstd_keep_core). Until it has
    one, a call keeps the core and the next asks again */
 static int zs_mode(void) {
@@ -115,7 +115,8 @@ static int zs_mode(void) {
         if (!zs_wanted("HOS_NATIVE_ZSTD")) m = 0;
         else if (e && *e) m = env_int("HOS_NATIVE_ZSTD", 2) == 1 ? 1 : 2;
         else {
-            const int r = rx_option(HOS_OPT_NATIVE_ZSTD, 0);
+            const LsRendererStatus *st = rx_status();   /* (#2434: the renderer's status; not known with none) */
+            const int r = st ? st->native_zstd : 0;
             if (r != 1 && r != 2) return 2;   /* (not known yet: kept for this call) */
             m = r, chosen = 1;
         }

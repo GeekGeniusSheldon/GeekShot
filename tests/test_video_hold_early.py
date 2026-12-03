@@ -1,6 +1,6 @@
 """A movie's picture is not handed out ahead of its clock: the one before is shown again (host/nn_video.c, issue 1964).
 
-The game takes a movie's next picture when its own count of the movie's 60ths says so (hos_movie_frames, host/nn_vi.c).
+The game takes a movie's next picture when its own count of the movie's 60ths says so (the game side's movie.frameCount, game/crates/game-core's video.rs).
 While a movie plays, Longshot paces at 240 fps, and the count then follows the frames' time, not the clock: at ~226 fps
 on an RTX 3080 the opening's picture ran ahead of its clock, 0.2 s after 6 s and 0.73 s by its end, while its sound kept
 the clock, so the sound came late. dec_acquire already skips pictures that are late (tests/test_video_catchup.py); a
@@ -24,7 +24,7 @@ import test_video_catchup as catchup  # noqa: E402  (its harness: the stand-ins 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 
-# (two pools, one per buffer, both read through the API as OoT's are; pool 4 is one the game reads from memory)
+# (two pools, one per buffer, both read through the API as the game's are; pool 4 is one the game reads from memory)
 HOST_OF_OLD = """static void *host_of(uint64_t obj, uint32_t magic) {
     if (magic == DEC_MAGIC) return obj == 1 ? &dec : NULL;
     return magic == POOL_MAGIC && obj == 2 ? &pool : NULL;

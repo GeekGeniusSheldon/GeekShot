@@ -21,7 +21,8 @@ void fg_latency_swapchain_gone();
 int framegen_capped(int framegen, int dlss_most);
 int framegen_now();
 /// (longshot) Each present, on the replay's thread before framegen_record (vk_replay.cpp): Auto's multiplier by NVIDIA DLSS
-/// Frame Generation, framegen_rows.h auto_dlss_multiplier of the display's refresh (display_refresh_mhz), the game's frame
+/// Frame Generation, framegen_rows.h auto_dlss_multiplier of the display's refresh (display_refresh_mhz; the Visual FPS
+/// target, menu_framegen_target, where that is lower), the game's frame
 /// rate cap (vk_menu.h menu_fps_cap) and DLSS-G's most (vk_dlss.h dlss_fg_most), taken once the rule's value has held for
 /// 2 s (at once on choosing Auto, at NGX's first answer, and when DLSS-G stops making frames). The log says each change.
 /// RX_VK_FG_AUTO_DLSS=0: Auto is the renderer's own, as before. Not while NVIDIA Streamline makes the frames
@@ -106,18 +107,19 @@ struct PendingPresent {
 };
 extern thread_local PendingPresent* present_defer_into;
 bool present_commit(const PendingPresent& p);   // (false: not shown, nothing deferred or a swapchain made again since)
-/// The Insert menu's output effects at dw x dh: window scaling/sharpness/sides, then the optional SDR CRT.
-/// Returns null when Off or unavailable, leaving the existing direct-copy path. CRT runs after frame generation.
-/// pq: src is Native HDR10, scaled in RGB10A2; the SDR CRT is bypassed, never applied to PQ codes.
+/// The Insert menu's output effects at dw x dh: window scaling/sharpness/sides, then the mods' output effects of the SDR
+/// picture (the CRT filter's among them: vk_effects.h fx_output_run). Returns null when Off or unavailable, leaving the
+/// existing direct-copy path. They run after frame generation. pq: src is Native HDR10, scaled in RGB10A2; the output
+/// effects of the SDR picture are bypassed, never applied to PQ codes.
 VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint32_t sw, uint32_t sh, const int crop[4], uint32_t dw, uint32_t dh,
                        bool pq = false);
-VkImageView framegen_scaled_view();   // final scale/CRT view for the existing HDR expansion
+VkImageView framegen_scaled_view();   // final scaled or output effects' view for the existing HDR expansion
 /// (longshot) The HDR10 picture of src's crop at dw x dh (the Insert menu's HDR), GENERAL; null: none (the SDR picture then;
 /// Native's scaled picture, else black: present_image).
 /// pq: src is the game's own HDR10 picture (Native), its PQ codes as they are at 100% contrast, else graded and written again;
-/// else the SDR picture, expanded. colour_vision: the Colour vision correction row's mode (0 Off), applied after grading
+/// else the SDR picture, expanded. The mods' output effects that take nits run over its light before PQ (vk_effects.h)
 VkImage framegen_hdr(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t sh, const int crop[4], uint32_t dw, uint32_t dh,
-                     bool pq, int colour_vision = 0);
+                     bool pq);
 /// Each present: ultrawide's menus (the Insert menu's setting to the game's side, the sides blurred or black while a menu shows)
 void wide_sides_tick();
 /// Whether ultrawide's menu sides can show at all: Ultrawide with a margin and the Insert menu's setting on

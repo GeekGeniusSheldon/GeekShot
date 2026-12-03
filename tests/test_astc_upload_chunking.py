@@ -242,6 +242,11 @@ static void full_barrier(VkCommandBuffer cmd) {
     events.push_back('B');
 }
 static void descriptors_disturbed() {}
+static void replay_upload_begin() {}   // (vk_replay.cpp: the recording's upload command buffer begun, RX_VK_PART_ADAPTIVE)
+static int tex_btree_fast_refresh_mode() { return 0; }   // (vk_texture.cpp, RX_VK_TEX_BTREE_GET_FAST: off)
+static int tex_btree_fast_last_begin_mode = -1;
+static void sync_gpu_wrote_mode(int) {}
+static void sync_gpu_owned_mode(int) {}
 static void memory_table_begin() {}
 static void memory_rb_recording_begun() {}
 static bool memory_rb_refresh(VkCommandBuffer) { return false; }
@@ -382,6 +387,17 @@ static void vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer, VkImage dst, i
 }
 
 bool replay_flush_upload(VkCommandBuffer& cur);
+
+// (the settings as the game sets them from their switches: astc_chunk_mpx is RX_VK_ASTC_CHUNK_MPX plus one where it is a
+// whole number from 0 to 4096, else Auto (a value the setting refuses); bc_layers its Auto)
+struct { int astc_chunk_mpx = 0, bc_layers = 0; } fixture_settings;
+static const auto& settings_start() {
+    const char* e = std::getenv("RX_VK_ASTC_CHUNK_MPX");
+    char* end = nullptr;
+    const long v = e && *e ? std::strtol(e, &end, 10) : -1;
+    fixture_settings.astc_chunk_mpx = e && *e && !*end && v >= 0 && v <= 4096 ? (int)v + 1 : 0;
+    return fixture_settings;
+}
 
 /* UPLOAD_STATE */
 /* HOOKS */

@@ -236,7 +236,7 @@ def plan(qdir):
 
 @contextlib.contextmanager
 def bases_held(bases_dir):
-    """Every base in bases_dir held for the move: its <base>.lock taken (`dev.py base`, `pack` and `rt` hold it for a job's length) and its
+    """Every base in bases_dir held for the move: its <base>.lock taken (`dev.py base` and `rt` hold it for a job's length) and its
     dev_packs.busy written (`dev.py packs` refuses a busy base). One already held stops the move. (Windows renames no folder
     with a file open in it: there each lock is only tried, then let go)"""
     token = "%d migrate %s" % (os.getpid(), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -274,8 +274,9 @@ def bases_held(bases_dir):
                     busy = os.path.join(d, n, packs.BUSY)
                     try:
                         with open(busy, encoding="utf-8") as f:
-                            if f.read().strip() == token:
-                                os.remove(busy)
+                            mine = f.read().strip() == token
+                        if mine:   # (closed first: Windows deletes no file that is open)
+                            os.remove(busy)
                     except OSError:
                         pass
 
@@ -312,7 +313,7 @@ def old_tools_note():
     p = os.path.join(common.dev_home(), OLD_TOOLS)
     if os.path.isdir(p) and not os.path.islink(p):
         say("%s holds the build tools of dev.py before tools-store/ (downloads only): once no checkout of yours is that "
-            "old, delete it (`dev.py bases --prune` lists it with the rest)" % p)
+            "old, delete it (`dev.py disk --prune` lists it with the rest)" % p)
 
 
 def cmd_migrate(a):

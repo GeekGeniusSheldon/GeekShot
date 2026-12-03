@@ -32,7 +32,10 @@ def main():
         raise SystemExit("a remembered bind keeps the stamp from before the lookup")
     if "if (!p) return {};" not in bind:
         raise SystemExit("a miss is remembered")
-    stamp = block(source, "uint64_t gpu_bind_stamp(")
+    # (gpu_bind_stamp's answer, and what update_bind_stamp_fast publishes for the read spans)
+    if "return calc_bind_stamp();" not in block(source, "uint64_t gpu_bind_stamp("):
+        raise SystemExit("gpu_bind_stamp no longer gives calc_bind_stamp's answer")
+    stamp = block(source, "uint64_t calc_bind_stamp(")
     for needle in ("pools_gen", "mirror_epoch"):
         if needle not in stamp:
             raise SystemExit(f"a remembered bind ignores {needle}")

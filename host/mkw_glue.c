@@ -1,6 +1,9 @@
 /* mkw-recomp's pieces of the standalone runtime that TOTKPort's hos/ keeps elsewhere: the 64-bit guest window's
    commit (TOTK commits its whole 4 GB window up front; MKW's 512 GB window is only reserved), and stand-ins for the
    hooks of files not taken into host/ (the renderer and display, the profiler, mods, TOTK's own patches). */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* (dladdr and Dl_info: glibc's, behind it) */
+#endif
 #include "hos.h"
 #include "hos_crash_record.h"
 #include "hos_paths.h"
@@ -276,14 +279,14 @@ static uint64_t peek_guest(uint64_t a) {
     return G64(a);
 }
 
-/* The independent record is complete before the legacy logger/loader/CRT calls.
-   Those CRASH lines remain unchanged and are still useful when they can run. */
+/* The builder's record first (host/hos_crash_record.h: the numbers into its block, then the builder reads them), before the
+   CRASH lines below: those are the log's, still useful when they can run. */
 static void record_exception(EXCEPTION_POINTERS *info) {
     Ctx *c = hos_ctx();
     HosThread *thread = hos_self();
     const EXCEPTION_RECORD *rec = info->ExceptionRecord;
     HosCrashContext context = {0};
-    context.reason = "unhandled exception";
+    context.reason = HOS_CRASH_REASON_EXCEPTION;
     context.thread = thread ? hos_thread_name(thread) : "host";
     context.code = rec->ExceptionCode;
     context.pc = (uintptr_t)info->ContextRecord->Rip;
@@ -294,21 +297,18 @@ static void record_exception(EXCEPTION_POINTERS *info) {
     context.guest_size = HOS_GUEST_SPACE;
     context.guest_registers = c ? c->x : NULL;
 #ifdef _WIN32
+    context.native_exception = rec;
     context.native_context = info->ContextRecord;
     context.exception_filter = 1;
 #else
     context.signal_number = (int)rec->ExceptionInformation[13];
     context.signal_code = (int)(intptr_t)rec->ExceptionInformation[14];
-    if (context.signal_number) context.reason = "fatal signal";
+    if (context.signal_number) context.reason = HOS_CRASH_REASON_SIGNAL;
 #endif
-    if (hos_crash_record_write(&context)) {
-#ifdef _WIN32
-        hos_crash_record_dump(info);
-#endif
-    }
+    hos_crash_record_write(&context);
 }
 
-void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason) {
+void hos_crash_record_fatal(const uint64_t *guest_registers, int reason) {
     HosThread *thread = hos_self();
     HosCrashContext context = {0};
     context.reason = reason;
@@ -319,6 +319,10 @@ void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason)
 #ifdef _WIN32
     CONTEXT native;
     RtlCaptureContext(&native);
+    EXCEPTION_RECORD none = {0};
+    none.ExceptionCode = 0xE0000001;   /* (no exception: a fatal error the game itself raised; the minidump is not asked) */
+    none.ExceptionAddress = (void *)(uintptr_t)native.Rip;
+    context.native_exception = &none;
     context.native_context = &native;
     context.pc = (uintptr_t)native.Rip;
     context.sp = (uintptr_t)native.Rsp;
@@ -330,25 +334,6 @@ void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason)
 #endif
     hos_crash_record_write(&context);
 }
-
-/* hos_game_path_a also understands the installed bin/ layout. */
-static void crash_record_prepare(const char *log_path, int recover_only) {
-    char path[4096];
-    DWORD n = hos_game_path_a(path, sizeof path);
-    if (!n || n >= sizeof path) return;
-    while (n && path[n - 1] != '/' && path[n - 1] != '\\') --n;
-    if (!n) return;
-    path[n] = 0;
-    const char *hos_version(void);
-    if (hos_organized_build()) {
-        if (n + sizeof "diagnostics" > sizeof path) return;
-        memcpy(path+n, "diagnostics", sizeof "diagnostics");
-    }
-    if (recover_only) hos_crash_record_recover(path);
-    else hos_crash_record_start(path, hos_version(), log_path);
-}
-void hos_crash_record_recover_previous(void) { crash_record_prepare(NULL, 1); }
-void hos_crash_record_prepare(const char *log_path) { crash_record_prepare(log_path, 0); }
 
 #ifdef _WIN32
 /* (longshot) The x64 stack walks below (the crash report's, HOS_SAMPLE's and HOS_SAMPLE_ALL's) go one frame at a time
@@ -483,7 +468,7 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
         for (int k = 0; k < 3; k++) {
             const int r = dumped[k];
             const uint64_t base = c->x[r];
-            if (base < 0x100000 || !peek_guest(base) && !peek_guest(base + 8) && !peek_guest(base + 0x100)) continue;
+            if (base < 0x100000 || (!peek_guest(base) && !peek_guest(base + 8) && !peek_guest(base + 0x100))) continue;
             for (int row = 0; row < 0x120; row += 32)
                 hos_log("CRASH: [x%d+%#05x] %016llx %016llx %016llx %016llx", r, row,
                         (unsigned long long)peek_guest(base + row), (unsigned long long)peek_guest(base + row + 8),
@@ -567,7 +552,7 @@ static DWORD WINAPI prof_thread(void *p) {
         struct { DWORD id; uint64_t cpu, delta; char name[64]; } cur[MAXT];
         int n = 0;
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        THREADENTRY32 te = {sizeof te};
+        THREADENTRY32 te = {.dwSize = sizeof te};
         for (BOOL ok = Thread32First(snap, &te); ok && n < MAXT; ok = Thread32Next(snap, &te)) {
             if (te.th32OwnerProcessID != GetCurrentProcessId()) continue;
             HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
@@ -619,7 +604,7 @@ static DWORD WINAPI sample_thread(void *p) {
     while (!th) {   /* (the renderer's threads start late) */
         Sleep(1000);
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        THREADENTRY32 te = {sizeof te};
+        THREADENTRY32 te = {.dwSize = sizeof te};
         for (BOOL ok = Thread32First(snap, &te); ok && !th; ok = Thread32Next(snap, &te)) {
             if (te.th32OwnerProcessID != GetCurrentProcessId()) continue;
             HANDLE h = OpenThread(THREAD_ALL_ACCESS, FALSE, te.th32ThreadID);
@@ -728,7 +713,7 @@ static DWORD WINAPI thread_times_thread(void *p) {
     for (;;) {
         Sleep(ms);
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        THREADENTRY32 te = {sizeof te};
+        THREADENTRY32 te = {.dwSize = sizeof te};
         char line[4096];
         int n = snprintf(line, sizeof line, "threads in %u s:", (unsigned)(ms / 1000));
         static struct { DWORD tid; uint64_t cpu; } now[MAX];
@@ -901,7 +886,7 @@ static DWORD WINAPI sample_all_thread(void *p) {
             static const char *gn[1024];
             const int ng = hos_thread_handles(gh, gn, 1024);
             HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-            THREADENTRY32 te = {sizeof te};
+            THREADENTRY32 te = {.dwSize = sizeof te};
             for (BOOL ok = Thread32First(snap, &te); ok && nt < MAXT; ok = Thread32Next(snap, &te)) {
                 if (te.th32OwnerProcessID != GetCurrentProcessId() || te.th32ThreadID == GetCurrentThreadId()) continue;
                 char name[64] = "";

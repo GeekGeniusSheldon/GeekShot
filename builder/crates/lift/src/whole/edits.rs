@@ -17,6 +17,8 @@ pub struct Edits {
     pub placement: Option<sites::Placement>,
     /// What was left out, and why (an entry hook whose symbol is no lifted function, the patches of another build).
     pub notes: Vec<String>,
+    /// gen/'s `mod_sites.txt`: what became of the mods' own sites (`None`: the lift was given none).
+    pub mod_list: Option<String>,
 }
 
 impl Edits {
@@ -29,7 +31,7 @@ impl Edits {
             .collect();
         let inputs = edits::Inputs { image, plan, placement: placement.as_ref(), entry_hooks: &hooks };
         let planned = edits::plan_edits(&inputs).map_err(|e| Error::format("the game's edits", e.to_string()))?;
-        Ok(Edits { functions: planned.edits, placement, notes: planned.notes })
+        Ok(Edits { functions: planned.edits, placement, notes: planned.notes, mod_list: None })
     }
 
     /// The key of the function at `entry`'s edits, for its key (empty: none).

@@ -1,4 +1,4 @@
-"""RX_VK_UBO_SSBO_FAST (gpu/vk/ubo_ssbo_fast.h): inline active-UB envelope, grass_reach guard, and O(1) 64x2-way ReadSpanTable.
+"""RX_VK_UBO_SSBO_FAST (gpu/vk/ubo_ssbo_fast.h): inline active-UB envelope and O(1) 64x2-way ReadSpanTable.
 
 Compiles gpu/vk/ubo_ssbo_fast.h verbatim against stub Vulkan/BufferRef types, checks ReadSpanTable
 O(1) bucket indexing, 2-way MRU promotion/eviction, cross-1MB-boundary spans, stamp invalidation,
@@ -23,6 +23,14 @@ from srccut import block  # noqa: E402
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# (the game's settings as the run started: mirror_heat_cap_kb at its default)
+SETTINGS_STUB = """#pragma once
+namespace mkwvk {
+struct LsSettings { int mirror_heat_cap_kb = 0; };
+inline const LsSettings& settings_start() { static const LsSettings s; return s; }
+}
+"""
 
 MUST_FAIL = (
     "ignore_stamp",
@@ -599,8 +607,9 @@ def check_source_wiring():
     if "ubo_ssbo_fast_begin_recording();" not in begin_fn:
         raise SystemExit("FAIL: draw_begin_recording missing ubo_ssbo_fast_begin_recording()")
     ur_fn = block(draw, "VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_t index) {")
-    if ur_fn.index("rec_grass_reach != 1.0f") > ur_fn.index("grass_words("):
-        raise SystemExit("FAIL: uniform_range calls grass_words before rec_grass_reach != 1.0f guard")
+    # (the mods' constant hooks, Grass distance's among them, are looked at only where a mod holds one: program_hooks_now)
+    if "ub_prog_key ? program_hooks_now() : nullptr" not in ur_fn or "grass" in ur_fn.replace("the grass system mod's Grass distance: game/mods/grass", ""):
+        raise SystemExit("FAIL: uniform_range does not take Grass distance from the mods' constant hooks alone")
     if ur_fn.index("ub_active_may_overlap(") > ur_fn.rindex("ub_overlay("):
         raise SystemExit("FAIL: uniform_range calls main ub_overlay before ub_active_may_overlap")
     if "fast_read_bind(u.addr, n)" not in ur_fn:
@@ -698,6 +707,8 @@ def compile_and_run(cxx, header_text, tmp_dir, name, extra_flags=()):
     d.mkdir(parents=True, exist_ok=True)
     (d / "vk_internal.h").write_text(VK_INTERNAL_STUB, encoding="utf-8")
     (d / "ubo_ssbo_fast.h").write_text(header_text, encoding="utf-8")
+    (d / "menu").mkdir(exist_ok=True)
+    (d / "menu" / "settings_apply.h").write_text(SETTINGS_STUB, encoding="utf-8")
     cpp = d / "test.cpp"
     exe = d / ("test.exe" if sys.platform == "win32" else "test")
     cpp.write_text(HARNESS, encoding="utf-8")

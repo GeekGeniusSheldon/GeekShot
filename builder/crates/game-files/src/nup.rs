@@ -1082,6 +1082,8 @@ fn file_damaged(path: &Path, expected: Option<[u8; 32]>) -> Result<bool> {
     }
     let Some(want) = expected else { return Ok(false) };
     let mut h = Sha256::new();
+    // (from the file's start: Windows' seek_read, read_at's there, moves the file's position, Unix's pread does not)
+    std::io::Seek::rewind(&mut f).at(path)?;
     std::io::copy(&mut f, &mut h).at(path)?;
     Ok(<[u8; 32]>::from(h.finalize()) != want)
 }
@@ -1198,9 +1200,11 @@ pub(crate) mod tests {
             "a .zs of the game kept zstd"
         );
         assert_eq!(std::fs::read(out.join("romfs/System/Resource/empty.txt")).unwrap().len(), 0);
-        // again: everything is there whole, nothing written
+        // again: everything is there whole, nothing written. Where the file system folds case (Windows', macOS's),
+        // Case/Same.txt and Case/same.txt are one file, holding the second's bytes: those two are written again
+        let folds = std::fs::read(out.join("romfs/Case/Same.txt")).unwrap() == b"the other one";
         let again = extract(&nup, &t, &out, None, &mut |_| {}).unwrap();
-        assert_eq!((again.files, again.damaged.len()), (0, 1));
+        assert_eq!((again.files, again.damaged.len()), (if folds { 2 } else { 0 }, 1));
         // the update's rtld is no module: taken from the base
         assert_eq!(heal(&nup, &t, &out).unwrap(), [("rtld".to_string(), 0)]);
         assert_eq!(std::fs::read(out.join("exefs/rtld")).unwrap(), b"NSO0rtld");

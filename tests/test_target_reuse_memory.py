@@ -1,6 +1,6 @@
 """A render target whose create info misses the pool takes the memory of a pooled one it fits in, instead of a new allocation.
 
-OoT gives each character near the camera a shadow depth map whose side it computes anew every frame, so its pool key never comes
+The game gives each character near the camera a shadow depth map whose side it computes anew every frame, so its pool key never comes
 back and every one was a new image while one of nearly the same size had just gone into the pool. On a Steam Deck OLED the
 replay spent about 3.2 ms a frame in VMA's block allocations (a kernel call that failed compaction and swapped), 92% of it these
 targets. Now, when the exact pool_take misses, create binds the new image to a pooled image's allocation that holds it
@@ -59,7 +59,7 @@ int main() {
     CHECK("nothing needed does not", !fits(4 * MB, 0, 2, false, 0, 65536, 1u << 2));
     CHECK("a memory type past 31 does not", !fits(4 * MB, 0, 40, false, 4 * MB, 65536, ~0u));
     CHECK("alignment 0 counts as 1", fits(4 * MB, 12, 2, false, 4 * MB, 0, 1u << 2));
-    // (OoT's shadow maps: a 397 x 397 D32 one, ~616 KB, into the memory a 439 x 439 one left, ~753 KB)
+    // (the game's shadow maps: a 397 x 397 D32 one, ~616 KB, into the memory a 439 x 439 one left, ~753 KB)
     CHECK("the next frame's shadow map fits the last one's", fits(439ull * 439 * 4, 0, 0, false, 397ull * 397 * 4, 1024, 1));
     CHECK("but not one half its size", !fits(439ull * 439 * 4, 0, 0, false, 300ull * 300 * 4, 1024, 1));
     // takeable_by_size(now, since, min idle presents): put in at `since`, taken by size from `since + min` on
@@ -194,9 +194,13 @@ TAKE = r'''#include <vulkan/vulkan.h>
 #include <unordered_map>
 #include <vector>
 #include "target_pool.h"
+#include "setting_text.h"
 struct VmaAllocation_T { int id; };
 typedef VmaAllocation_T* VmaAllocation;
 namespace mkwvk {
+// (the game's settings as the start had them: target_pool_idle_presents Auto, 0, as with no game (RX_VK_POOL_IDLE unset))
+struct FixtureSettings { int32_t target_pool_idle_presents = 0; };
+const FixtureSettings& settings_start() { static const FixtureSettings s; return s; }
 namespace {
 struct {
     VkDevice device = (VkDevice)0x1;
@@ -501,11 +505,11 @@ int main() { return mkwvk::run(); }
 
 
 def vulkan_headers():
-    """Vulkan-Headers where the build would look: LONGSHOT_VULKAN_HEADERS, or the CPM cache in RX_CPM"""
+    """Vulkan-Headers where the build would look: LONGSHOT_VULKAN_HEADERS, or tools.lock's in LONGSHOT_HEADERS"""
     if os.environ.get("LONGSHOT_VULKAN_HEADERS"):
         return os.environ["LONGSHOT_VULKAN_HEADERS"]
-    cpm = os.environ.get("RX_CPM")
-    found = sorted(Path(cpm).glob("vulkanheaders/*/include/vulkan/vulkan.h")) if cpm else []
+    headers = os.environ.get("LONGSHOT_HEADERS")
+    found = sorted(Path(headers).glob("vulkanheaders/*/include/vulkan/vulkan.h")) if headers else []
     return str(found[-1].parents[1]) if found else None
 
 
@@ -535,7 +539,7 @@ class RuleTests(unittest.TestCase):
 class TakeTests(unittest.TestCase):
     def test_pool_take_memory_takes_from_the_pool_alone(self):
         headers = HEADERS or vulkan_headers()
-        self.assertTrue(headers, "no Vulkan headers: pass --headers, or set LONGSHOT_VULKAN_HEADERS or RX_CPM (run_all passes them)")
+        self.assertTrue(headers, "no Vulkan headers: pass --headers, or set LONGSHOT_VULKAN_HEADERS or LONGSHOT_HEADERS (run_all passes them)")
         inc = Path(headers) / "include" if (Path(headers) / "include").is_dir() else Path(headers)
         tex = (ROOT / "gpu" / "vk" / "vk_texture.cpp").read_text(encoding="utf-8")
         internal = (ROOT / "gpu" / "vk" / "vk_internal.h").read_text(encoding="utf-8")
@@ -592,8 +596,9 @@ class ReuseMemoryTests(unittest.TestCase):
         self.assertIn("x.pad = std::max(x.bytes, allocation_size(x.allocation)) - x.bytes;", after)
 
     def test_the_pool_reads_its_allocations_when_they_come_in_and_forgets_old_takes(self):
-        self.assertIn('target_pool::reuse_level(getenv("RX_VK_TARGET_REUSE_MEMORY"), '
-                      'dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)', self.tex)
+        self.assertIn('target_pool::reuse_level(setting_word(settings_start().target_reuse_memory, {nullptr, "0", "1", "2"}),',
+                      self.tex)
+        self.assertIn("dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);", block(self.tex, "int reuse_memory_level()"))
         put = block(self.tex, "void pool_put(Dead& d)")
         self.assertIn("allocation_fit_info(d.allocation, &fit.bytes, &fit.offset, &fit.memory_type, &fit.dedicated)", put)
         trim = block(self.tex, "size_t pool_trim()")
@@ -625,17 +630,18 @@ class ReuseMemoryTests(unittest.TestCase):
                      "a block, %llu refused by the driver, %llu not bound, %llu with every one that fit held for its own shape ",
                      "(RX_VK_TARGET_POOL_HOLD); the pool let go of %llu over its bound and %llu idle"):
             self.assertIn(part, self.tex)
-        self.assertIn("SW(RX_VK_TARGET_REUSE_MEMORY, hw, int,", switches(self))
+        self.assertIn('SETTING(RX_VK_TARGET_REUSE_MEMORY, "system/memory-settings:target_reuse_memory")', switches(self))
         for part in ("`RX_VK_TARGET_REUSE_MEMORY=1`, the default",
                      "what stays on is the check that the targets' pool's memory type suits an image"):
             self.assertIn(part, docs_row(self))
 
     def test_the_pool_holds_its_images_64_presents_on_an_integrated_gpu_while_the_take_is_on(self):
         trim = block(self.tex, "size_t pool_trim()")
-        self.assertIn('target_pool::idle_presents(getenv("RX_VK_POOL_IDLE"), reuse_memory_level(),', trim)
+        self.assertIn("target_pool::idle_presents(setting_number(settings_start().target_pool_idle_presents, 1).c_str(), reuse_memory_level(),", trim)
         self.assertIn("dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU", trim)
-        self.assertIn("SW(RX_VK_POOL_IDLE, hw, int, \"64 presents on an integrated GPU while render targets' memory is taken by size",
-                      switches(self))
+        self.assertIn('SETTING(RX_VK_POOL_IDLE, "system/memory-settings:target_pool_idle_presents")', switches(self))
+        self.assertIn("0 Auto: 64 on an integrated GPU while render targets' memory is taken by size, else 8",
+                      (ROOT / "game/mods/memory-settings/mod.toml").read_text(encoding="utf-8"))
         for part in ("64 presents", "integrated GPU"):
             self.assertIn(part, docs_row(self))
 
@@ -655,7 +661,7 @@ class ReuseMemoryTests(unittest.TestCase):
                      "vmaCreateAliasingImage(vma, allocation, need.ci, &image)", "vmaFreeMemory(vma, allocation)",
                      "image_bytes[allocation_in_vram(allocation) ? 0 : 1].fetch_add(allocation_size(allocation)"):
             self.assertIn(part, cls)
-        self.assertIn("SW(RX_VK_TARGET_REUSE_MEMORY, hw, int,", switches(self))
+        self.assertIn('SETTING(RX_VK_TARGET_REUSE_MEMORY, "system/memory-settings:target_reuse_memory")', switches(self))
         for part in ("`=2`, the default on an integrated GPU (measured on a Steam Deck OLED, Minimum, Render 50%",
                      "less measured, not shown worse", "or its size class", "`class_bytes`"):
             self.assertIn(part, docs_row(self))

@@ -28,6 +28,7 @@
 #include "windows.h"   // (host/posix: the Windows names the renderer's Linux build gets, as vk_progcache.cpp does there)
 #endif
 
+#define SPIRV_PACK_NO_ZSTD   // (the store keeps its blobs as they are here: tests/spirv_pack_test.cpp has zstd's)
 #include "spirv_pack.h"
 
 namespace mkwvk {

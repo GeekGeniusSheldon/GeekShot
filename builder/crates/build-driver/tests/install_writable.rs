@@ -51,7 +51,7 @@ fn a_read_only_source_is_installed_writable() {
     read_only(&src.join("icon.png"), "icon", false);
     read_only(&src.join("Longshot"), "#!/bin/sh\n", true);
     let files = vec![(src.join("icon.png"), out.join("icon.png")), (src.join("Longshot"), out.join("Longshot"))];
-    assert_eq!(install(&out, &files, &[], &[]).unwrap().copied, 2);
+    assert_eq!(install(&out, &files, &[], &[], None).unwrap().copied, 2);
     for (_, dst) in &files {
         let p = std::fs::metadata(dst).unwrap().permissions();
         assert!(!p.readonly(), "{} is read-only", dst.display());
@@ -67,7 +67,7 @@ fn a_read_only_source_is_installed_writable() {
 
     // (a new build from the same read-only source replaces them, which a read-only file stopped on Windows)
     read_only(&src.join("icon.png"), "icon 2", false);
-    let again = install(&out, &files, &[], &[]).unwrap();
+    let again = install(&out, &files, &[], &[], None).unwrap();
     assert_eq!((again.copied, again.kept), (1, 1));
     assert_eq!(std::fs::read_to_string(out.join("icon.png")).unwrap(), "icon 2");
 }

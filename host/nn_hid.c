@@ -7,14 +7,13 @@
    (action), Shift B (run/cancel), Q L (abilities), R R, Z ZL, X or F ZR (bow), Ctrl left-stick click (crouch), C
    right-stick click (first person), Tab Plus (not Enter: controller software sends Enter for a pad's A, #1992), M Minus
    (map), 1 2 3 4 d-pad left, up, right, down, Caps Lock
-   walk (walk_held: the movement keys tilt the stick less). Only while the game's window is in front (the key state is
+   walk (game_walk_read: the movement keys tilt the stick less). Only while the game's window is in front (the key state is
    global).
    Mouse (after a click in the window, display.c; Esc releases): its motion is the right stick (mouse panning,
-   mouse_stick), or with the Insert menu's "Mouse camera" set to Native (HOS_MOUSE_NATIVE=1 or 0 overrides it) turns
+   mouse_stick), or with the Insert menu's "Mouse camera" set to Native turns
    the camera itself (mouse_native.c); left button Y (attack), right button ZL (shield, lock on). - and = change its sensitivity (x0.8 /
    x1.25, shown in the title bar, kept by the Insert menu's Mouse sensitivity row); HOS_MOUSE_SENS=<x> sets it,
-   HOS_MOUSE_INVERT_Y=1 (or the menu's Invert mouse vertical) flips up/down, HOS_MOUSE_INVERT_X=1 (or its Invert mouse
-   horizontal) left/right.
+   the menu's Invert mouse vertical flips up/down, its Invert mouse horizontal left/right.
 
    Controllers count only while the game's window is in front, like the keyboard, unless the Insert menu's "Controller in
    background" is on (or HOS_INPUT_BACKGROUND=1; =0 keeps them to the window in front whatever the menu says): then a
@@ -48,6 +47,12 @@ _Static_assert(sizeof(HosMotionState) == sizeof(((MovieMotion *)0)->v), "a motio
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
 #include "../game/game.h"   /* (the game's hooks this file calls) */
+#include "pad_mods.h"   /* (the mods' controller: hos_pad_hook, hos_pointer_held) */
+#include "game_settings.h"   /* the game's settings snapshot */
+/* Controller in background (system/controls), off while Pause in background (system/gameplay) is on: a held game is not
+   played from behind (host/background_pause.c) */
+#define PADS_IN_BACKGROUND_SETTING \
+    (HOS_SETTING(controller_in_background, 0) && !HOS_SETTING(pause_in_background, 0))
 
 enum { B_A = 0, B_B, B_X, B_Y, B_LS, B_RS, B_L, B_R, B_ZL, B_ZR, B_PLUS, B_MINUS, B_LEFT, B_UP, B_RIGHT, B_DOWN };
 /* (a script's or the control bridge's SPRINT, host/control.c: Sprint's key held, for test runs; npad_states takes it out
@@ -62,9 +67,8 @@ typedef DWORD(WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
 static XInputGetStateFn xinput_get;
 static int64_t sampling;
 
-int rx_option(int id, int otherwise);
 static volatile LONG pad_count_now;   /* (the controllers connected at the last read: pads_read) */
-/* (hookshot) Whether the keyboard's bindings count: the Insert menu's Keyboard row (HOS_OPT_KEYBOARD), 1 On (the
+/* (hookshot) Whether the keyboard's bindings count: the Controls' Keyboard setting (keyboard), 1 On (the
    default), 0 Auto (they count only while no controller is connected), 2 Off. Steam Input's Desktop layout sends a pad's
    stick and buttons to the window in front as key presses (the left stick the arrow keys, A Enter, View Tab, Menu Esc),
    and those reached the game's camera and Plus when they were read as the keyboard's: walking moved the camera, and View
@@ -75,18 +79,18 @@ static volatile LONG keyboard_dropped_noted;   /* (Auto's note said once a run) 
 
 static int keyboard_counts(int vk) {
     if (vk >= 0x01 && vk <= 0x06 && vk != 0x03) return 1;   /* (VK_LBUTTON to VK_XBUTTON2 but VK_CANCEL: the mouse's buttons) */
-    const int mode = rx_option(HOS_OPT_KEYBOARD, 1);   /* (On when the renderer cannot answer: the row's default) */
+    const int mode = HOS_SETTING(keyboard, 1);   /* (On before the game's snapshot: the row's default) */
     const int no_pad = __atomic_load_n(&pad_count_now, __ATOMIC_ACQUIRE) == 0;   /* (pads_read stores it atomically) */
     /* (no controller and the menu open: the keyboard drives the menu whatever the row says, or Off would leave a player
        without a mouse unable to set it back to On. Gameplay's key() refuses the keyboard while the menu is open, so this
        is the menu's input alone.) */
-    if (no_pad && rx_option(1, 0)) return 1;
+    if (no_pad && hos_input_held()) return 1;
     return mode == 1 ? 1 : mode == 2 ? 0 : no_pad;
 }
 /* (the row is dropping the keyboard's keys: say so once a run, where a press arrives, so a bug report shows why the
    keyboard stopped working. Off is the player's own choice and says nothing) */
 void hos_keyboard_note_dropped(void) {
-    if (rx_option(HOS_OPT_KEYBOARD, 1) != 0) return;
+    if (HOS_SETTING(keyboard, 1) != 0) return;
     if (InterlockedExchange(&keyboard_dropped_noted, 1) != 0) return;
     hos_log("hid: Controls > Keyboard is Auto and a controller is connected: the keyboard's keys are ignored, Steam's "
             "Desktop layout's too. Set Controls > Keyboard to On to use a keyboard beside a controller");
@@ -94,7 +98,7 @@ void hos_keyboard_note_dropped(void) {
 /* The menu shares gameplay's keyboard policy, even while the connected controller is idle. */
 int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }
 /* (the Insert menu takes the keyboard while it is open) */
-static int key(int vk) { return !rx_option(1, 0) && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+static int key(int vk) { return !hos_input_held() && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 int hos_mouse_take(int32_t *dx, int32_t *dy);   /* display.c */
 
@@ -110,34 +114,46 @@ static void mouse_sens_save(void) {
     if (n > 0) hos_atomic_write(path, text, (size_t)n);
 }
 
-/* The Insert menu keeps the sensitivity (its Mouse sensitivity row, option 7, in percent), read with each read; - and =
-   change it there. HOS_MOUSE_SENS still wins, and then - and = keep it in <user>/mouse_sens.txt as before. A value in
-   mouse_sens.txt from before is moved into the menu once, while the menu's is still its default; the file is renamed
-   mouse_sens.txt.moved then, so the menu's value is not replaced by it again at a later start */
-void rx_option_set(int id, int value);
+/* The game keeps the sensitivity (system/controls' mouse_sensitivity, in percent), read with each read; - and = set it
+   there, as the menu's row does (game_setting_set, made at the game's next frame). HOS_MOUSE_SENS still wins, and then
+   - and = keep it in <user>/mouse_sens.txt as before. A value in mouse_sens.txt from before is moved into the game's
+   setting once, while it is still its default; the file is renamed mouse_sens.txt.moved then, so the setting is not
+   replaced by it again at a later start */
+static void mouse_sens_set(double sens) {
+    /* (on the setting's steps, 10 to 500 in tens: game/mods/controls/mod.toml; the game refuses a value off them) */
+    const long percent = lround(sens * 10) * 10;
+    game_setting_set("mouse_sensitivity", percent < 10 ? 10 : percent > 500 ? 500 : (int)percent);
+}
 static int sens_from_file;   /* (mouse_setup: <user>/mouse_sens.txt was there) */
 static void mouse_sens_keys(void) {
     static int prev_minus, prev_plus, from_env = -1;
     if (from_env < 0) {
         from_env = getenv("HOS_MOUSE_SENS") && atof(getenv("HOS_MOUSE_SENS")) > 0;
-        if (!from_env && sens_from_file && rx_option(7, -1) >= 0) {   /* (the menu is there to take it) */
-            if (hos_mouse_sens > 0 && fabs(hos_mouse_sens - 1.0) > 0.01 && rx_option(7, 100) == 100)
-                rx_option_set(7, (int)lround(hos_mouse_sens * 100));
+        if (!from_env && sens_from_file && HOS_SETTING(mouse_sensitivity, -1) >= 0) {   /* (the game is there to take it) */
+            if (hos_mouse_sens > 0 && fabs(hos_mouse_sens - 1.0) > 0.01 && HOS_SETTING(mouse_sensitivity, 100) == 100)
+                mouse_sens_set(hos_mouse_sens);
             char from[512], to[520];
             snprintf(from, sizeof from, "%s/mouse_sens.txt", hos_user_dir ? hos_user_dir : "user");
             snprintf(to, sizeof to, "%s.moved", from);
             remove(to);
-            if (rename(from, to)) hos_log("hid: %s could not be renamed after its move into the menu", from);
+            if (rename(from, to)) hos_log("hid: %s could not be renamed after its move into the settings", from);
         }
     }
-    if (!from_env) hos_mouse_sens = rx_option(7, 100) / 100.0;
+    if (!from_env) hos_mouse_sens = HOS_SETTING(mouse_sensitivity, 100) / 100.0;
     const int minus = key(VK_OEM_MINUS) || key(VK_SUBTRACT), plus = key(VK_OEM_PLUS) || key(VK_ADD);
     if ((minus && !prev_minus) || (plus && !prev_plus)) {
-        hos_mouse_sens *= minus && !prev_minus ? 0.8 : 1.25;
+        const int down = minus && !prev_minus;
+        hos_mouse_sens *= down ? 0.8 : 1.25;
         if (hos_mouse_sens < 0.1) hos_mouse_sens = 0.1;
         if (hos_mouse_sens > 5) hos_mouse_sens = 5;
         if (from_env) mouse_sens_save();
-        else rx_option_set(7, (int)lround(hos_mouse_sens * 100));
+        else {
+            /* (on the setting's steps a press moves at least one, unless at its end: 125% of 10 rounds back to 10) */
+            const int was = HOS_SETTING(mouse_sensitivity, 100);
+            long percent = lround(hos_mouse_sens * 10) * 10;
+            if (down ? percent >= was : percent <= was) percent = was + (down ? -10 : 10);
+            mouse_sens_set(percent / 100.0);
+        }
     }
     prev_minus = minus;
     prev_plus = plus;
@@ -151,15 +167,15 @@ static void mouse_sens_keys(void) {
    decay), at least min_decay a tick; the held length is cut to 1.5 (past the stick's edge, so a steady turn is easy
    to hold) and shown at most 1. A movement that leaves less than 20% is lifted to 20%, past the game's dead zone.
    MacNativeGames' decay (18%, at least 6%) suits a trackpad: with a mouse the camera drifted on for 0.4 s after it
-   stopped. Here 30%, at least 20% (HOS_MOUSE_DECAY / HOS_MOUSE_MIN_DECAY, percent): it stops within ~0.1 s, and one
+   stopped. Here 30%, at least 20% (system/host-settings mouse_decay_pct / mouse_min_decay_pct, HOS_MOUSE_DECAY / HOS_MOUSE_MIN_DECAY, percent): it stops within ~0.1 s, and one
    raw count moves the stick by sensitivity * 0.03, so at 1 the deflection follows 100-700 counts/s (0.2 to ~0.9)
    and is full from ~1000. */
 enum { MOUSE_TICK_NS = 10000000 };
 static double look_x, look_y;   /* (the held deflection, stick units, y up) */
 
-static double mouse_percent(const char *name, double fallback) {
-    const char *e = getenv(name);
-    return e && atof(e) >= 0 && atof(e) <= 100 ? atof(e) / 100 : fallback;
+/* A share from a percent setting of system/host-settings as the run started (`set`: 0 Auto, `fallback`; n + 1 n %) */
+static double mouse_percent(int set, double fallback) {
+    return set >= 1 && set <= 101 ? (set - 1) / 100.0 : fallback;
 }
 
 static void mouse_look_move(double dx, double dy) {
@@ -173,8 +189,8 @@ static void mouse_look_move(double dx, double dy) {
 static void mouse_look_tick(void) {
     static double decay_rate = -1, min_decay;
     if (decay_rate < 0) {
-        decay_rate = mouse_percent("HOS_MOUSE_DECAY", 0.30);
-        min_decay = mouse_percent("HOS_MOUSE_MIN_DECAY", 0.20);
+        decay_rate = mouse_percent(HOS_SETTING_START(mouse_decay_pct, 0), 0.30);
+        min_decay = mouse_percent(HOS_SETTING_START(mouse_min_decay_pct, 0), 0.20);
     }
     double length = sqrt(look_x * look_x + look_y * look_y);
     if (length > 1.5) look_x *= 1.5 / length, look_y *= 1.5 / length, length = 1.5;
@@ -185,7 +201,7 @@ static void mouse_look_tick(void) {
     if (fabs(look_x) < 1e-6 && fabs(look_y) < 1e-6) look_x = look_y = 0;
 }
 
-/* (game/oot_menu.c) A drag of the free mouse in the game's own menus (the map, the tapestry): panned as
+/* (game-core's menus.rs) A drag of the free mouse in the game's own menus (the map, the tapestry): panned as
    the camera's mouse is (mouse_look_move, mouse_look_tick: the same sensitivity, least deflection and decay), on the
    left stick (right = 0: the map's and the tapestry's pan) or the right (1: Key Items' stones turned). The pixels it
    moved (y up) come from the game's thread; the read takes them. The camera's 0.03 a count is for raw counts, several
@@ -231,7 +247,8 @@ static void host_drag_read(int32_t stick[4]) {
     if (ticks > 10) ticks = 10;
     next_tick = now + MOUSE_TICK_NS;
     static double decay_rate = -1, min_decay;
-    if (decay_rate < 0) decay_rate = mouse_percent("HOS_MOUSE_DECAY", 0.30), min_decay = mouse_percent("HOS_MOUSE_MIN_DECAY", 0.20);
+    if (decay_rate < 0) decay_rate = mouse_percent(HOS_SETTING_START(mouse_decay_pct, 0), 0.30),
+                          min_decay = mouse_percent(HOS_SETTING_START(mouse_min_decay_pct, 0), 0.20);
     for (int64_t t = 0; t < ticks; t++) {
         double length = sqrt(drag_x * drag_x + drag_y * drag_y);
         if (length > 1.5) drag_x *= 1.5 / length, drag_y *= 1.5 / length, length = 1.5;
@@ -250,7 +267,7 @@ static void host_drag_read(int32_t stick[4]) {
 static int invert = -1;
 static void mouse_setup(void) {   /* (once: the sensitivity kept in <user>/mouse_sens.txt, HOS_MOUSE_SENS, the inversion) */
     if (invert < 0) {
-        invert = env_on("HOS_MOUSE_INVERT_Y");
+        invert = 0;
         hos_mouse_sens = 1.0;
         char path[512];
         snprintf(path, sizeof path, "%s/mouse_sens.txt", hos_user_dir ? hos_user_dir : "user");
@@ -274,11 +291,11 @@ double hos_mouse_sensitivity(void) {
     double s = hos_mouse_sens;
     if (s > 0) return s;
     const char *e = getenv("HOS_MOUSE_SENS");
-    s = e && atof(e) > 0 ? atof(e) : rx_option(7, 100) / 100.0;
+    s = e && atof(e) > 0 ? atof(e) : HOS_SETTING(mouse_sensitivity, 100) / 100.0;
     return s < 0.1 ? 0.1 : s > 5 ? 5 : s;
 }
 
-/* (game/oot_menu.c) The item carousel, shown while L or R is held in play (Q or R on the keyboard), ran a frame: for 100 ms
+/* (game-core's menus.rs) The item carousel, shown while L or R is held in play (Q or R on the keyboard), ran a frame: for 100 ms
    on (its frames come each one) the mouse's motion steers nothing (read_input), since a pointing stick held over runs its
    choice to the row's end; the wheel turns it. Windows tells the host so; Linux has no carousel wheel yet, so there the
    mouse still steers as before (Longshot #2672) */
@@ -295,18 +312,15 @@ static int mouse_stick(int32_t *rx, int32_t *ry, int pointing) {
     static int captured, was_pointing;
     mouse_setup();
     mouse_sens_keys();
-    static int env_invert = -1;   /* (HOS_MOUSE_INVERT_Y, or the menu's Invert mouse vertical, option 8) */
-    if (env_invert < 0) env_invert = invert;
-    invert = env_invert || rx_option(8, 0);
-    /* (HOS_MOUSE_INVERT_X, or the menu's Invert mouse horizontal, option 61, HOS_OPT_MOUSE_INVERT_X: left and right, as
-       the camera's own angles take it in mouse_native.c) */
-    static int env_invert_x = -1;
-    if (env_invert_x < 0) env_invert_x = env_on("HOS_MOUSE_INVERT_X");
-    const int invert_x = env_invert_x || rx_option(61, 0);
+    invert = HOS_SETTING(invert_mouse_vertical, 0);   /* (Controls' Invert mouse vertical) */
+    /* (Controls' Invert mouse horizontal: left and right, as the camera's own angles take it in mouse_native.c) */
+    const int invert_x = HOS_SETTING(invert_mouse_horizontal, 0);
     const int64_t now = hos_now_ns();
     if (now >= next_tick) {
         int32_t dx, dy;
-        captured = hos_mouse_take(&dx, &dy);
+        /* (a mod's pointer capture has the mouse's motion: host/pad_mods.h hos_pointer_held) */
+        if (hos_pointer_held()) dx = dy = 0, captured = 1;
+        else captured = hos_mouse_take(&dx, &dy);
         if (pointing != was_pointing) look_x = look_y = 0, was_pointing = pointing;
         if (!captured) look_x = look_y = 0;
         else if (pointing) {
@@ -436,7 +450,7 @@ static void live_input(void) {
                 if (!strncmp(line, "!rdoc", 5)) rx_request_rdoc_capture(atoi(line + 5));
                 void rx_flash_dark_arm(void);   /* (as !dump): armed RX_FLASH_DARK_DUMP (RX_FLASH_DARK_AFTER=-1) */
                 if (!strncmp(line, "!flasharm", 9)) rx_flash_dark_arm();
-                if (!strncmp(line, "!cheat ", 7)) __atomic_store_n(&game_live_action, atoi(line + 7), __ATOMIC_RELAXED);
+                if (!strncmp(line, "!cheat ", 7)) game_live_cheat(atoi(line + 7));
                 void hos_bind(int set, int button, int slot, int code);   /* "!bind <HOS_SW_*> <HOS_PAD_*>", as the Controls page */
                 int bind_b = -1, bind_pad = -2;
                 if (!strncmp(line, "!bind ", 6) && sscanf(line + 6, "%d %d", &bind_b, &bind_pad) == 2 &&
@@ -505,7 +519,7 @@ static int parse_presses(const char *s, int64_t base_ms, int live) {
     return got;
 }
 
-/* the host's own presses and stick (game/oot_menu.c: the game's menus' mouse), below: taken with the script's */
+/* the host's own presses and stick (game-core's menus.rs: the game's menus' mouse), below: taken with the script's */
 static void host_taps(void);
 static void host_stick_read(int32_t stick[4]);
 static void host_drag_read(int32_t stick[4]);   /* (above) */
@@ -537,7 +551,7 @@ static void scripted_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) 
     host_drag_read(stick);
 }
 
-/* (game/oot_menu.c) presses from the host, in the script's syntax ("0:A/100"), from now: the game's pause
+/* (game-core's menus.rs) presses from the host, in the script's syntax ("0:A/100"), from now: the game's pause
    menu's clicks. Any thread; the next read takes them */
 static SRWLOCK tap_lock = SRWLOCK_INIT;
 static char tap_text[256];
@@ -590,7 +604,7 @@ static void stick_max(int32_t stick[4], const int32_t v[4]) {
    key_<button>=<key code>,<key code> (Windows key codes, 0 none), <button> one of bind_names. Read once, at the
    first use; what the file leaves out keeps its default. Keys only, after the Switch's buttons (HOS_KEY_*): the left
    stick's and the camera's directions, and Walk; the ocarina's five note controls take a gamepad input too, and so does
-   Sprint (held, or toggled, it sets the game's dash input: game/oot_sprint.c; none by default, the Controls tab's Sprint
+   Sprint (held, or toggled, it sets the game's dash input: game/mods/sprint-walk; none by default, the Controls tab's Sprint
    row gives it Shift and the left stick's press, gpu/vk/menu/sprint.cpp apply_sprint_layout).
    A key can be a mouse button (1 2 4 5 6: left, right, middle, 4, 5), which counts
    only while the mouse is captured; 4 and 5 also while one of the game's menus has it (mouse_buttons_arm) ---- */
@@ -643,11 +657,8 @@ static _Thread_local int input_keys[HOS_KEY_N][2], input_pads[HOS_KEY_N][2];
 static int sampled_key(int i, int k) { return input_snapshot_active ? input_keys[i][k] : (int)key_bind[i][k]; }
 static int sampled_pad(int i, int k) { return input_snapshot_active ? input_pads[i][k] : pad_bind[i][k]; }
 
-/* ---- (longshot) the ocarina's five note controls, driven by the wait flag the hook sites ocarina.wait* set ---- */
+/* ---- (longshot) the ocarina's five note controls, driven by the wait the hook sites ocarina.wait* set (game/game.h game_note_wait) ---- */
 volatile uint64_t hos_oc_note_bits;
-volatile int hos_oc_wait;
-volatile int hos_oc_last_kind;
-volatile unsigned hos_oc_beat;   /* (stamped by the wait action's tick: a wait nobody ticks is not a wait) */
 static LONG oc_consumed_keys[256];
 static uint64_t oc_consumed_pads;
 
@@ -679,16 +690,20 @@ static void binds_load(void) {
         return;
     }
     binds_default();
-    FILE *f = fopen(hos_options_file(), "r");   /* (host/options_path.c) */
+    const char *first = game_options_key(0);   /* (the game's lines, as longshot_options.ini held them: host/options_path.h) */
     int changed = 0;
-    if (f) {
+    if (first) {
         char line[80];
-        int version = 0, had_keys = 0, walk_named = 0;   /* (options_version: 3 since the mouse's buttons are bindings) */
-        while (fgets(line, sizeof line, f)) {
+        int walk_named = 0;   /* (an older file's controls' moves are the game's: longshot-game options_store.rs migrate_controls) */
+        for (int n = 0;; n++) {
+            const char *k = n ? game_options_key(n) : first;
+            if (!k) break;
+            char v[64];
+            game_options_value(k, v, sizeof v);
+            snprintf(line, sizeof line, "%s=%s", k, v);
             char *eq = strchr(line, '=');
             if (!eq) continue;
             *eq = 0;
-            if (!strcmp(line, "options_version")) version = atoi(eq + 1);
             if (!strcmp(line, "sprint")) InterlockedExchange(&sprint_on, atoi(eq + 1) > 0);
             if (!strcmp(line, "sprint_auto_bind")) {
                 const long flags = strtol(eq + 1, NULL, 10);
@@ -696,7 +711,6 @@ static void binds_load(void) {
                     InterlockedExchange(&sprint_auto, (LONG)flags);
             }
             const int pad = !strncmp(line, "pad_", 4), keys = !strncmp(line, "key_", 4);
-            had_keys |= keys;
             for (int i = 0; (pad || keys) && i < HOS_KEY_N; i++) {
                 if (strcmp(line + 4, bind_names[i]) || (pad && !has_pad(i))) continue;
                 changed++;
@@ -712,18 +726,6 @@ static void binds_load(void) {
                 }
             }
         }
-        fclose(f);
-        /* An options file from before version 3 wrote key_y and key_zl without the mouse's buttons, which pressed Y and ZL
-           by themselves then: they go into the second slot when it is empty and no other control has them */
-        if (version < 3 && had_keys) {
-            static const int mouse_to[2][2] = {{HOS_SW_Y, VK_LBUTTON}, {HOS_SW_ZL, VK_RBUTTON}};
-            for (int m = 0; m < 2; m++) {
-                int taken = 0;
-                for (int i = 0; i < HOS_KEY_N; i++)
-                    for (int k = 0; k < 2; k++) taken |= key_bind[i][k] == mouse_to[m][1];
-                if (!taken && !key_bind[mouse_to[m][0]][1]) key_bind[mouse_to[m][0]][1] = mouse_to[m][1];
-            }
-        }
         /* A file from before the Walk control: its default key (Caps Lock) stays off when the file gives it to another
            control, which kept it alone before */
         if (!walk_named) {
@@ -735,14 +737,6 @@ static void binds_load(void) {
                 hos_log("hid: no Walk key: longshot_options.ini gives its default key (%d) to another control",
                         key_default[HOS_KEY_WALK][0]);
             }
-        }
-        /* Plus was Tab and Enter until options_version 8. Enter is the key Steam Input's Desktop layout sends for a
-           pad's A when the game is started outside Steam, so every A press also opened the game's pause menu (#1992,
-           #1563): the old default pair moves to Tab alone. A file whose Plus is not that pair was chosen and is kept */
-        if (version < 8 && key_bind[HOS_SW_PLUS][0] == VK_TAB && key_bind[HOS_SW_PLUS][1] == VK_RETURN) {
-            key_bind[HOS_SW_PLUS][1] = 0;
-            hos_log("hid: Plus is Tab alone: Enter, which controller software sends for a pad's A, is no longer its "
-                    "second key (#1992)");
         }
     }
     if (changed) hos_log("hid: %d controls from longshot_options.ini", changed);
@@ -888,13 +882,31 @@ int hos_rebind_control(int set, int button, int slot, int code, uint64_t approve
                 *conflicts |= UINT64_C(1) << i;
         }
     }
-    if (*conflicts && *conflicts != approved) {
+    const uint64_t rows = approved & ~(HOS_REBIND_PROBE | HOS_REBIND_SWAP | HOS_REBIND_ONE_KEY);
+    if ((approved & HOS_REBIND_PROBE) || (*conflicts && *conflicts != rows)) {
         ReleaseSRWLockExclusive(&input_bind_lock);
-        return 0;
+        return (approved & HOS_REBIND_PROBE) && !*conflicts;
+    }
+    /* Swap: each conflicting row's slot that had the input gets this slot's old one (none: the usual clearing). */
+    const int key_slot = (approved & HOS_REBIND_ONE_KEY) ? slot : 0;
+    const int old = set == HOS_BIND_PAD ? pad_bind[button][slot] : key_bind[button][key_slot];
+    const int swapped =
+        (approved & HOS_REBIND_SWAP) && *conflicts && (set == HOS_BIND_PAD ? old >= 0 : old > 0) && old != code;
+    if (swapped) {
+        if (set == HOS_BIND_PAD) AcquireSRWLockExclusive(&pad_bind_lock);
+        for (int i = 0; i < HOS_KEY_N; i++)
+            for (int k = 0; i != button && (*conflicts >> i & 1) && k < 2; k++)
+                if (set == HOS_BIND_PAD ? pad_bind[i][k] == code : key_bind[i][k] == code) {
+                    if (set == HOS_BIND_PAD) pad_bind[i][k] = old;
+                    else InterlockedExchange(&key_bind[i][k], old);
+                }
+        if (set == HOS_BIND_PAD) ReleaseSRWLockExclusive(&pad_bind_lock);
+        if (set == HOS_BIND_PAD) bind_one(set, button, slot, -1);   /* (so bind_one's own swap finds nothing to move) */
+        else InterlockedExchange(&key_bind[button][key_slot], 0);
     }
     if (set == HOS_BIND_PAD) {
         for (int i = 0; i < HOS_KEY_N; i++) {
-            if (!(*conflicts >> i & 1)) continue;
+            if (swapped || !(*conflicts >> i & 1)) continue;
             if (pad_bind[i][0] == code) {
                 const int alternate = pad_bind[i][1];
                 bind_one(HOS_BIND_PAD, i, 0, -1);
@@ -910,7 +922,10 @@ int hos_rebind_control(int set, int button, int slot, int code, uint64_t approve
         if (!shared && pad_bind[button][1 - slot] == code)
             bind_one(HOS_BIND_PAD, button, 1 - slot, -1);
         bind_one(set, button, slot, code);
-    } else {
+    } else if (approved & HOS_REBIND_ONE_KEY) {   /* (one key slot; the other loses the key if it had it) */
+        if (key_bind[button][1 - slot] == code) bind_one(set, button, 1 - slot, 0);
+        bind_one(set, button, slot, code);
+    } else {   /* (the Controls grid's one key cell: the key alone) */
         bind_one(set, button, 0, code);
         bind_one(set, button, 1, 0);
     }
@@ -950,49 +965,24 @@ int hos_binding_is_default(int button) {
     return is_default;
 }
 
-int hos_reset_binding(int button) {
-    if (button < 0 || button >= HOS_KEY_N) return 0;
+/* One control's inputs back to its defaults (the Controls grid's Reset on its row: game/crates/host-sys bindings.rs
+   reset), each slot set as an edit sets it (bind_one: an input another control holds moves as a rebind moves it). */
+void hos_binding_reset(int button) {
+    if (button < 0 || button >= HOS_KEY_N) return;
     binds_load();
     AcquireSRWLockExclusive(&input_bind_lock);
-    int flags = sprint_auto_valid((int)sprint_auto);
-    AcquireSRWLockExclusive(&pad_bind_lock);
+    const int flags = button == HOS_SW_B && sprint_on ? sprint_auto_valid((int)sprint_auto) : 0;
     int primary, first, second;
+    AcquireSRWLockShared(&pad_bind_lock);
     binding_defaults(button, flags, &primary, &first, &second);
-
-    /* A reset owns just this row. Check all defaults before writing any slot. Notes and HUD shortcuts intentionally share inputs. */
-    for (int i = 0; i < HOS_KEY_N; i++) {
-        if (i == button) continue;
-        for (int slot = 0; slot < 2; slot++) {
-            const int key = key_bind[i][slot];
-            if ((primary >= 0 && pad_swaps(i) && pad_bind[i][slot] == primary) ||
-                (key && (key == first || key == second) && !is_note_row(i) && i != HOS_KEY_TOGGLE_HUD)) {
-                ReleaseSRWLockExclusive(&pad_bind_lock);
-                ReleaseSRWLockExclusive(&input_bind_lock);
-                return 0;
-            }
-        }
+    ReleaseSRWLockShared(&pad_bind_lock);
+    if (has_pad(button)) {
+        bind_one(HOS_BIND_PAD, button, 1, -1);
+        bind_one(HOS_BIND_PAD, button, 0, primary);
     }
-    pad_bind[button][0] = primary;
-    pad_bind[button][1] = -1;
-    InterlockedExchange(&key_bind[button][0], first);
-    InterlockedExchange(&key_bind[button][1], second);
-    if (button == HOS_SW_LS && (flags & HOS_SPRINT_AUTO_PAD))
-        flags &= HOS_SPRINT_AUTO_KEY | HOS_SPRINT_AUTO_B | HOS_SPRINT_AUTO_PAD;   /* LS no longer has an alternate to restore */
-    if (button == HOS_KEY_SPRINT) {
-        flags &= HOS_SPRINT_AUTO_B;
-        if (sprint_on) {
-            flags |= HOS_SPRINT_AUTO_KEY;
-            if (pad_bind[HOS_SW_LS][1] < 0)
-                flags |= HOS_SPRINT_AUTO_PAD | ((pad_bind[HOS_SW_LS][0] + 1) << HOS_SPRINT_AUTO_LS_SHIFT);
-        }
-        InterlockedExchange(&sprint_reset_pending, 1);
-    }
-    ReleaseSRWLockExclusive(&pad_bind_lock);
-    InterlockedExchange(&sprint_auto, sprint_auto_valid(flags));
-    if (button == HOS_KEY_TOGGLE_HUD) __atomic_add_fetch(&hud_bind_generation, 1, __ATOMIC_RELEASE);
-    hos_input_clear_toggles();
+    bind_one(HOS_BIND_KEY, button, 0, first);
+    bind_one(HOS_BIND_KEY, button, 1, second);
     ReleaseSRWLockExclusive(&input_bind_lock);
-    return 1;
 }
 
 /* The shortcut owns its physical inputs. Keep the other assignments so clearing the shortcut restores them.
@@ -1067,7 +1057,7 @@ static void stick_witness(uint64_t buttons, const int32_t stick[4]) {
     logged++;
     hos_log("hid: Action pressed with the left stick at %d, %d (%.0f%% of the way); the pad gave %d, %d (%.0f%%), Stick range %d%%",
             stick[0], stick[1], sqrt((double)stick[0] * stick[0] + (double)stick[1] * stick[1]) * 100 / 32767, (int)rx, (int)ry,
-            sqrt((double)rx * rx + (double)ry * ry) * 100 / 32767, rx_option(HOS_OPT_STICK_RANGE, 100));
+            sqrt((double)rx * rx + (double)ry * ry) * 100 / 32767, HOS_SETTING(stick_range, 100));
 }
 
 
@@ -1126,13 +1116,12 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
         if (xs.Gamepad.bRightTrigger > 64) raw |= 1ULL << HOS_PAD_RTRIGGER;
         const int16_t thumb[4] = {xs.Gamepad.sThumbLX, xs.Gamepad.sThumbLY, xs.Gamepad.sThumbRX, xs.Gamepad.sThumbRY};
         int32_t v[4];
-        int rx_option(int id, int otherwise);
-        const int zone = rx_option(11, 0);   /* (the menu's Stick dead zone) */
+        const int zone = HOS_SETTING(stick_dead_zone, 0);   /* (the menu's Stick dead zone) */
         hos_filter_stick(thumb[0], thumb[1], zone, v);
         hos_filter_stick(thumb[2], thumb[3], zone, v + 2);
-        hos_stick_range(rx_option(HOS_OPT_STICK_RANGE, 100), v);
-        if (rx_option(16, 0)) v[2] = -v[2];
-        if (rx_option(17, 0)) v[3] = -v[3];
+        hos_stick_range(HOS_SETTING(stick_range, 100), v);
+        if (HOS_SETTING(invert_camera_x, 0)) v[2] = -v[2];
+        if (HOS_SETTING(invert_camera_y, 0)) v[3] = -v[3];
         stick_max(s, v);
     }
     int live = 0;
@@ -1302,7 +1291,7 @@ static uint64_t flight_input;
 static uint64_t free_camera_axes;
 static int free_camera_height;
 static int move_stick_held;   /* (the left stick pushed as the game got it: hos_move_stick_held) */
-static int sprint_now;   /* (Sprint as read_input last read it, SPRINT_KEY | SPRINT_PAD | SPRINT_L3: game/oot_sprint.c's) */
+static int sprint_now;   /* (Sprint as read_input last read it, SPRINT_KEY | SPRINT_PAD | SPRINT_L3) */
 enum { SPRINT_KEY = 1, SPRINT_PAD = 2, SPRINT_L3 = 4 };   /* (L3: the gamepad input held is the left stick's press) */
 
 /* Sprint's gamepad input held at the last read of the pads (pad_raw_now): SPRINT_PAD, and SPRINT_L3 when it is the left
@@ -1320,10 +1309,10 @@ static int pad_sprint_down(void) {
     return down;
 }
 
-/* Sprint itself is game/oot_sprint.c: it sets the game's dash input in Link's flags (the run after a roll) while Sprint
+/* Sprint itself is the sprint-walk system mod's (game/mods/sprint-walk): it sets the game's dash input in Link's flags (the run after a roll) while Sprint
    runs, and never touches A. npad_states hands it Sprint's input each read; it hands back the buttons, with LS while a
    press of the left stick that is not Sprint's (a conversation's, which hides the text box) is held. */
-enum { SPRINT_BLOCKED = 1, SPRINT_AWAY = 2, SPRINT_PAUSE = 4 };   /* (its blocked: game/oot_sprint.c's) */
+enum { SPRINT_BLOCKED = 1, SPRINT_AWAY = 2, SPRINT_PAUSE = 4 };   /* (its blocked: game/game.h hos_sprint_input's) */
 
 uint64_t hos_flight_input(void) {
     return __atomic_load_n(&flight_input, __ATOMIC_RELAXED);
@@ -1336,6 +1325,15 @@ int hos_move_stick_held(void) { return __atomic_load_n(&move_stick_held, __ATOMI
 uint64_t hos_free_camera_input(int *height) {
     *height = __atomic_load_n(&free_camera_height, __ATOMIC_RELAXED);
     return __atomic_load_n(&free_camera_axes, __ATOMIC_RELAXED);
+}
+
+/* (the cheats system mod's settings, game/game.h by key: No-clip flight 0 or 1, -1 while the Debug tools are off and its
+   row is not there; the Free camera) */
+static int flight_mode(void) {
+    return game_setting_get("debug_tools") ? game_setting_get("no-clip_flight") != 0 : -1;
+}
+static int free_camera_on(void) {
+    return game_setting_get("debug_tools") && game_setting_get("free_camera");
 }
 
 static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int free_camera) {
@@ -1353,8 +1351,7 @@ static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int 
         const int64_t now = hos_now_ns();
         if (first_press && now - first_press <= 300000000) {
             mode = !mode;
-            rx_option_set(HOS_OPT_CHEAT_FLIGHT, mode);
-            mode = rx_option(HOS_OPT_CHEAT_FLIGHT, -1);
+            game_setting_set("no-clip_flight", mode);   /* (made at the game's next frame, as the menu's change) */
             first_press = 0;
             consume_jump = mode == 0;
         } else {
@@ -1394,22 +1391,9 @@ static void hud_shortcut(int readable, int mouse) {
 /* (the ocarina's note layer, rebuilt every read_input(): the note rows' held state, then their inputs marked consumed) */
 static void oc_notes(void) {
     binds_load();
-    int wait = hos_oc_wait;
-    /* (a wait nobody ticks is not a wait: an action a pause cancelled must not keep eating the shared keys) */
-    if (wait == 1) {
-        static uint64_t last_beat;
-        static int64_t beat_ns;
-        const uint64_t beat = hos_oc_beat;
-        const int64_t now = hos_now_ns();
-        if (beat != last_beat) last_beat = beat, beat_ns = now;
-        else if (now - beat_ns > 500000000LL) wait = hos_oc_wait = 0;
-    }
-    static int last_wait;
-    if (wait != last_wait) {
-        last_wait = wait;
-        hos_log("oc: the note wait turned %s (the action's kind %d)",
-                wait == 1 ? "on (buttons)" : wait == 2 ? "on (another way)" : "off", hos_oc_last_kind);
-    }
+    /* (the wait the game's ocarina sites left, game/game.h: a wait nobody ticks is not a wait, so an action a pause
+       cancelled does not keep eating the shared keys; the game side ends it and logs the change) */
+    const int wait = game_note_wait_poll();
     memset(oc_consumed_keys, 0, sizeof oc_consumed_keys);
     oc_consumed_pads = 0;
     uint64_t bits = 0;
@@ -1438,12 +1422,21 @@ static void oc_notes(void) {
     hos_oc_note_bits = bits;
 }
 
+/* (longshot) How the ocarina's songs are played (game/game.h game_ocarina_notes): the five note buttons of the word the game
+   reads, and during a wait for the note buttons whether the game listens on the microphone (host/nn_audio_in.c). The
+   controller's, the keyboard's, Longshot's note controls and a mod's presses all reach the game as these five */
+int hos_mic_listening(void);   /* (host/nn_audio_in.c) */
+static void oc_track(uint64_t word) {
+    static const uint64_t notes = 1ULL << HOS_SW_L | 1ULL << HOS_SW_R | 1ULL << HOS_SW_A | 1ULL << HOS_SW_Y | 1ULL << HOS_SW_X;
+    game_ocarina_notes(word & notes, game_note_wait() == 1 && hos_mic_listening());
+}
+
 /* (npad_states writes the game's one merged word: during a button wait its five note buttons are the note controls) */
 static uint64_t oc_pad_word(uint64_t buttons) {
-    if (hos_oc_wait != 1) return buttons;
+    if (game_note_wait() != 1) return buttons;
     /* (no notes where read_input gives the game no player input either: menu open, background; the pads' inputs
        still held after the menu are left out in oc_notes) */
-    if (rx_option(1, 0) || !game_in_front()) return buttons;
+    if (hos_input_held() || !game_in_front()) return buttons;
     static const uint64_t note_to[5] = {1ULL << HOS_SW_L, 1ULL << HOS_SW_R, 1ULL << HOS_SW_A,
                                         1ULL << HOS_SW_Y, 1ULL << HOS_SW_X};
     uint64_t w = buttons;
@@ -1453,47 +1446,18 @@ static uint64_t oc_pad_word(uint64_t buttons) {
         if (sampled_pad(row, 0) < 0 && sampled_pad(row, 1) < 0 && !sampled_key(row, 0) && !sampled_key(row, 1))
             continue;   /* (unset: that button plays on) */
         /* (kind 2, the song lesson, teaches the game's own note buttons: the remap adds to them, never replaces) */
-        if (hos_oc_last_kind != 2) w &= ~note_to[i];
+        if (game_note_kind() != 2) w &= ~note_to[i];
         if (hos_oc_note_bits & (1ULL << i)) w |= note_to[i];
     }
     ReleaseSRWLockShared(&pad_bind_lock);
     return w;
 }
 
-/* (longshot) Walking on the keyboard. The movement keys push the left stick to its edge, so on the keyboard Link always
-   ran. While the Walk control's key is held (Caps Lock unless the Controls page changes it), or with the Controls tab's
-   Walk mode on Toggle from one press of it to the next, they tilt it to the Walk speed row's share of the way instead,
-   where the game walks him (move_keys_stick). Only the movement keys: the camera keys, the mouse, the controllers and
-   scripted input keep their tilt. down: the key now; readable 0 while the keys are not the game's (the Insert menu
-   open, the window behind another one): a key held as they come back counts only after its release, so the press that
-   closed the menu or the one Alt+Tab ended with does not switch walking. Returns whether Link walks now */
-static int walk_held(int down, int readable, int toggle) {
-    static int was_down = 1, on;   /* (a key held at the first read counts only after its release) */
-    if (!toggle) on = 0;   /* (also Hold chosen in the Insert menu) */
-    if (!readable) {
-        was_down = 1;
-        return toggle && on;
-    }
-    if (toggle && down && !was_down) on = !on, hos_log("hid: walking %s (Walk mode Toggle)", on ? "on" : "off");
-    was_down = down;
-    return toggle ? on : down;
-}
-/* The Walk speed row (HOS_OPT_WALK_SPEED): 15 to 90 percent of the stick's way; anything else (no Vulkan renderer's menu to
-   ask) the row's default. Measured in Kokiri Forest: Link walks his slowest (1.03 m/s) at 15% and below, his walk's top
-   speed (1.47 m/s) from 45% to 50%; from 55% he speeds up into a jog, at full tilt he runs at 4.5 m/s */
-enum { WALK_SPEED_DEFAULT = 45 };
-static int walk_percent(int v) { return v >= 15 && v <= 90 ? v : WALK_SPEED_DEFAULT; }
-/* The movement keys' left stick, x and y -1, 0 or 1 (right, up): at its edge, or while Link walks (percent, 0: he does not)
-   that share of the way, a diagonal by its length (1/sqrt(2) a side, 7071/10000), so that he walks that way too. The
-   first tilt at each share is logged */
-static void move_keys_stick(int x, int y, int percent, int32_t out[2]) {
-    const int32_t tilt = percent ? (int32_t)(32767LL * percent * (x && y ? 7071 : 10000) / 1000000) : 32767;
-    out[0] = x * tilt, out[1] = y * tilt;
-    static int logged;
-    if (percent && (x || y) && percent != logged)
-        logged = percent, hos_log("hid: walking: the movement keys tilt the left stick to %d%% (%d, %d)", percent, out[0], out[1]);
-}
-
+/* (longshot) Walking on the keyboard: the sprint-walk system mod's (game/game.h game_walk_read, game_walk_stick). The
+   movement keys push the left stick to its edge, or, while Link walks (the Walk control's key held, or toggled with the
+   Controls tab's Walk mode on Toggle), to the Walk speed row's share of the way. Only the movement keys: the camera keys,
+   the mouse, the controllers and scripted input keep their tilt. The host reads the key (readable 0 while the keys are
+   not the game's: the menu open, the window behind another one) and hands it over; the mod decides */
 /* *taps: the host's own presses (hos_hid_tap), apart from the rest */
 static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
     *buttons = *taps = 0;
@@ -1505,13 +1469,15 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
     binds_load();
     AcquireSRWLockShared(&input_bind_lock);
     sprint_frame = (int)__atomic_load_n(&sprint_on, __ATOMIC_ACQUIRE);
-    sprint_toggle_frame = (int)__atomic_load_n(&sprint_toggle_mode, __ATOMIC_ACQUIRE);
+    {   /* (Sprint's Toggle: the game's bind_sprint once it owns the settings; else the renderer's, published by bind) */
+        const LsSettings *now = game_settings();
+        sprint_toggle_frame = now ? now->bind_sprint != 0 : (int)__atomic_load_n(&sprint_toggle_mode, __ATOMIC_ACQUIRE);
+    }
     for (int i = 0; i < HOS_KEY_N; i++)
         for (int k = 0; k < 2; k++) input_keys[i][k] = (int)key_bind[i][k], input_pads[i][k] = pad_bind[i][k];
     input_snapshot_active = 1;
     ReleaseSRWLockShared(&input_bind_lock);
     void hos_mouse_native_stick(int held);
-    game_autoload_input();
     /* (longshot) HOS_CONTROL: the control bridge's presses (host/control.c); one that asked to be exclusive keeps the
        player's devices out while it lasts */
     const int control_exclusive = hos_control_input(buttons, stick);
@@ -1552,9 +1518,9 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
         static const char *env;
         static int looked;
         if (!looked) looked = 1, env = getenv("HOS_INPUT_BACKGROUND");
-        if (pads_in_background(env, rx_option(4, 0))) pads_read(buttons, stick, NULL), sprint_now = pad_sprint_down();
+        if (pads_in_background(env, PADS_IN_BACKGROUND_SETTING)) pads_read(buttons, stick, NULL), sprint_now = pad_sprint_down();
         hud_shortcut(0, 0);
-        walk_held(0, 0, rx_option(HOS_OPT_WALK_MODE, 0) == 1);   /* (behind: a toggled walk is kept) */
+        game_walk_read(0, 0);   /* (behind: a toggled walk is kept) */
         goto done;
     }
     int deck_builtin_input = 0;   /* (longshot) the Deck's built-in controls give gameplay input: its mouse must not */
@@ -1568,7 +1534,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
         pads_read(&pb, ps, &deck_builtin_input);
         down = pb;
         static int menu_was;
-        const int menu = rx_option(1, 0);
+        const int menu = hos_input_held();
         if (menu || menu_was) pad_after_menu |= (uint32_t)pad_raw_now;   /* (the first read after the close too) */
         else pad_after_menu &= (uint32_t)pad_raw_now;
         menu_was = menu;
@@ -1595,10 +1561,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
        stick; also the stick while the game does not give the camera free control (a menu, a lock-on, the pause menu,
        other cameras: mouse_native.c) and while a button it takes the stick for is held: ZR (the bow's aim), L (the
        item wheel) or R, where the mouse points as it does in As the stick */
-    static const char *native_env;
-    static int native_looked;
-    if (!native_looked) native_looked = 1, native_env = getenv("HOS_MOUSE_NATIVE");
-    const int mode = native_env ? !env_value_off(native_env) : rx_option(6, 0);   /* (2: Off, the mouse never captured) */
+    const int mode = HOS_SETTING(mouse_camera, 0);   /* (2: Off, the mouse never captured) */
     /* (longshot) The Deck's built-in controls expose a mouse as well as a pad, and Steam's Desktop layout drives it
        with their right stick too, so while those controls give gameplay input the mouse's motion must steer nothing:
        Native's camera hook is not asked for, and the stick path's motion is dropped below. The mouse is still taken
@@ -1630,19 +1593,18 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
        must not fire them too. Menus keep their pointer and clicks. Arm every read, so a button held while this
        applies is let go before counting again.) */
     mouse_buttons_arm(captured && !deck_builtin_input, menu_mouse);
-    hud_shortcut(!rx_option(1, 0), captured || menu_mouse);
+    hud_shortcut(!hos_input_held(), captured || menu_mouse);
     captured |= menu_mouse;   /* (from here on: whether a mouse button can be a control; the armed ones are) */
     if (captured)
         for (int i = 0; i < HOS_SW_N; i++)
             if (bound_down(i, 1)) *buttons |= 1ULL << i;
     if (bound_down(HOS_KEY_SPRINT, captured)) sprint_now |= SPRINT_KEY, player_used();
     /* (the left stick's and the camera's keys: WASD and the arrows or IJKL by default; the movement keys tilt the stick
-       less while Link walks: walk_held) */
-    const int walk = walk_held(bound_down(HOS_KEY_WALK, captured), !rx_option(1, 0), rx_option(HOS_OPT_WALK_MODE, 0) == 1);
+       less while Link walks: game_walk_read) */
+    const int walk = game_walk_read(bound_down(HOS_KEY_WALK, captured), !hos_input_held());
     int32_t move[2];
-    move_keys_stick(bound_down(HOS_KEY_MOVE_RIGHT, captured) - bound_down(HOS_KEY_MOVE_LEFT, captured),
-                    bound_down(HOS_KEY_MOVE_UP, captured) - bound_down(HOS_KEY_MOVE_DOWN, captured),
-                    walk ? walk_percent(rx_option(HOS_OPT_WALK_SPEED, 0)) : 0, move);
+    game_walk_stick(bound_down(HOS_KEY_MOVE_RIGHT, captured) - bound_down(HOS_KEY_MOVE_LEFT, captured),
+                    bound_down(HOS_KEY_MOVE_UP, captured) - bound_down(HOS_KEY_MOVE_DOWN, captured), walk, move);
     const int cx = bound_down(HOS_KEY_CAM_RIGHT, captured) - bound_down(HOS_KEY_CAM_LEFT, captured),
               cy = bound_down(HOS_KEY_CAM_UP, captured) - bound_down(HOS_KEY_CAM_DOWN, captured);
     const int32_t keys[4] = {move[0], move[1], cx * 32767, cy * 32767};
@@ -1708,7 +1670,7 @@ static void npad_states(Ctx *c) {
         static const char *env;
         static int looked;
         if (!looked) looked = 1, env = getenv("HOS_INPUT_BACKGROUND");
-        if (game_in_front() || pads_in_background(env, rx_option(4, 0))) {
+        if (game_in_front() || pads_in_background(env, PADS_IN_BACKGROUND_SETTING)) {
             uint64_t menu_buttons = 0;
             int32_t menu_stick[4] = {0, 0, 0, 0};
             pads_read(&menu_buttons, menu_stick, NULL);
@@ -1721,17 +1683,17 @@ static void npad_states(Ctx *c) {
         buttons &= ~(1ULL << B_SPRINT);
         hos_hid_buttons = buttons;   /* (cheats.c: the cheats' button conditions) */
         stick_witness(buttons, stick);
-        const int menu_open = rx_option(1, 0);
-        const uint64_t enabled = (uint32_t)rx_option(HOS_OPT_HOLD_TOGGLE, 0) &
+        const int menu_open = hos_input_held();
+        const uint64_t enabled = hos_hold_toggles(game_settings()) &
                                  ~((1ULL << B_PLUS) | (1ULL << B_MINUS));
-        const int pads_behind = pads_in_background(getenv("HOS_INPUT_BACKGROUND"), rx_option(4, 0));
+        const int pads_behind = pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING);
         const int reset = InterlockedExchange(&toggle_reset, 0) || menu_open || (enabled && !(sprint_excluded ? game_in_front() : input_in_front) &&
                           !pads_behind);
         /* Pause/map must release shield/aim before the game's menu reads input. */
         const uint64_t pause = buttons & ~toggles.previous & ((1ULL << B_PLUS) | (1ULL << B_MINUS));
         buttons = hold_toggle_apply(&toggles, buttons, enabled, reset || pause) | taps;
-        const int free_camera = rx_option(HOS_OPT_CHEAT_CAMERA, 0);
-        const int flying = flight_jump_shortcut(&buttons, rx_option(HOS_OPT_CHEAT_FLIGHT, -1), menu_open, free_camera);
+        const int free_camera = free_camera_on();
+        const int flying = flight_jump_shortcut(&buttons, flight_mode(), menu_open, free_camera);
         if (free_camera && !menu_open) {
             for (int i = 0; i < 4; i++) axes |= (uint64_t)(uint16_t)stick[i] << (16 * i);
             height = (int)(buttons >> B_R & 1) - (int)(buttons >> B_L & 1);
@@ -1749,7 +1711,7 @@ static void npad_states(Ctx *c) {
         const int steered = abs(stick[0]) > 4096 || abs(stick[1]) > 4096;
         __atomic_store_n(&move_stick_held, steered, __ATOMIC_RELAXED);
         /* Sprint (the Controls page's line; the Controls tab's Sprint row on gives it Shift and the left stick's press):
-           game/oot_sprint.c, the game's dash input while Sprint's key or button is held, or from a press to the next with
+           game/mods/sprint-walk, the game's dash input while Sprint's key or button is held, or from a press to the next with
            its Toggle (the Controls page, on by default). The Toggle's sprint is Link's state's to end, not the buttons'
            toggles': opening Insert or the game's pause and the focus lost hold it as it is (away), and only the row turned
            off or the bindings laid out again end it here. The row off (the default): its key and button do nothing */
@@ -1761,7 +1723,7 @@ static void npad_states(Ctx *c) {
         const int sprint_away = menu_open || (!sprint_excluded && !sprint_front && !pads_behind);
         const int sprint_down = (sprint_enabled ? sprint_now : 0) | (sprint_enabled && synthetic_sprint ? SPRINT_KEY : 0);
         /* (the ocarina's note wait, as oc_notes left it this read: Sprint holds nothing there) */
-        const int sprint_blocked = (menu_open || hos_oc_wait == 1 || (sprint_excluded && !synthetic_sprint) ? SPRINT_BLOCKED : 0) |
+        const int sprint_blocked = (menu_open || game_note_wait() == 1 || (sprint_excluded && !synthetic_sprint) ? SPRINT_BLOCKED : 0) |
                                    (sprint_toggle && sprint_away ? SPRINT_AWAY : 0) | (pause ? SPRINT_PAUSE : 0);
         buttons = hos_sprint_input(buttons, sprint_enabled, sprint_down & (SPRINT_KEY | SPRINT_PAD),
                                    (sprint_down & SPRINT_L3) && !(sprint_down & SPRINT_KEY), sprint_toggle, sprint_reset,
@@ -1773,6 +1735,9 @@ static void npad_states(Ctx *c) {
     if (connected && !played) buttons = hos_title_input(buttons);
     uint64_t hos_frame_step_buttons(uint64_t buttons);   /* nn_vi.c: the frame step of the wheel and quick menus */
     if (connected && !played) buttons = hos_frame_step_buttons(buttons);
+    /* (the mods' controller, host/pad_mods.c: the player's read recorded, then the mods' filters, consumed buttons and
+       presses; with no mod using input, one relaxed load) */
+    hos_pad_hook(connected, &buttons, stick);
     /* (no stick direction bits 16-23 in the state: the game's own controllers take bits 16-19 as the D-pad, so the left
        stick pushed forward, bit 17, held one and A pressed while running forward did not roll. They work out the
        sticks' directions from the axes themselves) */
@@ -1789,6 +1754,7 @@ static void npad_states(Ctx *c) {
         const MoviePad pad = {word, {stick[0], stick[1], stick[2], stick[3]}, flight, axes, height};
         hos_input_movie_end(&pad);   /* (recording: the frame's pad) */
     }
+    if (connected) oc_track(word);   /* (the note buttons of the try, for the songs: game-core's ocarina) */
     game_menu_input(word);
     int64_t s = ++sampling;
     for (int i = 0; i < count; i++) {
@@ -1830,7 +1796,7 @@ HLE(_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_2
 /* Handles: six-axis ones are opaque u32s; a vibration handle is {u8 style type (3 = full key), u8 npad id, u8 device
    index (0 left, 1 right), u8 reserved}, which the SDK's vibration classes read. Vibration goes nowhere yet. */
 HLE(_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE) {
-    /* (longshot) OoT asks for two (a Joy-Con pair) but runs its motion path only when three come back: at two its
+    /* (longshot) the game asks for two (a Joy-Con pair) but runs its motion path only when three come back: at two its
        third source (the console's own, through JCMS) stays dead, and that branch is what marks motion active for the
        aim. The count says three; only the handles asked for are written, so a caller's array
        sized for two is never written past (the handles are opaque: GetSixAxisSensorStates does not read them). */
@@ -1842,7 +1808,7 @@ HLE(_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util1
 }
 /* SixAxisSensorState, 0x60 bytes: {i64 delta time (ns), i64 sampling number, f32 acceleration[3] (G), angular velocity[3]
    (revolutions a second), angle[3] (revolutions), direction[3][3], u32 attributes (1 connected), pad}. Newest first.
-   (longshot) With Motion controls on and a pad with a gyroscope (host/pad_sdl.c), the state OoT aims with
+   (longshot) With Motion controls on and a pad with a gyroscope (host/pad_sdl.c), the state the game aims with
    (host/hos_motion.h: the full state, as the console and Eden build it); else a pad lying still. */
 HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE) {
     /* (the sampling number goes up once per reading, as the hardware's does: while live it is the readings' own count,
@@ -1861,7 +1827,7 @@ HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxi
     int hos_input_movie_active(void);
     int hos_input_movie_playing(void);
     int hos_input_movie_gyro(MovieMotion *h, int max, int live);
-    const int counts = motion_counts(game_in_front(), background_env, rx_option(4, 0)) && !hos_input_movie_playing();
+    const int counts = motion_counts(game_in_front(), background_env, PADS_IN_BACKGROUND_SETTING) && !hos_input_movie_playing();
     int live = count && counts ? hos_sdl_motion_history(h, count) : 0;
     if (hos_input_movie_active()) {   /* (HOS_INPUT_RECORD / HOS_INPUT_PLAY: the readings handed out, recorded, or the recording's) */
         MovieMotion mm[HOS_MOTION_HISTORY];
@@ -1906,6 +1872,18 @@ HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxi
     }
     RET(n);
 }
+/* (longshot) The mods' pad state's gyro (game_host.h): the newest live reading, by the rule GetSixAxisSensorStates hands
+   it out with (Motion controls on, a pad with a gyroscope, its motion counting now); an input recording's is not
+   looked at, as the mods see the player's controller, not a replay's */
+int hos_pad_motion(float accel[3], float gyro[3]) {
+    int hos_sdl_motion_history(HosMotionSample *out, int max);   /* pad_sdl.c */
+    HosMotionSample h;
+    if (!motion_counts(game_in_front(), getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING) || hos_sdl_motion_history(&h, 1) != 1)
+        return 0;
+    memcpy(accel, h.st.accel, sizeof h.st.accel);
+    memcpy(gyro, h.st.gyro, sizeof h.st.gyro);
+    return 1;
+}
 HLE(_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE) {
     int n = (int)ARG(1) < 2 ? (int)ARG(1) : 2;
     for (int i = 0; i < n; i++) G32(ARG(0) + 4 * (uint64_t)i) = 3u | (G32(ARG(2)) & 0xFF) << 8 | (uint32_t)i << 16;
@@ -1917,8 +1895,8 @@ HLE(_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14Vibrati
 /* nn::hid::detail vibration: what the SDK's own classes (VibrationNode, VibrationTarget, VibrationPlayer) call; on
    hardware each is an IPC to hid. A device is an LRA on its side of the controller, always mounted and permitted. */
 /* A vibration value for one of the two motors of the pad (handle +2 = device index): the pads that rumble (SDL) get
-   the stronger of the two sides' heavy and light motor strengths. (OoT sends both sides the same values.) */
-/* An HD rumble amplitude is not a motor's: OoT asks for 0.02-0.06 for most effects, a few percent of a DualSense's or an
+   the stronger of the two sides' heavy and light motor strengths. (the game sends both sides the same values.) */
+/* An HD rumble amplitude is not a motor's: the game asks for 0.02-0.06 for most effects, a few percent of a DualSense's or an
    Xbox pad's motor, nothing you feel. Eden's SDL driver's mapping (Eglantine src/input_common/drivers/sdl_driver.cpp, GPL-3.0):
    (a + a^0.35) / 2, then less for higher frequencies, to give some feel of them */
 static float rumble_motor(float amp, float freq, float start, float width) {
@@ -1932,10 +1910,10 @@ static float rumble_motor(float amp, float freq, float start, float width) {
     return boosted * scale > 1.0f ? 1.0f : boosted * scale;
 }
 /* How much of a band at this frequency the heavy (low-frequency) motor plays, 0 to 1; the light motor plays the rest.
-   The Switch's HD rumble bands overlap (low about 41-626 Hz, high about 82-1253 Hz, 160 and 320 Hz by default; OoT asks
+   The Switch's HD rumble bands overlap (low about 41-626 Hz, high about 82-1253 Hz, 160 and 320 Hz by default; the game asks
    for about 100-130 Hz low and 250-300 Hz high), so the band a value came in says less than its frequency: up to 160 Hz
    is all heavy, from 200 Hz all light, and between them a crossfade on a log scale (log2(1.25), about a third of an
-   octave). The defaults and what OoT sends land on the same motors as before, with room below OoT's high band; a high
+   octave). The defaults and what the game sends land on the same motors as before, with room below the game's high band; a high
    band played low reaches the heavy motor, a low band played high the light one. */
 #define RUMBLE_HEAVY_TOP 160.0f
 #define RUMBLE_LIGHT_BOTTOM 200.0f

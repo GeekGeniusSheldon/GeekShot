@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tools:
-        description: the tools to make, <system>/<name> separated by spaces (linux-x64/sdl2 windows-x64/cpm ...), or all
+        description: the tools to make, <system>/<name> separated by spaces (linux-x64/sdl windows-x64/ffmpeg ...), or all
         type: string
         required: true
 
@@ -32,7 +32,7 @@ jobs:
     name: The tools, made twice
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
-    # (llvm and the Windows cpm, each twice, are the long ones: about an hour together)
+    # (llvm and the Windows ffmpeg and shaderc, each twice, are the long ones: about an hour together)
     timeout-minutes: 240
     steps:
       - name: Package installs without fsync
@@ -88,15 +88,14 @@ jobs:
           persist-credentials: false
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      # (the builder whose `dev tools make` packs every archive, mise.toml's Rust: scripts/ci_rust.sh. It needs none of
-      # the tools to be built)
-      # (its own step: the PATH ci_rust.sh hands on through $GITHUB_PATH reaches the steps after it only)
+      # (build-tools, which packs every archive: mise.toml's Rust. Its own step: the PATH ci_rust.sh hands on through
+      # $GITHUB_PATH reaches the steps after it only)
       - name: Rust (mise.toml's)
         run: scripts/ci_rust.sh
-      - name: longshot-builder for the tools
+      - name: build-tools
         run: |
-          cargo build --locked -q -p longshot-builder
-          echo "LONGSHOT_BUILD=$PWD/target/debug/longshot-builder" >> "$GITHUB_ENV"
+          cargo build --release --locked -q -p build-tools
+          echo "BUILD_TOOLS=$PWD/target/release/build-tools" >> "$GITHUB_ENV"
       - name: Make them, twice
         env:
           WANTED: ${{ inputs.tools }}

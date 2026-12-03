@@ -28,7 +28,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import menu_text  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
 import tempfile
 import zipfile
 
@@ -183,46 +183,46 @@ def check_cxx(cxx, tmp):
         assert run("xdg", t / "dirs").stdout.strip() == "[%s]" % want, (text, run("xdg", t / "dirs").stdout)
 
 
+def decl_all(key):
+    sys.path.insert(0, str(ROOT / "tests"))
+    from area_settings import setting
+    return setting(key)
+
+
 def check_sources():
-    menu = menu_text()   # (vk_menu.cpp and its modules' rows, #1633)
+    menu = menu_sources()   # (vk_menu.cpp and its modules' rows, #1633)
     rows = (ROOT / "gpu" / "vk" / "upscaler_rows.h").read_text(encoding="utf-8")
-    # the builder names the options as the menu does
-    m = re.search(r"const char\* tx_upscaler\(int\) \{\s*static const char\* t\[ur::kUpscalers\] = \{(.*?)\};", menu, re.S)
-    assert m and tuple(re.findall(r'"([^"]*)"', m.group(1))) == share.UPSCALERS, "the Upscaler's names differ from the menu's"
-    # (frame_generation= 0 Off, 1 Auto, 2..8 Fixed: the menu names the mode in tx_framegen and the Fixed multiplier in
-    # tx_framegen_mult, gpu/vk/menu/framegen.cpp, #2383)
-    m = re.search(r'const char\* tx_framegen\(int v\) \{.*?if \(v <= 0\) return "([^"]*)";\s*if \(v == 1\) return "([^"]*)";', menu, re.S)
-    mult = re.search(r"const char\* tx_framegen_mult\(int v\) \{\s*static const char\* const t\[\] = \{(.*?)\};", menu, re.S)
-    assert m and mult and (m.group(1), m.group(2), *re.findall(r'"([^"]*)"', mult.group(1))) == share.FRAMEGEN, \
+    # the builder names the options as the menu does (#2434 f: their declarations, the graphics and hdr mods')
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from devtools import mod_manifest
+    decl = {s["id"]: s for m in ("graphics", "hdr") for s in mod_manifest.read(ROOT / "game" / "mods" / m).get("settings", [])}
+    assert tuple(decl["dlss"]["options"]) == share.UPSCALERS, "the Upscaler's names differ from the menu's"
+    # (frame_generation= in the options file as the renderer keeps it: 0 Off, 1 Auto, 2..8 Fixed at that multiplier: the
+    # mode's choices and the multiplier's range, in x)
+    mode, mult = decl["frame_generation"], decl["frame_generation_multiplier"]
+    names = (*mode["options"][:2], *("%dx" % n for n in range(mult["min"], mult["max"] + 1)))
+    assert mode["options"][2] == "Fixed" and mult.get("unit") == "x" and names == share.FRAMEGEN, \
         "Frame generation's names differ from the menu's"
-    hdr = (ROOT / "gpu" / "vk" / "menu" / "hdr.cpp").read_text(encoding="utf-8")   # (the HDR rows' module, #1633)
-    m = re.search(r'const char\* tx_hdr\(int v\) \{ return v == 1 \? "([^"]*)" : v == 2 \? "([^"]*)" : "([^"]*)"; \}', hdr)
-    assert m and (m.group(3), m.group(1), m.group(2)) == share.HDR, "HDR's names differ from the menu's"
+    assert tuple(decl["hdr"]["options"]) == share.HDR, "HDR's names differ from the menu's"
     m = re.search(r"constexpr int kPercent\[\] = \{([^}]*)\}", rows)
     assert m and tuple(int(x) for x in m.group(1).split(",")) == share.PERCENT, "the Render resolution's shares differ"
     m = re.search(r"constexpr Out kOutputs\[\] = \{(.*?)\};", menu)
     assert m and tuple((int(a), int(b)) for a, b in re.findall(r"\{(\d+), (\d+)\}", m.group(1))) == share.OUTPUTS
-    # the row, on the Debug tab under the Developer heading (the tab lists only the rows after it), saving on Enter before the
-    # catch-all that opens the Controls page, and drawn by the tab's own layout
-    assert re.search(r'\{TAB_DEBUG, "Save my pipeline list", nullptr,', menu), "the menu has no Save my pipeline list row on the Debug tab"
-    at_row, at_head = menu.find('"Save my pipeline list", nullptr'), menu.find('{TAB_DEBUG, "Developer", nullptr')
-    assert 0 < at_head < at_row, "the row is not under the Debug tab's Developer heading"
-    debug = menu[menu.find("void draw_debug_rows("):]
-    debug = debug[:debug.index("\n}\n")]
-    # (#1633: a module's button: its cell's texts size it, its text draws it; the row, gpu/vk/menu/pipeline_list.cpp's)
-    assert "r.setting->choices" in debug and "r.setting->kind == menu::Kind::Action && r.setting->text" in debug, \
-        "the Debug tab's layout neither sizes nor draws the row (cheat_value(-1))"
-    assert '.key = "save_pipeline_list"' in menu and '.section("developer")' in menu and \
-        '.choices = {"Save", "Saved", "Not saved"}' in menu
-    # the compact tuning bar (row_value_cell, its prompts) shows it as an action too, not as a page to open
-    cell = body_of(menu, "void row_value_cell(")
-    assert "r.setting->kind == menu::Kind::Action && r.setting->text" in cell and \
-        'share_value.empty() ? std::string("Save") : share_value' in menu, "the tuning bar shows the row as a page"
-    assert '.verb = "Save"' in menu and menu.count("setting->verb ?") >= 2, "a prompt says Open for Save my pipeline list"
-    tick = menu[menu.find("void menu_tick() {"):]
-    save, catch_all = tick.find("r.setting->on_activate(), press[7] = false"), tick.find("!r.value && can_bind()) page = 1")
-    assert ".on_activate = MENU_HOOK(share_pipeline_list)" in menu, "Enter on the row does not save the list"
-    assert 0 < save < catch_all, "Enter on the row would open the Controls page"
+    # the row: system/developer's button on the Debug tab, under the Developer heading of the menu mod's layout (its
+    # place's section), labelled Save; its press the pipeline list module's MENU_PRESS; its value (Save, Saved, Not
+    # saved) settings-host's from the renderer's status (pipeline_list)
+    row = decl_all("save_pipeline_list")
+    assert row and row["type"] == "button" and row.get("verb") == "Save" and row["place"]["tab"] == "debug", \
+        "the menu has no Save my pipeline list row on the Debug tab"
+    layout = (ROOT / "game" / "mods" / "menu" / "src" / "layout.ts").read_text(encoding="utf-8")
+    assert row["place"].get("section") == "developer" and '{ heading: "developer", label: "Developer" }' in layout, \
+        "the row is not under the Debug tab's Developer heading"
+    assert 'MENU_PRESS(save_pipeline_list, "save_pipeline_list", false) { share_pipeline_list(); }' in menu, \
+        "a press of the row does not save the list"
+    assert 'return share_value.empty() ? 0 : share_value == "Saved" ? 2 : 3;' in menu, "the row says nothing after a save"
+    said = [(r.get("when"), r.get("text")) for r in row.get("textWhen", [])]
+    assert said == [("status.pipelineList == 2", "Saved"), ("status.pipelineList == 3", "Not saved"), (None, "Save")], \
+        "the row's text is not Save, Saved or Not saved by the renderer's status"
     body = menu[menu.find("void share_pipeline_list() {"):]
     body = body[:body.index("\n}\n")]
     assert "ps::share_zip(" in body and "state_list_snapshot(" in body and "ps::check_list(" in body
@@ -240,16 +240,13 @@ def check_sources():
     dl = body_of(menu, "std::string share_downloads(")
     assert dl.count('"your home folder"') == 2, "the home folder is named on screen (the user's name)"
     assert 'L"WINDIR"' in menu, "explorer.exe is taken from the search path"
-    assert "r.setting->hint(0, k)" in menu[menu.find("float measure_help("):][:1400] and \
-        "return variant == 0 ? kShareSaidLongest : nullptr;" in menu, "the help box has no room kept for the line after a save"
     assert "share_finish();" in body_of(menu, "void menu_tick() {"), "menu_tick never collects the worker's answer"
     spawn = menu[menu.find("bool share_spawn("):]
     spawn = spawn[:spawn.index("\n}\n")]
-    assert "pipe2(fds, O_CLOEXEC)" in spawn and "addclosefrom_np(&fa, 3)" in spawn, \
-        "a desktop program can inherit the clipboard pipe (wl-copy then waits for the browser to exit)"
-    assert "pthread_sigmask(SIG_BLOCK, &pipe_set" in spawn and "sigtimedwait(&pipe_set" in spawn, \
-        "a clipboard program that exits before reading would end the game (SIGPIPE)"
-    assert "WEXITSTATUS(status) == 0" in spawn, "a clipboard program that failed counts as copied (no fallback to xclip)"
+    assert "addclosefrom_np(&fa, 3)" in spawn, "a desktop program can inherit the game's files"
+    clip = body_of(menu, "bool share_clipboard(")
+    assert "host->clipboard_put(" in clip and "wl-copy" not in clip and "xclip" not in clip, \
+        "Linux's clipboard is the game's own window's (SDL): the game starts no program for it"
     for word in ("WinHttp", "curl", "POST"):
         assert word not in body, "Save my pipeline list uploads something (%s)" % word
 

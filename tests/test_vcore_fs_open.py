@@ -65,6 +65,7 @@ static int CloseHandle(HANDLE h) { (void)h; return 1; }
 static int hos_trace;
 static int fs_trace(void) { return 0; }
 static void hos_log(const char *f, ...) { (void)f; }
+static void game_save_note(int kind, const char *rel) { (void)kind; (void)rel; }   /* (game/game.h: the mods' storage told of a save) */
 static const char *gstr(uint64_t a) { return (const char *)(uintptr_t)a; }
 
 /* the thread's virtual core, as hos_vcore_away / hos_vcore_back keep it (host/hos_thread.c) */

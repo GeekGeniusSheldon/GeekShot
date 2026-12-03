@@ -79,6 +79,13 @@ static std::chrono::steady_clock::time_point started;
     std::fflush(stdout);
     std::_Exit(3);
 }
+// (gpu_hang_seconds as the game sets it from RX_VK_GPU_HANG_SEC: the seconds plus one; unset Auto)
+static struct { int gpu_hang_seconds = 0; } fixture_settings;
+static const auto& settings_start() {
+    const char* e = std::getenv("RX_VK_GPU_HANG_SEC");
+    fixture_settings.gpu_hang_seconds = e ? std::atoi(e) + 1 : 0;
+    return fixture_settings;
+}
 @@WATCH@@
 int main(int argc, char** argv) {
     started = std::chrono::steady_clock::now();
@@ -123,7 +130,7 @@ def main():
         print(out, end="")
         if code != 3 or "device_lost: the GPU hung" not in out or took is None or not 1.5 < took < 3.4:
             raise SystemExit("FAIL: a stuck timeline did not end the process after the limit (exit %d, %s s)" % (code, took))
-        if "ends the game (RX_VK_GPU_HANG_SEC)" not in out:
+        if "ends the game (gpu_hang_seconds)" not in out:
             raise SystemExit("FAIL: the hang watch does not log the limit it settled on")
         code, out, took = run(exe, "lost", 30)
         if code != 3 or took is None or took > 2.5 or "(VK_ERROR_DEVICE_LOST)" not in out:

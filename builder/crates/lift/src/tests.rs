@@ -3,7 +3,6 @@
 use super::*;
 use edits::Stmt;
 use image::{Image, Module, Segment};
-use std::ops::Add;
 
 const BASE: u64 = 0x8000_0000;
 
@@ -490,66 +489,18 @@ fn hooks_in_code_two_functions_share_go_in_each() {
 }
 
 #[test]
-fn a_patch_s_code_goes_where_its_instructions_are() {
-    use edits::patches::{Find, Patch, Place, Shape as Is};
-    // (add x21, x0, #724; orr x20, xzr, x1; ret)
-    let img = image(&[0x910b_5015, 0xaa01_03f4, RET]);
-    let p = plan(&[(BASE, 3)]);
-    let patch = Patch {
-        what: "a test",
-        function: BASE,
-        find: Some(Find {
-            pc: None,
-            shapes: &[Is::Asm("add x21, x0, #724"), Is::Asm("orr x20, xzr, x1")],
-            at: 1,
-            label: false,
-        }),
-        place: Place::After,
-        code: vec![Stmt::Store(edits::Expr::x(20).add(edits::Expr::k64(8)), edits::Expr::k32(7))],
-    };
-    let word = |pc| img.insn(pc);
-    let pc = edits::patches::locate(&patch, &p.functions[&BASE], &word, &|t| t).unwrap();
-    assert_eq!(pc, BASE + 4);
-    let mut e = Edits::new();
-    e.entry(BASE).or_default().after.insert(pc, patch.code.clone());
-    let f = lifted(&img, &p, &e, BASE).body;
-    let text = f.to_string();
-    assert!(text.find("set x20").unwrap() < text.find("store [").unwrap(), "{f}");
-    assert!(text.contains("mark ["), "the store marks its pages: {f}");
-    // (found twice: the lift stops, naming it)
-    let twice = image(&[0x910b_5015, 0xaa01_03f4, 0x910b_5015, 0xaa01_03f4, RET]);
-    let p2 = plan(&[(BASE, 5)]);
-    let word = |pc| twice.insn(pc);
-    let err = edits::patches::locate(&patch, &p2.functions[&BASE], &word, &|t| t).unwrap_err();
-    assert!(err.to_string().contains("found 2 times"), "{err}");
-}
-
-#[test]
-fn every_patch_compiles_in_a_function() {
-    // (each of the supported build's patches written into a synthetic function at its kind of place)
+fn a_wrap_site_lifts_its_function_under_the_host_s_wrapper() {
+    // (the gameplay HUD's: the wrapper f_<entry> calls the host's function with the body f_1<entry>, which keeps the
+    // function's own sites)
     let img = image(&[ADD_X0_1, ADD_X0_1, RET]);
     let p = plan(&[(BASE, 3)]);
-    for patch in edits::patches::patches() {
-        let mut e = Edits::new();
-        let fe = e.entry(BASE).or_default();
-        match patch.place {
-            edits::patches::Place::Entry => fe.entry = patch.code.clone(),
-            edits::patches::Place::Before => {
-                fe.before.insert(BASE + 4, patch.code.clone());
-            }
-            edits::patches::Place::After => {
-                fe.after.insert(BASE + 4, patch.code.clone());
-            }
-        }
-        let f = lifted(&img, &p, &e, BASE).body;
-        assert!(f.to_string().contains("host call"), "{}: {f}", patch.what);
-    }
-    // (and the wrapper of the gameplay HUD)
-    let mut e = Edits::new();
-    e.entry(BASE).or_default().wrap = Some(edits::patches::wrappers()[0].1.clone());
+    let wrap = site("t.wrap", BASE, Point::Wrap, Hook::Wrapper { host: "hos_test_wrap".into() }, vec![]);
+    let entry = site("t.entry", BASE, Point::Entry { can_return: false }, Hook::Callback, vec![]);
+    let e = edits_of(&img, &p, vec![wrap, entry], &[]);
     let l = lifted(&img, &p, &e, BASE);
-    let w = l.wrapper.unwrap();
-    assert!(w.to_string().contains(&format!("host call hos_gameplay_hud_screen(ctx, @f_1{BASE:08x})")), "{w}");
+    let w = l.wrapper.expect("a wrapper");
+    assert!(w.to_string().contains(&format!("host call hos_test_wrap(ctx, @f_1{BASE:08x})")), "{w}");
+    assert_eq!(hooks(&l.body, "t_entry"), (1, 1), "{}", l.body);
 }
 
 #[test]

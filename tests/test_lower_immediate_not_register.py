@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering does not take an immediate's low byte for a register in the scratch range.
 
-Two of OoT's large compute programs (~32,000 instructions) were refused as "native program uses lowering scratch
+Two of the game's large compute programs (~32,000 instructions) were refused as "native program uses lowering scratch
 registers" at LOP3.LUT R231, R231, 0xfffffffe (and R236, R236, 0xfffffffd): with the uniform register bank in use, R231
 is a high GPR, and the scan that marks an instruction's high GPRs went over every 8-bit field, the immediate's low byte at
 bit 32 too, so 0xfe was taken for R254, a scratch register. The check that decides whether an instruction has high GPRs

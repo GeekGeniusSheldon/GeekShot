@@ -98,7 +98,7 @@ def wait_memory(mem, read=meminfo, sleep=time.sleep, clock=time.monotonic, say=p
 
 def scope_prefix(mem, run=subprocess.run):
     """systemd-run's scope for the game (MemoryMax, a little swap), or [] where there is none"""
-    if not mem.get("scope_gb") or not shutil.which("systemd-run") or os.environ.get("OOT_NO_SCOPE"):
+    if not mem.get("scope_gb") or not shutil.which("systemd-run") or os.environ.get("GAME_NO_SCOPE"):
         return []
     pre = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=%dG" % mem["scope_gb"],
            "-p", "MemorySwapMax=2G", "--"]

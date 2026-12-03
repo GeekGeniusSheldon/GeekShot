@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes IMNMX with an immediate wider than Maxwell's 20 bits (native op 0x817).
 
-Three of OoT's vertex programs stopped at it as "native integer min/max mode": IMNMX R, R, 0x7f0004, PT does not fit
+Three of the game's vertex programs stopped at it as "native integer min/max mode": IMNMX R, R, 0x7f0004, PT does not fit
 Maxwell IMNMX's signed 20-bit immediate. Such an immediate now goes into R251 (MOV32I) and the register form is used;
 one that fits keeps the immediate form.
 python -I -B tests/test_lower_imnmx_wide_immediate.py [--cxx clang++]

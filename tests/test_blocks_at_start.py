@@ -42,14 +42,14 @@ def check_source(source):
         raise SystemExit("vk_vma.cpp: the blocks made at the start are not chosen by the pool that holds the textures (#2690: "
                          "made in the images' pool, they stay empty while the textures are compacted in a pool of their own)")
     need("vk_vma.cpp: blocks_at_start()", block(vma, "static size_t blocks_at_start(bool holds_textures)"),
-         ["if (!holds_textures) return 0;", 'getenv("RX_VK_IMAGE_PREALLOC")',
-          "vram_compact::blocks_at_start(device_local_heap_bytes(), kImageBlock, holds_textures,\n"
+         ["if (!holds_textures) return 0;", "settings_start().image_prealloc_blocks",
+          "vram_compact::blocks_at_start(device_local_heap_bytes(), image_block(), holds_textures,\n"
           "                                                 dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)"])
     # (the images' pool only when the textures are made there, RX_VK_COMPACT=0; else the textures' own)
     need("vk_vma.cpp: images_pool()", block(vma, "VmaPool images_pool() {"),
          ['make_pool(pi, blocks_at_start(!vram_compact::enabled(getenv("RX_VK_COMPACT"))), image_pool)', "made at the start"])
     need("vk_vma.cpp: textures_pool()", block(vma, "VmaPool textures_pool() {"),
-         ["texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * kImageBlock;", "made at the start"])
+         ["texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * image_block();", "(%llu at start)"])
     # (no room for the blocks: the pool empty, as before them)
     need("vk_vma.cpp: make_pool()", block(vma, "static size_t make_pool("),
          ["pi.minBlockCount = n;", "pi.minBlockCount = 0;"])
@@ -76,6 +76,7 @@ POOL_FIXTURE = r'''
 #include <cstring>
 #include "vram_compact.h"
 #include "memory_priority.h"
+#include "vram_size_class.h"
 constexpr int VK_SUCCESS = 0, VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO = 1;
 constexpr int VK_IMAGE_TYPE_2D = 1, VK_FORMAT_R8G8B8A8_UNORM = 1, VK_SAMPLE_COUNT_1_BIT = 1;
 constexpr int VK_IMAGE_USAGE_SAMPLED_BIT = 1, VK_IMAGE_USAGE_TRANSFER_DST_BIT = 2, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT = 4;
@@ -99,17 +100,19 @@ struct { struct {
 int vma, calls, successes;
 bool fail_prealloc, fail_all;
 size_t requested[8]{};
+uint64_t requested_block[8]{};
 Pool pools[8]{};
-VmaPool image_pool{}, texture_pool{};
+VmaPool image_pool{}, texture_pool{}, texture_small_pool{};
 bool image_pool_tried{}, texture_pool_tried{};
 uint64_t texture_pool_kept{};
-const uint64_t kImageBlock = 128ull << 20;
+uint64_t image_block() { return 128ull << 20; }
 const char* compact_env;
-const char* prealloc_env;
+const char* prealloc_env;   // (RX_VK_IMAGE_PREALLOC's text: the image_prealloc_blocks setting is it plus one)
+struct { int image_prealloc_blocks; } settings;
+const auto& settings_start() { settings.image_prealloc_blocks = prealloc_env ? std::atoi(prealloc_env) + 1 : 0; return settings; }
 const char* priority_env;
 const char* test_getenv(const char* name) {
     if (!std::strcmp(name, "RX_VK_COMPACT")) return compact_env;
-    if (!std::strcmp(name, "RX_VK_IMAGE_PREALLOC")) return prealloc_env;
     if (!std::strcmp(name, "RX_VK_MEMORY_PRIORITY")) return priority_env;
     return nullptr;
 }
@@ -120,6 +123,7 @@ int vmaFindMemoryTypeIndexForImageInfo(int, const VkImageCreateInfo*, const VmaA
     *type = 7; return VK_SUCCESS;
 }
 int vmaCreatePool(int, const VmaPoolCreateInfo* info, VmaPool* pool) {
+    requested_block[calls] = info->blockSize;
     requested[calls++] = info->minBlockCount;
     if (fail_all || (fail_prealloc && info->minBlockCount)) return -2;
     pools[successes].info = *info;
@@ -144,19 +148,26 @@ int main(int argc, char** argv) {
     VmaPool sampled = compact ? textures_pool() : utility;
     if (fail_all) {
         CHECK(!utility && !sampled && !texture_pool_kept);
-        CHECK(calls == 3 && requested[0] == 0 && requested[1] == 9 && requested[2] == 0);
+        // (the images' pool, the textures' with blocks and without, then the small textures', which keeps none)
+        CHECK(calls == 4 && requested[0] == 0 && requested[1] == 9 && requested[2] == 0 && requested[3] == 0);
+        CHECK(!texture_small_pool && requested_block[3] == vram_size_class::kSmallBlockBytes);
     } else {
         const size_t wanted = prealloc_env ? size_t(std::atoi(prealloc_env)) : integrated ? 0 : 9;
         CHECK(utility && sampled);
         CHECK(utility->info.minBlockCount == (compact || fail_prealloc ? 0 : wanted));
         CHECK(sampled->info.minBlockCount == (fail_prealloc ? 0 : wanted));
-        CHECK(sampled->info.memoryTypeIndex == 7 && sampled->info.blockSize == kImageBlock);
+        CHECK(sampled->info.memoryTypeIndex == 7 && sampled->info.blockSize == image_block());
         // (RX_VK_MEMORY_PRIORITY: no pool is left at VMA's zero, the lowest. The textures' own pool is under the rest with
         // the switch on; the images' pool, the textures' too with RX_VK_COMPACT=0, stays where the driver puts memory)
         CHECK(utility->info.priority == 0.5f);
         CHECK(sampled->info.priority == (priority && compact ? 0.25f : 0.5f));
-        if (compact) CHECK(texture_pool_kept == sampled->info.minBlockCount * kImageBlock);
-        if (fail_prealloc) CHECK(calls == 3 && requested[1] == 9 && requested[2] == 0);
+        if (compact) CHECK(texture_pool_kept == sampled->info.minBlockCount * image_block());
+        if (fail_prealloc) CHECK(calls == 4 && requested[1] == 9 && requested[2] == 0 && requested[3] == 0);
+        // (the small textures': blocks of its own size, none kept at the start, the textures' priority)
+        CHECK(!compact == !texture_small_pool);
+        if (compact) CHECK(texture_small_pool->info.memoryTypeIndex == 7 && texture_small_pool->info.minBlockCount == 0 &&
+                           texture_small_pool->info.blockSize == vram_size_class::kSmallBlockBytes &&
+                           texture_small_pool->info.priority == sampled->info.priority);
     }
     const int before = calls;
     CHECK(images_pool() == utility);

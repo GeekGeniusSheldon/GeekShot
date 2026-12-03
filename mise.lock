@@ -87,6 +87,12 @@ url = "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.gz"
 checksum = "sha256:e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d"
 url = "https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-arm64.tar.gz"
 
+[[tools."npm:@typescript/native-preview"]]
+version = "7.0.0-dev.20260707.2"
+aube = { path = ".mise/locks/npm-typescript-native-preview/7.0.0-dev.20260707.2", digest = "sha256:a45a98c540ad73f14a677ee62351ea6f8e1d714903f7dfe7f0d2f3bddc6133fb" }
+backend = "npm:@typescript/native-preview"
+specifiers = ["7.0.0-dev.20260707.2"]
+
 [[tools."pypi:pre-commit"]]
 version = "4.0.1"
 backend = "pypi:pre-commit"

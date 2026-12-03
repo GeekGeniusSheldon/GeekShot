@@ -47,6 +47,7 @@ FIXTURE = r"""
 #include <cstring>
 #include <string>
 #include "longshot_env.h"
+#include "gpu/vk/framegen_auto.h"
 #include "gpu/vk/framegen_rows.h"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
 namespace mkwvk {
@@ -57,6 +58,8 @@ bool streamline = false;
 int refresh_reads = 0;   // (display_refresh_mhz asks Windows once a second: only Auto needs it)
 int display_refresh_mhz() { refresh_reads++; return refresh_mhz; }
 int menu_fps_cap() { return cap; }
+int target = 0;   // (the Visual FPS target's choice: framegen_auto.h kTargetStops)
+int menu_framegen_target() { return target; }
 int dlss_fg_most() { return most; }
 int framegen_running() { return running; }
 bool dlssg_active() { return streamline; }
@@ -183,6 +186,15 @@ int main(int argc, char** argv) {
     CHECK(at(16) == -1 && !framegen_auto_dlss_keeps());
     running = 1;
     CHECK(at(16) == 1 && !framegen_auto_dlss_keeps());
+    // (the Visual FPS target, where it is below the display's refresh: Auto aims for no more frames than it)
+    running = 0;
+    CHECK(at(16) == -1);
+    running = 1, refresh_mhz = 240000, cap = 30, most = 5, target = 3;   // (90)
+    CHECK(at(16) == 3 && said("Auto by DLSS FG at 3x (90.00 Hz, cap 30)"));
+    refresh_mhz = 60000;   // (never above the display's own)
+    CHECK(at(16) == 3 && at(2000) == 2 && said("at 2x (60.00 Hz, cap 30)"));
+    target = 0, refresh_mhz = 240000;   // (Display Hz)
+    CHECK(at(16) == 2 && at(2000) == 6 && said("at 6x (240.00 Hz, cap 30)"));
     std::puts("PASS: Frame generation's Auto by DLSS FG: the rule, its hold, the log, Streamline");
 }
 """
@@ -232,72 +244,14 @@ int main() {
 """
 
 
-CAP_FIXTURE = r"""
-#include <atomic>
-#include <cstdio>
-#include <cstdlib>
-#include "gpu/vk/fps_stats.h"
-#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
-namespace mkwvk {
-bool under_menu_mu = false;   // (the test's: whether the caller holds menu_mu, as menu_tick and menu_init do)
-int raced = 0;                // (opts.fps_cap read without it)
-struct Cap {   // (the row's value: read outside menu_mu is the data race BeanBot's L1 named)
-    int v = 0;
-    operator int() const { if (!under_menu_mu) raced++; return v; }
-};
-struct { Cap fps_cap; } opts;
-/* PUBLISHED */
-namespace {
-/* NOW */
-/* PUBLISH */
-}  // namespace
-/* MENU_FPS_CAP */
-}  // namespace mkwvk
-using namespace mkwvk;
-static void on_menu(int row) { under_menu_mu = true; opts.fps_cap.v = row; publish_fps_cap(); under_menu_mu = false; }
-int main() {
-    on_menu(0);   // (menu_init: the options file's 60)
-    CHECK(menu_fps_cap() == 60 && raced == 0);
-    on_menu(3);   // (menu_tick, after the row or the bridge set 144)
-    CHECK(menu_fps_cap() == 144 && raced == 0);
-    under_menu_mu = true, opts.fps_cap.v = 6, under_menu_mu = false;   // (Uncapped, written: not published before the next tick)
-    CHECK(menu_fps_cap() == 144 && raced == 0);
-    on_menu(6);
-    CHECK(menu_fps_cap() == 0 && raced == 0);
-    on_menu(-1);
-    CHECK(menu_fps_cap() == 30 && raced == 0);
-    std::puts("PASS: menu_fps_cap gives the replay's thread the cap menu_mu's side published, never the row's value itself");
-}
-"""
-
-
-def published_cap(menu, cxx, tmp):
-    """BeanBot's L1 on #2795: framegen_auto_dlss_update reads the cap once a present on the replay's thread
-    (menu_fps_cap), while menu_tick (the display thread's present with frame generation on) and the control bridge write
-    the Game frame rate cap row under menu_mu. menu_fps_cap reads an atomic that the menu's side publishes under menu_mu
-    (publish_fps_cap: at menu_init, so the first present has the file's cap, at every menu_tick, after its input and
-    the bridge's settings, and at the bridge's own setting, for a run with no menu_tick: HOS_HEADLESS), as fps_level_now
-    is; never opts.fps_cap. The real fps_cap_now, publish_fps_cap and
-    menu_fps_cap are compiled with a row value that counts the reads made without menu_mu"""
-    have ="void publish_fps_cap() {" in menu
-    published = between(menu, "std::atomic<int> fps_cap_published", ";") + ";" if have else ""
-    publish = block(menu, "void publish_fps_cap() {") if have else "void publish_fps_cap() {}"
-    src = Path(tmp) / "fps_cap.cpp"
-    exe = Path(tmp) / ("fps_cap.exe" if os.name == "nt" else "fps_cap")
-    src.write_text(CAP_FIXTURE.replace("/* PUBLISHED */", published).replace("/* NOW */", block(menu, "int fps_cap_now() {"))
-                   .replace("/* PUBLISH */", publish).replace("/* MENU_FPS_CAP */", block(menu, "int menu_fps_cap() {")),
-                   encoding="utf-8")
-    compile_run(cxx, src, exe, tmp)
-    env = {k: v for k, v in os.environ.items() if k != "HOS_FPS_MAX"}
-    if subprocess.run([str(exe)], env=env).returncode != 0:
-        raise SystemExit("FAIL: menu_fps_cap reads the Game frame rate cap row (opts.fps_cap) outside menu_mu: the "
-                         "replay's thread races menu_tick and the control bridge (BeanBot's L1 on #2795)")
-    for at, name in (("void menu_init() {", "menu_init"), ("void menu_tick() {", "menu_tick"),
-                     ("int menu_setting_set(const char* key, int value, MkwVkSetting* out) {", "menu_setting_set")):
-        code = "\n".join(line.split("//")[0] for line in block(menu, at).splitlines())   # (a call commented out is none)
-        if "publish_fps_cap();" not in code:
-            raise SystemExit("FAIL: %s does not publish the frame rate cap (publish_fps_cap): menu_fps_cap's readers "
-                             "outside menu_mu go on with an old cap" % name)
+def cap_read(menu):
+    """framegen_auto_dlss_update reads the cap once a present on the replay's thread (menu_fps_cap), with no lock the
+    menu's side holds (BeanBot's L1 on #2795): from the game's snapshot (settings_now, any thread), never a row's value"""
+    now = block(menu, "int fps_cap_now() {")
+    if "fps_stats::cap_rate(settings_now().frame_rate_cap, env_max)" not in now or "opts." in now:
+        raise SystemExit("FAIL: fps_cap_now does not read the Game frame rate cap from the game's snapshot")
+    if block(menu, "int menu_fps_cap() {").split("{")[1].strip().rstrip("}").strip() != "return fps_cap_now();":
+        raise SystemExit("FAIL: menu_fps_cap is not fps_cap_now")
 
 
 def kept_feature(framegen, replay, cxx, tmp):
@@ -400,7 +354,7 @@ def main():
         r = subprocess.run([str(exe), "off"], env=env, capture_output=True, text=True)
         if r.returncode == 0:
             raise SystemExit("FAIL: the switch's case passes without RX_VK_FG_AUTO_DLSS=0: the fixture proves nothing")
-        published_cap((ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8"), args.cxx, tmp)
+        cap_read((ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8"))
         kept_feature(framegen, replay, args.cxx, tmp)
     print("PASS: test_framegen_auto_dlss")
 

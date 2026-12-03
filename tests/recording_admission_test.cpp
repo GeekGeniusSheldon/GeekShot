@@ -138,6 +138,9 @@ int desc_reuse_level() { return 2; }   // (vk_draw.cpp: RX_VK_DESC_REUSE and the
 std::array<std::array<BankCache, kNvnStages>, 2>& bank_cache() { static thread_local std::array<std::array<BankCache, kNvnStages>, 2> b; return b; }
 void make_dummies() {}
 void cmd_fast_begin_recording() {}
+void desc_span_fast_begin_recording() {}
+void pipe_fast_begin_recording() {}
+void ubo_ssbo_fast_begin_recording() {}
 void mesh_conv_begin_recording() {}   // (vk_draw.cpp: RX_VK_MESH_CONV read for the recording, its last batch let go)
 void tex_desc_memo_begin_recording() {}
 bool cmd_fast_on() { return false; }

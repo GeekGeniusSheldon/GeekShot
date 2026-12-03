@@ -499,6 +499,7 @@ pub enum Cast {
 #[allow(missing_docs)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Order {
+    Relaxed,
     Acquire,
     Release,
     SeqCst,
@@ -601,18 +602,40 @@ pub struct Global {
     pub symbol: String,
     /// Whether it is `_Thread_local` (one per host thread).
     pub thread_local: bool,
+    /// The element read or written when the global is an array of them (`hos_patch_on[k]`); none: the global itself.
+    pub index: Option<u32>,
 }
 
 impl Global {
     /// The process-wide global `symbol`.
     pub fn new(symbol: impl Into<String>) -> Global {
-        Global { symbol: symbol.into(), thread_local: false }
+        Global { symbol: symbol.into(), thread_local: false, index: None }
     }
 
     /// The thread-local global `symbol`.
     pub fn thread_local(symbol: impl Into<String>) -> Global {
-        Global { symbol: symbol.into(), thread_local: true }
+        Global { symbol: symbol.into(), thread_local: true, index: None }
     }
+
+    /// Element `index` of the process-wide global array `symbol` (of the type the access reads or writes).
+    pub fn element(symbol: impl Into<String>, index: u32) -> Global {
+        Global { symbol: symbol.into(), thread_local: false, index: Some(index) }
+    }
+}
+
+impl Display for Global {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.index {
+            Some(i) => write!(f, "@{}[{i}]", self.symbol),
+            None => write!(f, "@{}", self.symbol),
+        }
+    }
+}
+
+/// The symbol of the version of the function at `entry` for the state `state` of the mods' switches that change it
+/// (`f_<entry>__s<state>`: the lift's [`Dest::Version`]; a `__` is in no other function's name).
+pub fn version_symbol(entry: u64, state: u32) -> String {
+    format!("f_{entry:08x}__s{state}")
 }
 
 /// The host function an [`Op::HostCall`] calls.
@@ -870,6 +893,26 @@ pub enum Op {
         /// What it returns, if anything (an integer or a float).
         ret: Option<Type>,
     },
+    /// An atomic load of a host global (volatile, as of a C `volatile` object): an integer of `ty`.
+    HostAtomicLoad {
+        /// The global.
+        global: Global,
+        /// What it reads.
+        ty: Type,
+        /// Its ordering.
+        order: Order,
+    },
+    /// An atomic read-modify-write of a host global (volatile): its old value.
+    HostRmw {
+        /// The global.
+        global: Global,
+        /// The operation.
+        op: Rmw,
+        /// The operand.
+        value: Value,
+        /// Its ordering.
+        order: Order,
+    },
 }
 
 /// Where an edge goes.
@@ -881,6 +924,14 @@ pub enum Dest {
     Tail(u64),
     /// An address that is no entry and no instruction of this function: the guest stops there.
     BadTarget(u64),
+    /// Another version of the function at `entry`, by a tail call: the one lifted for the state `state` of the mods'
+    /// switches that change its code ([`version_symbol`]).
+    Version {
+        /// The function's entry.
+        entry: u64,
+        /// The switches' state the version is lifted for.
+        state: u32,
+    },
     /// Another piece of the same split function ([`Pieces`]), entered at its entry block `entry` (an index into that
     /// piece's [`Function::entries`]): the state goes through the context, as across a tail call.
     Piece {
@@ -971,7 +1022,8 @@ impl Op {
             | Op::Call { .. }
             | Op::SetjmpCall { .. }
             | Op::Svc { .. }
-            | Op::HostLoad { .. } => Vec::new(),
+            | Op::HostLoad { .. }
+            | Op::HostAtomicLoad { .. } => Vec::new(),
             Op::HostCall { args, .. } => args
                 .iter_mut()
                 .filter_map(|a| match a {
@@ -979,7 +1031,7 @@ impl Op {
                     HostArg::Ctx | HostArg::Function(_) => None,
                 })
                 .collect(),
-            Op::HostStore { value: v, .. } => vec![v],
+            Op::HostStore { value: v, .. } | Op::HostRmw { value: v, .. } => vec![v],
             Op::Set(_, v)
             | Op::Un(_, v)
             | Op::Cast(_, _, v)
@@ -1364,7 +1416,8 @@ impl Function {
             Op::CmpXchg { expected, .. } => of(expected),
             Op::Cmp(_, a, _) => of(a).map(|t| t.with_elem(Type::I1)),
             Op::Ldxr { .. } | Op::Counter => Some(Type::I64),
-            Op::HostLoad { ty, .. } => Some(*ty),
+            Op::HostLoad { ty, .. } | Op::HostAtomicLoad { ty, .. } => Some(*ty),
+            Op::HostRmw { value, .. } => of(value),
             Op::HostCall { ret, .. } => *ret,
             Op::Ldxp { .. } => Some(Type::I128),
             Op::Stxr { .. } | Op::Stxp { .. } => Some(Type::I32),
@@ -1443,6 +1496,8 @@ impl Op {
             | Op::Svc { .. }
             | Op::HostLoad { .. }
             | Op::HostStore { .. }
+            | Op::HostAtomicLoad { .. }
+            | Op::HostRmw { .. }
             | Op::HostCall { .. } => false,
         }
     }
@@ -1515,8 +1570,12 @@ impl Display for Op {
                 write!(f, "call [{target}] usually {:#x}: f_{:08x}", u.address, u.callee)
             }
             Op::Svc { imm } => write!(f, "svc {imm:#x}"),
-            Op::HostLoad { global, ty } => write!(f, "host load {ty} @{}", global.symbol),
-            Op::HostStore { global, value } => write!(f, "host store @{}, {value}", global.symbol),
+            Op::HostLoad { global, ty } => write!(f, "host load {ty} {global}"),
+            Op::HostStore { global, value } => write!(f, "host store {global}, {value}"),
+            Op::HostAtomicLoad { global, ty, order } => write!(f, "host load {ty} {global} {order:?}"),
+            Op::HostRmw { global, op, value, order } => {
+                write!(f, "host atomic {} {global}, {value} {order:?}", format!("{op:?}").to_lowercase())
+            }
             Op::HostCall { callee, args, .. } => {
                 let args: Vec<String> = args
                     .iter()
@@ -1542,6 +1601,7 @@ impl Display for Edge {
             Dest::Block(b) => write!(f, "{b}")?,
             Dest::Tail(t) => write!(f, "tail f_{t:08x}")?,
             Dest::BadTarget(t) => write!(f, "bad {t:#x}")?,
+            Dest::Version { entry, state } => write!(f, "tail {}", version_symbol(entry, state))?,
             Dest::Piece { piece, entry } => write!(f, "piece {piece} entry {entry}")?,
         }
         if self.poll { f.write_str(" (poll)") } else { Ok(()) }

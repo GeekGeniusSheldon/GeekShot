@@ -4,12 +4,12 @@
 //! lists, the function table, the import stubs, the boot constants and the lift's runtime in `gen/rt`), the host in
 //! `host/`, and the libraries it uses (libopus, zstd's decoder, Tracy's client in a Tracy build). The renderer,
 //! `longshot_vk.so` / `longshot_vk.dll`, is a module of its own: `gpu/vk` with Eden's shader recompiler, sirit, Dear
-//! ImGui, ReShade's FX compiler and zbic's zstd.
+//! ReShade's FX compiler and zbic's zstd.
 //!
 //! Nothing is put on a command only to change an object's key: what decides an object without being a flag (a
 //! profile's content) goes in its key ([`Unit::extra`]), and the command stays what the compiler needs.
 
-use crate::options::{Level, Mode, Options, Pgo};
+use crate::options::{GameLink, Level, Mode, Options, Pgo};
 use crate::packages;
 use crate::toolchain::Toolchain;
 use build_core::{Error, IoContext, Result};
@@ -18,8 +18,11 @@ use std::path::{Path, PathBuf};
 /// Which module a unit's object goes into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Module {
-    /// The game's executable.
+    /// The game's executable (with [`GameLink::Module`], the runtime's: the lifted game apart from it).
     Game,
+    /// The game module (`game.so`, [`GameLink::Module`]): the lifted units, the lift's C but a64_fp.c, and with the
+    /// libc hooks inside, host/nn_libc.c.
+    GameModule,
     /// The renderer's module.
     Renderer,
 }
@@ -37,7 +40,7 @@ pub enum Kind {
     LiftC,
     /// A source of the tree (host/, gpu/vk's own files).
     Tree,
-    /// Third-party code (Eden's recompiler, sirit, Dear ImGui, zstd, libopus, ReShade's FX compiler, Tracy).
+    /// Third-party code (Eden's recompiler, sirit, zstd, libopus, ReShade's FX compiler, Tracy).
     ThirdParty,
     /// A file the build wrote (the fonts, the adapted preprocessor).
     Generated,
@@ -155,6 +158,8 @@ pub struct Plan {
     pub sl: Option<PathBuf>,
     /// Whether the game's executable is linked.
     pub link_game: bool,
+    /// Whether the lifted game is a module of its own ([`Module::GameModule`]), linked before the executable.
+    pub split: bool,
     /// The log's lines about the plan.
     pub notes: Vec<String>,
 }
@@ -227,8 +232,23 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     };
 
     // ---- the lift's output
+    // (RX_GAME_MODULE: the lifted game in game.so, position-independent. The IR's calls between its own functions and
+    // its loads of its own data stay direct: the version script makes every symbol but ls_game_module local, so lld
+    // binds them inside the module and relaxes their GOT loads; only the runtime's functions and data are imported)
+    p.split = match st.game_link {
+        GameLink::Static => false,
+        GameLink::Module { .. } if linux => true,
+        GameLink::Module { .. } => {
+            return Err(Error::format(
+                "RX_GAME_MODULE",
+                "the game module is linked on Linux only for now (Windows' needs the runtime's import library)",
+            ));
+        }
+    };
+    let module_of = |split: bool| if split { Module::GameModule } else { Module::Game };
     let base = [tc.target.clone(), tc.cpu.clone()].concat();
-    let ir_fl = ir_unit_flags(&base, st.ir_level);
+    let ir_base = if p.split { [base.clone(), s(&["-fPIC"])].concat() } else { base.clone() };
+    let ir_fl = ir_unit_flags(&ir_base, st.ir_level);
     let ir_hot_fl = relevel(&ir_fl, st.ir_level, st.hot_level);
     let ir_cold_fl = relevel(&ir_fl, st.ir_level, st.cold_level);
     // (the lift's C: against gen/rt alone, the lift's choices in its a64_config.h, none on the command line)
@@ -236,6 +256,9 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     lift_fl.push(inc(&l.rt));
     lift_fl.extend(s(&["-Wno-everything", "-fno-strict-aliasing", "-mcx16", "-O1", "-g0", "-ffunction-sections"]));
     let rt_fl = if st.a64_rt_o2 { relevel(&lift_fl, Level::O1, Level::O2) } else { lift_fl.clone() };
+    // (the module's C: its symbols hidden, ls_game_module exported by its own attribute; A64_GAME_MODULE leaves the
+    // runtime's weak defaults out of a64_rt.c)
+    let in_module = |f: &[String]| [f, &s(MODULE_C_FLAGS)[..]].concat();
     p.notes.push(format!("the lift's runtime at {} (RX_A64_RT_O2=0: -O1)", if st.a64_rt_o2 { "-O2" } else { "-O1" }));
 
     if with_lift && matches!(o.mode, Mode::Game | Mode::GameOnly) {
@@ -252,7 +275,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
             };
             let mut u = unit(
                 name.clone(),
-                Module::Game,
+                module_of(p.split),
                 kind,
                 &tc.cc,
                 gen_dir.join(&name),
@@ -274,12 +297,14 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
             let name = file_name(&src);
             let flags = if rel.starts_with("rt/") { rt_fl.clone() } else { lift_fl.clone() };
             let obj = format!("lift_{}.o", name.trim_end_matches(".c"));
-            p.units.push(unit(name, Module::Game, Kind::LiftC, &tc.cc, src, &obj, flags));
+            // (a64_fp.c is the game's Rust's, its site callbacks' exact float: it stays in the runtime)
+            let into_module = p.split && rel != "rt/a64_fp.c";
+            let flags = if into_module { in_module(&flags) } else { flags };
+            p.units.push(unit(name, module_of(into_module), Kind::LiftC, &tc.cc, src, &obj, flags));
         }
     }
 
     // ---- the runtime (host/), and what only it uses
-    let dirs = packages::cpm_dirs(st, &l.root, &l.work);
     let host = l.r("host");
     let posix = host.join("posix");
     let tracy_public = l.r("third_party/tracy/public");
@@ -308,19 +333,19 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
                 Ok((c, libs)) => {
                     p.ffmpeg_linux_libs = libs;
                     p.notes.push(format!("FFmpeg: {}", c.join(" ")));
-                    plan_host(i, &mut p, &host, &posix, &tracy_flags, &c, &dirs)?;
+                    plan_host(i, &mut p, &host, &posix, &tracy_flags, &c)?;
                 }
                 Err(missing) => {
                     if matches!(o.mode, Mode::ThirdPartySet(_)) {
-                        plan_host(i, &mut p, &host, &posix, &tracy_flags, &[], &dirs)?;
+                        plan_host(i, &mut p, &host, &posix, &tracy_flags, &[])?;
                     } else {
                         return Err(Error::player("ffmpeg_missing", missing.join(" ")));
                     }
                 }
             }
         } else {
-            p.ffmpeg_windows = packages::ffmpeg_windows(&dirs);
-            plan_host(i, &mut p, &host, &posix, &tracy_flags, &[], &dirs)?;
+            p.ffmpeg_windows = packages::ffmpeg_windows(st);
+            plan_host(i, &mut p, &host, &posix, &tracy_flags, &[])?;
         }
         let cc = &tc.cc;
         if st.tracy {
@@ -381,7 +406,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
         let found: Vec<Option<PathBuf>> = packages::VK_HEADERS
             .iter()
             .zip(&st.header_dirs)
-            .map(|(pkg, env)| packages::header_package(pkg, env.as_deref(), &dirs))
+            .map(|(pkg, env)| packages::header_package(pkg, env.as_deref(), st.headers.as_deref()))
             .collect();
         if found.iter().any(Option::is_none) {
             // (was silent once: the exe linked, the renderer fell through to a stub, a black window)
@@ -390,7 +415,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
             return Err(Error::player(
                 "vulkan_headers_missing",
                 format!(
-                    "no headers for {} (missing {}). Set RX_CPM to a CPM cache, or LONGSHOT_VULKAN_HEADERS / \
+                    "no headers for {} (missing {}). Set LONGSHOT_HEADERS to tools.lock's headers, or LONGSHOT_VULKAN_HEADERS / \
                      LONGSHOT_SPIRV_HEADERS / LONGSHOT_VMA_HEADERS (package root or its include/ folder), or install \
                      distro packages vulkan-headers + spirv-headers + vulkan-memory-allocator.",
                     if linux { "longshot_vk.so" } else { "longshot_vk.dll" },
@@ -410,7 +435,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
             vma.display()
         ));
         p.vk_headers = Some([vkh, spv, vma]);
-        plan_renderer(i, &mut p, &tracy_flags, &dirs)?;
+        plan_renderer(i, &mut p, &tracy_flags)?;
     }
     if matches!(o.mode, Mode::DryRun | Mode::ThirdPartySet(_)) {
         // (the lift's files: there is no game here)
@@ -482,10 +507,8 @@ pub(crate) fn host_sources(host: &Path, posix: &Path, linux: bool, dav1d: bool) 
             && (f != "dav1d_av1.c" || dav1d)
     });
     if let Some(tree) = host.parent() {
-        // (game/ alone has C++: the cloth kernels)
+        // (game/ alone may have C++)
         srcs.extend(sorted_files(&tree.join("game"), |f| f.ends_with(".c") || f.ends_with(".cpp")));
-        // (and its Insert menu rows, game/menu/: data the renderer's menu adds, through MkwVkHost's game_menu_rows)
-        srcs.extend(sorted_files(&tree.join("game").join("menu"), |f| f.ends_with(".c")));
     }
     if linux {
         srcs.extend(["win32_posix.c", "display_sdl.c", "linux_stubs.c", "prof.c"].iter().map(|f| posix.join(f)));
@@ -500,12 +523,11 @@ fn plan_host(
     posix: &Path,
     tracy_flags: &[String],
     ffmpeg_cflags: &[String],
-    dirs: &[PathBuf],
 ) -> Result<()> {
     let (o, tc, l) = (i.options, i.tc, i.layout);
     let st = &o.settings;
     let linux = !tc.windows;
-    let dav1d = packages::dav1d_windows(st, dirs);
+    let dav1d = packages::dav1d_windows(st);
     if let Some(d) = &dav1d {
         p.notes.push(format!("AV1 movies: dav1d ({})", d.display()));
     }
@@ -513,14 +535,14 @@ fn plan_host(
     let srcs = host_sources(host, posix, linux, dav1d.is_some());
     // (the game's C, game/: its objects named game_<file>.o, beside the host's host_<file>.o)
     let game_dir = l.r("game");
-    let game_menu_dir = game_dir.join("menu");
     let mut hf = [tc.target.clone(), tc.cpu.clone()].concat();
     if linux {
         hf.extend([inc(posix), "-D_GNU_SOURCE".into()]);
     }
     // (the lift's headers: a64.h with the lift's choices in a64_config.h, so the host is built as the IR was written)
     hf.extend([inc(host), inc(&l.rt)]);
-    hf.extend(s(&["-Wno-everything", "-O2", "-g0", "-mcx16"]));
+    // (the runtime's side of rt/a64.h: the game module's tables through the pointers its table gave, never by name)
+    hf.extend(s(&["-Wno-everything", "-O2", "-g0", "-mcx16", "-DA64_RUNTIME"]));
     if st.tracy {
         hf.extend(tracy_flags.iter().cloned());
         hf.push("-DTRACY_EXPORTS".into());
@@ -531,7 +553,6 @@ fn plan_host(
         let name = file_name(&src);
         let prefix = match src.parent() {
             Some(d) if d == game_dir.as_path() => "game_",
-            Some(d) if d == game_menu_dir.as_path() => "game_menu_",
             _ => "host_",
         };
         // (the object is named after the file without its extension, .c or .cpp)
@@ -549,6 +570,9 @@ fn plan_host(
         f.extend(ffmpeg_cflags.iter().cloned());
         if name == "version.c" {
             f.push(i.version.clone());
+            if let Some(stamp) = &i.options.settings.build_stamp {
+                f.push(crate::generated::version::stamp_define(stamp));
+            }
         }
         if ZSTD_HOST.contains(&name.as_str()) {
             f.push(zstd_inc.clone());
@@ -556,9 +580,17 @@ fn plan_host(
         if let Some(d) = dav1d.as_ref().filter(|_| matches!(name.as_str(), "nn_video.c" | "dav1d_av1.c")) {
             f.extend(["-DLONGSHOT_DAV1D".to_string(), inc(&d.join("include"))]);
         }
+        // (RX_GAME_MODULE=1: the guest libc's hooks in the module beside their callers, against the module's own
+        // tables: not the runtime's side of rt/a64.h)
+        let libc_in_module =
+            p.split && name == "nn_libc.c" && matches!(st.game_link, GameLink::Module { libc_in_module: true });
+        if libc_in_module {
+            f.retain(|x| x != "-DA64_RUNTIME");
+            f.extend(s(MODULE_C_FLAGS));
+        }
         p.units.push(Unit {
             name,
-            module: Module::Game,
+            module: if libc_in_module { Module::GameModule } else { Module::Game },
             kind: Kind::Tree,
             // (clang++, or clang itself where it is the C++ driver too: a .cpp is compiled as C++ by its extension)
             compiler: if cxx { tc.cxx.clone() } else { tc.cc.clone() },
@@ -600,7 +632,7 @@ pub fn vk_sources(gpu: &Path) -> Vec<PathBuf> {
 /// llvm-mingw: what NVIDIA's static library asks of Microsoft's C++ runtime.
 const NGX_MSVC_RT: &str = "vk_ngx_msvc_rt.cpp";
 
-fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[PathBuf]) -> Result<()> {
+fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()> {
     let (o, tc, l) = (i.options, i.tc, i.layout);
     let st = &o.settings;
     let linux = !tc.windows;
@@ -677,16 +709,6 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[Path
     // no Linux library, so there the stubs say XeSS is Windows only)
     let xess_flags: Vec<String> =
         if linux { vec![] } else { vec!["-DLONGSHOT_XESS".into(), inc(&l.r("third_party/xess/inc"))] };
-    let imgui = l.r("third_party/imgui");
-    let mut imgui_flags = vec![inc(&imgui)];
-    imgui_flags.extend(s(&[
-        "-DIMGUI_IMPL_VULKAN_NO_PROTOTYPES",
-        "-DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS",
-        "-DIMGUI_DISABLE_WIN32_FUNCTIONS",
-        "-DIMGUI_DISABLE_DEMO_WINDOWS",
-        "-DIMGUI_DISABLE_DEBUG_TOOLS",
-    ]));
-    let imgui_users = ["vk_imgui.cpp", "vk_menu.cpp", "reshade.cpp"];
     let vu = |name: String, kind, cc: &Path, src: PathBuf, obj: String, flags: Vec<String>, tp: bool| Unit {
         name,
         module: Module::Renderer,
@@ -701,20 +723,6 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[Path
         listed: None,
     };
     let (cc, cxx) = (&tc.cc, &tc.cxx);
-    for f in ["imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "backends/imgui_impl_vulkan.cpp"]
-    {
-        let name = file_name(Path::new(f));
-        let obj = format!("vk_imgui_{}.o", &name[..name.len() - 4]);
-        p.units.push(vu(
-            name,
-            Kind::ThirdParty,
-            cxx,
-            imgui.join(f),
-            obj,
-            [tpf.clone(), imgui_flags.clone()].concat(),
-            true,
-        ));
-    }
     let mut ff = tc.target.clone();
     ff.extend(pic.iter().cloned());
     ff.extend(s(&["-O0", "-g0", "-w"]));
@@ -768,9 +776,6 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[Path
             "vk_xess.cpp" => f.extend(xess_flags.iter().cloned()),
             b if SL_SOURCES.contains(&b) => f.extend(sl_flags.iter().cloned()),
             _ => {}
-        }
-        if imgui_users.contains(&base.as_str()) {
-            f.extend(imgui_flags.iter().cloned());
         }
         let mut u = vu(base, Kind::Tree, cxx, src, format!("vk_{name}.o"), f, false);
         u.extra = pgo_extra.clone();
@@ -849,6 +854,17 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[Path
             cc,
             posix.join("win32_posix.c"),
             "vk_posix_win32_posix.o".into(),
+            f.clone(),
+            false,
+        ));
+        // (and of the confined game's file layer, its functions the module's own: the link wraps its file calls)
+        f.extend(["-fvisibility=hidden".into(), "-DHOS_FILE_RENDERER".into()]);
+        p.units.push(vu(
+            "hos_file_linux.c".into(),
+            Kind::Tree,
+            cc,
+            l.r("host/hos_file_linux.c"),
+            "vk_hos_file_linux.o".into(),
             f,
             false,
         ));
@@ -866,8 +882,13 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String], _dirs: &[Path
     Ok(())
 }
 
-/// The lift's C files in gen/ (the function table, the import stubs, the boot constants, the runtime).
-pub const LIFT_C: [&str; 5] = ["table.c", "imports.c", "image.c", "rt/a64_rt.c", "rt/a64_fp.c"];
+/// A game module's own C: position-independent, its symbols hidden, rt/'s module side (no runtime defaults).
+const MODULE_C_FLAGS: &[&str] = &["-fPIC", "-fvisibility=hidden", "-DA64_GAME_MODULE"];
+
+/// The lift's C files in gen/ (the function table, the import stubs, the named locations, the boot constants, the
+/// runtime).
+pub const LIFT_C: [&str; 7] =
+    ["table.c", "imports.c", "locations.c", "image.c", "rt/a64_rt.c", "rt/a64_fp.c", "rt/a64_module.c"];
 
 /// The units `gen/units.txt` lists (`<file> <compile cost> <bytes> <key> <content sha1> <functions>` a line), by name:
 /// those alone are the game's, whatever other `.ll` files are there. A gen/ without the list was not lifted.
@@ -1039,6 +1060,87 @@ mod tests {
         objects.sort();
         objects.dedup();
         assert_eq!(objects.len(), n, "two sources make one object");
+    }
+
+    /// The plan of a game-only compile of the real tree with `RX_GAME_MODULE` set to `link` (or unset), a lift of one
+    /// unit and a stand-in FFmpeg; for Windows with `windows`.
+    fn module_plan(link: Option<&str>, windows: bool) -> Result<Plan> {
+        let d = crate::testdir(&format!("module-plan-{}-{windows}", link.unwrap_or("static")));
+        let (gen_dir, ffmpeg) = (d.join("gen"), d.join("ffmpeg"));
+        std::fs::create_dir_all(&gen_dir).unwrap();
+        std::fs::write(gen_dir.join("units.txt"), "lifted_80000000.ll 5 10 k s 3\n").unwrap();
+        for l in packages::FFMPEG_LIBS {
+            for f in [ffmpeg.join("lib").join(format!("lib{l}.a")), ffmpeg.join(format!("include/lib{l}/{l}.h"))] {
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(f, "").unwrap();
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut o = Options::new(&root, &d);
+        o.gen_dir = gen_dir;
+        o.mode = Mode::GameOnly;
+        let ffmpeg = ffmpeg.display().to_string();
+        o.settings = crate::Settings::from_lookup(|n| match n {
+            "RX_GAME_MODULE" => link.map(String::from),
+            "LONGSHOT_FFMPEG" => Some(ffmpeg.clone()),
+            _ => None,
+        });
+        let tc = Toolchain {
+            windows,
+            mingw: None,
+            cc: "clang".into(),
+            cxx: "clang++".into(),
+            cxx_mode: vec![],
+            target: vec![],
+            native_target: vec![],
+            native_link: vec![],
+            cpu: s(&["-march=x86-64-v3"]),
+            third_party_cpu: s(&["-march=x86-64-v3"]),
+            native_cpu: None,
+            nm: None,
+        };
+        let l = Layout::of(&o);
+        plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
+    }
+
+    #[test]
+    fn the_game_module_holds_the_lifted_game_and_the_runtime_the_rest() {
+        let has = |u: &Unit, f: &str| u.flags.iter().any(|x| x == f);
+        let named = |p: &Plan, n: &str| p.units.iter().find(|u| u.name == n).cloned().unwrap_or_else(|| panic!("{n}"));
+        // (one executable: nothing in a module, nothing position-independent of the game's)
+        let p = module_plan(None, false).unwrap();
+        assert!(!p.split && p.units.iter().all(|u| u.module == Module::Game));
+        assert!(!has(&named(&p, "lifted_80000000.ll"), "-fPIC") && has(&named(&p, "nn_libc.c"), "-DA64_RUNTIME"));
+        for link in ["1", "runtime-libc"] {
+            let p = module_plan(Some(link), false).unwrap();
+            assert!(p.split, "{link}");
+            let ir = named(&p, "lifted_80000000.ll");
+            assert!(ir.module == Module::GameModule && has(&ir, "-fPIC"), "{link}: {ir:?}");
+            for c in ["table.c", "imports.c", "locations.c", "image.c", "a64_rt.c", "a64_module.c"] {
+                let u = named(&p, c);
+                assert!(u.module == Module::GameModule, "{link}: {c} in the module");
+                assert!(MODULE_C_FLAGS.iter().all(|f| has(&u, f)), "{link}: {c}: {:?}", u.flags);
+            }
+            // (the game's Rust's exact float stays beside it, built as before)
+            let fp = named(&p, "a64_fp.c");
+            assert!(fp.module == Module::Game && !has(&fp, "-fPIC") && !has(&fp, "-DA64_GAME_MODULE"), "{link}");
+            let libc = named(&p, "nn_libc.c");
+            if link == "1" {
+                assert!(libc.module == Module::GameModule && !has(&libc, "-DA64_RUNTIME"), "{:?}", libc.flags);
+                assert!(has(&libc, "-DA64_GAME_MODULE") && has(&libc, "-fPIC"));
+            } else {
+                assert!(libc.module == Module::Game && has(&libc, "-DA64_RUNTIME") && !has(&libc, "-fPIC"));
+            }
+            let host = named(&p, "hos_main.c");
+            assert!(host.module == Module::Game && has(&host, "-DA64_RUNTIME") && !has(&host, "-DA64_GAME_MODULE"));
+            assert_eq!(
+                p.units.iter().filter(|u| u.module == Module::GameModule).count(),
+                if link == "1" { 8 } else { 7 },
+                "{link}: the lifted unit, six of the lift's C files, and the libc hooks with them"
+            );
+        }
+        let refused = module_plan(Some("1"), true).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(refused.contains("Linux only"), "{refused}");
     }
 }
 

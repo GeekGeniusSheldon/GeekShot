@@ -101,8 +101,9 @@ constexpr size_t kZstdHead = 20;
 constexpr uint32_t kCompressedKind = 16;
 // (the shader store, gpu/vk/spirv_pack.h, as vk_progcache.cpp has it: on when the runner names a folder for it, a second
 // argument. Each stage's SPIR-V is then a reference to it, and every read takes it from there)
+#define SPIRV_PACK_NO_ZSTD   // (the store keeps its blobs as they are here: tests/spirv_pack_test.cpp has zstd's)
 #include "../gpu/vk/spirv_pack.h"
-spirv_pack::Store& store = *new spirv_pack::Store;   // (never destroyed, as there: its threads' read handles outlive it)
+spirv_pack::Store* store = new spirv_pack::Store;   // (never destroyed, as there: its threads' read handles outlive it)
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
@@ -177,7 +178,7 @@ int main(int argc, char** argv) {
     const std::string scenario = argv[1];
     disk_zstd = scenario == "compressed";
     if (argc == 3) {   // (the store as the game has it: none with the compressed cache)
-        CHECK(store.open(argv[2]));
+        CHECK(store->open(argv[2]));
         store_on = !disk_zstd;
     }
     save(7, scenario == "empty", scenario == "answer_stage" ? 1 : scenario == "answer_desc" ? 2 : 0);
@@ -212,7 +213,7 @@ int main(int argc, char** argv) {
     CHECK(created == releases);
     for (const auto& [module, count] : destroyed) { (void)module; CHECK(count == 1); }
     // (every stage's code is the one word 0x07230203: one blob for all of them, kept once)
-    if (store_on) CHECK(store.blob_count() == 1);
+    if (store_on) CHECK(store->blob_count() == 1);
     CHECK(std::fclose(disk_in) == 0);
     std::puts("PASS: no live, invalid or double-destroyed module");
 }

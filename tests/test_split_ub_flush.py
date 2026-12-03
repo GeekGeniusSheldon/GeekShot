@@ -1,6 +1,6 @@
 """A submission cut into parts (gpu/vk/vk_replay.cpp maybe_split) writes the stream's uniform updates into
 guest memory once, at its last part, as an unsplit submission does (finish_recording), on Intel without VRAM mirrors
-(pools_mirrored, the iGPUs); elsewhere, or with RX_VK_SPLIT_UBFLUSH=1, each part's end writes those recorded so far, as
+(pools_mirrored, the iGPUs); elsewhere, or with the split_ub_flush setting On, each part's end writes those recorded so far, as
 before. Source checks plus the decision compiled
 alone against a table; no game or GPU required.
 
@@ -36,46 +36,45 @@ def block(text, marker):
     return text[start:end]
 
 
-# RX_VK_SPLIT_UBFLUSH's value (None: unset), the GPU's vendor, whether its buffer pools have VRAM mirrors, and whether a
-# part's end writes the updates
+# The split_ub_flush setting's value (the developer mod's hidden choice: 0 Auto, 1 Off, 2 On), the GPU's vendor, whether its
+# buffer pools have VRAM mirrors, and whether a part's end writes the updates
 VENDORS = {"intel": 0x8086, "amd": 0x1002, "nvidia": 0x10DE}
-CASES = ([(None, "intel", 0, 0), (None, "intel", 1, 1)] +
-         [(None, g, m, 1) for g in ("amd", "nvidia") for m in (0, 1)] +
-         [(v, g, m, 1) for v in ("1", "on", "yes") for g in VENDORS for m in (0, 1)] +
-         [(v, g, m, 0) for v in ("0", "off", "false", "no") for g in VENDORS for m in (0, 1)] +
-         # (an empty value is the PC's default, by device_policy.h's one rule for the switches; it was off)
-         [("", "intel", 0, 0), ("", "intel", 1, 1)] + [("", g, m, 1) for g in ("amd", "nvidia") for m in (0, 1)])
-# The decision is device_policy.h's (split_ub_flush: the rule, then the switch by device_policy_env), which split_part
-# reads: the fixture makes the policy of a GPU of that vendor, discrete (its pools have mirrors) or integrated (none), with
-# the switch's value in place of the environment, and reads what split_part reads
+CASES = ([(0, "intel", 0, 0), (0, "intel", 1, 1)] +
+         [(0, g, m, 1) for g in ("amd", "nvidia") for m in (0, 1)] +
+         [(2, g, m, 1) for g in VENDORS for m in (0, 1)] +
+         [(1, g, m, 0) for g in VENDORS for m in (0, 1)] +
+         # (a value no choice has is Auto: the PC's default)
+         [(3, "intel", 0, 0), (3, "intel", 1, 1)] + [(3, g, m, 1) for g in ("amd", "nvidia") for m in (0, 1)])
+# The decision is device_policy.h's (split_ub_flush: the rule, then the setting by device_policy_settings), which
+# split_part reads: the fixture makes the policy of a GPU of that vendor, discrete (its pools have mirrors) or integrated
+# (none), with the setting's value, and reads what split_part reads
 FIXTURE = r"""
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "device_policy.h"
 static struct { mkwvk::DevicePolicy policy; } dev;
-static const char* the_value;   // (the switch's value, nullptr: unset; read in place of the environment)
-static const char* fake_getenv(const char* name) { return strcmp(name, "RX_VK_SPLIT_UBFLUSH") ? nullptr : the_value; }
-static bool part_flush_for(const char* value, unsigned vendor, bool mirrored) {
-    the_value = value;
+static bool part_flush_for(int value, unsigned vendor, bool mirrored) {
+    LsSettings s{};
+    s.split_ub_flush = value;
     mkwvk::DeviceFacts f;
     f.vendor_id = vendor;
     f.device_type = mirrored ? VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU : VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     dev.policy = mkwvk::device_policy(f);
-    mkwvk::device_policy_env(dev.policy, f, fake_getenv);
+    mkwvk::device_policy_settings(dev.policy, f, s);
     if (dev.policy.mirrors != mirrored) { printf("FAIL: the fixture's GPU has %s\n", mirrored ? "no mirrors" : "mirrors"); exit(1); }
     @@DECISION@@
     return part_flush;
 }
 int main(int argc, char** argv) {
-    // (argv: value or -unset, the vendor, 1 with mirrors or 0, 1 written at each part's end or 0)
+    // (argv: the setting's value, the vendor, 1 with mirrors or 0, 1 written at each part's end or 0)
     for (int i = 1; i + 3 < argc; i += 4) {
-        const char* v = strcmp(argv[i], "-unset") ? argv[i] : nullptr;
+        const int v = atoi(argv[i]);
         const unsigned vendor = (unsigned)strtoul(argv[i + 1], nullptr, 0);
         const bool mirrored = atoi(argv[i + 2]) != 0;
         const bool got = part_flush_for(v, vendor, mirrored);
         if (got != (atoi(argv[i + 3]) != 0)) {
-            printf("FAIL: RX_VK_SPLIT_UBFLUSH=[%s], vendor 0x%04x, %s: %s\n", v ? v : "(unset)", vendor,
+            printf("FAIL: split_ub_flush=%d, vendor 0x%04x, %s: %s\n", v, vendor,
                    mirrored ? "mirrors" : "no mirrors", got ? "written at each part's end" : "written at the last part");
             return 1;
         }
@@ -127,15 +126,15 @@ def main():
             raise SystemExit("FAIL: the part_flush decision did not build alone")
         argv = []
         for value, gpu, mirrored, want in CASES:
-            argv += ["-unset" if value is None else value, hex(VENDORS[gpu]), str(mirrored), str(want)]
+            argv += [str(value), hex(VENDORS[gpu]), str(mirrored), str(want)]
         r = subprocess.run([str(exe), *argv], capture_output=True, text=True, timeout=30)
         if r.returncode:
             print(r.stdout + r.stderr)
             raise SystemExit("FAIL: a split submission writes its uniform updates where it should not (Intel without "
-                             "mirrors: at the last part; elsewhere at each part's end; RX_VK_SPLIT_UBFLUSH by the "
-                             "switches' rule)")
-    print("decision: %d cases: unset, Intel without mirrors at the last part, Intel with mirrors and others at each part's "
-          "end; RX_VK_SPLIT_UBFLUSH by the switches' rule" % len(CASES))
+                             "mirrors: at the last part; elsewhere at each part's end; the split_ub_flush setting either "
+                             "way)")
+    print("decision: %d cases: Auto, Intel without mirrors at the last part, Intel with mirrors and others at each part's "
+          "end; the split_ub_flush setting either way" % len(CASES))
     print("PASS")
 
 

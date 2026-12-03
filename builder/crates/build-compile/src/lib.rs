@@ -27,13 +27,14 @@ pub mod packages;
 pub mod plan;
 pub mod prebuilt;
 pub mod rust;
+pub mod rust_store;
 pub mod schedule;
 pub mod state;
 pub mod store;
 pub mod toolchain;
 pub mod vk_profile;
 
-pub use options::{EarlyRenderer, IrSource, IrText, Mode, Options, RendererReady, Settings};
+pub use options::{EarlyRenderer, GameLink, IrSource, IrText, Mode, Options, RendererReady, Settings};
 
 use build_core::report::{Event, Reporter, UnitResult};
 use build_core::{Error, IoContext, Result};
@@ -138,6 +139,8 @@ pub struct Built {
     pub seconds: f64,
     /// The game's executable, when linked.
     pub game: Option<PathBuf>,
+    /// The game module beside it (`game.so`), when the lifted game is linked apart ([`GameLink::Module`]).
+    pub game_module: Option<PathBuf>,
     /// The renderer's module, when linked.
     pub renderer: Option<PathBuf>,
     /// The keys of every object this build used: what a store's clean-up of this work folder keeps.
@@ -197,7 +200,9 @@ mod prepare_tests {
         assert!(in_prepare(&unit("hos_main.c", Module::Game, Tree, "host/hos_main.c")));
         assert!(in_prepare(&unit("opus", Module::Game, ThirdParty, "third_party/opus/x.c")));
         assert!(in_prepare(&unit("a64_rt.c", Module::Game, LiftC, "work/gen/rt/a64_rt.c")));
+        assert!(!in_prepare(&unit("a64_module.c", Module::Game, LiftC, "work/gen/rt/a64_module.c")), "no game table");
         assert!(!in_prepare(&unit("table.c", Module::Game, LiftC, "work/gen/table.c")));
+        assert!(in_prepare(&unit("locations.c", Module::Game, LiftC, "work/gen/locations.c")));
         for k in [LiftedIr, LiftedHotIr, LiftedColdIr] {
             assert!(!in_prepare(&unit("lifted_1.ll", Module::Game, k, "work/gen/lifted_1.ll")));
         }
@@ -210,7 +215,7 @@ mod prepare_tests {
     /// Rust, a cargo that writes its library and a compiler that writes down what it is asked to link.
     #[cfg(unix)]
     #[test]
-    fn the_preparation_s_driver_links_the_game_s_rust() {
+    fn the_preparation_s_driver_links_cargo_s_build_of_the_game_s_rust() {
         use std::os::unix::fs::PermissionsExt;
         let d = testdir("prepare-rust");
         let (root, work) = (d.join("tree"), d.join("work"));
@@ -218,15 +223,18 @@ mod prepare_tests {
             std::fs::create_dir_all(dir).unwrap();
         }
         std::fs::write(root.join("longshot-rs/Cargo.toml"), "[package]\nname = \"longshot-rs\"\n").unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
         let script = |name: &str, body: &str| {
             let f = d.join(name);
             std::fs::write(&f, format!("#!/bin/sh\n{body}")).unwrap();
             std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
             f
         };
-        let lib = work.join("rust-target/x86_64-unknown-linux-gnu/game").join(rust::LIBRARY);
-        let cargo =
-            script("cargo", &format!("mkdir -p '{}' && : > '{}'\n", lib.parent().unwrap().display(), lib.display()));
+        let lib = work.join("rust").join(rust::LIBRARY);
+        let cargo = script(
+            "cargo",
+            "[ \"$1\" = -V ] && exit 0\nd=\"$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/game\"\nmkdir -p \"$d\" && : > \"$d/liblongshot_rs.a\"\n",
+        );
         let asked = d.join("asked.txt");
         // (-dumpmachine, the link's probe, says nothing; a link writes its command, one argument a line, and its output)
         let cc = script(
@@ -261,7 +269,7 @@ mod prepare_tests {
         std::fs::write(&host.object, "").unwrap();
         let p = plan::Plan { units: vec![host], link_game: true, ..Default::default() };
         let r = build_core::report::Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
-        let driver = link_prepare(&o, &r, &tc, &l, &p, "cc", 2).unwrap();
+        let driver = link_prepare(&o, &r, &tc, &l, &p, "cc", 2, &RustLink::default()).unwrap();
         assert!(driver.is_some(), "the driver is linked");
         let asked = std::fs::read_to_string(&asked).unwrap();
         assert!(
@@ -272,6 +280,89 @@ mod prepare_tests {
     }
 
     #[test]
+    fn the_preparation_s_driver_links_the_game_s_rust() {
+        let tc = toolchain::Toolchain {
+            windows: false,
+            mingw: None,
+            cc: "clang".into(),
+            cxx: "clang++".into(),
+            cxx_mode: vec![],
+            target: vec![],
+            native_target: vec![],
+            native_link: vec![],
+            cpu: vec![],
+            third_party_cpu: vec![],
+            native_cpu: None,
+            nm: None,
+        };
+        let p = plan::Plan { ffmpeg_linux_libs: vec!["libavcodec.a".into()], ..Default::default() };
+        let rust = ["/w/rust-target/liblongshot_rs.a".to_string()];
+        let cmd = prepare_link_command(&tc, &p, Path::new("/w/prepare/longshot"), Path::new("/w/objs.rsp"), &rust, 4);
+        let at = |a: &str| cmd.iter().position(|x| x == a).unwrap_or_else(|| panic!("{a} in {cmd:?}"));
+        assert!(at("@/w/objs.rsp") < at(&rust[0]), "the objects that call into the Rust come before its archive");
+        assert!(at(&rust[0]) < at("-lpthread"), "the Rust's own needs after it");
+        assert!(at(&rust[0]) < at("-lstdc++"), "the C++ runtime the Rust's shader compiler needs, after it");
+    }
+
+    /// A real link with the PC's clang and lld: a C object calling into an archive of C++ (as the host calls into the
+    /// game's Rust, which carries shaderc) links with the driver's command. Without the C++ runtime it said
+    /// "undefined symbol: std::nothrow ... basic_istringstream", and the shaders were prepared only after the compile.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_preparation_s_driver_links_the_c_plus_plus_in_the_game_s_rust() {
+        let (Some(clang), Some(_)) = (toolchain::which("clang"), toolchain::which("ld.lld")) else {
+            assert_eq!(std::env::var("LONGSHOT_NO_CLANG").as_deref(), Ok("1"), "no clang and ld.lld to link with");
+            return;
+        };
+        let d = crate::testdir("prepare-cxx");
+        std::fs::write(
+            d.join("cxx.cc"),
+            "#include <new>\n#include <sstream>\n#include <string>\n\
+             extern \"C\" int parse(const char *s) { int *p = new (std::nothrow) int(0); \
+             std::istringstream in{std::string(s)}; in >> *p; int v = *p; delete p; return v; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("main.c"), "int parse(const char *);\nint main(void) { return parse(\"7\") - 7; }\n")
+            .unwrap();
+        let run = |args: &[&str]| {
+            let st = std::process::Command::new(&clang).current_dir(&d).args(args).status().unwrap();
+            assert!(st.success(), "clang {args:?}");
+        };
+        run(&["-x", "c++", "-c", "-O1", "cxx.cc", "-o", "cxx.o"]);
+        run(&["-c", "-O1", "main.c", "-o", "main.o"]);
+        let st = std::process::Command::new("llvm-ar")
+            .current_dir(&d)
+            .args(["rcs", "librs.a", "cxx.o"])
+            .status()
+            .or_else(|_| std::process::Command::new("ar").current_dir(&d).args(["rcs", "librs.a", "cxx.o"]).status())
+            .unwrap();
+        assert!(st.success(), "ar");
+        let rsp = d.join("objs.rsp");
+        link::response_file(&rsp, &[d.join("main.o")]).unwrap();
+        let tc = toolchain::Toolchain {
+            windows: false,
+            mingw: None,
+            cc: clang.clone(),
+            cxx: "clang++".into(),
+            cxx_mode: vec![],
+            target: vec![],
+            native_target: vec![],
+            native_link: vec![],
+            cpu: vec![],
+            third_party_cpu: vec![],
+            native_cpu: None,
+            nm: None,
+        };
+        let exe = d.join("driver");
+        let rust = [d.join("librs.a").display().to_string()];
+        let cmd = prepare_link_command(&tc, &plan::Plan::default(), &exe, &rsp, &rust, 2);
+        let out = std::process::Command::new(&cmd[0]).args(&cmd[1..]).output().unwrap();
+        assert!(out.status.success(), "the driver links: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(std::process::Command::new(&exe).status().unwrap().success(), "and runs");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn the_names_a_link_left_undefined_become_stand_ins() {
         let said = "ld.lld: error: undefined symbol: a64_fn_count\n>>> referenced by hos_main.c\n\
                     ld.lld: error: undefined symbol: hos_main_base\nld.lld: error: undefined symbol: a64_fn_count\n\
@@ -279,15 +370,17 @@ mod prepare_tests {
         let names = undefined_names(said);
         assert_eq!(names, ["a64_fn_count", "hos_main_base"], "each once, C names only");
         let c = stand_ins_c(&names);
-        assert!(c.contains("char a64_fn_count[64];") && c.contains("char hos_main_base[64];"));
+        assert!(c.contains("char a64_fn_count[256];") && c.contains("char hos_main_base[256];"));
     }
 }
 
 /// A test's own folder, in cargo's target folder (CARGO_TARGET_DIR, else the workspace root's target/, which
 /// .gitignore leaves out): never inside the checkout's tracked tree, where a VCS would take its files for sources.
+/// (The root by its ancestors, not `../../..`: Windows' `std::path::absolute` resolves `..`, Unix's keeps it, and a
+/// test comparing a path the code made absolute with its own would differ on one of them.)
 #[cfg(test)]
 pub(crate) fn testdir(name: &str) -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).expect("builder/crates/build-compile");
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), |t| root.join(t));
     let d =
         target.join("test-scratch").join(format!("{name}-{}-{:?}", std::process::id(), std::thread::current().id()));
@@ -362,10 +455,7 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
     let version = generated::version::define(&describe);
     let renderer = !matches!(o.mode, Mode::GameOnly);
     let shader_stamp = if renderer {
-        generated::write(
-            &l.made.join("longshot_logo.h"),
-            generated::logo_header(&o.root.join("assets/longshot.png"))?.as_bytes(),
-        )?;
+        generated::gen_shaders::check(&o.root)?;
         generated::write(
             &l.made.join("ui_fonts.cpp"),
             generated::fonts_cpp(&o.root.join("third_party/fonts/libertinus"))?.as_bytes(),
@@ -475,18 +565,13 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
             None => 0,
         };
         r.log(format!("dry run: {} files to compile besides the lift's, {} missing", units.len(), missing.len()));
-        // (a release's check: the game's Rust it carries is the prebuilt library of its own sources, so a player's
-        // build compiles no Rust; `longshot-packager release dry-run` looks for the line)
+        // (a release's check: the program carries the game's Rust for this tree and platform, so a player's build
+        // compiles no Rust; `longshot-builder dev release dry-run` looks for the line)
         if rust::has_rust(&o.root) {
-            let target = rust::Target::of(&tc);
-            let held = rust::prebuilt(&o.root, target, &rust::source_key(&o.root)?).is_some();
+            let held = rust::carried_for(o.carried_rust.as_ref(), rust::Target::of(&tc)).is_some();
             r.log(format!(
                 "dry run: the game's Rust: {}",
-                if held {
-                    "prebuilt for its sources"
-                } else {
-                    "no prebuilt library of its sources: cargo would build it"
-                }
+                if held { "carried for this tree" } else { "not carried: cargo would build it" }
             ));
         }
         for m in &missing {
@@ -509,17 +594,23 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     // own while the game's units compile, the driver told then: o.early)
     let tell = o.early.as_ref().filter(|_| p.link_game && units.iter().any(|u| u.module == Module::Renderer));
     let wanted = |u: &Unit| u.module == Module::Renderer || in_prepare(u);
+    // (the game's Rust, cargo's build of it a minute cold, on a thread of its own beside the C: the links take it)
+    let rust = RustLink::default();
     let c = std::thread::scope(|sc| {
+        if p.link_game && !matches!(o.mode, Mode::ThirdPartySet(_)) {
+            let (tc, l, rust) = (&tc, &l, &rust);
+            sc.spawn(move || rust.start(o, r, tc, l));
+        }
         let then = || {
             let Some(tell) = tell else { return };
-            let (tc, l, p, cc_id) = (&tc, &l, &p, &cc_id);
+            let (tc, l, p, cc_id, rust) = (&tc, &l, &p, &cc_id, &rust);
             sc.spawn(move || {
                 let t = Instant::now();
                 let module = match link_renderer(o, r, tc, l, p, cc_id, jobs) {
                     Ok(Ok(Some(m))) => m,
                     _ => return, // (the link after the compile says why)
                 };
-                match link_prepare(o, r, tc, l, p, cc_id, jobs) {
+                match link_prepare(o, r, tc, l, p, cc_id, jobs, rust) {
                     Ok(Some(driver)) => {
                         r.log(format!(
                             "the renderer and the shader preparation's driver linked early ({:.1}s): the preparation starts",
@@ -561,26 +652,27 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     }
 
     // ---- the links
-    let linked = links(o, r, &tc, &l, &p, &cc_id, jobs)?;
+    let linked = links(o, r, &tc, &l, &p, &cc_id, jobs, &rust)?;
     let _ = state.save();
     match linked {
         Err(mut f) => {
-            let module = if f.stopped == Stopped::RendererLink { Module::Renderer } else { Module::Game };
+            let renderer = f.stopped == Stopped::RendererLink;
             f.objects = units
                 .iter()
                 .enumerate()
-                .filter(|(_, u)| u.module == module)
+                .filter(|(_, u)| (u.module == Module::Renderer) == renderer)
                 .filter_map(|(i, _)| key[i].clone())
                 .collect();
             Ok(Outcome::Failed(f))
         }
-        Ok((game, renderer)) => Ok(Outcome::Built(Built {
+        Ok(Linked { game, game_module, renderer }) => Ok(Outcome::Built(Built {
             units: units.len(),
             compiled: compiled + retried,
             retried,
             compiler_seconds: seconds_by,
             seconds: compile::since(t0),
             game,
+            game_module,
             renderer,
             keys: used,
         })),
@@ -934,10 +1026,9 @@ fn exe_resources(o: &Options, l: &Layout) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-/// The game's file name: `longshot` on Linux, whose name NVIDIA's driver files its shader cache by (another name
-/// starts every player's cache from nothing), `longshot.exe` on Windows.
+/// The game's file name (build_core::game_layout::program_name).
 pub(crate) fn game_exe_name(linux: bool) -> &'static str {
-    if linux { "longshot" } else { "longshot.exe" }
+    build_core::game_layout::program_name(!linux)
 }
 
 /// A file copied beside the game when it is not there with the same size.
@@ -948,13 +1039,21 @@ fn beside(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-type Links = std::result::Result<(Option<PathBuf>, Option<PathBuf>), Failure>;
+/// What the links made.
+struct Linked {
+    game: Option<PathBuf>,
+    game_module: Option<PathBuf>,
+    renderer: Option<PathBuf>,
+}
+
+type Links = std::result::Result<Linked, Failure>;
 
 fn link_failure(stopped: Stopped, text: String) -> Links {
     Err(Failure { stopped, units: Vec::new(), text, objects: Vec::new() })
 }
 
 /// The game's executable and the renderer's module, linked (or found as the last links left them).
+#[allow(clippy::too_many_arguments)]
 fn links(
     o: &Options,
     r: &Reporter,
@@ -963,6 +1062,7 @@ fn links(
     p: &plan::Plan,
     cc_id: &str,
     jobs: usize,
+    rust: &RustLink,
 ) -> Result<Links> {
     let s = &o.settings;
     let linux = !tc.windows;
@@ -973,7 +1073,7 @@ fn links(
     let host_libs: Vec<String> = if linux {
         ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec()
     } else {
-        // (the last three: host/pad_switch2.c, the Switch 2 Pro Controller over USB)
+        // (setupapi: host/hos_sdl.c's pads' containers)
         [
             "-lwinhttp",
             "-luser32",
@@ -984,6 +1084,8 @@ fn links(
             "-lgdi32",
             "-ldbghelp",
             "-lsetupapi",
+            // (build_core's Switch 2 Pro driver, in the builder's pads: the game links build_core, whose objects name
+            // WinUSB's and HID's calls)
             "-lwinusb",
             "-lhid",
         ]
@@ -991,11 +1093,27 @@ fn links(
         .to_vec()
     };
     let mut game = None;
+    let mut game_module = None;
+    // (RX_GAME_MODULE: the module first, whose imports the executable then keeps and exports)
+    let mut import_files = Vec::new();
+    let mut imports = link::Imports::default();
+    if p.link_game && p.split {
+        let so = l.out.join(GAME_MODULE_SO);
+        match link_game_module(r, tc, l, p, cc_id, &threads, &so)? {
+            Ok(i) => imports = i,
+            Err(f) => return Ok(Err(f)),
+        }
+        let (script, list) = (l.out.join("game_imports.ld"), l.out.join("game_imports.list"));
+        link::write_import_lists(&script, &list, &imports)?;
+        import_files =
+            vec![script.display().to_string(), format!("-Wl,--export-dynamic-symbol-list={}", list.display())];
+        game_module = Some(so);
+    }
     if p.link_game {
         let exe = l.out.join(game_exe_name(linux));
         let rsp = l.out.join("objs.rsp");
         link::response_file(&rsp, &objs(Module::Game))?;
-        let rust_link = rust_link(o, r, tc, l)?;
+        let rust_link = rust.get(o, r, tc, l)?;
         let mut cmd: Vec<String>;
         if linux {
             // (Tracy's client is C++: the C++ driver links, its runtime inside, its C API exported for the renderer)
@@ -1014,13 +1132,19 @@ fn links(
                 "-Wl,--gc-sections".into(),
                 "-Wl,--call-graph-profile-sort=hfsort".into(),
                 "-Wl,--export-dynamic-symbol=hos_posix_*".into(),
+                // (the file layer's client, which the renderer's own copy of host/hos_file_linux.c finds by name)
+                "-Wl,--export-dynamic-symbol=game_builder_file_fd".into(),
                 format!("@{}", rsp.display()),
             ]);
+            cmd.extend(linux_file_wraps());
             cmd.extend(rust_link.iter().cloned());
+            cmd.extend(import_files.iter().cloned());
             if s.tracy {
                 cmd.extend(
                     ["-Wl,--export-dynamic-symbol=___tracy_*", "-static-libstdc++", "-static-libgcc"].map(String::from),
                 );
+            } else {
+                cmd.extend(linux_cxx_runtime());
             }
             cmd.extend(p.ffmpeg_linux_libs.iter().cloned());
             cmd.extend(host_libs.iter().cloned());
@@ -1076,9 +1200,29 @@ fn links(
             let mb = std::fs::metadata(&exe).map_or(0, |m| m.len() >> 20);
             r.log(format!("linked {}: {mb} MB ({:.0}s)", exe.display(), compile::since(t)));
         }
+        if game_module.is_some() {
+            // (the design's export-list check: every import of the module defined by the executable, else the module
+            // would not load, RTLD_NOW naming one symbol at a time)
+            let missing = link::missing_exports(&exe, &imports)?;
+            if !missing.is_empty() {
+                let text = format!(
+                    "link FAILED: the game module needs {} symbol(s) the game's executable does not export: {}",
+                    missing.len(),
+                    missing.iter().take(60).cloned().collect::<Vec<_>>().join(", ")
+                );
+                r.log(text.as_str());
+                let _ = std::fs::remove_file(&exe);
+                return Ok(link_failure(Stopped::GameLink, text));
+            }
+            r.log(format!(
+                "the game module's {} imports ({} weak) are the executable's exports",
+                imports.strong.len() + imports.weak.len(),
+                imports.weak.len()
+            ));
+        }
         if linux {
             if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
-                std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl2)
+                std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
             }
             beside(&o.root.join("third_party/renhdrum/renhdrum.so"), &l.out.join("renhdrum.so"))?;
         } else {
@@ -1106,7 +1250,109 @@ fn links(
         Ok(m) => m,
         Err(f) => return Ok(Err(f)),
     };
-    Ok(Ok((game, module)))
+    Ok(Ok(Linked { game, game_module, renderer: module }))
+}
+
+/// The file calls the confined game's file layer wraps (host/hos_file_linux.c), at the executable's link and the
+/// renderer's (Linux): every call of these in the link (the host's C, the renderer's C++ and its static libstdc++, the
+/// game's Rust std) goes to its `__wrap_` function, which calls the real one first and asks the builder on `EACCES`.
+pub const LINUX_FILE_WRAPS: [&str; 30] = [
+    "open",
+    "open64",
+    "openat",
+    "openat64",
+    "creat",
+    "creat64",
+    "fopen",
+    "fopen64",
+    "freopen",
+    "freopen64",
+    "opendir",
+    "mkdir",
+    "mkdirat",
+    "rmdir",
+    "unlink",
+    "unlinkat",
+    "remove",
+    "rename",
+    "renameat",
+    "renameat2",
+    "truncate",
+    "truncate64",
+    "mkstemp",
+    "mkstemp64",
+    "mkostemp",
+    "mkostemp64",
+    // (_FORTIFY_SOURCE's opens: libstdc++.a's std::filesystem calls __openat_2)
+    "__open_2",
+    "__open64_2",
+    "__openat_2",
+    "__openat64_2",
+];
+
+/// [`LINUX_FILE_WRAPS`] as the link's arguments.
+#[must_use]
+pub fn linux_file_wraps() -> Vec<String> {
+    LINUX_FILE_WRAPS.iter().map(|n| format!("-Wl,--wrap={n}")).collect()
+}
+
+/// The game module's file, beside the game's executable (host/game_module.c looks there).
+pub const GAME_MODULE_SO: &str = "game.so";
+
+/// The game module (Linux): its objects linked `-shared` with ls_game_module its one export (the version script),
+/// its sections collected and its functions ordered by the guest profile as the one executable's are; and what it
+/// imports. Its replace sites' thread-local (`hos_site_callee`, a64_rt.c) stays general-dynamic: a module opened
+/// after the start may not use the static TLS block, so each access goes through `__tls_get_addr`.
+fn link_game_module(
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+    threads: &[String],
+    so: &Path,
+) -> Result<std::result::Result<link::Imports, Failure>> {
+    let log = |t: &str| r.log(t);
+    let objs: Vec<PathBuf> =
+        p.units.iter().filter(|u| u.module == Module::GameModule).map(|u| u.object.clone()).collect();
+    let rsp = l.out.join("game_objs.rsp");
+    link::response_file(&rsp, &objs)?;
+    let script = l.out.join("game.ver");
+    build_core::fsx::write_if_changed(&script, link::MODULE_VERSION_SCRIPT.as_bytes())?;
+    let mut cmd = vec![tc.cc.display().to_string()];
+    cmd.extend(tc.target.iter().cloned());
+    cmd.extend(["-fuse-ld=lld".into(), "-shared".into(), "-o".into(), so.display().to_string()]);
+    cmd.extend(tc.linker(&[format!("-Map={}.map", so.display())]));
+    cmd.extend([
+        format!("-Wl,--version-script={}", script.display()),
+        "-Wl,-Bsymbolic".into(),
+        "-Wl,--gc-sections".into(),
+        "-Wl,--call-graph-profile-sort=hfsort".into(),
+        format!("@{}", rsp.display()),
+        "-lm".into(),
+    ]);
+    cmd.extend(threads.iter().cloned());
+    let t = Instant::now();
+    let res = link::run(&cmd, so, cc_id, &log)?;
+    if !res.ok {
+        let text = compile::short(&res.said, 3000);
+        r.log(format!("the game module's link FAILED ({:.0}s)", compile::since(t)));
+        r.log(text.as_str());
+        return Ok(link_failure_of(text));
+    }
+    if let Some(too_big) = link::image_too_big(so) {
+        r.log(too_big.as_str());
+        return Ok(link_failure_of(too_big));
+    }
+    if !res.skipped {
+        let mb = std::fs::metadata(so).map_or(0, |m| m.len() >> 20);
+        r.log(format!("linked {}: {mb} MB ({:.0}s)", so.display(), compile::since(t)));
+    }
+    Ok(Ok(link::module_imports(so)?))
+}
+
+fn link_failure_of<T>(text: String) -> std::result::Result<T, Failure> {
+    Err(Failure { stopped: Stopped::GameLink, units: Vec::new(), text, objects: Vec::new() })
 }
 
 /// The renderer's module, linked (or found as the last link left it); `None` without renderer objects.
@@ -1140,6 +1386,7 @@ fn link_renderer(
         cmd.extend(["-fuse-ld=lld".into(), "-shared".into(), "-o".into(), vdll.display().to_string()]);
         cmd.extend(tc.linker(&[format!("-Map={}.map", vdll.display())]));
         cmd.extend(["-Wl,-Bsymbolic", "-Wl,--gc-sections", "-static-libstdc++", "-static-libgcc"].map(String::from));
+        cmd.extend(linux_file_wraps());
         cmd.push(format!("@{}", vrsp.display()));
         if let Some(sdk) = &p.ngx {
             cmd.push(packages::ngx_library(sdk, true).display().to_string());
@@ -1250,21 +1497,56 @@ fn link_forwarder(
 }
 
 /// Whether a unit is in the shader preparation's driver: the game's own units but the lifted game (its units, and the
-/// lift's function table, imports and image; the lift's runtime, `gen/rt`, stays).
+/// lift's function table, imports and image; the lift's runtime, `gen/rt`, stays, and so does its named locations'
+/// table, `locations.c`: data alone, which the game's Rust names). The module's table, `rt/a64_module.c`, stays out:
+/// it would name the image's stand-in as an `A64Image`, and the runtime would take that table for a game. Without it
+/// the driver is a runtime with no game in it, which `--prepare-shaders` allows (host/game_module.c).
 pub fn in_prepare(u: &Unit) -> bool {
     u.module == Module::Game
         && match u.kind {
             plan::Kind::LiftedIr | plan::Kind::LiftedHotIr | plan::Kind::LiftedColdIr => false,
-            plan::Kind::LiftC => u.source.parent().and_then(Path::file_name).is_some_and(|d| d == "rt"),
+            plan::Kind::LiftC => {
+                (u.source.parent().and_then(Path::file_name).is_some_and(|d| d == "rt")
+                    && u.source.file_name().is_none_or(|f| f != "a64_module.c"))
+                    || u.source.file_name().is_some_and(|f| f == "locations.c")
+            }
             _ => true,
         }
 }
 
-/// The game's Rust on a link's command (longshot-rs: the tree's prebuilt library of its sources, else cargo's build,
-/// rust.rs) and the system libraries its standard library needs; nothing for a tree without Rust.
+/// The game's Rust on the links' commands ([`rust_link`]), worked out once for all of them: [`run`] starts it as the
+/// compile starts, so cargo's build of longshot-rs runs beside the C rather than after it, and each link waits for it.
+#[derive(Default)]
+pub struct RustLink(std::sync::OnceLock<std::result::Result<Vec<String>, std::sync::Mutex<Option<Error>>>>);
+
+impl RustLink {
+    /// Works it out now, unless it is already (or being, on another thread: then this waits).
+    fn start(&self, o: &Options, r: &Reporter, tc: &toolchain::Toolchain, l: &Layout) {
+        self.0.get_or_init(|| rust_link(o, r, tc, l).map_err(|e| std::sync::Mutex::new(Some(e))));
+    }
+
+    /// The link arguments; a failure is given once as it was, and to a later link by working it out again.
+    fn get(&self, o: &Options, r: &Reporter, tc: &toolchain::Toolchain, l: &Layout) -> Result<Vec<String>> {
+        self.start(o, r, tc, l);
+        match self.0.get() {
+            Some(Ok(v)) => Ok(v.clone()),
+            Some(Err(e)) => match e.lock().ok().and_then(|mut e| e.take()) {
+                Some(e) => Err(e),
+                None => rust_link(o, r, tc, l),
+            },
+            None => rust_link(o, r, tc, l),
+        }
+    }
+}
+
+/// The game's Rust on a link's command (longshot-rs: the library the program carries for this tree, else cargo's
+/// build, rust.rs) and the system libraries its standard library needs; nothing for a tree without Rust.
 fn rust_link(o: &Options, r: &Reporter, tc: &toolchain::Toolchain, l: &Layout) -> Result<Vec<String>> {
     let target = rust::Target::of(tc);
-    let lib = rust::library(&l.root, &l.work, target, o.settings.cargo.as_deref(), r)?;
+    let cc = rust::cc_env(target, tc, &o.settings);
+    let store = rust_store::RustStore::new(store::Store::open(&o.store_dir()).root(), o.settings.rust_store_mb);
+    let carried = o.carried_rust.as_ref();
+    let lib = rust::library(&l.root, &l.work, target, carried, &store, o.settings.cargo.as_deref(), &cc, r)?;
     Ok(lib
         .iter()
         .map(|p| p.display().to_string())
@@ -1293,18 +1575,20 @@ fn stand_ins_c(names: &[String]) -> String {
          --prepare-shaders */\n",
     );
     for n in names {
-        c.push_str(&format!("__attribute__((weak, aligned(16))) char {n}[64];\n"));
+        // (256 bytes: as big as any table the host reads through, gen/image.c's a64_image among them)
+        c.push_str(&format!("__attribute__((weak, aligned(16))) char {n}[256];\n"));
     }
     c
 }
 
 /// The shader preparation's driver, linked: the game's executable without the lifted game ([`in_prepare`]), so
 /// `--prepare-shaders` runs the game's own code for it (it returns before the image and the OS layer) while the
-/// game's units still compile. Named as the game is, in a folder of its own (`prepare/longshot`): NVIDIA's driver files
+/// game's units still compile. Named as the game is, in a folder of its own (`prepare/longshot-game`): NVIDIA's driver files
 /// its shader cache by the program's file name (host/hos_main.c driver_cache_folder), so play finds what it made. The
 /// game's Rust is linked in as the game's link has it ([`rust_link`]); the lifted game's symbols the host still names
 /// (its table, its boot) are stand-ins ([`stand_ins_c`]). Linux only for now (`None` elsewhere, and when it does not
 /// link, said in the log: the preparation then runs after the finish).
+#[allow(clippy::too_many_arguments)]
 pub fn link_prepare(
     o: &Options,
     r: &Reporter,
@@ -1313,6 +1597,7 @@ pub fn link_prepare(
     p: &plan::Plan,
     cc_id: &str,
     jobs: usize,
+    rust: &RustLink,
 ) -> Result<Option<PathBuf>> {
     if tc.windows || !p.link_game || o.settings.tracy {
         return Ok(None);
@@ -1320,33 +1605,20 @@ pub fn link_prepare(
     let log = |t: &str| r.log(t);
     let dir = l.out.join("prepare");
     std::fs::create_dir_all(&dir).at(&dir)?;
-    let exe = dir.join("longshot");
+    let exe = dir.join(game_exe_name(true));
     let rsp = dir.join("objs.rsp");
     let objs: Vec<PathBuf> = p.units.iter().filter(|u| in_prepare(u)).map(|u| u.object.clone()).collect();
     let (stand_c, stand_o) = (dir.join("lifted_stand_ins.c"), dir.join("lifted_stand_ins.o"));
     // (the game's Rust as the game's link has it: without it every function of it the host calls would be a stand-in,
     // data, and the driver's first call into it, before its first line of log, a SIGSEGV)
-    let rust = rust_link(o, r, tc, l)?;
+    let rust = rust.get(o, r, tc, l)?;
     let cmd = |with_stand_ins: bool| -> Result<Vec<String>> {
         let mut all = objs.clone();
         if with_stand_ins {
             all.push(stand_o.clone());
         }
         link::response_file(&rsp, &all)?;
-        let mut cmd = vec![tc.cc.display().to_string()];
-        cmd.extend(tc.target.iter().cloned());
-        cmd.extend(["-fuse-ld=lld".into(), "-o".into(), exe.display().to_string()]);
-        cmd.extend([
-            "-Wl,--gc-sections".into(),
-            "-Wl,--export-dynamic-symbol=hos_posix_*".into(),
-            "-Wl,--error-limit=0".into(),
-            format!("@{}", rsp.display()),
-        ]);
-        cmd.extend(p.ffmpeg_linux_libs.iter().cloned());
-        cmd.extend(rust.iter().cloned());
-        cmd.extend(["-lpthread", "-ldl", "-lm"].map(String::from));
-        cmd.extend(tc.linker(&[format!("--threads={jobs}")]));
-        Ok(cmd)
+        Ok(prepare_link_command(tc, p, &exe, &rsp, &rust, jobs))
     };
     let t = Instant::now();
     let mut res = link::run(&cmd(stand_o.is_file())?, &exe, cc_id, &log)?;
@@ -1390,6 +1662,40 @@ pub fn link_prepare(
         r.log(format!("linked {} ({:.1}s)", exe.display(), compile::since(t)));
     }
     Ok(Some(exe))
+}
+
+/// The shader preparation's driver's link (Linux): the objects in `rsp`, then FFmpeg's libraries, the game's Rust
+/// (`rust`, [`rust_link`]) and the host's system libraries, as the game's own link has them.
+fn prepare_link_command(
+    tc: &toolchain::Toolchain,
+    p: &plan::Plan,
+    exe: &Path,
+    rsp: &Path,
+    rust: &[String],
+    jobs: usize,
+) -> Vec<String> {
+    let mut cmd = vec![tc.cc.display().to_string()];
+    cmd.extend(tc.target.iter().cloned());
+    cmd.extend(["-fuse-ld=lld".into(), "-o".into(), exe.display().to_string()]);
+    cmd.extend([
+        "-Wl,--gc-sections".into(),
+        "-Wl,--export-dynamic-symbol=hos_posix_*".into(),
+        "-Wl,--error-limit=0".into(),
+        format!("@{}", rsp.display()),
+    ]);
+    cmd.extend(p.ffmpeg_linux_libs.iter().cloned());
+    cmd.extend(rust.iter().cloned());
+    cmd.extend(linux_cxx_runtime());
+    cmd.extend(["-lpthread", "-ldl", "-lm"].map(String::from));
+    cmd.extend(tc.linker(&[format!("--threads={jobs}")]));
+    cmd
+}
+
+/// The C++ runtime a Linux link of the game's Rust needs, after it: that Rust carries C++, the mods' shader compiler's
+/// (shaderc, glslang), and the C driver links none of its own. Linked in, as the Windows game links llvm-mingw's
+/// libc++; an archive nothing calls into adds nothing. The game's link and the shader preparation's driver's both.
+fn linux_cxx_runtime() -> [String; 3] {
+    ["-Wl,--push-state,-Bstatic", "-lstdc++", "-Wl,--pop-state"].map(String::from)
 }
 
 #[cfg(test)]

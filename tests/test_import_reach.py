@@ -20,6 +20,8 @@ import tempfile
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 # (tests/import_reach_test.cpp: one case each, each in a process of its own; "header" only where import_reach.h exists)
 CASES = ["span", "lookup", "query", "note", "drain", "background", "prefetch", "retire"]
 ADD = "std::map<uint64_t, Pool>::iterator imported_add("
@@ -39,7 +41,10 @@ def block(text, marker):
 def excerpts(memory):
     """The types and bodies the fixture runs, and whether the source keeps the live imports' reach"""
     reach = ADD in memory
-    types = "\n".join(block(memory, marker) + ";" for marker in ("struct Pool {", "struct GuestPool {"))
+    # (a bound size's heat, which Pool::heat_of gives)
+    fast = (ROOT / "gpu/vk/ubo_ssbo_fast.h").read_text(encoding="utf-8")
+    types = "\n".join(block(fast, marker) for marker in ("inline uint64_t read_span_heat_cap()", "inline uint64_t read_span_heat_of(")) + "\n"
+    types += "\n".join(block(memory, marker) + ";" for marker in ("struct Pool {", "struct GuestPool {"))
     code = ""
     if reach:
         start = memory.index("import_reach::Reach live_reach;")
@@ -77,7 +82,7 @@ def main():
     for problem in failed:
         print("FAIL", problem, flush=True)
     types, code, reach = excerpts(memory)
-    fixture = (ROOT / "tests/import_reach_test.cpp").read_text(encoding="utf-8")
+    fixture = SETTINGS_CXX + (ROOT / "tests/import_reach_test.cpp").read_text(encoding="utf-8")
     fixture = fixture.replace("/* TYPES */", types).replace("/* ACTUAL */", code)
     with tempfile.TemporaryDirectory(prefix="import-reach-") as temp:
         cpp = Path(temp) / "fixture.cpp"

@@ -49,11 +49,16 @@ def build_of(lines):
 
 
 def default_maps(d):
-    """the build's symbols for a profile folder d: the game folder it is in (<d>/../..) when that holds the binaries or maps,
-    else d itself when it holds its own `symbols` (the renderer's, written by the run: a tester's zip), else RX_MAPS"""
-    game = os.path.dirname(os.path.dirname(os.path.abspath(d)))
-    if any(os.path.exists(os.path.join(game, m)) for m in ("longshot", "longshot_vk.so", "longshot.map", "longshot_vk.map")):
-        return game
+    """the build's symbols for a profile folder d: the game folder it is in when that holds the binaries or maps, else
+    RX_MAPS. The game writes a profile to <game>/diagnostics/logs/profile-<time>, three levels below the game folder; the
+    nearest folder above d, up to that, holding a binary or a map wins; else d itself when it holds its own `symbols` (the
+    renderer's, written by the run: a tester's zip)"""
+    up = os.path.abspath(d)
+    for _ in range(3):
+        up = os.path.dirname(up)
+        if any(os.path.exists(os.path.join(up, m)) for m in ("longshot-game", "longshot_vk.so",
+                                                             "longshot-game.map", "longshot_vk.map")):
+            return up
     if symbols.has_symbols_file(os.path.join(d, symbols.SYMBOLS_FILE)):
         return d
     return os.environ.get("RX_MAPS")

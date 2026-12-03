@@ -13,5 +13,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+# (a dependency reaches the host's functions, which a test has not: the stand-in, as the game's own crates' tests take)
+host-sys = { workspace = true, features = ["fake"] }
+
 [lints]
 workspace = true

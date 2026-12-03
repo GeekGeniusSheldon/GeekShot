@@ -9,6 +9,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from srccut import block
+from area_settings import SETTINGS_CXX
 
 
 def main():
@@ -168,7 +169,7 @@ int main() {
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)
         for program in (harness, worker):
-            (path / "test.cpp").write_text(program)
+            (path / "test.cpp").write_text(SETTINGS_CXX + program)
             exe = path / "test.exe"
             subprocess.run([args.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread",
                             str(path / "test.cpp"), "-o", str(exe)], check=True)

@@ -2,21 +2,19 @@
 // presets bound through the host, host/nn_hid.c hos_bind, and read back: Custom when one could not be had whole, or when a
 // button was bound by hand on the grid) and Button prompts, the button icons the game shows (host/prompts.c). The grid, the
 // Controls row that opens the page and the options file's pad_/key_ lines are vk_menu.cpp's (gpu/vk/menu/bindings.h: what
-// it uses of this). The parts that ask the host are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK).
+// it uses of this).
 #include "menu_module.h"
 
 #include "menu/bindings.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "vk_internal.h"   // (host: the bindings, hos_bind)
-#endif
+#include "menu/settings_apply.h"
 
 #include <algorithm>
 #include <string>
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 static_assert(HOS_PROMPT_N == 6, "the Button prompts row's top (its .hi below) is HOS_PROMPT_N, vk_api.h");
 bool can_bind() { return host && host->binding && host->bind && host->pad_raw; }
 // (the Switch's buttons on a Switch pad's own: host/nn_hid.c pad_default, in HOS_SW_*'s order)
@@ -37,6 +35,7 @@ void apply_pad_layout(int layout) {
             if (done) break;
         }
         opts.prompts = 1;   // (Switch: the Button prompts row)
+        binds_moved();
         return;
     }
     static const int face[4] = {HOS_SW_A, HOS_SW_B, HOS_SW_X, HOS_SW_Y};
@@ -56,6 +55,7 @@ void apply_pad_layout(int layout) {
             }
         if (done) break;
     }
+    binds_moved();   // (the game reads the layout's bindings back)
 }
 int detect_pad_layout() {
     if (!can_bind()) return opts.pad_layout;
@@ -74,67 +74,19 @@ int detect_pad_layout() {
     if (a == HOS_PAD_SOUTH && b == HOS_PAD_EAST && x == HOS_PAD_NORTH && y == HOS_PAD_WEST) return 2;
     return 4;
 }
-#endif
 
 namespace {
-const char* tx_pad_layout(int v) {
-    static const char* t[] = {"Nintendo (Def)", "Xbox / PC", "Swap Face", "Switch 2 Pro", "Custom"};
-    return t[std::min(std::max(v, 0), 4)];
-}
-#ifndef MENU_LAYOUT_ONLY
-const char* tx_prompts(int v) {
-    static const char* t[HOS_PROMPT_N + 1] = {"Auto", "Switch", "Xbox", "PlayStation 4", "PlayStation 5", "Steam Deck",
-                                              "Keyboard"};
-    return t[std::min(std::max(v, 0), (int)HOS_PROMPT_N)];
-}
-/// (Layout preset's arrows: round the four presets; 4, Custom, is shown only)
-int pad_layout_step(int now, int dir) {
-    int v = now + dir;
-    if (v > 3) v = dir > 0 ? 0 : 3;
-    if (v < 0) v = 3;
-    return v;
-}
 /// (the preset chosen: bound, then read back, Custom when it could not be had whole)
 void pad_layout_chosen(int v) {
     apply_pad_layout(v);
     opts.pad_layout = detect_pad_layout();
 }
-#endif
-MODULE_HINTS(hn_pad_layout, 0, "The Switch's order: A on the right, B at the bottom, X at the top, Y on the left.",
-             "A at the bottom (action and talk), B on the right, X on the left, Y at the top.",
-             "A at the bottom, B on the right; X and Y as on the Switch.",
-             "For a Switch 2 Pro Controller, or any Switch pad: every button its own (the sticks, shoulders, triggers, + and -, the "
-             "D-pad too, whatever was bound before), and the Switch's button icons.",
-             "Bindings of your own, from the Controls page.")
-MODULE_HINTS(hn_prompts, 0,
-             "Those of the first controller, from its type and name (SDL's). With none, the keyboard's (the Switch's "
-             "with XInput alone).",
-             "The Switch's buttons.", "An Xbox controller's.", "A PlayStation 4 controller's.", "A PlayStation 5 controller's.",
-             "A Steam Deck's.", "The keys and mouse buttons your controls put each action on.")
 } // namespace
 
-MENU_MODULE(bindings) {
-    menu::page("controls_page")
-        .row({.key = "layout_preset",
-              .label = "Layout preset",
-              .help = "Which face button is which. Binding one yourself on the Controls page makes it Custom.",
-              .value = &opts.pad_layout,
-              .lo = 0, .hi = 4,
-              .preset_exempt = true,
-              .text = [](int v) { return std::string(tx_pad_layout(v)); },
-              .hint = hn_pad_layout,
-              .step_fn = MENU_HOOK(pad_layout_step),
-              .on_change = MENU_HOOK(pad_layout_chosen)})
-        .row({.key = "button_prompts",
-              .label = "Button prompts",
-              .help = "The button icons the game shows, in its texts and menus: those of this controller, for the buttons your controls "
-                      "put each action on.",
-              .value = &opts.prompts,
-              .lo = 0, .hi = 6,   // (HOS_PROMPT_N)
-              .restart = true,
-              .preset_exempt = true,
-              .text = MENU_HOOK([](int v) { return std::string(tx_prompts(v)); }),
-              .hint = hn_prompts});
+
+// (#2434: the Layout preset from the game's snapshot: bound, then read back, Custom when it could not be had whole)
+MENU_SETTINGS(bindings, "layout_preset") {
+    if (take_setting(opts.pad_layout, now.layout_preset)) pad_layout_chosen(opts.pad_layout);
 }
 
 } // namespace mkwvk

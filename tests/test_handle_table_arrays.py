@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Handle tables as descriptor arrays (Lichii bd0171f7): a texture handle the shader reads from a table at an index of its own.
 
-OoT's clustered lights sample each light's shadow map with a handle read per pixel from the light table (a light index from
+The game's clustered lights sample each light's shadow map with a handle read per pixel from the light table (a light index from
 the pixel's list, then the light's 96-byte entry). The translation now makes that a descriptor array of the table's first
 entries, whose handle program computes entry k's handle (HandleOp::Index), and the shader indexes the array per pixel.
 Before, the samples took the light table's address word for the handle and bound no texture: the lights' shadow tests read

@@ -62,13 +62,14 @@ static uint64_t pad_after_menu, pad_raw_game;   /* (pad_raw_now stays 0 here: no
 static uint64_t bound_pad_buttons(uint64_t raw) { (void)raw; CHECK(!"a pad input waited after the menu"); return 0; }
 static LONG oc_consumed_keys[256];
 static uint64_t oc_consumed_pads;
-volatile uint64_t hos_oc_note_bits; volatile int hos_oc_wait; volatile int hos_oc_last_kind; volatile unsigned hos_oc_beat;
+volatile uint64_t hos_oc_note_bits;
+static int hos_oc_wait, hos_oc_last_kind;   /* (the game's note wait, as the fixture's game_note_wait answers it) */
 static unsigned char *memory;
 static char last_log[256];
 static int origin_logs, script_logs;
 static long long logged_origin;
 volatile int64_t hos_hid_last_read;
-volatile uint64_t hos_hid_buttons;   /* (game/cheats.c reads it) */
+volatile uint64_t hos_hid_buttons;   /* (the cheats system mod reads it) */
 volatile int hos_nvn_sync_log_on;
 static int32_t bridge_stick[4];   /* (the bridge's sticks: the stick-directions case) */
 int hos_control_input(uint64_t *buttons, int32_t stick[4]) {
@@ -90,9 +91,10 @@ static void *hos_guest_range(uint64_t a, uint64_t n) { return a <= 512 && n <= 5
 #define ARG(n) (c->x[n])
 #define RET(value) (c->x[0] = (uint64_t)(value))
 
-int rx_option(int id, int otherwise) {
-    return id == HOS_OPT_HOLD_TOGGLE ? toggle_flags : id == HOS_OPT_WALK_MODE ? walk_mode :
-           id == HOS_OPT_WALK_SPEED ? walk_speed : id == 6 ? mouse_mode : id == 4 ? menu_background : id == 1 ? menu_open : otherwise;
+int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "hold_toggles") ? toggle_flags : !strcmp(field, "mouse_camera") ? mouse_mode
+         : !strcmp(field, "controller_in_background") ? menu_background : !strcmp(field, "input_held") ? menu_open
+         : otherwise;
 }
 int64_t hos_now_ns(void) { return now_ns; }
 void hos_prompts_live(void) {}   /* (host/prompts.c: the button prompts follow the controls) */
@@ -154,7 +156,7 @@ void binds_load(void) {
 int hos_mouse_native(void) { return controls_case ? (mouse_let_go ? 0 : native_free ? 1 : -1) : -1; }
 /* (host/display.c: one of the game's menus has the mouse, the Insert menu closed) */
 int hos_mouse_in_game_menu(void) { return game_menu_mouse; }
-/* (host/nn_hid.c, told by game/oot_menu.c: the item carousel, L or R held, shown in the last moment) */
+/* (host/nn_hid.c, told by game-core's menus.rs: the item carousel, L or R held, shown in the last moment) */
 static int item_choice_now;
 int hos_mouse_item_choice(void) { return item_choice_now; }
 void hos_mouse_native_free(int free) { native_free = free; }
@@ -260,7 +262,7 @@ static void hold_toggle_case(void) {
     bridge_buttons = 0; packet(0, 0, 0, 0);
 }
 
-/* Sprint's input as npad_states hands it to game/oot_sprint.c (a spy here): Sprint never presses A, so the game's buttons
+/* Sprint's input as npad_states hands it to hos_sprint_input (the sprint-walk mod's; a spy here): Sprint never presses A, so the game's buttons
    are the player's own; held, toggled, a toggled sprint held (never ended) by Insert, Plus and the focus lost, a bridge's
    exclusive input keeping the player's Sprint out, and a bridge's SPRINT counted as its key, behind other windows too */
 #define SPY(on, down, toggle, reset, blocked) \
@@ -308,7 +310,7 @@ static void sprint_toggle_case(void) {
 }
 #undef SPY
 
-/* The game's menus' mouse clicks (game/oot_menu.c), through the real hos_hid_tap and host_taps: a click is a short
+/* The game's menus' mouse clicks (game_core::menus), through the real hos_hid_tap and host_taps: a click is a short
    press of the host's own, which a Toggle on that button must not latch; the player's presses of it still do. */
 static void hold_taps_case(void) {
     front = controls_case = 1;
@@ -468,7 +470,7 @@ static void deck_motion_case(void) {
 /* The item carousel (Q, L held, or R: a row of items, turned by the right stick too) is shown: the mouse's motion steers
    nothing there, Mouse camera As the stick or Native (the game takes the stick while L or R is held), while the pointer
    is still taken in. Held over, the mouse's pointing stick ran the choice to the row's end (Longshot #2672); the wheel
-   turns it (game/oot_menu.c). Through the real read_input. */
+   turns it (game-core's menus.rs). Through the real read_input. */
 static void item_choice_motion_case(void) {
     const uint64_t l = 1ULL << B_L;
     front = controls_case = 1;
@@ -737,7 +739,7 @@ int main(int argc, char **argv) {
     if (!strcmp(name, "script-background")) CHECK(strstr(last_log, "game window not in front"));
     if (front) CHECK(pad_merges > 0 && key_queries > 0 && mouse_queries > 0);
     CHECK(focus_queries > 0);
-    CHECK(oc_consumed_pads == 0);   /* hos_oc_wait stays 0: the ocarina note layer took no pad button */
+    CHECK(oc_consumed_pads == 0);   /* the note wait stays 0: the ocarina note layer took no pad button */
     printf("PASS: actual scripted parse/merge/Npad route %s\n", name);
     free(memory);
     return 0;

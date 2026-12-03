@@ -1,22 +1,19 @@
-// The Insert menu's Sprint row, on the Controls tab (thegrandao's #196, as a module): Link runs, the game's own run after a
-// roll, while Sprint's key or gamepad input is held, without the roll (game/oot_sprint.c: the game's dash input,
-// HOS_OPT_SPRINT). Turning the row on gives Sprint Shift and the left stick's press, where they are still the defaults'; off
-// puts them back. Sprint's own controls are the Controls page's Sprint line (vk_menu.cpp's grid, pad_sprint and key_sprint
-// in the options file). The parts that ask the host are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK).
+// Sprint's controls (thegrandao's #196): the Sprint row is the sprint-walk system mod's setting now (game/mods/sprint-walk),
+// and turning it on gives Sprint Shift and the left stick's press, where they are still
+// the defaults'; off puts them back (its applier, MENU_SETTINGS(sprint), calls apply_sprint_layout when the game's snapshot moves it). Sprint's
+// own controls are the Controls page's Sprint line (vk_menu.cpp's grid, pad_sprint and key_sprint in the options file).
 #include "menu_module.h"
 
 #include "menu/sprint.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/bindings.h"   // (can_bind)
 #include "vk_internal.h"     // (host: the bindings, hos_bind)
-#endif
+#include "menu/settings_apply.h"
 
 #include <string>
 
 namespace mkwvk {
 
-#ifndef MENU_LAYOUT_ONLY
 /// The Sprint row turned on: Sprint gets Shift and the left stick's press where they are still the defaults' (Shift on B,
 /// which moves to V when no control has V; the press on LS, which keeps its other input), and only when Sprint has none of
 /// its own. Off: those go back to B and LS. A control the player rebound is left as it is
@@ -69,27 +66,19 @@ void apply_sprint_layout(bool on) {
     }
     host->bind(HOS_BIND_SPRINT_AUTO, 0, 0, 0);
     host->bind(HOS_BIND_SPRINT_ON, 0, 0, 0);
+    binds_moved();   // (the game reads the moved bindings' lines back)
 }
 
-namespace {
-/// (the row changed by the player: the bindings follow it)
-void sprint_chosen(int v) { apply_sprint_layout(v != 0); }
-} // namespace
-#endif
-
-MENU_MODULE(sprint) {
-    menu::tab("controls")
-        .row({.key = "sprint",
-              .label = "Sprint",
-              .help = "With Sprint On, by default hold Shift, or click and hold the left stick, while moving: Link runs without rolling, talking or "
-                      "picking things up, and moves as before once you let go. The Controls page's Sprint Toggle cell changes this to a press to start and stop. Turning Sprint on changes your controls: Shift moves from B to Sprint (B goes "
-                      "to V) and the left stick's press from LS to Sprint. Turning it off puts them back. Controls you rebound "
-                      "yourself are left alone; the Controls page's Sprint line rebinds it.",
-              .kind = menu::Kind::Toggle,
-              .value = &opts.sprint,
-              .lo = 0, .hi = 1,
-              .preset_exempt = true,
-              .on_change = MENU_HOOK(sprint_chosen)}, menu::before("@Controls").order(240));
+// (#2434: Sprint from the game's snapshot, wherever it was changed (the menu, LONGSHOT_SET, the control bridge): its
+// controls follow it. The value the run started from (the start's snapshot) moves nothing: the file's bindings already
+// follow it)
+MENU_SETTINGS(sprint, "sprint") {
+    static int held = -1;
+    if (held < 0) held = at_start.sprint != 0;
+    const int on = now.sprint != 0;
+    if (on == held) return;
+    held = on;
+    apply_sprint_layout(on != 0);
 }
 
 } // namespace mkwvk

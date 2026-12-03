@@ -74,6 +74,7 @@ struct NvnState { int unused = 0; };
 struct Targets {};
 struct PipeNote { uint64_t key, prog, variant; uint32_t topo; NvnState s; };
 struct Program { uint64_t key; uint64_t variant; bool mesh = false, fallback = false; };
+struct BorrowTplGuard { const Program& p; ~BorrowTplGuard() {} };   // (vk_draw.cpp: a borrowed program's descriptor templates let go, none made here)
 // (the prediction's own parts, beside the stall guard: its counts, the unfinished-run marker, the sample, the driver cache's size,
 // the pool's size, and the duplicate check's key, one per note here (each note its own pipeline))
 struct PredictCounts { size_t vertex_types = 0, output_types = 0, variants_unfit = 0, notes_unfit = 0, refit = 0; };

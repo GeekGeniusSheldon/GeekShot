@@ -52,7 +52,21 @@ pub mod ctx {
     pub const SIZE: u64 = 864;
 }
 
-/// What the build asks of the lifted code, decided when the IR is written (gen/rt/a64_config.h tells the host).
+/// The lift ABI's fixed choices (builder/rt/a64_config.h, which the runtime is built with): every lift of a game
+/// module writes its IR with these, so the module loads into any runtime of the same ABI id.
+pub mod abi {
+    /// Back edges poll for an interrupt (A64_POLLING).
+    pub const POLLS: bool = true;
+    /// A store marks its pages only where the GPU bitmap says a GPU mapping is (A64_MARK_BITMAP).
+    pub const MARK_BITMAP: bool = true;
+    /// The soft write watch's pages (A64_DIRTY_PAGES).
+    pub const DIRTY_PAGES: u64 = 1 << 27;
+    /// Where guest address 0 is in the host (A64_HOST_BASE).
+    pub const MEMORY_BASE: u64 = 0x1000_0000_0000;
+}
+
+/// What the build asks of the lifted code, decided when the IR is written. The ABI's part (polls, the bitmap, the
+/// pages, the base) is fixed for a game module ([`abi`], [`Options::abi_differs`]); a test's standalone IR may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Back edges poll for an interrupt (A64_POLLING).
@@ -70,19 +84,46 @@ pub struct Options {
     /// took the slow path into `lifter_slow_checks` (for tests/test_lifter_semantics.py: both paths run); of those, the
     /// ones its middle path ([`mir::Mid`]) took into `lifter_mid_checks` (declared only where a middle path is).
     pub count_checks: bool,
+    /// A development build's write-watch (docs/dev/reference/reverse-engineering.md): each store to guest memory (not
+    /// through SP) that overlaps the unit's watched range (`@watch.range`, two `i64`s, the first byte and the end, set
+    /// by host/re_watch.c through `hos_watch_register`) calls `hos_watch_hit` with its function, its guest block, its
+    /// place among the block's stores, its address, size and value. Off (the default), the IR is as without it.
+    pub watch_stores: bool,
 }
 
 impl Default for Options {
     /// The native build's: polls, the GPU bitmap, 2^27 pages, the window at 16 TB, callee-saved registers kept.
     fn default() -> Options {
         Options {
-            polls: true,
-            mark_bitmap: true,
-            dirty_pages: 1 << 27,
-            memory_base: 0x1000_0000_0000,
+            polls: abi::POLLS,
+            mark_bitmap: abi::MARK_BITMAP,
+            dirty_pages: abi::DIRTY_PAGES,
+            memory_base: abi::MEMORY_BASE,
             callee_saved: true,
             count_checks: false,
+            watch_stores: false,
         }
+    }
+}
+
+impl Options {
+    /// The ABI choices these options make differently from the runtime's ([`abi`]), named: empty when the IR they
+    /// write can be linked into a game module.
+    pub fn abi_differs(&self) -> Vec<&'static str> {
+        let mut d = Vec::new();
+        if self.polls != abi::POLLS {
+            d.push("polls");
+        }
+        if self.mark_bitmap != abi::MARK_BITMAP {
+            d.push("the GPU page bitmap");
+        }
+        if self.dirty_pages != abi::DIRTY_PAGES {
+            d.push("the page marks' size");
+        }
+        if self.memory_base != abi::MEMORY_BASE {
+            d.push("the guest window's base");
+        }
+        d
     }
 }
 
@@ -279,9 +320,11 @@ impl Module {
         self.host_functions.entry(name.to_string()).or_insert(decl);
     }
 
-    /// The host global `g` declared, of type `ty` (an LLVM type).
+    /// The host global `g` declared, of type `ty` (an LLVM type; an array of them, of a size the IR does not need,
+    /// for an element of one).
     fn host_global(&mut self, g: &Global, ty: &str) {
         let tls = if g.thread_local { "thread_local " } else { "" };
+        let ty = if g.index.is_some() { format!("[0 x {ty}]") } else { ty.to_string() };
         self.host_globals
             .entry(g.symbol.clone())
             .or_insert_with(|| format!("@{} = external {tls}global {ty}", g.symbol));
@@ -339,17 +382,38 @@ impl Module {
                 let _ = writeln!(out, "{decl}");
             }
         }
+        let mut ctors = Vec::new();
         if let Some(unit) = &self.unit {
             // (the counters, registered with host/guest_profile.c when the game starts)
             let n = self.counters.max(1);
             let _ = writeln!(out, "@lsp.counts = internal global [{n} x i64] zeroinitializer, align 8");
             let _ =
                 writeln!(out, "@lsp.unit = private unnamed_addr constant [{} x i8] c\"{unit}\\00\"", unit.len() + 1);
-            out.push_str("@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @lsp.ctor, ptr null }]\n");
+            ctors.push("@lsp.ctor");
             out.push_str("declare void @lsp_register(ptr, i64, ptr)\n");
             let _ = writeln!(
                 out,
                 "define internal void @lsp.ctor() {{\n  call void @lsp_register(ptr @lsp.counts, i64 {n}, ptr @lsp.unit)\n  ret void\n}}"
+            );
+        }
+        if self.opts.watch_stores {
+            // (the unit's watched range, registered with host/re_watch.c when the game starts, which sets it)
+            out.push_str("@watch.range = internal global [2 x i64] zeroinitializer, align 8\n");
+            out.push_str("declare void @hos_watch_register(ptr)\n");
+            out.push_str("declare void @hos_watch_hit(i64, i64, i32, i64, i32, i64)\n");
+            out.push_str(
+                "define internal void @watch.ctor() {\n  call void @hos_watch_register(ptr @watch.range)\n  ret void\n}\n",
+            );
+            ctors.push("@watch.ctor");
+        }
+        if !ctors.is_empty() {
+            let list: Vec<String> =
+                ctors.iter().map(|c| format!("{{ i32, ptr, ptr }} {{ i32 65535, ptr {c}, ptr null }}")).collect();
+            let _ = writeln!(
+                out,
+                "@llvm.global_ctors = appending global [{} x {{ i32, ptr, ptr }}] [{}]",
+                ctors.len(),
+                list.join(", ")
             );
         }
         out.push_str(&self.body);
@@ -434,8 +498,23 @@ fn loc_offset(loc: Loc) -> u64 {
     }
 }
 
+fn rmw_name(op: Rmw) -> &'static str {
+    match op {
+        Rmw::Xchg => "xchg",
+        Rmw::Add => "add",
+        Rmw::And => "and",
+        Rmw::Or => "or",
+        Rmw::Xor => "xor",
+        Rmw::Max => "max",
+        Rmw::Min => "min",
+        Rmw::UMax => "umax",
+        Rmw::UMin => "umin",
+    }
+}
+
 fn order_name(o: Order) -> &'static str {
     match o {
+        Order::Relaxed => "monotonic",
         Order::Acquire => "acquire",
         Order::Release => "release",
         Order::SeqCst => "seq_cst",
@@ -508,6 +587,8 @@ struct FnWriter<'m, 'f> {
     runs: Runs<'f>,
     /// Its counters, when the module is instrumented.
     counters: Vec<(profile::Counter, u32)>,
+    /// With [`Options::watch_stores`]: the guest stores written so far in each guest block (by its address).
+    stores: BTreeMap<u64, u32>,
 }
 
 impl<'m, 'f> FnWriter<'m, 'f> {
@@ -537,6 +618,7 @@ impl<'m, 'f> FnWriter<'m, 'f> {
             at: "entry".into(),
             runs,
             counters: Vec::new(),
+            stores: BTreeMap::new(),
         }
     }
 
@@ -1107,7 +1189,7 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                     }
                 }
             }
-            Op::Store { addr, value, order, space: Space::Guest | Space::Stack } => {
+            Op::Store { addr, value, order, space } => {
                 let p = self.guest_ptr(addr);
                 let x = self.typed(value);
                 match order {
@@ -1117,20 +1199,13 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                         self.line(format!("store atomic {x}, ptr {p} {}, align {align}", order_name(o)));
                     }
                 }
+                if self.m.opts.watch_stores && space == Space::Guest {
+                    self.watch(addr, value);
+                }
             }
             Op::Mark { addr, bytes } => self.mark(addr, bytes),
             Op::AtomicRmw { op, addr, value, order } => {
-                let name = match op {
-                    Rmw::Xchg => "xchg",
-                    Rmw::Add => "add",
-                    Rmw::And => "and",
-                    Rmw::Or => "or",
-                    Rmw::Xor => "xor",
-                    Rmw::Max => "max",
-                    Rmw::Min => "min",
-                    Rmw::UMax => "umax",
-                    Rmw::UMin => "umin",
-                };
+                let name = rmw_name(op);
                 let p = self.guest_ptr(addr);
                 let align = self.ty(value).bits() / 8;
                 let x = self.typed(value);
@@ -1303,14 +1378,33 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                 let t = llvm_type(ty);
                 self.m.host_global(&global, &t);
                 let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &t, p);
                 self.line(format!("{dst} = load volatile {t}, ptr {p}, align {}", ty.bits() / 8));
             }
             Op::HostStore { global, value } => {
                 let ty = self.ty(value);
                 self.m.host_global(&global, &llvm_type(ty));
                 let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &llvm_type(ty), p);
                 let x = self.typed(value);
                 self.line(format!("store volatile {x}, ptr {p}, align {}", ty.bits() / 8));
+            }
+            Op::HostAtomicLoad { global, ty, order } => {
+                let t = llvm_type(ty);
+                self.m.host_global(&global, &t);
+                let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &t, p);
+                let o = order_name(order);
+                self.line(format!("{dst} = load atomic volatile {t}, ptr {p} {o}, align {}", ty.bits() / 8));
+            }
+            Op::HostRmw { global, op, value, order } => {
+                let ty = self.ty(value);
+                self.m.host_global(&global, &llvm_type(ty));
+                let p = self.global_ptr(&global);
+                let p = self.element_ptr(&global, &llvm_type(ty), p);
+                let x = self.typed(value);
+                let (name, o) = (rmw_name(op), order_name(order));
+                self.line(format!("{dst} = atomicrmw volatile {name} ptr {p}, {x} {o}, align {}", ty.bits() / 8));
             }
             Op::HostCall { callee, args, ret } => {
                 let with_state = args.contains(&HostArg::Ctx);
@@ -1330,6 +1424,16 @@ impl<'m, 'f> FnWriter<'m, 'f> {
     /// at each access from an accessor LLVM cannot see into (`@tls.<symbol>`, weak: any unit's copy may be the one
     /// linked). `llvm.threadlocal.address` is a pure function of its global to LLVM, which may reuse one address across
     /// a call; a guest thread's fiber can resume on another host thread across a call, with another copy.
+    /// A pointer to the element of `g` it names (of LLVM type `ty`), from the global's pointer `p`: `p` itself for a
+    /// global that is no array's element.
+    fn element_ptr(&mut self, g: &Global, ty: &str, p: String) -> String {
+        let Some(i) = g.index else { return p };
+        let q = self.temp();
+        // (not inbounds: the array is declared of no size)
+        self.line(format!("{q} = getelementptr {ty}, ptr {p}, i64 {i}"));
+        q
+    }
+
     fn global_ptr(&mut self, g: &Global) -> String {
         if !g.thread_local {
             return format!("@{}", g.symbol);
@@ -1457,6 +1561,49 @@ impl<'m, 'f> FnWriter<'m, 'f> {
         self.label(&join);
     }
 
+    /// [`Options::watch_stores`]: after a guest store of `value` at `addr`, a call of `hos_watch_hit` when the store
+    /// overlaps the unit's watched range (an unlikely branch; the range is empty, `[0, 0)`, until a watch is set).
+    fn watch(&mut self, addr: Value, value: Value) {
+        let pc = self.f.block(mir::BlockId(self.cur as u32)).pc;
+        let nth = self.stores.entry(pc).or_insert(0);
+        let n = *nth;
+        *nth += 1;
+        let bits = self.ty(value).bits();
+        let a = self.val(addr);
+        let (lo, hi_p, hi, end, below, above, hit) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(format!("{lo} = load atomic i64, ptr @watch.range monotonic, align 8"));
+        self.line(format!("{hi_p} = getelementptr inbounds i8, ptr @watch.range, i64 8"));
+        self.line(format!("{hi} = load atomic i64, ptr {hi_p} monotonic, align 8"));
+        self.line(format!("{end} = add i64 {a}, {}", bits / 8));
+        self.line(format!("{below} = icmp ult i64 {a}, {hi}"));
+        self.line(format!("{above} = icmp ugt i64 {end}, {lo}"));
+        self.line(format!("{hit} = and i1 {below}, {above}"));
+        let (yes, done) = (self.fresh_label(), self.fresh_label());
+        let weights = self.m.unlikely();
+        self.line(format!("br i1 {hit}, label %{yes}, label %{done}, !prof {weights}"));
+        self.label(&yes);
+        // (the value's bits as an i64: zero-extended, or its low 64 bits)
+        let raw = self.temp();
+        self.line(format!("{raw} = bitcast {} to i{bits}", self.typed(value)));
+        let v = match bits.cmp(&64) {
+            std::cmp::Ordering::Equal => raw,
+            o => {
+                let w = self.temp();
+                let op = if o == std::cmp::Ordering::Less { "zext" } else { "trunc" };
+                self.line(format!("{w} = {op} i{bits} {raw} to i64"));
+                w
+            }
+        };
+        let entry = self.f.entry;
+        self.line(format!(
+            "call void @hos_watch_hit(i64 {entry}, i64 {pc}, i32 {n}, i64 {a}, i32 {}, i64 {v})",
+            bits / 8
+        ));
+        self.line(format!("br label %{done}"));
+        self.label(&done);
+    }
+
     /// The soft write watch's marks for `bytes` bytes at `addr`: its first and its last byte's pages (A64_MARK).
     fn mark(&mut self, addr: Value, bytes: u32) {
         if bytes == 0 {
@@ -1536,6 +1683,12 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                 self.line("ret void");
             }
             Dest::BadTarget(t) => self.trap(t, 0),
+            Dest::Version { entry, state } => {
+                // (the version is in the same unit: the lift writes a function's versions beside it)
+                self.spill_exit();
+                self.line(format!("musttail call void @{}(ptr %c)", mir::version_symbol(entry, state)));
+                self.line("ret void");
+            }
             Dest::Piece { piece, entry } => {
                 let base = self.f.pieces.as_ref().expect("a piece's edge, in a piece (verified)").base.clone();
                 // (a loop's back edge that a cut made a piece edge still polls)

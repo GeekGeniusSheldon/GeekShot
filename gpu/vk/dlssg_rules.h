@@ -19,7 +19,7 @@ struct Start {
     int framegen = 0;              // the Frame generation row: 0 Off, 1 Auto, 2 to 8 a fixed multiplier
     int framegen_by = 0;           // the Frame generation by row: 0 DLSS FG, 1 Built-in FG, 2 FSR 3.1 FG
     int upscaler = 0;              // the Upscaler row (upscaler_rows.h): 0 the game's own, 6 Off, the others temporal
-    int through = 0;               // the DLSS FG through row (menu/framegen.cpp): 0 NVIDIA Streamline, 1 NVIDIA's NGX (as
+    int through = 0;               // the DLSS FG through row (dlss_fg_through, the graphics mod's): 0 NVIDIA Streamline, 1 NVIDIA's NGX (as
                                    // RX_VK_DLSSG=0 for the run, but the player's, and saved)
 };
 
@@ -92,8 +92,8 @@ enum Run {
 };
 
 /// Whether the rows as they are now (s) take a restart to run as they say (the Frame generation by row carries it for
-/// the three, gpu/vk/menu/framegen.cpp's restart_value, and the DLSS FG through row its own, through_restart: closing the
-/// menu asks, menu_restart.h). Running: when another is to make the frames, Auto's, a fixed multiplier's or NGX's;
+/// the three, its restartWhen on LS_FG_STREAMLINE_RESTART, and the DLSS FG through row its own, through_restart, on
+/// LS_FG_THROUGH_RESTART: game/mods/graphics/mod.toml; closing the menu asks). Running: when another is to make the frames, Auto's, a fixed multiplier's or NGX's;
 /// Frame generation Off needs none, nothing being made either way. Not started: when Streamline would start, and could
 /// (its files are there, and as far as is known DLSS FG runs on this GPU)
 inline bool restart_needed(Run run, bool could, const Start& s) {
@@ -143,7 +143,7 @@ inline bool through_offered(bool streamline_files, bool fg_runs, bool dlss_runs,
     return streamline_files && fg_runs && ngx_runtime;
 }
 
-/// What the DLSS FG through row shows (menu/framegen.cpp). offered: the run could make DLSS FG's frames both ways, as far
+/// What the DLSS FG through row shows (LsRendererStatus.fg_through, read by its declaration in the graphics mod). offered: the run could make DLSS FG's frames both ways, as far
 /// as is known: Streamline's files beside longshot.exe pass dlssg_load's checks on an NVIDIA GPU that runs DLSS FG, and
 /// NGX's DLSS-G runtime (nvngx_dlssg.dll) is in a folder NGX looks in. s: the rows as they are now, the run's switches
 enum ThroughRow {

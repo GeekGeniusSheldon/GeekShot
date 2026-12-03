@@ -1,5 +1,5 @@
 //! What the game folder keeps of the two game files the prompts write over (the textures, the layouts): not a copy
-//! (the host reads them from the romfs as they stream: `host/prompts_base.h`), only the game's bytes under every run
+//! (the host reads them from the romfs as they stream: `game/mods/prompts/src/base.rs`), only the game's bytes under every run
 //! any face may write, and the few bytes the host knows the file by.
 //!
 //! ```text
@@ -38,7 +38,7 @@ pub fn base(file: &[u8], ranges: &[(usize, usize)], samples: &[u64]) -> Vec<u8> 
     out
 }
 
-/// The bytes a sample holds (`host/prompts.c SAMPLE_LEN`).
+/// The bytes a sample holds (`game/mods/prompts/src/live.rs SAMPLE_LEN`).
 pub const SAMPLE: usize = 64;
 
 fn u64_at(d: &[u8], at: usize) -> Option<usize> {
@@ -110,7 +110,8 @@ mod tests {
         assert_eq!(&b[at + 12..at + 27], &file[10..25]);
     }
 
-    /// host/prompts_base.c, built alone with tests/prompts_base_test.c, run on a synthetic file, its runs and its base.
+    /// The reader the game's was ported from (tests/oracles/prompts_base.c, the Button prompts mod's oracle), built
+    /// alone with tests/oracles/prompts_base_test.c, run on a synthetic file, its runs and its base.
     #[test]
     fn the_host_patches_the_stream() {
         let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
@@ -147,8 +148,8 @@ mod tests {
         let exe = d.join("prompts_base_test");
         let built = std::process::Command::new(&cc)
             .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"])
-            .arg(repo.join("tests/prompts_base_test.c"))
-            .arg(repo.join("host/prompts_base.c"))
+            .arg(repo.join("tests/oracles/prompts_base_test.c"))
+            .arg(repo.join("tests/oracles/prompts_base.c"))
             .arg("-o")
             .arg(&exe)
             .status()

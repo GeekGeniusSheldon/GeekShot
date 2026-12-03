@@ -21,6 +21,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import between  # noqa: E402
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -127,7 +128,7 @@ def main():
     args = parser.parse_args()
     shader = (VK / "vk_shader.cpp").read_text(encoding="utf-8")
     internal = (VK / "vk_internal.h").read_text(encoding="utf-8")
-    fixture = (FIXTURE + between(internal, "inline bool pins_32(" if "inline bool pins_32(" in internal else "inline uint64_t storage_binding_align()", "/// A range of guest memory")
+    fixture = (FIXTURE + SETTINGS_CXX + between(internal, "inline bool pins_32(" if "inline bool pins_32(" in internal else "inline uint64_t storage_binding_align()", "/// A range of guest memory")
                + between(shader, "Shader::Profile make_profile(", "Shader::HostTranslateInfo host_info()")
                + between(shader, "const Shader::Profile& profile()", "/// The profile of a graphics stage") + CASES)
     with tempfile.TemporaryDirectory(prefix="longshot-profile-caps-") as tmp:

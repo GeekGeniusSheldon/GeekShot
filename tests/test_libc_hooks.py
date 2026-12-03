@@ -73,9 +73,10 @@ class Host(unittest.TestCase):
 def mark_macro():
     """builder/rt/a64.h's A64_MARK (the 64-bit window's soft write watch): what every lifted store marks"""
     header = (ROOT / "builder" / "rt" / "a64.h").read_text(encoding="utf-8")
-    start = header.index("extern uint8_t a64_dirty[A64_DIRTY_PAGES];")
+    start = header.index("#define A64_DIRTY_AT(a)")
     end = header.index("#endif", header.index("#else\n#define A64_MARK(a, n)", start)) + len("#endif")
-    return header[start:end]
+    # (the marks by the name the lift runtime's own C gives them: the fixture defines a64_dirty)
+    return "extern uint8_t a64_dirty[A64_DIRTY_PAGES];\n#define A64_DIRTY a64_dirty\n" + header[start:end]
 
 
 HOS_H = r'''

@@ -61,7 +61,8 @@ namespace mkwvk {
 /// (longshot) The cache's own format: raise it with any change to what a record holds or how the file or its index is laid out.
 /// 2: a stage's SPIR-V may be a reference into the shader store (spirv_pack.h), and the file's head names the store
 /// 3: the reference keeps the words' hash too, which a read of them checks
-constexpr uint32_t kProgramCacheFormat = 3;
+/// 4: the references name places in the compressed store (spirv.zpack): a cache naming a spirv.pack starts over
+constexpr uint32_t kProgramCacheFormat = 4;
 // (what a record holds as it lies in memory, as format 1 has it: a build that changes one stops here. Raise kProgramCacheFormat, then
 // change these to the new layout)
 static_assert(sizeof(Program::Answer) == 6 && offsetof(Program::Answer, stage) == 0 && offsetof(Program::Answer, desc) == 2 &&
@@ -176,7 +177,7 @@ void idx_write(const std::string& path, uint64_t stamp, const std::vector<std::p
 // (longshot) The per-user copy of a prepared program cache, beside the shader store whose SPIR-V its records name: what the
 // last preparation of this translator made (program_cache_publish), the start of a game folder that has none of its own
 // (disk_init), so that a new folder, or a new build of an unchanged translator, translates nothing again. Named under the
-// store's own files (spirv.pack.*, spirv.idx.*) so that the launcher's Free up space and its count of the store take them
+// store's names of format 1 (spirv.pack.*, spirv.idx.*; not yet the launcher's names for the files of now) so that the launcher's Free up space and its count of the store take them
 // with it (LongshotLauncher ShaderCaches.StoreFiles), and a store made again leaves no copy naming its old blobs: a copy of
 // another store is dropped by disk_init's own check of the file's head anyway. A copy is written beside its place and put
 // there whole (rename): a Longshot reading the old one keeps it, and the folder's own file is never shared between two
@@ -396,7 +397,7 @@ RecordedStore open_recorded(const StoreRecord& rec, spirv_pack::Store& candidate
             if (st.type() == fs::file_type::not_found) return 0;
             return ec ? -1 : st.type() == want ? 1 : 0;
         };
-        const int pack = at(dir / "spirv.pack", fs::file_type::regular);
+        const int pack = at(dir / "spirv.zpack", fs::file_type::regular);
         if (pack < 0) return RecordedStore::unknown;
         // (no pack there: not known, whatever else is there. A folder deleted, a volume not mounted over its mount point
         // (which may hold an older store's lock), a store moved: the cache is kept for the start that reaches it again, or
@@ -404,7 +405,7 @@ RecordedStore open_recorded(const StoreRecord& rec, spirv_pack::Store& candidate
         if (!pack) return RecordedStore::unknown;
         // (nor without its index: Store::open would make the store again over its pack, which main, not looking there,
         // leaves as it is)
-        if (at(dir / "spirv.idx", fs::file_type::regular) <= 0) return RecordedStore::unknown;
+        if (at(dir / "spirv.zidx", fs::file_type::regular) <= 0) return RecordedStore::unknown;
         // (the two heads read first, as the store keeps them (its magic, its version, its id): another store's pack there is
         // one made again, so the cache's is gone; a head that is not whole, of another version, or an index of another id
         // than its pack, is a store Store::open would make again over the pack: not opened, not known)
@@ -416,8 +417,8 @@ RecordedStore open_recorded(const StoreRecord& rec, spirv_pack::Store& candidate
             fclose(f);
             return whole && h[0] == magic && h[1] == spirv_pack::kVersion && h[2] ? (int64_t)h[2] : -1;   // (id 0: none)
         };
-        const int64_t pack_id = head_id(dir / "spirv.pack", spirv_pack::kPackMagic);
-        const int64_t idx_id = head_id(dir / "spirv.idx", spirv_pack::kIdxMagic);
+        const int64_t pack_id = head_id(dir / "spirv.zpack", spirv_pack::kPackMagic);
+        const int64_t idx_id = head_id(dir / "spirv.zidx", spirv_pack::kIdxMagic);
         if (pack_id < 0 || idx_id < 0 || pack_id != idx_id) return RecordedStore::unknown;
         if (pack_id != rec.id) return RecordedStore::gone;   // (made again since: the cache's SPIR-V is not in it)
         return candidate.open_existing(rec.folder, rec.id) ? RecordedStore::opened : RecordedStore::unknown;

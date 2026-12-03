@@ -12,6 +12,10 @@
 #include <stdint.h>
 #include <wchar.h>
 const char *hos_options_file(void) { return "./longshot_options.ini"; }
+/* (the game's settings and the start's snapshot, game_settings_at_start, from that file: the shared stand-in, after
+   host/game_settings.h, whose HOS_SETTING_START the host file reads it through) */
+#include "../host/game_settings.h"
+#include "fixtures/game_options_stub.h"
 static unsigned synthetic_count = 80;
 static int reordered;
 static UINT WINAPI fake_count(void) { return synthetic_count; }

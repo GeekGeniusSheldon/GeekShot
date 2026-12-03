@@ -41,6 +41,11 @@ static int hos_sdl_desktop_size(int* w, int* h) { *w = 2560; *h = 1440; return 1
 // reject calls before successful SDL initialization, without creating a display or reading settings.
 static void hos_monitor_load() { if (inits != 1) std::abort(); }
 static void refresh_monitors() { if (inits != 1) std::abort(); }
+static int hos_monitor_main_size(int* w, int* h) {
+    if (inits != 1) std::abort();
+    *w = 2560; *h = 1440; return 1;
+}
+float hos_screen_ratio;
 static int hos_monitor_screen_size(int* w, int* h) {
     if (inits != 1) std::abort();
     *w = 2560; *h = 1440; return 1;

@@ -1,12 +1,12 @@
 #!/bin/bash
 # The build tools' archives (tools.lock's lines), each made from its pins (pins.sh) by its recipe, <system>/<name>.sh
-# beside this, and packed by `longshot-builder dev tools make` (sorted, every time and owner fixed, the pinned zstd at
+# beside this, and packed by `build-tools make` (sorted, every time and owner fixed, the pinned zstd at
 # -19 --long=27): the same pins give the same bytes. Only someone bumping a pin needs this, and the workflows that make
 # the archives run it (MagicBeanAdmin/Release's longshot-tools.yml; here, tools-check.yml); CI and developers install
 # the archives (`mise run tools`). Run on Ubuntu 22.04 (builder/tools/docker.sh): the linux-x64 tools are compiled
 # against its glibc 2.35, and the sysroot is its files.
 #
-#   builder/tools/make.sh [--out <folder>] [--check] <system>/<name> ...    e.g. linux-x64/sdl2 windows-x64/sdl
+#   builder/tools/make.sh [--out <folder>] [--check] <system>/<name> ...    e.g. linux-x64/sdl windows-x64/sdl
 #   builder/tools/make.sh [--out <folder>] [--check] all                    every tool
 #
 #   linux-x64/llvm         LLVM's release trimmed to what the compile uses (clang, lld, clang's headers, the builtins and
@@ -14,14 +14,17 @@
 #                          game with them
 #   linux-x64/sysroot      this system's C library (headers, start files, the libraries to link against) and GCC's
 #                          runtime pieces: the game is compiled and linked against it, so it runs on glibc 2.35 and newer
-#   linux-x64/ffmpeg       FFmpeg's libavcodec, libswscale, libswresample, libavutil, static and LGPL, with dav1d for OoT's
+#   linux-x64/ffmpeg       FFmpeg's libavcodec, libswscale, libswresample, libavutil, static and LGPL, with dav1d for the game's
 #                          AV1 movies (VP8 / VP9 too), linked into the game
-#   linux-x64/sdl2         libSDL2-2.0.so.0: the window, sound and controllers, placed beside the game
-#   linux-x64/cpm          Vulkan-Headers, SPIRV-Headers and VulkanMemoryAllocator, in the CPM cache layout
-#                          longshot-builder reads (their include/ folders and licenses)
+#   linux-x64/sdl          libSDL2-2.0.so.0: the window, sound and controllers, placed beside the game
+#   linux-x64/headers      Vulkan-Headers, SPIRV-Headers and VulkanMemoryAllocator: their include/ folders and licenses,
+#                          both systems' (tools.lock's two lines are the one archive)
+#   linux-x64/llvm-ar      LLVM's archiver, for a builder compiled from source
+#   linux-x64/shaderc      the mods' shader compiler (shaderc with glslang and SPIRV-Tools), one static library
 #   windows-x64/llvm-mingw llvm-mingw's Windows release (UCRT, x86-64 host), trimmed to what a build for x86-64 uses
-#   windows-x64/cpm        linux-x64's headers, dav1d (windows-x64/dav1d.sh) and FFmpeg, cross-built with llvm-mingw's
-#                          Linux build for the GNU ABI the game links with
+#   windows-x64/ffmpeg     dav1d (windows-x64/dav1d.sh) and FFmpeg, cross-built with llvm-mingw's Linux build for the GNU
+#                          ABI the game links with
+#   windows-x64/shaderc    linux-x64/shaderc, cross-built the same way
 #   windows-x64/sdl        SDL3.dll and SDL2.dll (sdl2-compat), libsdl's own win32-x64 releases
 #
 # Each archive goes to <out>/<system>/<name>.tar.zst (default build-linux/tools-made), its tools.lock version beside it in
@@ -37,7 +40,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 TOOLS=$ROOT/builder/tools
-ALL="linux-x64/llvm linux-x64/sysroot linux-x64/ffmpeg linux-x64/sdl2 linux-x64/cpm windows-x64/llvm-mingw windows-x64/cpm windows-x64/sdl"
+ALL="linux-x64/llvm linux-x64/sysroot linux-x64/ffmpeg linux-x64/sdl linux-x64/headers linux-x64/llvm-ar linux-x64/shaderc windows-x64/llvm-mingw windows-x64/ffmpeg windows-x64/sdl windows-x64/shaderc"
 usage() { echo "usage: builder/tools/make.sh [--out <folder>] [--check] <system>/<name> ... | all"; exit 2; }
 
 OUT=$ROOT/build-linux/tools-made
@@ -53,7 +56,6 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ ${#wanted[@]} -gt 0 ] || usage
-# (linux-x64's first: windows-x64/cpm takes the headers linux-x64/cpm made in the same run)
 mapfile -t wanted < <(printf '%s\n' "${wanted[@]}" | sort -u)
 
 # shellcheck source=builder/tools/pins.sh
@@ -81,7 +83,7 @@ make_one() {
             exit 1
         fi
         mkdir -p "$2/$system"
-        builder dev tools make "$PACK" --out "$2/$system/$name.tar.zst"
+        build_tools make "$PACK" --out "$2/$system/$name.tar.zst"
         echo "$VERSION" > "$2/$system/$name.version"
     )
 }

@@ -1,4 +1,4 @@
-"""Copy Ocarina of Time saves between Longshot, Hookshot and the emulators and ports that run the game: they all keep the
+"""Copy the game's saves between Longshot, Hookshot and the emulators and ports that run the game: they all keep the
 same files, so a copy is all it takes.
 
     python -I scripts/longshot_saves.py list
@@ -85,7 +85,7 @@ EMULATORS = [
     Program("eglantine", "Eglantine", EGLANTINE_FOLDERS, ["eglantine"], []),
     Program("nx2navi", "NX2navi", NX2NAVI_FOLDERS, ["nx2navi", "ocarina"], []),
 ]
-LONGSHOT = Program("longshot", "Longshot", LONGSHOT_FOLDERS, ["longshot"], [])
+LONGSHOT = Program("longshot", "Longshot", LONGSHOT_FOLDERS, ["longshot", "longshot-game"], [])   # (the builder, the game it starts)
 HOOKSHOT = Program("hookshot", "Hookshot", HOOKSHOT_FOLDERS, ["hookshot"], [])
 OTHERS = [HOOKSHOT] + EMULATORS
 FOLDER = Program("folder", "the folder", {"linux": [], "windows": []}, [], [])
@@ -193,7 +193,7 @@ def locate(program, override, flag):
             raise Fail("no folder at %s" % override)
         found = find_saves(override)
         if not found:
-            raise Fail("no Ocarina of Time save under %s (a folder with account.sav and slot_*, or %s under an "
+            raise Fail("no save of the game under %s (a folder with account.sav and slot_*, or %s under an "
                        "emulator's nand\\user\\save): start the game there once and save" % (override, TITLE))
         return override, found
     tried = folders(program)
@@ -246,7 +246,7 @@ def pick(found, name, flag, wanted=None):
         raise Fail("%s has no profile %s; it has: %s" % (name, wanted, ", ".join(sorted(found))))
     if len(found) > 1:
         lines = "".join("\n  %s  %s" % (k, found[k]) for k in sorted(found))
-        raise Fail("%s has Ocarina of Time saves in %d profiles, so pick one with %s:%s" % (name, len(found), flag, lines))
+        raise Fail("%s has saves of the game in %d profiles, so pick one with %s:%s" % (name, len(found), flag, lines))
     return next(iter(found.items()))
 
 

@@ -7,7 +7,8 @@
 //!   `main.npdm`, for the boot constants;
 //! - `--entries <file>` (more entries, hex a line), `--devirt <file>` (`<blr> <target>` a line);
 //! - the guest profile: `--profile-generate`, or `--profile <file>` [`--hot-share F`] [`--hot-max N`];
-//! - the IR: `--no-polls`, `--no-mark-bitmap`, `--sync-all-at-calls`, `--mark-each`, `--no-simplify`; `--split-over
+//! - the IR: `--sync-all-at-calls`, `--mark-each`, `--no-simplify`, `--watch-stores` (the write-watch's stores, as
+//!   `LONGSHOT_WATCH_STORES=1` makes a build's: docs/dev/reference/reverse-engineering.md); `--split-over
 //!   N` (a function of more mid IR instructions is split into pieces for the compiler; 0: none) and `--split-piece N`
 //!   (about how many a piece holds); the hot units' float slow paths have their middle path by default, as a build
 //!   has them (the log counts them): `--no-fp-nan-mid` lifts without it, as a build with `LONGSHOT_FP_NAN_MID=0`,
@@ -64,9 +65,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 }
             }
             "--hot-max" => max = number(value("a number")?)? as usize,
-            "--no-polls" => o.codegen.polls = false,
-            "--no-mark-bitmap" => o.codegen.mark_bitmap = false,
             "--sync-all-at-calls" => o.codegen.callee_saved = false,
+            "--watch-stores" => o.codegen.watch_stores = true,
             "--mark-each" => o.mark_each = true,
             "--no-simplify" => o.no_simplify = true,
             "--fp-nan-mid" => mid_on = true,

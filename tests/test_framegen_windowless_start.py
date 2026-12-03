@@ -29,6 +29,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between  # noqa: E402
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -36,24 +37,26 @@ ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu/vk"
 
 FIXTURE = r"""
+/* SETTINGS */
 #include <cstdio>
 #include <cstdlib>
 #include "longshot_env.h"
 #include "device_policy.h"
 using namespace mkwvk;
-struct { int framegen = 0, game_queue_priority = 0; } opts;
+struct { int framegen = 0; } opts;
+LsSettings& start_settings = mkwvk::test_settings();   /* (the start's snapshot, settings_start()'s) */
 struct { DevicePolicy policy; } dev;   /* (no switch set: RX_VK_QUEUE_PRIORITY unset) */
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     if (argc < 3) return 2;
-    opts.framegen = std::atoi(argv[1]);   /* (the menu's rows as the options file had them) */
-    opts.game_queue_priority = std::atoi(argv[2]);
+    opts.framegen = std::atoi(argv[1]);   /* (the menu's row, and the Game queue priority as the run started) */
+    start_settings.game_queue_priority = std::atoi(argv[2]);
     {
         DeviceFacts pf;
         pf.windows = true, pf.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
         START;
         ROW
-        (void)opts.game_queue_priority;
+        (void)start_settings;
         dev.policy = device_policy(pf);
         std::printf("%d %u ", pf.framegen, (unsigned)dev.policy.replay_queue_priority);
     }
@@ -98,7 +101,7 @@ def main():
     # (the row into the facts, where create_device has it: none before, where the row's Low was every run's)
     row = ("pf.game_queue_low = " + between(main_cpp, "pf.game_queue_low = ", ";\n", where="gpu/vk/vk_main.cpp") + ";"
            if "pf.game_queue_low = " in main_cpp else "")
-    source_text = FIXTURE.replace("START", start).replace("ROW", row).replace("FOLLOWS", follows)
+    source_text = FIXTURE.replace("START", start).replace("ROW", row).replace("FOLLOWS", follows).replace("/* SETTINGS */", SETTINGS_CXX)
     with tempfile.TemporaryDirectory(prefix="framegen-windowless-") as tmp:
         work = Path(tmp)
         source, exe = work / "fixture.cpp", work / "fixture.exe"

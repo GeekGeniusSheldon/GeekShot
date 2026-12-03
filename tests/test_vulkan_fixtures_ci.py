@@ -117,13 +117,13 @@ class Output(unittest.TestCase):
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["runner", "--headers", tmp, "--device", "llvmpipe"]), \
                     patch.object(runner, "run", side_effect=responses) as run, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(runner.main(), 1)
-            self.assertEqual(run.call_count, 5)
+            self.assertEqual(run.call_count, 1 + len(runner.FIXTURES))
             for call, fixture in zip(run.call_args_list[1:], runner.FIXTURES):
                 command, used_env = call.args
                 self.assertEqual(command[-len(fixture[1]) - 1:], [*fixture[1], "llvmpipe"])
                 self.assertEqual(used_env["VK_INSTANCE_LAYERS"], runner.LAYER)
                 self.assertEqual(used_env["VK_LOADER_DEBUG"], "layer")
-            self.assertIn("3 passed, 1 failed, 0 skipped", summary.read_text(encoding="utf-8"))
+            self.assertIn("%d passed, 1 failed, 0 skipped" % (len(runner.FIXTURES) - 1), summary.read_text(encoding="utf-8"))
 
 
 class Workflow(unittest.TestCase):
@@ -132,7 +132,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("\n  vulkan-fixtures:\n", workflow)
         job = workflow.split("\n  vulkan-fixtures:\n", 1)[1]
         self.assertIn("runs-on: ubuntu-24.04", job)
-        self.assertIn("timeout-minutes: 5", job)
+        self.assertIn("timeout-minutes: 10", job)
         self.assertNotIn("self-hosted", job)
         self.assertNotIn("continue-on-error", job)
         self.assertNotIn("secrets.", job)

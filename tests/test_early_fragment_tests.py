@@ -39,6 +39,8 @@ FIXTURE = r'''
 #include <string>
 #include <vector>
 namespace Shader { struct ProgramHeader { uint8_t raw[0x50]; }; }
+// (#2434: a fragment stage's words for the mods' CURVE hooks, gpu/vk/program_hooks.h: none needed here)
+namespace program_hooks { struct Words { static Words of(const uint8_t*, size_t) { return {}; } }; }
 @CODE@;
 @HEAD@
     return c;

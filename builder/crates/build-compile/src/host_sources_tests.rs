@@ -1,6 +1,6 @@
-//! The host's C files the game compiles ([`host_sources`]): the game's, game/ beside host/, among them (the frame
-//! phases, game/phases.c, which tests/test_game_phases.py builds and runs, and the menu rows, game/menu/), on both
-//! OSes; and the game's C++, game/*.cpp alone, compiled as C++ with the host's flags and [`GAME_CXX`] ([`plan_host`]).
+//! The host's C files the game compiles ([`host_sources`]): any C of the game's, game/ beside host/, among them, on both
+//! OSes, and any C++ of the game's, game/*.cpp alone, compiled as C++ with the host's flags and [`GAME_CXX`]
+//! ([`plan_host`]). The checkout's own game/ has none: the game side is Rust (game/crates, linked as liblongshot_rs.a).
 
 use super::*;
 use crate::options::Settings;
@@ -29,29 +29,30 @@ fn the_game_compiles_game_s_files_on_both_oses() {
             .map(|p| p.strip_prefix(&d).unwrap().to_string_lossy().replace('\\', "/"))
             .collect()
     };
-    assert_eq!(names(false, false), ["host/display.c", "host/hos_main.c", "game/phases.c", "game/menu/rows.c"]);
-    assert_eq!(
-        names(false, true),
-        ["host/dav1d_av1.c", "host/display.c", "host/hos_main.c", "game/phases.c", "game/menu/rows.c"]
-    );
+    assert_eq!(names(false, false), ["host/display.c", "host/hos_main.c", "game/phases.c"]);
+    assert_eq!(names(false, true), ["host/dav1d_av1.c", "host/display.c", "host/hos_main.c", "game/phases.c"]);
     assert_eq!(
         names(true, false),
         [
             "host/hos_main.c",
             "game/phases.c",
-            "game/menu/rows.c",
             "host/posix/win32_posix.c",
             "host/posix/display_sdl.c",
             "host/posix/linux_stubs.c",
             "host/posix/prof.c"
         ]
     );
-    // (the checkout's own)
+    // (the checkout's own: the host's C, none of the game's)
     let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../host");
     for linux in [false, true] {
+        let srcs = host_sources(&real, &real.join("posix"), linux, false);
         assert!(
-            host_sources(&real, &real.join("posix"), linux, false).iter().any(|p| p.ends_with("game/phases.c")),
-            "game/phases.c is not compiled (linux: {linux})"
+            srcs.iter().any(|p| p.ends_with("host/hos_main.c")),
+            "host/hos_main.c is not compiled (linux: {linux})"
+        );
+        assert!(
+            !srcs.iter().any(|p| p.parent().is_some_and(|d| d.ends_with("game"))),
+            "C of game/ is compiled, but the game side is Rust (linux: {linux})"
         );
     }
 }
@@ -93,6 +94,7 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
         ir_text: None,
         early: None,
         gate: None,
+        carried_rust: None,
     };
     let l = Layout::of(&o);
     for windows in [false, true] {
@@ -113,7 +115,7 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
         let i =
             Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off };
         let mut p = Plan::default();
-        plan_host(&i, &mut p, &host, &posix, &[], &[], &[]).unwrap();
+        plan_host(&i, &mut p, &host, &posix, &[], &[]).unwrap();
         let unit = |rel: &str| p.units.iter().find(|u| u.source == root.join(rel)).unwrap_or_else(|| panic!("{rel}"));
         let x = unit("game/x.cpp");
         assert_eq!((x.compiler.as_path(), x.object.clone()), (Path::new("cxx"), l.obj.join("game_x.o")));

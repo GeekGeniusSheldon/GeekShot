@@ -50,7 +50,8 @@ pub struct Toolchain {
     /// What makes `cxx` the C++ driver when it is clang itself (`--driver-mode=g++`: no `clang++` beside it), else
     /// nothing: every link run with `cxx` gives these first.
     pub cxx_mode: Vec<String>,
-    /// The target's flags for every compile and link (`native_target`, and the sysroot on Linux).
+    /// The target's flags for every compile and link (`native_target`, and the sysroot on Linux; on the llvm-mingw
+    /// route, `reproducible_object`'s option too, which only a compile takes: a Windows link takes `native_target`).
     pub target: Vec<String>,
     /// The bare target flags, without the sysroot (what a Windows link takes).
     pub native_target: Vec<String>,
@@ -286,6 +287,9 @@ impl Toolchain {
             vec![]
         };
         let mut target = native_target.clone();
+        if mingw.is_some() {
+            target.push(reproducible_object());
+        }
         if !s.windows
             && let Some(root) = &s.sysroot
         {
@@ -358,6 +362,13 @@ impl Toolchain {
 /// preparation, keyed by its SHA-1, ran again: minutes, with nothing changed.
 fn reproducible(mingw: bool) -> String {
     if mingw { "-Wl,-Xlink=/Brepro".into() } else { "-Wl,/Brepro".into() }
+}
+
+/// clang's option for a Windows object with no time stamp in its COFF header, the compile's [`reproducible`]: the same
+/// source compiles to the same bytes, which the object store and an unchanged relink go by (every compile's, on the
+/// llvm-mingw route: [`Toolchain::target`]).
+fn reproducible_object() -> String {
+    "-mno-incremental-linker-compatible".into()
 }
 
 /// (MSVC route) lld under the name lld-link (lld picks its COFF linker from its own file name), made on first use in
@@ -591,8 +602,20 @@ mod tests {
         };
         let d = crate::testdir("toolchain-brepro");
         std::fs::write(d.join("m.c"), "int mainCRTStartup(void) { return 0; }\n").unwrap();
+        // (lld as lld-link through -B, as the MSVC route links: llvm-mingw has no lld-link, only ld.lld)
+        let mut b = Vec::new();
+        let mut path = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(lld) = which("lld").or_else(|| which("ld.lld")) {
+            place_lld_link(&lld, &d.join("tools")).unwrap();
+            b.push(format!("-B{}", d.join("tools").display()));
+            // (llvm-mingw's lld needs the DLLs beside it, which are not beside its new name: found on the PATH)
+            let beside = lld.parent().map(Path::to_path_buf).into_iter();
+            path = std::env::join_paths(beside.chain(std::env::split_paths(&path))).unwrap();
+        }
         let link = |out: &str, extra: &[String]| {
             let status = clang(&cc)
+                .env("PATH", &path)
+                .args(&b)
                 .args(["--target=x86_64-pc-windows-msvc", "-fuse-ld=lld", "-nostdlib", "-O1", "-o"])
                 .arg(d.join(out))
                 .arg(d.join("m.c"))
@@ -610,6 +633,38 @@ mod tests {
         assert_eq!(a, b, "the same inputs, the same bytes");
         assert_ne!(plain_a, plain_b, "without it, the link's time is in the image");
         assert_eq!(reproducible(true), "-Wl,-Xlink=/Brepro", "llvm-mingw's driver: the COFF option through -Xlink");
+    }
+
+    /// A Windows object compiled twice from the same source, a second apart, with [`reproducible_object`]: the same
+    /// bytes, and no time stamp in its COFF header. With the PC's clang, as the link's check above.
+    #[test]
+    fn a_windows_object_of_the_same_source_is_the_same_bytes() {
+        let Some(cc) = which("clang") else {
+            assert_eq!(std::env::var("LONGSHOT_NO_CLANG").as_deref(), Ok("1"), "no clang to compile with");
+            return;
+        };
+        let d = crate::testdir("toolchain-object-time");
+        std::fs::write(d.join("m.c"), "int f(int x) { return x * 3; }\n").unwrap();
+        let compile = |out: &str, extra: &[String]| {
+            let status = clang(&cc)
+                .args(["--target=x86_64-w64-mingw32", "-c", "-O1", "-o"])
+                .arg(d.join(out))
+                .arg(d.join("m.c"))
+                .args(extra)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{out}");
+            std::fs::read(d.join(out)).unwrap()
+        };
+        let flag = [reproducible_object()];
+        let a = compile("a.o", &flag);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let b = compile("b.o", &flag);
+        assert_eq!(a, b, "the same source, the same bytes");
+        // (the COFF header's TimeDateStamp, bytes 4 to 8: none. Without the option llvm-mingw's clang writes the
+        // compile's time there; whether another clang does by default is its own, so only the option's answer is asked)
+        assert_eq!(a.get(4..8), Some(&[0u8; 4][..]), "no time stamp in the object's header");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -632,8 +687,10 @@ mod tests {
         let d = crate::testdir("toolchain-llvm");
         let bin = d.join("llvm/bin");
         std::fs::create_dir_all(&bin).unwrap();
+        // (Windows' programs are named with .exe, as find looks for them)
+        let exe = std::env::consts::EXE_SUFFIX;
         for f in ["clang", "ld.lld"] {
-            std::fs::write(bin.join(f), "").unwrap();
+            std::fs::write(bin.join(format!("{f}{exe}")), "").unwrap();
         }
         let llvm = d.join("llvm").display().to_string();
         let s = Settings::from_lookup(|n| match n {
@@ -641,7 +698,7 @@ mod tests {
             "EMSDK" => Some("/nowhere".into()),
             _ => None,
         });
-        assert_eq!(find("clang", &s), bin.join("clang"));
-        assert_eq!(find("lld", &s), bin.join("ld.lld"));
+        assert_eq!(find("clang", &s), bin.join(format!("clang{exe}")));
+        assert_eq!(find("lld", &s), bin.join(format!("ld.lld{exe}")));
     }
 }

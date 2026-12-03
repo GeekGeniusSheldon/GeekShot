@@ -4,9 +4,12 @@
    renderer's functions, gpu/render, which is built no more), and nothing is drawn (logged). */
 #include "hos.h"
 #include "romfs.h"
+#include "start_timeline.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
+#include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
@@ -54,7 +57,6 @@ uint64_t nvn_gpu_guest(uint64_t gpu);
 int nvn_gpu_read(uint64_t gpu, void *dst, uint64_t n);
 int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n);
 uint32_t *rx_collect_written(int64_t *count);   /* gpu/render/rx_core.cpp: the soft write watch's pages */
-void nvn_tex_layout(const nvn_texdesc *d, nvn_texlayout *o);
 uint64_t nvn_tex_level_offset(const nvn_texdesc *d, unsigned level);
 int nvn_fmt_bpb(int format, int *bw, int *bh);
 int nvn_depth_minus_w(void);
@@ -74,13 +76,14 @@ int hos_nfc_count(void);            /* nn_nfp.c: the player's NFC tags, for the 
 const char *hos_nfc_name(int index);
 int hos_nfc_tap(int index);
 int hos_nfc_state(void);
-const char *hos_nfc_dir(void);
+int game_builder_perf_send(const char *path);   /* (game/game.h: the builder's ops, over the game's channel) */
+int game_builder_save_download(const char *name, const void *data, size_t size, int show, char *dir, size_t cap, int *where);
+int game_builder_open(const char *what);
+int game_builder_bug_report(const char *version, const char *gpu, const char *options, const void *picture, size_t size,
+                            char *dir, size_t cap);
 int hos_nfc_scan(int start);
 const char *hos_nfc_scan_name(void);
 void hos_bind(int set, int button, int slot, int code);
-int hos_reset_binding(int button);
-int hos_binding_is_default(int button);
-int hos_rebind_control(int set, int button, int slot, int code, uint64_t approved, uint64_t *conflicts);
 int hos_prompts_face(void);         /* prompts.c */
 int hos_prompts_live_parts(void);   /* prompts.c */
 #if defined(A64_WRITE_TRACK) && !defined(__EMSCRIPTEN__)
@@ -209,9 +212,9 @@ _Static_assert(A64_DIRTY_PAGES >= 64, "the vector walk reads 64 marks inside the
    end at p1, or that begin at page 0, are read and those outside [p, p1) dropped: all inside the array, as
    p1 <= A64_DIRTY_PAGES) */
 static inline uint64_t marks_from(uint64_t p, uint64_t p1) {
-    if (p + 64 <= p1) return marks_set64(&a64_dirty[p]);
+    if (p + 64 <= p1) return marks_set64(&A64_DIRTY[p]);
     const uint64_t w = p1 >= 64 ? p1 - 64 : 0;
-    return (marks_set64(&a64_dirty[w]) >> (p - w)) & ((1ull << (p1 - p)) - 1);
+    return (marks_set64(&A64_DIRTY[w]) >> (p - w)) & ((1ull << (p1 - p)) - 1);
 }
 #endif
 static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **pages) {
@@ -249,7 +252,7 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
 #if HOS_MARKS_VECTOR
             if (vector) {   /* (256, else 64 marks a test, from any page; then each mark read set, in order) */
                 if (!set) {
-                    if (p + 256 <= p1 && __builtin_expect(marks_vclear_256(&a64_dirty[p]), 1)) {   /* (256 clear marks) */
+                    if (p + 256 <= p1 && __builtin_expect(marks_vclear_256(&A64_DIRTY[p]), 1)) {   /* (256 clear marks) */
                         p += 256;
                         continue;
                     }
@@ -265,13 +268,13 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
             } else
 #endif
             {
-                if (wide && !(p & 255) && p + 256 <= p1 && marks_clear_256(&a64_dirty[p])) {   /* (256 pages at a time while none is marked) */
+                if (wide && !(p & 255) && p + 256 <= p1 && marks_clear_256(&A64_DIRTY[p])) {   /* (256 pages at a time while none is marked) */
                     p += 256;
                     continue;
                 }
                 if (!(p & 31) && p + 32 <= p1) {   /* (32 pages at a time while none is marked) */
                     uint64_t w[4];
-                    memcpy(w, &a64_dirty[p], 32);
+                    memcpy(w, &A64_DIRTY[p], 32);
                     if (!(w[0] | w[1] | w[2] | w[3])) {
                         p += 32;
                         continue;
@@ -279,14 +282,14 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
                 }
                 if (!(p & 7) && p + 8 <= p1) {   /* (eight pages a load while none is marked) */
                     uint64_t w;
-                    memcpy(&w, &a64_dirty[p], 8);
+                    memcpy(&w, &A64_DIRTY[p], 8);
                     if (!w) {
                         p += 8;
                         continue;
                     }
                 }
             }
-            if (__atomic_load_n(&a64_dirty[p], __ATOMIC_RELAXED) && __atomic_exchange_n(&a64_dirty[p], 0, __ATOMIC_ACQUIRE)) {
+            if (__atomic_load_n(&A64_DIRTY[p], __ATOMIC_RELAXED) && __atomic_exchange_n(&A64_DIRTY[p], 0, __ATOMIC_ACQUIRE)) {
                 if (n == cap) out = realloc(out, (cap *= 2) * sizeof *out);
                 out[n++] = (uint32_t)p;
             }
@@ -327,16 +330,6 @@ static void host_mark_written(const void *p, uint64_t n) {
 #endif
 }
 
-/* (the renderer's own guest memory: the address space above the heap, as the game's own regions, committed and
-   zeroed; the region allocator never hands it to the game) */
-static uint64_t host_guest_alloc(uint64_t size) {
-    const uint64_t a = hos_region_alloc(size, 0x10000);
-    /* (marked written after the zeros: the region may lie where a freed one did, under an import the renderer still
-       holds with its copies of the old bytes) */
-    if (a) memset(hos_guest_base() + a, 0, size), host_mark_written(hos_guest_base() + a, size);
-    return a;
-}
-
 void hos_watch_guest_writes(const uint8_t *data, uint64_t size);   /* nvn_native.c */
 static void host_watch_guest_writes(uint64_t guest, uint64_t size) { hos_watch_guest_writes(hos_guest_base() + guest, size); }
 static float host_aspect_ratio(void) { return hos_aspect_ratio; }
@@ -356,39 +349,42 @@ static int host_screen_size(int *width, int *height) {
     return hos_sdl_desktop_size(width, height);
 #endif
 }
-static float host_wide_menus(uint32_t keep_mask) {   /* (MkwVkHost.wide_menus) */
-    extern volatile uint32_t hos_wide_keep_mask;
-    extern volatile float hos_wide_margin;
-    static const char *forced;
-    static int looked;
-    if (!looked) looked = 1, forced = getenv("HOS_WIDE_KEEP");
-    hos_wide_keep_mask = forced ? (uint32_t)strtoul(forced, NULL, 16) : keep_mask;
-    extern volatile float hos_wide_ratio;   /* (narrower than 16:9: the menus fit its width whatever the Ultrawide menus row says,
-                                               never stretched up and down; the row is about wider screens) */
-    if (!forced && hos_wide_ratio > 0.0f && hos_wide_ratio < 16.0f / 9.0f * 0.999f) hos_wide_keep_mask &= ~2u;
-    hos_wide_ui_tick();
-    return hos_wide_margin;
+static void host_wide_sides(MkwVkWideSides *out) {   /* (MkwVkHost.wide_sides: the widescreen system mod's) */
+    GameWideSides g = {0.0f, 0, 0, 1};
+    hos_wide_ui_tick(&g);
+    out->x0 = g.x0, out->side = g.side, out->possible = g.possible, out->world = g.world;
 }
 int hos_mouse_pointer(MkwVkPointer *out);   /* display.c, posix/display_sdl.c */
-int hos_sdl_gyro_status(void);   /* pad_sdl.c */
 int hos_keyboard_counts(int key);   /* nn_hid.c: shared menu/gameplay keyboard policy */
 static uint8_t *host_romfs_read(const char *rel, size_t *n, size_t limit) { return hos_romfs_read(rel, n, limit); }
 static void host_romfs_free(void *p) { free(p); }
 const char *hos_options_file(void);   /* options_path.c */
 
-#ifdef _WIN32
+/* (longshot) single key presses, by Windows' virtual key, for the renderer (MkwVkHost.take_key_press: the Insert menu's
+   keys): the window notes each press, not a held key's repeats (host/display.c WM_KEYDOWN,
+   host/posix/display_sdl.c's key-down events). A press the control bridge sent is kept as such
+   (MKW_VK_KEY_PRESS_BRIDGE): the menu takes it whatever has the desktop's focus; the window's own need the focus. */
 static unsigned char menu_key_press[256];
+static unsigned char game_key_press[256];   /* (the game's own latch, the mods' actions': hos_key_take_presses) */
 void hos_vk_note_key_press(unsigned key) {
-    if (key < sizeof menu_key_press) __atomic_store_n(&menu_key_press[key], 1, __ATOMIC_RELAXED);
+    if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], MKW_VK_KEY_PRESS_OWN, __ATOMIC_RELAXED);
+    if (key < sizeof game_key_press) __atomic_store_n(&game_key_press[key], 1, __ATOMIC_RELAXED);
+}
+void hos_vk_note_bridge_key_press(unsigned key) {
+    if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], MKW_VK_KEY_PRESS_BRIDGE, __ATOMIC_RELAXED);
+    if (key < sizeof game_key_press) __atomic_store_n(&game_key_press[key], 1, __ATOMIC_RELAXED);
+}
+void hos_key_take_presses(uint8_t out[32]) {
+    memset(out, 0, 32);
+    for (unsigned vk = 1; vk < sizeof game_key_press; vk++)
+        if (__atomic_exchange_n(&game_key_press[vk], 0, __ATOMIC_RELAXED)) out[vk >> 3] |= (uint8_t)(1u << (vk & 7));
 }
 int hos_vk_take_key_press(int key) {
-    return (unsigned)key < sizeof menu_key_press &&
-           __atomic_exchange_n(&menu_key_press[key], 0, __ATOMIC_RELAXED);
+    if ((unsigned)key >= sizeof menu_key_press) return 0;
+    const int got = __atomic_exchange_n(&menu_key_press[key], 0, __ATOMIC_RELAXED);
+    return got & MKW_VK_KEY_PRESS_BRIDGE ? MKW_VK_KEY_PRESS_BRIDGE : got;   /* (both: the bridge's, so it counts) */
 }
 #define host_take_key_press hos_vk_take_key_press
-#else
-#define host_take_key_press NULL
-#endif
 
 /* (longshot) the FPS counter's Breakdown: this thread's sleeps so far (host/hos_thread.c) */
 extern _Thread_local int64_t hos_slept_ns[2];
@@ -396,7 +392,11 @@ extern volatile int64_t hos_poll_slept_ns, hos_acquire_slept_ns;
 extern volatile int hos_fps_timing;
 static void host_fps_timing(int on) { __atomic_store_n(&hos_fps_timing, on != 0, __ATOMIC_RELAXED); }
 int hos_thread_times_of(const char *name, int64_t out[3]);   /* (hos_thread.c) */
-static int host_main_thread_times(int64_t out[3]) { return hos_thread_times_of("sead::MainThread", out); }
+extern volatile int64_t hos_acquire_cpu_ns;   /* (nn_vi.c: the acquire phase's CPU time) */
+static int host_main_thread_times(int64_t out[4]) {
+    out[3] = __atomic_load_n(&hos_acquire_cpu_ns, __ATOMIC_RELAXED);
+    return hos_thread_times_of("sead::MainThread", out);
+}
 /* (version 28) the renderer's C++ allocations that its new_handler gave up on: the size is not known there */
 static void host_out_of_memory(const char *what) { hos_alloc_gave_up(0, what); }
 static void host_slept_ns(int64_t out[2]) {
@@ -413,6 +413,9 @@ static int host_ab_value(const char *name, int normal) { return hos_ab_value(nam
    takes them out at its frames, in order. Nothing is kept while no field has the keyboard, and the window then takes no text
    (SDL's text input stopped: no input method's window over the game) */
 void hos_display_paste(void);   /* display.c, posix/display_sdl.c: the clipboard's first line put in, on the window's thread */
+void hos_display_text_area(void);   /* (version 66, the same files: the input method's windows placed again, hos_text_area) */
+void hos_display_clipboard(void);   /* (version 66: the clipboard written, hos_clipboard_take) */
+void hos_display_cursor(uint32_t shape);   /* (version 88, the same files: the cursor's shape, MKW_UI_CURSOR_*) */
 enum { TEXT_QUEUE = 256 };
 /* Private queue tag, stripped before take_text returns. Clipboard delivery is
    asynchronous: a controller's explicit paste must survive Keyboard Auto/Off. */
@@ -453,12 +456,15 @@ void hos_text_put_utf8(const char *s, int first_line) {
         if (first_line) hos_text_paste(c); else hos_text_put(c);
     }
 }
+/* (version 66) the input method's composition, as the window's thread last had it (UTF-8; its caret in bytes, -1 its end) */
+static char text_compose[256];
+static int text_compose_n, text_compose_caret = -1;
 static int host_take_text(int focus, uint32_t *out, int max) {
     InterlockedExchange(&text_focus, focus != HOS_TEXT_OFF);
     if (focus == HOS_TEXT_PASTE) hos_display_paste();
     int n = 0;
     AcquireSRWLockExclusive(&text_lock);
-    if (focus == HOS_TEXT_OFF) text_n = 0;
+    if (focus == HOS_TEXT_OFF) text_n = 0, text_compose_n = 0, text_compose_caret = -1;
     /* (no policy filter here: what reached the queue was allowed at its own event, and a later flip of the row or a
        controller hot-plug must neither lose it nor replay one that was refused at its event. Pasted characters carry
        TEXT_PASTED through to the menu, which tells keyboard typing from the controller's Paste) */
@@ -467,8 +473,82 @@ static int host_take_text(int focus, uint32_t *out, int max) {
     ReleaseSRWLockExclusive(&text_lock);
     return n;
 }
-
-/* (hookshot) the Mods tab: game/mods.c, game/cheats.c */
+/* the window's thread: the input method's composition now (UTF-8, "" or NULL none), its caret caret_chars characters in (-1
+   its end); cut at a character to fit */
+void hos_text_compose(const char *utf8, int caret_chars) {
+    size_t n = utf8 ? strlen(utf8) : 0;
+    if (n >= sizeof text_compose) {
+        n = sizeof text_compose - 1;
+        while (n && ((unsigned char)utf8[n] & 0xc0) == 0x80) n--;
+    }
+    int caret = -1;
+    if (caret_chars >= 0) {   /* (characters to bytes) */
+        size_t at = 0;
+        for (int k = 0; k < caret_chars && at < n; k++)
+            do at++; while (at < n && ((unsigned char)utf8[at] & 0xc0) == 0x80);
+        caret = (int)at;
+    }
+    AcquireSRWLockExclusive(&text_lock);
+    if (hos_text_focus()) {
+        if (n) memcpy(text_compose, utf8, n);
+        text_compose_n = (int)n, text_compose_caret = caret;
+    }
+    ReleaseSRWLockExclusive(&text_lock);
+}
+static int host_text_compose(char *out, int max, int *caret) {
+    AcquireSRWLockExclusive(&text_lock);
+    int n = text_compose_n < max ? text_compose_n : 0;   /* (out of room: none, rather than a piece) */
+    if (n && out) memcpy(out, text_compose, (size_t)n);
+    if (caret) *caret = n ? text_compose_caret : -1;
+    ReleaseSRWLockExclusive(&text_lock);
+    return n;
+}
+/* (version 66) where a field's caret is, as fractions of the window's picture: the window's thread places the input method's
+   windows there (hos_text_area) */
+static float text_area_at[4];
+static LONG text_area_serial, text_area_read;
+static void host_text_area(const float r[4], uint32_t width, uint32_t height) {
+    if (!r || !width || !height) return;
+    const float f[4] = {r[0] / (float)width, r[1] / (float)height, r[2] / (float)width, r[3] / (float)height};
+    AcquireSRWLockExclusive(&text_lock);
+    const int same = !memcmp(f, text_area_at, sizeof f);
+    if (!same) memcpy(text_area_at, f, sizeof f), text_area_serial++;
+    ReleaseSRWLockExclusive(&text_lock);
+    if (!same) hos_display_text_area();
+}
+/* the window's thread: 1 and the caret's place (fractions of the client area) when it moved since the last call */
+int hos_text_area(float out[4]) {
+    AcquireSRWLockExclusive(&text_lock);
+    const int moved = text_area_read != text_area_serial;
+    if (moved) memcpy(out, text_area_at, sizeof text_area_at), text_area_read = text_area_serial;
+    ReleaseSRWLockExclusive(&text_lock);
+    return moved;
+}
+/* (version 66) text for the system's clipboard, copied: the window's thread writes it (hos_clipboard_take) */
+static char *clipboard_next;
+/* (version 73) the scene buffer as the host picks it (host/nn_vi.c realtime_step) */
+extern volatile int hos_scene_rgba16f;   /* (host/nn_vi.c) */
+static int host_scene_rgba16f(void) { return hos_scene_rgba16f; }
+static void host_clipboard_put(const char *utf8, size_t len) {
+    if (!utf8 || !len || len > (1u << 20)) return;
+    char *c = (char *)malloc(len + 1);
+    if (!c) return;
+    memcpy(c, utf8, len), c[len] = 0;
+    AcquireSRWLockExclusive(&text_lock);
+    char *old = clipboard_next;
+    clipboard_next = c;
+    ReleaseSRWLockExclusive(&text_lock);
+    free(old);
+    hos_display_clipboard();
+}
+/* the window's thread: the text to put on the clipboard (NUL-terminated UTF-8, the caller's to free), NULL none */
+char *hos_clipboard_take(void) {
+    AcquireSRWLockExclusive(&text_lock);
+    char *c = clipboard_next;
+    clipboard_next = NULL;
+    ReleaseSRWLockExclusive(&text_lock);
+    return c;
+}
 
 int nvn_output_preview_request(uint32_t width, uint32_t height);
 /* (longshot, issue 1113) MkwVkHost's input recordings (version 42): host/input_movie.c's start, stop and status, for the
@@ -509,48 +589,133 @@ static uintptr_t host_vulkan_loader_proc(void) {
 }
 #endif
 
+const char *hos_game_language_chosen(void);   /* (host/nn_applet.c, host/game_host.h) */
 static const MkwVkHost vk_host = {
-    MKWVK_API_VERSION, host_log, hos_guest_base, hos_guest_size, hos_gpu_ptr, nvn_gpu_guest, nvn_gpu_read,
-    nvn_gpu_write, host_collect, host_free_pages, host_mark_written, hos_ticks, hos_now_ns, nvn_tex_layout,
-    nvn_tex_level_offset, nvn_fmt_bpb, nvn_tex_level_tiles, nvn_tex_linear_stride, nvn_depth_minus_w, hos_gpu_pools,
-    hos_gpu_maps_generation, nvn_vmap_generation, hos_reserved_cpus, host_collect_in, host_guest_alloc,
-    host_watch_guest_writes, hos_pad_raw, hos_binding, hos_bind, host_aspect_ratio, host_take_key_press,
-    hos_mouse_pointer, hos_mic_count, hos_mic_name, hos_mic_select, hos_sdl_gyro_status, hos_log_flush, hos_prompts_face,
-    host_wide_menus, host_slept_ns, host_fps_timing, hos_prompts_live_parts, host_screen_size,
-    host_take_text, hos_options_file,
-    hos_audio_output_count, hos_audio_output_info, hos_audio_output_select, hos_audio_output_state,
-    hos_mic_test, hos_perf_info, host_main_thread_times, host_out_of_memory,
-    hos_monitor_count, hos_monitor_info, hos_monitor_select, hos_perf_tracking,
-    hos_sdl_rumble_test,
-    hos_nfc_count, hos_nfc_name, hos_nfc_tap, hos_nfc_state, hos_nfc_dir, hos_nfc_scan, hos_nfc_scan_name,
-    hos_ab_frame,   /* (version 34, longshot: the frame trace's ab_side, host/hos_ab.c) */
-    hos_mod_info, hos_mod_edit, hos_mods_changed, hos_cheat_info, hos_cheat_set,
-    host_ab_value,  /* (version 36, longshot: a renderer switch's A/B value, host/hos_ab.c) */
-    nvn_output_preview_request,
-    host_input_record, host_input_play, host_input_status,   /* (version 42, longshot: input recordings, host/input_movie.c) */
-    hos_input_recording_at,
-    hos_reset_binding,
-    hos_rebind_control,
-    hos_binding_is_default,
+    .version = MKWVK_API_VERSION,
+    .log = host_log,
+    .guest_base = hos_guest_base,
+    .guest_size = hos_guest_size,
+    .gpu_ptr = hos_gpu_ptr,
+    .gpu_guest = nvn_gpu_guest,
+    .gpu_read = nvn_gpu_read,
+    .gpu_write = nvn_gpu_write,
+    .collect_written = host_collect,
+    .free_pages = host_free_pages,
+    .mark_written = host_mark_written,
+    .ticks = hos_ticks,
+    .now_ns = hos_now_ns,
+    .tex_level_offset = nvn_tex_level_offset,
+    .fmt_bpb = nvn_fmt_bpb,
+    .tex_level_tiles = nvn_tex_level_tiles,
+    .tex_linear_stride = nvn_tex_linear_stride,
+    .depth_minus_w = nvn_depth_minus_w,
+    .gpu_pools = hos_gpu_pools,
+    .maps_generation = hos_gpu_maps_generation,
+    .vmap_generation = nvn_vmap_generation,
+    .reserved_cpus = hos_reserved_cpus,
+    .collect_written_in = host_collect_in,
+    .watch_guest_writes = host_watch_guest_writes,
+    .pad_raw = hos_pad_raw,
+    .binding = hos_binding,
+    .bind = hos_bind,
+    .aspect_ratio = host_aspect_ratio,
+    .take_key_press = host_take_key_press,
+    .pointer = hos_mouse_pointer,
+    .mic_count = hos_mic_count,
+    .mic_name = hos_mic_name,
+    .mic_select = hos_mic_select,
+    .log_flush = hos_log_flush,
+    .prompt_face = hos_prompts_face,
+    .wide_sides = host_wide_sides,
+    .slept_ns = host_slept_ns,
+    .fps_timing = host_fps_timing,
+    .prompts_live = hos_prompts_live_parts,
+    .screen_size = host_screen_size,
+    .take_text = host_take_text,
+    .options_path = hos_options_file,
+    .audio_output_count = hos_audio_output_count,
+    .audio_output_info = hos_audio_output_info,
+    .audio_output_select = hos_audio_output_select,
+    .audio_output_state = hos_audio_output_state,
+    .mic_test = hos_mic_test,
+    .perf_info = hos_perf_info,
+    .main_thread_times = host_main_thread_times,
+    .out_of_memory = host_out_of_memory,
+    .monitor_count = hos_monitor_count,
+    .monitor_info = hos_monitor_info,
+    .monitor_select = hos_monitor_select,
+    .perf_tracking = hos_perf_tracking,
+    .rumble_test = hos_sdl_rumble_test,
+    .nfc_count = hos_nfc_count,
+    .nfc_name = hos_nfc_name,
+    .nfc_tap = hos_nfc_tap,
+    .nfc_state = hos_nfc_state,
+    .nfc_scan = hos_nfc_scan,
+    .nfc_scan_name = hos_nfc_scan_name,
+    .ab_frame = hos_ab_frame,   /* (version 34, longshot: the frame trace's ab_side, host/hos_ab.c) */
+    .mod_keys = game_mod_keys,
+    .mods_state = game_mods_state,   /* (version 63: the mods' keys and the permission prompt, game/game.h) */
+    .ab_value = host_ab_value,   /* (version 36, longshot: a renderer switch's A/B value, host/hos_ab.c) */
+    .output_preview_request = nvn_output_preview_request,
+    .input_record = host_input_record,
+    .input_play = host_input_play,
+    .input_status = host_input_status,   /* (version 42, longshot: input recordings, host/input_movie.c) */
+    .input_recording = hos_input_recording_at,
 #ifdef _WIN32
-    host_vulkan_loader_proc,
+    .vulkan_loader_proc = host_vulkan_loader_proc,
 #else
-    NULL,
+    .vulkan_loader_proc = NULL,
 #endif
-    host_romfs_read, host_romfs_free,   /* (version 46, longshot: the RomFS through host/romfs.h; 47: its only way) */
-    game_menu_rows,   /* (version 48, longshot: the game's Insert menu rows, game/menu/) */
-    hos_keyboard_counts,   /* (version 49, longshot: the Keyboard Auto/On/Off policy, host/nn_hid.c, issue #1563) */
-    game_turf_actor_position,
+    .romfs_read = host_romfs_read,
+    .romfs_free = host_romfs_free,   /* (version 46, longshot: the RomFS through host/romfs.h; 47: its only way) */
+    /* (version 49, longshot: the game side, game/game.h: its settings and the post-process passes (83: no options-file lines);
+       version 48's game_menu_rows is gone with game/menu/rows.c) */
+    .game_setting_count = game_setting_count,
+    .game_setting_row = game_setting_row,
+    .game_setting_get = game_setting_get,
+    .game_setting_set = game_setting_set,
+    .game_post_passes = game_post_passes,
+    .builder_perf_send = game_builder_perf_send,
+    .builder_save_download = game_builder_save_download,
+    .builder_open = game_builder_open,   /* (version 51, longshot: the builder's ops, game/game.h) */
+    .game_texture_replacement = game_texture_replacement,
+    .game_texture_replacement_image = game_texture_replacement_image,
+    .game_texture_replacement_free = game_texture_replacement_free,   /* (version 54, longshot: texture packs, game/game.h) */
+    .game_post_report = game_post_report,
+    .game_world_draws = game_world_draws,   /* (version 55, longshot: the mods' screen effects' reports and world layer) */
+    .game_world_models = game_world_models,   /* (version 56, longshot: the world layer's models) */
+    .ui_present = game_ui_present,
+    .ui_theme = game_ui_theme,
+    .ui_font = game_ui_font,   /* (version 64, longshot: UI, game/game.h over game/crates/ui) */
+    .engine_text = game_engine_text,   /* (version 65, longshot: the engine's own texts, game/game.h) */
+    .text_compose = host_text_compose,
+    .text_area = host_text_area,
+    .clipboard_put = host_clipboard_put,   /* (version 66, longshot: UI's input method and clipboard) */
+    .game_program_hooks = game_program_hooks,
+    .game_programs_seen = game_programs_seen,   /* (version 72, longshot: the mods' program hooks, game/game.h) */
+    .scene_rgba16f = host_scene_rgba16f,   /* (version 73, longshot: the scene buffer RGBA16F, host/nn_vi.c) */
+    .game_settings_changed = game_settings_changed,   /* (version 77, #2434: the bug report's changed settings, game/game.h) */
+    .keyboard_counts = hos_keyboard_counts,   /* (version 81, longshot: the Keyboard Auto/On/Off policy, host/nn_hid.c, issue #1563) */
+    .turf_actor_position = game_turf_actor_position,   /* (version 81, longshot: Link's place for the simulated turf, game/game.h, #2772) */
+    .game_language = hos_game_language_chosen,   /* (version 83, #2434: the language the game plays in, host/nn_applet.c) */
+    .builder_bug_report = game_builder_bug_report,   /* (version 85, longshot: the Bug report, the builder's, game/game.h) */
+    .cursor = hos_display_cursor,   /* (version 88, longshot: UI's cursor shape, host/display.c, host/posix/display_sdl.c) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
 static HMODULE vk_module;   /* (the last back end loaded: rx_close_asked) */
+/* (longshot) its mkwvk_texture_decode (hos_texture_decode), set once the module is loaded: before its start, which can take
+   minutes (the shaders prepared) */
+static void *texture_decoder;
+/* (#2434) the renderer from just before its start, for rx_startup_view: the start-up screen is presented from inside the
+   start, while vk is still NULL */
+static void *startup_renderer;
 
 /* The game registers its first textures and samplers before the window's thread starts the renderer (NVN is up
    first): those calls are kept here and given to the renderer rx_start chose, in order. Without that the Vulkan back
    end never knew the first ~0x60 texture slots, and lit geometry sampled them as its black dummy.
    The texels the game writes then (WriteTexels) are kept too, with a copy of their data: without a renderer they went
-   nowhere (no WebGPU renderer to take them), and a texture filled so at boot kept zeros in its storage. OoT's
+   nowhere (no WebGPU renderer to take them), and a texture filled so at boot kept zeros in its storage. The game's
    4x4 white placeholder is one: bound in place of the ground fog's depth, it read 0 and hid the ground fog at some camera
    angles. That happened when the window's thread started the renderer after the game had begun (windowed, not headless). */
 typedef struct {
@@ -630,6 +795,8 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
         return NULL;
     }
     vk_module = m;
+    hos_start_mark("renderer");   /* (its library loaded) */
+    (void)InterlockedExchangePointer((PVOID *)&texture_decoder, (void *)GetProcAddress(m, "mkwvk_texture_decode"));   /* (longshot) */
     mkwvk_init_fn init = (mkwvk_init_fn)(void *)GetProcAddress(m, "mkwvk_init");
     if (!init) {
         hos_log("rx: %s has no mkwvk_init: nothing is drawn", path);
@@ -644,6 +811,10 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
         hos_log("rx: mkwvk_init version mismatch (%u vs %u): nothing is drawn", r->version, MKWVK_API_VERSION);
         return NULL;
     }
+    /* (#2434: the game owns the options file, read at game_init: the renderer is handed its settings before its start,
+       which reads its rows' lines from the game's and their values from this) */
+    if (r->settings_apply && game_settings() && game_settings_at_start())
+        (void)r->settings_apply(game_settings(), game_settings_at_start());
     return r;
 }
 
@@ -654,6 +825,7 @@ int rx_start(void *hwnd) {
     /* (the crash report's renderer: builder/crates/crash/src/facts.rs reads it. Before start(), which prepares the shaders: a crash in there
        is a crash of this renderer too) */
     if (r) hos_log("report: renderer Vulkan");
+    (void)InterlockedExchangePointer((PVOID *)&startup_renderer, (void *)r);
     if (r && r->start(hwnd)) {
         vk = r;
         hos_log("rx: renderer: Vulkan (%s)", dll);
@@ -701,6 +873,16 @@ void rx_close_asked(void) {
     void (*close_asked)(void) = (void (*)(void))(void *)GetProcAddress(vk_module, "mkwvk_close_asked");
     if (close_asked) close_asked();
 }
+/* (longshot) the back end's CPU texture decoder (gpu/vk/texture_decode.cpp mkwvk_texture_decode, looked up by name as
+   mkwvk_close_asked is), for the game side's upscale recipes (game/crates/longshot-game textures.rs), any thread: its answer
+   (1, 0, -1: vk_api.h's mkwvk_texture_decode_fn), -2 while rx_start has not loaded the back end yet (ask again later), -3
+   when there will be none (the back end did not load, or has no such export) */
+int hos_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2, const void *data,
+                       uint64_t size, uint8_t *rgba) {
+    void *const d = InterlockedCompareExchangePointer((PVOID *)&texture_decoder, NULL, NULL);
+    if (!d) return InterlockedOr(&started, 0) ? -3 : -2;
+    return ((mkwvk_texture_decode_fn)d)(format, width, height, block_height_log2, data, size, rgba);
+}
 void rx_resize(int width, int height) { vk ? vk->resize(width, height) : wgr_resize(width, height); }
 const char *rx_describe(void) { return vk ? vk->describe() : wgr_describe(); }
 void rx_stats(int64_t *draws, int64_t *skipped, int64_t *pipelines) {
@@ -735,6 +917,56 @@ static void control_picture_note(const nvn_tex *t, const int crop[4]) {
     __atomic_store_n(&control_picture, value, __ATOMIC_RELAXED);
 }
 
+/* (version 71, #2434) the game's settings as a typed snapshot; what only the renderer knows. A renderer before 71 has none
+   of the three (vk->version, and the members read as null past its table) */
+int rx_settings_apply(const LsSettings *now, const LsSettings *at_start) {
+    return vk && vk->version >= 71 && vk->settings_apply ? vk->settings_apply(now, at_start) : 0;
+}
+int rx_capabilities(LsCapabilities *out) {
+    return vk && vk->version >= 71 && vk->capabilities ? vk->capabilities(out) : 0;
+}
+int rx_renderer_status(LsRendererStatus *out) {
+    return vk && vk->version >= 71 && vk->renderer_status ? vk->renderer_status(out) : 0;
+}
+int rx_renderer_action(const LsRendererAction *action) {
+    return vk && vk->version >= 74 && vk->renderer_action ? vk->renderer_action(action) : 0;
+}
+int rx_renderer_effects(const char *mod_id, LsEffectStatus *out, int cap) {
+    return vk && vk->version >= 74 && vk->renderer_effects ? vk->renderer_effects(mod_id, out, cap) : 0;
+}
+int rx_output_preview(int op, uint32_t width, uint32_t height) {
+    return vk && vk->version >= 76 && vk->output_preview ? vk->output_preview(op, width, height) : 0;
+}
+int rx_startup_view(LsStartupView *out) {
+    const MkwVkRenderer *const r = (const MkwVkRenderer *)InterlockedCompareExchangePointer(&startup_renderer, NULL, NULL);
+    return r && r->version >= 78 && r->startup_view ? r->startup_view(out) : 0;
+}
+int rx_frame_stats(LsFrameStats *out, int detail) {
+    return vk && vk->version >= 79 && vk->frame_stats ? vk->frame_stats(out, detail) : 0;
+}
+int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns) {
+    return vk && vk->version >= 87 && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;
+}
+
+/* The renderer's status as the host's reads take it per use (the menu holding input, HDR, dynamic resolution,
+   the zstd answer, the render thread): asked at most once a millisecond on each thread, NULL with no renderer status */
+const LsRendererStatus *rx_status(void) {
+    static _Thread_local LsRendererStatus kept;
+    static _Thread_local int64_t at;
+    static _Thread_local int have;
+    const int64_t now = hos_now_ns();
+    if (at && now - at >= 0 && now - at < 1000000) return have ? &kept : NULL;
+    at = now;
+    have = rx_renderer_status(&kept) == 1 && kept.layout == LS_CAPS_LAYOUT;
+    return have ? &kept : NULL;
+}
+
+/* (version 69) what is up in the renderer, a JSON object for the control bridge's status; 0 none */
+int rx_control_state(char *out, size_t cap) {
+    if (cap) out[0] = 0;
+    return vk && vk->control_state ? vk->control_state(out, cap) : 0;
+}
+
 int rx_control_picture(HosControlPicture *out) {
     const uint64_t value = __atomic_load_n(&control_picture, __ATOMIC_RELAXED);
     if (!value) return 0;
@@ -751,6 +983,8 @@ static void nvn_present_with_generation(const nvn_tex *t, const int crop[4], uin
     if (t) {
         void hos_display_first_frame(void);
         hos_display_first_frame();
+        static int framed;   /* (the first frame the game presents: host/start_timeline.h) */
+        if (!framed) framed = 1, hos_start_mark("frame");
     }
     if (vk && generation && vk->nvn_present_trial) vk->nvn_present_trial(t, crop, generation);
     else if (vk) vk->nvn_present(t, crop);
@@ -763,8 +997,8 @@ void rx_nvn_present_trial(const nvn_tex *t, const int crop[4], uint64_t generati
 }
 /* (longshot, the hook sites jitter.view*) the temporal upscaler's camera jitter (NVIDIA DLSS, AMD FSR 4: gpu/vk/vk_temporal.cpp): this frame's sub-pixel offset of the scene's projection, in clip
    space (what P[0][2] and P[1][2] get), into out, for the projection matrix at guest address projection (row major, as the
-   game fills its views' uniform buffers from it); 0 when there is none: DLSS and FSR off (or a renderer without them: rx_option
-   HOS_OPT_DLSS_JITTER_W and _H, the scene's size in pixels, are 0), or a projection that is not one of the picture's
+   game fills its views' uniform buffers from it); 0 when there is none: DLSS and FSR off (or a renderer without them: its status's
+   jitter, the scene's size in pixels, is 0), or a projection that is not one of the picture's
    (gpu/vk/dlss_math.h dlss_jitter_clip: a shadow map's, the HUD's). The renderer reads the offset back from
    the camera's uniform buffer (gpu/vk/vk_temporal.cpp), so this only has to pick sub-pixel offsets that cover a pixel evenly:
    the Halton (2, 3) sequence, over as many frames as the upscaler's scale wants (HOS_OPT_DLSS_JITTER_PHASES: gpu/vk/dlss_math.h
@@ -867,7 +1101,7 @@ void rx_nvn_program_created(const nvn_prog *p) {
 }
 /* (longshot) A texture's texels read or written by the CPU (nvnTextureReadTexels / WriteTexels) wait in the Vulkan back end
    for the GPU to finish everything submitted before (vk_replay.cpp finish), and that work can itself wait for a signal the
-   game's main thread makes later (seen with the next frame's work held at OoT's frame limiter). The calling thread held its
+   game's main thread makes later (seen with the next frame's work held at the game's frame limiter). The calling thread held its
    virtual core through that wait, and the main thread's frame needed a worker allowed on that core only: SceneLowPriority's
    WriteTexels at an area change (and BootupBackgroundWorkThread's at the boot) held core 2 for ~1 s (until the present gave
    up waiting for the signal, RX_VK_FRAME_GATE_MS), ModuleSystemWorker2 waited for it and the game stood still for that
@@ -911,7 +1145,7 @@ void rx_nvn_write_texels(const nvn_tex *t, unsigned level, unsigned layer0, cons
 }
 void rx_nvn_invalidate(uint64_t gpu, uint64_t size) {
     /* (longshot) nothing there it can wait for (the back end's lock-free look: nothing ever written back, no texture the GPU
-       wrote): done with the core kept, as on the console, where the call is a cache operation. OoT makes it per shape per
+       wrote): done with the core kept, as on the console, where the call is a cache operation. The game makes it per shape per
        view in its model work, each a release of the core and a wait for one again */
     if (vk && vk->nvn_invalidate_quick && vk->nvn_invalidate_quick(gpu, size)) return;
     /* The callback can wait for replay or GPU write-back: let another guest thread use this core meanwhile. */
@@ -927,15 +1161,9 @@ int rx_guest_imported(uint64_t lo, uint64_t hi) {
     return r;
 }
 /* (nvn_native.c: the CPU set an event's value) in order with the submits, for the GPU's waits on it */
-/* (longshot, issue 1113) an input recording's playback answers the Debug tools rows it holds (host/input_movie.c): the
-   player's menu changes nothing in a replay, nor the replay the player's menu */
-int hos_input_movie_option(int id, int *v);
-int rx_option(int id, int otherwise) {
-    int v;
-    if (hos_input_movie_option(id, &v)) return v;
-    return vk && vk->option ? vk->option(id) : otherwise;
-}
+/* (an input recording's playback sets the game's settings it holds through the game side: host/input_movie.c) */
 void rx_option_set(int id, int value) { if (vk && vk->option_set) vk->option_set(id, value); }
+/* (version 57) the Insert menu's settings as declarations, for the menu system mod (game/mods/menu, through longshot/settings-host) */
 /* (longshot) the control bridge (host/control.c): the Vulkan back end's, none without it (0) */
 int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *height) {
     if (!vk || !vk->frame_info) return 0;
@@ -945,29 +1173,76 @@ int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *he
 int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx) {
     return vk && vk->shot ? vk->shot(path, after, done, ctx) : 0;
 }
-#define CTL_SAME(f) (sizeof ((HosControlSetting *)0)->f == sizeof ((MkwVkSetting *)0)->f)
-_Static_assert(CTL_SAME(key) && CTL_SAME(name) && CTL_SAME(text) && CTL_SAME(tab), "control.h and vk_api.h: one setting");
-static void control_setting_copy(HosControlSetting *to, const MkwVkSetting *from) {   /* (the same fields, field by field) */
-    memcpy(to->key, from->key, sizeof to->key), memcpy(to->name, from->name, sizeof to->name);
-    memcpy(to->text, from->text, sizeof to->text), memcpy(to->tab, from->tab, sizeof to->tab);
-    to->value = from->value, to->lo = from->lo, to->hi = from->hi, to->step = from->step;
-    to->restart = from->restart, to->fixed = from->fixed;
+/* The mods' screenshots (gfx.screenshot): each asked for is a ticket, its state in a ring of MOD_SHOTS words, the ticket
+   times 4 plus its state (0 waiting, 1 written, 2 not written), which the renderer's writing thread sets when it is done.
+   A ticket whose word holds another ticket is a lost one: more than MOD_SHOTS asked for since. */
+#define MOD_SHOTS 256   /* (more than every mod's waiting shots together: the renderer takes 16 at once) */
+static volatile int64_t mod_shots[MOD_SHOTS];
+static volatile int64_t mod_shot_next;
+static void mod_shot_done(void *ctx, int64_t present, int ok) {
+    (void)present;
+    const int64_t ticket = (int64_t)(intptr_t)ctx;
+    int64_t want = ticket * 4;
+    __atomic_compare_exchange_n(&mod_shots[ticket % MOD_SHOTS], &want, ticket * 4 + (ok ? 1 : 2), 0, __ATOMIC_ACQ_REL,
+                                __ATOMIC_ACQUIRE);
 }
-int rx_control_setting(int index, HosControlSetting *out) {
-    MkwVkSetting s;
-    if (!vk || !vk->setting || !vk->setting(index, &s)) return 0;
-    control_setting_copy(out, &s);
-    return 1;
+int64_t hos_mod_screenshot(const char *path) {
+    if (!path || !*path || !vk || vk->version < 86 || !vk->shot_full) return 0;
+    const int64_t ticket = __atomic_add_fetch(&mod_shot_next, 1, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&mod_shots[ticket % MOD_SHOTS], ticket * 4, __ATOMIC_RELEASE);
+    if (!vk->shot_full(path, mod_shot_done, (void *)(intptr_t)ticket)) {
+        __atomic_store_n(&mod_shots[ticket % MOD_SHOTS], ticket * 4 + 2, __ATOMIC_RELEASE);
+        return 0;
+    }
+    return ticket;
 }
-int rx_control_setting_set(const char *key, int value, HosControlSetting *out) {
-    MkwVkSetting s;
-    memset(&s, 0, sizeof s);
-    const int r = vk && vk->setting_set ? vk->setting_set(key, value, &s) : 0;
-    if (r) control_setting_copy(out, &s);
-    return r;
+int hos_mod_screenshot_state(int64_t ticket) {
+    if (ticket <= 0) return 2;
+    const int64_t w = __atomic_load_n(&mod_shots[ticket % MOD_SHOTS], __ATOMIC_ACQUIRE);
+    return w / 4 == ticket ? (int)(w % 4) : 2;
+}
+/* The game side's settings for the control bridge (control.h's game_setting): each with a value (a toggle, a slider, a
+   choice) its settings service lists, every mod's (a script mod's too, from its start on), the renderer's menu or not */
+static int control_game_value_row(const GameSettingRow *r) {
+    return r && r->key && (r->kind == GAME_SETTING_TOGGLE || r->kind == GAME_SETTING_SLIDER || r->kind == GAME_SETTING_CHOICE);
+}
+static void control_game_fill(HosControlSetting *out, const GameSettingRow *r, int value) {
+    memset(out, 0, sizeof *out);
+    snprintf(out->key, sizeof out->key, "%s", r->key);
+    snprintf(out->name, sizeof out->name, "%s", r->label ? r->label : r->key);
+    snprintf(out->tab, sizeof out->tab, "%s", r->tab ? r->tab : "");
+    out->lo = r->kind == GAME_SETTING_SLIDER ? r->lo : 0;
+    out->hi = r->kind == GAME_SETTING_TOGGLE ? 1 : r->kind == GAME_SETTING_CHOICE ? (r->nchoices > 0 ? r->nchoices - 1 : 0) : r->hi;
+    out->step = r->kind == GAME_SETTING_SLIDER && r->step > 0 ? r->step : 1;
+    out->value = value, out->restart = r->restart, out->fixed = 0;
+    game_setting_text(r->key, value, out->text, sizeof out->text);
+}
+int rx_control_game_setting(int index, HosControlSetting *out) {
+    const int n = game_control_setting_count();
+    for (int i = 0, k = 0; i < n; i++) {
+        const GameSettingRow *r = game_control_setting_row(i);
+        if (!control_game_value_row(r) || k++ != index) continue;
+        control_game_fill(out, r, game_setting_get(r->key));
+        return 1;
+    }
+    return 0;
+}
+int rx_control_game_setting_set(const char *key, int value, HosControlSetting *out) {
+    const int n = game_control_setting_count();
+    for (int i = 0; i < n && key; i++) {
+        const GameSettingRow *r = game_control_setting_row(i);
+        if (!control_game_value_row(r) || strcmp(r->key, key)) continue;
+        HosControlSetting range;
+        control_game_fill(&range, r, 0);
+        const int v = value < range.lo ? range.lo : value > range.hi ? range.hi : value;
+        game_setting_set(r->key, v);   /* (made at the game's next frame, as the menu's change) */
+        control_game_fill(out, r, v);
+        return 1;
+    }
+    return 0;
 }
 int rx_control_turf_stats(MkwVkTurfStats *out) {
-    return vk && vk->turf_stats && vk->turf_stats(out);
+    return vk && vk->version >= 81 && vk->turf_stats && vk->turf_stats(out);
 }
 void rx_nvn_event_signal(uint64_t gpu, uint32_t value) {
     if (vk && vk->nvn_event_signal) vk->nvn_event_signal(gpu, value);

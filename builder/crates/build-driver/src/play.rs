@@ -1,14 +1,15 @@
 //! Play: the version folder players start Longshot from, and a profile (docs/dev/reference/build.md, "Play").
 //!
 //! ```text
-//! <version>/Longshot.exe | Longshot.x86_64   the builder (a release's longshot-builder): the program players start
+//! <version>/Longshot.exe | Longshot   the builder (a release's longshot-builder): the program players start
 //! <version>/builds/<build>/                  a game folder it builds (its record, crate::folder::RECORD_FILE, inside):
 //!                                            `default`, or the Mod API's stamp of a profile's code mods ([`mods_stamp`])
 //! <version>/profile/                         the default profile (`--profile <dir>` names another, anywhere)
 //! <profile>/profile.json                     the profile (docs/dev/reference/profiles.md): this builder reads and
 //!                                            writes its `game` and `upscalers` alone ([`Profile`]), every other key
 //!                                            kept; the game reads its `start_slot`
-//! <profile>/settings.ini                     the game's settings ([`settings`])
+//! <profile>/settings/settings.toml           the game's settings ([`settings`]; an older settings.ini there is read
+//!                                            into it once by the game, [`settings_old`])
 //! <profile>/saves/                           the saves alone: save/, save-work/ ([`saves`])
 //! <profile>/mods/                            its mods, manifest mods alone ([`mods`])
 //! ```
@@ -32,24 +33,39 @@ use std::path::{Path, PathBuf};
 
 /// The names longshot-builder plays by with any arguments (RecompLauncher's zip, longshot-packager's `release
 /// recomplauncher`; recomplauncher.json's `start.program`), and has in a version folder.
-pub const NAMES: [&str; 2] = ["Longshot.exe", "Longshot.x86_64"];
+pub const NAMES: [&str; 2] = ["Longshot.exe", "Longshot"];
 
 /// The profile's file in a profile folder.
 pub const PROFILE_FILE: &str = launcher_profile::FILE;
-/// The folder of a version's game folders ([`game_folder`]).
-pub const BUILDS: &str = "builds";
-/// The game folder's name in [`BUILDS`] when no code mod asks for another build ([`mods_stamp`]: none).
-pub const DEFAULT_BUILD: &str = "default";
+// (the code mods' stamp and the game folder it names: game_files::code_mods, the one rule the tools take too)
+pub use game_files::code_mods::{BUILDS, DEFAULT_BUILD};
+
+/// The mod store the builder installs into and gives the game ([`MOD_STORE_VAR`]): `<cache>/mods` of the per-user
+/// cache ([`crate::layout::cache_root`]).
+#[must_use]
+pub fn mod_store() -> PathBuf {
+    crate::layout::cache_root(crate::env_os).join("mods")
+}
+
+/// The code mods' stamp of the profile at `profile` (`game_files::code_mods::mods_stamp`, its pins read from
+/// [`mod_store`]): it names the game folder.
+#[must_use]
+pub fn mods_stamp(profile: &Path) -> Option<String> {
+    game_files::code_mods::mods_stamp(profile, Some(&mod_store()))
+}
 /// The default profile's folder in a version folder.
 pub const PROFILE: &str = "profile";
 /// The profile's saves folder, save/ and save-work/ alone (host/longshot_profile.h's `longshot_profile_saves`).
 pub const SAVES: &str = launcher_profile::SAVES;
-/// The profile's settings file (host/longshot_profile.h's `longshot_profile_settings`).
+/// The profile's settings file (build_core::settings_folder's choice for a profile).
 pub const SETTINGS: &str = launcher_profile::SETTINGS;
 /// The profile's mods folder: manifest mods alone (docs/dev/reference/mods.md).
 pub const MODS: &str = launcher_profile::MODS;
 /// The variable the game is given its profile in (absolute).
 pub const PROFILE_VAR: &str = launcher_profile::SWITCH;
+/// The game's switch naming the mod store (`<cache>/mods`, docs/dev/reference/mod-store.md): the loader reads a
+/// profile's mods from sources through their records there, the sandbox reads its `blobs/` and `versions/`.
+pub const MOD_STORE_VAR: &str = code_mods::STORE_SWITCH;
 /// The variable a dev run gives the game its extra mod folders in (`longshot-builder mod run`, [`crate::modhook`]): the
 /// folders joined by the OS's path separator (`:`, `;` on Windows), each a mod's folder to link in beside the profile's
 /// mods. The Mod API's game side reads it (host/longshot_profile.h's `LONGSHOT_DEV_MODS`).
@@ -57,14 +73,14 @@ pub const DEV_MODS_VAR: &str = "LONGSHOT_DEV_MODS";
 /// The variable `play --safe-start` gives the game (`1`), for that play's starts: the Mod API's game side starts no mod
 /// then and says why (a player's way back in when a mod stops the game starting).
 pub const SAFE_START_VAR: &str = "LONGSHOT_SAFE_START";
-/// How many times in a row the game is built and started again after it asked for it over its channel
-/// (`restart_to_apply`, [`crate::channel`]) and exited normally.
+/// The variable `play --set` sets: the mods' settings for that play alone (the game's `run_set.rs`).
+pub const SET_VAR: &str = "LONGSHOT_SET";
+/// The switches of a play's first start alone ([`Host::start`]'s `again`): `--safe-start` and `--set`.
+pub const ONE_OFF_VARS: [&str; 2] = [SAFE_START_VAR, SET_VAR];
+/// How many times in a row the game is built and started again after it asked for a build over its channel
+/// (`restart` with `build`, [`crate::channel`]) and exited normally. A restart without a build is not counted, and
+/// starts the count again.
 pub const MAX_RESTARTS: u32 = 3;
-/// The status a Windows game exits with at the Insert menu's Restart now when this builder started it
-/// (host/hos_relaunch.h's `HOS_RESTART_EXIT`, the same number: tests/test_restart_by_builder.py): [`play`] starts it again,
-/// with the same arguments and no build, as often as the player asks. (A copy the game started itself would have no
-/// channel and hand over to the builder, which would stop at the profile this one holds.)
-pub const GAME_RESTART_STATUS: i32 = 75;
 
 /// profile.json, as far as this builder plays it: the copy and the upscalers. Read and written by the one reader and
 /// writer, the `launcher-profile` crate (docs/dev/reference/profiles.md): every other key (the launcher's `name`,
@@ -323,15 +339,8 @@ fn stable_path(path: &Path) -> PathBuf {
     }
 }
 
-/// The Mod API's stamp of the mods that need a build (code mods) in profile `profile` (its profile.json's mods and its
-/// trust.json's accepted code), for the version folder at `version`: it names the game folder ([`game_folder`]), and
-/// the check compares it with the one the last update recorded. The extension point of the Mod API stack (its layer
-/// over the `launcher-profile` crate computes it); none here: every profile plays `builds/default`.
-pub fn mods_stamp(_profile: &Path, _version: &Path) -> Option<String> {
-    None
-}
-
-/// The game folder of the version folder at `version` for the code mods' stamp `mods`.
+/// The game folder of the version folder at `version` for the code mods' stamp `mods` (`game_files::code_mods::mods_stamp`):
+/// `<builds>/<stamp>`, or `<builds>/default`, in this installation's [`builds_dir`].
 pub fn game_folder(version: &Path, mods: Option<&str>) -> PathBuf {
     builds_dir(version).join(mods.unwrap_or(DEFAULT_BUILD))
 }
@@ -496,9 +505,15 @@ pub fn saves(profile: &Path) -> PathBuf {
     profile.join(SAVES)
 }
 
-/// The settings file of profile `profile`: its `settings.ini`.
+/// The settings file of profile `profile`: its `settings/settings.toml`.
 pub fn settings(profile: &Path) -> PathBuf {
-    profile.join(SETTINGS)
+    profile.join(launcher_profile::SETTINGS_DIR).join(SETTINGS)
+}
+
+/// An older Longshot's settings file in profile `profile`: its `settings/settings.ini`, which the game reads once into
+/// [`settings`] when that is not there.
+pub fn settings_old(profile: &Path) -> PathBuf {
+    profile.join(launcher_profile::SETTINGS_DIR).join(launcher_profile::SETTINGS_OLD)
 }
 
 /// The mods folder of profile `profile`: its `mods/`.
@@ -510,18 +525,23 @@ pub fn mods(profile: &Path) -> PathBuf {
 fn nonempty_dir(dir: &Path) -> std::io::Result<bool> {
     match std::fs::read_dir(dir) {
         Ok(mut entries) => Ok(entries.next().transpose()?.is_some()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        // (nor a path under a file: a version folder's `Longshot` is the program on Linux now, so the old
+        // `Longshot/user` folder of [`earlier_saves`] is under it, and every play said "Could not import earlier saves")
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+            Ok(false)
+        }
         Err(error) => Err(error),
     }
 }
 
-/// A user folder's settings file ([`carry_saves`]: the profile's [`settings`] when it has none).
+/// A user folder's settings file ([`carry_saves`]: the profile's [`settings_old`], which the game reads, when it has
+/// none).
 const OPTIONS_FILE: &str = "longshot_options.ini";
 
 /// Copies a player's earlier saves into profile `profile`'s empty `saves/`, once, keeping them where they were: from
 /// the first of `from` that has a save (a game folder's `user/` an earlier play made, the per-user place a game moved
-/// them to). Its `save/` into `saves/save/`, and its settings (`longshot_options.ini`) as the profile's `settings.ini`
-/// when the profile has none; never `save-work/` (a write cut halfway, which the game in the old place finishes), nor
+/// them to). Its `save/` into `saves/save/`, and its settings (`longshot_options.ini`) as the profile's
+/// `settings/settings.ini` when the profile has no settings (the game reads it into `settings.toml`); never `save-work/` (a write cut halfway, which the game in the old place finishes), nor
 /// anything else. Where they came from, when they did.
 pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<PathBuf>> {
     let to = saves(profile);
@@ -559,14 +579,25 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
     }
     let done = copy_tree(&old.join("save"), &part.join("save")).and_then(|_| {
         // (the settings first, whole: the saves' folder renamed in is what says the copy was done)
-        let (from, to) = (old.join(OPTIONS_FILE), settings(profile));
-        if from.is_file() && !to.exists() {
+        let (from, to) = (old.join(OPTIONS_FILE), settings_old(profile));
+        if from.is_file() && !to.exists() && !settings(profile).exists() {
             let bytes = std::fs::read(&from)?;
+            if let Some(dir) = to.parent() {
+                std::fs::create_dir_all(dir)?; // (the profile's settings/ folder)
+            }
             build_core::fsx::write_atomic(&to, &bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
         }
         Ok(())
     });
     let done = done.and_then(|_| {
+        // (what is at the saves' place and is no folder, a file or a link, stays and the import fails: Linux's rename
+        // refuses a folder over it, Windows' would replace it, and its remove_dir takes a link to a folder away)
+        if std::fs::symlink_metadata(&to).is_ok_and(|m| !m.is_dir()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotADirectory,
+                format!("{} is there and is not a folder", to.display()),
+            ));
+        }
         let _ = std::fs::remove_dir(&to);
         std::fs::rename(&part, &to)
     });
@@ -620,38 +651,15 @@ pub fn game_stamp(game: &Path) -> String {
     dump().unwrap_or_default()
 }
 
-/// The stamp a build of profile `p` (at `profile`) in the version folder at `version` by builder `builder` (its version
+/// The stamp a build of profile `p` (at `profile`) by builder `builder` (its version
 /// and source: [`check`]'s) records.
-pub fn stamp(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Stamp {
+pub fn stamp(profile: &Path, p: &Profile, builder: &str) -> Stamp {
     Stamp {
         builder: builder.to_string(),
         profile: p.key(profile),
         game: p.game_in(profile).map(|g| game_stamp(&g)).unwrap_or_default(),
-        mods: mods_stamp(profile, version),
-        patches: patches_stamp(profile),
+        mods: mods_stamp(profile),
     }
-}
-
-/// The ExeFS patches the build of profile `profile` takes (crate::read::manifest_mods, the enabled ones, in order):
-/// each mod's name and each patch file's name and SHA-256, hashed; empty for none. A patch added, changed, removed,
-/// switched off or moved in the order changes it, so the next start builds the game again ([`RebuildReason::Mods`]).
-pub fn patches_stamp(profile: &Path) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    let mut any = false;
-    for (name, dir, on) in crate::read::manifest_mods(Some(profile)) {
-        if !on {
-            continue;
-        }
-        for file in game_files::patches::patch_files(&dir) {
-            let Ok(bytes) = std::fs::read(dir.join("exefs").join(&file)) else { continue };
-            h.update(format!("{name}\t{file}\t").as_bytes());
-            h.update(Sha256::digest(&bytes));
-            h.update(b"\n");
-            any = true;
-        }
-    }
-    if any { build_core::key::to_hex(&h.finalize()) } else { String::new() }
 }
 
 /// Why a game folder needs an update before the game starts ([`check`]).
@@ -671,7 +679,7 @@ pub enum RebuildReason {
     Mods,
     /// The shaders are to be prepared again (a new driver, another GPU: crate::shaders::would_prepare).
     Shaders,
-    /// The game asked for it (`restart_to_apply` over its channel, [`crate::channel`]) and exited normally.
+    /// The game asked for it (`restart` with `build` over its channel, [`crate::channel`]) and exited normally.
     GameRequested,
     /// `verify --repair` found files the work folder has no copy of: built again to put them back.
     Repair,
@@ -698,11 +706,13 @@ impl RebuildReason {
     }
 }
 
-/// The game's program in game folder `folder`: `longshot` (`longshot.exe` on Windows), or in its `bin/`.
+/// The variable a game started with `--wait-for-debugger` is given: it waits at its first line until a debugger is
+/// attached (host/hos_main.c's `wait_for_debugger`).
+pub const WAIT_FOR_DEBUGGER_VAR: &str = "LONGSHOT_WAIT_FOR_DEBUGGER";
+
+/// The game's program in game folder `folder` (build_core::game_layout::program_name).
 pub fn game_program(folder: &Path) -> PathBuf {
-    let name = if cfg!(windows) { "longshot.exe" } else { "longshot" };
-    let (top, bin) = (folder.join(name), folder.join("bin").join(name));
-    if !top.is_file() && bin.is_file() { bin } else { top }
+    folder.join(build_core::game_layout::program_name_here())
 }
 
 /// The fast check: whether the game folder profile `p` (at `profile`) plays in the version folder at `version` is up
@@ -716,7 +726,7 @@ pub fn check(
     builder: &str,
     get: impl Fn(&str) -> Option<String>,
 ) -> Option<RebuildReason> {
-    let now = stamp(version, profile, p, builder);
+    let now = stamp(profile, p, builder);
     let folder = game_folder(version, now.mods.as_deref());
     rebuild_reason(&now, &folder, profile, p.prepare_shaders, retries_streamline(p, &get), get)
 }
@@ -756,7 +766,7 @@ fn rebuild_reason(
     if now.game.is_empty() || was.game != now.game {
         return Some(RebuildReason::Game);
     }
-    if (now.mods.is_some() && was.mods != now.mods) || was.patches != now.patches {
+    if now.mods.is_some() && was.mods != now.mods {
         return Some(RebuildReason::Mods);
     }
     let windows = program.extension().is_some_and(|e| e == "exe");
@@ -782,14 +792,14 @@ fn rebuild_reason(
 /// (BuildOptions::update: its language kept when the profile names none, an upscaler whose licence is no longer
 /// accepted left out).
 pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Result<BuildOptions> {
-    let stamp = stamp(version, profile, p, builder);
+    let stamp = stamp(profile, p, builder);
     let folder = game_folder(version, stamp.mods.as_deref());
     options_for(profile, p, stamp, folder)
 }
 
 /// [`ensure_built`]'s routine, shared by `longshot-builder build` and `play`: profile `p` (at `profile`, absolute) in
 /// the version folder at `version` for builder `builder`, checked (the fast check, `checked` told its answer and how
-/// long it took; `force`: a reason given instead of checking, the game's `restart_to_apply`), then built by `build`
+/// long it took; `force`: a reason given instead of checking, the game's `restart` with `build`), then built by `build`
 /// with the options and the reason when it is not current: a build or a rebuild, or for [`RebuildReason::Shaders`]
 /// alone the shaders' preparation (BuildOptions::shaders_only), or nothing. The reason it built for, `None` when it
 /// was current; the error's text when the build stopped.
@@ -805,7 +815,7 @@ pub fn ensure_built(
     build: &mut dyn FnMut(&BuildOptions, RebuildReason) -> std::result::Result<(), String>,
 ) -> std::result::Result<Option<RebuildReason>, String> {
     let t = std::time::Instant::now();
-    let current = stamp(version, profile, p, builder);
+    let current = stamp(profile, p, builder);
     let folder = game_folder(version, current.mods.as_deref());
     let stale = force
         .or_else(|| rebuild_reason(&current, &folder, profile, p.prepare_shaders, retries_streamline(p, &get), get));
@@ -856,18 +866,26 @@ pub trait Host {
     /// An update that stopped, the game folder's game still there: whether to start it anyway (said to the player).
     fn play_anyway(&mut self, text: &str) -> bool;
     /// The game's program started with `args`, its environment with [`PROFILE_VAR`] (`profile`, absolute) and its
-    /// channel to this builder ([`crate::channel`]), waited for: how it ended.
-    fn start(&mut self, program: &Path, args: &[String], profile: &Path) -> std::io::Result<Started>;
-    /// Said to the player: the game asked for a build [`MAX_RESTARTS`] times in a row, and is not started again.
+    /// channel to this builder ([`crate::channel`]), waited for: how it ended. `again`: a start after the game asked
+    /// for a restart, without this play's one-off switches ([`ONE_OFF_VARS`]: a Safe start's restart has the mods
+    /// again).
+    fn start(&mut self, program: &Path, args: &[String], profile: &Path, again: bool) -> std::io::Result<Started>;
+    /// Said to the player: the game asked for a build more than [`MAX_RESTARTS`] times in a row, and is not started
+    /// again.
     fn too_many_restarts(&mut self);
 }
 
 /// The profile's folders the game writes in, made when missing and tried for writing: the profile itself (its
-/// `settings.ini`), `mods/`, `saves/save` and `saves/save-work`. The sentence for the player when one can't be used
+/// `settings.toml`), `mods/`, `saves/save` and `saves/save-work`. The sentence for the player when one can't be used
 /// (`profile_unwritable`: which folder, and why).
 pub fn prepare_profile(profile: &Path) -> std::result::Result<(), String> {
-    let folders =
-        [profile.to_path_buf(), profile.join("mods"), saves(profile).join("save"), saves(profile).join("save-work")];
+    let folders = [
+        profile.to_path_buf(),
+        profile.join(launcher_profile::SETTINGS_DIR),
+        profile.join("mods"),
+        saves(profile).join("save"),
+        saves(profile).join("save-work"),
+    ];
     for d in folders {
         let tried = std::fs::create_dir_all(&d).and_then(|()| {
             let probe = d.join(".longshot-write-test");
@@ -890,8 +908,8 @@ pub fn prepare_profile(profile: &Path) -> std::result::Result<(), String> {
 pub struct Started {
     /// Its exit status.
     pub status: i32,
-    /// It asked over its channel to be built again (`restart_to_apply`).
-    pub restart: bool,
+    /// What it asked of its next start over its channel (`restart`).
+    pub restart: crate::channel::Restart,
 }
 
 /// How a [`play`] ended.
@@ -909,11 +927,11 @@ pub enum Played {
 
 /// Plays profile `p` (at `profile`) in the version folder at `version` for builder `builder` with the game's arguments
 /// `args`: the fast check, the update only when it says so, the game (given the profile in [`PROFILE_VAR`] alone: the
-/// game keeps its saves in `<profile>/saves` and its settings in `<profile>/settings.ini`; the player's earlier saves
+/// game keeps its saves in `<profile>/saves` and its settings in `<profile>/settings/settings.toml`; the player's earlier saves
 /// copied in first, [`carry_saves`]);
-/// after the game asked for a build (`restart_to_apply`) and exited normally (0), an update and the game again with the
-/// same arguments, at most [`MAX_RESTARTS`] times in a row; after the game's Restart now ([`GAME_RESTART_STATUS`]), the
-/// game again with the same arguments, built only when it had also asked for a build. `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
+/// after the game asked to be started again (`restart`) and exited normally (0), the game again with the same
+/// arguments, through the fast check as any start, and built first when it asked for a build (at most
+/// [`MAX_RESTARTS`] builds in a row). `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
 /// each fast check's answer and how long it took.
 #[allow(clippy::too_many_arguments)]
 pub fn play(
@@ -926,7 +944,7 @@ pub fn play(
     host: &mut dyn Host,
     checked: &mut dyn FnMut(Option<RebuildReason>, std::time::Duration),
 ) -> Played {
-    let (mut asked, mut restarts) = (false, 0);
+    let (mut asked, mut builds, mut restarts_asked) = (false, 0, 0u32);
     let profile = std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf());
     // (the profile's saves (host/longshot_profile.h, longshot_profile_saves): made, as the game makes only its last
     // folder; a player's earlier saves copied in, once)
@@ -950,7 +968,7 @@ pub fn play(
     let game_args = args.to_vec();
     loop {
         // (the profile's game folder, as the Mod API's stamp names it now)
-        let folder = game_folder(version, mods_stamp(&profile, version).as_deref());
+        let folder = game_folder(version, mods_stamp(&profile).as_deref());
         let force = asked.then_some(RebuildReason::GameRequested);
         let done = ensure_built(version, &profile, p, builder, force, get, checked, &mut |o, why| host.update(o, why));
         if let Err(text) = done {
@@ -962,32 +980,33 @@ pub fn play(
             }
         }
         let program = game_program(&folder);
-        let Started { status, restart } = match host.start(&program, &game_args, &profile) {
+        let again = restarts_asked > 0;
+        let Started { status, restart } = match host.start(&program, &game_args, &profile, again) {
             Ok(s) => s,
             Err(e) => return Played::StartFailed(format!("{}: {e}", program.display())),
         };
-        // (the menu's Restart now: started again, built only when it asked for that too)
-        let menu_restart = status == GAME_RESTART_STATUS;
-        if menu_restart && !restart {
-            (asked, restarts) = (false, 0);
-            continue;
-        }
         // (a game that asked and then crashed is not started again)
-        if !(restart && (status == 0 || menu_restart)) {
+        if restart == crate::channel::Restart::No || status != 0 {
             return Played::Exited(status);
         }
-        if restarts == MAX_RESTARTS {
-            host.too_many_restarts();
-            return Played::Exited(status);
+        restarts_asked += 1;
+        asked = restart == crate::channel::Restart::Build;
+        if asked {
+            if builds == MAX_RESTARTS {
+                host.too_many_restarts();
+                return Played::Exited(status);
+            }
+            builds += 1;
+        } else {
+            builds = 0;
         }
-        restarts += 1;
-        asked = true;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::channel::Restart;
     use crate::scratch;
 
     #[test]
@@ -1079,12 +1098,12 @@ mod tests {
   "name": "Ann",
   "color": "#3a7",
   "mods": [{"id": "x", "on": true}],
-  "game": "/games/Ocarina of Time.nup",
+  "game": "/games/game.nup",
   "upscalers": ["dlss", "fsr4"]
 }"##;
         std::fs::write(d.join(PROFILE_FILE), text).unwrap();
         let p = Profile::read(&d).unwrap().unwrap();
-        assert_eq!(p.game.as_deref(), Some(Path::new("/games/Ocarina of Time.nup")));
+        assert_eq!(p.game.as_deref(), Some(Path::new("/games/game.nup")));
         assert_eq!(p.upscalers, [Upscaler::Dlss, Upscaler::Fsr4]);
         assert_eq!(p.file.keys().collect::<Vec<_>>(), ["v", "name", "color", "mods", "game", "upscalers"]);
         // (written again: what it knows and what it does not, the same, in its place and as it was written)
@@ -1152,12 +1171,31 @@ mod tests {
         assert_eq!(game_folder(v, Some("ab12")), Path::new("/v/builds/ab12"));
         assert_eq!(default_profile_with(v, |_| None), Path::new("/v/profile"));
         assert_eq!(saves(&default_profile_with(v, |_| None)), Path::new("/v/profile/saves"));
-        assert_eq!(settings(&default_profile_with(v, |_| None)), Path::new("/v/profile/settings.ini"));
-        assert_eq!(
-            mods_stamp(&default_profile_with(v, |_| None), v),
-            None,
-            "none in this builder: the Mod API's to make"
-        );
+        assert_eq!(settings(&default_profile_with(v, |_| None)), Path::new("/v/profile/settings/settings.toml"));
+        assert_eq!(mods_stamp(&default_profile_with(v, |_| None)), None, "no mods: the default build");
+    }
+
+    #[test]
+    fn a_profiles_code_mods_name_its_build() {
+        let d = std::env::temp_dir().join(format!("play-mods-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let prof = default_profile_with(&d, |_| None);
+        let m = prof.join("mods/code");
+        std::fs::create_dir_all(m.join("exefs")).unwrap();
+        std::fs::write(m.join("mod.toml"), b"id = \"x/code\"\npermissions = [\"exefs\"]\n").unwrap();
+        assert_eq!(mods_stamp(&prof), None, "a mods folder with no code");
+        std::fs::write(m.join("exefs/E0.ips"), b"PATCHEOF").unwrap();
+        assert_eq!(mods_stamp(&prof), None, "its code not accepted: not taken");
+        let hash = game_files::code_mods::code_hash(&[("exefs/E0.ips".to_owned(), b"PATCHEOF".to_vec())]);
+        let from = ::code_mods::from_content(&::code_mods::InTree { tree: &::code_mods::Fs, dir: &m });
+        let trust = format!(r#"{{"mods": [{{"id": "x/code", "from": "{from}", "accepted": "{hash}"}}]}}"#);
+        std::fs::write(prof.join("trust.json"), trust).unwrap();
+        let on = mods_stamp(&prof).expect("an accepted manifest mod's patch: a build of its own");
+        assert_eq!(on.len(), 16);
+        assert_eq!(mods_stamp(&prof).as_deref(), Some(on.as_str()), "the same mods: the same build");
+        std::fs::write(prof.join("profile.json"), r#"{"v": 1, "mods": [{"id": "x/code", "on": false}]}"#).unwrap();
+        assert_eq!(mods_stamp(&prof), None, "switched off in the profile: no patch taken");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A version folder at `d` with its default profile of a stand-in .nup, its default game folder made by hand as a
@@ -1172,7 +1210,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(game_program(&folder), b"game").unwrap();
         let mut rec = Record::new("v1", &GameSource::Nup(d.join("g.nup")), &[]);
-        rec.stamp = Some(stamp(d, &prof, &p, b));
+        rec.stamp = Some(stamp(&prof, &p, b));
         rec.write(&folder).unwrap();
         (prof, p)
     }
@@ -1368,7 +1406,7 @@ mod tests {
         assert_eq!(options(&d, &prof, &wanted, "b1").unwrap().streamline, cfg!(windows));
         // (left out of the last build: tried again; placed, kept or not asked: nothing to do)
         let folder = game_folder(&d, None);
-        let now = stamp(&d, &prof, &wanted, "b1");
+        let now = stamp(&prof, &wanted, "b1");
         let mut rec = Record::read(&folder).unwrap();
         rec.stamp = Some(now.clone());
         let own = |k: &str| if k == "LONGSHOT_SL_SDK" { Some("C:/sl-sdk".into()) } else { no_prepare(k) };
@@ -1429,14 +1467,20 @@ mod tests {
         let none = |_: &str| None;
         let level = crate::CompileShaders::Most;
         crate::shaders::remember(&dir, Some(&prof), windows, level, none);
-        let now = stamp(&d, &prof, &p, "b1");
+        let now = stamp(&prof, &p, "b1");
         assert_eq!(
             rebuild_reason(&now, &folder, &prof, true, false, none),
             None,
             "prepared for the profile's settings"
         );
         // (the played profile's settings now prepare the RGBX16F pipelines too: the key the profile's, not the folder's)
-        std::fs::write(settings(&prof), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        // (#2434: the settings folder's settings.toml, the hdr system mod's table)
+        std::fs::create_dir_all(prof.join(launcher_profile::SETTINGS_DIR)).unwrap();
+        std::fs::write(
+            prof.join(launcher_profile::SETTINGS_DIR).join(launcher_profile::SETTINGS),
+            "[\"system/hdr\"]\nhdr = \"native-the-game-s\"\nhdr_tone_mapper = \"psychov35\"\n",
+        )
+        .unwrap();
         assert_eq!(rebuild_reason(&now, &folder, &prof, true, false, none), Some(RebuildReason::Shaders));
         let mut rec = Record::read(&folder).unwrap();
         rec.streamline = Some(crate::runtimes::SL_SKIPPED.to_string());
@@ -1453,7 +1497,7 @@ mod tests {
             p.streamline = true;
             p.upscalers = vec![Upscaler::Dlss];
             p.file.set_license("streamline", crate::runtimes::SL_PIN);
-            rec.stamp = Some(stamp(&d, &prof, &p, "b1"));
+            rec.stamp = Some(stamp(&prof, &p, "b1"));
             rec.write(&folder).unwrap();
             let runtimes = d.join("builder-cache");
             let env = |k: &str| (k == "LONGSHOT_CACHE").then(|| runtimes.to_string_lossy().into_owned());
@@ -1487,7 +1531,7 @@ mod tests {
         assert_eq!(o.out, crate::layout::game_folder(&d.join("builds/default")));
         assert_eq!((o.upscalers.as_slice(), o.update), (&[Upscaler::Fsr4][..], false));
         assert_eq!(o.profile, Some(std::path::absolute(&prof).unwrap()), "the profile's mods");
-        assert_eq!(o.stamp, Some(stamp(&d, &prof, &p, "b1")));
+        assert_eq!(o.stamp, Some(stamp(&prof, &p, "b1")));
         // (built before: an update of it, a record's older keys (a user folder, a launcher) ignored)
         let folder = game_folder(&d, None);
         std::fs::create_dir_all(&folder).unwrap();
@@ -1575,6 +1619,16 @@ mod tests {
     }
 
     #[test]
+    fn an_earlier_place_under_a_file_has_no_saves() {
+        // (a version folder's Longshot, the program itself on Linux: its old Longshot/user is no folder)
+        let d = scratch("play-saves-file");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("Longshot"), b"the program").unwrap();
+        let profile = d.join("profile");
+        assert_eq!(carry_saves(&profile, &earlier_saves(&d, |_| None)).unwrap(), None);
+    }
+
+    #[test]
     fn earlier_saves_are_copied_into_an_empty_profile_once_and_kept() {
         let d = scratch("play-saves");
         let (old, appdata, profile) = (d.join("game/user"), d.join("appdata/Longshot"), d.join("profile"));
@@ -1591,7 +1645,8 @@ mod tests {
         assert_eq!(carry_saves(&profile, &[old.clone(), appdata.clone()]).unwrap(), Some(old.clone()));
         let to = saves(&profile);
         assert_eq!(std::fs::read(to.join("save/0000/file")).unwrap(), b"slot");
-        assert_eq!(std::fs::read(settings(&profile)).unwrap(), b"dlss=1\n", "the settings: the profile's settings.ini");
+        assert_eq!(std::fs::read(settings_old(&profile)).unwrap(), b"dlss=1\n", "the settings: for the game to read");
+        assert!(!settings(&profile).exists(), "the game writes settings.toml");
         // (the saves alone in saves/: the rest stays in the user folder the game keeps)
         let mut names: Vec<_> = std::fs::read_dir(&to).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();
@@ -1611,10 +1666,11 @@ mod tests {
         assert!(saves(&own).join("save/2222").is_dir() && own.join("save/2222").is_dir());
         // (a profile with settings of its own keeps them)
         let kept = d.join("kept");
-        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(kept.join(launcher_profile::SETTINGS_DIR)).unwrap();
         std::fs::write(settings(&kept), b"dlss=4\n").unwrap();
         assert_eq!(carry_saves(&kept, std::slice::from_ref(&old)).unwrap(), Some(old.clone()));
         assert_eq!(std::fs::read(settings(&kept)).unwrap(), b"dlss=4\n");
+        assert!(!settings_old(&kept).exists(), "no old file beside a profile's own settings");
         // (the places looked in)
         let env = |k: &str| match k {
             "HOME" => Some("/home/p".to_string()),
@@ -1635,9 +1691,10 @@ mod tests {
     /// A host that records what it was asked, the game's statuses given in turn.
     #[derive(Default)]
     struct Fake {
-        statuses: Vec<(i32, bool)>,
+        statuses: Vec<(i32, Restart)>,
         updates: Vec<RebuildReason>,
         starts: Vec<(Vec<String>, PathBuf)>,
+        again: Vec<bool>,
         fail_update: bool,
         too_many: bool,
     }
@@ -1659,9 +1716,10 @@ mod tests {
         fn play_anyway(&mut self, _: &str) -> bool {
             true
         }
-        fn start(&mut self, _: &Path, args: &[String], profile: &Path) -> std::io::Result<Started> {
+        fn start(&mut self, _: &Path, args: &[String], profile: &Path, again: bool) -> std::io::Result<Started> {
             self.starts.push((args.to_vec(), profile.to_path_buf()));
-            let (status, restart) = if self.statuses.is_empty() { (0, false) } else { self.statuses.remove(0) };
+            self.again.push(again);
+            let (status, restart) = if self.statuses.is_empty() { (0, Restart::No) } else { self.statuses.remove(0) };
             Ok(Started { status, restart })
         }
         fn too_many_restarts(&mut self) {
@@ -1669,7 +1727,7 @@ mod tests {
         }
     }
 
-    fn fake(statuses: &[(i32, bool)]) -> Fake {
+    fn fake(statuses: &[(i32, Restart)]) -> Fake {
         Fake { statuses: statuses.to_vec(), ..Fake::default() }
     }
 
@@ -1692,6 +1750,36 @@ mod tests {
     }
 
     #[test]
+    fn restart_now_starts_the_game_again_without_a_build_as_often_as_asked() {
+        // (main's #2884, Windows' Restart now when the builder started the game: here the game asks over its channel on
+        // every platform, host/hos_close.c. Started again with the same arguments and the profile, never built, never
+        // counted against MAX_RESTARTS)
+        let d = scratch("play-restart-now");
+        let prof = d.join(PROFILE);
+        std::fs::create_dir_all(&prof).unwrap();
+        std::fs::write(d.join("g.nup"), b"nup").unwrap();
+        let p = Profile::new(d.join("g.nup"));
+        p.write(&prof).unwrap();
+        let args = vec!["--fullscreen".to_string()];
+        let mut h = fake(&[]);
+        play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        let mut asks = vec![(0, Restart::Start); MAX_RESTARTS as usize + 2];
+        asks.push((5, Restart::No));
+        let mut h = fake(&asks);
+        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!((r, h.starts.len(), h.updates.len()), (Played::Exited(5), MAX_RESTARTS as usize + 3, 0));
+        assert!(h.starts.iter().all(|(a, pr)| *a == args && *pr == prof) && !h.too_many);
+        // (a build asked, then Restart now: built once, as asked)
+        let mut h = fake(&[(0, Restart::Build), (0, Restart::Start), (0, Restart::No)]);
+        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!(
+            (r, h.starts.len(), h.updates.as_slice()),
+            (Played::Exited(0), 3, &[RebuildReason::GameRequested][..])
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn play_updates_only_when_needed_and_builds_again_when_the_game_asks() {
         let d = scratch("play-loop");
         let prof = d.join(PROFILE);
@@ -1709,18 +1797,32 @@ mod tests {
         assert_eq!(h.starts[0], (game_args.clone(), prof.clone()));
         assert!(saves(&prof).is_dir());
         // (again: up to date, started at once)
-        let mut h = fake(&[(3, false)]);
+        let mut h = fake(&[(3, Restart::No)]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
         assert_eq!((r, h.updates.len()), (Played::Exited(3), 0), "its status, nothing built");
         // (the game asks for a build twice: built and started again with the same arguments each time)
-        let mut h = fake(&[(0, true), (0, true), (0, false)]);
+        let mut h = fake(&[(0, Restart::Build), (0, Restart::Build), (0, Restart::No)]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
         assert_eq!(r, Played::Exited(0));
         assert_eq!(h.updates, [RebuildReason::GameRequested, RebuildReason::GameRequested]);
         assert!(h.starts.iter().all(|(a, _)| *a == game_args) && h.starts.len() == 3);
         assert!(!h.too_many);
+        // (a restart without a build: started again, nothing built, and the builds' count starts again)
+        let mut h = fake(&[(0, Restart::Start), (0, Restart::Start), (0, Restart::No)]);
+        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
+        assert_eq!((r, h.updates.len(), h.starts.len()), (Played::Exited(0), 0, 3));
+        assert_eq!(
+            h.again,
+            [false, true, true],
+            "a restart's start leaves the one-off switches (Safe start, --set) out"
+        );
+        let mut builds = [(0, Restart::Build); 6];
+        builds[3].1 = Restart::Start;
+        let mut h = fake(&builds);
+        play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!((h.updates.len(), h.too_many), (5, false), "three builds, a start, two builds, then the end");
         // (the guard: three in a row, then the game's status is the end)
-        let mut h = fake(&[(0, true); 10]);
+        let mut h = fake(&[(0, Restart::Build); 10]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |s, _| said.push(s));
         assert_eq!(r, Played::Exited(0));
         assert_eq!(h.updates.len() as u32, MAX_RESTARTS);
@@ -1728,7 +1830,7 @@ mod tests {
         assert!(h.too_many);
         assert_eq!(said[..2], [Some(RebuildReason::NotBuilt), None]);
         // (a game that asked and then crashed is not started again)
-        let mut h = fake(&[(139, true)]);
+        let mut h = fake(&[(139, Restart::Build)]);
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
         assert_eq!((r, h.starts.len(), h.updates.len()), (Played::Exited(139), 1, 0));
         // (the profile's folders are made before the game starts: its saves, mods and settings' folder)
@@ -1755,78 +1857,6 @@ mod tests {
         h.fail_update = true;
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
         assert_eq!((r, h.starts.len()), (Played::UpdateFailed("stopped".into()), 0));
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn a_game_that_restarts_itself_through_the_builder_is_started_again_without_a_build() {
-        // (Windows' Restart now: the game exits with 75, host/hos_relaunch.h's HOS_RESTART_EXIT, and this builder starts
-        // it again with the same arguments, the profile still held: not built again, as often as the player asks)
-        let d = scratch("play-menu-restart");
-        let prof = d.join(PROFILE);
-        std::fs::create_dir_all(&prof).unwrap();
-        std::fs::write(d.join("g.nup"), b"nup").unwrap();
-        let p = Profile::new(d.join("g.nup"));
-        p.write(&prof).unwrap();
-        let args = vec!["--fullscreen".to_string()];
-        let mut h = fake(&[(0, false)]);
-        play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
-        let mut h = fake(&[(75, false), (75, false), (75, false), (75, false), (5, false)]);
-        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
-        assert_eq!(
-            (r, h.starts.len(), h.updates.len()),
-            (Played::Exited(5), 5, 0),
-            "started again each time, never built"
-        );
-        assert!(h.starts.iter().all(|(a, pr)| *a == args && *pr == prof) && !h.too_many);
-        // (a game that asked for a build and then chose Restart now: built once, as it asked)
-        let mut h = fake(&[(75, true), (0, false)]);
-        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
-        assert_eq!(
-            (r, h.starts.len(), h.updates.as_slice()),
-            (Played::Exited(0), 2, &[RebuildReason::GameRequested][..])
-        );
-        // (a build asked, then a plain Restart now: the build is not asked for again)
-        let mut h = fake(&[(0, true), (75, false), (0, false)]);
-        let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
-        assert_eq!(
-            (r, h.starts.len(), h.updates.as_slice()),
-            (Played::Exited(0), 3, &[RebuildReason::GameRequested][..])
-        );
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn patches_stamp_follows_the_enabled_mods_patch_files() {
-        let d = scratch("patches-stamp");
-        assert_eq!(patches_stamp(&d), "", "no mods: empty");
-        let m = |n: &str| {
-            let e = mods(&d).join(n).join("exefs");
-            std::fs::create_dir_all(&e).unwrap();
-            std::fs::write(e.parent().unwrap().join("mod.json"), b"{}").unwrap();
-            e
-        };
-        let (a, b) = (m("a"), m("b"));
-        std::fs::write(a.join("notes.txt"), b"x").unwrap();
-        assert_eq!(patches_stamp(&d), "", "mods without patches: empty");
-        std::fs::write(a.join("p.pchtxt"), b"one").unwrap();
-        std::fs::write(b.join("q.ips"), b"two").unwrap();
-        let s1 = patches_stamp(&d);
-        assert_eq!(s1.len(), 64);
-        std::fs::write(a.join("other.bin"), b"y").unwrap();
-        std::fs::write(a.join("readme.md"), b"y").unwrap();
-        assert_eq!(patches_stamp(&d), s1, "files that aren't .ips or .pchtxt ignored");
-        std::fs::write(a.join("p.pchtxt"), b"One").unwrap();
-        let s2 = patches_stamp(&d);
-        assert_ne!(s2, s1, "a patch's bytes changed");
-        std::fs::write(d.join("mods.json"), r#"{"mods":[{"id":"local/b"},{"id":"local/a"}]}"#).unwrap();
-        let s3 = patches_stamp(&d);
-        assert_ne!(s3, s2, "the order changed");
-        std::fs::write(d.join("mods.json"), r#"{"mods":[{"id":"local/b"},{"id":"local/a","enabled":false}]}"#).unwrap();
-        let s4 = patches_stamp(&d);
-        assert_ne!(s4, s3, "a mod switched off");
-        std::fs::remove_file(b.join("q.ips")).unwrap();
-        assert_eq!(patches_stamp(&d), "", "only a switched-off mod's patches: empty");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

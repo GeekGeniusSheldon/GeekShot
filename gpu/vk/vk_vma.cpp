@@ -24,6 +24,7 @@
 #include "vram_size_class.h"
 #include "memory_priority.h"
 #include "target_pool.h"
+#include "menu/settings_apply.h"   // (settings_start: image_block_mb, image_prealloc_blocks)
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the destructions and the invalidate below)
 
 namespace mkwvk {
@@ -78,11 +79,15 @@ bool vma_init(PFN_vkGetInstanceProcAddr gipa) {
 // memory type the pool's is not, are allocated as before.
 VmaPool image_pool = VK_NULL_HANDLE;
 bool image_pool_tried = false;
-// (RX_VK_IMAGE_BLOCK_MB=<n>, 16 and up: the block's size. VMA keeps one block empty for the next image, 128 MB of VRAM that a 64 MB block
-// would halve, at twice the memory objects: the driver allows ~4096, the imported pools take ~2400)
-const uint64_t kImageBlock = (getenv("RX_VK_IMAGE_BLOCK_MB") ? (uint64_t)std::max(16, atoi(getenv("RX_VK_IMAGE_BLOCK_MB"))) : 32u) << 20;
+// (the image_block_mb setting, RX_VK_IMAGE_BLOCK_MB=<n>, 16 and up: the block's size; 0 Auto, 32. VMA keeps one block empty for
+// the next image, 128 MB of VRAM that a 64 MB block would halve, at twice the memory objects: the driver allows ~4096, the
+// imported pools take ~2400. Read at the first pool, not at the start of the library: the settings are not there yet)
+uint64_t image_block() {
+    static const uint64_t v = (uint64_t)(settings_start().image_block_mb > 0 ? std::max(16, settings_start().image_block_mb) : 32) << 20;
+    return v;
+}
 
-// (longshot) and the render targets' images in blocks of their own (texture_get's for a target: OoT's transient ones, made and let go
+// (longshot) and the render targets' images in blocks of their own (texture_get's for a target: the game's transient ones, made and let go
 // all the time). In the same blocks as the textures that stay, each one gone left a hole beside a texture that kept its block: the
 // pool's 47-54 blocks (6-6.9 GB) held 1.9-3.6 GB of images in Kokiri Forest, VRAM sat at 93-98% of what the driver allows, and an
 // image made there then took 30-70 ms (RTX 5070)
@@ -108,7 +113,7 @@ VmaPool target_images_pool() {
     if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return VK_NULL_HANDLE;
     target_image_pool_type = type;
     const uint64_t block_size =
-        device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(kImageBlock, 16ull << 20) : kImageBlock;
+        device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(image_block(), 16ull << 20) : image_block();
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
     pi.blockSize = block_size;
@@ -122,11 +127,12 @@ VmaPool target_images_pool() {
 // (longshot, RX 7800 XT: part of a pool's blocks made at the start, not when the game first needs them. Each is a vkAllocateMemory of
 // 128 MB, ~170 ms on AMD's driver, on the replay thread: ~70 of them in a walk across Hyrule Field, the frame rate dropping to the low
 // 40s whenever new ground came in. In the pool the sampled textures are made in and no other, 15% of the card's memory, 2 to 24 blocks,
-// none on an integrated GPU: vram_compact::blocks_at_start. RX_VK_IMAGE_PREALLOC=<blocks>: that many, 0: none)
+// none on an integrated GPU: vram_compact::blocks_at_start. The image_prealloc_blocks setting, RX_VK_IMAGE_PREALLOC=<blocks>:
+// that many plus one, its 1 none)
 static size_t blocks_at_start(bool holds_textures) {
     if (!holds_textures) return 0;
-    if (const char* e = getenv("RX_VK_IMAGE_PREALLOC")) return (size_t)std::max(0, atoi(e));
-    return (size_t)vram_compact::blocks_at_start(device_local_heap_bytes(), kImageBlock, holds_textures,
+    if (const int set = settings_start().image_prealloc_blocks; set > 0) return (size_t)(set - 1);
+    return (size_t)vram_compact::blocks_at_start(device_local_heap_bytes(), image_block(), holds_textures,
                                                  dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
 }
 /// The pool with n blocks made now, or empty when there is no room for them (its blocks made as needed); the blocks made
@@ -155,10 +161,10 @@ VmaPool images_pool() {
     if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return VK_NULL_HANDLE;
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
-    pi.blockSize = kImageBlock;
+    pi.blockSize = image_block();
     pi.priority = memory_tiers().rest;   // (the textures' too when they are made here: RX_VK_COMPACT=0)
     const size_t n = make_pool(pi, blocks_at_start(!vram_compact::enabled(getenv("RX_VK_COMPACT"))), image_pool);
-    logf("vk: images from a pool of %llu MB blocks (memory type %u), %zu made at the start%s", (unsigned long long)(kImageBlock >> 20), type,
+    logf("vk: images from a pool of %llu MB blocks (memory type %u), %zu made at the start%s", (unsigned long long)(image_block() >> 20), type,
          n, image_pool ? "" : ": not made");
     return image_pool;
 }
@@ -188,16 +194,16 @@ VmaPool textures_pool() {
     if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return VK_NULL_HANDLE;
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
-    pi.blockSize = kImageBlock;
+    pi.blockSize = image_block();
     pi.priority = memory_tiers().textures;
-    texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * kImageBlock;
+    texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * image_block();
     VmaPoolCreateInfo spi{};
     spi.memoryTypeIndex = type;
     spi.blockSize = vram_size_class::kSmallBlockBytes;
     spi.priority = memory_tiers().textures;
     make_pool(spi, 0, texture_small_pool);
     logf("vk: textures from size-class pools: large %llu MB blocks (%llu at start), small <=%llu KB in %llu MB blocks%s",
-         (unsigned long long)(kImageBlock >> 20), (unsigned long long)(texture_pool_kept / kImageBlock),
+         (unsigned long long)(image_block() >> 20), (unsigned long long)(texture_pool_kept / image_block()),
          (unsigned long long)(vram_size_class::kSmallMaxBytes >> 10),
          (unsigned long long)(vram_size_class::kSmallBlockBytes >> 20), texture_pool ? "" : ": not made");
     return texture_pool;
@@ -593,7 +599,7 @@ bool image_requirements(const VkImageCreateInfo& ci, VkMemoryRequirements* mr) {
 }
 uint64_t target_block_bytes() {
     static const uint64_t v =
-        device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(kImageBlock, 16ull << 20) : kImageBlock;
+        device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(image_block(), 16ull << 20) : image_block();
     return v;
 }
 uint32_t device_local_types() {
@@ -822,7 +828,7 @@ bool vram_usage(uint64_t* used, uint64_t* budget, uint64_t* block_free) {
     uint64_t u = 0, t = 0, f = 0;
     for (uint32_t h = 0; h < dev.memory.memoryHeapCount; h++)
         if (dev.memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
-            u += b[h].usage, t += b[h].budget;
+            u += b[h].usage, t += std::min<uint64_t>(b[h].budget, test_vram_bytes(dev.memory.memoryHeaps[h].size));   // (RX_VK_TEST_VRAM_MB: a smaller card allows no more than it has)
             // (the free space in VMA's blocks: the driver counts it as the process's, new allocations take it first)
             f += b[h].statistics.blockBytes - std::min(b[h].statistics.blockBytes, b[h].statistics.allocationBytes);
         }

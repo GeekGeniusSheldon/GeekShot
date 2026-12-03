@@ -11,6 +11,9 @@ a64.workspace = true
 build-assets.workspace = true
 build-compile.workspace = true
 build-core.workspace = true
+build-tools = { workspace = true, features = ["install"] }
+# (from-source: the source's own shaders)
+gen-shaders.workspace = true
 build-driver.workspace = true
 cfg.workspace = true
 crash.workspace = true
@@ -18,6 +21,7 @@ edits.workspace = true
 flate2.workspace = true
 game-files.workspace = true
 image.workspace = true
+launcher-profile.workspace = true
 lift.workspace = true
 llvm.workspace = true
 lzma-rs.workspace = true

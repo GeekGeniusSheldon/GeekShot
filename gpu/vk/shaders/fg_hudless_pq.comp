@@ -4,7 +4,7 @@
 // RGB10A2), so fg_hud.comp's HUD-less copy is the frame itself wherever no HUD is, but under the HUD the linear scene as it
 // is, in no encoding the frame has. Here the scene under the HUD is encoded as HDR10, as the standards have it and as
 // Longshot's own HDR10 output encodes a linear picture (hdr_encode.comp's Expanded mode with no highlight gain,
-// vk_imgui.cpp hdr10_of): Rec. 709's primaries to Rec. 2020's (ITU-R BT.2087), 1 at the paper white in nits (the Insert
+// vk_paint.cpp hdr10_of): Rec. 709's primaries to Rec. 2020's (ITU-R BT.2087), 1 at the paper white in nits (the Insert
 // menu's HDR row, the white the game is given too: vk_replay.cpp HOS_OPT_HDR_WHITE), then per channel ST 2084's PQ
 // (ITU-R BT.2100) of that light over 10000 nits, below 0 none.
 // (tests/test_dlssg_hudless_pq.py compiles pq_encode and its parts as C++, and makes fg_hudless_pq_comp_spv.h: --write)

@@ -42,7 +42,7 @@ static bool dead(uint64_t lo, uint64_t hi, const std::vector<Span>& newer) {
 int main() {
     using mkwvk::dead;
     int failed = 0;
-    // (OoT's 768 x 432 RGBA16F transient targets: 2.6 MB each, made ~1.2 MB apart in a scratch heap)
+    // (the game's 768 x 432 RGBA16F transient targets: 2.6 MB each, made ~1.2 MB apart in a scratch heap)
     const uint64_t size = 768ull * 432 * 8, step = 0x128200;
     const uint64_t a = 0x10005db1600, b = a + step;
 

@@ -49,8 +49,9 @@ class VersionTests(unittest.TestCase):
     def test_the_pins_are_mises(self):
         self.same(r"(?:zstandard|pillow|numpy|lz4|unicorn)==[\d.]+", MISE)
         self.same(r"KhronosGroup/(\w+-Headers) (?:\\\n *)?([0-9a-f]{40})", MISE)
-        self.same(r"glslang/releases/download/[\w./-]+\.tar\.gz", MISE)
-        self.same(r"\b(2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce)\b", MISE)
+        # (glslang is tools.lock's alone: scripts/ci_shaders.sh installs it)
+        for text in (SETUP, MISE, DOCKERFILE):
+            self.assertNotIn("glslang", text)
         pre_commit = re.search(r'"pypi:pre-commit" = "([\d.]+)"', (ROOT / "mise.toml").read_text(encoding="utf-8")).group(1)
         self.assertIn("pre-commit==" + pre_commit, SETUP)
         for tool in ("node", "github:rhysd/actionlint", "github:koalaman/shellcheck", "github:gitleaks/gitleaks"):

@@ -1,13 +1,24 @@
-"""The pipeline tour's route: the Debug tab's action numbers as the source has them (game/oot_tools.c,
-game/oot_cheat_items.h, gpu/vk/vk_menu.cpp), the stops each part visits and the presses made there."""
+"""The pipeline tour's route: the Debug tab's action numbers as the source has them (game/crates/game-core's debug.rs and
+travel.rs, the cheats mod's manifest and debug.json), the stops each part visits and the presses made there."""
+import json
 import os
 import re
 
+from devtools import mod_manifest
 from tours import ROOT
 
 def read(path):
     with open(os.path.join(ROOT, path), encoding="utf-8") as f:
         return f.read()
+
+
+def manifest_of(root_read, folder):
+    """The manifest of the mod `folder` (from the root), its mod.toml, through `root_read`"""
+    try:
+        text = root_read("%s/%s" % (folder, mod_manifest.NAME))
+    except OSError:
+        raise SystemExit("pipeline_tour: %s has no mod.toml" % folder) from None
+    return mod_manifest.loads(text)
 
 
 def define(text, name):
@@ -17,38 +28,55 @@ def define(text, name):
     return int(m.group(1))
 
 
-def bancs(main):
-    """Each destination's maps, child and adult (None: none), as game/oot_tools.c's oot_destinations has them"""
-    table = main.split("oot_destinations[] = {", 1)[1].split("\n};", 1)[0]
-    q = r'(NULL|"[^"]*")'
+def const(text, name):
+    """A Rust `pub const NAME: i32 = N;`"""
+    m = re.search(r"pub const %s: i32 = (\d+);" % name, text)
+    if not m:
+        raise SystemExit("pipeline_tour: %s not found" % name)
+    return int(m.group(1))
+
+
+def destinations(travel):
+    """The Debug tab's destinations, each its text, as game/crates/game-core's travel.rs DESTINATIONS has them"""
+    table = travel.split("pub const DESTINATIONS: &[Destination] = &[", 1)[1].split("\n];", 1)[0]
+    starts = [m.start() for m in re.finditer(r"^    (?:both\(|Destination \{)", table, re.M)]
+    return [table[a:b] for a, b in zip(starts, starts[1:] + [len(table)])]
+
+
+def bancs(travel):
+    """Each destination's maps, child and adult (None: none)"""
     out = []
-    for m in re.finditer(r"\{%s,\s*%s,\s*%s,\s*%s," % (q, q, q, q), table):
-        out.append(tuple(None if v == "NULL" else v.strip('"') for v in (m.group(1), m.group(4))))
+    for entry in destinations(travel):
+        if entry.lstrip().startswith("both("):
+            maps = re.findall(r'at\(\s*"([^"]+)"', entry)
+            out.append((maps[0], maps[1]))
+        else:
+            ages = []
+            for age in ("child", "adult"):
+                m = re.search(r'%s:\s*(?:None|Some\(at\(\s*"([^"]+)")' % age, entry)
+                ages.append(m.group(1) if m else None)
+            out.append(tuple(ages))
     return out
 
 
 def actions(root_read=read):
     """The action numbers and the lists they index: {age, item, bancs, teleports: [(name, adult_only)], dungeons,
     items: {pouch name: (index, kind)}}"""
-    main, items_h, menu = root_read("game/oot_tools.c"), root_read("game/oot_cheat_items.h"), root_read("gpu/vk/vk_menu.cpp")
-    names = re.search(r"teleport_names\[\]\s*=\s*\{(.*?)\};", menu, re.S)
-    notes = re.search(r"teleport_notes\[\]\s*=\s*\{(.*?)\};", menu, re.S)
-    if not names or not notes:
-        raise SystemExit("pipeline_tour: the teleport list not found in gpu/vk/vk_menu.cpp")
-    labels = re.findall(r'"((?:[^"\\]|\\.)*)"', names.group(1))
-    note_list = [n.strip() for n in notes.group(1).split(",")]
-    destinations = len(re.findall(r"\},\s*/\*", main.split("oot_destinations[]", 1)[1].split("};", 1)[0]))
-    if destinations != len(labels) or len(note_list) != len(labels):
-        raise SystemExit("pipeline_tour: %d teleport names, %d notes, %d destinations" % (len(labels), len(note_list), destinations))
-    items = re.findall(r'OOT_ITEM\("[^"]*",\s*"([^"]+)",\s*(\d)\)', items_h)
-    dungeons = re.search(r'\{"Dungeons", (\d+)\}', menu)
+    debug, travel = root_read("game/crates/game-core/src/debug.rs"), root_read("game/crates/game-core/src/travel.rs")
+    manifest, data = manifest_of(root_read, "game/mods/cheats"), json.loads(root_read("game/mods/cheats/debug.json"))
+    labels = next((s.get("options", []) for s in manifest.get("settings", []) if s.get("id") == "teleport_to"), [])
+    ages = bancs(travel)
+    if len(ages) != len(labels):
+        raise SystemExit("pipeline_tour: %d teleport names in the cheats mod, %d destinations" % (len(labels), len(ages)))
+    items = [(i[1], 1 if i[2] == "amount" else 0) for s in data["items"] for i in s["items"]]
+    dungeons = next((s["first"] for s in data.get("teleportSections", []) if s.get("name") == "Dungeons"), len(labels))
     return {
-        "teleport": define(main, "OOT_TELEPORT_ACTION"),
-        "age": define(main, "OOT_AGE_ACTION"),
-        "bancs": bancs(main),
-        "item": define(items_h, "OOT_CHEAT_ITEM_ACTION"),
-        "teleports": [(label, "adult only" in note) for label, note in zip(labels, note_list)],
-        "dungeons": int(dungeons.group(1)) if dungeons else len(labels),
+        "teleport": const(debug, "TELEPORT_ACTION"),
+        "age": const(debug, "AGE_ACTION"),
+        "bancs": bancs(travel),
+        "item": const(debug, "INVENTORY_ACTION"),
+        "teleports": [(label, child is None) for label, (child, _adult) in zip(labels, ages)],
+        "dungeons": dungeons,
         "items": {name: (i, int(kind)) for i, (name, kind) in enumerate(items)},
     }
 

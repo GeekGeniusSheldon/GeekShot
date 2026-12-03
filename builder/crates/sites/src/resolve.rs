@@ -6,8 +6,8 @@
 
 use crate::ResolveError;
 use crate::code::{Function, InsnKind, Lift, Space};
-use crate::signature::Signature;
 use crate::table::{self, Anchor, AnchorKind, End, Fingerprint, MOST_PLACES, Part, Site};
+use site_table::signature::Signature;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Where a site was found: the address its signature's first word is at (its function's entry, for a site with no

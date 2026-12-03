@@ -49,7 +49,7 @@ def check_source():
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     table = (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
 
-    need("vk_texture.cpp", tex, ['#include "linux_pressure.h"', 'linux_pressure::avail_reserve(getenv("RX_VK_AVAIL_RESERVE_MB"))'])
+    need("vk_texture.cpp", tex, ['#include "linux_pressure.h"', 'linux_pressure::avail_reserve(setting_number(settings_start().avail_reserve_mb, 1).c_str())'])
     frame = block(tex, "void texture_frame(uint64_t completed)")
     need("vk_texture.cpp: texture_frame()", frame,
          ["static linux_pressure::PressureHold hold;",
@@ -93,7 +93,8 @@ def check_source():
     play = block(draw, "void pipeline_cache_play()")
     need("vk_draw.cpp: pipeline_cache_play()", play,
          ["#ifdef __linux__",
-          "linux_pressure::should_drop_modules(total_bytes, over, getenv(\"RX_VK_KEEP_MODULES\"), getenv(\"RX_VK_DROP_MODULES\"))",
+          "linux_pressure::should_drop_modules(total_bytes, over, setting_choice(s.keep_shader_modules).c_str(),\n"
+          "                                                setting_choice(s.drop_shader_modules).c_str())",
           "program_cache_drop_modules()",
           "if (dropped_modules) malloc_trim(0);"])
     if "vkDestroyPipelineCache" in play:
@@ -111,8 +112,10 @@ def check_source():
     need("vk_draw.cpp: build_graphics()", bg, ["program_modules_dropped(p)"])
     qp = block(draw, "bool quick_pipeline(PipeEntry& e,")
     need("vk_draw.cpp: quick_pipeline()", qp, ["program_modules_dropped(p)"])
-    need("gpu/vk/switches.def (each switch's row is its documentation)", table,
-         ["SW(RX_VK_AVAIL_RESERVE_MB,", "SW(RX_VK_DROP_MODULES,", "SW(RX_VK_KEEP_MODULES,"])
+    need("gpu/vk/switches.def (each switch's row names its setting, whose help is its documentation)", table,
+         ['SETTING(RX_VK_AVAIL_RESERVE_MB, "system/memory-settings:avail_reserve_mb")',
+          'SETTING(RX_VK_DROP_MODULES, "system/memory-settings:drop_shader_modules")',
+          'SETTING(RX_VK_KEEP_MODULES, "system/memory-settings:keep_shader_modules")'])
     progcache = (ROOT / "gpu/vk/vk_progcache.cpp").read_text(encoding="utf-8")
     comp_gfx = block(progcache, "bool program_cache_complete_graphics(const Program& prog)")
     tail = comp_gfx[comp_gfx.index("std::lock_guard lk(light_mu);"):]
@@ -140,6 +143,10 @@ def main():
     header = (ROOT / "gpu/vk/vk_shader.h").read_text(encoding="utf-8")
 
     structs = "\n".join(block(header, m) + ";" for m in ("struct Stage {", "struct Program {"))
+
+    # (Program holds a mod's curve hook by pointer: vk_shader.h's program_hooks::Curve, declared only)
+
+    structs = "namespace program_hooks { struct Curve; }\n" + structs
     structs += "\n" + block(cache_h, "struct DiskRecord {") + ";"
     functions = "\n".join(block(shader, m) for m in ("uint64_t answers_hash(", "bool answers_fit("))
     functions += "\n" + block(cache, "void idx_put(")

@@ -13,7 +13,7 @@ M=/usr/lib/x86_64-linux-gnu
 for f in crt1.o crti.o crtn.o Scrt1.o rcrt1.o libc.so libc.so.6 libc_nonshared.a libm.so libm.so.6 libm.a libmvec.so libmvec.so.1 \
          libmvec.a libpthread.so.0 libpthread.a libdl.so.2 libdl.a librt.so.1 librt.a libutil.a libgcc_s.so.1 ld-linux-x86-64.so.2; do
     # System aliases can have absolute targets (e.g. libmvec.so). Carry their bytes: an archive holds relative
-    # links only (`longshot-builder dev tools make`), and the game must not link against the player's own libraries.
+    # links only (`build-tools make`), and the game must not link against the player's own libraries.
     [ -e "$M/$f" ] && cp -aL "$M/$f" "$S/usr/lib/x86_64-linux-gnu/" || true
 done
 cp -aL /lib64/ld-linux-x86-64.so.2 "$S/lib64/"

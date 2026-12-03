@@ -1,6 +1,4 @@
 #include <vulkan/vulkan.h>
-#include "imgui.h"
-#include "backends/imgui_impl_vulkan.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -10,33 +8,32 @@
 #include <string>
 #include <vector>
 
+// (the painter's texture uploader, gpu/vk/vk_paint.cpp upload, pixels and reap, cut out by tests/test_ui_texture_upload.py,
+// over a model of the Vulkan calls and memory it makes)
 static void require(bool ok, const char* why) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); std::exit(1); }
 }
-namespace ImGui {
-void* MemAlloc(size_t n) { return std::malloc(n); }
-void MemFree(void* p) { std::free(p); }
-ImGuiIO& GetIO() { std::abort(); } // No HDR/context transformation is modeled by this cache test.
-}
-/* DESTROY_PIXELS */
 using VmaAllocation = void*;
+using Col = uint32_t;
+enum class Format { kAlpha8, kRgba8 };
 struct { VkDevice device{}; bool hdr=false; bool offscreen=false; } dev;
 // (with no window, what the overlays let go waits for the timeline too: vk_replay.cpp's two, as a test sets them)
 uint64_t retirement=0, timeline_done=0;
 uint64_t vk_retirement_value() { return retirement; }
 uint64_t vk_timeline_completed() { return timeline_done; }
-struct { int hdr_white=200; } opts;
-ImU32 hdr10_of(ImU32 c, float) { std::abort(); return c; }
+Col hdr10_of(Col c, float) { std::abort(); return c; }
 bool srgb_target=false, coherent=false;
 int64_t presents=0;
 /* RING */
+/* TEXTURE */
 /* STATE */
 struct Buffer { std::vector<uint8_t> cpu, visible; bool coherent; };
-struct Image { unsigned w,h; std::vector<uint8_t> bytes; VmaAllocation allocation; };
+struct Image { unsigned w,h,bpp; std::vector<uint8_t> bytes; VmaAllocation allocation; };
 struct Copy { VkBuffer buffer; VkImage image; std::vector<VkBufferImageCopy> regions; };
 std::map<VkBuffer, Buffer> buffers;
 std::map<VkImage, Image> images;
 std::map<VkImageView, VkImage> views;
+std::map<VkDescriptorSet, VkImageView> sets;
 std::vector<Copy> pending;
 uintptr_t serial=10;
 unsigned flushes=0, barriers=0;
@@ -57,20 +54,35 @@ void flush_mapped(VmaAllocation allocation,uint64_t size) {
 }
 bool create_image(const VkImageCreateInfo& ci,VkImage& image,VmaAllocation& allocation) {
     if(fault=="image") return false;
+    const unsigned bpp=ci.format==VK_FORMAT_R8_UNORM?1:4;
     image=handle<VkImage>(); allocation=reinterpret_cast<void*>(++serial);
-    images[image]={ci.extent.width,ci.extent.height,std::vector<uint8_t>((size_t)ci.extent.width*ci.extent.height*4,0x77),allocation};
+    images[image]={ci.extent.width,ci.extent.height,bpp,std::vector<uint8_t>((size_t)ci.extent.width*ci.extent.height*bpp,0x77),allocation};
     return true;
 }
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice,const VkImageViewCreateInfo* ci,const VkAllocationCallbacks*,VkImageView* view) {
     if(fault=="view") return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    require(images.count(ci->image),"view must refer to a live image"); *view=handle<VkImageView>(); views[*view]=ci->image; return VK_SUCCESS;
+    require(images.count(ci->image),"view must refer to a live image");
+    if(images.at(ci->image).bpp==1) require(ci->components.a==VK_COMPONENT_SWIZZLE_R && ci->components.r==VK_COMPONENT_SWIZZLE_ONE,"coverage seen as white, its alpha the R channel");
+    *view=handle<VkImageView>(); views[*view]=ci->image; return VK_SUCCESS;
 }
-VkDescriptorSet ImGui_ImplVulkan_AddTexture(VkImageView view,VkImageLayout layout) {
-    require(views.count(view) && layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,"descriptor request");
-    return fault=="descriptor"?VK_NULL_HANDLE:handle<VkDescriptorSet>();
+VKAPI_ATTR VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice,const VkDescriptorSetAllocateInfo* ai,VkDescriptorSet* out) {
+    require(ai->descriptorSetCount==1,"one set a texture");
+    if(fault=="descriptor") return VK_ERROR_OUT_OF_POOL_MEMORY;
+    *out=handle<VkDescriptorSet>(); sets[*out]=VK_NULL_HANDLE; return VK_SUCCESS;
 }
-void ImGui_ImplVulkan_RemoveTexture(VkDescriptorSet) {}
-VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice,VkImageView view,const VkAllocationCallbacks*) { require(views.erase(view)==1,"view lifetime"); }
+VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice,uint32_t n,const VkWriteDescriptorSet* w,uint32_t,const VkCopyDescriptorSet*) {
+    require(n==1 && sets.count(w->dstSet) && views.count(w->pImageInfo->imageView) &&
+            w->pImageInfo->imageLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,"descriptor names the texture's view");
+    sets[w->dstSet]=w->pImageInfo->imageView;
+}
+VKAPI_ATTR VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice,VkDescriptorPool,uint32_t n,const VkDescriptorSet* s) {
+    for(uint32_t i=0;i<n;i++) require(sets.erase(s[i])==1,"set lifetime");
+    return VK_SUCCESS;
+}
+VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice,VkImageView view,const VkAllocationCallbacks*) {
+    for(auto& s:sets) require(s.second!=view,"set must be freed before its view");
+    require(views.erase(view)==1,"view lifetime");
+}
 void destroy_image(VkImage image,VmaAllocation allocation) {
     require(images.count(image) && images.at(image).allocation==allocation,"image allocation ownership");
     for(auto& v:views) require(v.second!=image,"view must be destroyed before image");
@@ -96,37 +108,39 @@ void submit() {
             require(r.bufferOffset%4==0 && r.imageOffset.x>=0 && r.imageOffset.y>=0,"copy offset/alignment");
             require(r.imageOffset.x+r.imageExtent.width<=im.w && r.imageOffset.y+r.imageExtent.height<=im.h,"copy rectangle bounds");
             for(unsigned y=0;y<r.imageExtent.height;y++) {
-                const size_t src=(size_t)r.bufferOffset+(size_t)y*r.imageExtent.width*4;
-                const size_t dst=((size_t)(r.imageOffset.y+y)*im.w+r.imageOffset.x)*4;
-                require(src+r.imageExtent.width*4<=bytes.size(),"staging copy bounds");
-                std::copy_n(bytes.begin()+src,r.imageExtent.width*4,im.bytes.begin()+dst);
+                const size_t src=(size_t)r.bufferOffset+(size_t)y*r.imageExtent.width*im.bpp;
+                const size_t dst=((size_t)(r.imageOffset.y+y)*im.w+r.imageOffset.x)*im.bpp;
+                require(src+r.imageExtent.width*im.bpp<=bytes.size(),"staging copy bounds");
+                std::copy_n(bytes.begin()+src,r.imageExtent.width*im.bpp,im.bytes.begin()+dst);
             }
         }
     }
     pending.clear();
 }
+static void logf(const char*, ...) {}   // (give_set's line, once: no log here)
 /* UPLOADER */
 static std::vector<uint8_t> pattern(unsigned w,unsigned h,bool alpha,unsigned seed) {
-    std::vector<uint8_t> rgba((size_t)w*h*4);
+    std::vector<uint8_t> px((size_t)w*h*(alpha?1:4));
     for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++) {
-        size_t at=((size_t)y*w+x)*4;
-        rgba[at]=alpha?255:uint8_t(x*17+y*3+seed*13);
-        rgba[at+1]=alpha?255:uint8_t(x*5+y*19+seed*29);
-        rgba[at+2]=alpha?255:uint8_t(x*11+y*7+seed*41);
-        rgba[at+3]=uint8_t(x*23+y*31+seed*53);
+        const size_t i=(size_t)y*w+x;
+        if(alpha) { px[i]=uint8_t(x*23+y*31+seed*53); continue; }
+        px[i*4]=uint8_t(x*17+y*3+seed*13); px[i*4+1]=uint8_t(x*5+y*19+seed*29);
+        px[i*4+2]=uint8_t(x*11+y*7+seed*41); px[i*4+3]=uint8_t(x*23+y*31+seed*53);
     }
-    return rgba;
+    return px;
 }
-static void init_pixels(ImTextureData& tex,bool alpha,unsigned seed) {
-    tex.Width=8; tex.Height=6; tex.Format=alpha?ImTextureFormat_Alpha8:ImTextureFormat_RGBA32; tex.BytesPerPixel=alpha?1:4;
-    tex.Pixels=(unsigned char*)ImGui::MemAlloc(8*6*tex.BytesPerPixel); auto rgba=pattern(8,6,alpha,seed);
-    for(unsigned i=0;i<8*6;i++) if(alpha) tex.Pixels[i]=rgba[i*4+3]; else std::memcpy(tex.Pixels+i*4,rgba.data()+i*4,4);
-    tex.SetStatus(ImTextureStatus_WantCreate);
+static void init_pixels(Texture& tex,bool alpha,bool kept,unsigned seed) {
+    tex.w=8; tex.h=6; tex.format=alpha?Format::kAlpha8:Format::kRgba8; tex.kept=kept; tex.pixels=pattern(8,6,alpha,seed);
 }
-static void install_existing(ImTextureData& tex,bool alpha) {
-    Tex* t=IM_NEW(Tex)(); t->image=handle<VkImage>(); t->alloc=reinterpret_cast<void*>(++serial); t->view=handle<VkImageView>(); t->set=handle<VkDescriptorSet>();
-    images[t->image]={8,6,pattern(8,6,alpha,1),t->alloc}; views[t->view]=t->image;
-    tex.BackendUserData=t; tex.SetTexID((ImTextureID)t->set); tex.SetStatus(ImTextureStatus_WantUpdates);
+/// tex as up on the GPU already, its image holding pattern seed 1
+static void install_existing(Texture& tex,bool alpha) {
+    tex.image=handle<VkImage>(); tex.alloc=reinterpret_cast<void*>(++serial); tex.view=handle<VkImageView>(); tex.set=handle<VkDescriptorSet>();
+    images[tex.image]={8,6,alpha?1u:4u,pattern(8,6,alpha,1),tex.alloc}; views[tex.view]=tex.image; sets[tex.set]=tex.view; tex.up=true;
+}
+/// tex given back as user_texture_release gives it (vk_paint.cpp): its image, view and set to the dead list
+static void release(Texture& tex) {
+    Dead d{presents}; d.image=tex.image, d.alloc=tex.alloc, d.view=tex.view, d.set=tex.set; dead.push_back(d);
+    tex.image=VK_NULL_HANDLE; tex.view=VK_NULL_HANDLE; tex.set=VK_NULL_HANDLE;
 }
 // In a window the overlays are recorded into each present's copy (vk_replay.cpp present_image), and the CPU knows a copy is
 // done on the GPU only from present_image's wait for its frame slot: at present M, the copy of present M - S, S the ring's
@@ -151,42 +165,61 @@ template<class Gone> static void ring_retire(int64_t used_at, Gone gone, const c
     }
     require(gone(),"what the overlays let go is let go once the presents in flight are done");
 }
-static void finish(ImTextureData& tex) {
-    tex.WantDestroyNextFrame=true; tex.SetStatus(ImTextureStatus_WantDestroy); update_texture({},&tex); reap(true);
-    require(buffers.empty() && images.empty() && views.empty() && dead.empty(),"retirement must release all resources");
+static void finish(Texture& tex) {
+    release(tex); reap(true);
+    require(buffers.empty() && images.empty() && views.empty() && sets.empty() && dead.empty(),"retirement must release all resources");
 }
 int main(int argc,char**argv) {
     require(argc==3,"fixture arguments"); std::string mode=argv[1]; coherent=std::string(argv[2])=="coherent";
     if(mode=="headless") dev.offscreen=true, retirement=7;   // (no window: RX_VK_SHOT_MENU's overlays, recorded on the timeline)
-    bool alpha=mode.rfind("alpha",0)==0; ImTextureData tex; init_pixels(tex,alpha,2);
-    if(mode=="no-backend") { tex.SetStatus(ImTextureStatus_WantUpdates); update_texture({},&tex); require(buffers.empty() && pending.empty() && !flushes,"no backend has no upload"); return 0; }
-    if(mode=="empty") { tex.SetStatus(ImTextureStatus_WantCreate); tex.Width=0; update_texture({},&tex); require(buffers.empty() && pending.empty() && !flushes,"empty request has no upload"); return 0; }
+    const bool alpha=mode.rfind("alpha",0)==0;
+    const bool dirty=mode.find("dirty")!=std::string::npos;
+    Texture tex; init_pixels(tex,alpha,dirty,2);
+    if(mode=="idle") {   // (up, nothing changed: no upload)
+        install_existing(tex,alpha); require(upload({},tex) && buffers.empty() && pending.empty() && !flushes,"an unchanged texture has no upload");
+        finish(tex); return 0;
+    }
     if(mode=="destroy") { install_existing(tex,alpha); finish(tex); require(!flushes && pending.empty(),"destroy has no staging upload"); return 0; }
-    if(mode=="ring-destroy") {   // (a texture Dear ImGui lets go, its atlas grown: last sampled by the copy of present 5)
-        install_existing(tex,alpha); presents=5; tex.WantDestroyNextFrame=true; tex.SetStatus(ImTextureStatus_WantDestroy); update_texture({},&tex);
-        ring_retire(5,[]{ return images.empty() && views.empty(); },"a texture Dear ImGui gave up");
-        require(buffers.empty() && dead.empty() && tex.Status==ImTextureStatus_Destroyed,"ring-destroy: all released");
+    if(mode=="ring-destroy") {   // (a texture given back: last sampled by the copy of present 5)
+        install_existing(tex,alpha); presents=5; release(tex);
+        ring_retire(5,[]{ return images.empty() && views.empty() && sets.empty(); },"a texture given back");
+        require(buffers.empty() && dead.empty(),"ring-destroy: all released");
         return 0;
     }
-    bool dirty=mode.find("dirty")!=std::string::npos || mode.find("fallback")!=std::string::npos;
     auto expected=pattern(8,6,alpha,2);
-    if(dirty) {
+    if(dirty) {   // (a kept texture, up, two rects of it changed: those alone uploaded)
         install_existing(tex,alpha); expected=pattern(8,6,alpha,1);
-        std::vector<ImTextureRect> rects=mode.find("fallback")!=std::string::npos?std::vector<ImTextureRect>{{1,1,4,2}}:std::vector<ImTextureRect>{{0,1,2,2},{5,4,3,2}};
-        if(rects.size()==1) tex.UpdateRect=rects[0]; else for(auto& r:rects) tex.Updates.push_back(r);
-        auto changed=pattern(8,6,alpha,2);
-        for(auto& r:rects) for(unsigned y=r.y;y<unsigned(r.y+r.h);y++) for(unsigned x=r.x;x<unsigned(r.x+r.w);x++)
-            for(unsigned ch=0;ch<4;ch++) expected[((size_t)y*8+x)*4+ch]=changed[((size_t)y*8+x)*4+ch];
+        const std::vector<Texture::Rect> rects{{0,1,2,2},{5,4,3,2}};
+        tex.updates=rects;
+        const unsigned bpp=alpha?1:4;
+        for(auto& r:rects) for(int y=r.y;y<r.y+r.h;y++) for(int x=r.x;x<r.x+r.w;x++)
+            for(unsigned ch=0;ch<bpp;ch++) expected[((size_t)y*8+x)*bpp+ch]=tex.pixels[((size_t)y*8+x)*bpp+ch];
+    }
+    if(mode=="failure-descriptor") {   // (no set to be had, the pool spent: the image is uploaded, its draws wait for one)
+        fault="descriptor"; srgb_target=alpha;
+        require(upload({},tex),"a texture with no descriptor set is still uploaded");
+        require(tex.up && tex.image && tex.view && !tex.set && pending.size()==1,"no set: uploaded, only its draws wait");
+        fault.clear();
+        require(upload({},tex) && tex.set && pending.size()==1,"its set made at the next upload, nothing copied again");
+        VkImage image=pending[0].image; submit();
+        require(images.at(image).bytes==expected,"GPU must see the texture's bytes");
+        finish(tex); std::puts("PASS: production UI texture upload visibility and failure/retirement controls");
+        return 0;
     }
     if(mode.rfind("failure-",0)==0) {
-        fault=mode.substr(8); update_texture({},&tex);
-        require(tex.Status==ImTextureStatus_WantCreate && !tex.BackendUserData && tex.TexID==ImTextureID_Invalid,"failed create must remain retryable");
-        require(buffers.empty() && images.empty() && views.empty() && dead.empty() && pending.empty() && !flushes,"failed create must not flush or record"); fault.clear();
+        fault=mode.substr(8);
+        require(!upload({},tex),"a failed create says so");
+        require(!tex.up && !tex.image && !tex.view && !tex.set && !tex.pixels.empty(),"failed create must remain retryable");
+        require(buffers.empty() && images.empty() && views.empty() && sets.empty() && dead.empty() && pending.empty() && !flushes,
+                "failed create must not flush or record");
+        fault.clear();
     }
-    srgb_target=alpha; update_texture({},&tex);
-    require(tex.Status==ImTextureStatus_OK && tex.BackendUserData && pending.size()==1 && barriers==2,"successful upload publication/recording");
+    srgb_target=alpha;
+    require(upload({},tex),"upload");
+    require(tex.up && tex.set && pending.size()==1 && barriers==2,"successful upload publication/recording");
+    require(dirty ? tex.updates.empty() && !tex.pixels.empty() : tex.pixels.empty(),"a kept texture keeps its pixels, another lets them go");
     require(flushes<=1,"one staging range is sufficient");
-    auto& staged=buffers.at(pending[0].buffer); if(flushes) require(flushed_bytes==staged.cpu.size(),"flush must cover the entire packed staging range");
+    auto& staged=buffers.at(pending[0].buffer); if(flushes) require(flushed_bytes<=staged.cpu.size() && flushed_bytes>0,"flush must cover the packed staging range");
     VkImage image=pending[0].image; submit();
     require(images.at(image).bytes==expected,"GPU must see expected RGBA/alpha bytes and preserve untouched pixels");
     if(dev.offscreen) {

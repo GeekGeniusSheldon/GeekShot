@@ -83,8 +83,8 @@ void worker() {
 }
 
 void start() {
-    // (longshot: with 16 hardware threads or more, 6 workers, else a third of them, 2 to 4; RX_VK_WORKERS=<n>: n, 1 to 16.
-    // device_policy.h workers: the rule and the switch, read as the device is made, before any job)
+    // (longshot: with 16 hardware threads or more, 6 workers, else a third of them, 2 to 4; background_workers=<n>: n, 1 to 16.
+    // device_policy.h workers: the rule and the setting, read as the device is made, before any job)
     const unsigned n = dev.policy.workers;
     for (unsigned i = 0; i < n; i++) std::thread(worker).detach();
     started = true;

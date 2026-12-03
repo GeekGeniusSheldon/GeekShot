@@ -77,7 +77,7 @@ RULES = [
     (VK_MODULES, r"^vk_vk_shader|^vk_eden_|^vk_sirit|^vk_vk_bank|^vk_vk_coopmat", None, "render/shaders-and-pipelines"),
     (VK_MODULES, r"^vk_vk_(main|fps|predict|reflex|antilag)", None, "render/present-and-pacing"),
     (VK_MODULES, r"^vk_vk_(dlss|fsr3|fsr3_inputs|fsr3fi|fsr4|framegen|temporal|ngx)", None, "render/upscale-and-framegen"),
-    (VK_MODULES, r"^vk_vk_(menu|imgui)|^vk_imgui_", None, "render/menu-and-overlays"),
+    (VK_MODULES, r"^vk_vk_(menu|paint|ui)\b", None, "render/menu-and-overlays"),
     (VK_MODULES, r"^vk_vk_(gprof|dump|hangdump)", None, "tooling/renderer-diagnostics"),
     (VK_MODULES, None, None, "render/other"),
 

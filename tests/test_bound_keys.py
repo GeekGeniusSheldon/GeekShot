@@ -7,7 +7,8 @@ only while the mouse is captured and only once the click that captured it was le
 of the game's menus has the mouse, Longshot #1306), key_move_up from the file, a
 pad_ line for a keys-only control ignored, a key taken from the control that had it, and Enter with Alt still no key.
 Gamepad checks cover old single bindings, a saved alternate, either slot pressing the same button, reassignment and clearing.
-Row resets cover both binding slots, keyboard-only and shared inputs, conflicts, and defaults with Sprint enabled.
+A control's defaults are told apart (hos_binding_is_default: both slots, Sprint's with Sprint on), and a rebind's
+conflicts asked about, refused, approved or swapped (hos_rebind_control), and one control's Reset (hos_binding_reset).
 python -I -B tests/test_bound_keys.py   (needs a C compiler)
 """
 import shutil
@@ -100,6 +101,7 @@ static const char *hos_options_file(void) {   /* (host/options_path.c: here, bes
     snprintf(p + n, sizeof p - n, "longshot_options.ini");
     return p;
 }
+#include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
 static int held[256];
 static uint64_t pad_raw_game;
 static int hud_toggles;
@@ -230,58 +232,25 @@ int main(int argc, char **argv) {
     CHECK(bound_down(HOS_SW_A, 0));   /* this read keeps the old binding */
     input_snapshot_active = 0;
     CHECK(!bound_down(HOS_SW_A, 0));
-    CHECK(!hos_binding_is_default(HOS_SW_A));
-    hos_bind(HOS_BIND_PAD, HOS_SW_A, 1, HOS_PAD_RPADDLE1);
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_L, 0, 'E');
-    hos_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_L, 0, HOS_PAD_EAST);
-    CHECK(hos_reset_binding(HOS_SW_A));
-    CHECK(hos_binding_is_default(HOS_SW_A));
-    hos_bind(HOS_BIND_PAD, HOS_SW_A, 1, HOS_PAD_RPADDLE1);
-    CHECK(!hos_binding_is_default(HOS_SW_A));
-    CHECK(hos_reset_binding(HOS_SW_A) && hos_binding_is_default(HOS_SW_A));
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_A, 0) == 'E');
-    CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_A, 0) == HOS_PAD_EAST && hos_binding(HOS_BIND_PAD, HOS_SW_A, 1) == -1);
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_KEY_OC_NOTE_L, 0) == 'E' && hos_binding(HOS_BIND_PAD, HOS_KEY_OC_NOTE_L, 0) == HOS_PAD_EAST);
-    hos_bind(HOS_BIND_KEY, HOS_SW_ZL, 0, 'H');
-    hos_bind(HOS_BIND_KEY, HOS_SW_ZL, 1, 0);
-    CHECK(hos_reset_binding(HOS_SW_ZL));
-    CHECK(hos_binding_is_default(HOS_SW_ZL));
-    hos_bind(HOS_BIND_KEY, HOS_SW_ZL, 1, 0);
-    CHECK(!hos_binding_is_default(HOS_SW_ZL));
-    CHECK(hos_reset_binding(HOS_SW_ZL) && hos_binding_is_default(HOS_SW_ZL));
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_ZL, 0) == 'Z' && hos_binding(HOS_BIND_KEY, HOS_SW_ZL, 1) == VK_RBUTTON);
-    hos_bind(HOS_BIND_KEY, HOS_SW_A, 0, 'T');
-    hos_bind(HOS_BIND_KEY, HOS_SW_X, 1, 'E');
-    hos_bind(HOS_BIND_PAD, HOS_SW_A, 1, HOS_PAD_RPADDLE1);
-    CHECK(!hos_reset_binding(HOS_SW_A));
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_A, 0) == 'T' && hos_binding(HOS_BIND_KEY, HOS_SW_X, 1) == 'E');
-    CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_A, 1) == HOS_PAD_RPADDLE1);
-    hos_bind(HOS_BIND_KEY, HOS_SW_X, 1, 0);
-    hos_bind(HOS_BIND_PAD, HOS_SW_X, 0, HOS_PAD_EAST);
-    CHECK(!hos_reset_binding(HOS_SW_A));
-    CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_X, 0) == HOS_PAD_EAST && hos_binding(HOS_BIND_KEY, HOS_SW_A, 0) == 'T');
-    hos_bind(HOS_BIND_KEY, HOS_KEY_WALK, 0, 'G');
-    CHECK(hos_reset_binding(HOS_KEY_WALK));
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == VK_CAPITAL);
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_L, 0, 'G');
-    CHECK(hos_reset_binding(HOS_KEY_OC_NOTE_L) && hos_binding(HOS_BIND_KEY, HOS_KEY_OC_NOTE_L, 0) == 0);
-    hos_bind(HOS_BIND_KEY, HOS_SW_B, 0, 'V');
-    hos_bind(HOS_BIND_PAD, HOS_SW_LS, 0, HOS_PAD_LPADDLE1);
-    hos_bind(HOS_BIND_SPRINT_ON, 0, 0, 1);
-    CHECK(!hos_binding_is_default(HOS_KEY_SPRINT));
-    CHECK(hos_reset_binding(HOS_KEY_SPRINT));
-    CHECK(hos_binding_is_default(HOS_KEY_SPRINT));
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_KEY_SPRINT, 0) == VK_SHIFT);
-    CHECK(hos_binding(HOS_BIND_PAD, HOS_KEY_SPRINT, 0) == HOS_PAD_LSTICK);
-    CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_LS, 0) == HOS_PAD_LPADDLE1);
-    CHECK(hos_reset_binding(HOS_SW_LS));
-    CHECK(hos_binding_is_default(HOS_SW_LS));
-    CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_LS, 0) == -1 && hos_binding(HOS_BIND_PAD, HOS_KEY_SPRINT, 0) == HOS_PAD_LSTICK);
-    CHECK(hos_binding(HOS_BIND_SPRINT_AUTO, 0, 0) & HOS_SPRINT_AUTO_PAD);
-    CHECK(hos_reset_binding(HOS_SW_B));
-    CHECK(hos_binding_is_default(HOS_SW_B));
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_B, 0) == 'V' && hos_binding(HOS_BIND_KEY, HOS_KEY_SPRINT, 0) == VK_SHIFT);
+    CHECK(!hos_binding_is_default(HOS_SW_A));   /* (its key T) */
+    /* a control is at its defaults with each of its slots as the defaults have it, Sprint's as Sprint on makes them */
     hos_bind(HOS_BIND_SPRINT_ON, 0, 0, 0);
+    hos_bind(HOS_BIND_PAD, -1, 0, 0);   /* (every control's defaults) */
+    for (int i = 0; i < HOS_KEY_N; i++) CHECK(hos_binding_is_default(i));
+    CHECK(hos_binding_is_default(-1) && hos_binding_is_default(HOS_KEY_N));   /* (no such control) */
+    hos_bind(HOS_BIND_PAD, HOS_SW_A, 1, HOS_PAD_RPADDLE1);
+    CHECK(!hos_binding_is_default(HOS_SW_A));   /* (an Input 2) */
+    hos_bind(HOS_BIND_PAD, HOS_SW_A, 1, -1);
+    CHECK(hos_binding_is_default(HOS_SW_A));
+    CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_ZL, 0) == 'Z' && hos_binding(HOS_BIND_KEY, HOS_SW_ZL, 1) == VK_RBUTTON);
+    hos_bind(HOS_BIND_KEY, HOS_SW_ZL, 1, 0);
+    CHECK(!hos_binding_is_default(HOS_SW_ZL));   /* (its second key gone) */
+    hos_bind(HOS_BIND_KEY, HOS_SW_ZL, 1, VK_RBUTTON);
+    CHECK(hos_binding_is_default(HOS_SW_ZL));
+    hos_bind(HOS_BIND_SPRINT_ON, 0, 0, 1);
+    CHECK(!hos_binding_is_default(HOS_KEY_SPRINT));   /* (Sprint on: Shift and the left stick, not yet bound) */
+    hos_bind(HOS_BIND_SPRINT_ON, 0, 0, 0);
+    CHECK(hos_binding_is_default(HOS_KEY_SPRINT));
     hos_bind(HOS_BIND_PAD, -1, 0, 0);
     uint64_t conflicts;
     const uint64_t a_row = UINT64_C(1) << HOS_SW_A;
@@ -304,6 +273,20 @@ int main(int argc, char **argv) {
     CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_Y, 1) == HOS_PAD_EAST && hos_binding(HOS_BIND_PAD, HOS_SW_X, 0) == -1);
     CHECK(hos_rebind_control(HOS_BIND_PAD, HOS_KEY_OC_NOTE_L, 0, HOS_PAD_EAST, 0, &conflicts) && conflicts == 0);
     CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_Y, 1) == HOS_PAD_EAST);
+    /* one control's Reset: its own slots back to its defaults (the menu's per-row Reset), the others' left as they are */
+    hos_bind(HOS_BIND_PAD, -1, 0, 0);
+    hos_bind(HOS_BIND_PAD, HOS_SW_ZL, 1, HOS_PAD_RPADDLE1);
+    hos_bind(HOS_BIND_KEY, HOS_SW_ZL, 0, 'Q');
+    hos_bind(HOS_BIND_KEY, HOS_SW_ZL, 1, 0);
+    hos_bind(HOS_BIND_KEY, HOS_SW_R, 0, 'P');
+    CHECK(!hos_binding_is_default(HOS_SW_ZL) && !hos_binding_is_default(HOS_SW_R));
+    hos_binding_reset(HOS_SW_ZL);
+    CHECK(hos_binding_is_default(HOS_SW_ZL) && !hos_binding_is_default(HOS_SW_R));
+    CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_ZL, 0) == 'Z' && hos_binding(HOS_BIND_KEY, HOS_SW_ZL, 1) == VK_RBUTTON);
+    CHECK(hos_binding(HOS_BIND_PAD, HOS_SW_ZL, 1) == -1 && hos_binding(HOS_BIND_KEY, HOS_SW_R, 0) == 'P');
+    hos_binding_reset(-1);
+    hos_binding_reset(HOS_KEY_N);   /* (no such control: nothing) */
+    CHECK(!hos_binding_is_default(HOS_SW_R));
     if (!fails) printf("PASS\n");
     return fails != 0;
 }
@@ -320,7 +303,7 @@ class BoundKeysTests(unittest.TestCase):
                 between(hid, "static const char *const bind_names[HOS_KEY_N]", "void hos_bind(int set, int button, int slot, int code) {"),
                 block(hid, "int hos_rebind_control(int set, int button, int slot, int code, uint64_t approved, uint64_t *conflicts) {"),
                 block(hid, "static void binding_defaults("), block(hid, "int hos_binding_is_default("),
-                block(hid, "int hos_reset_binding(int button) {"),
+                block(hid, "void hos_binding_reset("),
                 block(hid, "static uint64_t hud_pad_mask("), block(hid, "static uint64_t bound_pad_buttons("),
                 between(hid, "static int mouse_vk_slot(", "static int bound_down("), block(hid, "static void hud_shortcut(")]
         code = "\n".join(code).replace("GetModuleFileNameA(NULL,", "GetModuleFileNameA(0,")
@@ -336,7 +319,7 @@ class BoundKeysTests(unittest.TestCase):
             (tmp / "t.c").write_text(PRELUDE + code + MAIN, encoding="utf-8")
             binary = tmp / ("t.exe" if sys.platform == "win32" else "t")
             build = subprocess.run([compiler, "-std=gnu11", "-Wall", "-Wno-unused-function", "-I", str(ROOT / "gpu" / "vk"),
-                                    "-I", str(ROOT / "gpu"), str(tmp / "t.c"), "-o", str(binary)], text=True, capture_output=True)
+                                    "-I", str(ROOT / "gpu"), "-I", str(ROOT / "tests" / "fixtures"), str(tmp / "t.c"), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(binary), str(tmp)], text=True, capture_output=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

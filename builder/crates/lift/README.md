@@ -16,7 +16,7 @@ gen/ the compile builds, with a key that skips an unchanged lift.
   of their own, written in parallel.
 - [`src/whole/edits.rs`](src/whole/edits.rs): the lift's edits, planned by `edits` per function.
 - [`src/whole/files.rs`](src/whole/files.rs): the other gen/ files: the function table, the boot constants, the import
-  stubs, the runtime (`builder/rt`, embedded) and `rt/a64_config.h`.
+  stubs, and the runtime (`builder/rt`, embedded, with its fixed `a64_config.h`).
 - [`src/whole/host.rs`](src/whole/host.rs): what the lift reads of `host/` and `game/`: the HLE functions and the entry hooks.
 - [`src/whole/store.rs`](src/whole/store.rs): the lifts' store, whole lifts hard-linked by key for other work folders,
   kept by last use (two weeks, within 1 GB), never the newest nor one in use.

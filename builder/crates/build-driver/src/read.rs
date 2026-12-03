@@ -13,63 +13,63 @@ use std::path::Path;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReadStage;
 
-/// The manifest mods of `profile` whose ExeFS patches a build takes (name, folder, on), in their order, as the game
-/// finds and orders them (game/mods.c, docs/dev/reference/mods.md "Discovery and order"): a folder with `mod.json` one
-/// to four levels below the profile's `mods/`, nothing below a mod searched; a folder named `-…` or `_…` off with
-/// everything below it, `.…` skipped; each named by its path under `mods/` (`/`-separated). The order and the switches
-/// are the profile's `mods.json` (`{"mods": [{"id": "local/<path>", "enabled": …}]}`): the mods it names first, in its
-/// order, then the others, on, by path ignoring case. A `mods.json` that isn't such a list leaves every mod on.
-pub fn manifest_mods(profile: Option<&Path>) -> Vec<patches::Mod> {
-    let Some(profile) = profile else { return Vec::new() };
-    let root = crate::play::mods(profile);
-    let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
-    find_manifest_mods(&root, "", 0, &mut found);
-    let listed: Vec<(String, bool)> = std::fs::read(profile.join("mods.json"))
-        .ok()
-        .filter(|b| b.len() < 1 << 20)
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| v.get("mods").and_then(|m| m.as_array()).cloned())
-        .map(|list| {
-            list.iter()
-                .filter_map(|e| {
-                    let id = e.get("id")?.as_str()?.strip_prefix("local/")?.to_string();
-                    Some((id, e.get("enabled").and_then(serde_json::Value::as_bool).unwrap_or(true)))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut out: Vec<patches::Mod> = Vec::new();
-    for (id, on) in &listed {
-        if let Some(i) = found.iter().position(|(n, _)| n == id) {
-            let (name, dir) = found.remove(i);
-            out.push((name, dir, *on));
-        }
+/// The manifest mods of `profile` whose ExeFS patches and code modules a build takes (name, folder, on), in the order
+/// of its `profile.json`: a mod's `exefs/` only under the permission `exefs` with its code accepted in the profile's
+/// `trust.json` as it is now, else the mod is off (`game_files::code_mods::exefs_mods`). Each mod left out goes to
+/// `log`, with why. None without a profile.
+pub fn manifest_mods(profile: Option<&Path>, log: &mut dyn FnMut(String)) -> Result<Vec<patches::Mod>> {
+    let mut mods = game_files::code_mods::exefs_mods(profile, log);
+    // (the profile's source mods, read through the mod store's records in the builder's cache: `--cache`'s)
+    if let Some(p) = profile {
+        crate::modhook::note_profile(p);
+        let cache = crate::layout::cache_root(crate::env_os);
+        source_mods_whole(&cache, p, log)?;
+        mods.extend(modtool::profile::store_code_mods(&cache, p, log));
     }
-    found.sort_by_key(|(n, _)| n.to_lowercase());
-    out.extend(found.into_iter().map(|(n, d)| (n, d, true)));
-    out
+    Ok(mods)
 }
 
-/// The manifest mods below `dir` (`name` its path under the mods folder), `depth` levels below it, into `out`.
-fn find_manifest_mods(dir: &Path, name: &str, depth: usize, out: &mut Vec<(String, std::path::PathBuf)>) {
-    if depth > 0 && dir.join("mod.json").is_file() {
-        out.push((name.to_string(), dir.to_path_buf()));
-        return;
+/// Every source mod the profile has on, whole in the store at `cache`: one a cleared cache lost fetched again by its
+/// hash from its source (`modtool::service::ensure_on_mods`). One that cannot be (offline, its source gone or no
+/// longer listing that release) stops the build with `mod_unavailable`, naming it and its source: the player turns it
+/// off, or builds again once it can be fetched. The profile is not changed.
+pub fn source_mods_whole(cache: &Path, profile: &Path, log: &mut dyn FnMut(String)) -> Result<()> {
+    if modtool::profile::missing_source_mods(cache, profile).is_empty() {
+        return Ok(());
     }
-    if depth >= 4 {
-        return;
-    }
-    let Ok(listing) = std::fs::read_dir(dir) else { return };
-    let mut subs: Vec<_> = listing.flatten().filter(|e| e.path().is_dir()).collect();
-    subs.sort_by_key(std::fs::DirEntry::file_name);
-    for e in subs {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with(['-', '_', '.']) {
-            continue;
+    let play = |_: modtool::PlayRequest| std::process::ExitCode::FAILURE;
+    let confirm = |_: &modtool::Confirmation| false;
+    let cx = modtool::BuilderCx {
+        profile_dir: Some(profile.to_path_buf()),
+        game_input: None,
+        version_dir: None,
+        cache_dir: cache.to_path_buf(),
+        output: modtool::OutputMode::Text,
+        play: &play,
+        confirm: &confirm,
+    };
+    let env =
+        modtool::service::Env { cx: &cx, net: modtool::net::system(&cx), id: 0, events: &|_| {}, cancelled: &|| false };
+    match modtool::service::ensure_on_mods(&env) {
+        Ok(fetched) => {
+            for id in fetched {
+                log(format!("mods: {id}: not in the cache whole: fetched again from its source by its hash"));
+            }
+            Ok(())
         }
-        let sub = if name.is_empty() { n } else { format!("{name}/{n}") };
-        find_manifest_mods(&e.path(), &sub, depth + 1, out);
+        Err(u) => Err(Error::player("mod_unavailable", unavailable_text(&u))),
     }
+}
+
+/// What the player reads when a mod the profile has on cannot be had.
+pub fn unavailable_text(u: &modtool::service::Unavailable) -> String {
+    let from = u.source.as_deref().map_or_else(|| "no source you added offers it".to_owned(), |s| format!("from {s}"));
+    format!(
+        "The mod {} {} is on in this profile, but its files are not on this PC and could not be fetched again ({from}: \
+         {}). Connect to the internet and build again, or turn the mod off (the Mods tab, or \
+         `Longshot.exe mod remove {}`).",
+        u.id, u.version, u.why.text, u.id
+    )
 }
 
 impl GameFiles for ReadStage {
@@ -102,19 +102,41 @@ impl GameFiles for ReadStage {
                 r.warn("mod_needs_import", mod_layout::import_text(&mods, &old));
             }
         }
-        let mut files = patches::collect(&main, &manifest_mods(profile), &mut |l| r.log(l))?;
+        let mods = manifest_mods(profile, &mut |l| r.log(l))?;
+        let mut files = patches::collect(&main, &mods, &mut |l| r.log(l))?;
         if !files.is_empty() {
             crate::clashes::refuse(&main, &sites::Tables::new(tables), &mut files)?;
         }
-        let applied = files.iter().filter(|f| f.kind.applies()).count();
+        // (the mods, on or off, behind switches the game sets at its start: a switch flipped needs no build; the
+        // others as before)
+        let with_modules = game_files::modules::mods_with_modules(&mods);
+        let switched = game_files::switches::plan(&main, &mut files, &with_modules);
+        if switched > 0 {
+            let code: BTreeSet<&str> = files
+                .iter()
+                .filter(|f| f.switch.is_some() && f.kind == patches::Kind::Code)
+                .map(|f| f.mod_name.as_str())
+                .collect();
+            r.log(format!(
+                "exefs: {switched} mod(s) built in behind a switch, {} of them with code (the game sets them at its \
+                 start)",
+                code.len()
+            ));
+        }
+        let applied = files.iter().filter(|f| f.takes()).count();
         let list = if files.is_empty() { String::new() } else { patches::list_text(&files) };
-        Ok(Patches { files: patches::to_json(&files), list, applied })
+        let switches = game_files::switches::table_text(&main, &files).unwrap_or_default();
+        // (the mods' code modules, placed after the game's last module)
+        let modules = game_files::modules::collect(&mods, &mut |l| r.log(l));
+        Ok(Patches { files: patches::to_json(&files), list, applied, switches, modules })
     }
 
     fn image(&self, exefs: &Path, p: &Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()> {
         let files = if p.files.is_empty() { Vec::new() } else { patches::from_json(&p.files)? };
         let opts = image::build::Options { hle: hle.clone(), ..Default::default() };
-        let built = image::build::build_from_exefs(exefs, &files, &opts)?;
+        let mut modules = nso::load_exefs(exefs)?;
+        modules.extend(game_files::modules::load(&p.modules)?);
+        let built = image::build::Image::build(modules, &files, &opts)?;
         built.write(image)?;
         r.log(format!(
             "image: {} modules, {} MB, {} hooks, {} unresolved imports",
@@ -324,44 +346,45 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// A manifest mod at `path` under `profile`'s mods folder.
-    fn manifest_mod(profile: &Path, path: &str) {
-        let d = crate::play::mods(profile).join(path);
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("mod.json"), b"{}").unwrap();
-    }
-
-    fn names(profile: &Path) -> Vec<(String, bool)> {
-        manifest_mods(Some(profile)).into_iter().map(|(n, _, on)| (n, on)).collect()
-    }
-
     #[test]
-    fn manifest_mods_are_found_and_ordered_as_the_game_does() {
-        assert!(manifest_mods(None).is_empty(), "no profile: none");
+    fn a_profiles_accepted_manifest_mods_are_its_exefs_mods_in_its_order() {
         let d = crate::scratch("manifest-mods");
-        assert!(names(&d).is_empty(), "no mods folder: none");
-        // (no two names that differ only in case: Windows and macOS take them for one folder)
-        for m in ["b", "A", "c", "x/y", "1/2/3/4", "1/2/3/4b/5", "-off/z", "_off", ".hid", "s/-o", "ab/inner"] {
-            manifest_mod(&d, m);
+        let put = |rel: &str, bytes: &[u8]| {
+            let p = d.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        };
+        for m in ["one", "two"] {
+            put(&format!("mods/{m}/mod.toml"), format!("id = \"x/{m}\"\npermissions = [\"exefs\"]\n").as_bytes());
+            put(&format!("mods/{m}/exefs/E0.ips"), b"PATCHEOF");
         }
-        let on = |n: &str| (n.to_string(), true);
-        // (no mods.json: all on, by path ignoring case; four levels down found, five not; -, _ and . folders skipped)
-        assert_eq!(names(&d), [on("1/2/3/4"), on("A"), on("ab/inner"), on("b"), on("c"), on("x/y")]);
-        // (nothing below a mod)
-        manifest_mod(&d, "b/below");
-        assert!(!names(&d).iter().any(|(n, _)| n == "b/below"));
-        // (mods.json's order first, its switches kept, unknown or non-local ids ignored; the rest on, after)
-        std::fs::write(
-            d.join("mods.json"),
-            r#"{"mods":[{"id":"local/x/y","enabled":true},{"id":"local/b","enabled":false},{"id":"local/gone"},{"id":"c"},{"id":"local/A"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(names(&d), [on("x/y"), ("b".into(), false), on("A"), on("1/2/3/4"), on("ab/inner"), on("c")]);
-        // (a mods.json that isn't such a list: every mod on, in path order)
-        for bad in [&b"{not json"[..], br#"{"mods": 3}"#] {
-            std::fs::write(d.join("mods.json"), bad).unwrap();
-            assert_eq!(names(&d), [on("1/2/3/4"), on("A"), on("ab/inner"), on("b"), on("c"), on("x/y")]);
-        }
+        put("mods/old/exefs/E0.ips", b"PATCHEOF");
+        put("profile.json", br#"{"v":1,"mods":[{"id":"x/two","on":true},{"id":"x/one","on":false}]}"#);
+        let hash = |_: &str| game_files::code_mods::code_hash(&[("exefs/E0.ips".to_owned(), b"PATCHEOF".to_vec())]);
+        let from = |m: &str| {
+            ::code_mods::from_content(&::code_mods::InTree { tree: &::code_mods::Fs, dir: &d.join("mods").join(m) })
+        };
+        put(
+            "trust.json",
+            format!(
+                r#"{{"mods":[{{"id":"x/one","from":"{}","accepted":"{}"}},{{"id":"x/two","from":"{}","accepted":"{}"}}]}}"#,
+                from("one"),
+                hash("one"),
+                from("two"),
+                hash("two")
+            )
+            .as_bytes(),
+        );
+        let got: Vec<(String, bool)> = manifest_mods(Some(&d), &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .map(|(n, p, on)| {
+                assert!(p.starts_with(d.join("mods")));
+                (n, on)
+            })
+            .collect();
+        assert_eq!(got, [("x/two".to_string(), true), ("x/one".to_string(), false)], "the list's order and switches");
+        assert!(manifest_mods(None, &mut |_| {}).unwrap().is_empty(), "no profile: none");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

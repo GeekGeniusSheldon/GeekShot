@@ -39,7 +39,7 @@ static_assert(sizeof(Instruction) == 16);
 inline thread_local bool native_matrix_multiply = false;
 
 // (longshot) Native programs whose GPRs reach the lowering's reserved registers (the uniform bank at R216-R245, R239's
-// uniform predicates, the scratch R246-R254): OoT's big vertex and mesh programs use ~249 GPRs. Their high GPRs (from
+// uniform predicates, the scratch R246-R254): the game's big vertex and mesh programs use ~249 GPRs. Their high GPRs (from
 // the reserved base up) live in IR registers 256 + n instead: each lowered word of a native instruction that names
 // them is preceded by REGMAP_nx2 words (Maxwell 0xefe0, frontend/maxwell/translate/impl/register_map_nx2.cpp), and
 // the translator reads those numbers in the next word as the extended registers. A high GPR in the scratch range
@@ -86,7 +86,7 @@ inline u32 RenameableFields(u32 opcode) {
                        family == 0x023 || family == 0x024 || family == 0x025 || family == 0x027;
     const bool two = family == 0x020 || family == 0x021 || family == 0x008 || family == 0x007 || family == 0x009 ||
                      family == 0x017;
-    // (longshot: extended, form 6 too, a uniform register at 32 that is no GPR field: Rd, Ra and Rc are; OoT's mesh
+    // (longshot: extended, form 6 too, a uniform register at 32 that is no GPR field: Rd, Ra and Rc are; the game's mesh
     // programs computed into R226 while UR10 lived there)
     if ((!three && !two) || form < 1 || form > (extended_renaming ? 6U : 5U)) return 0;
     u32 fields = 1 | 2;
@@ -96,7 +96,7 @@ inline u32 RenameableFields(u32 opcode) {
 }
 // (longshot, extended) How many GPRs a field names, where the opcode tells: the 32-bit ALU forms one each, IMAD.WIDE's
 // Rd and Rc pairs, CS2R.64's pair; 0 where it does not (a pair or quad by the register's alignment, as before). A
-// 32-bit operand taken for a quad reached R239 or the scratch from R236 or R244 and failed whole mesh programs (OoT's
+// 32-bit operand taken for a quad reached R239 or the scratch from R236 or R244 and failed whole mesh programs (the game's
 // foliage).
 inline u32 FieldSpan(u32 opcode, u32 field) {
     if (opcode == 0x593) return field < 3 ? 1 : 0;
@@ -105,7 +105,7 @@ inline u32 FieldSpan(u32 opcode, u32 field) {
     if (opcode == 0x805) return field == 0 ? 2 : 0;
     if (opcode == 0x308) return 1;
     // (longshot) R2UR URd, Ra: one 32-bit register. Taken for a pair by its alignment, R2UR UR6, R238 counted R239, the
-    // lowering's own scratch, and one of OoT's vertex programs was refused
+    // lowering's own scratch, and one of the game's vertex programs was refused
     if (opcode == 0x3c2) return field == 1 ? 1 : 0;
     if (opcode == 0x387 || opcode == 0x987 || opcode == 0x983) return field == 1 ? 1 : 0;   // (the address register)
     if (form < 1 || form > 7) return 0;
@@ -254,7 +254,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 if (register_field && reg + width > reserved_base) any_high = true;
             }
             // (longshot) An ALU instruction's immediate form (form 4) has a 32-bit immediate at bit 32, no register: its low
-            // byte was marked as a high GPR. LOP3.LUT R231, R231, 0xfffffffe made it R254, a scratch register, and two of OoT's
+            // byte was marked as a high GPR. LOP3.LUT R231, R231, 0xfffffffe made it R254, a scratch register, and two of the game's
             // compute programs were refused. Every other field and opcode as before (TLD4, TMML, TEX, SHFL.IDX and STL read
             // a register at bit 32 that the field test above does not name)
             const u32 family = opcode & 0x1ff, form = (opcode >> 9) & 7;
@@ -1166,7 +1166,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // half (Kirby Air Riders' vertex shaders), which Eden's Maxwell LDC implements.
             const u32 width = insn.Bits(73, 3), mode = insn.Bits(78, 2);
             // (longshot) U8/S8/U16/S16 (0-3) too: Maxwell's LDC has the same size codes, and Eden's decoder
-            // implements them (OoT's fragment and mesh programs read byte tables from banks 8 and 9).
+            // implements them (the game's fragment and mesh programs read byte tables from banks 8 and 9).
             if (width > 5 || (mode != 0 && mode != 2) || insn.Bits(91, 1) ||
                 bank() >= 18 ||
                 (width == 5 && ((dest & 1) || dest >= 254))) return fail(index, "native indexed constant load mode");
@@ -1450,7 +1450,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 coordinate = insn.Bits(24, 8);
             const u32 channels = insn.Bits(72, 4);
             // Maxwell's codes: 0 = 1D, 3 = 2D, 4 = 2D_ARRAY, 5 = 3D. (longshot) 1D, one coordinate register: 17 of
-            // OoT's compute programs stopped at it (1D_BUFFER and 1D_ARRAY, 1 and 2, are not seen and stay refused)
+            // The game's compute programs stopped at it (1D_BUFFER and 1D_ARRAY, 1 and 2, are not seen and stay refused)
             const u32 dimension = insn.Bits(61, 3);
             if ((insn.words[2] & ~0xf00U) != 0x001e0000 || channels == 0 || (dimension != 0 && dimension < 3) ||
                 dimension > 5 || binding >= 18 || offset > 0x1fff || insn.Bits(59, 2) || dest == 255 ||
@@ -1499,7 +1499,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0x59f: { // SURED.D.2D.<op>.STRONG.GPU.IGN U32, direct descriptor (title 1's race compute).
             const u32 binding = insn.Bits(54, 5), offset = insn.Bits(40, 14);
             const u32 data = insn.Bits(32, 8), coordinate = insn.Bits(24, 8);
-            // (longshot) bits 87-90: ADD MIN MAX INC DEC AND OR XOR, as Maxwell SURED's 24-26 (OoT's TAAU ORs
+            // (longshot) bits 87-90: ADD MIN MAX INC DEC AND OR XOR, as Maxwell SURED's 24-26 (the game's TAAU ORs
             // its tile flags)
             const u32 reduction = insn.Bits(87, 4);
             if ((insn.words[2] & ~(0xfU << 23)) != 0x0010e000 || reduction > 7 || insn.Bits(61, 3) != 3 || binding >= 18 ||
@@ -1515,7 +1515,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x243: { // (longshot) F2IP.U8.F32 Rd, Ra, Rb, Rc: {Rc[15:0], sat_u8(Ra), sat_u8(Rb)} (PTX cvt.pack.sat.u8)
-            // Bits 78-79 round as I2FP's (RN RM RP RZ, Maxwell F2I's 39-40). OoT packs colours scaled by 255 so.
+            // Bits 78-79 round as I2FP's (RN RM RP RZ, Maxwell F2I's 39-40). The game packs colours scaled by 255 so.
             if ((insn.words[2] & ~(0xffU | (3U << 14))) != 0x400 || (insn.words[1] & ~0xffU))
                 return fail(index, "native float-to-packed-integer mode");
             const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8), c = insn.Bits(64, 8), rounding = insn.Bits(78, 2);
@@ -1643,7 +1643,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 data = opcode == 0x388 ? insn.Bits(32, 8) : static_cast<u32>(dest);
             // (longshot) A warp stores to shared memory (STS) and reads it back (LDS) with no barrier between: the Switch runs a
             // warp's shared memory accesses in order, Vulkan orders another lane's store and this lane's load only through a
-            // barrier, and the driver's compiler may move them past each other (OoT's 4/3 gameplay network on NVIDIA's cooperative
+            // barrier, and the driver's compiler may move them past each other (the game's 4/3 gameplay network on NVIDIA's cooperative
             // matrix path: 16x2 bright bars, Longshot issue 2455). As for LDSM: a subgroup barrier before the first LDS after an
             // STS, only where the LDS is not predicated (every lane of the warp reaches it)
             if (opcode == 0x388) {
@@ -1766,7 +1766,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u64 offset = insn.Bits(40, 24);
             // (Fritchii f130f0c50) An address the results overwrite is copied first, to R254: the paths below use R246-R253,
             // and R253 (the copy's old place) is where each matrix's row address is shuffled to, so matrices 1-3 of an .x2/.x4
-            // shuffled matrix 0's address and read the wrong rows (OoT has one such LDSM.x4, gpu/vk/tests/ldsm_address_test.cpp)
+            // shuffled matrix 0's address and read the wrong rows (the game has one such LDSM.x4, gpu/vk/tests/ldsm_address_test.cpp)
             if (address != 255 && address >= dest && address < dest + count) {
                 emit(0x5c10000000000000ULL | predicate | 254 | (u64{address} << 8) | (u64{255} << 20));
                 address = 254;
@@ -1953,7 +1953,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 // Ra the whole address.
                 const bool descriptor_address = (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c1e1100;
                 // (longshot) bits 77-78, the load's memory ordering, as the register form's bit 77: nothing for a Maxwell
-                // LDG. Two of OoT's compute programs load [URn+imm] with both set and stopped here
+                // LDG. Two of the game's compute programs load [URn+imm] with both set and stopped here
                 if ((!descriptor_address &&
                      (insn.words[2] & ~(0x04000000U | 0x3fU | 0xe00U | 0x6000U)) != 0x081e8100) ||
                     uniform_address == ~0U || (uniform_address & 1))
@@ -2138,7 +2138,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // 2D.LZ.AOFFI (x, y in Ra, Ra+1, offsets in Rb) or 2D.LL.AOFFI (level, offsets in Rb, Rb+1).
             const bool offsets = insn.Bits(76, 1) != 0;
             // (longshot) Bit 78: a multisampled texture's texel (.MS), the sample index in Rb. 2D at level zero only, as
-            // Maxwell TLDS 2D.LZ.MS (x, y in Ra, Ra+1, the sample in Rb): three of OoT's fragment programs stopped here
+            // Maxwell TLDS 2D.LZ.MS (x, y in Ra, Ra+1, the sample in Rb): three of the game's fragment programs stopped here
             const bool multisample = insn.Bits(78, 1) != 0;
             const u32 dimension = insn.Bits(61, 3);
             const bool array = dimension == 5;
@@ -2259,7 +2259,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x91a: // DEPBAR.LE SB5, 1: scoreboard wait, represented by IR data dependencies.
-            // (longshot) any scoreboard and count (OoT's mesh programs wait on SB0 at 14 or 30): a wait is no work here
+            // (longshot) any scoreboard and count (the game's mesh programs wait on SB0 at 14 or 30): a wait is no work here
             if (insn.words[0] != 0x791a || (insn.words[1] & ~0xffffU) || insn.words[2]) {
                 return fail(index, "native dependency barrier mode");
             }
@@ -2483,7 +2483,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                         emit(0x5ca8000000000000ULL | predicate | 247 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
                         // (longshot: Rd = (Ra << 16) + Rb: the second of the pair, R247, is Ra. These two were the other
                         // way round, swapping every pair: red and green, and blue in the high half with the low one
-                        // empty, which lost the blue of OoT's upscaler networks: the yellow cast. As Lichii has it)
+                        // empty, which lost the blue of the game's upscaler networks: the yellow cast. As Lichii has it)
                         emit(0x5c18000000000000ULL | predicate | target | (u64{247} << 8) | (u64{246} << 20) | (u64{16} << 39));
                     };
                     pack(static_cast<u32>(dest), 250, components > 1 ? 251U : 255U);
@@ -2802,7 +2802,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             if (dst == ~0U || dst == 255 || low == ~0U || shift == ~0U || high == ~0U ||
                 (native_predicate != 7 && !guarded_uniform) || (insn.words[2] & ~0x00011effU) != 0x08000000U)
                 return fail(index, "native uniform register shift mode");
-            // (longshot) a 64-bit type, or both words: the general funnel shift (OoT's mesh programs: USHF.R.U64)
+            // (longshot) a 64-bit type, or both words: the general funnel shift (the game's mesh programs: USHF.R.U64)
             if (insn.Bits(73, 2) != 3 || !((high_result && low == 255) || (!high_result && high == 255))) {
                 funnel(dst, low, high, true, shift, insn.Bits(73, 2), right, high_result, insn.Bits(75, 1) != 0);
                 break;
@@ -3013,7 +3013,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 (opcode == 0xa17 && (!valid_cbuf() || insn.Bits(62, 2))))
                 return fail(index, "native integer min/max mode");
             // An immediate is a signed 20-bit value: 19 bits at 20, the sign in bit 56. (longshot) A wider one
-            // (3 of OoT's vertex programs clamp to 0x7f0004) goes through R251 and the register form
+            // (3 of the game's vertex programs clamp to 0x7f0004) goes through R251 and the register form
             const bool wide = opcode == 0x817 && insn.words[1] > 0x7ffffU && insn.words[1] < 0xfff80000U;
             if (wide) mov_imm(251, insn.words[1]);
             const bool immediate = opcode == 0x817 && !wide;
@@ -3079,7 +3079,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 insn.Bits(75, 5) != 0) {
                 // (longshot) LEA.HI Rd, Ra, c[..], RZ, s with no .X and no carry out: the constant plus the high
                 // word of (Ra << s), Ra shifted right by 32 - s (arithmetic with .SX32, bit 73), as the register
-                // form's high word (0x211). 40 of OoT's vertex programs stopped here ("constant LEA carry mode")
+                // form's high word (0x211). 40 of the game's vertex programs stopped here ("constant LEA carry mode")
                 const u32 b = operand(1, false);
                 emit(0x3828000000000000ULL | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
                      (u64{32 - insn.Bits(75, 5)} << 20) | (u64{insn.Bits(73, 1)} << 48));
@@ -3356,8 +3356,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 break;
             }
             // (longshot) the link's MOV (the return PC into Rlink) up to sixteen instructions back, those between
-            // writing other registers and not branching (OoT's mesh programs set it ten instructions before)
-            // (longshot: up to 48: OoT's foliage mesh programs set it eighteen instructions before)
+            // writing other registers and not branching (the game's mesh programs set it ten instructions before)
+            // (longshot: up to 48: the game's foliage mesh programs set it eighteen instructions before)
             u32 setup = index;
             for (u32 back = 1; back <= 48 && back <= index; ++back) {
                 const Instruction& prior = code[index - back];
@@ -3421,7 +3421,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 return false;
             };
             bool linked = active_link && return_reg == *active_link;
-            // (longshot) the stores write no register: their bits 16-23 are no destination (OoT's mesh programs spill
+            // (longshot) the stores write no register: their bits 16-23 are no destination (the game's mesh programs spill
             // between the copy and the RET)
             const auto is_store = [](u32 op) {
                 return op == 0x385 || op == 0x386 || op == 0x387 || op == 0x388 || op == 0x985 || op == 0x986 ||
@@ -3469,7 +3469,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16});
             emit(0xe24000000000000fULL | branch_predicate);
             // (longshot) a loop that leaves only by predicated EXITs: the program ends at the closing self-branch after the
-            // loop's unconditional jump back, which nothing falls into (one of OoT's compute programs, its EXITs all @P0)
+            // loop's unconditional jump back, which nothing falls into (one of the game's compute programs, its EXITs all @P0)
             const auto unconditional_jump = [&](const Instruction& before) {
                 const u32 op = before.Bits(0, 12);
                 return before.Bits(12, 4) == 7 && ((op == 0x947 && before.Bits(87, 4) == 7) || op == 0x94d);
@@ -3488,7 +3488,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const bool write = opcode == 0x927;
             const u32 region = insn.Bits(76, 2);
             const bool output = insn.Bits(79, 1) != 0;
-            // (longshot) a read may be of the output region (.O): the program reading back what it wrote (one of OoT's
+            // (longshot) a read may be of the output region (.O): the program reading back what it wrote (one of the game's
             // task programs reads its payload so); a write is always to it
             if ((insn.words[2] & ~0xf800U) != 0 || (region != 0 && region != 3) || (write && !output) ||
                 (!write && region != 3) || (!write && dest == 255))

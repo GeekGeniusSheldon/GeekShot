@@ -13,8 +13,8 @@ int game_has(uint64_t fn);
 /* Calls the game's function at fn, the one way host code does: up to 8 integer arguments (x0..), its x0 into *ret (when
    ret is not NULL). sp: the stack pointer it runs with (aligned down to 16), so that the caller can put what the function
    reads through pointers in guest memory below its own stack first; 0: the context's own. Every register of the context
-   is put back afterwards (LR is 0 during the call: called from the host). c: the calling guest thread's context; NULL:
-   the calling thread's own (hos_ctx).
+   is put back afterwards (LR is 0 during the call: called from the host). c: the calling guest thread's own context (the
+   one the lifted code gave the host function making the call, or hos_ctx's outside one); NULL is refused.
 
    Only a guest thread can call (the function runs on its guest stack, with its thread-local storage); another thread is
    refused. A guest thread that gave its virtual core up (it is inside a block: a frame phase's callback, a wait) takes
@@ -49,5 +49,11 @@ typedef struct {
 
 /* game_call with *more (NULL: game_call itself): the same refusals, core rule and context put back */
 int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args, uint64_t *ret, const GameCallMore *more);
+
+/* (the game's Rust, guest::GuestCtx::run) Runs the game's function at fn on c as the lifted call would: the registers as
+   they are (the arguments, x8 and LR as the caller set them) and left as the function leaves them, nothing put back; a
+   site's callback that stands in for a call the lift makes (a replaced bl, a blr). The same refusals as game_call (no
+   context, another thread's, or no guest thread) and the same virtual-core rule. 1 when it ran; 0 when it did not. */
+int game_run(Ctx *c, uint64_t fn);
 
 #endif

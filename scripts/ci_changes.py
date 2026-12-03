@@ -45,7 +45,7 @@ DOCS_ONLY = (
 KEEP = ("docs/dev/reference/build-events.md",)
 # (what `compile --only renderer` reads: gpu/, the host and game headers it includes, the host files it compiles beside it
 # (host/posix/, pgo_rt.c, the MinGW shims), the third-party parts its plan names, the logo and its profile; the builder
-# and its Rust, tools.lock's compilers and CPM cache, the CI image's tools; and the job's own files)
+# and its Rust, tools.lock's compilers and headers, the CI image's tools; and the job's own files)
 RENDERER = (
     "gpu/*",
     "host/*.h",

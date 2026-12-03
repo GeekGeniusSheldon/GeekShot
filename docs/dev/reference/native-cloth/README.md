@@ -3,8 +3,9 @@
 The game's Havok cloth (the townspeople's clothes, Link's cap) runs on thirteen host kernels behind
 `HOS_NATIVE_CLOTH`: three whole functions and ten loops inside larger routines. Each kernel was written from a
 behavioural spec, and each hook hands back only what the code after it reads. This page says how the kernels were
-made, how they are hooked, what was proven and what was found after the proofs, and how to test a change. The glue is
-`game/oot_cloth.c`; its top comment is the short version.
+made, how they are hooked, what was proven and what was found after the proofs, and how to test a change. The kernels
+are `game/crates/cloth/kernels/`, C++ compiled into the game's Rust by the crate's `build.rs`; the hooks are the Rust of
+`game/crates/cloth/src/` (`lib.rs`'s top comment is the short version).
 
 ## The pieces
 
@@ -47,8 +48,9 @@ reproduced.
 
 ## The hooks are hook sites
 
-[hooks.md](../hooks.md) defines the forms. The cloth has 14 engine sites and 11 check-mode sites, `cloth.*` in
-`game/sites/sites.toml`, the build's `locations.toml` and `game/sites.def`.
+[hooks.md](../hooks.md) defines the forms. The cloth has 14 engine sites and 11 check-mode sites, the `cloth.*` rows of
+`game/sites/sites.toml` (what each is, and its `builds.e0f3ccfa` entry: where it is). Their callbacks are engine
+callbacks, `cloth::callbacks()`, installed at start by `game_core::engine`.
 
 - The three whole functions are `entry` sites that can return.
 - Each loop is a `jump` site to the loop's way out. A jump has one target, so a site sits where one is enough: the
@@ -56,8 +58,9 @@ reproduced.
   the branches into their loops. There "every record done" is a non-zero answer, and "part done" is an answer of 0 with
   the registers set for the first record left. The skinning site is at a block's head, inside the loop: it is asked
   again at each block the kernel did not take.
-- The sites at the ways out (`cloth.*End`) are check mode's compares. The start sets their callbacks only with
-  `HOS_NATIVE_CLOTH=check`; otherwise each costs a flag's load.
+- The sites at the ways out (`cloth.*End`) are check mode's compares. Their callbacks are installed only with
+  `HOS_NATIVE_CLOTH=check`; otherwise each costs a flag's load. With `HOS_NATIVE_CLOTH=0` no cloth callback is
+  installed at all: every site costs a flag's load, and the game runs as without this.
 - The anchor pass and Prepare Matrices each exist a second time, word for word, elsewhere in the game's code, so
   nothing inside them finds them once: their signatures end in the first word of the function that follows. The
   anchor's twin is its caller's other branch. It is not hooked; the same kernel would be exact for it.
@@ -91,8 +94,8 @@ this repository. Each kit was proven first: the earlier kernel passes it, and de
 
 1. **Each kernel against the game's routine**: 0 mismatches on at least four seeds of 20,000 cases, two of which the
    implementing run never saw, in three builds (x86-64-v3, x86-64-v2, plain x86-64).
-2. **Each piece's real glue against the game's routine**, the callback of `game/oot_cloth.c` itself in place of the
-   kit's stand-in: 0 mismatches on seeds 11 and 31, 20,000 cases, three builds; and check mode's own compare reports a
+2. **Each piece's real glue against the game's routine**, the callback of the game's C cloth glue itself (before
+   its port to Rust, `game/crates/cloth/src`, in #2434) in place of the kit's stand-in: 0 mismatches on seeds 11 and 31, 20,000 cases, three builds; and check mode's own compare reports a
    deliberately broken kernel.
 3. **Three faults the kits' cases never reached, found after the wiring and fixed.** All are flush-to-zero cases on a
    fast (host float) path, where an intermediate result that is tiny was not flushed as the Arm flushes it:
@@ -123,11 +126,13 @@ fixes above.
 
 ## Testing
 
-1. The suites: `python tests/run_all.py cloth test_switch_table test_game_boundary`. `tests/cloth_glue.py` builds the
-   glue for a test with stand-ins for `game_host.h` and `sites.h`; `tests/test_oot_cloth.py` also runs the hooks as the
-   lift lowers them. Where a site is placed is checked by `cargo test -p sites` and `longshot-builder dev sites`.
+1. The suites: `cargo test -p cloth` (the hooks on the stand-in host: what each hands back and writes against the kernel
+   on the same bytes, the declines, check mode's compare, which callbacks the switch installs, the kernels' struct
+   layouts) and `python tests/run_all.py cloth test_switch_table test_game_boundary` (the kernels against their specs,
+   built four or five ways to one digest). Where a site is placed is checked by `cargo test -p sites` and
+   `longshot-builder dev sites`.
 2. A build, then the game with `HOS_NATIVE_CLOTH=check` in a place with cloth: every `MISMATCHES` count in the
-   `oot: cloth` log lines must be 0, and "not compared" says how many calls were done in part.
+   `cloth` log lines must be 0, and "not compared" says how many calls were done in part.
 3. Speed: main against the change, and the change with `HOS_NATIVE_CLOTH=0` against main, interleaved runs. The cloth
    limits the frame in the Lost Woods (child); in the Market and Kakariko it is about a millisecond a frame. Measured on
    main be663a08a (Ryzen 9 5900X, RTX 3090, uncapped): Lost Woods 118.2 -> 125.4 frames a second and the process's CPU
@@ -143,3 +148,5 @@ fixes above.
 - `bend/SPEC.md` section 4.2 puts "(all four lanes)" after lists of several names; the scope should be said per name.
 - The anchor pass's twin (f_81c7cb40) and Prepare Matrices' (f_81b54500) run translated.
 - Linux has not been built or run with this change.
+- The Rust port of the glue (#2434) has not been through the offline check against the game's routines that the C glue
+  was (point 2 above); check mode in the game holds it to the lifted code.

@@ -136,6 +136,8 @@ pub fn compile_options(p: &Places, upscalers: &[Upscaler], ngx: Option<&Path>) -
     c.mode = build_compile::Mode::Game;
     c.jobs = Some(p.jobs);
     c.store = Some(p.stores.compile());
+    // (the game's Rust the program carries, when the tree is the one it carries: no cargo in a player's build)
+    c.carried_rust = crate::sources::carried_rust(&p.root);
     // (a player's build: no console window, the shaders prepared before the title)
     c.settings.release = true;
     c.settings.fsr = upscalers.contains(&Upscaler::Fsr4);
@@ -281,10 +283,14 @@ fn finished_files(
     let build = &p.work.build;
     // (the game is the folder's own exe, its libraries beside it)
     let game_dir = p.out.clone();
-    let exe_name = if windows { "longshot.exe" } else { "longshot" };
+    let exe_name = build_core::game_layout::program_name(windows);
     let mut files = Vec::new();
     let exe = built.game.clone().ok_or_else(|| Error::format("the compile", "no game linked"))?;
     files.push((exe, game_dir.join(exe_name)));
+    // (RX_GAME_MODULE: the lifted game apart, beside the runtime, which looks for it there)
+    if let Some(m) = &built.game_module {
+        files.push((m.clone(), game_dir.join(build_compile::GAME_MODULE_SO)));
+    }
     if let Some(vk) = &built.renderer {
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));
     }
@@ -312,8 +318,12 @@ fn finished_files(
         }
     }
     files.push((p.work.image.join("image.bin"), p.out.join("data/image.bin")));
-    for (vendor, licence) in [("reshade_fx", "LICENSE.md"), ("stb_image", "LICENSE")] {
-        for name in [licence, "PROVENANCE.md"] {
+    // (shaderc's: linked into the game's Rust, for the mods' screen effects)
+    let shaderc = ["LICENSE.shaderc", "LICENSE.glslang", "LICENSE.spirv-tools", "LICENSE.spirv-headers"];
+    for (vendor, licences) in
+        [("reshade_fx", &["LICENSE.md"][..]), ("stb_image", &["LICENSE"][..]), ("shaderc", &shaderc[..])]
+    {
+        for name in licences.iter().copied().chain(["PROVENANCE.md"]) {
             let src = p.root.join("third_party").join(vendor).join(name);
             if src.is_file() {
                 files.push((src, p.out.join("data/licenses").join(vendor).join(name)));
@@ -334,6 +344,10 @@ impl Drop for StopEarly {
         }
     }
 }
+
+/// The game folder's folder of the script system mods an older build installed: they are embedded in the program now
+/// (`api::system_disk`), so whatever is left there is taken out.
+const SYSTEM_MODS: &str = "system_mods";
 
 /// A stage's seconds, noted.
 struct Clock {
@@ -421,16 +435,16 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let mut clock = Clock::new();
     build_core::stay_awake(); // (a build is the best part of an hour, and sleep stopped it)
     // (before anything is made: a refused place gets no folder and no lock file)
-    folder::check_places(
-        &p.out,
-        &p.work.dir,
-        &[("work folder", &p.work.dir), ("store", &p.stores.root), (folder::TOOLS, &p.root)],
-        &o.game,
-    )?;
+    let base = o.runtime.as_ref().and_then(|rt| rt.base.as_deref());
+    let mut apart = vec![("work folder", p.work.dir.as_path()), ("store", &p.stores.root), (folder::TOOLS, &p.root)];
+    apart.extend(base.map(|b| ("base game folder", b)));
+    folder::check_places(&p.out, &p.work.dir, &apart, &o.game)?;
     std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
     let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
     let _game_lock = build_core::lock::GameLock::take(&p.out)?;
     fsx::write_if_changed(&p.work.dir.join(layout::GAME_NOTE), p.out.display().to_string().as_bytes())?;
+    // (`dev runtime`: its caches seeded before anything reads them, the early preparation's choice among them)
+    let seeded = o.runtime.as_ref().map(|rt| rt.seed(&p.out, &p.root, r));
     let language = language(o, &p.out)?;
     // (the language an older game's menu may have chosen, read now: the install below can move a flat folder's layout)
     let menu_language = folder::menu_language(&p.out);
@@ -502,6 +516,8 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let _read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
     r.progress(0.3);
     let mut compile_opts = compile_options(p, &o.upscalers, fetched.ngx_sdk.as_deref())?;
+    // (the builder's stamp, which the game says in its hello: the builder that starts it refuses another's)
+    compile_opts.settings.build_stamp = o.stamp.as_ref().map(|s| s.builder.clone());
     let windows = compile_opts.settings.windows;
     if windows {
         // (the game's own name, as the read stage kept it, as the name Windows shows for the exe: the compile links
@@ -587,6 +603,10 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             r.progress(1.0);
             clock.done("read");
 
+            // (the mods' own hook sites: the accepted ones, placed by the lift)
+            let mod_sites =
+                crate::modsites::collect(o.profile.as_deref(), Some(&crate::play::mod_store()), &mut |l| r.log(l));
+
             // ---- lift
             let ask = LiftAsk {
                 image: p.work.image.clone(),
@@ -596,8 +616,14 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
                 profiling: stages::profiling(&p.root, &o.guest_profile),
                 jobs: p.jobs,
                 store: Some(p.stores.lifts()),
+                mod_sites: crate::modsites::taken(&mod_sites),
+                // (the builder's own table: one it cannot read is its error)
+                switches: lift::whole::switches::Switches::parse(&patches.switches)
+                    .map_err(|e| Error::format("the mods' switches", e))?,
             };
             let lifted = st.lift.lift(&ask, r)?;
+            let lifted_list = crate::modsites::lifted(&p.work.gen_dir, !ask.mod_sites.is_empty());
+            let mod_list = crate::modsites::list(&mod_sites, lifted_list.as_deref());
             clock.done("lift");
 
             // ---- compile
@@ -614,11 +640,11 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
                 other => return Err(Error::format("the compile", format!("not a game build: {other:?}"))),
             };
             clock.done("compile");
-            Ok((patches, lifted, compiled))
+            Ok(((patches, mod_list), lifted, compiled))
         })();
         // (a panic there ends the process (longshot-builder's hook, an internal_error): join returns its result)
         let (placed, romfs_seconds, made) = romfs.join().expect("the romfs's thread returns or the process ends");
-        let (patches, lifted, compiled) = rest?;
+        let ((patches, mod_list), lifted, compiled) = rest?;
         let placed = placed?;
         r.log(format!(
             "romfs: {} files, {:.1} GB, placed for the game ({romfs_seconds:.0} s, beside the lift and compile){}",
@@ -630,9 +656,9 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
                 format!("; {} damaged files stood in for", placed.stood_in.len())
             }
         ));
-        Ok(((patches, lifted), compiled, placed, made.unwrap_or_default()))
+        Ok((((patches, mod_list), lifted), compiled, placed, made.unwrap_or_default()))
     })?;
-    let ((patches, lifted), compiled) = (lifted, compiled);
+    let (((patches, mod_list), lifted), compiled) = (lifted, compiled);
     r.log(format!(
         "lift: {} units, {} lifted now, {} functions edited{}; compile: {} of {} units compiled now",
         lifted.units.0,
@@ -648,7 +674,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let (mut files, exe) = finished_files(p, &compiled, windows)?;
     files.extend(fetched.files.iter().cloned());
     // (the assets, made beside the compile into the work folder's finish/: in with the rest, and those made no more
-    // (a language no longer reworded) taken out)
+    // (a language no longer reworded) taken out; an older build's SDK tools (sdk/tools/) taken out too)
     let finish = p.work.finish();
     let assets: Vec<PathBuf> = if finish.is_dir() { fsx::files_under(&finish)? } else { Vec::new() };
     for rel in &assets {
@@ -657,10 +683,10 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let mut remove: Vec<PathBuf> = folder::installed(&p.out)
         .into_iter()
         .filter(|rel| {
-            crate::assets::MADE.iter().any(|m| {
-                rel.strip_prefix("data/").unwrap_or(rel) == *m
-                    || rel.strip_prefix("data/").unwrap_or(rel).starts_with(&format!("{m}/"))
-            })
+            let rel = rel.strip_prefix("data/").unwrap_or(rel);
+            let made = crate::assets::MADE.iter().any(|m| rel == *m || rel.starts_with(&format!("{m}/")));
+            // (an older build's system mods: embedded in the program now, never read from there)
+            made || crate::sdk::is_tools(rel) || rel.starts_with(&format!("{SYSTEM_MODS}/"))
         })
         .map(|rel| p.out.join(rel))
         .filter(|dst| !files.iter().any(|f| &f.1 == dst))
@@ -690,7 +716,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         }
         std::fs::create_dir_all(&dir).at(&dir)?;
     }
-    let n = folder::install(&p.out, &files, &fetched.pins, &remove)?;
+    let n = folder::install(&p.out, &files, &fetched.pins, &remove, base)?;
     // (the swap went in: what the game folder has of the builder's that this build is not, out now, never before)
     let gone = folder::after_swap(&p.out, &romfs.remove, romfs.romfs_dir);
     if !gone.is_empty() {
@@ -707,8 +733,9 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         );
     }
     r.log(format!(
-        "the game folder: {} files copied in, {} already there{}",
+        "the game folder: {} files copied in{}, {} already there{}",
         n.copied,
+        if base.is_some() { format!(" ({} of them linked from the base)", n.linked) } else { String::new() },
         n.kept,
         if n.removed.is_empty() { String::new() } else { format!(", {} removed", n.removed.join(", ")) }
     ));
@@ -734,6 +761,24 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     } else {
         fsx::write_if_changed(&list, patches.list.as_bytes())?;
     }
+    let modules_list = p.out.join(game_files::modules::LIST);
+    if patches.modules.is_empty() {
+        fsx::remove_file(&modules_list)?;
+    } else {
+        fsx::write_if_changed(&modules_list, game_files::modules::list_text(&patches.modules).as_bytes())?;
+    }
+    let table = p.out.join(game_files::switches::FILE);
+    if patches.switches.is_empty() {
+        fsx::remove_file(&table)?;
+    } else {
+        fsx::write_if_changed(&table, patches.switches.as_bytes())?;
+    }
+    // (what became of the mods' own sites, for the game's Mods tab and longshot/hooks)
+    let sites_list = p.out.join(sites::modsites::LIST_NAME);
+    match &mod_list {
+        Some(text) => fsx::write_if_changed(&sites_list, text.as_bytes()).map(|_| ())?,
+        None => fsx::remove_file(&sites_list)?,
+    }
     // (each made from the game's files and optional in the game: it shows its own without)
     let optional = |i: usize, what: &str, made: Result<()>| {
         if let Err(e) = made {
@@ -745,13 +790,19 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         optional(i + 1, what, result);
     }
     // (the game's language: the settings' game_language=, which the game reads (host/nn_applet.c); a build writes no
-    // language.txt (the maintainer's call). Into the profile's settings.ini, else the settings the game reads in this folder
+    // language.txt (the maintainer's call). Into the profile's settings, else the settings the game reads in this folder
     // without a profile, when they hold none: the language an older game's menu chose, kept in language.txt alone, else
     // this build's. A choice in them, the Insert menu's or the launcher's, is never written over)
-    let settings = match &o.profile {
-        Some(profile) => profile.join(launcher_profile::SETTINGS),
-        None => folder::settings_path(&p.out),
-    };
+    // (#2434: the settings folder's file, its one-time moves made first as the game's start makes them, so an older file is
+    // where the game looks before the line goes in: folder::settings_path)
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let _ = build_core::settings_folder::choose(
+        o.profile.as_deref(),
+        &p.out,
+        build_core::game_layout::organized(&p.out),
+        &cwd,
+    );
+    let settings = folder::settings_path(o.profile.as_deref(), &p.out);
     let (placed, gone) = folder::settle_language(&p.out, &settings, menu_language.unwrap_or(language))?;
     if placed == folder::Placed::Put {
         r.log(match menu_language {
@@ -796,9 +847,17 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     if let Ok((compiler, translator)) = crate::tools::stamps(&p.root) {
         version.push_str(&format!("compiler_stamp={compiler}\ntranslator_stamp={translator}\n"));
     }
+    // (and the program cache's format, which with the translator stamp says what the caches are good for: dev_runtime)
+    if let Some(format) = crate::tools::program_cache_format(&p.root) {
+        version.push_str(&format!("program_cache_format={format}\n"));
+    }
     // (what the game built from this tree can do that a launcher may ask: game/features.txt, in the record, which
     // `longshot-builder info` says)
     let features = std::fs::read_to_string(p.root.join("game/features.txt")).unwrap_or_default();
+    // (and the mods API's version, which `mod check` checks a mod's "api" against)
+    version.push_str(&folder::mods_api_line(
+        &std::fs::read_to_string(p.root.join("game/modapi/schema/api.toml")).unwrap_or_default(),
+    ));
     fsx::write_if_changed(&p.out.join("longshot_version.txt"), version.as_bytes())?;
     // (the two the finish wrote itself, in the note beside what the swap put in: `verify` checks them too)
     if let Err(why) = folder::note_written(&p.out, &folder::WRITTEN) {
@@ -807,6 +866,9 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let mut record = Record::new(&release, &o.game, &o.upscalers);
     record.stamp = o.stamp.clone();
     record.features = folder::features(&features);
+    // (the mods whose code is in this build, as the game will compare them at its start)
+    record.mods =
+        Some(game_files::code_mods::stamp(o.profile.as_deref(), Some(&crate::play::mod_store()), &patches.switches));
     record.streamline = fetched.streamline.map(str::to_string);
     record.write(&p.out)?;
     clock.done("finish");
@@ -833,9 +895,21 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
 
     // ---- the shaders (after the times: they stay comparable, without a GPU's minutes that can be switched off)
     let shader_start = Instant::now();
-    let prepared = match shaders::skipped(o.prepare_shaders, windows, env) {
-        Some(why) => shaders::not_prepared(r, why),
-        None => early.as_ref().and_then(|e| e.finish(r)).unwrap_or_else(|| {
+    let skipped = shaders::skipped(o.prepare_shaders, windows, env);
+    // (`dev runtime`: its caches stand for a preparation when they are known to be the tree's and prepared for this
+    // shader list (dev_runtime::kept). The early preparation keeps to it by itself: it starts only when the caches have
+    // no program cache, which caches that stand have)
+    let kept = match (&seeded, skipped) {
+        (Some(s), None) => crate::dev_runtime::kept(&p.out, s.stamp.as_ref()),
+        _ => None,
+    };
+    if let Some(why) = &kept {
+        r.log(format!("shaders: not prepared: {why}"));
+    }
+    let prepared = match (skipped, &kept) {
+        (Some(why), _) => shaders::not_prepared(r, why),
+        (None, Some(_)) => false,
+        (None, None) => early.as_ref().and_then(|e| e.finish(r)).unwrap_or_else(|| {
             shaders::prepare_unless_kept(
                 &exe,
                 exe.parent().unwrap_or(&p.out),
@@ -848,9 +922,16 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             )
         }),
     };
-    if !prepared && shaders::skipped(o.prepare_shaders, windows, env).is_none() {
+    if !prepared && skipped.is_none() && kept.is_none() {
         // (tried and failed for these inputs: noted, so the next start does not build again to fail again)
         shaders::note_failed(exe.parent().unwrap_or(&p.out), o.profile.as_deref(), windows, level, env);
+    }
+    // (`dev runtime`: a preparation that got to its end, noted with its caches and shared with the PC's other runtimes)
+    if prepared && let Some(s) = &seeded {
+        crate::dev_runtime::prepared(&p.out, s.stamp.as_ref());
+        if let Some(shared) = &s.shared {
+            crate::dev_runtime::publish(&p.out.join("cache"), shared, r);
+        }
     }
     if prepared && shader_start.elapsed().as_secs_f64() >= 1.0 {
         clock.stages.insert("shaders".into(), shader_start.elapsed().as_secs_f64());
@@ -1026,6 +1107,9 @@ fn alone_ask(root: &Path, work: &Work, stores: &Stores, jobs: usize) -> LiftAsk 
         profiling: stages::profiling(root, &crate::GuestProfile::Shipped),
         jobs,
         store: Some(stores.lifts()),
+        // (a lift alone is given no mods' sites nor switches: the next build places them again)
+        mod_sites: Vec::new(),
+        switches: lift::whole::switches::Switches::default(),
     }
 }
 
@@ -1101,14 +1185,15 @@ mod tests {
         let profile = root.join("selected profile");
         std::fs::create_dir_all(&out).unwrap();
         std::fs::create_dir_all(&profile).unwrap();
-        let exe = out.join("longshot");
-        std::fs::write(profile.join("settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        let exe = out.join(build_core::game_layout::program_name_here());
+        std::fs::create_dir_all(profile.join("settings")).unwrap();
+        std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         std::fs::write(out.join("longshot_options.ini"), "hdr=0\n").unwrap();
         std::fs::write(
             &exe,
             r#"#!/bin/sh
 if [ -n "$LONGSHOT_PROFILE" ]; then
-    cat "$LONGSHOT_PROFILE/settings.ini" > settings-seen || exit 1
+    cat "$LONGSHOT_PROFILE/settings/settings.ini" > settings-seen || exit 1
 else
     cat longshot_options.ini > settings-seen || exit 1
 fi

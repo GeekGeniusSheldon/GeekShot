@@ -203,7 +203,7 @@ def main():
     if "memory_gpu_written(" not in ranges or "const int gpu_written = snapshot" not in ranges:
         raise SystemExit("FAIL: uniform_range copies a uniform range the GPU wrote earlier in the submission (it does not ask "
                          "whether the GPU wrote it): the draw gets the bytes from before the GPU's write")
-    if "snapshot && !gpu_written ? BufferRef{} : gpu_buffer_bind(" not in ranges:
+    if "snapshot && !gpu_written ? BufferRef{} : fast_read_bind(" not in ranges:
         raise SystemExit("FAIL: uniform_range copies a uniform range the GPU wrote in the submission instead of binding it "
                          "in place")
     if ranges.index("const int gpu_written") > ranges.index("snapshot && !gpu_written ? BufferRef{}"):

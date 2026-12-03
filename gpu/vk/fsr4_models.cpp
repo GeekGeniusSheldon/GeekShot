@@ -520,13 +520,6 @@ Model native_model(const ScanResult& result, void* device, bool* supported) {
     return MODEL_UNKNOWN;
 }
 
-int parse_model_env(const char* value) {
-    if (!value || !*value) return -1;
-    if (std::strcmp(value, "auto") == 0 || std::strcmp(value, "0") == 0) return SELECT_AUTO;
-    if (std::strcmp(value, "lite") == 0 || std::strcmp(value, "1") == 0) return SELECT_LITE;
-    return -1;
-}
-
 const KnownLibrary* known_library(const char* sha256_hex) {
     if (!sha256_hex || std::strlen(sha256_hex) != 64) return nullptr;
     for (const KnownLibrary& k : kKnown) {

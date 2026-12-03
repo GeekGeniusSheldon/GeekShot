@@ -63,6 +63,7 @@ def section(text, first, before):
 FIXTURE = r'''
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/page_marks.h"
+#include "gpu/vk/wb_cpu_words_fast.h"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -81,6 +82,9 @@ FIXTURE = r'''
 #define CHECK(ok) do { if (!(ok)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #ok); std::exit(1); } } while (0)
 constexpr uint64_t kPageShift = 12, kChunkPages = 512, kPages = 1u << 14;   // (64 MB of guest pages: vk_memory.cpp has 512 GB)
 using VkBuffer = uintptr_t;
+namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
+// (RX_VK_WB_CPU_WORDS_FAST, the run's CW_MODE: 0 off, 1 on, 2 both, compared)
+int wb_cpu_words_fast_mode() { static const int m = std::getenv("CW_MODE") ? std::atoi(std::getenv("CW_MODE")) : 0; return m; }
 using VkCommandBuffer = uintptr_t;
 using VkPipelineLayout = uintptr_t;
 using VkPipeline = uintptr_t;
@@ -678,6 +682,7 @@ int main() {
         CHECK(is_known(pg) && is_known(pg + 2) && !is_known(pg + 1) && !is_known(pg + 3));
         CHECK(st_lfx.sync_known == 2 && st_lfx.sync_left_unknown == 3 && shadow_synced.empty());
     }
+    CHECK(st_cw_fast.mismatches == 0);
     std::puts("PASS: late_fix_build's fixes and waits, its stamp blocks, snapshots, their ranges and slots, and a CPU read of a fixed late page");
 }
 '''
@@ -721,7 +726,8 @@ def main():
         src.write_text(fixture, encoding='utf-8')
         subprocess.run([args.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT), str(src), '-o', str(exe)],
                        check=True)
-        subprocess.run([str(exe)], check=True, env=env, timeout=60)
+        for mode in '012':
+            subprocess.run([str(exe)], check=True, env={**env, 'CW_MODE': mode}, timeout=60)
 
 
 if __name__ == '__main__':

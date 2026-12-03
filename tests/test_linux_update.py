@@ -1,5 +1,5 @@
 """The Linux build's sysroot (builder/tools/linux-x64/sysroot.sh): its system libraries' aliases carried as their bytes, its one
-relative link kept (packed as tools.lock's archive, `longshot-builder dev tools make`, which keeps a relative link: build-
+relative link kept (packed as tools.lock's archive, `build-tools make`, which keeps a relative link: build-
 driver's tools/archive.rs test pack_is_deterministic_with_modes_and_links). (The game folder's launcher and bin/
 went with the old builder: longshot-builder puts the game in the folder itself; the sysroot's place is named by what it is
 in the object keys, builder/crates/build-compile/src/key.rs.)

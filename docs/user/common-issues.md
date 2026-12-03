@@ -3,7 +3,7 @@
 Find what you see below and follow its steps: each one names the exact message, file or setting to look for. Nothing
 fits, or the fix didn't work? [Still stuck?](#still-stuck) says where the log is and how to ask.
 
-Not sure where to start? Run Longshot's own check in a terminal, in its folder: `./Longshot.x86_64 doctor` on Linux,
+Not sure where to start? Run Longshot's own check in a terminal, in its folder: `./Longshot doctor` on Linux,
 `Longshot.exe doctor` on Windows (add `--profile <folder>` for a profile of your own). It looks at your graphics driver,
 free space, game files, folders, Windows' long paths and Defender, and whether Longshot is already running, and says a
 fix for anything in the way. It changes nothing.
@@ -46,9 +46,10 @@ The game reads its files from the `.nup` you built it from, where it was then. M
 A false alarm on unsigned programs: Longshot isn't code-signed yet.
 
 1. **Get the files back.** Restore them from Windows Security's **Protection history**, and add the launcher's folders
-   to its exclusions: `%LOCALAPPDATA%\LongshotLauncher` (its data: each version's builder, in
-   `toolchains`, and the build files, where the builder unpacks its build tools) and `%LOCALAPPDATA%\Programs\LongshotLauncher` (the launcher itself). The portable
-   launcher keeps its data in `LongshotLauncher-data` beside `LongshotLauncher.exe` instead.
+   to its exclusions: `%LOCALAPPDATA%\Longshot` (its data, with each version's builder in `data\versions`, and its
+   cache, where the builder unpacks its build tools), `%LOCALAPPDATA%\LongshotLauncher` (its settings) and
+   `%LOCALAPPDATA%\Programs\LongshotLauncher` (the launcher itself). The portable launcher keeps its data and cache in
+   the `Longshot` folder beside `LongshotLauncher.exe` instead (an older portable copy: `LongshotLauncher-data`).
 2. **Build again.** If a file is still missing, delete that version's folder in
    `%LOCALAPPDATA%\LongshotLauncher\toolchains` (it is named after the version, such as `v3.0.0`): the next build
    downloads it again and checks it. If the build then says a build tool is missing, remove the build files (the launcher's
@@ -194,7 +195,8 @@ Without mesh shaders, Longshot draws through its compute fallback, which leaves 
 2. **Watch the memory.** It can use much more graphics memory, and stalls when the card runs out. To undo it, turn the
    row off and restart.
 
-If the row can't be changed, `longshot_env.txt` sets it: remove its `RX_VK_ASTC_RGBA8=1` line.
+If the row can't be changed, the start sets it for the run (a `LONGSHOT_SET` line in `longshot_env.txt` naming
+`system/developer:astc_as_rgba8`): remove that line.
 
 [Search AMD reports](https://longshot.magicbean.dev/progress/#problem-search?q=amd)
 
@@ -325,7 +327,7 @@ Keep save files private: don't post them.
 
 Change **Gameplay → Game language** in the menu and restart, or choose it on the launcher's **Profiles** page. Either
 keeps it with your profile's settings, so an update keeps it too. A version from before that still had a `language.txt`
-in its game folder: the first start after the update moves its language into your settings and removes the file.
+in its game folder: the update moves its language into your settings and removes the file.
 
 [Search language reports](https://longshot.magicbean.dev/progress/#problem-search?q=language)
 
@@ -353,7 +355,7 @@ means a guess, not a known virus.
    paste it into the form's `longshot_log.txt` box, then say what you were doing. The game sends nothing itself.
    **Open the log folder** shows the logs. The report is also saved in the game folder's `bug-reports/pending` folder.
 2. **Make a bug report.** Open the menu (<kbd>F1</kbd>), go to **Gameplay** and choose **Bug report**. It saves a folder
-   in `bug-reports` in the game folder with the log, a picture and `report.txt`, which ends with a link that opens the
+   in `bug-reports` in the game folder, and opens it, with the log, a picture and `report.txt`, which ends with a link that opens the
    report form already filled in. Your home folder and user name are taken out.
 3. **Or find the log yourself,** if the game doesn't get that far: `longshot_log.txt` in the game folder's `logs` folder is the last
    run, and `longshot_log.1.txt` to `.4.txt` the four before it. On Linux, `longshot_startup.log` has the startup

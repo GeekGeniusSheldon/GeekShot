@@ -86,16 +86,17 @@ def cache_store(path):
 
 
 class Store:
-    """The shader store's spirv.pack, read by place: a 16-byte head ('LSPK', version, the store's id), then blobs of a
-    24-byte head (two u64 hashes, the u64 word count) and the words; a record names the words' offset and their hash"""
+    """The shader store's spirv.zpack, read by place: a 16-byte head ('LSPK', version, the store's id), then blobs of a
+    24-byte head (two u64 hashes, a u64 of the word count and, in its high half, the bytes stored) and those bytes: one
+    zstd frame of the words, or the words themselves. A record names the bytes' offset and the words' hash"""
 
     def __init__(self, folder):
-        path = os.path.join(folder, "spirv.pack") if folder else ""
+        path = os.path.join(folder, "spirv.zpack") if folder else ""
         self.f = open(path, "rb") if path and os.path.isfile(path) else None
         self.id = 0
         if self.f:
             head = self.f.read(16)
-            if len(head) == 16 and struct.unpack_from("<2I", head) == (0x4B50534C, 1):
+            if len(head) == 16 and struct.unpack_from("<2I", head) == (0x4B50534C, 2):
                 self.id = struct.unpack_from("<I", head, 8)[0]
 
     def read(self, at, words, hash_a, hash_b):
@@ -104,9 +105,21 @@ class Store:
             return None
         self.f.seek(at - 24)
         head = self.f.read(24)
-        if len(head) < 24 or struct.unpack("<3Q", head) != (hash_a, hash_b, words):
+        if len(head) < 24:
             return None
-        data = self.f.read(4 * words)
+        a, b, sizes = struct.unpack("<3Q", head)
+        stored = sizes >> 32
+        if (a, b, sizes & 0xFFFFFFFF) != (hash_a, hash_b, words) or not 0 < stored <= 4 * words:
+            return None
+        data = self.f.read(stored)
+        if len(data) != stored:
+            return None
+        if stored < 4 * words:
+            import zstandard   # (one of the pipeline's dependencies: only a store's compressed blobs need it)
+            try:
+                data = zstandard.ZstdDecompressor().decompress(data, max_output_size=4 * words)
+            except zstandard.ZstdError:
+                return None
         return data if len(data) == 4 * words else None
 
 

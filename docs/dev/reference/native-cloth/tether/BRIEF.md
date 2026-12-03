@@ -9,7 +9,7 @@ Write `cloth_tether.cpp`, the host kernel for one loop of a Havok cloth solver (
 particle back towards an anchor particle when their distance exceeds a rest length), from the specification in this
 folder. TIME BOX: 45 minutes; at 45 minutes stop and report where you are.
 
-You may read ONLY these files in `C:\Repos\OoT-Modding\longshot-dev\cloth-spec\tether\`: `SPEC.md`, `INTERFACE.md`,
+You may read ONLY these files in `C:\Repos\Longshot-work\longshot-dev\cloth-spec\tether\`: `SPEC.md`, `INTERFACE.md`,
 `HARNESS.md`, `cloth_tether.h`, `cloth_common.hpp`, `cloth_wlane.hpp`. Do NOT open or search anything else: not
 `check.py` or `shim_81c88940.c` beyond running `check.py`, not the work folders it builds in, not
 `longshot-dev\cloth-rewrite-tools` or any other folder of this repository, not the Longshot repositories or worktrees
@@ -29,7 +29,7 @@ lanes together with SSE where the spec computes vectors, keep the per-record che
 everything in the class, only `w` outside it), and do not copy what you need not. If it stays slower, report which
 part and why.
 
-Check with (from `C:\Repos\OoT-Modding`; `check.py` puts the compiler on PATH itself):
+Check with (from `C:\Repos\Longshot-work`; `check.py` puts the compiler on PATH itself):
 
 ```
 venv\Scripts\python.exe -I longshot-dev\cloth-spec\tether\check.py G:\agent-runs\cloth-spec\tether\cloth_tether.cpp --work G:\agent-runs\cloth-spec\tether\work

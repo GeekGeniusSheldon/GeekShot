@@ -28,6 +28,7 @@
 #include <windows.h>
 
 #include "vk_internal.h"
+#include "setting_text.h"   // (writeback_max_kb as RX_VK_WB_MAX_KB's text, for wb_learn::max_bytes)
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
@@ -70,8 +71,8 @@
 #include "longshot_env.h"
 #endif
 #include "vk_draw.h"   // (extern_guarded_shader_module, extern_guarded_compute)
-#include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 #include "ubo_ssbo_fast.h"
+#include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
 namespace {
@@ -102,7 +103,7 @@ struct Pool {
     uint64_t direct_write_epoch = 0;   // (the part that last wrote it in guest memory, before it had a mirror)
     uint64_t retired_value = 0;  // (retired: the submission that may still use it)
     bool was_mirrored = false;   // (its mirror was given back: its pages stay in the captures, for the next one)
-    // (longshot) the bytes bound from it, at most 1 MB a binding (RX_VK_MIRROR_HEAT_CAP_KB), decayed every 16 submissions: which
+    // (longshot) the bytes bound from it, at most 1 MB a binding (mirror_heat_cap_kb), decayed every 16 submissions: which
     // pools the GPU reads most, for mirrors_by_heat. Added to without the lock (__atomic), read under it. Neither the whole bound
     // ranges nor the bindings alone: on a 4 GB RTX 3050 Ti a 160 MB pool bound ~0.6 times a submission, 57 MB a binding (21 GB of
     // ranges every 600 submissions), and a 132 MB one bound ~7 times, 1.1 MB a binding (4.7 GB); with the 132 MB one's mirror the
@@ -110,7 +111,7 @@ struct Pool {
     // whole), and small pools bound a thousand times a frame for a few bytes each held the room by their count
     uint64_t heat = 0;
     // (longshot) its mirror's VRAM refused by the driver (a full or cut-up 4 GB card): tried again from this submission on, as the
-    // texture cache gives VRAM back, instead of never (RX_VK_MIRROR_HEAT=0: never, as before)
+    // texture cache gives VRAM back, instead of never (mirror_heat Off: never, as before)
     uint64_t retry_epoch = 0;
     uint8_t refusals = 0;
     static uint64_t heat_of(uint64_t size) {
@@ -232,7 +233,7 @@ constexpr VkBufferUsageFlags kUsage =
 // 3-8 fps with 11 ms of GPU work. A pool larger than udmabuf's size limit (/sys/module/udmabuf/parameters/size_limit_mb,
 // 64 MB unless raised) is made of several dma-bufs of at most that size, bound one after another into a sparse buffer, so the
 // pool is still one buffer with one device address and nobody has to raise the limit. RX_VK_NO_DMABUF=1: host pointers only,
-// as before; RX_VK_DMABUF_PIECE_MB=<n>: pieces of at most n MB (to try the sparse path with the limit raised)
+// as before; dmabuf_piece_mb=<n>: pieces of at most n MB (to try the sparse path with the limit raised)
 struct UdmabufCreate { uint32_t memfd, flags; uint64_t offset, size; };
 constexpr unsigned long kUdmabufCreate = (1ul << 30) | (sizeof(UdmabufCreate) << 16) | ('u' << 8) | 0x42;   // (_IOW('u', 0x42, ...))
 int dmabuf_memfd = -2, dmabuf_dev = -1, dmabuf_failures = 0;
@@ -386,8 +387,7 @@ bool import_dma_buf(uint64_t lo, uint64_t hi, Pool& p) {
                 fclose(f);
             }
             piece = dmabuf_limit;
-            if (const char* e = getenv("RX_VK_DMABUF_PIECE_MB"))
-                if (atoll(e) > 0) piece = std::min<uint64_t>(piece, (uint64_t)atoll(e) << 20);
+            if (const int32_t mb = settings_start().dmabuf_piece_mb; mb > 0) piece = std::min<uint64_t>(piece, (uint64_t)mb << 20);
         }
         logf("vk: guest memory as dma-bufs: %s", dmabuf_memfd >= 0 ? "yes" : !fn ? "no (no memfd window, or RX_VK_NO_DMABUF)"
                  : fd < 0 ? "no (the window is anonymous memory)" : !dev.dma_buf_import ? "no (VK_EXT_external_memory_dma_buf)"
@@ -1098,7 +1098,7 @@ bool gpu_pages_on() {
     static const bool v = env_on("RX_VK_GPU_PAGES");
     return v;
 }
-// (longshot, RX_VK_UB_SNAPSHOT's guard) The GPU writes this thread's recordings have noted that guest memory may not have
+// (longshot, ub_snapshot's guard) The GPU writes this thread's recordings have noted that guest memory may not have
 // yet: memory_stamp_gpu's (storage buffers a draw or a dispatch writes, buffer copies and fills, texture-to-buffer copies)
 // and memory_note_gpu_write's (bare and wide storage ranges). A uniform range among them is bound in place, where the GPU
 // reads it after that write in the queue's order, and not copied from guest memory and the captures, which do not have
@@ -1354,11 +1354,11 @@ uint64_t cap_reserved_bytes = 0;
 std::condition_variable cap_workers_done;
 #endif
 uint64_t cap_free_bytes = 0;   // (cap_free_mu)
-// (the spare buffers: 12 and, on a card of 6 GB or less, 32 MB of them; RX_VK_CAP_SPARE_MB=<n>: that many, 0: as before.
+// (the spare buffers: 12 and, on a card of 6 GB or less, 32 MB of them; capture_spare_mb=<n + 1>: that many, 1 no limit.
 // After a load the retired ones, 40-60 MB each, stayed as spares for good)
 uint64_t cap_spare_max() {
     static const uint64_t v = []() -> uint64_t {
-        if (dev.policy.set(Sw::cap_spare_max)) return dev.policy.cap_spare_max;   // (the switch, read by device_policy_env)
+        if (dev.policy.set(Sw::cap_spare_max)) return dev.policy.cap_spare_max;   // (the setting, read by device_policy_settings)
         // (the rule is device_policy.h's, asked with the allowance now, at the first call, and not the one at the start)
         uint64_t used = 0, allowed = 0;
         return policy_rule::cap_spare_max(vram_usage(&used, &allowed) ? allowed : 0);
@@ -1478,9 +1478,9 @@ void cap_free_trim(uint64_t keep_bytes) {
 }
 // (a capture's buffer by its size class: 2, 4, 8, then 16 MB and up to the MB. It was never under 16 MB, for captures of ~1 MB:
 // 25 kept ones were 413 MB of host-cached system memory, all resident, and three to a 64 MB block left 14 MB of each unused.
-// RX_VK_CAP_MIN_MB=<n>: the smallest (2), 16: as before. From 16 MB each has a memory object of its own: RX_VK_CAP_BLOCKS=1: not)
+// The capture_min_mb setting, <n>: the smallest (0 Auto: 2), 16: as before. From 16 MB each has a memory object of its own: RX_VK_CAP_BLOCKS=1: not)
 uint64_t cap_buf_size(uint64_t need) {
-    static const uint64_t min = (getenv("RX_VK_CAP_MIN_MB") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_CAP_MIN_MB"))) : 2u) << 20;
+    static const uint64_t min = (uint64_t)(settings_start().capture_min_mb > 0 ? settings_start().capture_min_mb : 2) << 20;
     uint64_t s = min;
     while (s < need && s < (16ull << 20)) s <<= 1;
     if (s >= need) return s;
@@ -1619,14 +1619,14 @@ std::vector<std::pair<uint64_t, uint64_t>> cap_ranges;   // (the mirrored pools 
 std::mutex cap_ranges_mu;
 uint64_t cap_ranges_ver = 1;   // (any of the captures' range lists changed: cap_ranges_mu)
 // doc: docs/dev/reference/architecture.md#rules-from-mkw (rule 2: nothing the replay reads comes from live guest memory)
-// (and the game's pools up to RX_VK_CAPTURE_POOL_MB (default 64; 0: none) from when they are made, mirrored or not:
+// (and the game's pools up to capture_pool_mb (default 64; 1: none, the value plus one) from when they are made, mirrored or not:
 // pools are imported, and mirrored, at the replay's first binding of them, two presents behind the game, and the
 // captures taken before that left them out. MK World moves its per-frame data to a new pool every so many frames:
 // the new pool's mirror was filled and synced from the game's memory as it was at the replay, its next frames' data
 // in it already, until a mirror made the slow way published the list again (seconds): shadows dark below a line,
 // the picture cyan below one, in bursts every 30 or 60 frames. The bigger pools hold textures, whose storage the
 // capture takes anyway.)
-// (RX_VK_CAPTURE_EAGER=<n>: only for their first n captures. Off: pools made at the load are bound by the menus much
+// (capture_eager_captures=<n>: only for their first n captures. Off: pools made at the load are bound by the menus much
 // later, and they flashed (30 in the main menu); and the pages the captures copy are almost all the mirrored pools'
 // anyway)
 std::vector<std::pair<uint64_t, uint64_t>> pool_cap_ranges;   // (merged; cap_ranges_mu)
@@ -1637,11 +1637,11 @@ uint64_t captures_made = 0, pool_cap_built = 0;              // (cap_ranges_mu)
 std::atomic<uint64_t> captures_begun{0};
 std::unordered_map<uint64_t, uint64_t> pool_first_seen;     // (a pool's start -> the capture it was first seen at)
 uint64_t capture_pool_max() {
-    static const uint64_t v = (getenv("RX_VK_CAPTURE_POOL_MB") ? (uint64_t)atoll(getenv("RX_VK_CAPTURE_POOL_MB")) : 64) << 20;
+    static const uint64_t v = (uint64_t)(settings_start().capture_pool_mb > 0 ? settings_start().capture_pool_mb - 1 : 64) << 20;   // (0 Auto, else n + 1)
     return v;
 }
 uint64_t eager_captures() {
-    static const uint64_t v = getenv("RX_VK_CAPTURE_EAGER") ? (uint64_t)atoll(getenv("RX_VK_CAPTURE_EAGER")) : 0;
+    static const uint64_t v = (uint64_t)std::max(0, settings_start().capture_eager_captures);   // (0: no limit)
     return v;
 }
 void refresh_pool_ranges_locked() {   // (cap_ranges_mu held)
@@ -2090,7 +2090,7 @@ PageMarks<kPages, kChunkPages> wb_ever;
 // (RX_VK_LOG_RB_WRITERS, diagnostics: set once it is on) each range noted, to rb_page_note (below, with the writers it keeps)
 void (*wb_writers_hook)(uint64_t lo, uint64_t hi, uint64_t value, uint64_t part) = nullptr;
 // (longshot) The bytes a write-back covers on a page it covers only in part, for a CPU read's wait (memory_writeback_value).
-// OoT keeps its culling tables double-buffered, two slots back to back of 0x9b040, 0x44b040, 0x8b040 and 0x1b580 bytes,
+// The game keeps its culling tables double-buffered, two slots back to back of 0x9b040, 0x44b040, 0x8b040 and 0x1b580 bytes,
 // none a whole number of pages: the slots' seam is one page. The GPU's write of this frame's slot noted that page with the
 // current part, and the CPU's read of the other slot, last frame's and long written, waited for it: in the Market at 4K,
 // ~10,700 reads of each table (5,400 of 0x1b580) each waited, not one byte changed by the wait, 1-8 ms where the GPU ran
@@ -2396,8 +2396,8 @@ void copy_helper_main() {
     }
 }
 int capture_copy_helpers() {   // (copy_pages and copy_pairs share one pool of helpers, started by the first call that splits)
-    static const int helpers = getenv("RX_VK_CAPTURE_THREADS")
-        ? std::clamp(atoi(getenv("RX_VK_CAPTURE_THREADS")), 0, 4)
+    static const int helpers = settings_start().capture_threads > 0   // (capture_threads, RX_VK_CAPTURE_THREADS: the count plus one)
+        ? std::clamp(settings_start().capture_threads - 1, 0, 4)
         : (env_on("RX_VK_LOW_SPEC") ? 0 : std::thread::hardware_concurrency() >= 12 ? 4 : 2);   // (four where the threads are spare)
     return helpers;
 }
@@ -2444,7 +2444,7 @@ void copy_pages(const uint32_t* pages, int64_t n, uint8_t* out, uint8_t* ok, uin
     copy_split(w, n);
 }
 /// (longshot) n 4 KB copies on the capture's copy helpers too: the texture shadow's (take_capture), thousands of pages a submit
-/// for OoT's game thread, which copied them one after another
+/// for the game's game thread, which copied them one after another
 void copy_pairs(const CopyPair* pairs, int64_t n) {
     CopyPart w{nullptr, 0, n, nullptr, nullptr};
     w.pairs = pairs;
@@ -2536,7 +2536,7 @@ std::unique_ptr<Capture> capture_make() {
     if (n > 0) early_check_cpu_pages(pages, n, false, 0);   // (RX_VK_LOG_EARLY_CHECK: the CPU's writes)
     const auto t_scan = std::chrono::steady_clock::now();
     // (longshot) A page the CPU wrote that a submission still on the GPU writes back: the copy waits for that write-back.
-    // OoT's exposure meter page is written by both: the GPU adds the frame's light into it and the CPU sets the sums back to
+    // The game's exposure meter page is written by both: the GPU adds the frame's light into it and the CPU sets the sums back to
     // 0 and fills in the rest. The CPU runs a frame ahead, and a copy taken before the write-back had landed had the GPU's
     // words from the frame before; the mirror sync of the page put them back over the GPU's newer ones, and the exposure
     // stepped for a frame (one-frame flashes, 40-120 a minute in Kokiri Forest). Only the copies of such pages wait, for the
@@ -3582,11 +3582,12 @@ double st_ld_read_wait_ms;
 } // namespace
 bool late_defer_on() {   // (readback_early.h's defer: where no pool has a mirror, as RX_VK_READBACK_EARLY unless given)
     static const bool on = [] {
-        const char* e = getenv("RX_VK_LATE_DEFER");
+        const SettingText set = setting_choice(settings_start().late_defer);   // (the late_defer setting, RX_VK_LATE_DEFER's text)
+        const char* e = set.c_str();
         const bool v = readback_early::defer(e, mirror_on(), readback_early_on());
-        logf("vk: late pages left to their reads %s", v ? (e ? "on (RX_VK_LATE_DEFER)" : "on, with the early reads (RX_VK_LATE_DEFER=0: off)")
+        logf("vk: late pages left to their reads %s", v ? (e ? "on (late_defer)" : "on, with the early reads (late_defer Off: off)")
              : mirror_on() ? "off: the pools have mirrors"
-             : e ? "off (RX_VK_LATE_DEFER)" : "off, as the early reads (RX_VK_LATE_DEFER=1: on)");
+             : e ? "off (late_defer)" : "off, as the early reads (late_defer On: on)");
         return v;
     }();
     return on;
@@ -3612,7 +3613,7 @@ void late_defer_cpu_read(uint32_t page, uint64_t gen, uint32_t slot, VmaAllocati
 }
 /// The late pages of c that are left to their reads (indices into c.pages, into `out`), and the write-back the rest wait for (0:
 /// none). A page in a texture's own storage waits: the shadow copies it at the take, for that texture's uploads. The shadow's
-/// spans are the whole pools (up to 256 MB) textures were uploaded from, and OoT's GPU results (the camera block, the
+/// spans are the whole pools (up to 256 MB) textures were uploaded from, and the game's GPU results (the camera block, the
 /// meters) share pools with textures: a page in a span but in no texture's storage is left to its reads, and the shadow lets
 /// its stale copy go (take_capture's late_index). One whose write-back that wait covers anyway is copied again with the rest
 uint64_t late_defer_split(const Capture& c, std::vector<uint32_t>& out, std::vector<uint64_t>& out_pv) {
@@ -4104,16 +4105,18 @@ void prefetch_chunks(uint64_t lo, uint64_t hi, uint64_t chunk) {
 /// would only mean more imports. RX_VK_IMPORT_CHUNK_MB=16: as before
 bool mirror_on();
 uint64_t import_chunk() {
+    // (the import_chunk_mb setting, RX_VK_IMPORT_CHUNK_MB: 0 Auto; else the MB plus one, 1 by pool)
     static const uint64_t chunk =
-        (uint64_t)(getenv("RX_VK_IMPORT_CHUNK_MB") ? std::max(0, atoi(getenv("RX_VK_IMPORT_CHUNK_MB"))) : mirror_on() ? 4 : 16) << 20;
+        (uint64_t)(settings_start().import_chunk_mb > 0 ? settings_start().import_chunk_mb - 1 : mirror_on() ? 4 : 16) << 20;
     return chunk;
 }
 /// (longshot) A game pool across a chunk's end had each chunk imported on its own, at the first binding in it, and a later
-/// binding across the end imported the two again as one, on the replay thread: OoT's 16 MB pool at 0x1021745000 bound at
+/// binding across the end imported the two again as one, on the replay thread: the game's 16 MB pool at 0x1021745000 bound at
 /// 0x1021ffff00+0x160 across 0x1022000000, 130-147 ms, the one hitch of a panning run in Kokiri. Up to this size an import
-/// takes the chunks of the game pools across its ends too (RX_VK_IMPORT_SPAN_MB, default 64; 0: not)
+/// takes the chunks of the game pools across its ends too (the import_span_mb setting, RX_VK_IMPORT_SPAN_MB: 0 Auto, 64;
+/// else the MB plus one, 1 not)
 uint64_t import_span() {
-    static const uint64_t span = (uint64_t)(getenv("RX_VK_IMPORT_SPAN_MB") ? std::max(0, atoi(getenv("RX_VK_IMPORT_SPAN_MB"))) : 64) << 20;
+    static const uint64_t span = (uint64_t)(settings_start().import_span_mb > 0 ? settings_start().import_span_mb - 1 : 64) << 20;
     return span;
 }
 /// [lo, hi), chunk-aligned, grown over the game pools that run across its ends, while it stays within import_span (pools_mu held)
@@ -4317,13 +4320,13 @@ Pool* pool_lookup(uint64_t guest, uint64_t size) {
 //   write generations) are copied in, in the recording's upload command buffer (submitted right before it).
 // - GPU -> guest: what the submission's shaders and copies may write into a mirror is copied back into the imported
 //   pool at the submission's end, so the CPU (and everything that reads guest memory) sees it.
-// RX_VK_MIRROR=0: no mirrors; RX_VK_MIRROR_MB: their budget (default by the card: mirror_budget.h auto_bytes).
+// buffer_mirrors=Off: no mirrors; RX_VK_MIRROR_MB: their budget (default by the card: mirror_budget.h auto_bytes).
 bool mirror_on() {
     static const int on = [] {
         // (device_policy.h mirrors: a discrete card, then the switch)
         // (longshot) on for GCN too (RX 400/500, Vega). k10 turned them off there (an RX 580 ran Kokiri Forest at 20 fps with them
         // and 24.5 without), but on today's renderer an RX 580 runs 28 to 54% faster with them in every area (Kokiri Forest 20.9
-        // -> 29.6 fps, Hyrule Field 27.5 -> 42.3), so every discrete card has them; RX_VK_MIRROR=0 still turns them off
+        // -> 29.6 fps, Hyrule Field 27.5 -> 42.3), so every discrete card has them; buffer_mirrors=Off still turns them off
         const int v = dev.policy.mirrors;
         logf("vk: VRAM mirror of buffer pools %s", v ? "on" : "off");
         return v;
@@ -4397,28 +4400,28 @@ namespace {
 // (longshot) room past the budget for the one hottest pool the full mirrors left out, while VRAM has it (mirrors_by_heat)
 uint64_t mirror_heat_extra = 0;
 uint64_t mirror_budget() {
-    // (by the card, the one rule: mirror_budget.h. No menu row or Quality preset sets it; RX_VK_MIRROR_MB=<MB> for a test. Plus mirrors_by_heat's room for its hottest pool)
+    // (by the card, the one rule: mirror_budget.h. No menu row or Quality preset sets it; the hidden mirror_budget_mb setting
+    // (RX_VK_MIRROR_MB=<MB>, stored n + 1) for a test. Plus mirrors_by_heat's room for its hottest pool)
     static const uint64_t b = [] {
-        if (const char* e = getenv("RX_VK_MIRROR_MB")) return (uint64_t)atoi(e) << 20;
+        if (const int32_t v = settings_start().mirror_budget_mb; v > 0) return (uint64_t)(v - 1) << 20;
         return mirror_rule::auto_bytes(device_vram_bytes());
     }();
     return b + mirror_heat_extra;
 }
 uint64_t mirror_bytes = 0, mirror_epoch = 0;
-// (longshot, mirrors_by_heat) the mirrors, past RX_VK_MIRROR_SMALL_PCT (70) % of the budget, only for a pool the GPU binds much
+// (longshot, mirrors_by_heat) the mirrors, past mirror_small_pct (70) % of the budget, only for a pool the GPU binds much
 // (mirror_hot_bytes): the rest stays for a hot pool. First come, first served, a hundred small pools bound at the start filled the
 // 512 MB of a 4 GB card, most of them written by the GPU (never given back), and a 132 MB pool the game's indirect dispatches read
 // stayed in system memory in most starts: the dispatches 4.6 ms a frame against 2.8 with it in VRAM (55 fps against 59.5, standing,
 // Kokiri Forest)
-uint64_t mirror_hot_bytes() {   // (RX_VK_MIRROR_HOT_MB, 64: a pool's heat, bound bytes decayed, from which it is hot)
-    static const uint64_t hot = (uint64_t)(getenv("RX_VK_MIRROR_HOT_MB") ? std::max(1, atoi(getenv("RX_VK_MIRROR_HOT_MB"))) : 64) << 20;
+uint64_t mirror_hot_bytes() {   // (the mirror_hot_mb setting, 0 Auto: 64, a pool's heat, bound bytes decayed, from which it is hot)
+    static const uint64_t hot = (uint64_t)(settings_start().mirror_hot_mb > 0 ? settings_start().mirror_hot_mb : 64) << 20;
     return hot;
 }
 uint64_t mirror_small_cap() {
-    static const uint64_t pct = [] {
-        const char* e = getenv("RX_VK_MIRROR_SMALL_PCT");
-        const int v = e ? atoi(e) : 70;
-        return (uint64_t)(v > 0 && v < 100 ? v : 100);
+    static const uint64_t pct = [] {   // (the mirror_small_pct setting: 0 Auto, 70; 100 no cap)
+        const int v = settings_start().mirror_small_pct > 0 ? settings_start().mirror_small_pct : 70;
+        return (uint64_t)(v < 100 ? v : 100);
     }();
     return pct >= 100 ? UINT64_MAX : mirror_budget() / 100 * pct;
 }
@@ -4511,13 +4514,13 @@ std::deque<std::pair<uint64_t, VkBuffer>> spare_doomed;
 int64_t st_spare_taken = 0, st_spare_made = 0, st_spare_kept = 0, st_spare_destroyed = 0;
 uint64_t sparse_spare_cap() {
     static const uint64_t cap = [] {
-        const char* e = getenv("RX_VK_SPARSE_SPARE_MB");
-        const uint64_t asked = (uint64_t)(e && *e ? std::max(0, atoi(e)) : (int)sparse_spare::kDefaultMb) << 20;
+        const int32_t v = settings_start().sparse_spare_mb;   // (sparse_spare_mb, RX_VK_SPARSE_SPARE_MB: 0 Auto, else n + 1)
+        const uint64_t asked = (uint64_t)(v > 0 ? v - 1 : (int)sparse_spare::kDefaultMb) << 20;
         // (never more than a quarter of the address space the device has for all its sparse resources together)
         const uint64_t cap = std::min<uint64_t>(asked, dev.props.limits.sparseAddressSpaceSize / 4);
         if (cap)
             logf("vk: sparse mirrors' buffers are kept for the next mirror of their size, up to %llu MB of address space "
-                 "(RX_VK_SPARSE_SPARE_MB=0: destroyed at once, as before)", (unsigned long long)(cap >> 20));
+                 "(sparse_spare_mb 1: destroyed at once, as before)", (unsigned long long)(cap >> 20));
         return cap;
     }();
     return cap;
@@ -5259,8 +5262,11 @@ int64_t st_wb_left, st_wb_left_bytes, st_wb_stale;
 uint64_t wb_cap() {
     static const uint64_t v = [] {
         // (hookshot) Default to 1024 KB cap to prevent ~68 MB/frame of unread culling write-backs over PCIe
-        const uint64_t b = getenv("RX_VK_WB_MAX_KB") ? wb_learn::max_bytes(getenv("RX_VK_WB_MAX_KB")) : (1024ull << 10);
-        wb_table.probation = (uint32_t)std::max(1, env_int("RX_VK_WB_PROBATION", (int)wb_table.probation));
+        // (the writeback_max_kb setting, RX_VK_WB_MAX_KB: 0 Auto, else n + 1, the switch's text through wb_learn::max_bytes;
+        // writeback_probation, RX_VK_WB_PROBATION: 0 Auto, the table's)
+        const SettingText max_kb = setting_number(settings_start().writeback_max_kb, 1);
+        const uint64_t b = max_kb.c_str() ? wb_learn::max_bytes(max_kb.c_str()) : (1024ull << 10);
+        if (settings_start().writeback_probation > 0) wb_table.probation = (uint32_t)settings_start().writeback_probation;
         if (b) logf("vk: written bindings over %llu KB are written back only where the CPU reads or writes them, after %u submissions "
                     "whole (RX_VK_WB_MAX_KB)", (unsigned long long)(b >> 10), wb_table.probation);
         return b;
@@ -5349,7 +5355,7 @@ static void wb_skips_report() {
     for (auto& kv : wb_skips) kv.second.bytes = 0, kv.second.n = 0;
 }
 
-// ---- (from PR 430, YunaraDebugs) Readback pages: GPU results the CPU reads (invalidate) and then writes, as OoT's exposure meter (a
+// ---- (from PR 430, YunaraDebugs) Readback pages: GPU results the CPU reads (invalidate) and then writes, as the game's exposure meter (a
 // sum the GPU adds into each frame; the CPU reads it and stores 0 back). On the console the GPU adds into that memory as it is when
 // its work runs, the CPU's 0 included. Here it adds into the pool's mirror, which takes the CPU's 0 only at a mirror sync of a submit
 // made after it: one made just before (the game's threads overlap) adds onto the old sum, the CPU reads 2x the next frame and 0 the
@@ -5377,7 +5383,7 @@ void memory_note_gpu_write(uint64_t gpu, uint64_t size) {
         if (!host->gpu_ptr(gpu, &avail) || avail < size) return;
         guest = host->gpu_guest(gpu);
     }
-    memory_gpu_writes_note(guest, size);   // (RX_VK_UB_SNAPSHOT's guard: a uniform range among them is bound in place)
+    memory_gpu_writes_note(guest, size);   // (ub_snapshot's guard: a uniform range among them is bound in place)
     if (mem_check_on()) mem_check_gpu_only(guest, size);   // (RX_VK_MEM_CHECK: these pages' GPU words are in the mirror alone)
     std::lock_guard lk(pools_mu);
     // and RX_VK_READBACK_EARLY's writers: a bare storage pointer's guessed range or a wide binding is written in
@@ -5919,7 +5925,7 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
     if (written) {
         p->gpu_written = true;   // (its mirror kept: mirrors_give_back)
         // (longshot) a binding over RX_VK_WB_MAX_KB (1024 when unset; 0 turns it off) that the CPU has not read through its
-        // probation queues no write-back: OoT writes tens of MB of culling lists and per-frame buffers through the GPU that
+        // probation queues no write-back: the game writes tens of MB of culling lists and per-frame buffers through the GPU that
         // the CPU never reads, and copying them back is most of a submit's memory sync (in Hyrule Field 68 -> 18 MB written
         // back a frame). Learned, not a plain size cap: the CPU does read
         // some large ones (wb_learn.h)
@@ -6037,8 +6043,8 @@ retired_give_back::Mode retired_mode() {
     constexpr bool windows = false;
 #endif
     static const retired_give_back::Mode m = [] {
-        const char* v = getenv("RX_VK_KEEP_RETIRED");
-        return retired_give_back::mode(v && *v, env_on("RX_VK_KEEP_RETIRED"), windows, dev.props.vendorID == 0x10DE);
+        const int v = settings_start().keep_retired_imports;   // (RX_VK_KEEP_RETIRED: 0 Auto, 1 Off, 2 On)
+        return retired_give_back::mode(v == 1 || v == 2, v == 2, windows, dev.props.vendorID == 0x10DE);
     }();
     return m;
 }
@@ -6128,10 +6134,14 @@ void retired_imports_give_back() {   // (pools_mu held)
     // for the GPU (dead_imports). Elsewhere those switches are not read and nothing waits. Unlike imports_give_back's
     // valve this one is on by default on Windows AMD and Intel and on any budget, not only under 12 GB: it frees pools nothing
     // uses any more, where that one takes pools still live but idle
-    static const uint64_t idle_ms = (uint64_t)std::max(1, env_int("RX_VK_RETIRE_SECS", 30)) * 1000;
-    static const uint64_t floor_ms = (uint64_t)std::max(0, env_int("RX_VK_RETIRE_MIN_SECS", 2)) * 1000;
-    static const int high = std::clamp(env_int("RX_VK_IMPORT_HIGH", 85), 0, 100);   // (0: off, as in imports_give_back)
-    static const int low = std::clamp(env_int("RX_VK_IMPORT_LOW", 75), 10, 95);
+    // (retire_seconds, RX_VK_RETIRE_SECS: 0 Auto; retire_min_seconds, RX_VK_RETIRE_MIN_SECS: 0 Auto, else n + 1)
+    static const uint64_t idle_ms = (uint64_t)(settings_start().retire_seconds > 0 ? settings_start().retire_seconds : 30) * 1000;
+    static const uint64_t floor_ms =
+        (uint64_t)(settings_start().retire_min_seconds > 0 ? settings_start().retire_min_seconds - 1 : 2) * 1000;
+    // (import_high_pct, RX_VK_IMPORT_HIGH: 0 Auto, else the percent plus one, 1 off as in imports_give_back; import_low_pct,
+    // RX_VK_IMPORT_LOW: 0 Auto)
+    static const int high = std::clamp(settings_start().import_high_pct > 0 ? settings_start().import_high_pct - 1 : 85, 0, 100);
+    static const int low = std::clamp(settings_start().import_low_pct > 0 ? settings_start().import_low_pct : 75, 10, 95);
     // (the driver asked every 16th submission, as imports_give_back does. What is already queued counts as given back:
     // the heap's use does not go down until the GPU is past it, and the next probe would queue for it again)
     uint64_t want = 0;
@@ -6313,9 +6323,10 @@ void imports_give_back() {   // (pools_mu held)
     // losses on Intel Arc and AMD right after imports went back, issues 17, 309 and 571): RX_VK_IMPORT_HIGH=85 turns it on
     // there. Retired imports have their own valve at the same watermarks (retired_imports_give_back), on by default on Windows
     // AMD and Intel whatever the budget: that one frees pools nothing uses any more, this one pools still live that have been idle
-    static const char* env_high = getenv("RX_VK_IMPORT_HIGH");
-    static const char* env_low = getenv("RX_VK_IMPORT_LOW");
-    static const int cap_mb = env_int("RX_VK_IMPORT_CAP_MB", -1);
+    // (import_high_pct, import_low_pct and import_cap_mb, once RX_VK_IMPORT_HIGH, _LOW and _CAP_MB: each 0 Auto; high and the
+    // cap their value plus one; a watermark given, the cap is the full budget's unless the cap is given too)
+    static const bool watermark_given = settings_start().import_high_pct > 0 || settings_start().import_low_pct > 0;
+    static const int cap_mb = settings_start().import_cap_mb > 0 ? settings_start().import_cap_mb - 1 : -1;
     // (longshot, 11-13) On on Windows NVIDIA too now. Off there, the live pools only grew: 8 to 150 imports, 0.1 to 2.3 GB, over
     // four areas on an RTX card (none given back), the process's working set with them. On Windows AMD and Intel it stays off by
     // default until it has been run there. The device losses it was turned off for came, as the retired pools' did, right after
@@ -6328,12 +6339,13 @@ void imports_give_back() {   // (pools_mu held)
 #else
     static const int high_default = 85;
 #endif
-    static const int high = std::clamp(env_int("RX_VK_IMPORT_HIGH", high_default), 0, 100);
-    static const int low = std::clamp(env_int("RX_VK_IMPORT_LOW", 70), 10, 95);
+    static const int high =
+        std::clamp(settings_start().import_high_pct > 0 ? settings_start().import_high_pct - 1 : high_default, 0, 100);
+    static const int low = std::clamp(settings_start().import_low_pct > 0 ? settings_start().import_low_pct : 70, 10, 95);
     const bool grace = retired_mode() == retired_give_back::Mode::GRACE;
     uint64_t evicted_waiting = 0;
     if (grace) {
-        static const int64_t wait_ms = (int64_t)std::max(1, env_int("RX_VK_RETIRE_SECS", 30)) * 1000;
+        static const int64_t wait_ms = (int64_t)(settings_start().retire_seconds > 0 ? settings_start().retire_seconds : 30) * 1000;
         const int64_t now = import_now_ms();
         for (auto& nh : evicted_pools) {
             Pool& p = nh.mapped();
@@ -6345,7 +6357,7 @@ void imports_give_back() {   // (pools_mu held)
     if (high <= 0 || ++calls % 16) return;   // (the driver asked every 16 submissions)
     uint64_t used = 0, budget = 0;
     if (!system_heap_usage(&used, &budget)) return;
-    const uint64_t cap = retired_give_back::live_budget(budget, (env_high && *env_high) || (env_low && *env_low), cap_mb);
+    const uint64_t cap = retired_give_back::live_budget(budget, watermark_given, cap_mb);
     static const bool logged_cfg = [&] {
         if (!cap)
             logf("vk: imports given back past %d%% of a %llu MB system heap budget: off (RX_VK_IMPORT_CAP_MB=0)", high,
@@ -6560,10 +6572,10 @@ void trims_settle() {
 // idle ones are: done on the GPU, not GPU-only or GPU-written data, no inheritance pending (read in system memory after, slower,
 // not wrong). Every 64 submissions, the hottest wanted pool first. On by default on cards of 6.5 GB or less (mirror_budget's rule
 // for them), where the budget is what keeps the hot pools out; measured only on a 4 GB card, so larger cards keep first come, first
-// served: their budget and the last 30 % mirror_small_cap keeps are not measured with it. RX_VK_MIRROR_HEAT=0 / 1: off / on on any card
+// served: their budget and the last 30 % mirror_small_cap keeps are not measured with it. the mirror_heat setting, Off / On: off / on on any card
 bool mirror_heat_on() {
     static const bool on = [] {
-        if (const char* e = getenv("RX_VK_MIRROR_HEAT")) return !env_value_off(e);
+        if (const int32_t v = settings_start().mirror_heat; v == 1 || v == 2) return v == 2;   // (0 Auto, 1 Off, 2 On)
         const uint64_t vram = device_vram_bytes();
         return vram && vram <= (6ull << 30) + (512ull << 20);
     }();
@@ -6625,7 +6637,7 @@ void mirrors_by_heat() {   // (pools_mu held)
             Pool* p = cold[i];
             if (logged++ < 40)
                 logf("vk: mirror of pool %#llx (%llu MB, heat %llu KB) given back for pool %#llx (%llu MB, heat %llu KB): the GPU reads "
-                     "that one more (RX_VK_MIRROR_HEAT=0: off)", (unsigned long long)p->lo, (unsigned long long)((p->hi - p->lo) >> 20),
+                     "that one more (the mirror_heat setting Off: off)", (unsigned long long)p->lo, (unsigned long long)((p->hi - p->lo) >> 20),
                      (unsigned long long)(p->heat >> 10), (unsigned long long)w->lo, (unsigned long long)(n >> 20),
                      (unsigned long long)(wh >> 10));
             mirror_free(*p);
@@ -6757,8 +6769,8 @@ bool mirror_make(Pool& pool) {
                 take = (uint64_t)std::count(live.begin(), live.end(), (uint8_t)1) * sparse_req.alignment;
             }
         }
-        // (longshot) the last RX_VK_MIRROR_SMALL_PCT (70) % of the budget only for a pool the GPU binds much (its heat, at least
-        // RX_VK_MIRROR_HOT_MB (64) MB of bound bytes, decayed: mirror_hot_bytes). Holding only the pools under 32 MB to 70 %, pools of
+        // (longshot) the last mirror_small_pct (70) % of the budget only for a pool the GPU binds much (its heat, at least
+        // mirror_hot_mb (64) MB of bound bytes, decayed: mirror_hot_bytes). Holding only the pools under 32 MB to 70 %, pools of
         // 44 to 68 MB took the rest before the 132 MB one
         const bool small_full = mirror_heat_on() && __atomic_load_n(&p->heat, __ATOMIC_RELAXED) < mirror_hot_bytes() &&
                                 mirror_bytes + take > mirror_small_cap();
@@ -7281,7 +7293,8 @@ void shadows_reap() {
 // themselves, which are allocations of their own: they are made only under the textures' lines. vram_pressure.h)
 bool shadow_room(uint64_t n) {   // (the shadows' budget, and room in VRAM: the textures and the mirrors come first)
     static const uint64_t cap = [] {
-        if (const char* e = getenv("RX_VK_WB_SHADOW_MB")) return (uint64_t)atoll(e) << 20;
+        // (the writeback_shadow_mb setting, RX_VK_WB_SHADOW_MB: 0 Auto, else n + 1)
+        if (const int32_t v = settings_start().writeback_shadow_mb; v > 0) return (uint64_t)(v - 1) << 20;
         uint64_t used = 0, allowed = 0;
         const uint64_t eighth = vram_usage(&used, &allowed) && allowed ? allowed / 8 : (uint64_t)512 << 20;   // (unsigned long on Linux)
         // (an integrated GPU's VRAM is the system's RAM: 512 MB at most there)

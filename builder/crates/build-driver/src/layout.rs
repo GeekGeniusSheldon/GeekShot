@@ -20,6 +20,9 @@
 //!   sources/<hash>/                a release's carried tree, unpacked (crate::sources), its tools linked in
 //!   tools/<name>-<hash>/           each carried tool once, for every release that carries it
 //!   runtimes/                      the upscalers' vendor files, by their SHA-256 (crate::runtimes)
+//!   mods/                          the mod store (game/crates/mod-store): sources' mods, fetched again when cleared
+//!     blobs/<h[..2]>/<sha256>        each file once, by its SHA-256 (the blobstore crate)
+//!     versions/<id>/<version>.json   one record per installed version: its files' paths and blobs, source, hash
 //! ```
 //!
 //! The stores live outside the builder's install folder and every work folder, so a new builder release finds them
@@ -363,9 +366,8 @@ pub fn tree_root(given: Option<&Path>, get: impl Fn(&str) -> Option<String>) -> 
             ),
         ));
     }
-    let carried = crate::sources::embedded();
-    if !carried.is_empty() {
-        return Ok(crate::sources::unpack(carried, &cache_root(crate::env_os))?.dir);
+    if !crate::sources::embedded().is_empty() {
+        return Ok(crate::sources::unpack_embedded(&cache_root(crate::env_os))?.dir);
     }
     let exe = std::env::current_exe().ok().and_then(|e| std::fs::canonicalize(e).ok());
     if let Some(found) = exe.as_deref().and_then(|e| e.ancestors().skip(1).find(|d| is_tree(d))) {

@@ -5,7 +5,7 @@ with, built from its source in third_party/renhdrum.
                                         [--cache <folder>] [--out <file>]
     python -I scripts/renhdrum.py check <file>
 
-`build` compiles third_party/renhdrum (RenHDrum v0.5.0, MIT OR Apache-2.0) with a pinned Rust (RUST below: each part's
+`build` compiles third_party/renhdrum (RenHDrum v0.5.0, MIT OR Apache-2.0) with the pinned Rust (tools.lock's: each part's
 SHA-256 checked, kept in --cache). Its one build dependency, the cc crate (and the two crates cc needs), is downloaded from
 crates.io and checked by the SHA-256 its Cargo.lock records; nothing else is asked of the network. Its build.rs compiles
 libopus 1.5.2 into the library, from third_party/opus (the same release as RenHDrum's own vendor/opus, which
@@ -44,29 +44,19 @@ SRC = os.path.join(ROOT, "third_party", "renhdrum")
 TARGETS = {"windows": "x86_64-pc-windows-gnullvm", "linux": "x86_64-unknown-linux-gnu"}
 BUILT = {"windows": "renhdrum.dll", "linux": "librenhdrum.so"}   # (cargo's names)
 NAMES = {"windows": "renhdrum.dll", "linux": "renhdrum.so"}      # (the game's)
-RUST_VERSION = "1.99.1"
-DIST = "https://static.rust-lang.org/dist/"
-# (the parts of a Rust that compiles the crate: rustc and cargo for this system, the target's standard library, and this
-# system's own when it is not the target's, for build.rs, which runs here)
-RUST = {
-    "linux": [
-        ("rustc-%s-x86_64-unknown-linux-gnu" % RUST_VERSION, "2ff05ff9c08a90861e7f6e4065b40a8b87463b4576186fd613871c3e37f2091f"),
-        ("cargo-%s-x86_64-unknown-linux-gnu" % RUST_VERSION, "53f3521949404d595efb06a55c12c5658d4ed1c75566f33d3d514eaebe70bd8a"),
-    ],
-    "windows": [
-        ("rustc-%s-x86_64-pc-windows-gnullvm" % RUST_VERSION, "00eb55f0c1fd330a0f7b82d288b32648b867bd523e55039d69c5914804dd7ad5"),
-        ("cargo-%s-x86_64-pc-windows-gnullvm" % RUST_VERSION, "44753601667a1b201c9e2e4233d8311e2e7d3321273d6041a07e3d4e7966025b"),
-    ],
-}
-RUST_STD = {
-    "windows": ("rust-std-%s-x86_64-pc-windows-gnullvm" % RUST_VERSION,
-                "8ddc26705e13c46530c898524b0d2657b7d416a25e8d9ffe369a97b23a619bf6"),
-    "linux": ("rust-std-%s-x86_64-unknown-linux-gnu" % RUST_VERSION,
-              "109b074225bf5b9ea3820890876bfdf4ed161adbfaf94b2b4b5984c85ee5d958"),
-    # (longshot-builder's Linux binary, static: scripts/longshot_builder.py)
-    "linux-musl": ("rust-std-%s-x86_64-unknown-linux-musl" % RUST_VERSION,
-                   "1dd241eaeb19ff3b5180461c77bdee93d6cafc669eda9de834e7c06b0ec3ca95"),
-}
+def _rust():
+    """(version, {system: {component: (archive's name, SHA-256, size, URLs)}}) of tools.lock's rust, the one pin"""
+    version, parts = None, {}
+    for target, system in (("linux", "linux-x64"), ("windows", "windows-x64")):
+        parts[target] = {}
+        for v, sha256, size, prefix, urls in helpers.lock_lines("rust", system):
+            name = prefix.split("/")[0]   # (rustc-1.99.1-x86_64-unknown-linux-gnu/rustc)
+            parts[target][name.split("-%s-" % v)[0]] = (name, sha256, size, urls)
+            version = v
+    return version, parts
+
+
+RUST_VERSION, RUST = _rust()
 # (host/rumble_renhdrum.c's RH_FUNCS, each with the renhdrum_ prefix)
 EXPORTS = tuple("renhdrum_" + n for n in (
     "version", "set_nx2_mode", "dualsense_dsp_create", "dualsense_dsp_destroy", "dualsense_dsp_set_half_target",
@@ -77,7 +67,7 @@ EXPORTS = tuple("renhdrum_" + n for n in (
     "xbox_rumble_destroy",
     "xbox_rumble_push_half_sample", "xbox_rumble_tick", "engine_create", "engine_destroy", "engine_push_half_sample",
     "settings_resolve_pure", "engine_apply_settings", "engine_tick"))
-# (Windows' own: present on every Windows 10 and 11, as they are for longshot.exe, which llvm-mingw links to the UCRT too)
+# (Windows' own: present on every Windows 10 and 11, as they are for longshot-game.exe, which llvm-mingw links to the UCRT too)
 SYSTEM_IMPORT = re.compile(r"^(kernel32|ntdll|advapi32|user32|bcrypt|bcryptprimitives|userenv|ws2_32|ucrtbase|"
                            r"api-ms-win-[a-z0-9-]+)\.dll$")
 # (every Linux system's own: the C library's parts, and GCC's unwinder, which every desktop system carries)
@@ -234,13 +224,15 @@ def host():
     return "windows" if os.name == "nt" else "linux"
 
 
-def fetch(name, want, cache):
-    """<cache>/<name>.tar.xz, downloaded when missing or not the pinned bytes; SystemExit when the download is not them"""
+def fetch(part, cache):
+    """<cache>/<name>.tar.xz of a Rust part, downloaded when missing or not the pinned bytes; SystemExit when the download
+    is not them"""
+    name, want, size, urls = part
     path = os.path.join(cache, name + ".tar.xz")
     if not (os.path.isfile(path) and helpers.sha256_file(path) == want):
         print("renhdrum: downloading %s.tar.xz" % name, flush=True)
         try:
-            helpers.download(DIST + name + ".tar.xz", path, want, timeout=300)
+            helpers.download(urls, path, want, size=size, timeout=300)
         except (OSError, ValueError) as e:
             fail(str(e))
     return path
@@ -267,15 +259,18 @@ def unpack_component(archive, name, prefix):
 
 
 def toolchain(cache, target):
-    """The pinned Rust for target (a RUST_STD key), unpacked once under cache (a folder named by the parts' hashes): its
+    """The pinned Rust (tools.lock's) for target (linux, windows), unpacked once under cache (a folder named by the parts' hashes): its
     bin/ folder. Its .complete note names every part's SHA-256 and is written last, so a folder another pin or a stopped
     unpack left is made again. An unpacked folder is trusted as this machine made it: CI keeps only the downloads, which
     fetch() checks by their SHA-256 each time, never an unpacked Rust (a restored one would run unchecked)"""
-    parts = RUST[host()] + [RUST_STD[target]] + ([RUST_STD[host()]] if host() != target else [])
-    key = hashlib.sha256("".join(h for _, h in parts).encode()).hexdigest()[:16]
+    # (rustc and cargo for this system, the target's standard library, and this system's own when it is not the target's,
+    # for build scripts, which run here)
+    here = RUST[host()]
+    parts = [here["rustc"], here["cargo"]] + [RUST[t]["rust-std"] for t in dict.fromkeys((target, host()))]
+    key = hashlib.sha256("".join(p[1] for p in parts).encode()).hexdigest()[:16]
     prefix = os.path.join(cache, "rust-%s-%s" % (RUST_VERSION, key))
     done = os.path.join(prefix, ".complete")
-    note = "".join("%s %s\n" % (n, h) for n, h in parts)
+    note = "".join("%s %s\n" % p[:2] for p in parts)
     try:
         with open(done, encoding="utf-8") as f:
             complete = f.read() == note
@@ -284,15 +279,16 @@ def toolchain(cache, target):
     if not complete:
         shutil.rmtree(prefix, ignore_errors=True)
         os.makedirs(prefix)
-        for name, want in parts:
-            unpack_component(fetch(name, want, cache), name, prefix)
+        for part in parts:
+            unpack_component(fetch(part, cache), part[0], prefix)
         with open(done, "w", encoding="utf-8") as f:
             f.write(note)
     return os.path.join(prefix, "bin")
 
 
 def locked_crates(lock):
-    """[(name, version, sha256)] of Cargo.lock's crates.io packages (the build's dependencies; the crate itself has none)"""
+    """[(name, version, sha256)] of Cargo.lock's crates.io packages (the build's dependencies; a path's are the tree's
+    own). Any other source is refused"""
     out = []
     for block in lock.split("[[package]]")[1:]:
         f = dict(re.findall(r'^(name|version|source|checksum) = "([^"]*)"', block, re.M))
@@ -303,6 +299,16 @@ def locked_crates(lock):
         elif "source" in f:
             fail("Cargo.lock's %s comes from %s, not crates.io" % (f.get("name"), f["source"]))
     return out
+
+
+def own_workspace(manifest):
+    """Make a throwaway Cargo.toml a workspace of its own. A cache inside another Cargo project (a launcher's data under
+    its checkout's target/, say) would otherwise make cargo walk up, take that project's workspace and refuse."""
+    with open(manifest, encoding="utf-8") as f:
+        text = f.read()
+    if not re.search(r"^\[workspace\]", text, re.M):
+        with open(manifest, "a", encoding="utf-8") as f:
+            f.write("\n[workspace]\n")
 
 
 def vendor_crates(cache, into, lock=None):
@@ -375,6 +381,7 @@ def cmd_build(a):
         os.makedirs(crate)
         for f in ("Cargo.toml", "Cargo.lock", "build.rs"):
             shutil.copy2(os.path.join(SRC, f), crate)
+        own_workspace(os.path.join(crate, "Cargo.toml"))
         shutil.copytree(os.path.join(SRC, "src"), os.path.join(crate, "src"))
         copy_opus(os.path.join(crate, "vendor", "opus"))
         # (cargo reads crates.io from the downloaded crates only: a cargo directory source, set in its home's config)

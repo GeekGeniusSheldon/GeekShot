@@ -1,6 +1,6 @@
 //! The lifter's own key (`LIFTER_SOURCES`): a hash of the sources of every crate that shapes the lifted code (the
 //! decoder, the discovery, the semantics, the mid IR, the passes, the IR writer, the profile, this crate, the edits' lowering) and the runtime written
-//! beside it, so a lift's cache is new exactly when the lifter is; and `EDITS_SOURCES`, a hash of the edits and sites crates (the
+//! beside it, so a lift's cache is new exactly when the lifter is; and `EDITS_SOURCES`, a hash of the edits, site-table and sites crates (the
 //! patches, the sites' placement and code), which the whole lift's key holds. Tests are left out: they change no output.
 //! The lifter's key also holds the compiler that builds it (`rustc -V`) and the Cargo.lock entries of the crates.io
 //! crates it is built with (this crate's dependencies, all the way down): either can change the lifted code too.
@@ -31,10 +31,15 @@ fn fnv(seed: u64, bytes: &[u8]) -> u64 {
 
 /// The hash of these files (named by their paths from `crates`), each a rerun trigger.
 fn hash(crates: &Path, all: Vec<PathBuf>) -> String {
-    let mut rel: Vec<(String, PathBuf)> = all
-        .into_iter()
-        .map(|p| (p.strip_prefix(crates).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p))
-        .collect();
+    hash_named(
+        all.into_iter()
+            .map(|p| (p.strip_prefix(crates).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p))
+            .collect(),
+    )
+}
+
+/// [`hash`] of files named as given (`<crate>/src/...`).
+fn hash_named(mut rel: Vec<(String, PathBuf)>) -> String {
     rel.sort();
     let (mut a, mut b) = (0xcbf2_9ce4_8422_2325u64, 0x8422_2325_cbf2_9ce4u64);
     for (name, path) in &rel {
@@ -140,11 +145,18 @@ fn main() {
     println!("cargo:rustc-env=LIFTER_SOURCES={a:016x}{b:016x}");
     // (the edits' data, compiled in: the patches, each site form's code. A change of them is a lift to do, not a new
     // lifter: the functions' own keys then say which units it changes)
+    // (the tables' reader, site-table, is a game crate: game-sites' build.rs reads the tables with it too)
     let mut edits = Vec::new();
-    for c in ["edits", "sites"] {
-        let dir = crates.join(c).join("src");
-        println!("cargo:rerun-if-changed={}", dir.display());
-        files(&dir, &mut edits);
+    let game_crates = crates.join("../../game/crates");
+    for (c, at) in [("edits", &crates), ("site-table", &game_crates), ("sites", &crates)] {
+        let dir = at.join(c);
+        println!("cargo:rerun-if-changed={}", dir.join("src").display());
+        let mut found = Vec::new();
+        files(&dir.join("src"), &mut found);
+        edits.extend(found.into_iter().map(|p| {
+            let rel = p.strip_prefix(&dir).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+            (format!("{c}/{rel}"), p)
+        }));
     }
-    println!("cargo:rustc-env=EDITS_SOURCES={}", hash(&crates, edits));
+    println!("cargo:rustc-env=EDITS_SOURCES={}", hash_named(edits));
 }

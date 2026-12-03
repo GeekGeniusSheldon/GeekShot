@@ -31,7 +31,6 @@
 #include "vk_texture.h"
 #include "upscaler_rows.h"
 
-#include "perf_curl.h"
 
 #ifdef _WIN32
 #include <psapi.h>   // (PROCESS_MEMORY_COUNTERS_EX, K32GetProcessMemoryInfo: ram_used_gb)
@@ -219,8 +218,9 @@ void begin_sample() {
 
 /// Post one summary itself, as the game's side of the statistics (the launcher only configured the address and the tick):
 /// keep a copy of what the relay took in perf_sent/, drop only what it refused, and leave a busy or unreachable answer for
-/// the next summary. --disable first so a player's .curlrc can't add a redirect, a proxy or an insecure option. At exit
-/// another curl may still hold send_mu: don't queue a second wait behind it, leave this summary for the next start
+/// the next summary. The builder posts it (builder_perf_send over the game's channel): the game starts no process (the
+/// sandbox refuses a confined one any), and a game no builder serves leaves it waiting. At exit another send may still
+/// hold send_mu: don't queue a second wait behind it, leave this summary for the next start
 pr::SendResult send_summary(const std::string& name) {
     namespace fsys = std::filesystem;
     std::unique_lock<std::mutex> lk(send_mu, std::defer_lock);
@@ -238,7 +238,13 @@ pr::SendResult send_summary(const std::string& name) {
                answer = pending / (name + ".answer.txt");
     std::error_code ec;
     fsys::remove(headers, ec), fsys::remove(answer, ec);
-    const int status = perf_curl::post(path, headers, answer, send_url);
+    // (the builder posts it, to the same address, read by itself from the stamp; -1 when no builder serves the game: left)
+    int status = -1;
+    if (host && host->builder_perf_send) {   // (both systems; the path as UTF-8, never the ANSI code page)
+        const auto u8 = path.u8string();
+        status = host->builder_perf_send(std::string(u8.begin(), u8.end()).c_str());
+    }
+    if (status < 0) return pr::SendResult::None;
     const pr::SendResult result = pr::send_result(status);
     fsys::remove(headers, ec), fsys::remove(answer, ec);
     if (!pr::drop_after(result)) return result;   // (busy or no answer: kept)
@@ -409,7 +415,10 @@ bool perf_report_init() {
     // (send what a previous session left first, then clear the files a crash or an unstoppable close left behind; on one
     // thread so a curl that's still running never has its header/answer files removed under it, and never on a frame's)
     std::thread([] { send_pending(); clean_pending(); }).detach();
-    period = pr::summary_period(getenv("RX_VK_PERF_INTERVAL"));
+    // (the perf_summary_seconds setting, RX_VK_PERF_INTERVAL: 0 Auto, the default; else held to 60 to 840)
+    period = settings_start().perf_summary_seconds > 0
+                 ? std::clamp<int>(settings_start().perf_summary_seconds, pr::kPeriodMin, pr::kPeriodMax)
+                 : pr::kPeriodDefault;
     if (host->perf_tracking) host->perf_tracking(1);
     started_ns = fps_clock();
     int64_t translated = 0;
@@ -435,11 +444,11 @@ void perf_frame(const fs::Frame& f, double wait_ms, int64_t pipe_waits) {
     const double translate = shader_translate_wait_ms();   // (only what a draw waited for: the jobs' run behind the game)
     const int64_t readback = texture_readback_wait_ns();
     // (the per-cause counters, all cumulative: their differences are this frame's, as the profiler's columns are)
-    static int64_t l_late, l_tex, l_uploads, l_upload_bytes, l_gone, l_pipe_waits, l_main[3];
+    static int64_t l_late, l_tex, l_uploads, l_upload_bytes, l_gone, l_pipe_waits, l_main[4];
     const int64_t late = memory_late_wait_ns(), tex = texture_frame_ns(), gone = (int64_t)texture_destroy_generation();
     int64_t uploads = 0, astc = 0, upload_bytes = 0;
     texture_stats(&uploads, &astc, &upload_bytes);
-    int64_t main[3] = {0, 0, 0};
+    int64_t main[4] = {0, 0, 0, 0};   // ([3], the acquire phase's, is the frame trace's alone)
     if (host->main_thread_times) host->main_thread_times(main);
     const auto delta = [](int64_t a, int64_t b) { return std::max<int64_t>(a - b, 0); };
     const int64_t d_late = delta(late, l_late), d_tex = delta(tex, l_tex), d_gone = delta(gone, l_gone),

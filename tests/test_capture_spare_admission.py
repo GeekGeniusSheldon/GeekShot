@@ -3,7 +3,6 @@
 python -I -B tests/test_capture_spare_admission.py [--cxx g++]
 """
 import argparse
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -65,6 +64,8 @@ static void destroy_buffer(VkBuffer b, VmaAllocation) { release(b, destroyed); }
 static void destroy_buffer_later(VkBuffer b, VmaAllocation) { release(b, queued); }
 static void cap_prewarm_class(uint64_t) {}
 static bool env_on(const char*) { return false; }
+struct StartSettings { int capture_min_mb = 0; };   // (the game's settings as the run started: Auto)
+static const StartSettings& settings_start() { static const StartSettings s; return s; }
 static unsigned cap_usage() { return 1; }
 static bool create_buffer_cached(uint64_t, unsigned, VkBuffer& b, VmaAllocation& a, void** m, bool) {
     ++allocations;
@@ -208,10 +209,7 @@ int main() {
         exe = path / "test.exe"
         subprocess.run([args.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread",
                         str(path / "test.cpp"), "-o", str(exe)], check=True)
-        # The scenarios assume the default 2 MiB minimum, not a player's override.
-        env = os.environ.copy()
-        env.pop("RX_VK_CAP_MIN_MB", None)
-        subprocess.run([str(exe)], check=True, timeout=15, env=env)
+        subprocess.run([str(exe)], check=True, timeout=15)   # (the default 2 MiB minimum: the setting at Auto)
 
 
 if __name__ == "__main__":

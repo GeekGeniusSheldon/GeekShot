@@ -8,7 +8,7 @@ the output of `check.py`.
 Write `cloth_bend.cpp`, the host kernel for one pass of a cloth solver's bending constraints, from the specification in
 this folder. TIME BOX: 45 minutes; at 45 minutes stop and report where you are.
 
-You may read ONLY these files in `C:\Repos\OoT-Modding\longshot-dev\cloth-spec\bend\`: `SPEC.md`, `INTERFACE.md`,
+You may read ONLY these files in `C:\Repos\Longshot-work\longshot-dev\cloth-spec\bend\`: `SPEC.md`, `INTERFACE.md`,
 `HARNESS.md`, `cloth_bend.h`, `cloth_wlane.hpp`, `cloth_common.hpp`. Do NOT open or search anything else: not
 `check.py`'s source or its `harness\` folder beyond running it, not the work folder it builds in, not
 `longshot-dev\cloth-rewrite-tools`, not any Longshot repository or worktree or its git history, not the translated game
@@ -25,7 +25,7 @@ Speed is a requirement, not a bonus: the kernel must be at least as fast as the 
 vectors where the spec computes lanes together, keep the class checks off the per-record dependency chain, and give
 plain SSE2 builds a correct (possibly slower) form. If the kernel stays slower, report which part and why.
 
-Check with (from `C:\Repos\OoT-Modding`):
+Check with (from `C:\Repos\Longshot-work`):
 `venv\Scripts\python.exe -I longshot-dev\cloth-spec\bend\check.py G:\agent-runs\cloth-spec\bend\cloth_bend.cpp`, then
 the same with `--bench`. Use `--cases 2000 --seeds 11` for quick rounds while working; the final check is the default.
 Done means: `OVERALL: PASS` at the default size (seeds 11 and 12, 20,000 cases each, all three builds: 0 mismatches and

@@ -48,32 +48,32 @@ inline uint32_t mma_software_staged_b = 0;
 // and no lane of a subgroup is missing at its barriers; without it no program stages B
 inline bool mma_software_full_subgroups = false;
 // (amd-fix) float colour outputs carry no NaN or infinity to their target (EmitSetFragColor): one NaN texel spreads
-// through bloom/blur/downsample averages into glowing blocks (OoT's flowers on AMD, Longshot issue 606). On for every
+// through bloom/blur/downsample averages into glowing blocks (the game's flowers on AMD, Longshot issue 606). On for every
 // card since v2.0.6 (vk_coopmat.cpp coopmat_init); RX_VK_NAN_GUARD=0 turns it off. Idea from NX2navi patch 0027.
 inline bool frag_nan_guard = false;
 // (amd-fix) gl_Position decorated Invariant (vertex and mesh outputs): the game draws a depth pre-pass, then the colour
 // pass again with depth EQUAL; Maxwell computes the same position in both, AMD's compiler may not without Invariant, and
 // the colour pass is then rejected in spots: holes showing the bright sky, blown up by bloom (the glowing flowers).
-// On for every card but NVIDIA (vk_coopmat.cpp); RX_VK_NO_INVARIANT=1 off. From NX2navi patch 0007.
+// On for every card but NVIDIA (vk_coopmat.cpp); position_invariant=Off turns it off. From NX2navi patch 0007.
 inline bool position_invariant = false;
 // (longshot) An out-of-bounds texel fetch answers zero, as NVIDIA's GPUs answer it (measured on an RTX 3090), rather than
 // whatever the host's does (EmitImageFetch). Vulkan leaves it undefined without robustImageAccess; on AMD the ground fog's
-// off-screen depth reads drew a pale box at the screen's edges. Every card but NVIDIA (gpu/vk/device_policy.h); RX_VK_FETCH_BOUNDS
+// off-screen depth reads drew a pale box at the screen's edges. Every card but NVIDIA (gpu/vk/device_policy.h); fetch_bounds
 inline bool fetch_bounds = false;
 // (longshot) and texel buffers' fetches too: only when robustBufferAccess2 is off (the Debug tab's Robust buffers Off, RX_VK_ROBUST=0,
 // or a driver without it), which otherwise answers their out-of-bounds reads with zero already (vk_coopmat.cpp)
 inline bool fetch_bounds_buffers = false;
 // (longshot) isnan tested on the value's bits (IsNan in emit_spirv_floating_point.cpp), not OpIsNan, for AMD's older Windows
-// shader compiler (RX 5000 and RX 6000: gpu/vk/device_policy.h); RX_VK_NAN_BITS=0 or 1
+// shader compiler (RX 5000 and RX 6000: gpu/vk/device_policy.h); nan_bits=Off or On
 inline bool nan_bits = false;
 // (longshot) In compute-fallback mesh stages, emit NoContraction f32 multiplies as OpFma(a, b, -0.0f) (EmitFPMul32):
 // AMD's older Windows proprietary shader compiler (RDNA 1 and 2: gpu/vk/device_policy.h) ignores NoContraction and
 // reassociates fma(t, v * rsq, add) into fma(rsq * t, v, add) in depth-only mesh fallback shaders where gl_Position
 // cannot be decorated Invariant, causing grass tips to fail the colour pass's EQUAL depth test and flash white.
-// OpFma(a, b, -0.0f) is IEEE-754 bit-exact with a * b and blocks the reassociation; RX_VK_MESH_STRICT_FMUL=0 or 1
+// OpFma(a, b, -0.0f) is IEEE-754 bit-exact with a * b and blocks the reassociation; mesh_strict_fmul=Off or On
 inline bool mesh_fallback_strict_fmul = false;
 // (longshot) a storage buffer table's entries searched in a loop the driver is asked not to unroll (DefineGlobalMemoryFunctions),
-// not one test an entry written out sixteen times. Mesa inlines every function, DontInline or not: OoT's foliage culling
+// not one test an entry written out sixteen times. Mesa inlines every function, DontInline or not: the game's foliage culling
 // (53caac5f) has 46 global accesses, each with its ~70 table entries written out, over 100k instructions that Intel's
 // compiler did not finish in minutes, and every compute pipeline queued behind it on Intel's one build thread waited:
 // mesh-drawn rocks and doors white, the forest grey. In a loop: 12 s. On for Intel's Mesa driver (vk_coopmat.cpp); RX_VK_GM_LOOP=0 or 1
@@ -83,8 +83,12 @@ inline bool global_table_loop = false;
 // Iris Xe the fallback's colour mesh stages are held to 32 lanes at the register file's limit, and each of their global loads,
 // inlined with its four buffers and three table entries, filled the program with spill code: 739acd67 (Hyrule Castle's) took
 // 12.3 ms a frame, 5.7 ms with its loads through the table, its 243 million loads the same words both ways. A storage buffer in a
-// virtual pool (from 1 TB) is not in the table and reads 0. On for Intel's Mesa driver (vk_coopmat.cpp); RX_VK_MESH_PAGES=0 or 1
+// virtual pool (from 1 TB) is not in the table and reads 0. On for Intel's Mesa driver (vk_coopmat.cpp); the mesh_fallback_pages
+// setting (RX_VK_MESH_PAGES) Off or On
 inline bool mesh_fallback_pages = false;
+// (longshot) The most mesh workgroups a task program may start (emit_spirv_mesh.cpp task_cap): the task_mesh_cap setting
+// (RX_VK_TASK_CAP), set by vk_coopmat.cpp coopmat_init; 0, one a task thread
+inline uint32_t task_mesh_cap = 0;
 // (longshot) Vertex, fragment, compute, task and mesh stages' global loads (native task and mesh stages and the mesh fallback's)
 // through the guest page table alone, as mesh_fallback_pages does. The search
 // over every bound storage buffer, inlined at each load, made a vertex stage with 61 loads 585 ms of RADV's compile (44 ms through

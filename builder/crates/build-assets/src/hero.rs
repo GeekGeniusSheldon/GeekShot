@@ -1,5 +1,5 @@
 //! The game's own banner for the launcher's Steam tile: one pinned frame of the game's staff-roll movie, from the
-//! player's own dump, with Longshot's mark drawn over its left third at build time.
+//! player's own dump, with Longshot's mark drawn over its middle.
 //!
 //! Nothing composed ships. The picture exists only in the player's own game folder (`longshot_hero.png`), made from
 //! the player's own romfs and the repository's own glyph master and face; the launcher (LongshotLauncher's
@@ -20,7 +20,7 @@
 //! - The mark's ink is measured as it is laid down and kept above the band Steam paints its Play gradient over.
 //!
 //! Decoding a frame needs no program the player must have: the demuxer and the AV1 decoder are built in
-//! (`webm.rs` reads the WebM's video track, `rav1d-safe` decodes its temporal units). A Windows PC has no ffmpeg at
+//! (`webm.rs` reads the WebM's video track, `re_rav1d` decodes its temporal units). A Windows PC has no ffmpeg at
 //! all and a Steam Deck's is whatever its system image ships that month, so a banner that depended on one would
 //! simply never appear for most players; a movie this cannot read is reported and leaves no banner. Nothing is staged
 //! to disk between runs: the frame travels decoder to memory to the game folder in one call, so a half-finished
@@ -31,6 +31,8 @@ use crate::raster::{Filter, Image};
 use crate::romfs::Romfs;
 use build_core::report::Reporter;
 use build_core::{Error, Result, fsx};
+use re_rav1d::pixel::{MatrixCoefficients, YUVRange};
+use re_rav1d::{Decoder, Picture, PixelLayout, PlanarImageComponent, Plane, Settings};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -45,6 +47,8 @@ pub const HERO_H: usize = 620;
 pub const FRAME_W: usize = 1920;
 /// See [`FRAME_W`].
 pub const FRAME_H: usize = 1080;
+/// The most pixels a movie's frame may have for the decoder to take it on.
+const MAX_FRAME_PIXELS: u32 = 120_000_000;
 /// The most a banner PNG may be (one sits near 1 MB; well over reads as broken output).
 pub const MAX_HERO_BYTES: usize = 8 << 20;
 
@@ -64,10 +68,6 @@ const GLYPH_HAZE: u8 = 60;
 const MARK_GLYPH_H: usize = 251;
 /// The word's size against the glyph's height (the start-up screen's proportions).
 const MARK_EM_RATIO: f64 = 0.15;
-/// The mark block's top left: the left third, its foot inside the band Steam paints clean.
-const MARK_X: i64 = 254;
-/// See [`MARK_X`].
-const MARK_Y: i64 = 180;
 /// Below this the detail page's Play gradient starts: the mark must end above it.
 const MARK_SAFE_BOTTOM: i64 = 498;
 /// The word's top below the glyph, as a share of the word size.
@@ -76,10 +76,10 @@ const WORD_GAP_RATIO: f64 = 0.30;
 /// A title's banner recipe: its movie (`/`-separated under the romfs), the whole-file frame, the band's top row.
 pub type Recipe = (&'static str, u32, i32);
 
-/// The recipes by title id: the movie, the frame and the band the project lead chose by eye on a real dump, frame by
-/// frame over the two seconds around it (the pedestal chamber's pull, the sword, Link and Navi inside the band, which
-/// runs 120 px above the middle to keep its bottom off the source's lower rows).
-pub static RECIPES: [(u64, Recipe); 1] = [(0x0400_4860_24DE_C000, ("Event/Movie/Dm_StaffCredit_0005.webm", 829, 110))];
+/// The recipes by title id: the movie, the frame and the band, chosen by the project lead by eye on a real dump. The
+/// frame is one of the movie's keyframes, so it is the only one decoded: a frame between two keyframes costs every
+/// frame since the earlier one.
+pub static RECIPES: [(u64, Recipe); 1] = [(0x0400_4860_24DE_C000, ("Event/Movie/Dm_StaffCredit_0005.webm", 1284, 110))];
 
 /// The first recipe whose movie this romfs has: a folder built without its .nup, or a game of several titles, still
 /// says which it is by the movies it has.
@@ -101,6 +101,14 @@ pub fn extract(bytes: &[u8], frame: u32) -> Result<Vec<u8>> {
 
 /// The `frame` shown, with its size, whatever that size is ([`extract`] holds the recipe's own).
 pub(crate) fn decode(bytes: &[u8], frame: u32) -> Result<(u32, u32, Vec<u8>)> {
+    // (the demuxer and the decoder (dav1d's C turned into Rust) run with the release build's arithmetic checks: a
+    //  damaged movie can overflow one, and that is this movie's error and no banner, never a builder that stops)
+    std::panic::catch_unwind(|| decode_unguarded(bytes, frame))
+        .unwrap_or_else(|_| Err(Error::format("the movie", "it stopped its reader or its decoder: left unmade")))
+}
+
+/// [`decode`], a panic and all.
+fn decode_unguarded(bytes: &[u8], frame: u32) -> Result<(u32, u32, Vec<u8>)> {
     let movie = crate::webm::read(bytes)?;
     match movie.codec.as_str() {
         "V_AV1" => decode_av1(&movie.frames, &movie.keyframes, frame),
@@ -124,14 +132,22 @@ fn decode_av1(units: &[Vec<u8>], keyframes: &[bool], want: u32) -> Result<(u32, 
         .next_back()
         .unwrap_or(0);
     let wanted = want as usize - start;
-    let mut decoder = rav1d_safe::Decoder::new()
+    let mut settings = Settings::new();
+    // (one thread: a unit's picture comes out as soon as the unit is in, never some units later)
+    settings.set_n_threads(1);
+    // (a stream the reference decoder would refuse is refused, not concealed, and so is a frame of absurd size)
+    settings.set_strict_std_compliance(true);
+    settings.set_frame_size_limit(MAX_FRAME_PIXELS);
+    let mut decoder = Decoder::with_settings(&settings)
         .map_err(|e| Error::format("the movie", format!("a decoder for its AV1 does not start ({e})")))?;
+    let undecoded = |e| Error::format("the movie", format!("its AV1 does not decode ({e})"));
     let mut shown = 0usize;
     for unit in &units[start..] {
-        let Some(frame) =
-            decoder.decode(unit).map_err(|e| Error::format("the movie", format!("its AV1 does not decode ({e})")))?
-        else {
-            continue;
+        decoder.send_data(unit.clone(), None, None, None).map_err(undecoded)?;
+        let frame = match decoder.get_picture() {
+            Ok(frame) => frame,
+            Err(re_rav1d::Error::Again) => continue, // (the unit shows nothing)
+            Err(e) => return Err(undecoded(e)),
         };
         if shown == wanted {
             return Ok((frame.width(), frame.height(), to_rgb(&frame)?));
@@ -144,23 +160,35 @@ fn decode_av1(units: &[Vec<u8>], keyframes: &[bool], want: u32) -> Result<(u32, 
     ))
 }
 
+/// A decoded 8-bit plane by its rows, each `stride` bytes: the frame's own samples, then the decoder's padding.
+struct Rows {
+    samples: Plane,
+    stride: usize,
+}
+
+impl Rows {
+    fn row(&self, j: usize) -> &[u8] {
+        &self.samples[j * self.stride..][..self.stride]
+    }
+}
+
 /// A decoded frame as the display shows it: its own matrix and range from the stream (an untagged AV1 movie is
 /// BT.601, the matrix ffmpeg's swscale takes for one), chroma bilinear between samples (MPEG siting), rgb24.
-fn to_rgb(frame: &rav1d_safe::Frame) -> Result<Vec<u8>> {
+fn to_rgb(frame: &Picture) -> Result<Vec<u8>> {
     let (w, h) = (frame.width() as usize, frame.height() as usize);
-    let rav1d_safe::Planes::Depth8(p) = frame.planes() else {
+    if frame.bit_depth() != 8 {
         return Err(Error::format("the movie", "its frame is more than 8 bits a sample: left unmade"));
-    };
-    if frame.pixel_layout() != rav1d_safe::PixelLayout::I420 {
+    }
+    if frame.pixel_layout() != PixelLayout::I420 {
         return Err(Error::format("the movie", format!("its frame is {:?}, not 4:2:0", frame.pixel_layout())));
     }
-    let (y, u, v) = (p.y(), p.u().unwrap(), p.v().unwrap());
-    let ci = frame.color_info();
-    let full = ci.color_range == rav1d_safe::ColorRange::Full;
-    let bt709 = matches!(ci.matrix_coefficients, rav1d_safe::MatrixCoefficients::BT709);
+    let [y, u, v] = [PlanarImageComponent::Y, PlanarImageComponent::U, PlanarImageComponent::V]
+        .map(|c| Rows { samples: frame.plane(c), stride: frame.stride(c) as usize });
+    let full = frame.color_range() == YUVRange::Full;
+    let bt709 = frame.matrix_coefficients() == MatrixCoefficients::BT709;
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     // (a chroma sample sits at 2x + 0.5, so luma i falls at (i - 0.5) / 2 chroma samples: bilinear, clamped)
-    let sample = |pl: &rav1d_safe::PlaneView8<'_>, i: usize, j: usize| -> f32 {
+    let sample = |pl: &Rows, i: usize, j: usize| -> f32 {
         let (cx, cy) = ((i as f32 - 0.5) / 2.0, (j as f32 - 0.5) / 2.0);
         let (x0, y0) = (cx.floor(), cy.floor());
         let (fx, fy) = (cx - x0, cy - y0);
@@ -229,9 +257,9 @@ struct Mark {
 }
 
 /// The mark's layout at the recipe's numbers: the glyph at [`MARK_GLYPH_H`] tall, centred over the word, the word
-/// [`MARK_EM_RATIO`] of the glyph with [`GAP_RATIO`]'s spacing, the block pulled up when its ink would cross
-/// [`MARK_SAFE_BOTTOM`] (the band Steam paints its Play gradient over). The ink box is measured from what is laid
-/// down, not from arithmetic about where a pen should land.
+/// [`MARK_EM_RATIO`] of the glyph with [`GAP_RATIO`]'s spacing, and the block's ink centred in the hero, across and
+/// down, never below [`MARK_SAFE_BOTTOM`] (the band Steam paints its Play gradient over). The ink box is measured
+/// from what is laid down, not from arithmetic about where a pen should land.
 fn mark(glyph_master: &Image, face: &ttf_parser::Face<'_>) -> Result<Mark> {
     let mut master = glyph_master.to_rgba();
     for p in master.data.as_chunks_mut::<4>().0 {
@@ -265,12 +293,13 @@ fn mark(glyph_master: &Image, face: &ttf_parser::Face<'_>) -> Result<Mark> {
     }
     let word_w: f64 = advances.iter().sum::<f64>() + gap * (WORD.chars().count() as f64 - 1.0);
     let block_w = (gw as f64).max(word_w);
-    let glyph_at = (MARK_X + ((block_w - gw as f64) / 2.0).round() as i64, MARK_Y);
-    let word_top = MARK_Y + MARK_GLYPH_H as i64 + (em * WORD_GAP_RATIO) as i64;
+    // (laid out at the top left, then moved to the middle by its ink)
+    let glyph_at = (((block_w - gw as f64) / 2.0).round() as i64, 0);
+    let word_top = MARK_GLYPH_H as i64 + (em * WORD_GAP_RATIO) as i64;
     let baseline = word_top as f64 + f64::from(face.ascender()) * scale;
 
     let mut letters = Vec::with_capacity(masks.len());
-    let mut pen = MARK_X as f64 + (block_w - word_w) / 2.0;
+    let mut pen = (block_w - word_w) / 2.0;
     for (advance, mask) in advances.iter().zip(masks) {
         if let Some((mask, left, top)) = mask {
             letters.push((mask, (pen + left).round() as i64, (baseline - top).round() as i64));
@@ -292,18 +321,15 @@ fn mark(glyph_master: &Image, face: &ttf_parser::Face<'_>) -> Result<Mark> {
             });
         }
     }
-    let mut ink = ink.ok_or_else(|| Error::format("the mark", "nothing of the mark has ink"))?;
-    if ink.3 > MARK_SAFE_BOTTOM {
-        let dy = ink.3 - MARK_SAFE_BOTTOM;
-        ink = (ink.0, ink.1 - dy, ink.2, ink.3 - dy);
-        return Ok(Mark {
-            glyph_at: (glyph_at.0, glyph_at.1 - dy),
-            letters: letters.into_iter().map(|(m, x, y)| (m, x, y - dy)).collect(),
-            ink,
-            glyph,
-        });
-    }
-    Ok(Mark { glyph, glyph_at, letters, ink })
+    let ink = ink.ok_or_else(|| Error::format("the mark", "nothing of the mark has ink"))?;
+    let dx = (HERO_W as i64 - ink.0 - ink.2) / 2;
+    let dy = ((HERO_H as i64 - ink.1 - ink.3) / 2).min(MARK_SAFE_BOTTOM - ink.3);
+    Ok(Mark {
+        glyph_at: (glyph_at.0 + dx, glyph_at.1 + dy),
+        letters: letters.into_iter().map(|(m, x, y)| (m, x + dx, y + dy)).collect(),
+        ink: (ink.0 + dx, ink.1 + dy, ink.2 + dx, ink.3 + dy),
+        glyph,
+    })
 }
 
 impl Mark {
@@ -461,10 +487,11 @@ mod tests {
         let font = std::fs::read(root().join(WORD_FONT)).unwrap();
         let face = ttf_parser::Face::parse(&font, 0).unwrap();
         let mark = mark(&glyph(), &face).unwrap();
-        let (x0, _, x1, y1) = mark.ink;
-        assert!(x0 >= MARK_X && x1 <= HERO_W as i64 / 2, "the mark stays in the left half");
+        let (x0, y0, x1, y1) = mark.ink;
+        assert!((x0 + x1 - HERO_W as i64).abs() <= 1, "centred across: {x0}..{x1}");
+        assert!((y0 + y1 - HERO_H as i64).abs() <= 1, "centred down: {y0}..{y1}");
         assert!(y1 <= MARK_SAFE_BOTTOM, "the ink's foot stays inside the band Steam paints clean");
-        let word_top = MARK_Y + MARK_GLYPH_H as i64 + (mark_word_em() * WORD_GAP_RATIO) as i64;
+        let word_top = mark.glyph_at.1 + MARK_GLYPH_H as i64 + (mark_word_em() * WORD_GAP_RATIO) as i64;
         let word_bottom = word_top + (f64::from(face.ascender()) - f64::from(face.descender())) as i64;
         assert!(y1 <= word_bottom + 2, "nothing of the mark hangs under the word: the rule lived there");
 
@@ -526,6 +553,9 @@ mod tests {
         assert!(made, "the real movie makes a banner");
         let bytes = std::fs::read(d.join(HERO_FILE)).unwrap();
         assert!(whole_hero(&bytes), "a whole {HERO_W}x{HERO_H} banner");
+        let (_, (name, frame, _)) = RECIPES[0];
+        let movie = crate::webm::read(&Folder::new(Path::new(&romfs)).unwrap().read(name).unwrap()).unwrap();
+        assert!(movie.keyframes[frame as usize], "the recipe's frame {frame} is a keyframe: it alone is decoded");
         assert!(bytes.len() > 10_000, "a picture, not a flat fill ({} bytes)", bytes.len());
 
         // and a second run leaves it exactly as it is (the player's own, or the one just made)
@@ -543,6 +573,26 @@ mod tests {
         assert!(raw.iter().any(|&b| b != raw[0]), "and it is a picture, not one flat colour");
         let err = decode(&bytes, 4).unwrap_err();
         assert!(format!("{err}").contains("no frame 4"), "a frame past the end is named: {err}");
+    }
+
+    /// A damaged movie that makes the reader's or the decoder's arithmetic overflow (a byte of the fixture flipped,
+    /// found by flipping each) is an error and no banner, not a stopped builder.
+    #[test]
+    fn a_damaged_movie_that_panics_is_an_error_and_no_banner() {
+        let movie = fixture();
+        for flip in [0x01u8, 0x80, 0xff] {
+            let mut bad = movie.clone();
+            bad[565] ^= flip;
+            let _ = decode(&bad, 3);
+        }
+    }
+
+    /// The fixture's last frame to the byte: a decoder or a conversion that reads a plane, a stride or a colour in
+    /// another way makes another picture.
+    #[test]
+    fn the_fixtures_frame_is_the_same_to_the_byte() {
+        let (_, _, raw) = decode(&fixture(), 3).unwrap();
+        assert_eq!(sha1_smol::Sha1::from(&raw).digest().to_string(), "dbb16ffdb31c45732584945d0fbf6f05ae110505");
     }
 
     #[test]

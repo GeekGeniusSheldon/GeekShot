@@ -2,7 +2,9 @@
 CPUs and memory, and a timed run is only worth its numbers when nothing else runs beside it (docs/dev/developing.md,
 *Share a PC: the job queue*). Python's standard library only.
 
-    dev.py queue run NAME [--mode MODE] -- CMD...   CMD when the queue lets it; exits with CMD's status
+    dev.py queue run NAME [--mode MODE] [--set MOD:KEY=VALUE]... [--settings FILE.toml]... -- CMD...
+                                                    CMD when the queue lets it; exits with CMD's status. --set and
+                                                    --settings: the game's settings for the job's runs (LONGSHOT_SET)
     dev.py queue status                             who plays, what runs, what waits and why, memory and disk
     dev.py queue history                            the last 20 jobs: waited, ran, status, a timed run's noise
     dev.py queue cancel ID|NAME                     stop a job and every process it started (Windows: by its job object)
@@ -24,7 +26,9 @@ hold up. Timed runs of one group (the name's first word) go one at a time. Insid
 marker set, or a running job's process above it, whatever environment reached it) `run` runs CMD directly, with the job's
 markers: a job never queues again.
 
-A job gets LONGSHOT_JOB, LONGSHOT_JOB_NAME and LONGSHOT_JOB_MODE, never an OOT_, RX_ or A64_ variable (those are the
+A build job's cargo gets the checkout's own warm target folder in the development folder's target-shared/ and the
+PC's sccache, unless its environment sets CARGO_TARGET_DIR or RUSTC_WRAPPER (cargoenv.py: why not one folder for all).
+A job gets LONGSHOT_JOB, LONGSHOT_JOB_NAME and LONGSHOT_JOB_MODE, never an GAME_, RX_ or A64_ variable (those are the
 build's and the game's switches: a variable naming the job would change what every job builds or runs); TMPDIR moved off a RAM file
 system; for every mode its own NVIDIA shader cache folder (LONGSHOT_QUEUE_NV_CACHE); on Linux its own systemd scope (the
 OOM killer stops that job, not your terminal) and CPU affinity while a timed run measures. Every job also waits for memory
@@ -52,7 +56,7 @@ import sys
 import threading
 import time
 
-from . import common, procs
+from . import cargoenv, common, procs, runset
 
 PRIO = {"high": 0, "normal": 1, "low": 2}
 AGING = 1800   # (seconds of waiting that move a ticket up one level)
@@ -75,7 +79,7 @@ MEASURING = ("timing", "timing-cpu", "profile")
 # (MemorySwapMax=0) pushes the rest of a 32 GB PC into swap at 100 MB/s while its own stalls stay at 0.05 %)
 NOISY = {"cpu_pressure_max": 20.0, "memory_stall_max": 1.0, "io_stall_max": 10.0, "other_cpus_busy": 50.0}
 # (what a job's own variables must never start with: the build's and the game's switches)
-BUILD_SWITCH_PREFIXES = ("A64_", "OOT_", "RX_")
+BUILD_SWITCH_PREFIXES = ("A64_", "GAME_", "RX_")
 DEFAULTS = {
     "LONGSHOT_QUEUE_GPU_SHARED": "3",
     "LONGSHOT_QUEUE_BUILD_SLOTS": "2",
@@ -94,7 +98,7 @@ DEFAULTS = {
     "LONGSHOT_QUEUE_ONE_GAME": "0",
     "LONGSHOT_QUEUE_SCOPE": "1",
     "LONGSHOT_QUEUE_NO_SWAP": "1",
-    "LONGSHOT_QUEUE_GAMES": "longshot,longshot.exe,hookshot,lichii",
+    "LONGSHOT_QUEUE_GAMES": "longshot-game,longshot-game.exe,longshot,longshot.exe,hookshot,lichii",
     # (program names, * a wildcard: a release's longshot-builder-<version>-<platform> too)
     "LONGSHOT_QUEUE_HEAVY": "longshot-builder,longshot-builder.exe,longshot-builder-*",
     "LONGSHOT_QUEUE_TIMING_CPUS": "",
@@ -265,7 +269,7 @@ def foreign_game(s, qdir):
 
 def heavy_procs(s, skip=()):
     """Builds running outside the queue, not a job's: a program LONGSHOT_QUEUE_HEAVY names (longshot-builder, a release's
-    longshot-builder-<version>-<platform>), or the cargo `dev.py packs run` builds longshot-builder with (LONGSHOT_HEAVY in
+    longshot-builder-<version>-<platform>), or the cargo `dev.py builder` builds longshot-builder with (LONGSHOT_HEAVY in
     its environment)"""
     import fnmatch
     pats = [p.strip().lower() for p in s["LONGSHOT_QUEUE_HEAVY"].split(",") if p.strip()]
@@ -314,6 +318,12 @@ def _signal(found, sig):
                 pass
 
 
+def scope_unit(t):
+    """The systemd scope a job's command runs in (run(), Linux), by its ticket: its name, its process and when it was
+    queued (two jobs of one process, one name: the first's scope can outlive it, an sccache server it started in it)"""
+    return "longshot-job-%s-%d-%d" % (safe(t.get("name") or ""), t["pid"], int((t.get("t") or 0) * 1000) % 10**9)
+
+
 def _scope(t, sig):
     """sig to every process left in the job's systemd scope (run() puts the command in one): one that dropped its
     LONGSHOT_JOB too"""
@@ -321,7 +331,7 @@ def _scope(t, sig):
         return
     try:
         subprocess.run(["systemctl", "--user", "kill", "--signal=%s" % sig,
-                        job_unit(t.get("name") or "", t["pid"]) + ".scope"],
+                        scope_unit(t) + ".scope"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -548,13 +558,8 @@ def safe(name):
     return "".join(c if c.isalnum() or c in "-_" else "-" for c in name)[:48] or "job"
 
 
-def job_unit(name, pid):
-    """The systemd unit of job name whose runner is pid: run()'s systemd-run --scope --unit, the scope <it>.scope"""
-    return "longshot-job-%s-%d" % (safe(name), pid)
-
-
 def job_env(environ, name, mode, s, me_pid, desc=None):
-    """The environment a job runs with (the module's notes): never a new OOT_, RX_ or A64_ variable. A game run (a mode
+    """The environment a job runs with (the module's notes): never a new GAME_, RX_ or A64_ variable. A game run (a mode
     with a GPU share) is named on screen: LONGSHOT_BUILD_NAME, under the version in the menu and on the start-up screen,
     is desc, else what the run already set, else the job's name"""
     env = without_queue_vars(environ)
@@ -581,8 +586,11 @@ def job_env(environ, name, mode, s, me_pid, desc=None):
             pass
     # (every mode, builds too: a build's shader preparation starts the game on the GPU, and NVIDIA files its cache by the
     # program's name alone, so a build left on ~/.cache/nvidia fills the player's game's cache with its own pipelines and
-    # evicts the game's; in this folder it warms the one the queue's runs read)
-    if not env.get("__GL_SHADER_DISK_CACHE_PATH"):
+    # evicts the game's; in this folder it warms the one the queue's runs read). Not for a game the Windows sandbox confines (a
+    # mode with a GPU share, HOS_SANDBOX not 0): NVIDIA's Windows driver keeps its cache in this folder too, and none at all in
+    # one it cannot open, which the AppContainer cannot; its own cache is then the container's, the player's game's
+    confined = common.WINDOWS and MODES[mode][0] and env.get("HOS_SANDBOX", "") != "0"
+    if not env.get("__GL_SHADER_DISK_CACHE_PATH") and not confined:
         nv = s["LONGSHOT_QUEUE_NV_CACHE"] or os.path.join(state, "nvcache")
         try:
             os.makedirs(nv, exist_ok=True)   # (NVIDIA keeps no cache at all in a folder that isn't there)
@@ -755,9 +763,9 @@ def writable(environ=None):
 
 
 # (every variable a version of the PC's queue has marked its job's processes with: LONGSHOT_JOB, _NAME and _MODE (every
-# dev.py's, main's as well as later ones, and scripts/job_queue.py's before it), OOT_STATUS_LOCK (the GPU lock that queue
+# dev.py's, main's as well as later ones, and scripts/job_queue.py's before it), GAME_STATUS_LOCK (the GPU lock that queue
 # still counted). Any one of them left set is a job)
-JOB_MARKERS = ("LONGSHOT_JOB", "LONGSHOT_JOB_NAME", "LONGSHOT_JOB_MODE", "OOT_STATUS_LOCK")
+JOB_MARKERS = ("LONGSHOT_JOB", "LONGSHOT_JOB_NAME", "LONGSHOT_JOB_MODE", "GAME_STATUS_LOCK")
 # (job_above's answer when this process's parents can't be read while a job runs: inside one, for all it can tell)
 UNSURE = {"name": "a job (this process's parents can't be read)"}
 
@@ -825,6 +833,8 @@ def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=N
     environ = dict(os.environ if environ is None else environ)
     s = settings(environ) if s is None else s
     cwd = cwd or os.getcwd()
+    if mode == "build":   # (a build's cargo: the checkout's warm target folder and the PC's compiler cache, cargoenv.py)
+        environ.update(cargoenv.defaults(cargoenv.checkout(cwd), environ))
     found = job_here(environ, s)
     if found:
         inside, marks = found
@@ -909,7 +919,7 @@ def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=N
         if s["LONGSHOT_QUEUE_SCOPE"] != "0" and scope_ok():
             props = ["-p", "MemorySwapMax=0"] if cpu == "quiet" and s["LONGSHOT_QUEUE_NO_SWAP"] != "0" else []
             run_cmd = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
-                       "--unit=" + job_unit(name, me["pid"])] + props + ["--"] + run_cmd
+                       "--unit=" + scope_unit(me)] + props + ["--"] + run_cmd
             scoped = True
         stop = threading.Event()
         if common.WINDOWS:
@@ -919,7 +929,7 @@ def run(name, mode, cmd, environ=None, s=None, cwd=None, desc=None, noise_file=N
             child = subprocess.Popen(run_cmd, cwd=cwd, env=env, preexec_fn=pre)
         me.update(child=child.pid, child_start=procs.proc_start(child.pid))
         if cpu == "quiet" and scoped:   # (without a scope, the PC's stalls: the runner's cgroup is not the job's)
-            noise.follow(child.pid, job_unit(name, me["pid"]) + ".scope")
+            noise.follow(child.pid, scope_unit(me) + ".scope")
         with common.Lock(lock):
             write_ticket(qdir, me)
         if (timing_cpus or cpu == "quiet") and not common.WINDOWS:
@@ -1090,6 +1100,11 @@ def add_commands(sub):
                    "start-up screen (LONGSHOT_BUILD_NAME; default: the job's name)")
     r.add_argument("--noise", metavar="FILE", help="a timed run: append the queue's samples of how busy the PC was, every 2 s, "
                    "to FILE as JSON lines (dev.py ab judges its measured stretch by them)")
+    r.add_argument("--set", action="append", default=[], metavar="MOD:KEY=VALUE",
+                   help="a game setting for the job's runs (LONGSHOT_SET, after the environment's: it wins), repeatable")
+    r.add_argument("--settings", action="append", default=[], metavar="FILE.toml",
+                   help="a settings file of the game's form (settings.toml) for the job's runs, as --set for each of its "
+                   "settings, repeatable")
     r.set_defaults(func=cmd_run, takes_command=True)
     qs.add_parser("status", help="who plays, what runs, what waits and why").set_defaults(func=lambda a: status(settings()))
     qs.add_parser("history", help="the last 20 jobs").set_defaults(func=lambda a: history(settings()))
@@ -1104,4 +1119,11 @@ def cmd_run(a):
     if not common.WINDOWS:   # (a kill runs the clean-up: the command stopped, the ticket gone)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
-    return run(a.name, a.mode, a.command, desc=a.desc, noise_file=a.noise)
+    environ = None
+    if a.set or a.settings:   # (the run's settings: runset.py)
+        try:
+            entries = [e for f in a.settings for e in runset.from_file(f)] + [runset.check(e) for e in a.set]
+        except ValueError as e:
+            sys.exit("dev.py queue run: %s" % e)
+        environ = dict(os.environ, **{runset.SWITCH: runset.joined(os.environ.get(runset.SWITCH), entries)})
+    return run(a.name, a.mode, a.command, environ=environ, desc=a.desc, noise_file=a.noise)

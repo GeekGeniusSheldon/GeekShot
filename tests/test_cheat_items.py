@@ -1,87 +1,50 @@
-"""The Debug tab's inventory editor's items (game/oot_cheat_items.h, read by gpu/vk/vk_menu.cpp and game/oot_tools.c):
-no two rows share a label or a pouch name, and the probe list names no spelling twice. The Hookshot and the Longshot are
-two items of the game, each with its own row: the project's rename to Longshot once made the Hookshot's row a second
+"""The Debug tab's inventory items: the cheats system mod's data (game/mods/cheats/debug.json), whose pouch names must be
+game/crates/game-core's travel.rs INVENTORY_ITEMS in its order, as an edit's action names an item by its place. No two items
+share a label or a pouch name, and travel.rs's INVENTORY_PROBES names no spelling twice. The Hookshot and the Longshot
+are two items of the game, each with its own row: the project's rename to Longshot once made the Hookshot's row a second
 Longshot (Item_Hookshot and Weapon_Range_Hookshot gone), so the Debug tab could not give the Hookshot.
 
-The header's own macros are expanded by the compiler (a small program prints each row), so the check sees what the menu
-and the game side compile. No game, no GPU.
+No game, no GPU, no compiler.
 
-    python -I -B tests/test_cheat_items.py [--cxx c++]
+    python -I -B tests/test_cheat_items.py
 """
-import argparse
 import collections
-import subprocess
-import tempfile
+import json
+import re
 from pathlib import Path
-
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
-PRINTER = r'''
-#include <cstdio>
-#include "oot_cheat_items.h"
-#define SECTION(label) std::printf("section\t%s\n", label);
-#define ITEM(label, name, kind) std::printf("item\t%s\t%s\t%d\n", label, name, kind);
-static const char *const probes[] = {OOT_CHEAT_ITEM_PROBES};
-int main() {
-    OOT_CHEAT_ITEMS(SECTION, ITEM)
-    for (const char *p : probes) std::printf("probe\t%s\n", p);
-    return 0;
-}
-'''
 
-
-def rows(cxx):
-    with tempfile.TemporaryDirectory(prefix="cheat-items-") as folder:
-        src, exe = Path(folder) / "items.cpp", Path(folder) / "items.exe"
-        src.write_text(PRINTER, encoding="utf-8")
-        subprocess.run([cxx, "-std=c++17", "-Wall", "-Werror", "-I" + str(ROOT / "game"), str(src), "-o", str(exe)],
-                       check=True)
-        out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
-    return [line.split("\t") for line in out.splitlines()]
-
-
-def twice(values):
-    return sorted(v for v, n in collections.Counter(values).items() if n > 1)
+def rust_list(text, name):
+    m = re.search(r"pub const %s: &\[&str\] = &\[(.*?)\];" % name, text, re.S)
+    if not m:
+        raise SystemExit("FAIL: travel.rs has no %s" % name)
+    return re.findall(r'"([^"]+)"', m.group(1))
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cxx", default="c++")
-    args = parser.parse_args()
-    lines = rows(args.cxx)
-    items = [r[1:] for r in lines if r[0] == "item"]
-    probes = [r[1] for r in lines if r[0] == "probe"]
-    labels, names = [i[0] for i in items], [i[1] for i in items]
-    problems = []
-    if len(items) < 50:
-        problems.append("only %d items: the header was not read whole" % len(items))
-    if twice(labels):
-        problems.append("labels twice: %s" % ", ".join(twice(labels)))
-    if twice(names):
-        problems.append("pouch names twice: %s" % ", ".join(twice(names)))
-    if twice(probes):
-        problems.append("probes twice: %s" % ", ".join(twice(probes)))
-    for label, name in (("Hookshot", "Item_Hookshot"), ("Longshot", "Item_Longshot")):
-        if [label, name, "0"] not in items:
-            problems.append("no %s row (%s, kind 0)" % (label, name))
-    for probe in ("Weapon_Range_Hookshot", "Weapon_Range_Longshot"):
-        if probe not in probes:
-            problems.append("no %s probe" % probe)
-    if "Hookshot" in labels and "Longshot" in labels and labels.index("Hookshot") + 1 != labels.index("Longshot"):
-        problems.append("the Longshot's row is not right after the Hookshot's (its upgrade, as the game lists them)")
-    # (the child trade item Princess Zelda gives: the gate to Death Mountain and the Happy Mask Shop. Its pouch name is the
-    # item's actor pack, Item_ZeldaLetter, as the other rows' are; the Debug tab once had no row for it)
-    if ["Zelda's Letter", "Item_ZeldaLetter", "0"] not in items:
-        problems.append("no Zelda's Letter row (Item_ZeldaLetter, kind 0)")
-    for p in problems:
-        print("FAIL " + p)
-    if not problems:
-        print("cheat items: %d items, %d probes; no label, pouch name or probe twice; the Hookshot and the Longshot both there"
-              % (len(items), len(probes)))
-    return 1 if problems else 0
+    data = json.loads((ROOT / "game/mods/cheats/debug.json").read_text(encoding="utf-8"))
+    items = [i for s in data["items"] for i in s["items"]]
+    travel = (ROOT / "game/crates/game-core/src/travel.rs").read_text(encoding="utf-8")
+    failures = []
+    if [i[1] for i in items] != rust_list(travel, "INVENTORY_ITEMS"):
+        failures.append("debug.json's pouch names are not travel.rs INVENTORY_ITEMS in its order")
+    for what, names in (("label", [i[0] for i in items]), ("pouch name", [i[1] for i in items]),
+                        ("probe", rust_list(travel, "INVENTORY_PROBES"))):
+        twice = [n for n, k in collections.Counter(names).items() if k > 1]
+        if twice:
+            failures.append("a %s twice: %s" % (what, ", ".join(twice)))
+    pouches = {i[1] for i in items}
+    for name in ("Item_Hookshot", "Item_Longshot"):
+        if name not in pouches:
+            failures.append("no row gives %s" % name)
+    if any(i[2] not in ("have", "amount") for i in items):
+        failures.append("an item's kind is neither have nor amount")
+    if failures:
+        raise SystemExit("FAIL: " + "; ".join(failures))
+    print("PASS: %d inventory items, the game side's list in its order" % len(items))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

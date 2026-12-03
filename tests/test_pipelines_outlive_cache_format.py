@@ -46,7 +46,9 @@ HARNESS = r"""
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <mutex>
 #include "pcache_stamp.h"
+#include "note_pack.h"
 #ifndef _WIN32   /* (the notes' open seeks past their head with _fseeki64: Windows has it, and no fseeko) */
 #define _fseeki64 fseeko
 #define _ftelli64 ftello
@@ -75,6 +77,12 @@ struct PipeNote {
 };
 static std::unordered_set<uint64_t> noted;
 static FILE* note_file = nullptr;
+static bool note_file_packed = true;
+static std::mutex note_mu;
+static void add_note(FILE* f, const PipeNote& n) {
+    if (note_file_packed) note_pack::write_record(f, (const uint8_t*)&n, sizeof n);
+    else std::fwrite(&n, sizeof n, 1, f);
+}
 
 // ---- cut from gpu/vk/vk_progcache.cpp ----
 PROGCACHE
@@ -108,11 +116,12 @@ int main(int argc, char** argv) {
             note_file = std::fopen(pipe_notes_path().c_str(), "wb");
             const uint64_t h[2] = {program_cache_stamp(), sizeof(PipeNote)};
             std::fwrite(h, 8, 2, note_file);
+            note_file_packed = false;
         }
         for (uint64_t k = 1; k <= 3; k++) {
             PipeNote n;
             n.key = 0x100 + k;
-            std::fwrite(&n, sizeof n, 1, note_file);
+            add_note(note_file, n);
         }
         std::fclose(note_file);
         return 0;
@@ -127,7 +136,7 @@ int main(int argc, char** argv) {
         PipeNote again;
         again.key = 0x102, again.rest[0] = 7;
         FILE* f = std::fopen(pipe_notes_path().c_str(), "ab");
-        std::fwrite(&again, sizeof again, 1, f);
+        add_note(f, again);
         std::fclose(f);
         const auto notes = pipe_notes_read();
         return notes.size() == 3 && notes[1]->key == 0x102 && notes[1]->rest[0] == 7 ? 0 : 1;
@@ -136,12 +145,23 @@ int main(int argc, char** argv) {
     // (the next build's start: the pipeline cache's files judged, then the notes opened for play's new pipelines)
     const bool dropped = pcache_drop_stale();
     notes_open_locked(nullptr);
+    if (!noted.empty() && !note_file_packed) { std::printf("the open left whole records\n"); return 3; }
     std::fclose(note_file);
     const long notes_bytes = size_of(pipe_notes_path());
+    size_t records = 0;
+    if (FILE* f = std::fopen(pipe_notes_path().c_str(), "rb")) {
+        uint64_t h[2];
+        bool packed = false;
+        int64_t end = 0;
+        if (std::fread(h, 8, 2, f) == 2 && note_pack::head_ok(h[1], sizeof(PipeNote), packed))
+            records = (size_t)(notes_bytes - 16) / sizeof(PipeNote);
+        if (packed) note_pack::walk(f, sizeof(PipeNote), records, end);
+        std::fclose(f);
+    }
     std::printf("pipeline cache %s (%ld bytes), %zu notes kept, notes file %ld bytes\n", dropped ? "dropped" : "kept",
                 size_of(pcache), noted.size(), notes_bytes);
     const bool pcache_kept = !dropped && size_of(pcache) == 3000, pcache_gone = dropped && size_of(pcache) < 0;
-    const bool notes_kept = noted.size() == 3 && notes_bytes == 16 + 3 * (long)sizeof(PipeNote);
+    const bool notes_kept = noted.size() == 3 && records == 3;
     const bool notes_gone = noted.empty() && notes_bytes == 16;
     if (role == "keep") return pcache_kept && notes_kept ? 0 : 1;
     if (role == "drop") return pcache_gone && notes_gone ? 0 : 1;
@@ -261,6 +281,7 @@ def main():
         start = draw_src.index("constexpr uint32_t kNotesFormat")
         notes = draw_src[start:draw_src.index(block(draw_src, "void notes_restamp(const std::string& path, uint64_t had)"))] + \
             block(draw_src, "void notes_restamp(const std::string& path, uint64_t had)") + "\n" + \
+            block(draw_src, "static void notes_pack_locked()") + "\n" + block(draw_src, "static void notes_pack_file()") + "\n" + \
             block(draw_src, "std::vector<std::unique_ptr<PipeNote>> pipe_notes_read()") + "\n"
     draw = notes + "\n".join(block(draw_src, marker) for marker in ("bool pcache_drop_stale()",
                                                                     "void notes_open_locked(const std::vector<std::unique_ptr<PipeNote>>* known)"))

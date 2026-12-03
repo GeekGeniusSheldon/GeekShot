@@ -5,7 +5,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your copy of The Legend of Zelda: Ocarina of Time for Nintendo Switch 2, version 131072 (build e0f3ccfa): the .nup file, or the folder that holds its romfs and exefs. The game reads it where it is: keep it there.",
+      "label": "Your game dump for Nintendo Switch 2, version 131072 (build e0f3ccfa): one .nup file, or the folder that holds its romfs and exefs. The game reads it where it is: keep it there.",
       "role": "game",
       "formats": [
         {
@@ -23,7 +23,7 @@
   "start": {
     "program": [
       "Longshot.exe",
-      "Longshot.x86_64"
+      "Longshot"
     ],
     "args": [
       "--profile",
@@ -33,7 +33,7 @@
   "prepare": {
     "program": [
       "Longshot.exe",
-      "Longshot.x86_64"
+      "Longshot"
     ],
     "args": [
       "build",
@@ -42,13 +42,25 @@
       "--profile",
       "{config}/Longshot",
       "--output",
-      "recomplauncher"
+      "recomplauncher",
+      "--compile-shaders",
+      "most"
     ],
     "done": [
       "{install}/builds/default/longshot_build.json"
     ],
     "label": "Building the game (10 to 20 minutes the first time)",
     "options": [
+      {
+        "id": "all_shaders",
+        "label": "Compile all shaders",
+        "note": "Also builds the predicted pipelines, about 40% longer, for pipelines play almost never uses.",
+        "default": false,
+        "args": [
+          "--compile-shaders",
+          "all"
+        ]
+      },
       {
         "id": "dlss",
         "label": "NVIDIA DLSS and frame generation",
@@ -100,7 +112,7 @@
       "format": "ini",
       "file": [
         {
-          "path": "{config}/Longshot/settings.ini"
+          "path": "{config}/Longshot/settings/launcher.ini"
         }
       ]
     }
@@ -182,6 +194,12 @@
           "set": {
             "quality_preset": "5"
           }
+        },
+        {
+          "label": "Auto (this PC)",
+          "set": {
+            "quality_preset": "6"
+          }
         }
       ],
       "defaults": {
@@ -222,38 +240,50 @@
           }
         },
         {
+          "label": "Auto",
+          "set": {
+            "frame_generation": "1"
+          }
+        },
+        {
           "label": "2x",
           "set": {
-            "frame_generation": "2"
+            "frame_generation": "2",
+            "frame_generation_multiplier": "2"
           }
         },
         {
           "label": "3x",
           "set": {
-            "frame_generation": "3"
+            "frame_generation": "2",
+            "frame_generation_multiplier": "3"
           }
         },
         {
           "label": "4x",
           "set": {
-            "frame_generation": "4"
+            "frame_generation": "2",
+            "frame_generation_multiplier": "4"
           }
         },
         {
           "label": "6x",
           "set": {
-            "frame_generation": "6"
+            "frame_generation": "2",
+            "frame_generation_multiplier": "6"
           }
         },
         {
           "label": "8x",
           "set": {
-            "frame_generation": "8"
+            "frame_generation": "2",
+            "frame_generation_multiplier": "8"
           }
         }
       ],
       "defaults": {
-        "frame_generation": "0"
+        "frame_generation": "0",
+        "frame_generation_multiplier": "2"
       }
     },
     {
@@ -568,32 +598,16 @@
           "set": {
             "mouse_camera": "1"
           }
-        }
-      ],
-      "defaults": {
-        "mouse_camera": "0"
-      }
-    },
-    {
-      "id": "compile_shaders",
-      "label": "Compile shaders",
-      "help": "All: also builds the predicted pipelines, about 40% longer, for pipelines play almost never uses. Most (recommended): every shader and the pipelines the game is known to use. Applies at the next build, update or preparation.",
-      "choices": [
-        {
-          "label": "All",
-          "set": {
-            "compile_shaders": "1"
-          }
         },
         {
-          "label": "Most (recommended)",
+          "label": "Off",
           "set": {
-            "compile_shaders": "0"
+            "mouse_camera": "2"
           }
         }
       ],
       "defaults": {
-        "compile_shaders": "0"
+        "mouse_camera": "1"
       }
     }
   ],

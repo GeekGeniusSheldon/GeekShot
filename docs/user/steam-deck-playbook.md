@@ -93,8 +93,8 @@ Steam in Desktop mode and start it from Game Mode:
 
 3. Return to Game Mode. The entry sits in your library with your other games; start it there.
 
-A Longshot set up without the launcher (RecompLauncher's, or a release's `Longshot.x86_64` in a folder of your own) is
-added the same way: in step 1, browse to its `Longshot.x86_64` instead of the launcher, and in step 2 leave the launch
+A Longshot set up without the launcher (RecompLauncher's, or a release's `Longshot` in a folder of your own) is
+added the same way: in step 1, browse to its `Longshot` instead of the launcher, and in step 2 leave the launch
 options blank (or put `--profile "<folder>"` there to play another profile).
 
 Starting through Steam is how the Deck expects a game to run: Steam gives the game its controller settings, and the

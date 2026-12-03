@@ -1,6 +1,6 @@
 """A mesh program whose NVN2 control section says topology 1 draws points, not lines.
 
-OoT's four such mesh programs (the grass drawn into the 2400 x 2400 shadow map around Link) write one index byte per
+The game's four such mesh programs (the grass drawn into the 2400 x 2400 shadow map around Link) write one index byte per
 primitive, their vertex count as the primitive count, and a point size. Read as lines, the epilogue took two index
 bytes per primitive and joined vertex 2i to 2i + 1 of each meshlet: long thin stripes across the grass, a dark mesh on
 the ground around Link (issue 302). This checks the whole path: the control section's 1 becomes GL's 0 (points) in

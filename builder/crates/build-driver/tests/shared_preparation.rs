@@ -14,13 +14,8 @@ use std::{
 fn instance(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
     let mut record = folder::Record::new("builder", &GameSource::Nup(dir.join("example.nup")), &[]);
-    record.stamp = Some(folder::Stamp {
-        builder: "builder".into(),
-        profile: "profile".into(),
-        game: "game".into(),
-        mods: None,
-        patches: String::new(),
-    });
+    record.stamp =
+        Some(folder::Stamp { builder: "builder".into(), profile: "profile".into(), game: "game".into(), mods: None });
     record.write(dir).unwrap();
     fs::write(dir.join("longshot_version.txt"), "translator_stamp=abcd1234\n").unwrap();
     for name in shaders::key_files(cfg!(windows)) {
@@ -61,7 +56,7 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
     fs::create_dir_all(root.join("store")).unwrap();
     let header = |magic: &[u8; 4]| {
         let mut h = magic.to_vec();
-        h.extend(1u32.to_le_bytes());
+        h.extend(2u32.to_le_bytes());
         h.extend(7u32.to_le_bytes());
         h.extend([0; 4]);
         h
@@ -70,16 +65,16 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
     let mut index = header(b"LSPI");
     for id in [1u64, 2u64] {
         let offset = pack.len() as u64 + 24;
-        for field in [id, id, 1] {
+        for field in [id, id, 1 | 4 << 32] {
             pack.extend(field.to_le_bytes());
         }
         pack.extend(1u32.to_le_bytes());
-        for field in [id, id, offset, 1] {
+        for field in [id, id, offset, 1 | 4 << 32] {
             index.extend(field.to_le_bytes());
         }
     }
-    fs::write(root.join("store/spirv.pack"), &pack).unwrap();
-    fs::write(root.join("store/spirv.idx"), &index).unwrap();
+    fs::write(root.join("store/spirv.zpack"), &pack).unwrap();
+    fs::write(root.join("store/spirv.zidx"), &index).unwrap();
     let mut programs = [0u8; 17];
     programs[..4].copy_from_slice(b"HSP1");
     programs[4..8].copy_from_slice(&7u32.to_le_bytes());
@@ -116,12 +111,12 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
         use std::os::unix::fs::PermissionsExt;
         let off = root.join("profile-off");
         let on = root.join("profile-on");
-        fs::create_dir_all(&off).unwrap();
-        fs::create_dir_all(&on).unwrap();
-        fs::write(off.join("settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
-        fs::write(on.join("settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        fs::create_dir_all(off.join("settings")).unwrap();
+        fs::create_dir_all(on.join("settings")).unwrap();
+        fs::write(off.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
+        fs::write(on.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         let exe = root.join("prepare");
-        fs::write(&exe, "#!/bin/sh\ncat \"$LONGSHOT_PROFILE/settings.ini\" >> \"$LONGSHOT_SHADER_CACHE/seen\"\necho '@@done shaders'\n").unwrap();
+        fs::write(&exe, "#!/bin/sh\ncat \"$LONGSHOT_PROFILE/settings/settings.ini\" >> \"$LONGSHOT_SHADER_CACHE/seen\"\necho '@@done shaders'\n").unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(shaders::prepare_unless_kept(&exe, &first, Some(&off), false, CompileShaders::All, 1, get, &reporter));
         assert!(shaders::would_prepare(&second, Some(&on), false, CompileShaders::All, get));
@@ -152,13 +147,13 @@ fn a_second_instance_reuses_only_matching_successful_shader_preparation() {
     assert!(!plan_reuses_shaders(), "a renderer change should restore the cold shader budget");
     fs::copy(first.join(shaders::key_files(cfg!(windows))[0]), &renderer).unwrap();
     assert!(!stale(&second), "restoring a previously prepared renderer reuses its receipt");
-    fs::write(root.join("store/spirv.idx"), b"incomplete index").unwrap();
+    fs::write(root.join("store/spirv.zidx"), b"incomplete index").unwrap();
     assert!(stale(&first), "a folder-local record cannot override a missing SPIR-V generation");
-    fs::write(root.join("store/spirv.idx"), &index[..48]).unwrap();
-    fs::write(root.join("store/spirv.pack"), &pack[..44]).unwrap();
+    fs::write(root.join("store/spirv.zidx"), &index[..48]).unwrap();
+    fs::write(root.join("store/spirv.zpack"), &pack[..44]).unwrap();
     assert!(stale(&first), "a valid, nonempty but truncated store needs preparation");
-    fs::write(root.join("store/spirv.idx"), &index).unwrap();
-    fs::write(root.join("store/spirv.pack"), &pack).unwrap();
+    fs::write(root.join("store/spirv.zidx"), &index).unwrap();
+    fs::write(root.join("store/spirv.zpack"), &pack).unwrap();
     assert!(!stale(&first));
     // Play grows both caches: the first start saves the pipeline cache with what the preparation left to it (the mesh
     // fallback's compute pipelines), a later start writes the play files into it, and each program translated in play is

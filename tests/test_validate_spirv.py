@@ -52,9 +52,9 @@ def main():
 
     # (a stage in the shader store, gpu/vk/spirv_pack.h: the record has its word count with STORE_WORDS, its place and hash)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "spirv.pack"), "wb") as f:
-            f.write(struct.pack("<4I", 0x4B50534C, 1, 7, 0))
-            f.write(struct.pack("<3Q", 1, 2, len(bad) // 4) + bad)
+        with open(os.path.join(tmp, "spirv.zpack"), "wb") as f:
+            f.write(struct.pack("<4I", 0x4B50534C, 2, 7, 0))
+            f.write(struct.pack("<3Q", 1, 2, len(bad) // 4 | len(bad) << 32) + bad)
         place = 16 + 24
         stored = struct.pack("<I", vs.FALLBACK | 2) + struct.pack("<Q", 0) + struct.pack("<3I", 64, 1, 1) + bytes(24)
         stored += struct.pack("<Q", 2)
@@ -74,13 +74,31 @@ def main():
         assert vs.stages_read(other, store) == ([(6, 0x20, good)], 1)
         store.f.close()
 
+    # (a blob kept as a zstd frame, where the package is there to make one)
+    try:
+        import zstandard
+    except ImportError:
+        zstandard = None
+    if zstandard:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = module(count=100)
+            frame = zstandard.ZstdCompressor(level=1).compress(plain)
+            assert len(frame) < len(plain)
+            with open(os.path.join(tmp, "spirv.zpack"), "wb") as f:
+                f.write(struct.pack("<4I", 0x4B50534C, 2, 7, 0))
+                f.write(struct.pack("<3Q", 1, 2, len(plain) // 4 | len(frame) << 32) + frame)
+            store = vs.Store(tmp)
+            assert store.read(40, len(plain) // 4, 1, 2) == plain
+            assert store.read(40, len(plain) // 4, 1, 3) is None
+            store.f.close()
+
     # (a cache whose head names a store, its one stage there: it passes with that store, and fails, having read none of its
     # stages, with no store or another)
     with tempfile.TemporaryDirectory() as tmp:
         fine = module(count=100)
-        with open(os.path.join(tmp, "spirv.pack"), "wb") as f:
-            f.write(struct.pack("<4I", 0x4B50534C, 1, 7, 0))
-            f.write(struct.pack("<3Q", 1, 2, len(fine) // 4) + fine)
+        with open(os.path.join(tmp, "spirv.zpack"), "wb") as f:
+            f.write(struct.pack("<4I", 0x4B50534C, 2, 7, 0))
+            f.write(struct.pack("<3Q", 1, 2, len(fine) // 4 | len(fine) << 32) + fine)
         rec = struct.pack("<I", vs.FALLBACK | 2) + struct.pack("<Q", 0) + struct.pack("<3I", 64, 1, 1) + bytes(24)
         rec += struct.pack("<Q", 1) + struct.pack("<iI", 7, 0x20) + struct.pack("<QqQQ", len(fine) // 4 | vs.STORE_WORDS, 40, 1, 2)
         rec += struct.pack("<Q", 0) + bytes(40)
@@ -95,8 +113,8 @@ def main():
             empty = os.path.join(tmp, "none")
             os.makedirs(empty)
             assert vs.main([cache, "--store", empty, "--out", out]) == 1
-            with open(os.path.join(tmp, "spirv.pack"), "r+b") as f:
-                f.write(struct.pack("<4I", 0x4B50534C, 1, 8, 0))   # (another store's id)
+            with open(os.path.join(tmp, "spirv.zpack"), "r+b") as f:
+                f.write(struct.pack("<4I", 0x4B50534C, 2, 8, 0))   # (another store's id)
             assert vs.main([cache, "--store", tmp, "--out", out]) == 1
 
     with tempfile.TemporaryDirectory() as tmp:

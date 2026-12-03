@@ -12,18 +12,46 @@
 //!   writes, copies, links);
 //! - [`key`]: the hashes the caches are keyed by;
 //! - [`lock`]: one build at a time in a work folder;
-//! - [`child`]: the programs a build starts, tied to it so none outlives it.
+//! - [`child`]: the programs a build starts, tied to it so none outlives it;
+//! - [`curl`]: the system's curl, its options and where it is found.
 
 pub mod channel;
 pub mod child;
+pub mod control;
+pub mod crash_block;
+pub mod curl;
+pub mod deck_imu;
+pub mod driver_caches;
+pub mod env_line;
+pub mod env_own;
+#[cfg(target_os = "linux")]
+pub mod files_linux;
+pub mod files_rules;
+#[cfg(windows)]
+pub mod files_windows;
+pub mod frame;
 pub mod fsx;
+pub mod game_env;
 pub mod game_layout;
+pub mod game_log;
 pub mod jobs;
 pub mod key;
 pub mod lock;
 pub mod memory;
+pub mod message_box;
+pub mod pads;
+#[cfg(target_os = "linux")]
+pub mod private_folders;
 pub mod report;
 pub mod res;
+#[cfg(target_os = "linux")]
+pub mod sandbox_linux;
+pub mod sandbox_windows;
+#[cfg(target_os = "linux")]
+pub mod session_bus;
+pub mod settings_folder;
+pub mod switch2;
+pub mod user_folder;
 pub mod vulkan;
 
 mod error;
@@ -42,6 +70,6 @@ pub fn switch(value: &str) -> Option<bool> {
     }
 }
 pub use sys::{
-    detached, hidden_console, join_job, lower_priority, machine_registry, message_box, raise_window_of_child, run_game,
+    hidden_console, join_job, lower_priority, machine_registry, message_box, raise_window_of_child, run_game,
     run_game_with, running_programs, stay_awake, user_registry,
 };

@@ -1,8 +1,7 @@
-"""The V-Sync row chooses the swapchain's present mode, at once; RX_VK_FIFO and RX_VK_IMMEDIATE go over it for a run.
+"""The V-Sync row chooses the swapchain's present mode, at once (a run sets it with LONGSHOT_SET=system/graphics:vsync=...).
 
 Auto is what the renderer chose before the row (mailbox where the driver has it; on Windows immediate when it has no
-mailbox), On is FIFO and Off immediate. The row is saved as vsync= and no Quality preset sets it. The environment's
-switches apply where the mode is chosen (menu_vsync), so they never reach longshot_options.ini. Compile menu_vsync with
+mailbox), On is FIFO and Off immediate. The row is saved as vsync= and no Quality preset sets it. Compile menu_vsync with
 the menu's Options, run create_swapchain's own choice of mode over the lists drivers give (as on Windows and on Linux),
 and check the swapchain and present code by their text. No game or GPU is needed.
 
@@ -28,7 +27,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import menu_text  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
+from area_settings import setting  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -51,25 +51,21 @@ FIXTURE = r"""
 #include <cstdio>
 #include <cstdlib>
 #include "longshot_env.h"
-#ifdef _WIN32
-static int unsetenv(const char* name) { return _putenv_s(name, ""); }
-#endif
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
 /* OPTIONS */
 Options opts;
+namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
 /* VSYNC */
-int main(int argc, char** argv) {
-    const int run = argc > 1 ? std::atoi(argv[1]) : -1;   // (the environment's choice for the run, -1: none: the row's)
+int main() {
     CHECK(opts.vsync == 0);   // (Auto: the renderer's choice before the row)
     for (int v = 0; v <= 2; v++) {
         opts.vsync = v;
-        CHECK(menu_vsync() == (run >= 0 ? run : v) && opts.vsync == v);   // (for the run; the row keeps the player's)
+        CHECK(menu_vsync() == v && opts.vsync == v);
+        headset::is = true;   // (the window must not pace the headset's frames: Auto is Off, the player's On stays)
+        CHECK(menu_vsync() == (v ? v : 2) && opts.vsync == v);
+        headset::is = false;
     }
-    unsetenv("RX_VK_FIFO");   // (read once, at the first present: a run's switches are its own from the start)
-    unsetenv("RX_VK_IMMEDIATE");
-    opts.vsync = 1;
-    CHECK(menu_vsync() == (run >= 0 ? run : 1));
-    std::puts("PASS: V-Sync: the row's choice, the environment's over it for a run");
+    std::puts("PASS: V-Sync: the row's choice");
 }
 """
 
@@ -106,6 +102,7 @@ bool temporal = true;       // (a temporal Upscaler chosen: DLSS-G's inputs, vk_
 bool temporal_wanted() { return temporal; }
 DlssWhy dlss_why() { return why; }
 void logf(const char*, ...) {}
+namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
 /* RUNS */
 /* MOST */
 /* CAPPED */
@@ -203,6 +200,11 @@ int main() {
     if (framegen_now() != 4 || swapchain_framegen() != 4 || swapchain_dlssg())
         return std::fprintf(stderr, "FAIL: 4x without a temporal Upscaler runs at %dx, DLSS-G's swapchain %d\n", framegen_now(),
                             (int)swapchain_dlssg()), 1;
+    // (the headset on: no frame is made, whatever the row says)
+    headset::is = true;
+    if (framegen_now() || swapchain_framegen() || swapchain_dlssg())
+        return std::fprintf(stderr, "FAIL: frame generation runs at %dx with the headset on\n", framegen_now()), 1;
+    headset::is = false;
     temporal = true;
     // (Frame generation's Auto with Frame generation by DLSS FG, where DLSS FG's 2x fits the display at the game's frame rate
     // cap: the multiplier the rule settled on (vk_framegen.cpp auto_dlss_settled), DLSS-G's, so V-Sync Auto is FIFO for it.
@@ -258,18 +260,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
-    menu = menu_text()   # (vk_menu.cpp and its modules' rows, #1633)
+    menu = menu_sources()   # (vk_menu.cpp and its modules' rows, #1633)
     header = (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8")
     main_cpp = (ROOT / "gpu" / "vk" / "vk_main.cpp").read_text(encoding="utf-8")
     replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
 
-    need(menu, r'\{TAB_GRAPHICS, "V-Sync", &opts\.vsync, 0, 2, 1, tx_vsync,[^}]*hn_vsync, false, true\}',
-         "no V-Sync row on the Graphics tab (Auto, On, Off; applied at once; leaves the Quality preset alone)")
-    need(menu, r'if \(r\.value == &opts\.vsync\) return "vsync";', "the V-Sync row is not saved as vsync=")
+    # (#2434 f: the row is the graphics area mod's declaration, saved under its id; the renderer applies opts.vsync)
+    row = setting("vsync")
+    if not row or row.get("options") != ["Auto", "On", "Off"] or row.get("restart") or not row.get("presetExempt") \
+            or row.get("store") != "options" or (row.get("place") or {}).get("tab") != "graphics":
+        raise SystemExit("FAIL: no V-Sync row on the Graphics tab (Auto, On, Off; applied at once; saved as vsync=; leaves "
+                         "the Quality preset alone)")
     swap = block(main_cpp, "bool create_swapchain(")
     need(swap, r"menu_vsync\(\)", "create_swapchain does not ask the V-Sync row")
-    if "RX_VK_FIFO" in swap.replace("RX_VK_FIFO=1 On", "") or 'getenv("RX_VK_IMMEDIATE")' in swap:
-        raise SystemExit("FAIL: create_swapchain reads RX_VK_FIFO / RX_VK_IMMEDIATE itself: menu_vsync does")
     need(swap, r"if \(vsync != 1\)", "V-Sync On does not keep FIFO")
     need(swap, r"want_immediate = vsync == 2", "V-Sync Off does not ask for immediate")
     present = block(replay, "void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view,\n                              bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {")
@@ -331,14 +334,7 @@ def main():
             command = [args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                        "-I", str(ROOT / "gpu" / "vk" / "compat"), str(src), "-o", str(exe)]
         subprocess.run(command, cwd=tmp, check=True)
-        env = {k: v for k, v in os.environ.items() if k not in ("RX_VK_FIFO", "RX_VK_IMMEDIATE")}
-        # (the switches are read once, so a process each: none, =0 off by env_on's rule, FIFO, immediate, both)
-        for switches, run in (({}, -1), ({"RX_VK_FIFO": "0"}, -1), ({"RX_VK_FIFO": "1"}, 1), ({"RX_VK_IMMEDIATE": "1"}, 2),
-                              ({"RX_VK_FIFO": "1", "RX_VK_IMMEDIATE": "1"}, 1), ({"RX_VK_IMMEDIATE": "off"}, -1)):
-            subprocess.run([str(exe), str(run)], check=True, env=dict(env, **switches))
-        r = subprocess.run([str(exe), "-1"], env=dict(env, RX_VK_FIFO="1"), capture_output=True, text=True)
-        if r.returncode == 0:
-            raise SystemExit("FAIL: RX_VK_FIFO=1 passes as the row's choice: the fixture proves nothing")
+        subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":

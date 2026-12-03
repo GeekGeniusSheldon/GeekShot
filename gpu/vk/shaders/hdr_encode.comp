@@ -1,6 +1,4 @@
 #version 450
-#extension GL_GOOGLE_include_directive : require
-#include "colour_vision.glsl"
 // (longshot) HDR10 out (the Insert menu's HDR): the game's picture to PQ in Rec. 2020 for an HDR10 swapchain, graded by the HDR
 // contrast row on the way. Scaled from its crop as the blit was.
 //  mode 0 (Expanded): the game's finished picture, SDR and sRGB-encoded. White in it is shown at the paper white (nits); its
@@ -18,9 +16,18 @@
 //  Native: the peak is the one the game is told (the HDR peak row, Longshot's answer to its display query), which its own
 //         light stays under; the grade is fitted under it. Light the game puts above it is not limited by the pass, as at 100%.
 // At contrast and exposure 1 nothing of it runs. Then PQ again.
+// HDR_NITS (hdr_nits_comp_spv.h): the light in nits written as it is, before PQ, into an RGBA16F image the mods' output
+// effects that take nits run over (gpu/vk/vk_effects.cpp: Colour vision's correction is one, game/mods/colour-vision);
+// hdr_pq.comp encodes their image after them.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D src;
+#if defined(HDR_NITS32)
+layout(binding = 1, rgba32f) uniform writeonly image2D dst;   // (full floats: an output effect asked for them, nitsFormat)
+#elif defined(HDR_NITS)
+layout(binding = 1, rgba16f) uniform writeonly image2D dst;
+#else
 layout(binding = 1, rgb10_a2) uniform writeonly image2D dst;
+#endif
 layout(push_constant) uniform P {
     vec4 uv;          // the source's crop: x0, y0, x1, y1 (0 to 1)
     float white;      // paper white, nits
@@ -29,7 +36,7 @@ layout(push_constant) uniform P {
     float mode;       // 0 the SDR picture expanded, 1 the game's PQ picture
     float contrast;   // around mid grey: 1 none
     float exposure;   // a factor on the light: 1 none
-    float colour_vision, pad1;
+    float pad0, pad1;
 } pc;
 const float m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875;
 const vec3 Y2020 = vec3(0.2627, 0.6780, 0.0593);
@@ -64,11 +71,13 @@ void main() {
     if (at.x >= size.x || at.y >= size.y) return;
     const vec2 t = (vec2(at) + 0.5) / vec2(size);
     const vec3 c = textureLod(src, mix(pc.uv.xy, pc.uv.zw, t), 0.0).rgb;
-    // Native, ungraded and correction off: preserve the game's PQ codes.
-    if (pc.mode >= 0.5 && pc.contrast == 1.0 && pc.exposure == 1.0 && !cv_enabled(int(pc.colour_vision))) {
+#ifndef HDR_NITS
+    // Native and ungraded: preserve the game's PQ codes.
+    if (pc.mode >= 0.5 && pc.contrast == 1.0 && pc.exposure == 1.0) {
         imageStore(dst, at, vec4(c, 1.0));
         return;
     }
+#endif
     vec3 nits;
     if (pc.mode < 0.5) {
         const vec3 lin = srgb_to_linear(clamp(c, 0.0, 1.0));
@@ -94,6 +103,9 @@ void main() {
     // light the game puts above the peak is left as at 100%)
     const float yn = dot(nits, Y2020);
     if (pc.mode < 0.5 && yn > pc.peak) nits *= pc.peak / yn;
-    if (cv_enabled(int(pc.colour_vision))) nits = cv_correct(max(nits, vec3(0.0)), int(pc.colour_vision), true, 10000.0);
+#ifdef HDR_NITS
+    imageStore(dst, at, vec4(nits, 1.0));
+#else
     imageStore(dst, at, vec4(pq(max(nits, vec3(0.0))), 1.0));
+#endif
 }

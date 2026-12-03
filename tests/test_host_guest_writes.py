@@ -1,5 +1,8 @@
 """No host code writes guest memory in bulk without marking it written, unless listed here with the reason (host/*.c, game/*.c).
 
+(The game side's Rust writes guest memory only through game/crates/guest's GuestPtr::write, which marks every page it
+writes: its own tests check that. game/*.c is what is left of the game's C.)
+
 The renderer learns that the CPU wrote a page of guest memory from the page's mark alone: the lifted code sets it
 after each store (A64_MARK), host code with HOS_WRITTEN. A host write with no mark is invisible to it: its mirror, its
 captures and its write-back shadow keep the bytes from before, and a write-back can put them back. Three such writes
@@ -48,17 +51,10 @@ OUT = "a small out-parameter of fixed size, in an object or on the stack of the 
 NVN_OBJECT = "an NVN object's or builder's own state, in the game's object: CPU-only, the renderer is told through the layer's calls"
 AUDIO = "audio data and names for the audio renderer: nothing the GPU reads"
 ALLOWED = {
-    "game/oot_tools.c": [
-        (["A64_PTR(event", "A64_PTR(frame + 0x10)"], STACK),
-        (["memcpy(to, name, length + 1)", "memcpy(to, event, strlen(event) + 1)"],
-         "an event's name, into the argument object the game made for it"),
-        (["A64_PTR(strings"], "the cheats' event strings, in the system region (hos_sys_alloc): the runtime's own objects"),
-    ],
     "host/hos_svc.c": [
         (["memset(GP(out), 0, 0x28)"], OUT),
         (["memset(tls, 0, 0x100)"], "the thread's IPC buffer, in its TLS block (the system region)"),
     ],
-    "host/mouse_native.c": [(["memcpy(GP(a), &f, 4)"], "one float of the game's camera object")],
     "host/nn_applet.c": [
         (["memcpy(GP(ARG(0)), &one, 4)", "memcpy(GP(ARG(1)), &one, 4)", "memset(GP(ARG(0)), 0, 33)", '"Player"', '"lp1"',
           "memcpy(GP(out), ct, 8)", "memset(GP(info), 0, 0x18)", '"UTC"', "memset(GP(ARG(0)), 0, 0xD0)",
@@ -99,13 +95,6 @@ ALLOWED = {
         (["memcpy(PN(1, 16), CSP(P(0))->border, 16)", "memset(P(1), 0, sizeof(NVNqueueErrorInfo))", "memset(out, 0, 32)"], OUT),
         (["memcpy(gw(at, sizeof mark), mark, sizeof mark)"],
          "16 bytes in a command buffer's control memory, which NVN keeps for the CPU: the GPU reads command memory, not control memory"),
-    ],
-    "game/oot_high_fps.c": [(["memcpy(GP(controller + 0x3c), target, sizeof target)"],
-                            "Link's driven body's target, three floats of the game's controller object")],
-    "game/oot_menu.c": [(["memcpy(to, key, n + 1)"], "an item's key, into the menu screen's own string buffer")],
-    "host/prompts.c": [
-        (["memcpy(q, b + 8, (size_t)n - 8)"],
-         "the font file's bytes, which the game's own (lifted, marked) code rasterizes: the GPU reads the glyphs it draws, not the font"),
     ],
 }
 

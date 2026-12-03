@@ -3,7 +3,7 @@
 // the renderer (tests/test_hold_gpu.py).
 //
 // hold_ms exists for a game that polls for the stopped work itself: nothing else would ever let it on. But the game's
-// threads also wait for the GPU on recorded work of a queue with nothing stopped (OoT's main thread once a frame,
+// threads also wait for the GPU on recorded work of a queue with nothing stopped (the game's main thread once a frame,
 // nvnSyncWait on the last fence of the frame before), and the signal the stopped queues wait for is made after that wait.
 // When the GPU takes longer than hold_ms over that work (a load's uploads: ~100 ms), making the stopped queues go would
 // draw the frame with what the game has not written yet: the lit scene and Link dark for a frame. They are held

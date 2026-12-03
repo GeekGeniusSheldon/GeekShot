@@ -2,8 +2,8 @@
 uses it alone: vk_texture.cpp's texture_frame takes RX_VK_VRAM_MB or the rule, with no Quality preset or menu row over it.
 
 The menu's VRAM budget row is gone (a player choosing 6 GB on an 8 GB card was working around the presets' sizes, and the
-row's steps were read as a quality setting): no row, no options for it, and an old options file's vram_budget= line is dropped
-when the options are saved rather than kept for nothing.
+row's steps were read as a quality setting): no row, no options for it, and an old options file's vram_budget= line is
+read by nothing (the game keeps it as one of Longshot's own lines, so no mod's setting takes it).
 
 python -I -B tests/test_texture_budget.py [--cxx g++]
 """
@@ -37,7 +37,7 @@ def check_source():
     if '#include "texture_budget.h"' not in tex:
         fail.append("vk_texture.cpp no longer includes texture_budget.h")
     frame = block(tex, "void texture_frame(uint64_t completed)")
-    for needle in ['getenv("RX_VK_VRAM_MB")', "texture_rule::integrated_bytes(", "texture_rule::dedicated_bytes(",
+    for needle in ["settings_start().texture_budget_mb","texture_rule::integrated_bytes(", "texture_rule::dedicated_bytes(",
                    "uint64_t budget = own;"]:
         if needle not in frame:
             fail.append("texture_frame no longer has: " + needle)
@@ -53,8 +53,13 @@ def check_source():
         fail.append("vk_menu.cpp: a VRAM budget row again")
     if "preset_caps_memory" in header or "preset_caps_memory" in menu:
         fail.append("preset_caps_memory again")
-    if 'mine |= key == "vram_budget";' not in block(menu, "void save() {"):
-        fail.append("save() keeps an old file's vram_budget= line (it is read by nothing)")
+    # (#2434 f: the game writes the file and keeps the lines it does not know as they are; vram_budget= is one of Longshot's
+    # own (api settings/service.rs OWN_LINES), so no mod's setting takes the old line and nothing reads it)
+    service = (ROOT / "game/crates/api/src/settings/service.rs").read_text(encoding="utf-8")
+    if '"vram_budget",' not in service[service.index("pub const OWN_LINES"):]:
+        fail.append("api settings/service.rs: vram_budget is not one of Longshot's own lines (a mod could take an old file's)")
+    if "vram_budget" in menu:
+        fail.append("vk_menu.cpp reads an old file's vram_budget= line")
     if fail:
         raise SystemExit("\n".join(fail))
 

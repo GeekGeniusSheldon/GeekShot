@@ -10,6 +10,7 @@ source as well and run on the textures' written bytes.
     python -I -B tests/test_target_retention.py [--cxx g++]
 """
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,10 +48,11 @@ def main():
         subprocess.run([cxx, "-std=c++20", "-O1", "-w", '-DCUT="%s"' % (d / "cut.inc"),
                         '-DOBSOLETE="%s"' % (d / "obsolete.inc"), str(ROOT / "tests" / "test_target_retention.cpp"),
                         "-o", str(exe)], check=True)
-        result = subprocess.run([str(exe)], capture_output=True, text=True)
-        print(result.stdout, end="")
-        if result.returncode:
-            raise SystemExit("test_target_retention: failed")
+        for mode in "012":
+            result = subprocess.run([str(exe)], capture_output=True, text=True, env={**os.environ, "FAST": mode})
+            print(result.stdout, end="")
+            if result.returncode:
+                raise SystemExit("test_target_retention: failed (FAST=%s)" % mode)
 
 
 if __name__ == "__main__":

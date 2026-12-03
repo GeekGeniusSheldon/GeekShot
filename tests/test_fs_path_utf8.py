@@ -38,6 +38,7 @@ def main():
     fixture = r'''
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>   /* (CommandLineToArgvW) */
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -46,7 +47,7 @@ def main():
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL: %s at line %d\n", #c, __LINE__); return 1; } } while (0)
 /* a real file in a folder past 240 characters, opened as the game names it: one separator, and two before "Stream" */
 static int long_path_opens(const char *temp) {
-    char dir[HOS_FS_PATH], path[HOS_FS_PATH];
+    char dir[HOS_FS_PATH], path[HOS_FS_PATH + 32];   /* (room for dir and the longest leaf put after it) */
     wchar_t wide[HOS_FS_PATH + 8];
     int at = snprintf(dir, sizeof dir, "%s", temp);
     const char *parts[] = {"romfs", "Voice", "Resource", "Stream"};
@@ -82,9 +83,16 @@ int main(int argc, char **argv) {
     wchar_t wide[HOS_FS_PATH + 8], expected[HOS_FS_PATH + 8];
     const char *leaf = "\xe6\xbc\xa2 \xf0\x9f\x8e\xae \xc3\xa9.bin";
     const wchar_t *wleaf = L"\u6f22 \U0001f3ae \u00e9.bin";
-    char path[HOS_FS_PATH];
+    char path[HOS_FS_PATH], temp[HOS_FS_PATH];
     CHECK(argc == 2);
-    if (long_path_opens(argv[1])) return 1;
+    /* (the folder as UTF-8, as the game's paths are: argv is in the ANSI code page, which a user name's letter can be
+       outside of, so it is taken from the command line Windows keeps in Unicode) */
+    (void)argv;
+    int wargc = 0;
+    wchar_t **wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    CHECK(wargv && wargc == 2 && WideCharToMultiByte(CP_UTF8, 0, wargv[1], -1, temp, sizeof temp, NULL, NULL) > 0);
+    LocalFree(wargv);
+    if (long_path_opens(temp)) return 1;
     CHECK(!wcscmp(fs_wide("C:\\fixture\\ascii.bin", wide, HOS_FS_PATH + 8), L"C:\\fixture\\ascii.bin"));
     snprintf(path, sizeof path, "C:\\fixture\\%s", leaf);
     swprintf(expected, HOS_FS_PATH + 8, L"C:\\fixture\\%ls", wleaf);
@@ -123,7 +131,8 @@ int main(int argc, char **argv) {
         path = Path(temporary)
         test, exe = path / "conversions.c", path / "conversions.exe"
         test.write_text(fixture, encoding="utf-8")
-        subprocess.run([cc, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", str(test), "-o", str(exe)], check=True)
+        subprocess.run([cc, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", str(test), "-o", str(exe), "-lshell32"],
+                       check=True)
         subprocess.run([str(exe), str(path)], check=True)
 
 

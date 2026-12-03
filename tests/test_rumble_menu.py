@@ -1,278 +1,59 @@
 """The Insert menu's Vibration strength row (Controls): 25% to 200% in steps of 25, stopping at its ends.
 
-gpu/vk/vk_menu.cpp's row, set_row (the arrows, Enter and a click on the value) and the ini's snap to the row's steps are
-compiled from the source with stubs and run: one step below 25% stays 25%, one above 200% stays 200%, however it is
-asked. Its line in the options file keeps the key it had as Rumble strength (rumble_strength=), and that row's Off (0)
-from an options file before the Vibration row is read as Vibration Off. The mouse wheel never changes a value (it scrolls the rows): menu_tick is checked for that. The option id the host reads it by (9, host/pad_sdl.c) is checked against the
-renderer's option table (gpu/vk/vk_replay.cpp) and the other ids. Rumble changes do not reset temporal failures.
+The row is system/controls' declaration (game/mods/controls/mod.toml, #2434): 25 to 200 by 25, 100 by default,
+stopsAtEnds, outside the quality preset, read by the host (abi host). Its line in the options file keeps the key it had
+as Rumble strength (rumble_strength=), and that row's Off (0) from an options file before the Vibration row is read as
+Vibration Off, a value between the steps put on them (longshot-game options_store.rs migrate, whose test
+rumble_strengths_off_from_before_the_vibration_row_is_vibration_off runs it). Only the host's pads read it
+(host/pad_sdl.c, from the game's settings). That a step stops at the ends is the menu's rule for stopsAtEnds
+(tests/test_menu_slider_ends.py).
 
-    python -I -B tests/test_rumble_menu.py [--cxx g++]
+    python -I -B tests/test_rumble_menu.py
 """
-import argparse
-import os
 import re
-import subprocess
-import tempfile
-from pathlib import Path
 import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import menu_model_prelude, menu_text  # noqa: E402
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MENU = ROOT / "gpu" / "vk" / "vk_menu.cpp"
+sys.path.insert(0, str(ROOT / "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
+from devtools import mod_manifest  # noqa: E402
 
 
 def read(*parts):
     return ROOT.joinpath(*parts).read_text(encoding="utf-8")
 
 
-def block(text, at):
-    """text from at to the end of the first {...} after it"""
-    start = text.index("{", at)
-    depth = 0
-    for i in range(start, len(text)):
-        depth += text[i] == "{"
-        depth -= text[i] == "}"
-        if depth == 0:
-            return text[at:i + 1]
-    raise SystemExit("no end for the block at %d" % at)
-
-
-def definition(text, head):
-    found = re.search(re.escape(head) + r"\([^;{]*\)\s*\{", text)
-    if not found:
-        raise SystemExit("vk_menu.cpp: no definition of " + head)
-    return block(text, found.start())
-
-
-def one_line(text, head):
-    found = re.search(r"^" + re.escape(head) + r"\(.*\}\s*$", text, re.M)
-    if not found:
-        raise SystemExit("vk_menu.cpp: no " + head)
-    return found.group(0)
-
-
-FIXTURE = r"""
-#include <algorithm>
-#include <atomic>
-#include <cctype>
-#include <cstdio>
-#include <cstring>
-#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %%d %%s\n", __LINE__, #x); return 1; } } while (0)
-%(options)s
-Options opts;
-bool debug_warning = false;
-int debug_warning_choice = 0;
-void sync_transition_autosave() {}
-bool menu_refresh = false;
-
-%(tabs)s
-%(row)s
-int saves = 0, presets = 0;
-void save() { saves++; }
-void apply_pad_layout(int) {}
-int detect_pad_layout() { return opts.pad_layout; }
-void apply_sprint_layout(bool) {}
-void apply_preset(int) { presets++; }
-void env_release(const int*) {}   // (the environment's hold on a row: none here)
-/* (stand-ins for the rest of set_row, which the Vibration strength row never reaches: the Upscaler's rows, the restart offer) */
-bool row_fixed(const int*) { return false; }
-int upscaler() { return 0; }
-int upscaler_row() { return upscaler(); }   // (no Streamline here: nothing waits for the restart)
-namespace ur {
-int step_upscaler(int, int, bool) { return 0; }
-int step(int, int v, int dir) { return v + dir; }
-int snap(int, int v) { return v; }
-int snap_render(int, int v) { return v; }   // (the slider)
-bool full_scale(int) { return false; }   // (only the game's own upscaler here)
-int step_engine(int, int, unsigned) { return 0; }   // (the Upscaler by engine)
-void step_render(int up, int v, int dir, int* u, int* r) { *u = up, *r = v + dir; }
-int engine(int up) { return up; }   // (#2383's stepped Render resolution: not a row here)
-void apply_fixed_stop(int up, int, int stop, int* u, int* r) { *u = up, *r = stop; }
-void step_fixed_render(int up, int v, int dir, int* u, int* r) { *u = up, *r = v + dir; }
-}
-namespace mr { constexpr int kMax = 8; }
-/* (the Game language row's hook in set_row: language.txt, not written here) */
-namespace i18n { inline void set_game_language(int) {} }
-void restart_values(int*) {}
-struct { void note(const int*) {} } restart_state;
-%(is_slider)s
-%(stops)s
-%(snap)s
-int monitor_pick; // Declared before the extracted ini_key() as well as set_row().
-%(ini_key)s
-/* (the Microphone row's hook in set_row: no microphones here) */
-bool can_mic() { return false; }
-int output_pick;
-bool output_forced() { return false; }
-void output_chosen() {}   // Playback selection is covered by test_audio_output_devices.py.
-void monitor_chosen() {}  // Fullscreen selection is covered by test_fullscreen_monitor_menu.py.
-/* (the Upscaler row's choices, which set_row steps through: the game's own only, here) */
-unsigned upscalers_available() { return 1; }
-void mic_chosen() {}
-std::atomic<int> grass_distance_now{0};   // (the Grass distance row's hook in set_row: the game thread's copy)
-void samplers_changed() {}
-int temporal_resets = 0;
-void temporal_reset_failure() { ++temporal_resets; }
-void prompts_at_once(const Row&) {}
-/* (the Debug tab's Descriptor reuse and Sampler cache rows, told to vk_draw.cpp in play: not what this checks) */
-void menu_debug_rows(bool, bool) {}
-// (set_row steps the Output row through vk_menu.cpp's step_output_choice (#1144): not what this checks)
-int step_output_choice(int id, int dir) { return id + dir; }
-// (the Aspect ratio row moves the Output resolution to one of its shape's sizes, output_for_aspect: not what this checks)
-struct Picture { unsigned w, h; };
-Picture picture_for(int) { return {}; }
-bool request_native_preview(Picture) { return false; }
-int output_for_aspect(int) { return opts.output_res; }
-// (the Frame generation rows in set_row: DLSS FG offered (framegen_by_dlss_offered); no DLSS FG top here (vk_dlss.cpp
-// dlss_fg_most, vk_framegen.cpp framegen_capped))
-bool framegen_by_dlss_offered() { return true; }
-int dlss_fg_most() { return 0; }
-int framegen_capped(int framegen, int) { return framegen; }
-%(set_row)s
-/* (menu_tick's arrows: Left, Right, and Enter as Right; a click on the value's left or right half presses them) */
-void arrow(Row& r, bool right) { %(arrow)s }
-int main() {
-    Row r = {TAB_CONTROLS, "Vibration strength", &opts.rumble, %(lo)s, %(hi)s, %(step)s, nullptr, nullptr%(exempt)s};
-    /* (#1633: the row a module's, gpu/vk/menu/controller.cpp: its key and its stop at the ends, as the module says) */
-    static menu::Setting described;
-    described.key = %(key)s;
-    described.stops_at_ends = %(stops_flag)s;
-    r.setting = &described;
-    CHECK(r.lo == 25 && r.hi == 200 && r.step == 25);
-    CHECK(opts.rumble == 100 && opts.vibration == 0);
-    CHECK(!std::strcmp(ini_key(r), "rumble_strength"));
-    opts.preset = 3;
-    /* the arrows (and clicks): 25%% stays 25%%, 200%% stays 200%% */
-    opts.rumble = 25;
-    arrow(r, false);
-    CHECK(opts.rumble == 25);
-    arrow(r, true);
-    CHECK(opts.rumble == 50);
-    for (int i = 0; i < 10; i++) arrow(r, true);
-    CHECK(opts.rumble == 200);
-    arrow(r, false);
-    CHECK(opts.rumble == 175);
-    for (int i = 0; i < 10; i++) arrow(r, false);
-    CHECK(opts.rumble == 25);
-    set_row(r, 225, 1);
-    CHECK(opts.rumble == 200);
-    set_row(r, 0, -1);
-    CHECK(opts.rumble == 25);
-    /* it is a control: the quality preset stays */
-    CHECK(opts.preset == 3 && presets == 0 && saves > 0);
-    CHECK(temporal_resets == 0);
-    /* an ini's value: on the steps, within the range */
-    static const int in[] = {-10, 0, 12, 13, 25, 60, 63, 100, 137, 138, 200, 201, 999};
-    static const int out[] = {25, 25, 25, 25, 25, 50, 75, 100, 125, 150, 200, 200, 200};
-    for (int i = 0; i < 13; i++) CHECK(rumble_step(in[i]) == out[i]);
-    return 0;
-}
-"""
-
-
-def wheel_free(menu):
-    """the wheel scrolls the rows, the Controls page and the lists, and changes no value, selection or tab"""
-    tick = menu[menu.index("void menu_tick() {"):]
-    # (not while a slider is dragged: drag_state, #2383's commit-on-release drag)
-    if not re.search(r"if \(ptr\.wheel && !drag_state\.active\(\)\) wheel_rows\[cur_tab\] \+= ptr\.wheel, changed = true;", tick):
-        raise SystemExit("FAIL: the wheel on the tabs does not scroll the rows")
-    if "if (ptr.wheel) wheel_rows[kControlsSlot] += ptr.wheel" not in tick:
-        raise SystemExit("FAIL: the wheel on the Controls page does not scroll it")
-    lists = menu[menu.index("void inventory_mouse("):menu.index("void cheat_press(")]
-    if ("inventory_page = std::max(0, inventory_page - ptr.wheel)" not in lists or "teleport_wheel += ptr.wheel" not in lists
-            or re.search(r"(item_choice|teleport_choice)\s*=[^;]*ptr\.wheel", lists)):
-        raise SystemExit("FAIL: the wheel on a list page does not scroll it, or moves the choice")
-    for line in (menu[menu.index("void inventory_mouse("):]).splitlines():
-        if "ptr.wheel" in line and re.search(r"set_row|press\[[34]\]|ask_sel|tab_left|tab_right|\bsel =|csel =", line):
-            raise SystemExit("FAIL: the wheel still changes something: " + line.strip())
-    scroll = menu[menu.index("float scroll_rows("):menu.index("void scroll_bar(")]
-    if "if (n <= fit) want = 0;" not in scroll or "want -= (float)wheel;" not in scroll:
-        raise SystemExit("FAIL: scroll_rows does not scroll by the wheel, or scrolls a list that fits")
-
-
-def menu_fixture():
-    menu = menu_text()   # (vk_menu.cpp and its modules' rows, #1633)
-    header = read("gpu", "vk", "vk_menu.h")
-    row = re.search(r'\{TAB_CONTROLS, "Vibration strength", &opts\.rumble, (-?\d+), (\d+), (\d+), tx_percent,', menu)
-    if not row:
-        raise SystemExit("the menu lost its Vibration strength row")
-    exempt = block(menu, row.start()).rstrip().endswith(", true}")   # (Row::preset_exempt: a control, not the preset's)
-    described = re.search(r'\.key = ("\w+"),\s*\.label = "Vibration strength",(.*?)\}(?:\)|, menu::)', read("gpu", "vk", "menu", "controller.cpp"),
-                          re.S)
-    if not described:
-        raise SystemExit("gpu/vk/menu/controller.cpp: no Vibration strength row")
-    load = menu.index("bool has_resolution = false;")   # (the ini's load, not save()'s read of its other lines)
-    load = block(menu, menu.rindex('if (FILE* f = fopen(ini_path().c_str(), "r"))', 0, load))
-    if "opts.rumble = rumble_step(opts.rumble);" not in load:
-        raise SystemExit("the ini's Vibration strength is not put on the row's steps")
-    # (Rumble strength's Off, from an options file before the Vibration row: Vibration Off, before the snap to 25%)
-    old_off = "if (!has_vibration && opts.rumble <= 0) opts.vibration = 2, opts.rumble = 100;"
-    if old_off not in load or load.index(old_off) > load.index("opts.rumble = rumble_step(opts.rumble);"):
-        raise SystemExit("an options file's rumble_strength=0 (Off) is not read as Vibration Off")
-    wheel_free(menu)
-    arrow = re.search(r"\n\s*(set_row\(r, \*r\.value \+ \(press\[4\] \? r\.step : -r\.step\), press\[4\] \? 1 : -1\);)", menu)
-    if not arrow:
-        raise SystemExit("the arrows no longer step a row with set_row")
-    return FIXTURE % {
-        "options": re.search(r"struct Options \{.*?\n\};", header, re.S).group(0),
-        "tabs": re.search(r"enum MenuTab \{.*?\};", menu, re.S).group(0),
-        "row": re.search(r"struct Row \{.*?\n\};", menu, re.S).group(0),
-        "is_slider": one_line(menu, "bool is_slider"),
-        "stops": one_line(menu, "bool stops_at_ends"),
-        "snap": one_line(menu, "int rumble_step"),
-        "ini_key": definition(menu, "const char* ini_key"),
-        "set_row": definition(menu, "void set_row"),
-        "arrow": "bool press[5] = {false, false, false, !right, right}; " + arrow.group(1),
-        "exempt": ", nullptr, false, true" if exempt else "",   # (after the help: no hint, no restart)
-        "lo": row.group(1), "hi": row.group(2), "step": row.group(3),
-        "key": described.group(1), "stops_flag": "true" if ".stops_at_ends = true" in described.group(2) else "false",
-    }
-
-
-def option_ids():
-    """option 9 is the menu's Vibration strength, and no other option has its id"""
-    replay, api = read("gpu", "vk", "vk_replay.cpp"), read("gpu", "vk", "vk_api.h") + read("game", "options.h")
-    value = {}   # (every HOS_OPT_* enum: the cheats', the motion rows', DLSS's jitter and one-name ones as Text size's)
-    for first, start, rest in re.findall(r"enum \{ (HOS_OPT_\w+) = (\d+)([^}]*)\}", api):
-        at = int(start) - 1
-        for n in [first + " = " + start] + [n.strip() for n in rest.split(",") if n.strip()]:
-            name, _, given = n.partition("=")   # (a later name's own value: game/options.h's HOS_OPT_SKIP_TITLE = 44)
-            at = int(given) if given.strip() else at + 1
-            value[name.strip()] = at
-    table = block(replay, replay.index("t.option = [](int id) -> int {"))
-    ids = []
-    for name in re.findall(r"\bid == (\w+)", table):
-        ids.append(int(name) if name.isdigit() else value[name])
-    if len(ids) != len(set(ids)):
-        raise SystemExit("vk_replay.cpp: an option id is read twice: %s" % sorted(ids))
-    if not re.search(r"\bid == 9 \? opts\.rumble\b", table):
-        raise SystemExit("vk_replay.cpp: option 9 is not the menu's Vibration strength")
-    base = int(re.search(r"#define OOT_CHEAT_ITEM_BASE (\d+)", read("game", "oot_cheat_items.h")).group(1))
-    if any(i >= base for i in ids):
-        raise SystemExit("vk_replay.cpp: an option id is among the cheat items'")
+def strength_read():
+    """only host/pad_sdl.c reads the menu's Vibration strength, from the game's settings"""
+    replay = read("gpu", "vk", "vk_replay.cpp")
+    if "t.option = " in replay:   # (#2434 f, MKWVK 75: the host reads it from the game's snapshot, not by number)
+        raise SystemExit("vk_replay.cpp: the renderer still answers settings by number (t.option)")
     users = []
     for folder in ("host", "gpu", "game"):
         for path in (ROOT / folder).rglob("*.c*"):
             text = path.read_text(encoding="utf-8", errors="replace")
-            if re.search(r"\brx_option(_set)?\(\s*9\s*,", text):
+            if re.search(r"\bHOS_SETTING\(\s*rumble_strength\s*,|\brx_option(_set)?\(\s*9\s*,", text):
                 users.append(path.relative_to(ROOT).as_posix())
     if users != ["host/pad_sdl.c"]:
-        raise SystemExit("option 9 is read or set outside host/pad_sdl.c: %s" % users)
+        raise SystemExit("Vibration strength (rumble_strength) is read or set outside host/pad_sdl.c: %s" % users)
+    pad = read("host", "pad_sdl.c")
+    if not re.search(r"\bHOS_SETTING\(\s*rumble_strength\s*,\s*100\s*\)", pad):
+        raise SystemExit("host/pad_sdl.c does not read Vibration strength from the game's settings (rumble_strength, #2434)")
+    # (#2434: the game owns the row: system/controls declares it, 25% to 200% in steps of 25, stopping at its ends)
+    controls = mod_manifest.read(ROOT / "game" / "mods" / "controls")
+    decl = next((s for s in controls["settings"] if s["id"] == "rumble_strength"), None)
+    if not decl or (decl.get("min"), decl.get("max"), decl.get("step"), decl.get("default")) != (25, 200, 25, 100) \
+            or decl.get("stopsAtEnds") is not True or "host" not in decl.get("abi", []) \
+            or decl.get("presetExempt") is not True:
+        raise SystemExit("system/controls: rumble_strength is not 25 to 200 by 25, 100 by default, stopping at its ends, outside the quality preset")
+    store = read("game", "crates", "longshot-game", "src", "options_store.rs")
+    if 'set(values, "vibration", 2);' not in store or "((r + 12).div_euclid(25) * 25).clamp(25, 200)" not in store:
+        raise SystemExit("options_store.rs migrate: rumble_strength=0 is not Vibration Off, or the steps of 25 not kept")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cxx", default=os.environ.get("CXX", "g++"))
-    args = parser.parse_args()
-    option_ids()
-    with tempfile.TemporaryDirectory(prefix="rumble-menu-") as tmp:
-        src, exe = Path(tmp) / "rumble_menu.cpp", Path(tmp) / "rumble_menu"
-        src.write_text(menu_model_prelude() + menu_fixture(), encoding="utf-8")
-        subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
-    print("PASS: the menu's Vibration strength stops at 25% and 200%, and option 9 is its own")
+    strength_read()
+    print("PASS: the menu's Vibration strength stops at 25% and 200%, and only the pads read it")
 
 
 if __name__ == "__main__":

@@ -152,7 +152,7 @@ pub(crate) mod tests {
 
     fn run(windows: bool) {
         let d = crate::tests::scratch(&format!("swap-{windows}"));
-        let (cur, new) = (d.join("Longshot.x86_64"), d.join("staged"));
+        let (cur, new) = (d.join("Longshot"), d.join("staged"));
         std::fs::write(&cur, b"old").unwrap();
         std::fs::write(&new, b"new").unwrap();
         swap(&cur, &new, windows, &|_| {}).unwrap();

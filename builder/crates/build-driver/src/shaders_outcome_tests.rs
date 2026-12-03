@@ -24,7 +24,7 @@ fn game_that_exits(name: &str, exit: i32) -> (PathBuf, PathBuf) {
     let d = crate::scratch(name);
     let folder = d.join("game");
     std::fs::create_dir_all(&folder).unwrap();
-    let exe = d.join("longshot");
+    let exe = d.join("longshot-game");
     std::fs::write(&exe, format!("#!/bin/sh\necho 'preparing'\nexit {exit}\n")).unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     (exe, folder)

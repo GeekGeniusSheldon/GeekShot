@@ -120,7 +120,7 @@ impl Compile for FakeCompile {
             }));
         }
         std::fs::create_dir_all(&o.build_dir).unwrap();
-        let exe = o.build_dir.join(if o.settings.windows { "longshot.exe" } else { "longshot" });
+        let exe = o.build_dir.join(build_core::game_layout::program_name(o.settings.windows));
         let names: Vec<String> = units.iter().map(|u| u.0.clone()).collect();
         std::fs::write(&exe, names.join("\n")).unwrap();
         let vk = o.build_dir.join("longshot_vk.so");
@@ -186,7 +186,7 @@ fn an_update_from_an_older_game_keeps_the_language_its_menu_chose() {
         // (a profile the game never ran with yet: no settings.ini)
         let profile = d.join("profile");
         std::fs::create_dir_all(&profile).unwrap();
-        let settings = profile.join("settings.ini");
+        let settings = profile.join("settings/settings.ini");
         let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
         (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
         (o.language, o.profile, o.prepare_shaders, o.update) =
@@ -244,7 +244,7 @@ fn a_menu_choice_is_kept_when_the_first_update_asks_for_the_same_language() {
     written_after(&txt, &record);
     let profile = d.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
-    let settings = profile.join("settings.ini");
+    let settings = profile.join("settings/settings.ini");
     let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
     (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
     (o.language, o.profile, o.prepare_shaders, o.update) = (Some("zh-Hans".into()), Some(profile.clone()), false, true);
@@ -286,7 +286,7 @@ fn a_build_seeds_the_profile_s_language_when_it_has_none() {
     let out = d.join("Longshot");
     let profile = d.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
-    let settings = profile.join("settings.ini");
+    let settings = profile.join("settings/settings.ini");
     let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
     (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
     (o.language, o.profile, o.prepare_shaders) = (Some("fr".into()), Some(profile.clone()), false);
@@ -347,8 +347,11 @@ fn a_build_an_update_and_a_failed_link() {
     assert!(out.join("data/licenses/stb_image/LICENSE").is_file());
     assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
     assert!(
-        std::fs::read_to_string(out.join("config/settings.ini")).unwrap().lines().any(|l| l == "game_language=de"),
-        "a build without a profile: the settings the game reads then (config/settings.ini) hold its language"
+        std::fs::read_to_string(out.join("config/longshot_options.ini"))
+            .unwrap()
+            .lines()
+            .any(|l| l == "game_language=de"),
+        "a build without a profile: the older settings file the game reads into config/settings.toml holds its language"
     );
     let version = std::fs::read_to_string(out.join("longshot_version.txt")).unwrap();
     assert!(version.starts_with("version=v9.9-test\nsource=v9.9-test (source "), "{version}");
@@ -366,8 +369,11 @@ fn a_build_an_update_and_a_failed_link() {
     assert!(ev.last().unwrap()["previous_seconds"].is_number());
     assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
     assert!(
-        std::fs::read_to_string(out.join("config/settings.ini")).unwrap().lines().any(|l| l == "game_language=de"),
-        "a build without a profile: the settings the game reads then (config/settings.ini) hold its language"
+        std::fs::read_to_string(out.join("config/longshot_options.ini"))
+            .unwrap()
+            .lines()
+            .any(|l| l == "game_language=de"),
+        "a build without a profile: the older settings file the game reads into config/settings.toml holds its language"
     );
 
     // ---- verify: every file the finish put there checked; damaged, put back from the work folder or by an update

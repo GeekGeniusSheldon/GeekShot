@@ -2,8 +2,8 @@
 // the environment, what kind of switch it is, what it does unset and what setting it does. The reads stay where they are used;
 // tests/test_switch_table.py fails on a name read in the source that the table does not have, on a row nothing reads, and on a
 // removed name that is still read. At the start the renderer says which switches the run has set (switches::report): a log
-// then shows how far a run is from the defaults, a name that is no switch (a typo, or one from another build) is said so
-// instead of doing nothing silently, and a removed one says what became of it.
+// then shows how far a run is from the defaults. A name that is no switch (a typo, or one from another build) and a removed
+// one are said by the builder, which gives the game its environment (build_core::game_env's strangers).
 //
 // The kinds:
 //   diag    logging, statistics, dumps, self-checks, fault injection: nothing for a run that does not set it
@@ -12,6 +12,9 @@
 //   attempt turns on something that is off for every PC: an experiment nobody ships
 //   hw      unset, it follows the PC: the GPU's vendor or driver, its VRAM, the CPU count, the OS
 //   player  a setting the player has (the Insert menu, longshot_options.ini), or one the launcher or the Builder sets
+//
+// A choice (tune, hw, player) is no switch read where it is used: it is a system mod's hidden setting, and its old name a
+// SETTING(name, "mod:key") row, which sets the setting for the run when the environment has it (run_set.rs switches).
 //
 // A new switch needs a row here. A switch that is done with goes: its reads are deleted and its row becomes GONE(name, since,
 // what became of it), so a run that still sets it is told. Plain code with no Vulkan calls: the test compiles it alone.
@@ -36,6 +39,10 @@ struct Row {
     const char* unset;     // (what the renderer does with it unset; for hw, the rule)
     const char* summary;   // (what setting it does)
 };
+struct Setting {
+    const char* name;
+    const char* setting;   // (the system mod's id and the setting's key, "system/renderer-settings:mirrors")
+};
 struct Gone {
     const char* name;
     const char* since;     // (the day its reads were deleted, YYYY-MM-DD)
@@ -46,17 +53,31 @@ struct Gone {
 inline constexpr Row rows[] = {
 #define SW(name, kind, type, unset, summary) {#name, Kind::kind, #type, unset, summary},
 #define GONE(name, since, became)
+#define SETTING(name, setting)
 #include "switches.def"
 #undef SW
 #undef GONE
+#undef SETTING
 };
 inline constexpr Gone gone[] = {
 #define SW(name, kind, type, unset, summary)
 #define GONE(name, since, became) {#name, since, became},
+#define SETTING(name, setting)
 #include "switches.def"
 #undef SW
 #undef GONE
+#undef SETTING
     {nullptr, nullptr, nullptr},   // (the end; so the array is never empty)
+};
+inline constexpr Setting settings[] = {
+#define SW(name, kind, type, unset, summary)
+#define GONE(name, since, became)
+#define SETTING(name, setting) {#name, setting},
+#include "switches.def"
+#undef SW
+#undef GONE
+#undef SETTING
+    {nullptr, nullptr},   // (the end)
 };
 inline constexpr size_t row_count = sizeof rows / sizeof rows[0];
 
@@ -70,6 +91,12 @@ inline const Row* find(const char* name) {
         if (c < 0) lo = mid + 1;
         else hi = mid;
     }
+    return nullptr;
+}
+/// A switch that sets a setting; nullptr when the name is none
+inline const Setting* find_setting(const char* name) {
+    for (const Setting* s = settings; s->name; s++)
+        if (!std::strcmp(s->name, name)) return s;
     return nullptr;
 }
 /// A removed switch's entry; nullptr when the name is none
@@ -87,35 +114,29 @@ inline bool ours(const char* name, size_t len) {
 inline bool listed_family(const char* name, size_t len) { return ours(name, len) || (len > 9 && !std::strncmp(name, "LONGSHOT_", 9)); }
 
 /// What the run has set, said through log(const char* line): one line naming every switch set with its value and kind
-/// ("vk: switches set (2): RX_VK_ASYNC=0 (hw), RX_VK_DRAW_STATS=1 (diag)", or "vk: switches set: none"), then one line for
-/// each RX_ or HOS_ name that is set and is no switch: a removed one with what became of it, another as not a switch of this build.
-/// env: the environment's entries, "NAME=value", ended by a nullptr (environ). A value that names a file or folder is said as
-/// "<a path>", and another is cut at 48 characters. Returns how many names were set that are no switch.
+/// ("vk: switches set (2): RX_VK_ASYNC=0 (hw), RX_VK_DRAW_STATS=1 (diag)", or "vk: switches set: none"). A name that is no
+/// switch is the builder's to say (build_core::game_env). env: the environment's entries, "NAME=value", ended by a nullptr
+/// (environ). A value that names a file or folder is said as "<a path>", and another is cut at 48 characters. Returns how
+/// many switches were set.
 template <class Log> int report(const char* const* env, Log log) {
     std::string set;
-    int n_set = 0, strangers = 0;
+    int n_set = 0;
     for (const char* const* e = env; e && *e; e++) {
         const char* eq = std::strchr(*e, '=');
         if (!eq || !listed_family(*e, (size_t)(eq - *e))) continue;
         const std::string name(*e, (size_t)(eq - *e));
-        if (const Row* r = find(name.c_str())) {
+        const Row* r = find(name.c_str());
+        const Setting* st = r ? nullptr : find_setting(name.c_str());
+        if (r || st) {
             std::string value(eq + 1);
             if (value.find_first_of("/\\") != std::string::npos) value = "<a path>";   // (a log is shared: no folder names)
             else if (value.size() > 48) value = value.substr(0, 45) + "...";
-            set += (n_set++ ? ", " : "") + name + "=" + value + " (" + kind_name(r->kind) + ")";
-        } else if (!ours(name.c_str(), name.size())) {
-            continue;   // (a LONGSHOT_ name that is no switch of the game's)
-        } else if (const Gone* g = find_gone(name.c_str())) {
-            strangers++;
-            log(("vk: " + name + " is set, and is no longer a switch (since " + g->since + "): " + g->became).c_str());
-        } else {
-            strangers++;
-            log(("vk: " + name + " is set, and is not a switch of this build: a misspelt name, or one from another build").c_str());
+            set += (n_set++ ? ", " : "") + name + "=" + value + " (" + (r ? kind_name(r->kind) : std::string("sets ") + st->setting) + ")";
         }
     }
     if (n_set) log(("vk: switches set (" + std::to_string(n_set) + "): " + set).c_str());
     else log("vk: switches set: none");
-    return strangers;
+    return n_set;
 }
 
 } // namespace mkwvk::switches

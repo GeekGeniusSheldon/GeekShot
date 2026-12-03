@@ -51,7 +51,7 @@ Return value `R` is correct when `(fpsr_in | R) == (fpsr_in | raised)`: bits alr
 at a call), may be omitted. `last` meets neither the slots nor any input.
 
 **It never declines.** Every block that reaches the kernel is done, whatever the values. The hook (Longshot's
-`game/oot_cloth.c`, and the check's own) decides before calling the kernel, and does the block itself in the game's
+`game/crates/cloth/src`, and the check's own) decides before calling the kernel, and does the block itself in the game's
 translated code when:
 - the float mode is other than round to nearest with no special mode but flush-to-zero, or the inexact flag IXC is not
   yet set;

@@ -17,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
+sys.path.insert(0, str(ROOT / "scripts"))
+from devtools import mod_manifest  # noqa: E402
 SHADERS = VK / "shaders"
 
 
@@ -78,11 +80,11 @@ def glsl_functions(text, names, consts):
 
 def check_grading():
     # (the row: 50 to 200%, 100% (none) out of the box, kept in the options file as hdr_contrast, its name's key)
-    menu = (VK / "menu" / "hdr.cpp").read_text(encoding="utf-8")   # (the HDR rows' module, #1633)
-    if not re.search(r'\.key = "hdr_contrast", .label = "HDR contrast",.*?\.value = &opts\.hdr_contrast, \.lo = 50, \.hi = 200, '
-                     r'\.step = 5,.*?\.text = menu_text::percent\}', menu, re.S) or \
-            '"%d%%"' not in (VK / "menu_module.h").read_text(encoding="utf-8") or \
-            "int hdr_contrast = 100;" not in (VK / "vk_menu.h").read_text(encoding="utf-8"):
+    # (#2434 f: the row is the hdr system mod's declaration; the renderer reads it from the game's snapshot, framegen_hdr)
+    decl = next((s for s in mod_manifest.read(ROOT / "game" / "mods" / "hdr").get("settings", []) if s["id"] == "hdr_contrast"), None)
+    if not decl or (decl.get("type"), decl.get("min"), decl.get("max"), decl.get("step"), decl.get("default"), decl.get("unit")) != \
+            ("slider", 50, 200, 5, 100, "%") or \
+            "std::clamp(s.hdr_contrast, 50, 200) / 100.0f" not in (VK / "vk_framegen.cpp").read_text(encoding="utf-8"):
         sys.exit("FAIL: the HDR contrast row is not 50 to 200% in steps of 5, 100% by default")
     text = (SHADERS / "hdr_encode.comp").read_text(encoding="utf-8")
     # (the push constants: the shader's, and framegen_hdr's struct in the same order, 48 bytes)
@@ -90,12 +92,12 @@ def check_grading():
     shader = [n.strip() for decl in block.split(";") if decl.strip() for n in decl.split(None, 1)[1].split(",")]
     hdr = function((VK / "vk_framegen.cpp").read_text(encoding="utf-8"), "VkImage framegen_hdr(")
     pushed = re.search(r"const struct \{ float uv\[4\]; float ([^;]*); \} pc", hdr)
-    if shader != ["uv", "white", "peak", "knee", "mode", "contrast", "exposure", "colour_vision", "pad1"] or not pushed or \
+    if shader != ["uv", "white", "peak", "knee", "mode", "contrast", "exposure", "pad0", "pad1"] or not pushed or \
             [n.strip() for n in pushed.group(1).split(",")] != shader[1:] or "{S, I}, 48)" not in hdr:
         sys.exit("FAIL: hdr_encode.comp's push constants %s are not the 48 bytes framegen_hdr pushes" % shader)
     main = text[text.index("void main()"):]
     # (Native at 100% contrast and exposure 1: the game's PQ codes written as they are, before any decode or encode)
-    through = main.index("if (pc.mode >= 0.5 && pc.contrast == 1.0 && pc.exposure == 1.0 && !cv_enabled(int(pc.colour_vision))) {")
+    through = main.index("if (pc.mode >= 0.5 && pc.contrast == 1.0 && pc.exposure == 1.0) {")
     if "imageStore(dst, at, vec4(c, 1.0));\n        return;" not in main[through:through + 200] or \
             through > main.index("pq_decode(c)"):
         sys.exit("FAIL: hdr_encode.comp does not pass Native's PQ codes through as they are at 100% contrast")
@@ -237,11 +239,26 @@ def check_dlss():
 a = argparse.ArgumentParser()
 a.add_argument("--glslang")
 args = a.parse_args()
-src = (SHADERS / "hdr_encode.comp").read_bytes()
-header = (SHADERS / "hdr_encode_comp_spv.h").read_text()
-first = header.splitlines()[0]
-if hashlib.sha256(src).hexdigest() not in first:
-    sys.exit("FAIL: hdr_encode_comp_spv.h was not made from hdr_encode.comp as it is (recompile it)")
+# (each header and the shader and defines it is made from: the HDR pass, its variant writing nits for the output effects
+# that take them, and their nits encoded to PQ after them)
+HEADERS = (("hdr_encode_comp_spv.h", "hdr_encode.comp", "HDR_ENCODE_COMP_SPV", []),
+           ("hdr_nits_comp_spv.h", "hdr_encode.comp", "HDR_NITS_COMP_SPV", ["-DHDR_NITS"]),
+           ("hdr_nits32_comp_spv.h", "hdr_encode.comp", "HDR_NITS32_COMP_SPV", ["-DHDR_NITS", "-DHDR_NITS32"]),
+           ("hdr_pq_comp_spv.h", "hdr_pq.comp", "HDR_PQ_COMP_SPV", []))
+for name, comp, vn, defines in HEADERS:
+    first = (SHADERS / name).read_text().splitlines()[0]
+    if hashlib.sha256((SHADERS / comp).read_bytes()).hexdigest() not in first or " ".join(defines + ["--vn", vn]) not in first:
+        sys.exit("FAIL: %s was not made from %s as it is (recompile it)" % (name, comp))
+nits_main = (SHADERS / "hdr_encode.comp").read_text(encoding="utf-8")
+if "#ifdef HDR_NITS\n    imageStore(dst, at, vec4(nits, 1.0));" not in nits_main or "rgba16f) uniform writeonly image2D dst;" not in nits_main:
+    sys.exit("FAIL: hdr_encode.comp's HDR_NITS variant does not write the light in nits, before PQ, into RGBA16F")
+pq_text = (SHADERS / "hdr_pq.comp").read_text(encoding="utf-8")
+def pq_of(text):
+    i = text.index("vec3 pq(vec3 nits) {")
+    return text[text.index("const float m1"):text.index("\n", text.index("const float m1"))], text[i:text.index("}", i)]
+if pq_of(pq_text) != pq_of(nits_main) or \
+        "imageStore(dst, at, vec4(pq(max(texelFetch(src, at, 0).rgb, vec3(0.0))), 1.0));" not in pq_text:
+    sys.exit("FAIL: hdr_pq.comp does not encode the nits as hdr_encode.comp does")
 assert abs(pq(100) - 0.5081) < 0.001 and abs(pq(1000) - 0.7518) < 0.001 and pq(0) < 1e-6, "PQ curve"
 assert abs(nits(1.0, 200, 1000) - 1000) < 1e-6 and abs(nits(0.5, 200, 1000) - 100) < 1e-6 and nits(0, 200, 1000) == 0
 assert all(nits(a / 100, 200, 1000) <= nits((a + 1) / 100, 200, 1000) for a in range(100)), "monotonic"
@@ -249,10 +266,11 @@ check_paths()
 check_grading()
 if args.glslang:
     with tempfile.TemporaryDirectory() as d:
-        out = Path(d, "h.h")
-        subprocess.run([args.glslang, "-V", "--target-env", "vulkan1.2", "--vn", "HDR_ENCODE_COMP_SPV", "-o", str(out),
-                        str(SHADERS / "hdr_encode.comp")], check=True, capture_output=True)
-        if out.read_text() != "".join(header.splitlines(True)[2:]):
-            sys.exit("FAIL: hdr_encode_comp_spv.h differs from the shader compiled now")
+        for name, comp, vn, defines in HEADERS:
+            out = Path(d, "h.h")
+            subprocess.run([args.glslang, "-V", "--target-env", "vulkan1.2", *defines, "--vn", vn, "-o", str(out),
+                            str(SHADERS / comp)], check=True, capture_output=True)
+            if out.read_text() != "".join((SHADERS / name).read_text().splitlines(True)[2:]):
+                sys.exit("FAIL: %s differs from the shader compiled now" % name)
 print("PASS: the HDR10 pass's header is its shader, PQ, the highlight expansion and the contrast grading as intended, "
       "and the HDR paths around it")

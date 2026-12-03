@@ -1,5 +1,5 @@
 """AMD FSR 4's shader preparation (gpu/vk/vk_fsr4.cpp fsr4_prepare_shaders) builds against make_context as the file defines
-it, and warms the contexts of the model the player picked (fsr4_model: the menu's Model row, or RX_VK_FSR4_MODEL), as the
+it, and warms the contexts of the model the player picked (fsr4_model: the menu's Model row, or a run's LONGSHOT_SET), as the
 per-frame path asks for (prepare). No game or GPU required.
 
 The function is only compiled in a build with LONGSHOT_FSR (longshot-builder --upscaler fsr4, CI's FSR build checks), so a change to make_context

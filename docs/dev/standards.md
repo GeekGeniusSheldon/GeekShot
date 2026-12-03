@@ -67,12 +67,13 @@ A switch is an environment variable the game reads ([how switches work](referenc
 | **A `doc:` comment names a rule.** `// doc: docs/<file>.md#<anchor>` (`# doc:` in Python) above a function says where the rule it keeps is written. Read the rule before you simplify a capture, a wait or a pass split away; a renamed heading is fixed in the same change | `tests/test_doc_anchors.py` |
 | **The renderer's interface is versioned.** A change to `MkwVkHost` or `MkwVkRenderer` in `gpu/vk/vk_api.h` bumps `MKWVK_API_VERSION` | ([architecture](reference/architecture.md#the-renderer)) |
 | **A switch has a row** in `gpu/vk/switches.def`; a removed one is a `GONE(...)` row | `tests/test_switch_table.py` |
-| **Generated files are generated.** The SPIR-V headers in `gpu/vk/shaders/` and `gpu/vk/host_shaders/` (`*_spv.h`) are compiled from the shader beside them, never edited: the CRT, FSR 3 and host headers with `python -I -B scripts/shaders.py crt\|fsr3\|host`, the others (`clear_*`, `dlss_*`, `fg_*` ...) with the glslang command in their test | `tests/test_crt_shaders.py`, `test_fsr3_shaders.py`, `test_host_shaders.py`, and each other shader's test (`tests/test_dlss_actor.py` ...) |
+| **Nothing compiled is checked in.** The SPIR-V headers in `gpu/vk/shaders/` and `gpu/vk/host_shaders/` (`*_spv.h`) and the built-in mods' compiled effects (`gen/shaders/mods`) are build outputs (.gitignore), made by `mise run shaders` (the `gen-shaders` crate, the pinned glslang) before every build: dev.py, CI and the release run it, and the builder refuses a tree whose `gen/shaders/STAMP` is out of date. A new built-in shader is a row of `builtin` in `gpu/vk/shaders/recipes.toml` | `tests/test_fsr3_shaders.py`, `test_host_shaders.py`, `test_crt_shaders.py`, and each shader's own test (`tests/test_dlss_actor.py` ...) |
 | **`third_party/` matches** the `tree-sha256` in each part's `PROVENANCE.md` | `python -I scripts/check_third_party.py` |
+| **Crates come from crates.io**, with a checksum in Cargo.lock, or are a path in the tree; never from git. A crate not published there is copied into `third_party/` with its `PROVENANCE.md` (`third_party/oxc-formatter`) | `tests/test_cargo_lock_sources.py` |
 | **Paths are UTF-8** (no `CP_ACP`) | `tests/test_utf8_paths.py` |
 | **A cache key holds exactly what changes its output**, and no path, builder version or build-wide option: a lifted unit's, an object's, an asset's ([the builder](reference/builder.md#the-lifts-cache)) | the crates' own tests (`cargo test -p lift`, `-p build-compile`, `-p build-assets`) |
 | A switch the shader translator reads is in the program cache's stamp | `tests/test_program_stamp_knobs.py` |
-| A new Graphics, Audio, Gameplay, Controls or NFC row has its line in the settings table (`docs/user/graphics-and-controls.md`), in the menu's order | `tests/test_settings_table.py` |
+| A new Graphics, Audio, Gameplay, Controls or NFC row has its line in the settings table (`docs/user/graphics-and-controls.md`), in the menu's order | `game/mods/menu/test/menu.test.ts` (`cargo test -p modtool`) |
 | Log lines carry the right level tag | `tests/test_log_levels.py` |
 | **Thread-local state links under COFF ThinLTO.** An inline `thread_local` at namespace scope is `constinit` (no dynamic initializer); the recorder's `Arena`, which has one, is reached only through `rec::t_arena()` (`gpu/vk/vk_recorder.h`) | `tests/test_thinlto_tls.py` |
 
@@ -136,7 +137,8 @@ and `chore` are left out of the release notes ([releases](reference/releases.md#
 
 **A change the game runs is tested in the game on your own PC before its pull request opens**, where it matters (its
 area, your GPU, driver and OS): `forge.py pr create --tested-in-game "where it ran and what you saw"`, posted as the
-first comment. `pr create` refuses a branch that touches `gpu/`, `host/`, `builder/`, `assets/` or `third_party/` without it
+first comment. `pr create` refuses a branch that touches `gpu/`, `host/`, `game/`, `longshot-rs/`, `builder/`, `assets/`,
+`third_party/` or the mods the modding docs carry (`docs/modding/examples/`, `docs/modding/template/`) without it
 (`GAME_PATHS` in `scripts/check_pr_description.py`); `--force` skips that. A change the game doesn't run (docs, tests, a
 script) runs the way it is used.
 

@@ -1,9 +1,9 @@
-"""The tree-shadow mask's history images and views are given back when a new size replaces them (RX_VK_MASK_BLEND; no game, no GPU).
+"""A history blend's images and views are given back when a new size replaces them (gfx.programs.blendHistory; no game, no GPU).
 
-gpu/vk/vk_draw.cpp's mask_stabilize made its two history images again at every new mask size over the same static handles, so the old
+gpu/vk/vk_draw.cpp's history_blend (the tree-shadow mask's, before it was the Shadows mod's hook) made its two history images again at every new mask size over the same static handles, so the old
 images (their memory and views) were never destroyed, and kept a view for every texture image it was blended into in a map nothing
-emptied. The pass is off by default (a GPU hang near Hyrule Castle was seen with it on). This cuts the retiring helpers out of the
-source and runs them over 40 size changes, then reads mask_stabilize for the wiring: the old pair retired before the new one is made, and
+emptied. This cuts the retiring helpers out of the
+source and runs them over 40 size changes, then reads history_blend for the wiring: the old pair retired before the new one is made, and
 every view retired when a texture went.
 
     python -I -B tests/test_mask_history_retire.py [--cxx g++]
@@ -31,18 +31,19 @@ def main():
     if not cxx:
         raise SystemExit("test_mask_history_retire: no C++ compiler %r (pass --cxx)" % a.cxx)
     src = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
-    helpers = between(src, "struct MaskOld {", "void mask_stabilize(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, float weight) {")
-    body = block(src, "void mask_stabilize(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, float weight) {")
+    helpers = between(src, "struct MaskOld {", "void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {")
+    body = block(src, "void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {")
     fails = []
 
     def need(cond, what):
         if not cond:
             fails.append(what)
 
-    size_change = body[body.index("if (hist_w != w || hist_h != h) {"):]
-    need(size_change.index("mask_retire(hist[i], hist_mem[i], hist_view[i], texture_frame_no());") < size_change.index("create_image(ic, hist[i], hist_mem[i])"),
+    size_change = body[body.index("if (hi.w != w || hi.h != h) {"):]
+    need(size_change.index("mask_retire(hi.img[i], hi.mem[i], hi.view[i], texture_frame_no());") < size_change.index("create_image(ic, hi.img[i], hi.mem[i])"),
          "the old pair is retired before a new one is made over its handles")
-    need("mask_reap(texture_frame_no());" in body, "the retired ones are given back from mask_stabilize")
+    need("mask_reap(texture_frame_no());" in body, "the retired ones are given back from history_blend")
+    need("hists.erase(it)" in body, "a released hook's history is retired")
     need("if (views_gen != texture_destroy_generation()) {" in body and "mask_retire(none, no_mem, kv.second, texture_frame_no());" in body
          and "views.clear();" in body, "the views are retired and the map emptied when a texture went")
     for f in fails:

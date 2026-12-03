@@ -12,11 +12,8 @@ value while the most is not known (0: NGX not asked yet, or another engine). The
 dlss_fg_most gives the runtime's most only while DLSS-G is asked for and can run, from a temporal Upscaler's inputs (0 in a
 build without it);
 multiplier(), swapchain_framegen(), swapchain_dlssg(), create_swapchain's set_too_big and present_image's swapchain key
-take framegen_now(); the row shows the capped value and its arrows step from it, up to the top (past it round to Off, as
-past 8x); the control bridge's value is set as asked. At Auto the row names who makes its frames (FSR 3.1 FG, Built-in
-FG, or DLSS FG at Auto by DLSS FG). The real hn_framegen is compiled and run too: its 2x hint names AMD FSR 3.1
-only where FSR 3.1 makes the frame, not while DLSS FG makes it (an RTX 40 with DLSS FG at a fixed multiplier, on a
-temporal Upscaler, runs at 2x).
+take framegen_now(); the multiplier's declaration stops at the capabilities' dlssFgMost, the runtime's most + 1 (#2434 f:
+system/graphics' rows, api settings/decl.rs choice_top).
 
     python -I -B tests/test_framegen_dlss_cap.py [--cxx g++]
 """
@@ -27,7 +24,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import menu_text  # noqa: E402
+from menu_model_fixture import menu_sources  # noqa: E402
+from area_settings import setting  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between, block  # noqa: E402
@@ -51,45 +49,6 @@ int main() {
     CHECK(framegen_capped(0, 5) == 0 && framegen_capped(1, 5) == 1 && framegen_capped(1, 1) == 1);
     if (failures) return 1;
     std::puts("PASS: DLSS FG's multiplier stops at its runtime's most + 1");
-    return 0;
-}
-"""
-
-# (the Frame generation row's hint, the real hn_framegen: at 2x it names AMD FSR 3.1 only where FSR 3.1 makes the frame.
-# FSR 3.1 is asked with DLSS FG chosen too (fsr3fi::frames_wanted), for the sets DLSS-G does not make: with DLSS-G making
-# them (dlss_fg_most above 0) the 2x hint said "by AMD FSR 3.1" on every RTX 40, whose DLSS FG stops at 2x)
-HINT = r"""
-#include <algorithm>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-static int failures = 0;
-#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
-static uint32_t fsr_wanted = 0;
-static int most = 0;
-namespace fsr3fi { uint32_t frames_wanted() { return fsr_wanted; } }
-int dlss_fg_most() { return most; }
-/* CAPPED */
-/* HINT */
-static bool says_fsr(const char* t) { return t && std::strstr(t, "AMD FSR 3.1"); }
-int main() {
-    fsr_wanted = 1, most = 1;   /* an RTX 40, DLSS FG making the frames (FSR 3.1 asked for the sets it does not make) */
-    CHECK(!says_fsr(hn_framegen(2, -1)) && std::strstr(hn_framegen(2, -1), "One made frame between each two"));
-    CHECK(!says_fsr(hn_framegen(8, -1)));   /* (8x saved: shown and hinted as its 2x) */
-    fsr_wanted = 1, most = 5;   /* an RTX 50 */
-    CHECK(!says_fsr(hn_framegen(2, -1)) && std::strstr(hn_framegen(8, -1), "Five made frames"));
-    fsr_wanted = 1, most = 0;   /* FSR 3.1 makes it: FSR 3.1 FG chosen, or DLSS FG that does not run here */
-    CHECK(says_fsr(hn_framegen(2, -1)));
-    fsr_wanted = 0, most = 0;   /* the built-in one */
-    CHECK(!says_fsr(hn_framegen(2, -1)));
-    /* the texts every value can show (the help box's height, measure_help: its loop stops at nullptr): the FSR line is
-       still one of them at 2x, also while DLSS FG makes the frames */
-    CHECK(says_fsr(hn_framegen(2, 1)) && hn_framegen(3, 1) == nullptr && !says_fsr(hn_framegen(2, 0)));
-    CHECK(hn_framegen(2, 2) == nullptr);
-    fsr_wanted = 1, most = 1;
-    CHECK(says_fsr(hn_framegen(2, 1)) && hn_framegen(2, 2) == nullptr && !says_fsr(hn_framegen(2, 0)));
-    if (failures) return 1;
-    std::puts("PASS: the 2x hint names AMD FSR 3.1 only where FSR 3.1 makes the frame");
     return 0;
 }
 """
@@ -124,23 +83,20 @@ def check_sources(framegen, main_cpp, dlss, menu, replay):
     assert too_many.index("if (!temporal_wanted()) return g.no_inputs++, skip(FG_SKIP_INPUTS);") < \
         too_many.index("skip(FG_SKIP_TOO_MANY)"), \
         "dlss_fg_frames: without a temporal Upscaler (no cap) the reason is the inputs, not the runtime's most"
-    tx = block(menu, "const char* tx_framegen(int v) {", where="gpu/vk/vk_menu.cpp")
-    tx_mult = block(menu, "const char* tx_framegen_mult(int v) {", where="gpu/vk/menu/framegen.cpp")
-    assert "framegen_capped(" in tx_mult and "dlss_fg_most()" in tx_mult, "tx_framegen_mult: a saved value past the top shows as the top"
-    assert "framegen_maker()" in tx and '"Auto (FSR 3.1 FG)"' in tx and '"Auto (Built-in FG)"' in tx \
-        and '"Auto (DLSS FG)"' in tx, "tx_framegen: Auto names who makes its frames (FSR 3.1 FG, Built-in FG or DLSS FG)"
-    # (the mode row wraps Off / Auto / Fixed; the multiplier slider stops at DLSS FG's top)
-    step = block(menu, "int framegen_step(int now, int dir) {", where="gpu/vk/menu/framegen.cpp")
-    mult_step = block(menu, "int framegen_mult_step(int now, int dir) {", where="gpu/vk/menu/framegen.cpp")
-    assert "fgr::step_mode(" in step and "dlss_fg_most()" in step and ".step_fn = MENU_HOOK(framegen_step)" in menu, \
-        "Frame generation's mode row steps Off/Auto/Fixed respecting DLSS FG's top"
-    assert "fgr::step_multiplier(" in mult_step and "dlss_fg_most()" in mult_step and \
-        ".step_fn = MENU_HOOK(framegen_mult_step)" in menu, \
-        "Frame generation multiplier's arrows step up to DLSS FG's top"
-    bridge = block(menu, "int menu_setting_set(", where="gpu/vk/vk_menu.cpp")
-    assert "const bool absolute = r.value == &opts.framegen || r.value == &opts.fps_cap;" in bridge and \
-        "set_row(r, want, absolute ? 0 :" in bridge, "menu_setting_set: Frame generation's value as asked, not an arrow's step"
-
+    # (#2434 f: the rows are system/graphics' declarations: Frame generation Off, Auto or Fixed, its multiplier a slider
+    # whose top is the capabilities' dlssFgMost (api settings/decl.rs choice_top: the runtime's most + 1), which the
+    # renderer gives from dlss_fg_most; a saved value past it is kept and run as the top, framegen_now above)
+    mode, mult_row = setting("frame_generation"), setting("frame_generation_multiplier")
+    assert mode and mode.get("options") == ["Off", "Auto", "Fixed"], "Frame generation: Off, Auto or Fixed"
+    assert mult_row and mult_row.get("choiceTop") == "dlssFgMost" and (mult_row["min"], mult_row["max"]) == (2, 8), \
+        "Frame generation multiplier: 2x to 8x, its top DLSS FG's"
+    decl = (ROOT / "game/crates/api/src/settings/decl.rs").read_text(encoding="utf-8")
+    assert '"dlssFgMost" if dlss_fg_most > 0 => Some((dlss_fg_most + 1).clamp(2, 8)),' in decl, \
+        "choice_top: DLSS FG's top is the runtime's most + 1, none while not known"
+    assert "out->dlss_fg_most = (uint8_t)std::clamp(dlss_fg_most(), 0, 255);" in menu, \
+        "the capabilities do not give dlss_fg_most"
+    assert "std::min(now.frame_generation_multiplier, fgr::fixed_top(dlss_fg_most()))" in menu and \
+        "take_setting(opts.framegen, v);" in menu, "the renderer does not take the game's Frame generation, at most DLSS FG's top"
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -150,16 +106,13 @@ def main():
     framegen = (vk / "vk_framegen.cpp").read_text(encoding="utf-8")
     main_cpp = (vk / "vk_main.cpp").read_text(encoding="utf-8")
     dlss = (vk / "vk_dlss.cpp").read_text(encoding="utf-8")
-    menu = menu_text()   # (vk_menu.cpp and its modules' rows, #1633)
+    menu = menu_sources()   # (vk_menu.cpp and its modules' rows, #1633)
     replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
     capped = block(framegen, "int framegen_capped(", where="gpu/vk/vk_framegen.cpp")
     fixture = "#include <algorithm>\n" + capped + MAIN
-    hint = HINT.replace("/* CAPPED */", capped).replace(
-        "/* HINT */", block(menu, "const char* hn_framegen_mult(int v, int variant) {", where="gpu/vk/menu/framegen.cpp")
-        .replace("hn_framegen_mult", "hn_framegen"))
     check_sources(framegen, main_cpp, dlss, menu, replay)
     with tempfile.TemporaryDirectory(prefix="framegen-dlss-cap-") as tmp:
-        for name, text in (("fixture", fixture), ("hint", hint)):
+        for name, text in (("fixture", fixture),):
             cpp = Path(tmp) / (name + ".cpp")
             exe = Path(tmp) / name
             cpp.write_text(text, encoding="utf-8")

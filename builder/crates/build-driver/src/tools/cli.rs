@@ -1,31 +1,27 @@
 //! The command line over tools.lock, the build tools longshot-builder carries (docs/dev/reference/releases.md,
 //! "tools.lock" and "Bumping a tool"): `longshot-builder dev tools` (developers, CI, MagicBeanAdmin/Release's Longshot tools workflow) and
-//! `longshot-packager tools` (a release's jobs), one code over [`lock`](super::lock), [`archive`](super::archive) and
+//! `longshot-packager tools` (a release's jobs), one code over build-tools (the lock and its installer) and
 //! [`store`](super::store).
 //!
 //! ```text
-//! check [--require [<name> ...]]   the lock read and checked, and a lock without a tool a builder needs refused;
-//!                                  --require: also each line's copy in Longshot's store with its size and SHA-256 (the
-//!                                  release, which uploads none: Release's Longshot tools workflow does); --require <name>...: also
-//!                                  those tools named
+//! check [--require [<name> ...]]   the lock read and checked, and a lock without a tool a build needs refused;
+//!                                  --require: also each archive of ours in Longshot's store with its size and SHA-256
+//!                                  (the release, which uploads none: Release's Longshot tools workflow does; upstream's
+//!                                  are their own project's); --require <name>...: also those tools named
 //! install <folder> [--system <s>] [--cache <folder>] [--only <name> ...]
-//!                                  each tool of the system unpacked at its dest under folder, its stamp in
-//!                                  folder/.tools/<name>: a release's bundle, or a checkout (its tools/, which
-//!                                  `--root <checkout>` takes)
+//!                                  the tools a builder carries (or those named) unpacked at their dests under folder,
+//!                                  their stamps in folder/.tools/<name>: a release's bundle
 //! add <name> <version> <archive> [--dest <folder>] [--prefix <folder>] [--system <s>] [--no-upload]
-//!                                  an archive uploaded to the store and written into the lock in place of the tool's
-//!                                  line (dest: tools/<name>); --no-upload: the line only (builder/tools/make.sh's add.sh)
-//! make <folder> --out <archive.tar.zst>
-//!                                  a folder as a tool's archive, the same files giving the same bytes (builder/tools/
-//!                                  make.sh packs each recipe's with it)
+//!                                  an archive of ours uploaded to the store and written into the lock in place of the
+//!                                  tool's line (dest: the line's there, else tools/<name>); --no-upload: the line only
+//!                                  (builder/tools/make.sh's add.sh)
 //! ```
 //!
 //! `--lock <file>` before the command: another lock than the checkout's (the first tools.lock at or above the folder it
 //! runs in). `--system` is `windows-x64` unless given. Exit status 1 when something is wrong, 2 for a command line it
 //! does not take.
 
-use super::archive;
-use super::lock::{self, SYSTEMS, Tool};
+use super::lock::{self, Part, SYSTEMS, Tool};
 use super::store::{self, InStore};
 use build_core::report::console;
 use std::path::{Path, PathBuf};
@@ -37,8 +33,7 @@ fn usage(program: &str) -> String {
         "usage: {program} [--lock <file>] check [--require [<name> ...]]
        {program} [--lock <file>] install <folder> [--system <s>] [--cache <folder>] [--only <name> ...]
        {program} [--lock <file>] add <name> <version> <archive> [--dest <folder>] [--prefix <folder>]
-                 [--system <s>] [--no-upload]
-       {program} make <folder> --out <archive.tar.zst>"
+                 [--system <s>] [--no-upload]"
     )
 }
 
@@ -51,7 +46,6 @@ struct Args {
     cache: Option<PathBuf>,
     dest: Option<String>,
     prefix: Option<String>,
-    out: Option<PathBuf>,
     require: Option<Vec<String>>,
     only: Option<Vec<String>>,
     no_upload: bool,
@@ -80,7 +74,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--cache" => a.cache = Some(value()?.into()),
             "--dest" => a.dest = Some(value()?),
             "--prefix" => a.prefix = Some(value()?),
-            "--out" => a.out = Some(value()?.into()),
             "--no-upload" => a.no_upload = true,
             "--require" | "--only" => {
                 let mut names = Vec::new();
@@ -99,7 +92,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
         Some("check") => n(0),
         Some("install") => n(1),
         Some("add") => n(3),
-        Some("make") => n(1) && a.out.is_some(),
         _ => false,
     };
     if fits { Ok(a) } else { Err("a command and its arguments are needed".into()) }
@@ -116,7 +108,10 @@ fn default_lock() -> Result<PathBuf, String> {
 
 fn check(tools: &[Tool], require: Option<&[String]>) -> bool {
     let missing: Vec<String> = match require {
-        None | Some([]) => lock::missing_required(tools),
+        None | Some([]) => SYSTEMS
+            .iter()
+            .flat_map(|s| lock::missing(tools, s).into_iter().map(move |n| format!("{n} ({s})")))
+            .collect(),
         Some(names) => names.iter().filter(|n| !tools.iter().any(|t| &t.name == *n)).cloned().collect(),
     };
     for t in tools {
@@ -125,8 +120,8 @@ fn check(tools: &[Tool], require: Option<&[String]>) -> bool {
             t.name,
             t.version,
             t.system,
-            t.size >> 20,
-            t.urls[0]
+            t.size() >> 20,
+            t.parts[0].urls[0]
         ));
     }
     if !missing.is_empty() {
@@ -141,8 +136,9 @@ fn check(tools: &[Tool], require: Option<&[String]>) -> bool {
     }
     let gone: Vec<String> = tools
         .iter()
-        .filter_map(|t| match store::exists(t) {
-            InStore::There { size: Some(size), sha256: Some(sha) } if size == t.size && sha == t.sha256 => None,
+        .flat_map(|t| t.parts.iter().filter(|p| p.in_store().is_some()).map(move |p| (t, p)))
+        .filter_map(|(t, p)| match store::exists(p) {
+            InStore::There { size: Some(size), sha256: Some(sha) } if size == p.size && sha == p.sha256 => None,
             InStore::There { size, sha256 } => {
                 Some(format!("{} ({}): {size:?} bytes, SHA-256 {sha256:?}", t.name, t.system))
             }
@@ -163,12 +159,6 @@ fn check(tools: &[Tool], require: Option<&[String]>) -> bool {
 
 fn run_parsed(a: &Args) -> Result<bool, String> {
     let cmd = a.words[0].as_str();
-    if cmd == "make" {
-        archive::pack(Path::new(&a.words[1]), a.out.as_deref().unwrap_or(Path::new("")), |text| {
-            console::stdout(format_args!("{text}"));
-        })?;
-        return Ok(true);
-    }
     let lock_path = match &a.lock {
         Some(p) => p.clone(),
         None => default_lock()?,
@@ -180,35 +170,38 @@ fn run_parsed(a: &Args) -> Result<bool, String> {
         "install" => {
             let chosen: Vec<&Tool> = tools
                 .iter()
-                .filter(|t| t.system == system && a.only.as_ref().is_none_or(|o| o.contains(&t.name)))
+                .filter(|t| t.system == system && a.only.as_ref().map_or(t.carried(), |o| o.contains(&t.name)))
                 .collect();
             let cache = a
                 .cache
                 .clone()
                 .unwrap_or_else(|| lock_path.parent().unwrap_or(Path::new(".")).join("build-tools-cache"));
-            archive::install(Path::new(&a.words[1]), &chosen, &cache, &store::download, |text| {
+            build_tools::install::at_dests(Path::new(&a.words[1]), &chosen, &cache, &store::Net, |text| {
                 console::stdout(format_args!("{text}"));
             })?;
         }
         "add" => {
             let (name, version, archive_path) = (&a.words[1], &a.words[2], Path::new(&a.words[3]));
-            let (sha256, size) = archive::sha256_file(archive_path)?;
+            let (sha256, size) = crate::sha256_file(archive_path)?;
+            let there = lock::named(&tools, name, system).ok().map(|t| t.dest.clone());
             let mut t = Tool {
                 name: name.clone(),
                 version: version.clone(),
                 system: system.to_string(),
-                sha256,
-                size,
-                dest: a.dest.clone().unwrap_or_else(|| format!("tools/{name}")),
-                prefix: a.prefix.clone().unwrap_or_else(|| "-".into()),
-                urls: Vec::new(),
+                dest: a.dest.clone().or(there).unwrap_or_else(|| format!("tools/{name}")),
+                parts: Vec::new(),
             };
-            t.urls = t.store_urls();
+            let urls = t.store_urls(&sha256);
+            let prefix = a.prefix.clone().unwrap_or_else(|| "-".into());
+            let part = Part { sha256: sha256.clone(), size, prefix, urls };
             if !a.no_upload {
-                store::put(archive_path, &t, |text| console::stdout(format_args!("{text}")))?;
+                store::put(archive_path, &part, |text| console::stdout(format_args!("{text}")))?;
             }
-            lock::write_line(&t, &lock_path)?;
-            console::stdout(format_args!("tools.lock: {name} {version} {system} {}", t.sha256));
+            t.parts.push(part);
+            let text = std::fs::read_to_string(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?;
+            let new = lock::with_tool(&text, &t)?;
+            build_core::fsx::write_atomic(&lock_path, new.as_bytes()).map_err(|e| e.to_string())?;
+            console::stdout(format_args!("tools.lock: {name} {version} {system} {sha256}"));
         }
         _ => unreachable!("parse takes no other"),
     }
@@ -246,15 +239,15 @@ mod tests {
     fn the_command_lines_it_takes() {
         assert_eq!(args("check").unwrap().require, None);
         assert_eq!(args("check --require").unwrap().require, Some(vec![]));
-        assert_eq!(args("check --require llvm cpm").unwrap().require, Some(vec!["llvm".into(), "cpm".into()]));
-        let i = args("install . --system linux-x64 --only cpm --cache c").unwrap();
+        assert_eq!(args("check --require llvm sdl").unwrap().require, Some(vec!["llvm".into(), "sdl".into()]));
+        let i = args("install . --system linux-x64 --only sdl --cache c").unwrap();
         assert_eq!(
             (i.only, i.system.as_deref(), i.cache),
-            (Some(vec!["cpm".into()]), Some("linux-x64"), Some("c".into()))
+            (Some(vec!["sdl".into()]), Some("linux-x64"), Some("c".into()))
         );
         assert!(args("install . --system mac").is_err());
         assert!(args("install").is_err());
-        assert!(args("make dir").is_err(), "--out is needed");
+        assert!(args("make dir --out a.tar.zst").is_err(), "build-tools makes an archive");
         assert!(args("missing").is_err(), "a release uploads no tool: Release's Longshot tools workflow does");
         assert!(args("publish sdl a.tar.zst --system windows-x64").is_err());
         assert!(args("add n 1 a.tar.zst --no-upload").unwrap().no_upload);
@@ -266,18 +259,7 @@ mod tests {
         let mut text = String::new();
         for (s, names) in lock::REQUIRED {
             for n in names.iter().filter(|n| !(s == "linux-x64" && **n == "sysroot")) {
-                let mut t = Tool {
-                    name: n.to_string(),
-                    version: "1".into(),
-                    system: s.into(),
-                    sha256: "a".repeat(64),
-                    size: 10,
-                    dest: format!("tools/{n}"),
-                    prefix: "-".into(),
-                    urls: vec![],
-                };
-                t.urls = t.store_urls();
-                text += &(t.line() + "\n");
+                text += &(store::tests::tool(n, "1", s, &"a".repeat(64), 10).lines() + "\n");
             }
         }
         assert!(!check(&lock::parse(&text).unwrap(), None), "sysroot (linux-x64) is missing");

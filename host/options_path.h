@@ -1,19 +1,33 @@
-/* The player's settings, longshot_options.ini's lines (host/options_path.c): the profile's settings.ini (LONGSHOT_PROFILE,
-   which longshot-builder's play sets), else beside the game as before. Paths are UTF-8. */
+/* The player's settings file, settings.toml (host/options_path.c): the profile's settings/settings.toml (LONGSHOT_PROFILE, which
+   longshot-builder's play sets), else the game folder's settings/, as the builder chose it and said in its hello. The game alone
+   reads and writes it; the host's C and the renderer read its lines from the game (game_options_value, game/game.h). Paths are
+   UTF-8. */
 #pragma once
-/* Chooses the file from LONGSHOT_PROFILE: at the very start of main, before anything reads it (the crash window's helper,
-   the Discord status, the renderer). Nothing is moved or made; once a process */
+#include <stddef.h>
+#include <stdlib.h>
+/* Takes the builder's choice of the file (game_builder_said): at the very start of main, before anything reads it (the
+   renderer, the sandbox). Nothing is moved or made: the builder did it; once a process */
 void hos_options_choose(void);
-/* The file's path: "" before hos_options_choose or when none could be chosen (no file: every setting at its default) */
+/* The file's path: "" before hos_options_choose or when the builder said none (no file: every setting at its default) */
 const char *hos_options_file(void);
-/* The file's path into the log ("options: the settings file is <path>"), and the game folder's longshot_options.ini, a build's
-   from before, copied into the profile once: when the profile has none and it holds a setting (not only longshot-builder's
-   compile_shaders=). Once the log is open */
-void hos_options_carry(void);
-/* A language.txt a build from before left in the game folder (no build writes one now, and the game writes none), moved into
-   the settings once: its language added as game_language= when they have none (a file made with that line when there is
-   none), then the file removed; a leftover under a choice in the settings is removed too. Whole or not at all: the settings
-   are written first (host/hos_atomic_file.h), so a kill before the removal leaves the line, and the next start removes the
-   leftover. With no settings file this run, or one that cannot be written, the leftover stays (host/nn_applet.c reads it
-   then). After hos_options_carry, before anything reads the settings' language (the game's, the Insert menu's) */
-void hos_language_move(void);
+/* The file's path into the log ("options: the settings file is <path>"). Once the log is open */
+void hos_options_log(void);
+/* A line of the game's settings, as longshot_options.ini held it (key=text: the game's lines, game/game.h; the game reads
+   settings.toml for them at the first ask), the run's value over the file's: its text into out, whether there is one. Any
+   thread, from the start on (after hos_options_choose) */
+const char *game_options_key(int i);   /* (each key in turn, NULL past the last: index 0 takes a new list) */
+void game_options_value(const char *key, char *out, size_t cap);
+/* (the run's value: the game's --set and LONGSHOT_SET over the file's, game/crates/longshot-game/src/options.rs) */
+int game_setting_line(const char *key, char *out, size_t cap);
+int game_setting_by_run(const char *key);
+static inline int hos_options_line(const char *key, char *out, size_t cap) {
+    if (!cap) return 0;
+    return game_setting_line(key, out, cap);
+}
+/* Whether the run sets key over the file (the game's --set, --settings, LONGSHOT_SET) */
+static inline int hos_options_run_set(const char *key) { return game_setting_by_run(key); }
+/* hos_options_line's whole number (C's atoi), otherwise when there is no line */
+static inline int hos_options_int(const char *key, int otherwise) {
+    char t[64];
+    return hos_options_line(key, t, sizeof t) ? atoi(t) : otherwise;
+}

@@ -99,8 +99,8 @@ pub struct LogFacts {
     pub gpu_report: String,
 }
 
-/// The crash in one line, as the report's summary says it: "0xc0000005 (write) at longshot+0x1a5b9928" from
-/// "CRASH: exception 0xc0000005 (write 0x10, guest 0x...) at /path/to/longshot+0x1a5b9928"; "" when it is not one.
+/// The crash in one line, as the report's summary says it: "0xc0000005 (write) at longshot-game+0x1a5b9928" from
+/// "CRASH: exception 0xc0000005 (write 0x10, guest 0x...) at /path/to/longshot-game+0x1a5b9928"; "" when it is not one.
 pub fn summary(line: &str) -> String {
     let Some(at) = line.find("CRASH: exception 0x") else { return String::new() };
     let code = &line[at + 17..];

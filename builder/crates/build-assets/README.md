@@ -15,7 +15,7 @@ exactly its inputs.
   and written back).
 - [`src/census.rs`](src/census.rs): every shader program in the game's archives (`longshot_shaders.bin`).
 - [`src/pipelines.rs`](src/pipelines.rs): the pipeline lists a release ships (`longshot_pipeline_states_shipped.bin`);
-  [`src/share.rs`](src/share.rs): a player's list zipped for the "Submit your pipelines" issue (`longshot-builder share`).
+  [`src/share.rs`](src/share.rs): a player's list zipped for the "Submit your pipelines" issue (`longshot-builder dev share`).
 - [`src/icon.rs`](src/icon.rs): the window's icon (`longshot.png`) and the exe's `.ico` and `.res`;
   [`examples/longshot_icon.rs`](examples/longshot_icon.rs) makes Longshot's `assets/longshot.png` and `.ico` from one
   picture (`cargo run -p build-assets --example longshot_icon -- <picture.png>`).
@@ -25,8 +25,9 @@ exactly its inputs.
 
 ## Used by / uses
 
-Used by `build-driver` and `longshot-builder` (`share`). Uses `build-core`, `game-files`, ab_glyph_rasterizer, crc32fast, flate2,
-lzma-rs, png, ruzstd, serde, serde_json, sha1_smol, ttf-parser and zune-jpeg (all pure Rust).
+Used by `build-driver`, `modtool` and `longshot-builder` (`share`). Uses `build-core`, `game-files`, ab_glyph_rasterizer, crc32fast, flate2,
+lzma-rs, matroska-demuxer, png, re_rav1d, ruzstd, serde, serde_json, sha1_smol, ttf-parser and zune-jpeg (all pure Rust:
+re_rav1d, the AV1 decoder, is built without its assembly).
 
 ## Rules it keeps
 

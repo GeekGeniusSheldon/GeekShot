@@ -33,6 +33,12 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     c
 }
 
+/// `cmd`, made elsewhere, tied to the builder as [`command`]'s are.
+pub fn tied(mut cmd: Command) -> Command {
+    crate::sys::tie(&mut cmd);
+    cmd
+}
+
 /// `cmd` started (made with [`command`]), and on Windows put in the builder's job.
 pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
     let child = cmd.spawn()?;

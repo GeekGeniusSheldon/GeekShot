@@ -50,7 +50,7 @@ set; a field it calls "any value" may be left as it is. The hook calls it only w
 empty pass itself).
 
 **It never declines.** Every call that reaches the kernel is done, whatever the values (NaNs, infinities, subnormals,
-an inverted box, garbage in lane 3). The hook (Longshot's `game/oot_cloth.c`, and the check's own shim) declines before
+an inverted box, garbage in lane 3). The hook (Longshot's `game/crates/cloth/src`, and the check's own shim) declines before
 calling the kernel when:
 - the float mode is other than round to nearest with no special mode but flush-to-zero (the lifted loop runs);
 - a range is not mapped (the positions, the masses or masks, the box, the list);

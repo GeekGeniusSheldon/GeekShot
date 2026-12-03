@@ -98,9 +98,6 @@ KnownModule load_known(const std::string& dir);
 /// answers back into AMD's own (release) so a second copy of the library is never answered for.
 bool known_module_is_loaders(const KnownModule& known);
 
-/// -1: unset or not one of auto|lite/0|1; SELECT_AUTO/SELECT_LITE otherwise
-int parse_model_env(const char* value);
-
 /// Points each provider's IsSupported (vtable entry 2) at the delegating answer, in this process's copy only. Refused, with
 /// no slot written, unless `library` is one of the known libraries (known_library: the caller hashed the file it loaded),
 /// the scan has the 4.1.2 shape and every slot still holds what the scan read.

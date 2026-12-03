@@ -6,3 +6,11 @@
 #endif
 
 const char *hos_version(void) { return LONGSHOT_VERSION; }
+
+/* The stamp of the builder that built this game (build_compile's build_stamp, the record's `stamp.builder`): the
+   channel's hello says it, and the builder that starts the game refuses another's. "" when the build had none. */
+#ifndef LONGSHOT_BUILD_STAMP
+#define LONGSHOT_BUILD_STAMP ""
+#endif
+
+const char *hos_build_stamp(void) { return LONGSHOT_BUILD_STAMP; }

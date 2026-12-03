@@ -5,8 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace mkwvk {
 
@@ -65,14 +68,53 @@ inline std::string with_commas(size_t v) {
     return s;
 }
 
+/// `format` with its conversions (%s, %d, %u, %.0f: any flags, width and precision, %%) filled from `vars` in order, each
+/// already a text: how a translated format of the engine's strings (game/strings) is filled in. One past the values, or
+/// a conversion it does not know, is left as it is
+inline std::string fill_format(const char* format, const std::vector<std::string>& vars) {
+    std::string out;
+    size_t next = 0;
+    for (const char* p = format ? format : ""; *p; p++) {
+        if (*p != '%' || !p[1]) {
+            out += *p;
+            continue;
+        }
+        if (p[1] == '%') {
+            out += '%', p++;
+            continue;
+        }
+        const char* q = p + 1;   // (flags, a width and a precision: the value is a text already)
+        while (*q && std::strchr("-+ #0123456789.", *q)) q++;
+        if (*q && std::strchr("sduf", *q) && next < vars.size()) out += vars[next++], p = q;
+        else out += *p;
+    }
+    return out;
+}
+
+/// A start-up screen's text as a key and its values, never its finished words (MKWVK_API_VERSION 70's way, as the menu's
+/// texts): "%s / %s pipelines" with "12,345" and "38,809", shown in the menu's language by formatting the key's translation
+/// once (vk_menu.cpp startup_text). A literal is its own key with no values
+struct ProgressText {
+    std::string key;
+    std::vector<std::string> vars;
+    ProgressText() = default;
+    ProgressText(const char* k) : key(k ? k : "") {}   // NOLINT: a literal stands for its own key
+    ProgressText(std::string k) : key(std::move(k)) {}  // NOLINT
+    ProgressText(std::string k, std::vector<std::string> v) : key(std::move(k)), vars(std::move(v)) {}
+    /// Its English
+    std::string english() const { return vars.empty() ? key : fill_format(key.c_str(), vars); }
+    bool empty() const { return key.empty(); }
+    bool operator==(const ProgressText&) const = default;
+    bool operator==(const std::string& english_text) const { return english() == english_text; }
+    bool operator==(const char* english_text) const { return english() == (english_text ? english_text : ""); }
+};
+
 /// "about 40 s left": up to 5 s under a minute, whole minutes above; empty when unknown
-inline std::string left_text(double secs) {
-    if (secs < 0) return "";
-    char b[48];
+inline ProgressText left_text(double secs) {
+    if (secs < 0) return {};
     if (secs < 10) return "a few seconds left";
-    if (secs < 55) snprintf(b, sizeof b, "about %d s left", (int)((secs + 4.999) / 5) * 5);
-    else snprintf(b, sizeof b, "about %d min left", secs < 90 ? 1 : (int)(secs / 60 + 0.5));
-    return b;
+    if (secs < 55) return {"about %d s left", {std::to_string((int)((secs + 4.999) / 5) * 5)}};
+    return {"about %d min left", {std::to_string(secs < 90 ? 1 : (int)(secs / 60 + 0.5))}};
 }
 
 /// The version as players see it, from the build's name (builder/crates/build-compile/src/generated/version.rs: "<release> (source 1a2b3c4d)"), without the source
@@ -128,7 +170,7 @@ inline std::string percent_of(double f) {
 struct StartupView {
     std::string version;            // ("v2.0.5"; empty: the build's)
     std::string step, title, pct;   // ("STEP 1 OF 2", "Preparing shaders", "32%"); an empty title: the wordmark alone
-    std::string left, right;        // (under the bar: "12,345 / 38,809 shaders", "about 40 s left")
+    ProgressText left, right;       // (under the bar: "12,345 / 38,809 shaders", "about 40 s left": keys and values)
     std::string hint;
     double fraction = -1;           // (the bar, 0 to 1; negative: none)
     bool operator==(const StartupView&) const = default;
@@ -148,7 +190,7 @@ struct StartupState {
 
 /// What goes under the bar on the right: the time left while there is work counted, and once all of it is (the bar full, the
 /// start not finished) what the start still does, not "a few seconds left" for as long as that takes
-inline std::string waiting_text(const StartupState& s) {
+inline ProgressText waiting_text(const StartupState& s) {
     if (s.saving) return "Saving the pipeline cache";
     const bool counted = s.whole >= 0 ? s.whole >= 1 : s.total && s.done >= s.total;
     return counted ? "Getting the game ready" : left_text(s.left);
@@ -255,7 +297,7 @@ inline StartupView startup_view(const StartupState& s) {
     }
     v.fraction = s.whole >= 0 ? s.whole : (double)std::min(s.done, s.total) / (double)s.total;
     v.pct = s.whole >= 0 ? percent_of(s.whole) : percent_text(s.done, s.total);
-    v.left = with_commas(s.done) + " / " + with_commas(s.total) + (pipelines ? " pipelines" : " shaders");
+    v.left = {pipelines ? "%s / %s pipelines" : "%s / %s shaders", {with_commas(s.done), with_commas(s.total)}};
     v.right = waiting_text(s);
     return v;
 }

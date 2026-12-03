@@ -1,6 +1,6 @@
 /* The game folder's path, for the files the game keeps there (image.bin, romfs, saves, settings, caches, logs).
-   On Windows the game is bin\longshot.exe since the launcher came: longshot.exe in the folder is its launcher (the builder's
-   setup, builder/setup/setup.c, which starts bin\longshot.exe), the game and its DLLs are in bin\, the game's files stay in the folder. hos_game_path_a/_w answer as
+   The game is the folder's longshot-game(.exe) (build_core::game_layout::program_name). An older builder's folder
+   had it as bin\longshot.exe (bin/longshot on Linux) beside its launcher, the game and its DLLs in bin\, the game's files in the folder. hos_game_path_a/_w answer as
    GetModuleFileName(NULL, ...) does, but with the folder's path when the exe is in a "bin" folder beside image.bin, so code that
    strips the exe's name and adds a file's finds the folder's file. Modules (DLLs) are still loaded from beside the exe itself. */
 #pragma once
@@ -57,8 +57,8 @@ static inline DWORD hos_game_path_a(char *buf, DWORD size) {
 #include <unistd.h>
 #include <windows.h>   /* (linux: host/posix's, for DWORD and GetModuleFileNameA) */
 #define HOS_PATH_CAP MAX_PATH   /* (host/posix's: 4096) */
-/* (Linux) the same bin/ layout when the folder was built by the packaged builder: longshot in the folder is the
-   launcher script, and the game is bin/longshot. A development build has no bin/ and this is GetModuleFileName. */
+/* (Linux) the same bin/ layout when an older packaged builder built the folder: longshot in the folder was the
+   launcher script, and the game bin/longshot. A development build has no bin/ and this is GetModuleFileName. */
 static inline DWORD hos_game_path_a(char *buf, DWORD size) {
     DWORD n = GetModuleFileNameA(NULL, buf, size);
     if (!n || n >= size) return n;
@@ -95,7 +95,7 @@ static inline int hos_organized_build(void) {
     return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-/* (longshot) The window's title: the game's own name, "The Legend of Zelda: Ocarina of Time (Longshot)", the first line of
+/* (longshot) The window's title: the game's own name followed by " (Longshot)", the first line of
    longshot_title.txt in the game folder (UTF-8), which the builder writes from the game's .nup (builder/crates/game-files/src/title.rs); fallback
    when the folder has none (a build from an unpacked dump, a development build). Read once */
 #include <stdio.h>

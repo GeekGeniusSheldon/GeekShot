@@ -16,25 +16,24 @@ cargo run --release -p longshot-packager -- ...   # a developer's
 longshot-packager tools check | install | add | make        (tools.lock)
 longshot-packager release sources | unpack | attach | dry-run | last-objects | fetch-bases | deltas | files | recomplauncher
 longshot-packager compile --work <dir> --third-party-objects <dir> | --dry-run
-longshot-packager rust-key [--root <dir>]
 ```
 
 Each takes `--output json`: the builder's JSON Lines events on stdout and nothing else, as `longshot-builder dev` says
 them (build-core's [`report::console`](../build-core/src/report/console.rs)).
 
 - [`src/main.rs`](src/main.rs): the commands. `tools` is build-driver's `tools::cli`, the code of
-  `longshot-builder dev tools`; `rust-key` is build-compile's `rust::source_key`.
+  `longshot-builder dev tools`.
 - [`src/release_cmd.rs`](src/release_cmd.rs): `release`, a release's packaging: `sources` (the pack the shipped program
   carries, by build-driver's `sources` writer: the same files give the same bytes), `unpack` (a pack into a plain
   folder, checked), `attach` (the pack appended to a linked program and read back), `dry-run <program>` (a player's
   build's dry run, with and without AMD FSR 4, checked), `recomplauncher <full file>` (RecompLauncher's zip: the program
-  as `Longshot.exe`, made a windowed program, or `Longshot.x86_64`, stored, the same files giving the same bytes);
+  as `Longshot.exe`, made a windowed program, or `Longshot`, stored, the same files giving the same bytes);
 - [`src/release_objects.rs`](src/release_objects.rs): `last-objects`, the last signed release's third-party objects and
   pack;
 - [`src/release_deltas.rs`](src/release_deltas.rs): `fetch-bases` (the channel's last 5 releases' full files, from the
   release API by curl, each checked against its manifest), `deltas` (`zstd --patch-from` from each, checked to give the
   full file back, and the manifest), `files` (a release's stamps, bases, deltas and manifest together);
-- [`src/compile.rs`](src/compile.rs): the two game-free compiles of `longshot-builder compile`, through
+- [`src/compile.rs`](src/compile.rs): the two game-free compiles of `longshot-builder dev compile`, through
   `build_driver::build::compile_only`: `--third-party-objects` (the release's prebuilt set) and `--dry-run` (for
   `release dry-run` over a tree whose own builder can't run on the runner: Windows').
 

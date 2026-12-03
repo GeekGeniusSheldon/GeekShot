@@ -18,7 +18,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 AMD = 0x1002
 NVIDIA = 0x10DE
-MARKER = "    p.astc_on_cpu = "
+MARKER = "\n    p.astc_on_cpu = "   # (the rule's line, device_policy's; device_policy_env's RX_VK_ASTC_CPU sets it deeper in)
 
 
 def rule():
@@ -26,7 +26,7 @@ def rule():
     if policy.count(MARKER) != 1:
         raise SystemExit("gpu/vk/device_policy.h: %r appears %d times, not once" % (MARKER.strip(), policy.count(MARKER)))
     at = policy.index(MARKER)
-    return policy[at:policy.index(";", at) + 1]
+    return policy[at + 1:policy.index(";", at) + 1]
 
 
 SOURCE = """

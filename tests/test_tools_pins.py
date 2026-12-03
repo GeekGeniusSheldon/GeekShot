@@ -24,7 +24,7 @@ TOOLS = ROOT / "builder" / "tools"
 LIB = (TOOLS / "lib.sh").read_text(encoding="utf-8")
 PINS = (TOOLS / "pins.sh").read_text(encoding="utf-8")
 FFMPEG = (TOOLS / "linux-x64" / "ffmpeg.sh").read_text(encoding="utf-8")
-CPM = (TOOLS / "linux-x64" / "cpm.sh").read_text(encoding="utf-8")
+HEADERS = (TOOLS / "linux-x64" / "headers.sh").read_text(encoding="utf-8")
 RECIPES = sorted(TOOLS.glob("*-x64/*.sh"))
 
 
@@ -107,12 +107,19 @@ class RecipeTests(unittest.TestCase):
         dav1d = FFMPEG.index('tar -xzf "$DL/dav1d.tar.gz"')
         self.assertLess(dav1d, FFMPEG.index('tree_is "$DEPS/src-dav1d" "$DAV1D_TREE" dav1d.tar.gz'))
         self.assertLess(FFMPEG.index('tree_is "$DEPS/src-dav1d"'), FFMPEG.index("meson setup build"))
-        headers = CPM[CPM.index("get_headers() {"):CPM.index("STAGE=")]
-        self.assertLess(headers.index("tar -xzf"), headers.index('tree_is "$DEPS/cpm/$3/$2" "$4" "$3-$2.tar.gz"'))
-        calls = re.findall(r'^get_headers \S+ "\$\w+" \S+(.*)$', CPM, re.M)
+        headers = HEADERS[HEADERS.index("get_headers() {"):HEADERS.index("STAGE=")]
+        self.assertLess(headers.index("tar -xzf"), headers.index('tree_is "$DEPS/headers/$3/$2" "$4" "$3-$2.tar.gz"'))
+        calls = re.findall(r'^get_headers \S+ "\$\w+" \S+(.*)$', HEADERS, re.M)
         self.assertEqual(len(calls), 3)
         for rest in calls:
             self.assertRegex(rest, r'^ "\$\w+_TREE"$')
+
+    def test_shaderc_is_the_crate_s(self):
+        """The shaderc archive is made from the shaderc-sys Cargo.lock pins, so the library is the one the crate binds"""
+        lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8").split('name = "shaderc-sys"')[1].split("[[package]]")[0]
+        for name, key in (("SHADERC_SYS_VER", "version"), ("SHADERC_SYS_SHA256", "checksum")):
+            pin = re.search(r"^%s=(\S+)$" % name, PINS, re.M).group(1)
+            self.assertIn('%s = "%s"' % (key, pin), lock)
 
     def test_every_pin_is_a_sha256(self):
         pins = dict(re.findall(r"^(\w+_TREE)=(\S+)$", PINS, re.M))
@@ -137,8 +144,11 @@ class RecipeTests(unittest.TestCase):
         make = (TOOLS / "make.sh").read_text(encoding="utf-8")
         listed = re.search(r'^ALL="([^"]+)"$', make, re.M).group(1).split()
         lock = (ROOT / "tools.lock").read_text(encoding="utf-8").splitlines()
-        tools = sorted("%s/%s" % (w[3], w[1]) for w in (l.split() for l in lock) if w and w[0] == "tool")
-        self.assertEqual(sorted(listed), tools, "make.sh's ALL is tools.lock's tools")
+        # (an archive of ours is a line of Longshot's store; upstream's, Rust's and glslang's, need no recipe. The headers are
+        # one archive, both systems': linux-x64's recipe)
+        ours = {"%s/%s" % (w[3], w[1]) for w in (l.split() for l in lock)
+                if w and w[0] == "tool" and w[8].startswith("https://git-cdn.magicbean.dev/")}
+        self.assertEqual(set(listed), ours - {"windows-x64/headers"}, "make.sh's ALL is tools.lock's archives of ours")
         for t in listed:
             with self.subTest(t):
                 recipe = (TOOLS / (t + ".sh")).read_text(encoding="utf-8")

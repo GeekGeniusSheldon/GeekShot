@@ -6,6 +6,7 @@ import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+from area_settings import SETTINGS_CXX   # noqa: E402
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
@@ -40,9 +41,9 @@ def main():
         cases = [a.case]
     with tempfile.TemporaryDirectory(prefix="draw-stream-visibility-") as temp:
         cpp, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
-        cpp.write_text(fixture, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + fixture, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-include", ENV_ON_H, "-include", str(ROOT / "gpu" / "vk" / "flat_map.h"), "-O1", "-pthread", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
-                        "-I" + str(a.headers), str(cpp), "-o", str(exe)], check=True)
+                        "-I" + str(a.headers), "-I" + str(ROOT / "gpu" / "vk"), str(cpp), "-o", str(exe)], check=True)
         for cache in (["coherent", "noncoherent"] if a.cache == "all" else [a.cache]):
             for case in cases:
                 subprocess.run([str(exe), case, cache], check=True, timeout=20)

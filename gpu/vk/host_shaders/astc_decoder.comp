@@ -848,7 +848,7 @@ int FindLayout(uint mode) {
 
 // (Frizti/Fritchii f52631cf6, from CheezerWheezer's Lichii) The image's size: a block at the right or bottom edge of an
 // image whose size is not a multiple of the block size reaches past it. Storing those texels is undefined (robustImageAccess2
-// is off); on AMD they landed in other images' memory (black blocks and a crosshatch in OoT on an RX 6750 XT, at last a GPU
+// is off); on AMD they landed in other images' memory (black blocks and a crosshatch in the game on an RX 6750 XT, at last a GPU
 // fault), where NVIDIA dropped them.
 ivec3 image_extent;
 

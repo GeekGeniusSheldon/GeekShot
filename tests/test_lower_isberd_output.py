@@ -1,6 +1,6 @@
 """The Ampere -> Maxwell lowering takes ISBERD.O, a task or mesh program reading back its own output region (op 0x923).
 
-One of OoT's task programs stopped at it as "native stage buffer access mode": reads were taken from the input region
+One of the game's task programs stopped at it as "native stage buffer access mode": reads were taken from the input region
 only. It is kept as the nx2 stage-buffer pseudo instruction with .O (bit 47), which the frontend reads as IsbeReadOutput
 (the word IsbeWriteAttribute writes there: a task's payload, a mesh's attributes). Writes are still always to the output
 region, and reads still only from the attribute region (not the map).

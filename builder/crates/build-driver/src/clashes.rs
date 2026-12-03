@@ -16,11 +16,12 @@ type Placed<'a> = (&'a sites::Site, &'a sites::CodeSite, Option<usize>, i64, std
 /// Each file is checked on its own against main as it ships. Returns the refused files' indexes.
 pub fn refuse(main: &Nso, tables: &sites::Tables, files: &mut [PatchFile]) -> Result<Vec<usize>> {
     let host = tables.host().map_err(|e| Error::format("hooks", e.to_string()))?;
-    let Some(sites) =
+    let Some(loaded) =
         sites::load(tables, &main.build_id, host.as_ref()).map_err(|e| Error::format("hooks", e.to_string()))?
     else {
         return Ok(Vec::new());
     };
+    let sites = loaded.sites;
     let text_end = (main.segments[0].offset + main.segments[0].size) as usize;
     let words: Vec<u32> = main.image[..text_end.min(main.image.len())]
         .as_chunks::<4>()

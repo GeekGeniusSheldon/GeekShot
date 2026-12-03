@@ -104,6 +104,7 @@
     X(vkCreateDescriptorPool)                                                                                         \
     X(vkResetDescriptorPool)                                                                                          \
     X(vkAllocateDescriptorSets)                                                                                       \
+    X(vkFreeDescriptorSets)                                                                                           \
     X(vkUpdateDescriptorSets)                                                                                         \
     X(vkCreateSampler)                                                                                                \
     X(vkCmdBeginRendering)                                                                                            \

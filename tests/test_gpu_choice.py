@@ -11,16 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from menu_model_fixture import menu_text  # noqa: E402
-
-
-def preset_exempt(menu, value):
-    """the menu's row for opts.<value> leaves the quality preset alone (Row::preset_exempt, which set_row checks)"""
-    # (the row in vk_menu.cpp's table, or a module's rendered as a table line: menu_text, #1633)
-    table = "Row module_rows[] = {" if "Row module_rows[] = {" in menu else "Row rows[] = {"
-    start = menu.index("&opts.%s," % value, menu.index(table))
-    row = menu[start:menu.index("},", start)]
-    return row.rstrip().endswith(", true") and "if (!r.preset_exempt)" in menu
+from area_settings import setting  # noqa: E402
 
 
 def main():
@@ -43,8 +34,6 @@ def main():
     if pick.index('getenv("RX_VK_DEVICE")') > pick.index("gpu_choice::menu_device"):
         raise SystemExit("pick_device takes the GPU row before RX_VK_DEVICE")
     menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
-    if not preset_exempt(menu_text(ROOT) if (vk / "menu" / "gpu.cpp").exists() else menu, "gpu_device"):
-        raise SystemExit("vk_menu.cpp: changing the GPU row resets the quality preset to Custom")
     # (the row saved as the card itself, gpu_device_id=, and found where it is in this run's list: gpu_choice.h)
     if "gpu_device_cards.push_back({p.vendorID, p.deviceID})" not in pick or \
             pick.index("gpu_device_cards.push_back") > pick.index("menu_set_gpu_count("):
@@ -52,15 +41,26 @@ def main():
     count = menu[menu.index("void menu_set_gpu_count(int count) {"):]
     count = count[:count.index("\n}\n")]
     if "gpu_choice::menu_of_card(gpu_device_cards, gpu_saved_card)" not in count or \
-            count.index("menu_of_card") > count.index("r.hi = count") or count.index("menu_of_card") > count.index("restart_value"):
-        raise SystemExit("menu_set_gpu_count: the saved card is not found in the list before the row and its restart value are set")
-    save = menu[menu.index("void save() {"):]
-    save = save[:save.index("\n}\n")]
-    if 'key == "gpu_device_id"' not in save or "gpu_choice::card_id(gpu_device_cards, opts.gpu_device - 1)" not in save or \
-            'fprintf(f, "gpu_device_id=%s\\n"' not in save or "gpu_card_missing ? gpu_saved_card" not in save:
-        raise SystemExit("save: the GPU row's card is not written (gpu_device_id=), its old line kept, or a missing card dropped")
-    if 'if (!strcmp(line, "gpu_device_id")) gpu_saved_card' not in menu:
-        raise SystemExit("menu_init: gpu_device_id= is not read")
+            count.index("menu_of_card") > count.index("opts.gpu_device = at;"):
+        raise SystemExit("menu_set_gpu_count: the saved card is not found in the list before the row is set")
+    # (the card the game keeps, gpu_device_id=, read from the start's snapshot; the game writes it when the row is set, from
+    # the capabilities' ids, card_id: a missing card is kept, as no write touches it)
+    if "gpu_saved_card.assign(card, strcspn(card," not in menu or "settings_start().gpu_device_id" not in menu:
+        raise SystemExit("menu_init: the start's gpu_device_id is not the card looked for")
+    if "gpu_choice::card_id(gpu_device_cards, (int)i)" not in menu:
+        raise SystemExit("menu_capabilities: the GPUs' ids (gpu_choice.h card_id) are not given beside their names")
+    service = (ROOT / "game" / "crates" / "api" / "src" / "settings" / "service.rs").read_text(encoding="utf-8")
+    if 'out.push(("gpu_device_id".to_owned(), card.unwrap_or_default()));' not in service:
+        raise SystemExit("the game does not keep the chosen card's id (gpu_device_id=) from the capabilities")
+    # (#2434: the game owns the row and the file: system/graphics declares it, Auto then the renderer's GPUs, applied at the
+    # next start, outside the quality preset; the game saves the card as gpu_device_id= beside its place, options_store.rs)
+    decl = setting("gpu_device")
+    if not decl or decl.get("codec") != "gpu" or decl.get("choicesFrom") != "gpus" or decl.get("options") != ["Auto"] or \
+            decl.get("restart") is not True or decl.get("presetExempt") is not True or "renderer" not in decl.get("abi", []):
+        raise SystemExit("system/graphics: gpu_device is not Auto then the GPUs, a restart's, outside the quality preset")
+    store = (ROOT / "game" / "crates" / "longshot-game" / "src" / "options_store.rs").read_text(encoding="utf-8")
+    if 'Codec::Gpu => Some(("gpu_device_id", None)),' not in store:
+        raise SystemExit("options_store.rs: the game does not keep the GPU row's card in gpu_device_id=")
     with tempfile.TemporaryDirectory(prefix="gpu-choice-") as tmp:
         exe = Path(tmp) / "gpu-choice"
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror",

@@ -10,6 +10,9 @@
 namespace mkwvk {
 /// Something other than the draw path pushed or bound descriptors in the recording (its next push is whole)
 void descriptors_disturbed();
+/// Something other than the draw path bound its own pipeline, layout and descriptors in the recording (a screen effect):
+/// what this thread remembers as bound is forgotten, so the next draw binds and pushes all of its own again
+void draw_state_disturbed();
 
 /// A graphics pipeline as longshot_pipelines.bin keeps it (the precompile's notes): what built it
 struct PipeNote {

@@ -3,26 +3,23 @@
 
 In Native HDR the HUD copies are the game's linear picture and the frame presented is HDR10, so under the HUD the
 HUD-less copy is encoded as HDR10: as the standards have it and as Longshot's own HDR10 output encodes a linear picture
-(hdr_encode.comp's Expanded mode with no highlight gain, vk_imgui.cpp hdr10_of), Rec. 709's primaries to Rec. 2020's
+(hdr_encode.comp's Expanded mode with no highlight gain, vk_paint.cpp hdr10_of), Rec. 709's primaries to Rec. 2020's
 (ITU-R BT.2087), 1 at the paper white, then per channel ST 2084's PQ (ITU-R BT.2100) of the light over 10000 nits.
 Checked:
   - rec2020 is BT.2087's matrix, worked out here from the two primaries' chromaticities and D65, to 4 digits; and it is
-    hdr_encode.comp's to2020 and vk_imgui.cpp hdr10_of's, digit for digit;
+    hdr_encode.comp's to2020 and vk_paint.cpp hdr10_of's, digit for digit;
   - pq1's constants are hdr_encode.comp's; compiled as C++, pq1 is ST 2084 written out from its rational constants (0 to
     10000 nits), increasing, clamped;
   - pq_encode, compiled as C++, is that encode in doubles (PQ of max(0, the paper white times rec2020 of the colour) over
     10000) to a tenth of a code of 1023, on colours in and past the picture's range and below 0, at 80 to 500 nits;
-And main: only the HUD's pixels written, the scene encoded at the paper white. And the header: fg_hudless_pq_comp_spv.h
-names the hash of the shader it was made from (first line), and with glslangValidator is its output byte for byte but
-glslang's version line. --write makes it.
+And main: only the HUD's pixels written, the scene encoded at the paper white. And its recipe: gen-shaders compiles it
+(gpu/vk/shaders/recipes.toml) into fg_hudless_pq_comp_spv.h.
 
-python -I -B tests/test_dlssg_hudless_pq.py [--cxx g++] [--glslang glslangValidator] [--write]
+python -I -B tests/test_dlssg_hudless_pq.py [--cxx g++]
 """
 import argparse
-import hashlib
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,32 +27,13 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--glslang", "{glslang}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = ROOT / "gpu" / "vk" / "shaders"
-COMP, HEADER, VAR = SHADERS / "fg_hudless_pq.comp", SHADERS / "fg_hudless_pq_comp_spv.h", "FG_HUDLESS_PQ_COMP_SPV"
+COMP = SHADERS / "fg_hudless_pq.comp"
 HDR_ENCODE = SHADERS / "hdr_encode.comp"
 
-
-def source_line():
-    """the header's first line: the shader's hash (line ends as LF, as the checkout has them) and how the header is made"""
-    digest = hashlib.sha256(COMP.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    return ("// %s sha256 %s (tests/test_dlssg_hudless_pq.py --write: glslangValidator -V --target-env vulkan1.3 --vn %s)\n"
-            % (COMP.name, digest, VAR)).encode()
-
-
-def compile_header(glslang, out):
-    r = subprocess.run([glslang, "-V", "--target-env", "vulkan1.3", "--vn", VAR, "-o", str(out), str(COMP)],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise SystemExit("%s does not compile:\n%s%s" % (COMP.name, r.stdout, r.stderr))
-    return out.read_bytes().replace(b"\r\n", b"\n")
-
-
-def without_version(header):
-    """glslang's output without its first line (its own version: two glslang builds differ there alone)"""
-    return header.partition(b"\n")[2]
 
 
 def rgb_to_xyz(primaries, white=(0.3127, 0.3290)):
@@ -193,32 +171,21 @@ def check_encode_text(pq):
     if "max(rec2020(c), vec3(0.0)) * white" not in block(pq, "vec3 pq_encode("):
         raise SystemExit("fg_hudless_pq.comp: pq_encode does not take light below 0 as none, as hdr_encode.comp does")
     # (the same primaries as Longshot's own HDR10 overlays, digit for digit)
-    imgui = (ROOT / "gpu/vk/vk_imgui.cpp").read_text(encoding="utf-8")
-    rows = re.findall(r"code\(([0-9.]+)f \* r \+ ([0-9.]+)f \* g \+ ([0-9.]+)f \* b\)", block(imgui, "ImU32 hdr10_of("))
+    paint = (ROOT / "gpu/vk/vk_paint.cpp").read_text(encoding="utf-8")
+    rows = re.findall(r"code\(([0-9.]+)f \* r \+ ([0-9.]+)f \* g \+ ([0-9.]+)f \* b\)", block(paint, "Col hdr10_of("))
     if [[float(v) for v in r] for r in rows] != mine:
-        raise SystemExit("fg_hudless_pq.comp: rec2020 is not vk_imgui.cpp hdr10_of's matrix (%s against %s)" % (mine, rows))
+        raise SystemExit("fg_hudless_pq.comp: rec2020 is not vk_paint.cpp hdr10_of's matrix (%s against %s)" % (mine, rows))
     return to2020
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
-    p.add_argument("--glslang", default="glslangValidator")
-    p.add_argument("--write", action="store_true", help="make the header from its shader")
     a = p.parse_args()
-    glslang = shutil.which(a.glslang)
-    if a.write:
-        if not glslang:
-            raise SystemExit("--write needs %s" % a.glslang)
-        with tempfile.TemporaryDirectory(prefix="fg-hudless-pq-") as tmp:
-            HEADER.write_bytes(source_line() + compile_header(glslang, Path(tmp) / "out.h"))
-        print("wrote %s" % HEADER)
-        return
-    if not COMP.exists() or not HEADER.exists():
-        raise SystemExit("%s or its header is missing: DLSS-G gets no HUD-less picture in Native HDR (#1075)" % COMP.name)
-    if HEADER.read_bytes().partition(b"\n")[0] + b"\n" != source_line():
-        raise SystemExit("%s was not made from this %s (its first line names another hash or command): "
-                         "python -I -B tests/test_dlssg_hudless_pq.py --write" % (HEADER.name, COMP.name))
+    # (its SPIR-V header is made by gen-shaders from gpu/vk/shaders/recipes.toml, not checked in)
+    recipe = '{ name = "fg_hudless_pq_comp", source = "fg_hudless_pq.comp", target = "vulkan1.3" }'
+    if not COMP.exists() or recipe not in (SHADERS / "recipes.toml").read_text(encoding="utf-8"):
+        raise SystemExit("%s or its recipe is missing: DLSS-G gets no HUD-less picture in Native HDR (#1075)" % COMP.name)
     pq = COMP.read_text(encoding="utf-8")
     body = block(pq, "void main()")
     if "if (scene != drawn) imageStore(hudless, g, vec4(pq_encode(scene, pc.white), 1.0));" not in body:
@@ -232,14 +199,6 @@ def main():
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(cpp), "-o",
                         str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-        if glslang:
-            made = compile_header(glslang, Path(tmp) / "out.h")
-            if without_version(made) != without_version(HEADER.read_bytes().partition(b"\n")[2]):
-                raise SystemExit("%s is not glslang's output for %s: python -I -B tests/test_dlssg_hudless_pq.py --write"
-                                 % (HEADER.name, COMP.name))
-            print("%s: glslang's output for this %s" % (HEADER.name, COMP.name))
-        else:
-            print("%s: names this %s (no %s here to compile it)" % (HEADER.name, COMP.name, a.glslang))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""dev.py's build commands (scripts/devtools/build.py: base, pack, rt, game, vk, env, bases) on both systems, with no build, no network and no game: where its shared and
+"""dev.py's build commands (scripts/devtools/build.py: base, rt, game, vk, env, bases, builder) on both systems, with no build, no network and no game: where its shared and
 per-checkout folders go (the development folder, common.dev_home: $XDG_DATA_HOME/longshot-dev, %LOCALAPPDATA%\\longshot-dev,
 read from the old places while they are there and the new ones are not; build-linux/ and build-windows/, which git
 ignores), the build tools of tools.lock's lines for the system (the variables the builders set), the game dev.py
@@ -33,20 +33,22 @@ def load(name, path):
 
 
 TOOLS_RS = os.path.join(ROOT, "builder", "crates", "build-driver", "src", "tools", "mod.rs")
-LOCK_RS = os.path.join(ROOT, "builder", "crates", "build-driver", "src", "tools", "lock.rs")
 
 
 def installed(test, tree=None):
-    """db.toolchain() with its builder and `dev tools install` stood in for: (its env, the install's command line)"""
+    """db.toolchain() with the build-tools program stood in for: (its env, the install's command line)"""
     ran = []
 
     def run(cmd, **kw):
         ran.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
-    with mock.patch.object(packs, "builder", return_value="/b/longshot-builder"), mock.patch.object(db.subprocess, "run", run):
+    with mock.patch.object(packs, "cargo", return_value="cargo"), mock.patch.object(packs.subprocess, "run", run), \
+            mock.patch.dict(os.environ):
+        for name in ("LONGSHOT_GLSLANG", "SHADERC_LIB_DIR"):
+            os.environ.pop(name, None)
         env = db.toolchain() if tree is None else db.toolchain(tree)
-    test.assertEqual(len(ran), 1)
-    return env, ran[0]
+    test.assertEqual(ran[0][:7], ["cargo", "run", "-q", "--release", "--locked", "-p", "build-tools"])
+    return env, ran[0][8:]
 
 
 def lock_key(system):
@@ -101,15 +103,15 @@ class Linux(OnSystem):
         self.assertEqual(db.base_dir("0123456789abcdef"), os.path.join("rel/home", "bases", "0123456789ab"))
         self.assertEqual(db.own_dir(), os.path.join(db.ROOT, "build-linux"))
         self.assertEqual(db.renderer_name(), "longshot_vk.so")
-        self.assertEqual(db.game_roots(), [os.path.expanduser("~/Games")])
+        self.assertEqual(db.game_roots(), [os.path.expanduser(os.path.join("~", "Games"))])
 
     def test_tools_lock_linux_lines(self):
         self.assertEqual(db.system(), "linux-x64")
-        self.assertEqual(db.tools_lock_key(), lock_key("linux-x64"))
-        self.assertEqual(db.builder_dir(), os.path.join(common.dev_home(), "tools-store", lock_key("linux-x64")))
+        self.assertEqual(packs.tools_lock_key(db.ROOT), lock_key("linux-x64"))
+        self.assertEqual(packs.tools_dir(db.ROOT), os.path.join(common.dev_home(), "tools-store", lock_key("linux-x64")))
 
     def test_another_tree_s_tools_lock(self):
-        """`dev.py packs run --tree OTHER`: the tools of OTHER's tools.lock, in their own folder, not this checkout's"""
+        """`dev.py builder --tree OTHER`: the tools of OTHER's tools.lock, in their own folder, not this checkout's"""
         other = os.path.join(self.tmp, "other")
         os.makedirs(other)
         with open(os.path.join(db.ROOT, "tools.lock"), encoding="utf-8") as f:
@@ -117,14 +119,14 @@ class Linux(OnSystem):
         lines[0] = lines[0].replace(lines[0].split()[2], lines[0].split()[2] + "-other", 1)
         with open(os.path.join(other, "tools.lock"), "w", encoding="utf-8") as f:
             f.write("".join(lines))
-        self.assertNotEqual(db.tools_lock_key(other), db.tools_lock_key())
+        self.assertNotEqual(packs.tools_lock_key(other), packs.tools_lock_key(db.ROOT))
         for d in db.tool_dirs(other).values():
             os.makedirs(d)
         env, cmd = installed(self, other)
-        self.assertEqual((cmd[4], cmd[6]), (os.path.join(other, "tools.lock"), db.builder_dir(other)))
+        self.assertEqual((cmd[1], cmd[3]), (packs.tools_dir(other), os.path.join(other, "tools.lock")))
         self.assertEqual(env["LONGSHOT_LLVM"], db.tool_dirs(other)["llvm"])
-        with open(os.path.join(db.ROOT, "scripts", "devtools", "packs.py"), encoding="utf-8") as f:
-            self.assertIn("build.environment(quiet=True, tree=tree)", f.read())
+        with open(SCRIPT, encoding="utf-8") as f:
+            self.assertIn("env = environment(quiet=True, tree=tree)", f.read())
 
     def test_toolchain_env(self):
         """tools.lock's linux-x64 tools as the variables longshot-builder reads with LONGSHOT_OWN_TOOLS=1 (build-driver's
@@ -133,11 +135,16 @@ class Linux(OnSystem):
         for d in dirs.values():
             os.makedirs(d)
         env, cmd = installed(self)
-        self.assertEqual(cmd[:3] + cmd[5:9], ["/b/longshot-builder", "dev", "tools", "install", db.builder_dir(), "--system",
-                                              "linux-x64"])
+        self.assertEqual(cmd[:6], ["install", packs.tools_dir(db.ROOT), "--lock", os.path.join(db.ROOT, "tools.lock"), "--system",
+                                   "linux-x64"])
+        # (but Rust, which is mise's here)
+        self.assertEqual(cmd[cmd.index("--only") + 1:], ["ffmpeg", "glslang", "headers", "llvm", "llvm-ar", "sdl", "shaderc",
+                                                         "sysroot"])
+        chain = os.path.join(packs.tools_dir(db.ROOT), "toolchain")
         self.assertEqual(env, {"LONGSHOT_OWN_TOOLS": "1", "LONGSHOT_LLVM": dirs["llvm"], "LONGSHOT_SYSROOT": dirs["sysroot"],
-                               "LONGSHOT_FFMPEG": dirs["ffmpeg"], "LONGSHOT_SDL2": dirs["sdl2"], "RX_CPM": dirs["cpm"]})
-        self.assertEqual(cmd[4], os.path.join(db.ROOT, "tools.lock"))
+                               "LONGSHOT_FFMPEG": dirs["ffmpeg"], "LONGSHOT_SDL2": dirs["sdl"],
+                               "LONGSHOT_HEADERS": dirs["headers"], "LONGSHOT_SHADERC": os.path.join(chain, "shaderc"),
+                               "LONGSHOT_GLSLANG": os.path.join(chain, "glslang", "bin", "glslangValidator" + packs.EXE)})
         with open(TOOLS_RS, encoding="utf-8") as f:
             rs = f.read()
         for name, var in db.TOOL_ENV["linux-x64"].items():
@@ -146,8 +153,8 @@ class Linux(OnSystem):
     def test_the_game(self):
         """The game: LONGSHOT_DEV_GAME, else dev_build.json's "game", else the newest .nup in ~/Games, two folders down"""
         games = os.path.join(self.tmp, "Games")
-        os.makedirs(os.path.join(games, "OoT [NUP]"))
-        nup = os.path.join(games, "OoT [NUP]", "game.nup")
+        os.makedirs(os.path.join(games, "the game [NUP]"))
+        nup = os.path.join(games, "the game [NUP]", "game.nup")
         open(nup, "wb").close()
         with mock.patch.object(db, "game_roots", return_value=[games]):
             self.assertEqual(db.game_source({}), nup)
@@ -206,7 +213,7 @@ class Linux(OnSystem):
         self.assertNotIn("LONGSHOT_DATA", env)
 
     def test_the_queue_only_when_usable_and_wanted(self):
-        """packs' builds (longshot-builder's compile, packs run's) are queue jobs only outside a job, unasked otherwise,
+        """dev.py's builds (longshot-builder's compile, dev.py builder's) are queue jobs only outside a job, unasked otherwise,
         and where the queue can be written: the Test Farm's (Beanstalk: LONGSHOT_BUILD, LONGSHOT_STORE, LONGSHOT_CACHE,
         LONGSHOT_BUILD_JSON=1, in a sandbox with no queue) always runs directly"""
         os.environ["LONGSHOT_QUEUE_DIR"] = os.path.join(self.tmp, "queue-tickets")
@@ -220,7 +227,7 @@ class Linux(OnSystem):
             self.assertEqual(packs.why_direct(dict(os.environ)), "--no-queue")
         with mock.patch.object(jobqueue, "writable", return_value=False):
             self.assertIn("can't be written", packs.why_direct(dict(os.environ)))
-        # (the farm's packs run: directly, never a ticket; a developer's: a job)
+        # (the farm's build: directly, never a ticket; a developer's: a job)
         for environ, queued in ((farm, False), (dict(os.environ), True)):
             with mock.patch.object(jobqueue, "run", return_value=0) as run, \
                     mock.patch.object(packs.subprocess, "call", return_value=0) as call, \
@@ -235,7 +242,7 @@ class Linux(OnSystem):
 
     def test_vk_inside_a_job_never_queues_its_builder(self):
         """`dev.py vk` inside a job (grsp-v1, 2026-11-24): its build environment drops the job's markers, yet the `dev.py
-        packs run` it runs directly gets them back, so packs' longshot-builder compile and build run directly too. Before,
+        builder` it runs directly gets them back, so its longshot-builder compile and build run directly too. Before,
         that compile queued a ticket of its own behind a timed run waiting for the job around it: a deadlock"""
         os.environ.update(LONGSHOT_JOB="4242", LONGSHOT_JOB_NAME="grsp-v1", LONGSHOT_JOB_MODE="build",
                           LONGSHOT_QUEUE_DIR=os.path.join(self.tmp, "queue-tickets"))
@@ -255,7 +262,7 @@ class Linux(OnSystem):
                 self.assertRaises(Ran):
             db.cmd_vk(mock.Mock())
         self.assertEqual((ran[-1].get("LONGSHOT_JOB"), ran[-1].get("LONGSHOT_JOB_NAME")), ("4242", "grsp-v1"))
-        # (that packs run, in the environment it got: its own build environment drops them once more, its builds still
+        # (that dev.py builder, in the environment it got: its own build environment drops them once more, its builds still
         # run directly, with them)
         with mock.patch.dict(os.environ, ran[-1], clear=True), mock.patch.object(db, "config", return_value={}), \
                 mock.patch.object(db, "toolchain", return_value={}), mock.patch.object(db, "not_on_ram"):
@@ -266,8 +273,12 @@ class Linux(OnSystem):
             self.assertEqual(env.get("LONGSHOT_JOB_NAME"), "grsp-v1")
 
     def test_a_job_above_with_no_marker_left(self):
-        """packs' builds inside a job whose markers are gone (`env -i`, a caller's own environment) still run directly: a
+        """dev.py's builds inside a job whose markers are gone (`env -i`, a caller's own environment) still run directly: a
         running job's ticket, any version's (as main's runner writes it), whose runner is above this process says so"""
+        # (the processes above this one are this PC's: read as its own system reads them, the class's Linux aside)
+        host = mock.patch.object(common, "WINDOWS", os.name == "nt")
+        host.start()
+        self.addCleanup(host.stop)
         qdir = os.path.join(self.tmp, "queue-tickets")
         os.environ["LONGSHOT_QUEUE_DIR"] = qdir
         self.assertIsNone(packs.why_direct(dict(os.environ)))
@@ -290,38 +301,6 @@ class Linux(OnSystem):
         self.assertEqual(os.path.dirname(common.work_dir(a)), os.path.join(common.dev_home(), "work"))
         self.assertTrue(os.path.basename(common.work_dir(a)).startswith("Longshot-"))
         self.assertEqual(os.path.dirname(common.work_dir(a, windows=True)), os.path.join(common.dev_home(), "work-windows"))
-        with open(os.path.join(db.ROOT, "scripts", "devtools", "packs.py"), encoding="utf-8") as f:
-            src = f.read()
-        self.assertIn('args += ["--work", common.work_dir(tree)]', src)
-        self.assertIn("if in_tree and not any(", src, "a compile gets the dev work folder too")
-
-    def test_prune_lists_then_removes_what_nothing_reads(self):
-        os.environ["LONGSHOT_QUEUE_DIR"] = os.path.join(self.tmp, "queue-tickets")
-        home = common.dev_home()
-        old_base, new_base = os.path.join(home, "bases", "aaaaaaaaaaaa"), os.path.join(home, "bases", "bbbbbbbbbbbb")
-        for d, b in ((old_base, {"commit": "a" * 40}), (new_base, {"commit": "b" * 40, "game_source": "g.nup"})):
-            os.makedirs(d)
-            with open(os.path.join(d, "base.json"), "w") as f:
-                f.write(__import__("json").dumps(b))
-        for d in ("builder/k", "stores/objects", "tools-store/k"):
-            os.makedirs(os.path.join(home, d))
-            with open(os.path.join(home, d, "f"), "w") as f:
-                f.write("x" * 10)
-        os.makedirs(os.path.join(self.tmp, "xdg", "longshot-lifts"))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            db.cmd_bases(mock.Mock(prune=True, yes=False))
-        listed = out.getvalue()
-        for p in (old_base, os.path.join(home, "builder"), os.path.join(home, "stores"),
-                  os.path.join(self.tmp, "xdg", "longshot-lifts")):
-            self.assertIn(p, listed)
-            self.assertTrue(os.path.isdir(p), "a dry run removes nothing")
-        self.assertNotIn(new_base, listed)
-        self.assertNotIn(os.path.join(home, "tools-store"), listed)
-        with contextlib.redirect_stdout(io.StringIO()):
-            db.cmd_bases(mock.Mock(prune=True, yes=True))
-        self.assertFalse(os.path.exists(old_base) or os.path.exists(os.path.join(home, "builder")))
-        self.assertTrue(os.path.isdir(new_base) and os.path.isdir(os.path.join(home, "tools-store")))
 
 
 class Windows(OnSystem):
@@ -344,24 +323,28 @@ class Windows(OnSystem):
         self.assertEqual(db.renderer_name(), "longshot_vk.dll")
         self.assertIn(os.path.expanduser(os.path.join("~", "Games", "Longshot")), db.game_roots())
 
+    def test_cross_built_renderer_is_the_dll(self):
+        # (RX_TARGET=windows on Linux: the renderer built is Windows', whatever the host)
+        from unittest import mock
+        with mock.patch.object(db.common, "WINDOWS", False), mock.patch.dict(os.environ, {"RX_TARGET": "windows"}):
+            self.assertEqual(db.renderer_name(), "longshot_vk.dll")
+
     def test_build_windows_ignored(self):
         with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
             self.assertIn("build-windows/", f.read().split())
 
     def test_tools_lock_windows_lines(self):
         self.assertEqual(db.system(), "windows-x64")
-        self.assertEqual(db.tools_lock_key(), lock_key("windows-x64"))
-        self.assertNotEqual(db.tools_lock_key(), lock_key("linux-x64"))
+        self.assertEqual(packs.tools_lock_key(db.ROOT), lock_key("windows-x64"))
+        self.assertNotEqual(packs.tools_lock_key(db.ROOT), lock_key("linux-x64"))
         dirs = db.tool_dirs()
         with open(os.path.join(ROOT, "tools.lock"), encoding="utf-8") as f:
-            names = [l.split()[1] for l in f if l.startswith("tool ") and l.split()[3] == "windows-x64"]
-        for name in names:   # (each line's dest is tools/<name>: build-driver's tools/lock.rs test)
-            self.assertEqual(dirs[name], os.path.join(db.builder_dir(), "tools", name))
-        # (every tool the Windows builder carries has its variable, as build-driver's tools/mod.rs names it, and is one
-        # tools/lock.rs's REQUIRED names)
+            names = [l.split()[1] for l in f if l.startswith("tool ") and l.split()[3] == "windows-x64"
+                     and l.split()[6].startswith("tools/")]
+        for name in names:   # (each line's dest is tools/<name> or toolchain/<name>: build-tools' lock.rs)
+            self.assertEqual(dirs[name], os.path.join(packs.tools_dir(db.ROOT), "tools", name))
+        # (every tool the Windows builder carries has its variable, as build-driver's tools/mod.rs names it)
         self.assertEqual(sorted(db.TOOL_ENV["windows-x64"]), sorted(names))
-        with open(LOCK_RS, encoding="utf-8") as f:
-            self.assertIn('("windows-x64", &["llvm-mingw", "cpm", "sdl"])', f.read())
         with open(TOOLS_RS, encoding="utf-8") as f:
             rs = f.read()
         for name, var in db.TOOL_ENV["windows-x64"].items():
@@ -373,8 +356,9 @@ class Windows(OnSystem):
             os.makedirs(d)
         env, cmd = installed(self)
         self.assertIn("windows-x64", cmd)
-        self.assertEqual(env, {"LONGSHOT_OWN_TOOLS": "1", "LONGSHOT_MINGW": dirs["llvm-mingw"], "RX_CPM": dirs["cpm"],
-                               "LONGSHOT_SDL_DIR": dirs["sdl"]})
+        self.assertEqual({k: env[k] for k in ("LONGSHOT_OWN_TOOLS", *db.TOOL_ENV["windows-x64"].values())},
+                         {"LONGSHOT_OWN_TOOLS": "1", "LONGSHOT_MINGW": dirs["llvm-mingw"], "LONGSHOT_HEADERS": dirs["headers"],
+                          "LONGSHOT_FFMPEG": dirs["ffmpeg"], "LONGSHOT_SDL_DIR": dirs["sdl"]})
 
     def test_ngx_and_shell(self):
         ngx, lib = db.ngx_sdk()
@@ -403,30 +387,33 @@ class Both(unittest.TestCase):
                          [sys.executable, "-I", os.path.join(d, "scripts", "dev.py"), "packs", "rt", "b", "r"])
 
     def test_commands(self):
-        """dev.py's build commands and the few options each takes, and the `dev.py packs` command lines the Test Farm runs
-        (Beanstalk: `packs base <dir> --game G --tree T [--seed S] [--upscaler U]`, `packs pack <dir> pr --tree T`,
-        `packs rt <dir> <game> [pr]`), and `packs run [--tree T] -- ARGS`"""
+        """dev.py's build commands and the few options each takes, `dev.py builder [--tree T] -- ARGS`, and the `dev.py
+        packs` command lines the Test Farm runs (Beanstalk: `packs base <dir> --game G --tree T [--seed S] [--upscaler U]`,
+        `packs pack <dir> pr --tree T`, `packs rt <dir> <game> [pr]`)"""
         dev = load("dev_for_build_test", os.path.join(ROOT, "scripts", "dev.py"))
         p = dev.parser()
-        for argv, func in ((["base"], db.cmd_base), (["base", "main"], db.cmd_base), (["pack"], db.cmd_pack),
-                           (["rt", "--empty"], db.cmd_rt), (["game", "--quick", "--fsr"], db.cmd_game),
+        for argv, func in ((["base"], db.cmd_base), (["base", "main"], db.cmd_base), (["rt"], db.cmd_rt),
+                           (["rt", "--empty"], db.cmd_rt), (["builder"], db.cmd_builder), (["game", "--quick", "--fsr"], db.cmd_game),
                            (["vk"], db.cmd_vk), (["env"], db.cmd_env), (["bases"], db.cmd_bases)):
             self.assertIs(p.parse_args(argv).func, func, argv)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             p.parse_args(["game", "--quick", "--timing"])   # (a -O1 build is never measured)
         a = p.parse_args(["packs", "base", "b", "--game", "g.nup", "--tree", "t", "--seed", "s", "--upscaler", "fsr4"])
         self.assertEqual((a.what, a.dir, a.game, a.tree, a.seed, a.upscaler), ("base", "b", "g.nup", "t", "s", "fsr4"))
-        a = p.parse_args(["packs", "run", "--tree", "t"])
-        self.assertEqual((a.what, a.tree, a.takes_command), ("run", "t", True))
-        self.assertTrue(p.parse_args(["packs", "--no-queue", "run"]).no_queue)
-        self.assertFalse(p.parse_args(["packs", "run"]).no_queue)
+        a = p.parse_args(["builder", "--tree", "t"])
+        self.assertEqual((a.tree, a.takes_command), ("t", True))
+        self.assertTrue(p.parse_args(["packs", "--no-queue", "rt", "b", "g"]).no_queue)
+        self.assertFalse(p.parse_args(["packs", "rt", "b", "g"]).no_queue)
+        for gone in (["pack"], ["packs", "run"], ["packs", "head", "--game", "g"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                p.parse_args(gone)
         a = p.parse_args(["packs", "pack", "b", "pr", "--tree", "t"])
         self.assertEqual((a.what, a.dir, a.name, a.tree), ("pack", "b", "pr", "t"))
         for packs_given in ([], ["pr"]):
             a = p.parse_args(["packs", "rt", "b", "g"] + packs_given)
             self.assertEqual((a.what, a.dir, a.runtime, a.packs), ("rt", "b", "g", packs_given))
         self.assertEqual(p.parse_args(["packs", "warm", "b", "--run", "x {runtime}"]).run, ["x {runtime}"])
-        for argv in (["base", "b", "--game", "g"], ["pack", "b", "pr"], ["rt", "b", "g"], ["warm", "b", "--run", "x"], ["run"]):
+        for argv in (["base", "b", "--game", "g"], ["pack", "b", "pr"], ["rt", "b", "g"], ["warm", "b", "--run", "x"]):
             self.assertIs(p.parse_args(["packs"] + argv).func, packs.command, argv)
 
     def test_no_refusal(self):
@@ -442,7 +429,7 @@ class Both(unittest.TestCase):
             pass
 
     def test_vk_is_the_renderer_alone(self):
-        """`dev.py vk`: longshot-builder's compile of the renderer alone (--only renderer), through `dev.py packs run`, in the
+        """`dev.py vk`: longshot-builder's compile of the renderer alone (--only renderer), through `dev.py builder`, in the
         queue's light mode"""
         ran = []
 
@@ -461,10 +448,38 @@ class Both(unittest.TestCase):
             db.cmd_vk(mock.Mock())
         mode, cmd, env = ran[-1]
         self.assertEqual(mode, "light")
-        self.assertEqual(cmd[:8], [sys.executable, "-I", os.path.join(db.ROOT, "scripts", "dev.py"), "packs", "run", "--",
-                                   "dev", "compile"])
+        self.assertEqual(cmd[:6], [sys.executable, "-I", os.path.join(db.ROOT, "scripts", "dev.py"), "builder", "--", "dev"])
+        self.assertEqual(cmd[6], "compile")
         self.assertEqual(cmd[cmd.index("--only") + 1], "renderer")
         self.assertEqual(env.get("RX_RELEASE"), "1")
+
+
+class Tools(unittest.TestCase):
+    """`dev.py tools` (`mise run tools`): the checkout's tools/ and .tools/ made links to the PC's shared tools-store, an
+    earlier link replaced, a folder of the checkout's own left as it is"""
+
+    @unittest.skipIf(os.name == "nt", "symbolic links: a junction on Windows")
+    def test_links(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, store = os.path.join(d, "tree"), os.path.join(d, "store", "key")
+            for n in db.TOOL_LINKS:
+                os.makedirs(os.path.join(store, n))
+            os.makedirs(os.path.join(root, "tools"))   # (an older `mise run tools`'s own folder)
+            os.symlink(d, os.path.join(root, ".tools"))   # (an earlier link, elsewhere)
+            out = io.StringIO()
+            with mock.patch.object(db, "ROOT", root), mock.patch.object(db, "toolchain", lambda tree: {}), \
+                    mock.patch.object(db.packs, "tools_dir", lambda tree: store), contextlib.redirect_stderr(out), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(db.cmd_tools(None), 0)
+            self.assertTrue(os.path.isdir(os.path.join(root, "tools")) and not os.path.islink(os.path.join(root, "tools")))
+            self.assertIn("delete it to share", out.getvalue())
+            self.assertEqual(os.readlink(os.path.join(root, ".tools")), os.path.join(store, ".tools"))
+            shutil.rmtree(os.path.join(root, "tools"))
+            with mock.patch.object(db, "ROOT", root), mock.patch.object(db, "toolchain", lambda tree: {}), \
+                    mock.patch.object(db.packs, "tools_dir", lambda tree: store), contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                db.cmd_tools(None)
+            self.assertEqual(os.readlink(os.path.join(root, "tools")), os.path.join(store, "tools"))
 
 
 if __name__ == "__main__":

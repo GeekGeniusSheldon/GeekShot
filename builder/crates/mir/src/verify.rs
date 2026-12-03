@@ -60,8 +60,8 @@ impl Checker<'_> {
                 }
             }
             Get(_) | Fence | Clrex | Counter | Call { .. } | SetjmpCall { .. } | Svc { .. } => {}
-            HostLoad { ty, .. } => scalar_int(*ty, v)?,
-            HostStore { value, .. } => scalar_int(self.operand(b, pos, *value)?, v)?,
+            HostLoad { ty, .. } | HostAtomicLoad { ty, .. } => scalar_int(*ty, v)?,
+            HostStore { value, .. } | HostRmw { value, .. } => scalar_int(self.operand(b, pos, *value)?, v)?,
             HostCall { args, ret, .. } => {
                 for a in args {
                     if let crate::HostArg::Value(x) = a {

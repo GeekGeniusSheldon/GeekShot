@@ -1,13 +1,22 @@
-# The guest as the game's Rust sees it (game/README.md): the lifted code's context, guest memory read and written
-# with checks, and the host's few services (host/game_host.h). The one crate of the game's with unsafe code.
 [package]
 name = "guest"
-description = "The game's view of the guest: the context, checked guest memory, the host's services"
+description = "The game's memory and a guest thread's registers, read and written with every access checked: the only unsafe for guest memory"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
+
+[dependencies]
+host-sys.workspace = true
+thiserror.workspace = true
+
+[features]
+# (game-free tests of the crates above: guest memory in the stand-in host's buffers)
+fake = ["host-sys/fake"]
+
+[dev-dependencies]
+host-sys = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

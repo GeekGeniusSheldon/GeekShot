@@ -99,12 +99,46 @@ pub struct Program<'a> {
     image: &'a image::Image,
     plan: &'a Plan,
     edits: &'a Edits,
+    /// The version of a function this program lifts in place of the plan's ([`Program::version`]).
+    version: Option<&'a switch::Version>,
 }
 
 impl<'a> Program<'a> {
     /// The program of this image and plan, with these edits (none: [`Edits::default`]).
     pub fn new(image: &'a image::Image, plan: &'a Plan, edits: &'a Edits) -> Program<'a> {
-        Program { image, plan, edits }
+        Program { image, plan, edits, version: None }
+    }
+
+    /// This program, lifting the function at `v.entry` as `v` has it ([`switch::Version`]): its instructions, words
+    /// and jump tables, under the version's symbol, with the function's own edits and no wrapper.
+    pub fn version(&self, v: &'a switch::Version) -> Program<'a> {
+        Program { version: Some(v), ..*self }
+    }
+
+    /// The function at `entry`: the plan's, or the version's.
+    fn function(&self, entry: u64) -> Option<&cfg::plan::Function> {
+        match self.version {
+            Some(v) if v.entry == entry => Some(&v.function),
+            Some(_) => None,
+            None => self.plan.functions.get(&entry),
+        }
+    }
+
+    /// The instruction word at `pc` (a discovered instruction is in the image's code: the discovery read it there),
+    /// as the version has it when there is one.
+    fn word(&self, pc: u64) -> u32 {
+        match self.version.and_then(|v| v.words.get(&pc)) {
+            Some(&w) => w,
+            None => self.image.insn(pc).unwrap_or(0),
+        }
+    }
+
+    /// The jump table of the BR at `pc`: the plan's, or the version's.
+    fn jump_table(&self, pc: u64) -> Option<&Vec<u64>> {
+        match self.version {
+            Some(v) => v.jump_tables.get(&pc),
+            None => self.plan.jump_tables.get(&pc),
+        }
     }
 
     /// The function PLT stubs lead to from `t` ([`cfg::plan::Plan::callee`]).
@@ -114,7 +148,12 @@ impl<'a> Program<'a> {
 
     /// The function at `entry` as mid IR, with its edits, or why it is not lifted.
     pub fn lift(&self, entry: u64) -> Result<Lifted, Skip> {
-        let func = self.plan.functions.get(&entry).ok_or(Skip::NoFunction)?;
+        let func = self.function(entry).ok_or(Skip::NoFunction)?;
+        if let Some(v) = self.version {
+            let (mut body, unsupported) = Builder::new(self, entry, func, self.edits.get(&entry)).build()?;
+            body.set_symbol(mir::version_symbol(entry, v.state));
+            return Ok(Lifted { body, wrapper: None, unsupported });
+        }
         if let Some(stub) = self.plan.plt.get(&entry) {
             return Ok(Lifted { body: self.plt_stub(entry, stub), wrapper: None, unsupported: Vec::new() });
         }
@@ -137,13 +176,20 @@ impl<'a> Program<'a> {
     pub fn inputs(&self, entry: u64) -> String {
         use std::fmt::Write as _;
         let mut s = String::new();
-        let Some(func) = self.plan.functions.get(&entry) else { return s };
+        let Some(func) = self.function(entry) else { return s };
+        if let Some(v) = self.version {
+            let _ = write!(s, "version {} ", v.state);
+        }
         let _ = write!(s, "{entry:x} labels={:?} plt={:?}", func.labels, {
-            self.plan.plt.get(&entry).map(|p| (p.target, p.slot, self.callee(p.target)))
+            self.plan
+                .plt
+                .get(&entry)
+                .filter(|_| self.version.is_none())
+                .map(|p| (p.target, p.slot, self.callee(p.target)))
         });
         let mut targets = BTreeSet::new();
         for pc in func.pcs() {
-            let w = self.image.insn(pc).unwrap_or(0);
+            let w = self.word(pc);
             let _ = write!(s, " {pc:x}:{w:08x}");
             targets.extend([pc, pc + 4]);
             match a64::decode(w).map(|i| i.flow()) {
@@ -151,7 +197,7 @@ impl<'a> Program<'a> {
                     targets.insert(pc.wrapping_add(offset as u64));
                 }
                 Some(Flow::JumpReg) => {
-                    if let Some(t) = self.plan.jump_tables.get(&pc) {
+                    if let Some(t) = self.jump_table(pc) {
                         let _ = write!(s, " jt={t:x?}");
                         targets.extend(t.iter().copied());
                     }
@@ -268,8 +314,7 @@ impl<'p, 'a> Builder<'p, 'a> {
     }
 
     fn word(&self, pc: u64) -> u32 {
-        // (a discovered instruction is in the image's code: the discovery read it from there)
-        self.program.image.insn(pc).unwrap_or(0)
+        self.program.word(pc)
     }
 
     /// Where control goes inside the function from each instruction (branch targets, the next one after a branch).
@@ -291,7 +336,7 @@ impl<'p, 'a> Builder<'p, 'a> {
                     starts.insert(pc + 4);
                 }
                 Flow::JumpReg => {
-                    if let Some(targets) = self.program.plan.jump_tables.get(&pc) {
+                    if let Some(targets) = self.program.jump_table(pc) {
                         starts.extend(targets.iter().copied());
                     }
                 }
@@ -470,7 +515,7 @@ impl<'p, 'a> Builder<'p, 'a> {
             Flow::JumpReg => {
                 let Insn::BranchReg { rn, .. } = insn else { unreachable!("a BR") };
                 let value = sem::Sem::new(&mut self.f, b, pc).x(rn);
-                let term = match self.program.plan.jump_tables.get(&pc) {
+                let term = match self.program.jump_table(pc) {
                     Some(targets) => {
                         let distinct: BTreeSet<u64> = targets.iter().copied().collect();
                         let cases = distinct.into_iter().map(|t| (t, self.transfer(pc, t))).collect();
@@ -546,6 +591,7 @@ impl edits::Emit for Builder<'_, '_> {
     }
 }
 
+pub mod switch;
 pub mod whole;
 
 /// The float slow paths' middle path (sem's), for the dev commands that lift without [`whole`].

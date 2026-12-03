@@ -21,6 +21,7 @@ mirror sync and the write-back (as tests/test_wb_diff_stale_shadow.py has it) ar
 python -I -B tests/test_wb_pending_capture.py [--cxx g++]
 """
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -50,6 +51,8 @@ FIXTURE = r'''
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#include "wb_cpu_words_fast.h"
+namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
 #define CHECK(ok) do { if (!(ok)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #ok); std::exit(1); } } while (0)
 constexpr uint64_t kPageShift = 12;
 constexpr uint64_t kLo = 0x10000000, kWords = 1024;   // (a pool of one page, in words)
@@ -68,6 +71,10 @@ struct Pool {
 };
 std::map<uint64_t, Pool> imported;
 uint64_t shadow_bytes = 4096;
+// (RX_VK_WB_CPU_WORDS_FAST, the run's CW_MODE: 0 off, 1 on, 2 both, compared)
+int wb_cpu_words_fast_mode() { static const int m = std::getenv("CW_MODE") ? std::atoi(std::getenv("CW_MODE")) : 0; return m; }
+wb_cpu_words_fast::Stats st_cw_fast;
+void logf(const char*, ...) {}
 bool wb_diff_on() { return true; }
 bool mirror_on() { return true; }
 std::mutex shadow_written_mu;
@@ -98,8 +105,7 @@ std::unordered_map<uint32_t, uint64_t> rb_pages;
 std::atomic<int64_t> st_rb_refresh{0}, st_rb_held{0};
 uint64_t rb_joined = 0, mirror_epoch = 1;
 int st_mirrors = 1, st_mirrors_freed = 0;
-bool env_on(const char*) { return false; }
-void logf(const char*, ...) {}
+VkCommandBuffer upload_command_buffer() { return 1; }   // (the recording's uploads, begun by the first that asks)
 struct GprofSpan {
     int items = 0;
     uint64_t bytes = 0;
@@ -329,6 +335,7 @@ int main() {
     }
     write_back();
     CHECK(guest[kBorn] == 0x6f6f6f6fu);
+    CHECK(st_cw_fast.mismatches == 0);
     std::puts("PASS: a CPU write the replay has not come to is not undone by an earlier submission's write-back");
 }
 '''
@@ -357,8 +364,9 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         src, exe = Path(d) / 'pending.cpp', Path(d) / 'pending.exe'
         src.write_text(source, encoding='utf-8')
-        subprocess.run([args.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-o', str(exe), str(src)], check=True)
-        subprocess.run([str(exe)], check=True)
+        subprocess.run([args.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-I', str(ROOT / 'gpu/vk'), '-o', str(exe), str(src)], check=True)
+        for mode in '012':
+            subprocess.run([str(exe)], check=True, env={**os.environ, 'CW_MODE': mode})
 
 
 if __name__ == '__main__':

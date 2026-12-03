@@ -1,34 +1,30 @@
 //! `longshot-builder from-source`: a version folder made on this PC from any commit's source (a pull request's head,
-//! main's newest commit), as a release's is made in CI (docs/dev/reference/releases.md, "A builder from source"):
+//! main's newest commit), as a release's is made in CI (docs/dev/reference/build.md, "A builder from source"). What gets
+//! the source, the tools and the commit's builder is the build-tools crate, which the Longshot Launcher uses too:
 //!
-//! 1. **The source** ([`source`]): Forgejo's archive of the commit, by its full hash (`--commit`), or a file
-//!    (`--archive`), checked (it names that commit; plain files inside its folder only) and unpacked into the cache.
-//! 2. **Rust** ([`rust`]): the version and the parts the source pins (scripts/renhdrum.py, [`pins`]), each checked by
-//!    its SHA-256, installed once in `<cache>/rust/`.
-//! 3. **The crates** ([`cargo::fetch`]): `cargo fetch --locked`, its Cargo.lock's, into `<cache>/cargo/`.
-//! 4. **The build tools** ([`tools`]): the source's tools.lock's for this system, the running builder's own when they
-//!    are the same, else downloaded and checked, kept by their SHA-256.
-//! 5. **What the builder carries**: RenHDrum's library compiled from the source (or the running builder's when this
-//!    PC has no archiver for its C), the third-party objects compiled by this builder from the source's tree, and the
-//!    pack (build_driver::sources' writer: the files the source's own `TREE` names).
-//! 6. **The builder**: `cargo build --profile dist -p longshot-builder` with the release's flags, at a low priority
-//!    and with as many jobs as the memory holds, the pack appended to it (build_driver::sources::attach; a source from
-//!    before the pack was appended embeds it as it compiles, `LONGSHOT_SOURCES`); checked to read its pack; then
-//!    `<out>/Longshot.x86_64` (`Longshot.exe`) and `<out>/source.json`, which says the commit and that it is unsigned.
+//! 1. **The source**: Forgejo's archive of the commit, by its full hash (`--commit`), or a file (`--archive`), checked
+//!    and unpacked into the cache.
+//! 2. **Rust and the build tools**: the source's own tools.lock's for this system, each checked by its size and SHA-256,
+//!    kept by its hash.
+//! 3. **The crates**: `cargo fetch --locked`, its Cargo.lock's.
+//! 4. **The commit's own builder**, compiled as the release compiles one, once. The launcher does this itself and asks
+//!    the builder it made for the rest (`--self`); otherwise this program does, and runs that builder with `--self`: the
+//!    version is always made with the commit's own plan, compile steps and third-party list.
+//! 5. **What the builder carries** (`--self`): RenHDrum's library, the third-party objects, the game's Rust for this
+//!    system, and the pack (build_driver::sources' writer).
+//! 6. **The version folder**: this program with the pack appended, checked to read it; then `<out>/Longshot`
+//!    (`Longshot.exe`) and `<out>/source.json`, which says the commit and that it is unsigned.
 //!
 //! Every step says itself as build events (`stage`, `progress`, `log`), the last two `from_source` and `done`, or an
-//! `error`. Killed at any point, it leaves nothing half made in use: downloads and unpacks go through `.part` names,
-//! and each cache is kept for the next run (the source by its commit, Rust by its pins, the crates, the tools by their
-//! SHA-256, the compiled crates in `<cache>/from-source/target`, the third-party objects' store).
+//! `error`. Nothing of it needs a tool of the PC's, but a shell for the Linux compiler's scripts and curl (a zstd program, when
+//! there is one, compresses the pack; the builder itself otherwise).
 
 pub mod cargo;
-pub mod pins;
-pub mod rust;
-pub mod source;
-pub mod tools;
 
 use build_core::report::{Event, Reporter, Stage};
 use build_core::{Error, Result};
+use build_tools::cargo::Toolchain;
+use build_tools::{cache, install, lock, source};
 use std::path::{Path, PathBuf};
 
 /// What `from-source` was asked.
@@ -38,29 +34,27 @@ pub struct Asked {
     pub archive: Option<PathBuf>,
     /// `--commit <40 hex>`: the commit, downloaded (with `--archive`: the commit it must be).
     pub commit: Option<String>,
-    /// `--url <base>`: the repository whose archive is downloaded ([`source::DEFAULT_URL`]).
+    /// `--url <base>`: the repository whose archive is downloaded ([`source::REPOSITORY`]).
     pub url: Option<String>,
     /// `--out <folder>`: the version folder.
     pub out: PathBuf,
+    /// `--self`: this program is that commit's builder, compiled already: packed as it is, not compiled again.
+    pub this: bool,
     /// `--name <version>`: the name it carries (`source-<commit's first 8>`).
     pub name: Option<String>,
     /// `--jobs N`.
     pub jobs: Option<usize>,
+    /// `--output json`: its events, which the commit's builder says too.
+    pub json: bool,
 }
 
 /// The program players start in a version folder, on this system (play.rs's NAMES).
 pub fn program_name() -> &'static str {
-    if cfg!(windows) { "Longshot.exe" } else { "Longshot.x86_64" }
+    if cfg!(windows) { "Longshot.exe" } else { "Longshot" }
 }
 
 /// The version folder's note of where its program came from.
 pub const NOTE: &str = "source.json";
-/// The marker beside an unpacked source, naming its commit.
-const SOURCE_MARK: &str = ".from-source-commit";
-/// The memory one of cargo's compilers takes, about (most crates take far less; the biggest and the fat LTO link,
-/// which runs alone at the end, more): cargo's jobs are as many as the memory free holds of these.
-const COMPILER_MB: u64 = 1024;
-
 /// Whether `name` may be a version's name: 1 to 64 of `[A-Za-z0-9._-]`, a letter or digit first.
 pub fn name_ok(name: &str) -> bool {
     let b = name.as_bytes();
@@ -69,10 +63,41 @@ pub fn name_ok(name: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(c))
 }
 
-/// The source's files this builder needs before it builds anything: their absence says the commit has no
-/// longshot-builder (it is older than it, built by make_game.py).
-const NEEDED: [&str; 5] =
-    ["Cargo.toml", "Cargo.lock", "tools.lock", "scripts/renhdrum.py", "builder/crates/longshot-builder/Cargo.toml"];
+/// The network and the bar, for build-tools.
+struct Net<'a>(&'a Reporter);
+
+impl build_tools::Host for Net<'_> {
+    fn get(&self, url: &str, to: &Path, most: u64, _: &dyn Fn(u64)) -> std::result::Result<(), String> {
+        build_driver::tools::store::download(url, to, most)
+    }
+
+    fn say(&self, _: &str, done: f64) {
+        self.0.progress(done);
+    }
+}
+
+/// The steps' times, in the log: the docs' measures.
+struct Laps<'a>(&'a Reporter, std::time::Instant);
+
+impl Laps<'_> {
+    fn took(&mut self, what: &str) {
+        self.0.log(format!("time: {what}: {:.1} s", self.1.elapsed().as_secs_f64()));
+        self.1 = std::time::Instant::now();
+    }
+}
+
+/// The source, its tools and its crates, ready: what both halves start with.
+struct Ready {
+    src: PathBuf,
+    commit: String,
+    archive: PathBuf,
+    archive_sha256: String,
+    /// Where the archive came from: its URL, or `archive`.
+    from: String,
+    toolchain: Toolchain,
+    rust: String,
+    downloaded: u64,
+}
 
 /// `from-source` as `asked`, said to `r`: the version folder, or why not.
 pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
@@ -82,124 +107,79 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     if !cfg!(target_arch = "x86_64") {
         return Err(Error::player("source_unreadable", "A builder is built from source on x86-64 PCs only."));
     }
+    if asked.this && !build_driver::sources::embedded().is_empty() {
+        return Err(Error::player("usage", "--self is for a builder just compiled: this one carries a pack already."));
+    }
     let cache = build_driver::layout::cache_root(build_driver::env_os);
     // (absolute: cargo and the compile run in other folders)
     let cache = std::path::absolute(&cache).map_err(|e| Error::io(&cache, e))?;
     let fs = cache.join("from-source");
-    let _lock = build_core::lock::WorkLock::take(&fs)?;
+    let lock = hold(&fs, asked.this)?;
     let out = std::path::absolute(&asked.out).map_err(|e| Error::io(&asked.out, e))?;
-    let mut downloaded = 0u64;
-    let say = |s: Stage, text: &str| r.stage(s, text);
-    // (each step's time, in the log: the docs' measures)
-    let mut lap = std::time::Instant::now();
-    let mut took = |what: &str| {
-        r.log(format!("{what}: {:.1} s", lap.elapsed().as_secs_f64()));
-        lap = std::time::Instant::now();
-    };
+    let mut laps = Laps(r, std::time::Instant::now());
 
-    // ---- the source ----
-    say(Stage::Source, "Getting the commit's source");
-    let (archive, from) = match (&asked.archive, &asked.commit) {
-        (Some(a), _) => (std::path::absolute(a).map_err(|e| Error::io(a, e))?, "archive".to_string()),
-        (None, Some(c)) => {
-            let url = source::archive_url(asked.url.as_deref().unwrap_or(source::DEFAULT_URL), c)
-                .map_err(|e| Error::player("usage", e))?;
-            // (kept by the commit and where it came from: an archive another --url served, whatever commit its comment
-            // names, is never taken for the forge's)
-            let origin = &build_driver::sha256_text(&url)[..16];
-            let to = fs.join("archives").join(format!("{}-{origin}.tar.gz", c.to_ascii_lowercase()));
-            let had = to.is_file();
-            let n = source::download(&url, &to)?;
-            if !had {
-                downloaded += n;
-            }
-            r.log(format!("source: {url}, {} KB{}", n >> 10, if had { ", kept from before" } else { "" }));
-            (to, url)
-        }
-        (None, None) => return Err(Error::player("usage", "from-source needs --archive <file> or --commit <40 hex>.")),
-    };
+    r.stage(Stage::Source, "Getting the commit's source");
+    let (archive, from, n) = archive(asked, &fs, r)?;
     r.progress(0.5);
     let src = fs.join("src");
-    let archive_sha256 = build_driver::sha256_file(&archive).map(|(s, _)| s).unwrap_or_default();
-    let commit = unpack_source(&archive, &archive_sha256, asked.commit.as_deref(), &src, r)?;
+    let archive_sha256 = build_driver::sha256_file(&archive).map_err(unreadable)?.0;
+    let commit =
+        source::place(&archive, &archive_sha256, asked.commit.as_deref(), &src, &Net(r)).map_err(unreadable)?;
     let version = asked.name.clone().unwrap_or_else(|| format!("source-{}", &commit[..8]));
     r.progress(1.0);
-    took("time: the source");
-    for f in NEEDED {
-        if !src.join(f).is_file() {
-            return Err(Error::player(
-                "no_builder_in_source",
-                format!(
-                    "Commit {} has no longshot-builder ({f} is not in it): it is older than the builder that builds \
-                     from source, and can't be built by it.",
-                    &commit[..8]
-                ),
-            ));
-        }
-    }
-    let program = out.join(program_name());
-    if let Some(done) = built_already(&out, &commit, &from, &version) {
-        r.log(format!("{} is built from commit {} already: nothing to do", program.display(), &commit[..8]));
-        return finish(r, &out, &program, &commit, &version, 0, started, done);
-    }
-
-    // ---- Rust ----
-    let read = |rel: &str| std::fs::read_to_string(src.join(rel)).map_err(|e| Error::io(src.join(rel), e));
-    let pins = pins::rust_pins(&read("scripts/renhdrum.py")?).map_err(|e| Error::player("source_unreadable", e))?;
-    let parts = pins.for_host(cfg!(windows)).map_err(|e| Error::player("source_unreadable", e))?;
-    say(Stage::Rust, &format!("Getting Rust {}", pins.version));
-    if let Some(m) = read("mise.toml").ok().and_then(|t| pins::mise_rust(&t)).filter(|m| *m != pins.version) {
-        r.log(format!(
-            "rust: mise.toml pins {m}, scripts/renhdrum.py {}: the release's, {}, is taken",
-            pins.version, pins.version
+    laps.took("the source");
+    if let Some(why) = source::too_old(&src) {
+        return Err(Error::player(
+            "no_builder_in_source",
+            format!(
+                "Commit {} is too old to build: {why}. Only commits whose own builder builds from source can be.",
+                &commit[..8]
+            ),
         ));
     }
-    let (rust_dir, n) = rust::install(&cache.join("rust"), &pins.version, &parts, &|f| r.progress(f))?;
-    downloaded += n;
-    r.log(format!("rust: {} ({} MB downloaded now)", rust_dir.display(), n >> 20));
-    took("time: Rust");
-
-    // ---- the build tools (before the crates: the linker is theirs) ----
-    say(Stage::SourceTools, "Getting the build tools");
-    let (carried, carried_tree) = tools::carried(&cache)?;
-    let (n, said) = tools::install(&src, &carried, &fs, &|f| r.progress(f))?;
-    downloaded += n;
-    for line in said {
-        r.log(format!("tool {line}"));
+    let program = out.join(program_name());
+    if built_already(&out, &commit, &archive_sha256, &version) {
+        r.log(format!("{} is built from commit {} already: nothing to do", program.display(), &commit[..8]));
+        return finish(r, &out, &program, &commit, &version, 0, started, 0.0);
     }
-    let tc = toolchain(&rust_dir, &cache.join("cargo"), &src, &fs)?;
-    took("time: the build tools");
 
-    // ---- the crates ----
-    say(Stage::Crates, "Getting the crates");
-    let n = cargo::fetch(&tc, &src)?;
-    downloaded += n;
-    r.log(format!("crates: {} MB downloaded now", n >> 20));
-    r.progress(1.0);
-    took("time: the crates");
+    let mut ready = ready(&fs, src, commit, archive, archive_sha256, from, r, &mut laps)?;
+    ready.downloaded += n;
+    let jobs = build_core::jobs::chosen(asked.jobs, build_driver::env("LONGSHOT_JOBS").as_deref())?;
+    let cargo_jobs = build_core::memory::Gate::from_env().expected(jobs, build_tools::cargo::COMPILER_MB);
+    r.log(format!("jobs: {jobs}, {cargo_jobs} for cargo (as many compilers as the memory free holds)"));
+    if !asked.this {
+        let builder = compile(&ready, &fs, cargo_jobs, r)?;
+        laps.took("the builder's compile");
+        drop(lock);
+        // (where its archive came from, which the child, given the file, can't know)
+        let url = asked.archive.is_none().then(|| asked.url.as_deref().unwrap_or(source::REPOSITORY));
+        hand_over(&builder, &ready, &out, &version, url, asked.jobs, asked.json);
+    }
 
     // ---- what the builder carries ----
-    say(Stage::Pack, "Making what the builder carries");
-    let jobs = build_core::jobs::chosen(asked.jobs, build_driver::env("LONGSHOT_JOBS").as_deref())?;
-    let cargo_jobs = build_core::memory::Gate::from_env().expected(jobs, COMPILER_MB);
-    r.log(format!("jobs: {jobs}, {cargo_jobs} for cargo (as many compilers as the memory free holds)"));
-    let (renhdrum, n) = renhdrum(&src, &fs, &tc, carried_tree.as_deref(), cargo_jobs, r)?;
-    downloaded += n;
+    r.stage(Stage::Pack, "Making what the builder carries");
+    let Ready { src, toolchain: tc, .. } = &ready;
+    // (first: the third-party objects read gen/shaders/STAMP, and the game's Rust its compiled effects)
+    gen_shaders::make(src, &tc.glslang, &gen_shaders::Set::ALL).map_err(|e| {
+        Error::player("shaders_not_generated", format!("The source's shaders could not be compiled: {e}"))
+    })?;
+    let (renhdrum, n) = renhdrum(src, &fs, tc, cargo_jobs, r)?;
     r.progress(0.2);
-    took("time: RenHDrum");
+    laps.took("RenHDrum");
     // (a CPU without x86-64-v3 never takes the set: its builds from source compile their third-party code for it)
     let objects = if build_compile::toolchain::this_cpu_has_v3() {
-        Some(third_party_objects(&src, &fs, &cache, jobs, r)?)
+        Some(third_party_objects(src, &fs, &cache, jobs, r)?)
     } else {
         r.log("third-party objects: none made (this CPU lacks x86-64-v3, so its builds compile that code for it)");
         None
     };
-    took("time: the third-party objects");
-    let target = fs.join("target");
-    let game_rust = build_game_rust(&src, &tc, &target, cargo_jobs, r)?;
+    laps.took("the third-party objects");
+    let (game_rust, seconds) = game_rust(src, tc, &fs.join("target"), cargo_jobs, r)?;
+    laps.took("the game's Rust");
     let pack = fs.join("sources.pack");
-    let w = make_pack(&src, &version, objects.as_deref(), renhdrum.as_deref(), game_rust.as_deref(), &pack)?;
-    took("time: the pack");
+    let w = make_pack(src, &version, objects.as_deref(), renhdrum.as_deref(), &game_rust, &pack)?;
+    laps.took("the pack");
     r.log(format!(
         "pack: {} members, {} files, {} MB, {} MB compressed",
         w.members,
@@ -209,45 +189,25 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     ));
     r.progress(1.0);
 
-    // ---- the builder ----
-    say(Stage::Builder, "Compiling the builder");
-    let artifact =
-        cargo::out_dir(&target, "dist").join(if cfg!(windows) { "longshot-builder.exe" } else { "longshot-builder" });
-    let whole = cargo::units(&tc, &src, "longshot-builder");
-    let built = cargo::build(
-        &tc,
-        &src,
-        &["--profile", "dist", "-p", "longshot-builder", "--bin", "longshot-builder"],
-        &cargo::release_flags(&src, &tc.home),
-        // (a source from before the pack was appended after the link embeds it as it compiles; a newer one ignores it)
-        &[("LONGSHOT_SOURCES".into(), pack.display().to_string())],
-        cargo_jobs,
-        &target,
-        &artifact,
-        whole,
-        "The source's longshot-builder",
-        r,
-        &|f| r.progress(f * 0.95),
-    )?;
-    took("time: the builder's compile");
-    let file = if check_reads_its_pack(&built.file, &version).is_ok() {
-        // (an older source's, its pack embedded)
-        built.file.clone()
-    } else {
-        let with = fs.join(if cfg!(windows) { "longshot-builder-with-pack.exe" } else { "longshot-builder-with-pack" });
-        attach(&built.file, &pack, &with)?;
-        check_reads_its_pack(&with, &version)?;
-        with
-    };
-    let program_sha256 = install(&file, &program)?;
+    // ---- the version folder ----
+    r.stage(Stage::Builder, "Putting the builder together");
+    let this = std::env::current_exe().map_err(|e| Error::io("longshot-builder", e))?;
+    let with = fs.join(if cfg!(windows) { "longshot-builder-with-pack.exe" } else { "longshot-builder-with-pack" });
+    attach(&this, &pack, &with)?;
+    r.progress(0.5);
+    check_reads_its_pack(&with, &version)?;
+    let program_sha256 = put(&with, &program)?;
+    for done in [&with, &pack] {
+        let _ = std::fs::remove_file(done);
+    }
     let note = serde_json::json!({
         "v": 1,
-        "commit": commit,
+        "commit": ready.commit,
         "version": version,
         "signed": false,
-        "from": from,
-        "archive_sha256": archive_sha256,
-        "rust": pins.version,
+        "from": ready.from,
+        "archive_sha256": ready.archive_sha256,
+        "rust": ready.rust,
         "built_by": crate::version_line(build_driver::sources::embedded()),
         "program": program_name(),
         "program_sha256": program_sha256,
@@ -256,7 +216,184 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     let text = serde_json::to_string_pretty(&note).unwrap_or_default() + "\n";
     build_core::fsx::write_atomic(&out.join(NOTE), text.as_bytes())?;
     r.progress(1.0);
-    finish(r, &out, &program, &commit, &version, downloaded, started, built.seconds)
+    let mut keep = in_use(&fs, &ready);
+    keep.push(fs.join("target"));
+    prune(&fs, &keep, r);
+    finish(r, &out, &program, &ready.commit, &version, ready.downloaded + n, started, seconds)
+}
+
+/// The cache folder held by this build. The builder another one started (`--self`) has its starter's lock to come, let
+/// go as it starts: waited for a moment, so it is never the one refused.
+fn hold(fs: &Path, started_by_another: bool) -> Result<build_core::lock::WorkLock> {
+    for _ in 0..if started_by_another { 300 } else { 0 } {
+        if let Ok(lock) = build_core::lock::WorkLock::take(fs) {
+            return Ok(lock);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    build_core::lock::WorkLock::take(fs)
+}
+
+fn unreadable(text: String) -> Error {
+    Error::player("source_unreadable", text)
+}
+
+/// The commit's archive, downloaded (kept) or the one given: the file, where it came from, the bytes downloaded now.
+fn archive(asked: &Asked, fs: &Path, r: &Reporter) -> Result<(PathBuf, String, u64)> {
+    let c = match (&asked.archive, &asked.commit) {
+        (Some(a), c) => {
+            let file = std::path::absolute(a).map_err(|e| Error::io(a, e))?;
+            let from = match (&asked.url, c) {
+                (Some(u), Some(c)) if asked.this => {
+                    source::archive_url(u, c).map_err(|e| Error::player("usage", format!("--url {e}")))?
+                }
+                _ => "archive".into(),
+            };
+            return Ok((file, from, 0));
+        }
+        (None, Some(c)) => c.to_ascii_lowercase(),
+        (None, None) => return Err(Error::player("usage", "from-source needs --archive <file> or --commit <40 hex>.")),
+    };
+    let url = source::archive_url(asked.url.as_deref().unwrap_or(source::REPOSITORY), &c)
+        .map_err(|e| Error::player("usage", format!("--url {e}")))?;
+    // (kept by the commit and where it came from: an archive another --url served, whatever commit its comment names, is
+    // never taken for the forge's)
+    let origin = &build_driver::sha256_text(&url)[..16];
+    let to = fs.join("archives").join(format!("{c}-{origin}.tar.gz"));
+    if to.is_file() {
+        cache::mark_used(&to);
+        r.log(format!("source: {url}, kept from before"));
+        return Ok((to, url, 0));
+    }
+    std::fs::create_dir_all(fs.join("archives")).map_err(|e| Error::io(&to, e))?;
+    let part = PathBuf::from(format!("{}.part", to.display()));
+    if let Err(e) = build_driver::tools::store::download(&url, &part, source::MAX_ARCHIVE) {
+        let _ = std::fs::remove_file(&part);
+        return Err(Error::player(
+            "source_download_failed",
+            format!("The commit's source could not be downloaded ({e}). Check the connection and try again."),
+        ));
+    }
+    std::fs::rename(&part, &to).map_err(|e| Error::io(&to, e))?;
+    let n = std::fs::metadata(&to).map_or(0, |m| m.len());
+    r.log(format!("source: {url}, {} KB", n >> 10));
+    Ok((to, url, n))
+}
+
+/// The tools the source at `src` pins installed, the game's placed in its tree, and its crates fetched.
+#[allow(clippy::too_many_arguments, reason = "what the source is, and how it is said")]
+fn ready(
+    fs: &Path,
+    src: PathBuf,
+    commit: String,
+    archive: PathBuf,
+    archive_sha256: String,
+    from: String,
+    r: &Reporter,
+    laps: &mut Laps<'_>,
+) -> Result<Ready> {
+    let retry = |e: String| format!("{e}. Check the connection and try again.");
+    let all = lock::load(&src.join("tools.lock")).map_err(|e| unreadable(format!("The source's {e}")))?;
+    let mine: Vec<&lock::Tool> = all.iter().filter(|t| t.system == build_tools::SYSTEM).collect();
+    let (rust, others): (Vec<_>, Vec<_>) = mine.iter().copied().partition(|t| t.name == "rust");
+    let version = rust.first().map(|t| t.version.clone()).unwrap_or_default();
+    let store = fs.join("tools");
+    r.stage(Stage::Rust, &format!("Getting Rust {version}"));
+    let mut tools =
+        install::ensure(&store, &rust, &Net(r)).map_err(|e| Error::player("toolchain_download_failed", retry(e)))?;
+    laps.took("Rust");
+    // (before the crates: the linker is theirs)
+    r.stage(Stage::SourceTools, "Getting the build tools");
+    let more =
+        install::ensure(&store, &others, &Net(r)).map_err(|e| Error::player("tools_download_failed", retry(e)))?;
+    tools.downloaded += more.downloaded;
+    tools.dirs.extend(more.dirs);
+    for t in mine.iter().filter(|t| t.carried()) {
+        let (dir, dest) = (&tools.dirs[&t.name], src.join(&t.dest));
+        build_core::fsx::remove_tree(&dest)?;
+        build_driver::sources::link_dir(dir, &dest)?;
+    }
+    let toolchain = Toolchain::of(&tools, fs).map_err(|e| Error::player("tools_download_failed", e))?;
+    r.log(format!("tools: {} MB downloaded now", tools.downloaded >> 20));
+    laps.took("the build tools");
+    r.stage(Stage::Crates, "Getting the crates");
+    let n = cargo::fetch(&toolchain, &src)?;
+    r.log(format!("crates: {} MB downloaded now", n >> 20));
+    r.progress(1.0);
+    laps.took("the crates");
+    let downloaded = tools.downloaded + n;
+    let ready = Ready { src, commit, archive, archive_sha256, from, toolchain, rust: version, downloaded };
+    for used in ["target", "store"] {
+        cache::mark_used(&fs.join(used));
+    }
+    prune(fs, &in_use(fs, &ready), r);
+    Ok(ready)
+}
+
+/// What this build uses of the cache folder `fs`.
+fn in_use(fs: &Path, ready: &Ready) -> Vec<PathBuf> {
+    let t = &ready.toolchain;
+    let tools = [&t.rust, &t.shaderc, &t.glslang, &t.ar].map(PathBuf::clone);
+    let builder = fs.join("builders").join(&ready.commit);
+    let mut v = vec![ready.src.clone(), t.home.clone(), ready.archive.clone(), builder];
+    v.extend(tools);
+    let lock = lock::load(&ready.src.join("tools.lock")).unwrap_or_default();
+    v.extend(lock.iter().filter(|t| t.system == build_tools::SYSTEM).map(|t| install::folder(&fs.join("tools"), t)));
+    v
+}
+
+/// The cache folder kept to its cap, `keep` in use.
+fn prune(fs: &Path, keep: &[PathBuf], r: &Reporter) {
+    let keep: Vec<&Path> = keep.iter().map(PathBuf::as_path).collect();
+    for (p, bytes) in cache::prune(fs, cache::CAP, &keep) {
+        r.log(format!("cache: {} let go ({} MB)", p.display(), bytes >> 20));
+    }
+}
+
+/// The commit's own builder, compiled (or kept from an earlier run).
+fn compile(ready: &Ready, fs: &Path, jobs: usize, r: &Reporter) -> Result<PathBuf> {
+    let tc = &ready.toolchain;
+    if let Some(exe) = build_tools::cargo::kept(fs, &ready.commit, &ready.archive_sha256, &tc.key) {
+        r.log(format!("builder: {} kept from before", exe.display()));
+        return Ok(exe);
+    }
+    r.stage(Stage::Builder, "Compiling the builder");
+    let (command, program) = tc.builder(&ready.src, jobs, &fs.join("target"));
+    let whole = cargo::whole(tc, &ready.src);
+    let (made, seconds) = cargo::build(command, &program, whole, "The source's longshot-builder", r)?;
+    r.log(format!("builder: compiled in {seconds:.0} s"));
+    build_tools::cargo::keep(fs, &ready.commit, &ready.archive_sha256, &tc.key, &made)
+        .map_err(|e| Error::player("builder_compile_failed", e))
+}
+
+/// The rest handed to the commit's own `builder`, which says its events itself, and its exit status this process's.
+fn hand_over(
+    builder: &Path,
+    ready: &Ready,
+    out: &Path,
+    version: &str,
+    url: Option<&str>,
+    jobs: Option<usize>,
+    json: bool,
+) -> ! {
+    let mut c = build_core::child::command(builder);
+    c.args(["from-source", "--self", "--archive"]).arg(&ready.archive);
+    c.args(["--commit", &ready.commit, "--name", version, "--out"]).arg(out);
+    if let Some(url) = url {
+        c.args(["--url", url]);
+    }
+    if let Some(n) = jobs {
+        c.args(["--jobs", &n.to_string()]);
+    }
+    c.args(["--output", if json { "json" } else { "text" }]);
+    let code = match build_core::child::status(&mut c) {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            build_core::report::console::error(format_args!("longshot-builder: {}: {e}", builder.display()));
+            1
+        }
+    };
+    std::process::exit(code)
 }
 
 #[allow(clippy::too_many_arguments, reason = "the two last events' fields")]
@@ -287,114 +424,43 @@ fn finish(
     Ok(())
 }
 
-/// The version folder's program when it is built from `commit` (fetched from `from`) as `version` already and is still the bytes its note
-/// names: the seconds its compile took (0: not known).
-fn built_already(out: &Path, commit: &str, from: &str, version: &str) -> Option<f64> {
-    let note: serde_json::Value = serde_json::from_slice(&std::fs::read(out.join(NOTE)).ok()?).ok()?;
-    let same = note["commit"] == commit
-        && note["from"] == from
-        && note["version"] == version
-        && note["program"] == program_name();
-    let sha = note["program_sha256"].as_str()?;
-    (same && build_driver::sha256_file(&out.join(program_name())).ok()?.0 == sha).then_some(0.0)
-}
-
-/// The archive's source at `src` (its commit, checked against `want`): unpacked unless the folder holds that commit's
-/// already, unpacked from these very bytes (`archive_sha256`), whole (its mark, written last).
-fn unpack_source(archive: &Path, archive_sha256: &str, want: Option<&str>, src: &Path, r: &Reporter) -> Result<String> {
-    if let Some(w) = want {
-        let mark = std::fs::read_to_string(src.join(SOURCE_MARK)).unwrap_or_default();
-        let mut parts = mark.split_whitespace();
-        if parts.next().is_some_and(|c| c.eq_ignore_ascii_case(w)) && parts.next() == Some(archive_sha256) {
-            r.log(format!("source: commit {} unpacked already", &w[..8]));
-            return Ok(w.to_ascii_lowercase());
-        }
-    }
-    let _ = std::fs::remove_file(src.join(SOURCE_MARK));
-    let u = source::unpack(archive, want, src)?;
-    std::fs::write(src.join(SOURCE_MARK), format!("{} {archive_sha256}\n", u.commit)).map_err(|e| Error::io(src, e))?;
-    r.log(format!("source: commit {}, {} files, {} MB", u.commit, u.files, u.bytes >> 20));
-    Ok(u.commit)
-}
-
-/// The toolchain cargo runs with: the Rust at `rust`, the cargo home `home`, and the source's tools as the C compiler
-/// and linker (Linux: a script in `fs`; Windows: llvm-mingw's clang).
-fn toolchain(rust: &Path, home: &Path, src: &Path, fs: &Path) -> Result<cargo::Toolchain> {
-    let tools = src.join("tools");
-    let missing = |what: &Path| {
-        Error::player("tools_download_failed", format!("The source's build tools have no {}.", what.display()))
+/// Whether the version folder's program is built from `commit` (its archive of this SHA-256) as `version` already and is
+/// still the bytes its note names.
+fn built_already(out: &Path, commit: &str, archive_sha256: &str, version: &str) -> bool {
+    let read = || -> Option<bool> {
+        let note: serde_json::Value = serde_json::from_slice(&std::fs::read(out.join(NOTE)).ok()?).ok()?;
+        let same = note["commit"] == commit
+            && note["archive_sha256"] == archive_sha256
+            && note["version"] == version
+            && note["program"] == program_name();
+        let sha = note["program_sha256"].as_str()?;
+        Some(same && build_driver::sha256_file(&out.join(program_name())).ok()?.0 == sha)
     };
-    #[cfg(windows)]
-    {
-        let _ = fs;
-        let bin = tools.join("llvm-mingw").join("bin");
-        let clang = bin.join("clang.exe");
-        if !clang.is_file() {
-            return Err(missing(&clang));
-        }
-        Ok(cargo::Toolchain { rust: rust.to_path_buf(), home: home.to_path_buf(), linker: clang, path: vec![bin] })
-    }
-    #[cfg(not(windows))]
-    {
-        let (llvm, sysroot) = (tools.join("llvm"), tools.join("sysroot"));
-        for need in [llvm.join("bin").join("clang"), sysroot.join("usr").join("lib")] {
-            if !need.exists() {
-                return Err(missing(&need));
-            }
-        }
-        let linker = fs.join("bin").join("cc");
-        cargo::linker_script(&linker, &llvm, &sysroot)?;
-        Ok(cargo::Toolchain { rust: rust.to_path_buf(), home: home.to_path_buf(), linker, path: vec![] })
-    }
+    read().unwrap_or(false)
 }
 
-/// An archiver for RenHDrum's C (libopus, by the cc crate): the source's tools' `llvm-ar` when they have one, else this
-/// PC's (`llvm-ar`, `ar` on the PATH).
-fn archiver(src: &Path) -> Option<PathBuf> {
-    let x = if cfg!(windows) { ".exe" } else { "" };
-    let tools = ["llvm", "llvm-mingw"].map(|t| src.join("tools").join(t).join("bin").join(format!("llvm-ar{x}")));
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let on_path = ["llvm-ar", "ar"]
-        .iter()
-        .flat_map(|n| std::env::split_paths(&path).map(move |d| d.join(format!("{n}{x}"))))
-        .collect::<Vec<_>>();
-    tools.into_iter().chain(on_path).find(|p| p.is_file())
+/// The cc crate's `CFLAGS_<under>`, naming `work`'s files by `to` (`-ffile-prefix-map`), and what goes beside it. cc
+/// splits its CFLAGS at every space unless `CC_SHELL_ESCAPED_FLAGS` is set: a folder with a space in its name goes
+/// quoted as a shell would quote it, with that set; any other as it is.
+fn prefix_map_cflags(under: &str, work: &Path, to: &str) -> Vec<(String, String)> {
+    let key = format!("CFLAGS_{under}");
+    let flag = format!("-ffile-prefix-map={}={to}", work.display());
+    if !flag.chars().any(|c| c.is_ascii_whitespace()) {
+        return vec![(key, flag)];
+    }
+    vec![(key, format!("'{}'", flag.replace('\'', r"'\''"))), ("CC_SHELL_ESCAPED_FLAGS".into(), "1".into())]
 }
 
 /// RenHDrum's library (renhdrum.so, renhdrum.dll), compiled from the source's third_party/renhdrum and libopus
 /// (scripts/renhdrum.py's build, ported: its tracked files copied out of the tree, libopus from third_party/opus as
-/// its vendor/opus), kept by the hash of what it is made from; with no archiver on this PC, the running builder's own
-/// library (said); else none (said: the game plays its controllers' motors without it). The bytes downloaded.
-fn renhdrum(
-    src: &Path,
-    fs: &Path,
-    tc: &cargo::Toolchain,
-    carried_tree: Option<&Path>,
-    jobs: usize,
-    r: &Reporter,
-) -> Result<(Option<PathBuf>, u64)> {
+/// its vendor/opus), kept by the hash of what it is made from. The bytes downloaded.
+fn renhdrum(src: &Path, fs: &Path, tc: &Toolchain, jobs: usize, r: &Reporter) -> Result<(Option<PathBuf>, u64)> {
     let name = if cfg!(windows) { "renhdrum.dll" } else { "renhdrum.so" };
     let crate_src = src.join("third_party").join("renhdrum");
     if !crate_src.join("Cargo.toml").is_file() {
         r.log("renhdrum: not in this source");
         return Ok((None, 0));
     }
-    let Some(ar) = archiver(src) else {
-        let theirs = carried_tree.map(|t| t.join("third_party").join("renhdrum").join(name)).filter(|p| p.is_file());
-        r.warn(
-            "renhdrum_not_built",
-            format!(
-                "RenHDrum (some controllers' HD rumble) was not compiled from this source: this PC has no archiver for \
-                 its C code (llvm-ar or ar). {}",
-                if theirs.is_some() {
-                    "The running builder's own library goes in its place."
-                } else {
-                    "The game plays every controller's motors without it."
-                }
-            ),
-        );
-        return Ok((theirs, 0));
-    };
     // (what it is made from: its files, libopus's, the Rust and the C compiler)
     let opus = src.join("third_party").join("opus");
     let mut inputs: Vec<PathBuf> = ["Cargo.toml", "Cargo.lock", "build.rs"].iter().map(|f| crate_src.join(f)).collect();
@@ -407,10 +473,11 @@ fn renhdrum(
         sha2::Digest::update(&mut h, f.strip_prefix(src).unwrap_or(f).to_string_lossy().as_bytes());
         sha2::Digest::update(&mut h, std::fs::read(f).map_err(|e| Error::io(f, e))?);
     }
-    sha2::Digest::update(&mut h, format!("{}|{}|{}", tc.rust.display(), tc.linker.display(), ar.display()).as_bytes());
+    sha2::Digest::update(&mut h, tc.key.as_bytes());
     let key = build_core::key::to_hex(&sha2::Digest::finalize(h));
     let kept = fs.join("renhdrum").join(&key[..16]).join(name);
     if kept.is_file() {
+        cache::mark_used(kept.parent().unwrap_or(fs));
         r.log(format!("renhdrum: {name} kept from before ({})", &key[..12]));
         return Ok((Some(kept), 0));
     }
@@ -429,35 +496,18 @@ fn renhdrum(
     let _ = std::fs::remove_file(vendor.join("celt").join("opus_custom_demo.c"));
     build_core::fsx::link_or_copy(&opus.join("COPYING"), &vendor.join("COPYING"))?;
     let downloaded = cargo::fetch(tc, &krate)?;
-    let triple = pins::triple(cfg!(windows));
-    let under = triple.replace('-', "_");
-    let mut flags = vec![cargo::remap(&krate, "renhdrum")];
-    flags.extend(cargo::target_flags());
-    // (cc takes a CC or AR that is a file's whole path as it is, a space in it or not)
-    let mut env = vec![
-        (format!("CC_{under}"), tc.linker.display().to_string()),
-        (format!("AR_{under}"), ar.display().to_string()),
-    ];
-    env.extend(cargo::prefix_map_cflags(&under, &work, "renhdrum"));
-    let built = if cfg!(windows) { "renhdrum.dll" } else { "librenhdrum.so" };
+    let under = build_tools::TRIPLE.replace('-', "_");
+    let mut flags = vec![build_tools::cargo::remap(&krate, "renhdrum")];
+    flags.extend(build_tools::cargo::target_flags());
     let target = work.join("target");
-    let b = cargo::build(
-        tc,
-        &krate,
-        &["--release", "--lib"],
-        &flags,
-        &env,
-        jobs,
-        &target,
-        &cargo::out_dir(&target, "release").join(built),
-        0,
-        "RenHDrum",
-        r,
-        &|_| {},
-    )?;
-    build_core::fsx::link_or_copy(&b.file, &kept)?;
+    let mut command = tc.build(&krate, &["--release", "--lib"], &flags, jobs, &target);
+    command.envs(prefix_map_cflags(&under, &work, "renhdrum"));
+    let built = if cfg!(windows) { "renhdrum.dll" } else { "librenhdrum.so" };
+    let artifact = build_tools::cargo::out_dir(&target, "release").join(built);
+    let (made, seconds) = cargo::build(command, &artifact, 0, "RenHDrum", r)?;
+    build_core::fsx::link_or_copy(&made, &kept)?;
     let _ = build_core::fsx::remove_tree(&work);
-    r.log(format!("renhdrum: {name} compiled in {:.0} s (archiver {})", b.seconds, ar.display()));
+    r.log(format!("renhdrum: {name} compiled in {seconds:.0} s"));
     Ok((Some(kept), downloaded))
 }
 
@@ -629,79 +679,47 @@ fn not_compiled(status: &str, why: &str, end: &str) -> String {
     text
 }
 
-fn game_rust_target() -> build_compile::rust::Target {
-    use build_compile::rust::Target;
-    if cfg!(windows) { Target::WindowsGnu } else { Target::Linux }
+/// The game's Rust compiled from the source, for this system (the new builder's pack carries it in its tree, and a build
+/// of that tree links it: build_driver::sources::carried_rust), and the seconds it took.
+fn game_rust(src: &Path, tc: &Toolchain, target: &Path, jobs: usize, r: &Reporter) -> Result<(PathBuf, f64)> {
+    let archive =
+        build_tools::cargo::out_dir(target, "game").join(build_compile::rust::Target::this_system().library());
+    let flags = [build_tools::cargo::remap(src, "longshot")];
+    let command = tc.build(src, &["--profile", "game", "-p", "longshot-rs", "--lib"], &flags, jobs, target);
+    let (made, seconds) = cargo::build(command, &archive, 0, "The game's Rust", r)?;
+    r.log(format!("the game's Rust compiled in {seconds:.1} s"));
+    Ok((made, seconds))
 }
 
-/// Compile the archive that the source's builder will link from the unpacked tree.
-fn build_game_rust(
-    src: &Path,
-    tc: &cargo::Toolchain,
-    target: &Path,
-    jobs: usize,
-    r: &Reporter,
-) -> Result<Option<PathBuf>> {
-    use build_compile::rust;
-    // Older sources may have the placeholder longshot-rs workspace member but no game link or game profile.
-    if !src.join("builder/crates/build-compile/src/rust.rs").is_file() || !rust::has_rust(src) {
-        return Ok(None);
-    }
-    let folder = cargo::out_dir(target, "game");
-    let archive = folder.join(game_rust_target().library());
-    let key = rust::source_key(src)?;
-    let built = cargo::build(
-        tc,
-        src,
-        &["--profile", "game", "-p", "longshot-rs", "--lib"],
-        &[cargo::remap(src, "longshot")],
-        &[],
-        jobs,
-        target,
-        &archive,
-        0,
-        "The game's Rust archive",
-        r,
-        &|_| {},
-    )?;
-    let stamp = folder.join(rust::KEY_FILE);
-    std::fs::write(&stamp, key).map_err(|e| Error::io(&stamp, e))?;
-    r.log(format!("The game's Rust archive compiled in {:.1} s", built.seconds));
-    Ok(Some(built.file))
+/// The `--add` that puts `lib`, the game's Rust built for this system, where the carried tree holds it.
+fn game_rust_add(lib: &Path) -> String {
+    let at = build_driver::sources::carried_rust_path(build_compile::rust::Target::this_system());
+    format!("{}={}", at.to_string_lossy().replace('\\', "/"), lib.display())
 }
 
-/// The pack the new builder carries, written to `pack`: the source's tree as its own build-driver's `TREE` and
-/// `LEFT_OUT` name it (this builder's when they can't be read), `VERSION`, the third-party objects, RenHDrum's library
-/// and the game's Rust archive, plus the source's tools. Each member is compressed quickly (a pack for this PC: build_driver::sources::compress_fast).
+/// The pack the builder carries, written to `pack`: its own tree, from the source it is compiled from
+/// (build_driver::sources' `TREE` and `LEFT_OUT`), `VERSION`, the third-party objects, RenHDrum's library and the game's
+/// Rust for this system, plus the source's tools. Each member is compressed quickly (a pack for this PC:
+/// build_driver::sources::compress_fast).
 fn make_pack(
     src: &Path,
     version: &str,
     objects: Option<&Path>,
     renhdrum: Option<&Path>,
-    game_rust: Option<&Path>,
+    game_rust: &Path,
     pack: &Path,
 ) -> Result<build_driver::sources::Written> {
     use build_driver::sources;
-    let theirs = std::fs::read_to_string(src.join("builder/crates/build-driver/src/sources.rs")).unwrap_or_default();
-    let tree = pins::str_list(&theirs, "TREE").unwrap_or_else(|| sources::TREE.map(String::from).to_vec());
-    let left = pins::str_list(&theirs, "LEFT_OUT").unwrap_or_else(|| sources::LEFT_OUT.map(String::from).to_vec());
-    let present: Vec<&str> = tree.iter().map(String::as_str).filter(|p| src.join(p).exists()).collect();
-    let left: Vec<&str> = left.iter().map(String::as_str).collect();
     let fail = |e: String| Error::player("pack_failed", format!("What the builder carries could not be made: {e}"));
+    let present: Vec<&str> = sources::TREE.into_iter().filter(|p| src.join(p).exists()).collect();
     let listed = sources::listed(src, &present).map_err(fail)?;
     let name = if cfg!(windows) { "renhdrum.dll" } else { "renhdrum.so" };
-    let mut add = Vec::new();
+    let mut add = vec![game_rust_add(game_rust)];
     if let Some(f) = renhdrum {
         add.push(format!("third_party/renhdrum/{name}={}", f.display()));
     }
-    if let Some(archive) = game_rust {
-        use build_compile::rust::KEY_FILE;
-        let target = game_rust_target();
-        let folder = format!("longshot-rs/prebuilt/{}", target.platform());
-        add.push(format!("{folder}/{}={}", target.library(), archive.display()));
-        add.push(format!("{folder}/{KEY_FILE}={}", archive.with_file_name(KEY_FILE).display()));
-    }
-    let entries = sources::tree_entries_leaving(src, &listed, version, "source", objects, &add, &left).map_err(fail)?;
+    let entries = sources::tree_entries_leaving(src, &listed, version, "source", objects, &add, &sources::LEFT_OUT)
+        .map_err(fail)?;
     let mut tools: Vec<(String, PathBuf)> = std::fs::read_dir(src.join("tools"))
         .map_err(|e| Error::io(src.join("tools"), e))?
         .flatten()
@@ -723,10 +741,7 @@ fn check_reads_its_pack(program: &Path, version: &str) -> Result<()> {
     }
     Err(Error::player(
         "pack_failed",
-        format!(
-            "The builder compiled from this source does not read the pack this builder made for it ({line:?}): the \
-             source changed what a builder carries. Build it with a newer Longshot."
-        ),
+        format!("The builder compiled from this source does not read the pack it made ({line:?})."),
     ))
 }
 
@@ -747,7 +762,7 @@ fn attach(built: &Path, pack: &Path, to: &Path) -> Result<()> {
 
 /// The compiled builder put at `program` (Windows: made a windowed program, as a release's version folder has it),
 /// through `<program>.new`: its SHA-256.
-fn install(built: &Path, program: &Path) -> Result<String> {
+fn put(built: &Path, program: &Path) -> Result<String> {
     let bytes = std::fs::read(built).map_err(|e| Error::io(built, e))?;
     let bytes = if cfg!(windows) {
         release::swap::windowed(bytes).map_err(|e| Error::player("pack_failed", e))?
@@ -785,6 +800,14 @@ mod tests {
             "The third-party objects could not be compiled from the source (exit code: 1). The end of what the builder said:\nline 1\nline 2"
         );
         assert!(!not_compiled("exit code: 1", "no --work", "").contains("The end of"), "nothing said: nothing added");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/test-scratch");
+        let d = d.join(format!("from-source-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
     }
 
     fn quiet() -> Reporter {
@@ -853,62 +876,44 @@ mod tests {
 
     #[test]
     fn a_folder_built_from_the_commit_already_is_kept() {
-        let d = source::tests::scratch("built-already");
+        let d = scratch("built-already");
         let c = "72beb786419f0123456789abcdef0123456789ab";
-        assert_eq!(built_already(&d, c, "f", "v"), None, "no note");
+        assert!(!built_already(&d, c, "f", "v"), "no note");
         std::fs::write(d.join(program_name()), b"program").unwrap();
         let sha = build_driver::sha256_file(&d.join(program_name())).unwrap().0;
         let note = |commit: &str, sha: &str| {
-            serde_json::json!({"commit": commit, "from": "f", "version": "v", "program": program_name(), "program_sha256": sha})
+            serde_json::json!({"commit": commit, "archive_sha256": "f", "version": "v", "program": program_name(), "program_sha256": sha})
                 .to_string()
         };
         std::fs::write(d.join(NOTE), note(c, &sha)).unwrap();
-        assert_eq!(built_already(&d, c, "f", "v"), Some(0.0));
-        assert_eq!(built_already(&d, c, "f", "w"), None, "another name");
-        assert_eq!(built_already(&d, c, "elsewhere", "v"), None, "the same commit from another --url");
+        assert!(built_already(&d, c, "f", "v"));
+        assert!(!built_already(&d, c, "f", "w"), "another name");
+        assert!(!built_already(&d, c, "elsewhere", "v"), "another archive that says it is of the commit");
         std::fs::write(d.join(NOTE), note(&"0".repeat(40), &sha)).unwrap();
-        assert_eq!(built_already(&d, c, "f", "v"), None, "another commit");
+        assert!(!built_already(&d, c, "f", "v"), "another commit");
         std::fs::write(d.join(NOTE), note(c, &"0".repeat(64))).unwrap();
-        assert_eq!(built_already(&d, c, "f", "v"), None, "the program changed");
+        assert!(!built_already(&d, c, "f", "v"), "the program changed");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
-    fn the_from_source_pack_contains_its_game_rust() {
-        use build_compile::rust;
-        let d = source::tests::scratch("pack-game-rust");
-        let src = d.join("src");
-        let objects = d.join("objects");
-        for rel in ["assets/pipeline_states", "longshot-rs/src", "game/crates/guest", "tools"] {
-            std::fs::create_dir_all(src.join(rel)).unwrap();
-        }
-        std::fs::create_dir_all(&objects).unwrap();
-        std::fs::write(objects.join("set.json"), b"{}").unwrap();
-        std::fs::write(src.join("assets/pipeline_states/fixture.bin.xz"), b"fixture").unwrap();
-        std::fs::write(src.join("Cargo.toml"), b"[workspace]\n").unwrap();
-        std::fs::write(src.join("longshot-rs/Cargo.toml"), b"[package]\n").unwrap();
-        std::fs::write(src.join("game/crates/guest/fixture.rs"), b"fn guest() {}").unwrap();
-
-        let target = game_rust_target();
-        let archive = d.join(target.library());
-        std::fs::write(&archive, b"fixture static library").unwrap();
-        let key = rust::source_key(&src).unwrap();
-        std::fs::write(d.join(rust::KEY_FILE), &key).unwrap();
-        let pack = d.join("sources.pack");
-        make_pack(&src, "source-test", Some(&objects), None, Some(&archive), &pack).unwrap();
-
-        let unpacked = build_driver::sources::unpack(&std::fs::read(pack).unwrap(), &d.join("cache")).unwrap();
-        assert_eq!(rust::source_key(&unpacked.dir).unwrap(), key);
-        let archive = rust::prebuilt(&unpacked.dir, target, &key).expect("the archive must match its packed sources");
-        assert_eq!(std::fs::read(archive).unwrap(), b"fixture static library");
-        std::fs::remove_dir_all(&d).unwrap();
+    fn the_new_builder_carries_its_game_rust_in_its_pack() {
+        let add = game_rust_add(Path::new("liblongshot_rs.a"));
+        let platform = build_compile::rust::Target::this_system().platform();
+        assert_eq!(add, format!("longshot-rs/prebuilt/{platform}/liblongshot_rs.a=liblongshot_rs.a"));
     }
 
     #[test]
-    fn the_needed_files_are_this_tree_s() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        for f in NEEDED {
-            assert!(root.join(f).is_file(), "{f}");
-        }
+    fn a_folder_with_a_space_is_quoted_for_cc() {
+        let plain = prefix_map_cflags("x86_64_unknown_linux_gnu", Path::new("/w/it's"), "renhdrum");
+        assert_eq!(plain, [("CFLAGS_x86_64_unknown_linux_gnu".into(), "-ffile-prefix-map=/w/it's=renhdrum".into())]);
+        let spaced = prefix_map_cflags("t", Path::new("/w/Jane's work"), "renhdrum");
+        assert_eq!(
+            spaced,
+            [
+                ("CFLAGS_t".to_string(), r"'-ffile-prefix-map=/w/Jane'\''s work=renhdrum'".to_string()),
+                ("CC_SHELL_ESCAPED_FLAGS".into(), "1".into())
+            ]
+        );
     }
 }

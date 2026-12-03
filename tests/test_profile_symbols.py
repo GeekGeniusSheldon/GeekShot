@@ -77,6 +77,9 @@ def run_driver(game, prof):
 
 
 def written():
+    if os.name == "nt":   # (profiling.c reads Windows' symbols from the linker map, not an ELF: elf.h is Linux's)
+        print("profile symbols: the ELF reader is Linux's: the compiled check is left out on Windows")
+        return
     if not (shutil.which("gcc") and shutil.which("g++") and shutil.which("nm")):
         print("profile symbols: no gcc, g++ or nm here: the compiled check is left out")
         return

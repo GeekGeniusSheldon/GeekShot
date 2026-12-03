@@ -339,7 +339,7 @@ def check_source(root):
     if not (root / "gpu/vk/crash_markers.h").is_file():
         problems.append("gpu/vk/crash_markers.h is missing")
     host = {name: (root / name).read_text(encoding="utf-8") for name in
-            ("host/control.c", "host/display.c", "host/posix/display_sdl.c", "host/rx_backend.c", "host/hos_relaunch.c")}
+            ("host/control.c", "host/display.c", "host/posix/display_sdl.c", "host/rx_backend.c", "host/hos_close.c")}
     quit_ = block(host["host/control.c"], "static void game_quit(void) {")
     if "rx_close_asked();" not in quit_ or quit_.index("rx_close_asked();") > quit_.index("ExitProcess(0);"):
         problems.append("host/control.c game_quit ends the process without the renderer's close first")
@@ -348,9 +348,8 @@ def check_source(root):
         calls = [i for i, line in enumerate(lines) if line.startswith("hos_window_closed_exit();")]
         if not calls or any(not lines[i - 1].startswith("rx_close_asked();") for i in calls):
             problems.append(name + ": a close ends the process (hos_window_closed_exit) without rx_close_asked first")
-    # (0, or the builder's restart status: tests/test_restart_by_builder.py)
-    if "ExitProcess(again ? relaunch() : 0);" not in block(host["host/hos_relaunch.c"], "void hos_window_closed_exit(void) {"):
-        problems.append("host/hos_relaunch.c: hos_window_closed_exit no longer ends the process: read the close again")
+    if "ExitProcess(0);" not in block(host["host/hos_close.c"], "void hos_window_closed_exit(void) {"):
+        problems.append("host/hos_close.c: hos_window_closed_exit no longer ends the process: read the close again")
     if '"mkwvk_close_asked"' not in block(host["host/rx_backend.c"], "void rx_close_asked(void) {"):
         problems.append("host/rx_backend.c rx_close_asked no longer calls the renderer's mkwvk_close_asked")
     main_cpp = (root / "gpu/vk/vk_main.cpp").read_text(encoding="utf-8")

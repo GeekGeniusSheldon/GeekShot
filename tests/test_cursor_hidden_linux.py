@@ -38,6 +38,8 @@ static volatile int hos_posix_window[4] = {1};
 static int calls, shown_now = 1;
 static void hos_sdl_cursor(int shown) { calls++, shown_now = shown; }
 static void hos_sdl_mouse_position(float *x, float *y) { *x = 500; *y = 400; }
+static volatile long mouse_captured;   /* (display_sdl.c's: the mouse camera holds the pointer; not here) */
+static void hos_sdl_cursor_shape(int shape) { (void)shape; }   /* (hos_sdl.c's: UI's cursor shapes) */
 @CURSOR@
 int64_t hos_player_input_ns(void) { return input_ns; }
 static void pad(void) { input_ns = ++now_ns; }

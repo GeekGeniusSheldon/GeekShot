@@ -1,7 +1,8 @@
 # NFC tags
 
 The game reads figures' NFC tags through `nn::nfp`. Longshot implements it over tag dumps of the player's own, kept as
-files, and, on Windows, over the reader of a Switch 2 Pro Controller plugged in by USB. All of it is in
+files, and, on Windows, over the reader of a Switch 2 Pro Controller plugged in by USB, which the builder holds and
+the game asks over its pads connection ([below](#switch-2-pro-controller-reader-windows-usb)). All of it is in
 [`host/nn_nfp.c`](../../../host/nn_nfp.c); the Insert menu's NFC tab (`gpu/vk/menu/nfc.cpp`) is its front.
 
 **No tag dump is ever committed, uploaded or attached to an issue.** The checks build pretend tags in code.
@@ -36,8 +37,13 @@ ahead of time), and **Remove tag** takes it away.
 
 ## Switch 2 Pro Controller reader (Windows, USB)
 
-With the controller connected through `host/pad_switch2.c`, while the game waits and no file is held to the reader, a
-real tag on the controller is read and, if it is a figure's, given to the game. **Scan tag on controller** saves one to
+The builder holds the controller over USB ([`build_core::switch2`](../../../builder/crates/build-core/src/switch2.rs),
+one of its pads). The game's reader (`host/nn_nfp.c`) asks the controller's reader commands over the pads slot
+(`game_builder_switch2`, message type 15): the builder lets through the reader's read-only subcommands alone, answers
+at once and works the controller's reply out on a thread of its own, which the game then asks for, so the pads' polls
+never wait on the controller. Without the builder's pads (no pads slot) **Scan tag on
+controller** says it is unavailable. With the controller connected, while the game waits and no file is held to the
+reader, a real tag on the controller is read and, if it is a figure's, given to the game. **Scan tag on controller** saves one to
 the folder as `Scanned <ID>.bin`. A tag is read with the figure tags' password first, then without it if refused. The
 reader's commands and their answers are documented in a comment in `host/nn_nfp.c`. Nothing is ever written to a tag.
 

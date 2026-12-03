@@ -17,6 +17,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import block  # noqa: E402
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
@@ -146,6 +147,7 @@ struct TextureDescriptor {
     uint32_t secondary_shift_left = 0;
     bool is_depth = false;
     uint32_t count = 1;
+    bool shift_single_word = false;
 };
 }
 namespace mkwvk {
@@ -919,7 +921,6 @@ def build_and_run(cxx, tmp):
     mem_src = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
     replay_src = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     draw_src = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
-    internal_src = (ROOT / "gpu/vk/vk_internal.h").read_text(encoding="utf-8")
     fast_src = (ROOT / "gpu/vk/ubo_ssbo_fast.h").read_text(encoding="utf-8")
 
     # Part A extractions
@@ -999,7 +1000,7 @@ def build_and_run(cxx, tmp):
     )
     cpp = tmp / "test_desc_span_fast.cpp"
     exe = tmp / ("test_desc_span_fast.exe" if os.name == "nt" else "test_desc_span_fast")
-    cpp.write_text(src, encoding="utf-8")
+    cpp.write_text(SETTINGS_CXX + src, encoding="utf-8")   # (settings_start(): the mirror heat cap's setting)
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     cmd = [
         cxx, "-std=c++20", "-include", ENV_ON_H, "-O2", "-Wall", "-Wextra", "-Werror",

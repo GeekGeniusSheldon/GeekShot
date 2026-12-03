@@ -85,6 +85,9 @@ fn vulkan_as_the_game_asks_it_at_its_start() {
     assert_eq!(picked(&[gpu("a", v13, 2, 100), gpu("b", v13, 2, 200)]).unwrap().name, "b");
 }
 
+/// (Linux's: `no_gpu` reads its sysfs and procfs, whose PCI slots are named as `0000:01:00.0`, a name no Windows folder
+/// may have; on Windows there is no /sys to read and it says "unknown")
+#[cfg(unix)]
 #[test]
 fn no_gpu_reads_as_the_game_s_header_does() {
     let d = scratch("no-gpu");

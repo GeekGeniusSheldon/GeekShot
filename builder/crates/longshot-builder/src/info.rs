@@ -34,7 +34,8 @@ pub const PROTOCOL: u32 = 2;
 /// What this builder can do that a launcher may ask of it, a name a capability (never reused for something else).
 /// `streamline`: `build --streamline on|off` writes the profile's choice of NVIDIA Streamline, and a build of a profile
 /// that takes it (its licenses' receipt at this builder's pin, DLSS, Windows) puts Streamline's runtime beside the game.
-pub const BUILDER_CAPABILITIES: [&str; 12] = [
+/// `dev_runtime`: `dev runtime` (a build, a copy, `--prepare-only`, `--give-back`: docs/dev/reference/build.md).
+pub const BUILDER_CAPABILITIES: [&str; 13] = [
     "play",
     "profiles",
     "fetch",
@@ -47,6 +48,7 @@ pub const BUILDER_CAPABILITIES: [&str; 12] = [
     "storage",
     "streamline",
     "steam-art",
+    "dev_runtime",
 ];
 
 /// Who is asked: this program and what it carries.
@@ -102,7 +104,7 @@ fn answer(
         p.upscalers.clone_from(modules);
     }
     let effective = p.as_ref().map(|p| p.upscalers.as_slice()).or(upscalers.as_deref()).unwrap_or_default();
-    let mods = play::mods_stamp(profile, &version);
+    let mods = play::mods_stamp(profile);
     let folder = play::game_folder(&version, mods.as_deref());
     let rec = Record::read(&folder).ok();
     let stale =
@@ -194,7 +196,7 @@ mod tests {
     #[test]
     fn its_answer_s_shape() {
         let d = scratch("shape");
-        let exe = d.join("Longshot.x86_64");
+        let exe = d.join("Longshot");
         let profile = d.join("profile");
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::write(d.join("Game.nup"), b"nup").unwrap();
@@ -223,6 +225,7 @@ mod tests {
         assert_eq!(m["protocol"], 2, "the one number a launcher checks");
         assert_eq!(m["capabilities"]["game"], json!(["save_dir", "profile"]));
         assert!(m["capabilities"]["builder"].as_array().unwrap().contains(&json!("fetch")));
+        assert!(m["capabilities"]["builder"].as_array().unwrap().contains(&json!("dev_runtime")));
         assert_eq!(m["profile"]["name"], "Ann");
         assert_eq!(m["profile"]["start_slot"], 2);
         assert_eq!(m["profile"]["keys"], json!(["v", "name", "game", "upscalers", "start_slot", "mods"]));
@@ -260,7 +263,7 @@ mod tests {
         std::fs::write(bp::game_program(&folder), b"game").unwrap();
         let game = build_driver::GameSource::Nup(d.join("Game.nup"));
         let mut rec = Record::new("v1", &game, &[build_driver::Upscaler::Dlss]);
-        rec.stamp = Some(bp::stamp(&d, &profile, &p, "b1"));
+        rec.stamp = Some(bp::stamp(&profile, &p, "b1"));
         rec.write(&folder).unwrap();
         let me = Me { exe: &exe, release: None, source: None, stamp: "b1" };
         let no_prepare = |k: &str| (k == "LONGSHOT_NO_PREPARE").then(|| "1".to_string());
@@ -289,7 +292,7 @@ mod tests {
         std::fs::write(bp::game_program(&folder), b"game").unwrap();
         let game = build_driver::GameSource::Nup(d.join("Game.nup"));
         let mut rec = Record::new("v1", &game, &[build_driver::Upscaler::Dlss]);
-        rec.stamp = Some(bp::stamp(&d, &profile, &p, "b1"));
+        rec.stamp = Some(bp::stamp(&profile, &p, "b1"));
         rec.write(&folder).unwrap();
         let me = Me { exe: &exe, release: None, source: None, stamp: "b1" };
         let no_prepare = |k: &str| (k == "LONGSHOT_NO_PREPARE").then(|| "1".to_string());

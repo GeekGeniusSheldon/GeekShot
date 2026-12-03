@@ -1,5 +1,5 @@
 #version 450
-// (longshot) NVIDIA DLSS's inputs for OoT's gameplay upscale (vk_dlss.cpp), at the render size, in one pass:
+// (longshot) NVIDIA DLSS's inputs for the game's gameplay upscale (vk_dlss.cpp), at the render size, in one pass:
 //  - colour: the network's input as it samples it, the square root of the scene colour (tonemapped, perceptual): DLSS
 //    takes it as LDR colour, clamped to 0..1. With the game's native HDR the scene goes past 1, and an engine made for HDR
 //    colour (vk_temporal.h TemporalEngine::hdr) is given linear light, which an HDR feature and its auto exposure expect:

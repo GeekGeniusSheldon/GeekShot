@@ -40,7 +40,7 @@
 //!                      a release's stamps, deltas and manifest beside its full file (fetch-bases, then deltas)
 //! recomplauncher <full file> [--out <folder>] [--root <checkout>]
 //!                      RecompLauncher's release file: the full file as Longshot.exe (Windows, made a windowed program)
-//!                      or Longshot.x86_64 (Linux), the program players start (build-driver's play::NAMES), and the checkout's
+//!                      or Longshot (Linux), the program players start (build-driver's play::NAMES), and the checkout's
 //!                      recomplauncher.json, zipped, stored, the same files giving the same zip
 //! ```
 //!
@@ -308,18 +308,19 @@ fn objects_line(out: &str) -> Option<(String, String)> {
 
 /// The dry run's line about the game's Rust (build-compile), printed when the tree it reads has it.
 const RUST_LINE: &str = "dry run: the game's Rust: ";
-/// That line when the tree carries a prebuilt `liblongshot_rs.a` of its own Rust sources.
-const RUST_PREBUILT: &str = "dry run: the game's Rust: prebuilt for its sources";
+/// That line when the program carries `liblongshot_rs.a` for the tree and the platform.
+const RUST_CARRIED: &str = "dry run: the game's Rust: carried for this tree";
 
-/// What a dry run's two outputs (without and with AMD FSR 4) must show; the first thing wrong. The game's Rust
-/// (`longshot-rs`) must be prebuilt for its sources, or a player's build would need cargo: in both runs when either
-/// speaks of it (the tree the dry run read has it), or when `rust` (the checkout it runs in has it).
-fn check_dry_runs(none: &str, fsr4: &str, rust: bool) -> Result<(), String> {
-    let rust = rust || none.contains(RUST_LINE) || fsr4.contains(RUST_LINE);
+/// What a dry run's two outputs (without and with AMD FSR 4) must show; the first thing wrong. With `rust` (the dry run
+/// read the tree the program carries, and the checkout it runs in has the game's Rust) or either output speaking of it,
+/// the program must carry the game's Rust (`longshot-rs`) for it in both runs, or a player's build would need cargo.
+/// Without `rust` the Rust lines are not checked: a dry run of another tree (`--root`) links no carried library.
+fn check_dry_runs(none: &str, fsr4: &str, rust: Option<bool>) -> Result<(), String> {
+    let rust = rust.is_some_and(|r| r || none.contains(RUST_LINE) || fsr4.contains(RUST_LINE));
     for (up, out) in [("none", none), ("fsr4", fsr4)] {
-        if rust && !out.contains(RUST_PREBUILT) {
+        if rust && !out.contains(RUST_CARRIED) {
             return Err(format!(
-                "the dry run ({up}): no prebuilt liblongshot_rs.a of the tree's Rust sources: a player's build would need cargo"
+                "the dry run ({up}): the program carries no liblongshot_rs.a for its tree: a player's build would need cargo"
             ));
         }
         if !files_line(out) {
@@ -407,9 +408,10 @@ fn dry_run_cmd(a: &Args) -> Result<(), String> {
         }
         outs.push(String::from_utf8_lossy(&o.stdout).into_owned());
     }
-    // (the tree it reads: --root, else the checkout it runs in, as the release does; a --clean run without --root
-    // reads the tree it carries, whose Rust its own lines show)
-    let rust = Path::new(root.unwrap_or(".")).join("longshot-rs").join("Cargo.toml").is_file();
+    // (the game's Rust is carried for the tree the program carries alone: checked when the dry run read that tree (no
+    // --root), the checkout it runs in saying whether the tree has Rust, and its own lines; a dry run of another tree,
+    // the Windows release's, checks the rest, the Windows program's own `sources` line its library)
+    let rust = root.is_none().then(|| Path::new("longshot-rs").join("Cargo.toml").is_file());
     check_dry_runs(&outs[0], &outs[1], rust)?;
     say("the dry runs passed".into());
     Ok(())
@@ -480,7 +482,7 @@ pub fn stored_zip(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
 }
 
 /// RecompLauncher's release file for the full file at `full`, into `out`: the program players start, named as
-/// longshot-builder plays by (`Longshot.exe`, made a windowed program by [`windowed`], or `Longshot.x86_64`), which
+/// longshot-builder plays by (`Longshot.exe`, made a windowed program by [`windowed`], or `Longshot`), which
 /// recomplauncher.json's `start` and `prepare` both run, and `manifest` (recomplauncher.json) beside it, where
 /// RecompLauncher reads it.
 /// Stored, not compressed (the program is compressed inside already); on Linux the program is the full file byte for
@@ -680,30 +682,35 @@ mod tests {
         let good = "dry run: 812 files to compile besides the lift's, 0 missing\n\
                     dry run: the third-party objects: 40 of 40 in the tools' set\n";
         let fsr = format!("{good}with AMD FSR 4\n");
-        assert_eq!(check_dry_runs(good, &fsr, false), Ok(()));
-        assert!(check_dry_runs(good, good, false).is_err(), "no AMD FSR 4 where it is asked for");
-        assert!(check_dry_runs(&fsr, &fsr, false).is_err(), "AMD FSR 4 where it is not");
+        assert_eq!(check_dry_runs(good, &fsr, Some(false)), Ok(()));
+        assert!(check_dry_runs(good, good, Some(false)).is_err(), "no AMD FSR 4 where it is asked for");
+        assert!(check_dry_runs(&fsr, &fsr, Some(false)).is_err(), "AMD FSR 4 where it is not");
         let missing = good.replace(", 0 missing", ", 3 missing");
-        assert!(check_dry_runs(&missing, &fsr, false).is_err());
+        assert!(check_dry_runs(&missing, &fsr, Some(false)).is_err());
         let none = good.replace("812 files", "0 files");
-        assert!(check_dry_runs(&none, &fsr, false).is_err());
+        assert!(check_dry_runs(&none, &fsr, Some(false)).is_err());
         let compiled = good.replace("40 of 40", "39 of 40");
-        assert!(check_dry_runs(&compiled, &fsr, false).is_err());
+        assert!(check_dry_runs(&compiled, &fsr, Some(false)).is_err());
         let zero = good.replace("40 of 40", "0 of 0");
-        assert!(check_dry_runs(&zero, &fsr, false).is_err());
-        // (a tree with the game's Rust: its prebuilt library, in both runs)
-        assert!(check_dry_runs(good, &fsr, true).is_err(), "no prebuilt liblongshot_rs.a");
-        let rust = format!("{good}{RUST_PREBUILT}\n");
+        assert!(check_dry_runs(&zero, &fsr, Some(false)).is_err());
+        // (the tree the program carries, with the game's Rust: its library carried, in both runs)
+        assert!(check_dry_runs(good, &fsr, Some(true)).is_err(), "no liblongshot_rs.a carried");
+        let rust = format!("{good}{RUST_CARRIED}\n");
         let rust_fsr = format!("{rust}with AMD FSR 4\n");
-        assert_eq!(check_dry_runs(&rust, &rust_fsr, true), Ok(()));
-        assert!(check_dry_runs(&rust, &fsr, true).is_err(), "prebuilt in one run only");
+        assert_eq!(check_dry_runs(&rust, &rust_fsr, Some(true)), Ok(()));
+        assert!(check_dry_runs(&rust, &fsr, Some(true)).is_err(), "carried in one run only");
         // (the tree the dry run read had the Rust, though the checkout it ran in did not: still checked)
-        assert!(check_dry_runs(&rust, &fsr, false).is_err(), "prebuilt in one run only, Rust unseen in the checkout");
-        let cargo =
-            format!("{good}dry run: the game's Rust: no prebuilt library of its sources: cargo would build it\n");
+        assert!(
+            check_dry_runs(&rust, &fsr, Some(false)).is_err(),
+            "carried in one run only, Rust unseen in the checkout"
+        );
+        let cargo = format!("{good}dry run: the game's Rust: not carried: cargo would build it\n");
         let cargo_fsr = format!("{cargo}with AMD FSR 4\n");
-        assert!(check_dry_runs(&cargo, &cargo_fsr, false).is_err(), "cargo would build it");
-        assert!(check_dry_runs(&rust, &cargo_fsr, false).is_err(), "cargo would build it in one run");
+        assert!(check_dry_runs(&cargo, &cargo_fsr, Some(false)).is_err(), "cargo would build it");
+        assert!(check_dry_runs(&rust, &cargo_fsr, Some(false)).is_err(), "cargo would build it in one run");
+        // (a dry run of another tree (--root): no carried library to check, the rest checked as ever)
+        assert_eq!(check_dry_runs(&cargo, &cargo_fsr, None), Ok(()));
+        assert!(check_dry_runs(&cargo, &cargo, None).is_err(), "no AMD FSR 4 where it is asked for");
     }
 
     #[test]
@@ -757,7 +764,7 @@ mod tests {
             assert_eq!(std::fs::read(&out).unwrap(), first, "the same files make the same zip");
             let files = read_zip(&first);
             let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
-            let name = if exe.is_empty() { "Longshot.x86_64" } else { "Longshot.exe" };
+            let name = if exe.is_empty() { "Longshot" } else { "Longshot.exe" };
             assert_eq!(names, [name, "recomplauncher.json"], "the program players start, not a builder");
             assert_eq!(files[0].1, if exe.is_empty() { program } else { fake_pe(2) }, "Windows': a windowed program");
             assert_eq!(files[1].1, std::fs::read(&manifest).unwrap());

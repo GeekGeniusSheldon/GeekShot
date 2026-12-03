@@ -11,7 +11,7 @@ with. It parses the command line and hands the work to `build-driver`.
   ```
   longshot-builder [play] [--profile <id | dir>] [--safe-start] [-- game arguments]
                                                              (the profile's game folder made current, then the game; by
-                                                             the name Longshot.exe or Longshot.x86_64 with no command:
+                                                             the name Longshot.exe or Longshot with no command:
                                                              src/play.rs; one game per profile: src/single.rs)
   longshot-builder build --profile <id | dir> [--game <file.nup | dump folder>] [settings]
                                                              (the settings written to profile.json, the folder made current)
@@ -40,7 +40,7 @@ with. It parses the command line and hands the work to `build-driver`.
   - [`sites_cmd.rs`](src/dev/sites_cmd.rs): `sites --image <dir> --tables <game>`: the build's hook sites read,
     resolved and placed over the image's discovery, a line each; exit 1 naming a site that does not resolve or fit;
   - [`lift_cmd.rs`](src/dev/lift_cmd.rs): `lift`: the whole lift, from the image to gen/ (`lift::whole`), with its
-    switches: `--profile-generate`, `--profile`, the IR's (`--no-polls`, `--no-mark-bitmap`, `--sync-all-at-calls`,
+    switches: `--profile-generate`, `--profile`, the IR's (`--sync-all-at-calls`,
     `--mark-each`, `--no-simplify`), the units' costs, `--jobs`, `--store`, `--force`, `--output json`. It
     writes the units' texts;
   - [`profile_cmd.rs`](src/dev/profile_cmd.rs): `profile --map <profile_map.txt> --raw <counts> ... [--into <profile>]

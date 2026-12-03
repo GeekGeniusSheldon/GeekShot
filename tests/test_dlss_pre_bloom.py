@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import between, block   # noqa: E402
-from menu_model_fixture import menu_text   # noqa: E402
+from area_settings import setting  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -35,7 +35,7 @@ def check_sources():
     # (every draw, after its descriptors listed what it samples and before its pass: the hook ends the open pass itself)
     hook = "const bool pre_recorded = temporal_pre_bloom(cmd, p.key, gfx_sampled(), at.color, at.n);"
     assert draw.count(hook) == 1, "vk_draw.cpp: draw() gives each draw to temporal_pre_bloom once"
-    assert draw.index("if (!same_desc) gfx_sampled() = draw_sampled();") < draw.index(hook) < \
+    assert draw.index("if (!same_desc && (!ubo_delta || !cmd_fast_on())) gfx_sampled() = draw_sampled();") < draw.index(hook) < \
         draw.index("writes = draw_hazards(cmd, p, s, at"), "draw(): the hook after the descriptors, before the pass"
     # (#1672: DLAA's passes and its actor motion's draws bind a pipeline, an upright viewport and descriptors of their own:
     # the draw forgets what it thought bound and binds all of its own again, as after the network's stand-in)
@@ -61,7 +61,7 @@ def check_sources():
     # changes that zero it, kept by the change of place alone, and the motion and the actors' poses pair with it.
     # tests/temporal_history_test.cpp checks the decision itself)
     drawn = "const uint64_t drawn = s.last_frame;"
-    assert drawn in engine and engine.index(drawn) < engine.index("if (s.psycho_last != psycho"), \
+    assert drawn in engine and engine.index(drawn) < engine.index("if (s.rgba_last != rgba_scene"), \
         "draw_engine: the engine's frame before is read after a change has zeroed it"
     assert "if (s.pre_last != pre) s.pre_last = pre, s.last_frame = 0, moved = drawn;" in engine, \
         "draw_engine: a change of place loses the engine's frame before for the motion"
@@ -99,23 +99,21 @@ def check_sources():
     assert "present_native_pq.load(std::memory_order_relaxed) || temporal_hdr_input()" in prepare, \
         "vk_dlss.cpp prepare: an HDR feature for the scene's linear colour"
 
-    assert "SW(RX_VK_DLSS_PRE_BLOOM, player, bool," in switches, "switches.def: RX_VK_DLSS_PRE_BLOOM's row"
+    assert "GONE(RX_VK_DLSS_PRE_BLOOM," in switches and "SW(RX_VK_DLSS_PRE_BLOOM," not in switches, \
+        "switches.def: RX_VK_DLSS_PRE_BLOOM is gone (LONGSHOT_SET=system/graphics:dlss_pre_bloom sets the row for a run)"
     wanted = block(chain, "bool pre_bloom_wanted(int mode)")
     assert "opts.dlss_pre_bloom != 0" in wanted, "pre_bloom_wanted: the DLAA before the bloom row (off by default)"
-    # (vk_menu.cpp and its modules, their rows as table lines, #1633: the upscaler rows are gpu/vk/menu/upscaler.cpp's)
-    menu = menu_text(ROOT)
+    # (#2434 f: the row is system/graphics' declaration, under DLSS model with the upscaler rows, shown while DLSS or
+    # DLAA is the Upscaler; the renderer's module takes it, locked while the Upscaler holds it, and by the game while the
+    # run sets it)
     module = (vk / "menu" / "upscaler.cpp").read_text(encoding="utf-8")
-    assert '{TAB_GRAPHICS, "DLAA before the bloom", &opts.dlss_pre_bloom, 0, 1, 1, tx_onoff,' in menu, "vk_menu.cpp: the row"
-    assert menu.index('"DLSS model", &opts.dlss_model') < menu.index('"DLAA before the bloom", &opts.dlss_pre_bloom') < \
-        menu.index('"Render resolution", &opts.resolution'), "the row under DLSS model, with the upscaler rows"
-    # (the row's own shown() and locked(), which row_shown and row_fixed ask of a module's row)
-    assert "ur::pre_bloom_shown(dlss_why() == DLSS_OK, upscaler())" in module, "the row's shown()"
-    assert "ur::pre_bloom_fixed(upscaler(), pre_bloom_env())" in module, "the row's locked()"
-    assert "rows[i].setting->shown()" in block(menu, "bool row_shown(int i)") and \
-        "module_locked(value)" in block(menu, "bool row_fixed(const int* value)"), "row_shown and row_fixed ask a module's row"
-    assert 'if (r.value == &opts.dlss_pre_bloom) return "dlss_pre_bloom";' in menu, "ini_key: dlss_pre_bloom"
-    assert 'getenv("RX_VK_DLSS_PRE_BLOOM"); e && *e) env_override(&opts.dlss_pre_bloom, !env_value_off(e));' in menu, \
-        "RX_VK_DLSS_PRE_BLOOM over the row for a run"
+    row, model, res = setting("dlss_pre_bloom"), setting("dlss_model"), setting("resolution")
+    assert row and row["type"] == "toggle" and row.get("store") == "options" and not row.get("default"), "the row (off by default)"
+    assert row["place"]["after"] == model["place"]["after"] == res["place"]["after"] and \
+        model["place"]["order"] < row["place"]["order"] < res["place"]["order"], "the row under DLSS model, with the upscaler rows"
+    assert row.get("shownIf") == "dlss" and row.get("needs") == "dlaa", "the row's shown condition"
+    assert "take_setting(opts.dlss_pre_bloom, now.dlss_pre_bloom, lock_dlss_pre_bloom);" in module and \
+        "ur::pre_bloom_fixed(upscaler())" in module and "RX_VK_DLSS_PRE_BLOOM" not in module, "the row's lock"
     assert "mode == ur::DLAA" in wanted, "pre_bloom_wanted: DLAA only"
 
 

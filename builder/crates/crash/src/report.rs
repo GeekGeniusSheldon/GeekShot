@@ -146,7 +146,7 @@ fn settings_rows(paths: &Paths) -> (Vec<(String, String, bool)>, Option<usize>, 
     let defaults: Vec<(String, String)> = store::read_text(&paths.game.join("longshot_defaults.ini"), 256 << 10)
         .map(|t| t.split('\n').filter_map(clean::setting).take(512).collect())
         .unwrap_or_default();
-    let current = store::read_text(&paths.options_file(), 256 << 10);
+    let current = store::read_text(&paths.options_file(), 256 << 10).map(|t| store::settings_lines(&t));
     let mut mic = String::new();
     let rows: Vec<(String, String, bool)> = match &current {
         Some(text) => text
@@ -393,14 +393,16 @@ impl Shown {
         b
     }
 
-    /// longshot_options.ini's settings, a value only when [`clean::value_shown`] allows it; not the controls' bindings.
+    /// The settings file's settings (`settings.toml`, [`store::settings_lines`]), a value only when [`clean::value_shown`] allows it; not the controls' bindings.
     fn put_options(&self, b: &mut String) {
-        let Some(text) = store::read_text(&self.paths.options_file(), 256 << 10) else {
-            b.push_str("longshot_options.ini: none (every Insert menu option at its default).\n");
+        let Some(text) = store::read_text(&self.paths.options_file(), 256 << 10).map(|t| store::settings_lines(&t))
+        else {
+            b.push_str("Settings file: none (every setting at its default).\n");
             return;
         };
         b.push_str(
-            "longshot_options.ini (a value only when it is a number or on/off; the controls' bindings left out):\n",
+            "Settings file (what differs from the defaults; a value only when it is a number or on/off; the controls' \
+             bindings left out):\n",
         );
         for line in text.split('\n') {
             let line = line.trim_end_matches('\r');

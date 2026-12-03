@@ -1,9 +1,9 @@
-// (longshot) A temporal upscaler in place of OoT's gameplay upscale network: the frame chain (vk_temporal.h), shared by the
+// (longshot) A temporal upscaler in place of the game's gameplay upscale network: the frame chain (vk_temporal.h), shared by the
 // engines that draw with it, NVIDIA DLSS (vk_dlss.cpp), AMD FSR 4 (vk_fsr4.cpp) and Intel XeSS (vk_xess.cpp).
 // The chain was NVIDIA DLSS's: the camera, the inputs pass, the actor motion and the jitter's state, here so that DLSS and
 // FSR share them.
 //
-// OoT has no temporal upscaler of its own: its scene is drawn at a lower size and a network of its own (the program
+// The game has no temporal upscaler of its own: its scene is drawn at a lower size and a network of its own (the program
 // fd029a317a9a4b94 at 3/4, another for each other share; one dispatch, cooperative matrices) scales it up, from the
 // square root of the scene's tonemapped colour, into the frame's B10G11R11 picture (before the HUD). Here that dispatch is replaced:
 //  - the scene's camera is taken from the draws into the scene's colour target: their vertex stage's uniform buffer 3
@@ -31,11 +31,11 @@
 //    feature made for HDR colour with its own exposure, its picture written back into the scene. The bloom, the tone map and
 //    the passes after them then take the anti-aliased scene, and the network's dispatch becomes a copy, as with the Upscaler's
 //    Off at 100%. A frame with no learned place runs it at the network as before. Only with the Upscaler's DLAA before the
-//    bloom row on (off by default; RX_VK_DLSS_PRE_BLOOM over it for a run).
+//    bloom row on (off by default for a run).
 // Anything unexpected (no camera this frame, other sizes, the engine not there or failing) leaves the network to run, the
 // reason in the log when it changes.
-// Unless RX_VK_PSYCHOV35_DLSS=0, also takes Native PsychoV35's RGBA16F input/output with the supported HDR engines
-// (upscaler_rows.h takes_psychov35: the engines given linear light in an HDR context). The network's perceptual
+// Also takes the RGBA16F scene's input/output (a mod's, vk_menu.h scene_rgba16f) with the supported HDR engines
+// (upscaler_rows.h takes_rgba16f_scene: the engines given linear light in an HDR context). The network's perceptual
 // encoding is unchanged: the HDR prep still squares it to linear, and a typed RGBA16F output pass writes it back as is.
 //
 // The Insert menu's Upscaler row (opts.dlss, upscaler_rows.h) chooses the engine; RX_VK_DLSS=1 / 2 (DLSS, DLAA) or
@@ -85,6 +85,9 @@
 #include "xess_rules.h"
 #include "vk_menu.h"
 #include "vk_texture.h"
+#include "vk_world_depth.h"   // (longshot: the mods' World roots tested against the scene's depth, temporal_world_depth)
+#include "vk_world_layer.h"   // (longshot: the mods' world layer, world_layer_any and temporal_world_scene)
+#include "vk_effects.h"       // (longshot: fx_depth_wanted, the mods' screen effects that sample the scene's depth)
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/dlss_actor_frag_spv.h"
@@ -148,7 +151,7 @@ bool temporal_full_scale() { return ur::full_scale(temporal_mode()); }
 
 namespace {
 /// (longshot) DLAA before the game's bloom and tone map (temporal_pre_bloom) now, the mode being DLAA: the Upscaler's DLAA
-/// before the bloom row (opts.dlss_pre_bloom, off by default; RX_VK_DLSS_PRE_BLOOM over it for a run, vk_menu.cpp). Read at
+/// before the bloom row (opts.dlss_pre_bloom, off by default for a run, vk_menu.cpp). Read at
 /// each call, the row changing at once; a change is logged
 bool pre_bloom_wanted(int mode) {
     const bool asked = opts.dlss_pre_bloom != 0;
@@ -243,10 +246,14 @@ struct State {
     VkPipelineLayout stretch_rgba_layout = VK_NULL_HANDLE;
     VkPipeline stretch_rgba = VK_NULL_HANDLE;
     VkSampler point = VK_NULL_HANDLE, linear = VK_NULL_HANDLE;
-    bool psycho_last = false; // A tone mapper or input encoding change discards temporal history.
+    bool rgba_last = false; // A scene format or input encoding change discards temporal history.
     VkFormat history_input = VK_FORMAT_UNDEFINED;
     Camera cam;               // (this frame's, since the last upscale)
     SceneDepth reshade_depth; // The upscale consumes the camera before the post-processing pass can use its depth.
+    // (longshot) the frame's scene camera for the mods' world layer (temporal_world_scene), the largest of the frame as cam:
+    // the world layer draws on the picture after the upscale wrote it, and every upscaler takes cam as it draws (valid
+    // false), so it reads this one, which none of them takes
+    Camera world_cam;
     // (the gameplay upscale's output, as last seen: the scene sizes the upscaler can take follow from it,
     // temporal_scene_size. Read on the game's draws without the lock)
     std::atomic<uint32_t> out_w{0}, out_h{0};
@@ -732,7 +739,9 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
     const uint64_t now = texture_frame_no();
     const State::PoseBuffer& here = s.pose_buffers[s.pose_at];
     const State::PoseBuffer& there = s.pose_buffers[s.pose_at ^ 1];
-    static const uint32_t tolerance = env_switch("RX_VK_DLSS_ACTOR_TOL") >= 0 ? (uint32_t)env_switch("RX_VK_DLSS_ACTOR_TOL") : 64;
+    // (the dlss_actor_tolerance setting, RX_VK_DLSS_ACTOR_TOL: 0 Auto, 64; else the steps plus one)
+    static const uint32_t tolerance =
+        settings_start().dlss_actor_tolerance > 0 ? (uint32_t)(settings_start().dlss_actor_tolerance - 1) : 64u;
     std::vector<ActorPush> draws;
     std::vector<uint32_t> counts;
     // (the poses read at the draws go through a host-visible stage, copied into the pose buffer in one go after the loop: the
@@ -759,15 +768,12 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
     // which wins whenever it pairs more copies, pairs a whole row with its neighbours (each stone's frame before the next
     // one's, once a stone changes model), and a lone stone takes its neighbour. The cost: across a gap longer than 1/30 s (a
     // hitch, a base under 30 fps) an actor that moved more than 2 units keeps only the camera's motion for that frame)
+    // (the dlss_actor_reach setting, RX_VK_DLSS_ACTOR_REACH in whole units: 0 Auto, 60; else the units plus one)
     static const float speed = [] {
-        const char* e = getenv("RX_VK_DLSS_ACTOR_REACH");
-        if (!e || !*e) return 60.0f;
-        char* end = nullptr;
-        const float v = strtof(e, &end);
-        const bool ok = end != e && !*end && std::isfinite(v) && v >= 0.0f;
-        logf("vk: actor motion: copies of a model pair within %g world units a second (RX_VK_DLSS_ACTOR_REACH=%s%s)",
-             ok ? (double)v : 60.0, e, ok ? "" : ": not a number of 0 or more, so the default");
-        return ok ? v : 60.0f;
+        const int set = settings_start().dlss_actor_reach;
+        if (set <= 0) return 60.0f;
+        logf("vk: actor motion: copies of a model pair within %d world units a second (dlss_actor_reach)", set - 1);
+        return (float)(set - 1);
     }();
     const std::chrono::steady_clock::time_point taken = std::chrono::steady_clock::now();
     const double between = s.poses_time == std::chrono::steady_clock::time_point{}
@@ -986,9 +992,8 @@ void temporal_later(std::function<void()> f) { later(std::move(f)); }
 
 bool temporal_scene_format(VkFormat format) {
     if (format == VK_FORMAT_B10G11R11_UFLOAT_PACK32) return true;
-    static const bool enabled = ur::psychov35_compatibility(env_switch("RX_VK_PSYCHOV35_DLSS"));
-    return format == VK_FORMAT_R16G16B16A16_SFLOAT && scene_tonemap_on() &&
-           (temporal_off() || (enabled && ur::takes_psychov35(temporal_mode())));
+    return format == VK_FORMAT_R16G16B16A16_SFLOAT && scene_rgba16f() &&
+           (temporal_off() || ur::takes_rgba16f_scene(temporal_mode()));
 }
 
 bool temporal_colour_pair(VkFormat input, VkFormat output) {
@@ -1005,13 +1010,20 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     if (!color0 || !depth || !camera || camera_size < 0x230 || !temporal_scene_size(width, height)) return;
     // (with the Upscaler Off too: its stretch takes the fixed shares' networks only with the frame's scene as their input)
     // (and with no engine, for frame generation's inputs: temporal_fg_inputs)
-    if (!temporal_scene_format(color0->format) || (!temporal_wanted() && !temporal_off() && !temporal_fg_inputs() &&
-                                                !reshade::depth_requested.load(std::memory_order_relaxed))) return;
+    // (and for the mods' World roots' depth test: temporal_world_depth; and their world layer: temporal_world_scene)
+    // (and for the mods' screen effects that sample the depth: temporal_scene_depth)
+    if (!temporal_scene_format(color0->format) ||
+        (!temporal_wanted() && !temporal_off() && !temporal_fg_inputs() && !world_depth_wanted() && !world_layer_any() &&
+         !fx_depth_wanted() && !reshade::depth_requested.load(std::memory_order_relaxed)))
+        return;
     State& s = st();
     std::lock_guard lk(s.mu);
     const uint64_t now = texture_frame_no();
     if (s.cam.valid && s.cam.frame == now && (uint64_t)width * height <= (uint64_t)s.cam.width * s.cam.height)
         return;   // (the largest one of the frame wins)
+    // (and the world layer's: the largest of the frame too, a smaller one after the upscale took cam left out)
+    const bool world = !(s.world_cam.valid && s.world_cam.frame == now &&
+                         (uint64_t)width * height <= (uint64_t)s.world_cam.width * s.world_cam.height);
     float c[0x230 / 4];
     if (!memory_read_as_submitted(camera, c, sizeof c)) return;
     // (the target's size at 0x120; the projection at 0x70, its w row (0, 0, -1, 0) at 0xa0)
@@ -1034,6 +1046,7 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     k.scene_format = color0->format;
     k.color = color0;
     k.valid = true;
+    if (world) s.world_cam = k;
     if (reshade::depth_requested.load(std::memory_order_relaxed))
         s.reshade_depth = {depth, width, height, k.depth_gen, now};
     // (longshot) DLAA before the bloom: the scene at the output's size (as last seen: a frame that changed it runs DLAA at the
@@ -1637,8 +1650,8 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     if (!cam.valid || texture_frame_no() - cam.frame > 1) return no("no scene camera this frame");
     if (!temporal_scene_format(cam.scene_format) || !temporal_scene_format(in->format))
         return no("unexpected scene colour format");
-    // (before the bloom the scene is linear light whatever the tone mapper: PsychoV35's route is the network's)
-    const bool psycho = !pre && scene_tonemap_on() && ur::takes_psychov35(mode) &&
+    // (before the bloom the scene is linear light whatever its format: the RGBA16F scene's route is the network's)
+    const bool rgba_scene = !pre && scene_rgba16f() && ur::takes_rgba16f_scene(mode) &&
                         temporal_scene_format(VK_FORMAT_R16G16B16A16_SFLOAT);
     if (cam.depth_gen != texture_destroy_generation()) return no("the scene depth may be gone");
     const uint32_t rw = in->width, rh = in->height;
@@ -1704,26 +1717,26 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
         return no(why ? why : "it could not be made");
     }
     if (ready == 0) return no(why ? why : "not this frame");
-    if (psycho && (!engine.e->hdr || !engine.e->hdr()))
-        return fail(ur::is_fsr4(mode)   ? "PsychoV35 waits for the native HDR FSR 4 context"
-                    : ur::is_xess(mode) ? "PsychoV35 waits for the native HDR XeSS context"
-                    : mode == ur::FSR3  ? "PsychoV35 waits for the native HDR FSR 3.1 path"
-                                        : "PsychoV35 waits for the native HDR DLSS feature");
+    if (rgba_scene && (!engine.e->hdr || !engine.e->hdr()))
+        return fail(ur::is_fsr4(mode)   ? "the RGBA16F scene waits for the native HDR FSR 4 context"
+                    : ur::is_xess(mode) ? "the RGBA16F scene waits for the native HDR XeSS context"
+                    : mode == ur::FSR3  ? "the RGBA16F scene waits for the native HDR FSR 3.1 path"
+                                        : "the RGBA16F scene waits for the native HDR DLSS feature");
     // (longshot) the scene before its tone map goes past 1 at every highlight: only a feature made for HDR colour takes it
     // (vk_dlss.cpp prepare, temporal_hdr_input)
     if (pre && (!engine.e->hdr || !engine.e->hdr())) return no("its feature is not made for HDR colour");
-    // (the pair of formats: the PsychoV35 network's RGBA16F, or the scene's own RGBA16F before the bloom (PsychoV35's too),
+    // (the pair of formats: the RGBA16F scene's network RGBA16F, or the scene's own RGBA16F before the bloom,
     // written back by the typed output pass)
     const bool rgba = pre ? in->format == VK_FORMAT_R16G16B16A16_SFLOAT
-                          : psycho && in->format == VK_FORMAT_R16G16B16A16_SFLOAT &&
+                          : rgba_scene && in->format == VK_FORMAT_R16G16B16A16_SFLOAT &&
                                 out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
     const uint64_t drawn = s.last_frame;   // (longshot: the engine's frame before, ahead of this frame's changes: moved)
-    if (s.psycho_last != psycho || s.history_input != in->format) {
-        if (psycho || s.psycho_last || s.history_input == VK_FORMAT_R16G16B16A16_SFLOAT)
-            logf("vk: PsychoV35 %s: %s route; scene format %u, network input %u, output %u",
+    if (s.rgba_last != rgba_scene || s.history_input != in->format) {
+        if (rgba_scene || s.rgba_last || s.history_input == VK_FORMAT_R16G16B16A16_SFLOAT)
+            logf("vk: RGBA16F scene %s: %s route; scene format %u, network input %u, output %u",
                  ur::is_fsr4(mode) ? "FSR 4" : ur::is_xess(mode) ? "XeSS" : mode == ur::FSR3 ? "FSR 3.1" : "DLSS",
                  rgba ? "RGBA16F linear" : "packed", (unsigned)cam.scene_format, (unsigned)in->format, (unsigned)out->format);
-        s.psycho_last = psycho;
+        s.rgba_last = rgba_scene;
         s.history_input = in->format;
         s.last_frame = 0;
     }
@@ -1928,7 +1941,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     static const bool alternate = getenv("RX_VK_DLSS_DEBUG") && !strcmp(getenv("RX_VK_DLSS_DEBUG"), "alternate");
     if (alternate && (now & 1)) return false;
     if (route_told(s, engine.e, false))
-        logf("vk: %s draws OoT's upscale: %ux%u -> %ux%u%s", name_of(mode), rw, rh, ow, oh,
+        logf("vk: %s draws the game's upscale: %ux%u -> %ux%u%s", name_of(mode), rw, rh, ow, oh,
              show_motion ? " (its motion shown)" : "");
     route_drawn(upscale_route::Route::Engine, mode, rw, rh, ow, oh);
     return true;
@@ -1936,6 +1949,64 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
 }  // namespace
 
 bool temporal_fg_inputs() { return temporal_mode() == ur::GAME && fsr3fi::frames_wanted() != 0; }
+
+void temporal_world_depth(VkCommandBuffer cmd, bool known, const Texture* in, const Texture* out, uint32_t out_level) {
+    if (!world_depth_wanted() || !in || !out) return;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    // (the gameplay networks' formats, a picture larger than the input unless the network is a known one: as temporal_upscale)
+    if (!temporal_colour_pair(in->format, out->format) || (!known && (out->width >> out_level) <= in->width)) return;
+    note_output(out, out_level);   // (the scene sizes temporal_note_scene_draw takes follow from it, with no engine too)
+    const Camera& c = s.cam;
+    if (!c.valid || texture_frame_no() - c.frame > 1 || in->width != c.width || in->height != c.height || !c.depth ||
+        c.depth_gen != texture_destroy_generation())
+        return;
+    world_depth_record(cmd, c.depth->image, c.depth->format, c.depth->aspect, c.depth->samples, c.depth->width,
+                       c.depth->height, c.width, c.height, c.projection);
+}
+
+bool temporal_world_scene(TemporalScene& out) {
+    if (!world_layer_any()) return false;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const Camera& c = s.world_cam;   // (not cam: the upscaler that drew this frame's upscale took it, before the world layer)
+    if (!c.valid || texture_frame_no() - c.frame > 1 || !c.depth || c.depth_gen != texture_destroy_generation() || !c.width ||
+        !c.height)
+        return false;
+    std::memcpy(out.view_projection, c.current, sizeof out.view_projection);
+    std::memcpy(out.projection, c.projection, sizeof out.projection);
+    out.jitter[0] = c.jitter[0], out.jitter[1] = c.jitter[1];
+    out.depth = c.depth, out.width = c.width, out.height = c.height;
+    return true;
+}
+
+bool temporal_scene_depth(const Texture* in, TemporalScene& out) {
+    if (!in) return false;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const Camera& c = s.cam;   // (the camera of the scene the upscale is about to take: as temporal_world_depth's)
+    if (!c.valid || texture_frame_no() - c.frame > 1 || in->width != c.width || in->height != c.height || !c.depth ||
+        c.depth_gen != texture_destroy_generation())
+        return false;
+    std::memcpy(out.view_projection, c.current, sizeof out.view_projection);
+    std::memcpy(out.projection, c.projection, sizeof out.projection);
+    out.jitter[0] = c.jitter[0], out.jitter[1] = c.jitter[1];
+    out.depth = c.depth, out.width = c.width, out.height = c.height;
+    return true;
+}
+
+VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth) {
+    if (!depth || !depth->image) return VK_NULL_HANDLE;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const VkImageView view = depth_view(depth);   // (its cache let go whenever a texture is destroyed)
+    if (!view) return VK_NULL_HANDLE;
+    // (as the upscalers and ReShade sample it: read-only, so a compressed depth is made readable first)
+    texture_transition_layout(cmd, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    depth->last_frame = texture_frame_no();
+    depth->last_value = std::max(depth->last_value, vk_retirement_value());
+    return view;
+}
 
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
                       VkImageView out_view, uint32_t out_level) {

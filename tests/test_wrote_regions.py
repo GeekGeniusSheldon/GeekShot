@@ -55,7 +55,8 @@ def check_source():
             touch.count("tex->gpu_wrote_seen =") != 2 or \
             "tex->gpu_wrote_seen = seen_before;" not in failure:
         raise SystemExit("a failed upload must leave the write available for a retry")
-    for needle in ("gpu_wrote.newest(lo, hi, tex.gpu_written ? tex.id : 0)", "newest <= tex.gpu_wrote_seen"):
+    for needle in ("const uint32_t drawn_id = tex.gpu_written ? tex.id : 0;", "gpu_wrote.newest(lo, hi, drawn_id)",
+                   "gpu_wrote_btree.newest(lo, hi, drawn_id)", "newest <= tex.gpu_wrote_seen"):
         if needle not in into:
             raise SystemExit("gpu_wrote_into's walk no longer has: " + needle)
 

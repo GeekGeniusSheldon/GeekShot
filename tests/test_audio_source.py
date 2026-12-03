@@ -1,7 +1,7 @@
-"""The controller speaker's sound classes (host/audio_source.h): which asset a wave buffer plays, and its class.
+"""The controller speaker's sounds (host/audio_source.h): which asset a wave buffer plays, and its route.
 
 Compiles host/audio_source.h as it is over archives made up here (no game file): a BARS table with AMTA and BWAV
-blocks in the layout the game's have, wave buffers at their channels' samples, and the names the classes go by.
+blocks in the layout the game's have, wave buffers at their channels' samples, and routes over made-up names.
 
 python -I -B tests/test_audio_source.py [--cc gcc]
 """
@@ -46,59 +46,20 @@ static size_t amta(uint8_t *b, const char *name, int junk) {
     return at;
 }
 
-int main(void) {
-    /* ---- the classes, by the names of the game's archives and assets */
-    assert(audio_source_class("NV_USen_Custom_Navi", "NV_USen_Custom_Navi_Attention01") == AUDIO_SOURCE_NAVI_VOICE);
-    assert(audio_source_class("NV_JPja_Custom_Navi", "NV_JPja_Custom_Navi_LockOnEnemy02") == AUDIO_SOURCE_NAVI_VOICE);
-    assert(audio_source_class("NV_USen_Custom_Zelda", "NV_USen_Custom_Zelda_Laugh00") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("Npc_Navi", "SE_Navi_LockOn") == AUDIO_SOURCE_TARGET);
-    assert(audio_source_class("Npc_Navi", "SE_Navi_LockOff00") == AUDIO_SOURCE_TARGET);
-    assert(audio_source_class("Npc_Navi", "SE_Navi_LockOnEnemy") == AUDIO_SOURCE_TARGET);
-    assert(audio_source_class("Npc_Navi", "SE_Navi_FlyApproach") == AUDIO_SOURCE_NAVI_SOUND);
-    assert(audio_source_class("Npc_Navi", "SE_Navi_Emote03") == AUDIO_SOURCE_NAVI_SOUND);
-    assert(audio_source_class("Npc_Navi", "SE_Dm_TimeTemple_0065_Navi_MV_01") == AUDIO_SOURCE_NONE);   /* a cutscene's 5.1 bed */
-    assert(audio_source_class("Dm_Npc_Navi", "ASE_FDm_Kokiri_0060_Navi_MV_01") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("Ocarina", "Ocarina_HighF") == AUDIO_SOURCE_OCARINA);
-    assert(audio_source_class("Ocarina", "PlayNote") == AUDIO_SOURCE_OCARINA);
-    assert(audio_source_class("Obj_Ocarina_Time_A_01", "x") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("Armor_Child_AgonyStone", "SE_AgonyStone_Near00") == AUDIO_SOURCE_AGONY);
-    assert(audio_source_class("Fairy", "SE_Obj_Fairy_Flying02") == AUDIO_SOURCE_FAIRY);
-    assert(audio_source_class("RevivalFairy", "SE_Fairy_Fly00") == AUDIO_SOURCE_FAIRY);
-    assert(audio_source_class("Npc_Fairy_Saria", "x") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("Obj_Rupee_Green", "SE_Obj_Rupee_Land00") == AUDIO_SOURCE_PICKUP);
-    assert(audio_source_class("Obj_Heart_Piece", "SE_Heart_Piece_Land_01") == AUDIO_SOURCE_PICKUP);
-    assert(audio_source_class("DropItem", "SE_Obj_DropStart00") == AUDIO_SOURCE_PICKUP);
-    assert(audio_source_class("Item_Bomb", "SE_Item_Bomb_Explosion_Water01") == AUDIO_SOURCE_ITEM);
-    assert(audio_source_class("Weapon_Range_SlingShot", "SE_Weapon_Range_SlingShot_Release_00") == AUDIO_SOURCE_ITEM);
-    assert(audio_source_class("Weapon_Sword_Master", "x") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("UI_Static.Product.111", "SE_UI_PickUp_Rupee00") == AUDIO_SOURCE_PICKUP);
-    assert(audio_source_class("UI_Static.Product.111", "SE_Sys_KeySmallGet_00") == AUDIO_SOURCE_PICKUP);
-    assert(audio_source_class("UI_Static.Product.111", "8wRASE_Sys_PeaceOfHeart_5") == AUDIO_SOURCE_PICKUP);   /* metadata before the name */
-    assert(audio_source_class("UI_Static.Product.111", "SE_Sys_Cursor00") == AUDIO_SOURCE_UI);
-    assert(audio_source_class("UI_Static.Product.111", "SE_UI_EquipmentMenu_Decide_Armor") == AUDIO_SOURCE_UI);
-    assert(audio_source_class("UI_Static.Product.111", "NV_FrogTenor_Sad01") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("Player", "SE_Player_Child_LeafTrack02") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("Player", "SE_Sys_HeartAlert") == AUDIO_SOURCE_LOW_HEALTH);
-    assert(audio_source_class("Player_Adult", "SE_Sys_HeartAlert") == AUDIO_SOURCE_NONE);
-    assert(audio_source_class("Obj_Token_Gold", "SE_Obj_Token_Gold_Get00") == AUDIO_SOURCE_PICKUP);
-    assert(audio_source_class("Obj_MagicJar_Small", "SE_Obj_MagicJar_Land00") == AUDIO_SOURCE_PICKUP);
-    assert(audio_source_class("Weapon_FishingRod", "SE_Weapon_FishingRod_ReelLoop_00") == AUDIO_SOURCE_FISHING);
-    assert(audio_source_class("Weapon_SinkingLure", "x") == AUDIO_SOURCE_FISHING);
-    assert(audio_source_class("Animal_Fish_Bass", "SE_Animal_Fish_Bass_Bite_Underwater_S_00") == AUDIO_SOURCE_FISHING);
-    assert(audio_source_class("Animal_Fish_Bass", "SE_Animal_Fish_Bass_Hooking_00") == AUDIO_SOURCE_FISHING);
-    assert(audio_source_class("Animal_Fish_Bass", "SE_Animal_Fish_Bass_WaterIn_00") == AUDIO_SOURCE_NONE);   /* (its splashes: the world's) */
-    assert(audio_source_class("Weapon_Bottle_Bug", "x") == AUDIO_SOURCE_BOTTLE);
-    assert(audio_source_class("Obj_Bottle_Letter", "x") == AUDIO_SOURCE_NONE);
-    static const char *const archives[] = {"NV_USen_Custom_Navi", "Npc_Navi", "Dm_Npc_Navi", "Ocarina", "Armor_Child_AgonyStone", "Fairy",
-        "RevivalFairy", "Obj_Rupee_Green", "Obj_Heart_Piece", "DropItem", "Item_Bomb", "Weapon_Range_Hookshot", "UI_Static.Product.111",
-        "Player", "Obj_Token_Gold", "Obj_MagicJar_Large", "Weapon_FishingRod", "Weapon_Lure", "Animal_Fish_Bass", "Weapon_Bottle_Poe"};
-    for (size_t i = 0; i < sizeof archives / sizeof *archives; i++) assert(audio_source_wants(archives[i]));
-    assert(!audio_source_wants("Player_Adult") && !audio_source_wants("NV_USen_Custom_Zelda") && !audio_source_wants("BGM_Static"));
+/* The routes, as a mod's patterns would give them (game.h game_pad_route_of; made-up names: the host knows no sound's) */
+enum { R_CALL = 1, R_RUN = 2, R_ANY = 7 };
+static int route_of(const char *archive, const char *asset) {
+    if (strcmp(archive, "Npc_Fox")) return 0;
+    if (strstr(asset, "SE_Fox_Call")) return R_CALL;
+    return strstr(asset, "SE_Fox_") ? R_RUN : 0;   /* (not the cutscene's bed) */
+}
+static int route_wild(const char *archive, const char *asset) { (void)archive, (void)asset; return 999; }
 
+int main(void) {
     /* ---- an archive: four assets, one with no wave, as the game's are laid out */
     enum { N = 0x20000 };
     uint8_t *bars = calloc(1, N);
-    static const char *const names[] = {"SE_Navi_LockOn", "SE_Navi_FlyApproach", "SE_Dm_Kokiri_0060_Navi_02", "SE_Navi_Emote00"};
+    static const char *const names[] = {"SE_Fox_Call", "SE_Fox_RunAway", "SE_Dm_Fox_Bed_02", "SE_Fox_Emote00"};
     const uint32_t crcs[] = {0xb2db631e, 0x7da57872, 0xa4a6a6ef, 0x62e5b743};
     const unsigned channels[] = {1, 2, 6, 0};
     memcpy(bars, "BARS", 4), put16(bars + 8, 0xfeff), put16(bars + 0x0a, 0x102), put32(bars + 0x0c, 4);
@@ -121,21 +82,23 @@ int main(void) {
 
     char name[128];
     audio_source_asset_name(bars + amtas[1], audio_source_u32(bars + amtas[1] + 8), name, sizeof name);
-    assert(strstr(name, "SE_Navi_FlyApproach"));
+    assert(strstr(name, "SE_Fox_RunAway"));
     audio_source_asset_name(bars + amtas[0], audio_source_u32(bars + amtas[0] + 8), name, sizeof name);
-    assert(!strcmp(name, "SE_Navi_LockOn"));
+    assert(!strcmp(name, "SE_Fox_Call"));
     audio_source_asset_name(bars + amtas[0], audio_source_u32(bars + amtas[0] + 8), name, 5);
-    assert(!strcmp(name, "SE_N"));
+    assert(!strcmp(name, "SE_F"));
 
     static AudioSourceTable table;
-    assert(audio_source_add_bars(&table, "Npc_Navi", bars, at) == 2);   /* the cutscene's is not classed; one has no wave */
+    assert(audio_source_add_bars(&table, "Npc_Fox", bars, at, route_of) == 2);   /* the cutscene's is not routed; one has no wave */
     assert(table.count == 2 && !table.full);
-    assert(audio_source_get(&table, crcs[0]) == AUDIO_SOURCE_TARGET);
-    assert(audio_source_get(&table, crcs[1]) == AUDIO_SOURCE_NAVI_SOUND);
+    assert(audio_source_get(&table, crcs[0]) == R_CALL);
+    assert(audio_source_get(&table, crcs[1]) == R_RUN);
     assert(audio_source_get(&table, crcs[2]) == AUDIO_SOURCE_NONE && audio_source_get(&table, crcs[3]) == AUDIO_SOURCE_NONE);
     assert(audio_source_get(&table, 0) == AUDIO_SOURCE_NONE);
-    assert(audio_source_add_bars(&table, "Npc_Navi", bars, at) == 2 && table.count == 2);   /* read twice: no second entry */
-    assert(audio_source_add_bars(&table, "Player", bars, at) == 0);
+    assert(audio_source_add_bars(&table, "Npc_Fox", bars, at, route_of) == 2 && table.count == 2);   /* read twice: no second entry */
+    assert(audio_source_add_bars(&table, "Tree", bars, at, route_of) == 0);   /* another archive: no route */
+    static AudioSourceTable wild;
+    assert(audio_source_add_bars(&wild, "Npc_Fox", bars, at, route_wild) == 0 && wild.count == 0);   /* past the routes: none */
 
     /* ---- a wave buffer -> its asset: every channel's start, and nothing else */
     uint32_t crc = 0;
@@ -151,7 +114,7 @@ int main(void) {
     assert(!audio_source_find(bars + data[0][0], 0, &crc));
     uint8_t *stream = calloc(1, 0x20000);                                             /* a streamed sound's buffer: no header at all */
     assert(!audio_source_find(stream + 0x20000 - 0x100, 0x20000 - 0x100, &crc));
-    assert(audio_source_get(&table, crcs[0]) == AUDIO_SOURCE_TARGET);
+    assert(audio_source_get(&table, crcs[0]) == R_CALL);
 
     /* ---- a wave the game keeps as a prefetch (most of its stereo menu sounds, the ocarina's): the archive holds each
        channel's first samples and the rest is streamed. A channel's +0x30 is where its samples are in the whole wave,
@@ -172,25 +135,25 @@ int main(void) {
     static AudioSourceTable none;
     uint8_t *bad = malloc(at);
     memcpy(bad, bars, at), bad[0] = 'X';
-    assert(audio_source_add_bars(&none, "Npc_Navi", bad, at) == -1);
+    assert(audio_source_add_bars(&none, "Npc_Fox", bad, at, route_of) == -1);
     memcpy(bad, bars, at), put32(bad + 0x0c, 0x7fffffff);                             /* a count past the file */
-    assert(audio_source_add_bars(&none, "Npc_Navi", bad, at) == -1);
+    assert(audio_source_add_bars(&none, "Npc_Fox", bad, at, route_of) == -1);
     memcpy(bad, bars, at), put32(bad + 0x10 + 16 + 4, (uint32_t)at + 0x1000);         /* a wave past the file */
-    assert(audio_source_add_bars(&none, "Npc_Navi", bad, at) == -1);
+    assert(audio_source_add_bars(&none, "Npc_Fox", bad, at, route_of) == -1);
     memcpy(bad, bars, at), put32(bad + 0x10 + 16 + 8, 0x18);                          /* metadata that is not AMTA */
-    assert(audio_source_add_bars(&none, "Npc_Navi", bad, at) == -1);
+    assert(audio_source_add_bars(&none, "Npc_Fox", bad, at, route_of) == -1);
     memcpy(bad, bars, at), put16(bad + wave[1] + 0x0e, 200);                          /* a wave with 200 channels */
-    assert(audio_source_add_bars(&none, "Npc_Navi", bad, at) == -1);
-    assert(audio_source_add_bars(&none, "Npc_Navi", bars, 8) == -1);
+    assert(audio_source_add_bars(&none, "Npc_Fox", bad, at, route_of) == -1);
+    assert(audio_source_add_bars(&none, "Npc_Fox", bars, 8, route_of) == -1);
     assert(none.count == 0);
 
     /* ---- a full table leaves assets out and says so; what is in stays found */
     static AudioSourceTable full;
-    for (uint32_t i = 1; i <= AUDIO_SOURCE_MAX + 10; i++) audio_source_put(&full, i * 0x9e3779b1u, AUDIO_SOURCE_ITEM);
+    for (uint32_t i = 1; i <= AUDIO_SOURCE_MAX + 10; i++) audio_source_put(&full, i * 0x9e3779b1u, R_ANY);
     assert(full.count == AUDIO_SOURCE_MAX && full.full == 10);
-    for (uint32_t i = 1; i <= AUDIO_SOURCE_MAX; i++) assert(audio_source_get(&full, i * 0x9e3779b1u) == AUDIO_SOURCE_ITEM);
+    for (uint32_t i = 1; i <= AUDIO_SOURCE_MAX; i++) assert(audio_source_get(&full, i * 0x9e3779b1u) == R_ANY);
     assert(audio_source_get(&full, (AUDIO_SOURCE_MAX + 1) * 0x9e3779b1u) == AUDIO_SOURCE_NONE);
-    audio_source_put(&full, 5, AUDIO_SOURCE_NONE), audio_source_put(&full, 5, AUDIO_SOURCE_CLASSES);
+    audio_source_put(&full, 5, AUDIO_SOURCE_NONE), audio_source_put(&full, 5, AUDIO_SOURCE_ROUTES + 1);
     assert(full.full == 10);
     free(bars), free(stream), free(bad);
     puts("audio source: ok");

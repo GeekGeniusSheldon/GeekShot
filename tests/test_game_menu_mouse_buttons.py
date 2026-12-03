@@ -32,15 +32,14 @@ typedef struct { int unused; } HosPointer;
 static LONG InterlockedExchange(volatile LONG *t, LONG v) { const LONG was = *t; *t = v; return was; }
 static int64_t now_ns = 5000000000LL;
 static int64_t hos_now_ns(void) { return now_ns += 1000000; }
-static int toggles_cleared, captures, releases;
-void hos_input_clear_toggles(void) { toggles_cleared++; }
+void hos_input_clear_toggles(void) {}
 static void GetCursorPos(POINT *at) { at->x = 300, at->y = 200; }
 static HWND GetForegroundWindow(void) { return (HWND)(uintptr_t)1; }
 static volatile LONG mouse_captured, gm_shown;
 static LONG gm_mx, gm_my;
 static HosPointer pointer, game_pointer;
 static int menu_open, captured_before_menu, esc_had_capture, game_menu_open;
-static void mouse_capture(HWND w, int on) { (void)w; mouse_captured = on; if (on) captures++; else releases++; }
+static void mouse_capture(HWND w, int on) { (void)w; mouse_captured = on; }
 static void gm_cursor_off(HWND w) { (void)w; }
 static void hos_pointer_reset(HosPointer *p) { (void)p; }
 static void pointer_update(HWND w, uint32_t pressed, int wheel) { (void)w, (void)pressed, (void)wheel; }

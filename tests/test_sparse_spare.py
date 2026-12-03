@@ -49,8 +49,8 @@ def ordered(text, needles, where):
 
 def check_source():
     mem = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
-    # (the cap: RX_VK_SPARSE_SPARE_MB, the header's default without it; 0 is no spares)
-    need(block(mem, "uint64_t sparse_spare_cap() {"), ['getenv("RX_VK_SPARSE_SPARE_MB")', "sparse_spare::kDefaultMb", "<< 20",
+    # (the cap: the sparse_spare_mb setting (RX_VK_SPARSE_SPARE_MB, n + 1), the header's default at Auto; 1 is no spares)
+    need(block(mem, "uint64_t sparse_spare_cap() {"), ["settings_start().sparse_spare_mb", "v > 0 ? v - 1 :", "sparse_spare::kDefaultMb", "<< 20",
                                                       "std::min<uint64_t>(asked, dev.props.limits.sparseAddressSpaceSize / 4)"], "sparse_spare_cap()")
     # (a mirror's buffer: the spare of its size first, with the spare's requirements; a new one counts as made)
     take = block(mem, "bool sparse_buffer_for(")

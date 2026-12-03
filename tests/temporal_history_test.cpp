@@ -15,7 +15,7 @@ namespace dlss_math = mkwvk::dlss_math;
 struct State {
     uint64_t last_frame = 99;
     uint64_t moved = 0;   // (draw_engine's: the engine's frame before, kept across a change of DLAA's place)
-    int last_format = 122; bool last_psycho = false;
+    int last_format = 122; bool last_rgba = false;
     float last_vp[16]{}, last_jitter[2]{};
     struct { unsigned width = 1920, height = 1080; } frame;
 };
@@ -52,7 +52,7 @@ Decision dlss(State& s, const Camera& cam, uint64_t now = 100) { return temporal
 Decision fsr4(State& s, const Camera& cam, uint64_t now = 100) { return temporal(s, cam, now, FSR4); }
 Decision xess(State& s, const Camera& cam, uint64_t now = 100) { return temporal(s, cam, now, XESS); }
 
-Decision fsr_format(State& s, const Camera& cam, uint64_t now = 100, int format = 122, bool psycho = false) {
+Decision fsr_format(State& s, const Camera& cam, uint64_t now = 100, int format = 122, bool rgba_scene = false) {
     struct { int format; } input{format}; auto* in = &input;
     const unsigned rw = 1920, rh = 1080;
     const float* projection = game_projection;
@@ -169,16 +169,15 @@ int main() {
     }
     s.moved = 0;
     identity(s.last_vp); identity(camera.current);
-    s.last_frame=99;s.last_format=122;s.last_psycho=false;
-    check(fsr_format(s,camera,100,97,true).reset,"FSR kept history across Psycho/format change");
-    s.last_format=97;s.last_psycho=true;
-    check(!fsr_format(s,camera,100,97,true).reset,"FSR reset stable Psycho input");
-    check(fsr_format(s,camera,100,97,false).reset,"FSR kept history across tone-only change");
-
+    s.last_frame=99;s.last_format=122;s.last_rgba=false;
+    check(fsr_format(s,camera,100,97,true).reset,"FSR kept history across a scene format change (RGBA16F)");
+    s.last_format=97;s.last_rgba=true;
+    check(!fsr_format(s,camera,100,97,true).reset,"FSR reset a stable RGBA16F scene");
+    check(fsr_format(s,camera,100,97,false).reset,"FSR kept history when the scene left RGBA16F");
     // (longshot) a camera cut: the chain's engines (DLSS, FSR 4, XeSS: and through f.reset DLSS 5 and NGX's frame
     // generation; through the motion Streamline's) and FSR 3.1's own inputs all start again in the same frame, with no
     // motion; a fast turn or a run is no cut; RX_VK_DLSS_CUT=0 (cut_switch false) keeps the history across it, as before
-    s.last_format = 122; s.last_psycho = false; s.last_frame = 99;
+    s.last_format = 122; s.last_rgba = false; s.last_frame = 99;
     const float turned = 0.3f + 0.5236f, back = 0.3f + 3.1416f;
     for (const auto& [yaw, x, z, cut, why] :
          {std::tuple{0.3f, 1.0f, 2.0f, false, "the same camera"}, std::tuple{turned, 1.0f, 2.0f, false, "a 30-degree turn"},

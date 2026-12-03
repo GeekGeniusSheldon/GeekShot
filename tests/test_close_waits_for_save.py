@@ -1,5 +1,5 @@
 """Closing the game waits for a file the game is writing, so a save in progress is not cut short (host/nn_fs.c,
-host/hos_relaunch.c).
+host/hos_close.c).
 
 A save mount's files are written in its work folder and reach the save folder at nn::fs::Commit; other writable mounts
 are written in place. Every close (the window, the control bridge's
@@ -84,10 +84,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc")
     args = parser.parse_args()
-    relaunch = (ROOT / "host/hos_relaunch.c").read_text(encoding="utf-8")
+    relaunch = (ROOT / "host/hos_close.c").read_text(encoding="utf-8")
     finish = block(relaunch, "void hos_close_finish(void) {")
     if "hos_fs_wait_writes();" not in finish or finish.index("hos_fs_wait_writes();") > finish.index("hos_log_flush();"):
-        raise SystemExit("closing does not wait for a file the game is writing (host/hos_relaunch.c hos_close_finish)")
+        raise SystemExit("closing does not wait for a file the game is writing (host/hos_close.c hos_close_finish)")
 
     fs = (ROOT / "host/nn_fs.c").read_text(encoding="utf-8")
     opened = block(fs, "HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {")

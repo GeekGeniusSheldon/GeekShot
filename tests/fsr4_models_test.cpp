@@ -407,13 +407,6 @@ void test_selection() {
     check(selected_model() == SELECT_AUTO, "set_model/selected_model Auto");
     record_native_model(MODEL_LITE);
     check(native_model() == MODEL_INT8_NAVI2, "the first native model is kept (the hook's Auto walk recorded Navi 2)");
-    check(parse_model_env(nullptr) == -1, "unset env");
-    check(parse_model_env("") == -1, "empty env");
-    check(parse_model_env("auto") == SELECT_AUTO, "auto");
-    check(parse_model_env("lite") == SELECT_LITE, "lite");
-    check(parse_model_env("0") == SELECT_AUTO, "0");
-    check(parse_model_env("1") == SELECT_LITE, "1");
-    check(parse_model_env("LITE") == -1, "invalid env");
 }
 
 void test_native_model() {

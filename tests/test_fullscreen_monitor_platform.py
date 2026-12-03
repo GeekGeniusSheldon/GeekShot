@@ -29,6 +29,11 @@ static void ReleaseSRWLockExclusive(SRWLOCK *p){(void)p;CHECK(locked);locked=0;}
 static void AcquireSRWLockShared(SRWLOCK *p){AcquireSRWLockExclusive(p);}
 static void ReleaseSRWLockShared(SRWLOCK *p){ReleaseSRWLockExclusive(p);}
 const char *hos_options_file(void){return "";}
+int game_setting_line(const char *k,char *o,size_t c){(void)k;(void)o;(void)c;return 0;}   /* (the game's lines: none) */
+int game_setting_by_run(const char *k){(void)k;return 0;}
+#include "game_settings.h"
+static int settings_reads;   /* (how often the host read the game's settings: the screen's shape must come before) */
+const LsSettings *game_settings_at_start(void){settings_reads++;return 0;}   /* (the start's snapshot: none, every field its otherwise) */
 '''
 
 POLICY = r'''
@@ -55,6 +60,20 @@ int main(void) {
     CHECK(hos_monitor_info(0,&temp) && temp.width==1920);
     hos_monitor_select("");hos_monitor_wanted(want);CHECK(!*want);
     puts("fullscreen monitor policy passed");return 0;
+}
+'''
+
+# The screen's shape is known before the game's settings are first read (an older file's Aspect ratio migrates to it):
+# the main monitor's size reads no setting, the saved monitor's size then does.
+STARTUP = r'''
+int main(void) {
+    MkwVkMonitor list[2]={{"key:A","Panel",1920,1200,HOS_MONITOR_PRIMARY},{"key:B","Wide",3440,1440,0}};
+    hos_monitor_publish(list,2,0);
+    int w=0,h=0;
+    CHECK(hos_monitor_main_size(&w,&h) && w==1920 && h==1200);
+    CHECK(!monitor_loaded && settings_reads==0);
+    CHECK(hos_monitor_screen_size(&w,&h) && monitor_loaded && settings_reads>0);
+    puts("fullscreen monitor startup order passed");return 0;
 }
 '''
 
@@ -225,7 +244,18 @@ def main():
     for symbol in ("SDL_GetDisplays","SDL_GetNumVideoDisplays","SDL_GetDisplayName","SDL_SetWindowPosition"):
         assert symbol in sdl, symbol
     assert "same==1 && token<=0xffff" in block(sdl,"int hos_sdl_monitor_list(")
-    cases={"policy":BASE+common+POLICY,
+    main_c=(ROOT/"host/hos_main.c").read_text(encoding="utf-8")
+    shape=main_c.index("hos_screen_ratio = sh > 0")
+    assert main_c.index("hos_monitor_main_size(&sw,&sh)")<shape<main_c.index("hos_monitor_screen_size(&sw,&sh)"), \
+        "the screen's shape is set from the main monitor before the settings (and the saved monitor) are read"
+    sdl_init=(ROOT/"host/posix/display_sdl.c").read_text(encoding="utf-8")
+    shape=sdl_init.index("hos_screen_ratio = (float)mw / (float)mh")
+    assert sdl_init.index("hos_monitor_main_size(&mw, &mh)")<shape<sdl_init.index("hos_monitor_load();\n    if (hos_monitor_screen_size"), \
+        "Linux: the SDL init sets the screen's shape before it first reads the settings"
+    assert "if (hos_screen_ratio <= 0.0f)" in main_c, "the game's start keeps the shape the SDL init set"
+    for name,text in (("display.c",windows),("posix/display_sdl.c",(ROOT/"host/posix/display_sdl.c").read_text(encoding="utf-8"))):
+        assert "hos_monitor_load" not in block(text,"void hos_monitor_prepare("), name+": preparing the monitors reads no setting"
+    cases={"policy":BASE+common+POLICY,"startup":BASE+common+STARTUP,
            "windows":BASE+common+'#include "fullscreen_style.h"\n'+WINDOWS+block(windows,"static HMONITOR fullscreen_target(")+block(windows,"static void set_fullscreen(")+WINDOWS_MAIN,
            "sdl":BASE+'#include "fullscreen_monitor.h"\n'+SDL+block(sdl,"int hos_sdl_fullscreen_target(")+SDL_MAIN}
     with tempfile.TemporaryDirectory(prefix="fullscreen-monitor-") as temp:

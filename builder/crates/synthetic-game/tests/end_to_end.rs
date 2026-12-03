@@ -8,7 +8,7 @@
 //!   (`read::read_exefs_of`): the player's check stays the supported build alone;
 //! - the compile is the builder's (`build_compile::run`) of the game alone (`Mode::GameOnly`: the synthetic game has no
 //!   renderer to build), from a synthetic tree (`--root`): the test's host (`game/host/`) with the real
-//!   `host/romfs.c` and `host/romfs_index.c`, the real `third_party/zstd`, no site tables, empty stand-ins for the
+//!   `host/romfs.c`, `host/romfs_index.c` and `host/hos_file_linux.c`, the real `third_party/zstd`, no site tables, empty stand-ins for the
 //!   files the plan takes from `host/posix/` and libopus's list, and an FFmpeg of empty archives (the host uses none);
 //! - the shaders are not prepared (`--no-prepare-shaders`: there is no renderer).
 //!
@@ -17,7 +17,7 @@
 //!
 //! Then the program players start, as `build_driver::play` plays it: a version folder whose profile names the .nup,
 //! built through the fast check's update into `builds/default/`, the game started with its profile; a stand-in for the
-//! Mods tab's ask (`restart_to_apply` over its channel, then a normal exit) built again and started again; then a second play that the fast
+//! Mods tab's ask (`restart` with `build` over its channel, then a normal exit) built again and started again; then a second play that the fast
 //! check lets start at once. The profile's mods are the manifest mods alone: one left in the emulators' layout in its
 //! `mods/` is said by the update (`mod_needs_import`) and not built in.
 //!
@@ -130,12 +130,16 @@ fn write_tree(tree: &Path) {
     let (repo, g) = (repo(), game_dir());
     let host = tree.join("host");
     std::fs::create_dir_all(host.join("posix")).unwrap();
-    // (the game's side, game/: empty, the synthetic game has no sites and no game C)
+    // (the game's side, game/: no sites and no game C, only the interface host/hos_file_linux.c includes)
     std::fs::create_dir_all(tree.join("game")).unwrap();
+    for f in ["game.h", "phases.h", "settings_abi.h", "settings_caps.h"] {
+        std::fs::copy(repo.join("game").join(f), tree.join("game").join(f)).unwrap();
+    }
     for f in ["synthetic_host.c", "zs.c"] {
         std::fs::copy(g.join("host").join(f), host.join(f)).unwrap();
     }
-    for f in ["romfs.c", "romfs.h", "romfs_index.c", "romfs_index.h"] {
+    // (the file layer too: the link wraps the file calls of every Linux game, and it defines what they go to)
+    for f in ["romfs.c", "romfs.h", "romfs_index.c", "romfs_index.h", "hos_file_linux.c"] {
         std::fs::copy(repo.join("host").join(f), host.join(f)).unwrap();
     }
     // (the files the plan takes from host/posix on Linux: the synthetic host needs none of them)
@@ -286,7 +290,7 @@ fn build_with(
 }
 
 /// play's host for the synthetic game: the update is the synthetic build, the game the real one, run; the first
-/// `asks` starts stand in for the Mods tab's ask, the game run, then its restart_to_apply.
+/// `asks` starts stand in for the Mods tab's ask, the game run, then its `restart` with `build`.
 struct Synthetic<'a> {
     d: &'a Path,
     events: Events,
@@ -308,6 +312,7 @@ impl build_driver::play::Host for Synthetic<'_> {
         program: &Path,
         args: &[String],
         profile: &Path,
+        _again: bool,
     ) -> std::io::Result<build_driver::play::Started> {
         let out = Command::new(program)
             .args(args)
@@ -319,9 +324,12 @@ impl build_driver::play::Host for Synthetic<'_> {
         self.results.push(result.and_then(|h| u64::from_str_radix(h.trim(), 16).ok()).expect("a result line"));
         if self.asks > 0 {
             self.asks -= 1;
-            return Ok(build_driver::play::Started { status: 0, restart: true });
+            return Ok(build_driver::play::Started { status: 0, restart: build_driver::channel::Restart::Build });
         }
-        Ok(build_driver::play::Started { status: out.status.code().unwrap_or(-1), restart: false })
+        Ok(build_driver::play::Started {
+            status: out.status.code().unwrap_or(-1),
+            restart: build_driver::channel::Restart::No,
+        })
     }
     fn too_many_restarts(&mut self) {
         panic!("one ask is no loop")
@@ -396,7 +404,7 @@ fn the_synthetic_game_builds_runs_and_builds_again_one_unit() {
     // the record and the version at the top)
     let game = d.join("game");
     let data = build_core::game_layout::data(&game);
-    for f in ["longshot", "longshot_build.json", "longshot_version.txt"] {
+    for f in ["longshot-game", "longshot_build.json", "longshot_version.txt"] {
         assert!(game.join(f).is_file(), "the game folder has no {f}");
     }
     for f in ["image.bin", "longshot_romfs.idx"] {
@@ -433,7 +441,7 @@ fn the_synthetic_game_builds_runs_and_builds_again_one_unit() {
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join(format!("{}.ips", build_id_hex())), b"PATCH\x00\x01\x40\x00\x01\x00EOF").unwrap();
     std::fs::create_dir_all(profile.join("mods/owner.new/romfs")).unwrap();
-    std::fs::write(profile.join("mods/owner.new/mod.json"), b"{}").unwrap();
+    std::fs::write(profile.join("mods/owner.new/mod.toml"), b"").unwrap();
     // (no shader preparation: the synthetic game has no renderer)
     let env = |k: &str| (k == "LONGSHOT_NO_PREPARE").then(|| "1".to_string());
     let mut host = Synthetic { d: &d, events: Events::default(), updates: vec![], results: vec![], asks: 1 };

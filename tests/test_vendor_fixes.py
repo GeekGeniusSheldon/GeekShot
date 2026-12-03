@@ -5,8 +5,8 @@ device_policy() is compiled with the Vulkan headers and run on the properties of
 Windows and Linux (and NVK on the same cards), AMD's Windows driver in its two branches (RDNA 1/2: "AMD proprietary
 shader compiler"; RDNA 3/4: LLPC), RADV, AMDVLK, Intel's Windows driver on an integrated GPU and on an Arc card, ANV,
 llvmpipe. Each fix must be on for the GPUs it is for and off for every other, and NVIDIA's driver must get none: that is
-what keeps the renderer and the translated shaders on NVIDIA as they were. The RX_VK_ switches force each one either way
-(device_policy_fixes_env: 0 off, another number on, empty as unset).
+what keeps the renderer and the translated shaders on NVIDIA as they were. The developer mod's hidden settings force each
+one either way (device_policy_settings: 0 Auto, 1 Off, 2 On).
 Then the source: the device's fixes are made from its properties at device creation, and the translator is told
 fetch_bounds, nan_bits and the gather offset (and the program cache's stamp tells the three apart).
 
@@ -53,11 +53,6 @@ FIXTURE = r"""
 #include <string>
 #include "device_policy.h"
 using namespace mkwvk;
-static std::map<std::string, std::string> env;
-static const char* get(const char* name) {
-    auto it = env.find(name);
-    return it == env.end() ? nullptr : it->second.c_str();
-}
 static void print(const char* what, const DevicePolicy& x) {
     std::printf("%s %d%d%d\n", what, x.fetch_bounds, x.nan_bits, x.gather_offset);
 }
@@ -71,19 +66,18 @@ int main() {
         f.vendor_id = d.vendor, f.driver_id = d.driver, f.device_type = d.type, f.driver_info = d.info;
         DevicePolicy x = device_policy(f);
         print(d.name, x);
-        device_policy_fixes_env(x, get);   // (no switch set: as it was)
+        device_policy_settings(x, f, LsSettings{});   // (every setting Auto: as it was)
         print(d.name, x);
-        const char* names[] = {"RX_VK_FETCH_BOUNDS", "RX_VK_NAN_BITS", "RX_VK_GATHER_OFFSET"};
-        for (const char* n : names)
-            for (const char* v : {"0", "1", ""}) {
-                env.clear();
-                env[n] = v;
+        const char* names[] = {"fetch_bounds", "nan_bits", "gather_offset"};
+        for (int n = 0; n < 3; n++)
+            for (int v : {1, 2, 0}) {
+                LsSettings s{};
+                (n == 0 ? s.fetch_bounds : n == 1 ? s.nan_bits : s.gather_offset) = v;
                 DevicePolicy y = device_policy(f);
-                device_policy_fixes_env(y, get);
-                std::printf("%s=%s ", n, v);
+                device_policy_settings(y, f, s);
+                std::printf("%s=%d ", names[n], v);
                 print(d.name, y);
             }
-        env.clear();
     }
     return 0;
 }
@@ -103,10 +97,10 @@ def cut(text, marker):
 def check_source():
     main = (VK / "vk_main.cpp").read_text(encoding="utf-8")
     at = main.index("dev.policy = device_policy(pf);")
-    for text in ("device_policy_fixes_env(dev.policy,",):
+    for text in ("device_policy_settings(dev.policy, pf, settings_start());",):
         if main.find(text, at) < 0:
             raise SystemExit("FAIL: vk_main.cpp: %s not after the fixes are made" % text)
-    if main.index("device_policy_fixes_env(dev.policy,") > main.index("vkCreateDevice(dev.physical, &ci"):
+    if main.index("device_policy_settings(dev.policy,") > main.index("vkCreateDevice(dev.physical, &ci"):
         raise SystemExit("FAIL: the fixes are made after the device")
     for field in ("vendor_id = dev.props.vendorID", "driver_id = dev.driver.driverID", "device_type = dev.props.deviceType",
                   "driver_info = dev.driver.driverInfo"):
@@ -155,17 +149,16 @@ def main():
             if line.split()[-1] != want:
                 failures.append("%s: %s, expected %s" % (name, line.split()[-1], want))
         for i, line in enumerate(lines[2:]):
-            switch, value = ["RX_VK_FETCH_BOUNDS", "RX_VK_NAN_BITS", "RX_VK_GATHER_OFFSET"][i // 3], ["0", "1", ""][i % 3]
+            switch, value = ["fetch_bounds", "nan_bits", "gather_offset"][i // 3], [1, 2, 0][i % 3]
             got = list(line.split()[-1])
             expect = list(want)
             if value:
-                field = i // 3
-                expect[field] = "1" if value == "1" else "0"
+                expect[i // 3] = "1" if value == 2 else "0"
             if got != expect:
                 failures.append("%s with %s=%s: %s, expected %s" % (name, switch, value, "".join(got), "".join(expect)))
     if failures:
         raise SystemExit("FAIL:\n  " + "\n  ".join(failures))
-    print("ok: %d devices, each fix on only where it is for, none on NVIDIA's driver; every switch forces its fix both ways"
+    print("ok: %d devices, each fix on only where it is for, none on NVIDIA's driver; every setting forces its fix both ways"
           % len(DEVICES))
 
 

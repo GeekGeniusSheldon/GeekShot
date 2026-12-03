@@ -16,6 +16,14 @@ pub fn open(what: &str) -> bool {
     imp::open(what)
 }
 
+/// Opens a folder in the file manager, and only as a folder: whether it was handed over. On Windows a plain
+/// `ShellExecute("open", "...\\logs\\x")` may run a sibling `x.cmd` or `x.exe` (the shell tries the program
+/// extensions on a name); here the shell is told the Folder class and given the path with a trailing `\`, which names
+/// no file.
+pub fn open_folder(dir: &str) -> bool {
+    imp::open_folder(dir)
+}
+
 #[cfg(not(windows))]
 mod imp {
     use crate::names::{self, Copied};
@@ -70,6 +78,10 @@ mod imp {
             .status()
             .is_ok_and(|s| s.success())
     }
+
+    pub(super) fn open_folder(dir: &str) -> bool {
+        open(dir)
+    }
 }
 
 #[cfg(windows)]
@@ -79,7 +91,9 @@ mod imp {
     use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     const CF_UNICODETEXT: u32 = 13;
@@ -136,5 +150,29 @@ mod imp {
             )
         };
         r as isize > 32
+    }
+
+    /// The folder with a trailing `\` (a name no file has), opened as the Folder class: never a program beside it.
+    pub(super) fn folder_arg(dir: &str) -> String {
+        let mut d = dir.trim_end_matches(['\\', '/']).to_owned();
+        d.push('\\');
+        d
+    }
+
+    pub(super) fn open_folder(dir: &str) -> bool {
+        let (verb, class, w) = (wide("open"), wide("Folder"), wide(&folder_arg(dir)));
+        // SAFETY: all-zero is a valid SHELLEXECUTEINFOW (null pointers and handles); the strings are NUL-ended UTF-16
+        // that outlive the call.
+        let ok = unsafe {
+            let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+            info.fMask = SEE_MASK_CLASSNAME | SEE_MASK_FLAG_NO_UI;
+            info.lpVerb = verb.as_ptr();
+            info.lpFile = w.as_ptr();
+            info.lpClass = class.as_ptr();
+            info.nShow = SW_SHOWNORMAL;
+            ShellExecuteExW(&mut info)
+        };
+        ok != 0
     }
 }

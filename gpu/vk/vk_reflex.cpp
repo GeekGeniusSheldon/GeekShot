@@ -10,7 +10,7 @@
 // around vkQueuePresentKHR. vkLatencySleepNV after the present waits until the driver wants the next frame to start: with
 // sleep mode off it returns at once.
 //
-// What the markers stand for is approximate: OoT simulates on its main thread and renders on its presentation thread, and the
+// What the markers stand for is approximate: the game simulates on its main thread and renders on its presentation thread, and the
 // replay records the GPU work as the game submits it; the sleep holds the presentation thread, which the main thread waits for.
 // With frame generation on, the game's frames are marked and paced the same way (the sleep and the simulation and submission
 // markers belong to the game's frame, at do_present), and its display thread shows each set later, made frames first: a set
@@ -23,7 +23,7 @@
 // game's rendering the frame being made, a batch the frame of its first command buffer, a present's copy the frame it shows,
 // frame generation's made frames none. Without it the driver guesses the frame of each submit; with frame generation the
 // display thread's copies and DLSS-G's work sit between the game's frames, and its "GPU end" of a frame reads hundreds of ms
-// against ~21 ms from simulation start to present end. A batch (RX_VK_BATCH,
+// against ~21 ms from simulation start to present end. A batch (batch_submits,
 // vk_replay.cpp) is tagged with the frame of its first command buffer, read when the batch starts: one that spans two game
 // frames counts as the first's, and one begun before the frame's sleep returned goes untagged. An approximation that only
 // batching makes, and batching is on by default only with RADV, which has no Reflex.

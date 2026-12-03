@@ -42,8 +42,11 @@ fn the_release_is_the_variable_then_the_file_then_unknown() {
 #[test]
 fn a_checkout_is_named_by_its_version_tag() {
     let d = dir("git");
+    // (a repository of its own, apart from the PC's git config: its hooks, a commit hook that refuses t@t among them)
     let git = |args: &[&str]| {
         Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", d.join("no-global-config"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .arg("-C")
             .arg(&d)
             .args([

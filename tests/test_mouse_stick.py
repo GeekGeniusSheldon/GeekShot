@@ -1,5 +1,5 @@
 """The mouse as the right stick (host/nn_hid.c's mouse_stick) swaps left and right with the menu's Invert mouse horizontal
-(option 61, or HOS_MOUSE_INVERT_X=1), as it swaps up and down with its Invert mouse vertical (option 8).
+(option 61), as it swaps up and down with its Invert mouse vertical (option 8).
 
 mouse_stick and what it calls (the panning's move and tick, the set-up) are cut out of the source and compiled with
 stand-ins for the mouse, the clock and the menu's options. A movement to the right pushes the stick right (x > 0) and one
@@ -20,6 +20,7 @@ RUN_ALL_ARGS = ["--cc", "gcc"]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between, block  # noqa: E402
+from area_settings import HOS_SETTING_C  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 # (env_on, the switches' rule, before the code cut out of the source: gpu/vk/compat/longshot_env.h)
@@ -38,8 +39,13 @@ static int64_t clock_ns = 1000000000LL;
 static int64_t hos_now_ns(void) { return clock_ns; }
 static int32_t move_x, move_y;
 static int captured = 1, menu_invert, menu_invert_x;
-static int rx_option(int id, int otherwise) { return id == 8 ? menu_invert : id == 61 ? menu_invert_x : otherwise; }
+static int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "invert_mouse_vertical") ? menu_invert : !strcmp(field, "invert_mouse_horizontal") ? menu_invert_x
+         : otherwise;
+}
 static int hos_mouse_take(int32_t *dx, int32_t *dy) { *dx = move_x, *dy = move_y; move_x = move_y = 0; return captured; }
+static int pointer_held;   /* (host/pad_mods.c: a mod's pointer capture has the mouse) */
+static int hos_pointer_held(void) { return pointer_held; }
 static void mouse_sens_keys(void) {}
 """
 
@@ -59,15 +65,7 @@ static void moved(int32_t dx, int32_t dy, int pointing) {
     rx = ry = 0;
     if (!mouse_stick(&rx, &ry, pointing)) printf("FAIL: the captured mouse gave no stick\n"), fails++;
 }
-int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "env")) {   /* HOS_MOUSE_INVERT_X=1, the menu's row off */
-        moved(100, 0, 0);
-        CHECK(rx < 0 && ry == 0);
-        moved(0, 100, 0);
-        CHECK(rx == 0 && ry < 0);
-        if (!fails) printf("PASS\n");
-        return fails != 0;
-    }
+int main(void) {
     for (int pointing = 0; pointing <= 1; pointing++) {
         menu_invert = menu_invert_x = 0;
         moved(100, 0, pointing);
@@ -90,6 +88,15 @@ int main(int argc, char **argv) {
         moved(100, 100, pointing);
         CHECK(rx < 0 && ry > 0);
     }
+    /* a mod's pointer capture holds the mouse: its movement is left for the mod, and the stick eases back to rest */
+    menu_invert = menu_invert_x = 0;
+    moved(100, 0, 0);
+    pointer_held = 1;
+    move_x = 100, move_y = 0;
+    for (int i = 0; i < 100; i++) clock_ns += MOUSE_TICK_NS, mouse_stick(&rx, &ry, 0);
+    CHECK(move_x == 100);
+    CHECK(rx == 0 && ry == 0);
+    pointer_held = 0;
     if (!fails) printf("PASS\n");
     return fails != 0;
 }
@@ -102,22 +109,21 @@ def main():
     args = parser.parse_args()
     hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
     cut = "\n".join((
-        between(hid, "enum { MOUSE_TICK_NS", "/* (game/oot_menu.c) A drag"),   # the panning: its move and its tick
+        between(hid, "enum { MOUSE_TICK_NS", "/* (game-core's menus.rs) A drag"),   # the panning: its move and its tick
         between(hid, "static int invert = -1;", "static void mouse_setup(void)"),
         block(hid, "static void mouse_setup(void)"),
         block(hid, "static int mouse_stick("),
     ))
     with tempfile.TemporaryDirectory(prefix="longshot-mouse-stick-") as tmp:
         tmp = Path(tmp)
-        (tmp / "t.c").write_text(BEFORE + cut + AFTER, encoding="utf-8")
+        (tmp / "t.c").write_text(BEFORE + HOS_SETTING_C + cut + AFTER, encoding="utf-8")
         binary = tmp / "t.exe"
         build = subprocess.run([args.cc, "-std=gnu11", "-include", ENV_ON_H, "-Wall", "-O1", "-g", str(tmp / "t.c"),
                                 "-o", str(binary), "-lm"], text=True, capture_output=True)
         if build.returncode:
             raise SystemExit("the cut of host/nn_hid.c does not compile:\n" + build.stderr)
         env = {k: v for k, v in os.environ.items() if not k.startswith("HOS_MOUSE_")}
-        # (the switch is read once a run: its own process)
-        for name, argv, run_env in (("the menu's rows", [], env), ("HOS_MOUSE_INVERT_X=1", ["env"], dict(env, HOS_MOUSE_INVERT_X="1"))):
+        for name, argv, run_env in (("the menu's rows", [], env),):
             run = subprocess.run([str(binary)] + argv, text=True, capture_output=True, timeout=30, env=run_env)
             if run.returncode:
                 raise SystemExit("%s: %s" % (name, (run.stdout + run.stderr).strip()))

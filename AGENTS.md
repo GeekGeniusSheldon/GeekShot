@@ -29,8 +29,8 @@ everyone. This page is what an agent does on top.
 - **Builds and game runs go through the PC's job queue**, `python -I scripts/dev.py queue run <name> --mode ... --desc
   "<what it tests, in a few words>" -- <cmd>`: `--mode timing` for numbers, `--mode shared` for every other game run. The
   description shows under the version in the menu (F1) and on the start-up screen, so a screenshot says which change it is. Never on a RAM file system (`/tmp` is often
-  one). Test a change against the shared base (`dev.py pack`, `dev.py rt`), not a new full build; agents
-  sharing a PC agree before moving the base ([share a PC](docs/dev/developing.md#share-a-pc-the-job-queue)). The
+  one). Test a change in this checkout's runtime over the shared base (`dev.py rt`, then `dev.py smoke`), not a new full
+  build; one runtime per checkout, reused for every run; agents sharing a PC agree before moving the base ([share a PC](docs/dev/developing.md#share-a-pc-the-job-queue)). The
   builder is `longshot-builder` ([the build](docs/dev/reference/build.md)); keep the .nup a base was built from where it
   is, since its game folders read the romfs from it.
 - **A change the game runs has run in the game before its pull request opens** (its area, your GPU, driver and OS):
@@ -39,12 +39,10 @@ everyone. This page is what an agent does on top.
 - **Settle every checklist box yourself** from the diff, the checks and the runs. Ask the person you work for at once
   about a box you can't settle: name it, what you found, what you need. Until then it stays unticked with the reason
   beside it, and the pull request stays WIP.
-- **A menu row goes in a module, with a key.** A row that changes the game, not the picture, and is plain data goes in
-  `game/menu/` as a `GameMenuRow` (`game/game.h`): key, texts, kind, range, option id and place. Any other row goes in a
-  file of `gpu/vk/menu/` with its code, hooks and place (`MENU_MODULE`, `after`/`before`), never into `vk_menu.cpp`'s
-  table. A saved row's `.key` is its
-  line in `longshot_options.ini`: a new key goes in `tests/test_menu_ini_keys.py`'s FROZEN, and a row renamed or moved
-  keeps its key. Code that needs the renderer goes under `#ifndef MENU_LAYOUT_ONLY`, its hooks as `MENU_HOOK(...)`
+- **A setting goes in a system mod, with a key.** A menu row is a `[[settings]]` table in a system mod's `mod.toml`
+  (`game/mods/<mod>/`), placed by its own `place` (`game/mods/menu/src/layout.ts` keeps the tabs, pages and headings); the renderer or the host reads it
+  from the game's snapshot (`LsSettings`), never from a row of its own. A saved setting's key is its line in the options
+  file: a new key goes in `tests/test_menu_ini_keys.py`'s FROZEN, and a setting renamed or moved keeps its key
   ([the Insert menu](docs/dev/reference/architecture.md#the-insert-menu)).
 - **Mark your pull request ready yourself** (`pr ready`), in the same session, once `pr status` passes and
   [Ready for review](docs/dev/standards.md#ready-for-review-out-of-wip) holds. Leave `pr ready --force` unused.

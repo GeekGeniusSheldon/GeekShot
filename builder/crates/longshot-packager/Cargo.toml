@@ -10,6 +10,7 @@ rust-version.workspace = true
 build-compile.workspace = true
 build-core.workspace = true
 build-driver.workspace = true
+crash.workspace = true
 crc32fast.workspace = true
 release.workspace = true
 serde.workspace = true

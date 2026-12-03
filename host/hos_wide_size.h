@@ -19,7 +19,7 @@ static inline int hos_output_size_valid(uint32_t w, uint32_t h) {
            (uint64_t)w * 4 >= (uint64_t)h * 5 && (uint64_t)w * 9 <= (uint64_t)h * 48;
 }
 
-/* The Output resolution when none is chosen (no output_res= line in the options file, no HOS_OUTPUT_RES): the game's docked
+/* The Output resolution when none is chosen (no output_res= setting, none for the run): the game's docked
    picture, 2560 x 1440 (its display size at the full graphics scale: host/nn_applet.c hos_output_parse), or the main screen's
    own size where that has fewer pixels (a Steam Deck's 1280 x 800, a 1080p monitor), so the game draws no more than the screen
    shows. That size keeps the screen's shape, on purpose: 2560 x 1080 (21:9) or 2256 x 1504 (3:2) starts at its own size,
@@ -59,22 +59,6 @@ static inline double hos_wide_max_px(void) {
     const char *e = getenv("HOS_WIDE_MAX_PX");
     const double v = e ? atof(e) : 0.0;
     return v >= 640.0 * 360.0 ? v : 5120.0 * 2160.0;
-}
-
-/* (longshot) The Aspect ratio row (ultrawide=) as the game starts with it: 1 the monitor's shape, 0 the game's 16:9. saved: the
-   options file's value, -1 without the line (the default: the monitor's shape); version: its options_version, 0 without one.
-   A file from before version 6 wrote ultrawide=0, the 16:9 that was the default then, whether chosen or not: on a screen
-   narrower than 16:9 (16:10, the Steam Deck's 1280x800, 4:3), where 16:9 only adds bars above and below the picture, that
-   moves to the monitor's shape. An ultrawide keeps its 16:9 (a choice there as often as not), and a file from version 6 on
-   keeps whichever it says. "Narrower" as host/hos_main.c takes it: more than 1% under 16:9, and wider than tall.
-   host/hos_main.c starts the game with it; the Insert menu's row follows what the host started with (gpu/vk/vk_menu.cpp
-   menu_init) */
-static inline int hos_aspect_on(int saved, int version, int screen_w, int screen_h) {
-    if (saved < 0) return 1;
-    if (saved == 0 && version < 6 && screen_w > screen_h && screen_h > 0 &&
-        (double)screen_w / screen_h < 16.0 / 9.0 * 0.99)
-        return 1;
-    return saved != 0;
 }
 
 /* The picture for an output height at ratio r (hos_wide_clamp's): *w x *h */

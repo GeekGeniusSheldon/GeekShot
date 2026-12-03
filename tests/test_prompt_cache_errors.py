@@ -1,20 +1,21 @@
-"""Game-free: the button prompts' cache files (host/prompts.c write_patched: cache/prompts/Common.bntx.zs and Common.blarc.zs, each
-with its key file) when a write fails part way (the disk full). The game's file streams in (here from a file, as zs.c's
-hos_zs_romfs_stream gives it from the RomFS), patched by host/prompts_base.c against what the build kept of it (a .base). The last good file and its key stay as they were, so going
-back to that setting serves the same bytes again; nothing is left beside them; a later write that succeeds replaces the file and
-the key. write_patched is compiled from host/prompts.c with its zstd helpers; the Windows file calls are stand-ins on POSIX
+"""Game-free: the button prompts' cache files (host/prompts_cache.c hos_prompts_write_patched: cache/prompts/Common.bntx.zs
+and Common.blarc.zs, each with its key file) when a write fails part way (the disk full). The game's file streams in
+(here from a file, as zs.c's hos_zs_romfs_stream gives it from the RomFS), patched against what the build kept of it (a
+.base): the game side's game_prompts_patch (game/mods/prompts/src/base.rs) stood in for by the C it was ported from,
+tests/oracles/prompts_base.c. The last good file and its key stay as they were, so going back to that setting serves the
+same bytes again; nothing is left beside them; a later write that succeeds replaces the file and the key.
+host/prompts_cache.c is compiled as it is, over host/posix's windows.h, its Windows file calls given by stand-ins on POSIX
 calls; a write fails at a file size limit (RLIMIT_FSIZE, SIGXFSZ ignored).
 
 python -I -B tests/test_prompt_cache_errors.py [--cc gcc]
 """
 import argparse
-import re
 import struct
 import subprocess
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 RUN_ALL_SKIP = {"windows": "a file size limit (RLIMIT_FSIZE) is POSIX's"}
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,16 +26,6 @@ RUN_AT, RUN_LEN = 140000, 64   # (one run, in the second chunk)
 def check(cond, what):
     if not cond:
         raise SystemExit("FAIL: " + what)
-
-
-def block(text, marker):
-    start = text.index(marker)
-    end = text.index("{", start) + 1
-    depth = 1
-    while depth:
-        depth += (text[end] == "{") - (text[end] == "}")
-        end += 1
-    return text[start:end]
 
 
 def unpack(data):
@@ -56,17 +47,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
-    src = (ROOT / "host" / "prompts.c").read_text(encoding="utf-8")
-    run_type = re.search(r"typedef HosPatchRun Run;", src)
-    check(run_type is not None, "host/prompts.c has no Run")
     harness = "\n".join([
         "#include <signal.h>", "#include <stdint.h>", "#include <stdio.h>", "#include <stdlib.h>", "#include <string.h>",
-        "#include <sys/resource.h>", "#include <sys/stat.h>", "#include <unistd.h>", '#include "prompts_base.h"',
-        "#define MAX_PATH 260", "#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu", "#define MOVEFILE_REPLACE_EXISTING 1u",
-        "static unsigned GetFileAttributesA(const char *p) { struct stat st; return stat(p, &st) ? INVALID_FILE_ATTRIBUTES : 0; }",
-        "static int DeleteFileA(const char *p) { return unlink(p) == 0; }",
-        "static int MoveFileExA(const char *a, const char *b, unsigned flags) { (void)flags; return rename(a, b) == 0; }",
-        "static void hos_log(const char *fmt, ...) { (void)fmt; }",
+        "#include <sys/resource.h>", "#include <sys/stat.h>", "#include <unistd.h>", "#include <windows.h>",
+        '#include "host/prompts_parts.h"', '#include "prompts_base.h"',
+        "DWORD GetFileAttributesA(LPCSTR p) { struct stat st; return stat(p, &st) ? INVALID_FILE_ATTRIBUTES : 0; }",
+        "BOOL DeleteFileA(LPCSTR p) { return unlink(p) == 0; }",
+        "BOOL MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags) { (void)flags; return rename(a, b) == 0; }",
+        "void hos_log(const char *fmt, ...) { (void)fmt; }",
         "static const char *game_path;",
         # (the RomFS's file, as zs.c streams it: here from a file, in pieces of an odd size)
         "static int hos_zs_romfs_stream(const char *rel, int (*fn)(void *, const uint8_t *, size_t), void *arg) {",
@@ -79,9 +67,15 @@ def main():
         "    if (f) fclose(f);",
         "    return ok;",
         "}",
-        run_type.group(0),
-        block(src, "static int run_cmp("),
-        block(src, "static int write_patched("),
+        # (game.h's game_prompts_patch, as the oracle writes it: the stream patched into out)
+        "int game_prompts_patch(const char *rel, const void *base, const GamePromptsRun *runs, size_t n, const char *out) {",
+        "    FILE *o = fopen(out, \"wb\");",
+        "    HosPatch *patch = o ? hos_patch_begin(o, (const HosPromptsBase *)base, (const HosPatchRun *)runs, n) : NULL;",
+        "    int ok = patch && hos_zs_romfs_stream(rel, hos_patch_feed, patch);",
+        "    if (patch) ok &= hos_patch_end(patch);",
+        "    if (o) ok &= fclose(o) == 0;",
+        "    return ok;",
+        "}",
         # (argv: the game's file, out, the key file, the key (hex), the run's byte, the file size limit (0 none))
         "int main(int argc, char **argv) {",
         "    if (argc != 8) return 2;",
@@ -103,15 +97,17 @@ def main():
         "        struct rlimit r = {(rlim_t)limit, (rlim_t)limit};",
         "        if (setrlimit(RLIMIT_FSIZE, &r)) return 3;",
         "    }",
-        "    printf(\"%d\\n\", write_patched(\"rel\", &base, argv[2], argv[3], strtoull(argv[4], NULL, 16), &run, 1));",
+        "    printf(\"%d\\n\", hos_prompts_write_patched(\"rel\", &base, argv[2], argv[3], strtoull(argv[4], NULL, 16), &run, 1));",
         "    return 0;",
         "}", ""])
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         c, exe = tmp / "cache.c", tmp / "cache"
         c.write_text(harness, encoding="utf-8")
-        subprocess.run([a.cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(ROOT / "host"), str(c), str(ROOT / "host" / "prompts_base.c"), "-o", str(exe)], check=True)
+        subprocess.run([a.cc, "-std=gnu11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                        "-I", str(ROOT), "-I", str(ROOT / "host" / "posix"), "-I", str(ROOT / "tests" / "oracles"), str(c),
+                        str(ROOT / "host" / "prompts_cache.c"), str(ROOT / "tests" / "oracles" / "prompts_base.c"), "-o",
+                        str(exe)], check=True)
         game, out, key = tmp / "Common.bntx", tmp / "Common.bntx.zs", tmp / "Common.key"
         game.write_bytes(bytes(i * 7 & 0xFF for i in range(GAME)))
         base = tmp / "Common.bntx.base"   # (the game's bytes under the run: "HPBS", 1, size, no samples, one run)

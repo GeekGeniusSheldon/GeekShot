@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 #include "../gpu/vk/compat/longshot_env.h"
+#define SPIRV_PACK_NO_ZSTD   // (the store keeps its blobs as they are here: tests/spirv_pack_test.cpp has zstd's)
 #include "../gpu/vk/spirv_pack.h"
 
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); std::exit(1); } } while (0)
@@ -119,7 +120,7 @@ bool disk_listing = true;
 bool disk_on = true;
 bool disk_zstd = false;
 // (the shader store, as vk_progcache.cpp has it: on when main is given a folder for it)
-spirv_pack::Store store;
+spirv_pack::Store* store = new spirv_pack::Store;   // (as vk_progcache.cpp holds it)
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
@@ -268,11 +269,11 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 3) {   // (a shader store folder: the SPIR-V kept there, the records naming it)
-        CHECK(mkwvk::store.open(argv[2]));
+        CHECK(mkwvk::store->open(argv[2]));
         mkwvk::store_on = true;
     }
     test_drop_loaded(arg);
-    if (mkwvk::store_on) mkwvk::store.close();
+    if (mkwvk::store_on) mkwvk::store->close();
     std::printf("PASS: a loaded program's shader modules let go once its noted pipelines are built, and remade from the file\n");
     return 0;
 }

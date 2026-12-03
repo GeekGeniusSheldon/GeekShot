@@ -34,9 +34,11 @@ def check_source():
     mem = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
     rep = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     need("vk_memory.cpp", mem, ['#include "wb_learn.h"'])
-    # (the cap from RX_VK_WB_MAX_KB through the header's rule, 0: none; the table's probation from RX_VK_WB_PROBATION)
+    # (the cap from writeback_max_kb (RX_VK_WB_MAX_KB, n + 1) through the header's rule, 1: none; the table's probation from
+    # writeback_probation (RX_VK_WB_PROBATION))
     need("vk_memory.cpp: wb_cap()", block(mem, "uint64_t wb_cap()"),
-         ['wb_learn::max_bytes(getenv("RX_VK_WB_MAX_KB"))', 'env_int("RX_VK_WB_PROBATION", (int)wb_table.probation)'])
+         ["setting_number(settings_start().writeback_max_kb, 1)", "wb_learn::max_bytes(max_kb.c_str())",
+          "wb_table.probation = (uint32_t)settings_start().writeback_probation;"])
     need("vk_memory.cpp: wb_leave_out()", block(mem, "bool wb_leave_out(uint64_t lo, uint64_t hi"),
          ["if (!wb_cap()) return false;", "std::lock_guard lk(wb_learn_mu);", "wb_table.plan(lo, hi, wb_cap(), mirror_epoch, keep)"])
     # (a CPU read or write counts only in a large binding the table follows)

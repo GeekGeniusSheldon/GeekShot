@@ -14,6 +14,8 @@ folder; `longshot-builder` is a thin command over it.
 - [`src/read.rs`](src/read.rs): `ReadStage`, the read stage over `game-files` and `image`;
   [`src/hle.rs`](src/hle.rs): the symbols the image binds to the host; [`src/clashes.rs`](src/clashes.rs): a mod's
   ExeFS patch that would stop a hook site refused, naming it.
+- [`src/modsites.rs`](src/modsites.rs): the mods' own hook sites the build takes (accepted, with `hooks.unsafe`), handed
+  to the lift, and the game folder's `mod_sites.txt`.
 - [`src/folder.rs`](src/folder.rs): the game folder's checks, the files swapped in, `longshot_build.json` for `update`;
   [`src/verify.rs`](src/verify.rs): `longshot-builder verify`, the folder checked against the installed note, and
   repaired.
@@ -22,18 +24,18 @@ folder; `longshot-builder` is a thin command over it.
 - [`src/layout.rs`](src/layout.rs): the per-user cache, a work folder per game folder, the shared stores.
 - [`src/sources.rs`](src/sources.rs): the tree and tools a release carries: the pack's one writer (`write`,
   `tree_entries`, `tool_entries`, by `longshot-packager release sources`) and its reader, unpacked at first use;
-  [`src/tools/`](src/tools/mod.rs): the build tools and the stamps (`longshot-builder stamps`); `tools.lock` read and
+  [`src/tools/`](src/tools/mod.rs): the build tools and the stamps (`longshot-builder dev stamps`); `tools.lock` read and
   checked (`lock.rs`, its one reader), the tools' archives made and unpacked the same every time (`archive.rs`), Longshot's
   store and the release API read with curl (`store.rs`), for `longshot-builder dev tools` and `longshot-packager` (their command line:
   `cli.rs`);
   [`src/runtimes.rs`](src/runtimes.rs): the upscalers' vendor runtimes, pinned by SHA-256.
-- [`src/log.rs`](src/log.rs), [`src/redact.rs`](src/redact.rs): the run log, without the player's home folder and
-  name; [`src/times.rs`](src/times.rs): `build_times.json`; [`src/perf.rs`](src/perf.rs): `longshot-builder perf-report`.
+- [`src/log.rs`](src/log.rs): the run log, without the player's home folder and name (`crash::redact`); [`src/times.rs`](src/times.rs): `build_times.json`; [`src/perf.rs`](src/perf.rs): `longshot-builder perf-report`.
 
 ## Used by / uses
 
 Used by `longshot-builder` and `longshot-packager` (and `synthetic-game`'s test). Uses `build-assets`, `build-compile`, `build-core`,
-`game-files`, `image`, `lift`, `sites`, serde, serde_json, sha2, ruzstd and sha1_smol.
+`game-files`, `image`, `lift`, `sites`, `modtool`, `mod-store`, `mods-stamp`, `profile-mods`,
+`launcher-profile`, `schema`, serde, serde_json, sha2, ruzstd and sha1_smol.
 
 ## Rules it keeps
 
@@ -45,7 +47,7 @@ Used by `longshot-builder` and `longshot-packager` (and `synthetic-game`'s test)
 - One build at a time in a work folder, and none into a game folder that overlaps the dump, the work folder, the
   stores or the tools: refused before anything is touched.
 - The shader preparation never fails a build, and the build's times are taken before it.
-- The log is redacted by the game's own rule (`host/log_redact.c`); stdout, which a launcher reads, stays as it is.
+- The log is redacted by the one rule (`crash::redact`); stdout, which a launcher reads, stays as it is.
 - The work folder and everything in it are made from the game and stay on the PC.
 
 ## Tests
@@ -58,8 +60,7 @@ cargo test -p build-driver
 small image (instructions assembled here), the real lift lifts it, a stand-in compile links nothing but files; then an
 update (everything reused) and a failed link (what the next build is left); a build into the dump, or a second build
 into one game folder from another work folder, is refused. The unit tests cover the folder's swaps, the layout, the
-sources' pack, the tools, the runtimes, the times, the log and its redaction, and the perf report. The `redact`
-example is what `tests/test_log_redact.py` compares with the C rule.
+sources' pack, the tools, the runtimes, the times, the log and its redaction, and the perf report.
 
 See [a build](../../../docs/dev/reference/builder.md#a-build), [what a release carries](../../../docs/dev/reference/builder.md#what-a-release-carries),
 [the stores and the work folder](../../../docs/dev/reference/builder.md#the-stores-and-the-work-folder),

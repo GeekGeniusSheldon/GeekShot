@@ -22,13 +22,13 @@ def main():
     source = SOURCE.read_text(encoding="utf-8")
     state = block(source, "void dynamic_state(VkCommandBuffer cmd")
     # (the margin's size is device_policy.h's equal_depth_bias: 64 on Intel's Windows driver but on Battlemage and Lunar
-    # Lake, then RX_VK_EQ_BIAS, read by device_policy_env; tests/test_device_policy.py has it on each GPU and the switch's
-    # values)
+    # Lake, then the equal_depth_bias setting (RX_VK_EQ_BIAS), read by device_policy_settings; tests/test_device_policy.py
+    # has it on each GPU and the setting's values)
     if "static const float eq_bias = dev.policy.equal_depth_bias;" not in state:
         raise SystemExit("the margin is not device_policy.h's equal_depth_bias")
     policy = (ROOT / "gpu" / "vk" / "device_policy.h").read_text(encoding="utf-8")
-    if 'get("RX_VK_EQ_BIAS")' not in policy:
-        raise SystemExit("no RX_VK_EQ_BIAS switch")
+    if 'number(Sw::equal_depth_bias, "equal_depth_bias", s.equal_depth_bias, 1, 10000,' not in policy:
+        raise SystemExit("no equal_depth_bias setting (RX_VK_EQ_BIAS)")
     if "p.equal_depth_bias = policy_rule::equal_depth_bias(f.driver_id, f.device_id);" not in policy:
         raise SystemExit("the margin is not computed by policy_rule::equal_depth_bias")
     eq_rule = block(policy, "inline float equal_depth_bias(VkDriverId driver, uint32_t device)")

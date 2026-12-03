@@ -23,6 +23,7 @@ def main():
     args = parser.parse_args()
     text = args.source.read_text(encoding='utf-8')
     helper = (block(text, 'void sorted_merge(') + chr(10) + block(text, 'void cpu_words_merge(') + chr(10) +
+              block(text, 'void cw_sync_mode(') + chr(10) + block(text, 'void cut_cpu_words_baseline(') + chr(10) +
               block(text, 'void memory_cpu_owned(') + chr(10) + block(text, 'void cut_cpu_words('))
     fixture = r'''
 #include <algorithm>
@@ -33,12 +34,21 @@ def main():
 #include <mutex>
 #include <set>
 #include <vector>
-struct Pool { uint64_t lo; };
+#include "wb_cpu_words_fast.h"
+namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
+struct Pool { uint64_t lo, hi; };
 struct VkBufferCopy { uint64_t srcOffset, dstOffset, size; };
 bool mirror_on() { return true; }   // (the pools here have mirrors: without, no word is noted, tests/test_mirror_bookkeeping.py)
 std::mutex cpu_words_mu;
 std::vector<uint64_t> cpu_words, cpu_words_recent, cpu_words_new;   // (the big and the recent sorted sets, and noted since: vk_memory.cpp)
-#define CHECK(ok) do { if (!(ok)) { std::fprintf(stderr, "failed line %d\n", __LINE__); std::exit(1); } } while (0)
+// (RX_VK_WB_CPU_WORDS_FAST: 0 the sorted sets, 1 the set by page, 2 both, compared)
+int cw_mode = 0;
+int wb_cpu_words_fast_mode() { return cw_mode; }
+wb_cpu_words_fast::CpuWordsPageSet cpu_words_set;
+wb_cpu_words_fast::Stats st_cw_fast;
+int cw_last_mode = -1;
+void logf(const char*, ...) {}
+#define CHECK(ok) do { if (!(ok)) { std::fprintf(stderr, "failed line %d, mode %d\n", __LINE__, cw_mode); std::exit(1); } } while (0)
 ''' + helper + r'''
 // after a merge: both sets sorted with no repeats, no word in both, nothing left noted, and together exactly the words in want
 bool sets_hold(const std::set<uint64_t>& want) {
@@ -58,20 +68,23 @@ void reset() {
     cpu_words.clear();
     cpu_words_recent.clear();
     cpu_words_new.clear();
+    cpu_words_set.clear();
 }
 // owned: words noted since the last merge; kept: words merged before (in the big set already)
-void check(uint64_t start, uint64_t end, std::initializer_list<uint64_t> owned, std::initializer_list<uint64_t> kept = {}) {
-    const Pool pool{0x1000};
-    cpu_words.clear();
-    cpu_words_recent.clear();
-    cpu_words_new.clear();
+void check_mode(uint64_t start, uint64_t end, std::initializer_list<uint64_t> owned, std::initializer_list<uint64_t> kept) {
+    const Pool pool{0x1000, 0x2000};
+    reset();
+    cw_last_mode = cw_mode;
     std::set<uint64_t> owned_words;
     for (uint64_t offset : kept) cpu_words.push_back(pool.lo + offset), owned_words.insert(pool.lo + offset);
     std::sort(cpu_words.begin(), cpu_words.end());
     for (uint64_t offset : owned) cpu_words_new.push_back(pool.lo + offset), owned_words.insert(pool.lo + offset);
+    if (cw_mode != wb_cpu_words_fast::kOff)
+        for (uint64_t w : owned_words) cpu_words_set.insert_range(w, 8);
+    if (cw_mode == wb_cpu_words_fast::kOn) cpu_words.clear(), cpu_words_new.clear();
     std::vector<VkBufferCopy> runs{{start, start, end - start}};
     cut_cpu_words(pool, runs);
-    CHECK(sets_hold(owned_words));
+    if (cw_mode != wb_cpu_words_fast::kOn) CHECK(sets_hold(owned_words));
     std::set<uint64_t> copied;
     uint64_t previous_end = start;
     for (const auto& run : runs) {
@@ -85,6 +98,29 @@ void check(uint64_t start, uint64_t end, std::initializer_list<uint64_t> owned, 
         const bool expected = byte >= start && byte < end && !owned_words.count((pool.lo + byte) & ~7ull);
         CHECK(copied.count(byte) == expected);
     }
+    CHECK(st_cw_fast.mismatches == 0);
+}
+void check(uint64_t start, uint64_t end, std::initializer_list<uint64_t> owned, std::initializer_list<uint64_t> kept = {}) {
+    for (cw_mode = 0; cw_mode < 3; cw_mode++) check_mode(start, end, owned, kept);
+    cw_mode = cw_last_mode = 0;
+}
+// the words noted stay noted when the switch moves (the A/B), either way
+void check_switch() {
+    const Pool pool{0x1000, 0x2000};
+    for (int from = 0; from < 3; from++)
+        for (int to = 0; to < 3; to++) {
+            reset();
+            cw_mode = cw_last_mode = from;
+            memory_cpu_owned(0x1010, 8);
+            cw_mode = to;
+            memory_cpu_owned(0x1020, 8);
+            std::vector<VkBufferCopy> runs{{0, 0, 48}};
+            cut_cpu_words(pool, runs);
+            CHECK(runs.size() == 3 && runs[0].size == 16 && runs[1].srcOffset == 24 && runs[1].size == 8 && runs[2].srcOffset == 40);
+        }
+    CHECK(st_cw_fast.mismatches == 0);
+    cw_mode = cw_last_mode = 0;
+    reset();
 }
 // the recent set goes into the big one once it is past max(4096, an eighth of the big one), and is emptied
 void check_promotion() {
@@ -184,6 +220,7 @@ int main() {
     check_promotion();
     check_clear();
     check_repeats();
+    check_switch();
     std::puts("PASS: partial report-word overlaps excluded; every nonowned byte preserved; both sets cut, kept apart, promoted "
               "and forgotten as they should be");
 }
@@ -192,7 +229,7 @@ int main() {
         cpp = Path(tmp) / 'fixture.cpp'
         exe = Path(tmp) / 'fixture.exe'
         cpp.write_text(fixture, encoding='utf-8')
-        subprocess.run([args.cxx, '-std=c++20', '-include', ENV_ON_H, '-Wall', '-Wextra', '-Werror', str(cpp), '-o', str(exe)], check=True)
+        subprocess.run([args.cxx, '-std=c++20', '-include', ENV_ON_H, '-I', str(ROOT / 'gpu/vk'), '-Wall', '-Wextra', '-Werror', str(cpp), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 

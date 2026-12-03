@@ -75,6 +75,7 @@ class Build(unittest.TestCase):
         with mock.patch.object(lb, "RUST_DIR", os.path.join(folder, "checkout", "builder")), \
                 mock.patch.object(lb.renhdrum, "toolchain", lambda cache, std: os.path.join(folder, "rust", "bin")), \
                 mock.patch.object(lb, "offline_cargo_home", lambda cache, work: os.path.join(work, "cargo-home")), \
+                mock.patch.object(lb, "shaderc_lib", lambda target, cache: os.path.join(cache, "shaderc", target)), \
                 mock.patch.object(lb, "problems", lambda data, target, this_pc=False: []), \
                 mock.patch.object(lb.subprocess, "run", run), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -83,6 +84,7 @@ class Build(unittest.TestCase):
                           "--out", os.path.join(folder, "out", lb.NAMES[target])])
         self.assertEqual(rc, 0)
         (cmd, env), = calls
+        self.assertEqual(env["SHADERC_LIB_DIR"], os.path.join(folder, "cache", "shaderc", target))
         return rustc_flags(env), os.path.join(folder, "checkout", "builder"), work, sysroot
 
     def check(self, target, folder):
@@ -90,12 +92,15 @@ class Build(unittest.TestCase):
         self.assertIn("--remap-path-prefix=%s=rust" % rust, flags)
         self.assertIn("--remap-path-prefix=%s=crates" % os.path.join(work, "crates"), flags)
         if target == "windows":
-            for want in (["-C", "target-feature=+crt-static"], ["-C", "link-arg=-Wl,--no-insert-timestamp"]):
+            for want in (["-C", "target-feature=+crt-static"], ["-C", "link-arg=-Wl,--no-insert-timestamp"],
+                         ["-C", "link-arg=-l:libc++.a"], ["-C", "link-arg=-l:libc++abi.a"]):
                 self.assertIn(want, pairs(flags))
         else:
             for want in (["-C", "link-arg=-Wl,--build-id=none"], ["-C", "link-arg=--sysroot=%s" % sysroot],
-                         ["-C", "link-arg=-fuse-ld=lld"]):
+                         ["-C", "link-arg=-fuse-ld=lld"], ["-C", "link-arg=-l:libstdc++.a"]):
                 self.assertIn(want, pairs(flags))
+        # (each flag whole: a string added to the list one character at a time is not rustc's)
+        self.assertEqual([f for f in flags if len(f) < 2], [], "flags of one character")
         return flags
 
     def test_the_flags(self):
@@ -115,6 +120,70 @@ class Build(unittest.TestCase):
             flags = self.check("windows", os.path.join(self.dir, "pc"))
         self.assertNotIn("pc", flags)
         self.assertNotIn("--cfg=pc", flags)
+
+
+
+class OfflineCargoHome(unittest.TestCase):
+    """offline_cargo_home: crates.io replaced by the one directory of vendored crates, so cargo downloads nothing"""
+
+    def test_the_source_is_the_directory(self):
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.object(lb.renhdrum, "vendor_crates", lambda cache, into, lock: os.makedirs(into)):
+            home = lb.offline_cargo_home(os.path.join(work, "cache"), work)
+            with open(os.path.join(home, "config.toml"), encoding="utf-8") as f:
+                text = f.read()
+        self.assertEqual(text, '[source.crates-io]\nreplace-with = "pinned"\n\n[source.pinned]\ndirectory = "%s"\n'
+                         % os.path.join(work, "crates").replace("\\", "/"))
+
+
+class Program(unittest.TestCase):
+    """`program`: the release's steps in the release's order, for both systems, from this checkout; the last release's
+    objects taken only when there are some (a pull request's run has none: all compiled)"""
+
+    def whats(self, steps):
+        return [w for w, _, _ in steps]
+
+    def test_linux_runs_the_release_s_steps_in_order(self):
+        steps = lb.program_steps("linux", "pr-1-0123abcd", "/t", "/o/b", 4)
+        self.assertEqual(self.whats(steps)[:5], ["the linker and sysroot", "longshot-packager",
+                                                 "tools.lock has every tool, each in Longshot's store",
+                                                 "tools.lock's archives in Longshot's store",
+                                                 "longshot-builder, before its pack"])
+        self.assertEqual(self.whats(steps)[-3:], ["the pack", "the program with its pack", "its headers"])
+        build = dict((w, a) for w, a, _ in steps)["longshot-builder, before its pack"]
+        self.assertIn(os.path.join("/t", "link-tools", "sysroot"), build)
+        self.assertEqual(build[build.index("--profile") + 1], "dist")
+        third = [e for w, _, e in steps if w == "the third-party objects"][0]
+        self.assertEqual(third["LONGSHOT_THIRD_PARTY_OBJECTS"], "0", "no last release: everything compiled")
+        pack = dict((w, a) for w, a, _ in steps)["the pack"]
+        self.assertNotIn("--reuse", pack)
+        self.assertIn("pr-1-0123abcd", pack)
+        self.assertIn("third_party/renhdrum/renhdrum.so=" + os.path.join("/t", "renhdrum", "renhdrum.so"), pack)
+        renhdrum = dict((w, a) for w, a, _ in steps)["RenHDrum"]
+        self.assertEqual(renhdrum[2], os.path.join(ROOT, "scripts", "renhdrum.py"), "the scripts' own, never the tree's")
+
+    def test_windows_compiles_for_windows_with_llvm_mingw(self):
+        steps = lb.program_steps("windows", "v1.2.3", "/t", "/o/b.exe", 4, llvm_mingw="/m")
+        self.assertNotIn("the linker and sysroot", self.whats(steps))
+        third = [e for w, _, e in steps if w == "the third-party objects"][0]
+        self.assertEqual((third["RX_TARGET"], third["LONGSHOT_MINGW"]), ("windows", "/m"))
+        args = dict((w, a) for w, a, _ in steps)
+        self.assertIn("/m", args["longshot-builder, before its pack"])
+        self.assertIn("windows-x64", args["the build tools"])
+        self.assertEqual(args["the program with its pack"][-1], "/o/b.exe")
+        self.assertIn("/m", args["liblongshot_rs.a"], "QuickJS-ng's C compiled by llvm-mingw")
+
+    def test_the_last_release_s_objects_and_pack_are_reused_when_there(self):
+        with tempfile.TemporaryDirectory() as d:
+            objects = os.path.join(d, "objects", "third_party_objects")
+            os.makedirs(objects)
+            Path(objects, "set.json").write_text("{}")
+            Path(d, "sources.pack").write_bytes(b"pack")
+            steps = lb.program_steps("linux", "nightly-1", "/t", "/o/b", 4, last=d)
+            third = [e for w, _, e in steps if w == "the third-party objects"][0]
+            self.assertEqual(third["LONGSHOT_THIRD_PARTY_OBJECTS"], objects)
+            pack = dict((w, a) for w, a, _ in steps)["the pack"]
+            self.assertEqual(pack[pack.index("--reuse") + 1], os.path.join(d, "sources.pack"))
 
 
 if __name__ == "__main__":

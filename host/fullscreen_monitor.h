@@ -28,9 +28,13 @@ int hos_monitor_count(void);
 int hos_monitor_info(int index, MkwVkMonitor *out);
 void hos_monitor_select(const char *id);
 int hos_monitor_screen_size(int *width, int *height);
+/* The current or main monitor's size without reading the game's settings (the saved monitor left out): the screen's
+   shape the settings' migration reads, so it is known before the settings file is first opened. */
+int hos_monitor_main_size(int *width, int *height);
 void hos_monitor_publish(const MkwVkMonitor *list, int count, int window_ready);
 void hos_monitor_wanted(char out[512]);
 void hos_monitor_load(void);
 int hos_monitor_start_fullscreen(void);
-/* Windows may enumerate on the startup thread; Linux publishes before starting the game thread. */
+/* Windows may enumerate on the startup thread; Linux publishes before starting the game thread. Never reads the game's
+   settings (hos_monitor_load does), so the screen's shape is known before they are opened. */
 void hos_monitor_prepare(void);

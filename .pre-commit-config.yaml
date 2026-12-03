@@ -6,10 +6,13 @@ repos:
     hooks:
       - id: check-yaml
       - id: check-json
+        # (a tsconfig.json is JSON with comments, as TypeScript reads it: tsgo checks it)
+        exclude: (^|/)tsconfig(\.[a-z]+)?\.json$
       - id: end-of-file-fixer
         exclude: ^(third_party/|gpu/third_party/|gpu/vk/sirit/|website/public/fonts/)
       - id: trailing-whitespace
-        exclude: ^(third_party/|gpu/third_party/|gpu/vk/sirit/|website/public/fonts/)
+        # (a .tsv's trailing tab is an empty last column; the CRT shaders are kept as their authors wrote them)
+        exclude: ^(third_party/|gpu/third_party/|gpu/vk/sirit/|website/public/fonts/|game/mods/crt/effects/)|\.tsv$
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.22.1
     hooks:

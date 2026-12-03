@@ -3,12 +3,12 @@ commands a player's build gives it, so the other system's branches of host code 
 for Windows with llvm-mingw on its Linux runner (.forgejo/workflows/ci.yml, host-windows); nothing is linked and no game
 file is read. Python's standard library only.
 
-    RX_TARGET=windows LONGSHOT_MINGW=<llvm-mingw> RX_CPM=<CPM cache> \\
+    RX_TARGET=windows LONGSHOT_MINGW=<llvm-mingw> LONGSHOT_HEADERS=<folder> LONGSHOT_FFMPEG=<folder> \\
         python -I scripts/check_host_compile.py --work <scratch folder> [--cargo cargo] [--jobs N]
 
 The commands are build-compile's (its `plan` example, `--mode dry-run --commands`: every unit, its flags, nothing
-compiled), in a work folder whose gen/ holds only the lift's runtime headers: builder/rt/ and an a64_config.h with the lift's
-switches at placeholder values (lift::whole::files config_h's form; their values change no branch the compiler checks).
+compiled), in a work folder whose gen/ holds only the lift's runtime, builder/rt/ (its a64_config.h the lift ABI's fixed
+choices, as every lift writes it).
 Each host unit is then compiled with -fsyntax-only, as many at once as --jobs.
 """
 import argparse
@@ -21,16 +21,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (python -I leaves the script's folder off the path)
 from helpers import ROOT  # noqa: E402
 
-CONFIG_H = """/* check_host_compile.py: placeholder values of the lift's choices (lift::whole::files config_h) */
-#ifndef A64_CONFIG_H
-#define A64_CONFIG_H
-#define A64_HOST_BASE 0x100000000ULL
-#define A64_DIRTY_PAGES 0x20000000000ULL
-#define A64_WRITE_TRACK 1
-#define A64_MARK_BITMAP 1
-#define A64_POLLING 1
-#endif
-"""
 # (a unit's line in the plan's output, then its command on the next, indented)
 FATES = ("compile ", "stored ", "up to date ")
 
@@ -41,8 +31,6 @@ def synthetic_gen(work):
     os.makedirs(rt)
     for f in os.listdir(os.path.join(ROOT, "builder", "rt")):
         shutil.copy2(os.path.join(ROOT, "builder", "rt", f), rt)
-    with open(os.path.join(rt, "a64_config.h"), "w", encoding="utf-8") as f:
-        f.write(CONFIG_H)
 
 
 def rejoin(words):

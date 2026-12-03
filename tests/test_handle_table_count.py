@@ -2,7 +2,7 @@
 """A handle table's elements behind the game's own count of its records name no texture.
 
 A shader that reads a texture handle from a table at an index of its own gets a descriptor array of HANDLE_TABLE_SIZE (64)
-elements, and stage_handles computes element k's handle from the game's table (OoT's light table: a 16-byte header, then
+elements, and stage_handles computes element k's handle from the game's table (the game's light table: a 16-byte header, then
 96-byte records, the shadow map's handle in each). The game's table holds as many records as the frame needs (3 in Kokiri
 Forest, about 20 in Castle Town by day); the records behind them are leftovers of earlier frames, and their handles name
 slots the game has released and given to other textures since. The draw fetched all 64, and a fetch uploads a texture

@@ -1,12 +1,12 @@
+#include "menu/caps_name.h"   // (a name cut on a UTF-8 character's boundary)
 #include "menu_module.h"
 #include "reshade/fx_builtin.h"
 
-#ifndef MENU_LAYOUT_ONLY
 #include "menu/reshade.h"
 #include "reshade/fx_runtime.h"
 #include "vk_menu_hit.h"
-#include "vk_ui.h"
-#endif
+#include "vk_ui_theme.h"
+#include "menu/settings_apply.h"
 
 namespace mkwvk {
 namespace {
@@ -26,7 +26,6 @@ const std::vector<const char*>& preset_choices() {
     return choices;
 }
 
-#ifndef MENU_LAYOUT_ONLY
 std::vector<std::string> user_names;
 enum CompareControl { Enabled, Back, Preset, UserFile };
 struct Comparison {
@@ -75,7 +74,6 @@ void list_user_presets() {
     user_names = reshade::user_presets();
     const auto current = std::ranges::find(user_names, reshade::user_selection());
     user_pick = current == user_names.end() ? 0 : static_cast<int>(current - user_names.begin()) + 1;
-    menu_row_top(&user_pick, static_cast<int>(user_names.size()));
     user_listed = true;
 }
 
@@ -91,24 +89,9 @@ void user_picked(int choice) {
     }
 }
 
-std::string filename(int choice) {
-    // (the row's first showing: the list read and the row put on the file in use, not "Choose a preset" until a Rescan.
-    // This call's choice is the value from before; the row draws the one now from the next frame)
-    if (!user_listed) list_user_presets();
-    return choice > 0 && static_cast<size_t>(choice) <= user_names.size() ? user_names[choice - 1] : "Choose a preset";
-}
-
-const char* preset_hint(int v, int variant) {
-    static thread_local std::string hint;
-    if (!v || variant >= 0) return nullptr;
-    hint = reshade::status();
-    return hint.empty() ? nullptr : hint.c_str();
-}
-#endif
 
 }  // namespace
 
-#ifndef MENU_LAYOUT_ONLY
 namespace reshade_menu {
 
 bool comparing() { return comparison.open; }
@@ -164,19 +147,19 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
     const float row = 34 * s, gap = 5 * s;
     const float height = (row + gap) * (comparison.has_user_row() ? 3 : 2) + gap;
     const float x = (c.w - width) * 0.5f, y = c.h - c.safe - height;
-    const ImVec2 start(x, y), end(x + width, y + height);
+    const ui::Vec2 start(x, y), end(x + width, y + height);
     c.d->AddRectFilled(start, end, ui::kBox, 4 * s);
     c.d->AddRect(start, end, ui::kEdge, 4 * s);
     hits.clear(start.x, start.y, end.x, end.y);
     c.d->PushClipRect(start, end, true);
-    auto control = [&](CompareControl id, ImVec2 a, ImVec2 b, const char* label, bool arrows = false) {
+    auto control = [&](CompareControl id, ui::Vec2 a, ui::Vec2 b, const char* label, bool arrows = false) {
         const bool focused = id == comparison.focus;
         if (focused) ui::gold(c, a, b);
         else c.d->AddRectFilled(a, b, ui::kCellName);
         c.d->AddRect(a, b, focused ? ui::kGoldHi : ui::kEdge, 0, std::max(1.0f, s));
-        const ImU32 ink = focused ? ui::kGoldInk : ui::kInk;
+        const ui::Col ink = focused ? ui::kGoldInk : ui::kInk;
         const float arrow = arrows ? std::min(38 * s, (b.x - a.x) * 0.22f) : 0;
-        c.d->PushClipRect(ImVec2(a.x + arrow, a.y), ImVec2(b.x - arrow, b.y), true);
+        c.d->PushClipRect(ui::Vec2(a.x + arrow, a.y), ui::Vec2(b.x - arrow, b.y), true);
         ui::text_mid_centre(c, c.f.strong, 16 * s, (a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f,
                             ink, label);
         c.d->PopClipRect();
@@ -185,8 +168,8 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
             const float mid = (a.y + b.y) * 0.5f;
             ui::text_mid_centre(c, c.f.strong, 18 * s, a.x + arrow * 0.5f, mid, ink, "<");
             ui::text_mid_centre(c, c.f.strong, 18 * s, b.x - arrow * 0.5f, mid, ink, ">");
-            hits.add(a.x, a.y, a.x + arrow, b.y, menu_hit::kButton, id, 0, 0, 0, 0, -1);
-            hits.add(b.x - arrow, a.y, b.x, b.y, menu_hit::kButton, id, 0, 0, 0, 0, 1);
+            hits.add(a.x, a.y, a.x + arrow, b.y, menu_hit::kButton, id, -1);
+            hits.add(b.x - arrow, a.y, b.x, b.y, menu_hit::kButton, id, 1);
         }
     };
     const float top = y + gap, middle = x + width * 0.5f;
@@ -205,7 +188,7 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
     if (comparison.enabled && (!comparison.has_user_row() || !comparison.files.empty())) {
         const auto status = reshade::status();
         if (!status.empty() && !status.starts_with("Ready")) {
-            const ImVec2 a(x, y - 28 * s), b(end.x, y - gap);
+            const ui::Vec2 a(x, y - 28 * s), b(end.x, y - gap);
             c.d->AddRectFilled(a, b, ui::kBox, 4 * s);
             c.d->PushClipRect(a, b, true);
             ui::text_mid_centre(c, c.f.body, 13 * s, middle, (a.y + b.y) * 0.5f, ui::kSoft, status.c_str());
@@ -215,27 +198,28 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
 }
 
 }  // namespace reshade_menu
-#endif
 
-MENU_MODULE(reshade) {
-    menu::tab("graphics")
-        .heading("post_processing", "Post-processing", menu::before("detail"))
-        .row({.key = "reshade_preset", .label = "ReShade preset",
-              .help = "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets.",
-              .value = &opts.reshade, .lo = 0, .hi = reshade::last_builtin_preset, .choices = preset_choices(),
-              .preset_exempt = true, .hint = MENU_HOOK(preset_hint), .on_change = MENU_HOOK(reshade::select)})
-        .row({.key = "reshade_compare", .label = "Compare ReShade Preset",
-              .help = "Preview presets. Back restores your saved selection.",
-              .kind = menu::Kind::Action,
-              .on_activate = MENU_HOOK(start_comparison)})
-        .row({.key = "reshade_user_pick", .label = "User preset file",
-              .help = "Copy INI files to reshade/presets and FX and FXH files to reshade/shaders, then rescan.",
-              .value = &user_pick, .lo = 0, .hi = 0, .preset_exempt = true, .shown = [] { return opts.reshade == reshade::user_preset; },
-              .text = MENU_HOOK(filename), .on_change = MENU_HOOK(user_picked)})
-        .row({.key = "reshade_rescan", .label = "Rescan ReShade presets",
-              .help = "Refreshes the user preset list and reloads the selected file.",
-              .kind = menu::Kind::Action,
-              .shown = [] { return opts.reshade == reshade::user_preset; }, .on_activate = MENU_HOOK(scan_presets)});
+
+// (#2434: the preset, then the user's file, from the game's snapshot, in that order as the rows had them)
+MENU_SETTINGS(reshade, "reshade_preset", "reshade_user_pick") {
+    // (the presets this build has, and the user's file a place in the files listed now: the renderer's lists)
+    if (take_setting(opts.reshade, std::clamp(now.reshade_preset, 0, reshade::last_builtin_preset)))
+        reshade::select(opts.reshade);
+    if (take_setting(user_pick, std::clamp(now.reshade_user_pick, 0, static_cast<int>(user_names.size())))) user_picked(user_pick);
+}
+
+// (#2434: its buttons by their keys, apart from the rows: the game's typed press)
+MENU_PRESS(reshade_compare, "reshade_compare", false) { start_comparison(); }
+MENU_PRESS(reshade_rescan, "reshade_rescan", false) { scan_presets(); }
+
+/// The User preset file's files, in its order, for the capabilities
+void menu_caps_reshade(LsCapabilities* out) {
+    if (!user_listed) list_user_presets();
+    out->n_reshade_files = 0;
+    for (const std::string& n : user_names) {
+        if (out->n_reshade_files >= LS_CAPS_LIST) break;
+        caps_name(out->reshade_files[out->n_reshade_files++], LS_CAPS_NAME_BYTES, n.c_str());
+    }
 }
 
 }  // namespace mkwvk

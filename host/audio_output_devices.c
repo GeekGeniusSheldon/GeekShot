@@ -6,6 +6,7 @@
 #include <limits.h>
 #include "audio_output_devices.h"
 #include "options_path.h"
+#include "game_settings.h"   /* (the start's Output device) */
 #ifdef _WIN32
 #include <mmsystem.h>
 #include <mmddk.h>
@@ -31,8 +32,8 @@ static void load_preference(void) { /* preference_lock exclusive */
     preference_loaded = 1;
     const char *path = hos_options_file();
     if (!path || !*path) return;   /* No chosen settings path: Default, without a beside-game fallback. */
-    FILE *f = fopen(path, "r");
-    if (f) { audio_output_read_id(f, wanted, sizeof wanted); fclose(f); }
+    /* (the start's Output device, by its id: the game's settings, host/game_settings.h) */
+    if (!audio_output_copy_id(wanted, sizeof wanted, HOS_SETTING_START(output_device_id, ""))) wanted[0] = 0;
 }
 void hos_audio_output_preference(char *id, int capacity, unsigned *generation) {
     if (!id || capacity <= 0 || !generation) return;

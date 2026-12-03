@@ -1,5 +1,5 @@
 """Game-free checks of recomplauncher.json, RecompLauncher's profile of Longshot: it parses, every settings key is a row of
-the in-game menu, and its steps are longshot-builder's: the release's one program, Longshot.exe or Longshot.x86_64, builds the
+the in-game menu, and its steps are longshot-builder's: the release's one program, Longshot.exe or Longshot, builds the
 version folder's game folder builds/default for the profile {config}/Longshot (build --game ... --profile ...
 --output recomplauncher, RecompLauncher's progress and error lines: the profile's profile.json, then the build) and is what
 players start (play.rs, with the same --profile: the fast check, the folder updated when needed, then the game), the game
@@ -11,7 +11,6 @@ Run with: python -I tests/test_recomplauncher_json.py
 """
 import json
 from pathlib import Path
-import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,31 +20,71 @@ class RecompLauncherJsonTests(unittest.TestCase):
     def test_settings_are_menu_rows(self):
         manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["format"], 1)
-        menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-        rows = {re.sub(" ", "_", name.lower()) for name in re.findall(r'\{TAB_[A-Z]+, "([^"]+)"', menu)}
-        # (vk_menu.cpp ini_key: the rows whose key is not their name, renamed rows keeping the key an options file has:
-        # output_res, resolution, upscaling, frame_rate_cap, dlss)
-        ini_key = menu.split("const char* ini_key(const Row& r) {", 1)[1].split("\n}", 1)[0]
-        rows |= set(re.findall(r'return "([a-z_0-9]+)";', ini_key))
-        # (#1633: the rows the menu's modules describe, gpu/vk/menu/, by their keys)
-        for module in (ROOT / "gpu" / "vk" / "menu").glob("*.cpp"):
-            rows |= set(re.findall(r'\.key = "([a-z_0-9]+)"', module.read_text(encoding="utf-8")))
-        # (and the game's rows, game/menu/: data the menu adds, by their keys)
-        for table in (ROOT / "game" / "menu").glob("*.c"):
-            rows |= set(re.findall(r'\.key = "([a-z_0-9]+)"', table.read_text(encoding="utf-8")))
+        # (#2434 f: every row of the menu is a mod's declaration, its key the setting's id)
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from devtools import mod_manifest
+        decls = {}
+        for folder in mod_manifest.folders(ROOT / "game" / "mods"):
+            for s in mod_manifest.read(folder).get("settings", []):
+                decls[s["id"]] = s
         keys = {key for setting in manifest["settings"] for choice in setting["choices"] for key in choice["set"]}
         self.assertTrue(keys)
-        # (keys the game reads that are no menu row: Compile shaders, which the preparation reads, vk_draw.cpp compile_all)
-        draw = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
-        read_elsewhere = {"compile_shaders"} if '"compile_shaders="' in draw else set()
-        self.assertEqual(keys - rows - read_elsewhere, set())
+        self.assertEqual(keys - set(decls), set())
+        # (each value one its setting takes, as the old files' lines have it: a choice's index, a toggle's 0 or 1, a
+        # slider's number in its range, a size as WxH; and each default the setting's own)
+        def check(key, text):
+            d = decls[key]
+            if d.get("codec") == "size":
+                self.assertRegex(text, r"^\d+x\d+$", key)
+                return
+            n = int(text)
+            kind = d["type"]
+            if kind == "toggle":
+                self.assertIn(n, (0, 1), key)
+            elif kind == "choice" and "choicesFrom" not in d:
+                self.assertIn(n, range(len(d["options"])), key)
+            elif kind == "slider":
+                self.assertTrue(d["min"] <= n <= d["max"], key)
+        for setting in manifest["settings"]:
+            for choice in setting["choices"]:
+                for key, text in choice["set"].items():
+                    check(key, text)
+            for key, text in setting.get("defaults", {}).items():
+                self.assertIn(key, decls, setting["id"])
+                if decls[key].get("codec") != "size":
+                    self.assertEqual(int(text), int(decls[key].get("default", 0)), key)
+        # (Compile shaders is the build's, never a setting: prepare's --compile-shaders, its option ticked or not)
+        self.assertNotIn("compile_shaders", keys)
+        prepare = manifest["prepare"]
+        self.assertEqual(prepare["args"][-2:], ["--compile-shaders", "most"])
+        shaders = [o for o in prepare["options"] if o["args"][0] == "--compile-shaders"]
+        self.assertEqual([(o["args"], o["default"]) for o in shaders], [(["--compile-shaders", "all"], False)])
+
+    def test_settings_are_written_where_the_game_reads_them(self):
+        # (#2822 review B17: RecompLauncher edits ini and TOML line by line, a key's table the text before its first `/`,
+        # never quoted; settings.toml's tables are mod ids, `["system/graphics"]`, which it cannot address. So it writes
+        # its own file of the old lines in the profile's settings folder, launcher.ini, which the game reads over
+        # settings.toml at each start, the lines it changed since: settings_now.rs read_launcher)
+        manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["config"], [{"id": "main", "format": "ini",
+                                               "file": [{"path": "{config}/Longshot/settings/launcher.ini"}]}])
+        self.assertTrue(all(s.get("in", "main") == "main" for s in manifest["settings"]))
+        crate = (ROOT / "builder" / "crates" / "launcher-profile" / "src" / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn('SETTINGS_LAUNCHER: &str = "launcher.ini"', crate)
+        game = ROOT / "game" / "crates" / "longshot-game" / "src"
+        self.assertIn('LAUNCHER_FILE: &str = "launcher.ini"', (game / "settings_file.rs").read_text(encoding="utf-8"))
+        self.assertIn("doc.read_launcher();", (game / "settings_now.rs").read_text(encoding="utf-8"))
+        # (the folder is there before the first start: build --profile makes it)
+        play = (ROOT / "builder" / "crates" / "longshot-builder" / "src" / "play.rs").read_text(encoding="utf-8")
+        self.assertIn('create_dir_all(dir.join("settings"))', play)
 
     def test_builds_into_the_launchers_game_folder(self):
         # (RecompLauncher issue 215: without --out the build went to ~/Games/Longshot, not the drive the player
         # installed to. The install folder is the version folder (build_driver::play): the program and the game folder
         # builds/default it plays, beside it. The profile is {config}/Longshot (on Windows %APPDATA%\Longshot, where the
-        # game kept its saves before): the game keeps its saves in its saves/ and its settings in its settings.ini
-        # (LONGSHOT_PROFILE, host/longshot_profile.h).)
+        # game kept its saves before): the game keeps its saves in its saves/ and its settings in its
+        # settings/settings.toml (LONGSHOT_PROFILE, host/longshot_profile.h).)
         manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
         prepare = manifest["prepare"]["args"]
         self.assertEqual(prepare[prepare.index("--profile") + 1], "{config}/Longshot")
@@ -53,16 +92,18 @@ class RecompLauncherJsonTests(unittest.TestCase):
         out, profile = "{install}/builds/default", "{config}/Longshot"
         play = (ROOT / "builder" / "crates" / "build-driver" / "src" / "play.rs").read_text(encoding="utf-8")
         crate = (ROOT / "builder" / "crates" / "launcher-profile" / "src" / "lib.rs").read_text(encoding="utf-8")
+        # (the folders' names are game_files::code_mods', the one rule the play and the tools take; play.rs uses them)
+        code_mods = (ROOT / "builder" / "crates" / "game-files" / "src" / "code_mods.rs").read_text(encoding="utf-8")
         for const in ('BUILDS: &str = "builds"', 'DEFAULT_BUILD: &str = "default"'):
-            self.assertIn(const, play)
-        for const in ('SAVES: &str = "saves"', 'SETTINGS: &str = "settings.ini"'):
+            self.assertIn(const, code_mods)
+        self.assertIn("pub use game_files::code_mods::{BUILDS, DEFAULT_BUILD", play)
+        for const in ('SAVES: &str = "saves"', 'SETTINGS_DIR: &str = "settings"', 'SETTINGS: &str = "settings.toml"'):
             self.assertIn(const, crate)
         # (Play starts the release's program for the same profile, which updates that folder and starts the game it
         # holds: play.rs)
-        self.assertEqual(manifest["start"]["program"], ["Longshot.exe", "Longshot.x86_64"])
+        self.assertEqual(manifest["start"]["program"], ["Longshot.exe", "Longshot"])
         self.assertEqual(manifest["start"]["args"], ["--profile", "{config}/Longshot"])
         self.assertEqual(manifest["folders"]["game"][0]["path"], out)
-        self.assertEqual(manifest["config"][0]["file"][0]["path"], profile + "/settings.ini")
         self.assertIn(profile + "/saves/save", manifest["saves"])
         self.assertNotIn("{home}/Games", json.dumps(manifest))
 
@@ -71,7 +112,7 @@ class RecompLauncherJsonTests(unittest.TestCase):
         # its saves in the profile's saves/save (LONGSHOT_PROFILE), and its mouse's sensitivity in its user folder, the
         # per-user place below, as a game started by itself has it. Started by itself, before the
         # instance, it kept them in <user>/save: on Windows %APPDATA%\Longshot ({config}/Longshot, RecompLauncher's AppData\Roaming), where
-        # hos_main.c's saves_dir moves <game folder>/user once, or <game folder>/user when that could not move;
+        # the builder (build_core::user_folder) moves <game folder>/user once, or <game folder>/user when that could not move;
         # $XDG_DATA_HOME/longshot ({local}/longshot) on Linux. That
         # Linux folder, and %LOCALAPPDATA%\Longshot on Windows, also hold the builder, the launcher, NVIDIA's DLSS files, the
         # NFC tags and the save backups, none of which a save copy may carry: so the save folder, never the whole data folder)
@@ -82,11 +123,10 @@ class RecompLauncherJsonTests(unittest.TestCase):
                                              linux + "/save", linux + "/mouse_sens.txt",
                                              roaming + "/save", roaming + "/mouse_sens.txt"])
         self.assertIn('"%s\\\\save\\\\%016llx%016llx"', (ROOT / "host" / "nn_fs.c").read_text(encoding="utf-8"))
-        main = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
-        self.assertIn('snprintf(beside_user, HOS_PATH_CAP, "%s" SEP_S "user", dir);', main)
-        self.assertIn('if (!hos_user_dir) hos_user_dir = saves_dir(beside_user);', main)
-        self.assertIn('"/longshot"', main)
-        self.assertIn('"%s\\\\Longshot", appdata', main)
+        chooser = (ROOT / "builder" / "crates" / "build-core" / "src" / "user_folder.rs").read_text(encoding="utf-8")
+        self.assertIn('let old = game.join("user");', chooser)
+        self.assertIn('Some(data.join("longshot"))', chooser)
+        self.assertIn('a.join("Longshot")', chooser)
         self.assertIn('"%s/mouse_sens.txt", hos_user_dir', (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8"))
 
     def test_old_save_copies_go_back_where_they_came_from(self):
@@ -110,7 +150,7 @@ class RecompLauncherJsonTests(unittest.TestCase):
         # progress and error lines on stdout (--output recomplauncher). A build of a folder it built before keeps what did not change, as an update)
         manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
         prepare = manifest["prepare"]
-        self.assertEqual(prepare["program"], ["Longshot.exe", "Longshot.x86_64"])
+        self.assertEqual(prepare["program"], ["Longshot.exe", "Longshot"])
         self.assertEqual(prepare["args"][0], "build")
         self.assertEqual(prepare["args"][prepare["args"].index("--profile") + 1], "{config}/Longshot")
         self.assertEqual(prepare["args"][prepare["args"].index("--output") + 1], "recomplauncher")
@@ -127,8 +167,11 @@ class RecompLauncherJsonTests(unittest.TestCase):
         text = json.dumps(manifest)
         for old in ("--cli", "--prepare", "--fetch-", "--accept-nvidia", "AppImage", "LongshotBuilder", "make_game"):
             self.assertNotIn(old, text)
-        # (each tick adds an upscaler and the license it is fetched under, longshot-builder's --upscaler and --accept-licenses)
+        # (each tick but Compile all shaders adds an upscaler and the license it is fetched under, longshot-builder's
+        # --upscaler and --accept-licenses)
         for option in prepare["options"]:
+            if option["id"] == "all_shaders":
+                continue
             args = option["args"]
             self.assertEqual(args[0::2], ["--upscaler", "--accept-licenses"], option["id"])
             self.assertIn(args[1], ("dlss", "fsr4", "xess"))
@@ -150,6 +193,10 @@ class RecompLauncherJsonTests(unittest.TestCase):
         self.assertIn('pub const NAMES: [&str; 2] = ["%s", "%s"];' % tuple(start), names)
         play = (ROOT / "builder" / "crates" / "longshot-builder" / "src" / "play.rs").read_text(encoding="utf-8")
         self.assertIn("pub use build_driver::play::NAMES;", play)
+        # (the old Linux name lives with the release's folder layout now)
+        self.assertIn("pub use release::OLD_LINUX_NAME;", play)
+        release = (ROOT / "builder" / "crates" / "release" / "src" / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn('pub const OLD_LINUX_NAME: &str = "Longshot.x86_64";', release)
         # (its exit statuses, explained: never built, a build, update or start that failed, with its log, and the
         # profile in use by another start, single.rs)
         codes = manifest["exit_codes"]

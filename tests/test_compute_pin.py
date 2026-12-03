@@ -87,7 +87,7 @@ def check_source():
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     needed = block(draw, "bool compute_pin_needed(const Program& p) {")
     for needle, why in (("dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA", "the default is no longer Mesa's Intel driver alone"),
-                        ('getenv("RX_VK_COMPUTE_PIN")', "the switch is gone"),
+                        ('setting_word(settings_start().compute_pin, {nullptr, "all", "lanes"})', "the setting (RX_VK_COMPUTE_PIN) is gone"),
                         ("compute_program_uses(p, p.stages[0])", "the rule no longer reads the program's record")):
         if needed.find(needle) < 0:
             raise SystemExit("compute_pin_needed: " + why)
@@ -120,7 +120,7 @@ def check_source():
     for needle, why in (("if (d.fallback ||", "it judges the mesh fallback's stages"),
                         ("compute_pin::too_big(dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, pinned, d.phis, limit)",
                          "it is not compute_pin::too_big on Mesa's Intel driver"),
-                        ('getenv("RX_VK_COMPUTE_PHI_LIMIT")', "the switch is gone"),
+                        ('setting_number(settings_start().compute_phi_limit, 1)', "the setting (RX_VK_COMPUTE_PHI_LIMIT) is gone"),
                         ("fallback_size::parse_limit(e, v)", "the switch is not read as digits only")):
         if needle not in refused:
             raise SystemExit("compute_refused: " + why)

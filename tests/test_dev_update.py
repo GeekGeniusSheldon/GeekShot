@@ -224,14 +224,14 @@ class Update(unittest.TestCase):
         self.assertEqual(self.read(EXE), "old game")
 
     def test_build_command(self):
-        """The tree's own longshot-builder (`dev.py packs run`): a `dev build` from dev.py's game into a folder it did not
+        """The tree's own longshot-builder (`dev.py builder --tree`): a `dev build` from dev.py's game into a folder it did not
         build, and of one it did from the game and upscalers its record names (longshot_build.json, or an earlier
         builder's name for it); the work folder and the log update's own"""
         tree = os.path.join(self.tmp, "tree")
         env = mock.patch.object(build, "environment", lambda: {})
         game = mock.patch.object(build, "game_source", lambda c: "G.nup")
         ups = mock.patch.object(build, "upscalers", lambda e: "none")
-        run = [sys.executable, "-I", os.path.join(tree, "scripts", "dev.py"), "packs", "run", "--tree", tree, "--"]
+        run = [sys.executable, "-I", os.path.join(build.ROOT, "scripts", "dev.py"), "builder", "--tree", tree, "--"]
         with env, game, ups:
             e, cmd = update.build_cmd(tree, self.game, "L")   # (not longshot-builder's folder: dev.py's game)
             self.assertEqual(cmd[:len(run) + 6], run + ["dev", "build", "--game", "G.nup", "--out", self.game])
@@ -247,7 +247,7 @@ class Update(unittest.TestCase):
                 f.write('{"format":1,"builder":"v1","game":{"folder":{"romfs":"/d/romfs","exefs":"/d/exefs"}},"upscalers":[]}')
             e, cmd = update.build_cmd(tree, self.game, "L")   # (the folder's own record, a dump's)
             self.assertEqual(cmd[:len(run) + 8],
-                             run + ["dev", "build", "--game", "/d", "--out", self.game, "--upscaler", "none"])
+                             run + ["dev", "build", "--game", os.path.normpath("/d"), "--out", self.game, "--upscaler", "none"])
             self.assertNotIn("--language", cmd, "the folder's language kept")
         self.assertEqual(cmd[cmd.index("--work") + 1], update.part("work"))
         self.assertEqual(cmd[cmd.index("--log") + 1], "L")

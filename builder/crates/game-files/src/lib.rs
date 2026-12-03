@@ -14,13 +14,16 @@
 //! Every failure a player can act on is a [`build_core::Error::Player`] with a stable code.
 
 pub mod checks;
+pub mod code_mods;
 pub mod disk;
 mod le;
 pub mod mod_layout;
+pub mod modules;
 pub mod nso;
 pub mod nup;
 pub mod patches;
 pub mod romfs;
+pub mod switches;
 pub mod title;
 pub mod zstd;
 

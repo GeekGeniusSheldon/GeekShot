@@ -1,5 +1,5 @@
 // The render target pool's bound by default (vk_texture.cpp pool_cap): a twelfth of what the driver allows the process, from 256 MB
-// to 768 MB. OoT makes its transient targets (a 384 x 384 depth target, 1280 x 720, 640 x 360 and 2560 x 1440 ones) at shifted
+// to 768 MB. The game makes its transient targets (a 384 x 384 depth target, 1280 x 720, 640 x 360 and 2560 x 1440 ones) at shifted
 // offsets of a scratch heap every frame; a dead one is reusable a frame or two after it is let go, once the GPU is done with it, so
 // the pool has to hold two or three frames of them. At 256 MB it held less than that at 2560 x 1440: in Castle Town's market at
 // night it destroyed ~22,000 images in 100 s for being over its bound and the replay made as many again, two a frame (vkDestroyImage
@@ -17,7 +17,7 @@ namespace mkwvk::target_pool {
 inline constexpr uint64_t kMinMB = 256, kMaxMB = 768;
 // How long an image waits in the pool for the next target of its shape, in presents (RX_VK_POOL_IDLE). The dead targets come
 // back to the pool every present (dead_targets.h), and a shape the game makes every frame is taken again within a present or two.
-// One that waits longer is a shape that is not coming back: OoT gives each character near the camera a depth map whose side it
+// One that waits longer is a shape that is not coming back: the game gives each character near the camera a depth map whose side it
 // computes anew every frame (397, 439, 479 ...), each a pool key of its own. At 120 presents those filled the pool to its bound.
 inline constexpr uint64_t kIdlePresents = 8;
 
@@ -91,7 +91,7 @@ enum class Fit : uint8_t { fits, own_memory, type, alignment, too_small, too_big
 /// Whether a pooled render target's allocation can hold a new image whose create info missed the pool, or why not: a memory type
 /// the new image can use, an offset its alignment divides, at least its size and at most 1.5 times it (what is left over is held as
 /// long as the image is; or its own size class, which under 1 MB may be more), and not memory of its own, which Vulkan binds to the
-/// one image it was made for (VkMemoryDedicatedAllocateInfo). OoT's shadow maps are the case: a side new every frame (397, 439,
+/// one image it was made for (VkMemoryDedicatedAllocateInfo). The game's shadow maps are the case: a side new every frame (397, 439,
 /// 479 ...), so the pool's keys never match while one of nearly the same size waits in it.
 inline Fit verdict(uint64_t pooled_bytes, uint64_t pooled_offset, uint32_t pooled_memory_type, bool pooled_dedicated,
                    uint64_t need_bytes, uint64_t need_alignment, uint32_t need_memory_type_bits);
@@ -154,7 +154,7 @@ inline uint64_t idle_presents(const char* env, int reuse_level, bool integrated)
 /// Size classes for the render targets' allocations (RX_VK_TARGET_REUSE_MEMORY=2): a target of the pooled kind is made on an
 /// allocation of its requirement rounded up to a class, from 64 KiB in steps of a quarter, each a multiple of the 64 KiB the class
 /// allocations are aligned to (so the class is all it takes in its block), the largest the block; its image takes what it needs of
-/// it. OoT's shadow maps change side by a few texels a frame, mostly growing as a character nears: the image let go of last frame
+/// it. The game's shadow maps change side by a few texels a frame, mostly growing as a character nears: the image let go of last frame
 /// was a few percent too small for this frame's. In a class, any image of it fits any pooled allocation of it. Where fewer than 8
 /// fit a block, a class holds no fewer to a block than the requirement rounded to 64 KiB would (a 1280 x 800 RGBA16F target: two
 /// to a 16 MB block, with or without). What it costs, over the requirement rounded to 64 KiB: at most a quarter, 6% on average over

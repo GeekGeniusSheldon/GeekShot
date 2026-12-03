@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <vulkan/vulkan.h>
+#include "part_adaptive_fast.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -19,6 +20,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+namespace part_adaptive_fast = mkwvk::part_adaptive_fast;
 static void require(bool ok,const char* why) { if(!ok) { std::fprintf(stderr,"FAIL: %s\n",why); std::exit(1); } }
 struct Allocation { std::vector<uint8_t> cpu,visible; };
 using VmaAllocation=Allocation*;
@@ -78,10 +80,20 @@ std::unordered_map<int,int>& handle_hits() { static std::unordered_map<int,int> 
 struct BankCache { uint64_t at=0; };
 std::array<std::array<BankCache,2>,2>& bank_cache() { static std::array<std::array<BankCache,2>,2> b;return b; }
 void make_dummies() {}
+void tex_desc_memo_begin_recording() {}   // (vk_draw.cpp: the memos a recording begins afresh, none kept here)
+void pipe_fast_begin_recording() {}
+void cmd_fast_begin_recording() {}
+void desc_span_fast_begin_recording() {}
+void ubo_ssbo_fast_begin_recording() {}
 void mesh_conv_begin_recording() {}   // (vk_draw.cpp: no indirect mesh draws converted here)
 /* FLUSH */
 /* BEGIN */
-struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0,part=0;bool submitted=false; size_t upload_idx=0; };
+struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0,part=0;bool submitted=false; size_t upload_idx=0; part_adaptive_fast::UploadSlotState upload_state{true, true}; int adaptive_mode = 2; bool upload_eager = false; };
+thread_local Recording* up_rec=nullptr;
+struct {
+    std::atomic<uint64_t> parts{0}, lazy_skips{0}, mismatches{0};
+    std::atomic<bool> active{false};
+} part_adaptive_check;   // (vk_replay.cpp: RX_VK_PART_ADAPTIVE=check)
 struct Expected { BufferRef ref;std::vector<uint8_t> bytes; };
 std::map<VkCommandBuffer,std::vector<Expected>> expected;
 std::vector<int> submitted_slots;
@@ -89,7 +101,8 @@ std::map<VkCommandBuffer,int> slots;
 bool texture_uploads_recorded() { return true; }
 void gprof_submitted(int,bool) {}
 void gpu_time_end(Recording&) {}
-VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer) { return VK_SUCCESS; }
+std::map<VkCommandBuffer,int> ended;
+VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer c) { ended[c]++; return VK_SUCCESS; }
 VkSemaphore timeline{},rec_timeline{};
 uint64_t rec_seq=0;
 std::mutex rec_map_mu;
@@ -132,7 +145,7 @@ void queue_flush_locked() {
 }
 uint64_t occ_part_lo = UINT64_MAX, occ_part_hi = 0;   // (vk_replay.cpp, RX_VK_OCC_COPY: the recording's queries, forgotten at its submit)
 // (vk_replay.cpp, RX_VK_RECORDER_PARTS: a part's end and submit for the recorder thread, never asked for here: rec::parts_wanted)
-struct PartSubmit { Recording* r; uint64_t value, seq, reflex; bool uploads, signal_value; };
+struct PartSubmit { Recording* r; uint64_t value, seq, reflex; bool uploads, signal_value, upload_begun; };
 void post_part_submit(const PartSubmit&) { require(false, "a part handed to a recorder thread"); }
 /* SUBMIT */
 static Recording recording(int slot) {
@@ -169,7 +182,9 @@ int main(int argc,char**argv) {
     if(batch) {require(queued==0,"batch retained before queue use");queue_flush_locked();}
     if(mode=="reuse") {
         expected[a.cmd].clear();draw_begin_recording(0,a.cmd,2);require(res[0].si==0 && res[0].used==0 && res[0].streams.size()==3,"real begin resets used range and retains grown streams");
-        write(a,69,7);submit_recording(a);
+        write(a,69,7);part_adaptive_fast::mark_upload_begun(a.upload_state);submit_recording(a);
     }
-    require(a.submitted,"healthy recording submitted");std::puts("PASS: production draw stream input visibility and submission paths");
+    require(a.submitted,"healthy recording submitted");
+    require(ended[a.upload] && ended[a.upload]==ended[a.cmd] && !part_adaptive_check.mismatches,"uploads begun are ended with their recording");
+    std::puts("PASS: production draw stream input visibility and submission paths");
 }

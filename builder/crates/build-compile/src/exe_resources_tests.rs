@@ -22,6 +22,7 @@ fn options(name: &str) -> Options {
         ir_text: None,
         early: None,
         gate: None,
+        carried_rust: None,
     }
 }
 
@@ -77,6 +78,6 @@ fn the_desktop_and_window_icons_use_separate_resource_groups() {
 #[test]
 fn the_linux_game_is_named_longshot() {
     // (NVIDIA's Linux driver files its shader cache by the program's file name alone: tests/test_driver_cache_folder.py)
-    assert_eq!(game_exe_name(true), "longshot");
-    assert_eq!(game_exe_name(false), "longshot.exe");
+    assert_eq!(game_exe_name(true), "longshot-game");
+    assert_eq!(game_exe_name(false), "longshot-game.exe");
 }

@@ -1,7 +1,7 @@
 // (longshot) Threaded rendering, the Insert menu's row (vk_menu.cpp, threaded_rendering= in longshot_options.ini): Auto, On or
 // Off, as one rule every reader shares: the menu (vk_menu.cpp threaded_choice resolves it once, at the start, and hands each
 // reader its half: menu_render_thread, menu_recorder_thread), the replay (vk_replay.cpp render_thread_mode), the recorder
-// (vk_recorder.h mode_from_env), the host's present poll (HOS_OPT_RENDER_THREAD, host/nvn_native.c, through async_on) and the
+// (vk_recorder.h mode_from_env), the host's present poll (LsRendererStatus.render_thread, host/nvn_native.c, through async_on) and the
 // checks (tests/test_threaded_rendering.py compiles this file alone).
 //
 //   Off    the replay on the game's submitting thread, the recorder as RX_VK_RECORDER chooses it: as before the row
@@ -12,7 +12,7 @@
 //          cores_of below), in two tiers:
 //            kAutoCores (4) or more: the render thread and the recorder thread, as On;
 //            fewer: off, as Off.
-//          Where only buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or RX_VK_MIRROR=0), the render
+//          Where only buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or buffer_mirrors=Off), the render
 //          thread stays off while without_mirrors() runs the recorder thread alone with serial replay at
 //          kAutoRecorderOnlyCores (6) or more physical cores, and leaves 4- and 5-core systems off.
 //          And off where the mode is not safe, whatever the CPU (the caller says so: the capture off, RX_VK_LOW_SPEC, a
@@ -80,7 +80,7 @@ constexpr bool kAutoEnabled = true;
 /// cannot be read, usable_cores counts logical processors instead (its fallback, older than this tier)
 constexpr unsigned kAutoCores = 4;
 /// (longshot) Physical-core threshold for running the recorder thread alone under Auto when buffer-pool mirrors are absent
-/// (integrated GPUs where !f.discrete(), or RX_VK_MIRROR=0): only the render thread runs a frame ahead of replay and needs
+/// (integrated GPUs where !f.discrete(), or buffer_mirrors=Off): only the render thread runs a frame ahead of replay and needs
 /// buffer-pool mirrors, while the recorder thread replays synchronously under replay_mu and offloads only Vulkan command
 /// recording and submits (RX_VK_RECORDER_PARTS). Holding this tier at 6 physical cores leaves 4- and 5-core non-mirrored
 /// handhelds (such as the Steam Deck) unchanged until tested on that hardware
@@ -124,7 +124,7 @@ constexpr Choice choose(int setting, unsigned cores, bool unsafe, bool auto_enab
 /// mirrors), is asked only then
 constexpr bool auto_picked(const Choice& c) { return c.why == Why::AutoBothThreads; }
 
-/// (longshot) Auto's fallback when buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or RX_VK_MIRROR=0):
+/// (longshot) Auto's fallback when buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or buffer_mirrors=Off):
 /// only the render thread runs a frame ahead of replay and needs mirrors, whereas the recorder thread replays synchronously
 /// under replay_mu and offloads only Vulkan command recording and submits (RX_VK_RECORDER_PARTS). Keep the render thread off;
 /// at kAutoRecorderOnlyCores (6) or more physical cores run the recorder thread alone, and below that turn both off (leaving

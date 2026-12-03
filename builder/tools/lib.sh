@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # What every recipe of builder/tools/ shares (sourced by make.sh, and by windows-x64/dav1d.sh run alone): the checked
-# downloads (fetch, tree_is), the pinned zstd and nasm, and the builder whose `dev tools make` packs each archive.
+# downloads (fetch, tree_is), the pinned zstd and nasm, what both systems build the same way, and build-tools, which packs
+# each archive.
 #
 #   DEPS          linux-x64's work folder (default build-linux/deps)        both keep the same paths as every earlier
 #   WINDOWS_DEPS  windows-x64's work folder (default build-windows/deps)    make, so what is compiled is the same
@@ -42,14 +43,55 @@ tree_is() {   # folder sha256 download: an unpacked archive's files by name and 
     fi
 }
 
-# (longshot-builder, whose `dev tools make` packs each archive and `dev tools install` takes a tool: LONGSHOT_BUILD's
-# program, else the checkout's own through cargo (mise.toml pins Rust))
-builder() {
-    if [ -n "${LONGSHOT_BUILD:-}" ]; then "$LONGSHOT_BUILD" "$@"
-    else cargo run --release --locked -q -p longshot-builder -- "$@"; fi
+# (build-tools, whose `make` packs each archive and `install` takes a tool: BUILD_TOOLS's program, else the checkout's own
+# through cargo (mise.toml pins Rust))
+build_tools() {
+    if [ -n "${BUILD_TOOLS:-}" ]; then "$BUILD_TOOLS" "$@"
+    else cargo run --release --locked -q -p build-tools -- "$@"; fi
 }
 
-# The pinned zstd ($ZSTD, which `dev tools make` runs: the same files give the same bytes on every PC, whatever zstd its
+# llvm-mingw's Linux build of the pinned release, which cross-builds the Windows libraries: MINGW, its folder.
+mingw_linux() {
+    fetch "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VER/llvm-mingw-$LLVM_MINGW_VER-ucrt-ubuntu-22.04-x86_64.tar.xz" \
+        llvm-mingw-linux.tar.xz "$LLVM_MINGW_LINUX_SHA256"
+    MINGW=$WINDOWS_DEPS/llvm-mingw-linux
+    # (an earlier run's unpacked tree reused only when it is this pin's whole: the stamp, written last, names the archive
+    # it came from)
+    if [ "$(cat "$MINGW/.from-sha256" 2>/dev/null)" != "$LLVM_MINGW_LINUX_SHA256" ] || [ ! -x "$MINGW/bin/clang" ]; then
+        rm -rf "$MINGW" && mkdir -p "$MINGW"
+        tar -xJf "$DL/llvm-mingw-linux.tar.xz" -C "$MINGW" --strip-components=1
+        echo "$LLVM_MINGW_LINUX_SHA256" > "$MINGW/.from-sha256"
+    fi
+}
+
+# shaderc, the mods' shader compiler (glslang and SPIRV-Tools inside), as one static library in <out>/lib with its
+# licenses: the C++ the shaderc-sys crate holds, the crate Cargo.lock pins (its checksum the pin, SHADERC_SYS_*), built
+# as the crate's own build script builds it, with the compiler and the CMake arguments given.
+build_shaderc() {   # <work folder> <out> <cmake arguments ...>
+    local w=$1 out=$2 src
+    shift 2
+    fetch "https://static.crates.io/crates/shaderc-sys/shaderc-sys-$SHADERC_SYS_VER.crate" \
+        "shaderc-sys-$SHADERC_SYS_VER.crate" "$SHADERC_SYS_SHA256"
+    rm -rf "$w" "$out" && mkdir -p "$w" "$out/lib"
+    tar -xzf "$DL/shaderc-sys-$SHADERC_SYS_VER.crate" -C "$w" --strip-components=1
+    src=$w/build
+    # (no path of this machine, no date and no git commit in it: its build-version scripts ask git, here for a checkout
+    # above the folder, and the date)
+    (export SOURCE_DATE_EPOCH=0 GIT_CEILING_DIRECTORIES=$w GIT_DIR=$w/none
+     cmake -S "$src" -B "$w/out" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections -ffile-prefix-map=$w=shaderc ${SHADERC_FLAGS:-}" \
+        -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections -ffile-prefix-map=$w=shaderc ${SHADERC_FLAGS:-}" \
+        -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DENABLE_SPVREMAPPER=OFF -DENABLE_GLSLANG_BINARIES=OFF \
+        -DSHADERC_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF "$@"
+     ninja -C "$w/out" shaderc/libshaderc/libshaderc_combined.a)
+    cp "$w/out/shaderc/libshaderc/libshaderc_combined.a" "$out/lib/"
+    for part in shaderc glslang spirv-tools spirv-headers; do
+        cp "$(find "$src/$part" -maxdepth 1 -name 'LICENSE*' ! -name '*SPDX*' | sort | head -1)" "$out/LICENSE.$part"
+    done
+    rm -rf "$w"
+}
+
+# The pinned zstd ($ZSTD, which `build-tools make` runs: the same files give the same bytes on every PC, whatever zstd its
 # system has) and, with `nasm`, the pinned nasm first on the PATH (FFmpeg's and dav1d's x86 code assembled the same
 # everywhere). Each is built once into linux-x64's work folder and kept while its version stays the same.
 pinned_tools() {   # [nasm]

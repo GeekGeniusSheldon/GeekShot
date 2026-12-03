@@ -37,6 +37,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block, between  # noqa: E402
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -68,14 +69,17 @@ PREFIX = r'''
 #define VK_USE_64_BIT_PTR_DEFINES 0
 #include <vulkan/vulkan.h>
 #include "vk_present_rect.h"
+#include "framegen_auto.h"   // (mod-api's Auto Visual FPS target and overload guard, which framegen_record reads)
 using namespace mkwvk;
+int64_t gpu_time_ns() { return 0; }   // (vk_replay.cpp's: no timed recordings here)
+int menu_framegen_target() { return 0; }   // (the Visual FPS target: the game's frame_generation_target, Auto)
 using VmaAllocation = void*;
 constexpr int kMaxMult = 8;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 // (a failure that says what a player sees)
 #define EXPECT(x, why) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n  (%s)\n", __LINE__, why, #x); \
                                          std::exit(1); } } while (0)
-struct { int framegen = 2, framegen_by = 0, hdr_peak = 1000, hdr = 0, hdr_white = 203; } opts;   // (framegen_by 0: DLSS FG)
+struct { int framegen = 2, framegen_by = 0, hdr = 0; } opts;   // (framegen_by 0: DLSS FG; the paper white: hdr_paper_white)
 struct { bool hdr = false; std::mutex present_mu; } dev;
 void logf(const char*, ...) {}
 int env_switch(const char* name) {   // (vk_dlss.cpp's: -1 unset)
@@ -378,6 +382,7 @@ float pc_float(const Pass* p, int i) {
 }
 
 int main(int argc, char** argv) {
+    mkwvk::test_settings().hdr_paper_white = 203;   // (the paper white the HUD-less copy is encoded at)
     const std::string mode = argc > 1 ? argv[1] : "default";   // (default, off: RX_VK_DLSS_FG_HUDLESS=0, uir: _UIR=1)
     fg.thread_started = true;
     fg.frames[0] = {handle<VkImage>(), nullptr, handle<VkImageView>()};
@@ -560,13 +565,14 @@ def fixture(source):
     structs = between(fg, "struct Img {", "int64_t now_ns()")
     hud = between(fg, "struct HudState {", "void hud_retire(")
     gate = "".join(block(fg, m) + "\n" for m in FG_OPTIONAL if m in fg)
+    gate += between(fg, "struct AutoGuardState {", "bool auto_guard_enabled() {") + block(fg, "bool auto_guard_enabled() {") + "\n"
     hud_functions = "".join(block(fg, m) + "\n" for m in ("void hud_retire(", "void hud_free_dead(", "bool hud_image(",
                                                          "bool hud_layer_wanted(", "bool hudless_wanted(",
                                                          "VkFormat hud_layer_format(", "bool hud_layer(") + HUD_OPTIONAL
                             + ("bool hud_source(", "void framegen_hud_before(") if m in fg or m not in HUD_OPTIONAL)
     record = "".join(block(fg, m) + "\n" for m in ("void fixed_dues(", "ClockPlace fixed_clock(", "int64_t pace_lead(",
                                                   "int64_t fixed_hand_due(", "bool framegen_record("))
-    return (PREFIX + decls + NGX + DLSS_STUBS + dlss_part + structs + FG_STUBS + gate + hud + hud_functions + record +
+    return (SETTINGS_CXX + PREFIX + decls + NGX + DLSS_STUBS + dlss_part + structs + FG_STUBS + gate + hud + hud_functions + record +
             CASES)
 
 

@@ -1,8 +1,8 @@
 //! The run log: the build's event stream as it goes to stdout, also written to the work folder's `build.log` (and a
-//! file the caller names), whole lines at a time, without the player's home folder and name (the game's rule:
-//! crate::redact; players attach the log to build problems; stdout, which a launcher reads, stays as it is).
+//! file the caller names), whole lines at a time, without the player's home folder and name (the one rule:
+//! crash::redact; players attach the log to build problems; stdout, which a launcher reads, stays as it is).
 
-use crate::redact::Who;
+use crash::redact::Who;
 use std::io::Write;
 use std::path::Path;
 
@@ -123,7 +123,7 @@ mod tests {
         let d = crate::scratch("log");
         let f = d.join("build.log");
         let mut t = Tee::new(Box::new(std::io::sink()), &[&f], |error| panic!("{error}"));
-        t.who = Who { home: "/home/player".into(), user: "player".into(), folder: String::new(), windows: false };
+        t.who = Who { home: "/home/player".into(), user: "player".into(), ..Who::default() };
         write!(t, "reading /home/player/Games/x.nup").unwrap();
         writeln!(t, " now, from /media/player/usb").unwrap();
         write!(t, "half").unwrap();

@@ -9,11 +9,14 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from vk_host_members import host_table  # noqa: E402
 
 
 def block(text, marker):
@@ -32,7 +35,7 @@ def main():
     a = p.parse_args()
     menu = (ROOT / 'gpu/vk/vk_menu.cpp').read_text()
     tick = menu[menu.index('void menu_tick() {'):]
-    repeat = tick[tick.index('    {   // holding an arrow or the D-pad repeats it'):tick.index('    const bool can_clear_control')]
+    repeat = tick[tick.index('    {   // holding an arrow or the D-pad repeats it'):tick.index('    if (open_now.load()) {\n        press[1] |= pad(')]
     poll = tick[tick.index('    enum { K_N ='):tick.index('    // (longshot) the gamepads')]
     disp = (ROOT / 'host/display.c').read_text()
     hid = (ROOT / 'host/nn_hid.c').read_text()
@@ -41,8 +44,7 @@ def main():
     backend = (ROOT / 'host/rx_backend.c').read_text()
     assert 'int (*keyboard_counts)(int key);' in api
     assert 'int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }' in hid
-    assert 'hos_keyboard_counts,' in backend, 'the host table must wire the policy'
-    assert backend.index('hos_binding_is_default,') < backend.index('hos_keyboard_counts,')
+    assert host_table(backend).get('keyboard_counts') == 'hos_keyboard_counts', 'the host table must wire the policy'
     assert '(keyboard_enabled[i] && held[i] && held_ok[i])' in tick, 'suppressed arrows must not repeat'
     # the window records a press only when the row allowed it at that moment (the race fix this test runs)
     win = disp[disp.index('case WM_KEYDOWN: {'):disp.index('case WM_SYSKEYDOWN:')]
@@ -59,17 +61,23 @@ using HWND = int;
 using DWORD = unsigned;
 enum { VK_INSERT=45, VK_UP=38, VK_DOWN=40, VK_LEFT=37, VK_RIGHT=39,
        VK_ESCAPE=27, VK_F1=112, VK_RETURN=13, VK_DELETE=46, VK_BACK=8,
-       VK_TAB=9, VK_PRIOR=33, VK_NEXT=34, VK_HOME=36, VK_END=35, VK_F10=121,
-       HOS_OPT_KEYBOARD=54 };
+       VK_TAB=9, VK_PRIOR=33, VK_NEXT=34, VK_HOME=36, VK_END=35, VK_F10=121 };
 static LONG pad_count_now;
 enum { HOS_PAD_UP=11, HOS_PAD_DOWN=12, HOS_PAD_LEFT=13, HOS_PAD_RIGHT=14 };
 
 static int mode, current_key, pending_key, want_key;
-static bool focused=true, pad_last;
+static bool focused=true;
+[[maybe_unused]] static bool pad_last;
+static bool repeated[5];
 static std::atomic<bool> open_now{true};
-static int listening=0; static uint64_t raw=0;
+static uint64_t raw=0;
 static int64_t fake_t=1000000000LL; static int64_t prof_now() { return fake_t; }   // (never 0: held_since's sentinel)
-static int rx_option(int id, int fallback) { return id==HOS_OPT_KEYBOARD ? mode : fallback; }
+// (host/game_settings.h: the game's snapshot's keyboard row; the menu holds the input while it is open)
+static int row_mode() { return mode; }
+#define HOS_SETTING(field, otherwise) ((void)sizeof #field, (void)(otherwise), row_mode())
+static int hos_input_held() { return 0; }   // (as main's fixture: the policy sees no menu holding the input)
+// (gpu/vk/vk_api.h: a queued press counts while the window has the focus, the control bridge's always)
+static int mkw_vk_key_press_counts(int taken, int focused) { return taken == 2 || (taken != 0 && focused); }
 // POLICY
 static void mic_test_tick(bool) {}   // (menu_tick's MicTick guard)
 static int GetForegroundWindow() { return 1; }
@@ -81,8 +89,9 @@ static int take_key_press(int key) {
     pending_key=0;
     return 1;
 }
-static struct { int menu_shortcut=2; } opts;
-static struct Host { int (*take_key_press)(int); int (*keyboard_counts)(int); } h, *host=&h;
+struct LsSettings { int menu_shortcut=2; } now_settings;   // (the game's snapshot)
+static const LsSettings& settings_now() { return now_settings; }
+static struct Host { uint32_t version=81; int (*take_key_press)(int); int (*keyboard_counts)(int); } h, *host=&h;
 // the pressed-key slot of want_key in the poll's press[], as the poll's key order has it
 #define ACCEPTED() (want_key==VK_ESCAPE ? press[5] : want_key==VK_RETURN ? press[7] \
     : want_key==VK_TAB ? press[12] : want_key==VK_UP ? press[1] : want_key==VK_F1 ? press[6] : press[0])
@@ -150,9 +159,9 @@ int main() {
         if (!drained()) fail("emergency menu shortcut blocked (queued)",key);
     }
     // Insert with its shortcut row off: the window records it, the menu declines it, consumed either way
-    opts.menu_shortcut=1; want_key=VK_INSERT; mode=2; pad_count_now=1; win_keydown(VK_INSERT);
+    now_settings.menu_shortcut=1; want_key=VK_INSERT; mode=2; pad_count_now=1; win_keydown(VK_INSERT);
     if (drained()) fail("Insert accepted with its shortcut row off",VK_INSERT);
-    opts.menu_shortcut=2;
+    now_settings.menu_shortcut=2;
     // (issue #1563) an arrow held while Auto refused it must not start repeating when the controller goes away
     want_key=VK_UP; fake_t=1000000000LL; mode=0; pad_count_now=1; current_key=VK_UP;
     polled(VK_UP);                                  // refused: the pad is there

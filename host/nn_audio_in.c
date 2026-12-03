@@ -109,6 +109,20 @@ void hos_mic_select(int mode, const char *name, int index) {   /* (the row's cho
     snprintf(sel_name, sizeof sel_name, "%s", name ? name : "");
     ReleaseSRWLockExclusive(&list_lock);
 }
+/* Whether the game listens on the microphone now: it has started an input stream (its ocarina microphone option is on) and
+   the Insert menu's Microphone is not Off. For how an ocarina song was played (host/nn_hid.c oc_track,
+   game/crates/game-core/src/ocarina.rs); what was heard never leaves this file */
+int hos_mic_listening(void) {
+    AcquireSRWLockShared(&list_lock);
+    const int off = sel_mode == 0;
+    ReleaseSRWLockShared(&list_lock);
+    if (off) return 0;
+    int on = 0;
+    AcquireSRWLockShared(&lock);
+    for (int i = 0; i < MAX_STREAMS && !on; i++) on = streams[i].used && streams[i].started;
+    ReleaseSRWLockShared(&lock);
+    return on;
+}
 
 /* ---- the sources: one microphone (or silence) for the started streams of one format ---- */
 static uint16_t sdl_format(int f) {   /* (SDL_AudioFormat: little-endian, signed) */
@@ -461,7 +475,7 @@ HLE(_ZN2nn5audio41IsVirtualInputDeviceStreamFormatSupportedERKNS0_15AudioDeviceN
 
 /* OpenInputStream(InputStreamType *, void *work, size_t, const AudioDeviceName &, const StreamFormat &, int frames).
    StreamFormat: {SampleFormat, channel count, sample rate} (the game's: {2, 1, 48000}). (The overload with an
-   os::SystemEvent is not here: OoT does not import it, and a stub of it logs its first call, where an event never signalled
+   os::SystemEvent is not here: the game does not import it, and a stub of it logs its first call, where an event never signalled
    could leave a waiter blocked) */
 HLE(_ZN2nn5audio15OpenInputStreamEPNS0_15InputStreamTypeEPvmRKNS0_15AudioDeviceNameERKNS0_12StreamFormatEi) {
     const uint64_t obj = ARG(0), name = ARG(3), format = ARG(4);

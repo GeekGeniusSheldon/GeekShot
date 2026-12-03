@@ -7,6 +7,8 @@
 //! - `site-hooks`: hook sites as the lift lowers them, each a function a C test calls (site_hooks.rs);
 //! - `words`: single instructions as functions, for the semantics check (words.rs);
 //! - `decode <hex word> ...`: each instruction word as the decoder sees it;
+//! - `facts`, `disasm`: what discovery knows of each function, as files for the reverse-engineering index, and the
+//!   instructions of a range (facts.rs; docs/dev/reference/reverse-engineering.md);
 //! - `tools`: tools.lock, the build tools the builder carries: check, install, add, make (build-driver's `tools::cli`).
 //!
 //! A release's packaging is not here: it is longshot-packager's (builder/crates/longshot-packager).
@@ -14,6 +16,7 @@
 use std::process::ExitCode;
 
 mod discover;
+mod facts;
 mod lift_cmd;
 mod profile_cmd;
 mod site_hooks;
@@ -25,7 +28,7 @@ const USAGE: &str = "usage: longshot-builder dev discover --image <dir>
        longshot-builder dev lift (--work <dir> | --image <dir> --gen <dir>) [--repo <dir> | --host <dir> --tables <dir>]
                                  [--exefs <dir> | --npdm <file>] [--entries <file>] [--devirt <file>]
                                  [--profile-generate | --profile <file> [--hot-share F] [--hot-max N]]
-                                 [--no-polls] [--no-mark-bitmap] [--sync-all-at-calls] [--mark-each]
+                                 [--sync-all-at-calls] [--mark-each] [--watch-stores]
                                  [--no-simplify] [--split-over N] [--split-piece N] [--unit-cost N] [--hot-unit-cost N]
                                  [--cold-unit-cost N] [--jobs N] [--store <dir>] [--force]
                                  [--output json|text]
@@ -34,6 +37,8 @@ const USAGE: &str = "usage: longshot-builder dev discover --image <dir>
                                        <name>=<site>[@<pc>[:<callee>]][/<ident>] ...
        longshot-builder dev words --in <file> --pc <hex> --out <file.ll> --list <file> [--seq <file>] [--count-checks]
        longshot-builder dev decode <hex word> ...
+       longshot-builder dev facts --image <dir> --out <dir>
+       longshot-builder dev disasm --image <dir> <from>[-<to> | :<count>] ...
        longshot-builder dev tools [--lock <file>] check|install|add|make ...";
 
 fn decode(words: &[String]) -> ExitCode {
@@ -71,6 +76,8 @@ pub fn run(args: &[String]) -> ExitCode {
         Some("words") => words::run(&args[1..]),
         Some("profile") => profile_cmd::run(&args[1..]),
         Some("decode") if args.len() > 1 => decode(&args[1..]),
+        Some("facts") => facts::run(&args[1..]),
+        Some("disasm") => facts::run_disasm(&args[1..]),
         Some("tools") => build_driver::tools::cli::run("longshot-builder dev tools", &args[1..]),
         Some("--help" | "-h" | "help") => {
             crate::output::stdout(format_args!("{USAGE}"));

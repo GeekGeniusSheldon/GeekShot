@@ -8,6 +8,7 @@
 // later target is drawn over its storage. The game then reuses some lap's storage: the CPU writes over it. Which of them does the pass let
 // go of, with the textures within the budget (a sweep: nothing is over it) and over it?
 #include <algorithm>
+#include "settings_stand_in.h"   // (settings_start(): evict_min_unused, the cut pass's)
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -23,7 +24,9 @@
 
 #include "../gpu/vk/evict_retire.h"
 #include "../gpu/vk/keep_rendered.h"
+#include "../gpu/vk/sieve_evict.h"
 #include "../gpu/vk/target_overlap.h"
+#include "../gpu/vk/tex_btree_get_fast.h"
 #include "../gpu/vk/vram_compact.h"
 
 namespace mkwvk {
@@ -33,6 +36,7 @@ struct Texture {   // (the fields the pass and finalized_obsolete read)
     uint32_t levels = 1, layers = 1, depth = 1, width = 0, height = 0, id = 0, release_gen = 0;
     int nvn_format = 0;
     bool gpu_written = false, released = false, retiring = false;
+    std::atomic<uint8_t> sieve_visited{0};
     bool flush_ok = true;   // (flushable(): its texels can be written back)
 };
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
@@ -40,7 +44,12 @@ uint64_t frame_no = 1, total_bytes = 0;
 uint64_t retiring_bytes = 0;   // (none retire here: the pass's choice alone)
 std::map<uint64_t, std::unique_ptr<Texture>> textures;
 std::unordered_multimap<uint64_t, Texture*> by_gpu;
-std::map<uint64_t, std::pair<uint64_t, uint32_t>> gpu_owned;
+std::map<uint64_t, std::pair<uint64_t, uint64_t>> gpu_owned;
+GpuOwnedBTree gpu_owned_btree;
+// (RX_VK_TEX_BTREE_GET_FAST, the run's FAST: 0 the map, 1 the tree, 2 both, compared)
+int tex_btree_fast_cur_mode() { static const int m = std::getenv("FAST") ? std::atoi(std::getenv("FAST")) : 0; return m; }
+void sync_gpu_owned_mode(int) {}   // (both hold every range here)
+std::atomic<uint64_t> chk_checks{0}, chk_hits{0}, chk_mismatches{0};
 std::unordered_map<uint64_t, uint64_t> written_since_release;   // (guest address -> how many bytes of its storage the CPU has written)
 bool flushable(const Texture& t) { return t.flush_ok; }
 /// (what the CPU wrote of [guest, guest + size) after generation gen: the first `n` bytes of it, as one run, for the textures the run says)
@@ -75,7 +84,7 @@ constexpr uint64_t kTexels = 176 * 1024, kPad = 149 * 1024;   // (a tile's texel
 constexpr int kPerLap = 60, kLapFrames = 300;
 
 static void reset() {
-    textures.clear(), by_gpu.clear(), gpu_owned.clear(), written_since_release.clear();
+    textures.clear(), by_gpu.clear(), gpu_owned.clear(), gpu_owned_btree = {}, written_since_release.clear();
     frame_no = 1, total_bytes = 0;
 }
 static Texture* make_tile(uint64_t gpu, uint64_t bytes, uint64_t pad) {   // (drawn this present, once)
@@ -87,7 +96,7 @@ static Texture* make_tile(uint64_t gpu, uint64_t bytes, uint64_t pad) {   // (dr
     Texture* p = t.get();
     textures[t->id] = std::move(t);
     by_gpu.emplace(gpu, p);
-    gpu_owned[gpu] = {gpu + bytes, 1};
+    gpu_owned[gpu] = {gpu + bytes, 1}, gpu_owned_btree.insert(gpu, gpu + bytes, 1);
     total_bytes += bytes + pad;
     return p;
 }
@@ -154,5 +163,6 @@ int main() {
     CHECK("a texture of 16 KB is never judged by its pages", run(10, big, 2, 1.0, 16 * 1024, 48 * 1024) == 10 * kPerLap);
 
     if (!fails) std::puts("PASS: a finalized render target goes once the game has written over its storage");
+    CHECK("the tree answers as the map", chk_mismatches == 0);
     return fails ? 1 : 0;
 }

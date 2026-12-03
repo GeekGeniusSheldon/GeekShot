@@ -13,6 +13,8 @@ pub enum SiteCode {
     Entry(Vec<Stmt>),
     /// After the function returns, by any way out.
     Return(Vec<Stmt>),
+    /// Around the whole function: its wrapper calls this host function with the context and the body.
+    Wrap(String),
     /// After the instruction at `.0`.
     After(u64, Vec<Stmt>),
     /// Before the instruction at `.0`, on every way into it (a `jump` site's too).
@@ -88,6 +90,7 @@ fn rule(p: &Placed, rule: Rule, symbol: &str) -> Vec<Stmt> {
             ]
         }
         Rule::NoteU64 => vec![Stmt::SetGlobal(g, Expr::x(arg(p, "what", RegClass::X)))],
+        _ => crate::rules::code(p, rule, symbol),
     }
 }
 
@@ -95,6 +98,11 @@ fn rule(p: &Placed, rule: Rule, symbol: &str) -> Vec<Stmt> {
 /// call's hook sets X30 first.
 pub fn code(p: &Placed, call_at: impl Fn(u64) -> bool) -> SiteCode {
     let i = p.ident.as_str();
+    if let Hook::Wrapper { host } = &p.hook {
+        // (the placement gives a wrapper to a wrap site alone)
+        assert_eq!(p.point, Point::Wrap, "{}: a wrapper at {:?}", p.name, p.point);
+        return SiteCode::Wrap(host.clone());
+    }
     if let Hook::Rule { rule: r, symbol, .. } = &p.hook {
         let c = rule(p, *r, symbol);
         return match p.point {
@@ -110,6 +118,8 @@ pub fn code(p: &Placed, call_at: impl Fn(u64) -> bool) -> SiteCode {
         Point::Entry { can_return: false } => SiteCode::Entry(tell(i)),
         Point::Entry { can_return: true } => SiteCode::Entry(when_yes(i, Stmt::Return)),
         Point::Return => SiteCode::Return(tell(i)),
+        // (a wrap site has its wrapper: above)
+        Point::Wrap => unreachable!("{}: a wrap site with no wrapper", p.name),
         Point::After { pc } => SiteCode::After(pc, tell(i)),
         Point::Before { pc } => SiteCode::Before(pc, tell(i)),
         Point::Jump { pc, to } => SiteCode::Before(pc, when_yes(i, Stmt::Goto(Target::Pc(to)))),

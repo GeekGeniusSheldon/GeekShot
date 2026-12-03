@@ -368,8 +368,8 @@ impl Ui {
                     let w = w2.clone();
                     std::thread::spawn(move || {
                         let file = rfd::FileDialog::new()
-                            .set_title("Pick your Ocarina of Time .nup")
-                            .add_filter("Ocarina of Time (Nintendo Switch 2)", &["nup"])
+                            .set_title("Pick your game dump (.nup)")
+                            .add_filter("Game dump (.nup)", &["nup"])
                             .pick_file();
                         if let Some(f) = file {
                             let _ = w.upgrade_in_event_loop(move |p| p.set_path(f.display().to_string().into()));

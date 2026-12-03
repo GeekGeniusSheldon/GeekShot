@@ -12,8 +12,6 @@
 #include <mutex>
 #include <utility>
 #include "vk_present_rect.h"
-#include "crt_policy.h"
-namespace crt_policy = mkwvk::crt_policy;
 using mkwvk::PresentSourceRect;
 using mkwvk::present_source_rect;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
@@ -46,8 +44,19 @@ struct Layers { int aspect = 0, level = 0, first = 0, count = 0; };
 struct VkImageBlit { Layers srcSubresource, dstSubresource; Offset srcOffsets[2], dstOffsets[2]; };
 struct Extent { uint32_t width = 0, height = 0, depth = 0; };
 struct VkImageCopy { Layers srcSubresource; Offset srcOffset; Layers dstSubresource; Offset dstOffset; Extent extent; };
-struct { int upscale = 0, sharpness = 0, framegen = 0, crt_filter = 0; } opts;
+// (fx: a mod's output effect of the SDR picture on, the CRT filter's for one, as vk_effects.cpp says, set here as the test's own)
+struct { int upscale = 0, framegen = 0, fx = 0; } opts;
+struct LsSettings { int sharpness = 0; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
+namespace headset { bool on() { return false; } }   // (vk_headset.h)
+enum { MKWVK_FX_PRESENT_SDR, MKWVK_FX_PRESENT_EXPANDED, MKWVK_FX_PRESENT_NATIVE };
+enum { MKWVK_FX_STAGE_SDR, MKWVK_FX_STAGE_NITS };
+int fx_present(bool pq) { return pq ? MKWVK_FX_PRESENT_NATIVE : MKWVK_FX_PRESENT_SDR; }
+// (an effect of the SDR picture is never drawn on Native HDR's PQ codes: vk_effects.cpp in_stage)
+bool fx_output_any(int stage, int present) {
+    return opts.fx && stage == MKWVK_FX_STAGE_SDR && present != MKWVK_FX_PRESENT_NATIVE;
+}
 struct SpyMutex {
     bool held = false;
     void lock() { CHECK(!held); held = true; }
@@ -129,24 +138,26 @@ void pass(int, const Pipe& p, std::initializer_list<std::pair<VkImageView, VkSam
     dispatched_w = w; dispatched_h = h; sampled_view = b.begin()->first; dispatched_pipe = p.pipe;
 }
 void logf(const char*, ...) { CHECK(dispatches > 0); ++logs; }
-// This spy covers the production scaler's routing into CRT, not the shader's pixels/resources.
-int crt_calls = 0, crt_after_dispatches = 0;
-uint32_t crt_sw = 0, crt_sh = 0, crt_dw = 0, crt_dh = 0;
-bool crt_available = true;
-VkImageView crt_source = 0;
-VkImage record_crt(int, VkImageView src, uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh, VkImageView& view) {
-    ++crt_calls; crt_sw = sw; crt_sh = sh; crt_dw = dw; crt_dh = dh; crt_source = src;
-    crt_after_dispatches = dispatches;
-    if (!crt_available) return VK_NULL_HANDLE;
-    view = 99; return 98;
-}
+// This spy covers the production scaler's routing into the output effects, not their pixels/resources.
+int fx_calls = 0, fx_after_dispatches = 0;
+uint32_t fx_sw = 0, fx_sh = 0, fx_dw = 0, fx_dh = 0;
+bool fx_available = true;
+VkImageView fx_source = 0;
+VkImage output_stage(int, VkImageView src, uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh, bool pq);
 // PRODUCTION_FUNCTIONS
+VkImage output_stage(int, VkImageView src, uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh, bool pq) {
+    CHECK(!pq);
+    ++fx_calls; fx_sw = sw; fx_sh = sh; fx_dw = dw; fx_dh = dh; fx_source = src;
+    fx_after_dispatches = dispatches;
+    if (!fx_available) return VK_NULL_HANDLE;
+    scale.output_view = 99; return 98;
+}
 void reset() {
-    scale = {}; fg = {}; opts = {}; wide_now = WideSides{}; dev.push_descriptor = true; vkCmdPushDescriptorSetKHR = true;
+    scale = {}; fg = {}; opts = {}; now_settings = {}; wide_now = WideSides{}; dev.push_descriptor = true; vkCmdPushDescriptorSetKHR = true;
     pipe_calls = sampler_calls = image_calls = dispatches = blits = copies = waits = flushes = 0;
     destroyed_pipes = destroyed_layouts = destroyed_sets = 0;
     pipe_fail = sampler_fail = image_fail = pq_pipe_fail = false;
-    crt_calls = crt_after_dispatches = 0; crt_available = true;
+    fx_calls = fx_after_dispatches = 0; fx_available = true;
 }
 VkImage draw(const int* crop = nullptr, uint32_t dw = 2560, uint32_t dh = 1440, bool pq = false) {
     return framegen_scale(1, 12, 11, 2560, 1440, crop, dw, dh, pq);
@@ -161,7 +172,7 @@ int main() {
     for (const auto& crop : bad) CHECK(!draw(crop));
     CHECK(pipe_calls == 0 && image_calls == 0);
     for (int mode : {1, 2, 0}) {
-        reset(); opts.upscale = mode; opts.sharpness = mode ? 0 : 37;
+        reset(); opts.upscale = mode; now_settings.sharpness = mode ? 0 : 37;
         CHECK(!framegen_on() && !fg.init && !fg.thread_started);
         CHECK(draw()); // original FG-off implementation returns null here
         CHECK(pipe_calls == 1 && sampler_calls == 1 && dispatches == 1 && image_calls == 1);
@@ -170,7 +181,7 @@ int main() {
         CHECK(made_usage == (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));   // (sampled: the HDR pass reads it)
         CHECK(draw()); CHECK(pipe_calls == 1 && sampler_calls == 1 && image_calls == 1);
         CHECK(!fg.init && !fg.thread_started && !framegen_on());
-        opts.upscale = opts.sharpness = 0; CHECK(!draw());
+        opts.upscale = now_settings.sharpness = 0; CHECK(!draw());
         CHECK(dispatches == 2 && image_calls == 1 && pipe_calls == 1);
     }
     // (ultrawide's menu sides alone run the pass, with the plain copy, and push the middle 16:9's edges)
@@ -207,7 +218,7 @@ int main() {
     // (Native HDR, pq: the game's PQ picture scaled by fg_scale_pq, made at its first use, into RGB10A2 images; cropped
     // scaling samples src directly through its PQ view with crop UVs, zero scale.cropped copy; the SDR picture's images
     // made again in RGBA8 after it)
-    reset(); opts.sharpness = 50;
+    reset(); now_settings.sharpness = 50;
     CHECK(draw(nullptr, 2560, 1440, true));
     CHECK(pipe_calls == 2 && dispatched_pipe == 5 && image_calls == 1 && made_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
     CHECK(draw(nullptr, 2560, 1440, true)); CHECK(pipe_calls == 2 && image_calls == 1 && dispatched_pipe == 5);
@@ -228,60 +239,60 @@ int main() {
     CHECK(!draw(nullptr, 2560, 1440, true) && pipe_calls == 2 && logs == logged + 1 && dispatches == 1);
     CHECK(!draw(nullptr, 2560, 1440, true) && pipe_calls == 2 && logs == logged + 1);
     CHECK(draw() && dispatched_pipe == 3 && dispatches == 2);
-    // CRT is independent of interpolation and window effects when the picture does not need shrinking.
+    // The output effects are independent of interpolation and window effects when the picture does not need shrinking.
     // Off keeps main's zero-work route at the same size.
     for (int mode = 1; mode <= 4; ++mode) {
-        reset(); opts.crt_filter = mode;
+        reset(); opts.fx = mode;
         CHECK(draw() == 98 && scale.output_view == 99);
-        CHECK(crt_calls == 1 && pipe_calls == 0 && image_calls == 0 && dispatches == 0);
-        CHECK(crt_sw == 2560 && crt_sh == 1440 && crt_dw == 2560 && crt_dh == 1440 && crt_source == 12);
-        CHECK(draw(nullptr, 3840, 2160) == 98 && crt_dw == 3840 && crt_dh == 2160);
-        CHECK(crt_calls == 2 && pipe_calls == 0 && image_calls == 0 && dispatches == 0);
+        CHECK(fx_calls == 1 && pipe_calls == 0 && image_calls == 0 && dispatches == 0);
+        CHECK(fx_sw == 2560 && fx_sh == 1440 && fx_dw == 2560 && fx_dh == 1440 && fx_source == 12);
+        CHECK(draw(nullptr, 3840, 2160) == 98 && fx_dw == 3840 && fx_dh == 2160);
+        CHECK(fx_calls == 2 && pipe_calls == 0 && image_calls == 0 && dispatches == 0);
         CHECK(!fg.init && !fg.thread_started);
-        opts.crt_filter = 0; CHECK(!draw() && crt_calls == 2);
+        opts.fx = 0; CHECK(!draw() && fx_calls == 2);
     }
-    // Main's mandatory downscale precedes CRT even with Window scaling filter Off and Sharpness 0.
-    // Either source dimension can require it; CRT Off still retains that filtered downscale.
+    // Main's mandatory downscale precedes the output effects even with Window scaling filter Off and Sharpness 0.
+    // Either source dimension can require it; with none on it still retains that filtered downscale.
     const uint32_t smaller[][2] = {{1920, 1080}, {1280, 1440}, {2560, 720}};
     for (const auto& size : smaller) for (int mode = 0; mode <= 4; ++mode) {
-        reset(); opts.crt_filter = mode;
+        reset(); opts.fx = mode;
         const VkImage shrunk = draw(nullptr, size[0], size[1]);
         CHECK(shrunk == (mode ? 98 : scale.scaled.image));
         CHECK(pipe_calls == 1 && image_calls == 1 && dispatches == 1 && made_format == VK_FORMAT_R8G8B8A8_UNORM);
         CHECK(dispatched_mode == 0 && dispatched_sharp == 0 && dispatched_w == size[0] && dispatched_h == size[1]);
         CHECK(sampled_view == 12 && !fg.init && !fg.thread_started);
-        CHECK(crt_calls == (mode ? 1 : 0));
+        CHECK(fx_calls == (mode ? 1 : 0));
         if (mode) {
-            CHECK(crt_source == scale.scaled.view && crt_after_dispatches == 1 && scale.output_view == 99);
-            CHECK(crt_sw == size[0] && crt_sh == size[1] && crt_dw == size[0] && crt_dh == size[1]);
-            crt_available = false;
+            CHECK(fx_source == scale.scaled.view && fx_after_dispatches == 1 && scale.output_view == 99);
+            CHECK(fx_sw == size[0] && fx_sh == size[1] && fx_dw == size[0] && fx_dh == size[1]);
+            fx_available = false;
             CHECK(draw(nullptr, size[0], size[1]) == scale.scaled.image && scale.output_view == scale.scaled.view);
             CHECK(dispatches == 2 && image_calls == 1 && pipe_calls == 1);
         }
     }
     // Shrink is based on the checked crop, not unused pixels in its containing image.
     reset(); CHECK(!draw(resized_crop, 1280, 720));
-    CHECK(pipe_calls == 0 && image_calls == 0 && dispatches == 0 && crt_calls == 0);
-    opts.crt_filter = 1;
-    CHECK(draw(resized_crop, 1280, 720) == 98 && crt_source == scale.cropped.view);
-    CHECK(crt_sw == 1280 && crt_sh == 720 && blits == 1 && pipe_calls == 0 && dispatches == 0);
-    reset(); opts.crt_filter = 1;
-    CHECK(draw(crop, 1920, 1080) == 98 && crt_sw == 60 && crt_sh == 40 && crt_source == scale.cropped.view);
+    CHECK(pipe_calls == 0 && image_calls == 0 && dispatches == 0 && fx_calls == 0);
+    opts.fx = 1;
+    CHECK(draw(resized_crop, 1280, 720) == 98 && fx_source == scale.cropped.view);
+    CHECK(fx_sw == 1280 && fx_sh == 720 && blits == 1 && pipe_calls == 0 && dispatches == 0);
+    reset(); opts.fx = 1;
+    CHECK(draw(crop, 1920, 1080) == 98 && fx_sw == 60 && fx_sh == 40 && fx_source == scale.cropped.view);
     CHECK(blits == 1 && image_calls == 1 && pipe_calls == 0);
-    reset(); opts.crt_filter = 2; opts.sharpness = 50;
-    CHECK(draw(nullptr, 1920, 1080) == 98 && dispatches == 1 && crt_source == scale.scaled.view);
-    CHECK(crt_sw == 1920 && crt_sh == 1080);
-    crt_available = false;
+    reset(); opts.fx = 2; now_settings.sharpness = 50;
+    CHECK(draw(nullptr, 1920, 1080) == 98 && dispatches == 1 && fx_source == scale.scaled.view);
+    CHECK(fx_sw == 1920 && fx_sh == 1080);
+    fx_available = false;
     CHECK(draw() == scale.scaled.image && scale.output_view == scale.scaled.view);
-    opts.sharpness = 0; CHECK(!draw());
-    reset(); opts.crt_filter = 1;
-    CHECK(!draw(nullptr, 2560, 1440, true) && crt_calls == 0 && image_calls == 0 && pipe_calls == 0);
-    // Native PQ still bypasses CRT, but shrinking keeps main's 10-bit scale pass.
+    now_settings.sharpness = 0; CHECK(!draw());
+    reset(); opts.fx = 1;
+    CHECK(!draw(nullptr, 2560, 1440, true) && fx_calls == 0 && image_calls == 0 && pipe_calls == 0);
+    // Native PQ still bypasses the SDR picture's output effects, but shrinking keeps main's 10-bit scale pass.
     const VkImage pq_shrunk = draw(nullptr, 1920, 1080, true);
-    CHECK(pq_shrunk == scale.scaled.image && crt_calls == 0);
+    CHECK(pq_shrunk == scale.scaled.image && fx_calls == 0);
     CHECK(pipe_calls == 2 && dispatches == 1 && dispatched_pipe == 5 && made_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
-    opts.sharpness = 50;
-    CHECK(draw(nullptr, 1920, 1080, true) && crt_calls == 0 && made_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+    now_settings.sharpness = 50;
+    CHECK(draw(nullptr, 1920, 1080, true) && fx_calls == 0 && made_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
     std::puts("PASS: production scaler works independently, caches/retries safely, scales Native HDR's picture in 10 bits, "
-              "keeps downscaling before CRT, and leaves interpolation uninitialized");
+              "keeps downscaling before the output effects, and leaves interpolation uninitialized");
 }

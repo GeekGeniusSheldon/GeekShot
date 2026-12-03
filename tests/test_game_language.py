@@ -1,21 +1,21 @@
-"""The game's language is the player's, kept with their settings: game_language=<code> in the settings file (the profile's
-settings.ini: host/options_path.c), which an update or a rebuild never writes. language.txt, which every build writes into its
-game folder by a build from before (none writes it now: the maintainer's call), is moved into the settings once. A player's
-report: "after an update the game is in English again", because the update wrote language.txt with the launcher's language over
+"""The game's language is the player's, kept with their settings: game_language=<code> in the settings (settings.toml,
+under system/interface, game/crates/longshot-game options_store.rs Codec::Language; an older settings.ini's line read into
+it), which an update or a rebuild never writes. No build writes language.txt now (the maintainer's call), nor the game; the
+builder moves a leftover one into the settings (builder/crates/build-driver folder.rs settle_language). A player's report:
+"after an update the game is in English again", because the update wrote language.txt with the launcher's language over
 the one chosen in the game's menu.
 
-- host/nn_applet.c desired_language (what the game shows): HOS_LANGUAGE, else the settings' game_language, else language.txt,
-  else English (US); a code any case, one the game does not have passed over;
-- gpu/vk/vk_menu_i18n.cpp (the Insert menu's Game language row): the language the game started in by the same rule; the row's
-  choice is the settings' game_language (set_game_language records it for the settings' next save, game_language_choice), and
-  language.txt is left as the build wrote it;
-- gpu/vk/vk_menu.cpp game_lang_tick (the row left): the choice saved with the settings, and when the save could not write it
-  (a read-only file), the choice and the row put back, so the row never shows a language the next start would not have;
-- host/options_path.c: a profile's settings.ini that holds only game_language= (the launcher's Game language, written before the
-  game ever started with that profile) is not yet the player's settings: the game folder's file from before is still copied in
-  once, and the choice is kept in it; a read of the game folder's file that fails part way writes nothing (copy_adding); a
-  leftover language.txt (a folder built before) is moved into the settings once (hos_language_move): its language added as
-  game_language= when they have none, then the file removed. No language.txt is written at the start.
+- host/nn_applet.c desired_language (what the game shows): HOS_LANGUAGE, else the settings' game_language (the game's
+  snapshot as the run started, HOS_SETTING_START: the code's place in the game's languages), else language.txt, else English (US); a code any case, one the game does not
+  have passed over;
+- gpu/vk/vk_menu_i18n.cpp (the Insert menu's Game language): the language the game started in by the same rule, the
+  settings' value in the game's snapshot as the run started (settings_start()); a choice (set_game_language, the game's setting taken
+  from its snapshot: gpu/vk/menu/language.cpp) is the row's, and language.txt is left as the build wrote it;
+- a profile's older settings file that holds only game_language= (a build's or the launcher's, written before the game
+  ever started with that profile) is not yet the player's settings: the game folder's file from before is still copied in
+  once, and the choice is kept in it. The builder does that copy before the start (build_core::settings_folder::carry,
+  its Rust test a_game_folder_s_old_settings_are_carried_into_a_profile_once); host/options_path.c copies nothing, checked
+  here. No language.txt is written at the start.
 
 Cut out of the real sources (tests/srccut.py) and compiled with stand-ins. No game: authored placeholder files only.
 
@@ -35,6 +35,7 @@ from srccut import between, block  # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "{cc}", "--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
+SETTINGS_ABI = '#include "%s"' % (ROOT / "game" / "settings_abi.h").as_posix()   # (LsSettings, the game's snapshot)
 WINDOWS = sys.platform == "win32"
 EXE = "longshot.exe" if WINDOWS else "longshot"
 
@@ -54,6 +55,30 @@ static char exe[1024];
 static DWORD hos_game_path_a(char *out, DWORD cap) { snprintf(out, cap, "%s", exe); return (DWORD)strlen(out); }
 static int hos_organized_build(void) { return 0; }
 const char *hos_options_file(void) { const char *p = getenv("T_OPTIONS"); return p ? p : ""; }
+/* (the settings file's last key= line; 0 with no file, as a host with no game: no snapshot) */
+static int settings_line(const char *key, char *out, size_t cap) {
+    FILE *f = fopen(hos_options_file(), "r");
+    if (!f || !cap) { if (f) fclose(f); return 0; }
+    char line[256];
+    const size_t k = strlen(key);
+    out[0] = 0;
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, key, k) && line[k] == '=') snprintf(out, cap, "%.*s", (int)strcspn(line + k + 1, "\r\n"), line + k + 1);
+    fclose(f);
+    return 1;
+}
+/* (a line of the settings, as host/options_path.h hos_options_line gives it: the file's last key= line, 0 with none) */
+static int hos_options_line(const char *key, char *out, size_t cap) {
+    char text[256];
+    if (!settings_line(key, text, sizeof text) || !text[0]) return 0;
+    return snprintf(out, cap, "%s", text), 1;
+}
+@SETTINGS@
+/* (the start's snapshot as the game makes it from the settings, host/game_settings.h HOS_SETTING_START: game_language its
+   line's code, any case, as its place in the game's languages plus one, 0 none or a code it does not have; options_store.rs
+   language_value. Defined after the cut, whose languages it reads) */
+const LsSettings *game_settings_at_start(void);
+#define HOS_SETTING_START(field, otherwise) (game_settings_at_start() ? game_settings_at_start()->field : (otherwise))
 void hos_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); printf("log: "); vprintf(fmt, ap); printf("\n"); va_end(ap); }
 static int hos_atomic_write(const char *path, const void *data, size_t size) {
     FILE *f = fopen(path, "wb");
@@ -61,17 +86,42 @@ static int hos_atomic_write(const char *path, const void *data, size_t size) {
     const int ok = fwrite(data, 1, size, f) == size;
     return fclose(f) == 0 && ok;
 }
+/* (the game side's game languages, game/crates/longshot-game game_language.rs: a mod on adds en-US-x-retold, played in
+   en-US, and sv, played in en-GB; any other code whose first part is the game's falls back to that) */
+static int hos_mod_language(const char *code, char *out, size_t cap) {
+    if (!strcasecmp(code, "en-US-x-retold")) return snprintf(out, cap, "en-US"), 1;
+    if (!strcasecmp(code, "sv")) return snprintf(out, cap, "en-GB"), 1;
+    if (!strncasecmp(code, "fr-", 3)) return snprintf(out, cap, "fr"), 2;
+    return 0;
+}
+typedef int SRWLOCK;   /* (one thread here: the language's lock does nothing) */
+#define SRWLOCK_INIT 0
+static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static void ReleaseSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static void AcquireSRWLockShared(SRWLOCK *l) { (void)l; }
+static void ReleaseSRWLockShared(SRWLOCK *l) { (void)l; }
 @INI_TEXT@
 @DESIRED@
+const LsSettings *game_settings_at_start(void) {
+    static LsSettings s;
+    char text[64] = "";
+    if (!settings_line("game_language", text, sizeof text)) return NULL;
+    text[strcspn(text, " \t")] = 0;
+    for (size_t i = 0; i < sizeof languages / sizeof *languages; i++)
+        if (!_stricmp(languages[i].code, text)) s.game_language = (int32_t)i + 1;
+    return &s;
+}
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     snprintf(exe, sizeof exe, "%s", argv[1]);
     printf("language: %s\n", desired_language());
+    printf("id: %s\n", hos_game_language_id());
     return 0;
 }
 '''
 
 MENU = r'''
+@SETTINGS@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -88,6 +138,9 @@ namespace mkwvk {
 std::string game_module_string() { return getenv("T_EXE"); }
 bool organized_game() { return false; }
 std::string options_path() { const char* p = getenv("T_OPTIONS"); return p ? p : ""; }
+// (the start's snapshot as the game makes it from the settings, settings_start(): game_language its line's code, any case,
+// as its place in the game's languages plus one; options_store.rs language_value. The cut's kGameLangs, defined after it)
+const LsSettings& settings_start();
 }
 static int hos_atomic_write(const char* path, const void* data, size_t size) {
     FILE* f = fopen(path, "wb");
@@ -96,44 +149,35 @@ static int hos_atomic_write(const char* path, const void* data, size_t size) {
     return fclose(f) == 0 && ok;
 }
 namespace mkwvk::i18n {
+// (the host's answer, MkwVkHost.game_language: T_PLAYED; unset, none, and the renderer's own rule)
+const char* (*played_language)() = [] { return (const char*)getenv("T_PLAYED"); };
 @CUT@
 }  // namespace mkwvk::i18n
-using namespace mkwvk::i18n;
-@CHOICE@
-// (vk_menu.cpp's game_lang_tick, with what it reads of the menu: the Game language row, the menu closed)
-namespace mkwvk {
-struct Row { int* value; int tab; };
-struct { int game_lang = 0; } opts;
-Row rows[] = {{nullptr, 0}, {&opts.game_lang, 0}};
-std::atomic<bool> open_now{false};
-int page = 0, cur_tab = 0, tab_selected[1] = {0};
-int tab_row_to_global(int, int) { return -1; }
-bool menu_refresh = false;
-void logf(const char* fmt, ...) { va_list ap; va_start(ap, fmt); printf("log: "); vprintf(fmt, ap); printf("\n"); va_end(ap); }
-// (the settings' save as vk_menu.cpp's writes the line; T_SAVE_FAILS: one that cannot write the file, a read-only one)
-void save() {
-    if (getenv("T_SAVE_FAILS")) return;
-    FILE* f = fopen(options_path().c_str(), "w");
-    if (!f) return;
-    if (strcmp(choice(), "(none)")) fprintf(f, "game_language=%s\n", choice());
-    fclose(f);
+static bool same_code(const char* a, const char* b) {
+    while (*a && std::tolower((unsigned char)*a) == std::tolower((unsigned char)*b)) a++, b++;
+    return !*a && !*b;
 }
-@TICK@
-}  // namespace mkwvk
+const LsSettings& mkwvk::settings_start() {
+    static LsSettings s{};
+    static bool made = false;
+    if (made) return s;
+    made = true;
+    FILE* f = fopen(options_path().c_str(), "r");
+    char line[256], text[64] = "";
+    while (f && fgets(line, sizeof line, f))
+        if (!strncmp(line, "game_language=", 14)) snprintf(text, sizeof text, "%.*s", (int)strcspn(line + 14, " \t\r\n"), line + 14);
+    if (f) fclose(f);
+    for (int i = 0; i < mkwvk::i18n::kGameLangCount; i++)
+        if (same_code(mkwvk::i18n::kGameLangs[i].code, text)) s.game_language = i + 1;
+    return s;
+}
+using namespace mkwvk::i18n;
 int main(int argc, char** argv) {
     printf("started: %s\n", game_language().c_str());
     printf("index: %s\n", game_lang_code(game_lang_index()));
     if (argc > 1 && !strcmp(argv[1], "--reread")) {   // (language.txt changed after the start: the row's fallback is read once)
         if (FILE* f = fopen(language_txt().c_str(), "w")) fputs("fr\n", f), fclose(f);
         printf("reread: %s\n", game_lang_code(game_lang_index()));
-        return 0;
-    }
-    if (argc > 2 && !strcmp(argv[1], "--tick")) {   // (the row set to that language, then left)
-        for (int i = 0; i < game_lang_count(); i++)
-            if (!strcmp(game_lang_code(i), argv[2])) mkwvk::opts.game_lang = i;
-        mkwvk::game_lang_tick();
-        printf("row: %s\n", game_lang_code(mkwvk::opts.game_lang));
-        printf("save: %s\n", choice());
         return 0;
     }
     if (argc > 1) {
@@ -143,83 +187,25 @@ int main(int argc, char** argv) {
         printf("set: %d\n", set_game_language(want) ? 1 : 0);
         printf("index: %s\n", game_lang_code(game_lang_index()));
     }
-    printf("save: %s\n", choice());
     return 0;
 }
 '''
-
-CARRY = r'''
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "hos_paths.h"
-#include "options_path.h"
-const char *hos_user_dir;
-void hos_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); printf("log: "); vprintf(fmt, ap); printf("\n"); va_end(ap); }
-int main(void) {
-    hos_options_choose();
-    hos_options_carry();
-    @MOVE@
-    printf("file: %s\n", hos_options_file());
-    return 0;
-}
-'''
-
-# (options_path.c's copy_adding, its reads failing after the first few bytes when T_READ_FAILS is set: a disk error part way)
-COPY = r'''
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-static int reads, read_failed;
-static size_t cut_fread(void *p, size_t size, size_t n, FILE *f) {
-    if (getenv("T_READ_FAILS") && reads++) { read_failed = 1; return 0; }
-    return fread(p, size, n > 4 ? 4 : n, f);
-}
-static int cut_ferror(FILE *f) { return read_failed || ferror(f); }
-static int hos_atomic_write(const char *path, const void *data, size_t size) {
-    FILE *f = fopen(path, "wb");
-    if (!f) return 0;
-    const int ok = fwrite(data, 1, size, f) == size;
-    return fclose(f) == 0 && ok;
-}
-#define fread cut_fread
-#define ferror cut_ferror
-@COPY@
-int main(int argc, char **argv) {
-    if (argc < 3) return 2;
-    printf("copied: %d\n", copy_adding(argv[1], argv[2], "game_language=zh-Hans"));
-    return 0;
-}
-'''
-
 
 def host_program():
     src = (ROOT / "host" / "nn_applet.c").read_text(encoding="utf-8")
     desired = between(src, "static const struct { const char *code, *name; } languages[] = {", "HLE(_ZN2nn2oe18GetDesiredLanguageEv)")
     return HOST.replace("@INI_TEXT@", block(src, "static int ini_text(const char *key, char *out, size_t size) {")
-                        ).replace("@DESIRED@", desired)
+                        ).replace("@DESIRED@", desired).replace("@SETTINGS@", SETTINGS_ABI)
 
 
 def menu_program():
     src = (ROOT / "gpu" / "vk" / "vk_menu_i18n.cpp").read_text(encoding="utf-8")
     cut = between(src, "namespace {\nstruct GameLang {", "\nint lang_now() {")
-    # (the settings' save asks for the choice: game_language_choice on this branch; a tree from before has none, and the choice
-    # is then what it wrote, language.txt's)
-    choice = ('const char* choice() { const char* c = game_language_choice(); return c ? c : "(none)"; }'
-              if "game_language_choice()" in cut else 'const char* choice() { return "(none)"; }')
-    tick = block((ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8"), "void game_lang_tick() {")
-    return MENU.replace("@CUT@", cut).replace("@CHOICE@", choice).replace("@TICK@", tick)
-
-
-def copy_program():
-    src = (ROOT / "host" / "options_path.c").read_text(encoding="utf-8")
-    marker = "static int copy_adding(const char *from, const char *to, const char *line) {"
-    return COPY.replace("@COPY@", block(src, marker)) if marker in src else None
+    return MENU.replace("@CUT@", cut).replace("@SETTINGS@", SETTINGS_ABI)
 
 
 def run(exe, *args, **env):
-    e = {k: v for k, v in os.environ.items() if k not in ("HOS_LANGUAGE", "T_OPTIONS", "T_EXE", "LONGSHOT_PROFILE")}
+    e = {k: v for k, v in os.environ.items() if k not in ("HOS_LANGUAGE", "T_OPTIONS", "T_EXE", "T_PLAYED", "LONGSHOT_PROFILE")}
     e.update(env)
     r = subprocess.run([str(exe), *args], env=e, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -285,6 +271,16 @@ def main():
         expect(shown(None, language="fr")[0], "fr", "no settings file: language.txt's")
         expect(shown("game_language=xx\n", language="de")[0], "de", "a code the game does not have: passed over, language.txt's")
         expect(shown("game_language=zh-Hans\n", HOS_LANGUAGE="ja")[0], "ja", "HOS_LANGUAGE over the settings")
+        # (a game language a mod adds, docs/modding/i18n.md#game-languages: played in its base, its id kept)
+        got, out = shown("game_language=en-US-x-retold\n", language="de")
+        expect((got, line(out, "id")), ("en-US", "en-US-x-retold"), "a mod's game language: the game is told its base")
+        expect("a mod's" in out, True, "the log line says the language is a mod's")
+        expect(shown("game_language=SV\n")[0], "en-GB", "a mod's language of any case, its base not its code's")
+        got, out = shown("game_language=fr-x-gone\n", language="de")
+        expect((got, line(out, "id")), ("fr", "fr"), "a code no mod on adds: its first part, the game's")
+        got, out = shown("game_language=de\n", HOS_LANGUAGE="sv")
+        expect((got, line(out, "id")), ("en-GB", "sv"), "HOS_LANGUAGE naming a mod's language")
+        expect(line(shown("game_language=ja\n")[1], "id"), "ja", "the game's own language: its id is its code")
 
         # ---- gpu/vk/vk_menu_i18n.cpp: the Insert menu's Game language row
         (tmp / "menu.cpp").write_text(menu_program(), encoding="utf-8")
@@ -305,109 +301,27 @@ def main():
         expect(line(out, "index"), "zh-Hans", "the menu: the Game language row starts on the settings' language")
         expect(line(menu_run("fps=60\n", "fr"), "started"), "fr", "the menu: no game_language, language.txt's")
         expect(line(menu_run("game_language=zh-Hans\n", "en-US", HOS_LANGUAGE="ko"), "started"), "ko", "the menu: HOS_LANGUAGE first")
+        expect(line(menu_run("game_language=ja\n", "en-US", HOS_LANGUAGE="fr-x-retold"), "started"), "fr",
+               "the menu: HOS_LANGUAGE naming a mod's game language, as its code's first part the game has")
+        expect(line(menu_run("game_language=fr-CA-x-retold\n", "de", T_PLAYED="fr-CA"), "started"), "fr-CA",
+               "the menu: a mod's game language, in the language the host plays it in (its Auto's language)")
+        expect(line(menu_run("game_language=ja\n", "de", T_PLAYED="en-GB"), "started"), "en-GB",
+               "the menu: the host's language over the renderer's own rule")
         out = menu_run("fps=60\n", "en-US", "zh-Hans")
         expect(line(out, "set"), "1", "the menu: the row's choice is taken")
-        expect(out.splitlines()[-2], "index: zh-Hans", "the menu: the row shows the choice after it")
-        expect(line(out, "save"), "zh-Hans", "the menu: the choice is the settings' game_language at their next save")
+        expect(out.splitlines()[-1], "index: zh-Hans", "the menu: the row shows the choice after it")
         expect(txt.read_text(encoding="utf-8"), TEMPLATE % "en-US", "the menu: language.txt stays as the build wrote it")
-        expect(line(menu_run("fps=60\n", "fr"), "save"), "(none)", "the menu: no choice, no game_language written")
-        expect(line(menu_run("game_language=ja\n", "fr"), "save"), "ja", "the menu: a choice from before is kept at the next save")
-
-        # ---- gpu/vk/vk_menu.cpp game_lang_tick: the row left, the choice saved; a save that cannot write it puts both back
-        out = menu_run("fps=60\n", "en-US", "--tick", "zh-Hans")
-        expect((line(out, "row"), line(out, "save")), ("zh-Hans", "zh-Hans"), "the row left: the choice taken")
-        expect(options.read_text(encoding="utf-8"), "game_language=zh-Hans\n", "the row left: the choice saved in the settings")
-        out = menu_run("fps=60\n", "en-US", "--tick", "zh-Hans", T_SAVE_FAILS="1")
-        expect(line(out, "row"), "en-US", "a save that could not write the settings: the row goes back to the next start's "
-               "language, language.txt's (log: %r)" % [x for x in out.splitlines() if x.startswith("log: ")])
-        expect(line(out, "save"), "(none)", "a save that could not write the settings: no choice kept for the next save")
-        expect(options.read_text(encoding="utf-8"), "fps=60\n", "a save that could not write the settings: the file as it was")
+        expect(line(menu_run("game_language=ja\n", "fr"), "index"), "ja", "the menu: the settings' choice over language.txt's")
         expect(line(menu_run("fps=60\n", "en-US", "--reread"), "reread"), "en-US", "the menu: with no choice, the row's "
-               "language.txt fallback is read once, not at each frame's game_lang_tick")
-        out = menu_run("game_language=ja\n", "en-US", "--tick", "zh-Hans", T_SAVE_FAILS="1")
-        expect((line(out, "row"), line(out, "save")), ("ja", "ja"), "a save that could not write the settings: the choice "
-               "from before is kept, the row on it")
+               "language.txt fallback is read once, not at each change")
 
-        # ---- host/options_path.c: a profile file with only the launcher's game_language= is not yet the player's settings
-        has_move = "hos_language_move" in (ROOT / "host" / "options_path.h").read_text(encoding="utf-8")
-        (tmp / "carry.c").write_text(CARRY.replace("@MOVE@", "hos_language_move();" if has_move else ""))
-        carry = tmp / ("carry" + (".exe" if WINDOWS else ""))
-        if WINDOWS:
-            subprocess.run(cc + ["-std=gnu11", "-I", str(ROOT / "host"), "-I", str(ROOT / "game"), str(ROOT / "host" / "options_path.c"),
-                            str(tmp / "carry.c"), "-o", str(carry)], check=True)
-        else:
-            inc = ["-std=gnu11", "-I", str(ROOT / "host" / "posix"), "-I", str(ROOT / "host"), "-I", str(ROOT / "game")]
-            subprocess.run(cc + [*inc, str(ROOT / "host" / "options_path.c"), str(ROOT / "host" / "posix" / "win32_posix.c"),
-                            str(tmp / "carry.c"), "-o", str(carry), "-lpthread", "-ldl"], check=True)
-        cgame = tmp / "carry-game"
-        cgame.mkdir()
-        shutil.copy2(carry, cgame / EXE)
-        (cgame / "longshot_options.ini").write_text("fps=60\nvsync=1\n")   # (a build's file from before profiles)
-        prof = tmp / "carry-profile"
-        prof.mkdir()
-        (prof / "settings.ini").write_text("game_language=zh-Hans\n")   # (the launcher's choice, the game not started yet)
-        out = run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-        kept = (prof / "settings.ini").read_text().splitlines()
-        expect("fps=60" in kept and "vsync=1" in kept, True, "the carry: the game folder's settings copied into a profile file "
-               "that held only game_language= (got %r)" % kept)
-        expect(kept.count("game_language=zh-Hans"), 1, "the carry: the launcher's game_language= kept, once (got %r)" % kept)
-        (prof / "settings.ini").write_text("fps=30\n")
-        run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-        expect((prof / "settings.ini").read_text(), "fps=30\n", "the carry: a profile with the player's settings is not copied over")
-        # (a profile file that cannot be read, here a folder in its place: left as it is, never taken for one with no settings)
-        (prof / "settings.ini").unlink()
-        (prof / "settings.ini").mkdir()
-        out = run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-        logs = [x for x in out.splitlines() if x.startswith("log: options:")]
-        expect(any("could not be read" in x for x in logs) and not any("copied" in x for x in logs), True,
-               "the carry: a profile settings file that cannot be read is left alone, no copy tried (log: %r)" % logs)
-        expect((prof / "settings.ini").is_dir(), True, "the carry: the unreadable profile file is still there")
-        (prof / "settings.ini").rmdir()
-
-        # ---- host/options_path.c hos_language_move: a leftover language.txt (a folder built before) moved into the settings once
-        leftover = cgame / "language.txt"
-        if not has_move:
-            bad.append("the move: host/options_path.c has no hos_language_move (a leftover language.txt moved into the settings)")
-        else:
-            (prof / "settings.ini").write_text("fps=30\n")
-            leftover.write_text(TEMPLATE % "zh-Hans", encoding="utf-8")
-            run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-            expect((prof / "settings.ini").read_text().splitlines(), ["fps=30", "game_language=zh-Hans"],
-                   "the move: the leftover's language added to the settings")
-            expect(leftover.exists(), False, "the move: the leftover language.txt removed")
-            run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-            expect((prof / "settings.ini").read_text().splitlines(), ["fps=30", "game_language=zh-Hans"], "the move: once")
-            (prof / "settings.ini").write_text("game_language=ja\nfps=30\n")
-            leftover.write_text(TEMPLATE % "fr", encoding="utf-8")
-            run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-            expect((prof / "settings.ini").read_text(), "game_language=ja\nfps=30\n",
-                   "the move: the settings' own choice kept over a leftover")
-            expect(leftover.exists(), False, "the move: a leftover under a choice removed too")
-            # (no settings file yet in the profile, no game folder settings: one with the line alone)
-            (prof / "settings.ini").unlink()
-            (cgame / "longshot_options.ini").unlink()
-            leftover.write_text(TEMPLATE % "de", encoding="utf-8")
-            run(cgame / EXE, LONGSHOT_PROFILE=str(prof))
-            expect((prof / "settings.ini").read_text(), "game_language=de\n", "the move: a settings file made with the line")
-            expect(leftover.exists(), False, "the move: removed once its language is in the settings")
-
-        # ---- host/options_path.c copy_adding: a read that fails part way leaves the profile's file as it was
-        copy = copy_program()
-        if copy is None:
-            bad.append("the carry: host/options_path.c has no copy_adding (the game folder's settings copied with the line kept)")
-        else:
-            (tmp / "copy.c").write_text(copy, encoding="utf-8")
-            copier = tmp / ("copy" + (".exe" if WINDOWS else ""))
-            subprocess.run(cc + ["-std=gnu11", "-Wall", "-Wextra", str(tmp / "copy.c"), "-o", str(copier)], check=True)
-            src, dst = tmp / "from.ini", tmp / "to.ini"
-            src.write_bytes(b"fps=60\nvsync=1\nhud=0\n")
-            dst.write_bytes(b"game_language=zh-Hans\n")
-            expect(line(run(copier, str(src), str(dst)), "copied"), "1", "the copy: copied")
-            expect(dst.read_bytes(), b"fps=60\nvsync=1\nhud=0\ngame_language=zh-Hans\n", "the copy: the settings, the line after")
-            dst.write_bytes(b"game_language=zh-Hans\n")
-            expect(line(run(copier, str(src), str(dst), T_READ_FAILS="1"), "copied"), "0", "a read failing part way: not copied")
-            expect(dst.read_bytes(), b"game_language=zh-Hans\n", "a read failing part way: the profile's file as it was, "
-                   "not a cut copy the next start would take for the player's settings")
+        # ---- the carry of a game folder's settings into a profile (#2794's game_language= line kept) is the builder's
+        opts = (ROOT / "host" / "options_path.c").read_text(encoding="utf-8")
+        folder = (ROOT / "builder/crates/build-core/src/settings_folder.rs").read_text(encoding="utf-8")
+        expect("copy_adding" not in opts and "longshot_options.ini" not in opts.split("*/", 1)[1], True,
+               "the carry: host/options_path.c copies no settings (the builder's build_core::settings_folder::carry does)")
+        expect("fn language_line(" in folder and "game_language=ja" in folder, True,
+               "the carry: the builder keeps the game_language= line and tests it")
 
     if bad:
         print("test_game_language: FAILED")

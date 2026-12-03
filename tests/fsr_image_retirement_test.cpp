@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 // No game or GPU: completion is advanced independently of CPU presents and issued signals.
 #include <vulkan/vulkan.h>
+#include "part_adaptive_fast.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+namespace part_adaptive_fast = mkwvk::part_adaptive_fast;
 using VmaAllocation = void*;
 struct { VkDevice device{}; VkQueue queue{}; std::mutex present_mu; } dev;
 VkSemaphore timeline = reinterpret_cast<VkSemaphore>(uintptr_t(1));
@@ -39,7 +41,12 @@ void destroy_image(VkImage image, VmaAllocation) {
 }
 }
 // Keep submission code real; the queue executes captured command buffers only on advance().
-struct Recording { int slot = 0; VkCommandBuffer cmd{}, upload{}; size_t upload_idx = 0; VkFence fence{}; uint64_t value = 0, batch = 0, part = 0; bool submitted = false; };
+struct Recording { int slot = 0; VkCommandBuffer cmd{}, upload{}; size_t upload_idx = 0; VkFence fence{}; uint64_t value = 0, batch = 0, part = 0; bool submitted = false; part_adaptive_fast::UploadSlotState upload_state{}; int adaptive_mode = 2; bool upload_eager = false; };
+Recording* up_rec = nullptr;
+struct {
+    std::atomic<uint64_t> parts{0}, lazy_skips{0}, mismatches{0};
+    std::atomic<bool> active{false};
+} part_adaptive_check;   // (vk_replay.cpp: RX_VK_PART_ADAPTIVE=check)
 Recording* rec_cur = nullptr;
 uint64_t done_max = 20, oldest = UINT64_MAX, rec_seq = 0, batch_next = 0, batch_flushed = 0;
 VkSemaphore rec_timeline = reinterpret_cast<VkSemaphore>(uintptr_t(2));
@@ -122,7 +129,7 @@ uint64_t rec_end_pos[64];   // (vk_replay.cpp: each slot's end in the recorder's
 uint64_t occ_part_lo = UINT64_MAX, occ_part_hi = 0;   // (vk_replay.cpp, RX_VK_OCC_COPY: no occlusion queries here)
 void occ_copy_part(VkCommandBuffer) {}
 // (vk_replay.cpp, RX_VK_RECORDER_PARTS: a part's end and submit for the recorder thread, never asked for here: rec::parts_wanted)
-struct PartSubmit { Recording* r; uint64_t value, seq, reflex; bool uploads, signal_value; };
+struct PartSubmit { Recording* r; uint64_t value, seq, reflex; bool uploads, signal_value, upload_begun; };
 void post_part_submit(const PartSubmit&) { need(false, "a part handed to a recorder thread"); }
 // PRODUCTION
 void retire(uintptr_t id, uint64_t required) {

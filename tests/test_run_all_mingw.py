@@ -3,7 +3,7 @@ build: CONTRIBUTING.md's second way to get the compiler on Windows. Without it a
 asks that folder's clang, found on PATH, for the MSVC target, which llvm-mingw has no C++ library for: "fatal error:
 'algorithm' file not found".
 
-A copy of run_all.py runs in a scratch repository with a stand-in llvm-mingw/bin/clang and one check that writes down
+A copy of run_all.py runs in a scratch repository with a stand-in tools/llvm-mingw/bin/clang and one check that writes down
 the LONGSHOT_MINGW it was started with. On Windows the folder is used when the variable is unset; a variable already
 set wins; LONGSHOT_MSVC=1 (the Visual Studio route) and a folder without its compiler leave it unset. Linux builds
 with its own clang (the builder does not look for the folder there), so it stays unset there.
@@ -31,9 +31,10 @@ class CloneLlvmMingw(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "tests").mkdir()
-            (tmp / "llvm-mingw" / "bin").mkdir(parents=True)
+            mingw = tmp / "tools" / "llvm-mingw"   # (where `mise run tools` puts it, run_all.py's bundled_mingw)
+            (mingw / "bin").mkdir(parents=True)
             if compiler:
-                (tmp / "llvm-mingw" / "bin" / CLANG).write_bytes(b"")
+                (mingw / "bin" / CLANG).write_bytes(b"")
             shutil.copy(ROOT / "tests" / "run_all.py", tmp / "tests" / "run_all.py")
             shutil.copy(ROOT / "tests" / "compiler_command.py", tmp / "tests" / "compiler_command.py")   # (run_all.py imports it)
             (tmp / "tests" / "test_probe.py").write_text(PROBE, encoding="utf-8")
@@ -45,7 +46,7 @@ class CloneLlvmMingw(unittest.TestCase):
                                 "--exact", "tests/test_probe.py"],
                                cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
             self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace"))
-            return out.read_text(encoding="utf-8"), str(tmp / "llvm-mingw")
+            return out.read_text(encoding="utf-8"), str(mingw)
 
     def test_the_clone_folder_when_the_variable_is_unset(self):
         seen, folder = self.seen({})

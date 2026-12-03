@@ -14,6 +14,7 @@
 #include "vk_draw.h"   // (descriptors_disturbed)
 #include "vk_texture.h"
 #include "vk_temporal.h"
+#include "menu/settings_apply.h"   // (settings_start: the reactive mask's scale and limit)
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/reactive_mask_comp_spv.h"
@@ -259,8 +260,9 @@ bool mask(VkCommandBuffer cmd, uint32_t width, uint32_t height, uint32_t image_w
     } disturbed;
     if (!make_image(cmd, s.mask, VK_FORMAT_R8_UNORM, image_width, image_height, VK_IMAGE_USAGE_STORAGE_BIT))
         return fail("its image was not made");
-    static const float scale = env_float("RX_VK_REACTIVE_SCALE", 1.0f, 0.0f, 64.0f);
-    static const float limit = env_float("RX_VK_REACTIVE_MAX", 0.9f, 0.0f, 1.0f);
+    // (reactive_scale_pct and reactive_max_pct, RX_VK_REACTIVE_SCALE and _MAX in percent: 0 Auto, else n + 1)
+    static const float scale = settings_start().reactive_scale_pct > 0 ? std::min(64.0f, (settings_start().reactive_scale_pct - 1) / 100.0f) : 1.0f;
+    static const float limit = settings_start().reactive_max_pct > 0 ? std::min(1.0f, (settings_start().reactive_max_pct - 1) / 100.0f) : 0.9f;
     static const bool show = getenv("RX_VK_REACTIVE_DEBUG") && atoi(getenv("RX_VK_REACTIVE_DEBUG")) > 0;
     struct {
         int32_t size[2];

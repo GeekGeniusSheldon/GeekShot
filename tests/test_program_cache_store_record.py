@@ -175,7 +175,7 @@ class Case:
             if got not in self.ids:
                 self.ids.add(got)
                 return got
-            for name in ("spirv.pack", "spirv.idx"):
+            for name in ("spirv.zpack", "spirv.zidx"):
                 os.remove(Path(folder) / name)
         raise SystemExit("FAIL: make-store %s: no id of its own" % folder)
 
@@ -289,7 +289,7 @@ def run_cases(exe, tmp):
     o = c.start()
     check("a recorded store's files deleted (its lock left): the file kept", (c.cache / "longshot_programs.bin").read_bytes()
           == before and "out of reach" in o["log"] and o.get("store_on") == "1", o)
-    check("a recorded store's files deleted: no store made in its folder", not (gone / "spirv.pack").exists())
+    check("a recorded store's files deleted: no store made in its folder", not (gone / "spirv.zpack").exists())
     fallback = c.cache / "longshot_programs.fallback.bin"
     check("the missing store has a writable fallback cache", fallback.is_file(), o)
     if fallback.is_file():
@@ -371,12 +371,12 @@ def run_cases(exe, tmp):
     c.store(c.default)
     a = c.store(c.built)
     before = cache_file(c.cache / "longshot_programs.bin", a)
-    pack_before = (c.built / "spirv.pack").read_bytes()
-    os.remove(c.built / "spirv.idx")
+    pack_before = (c.built / "spirv.zpack").read_bytes()
+    os.remove(c.built / "spirv.zidx")
     c.write_record(a, c.built)
     o = c.start()
     check("a recorded store without its index: the file kept, the pack left as it is",
-          (c.cache / "longshot_programs.bin").read_bytes() == before and (c.built / "spirv.pack").read_bytes() == pack_before,
+          (c.cache / "longshot_programs.bin").read_bytes() == before and (c.built / "spirv.zpack").read_bytes() == pack_before,
           o)
 
     # (d10) the recorded store's index cut to nothing (its pack whole): not known, kept, the pack left as it is
@@ -384,12 +384,12 @@ def run_cases(exe, tmp):
     c.store(c.default)
     a = c.store(c.built)
     before = cache_file(c.cache / "longshot_programs.bin", a)
-    pack_before = (c.built / "spirv.pack").read_bytes()
-    (c.built / "spirv.idx").write_bytes(b"")
+    pack_before = (c.built / "spirv.zpack").read_bytes()
+    (c.built / "spirv.zidx").write_bytes(b"")
     c.write_record(a, c.built)
     o = c.start()
     check("a recorded store with an empty index: the file kept, the pack left as it is",
-          (c.cache / "longshot_programs.bin").read_bytes() == before and (c.built / "spirv.pack").read_bytes() == pack_before,
+          (c.cache / "longshot_programs.bin").read_bytes() == before and (c.built / "spirv.zpack").read_bytes() == pack_before,
           o)
 
     # (d11) the recorded store's heads with their id words zeroed (magic and version whole): not a store, not known, kept
@@ -397,7 +397,7 @@ def run_cases(exe, tmp):
     c.store(c.default)
     a = c.store(c.built)
     before = cache_file(c.cache / "longshot_programs.bin", a)
-    for name in ("spirv.pack", "spirv.idx"):
+    for name in ("spirv.zpack", "spirv.zidx"):
         data = bytearray((c.built / name).read_bytes())
         data[8:12] = bytes(4)
         (c.built / name).write_bytes(bytes(data))
@@ -418,7 +418,7 @@ def run_cases(exe, tmp):
     # (d4) the record names the default store and its files are deleted (the launcher's Free up space), or its whole
     # folder: as main, the default made again there, the cache starts over against it, the record names the new store, and
     # the next start is warm
-    for label, delete in (("files", lambda d: [os.remove(d / n) for n in ("spirv.pack", "spirv.idx")]),
+    for label, delete in (("files", lambda d: [os.remove(d / n) for n in ("spirv.zpack", "spirv.zidx")]),
                           ("folder", lambda d: shutil.rmtree(d))):
         c = Case(exe, tmp, "default-deleted-" + label)
         b = c.store(c.default)
@@ -429,7 +429,7 @@ def run_cases(exe, tmp):
         r = c.record()
         check("the default store's %s deleted: as main, made again, the file starts over" % label,
               o.get("disk_on") == "1" and o.get("keys") == "0" and "prepared again" in o["log"] and
-              (c.default / "spirv.pack").is_file(), o)
+              (c.default / "spirv.zpack").is_file(), o)
         check("the default store's %s deleted: the record names the new store" % label,
               bool(r) and r[0] != b and o.get("store_id") == "%08x" % r[0] and same(r[1], c.default), (r, o))
         with open(c.cache / "longshot_programs.bin", "ab") as f:
@@ -460,7 +460,7 @@ def run_cases(exe, tmp):
             same_id = o.get("store_id") == "%08x" % b   # (the store made again drew the deleted one's id: 2^-32, and main alike)
             r = c.record()
             check("the default folder deleted, LOCALAPPDATA in another case: as main, made again, the file starts over",
-                  (c.default / "spirv.pack").is_file() and o.get("store_on") == "1" and o.get("disk_on") == "1" and
+                  (c.default / "spirv.zpack").is_file() and o.get("store_on") == "1" and o.get("disk_on") == "1" and
                   bool(r) and o.get("store_id") == "%08x" % r[0] and
                   struct.unpack("<I", (c.cache / "longshot_programs.bin").read_bytes()[4:8])[0] == r[0] and
                   (same_id or (o.get("keys") == "0" and "prepared again" in o["log"])), (o, r))
@@ -493,7 +493,7 @@ def run_cases(exe, tmp):
         shutil.rmtree(dflt)
         o = c.start()
         check("the default spelled with /. and its folder deleted: as main, made again, the file starts over",
-              o.get("keys") == "0" and "prepared again" in o["log"] and (dflt / "spirv.pack").is_file(), (o, c.record()))
+              o.get("keys") == "0" and "prepared again" in o["log"] and (dflt / "spirv.zpack").is_file(), (o, c.record()))
     if not WINDOWS:
         for label, spell in (("a record spelled with /.", lambda d: str(d) + "/."),
                              ("a record through a linked parent", None)):
@@ -516,7 +516,7 @@ def run_cases(exe, tmp):
             shutil.rmtree(dflt)
             o = c.start()
             check("the default deleted, %s: as main, made again, the file starts over" % label,
-                  o.get("keys") == "0" and "prepared again" in o["log"] and (dflt / "spirv.pack").is_file(), (o, c.record()))
+                  o.get("keys") == "0" and "prepared again" in o["log"] and (dflt / "spirv.zpack").is_file(), (o, c.record()))
     # (d4b) a record with a blank line after it, and one with a DEL in its folder: taken as none (the build's store, which
     # it names and which is there, not opened; the file starts over against the default)
     for label, raw in (("a blank line", lambda a, f: ("%08x %s" % (a, f)).encode("utf-8") + b"\n\n"),
@@ -539,7 +539,7 @@ def run_cases(exe, tmp):
         c.write_record(a, folder)
         o = c.start()
         check("a record ending in a backslash: taken as none (the file starts over against the default), no store beside it",
-              o.get("keys") == "0" and "prepared again" in o["log"] and not os.path.exists(folder + "spirv.pack"), o)
+              o.get("keys") == "0" and "prepared again" in o["log"] and not os.path.exists(folder + "spirv.zpack"), o)
     # (d5) a record of a relative folder (not one this writes): taken as none (an empty folder of that name where the game
     # runs would be "out of reach" and keep the file)
     c = Case(exe, tmp, "relative-record")
@@ -782,7 +782,7 @@ BROKEN = [
     ("a store made in a recorded folder that has none (every guard before Store::open gone)",
      [("candidate.open_existing(rec.folder, rec.id)", "candidate.open(rec.folder)"),
       ("        if (!pack) return RecordedStore::unknown;\n", ""),
-      ("        if (at(dir / \"spirv.idx\", fs::file_type::regular) <= 0) return RecordedStore::unknown;\n", ""),
+      ("        if (at(dir / \"spirv.zidx\", fs::file_type::regular) <= 0) return RecordedStore::unknown;\n", ""),
       ("        if (pack_id < 0 || idx_id < 0 || pack_id != idx_id) return RecordedStore::unknown;\n", ""),
       ("        if (pack_id != rec.id) return RecordedStore::gone;", "")], None,
      "a recorded store's files deleted: no store made in its folder"),
@@ -829,7 +829,7 @@ BROKEN = [
      'a store named through a folder removed later', not WINDOWS),
     ("a recorded store without its index opened (made again over its pack)",
      [("candidate.open_existing(rec.folder, rec.id)", "candidate.open(rec.folder)"),
-      ("        if (at(dir / \"spirv.idx\", fs::file_type::regular) <= 0) return RecordedStore::unknown;\n", ""),
+      ("        if (at(dir / \"spirv.zidx\", fs::file_type::regular) <= 0) return RecordedStore::unknown;\n", ""),
       ("        if (pack_id < 0 || idx_id < 0 || pack_id != idx_id) return RecordedStore::unknown;\n", "")], None,
      'a recorded store without its index'),
     ("a relative folder recorded as given", "where = record_form(p.string());", "where = record_form(folder);",

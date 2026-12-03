@@ -1,4 +1,4 @@
-"""Every DEPBAR form lowers, to nothing: the Ampere -> Maxwell lowering rejected the scoreboard waits OoT's programs
+"""Every DEPBAR form lowers, to nothing: the Ampere -> Maxwell lowering rejected the scoreboard waits the game's programs
 use ("native dependency barrier mode"), so their programs never ran. Compiles tests/lower_depbar_test.cpp against the
 real lowering header; no game, GPU or SDK.
 

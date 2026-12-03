@@ -1,12 +1,12 @@
 // The game folder's path for the files the game keeps there (the shader list, settings): host/hos_paths.h's rule, for this
-// DLL. The game is bin\longshot.exe beside its launcher since the launcher came; its files stay in the folder above bin.
+// DLL. The game is the folder's longshot-game.exe (an older builder's: bin\longshot.exe); its files stay in the folder.
 // game_module_path answers as GetModuleFileNameA(nullptr, ...) does, with the folder's path when the exe is in a "bin" folder
 // beside image.bin. What the game makes as it runs goes in two folders: the shader cache folder (cache_path: the shader and
 // pipeline caches, made for this translator and this GPU and driver, which can be deleted), and the game folder's logs/
 // (log_path: the logs and traces). The shader cache folder is LONGSHOT_SHADER_CACHE when longshot-builder started the game
 // (its play and its preparation: <the builder's cache>/shaders/<translator stamp>/<driver>/, one for every build of that
 // translator on this driver), else the game folder's cache/. The host makes cache/ and logs/ at its start and moves a build's
-// from before into them (game/game_layout.c).
+// from before into them (longshot-game's layout.rs).
 #pragma once
 #ifndef NOMINMAX
 #define NOMINMAX

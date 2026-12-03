@@ -96,7 +96,8 @@ struct PeekResult {
     return (unsigned)ns < (unsigned)kNvnStages && d.handle_program == ~0U && d.cbuf_index == 2 &&
            d.size_shift < 32u &&
            (!d.has_secondary ||
-            (d.secondary_cbuf_index == 2 && d.shift_left < 32u && d.secondary_shift_left < 32u));
+            (d.secondary_cbuf_index == 2 && d.shift_left < 32u && d.secondary_shift_left < 32u)) &&
+           (d.has_secondary || !d.shift_single_word || d.shift_left < 32u);
 }
 
 [[gnu::always_inline]] inline uint32_t c2_handle_of(const NvnState& s, int ns, const Shader::TextureDescriptor& d,
@@ -105,6 +106,8 @@ struct PeekResult {
     uint32_t h = c2_read_word(s, ns, d.cbuf_offset + k * step);
     if (d.has_secondary) {
         h = (h << d.shift_left) | (c2_read_word(s, ns, d.secondary_cbuf_offset + k * step) << d.secondary_shift_left);
+    } else if (d.shift_single_word) {   // (as vk_draw.cpp's handle_of)
+        h <<= d.shift_left;
     }
     return h;
 }

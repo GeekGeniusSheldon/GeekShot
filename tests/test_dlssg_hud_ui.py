@@ -11,15 +11,12 @@ and checked:
   - T known: alpha 1 - T, and ui + T * hudless is the frame as presented, so the HUD's glows, shadows and the minimap
     let each made frame's own scene through;
   - the packed SDR layer read back (unpack_layer, the same as fg_hud_composite.comp's) gives T to within its step.
-And the header: fg_hud_ui_comp_spv.h names the hash of the shader it was made from (first line), and with glslangValidator
-is its output byte for byte but glslang's version line. --write makes it.
+And its recipe: gen-shaders compiles it (gpu/vk/shaders/recipes.toml) into fg_hud_ui_comp_spv.h.
 
-python -I -B tests/test_dlssg_hud_ui.py [--cxx g++] [--glslang glslangValidator] [--write]
+python -I -B tests/test_dlssg_hud_ui.py [--cxx g++]
 """
 import argparse
-import hashlib
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,31 +24,11 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--glslang", "{glslang}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = ROOT / "gpu" / "vk" / "shaders"
-COMP, HEADER, VAR = SHADERS / "fg_hud_ui.comp", SHADERS / "fg_hud_ui_comp_spv.h", "FG_HUD_UI_COMP_SPV"
-
-
-def source_line():
-    """the header's first line: the shader's hash (line ends as LF, as the checkout has them) and how the header is made"""
-    digest = hashlib.sha256(COMP.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    return ("// %s sha256 %s (tests/test_dlssg_hud_ui.py --write: glslangValidator -V --target-env vulkan1.3 --vn %s)\n"
-            % (COMP.name, digest, VAR)).encode()
-
-
-def compile_header(glslang, out):
-    r = subprocess.run([glslang, "-V", "--target-env", "vulkan1.3", "--vn", VAR, "-o", str(out), str(COMP)],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise SystemExit("%s does not compile:\n%s%s" % (COMP.name, r.stdout, r.stderr))
-    return out.read_bytes()
-
-
-def without_version(header):
-    """glslang's output without its first line (its own version: two glslang builds differ there alone)"""
-    return header.partition(b"\n")[2]
+COMP = SHADERS / "fg_hud_ui.comp"
 
 
 # (just enough of GLSL for hud_ui, unpack_layer and pack_layer: a vec4's .rgb and .a as fields)
@@ -141,22 +118,11 @@ def cut(text, sig):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
-    p.add_argument("--glslang", default="glslangValidator")
-    p.add_argument("--write", action="store_true", help="make the header from its shader")
     a = p.parse_args()
-    glslang = shutil.which(a.glslang)
-    if a.write:
-        if not glslang:
-            raise SystemExit("--write needs %s" % a.glslang)
-        with tempfile.TemporaryDirectory(prefix="fg-hud-ui-") as tmp:
-            HEADER.write_bytes(source_line() + compile_header(glslang, Path(tmp) / "out.h"))
-        print("wrote %s" % HEADER)
-        return
-    if not COMP.exists() or not HEADER.exists():
-        raise SystemExit("%s or its header is missing: DLSS-G's UI recomposition has no HUD to lay back (#1075)" % COMP.name)
-    if HEADER.read_bytes().partition(b"\n")[0] + b"\n" != source_line():
-        raise SystemExit("%s was not made from this %s (its first line names another hash or command): "
-                         "python -I -B tests/test_dlssg_hud_ui.py --write" % (HEADER.name, COMP.name))
+    # (its SPIR-V header is made by gen-shaders from gpu/vk/shaders/recipes.toml, not checked in)
+    recipe = '{ name = "fg_hud_ui_comp", source = "fg_hud_ui.comp", target = "vulkan1.3" }'
+    if not COMP.exists() or recipe not in (SHADERS / "recipes.toml").read_text(encoding="utf-8"):
+        raise SystemExit("%s or its recipe is missing: DLSS-G's UI recomposition has no HUD to lay back (#1075)" % COMP.name)
     ui = COMP.read_text(encoding="utf-8")
     layer = (SHADERS / "fg_hud_layer.comp").read_text(encoding="utf-8")
     composite = (SHADERS / "fg_hud_composite.comp").read_text(encoding="utf-8")
@@ -177,14 +143,6 @@ def main():
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(cpp), "-o",
                         str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-        if glslang:
-            made = compile_header(glslang, Path(tmp) / "out.h")
-            if without_version(made) != without_version(HEADER.read_bytes().partition(b"\n")[2]):
-                raise SystemExit("%s is not glslang's output for %s: python -I -B tests/test_dlssg_hud_ui.py --write"
-                                 % (HEADER.name, COMP.name))
-            print("%s: glslang's output for this %s" % (HEADER.name, COMP.name))
-        else:
-            print("%s: names this %s (no %s here to compile it)" % (HEADER.name, COMP.name, a.glslang))
 
 
 if __name__ == "__main__":

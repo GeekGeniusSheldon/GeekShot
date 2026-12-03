@@ -50,6 +50,21 @@ fn stats(paths: &[PathBuf]) -> Option<Vec<(PathBuf, Stat)>> {
     paths.iter().map(|p| Stat::of(p).map(|s| (p.clone(), s))).collect()
 }
 
+/// What follows an option's name: after its first `=`, or its first `:` that is not a Windows drive's (`/map:C:/x`
+/// gives `C:/x`; `C:/w/x.exe` and `-Wl,--out-implib,C:/w/x.lib` give nothing, a drive's letter being alone before it
+/// and a separator after it).
+fn option_value(arg: &str) -> Option<&str> {
+    let b = arg.as_bytes();
+    let drive = |i: usize| {
+        i >= 1
+            && b[i - 1].is_ascii_alphabetic()
+            && (i == 1 || !b[i - 2].is_ascii_alphanumeric())
+            && matches!(b.get(i + 1), Some(b'/' | b'\\'))
+    };
+    let at = (0..b.len()).find(|&i| b[i] == b'=' || (b[i] == b':' && !drive(i)))?;
+    Some(&arg[at + 1..])
+}
+
 /// The objects of the command's response files, and the other existing files it names (not its outputs).
 fn link_inputs(cmd: &[String], output: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (mut objs, mut others) = (Vec::new(), Vec::new());
@@ -68,11 +83,8 @@ fn link_inputs(cmd: &[String], output: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
             continue;
         }
         // (a file inside an option: -Xlink=/order:@<file>, --symbol-ordering-file=<file>; a whole argument too)
-        let inner = arg
-            .strip_prefix("-Xlink=")
-            .unwrap_or(arg)
-            .split_once([':', '='])
-            .map(|(_, v)| v.trim_start_matches('@').to_string());
+        let inner =
+            option_value(arg.strip_prefix("-Xlink=").unwrap_or(arg)).map(|v| v.trim_start_matches('@').to_string());
         for p in [Some(arg.clone()), inner].into_iter().flatten() {
             let path = Path::new(&p);
             if path.is_file() && path != output && !p.ends_with(".map") {
@@ -340,6 +352,138 @@ pub fn vk_unresolved(nm: Option<&Path>, module: &Path, tracy: bool) -> Result<Op
     Ok((!bad.is_empty()).then_some(bad))
 }
 
+/// A symbol of an ELF's dynamic table (`.dynsym`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DynSym {
+    /// Its name.
+    pub name: String,
+    /// It is defined here (not undefined: `st_shndx` is not `SHN_UNDEF`).
+    pub defined: bool,
+    /// It is weak.
+    pub weak: bool,
+    /// It names a version (`.gnu.version`'s index past 1): bound to a shared library's, as libc's are.
+    pub versioned: bool,
+}
+
+/// The global and weak symbols of a 64-bit little-endian ELF's dynamic table; `None` when the file is not one, or
+/// its tables run past its end. A small reader: the section headers, `.dynsym`, its strings and `.gnu.version`.
+pub fn dynamic_symbols(data: &[u8]) -> Option<Vec<DynSym>> {
+    if !data.starts_with(b"\x7fELF") || data.get(4) != Some(&2) || data.get(5) != Some(&1) {
+        return None;
+    }
+    let u16le = |i: usize| data.get(i..i.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32le = |i: usize| data.get(i..i.checked_add(4)?).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes);
+    let u64le = |i: usize| data.get(i..i.checked_add(8)?).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+    let at = |v: u64| usize::try_from(v).ok();
+    let (shoff, shentsize, shnum) = (at(u64le(0x28)?)?, usize::from(u16le(0x3A)?), usize::from(u16le(0x3C)?));
+    // (a section: its type, its offset and size, its link)
+    let section = |i: usize| -> Option<(u32, usize, usize, usize)> {
+        let h = shoff.checked_add(i.checked_mul(shentsize)?)?;
+        Some((u32le(h + 4)?, at(u64le(h + 0x18)?)?, at(u64le(h + 0x20)?)?, usize::try_from(u32le(h + 0x28)?).ok()?))
+    };
+    const SHT_DYNSYM: u32 = 11;
+    const SHT_GNU_VERSYM: u32 = 0x6fff_ffff;
+    let mut dynsym = None;
+    let mut versym = None;
+    for i in 0..shnum {
+        let sec = section(i)?;
+        match sec.0 {
+            SHT_DYNSYM => dynsym = Some(sec),
+            SHT_GNU_VERSYM => versym = Some(sec),
+            _ => {}
+        }
+    }
+    let Some((_, off, size, link)) = dynsym else { return Some(Vec::new()) };
+    let (_, str_off, str_size, _) = section(link)?;
+    let strings = data.get(str_off..str_off.checked_add(str_size)?)?;
+    let mut out = Vec::new();
+    for i in 1..size / 24 {
+        let e = off.checked_add(i * 24)?;
+        let (name, info, shndx) = (usize::try_from(u32le(e)?).ok()?, *data.get(e + 4)?, u16le(e + 6)?);
+        let bind = info >> 4;
+        if !matches!(bind, 1 | 2 | 10) {
+            continue; // (local: nothing another image binds)
+        }
+        let text = strings.get(name..)?;
+        let name = String::from_utf8_lossy(&text[..text.iter().position(|&b| b == 0)?]).into_owned();
+        let version = match versym {
+            Some((_, v, _, _)) => u16le(v.checked_add(i * 2)?)? & 0x7fff,
+            None => 1,
+        };
+        out.push(DynSym { name, defined: shndx != 0, weak: bind == 2, versioned: version > 1 });
+    }
+    Some(out)
+}
+
+/// What a game module needs of the runtime's executable: its undefined symbols that name no version (those that do
+/// are the C runtime's, from its shared libraries), strong and weak apart, each sorted. The C runtime's own weak hooks,
+/// which its start files name in every shared object ([`CRT_WEAK`]), are no import of ours.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Imports {
+    /// The module does not load without them (it is opened with RTLD_NOW).
+    pub strong: Vec<String>,
+    /// Those it does without (a weak reference: NULL when nothing defines it).
+    pub weak: Vec<String>,
+}
+
+impl Imports {
+    /// All of them, strong then weak.
+    pub fn all(&self) -> impl Iterator<Item = &String> {
+        self.strong.iter().chain(&self.weak)
+    }
+}
+
+/// The weak references crtbegin and its kin leave in a shared object (transactional memory's and gprof's hooks): bound
+/// to nothing, as in any library.
+pub const CRT_WEAK: [&str; 3] = ["_ITM_deregisterTMCloneTable", "_ITM_registerTMCloneTable", "__gmon_start__"];
+
+/// The game module `module`'s [`Imports`].
+pub fn module_imports(module: &Path) -> Result<Imports> {
+    let data = std::fs::read(module).map_err(|e| Error::io(module, e))?;
+    let syms = dynamic_symbols(&data)
+        .ok_or_else(|| Error::format(module.display().to_string(), "not a 64-bit ELF with readable dynamic tables"))?;
+    let mut i = Imports::default();
+    for s in syms.into_iter().filter(|s| !s.defined && !s.versioned && !CRT_WEAK.contains(&s.name.as_str())) {
+        if s.weak { i.weak.push(s.name) } else { i.strong.push(s.name) }
+    }
+    i.strong.sort();
+    i.weak.sort();
+    Ok(i)
+}
+
+/// The files that make the runtime's executable keep and export each of `imports`: a linker script of `EXTERN`s for
+/// the strong ones (`--undefined` for each: the game's Rust is an archive, whose members nothing else in the
+/// executable may name; a weak one is not asked for, or the executable would have to define it) and a dynamic list of
+/// all of them for `--export-dynamic-symbol-list`. Written only when changed, so an unchanged module leaves the
+/// executable's link as it was.
+pub fn write_import_lists(script: &Path, list: &Path, imports: &Imports) -> Result<()> {
+    let names: Vec<&String> = imports.all().collect();
+    let mut ld = String::from("/* (the builder) the game module's strong imports, kept */\n");
+    let mut dl = String::from("{\n");
+    for n in &imports.strong {
+        ld.push_str(&format!("EXTERN({n})\n"));
+    }
+    for n in &names {
+        dl.push_str(&format!("  {n};\n"));
+    }
+    dl.push_str("};\n");
+    build_core::fsx::write_if_changed(script, ld.as_bytes())?;
+    build_core::fsx::write_if_changed(list, dl.as_bytes()).map(|_| ())
+}
+
+/// The export-list check: the strong imports of the game module that the runtime's executable `exe` does not
+/// export (its dynamic table defines no such symbol), sorted. Empty: the module loads against it.
+pub fn missing_exports(exe: &Path, imports: &Imports) -> Result<Vec<String>> {
+    let data = std::fs::read(exe).map_err(|e| Error::io(exe, e))?;
+    let syms = dynamic_symbols(&data)
+        .ok_or_else(|| Error::format(exe.display().to_string(), "not a 64-bit ELF with readable dynamic tables"))?;
+    let defined: std::collections::HashSet<&str> = syms.iter().filter(|s| s.defined).map(|s| s.name.as_str()).collect();
+    Ok(imports.strong.iter().filter(|n| !defined.contains(n.as_str())).cloned().collect())
+}
+
+/// The game module's version script: `ls_game_module` its one export, everything else bound inside it.
+pub const MODULE_VERSION_SCRIPT: &str = "{\n  global: ls_game_module;\n  local: *;\n};\n";
+
 /// `<build>/compile_commands.json` for clangd and clang-tidy: every compile this build runs, the lifted code left out
 /// (1.4 GB clangd's index would read). A failure to write it is no failed build.
 pub fn write_compdb(out: &Path, entries: &[(Vec<String>, PathBuf, PathBuf)]) {
@@ -396,6 +540,39 @@ mod tests {
             format!("-Xlink=/order:@{}", input.display()),
         ];
         assert_eq!(link_inputs(&cmd, &output), (Vec::new(), vec![input]));
+    }
+
+    /// The link's own output is never one of its inputs, though its whole path holds a `:` (Windows' drive: `C:/w/x.exe`,
+    /// whose `/w/x.exe` after it is the same file): in the key it would change it at each link, and nothing would be
+    /// found unchanged. A file named inside an option is still an input.
+    #[test]
+    fn the_output_is_not_an_input_whatever_its_path_holds() {
+        let d = crate::testdir("inputs");
+        let (out, order) =
+            (std::path::absolute(d.join("x.exe")).unwrap(), std::path::absolute(d.join("order.txt")).unwrap());
+        std::fs::write(&out, b"the last link's").unwrap();
+        std::fs::write(&order, b"f\n").unwrap();
+        let cmd = vec![
+            "clang".to_string(),
+            "-o".into(),
+            out.display().to_string(),
+            format!("-Wl,--symbol-ordering-file={}", order.display()),
+        ];
+        let (objs, others) = link_inputs(&cmd, &out);
+        assert!(objs.is_empty());
+        assert_eq!(others, [PathBuf::from(order.display().to_string())], "the ordering file, and not the output");
+    }
+
+    #[test]
+    fn an_options_value_is_after_its_separator_never_a_drives_colon() {
+        assert_eq!(option_value("/map:C:/o/y.map"), Some("C:/o/y.map"));
+        assert_eq!(option_value("/order:@C:\\o\\order.txt"), Some("@C:\\o\\order.txt"));
+        assert_eq!(option_value("--symbol-ordering-file=C:/o/order.txt"), Some("C:/o/order.txt"));
+        assert_eq!(option_value("-Map=/o/x.map"), Some("/o/x.map"));
+        assert_eq!(option_value("C:/w/x.exe"), None, "a whole path");
+        assert_eq!(option_value("c:\\w\\x.exe"), None);
+        assert_eq!(option_value("-Wl,--out-implib,C:/w/x.lib"), None, "a path after a comma");
+        assert_eq!(option_value("/w/x.exe"), None);
     }
 
     #[test]

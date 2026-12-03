@@ -115,16 +115,13 @@ fn compiles(cc: &str, file: &Path, include: &Path) {
 /// The site tables of one site, `t.one`, of form `at` in f1 (found by its add and its bl), in `dir/tables-<at>`.
 fn site_tables(dir: &Path, at: &str) -> PathBuf {
     let t = dir.join(format!("tables-{at}"));
-    let locs = t.join("sites").join(BUILD);
-    std::fs::create_dir_all(&locs).unwrap();
-    let def = "format = 2\n\n[[site]]\nname = \"t.one\"\ndoc = \"f1 is called\"\nat = \"AT\"\nshape = \"event\"\n\
-               thread = \"serial\"\n";
-    std::fs::write(t.join("sites").join("sites.toml"), def.replace("AT", at)).unwrap();
-    let loc = format!(
-        "format = 2\nbuild = \"{BUILD}\"\n\n[[site]]\nname = \"t.one\"\nfunction = \"f_{F1:08x}\"\nsignature = \"91000400 94000003\"\n"
+    std::fs::create_dir_all(t.join("sites")).unwrap();
+    let def = format!(
+        "format = 1\n\n[[site]]\nname = \"t.one\"\ndoc = \"f1 is called\"\nat = \"{at}\"\nshape = \"event\"\n\
+         thread = \"serial\"\nsignature = \"91000400 94000003\"\nbuilds.{} = {{ fn = \"f_{F1:08x}\" }}\n",
+        &BUILD[..8]
     );
-    std::fs::write(locs.join("locations.toml"), loc).unwrap();
-    std::fs::write(t.join("sites.def"), "HOS_SITE(t_one, \"t.one\")\n").unwrap();
+    std::fs::write(t.join("sites").join("sites.toml"), def).unwrap();
     t
 }
 
@@ -138,7 +135,8 @@ fn writes_every_file_and_they_compile() {
     assert_eq!(out.edited, 0);
     assert_eq!(out.units.len(), 2);
     let gen_dir = &o.gen_dir;
-    for f in ["table.c", "imports.c", "image.c", "functions.txt", UNITS_FILE, KEY_FILE, "rt/a64.h", "rt/a64_rt.c"] {
+    let c_files = ["table.c", "imports.c", "locations.c", "image.c", "rt/a64.h", "rt/a64_rt.c"];
+    for f in c_files.into_iter().chain(["functions.txt", UNITS_FILE, KEY_FILE]) {
         assert!(gen_dir.join(f).is_file(), "{f}");
     }
     let table = std::fs::read_to_string(gen_dir.join("table.c")).unwrap();
@@ -148,18 +146,67 @@ fn writes_every_file_and_they_compile() {
     assert!(imports.contains("nvn2_dispatch(c, \"nvnFoo\", k)") && imports.contains("\"_ZN2nn3svc3BarEv\", &seen"));
     assert!(!imports.contains("imp_hosted"));
     let image_c = std::fs::read_to_string(gen_dir.join("image.c")).unwrap();
-    assert!(image_c.contains(&format!("hos_module_init[] = {{{F0:#x}ULL}}")) && image_c.contains("priority = 44"));
+    assert!(image_c.contains(&format!("module_init[] = {{{F0:#x}ULL}}")), "{image_c}");
+    assert!(image_c.contains("const A64Image a64_image = {") && image_c.contains(".main_priority = 44,"), "{image_c}");
     let functions = std::fs::read_to_string(gen_dir.join("functions.txt")).unwrap();
     assert_eq!(functions, format!("{F0:08x} 3 lifted_{F0:08x}.ll\n{F1:08x} 3 lifted_{F1:08x}.ll\n"));
     if let Some(cc) = clang() {
         let rt = gen_dir.join("rt");
-        for f in ["table.c", "imports.c", "image.c", "rt/a64_rt.c", "rt/a64_fp.c"] {
+        for f in ["table.c", "imports.c", "locations.c", "image.c", "rt/a64_rt.c", "rt/a64_fp.c", "rt/a64_module.c"] {
             compiles(&cc, &gen_dir.join(f), &rt);
         }
         for u in &out.units {
             compiles(&cc, &gen_dir.join(format!("{}.ll", u.name)), &rt);
         }
     }
+}
+
+#[test]
+fn the_named_locations_are_checked_and_written_or_none() {
+    let dir = scratch("named");
+    let mut o = options(&dir);
+    run(&o, &quiet()).unwrap();
+    let none = std::fs::read_to_string(o.gen_dir.join("locations.c")).unwrap();
+    assert!(none.contains("a64_locations_resolved") && none.contains("return 0;"), "no tables: none\n{none}");
+
+    // (a function the lift found and a datum in main's read-only data)
+    let t = site_tables(&dir, "entry");
+    let locs = t.join("sites").join("sites.toml");
+    let sites = std::fs::read_to_string(&locs).unwrap();
+    let key = &BUILD[..8];
+    let named = format!(
+        "{sites}\n[[location]]\nname = \"t.fn\"\nbuilds.{key} = {{ fn = \"f_{F0:08x}\" }}\n\
+         [[location]]\nname = \"t.datum\"\nbuilds.{key} = {{ data = {:#x} }}\n",
+        BASE + 0x800
+    );
+    std::fs::write(&locs, &named).unwrap();
+    o.tables = Some(t.clone());
+    run(&o, &quiet()).unwrap();
+    let c = std::fs::read_to_string(o.gen_dir.join("locations.c")).unwrap();
+    let (datum, func) = (c.find("\"t.datum\"").unwrap(), c.find("\"t.fn\"").unwrap());
+    assert!(datum < func, "in name order: {c}");
+    assert!(c.contains(&format!("{:#x}ULL", BASE + 0x800)) && c.contains(&format!("{F0:#x}ULL")), "{c}");
+    if let Some(cc) = clang() {
+        compiles(&cc, &o.gen_dir.join("locations.c"), &o.gen_dir.join("rt"));
+    }
+
+    // (the game's list names them: one it has not stops the lift)
+    let list = t.join("crates").join("game-core").join("src");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::write(list.join("locations.rs"), "locations! {\n    t_fn = \"t.fn\",\n}\n").unwrap();
+    let e = run(&o, &quiet()).unwrap_err().to_string();
+    assert!(e.contains("t.datum") && e.contains("locations.rs has no t_datum"), "{e}");
+    std::fs::write(list.join("locations.rs"), "locations! {\n    t_fn = \"t.fn\",\n    t_datum = \"t.datum\",\n}\n")
+        .unwrap();
+    run(&o, &quiet()).unwrap();
+
+    // (a datum in the code, a function the lift did not find: each named)
+    std::fs::write(&locs, named.replace(&format!("{:#x}", BASE + 0x800), &format!("{F1:#x}"))).unwrap();
+    let e = run(&o, &quiet()).unwrap_err().to_string();
+    assert!(e.contains("t.datum") && e.contains("not in main's data"), "{e}");
+    std::fs::write(&locs, named.replace(&format!("f_{F0:08x}"), &format!("f_{HOOK:08x}"))).unwrap();
+    let e = run(&o, &quiet()).unwrap_err().to_string();
+    assert!(e.contains("t.fn") && e.contains("not a function the lift found"), "{e}");
 }
 
 #[test]
@@ -185,12 +232,15 @@ fn an_unchanged_lift_is_skipped_and_a_change_rewrites_its_units() {
     assert_eq!((moved.units_lifted, moved.units_written), (1, 1));
     let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{F1:08x}.ll"))).unwrap();
     assert!(unit.contains(&format!("define void @f_1{F1:08x}(")), "the body under its wrapper: {unit}");
-    // (the host's list changed, its sites' tables not: the lift writes its HOS_VALUE symbols and checks its lines, so
-    // the key holds it and the build lifts again)
+    // (the core's values changed, its sites not: the lift writes the values' symbols, so the key holds them and the
+    // build lifts again)
     let t = o.tables.clone().unwrap();
     assert_eq!(run(&o, &quiet()).unwrap().how, How::Unchanged);
-    std::fs::write(t.join("sites.def"), "HOS_SITE(t_one, \"t.one\")\nHOS_SITE(t_two, \"t.two\")\n").unwrap();
-    assert_eq!(run(&o, &quiet()).unwrap().how, How::Lifted, "game/sites.def changed, the same key");
+    let file = t.join("sites").join("sites.toml");
+    let more = std::fs::read_to_string(&file).unwrap()
+        + "\n[[value]]\nname = \"t.value\"\ntype = \"uint32_t\"\nsymbol = \"hos_t_value\"\n";
+    std::fs::write(&file, more).unwrap();
+    assert_eq!(run(&o, &quiet()).unwrap().how, How::Lifted, "a value added, the same key");
 
     // (a unit file damaged or removed is written again)
     o.tables = None;
@@ -220,7 +270,7 @@ fn an_unchanged_lift_is_skipped_and_a_change_rewrites_its_units() {
     assert_eq!((patched.units_lifted, patched.units_written), (1, 1));
 
     // (another codegen option: every unit)
-    o.codegen.polls = false;
+    o.codegen.callee_saved = false;
     assert_eq!(run(&o, &quiet()).unwrap().units_lifted, 2);
 }
 
@@ -290,7 +340,7 @@ fn without_the_texts_kept_a_unit_s_text_is_made_when_asked_the_same_as_its_file(
 /// Whether asking for a text of a lift gen/ no longer holds is refused.
 fn texts_not_of_this_lift(o: &LiftOptions) -> bool {
     let mut other = o.clone();
-    other.codegen.polls = !other.codegen.polls;
+    other.codegen.callee_saved = !other.codegen.callee_saved;
     Texts::new(other, None).text(&format!("lifted_{F0:08x}.ll")).is_err()
 }
 
@@ -320,11 +370,8 @@ fn a_site_table_with_no_sites_lifts_the_same_files() {
     run(&bare, &quiet()).unwrap();
     let mut empty = options(&dir.join("empty"));
     let t = dir.join("tables");
-    std::fs::create_dir_all(t.join("sites").join(BUILD)).unwrap();
-    std::fs::write(t.join("sites").join("sites.toml"), "format = 2\n").unwrap();
-    std::fs::write(t.join("sites").join(BUILD).join("locations.toml"), format!("format = 2\nbuild = \"{BUILD}\"\n"))
-        .unwrap();
-    std::fs::write(t.join("sites.def"), "").unwrap();
+    std::fs::create_dir_all(t.join("sites")).unwrap();
+    std::fs::write(t.join("sites").join("sites.toml"), "format = 1\n").unwrap();
     empty.tables = Some(t);
     let out = run(&empty, &quiet()).unwrap();
     assert_eq!(out.edited, 0);
@@ -406,8 +453,8 @@ fn a_host_store_on_the_gpu_bitmap_marks_when_its_last_page_is_the_gpu_s() {
     let d = scratch("mark-bitmap");
     let rt = d.join("rt");
     std::fs::create_dir_all(&rt).unwrap();
-    let o = llvm::Options { mark_bitmap: true, dirty_pages: 4096, ..llvm::Options::default() };
-    std::fs::write(rt.join("a64_config.h"), files::config_h(&o)).unwrap();
+    let config = files::RUNTIME.iter().find(|(n, _)| *n == "a64_config.h").unwrap().1;
+    std::fs::write(rt.join("a64_config.h"), config.replace("0x8000000ULL", "0x1000ULL")).unwrap();
     std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rt/a64.h"), rt.join("a64.h")).unwrap();
     let c = d.join("m.c");
     std::fs::write(
@@ -424,6 +471,222 @@ fn a_host_store_on_the_gpu_bitmap_marks_when_its_last_page_is_the_gpu_s() {
     let r = Command::new(&cc).args(["-O1", "-mcx16", "-I"]).arg(&rt).arg(&c).arg("-o").arg(&exe).output().unwrap();
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     assert!(Command::new(&exe).status().unwrap().success(), "both pages marked, and only those");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_mods_own_sites_are_placed_keyed_and_listed() {
+    let dir = scratch("mod-sites");
+    let mut o = options(&dir);
+    assert_eq!(run(&o, &quiet()).unwrap().how, How::Lifted);
+    assert!(!o.gen_dir.join("mod_sites.txt").exists(), "no mods' sites: no list");
+    let table = |sig: &str| {
+        format!(
+            "format = 1\n[[site]]\nname = \"call\"\ndoc = \"f1 is called\"\nat = \"entry\"\nshape = \"event\"\n\
+             thread = \"worker\"\nsignature = \"{sig}\"\nargs = [\"x0:ptr:obj\"]\n"
+        )
+    };
+    let m =
+        |id: &str, sig: &str| sites::modsites::ModTable { id: id.into(), hash: "sha256:00".into(), text: table(sig) };
+    // (one found once in f1, one found nowhere: the second is listed with why, and changes nothing)
+    o.mod_sites = vec![m("a/b", "91000400 94000003"), m("c/d", "91000800")];
+    let placed = run(&o, &quiet()).unwrap();
+    assert_eq!((placed.how, placed.edited), (How::Lifted, 1));
+    let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{F1:08x}.ll"))).unwrap();
+    assert!(unit.contains("@hos_site_on_modsite_s0") && unit.contains("hos_site_fn_modsite_s0"), "{unit}");
+    let list = std::fs::read_to_string(o.gen_dir.join("mod_sites.txt")).unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines[1], "a/b\tsha256:00\tcall\t0\tworker\tevent\tentry\t0\t-\tx0:ptr:obj\t-\t", "{list}");
+    assert!(lines[2].starts_with("c/d\tsha256:00\tcall\t-\t") && lines[2].ends_with("not found in this game's code"));
+    assert_eq!(run(&o, &quiet()).unwrap().how, How::Unchanged, "the same mods: the same key");
+    // (the list taken away: the lift's key holds it, so the hook goes and so does the list)
+    o.mod_sites.clear();
+    let plain = run(&o, &quiet()).unwrap();
+    assert_eq!((plain.how, plain.edited), (How::Lifted, 0));
+    assert!(!o.gen_dir.join("mod_sites.txt").exists());
+}
+
+#[test]
+fn a_function_a_switch_changes_is_lifted_for_each_state_and_tests_the_switch() {
+    let dir = scratch("switches");
+    let mut o = options(&dir);
+    // (a mod's patch, built in as with its switch on: f0's `bl X` (X a ret no one else calls) made a nop)
+    let x = BASE + 0x40;
+    let mut mem = std::fs::read(o.image.join("image.bin")).unwrap();
+    put(&mut mem, x, &0xd65f_03c0u32.to_le_bytes());
+    put(&mut mem, F0 + 4, &0xd503_201fu32.to_le_bytes());
+    std::fs::write(o.image.join("image.bin"), &mem).unwrap();
+    let bl_x = 0x9400_0000u32 | ((x - (F0 + 4)) / 4) as u32;
+    let mut table = String::from("# test\nswitch\t0\ta/mod\n");
+    for (i, (game, nop)) in bl_x.to_le_bytes().into_iter().zip(0xd503_201fu32.to_le_bytes()).enumerate() {
+        let off = F0 + 4 - BASE + i as u64;
+        table.push_str(&format!("write\t{off:x}\t{game:02x}\tgame\nwrite\t{off:x}\t{nop:02x}\t0\n"));
+    }
+    o.switches = switches::Switches::parse(&table).unwrap();
+    assert_eq!(o.switches.count, 1);
+    assert_eq!(o.switches.places.len(), 4);
+    let out = run(&o, &quiet()).unwrap();
+    assert_eq!(out.functions, 3, "X, which the game's own word calls, is a function");
+    let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{F0:08x}.ll"))).unwrap();
+    let version = mir::version_symbol(F0, 0);
+    assert!(unit.contains(&format!("define void @{version}(")), "{unit}");
+    assert!(unit.contains(&format!("musttail call void @{version}(ptr %c)")), "{unit}");
+    assert!(unit.contains("@hos_patch_on = external global [0 x i8]"), "{unit}");
+    let (own, other) = unit.split_at(unit.find(&format!("define void @{version}(")).unwrap());
+    let call_x = format!("call void @f_{x:08x}(ptr %c)");
+    assert!(other.contains(&call_x), "the version calls X: {other}");
+    assert!(!own.contains(&call_x), "the function as built (switch on) does not: {own}");
+    if let Some(cc) = clang() {
+        for u in &out.units {
+            compiles(&cc, &o.gen_dir.join(format!("{}.ll", u.name)), &o.gen_dir.join("rt"));
+        }
+    }
+
+    // (the switches are in the lift's key; which is on is not: the table names no state)
+    let key = out.key.clone();
+    o.switches = switches::Switches::default();
+    let none = run(&o, &quiet()).unwrap();
+    assert_ne!(none.key, key);
+    assert_eq!(none.functions, 2);
+    let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{F0:08x}.ll"))).unwrap();
+    assert!(!unit.contains("hos_patch_on") && !unit.contains("__s0"), "{unit}");
+}
+
+#[test]
+fn a_function_a_switch_changes_keeps_the_counts_of_a_profile_of_the_game_s_own_code() {
+    // (as above: f0's `bl X` made a nop by a mod's switch, built in on)
+    let dir = scratch("switch-profile");
+    let mut o = options(&dir);
+    let x = BASE + 0x40;
+    let mut mem = std::fs::read(o.image.join("image.bin")).unwrap();
+    put(&mut mem, x, &0xd65f_03c0u32.to_le_bytes());
+    put(&mut mem, F0 + 4, &0xd503_201fu32.to_le_bytes());
+    std::fs::write(o.image.join("image.bin"), &mem).unwrap();
+    let bl_x = 0x9400_0000u32 | ((x - (F0 + 4)) / 4) as u32;
+    let mut table = String::from("# test\nswitch\t0\ta/mod\n");
+    for (i, (game, nop)) in bl_x.to_le_bytes().into_iter().zip(0xd503_201fu32.to_le_bytes()).enumerate() {
+        let off = F0 + 4 - BASE + i as u64;
+        table.push_str(&format!("write\t{off:x}\t{game:02x}\tgame\nwrite\t{off:x}\t{nop:02x}\t0\n"));
+    }
+    o.switches = switches::Switches::parse(&table).unwrap();
+    // (a profile recorded without the mod: f0 hashed by the game's own words, the bl there)
+    let image = image::Image::load(&o.image).unwrap();
+    let (plan, switched) = discover_switched(&o, &image, &quiet()).unwrap();
+    assert!(switched.contains_key(&F0));
+    let game = switches::game_view(&image, &o.switches);
+    let pcs: Vec<u64> = plan.functions[&F0].pcs().collect();
+    let own = profile::code_hash(pcs.iter().map(|&pc| game.insn(pc).unwrap_or(0)));
+    let built = profile::code_hash(pcs.iter().map(|&pc| image.insn(pc).unwrap_or(0)));
+    assert_ne!(own, built, "the switch changes f0's words");
+    let p = dir.join("guest.profile");
+    std::fs::write(&p, format!("longshot-guest-profile 1 build x\nf {F0:x} {own:x} 4242\nb {F0:x} 4242\n")).unwrap();
+    o.profiling = Profiling::Use { path: p, share: 1.0, max: 10 };
+    run(&o, &quiet()).unwrap();
+    let name = std::fs::read_dir(&o.gen_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .find(|n| n.ends_with(&format!("{F0:08x}.ll")))
+        .expect("f0's unit");
+    assert!(name.starts_with("lifted_hot_"), "f0 is hot by the profile's counts: {name}");
+    let unit = std::fs::read_to_string(o.gen_dir.join(&name)).unwrap();
+    // (each definition's `!prof` node, as the module writes them at its end: the counts a function's entry carries)
+    let entry_count = |symbol: &str| -> Option<&str> {
+        let line = unit[unit.find(&format!("define void @{symbol}("))?..].lines().next()?;
+        let node = line.split("!prof ").nth(1)?.split_whitespace().next()?;
+        unit.lines().find(|l| l.starts_with(&format!("{node} = ")))
+    };
+    let version = mir::version_symbol(F0, 0);
+    let counts = "function_entry_count\", i64 4242";
+    assert!(
+        entry_count(&format!("f_{F0:08x}")).is_some_and(|n| n.contains(counts)),
+        "the function keeps its counts: {unit}"
+    );
+    assert!(
+        entry_count(&version).is_some_and(|n| n.contains(counts)),
+        "and its version, which runs switched off: {unit}"
+    );
+}
+
+#[test]
+fn the_switch_table_is_read_as_the_lift_needs_it() {
+    let t = "# x\nswitch\t0\ta\nswitch\t1\tb\nwrite\t10\taa\tgame\nwrite\t10\t01\t0\nwrite\t10\t02\t1\n\
+             write\t20\t00\tgame\nwrite\t20\t05\talways\n";
+    let s = switches::Switches::parse(t).unwrap();
+    assert_eq!(s.count, 2);
+    assert_eq!(
+        s.places,
+        [switches::Place { offset: 0x10, game: 0xaa, writers: vec![(0, 1), (1, 2)] }],
+        "a byte built in for good is the image's"
+    );
+    assert_eq!(s.key_text(), "switches 2 10:aa,0=01,1=02");
+    for bad in ["switch\t1\ta\n", "switch\t0\ta\nwrite\t10\t00\t1\n", "write\t10\t00\n", "nonsense\n"] {
+        assert!(switches::Switches::parse(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_lift_off_the_runtime_s_fixed_abi_is_refused() {
+    // (a game module's IR has builder/rt/a64_config.h's choices: polls off would not load into the runtime)
+    let dir = scratch("abi");
+    let mut o = options(&dir);
+    o.codegen.polls = false;
+    let e = run(&o, &quiet()).unwrap_err().to_string();
+    assert!(e.contains("polls differ from the runtime's fixed lift ABI"), "{e}");
+    assert!(!o.gen_dir.join("table.c").exists(), "nothing written");
+    // (the frozen header is written as builder/rt holds it)
+    o.codegen.polls = true;
+    run(&o, &quiet()).unwrap();
+    let written = std::fs::read_to_string(o.gen_dir.join("rt/a64_config.h")).unwrap();
+    assert_eq!(written, include_str!("../../../../rt/a64_config.h"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_far_host_function_is_cached_through_a_module_thunk_and_the_callee_is_the_module_s() {
+    // (a64_rt.c with every host function taken as far, as the runtime's host calls are from a game module: a cached
+    // BLR keeps a thunk of the module's, which tail-calls the host function; and the replace sites' callee is read and
+    // put back through the module's get and set)
+    let Some(cc) = clang() else { return };
+    let d = scratch("far");
+    let rt = d.join("rt");
+    std::fs::create_dir_all(&rt).unwrap();
+    for (n, t) in files::RUNTIME {
+        std::fs::write(rt.join(n), t).unwrap();
+    }
+    let c = d.join("far.c");
+    std::fs::write(
+        &c,
+        "#include \"a64.h\"\n#include <stdio.h>\n\
+         static void lifted(Ctx *A64_NOESC c) { c->x[0] = 1; }\n\
+         static int host_runs;\n\
+         static void host(Ctx *A64_NOESC c) { host_runs++; c->x[0] = 42; }\n\
+         const uint32_t a64_fn_count = 1;\nconst uint32_t a64_fn_addr[] = {0x1000};\nconst A64Fn a64_fn_ptr[] = {lifted};\n\
+         const uint32_t a64_ph_bucket_shift = 0;\nconst uint32_t a64_ph_num_slots = 0;\nconst uint8_t a64_ph_pilots[] = {0};\n\
+         const uint32_t a64_ph_addr[] = {0};\nconst A64Fn a64_ph_ptr[] = {0};\n\
+         A64Fn a64_lookup_host(uint64_t addr) { return addr == 0x6000000 ? host : NULL; }\n\
+         int main(void) {\n\
+             static Ctx c;\n    uint64_t site[2] = {0, 0};\n\
+             a64_icall_site(&c, 0x6000000, site);\n    if (c.x[0] != 42 || !site[0]) return 1;\n\
+             const A64Fn t = a64_lookup(0x6000000);\n    if (!t || t == host || a64_far_count() != 1) return 2;\n\
+             c.x[0] = 0;\n    a64_icall_site(&c, 0x6000000, site);\n    if (c.x[0] != 42 || host_runs != 2) return 3;\n\
+             a64_icall_site(&c, 0x1000, site);\n    if (c.x[0] != 1 || a64_far_count() != 1) return 4;\n\
+             a64_site_callee_set(0x80001234);\n    if (a64_site_callee_get() != 0x80001234) return 5;\n\
+             return 0;\n}\n",
+    )
+    .unwrap();
+    let exe = d.join("far");
+    let r = Command::new(&cc)
+        .args(["-O1", "-mcx16", "-DA64_TEST_ALL_FAR", "-I"])
+        .arg(&rt)
+        .arg(&c)
+        .arg(rt.join("a64_rt.c"))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let ran = Command::new(&exe).status().unwrap();
+    assert!(ran.success(), "far.c failed its check {:?}", ran.code());
     let _ = std::fs::remove_dir_all(&d);
 }
 

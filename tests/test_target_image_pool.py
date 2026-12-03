@@ -1,7 +1,7 @@
 """A render target's image whose texture is gone waits in a pool by its create info, and a new texture of that create info
-takes it, instead of each of OoT's shifting transient targets being a new image made and destroyed.
+takes it, instead of each of the game's shifting transient targets being a new image made and destroyed.
 
-OoT makes a frame's transient targets in a scratch heap whose offsets shift with what came before them in the frame, so each
+The game makes a frame's transient targets in a scratch heap whose offsets shift with what came before them in the frame, so each
 shifted one is a texture of its own (vk_texture.cpp's dead targets). Every 60 presents the sweep let go of the dead ones,
 300-700 at once, and the next present destroyed them all: 20-65 ms on the replaying thread, about once a second while the
 camera moves. These checks keep the pool's rules: what is pooled, that a pooled image is still put into GENERAL from UNDEFINED
@@ -10,7 +10,6 @@ and cleared as a new one is, that the dead list pools before it destroys, and th
 python -I -B tests/test_target_image_pool.py
 """
 from pathlib import Path
-import re
 import unittest
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
@@ -39,7 +38,7 @@ class TargetImagePoolTests(unittest.TestCase):
                      "VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT", "VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT"):
             self.assertIn(part, rule, part)
         cap = block(self.tex, "uint64_t pool_cap()")
-        self.assertIn('getenv("RX_VK_TARGET_POOL_MB")', cap)
+        self.assertIn("settings_start().target_pool_mb", cap)
         self.assertIn("target_pool::default_mb(vram_usage(&used, &allowed) ? allowed : 0)", cap)
         self.assertIn("uint64_t pool_key = 0;", self.hdr)
 
@@ -54,17 +53,17 @@ class TargetImagePoolTests(unittest.TestCase):
         self.assertIn("target && target_images_pool() ? target_images_pool() : images_pool()", image)
         pool = block(vma, "VmaPool target_images_pool()")
         self.assertIn("pi.blockSize = block_size;", pool)
-        self.assertIn("std::min<uint64_t>(kImageBlock, 16ull << 20)", pool)
+        self.assertIn("std::min<uint64_t>(image_block(), 16ull << 20)", pool)
         self.assertIn("void vma_log_image_blocks()", vma)
 
     def test_the_dead_targets_are_swept_every_present_after_one_unused(self):
         frame = block(self.tex, "void texture_frame(uint64_t completed)")
         every = block(self.tex, "uint64_t dead_every_presents()")
-        self.assertIn('getenv("RX_VK_DEAD_EVERY")', every)
-        self.assertIn(": 1;", every[every.index('getenv("RX_VK_DEAD_EVERY")'):])
+        self.assertIn('settings_start().dead_target_sweep_presents', every)
+        self.assertIn(": 1;", every[every.index('settings_start().dead_target_sweep_presents'):])
         self.assertIn("(sweep && frame_no % dead_every)", frame)
         unused = block(self.tex, "uint64_t dead_min_unused_presents()")
-        self.assertIn(": 1;", unused[unused.index('getenv("RX_VK_DEAD_MIN_UNUSED")'):])
+        self.assertIn(": 1;", unused[unused.index('settings_start().dead_target_unused_presents'):])
         # (and the pass that reads them is not the only one that looks: it runs at every tenth present, and on the presents
         # between the sweep does. tests/test_dead_targets_sweep.py has the presents)
         self.assertIn("dead_targets_sweep(completed);", frame)
@@ -112,7 +111,7 @@ class TargetImagePoolTests(unittest.TestCase):
         held = block(self.tex, "bool pool_held(uint64_t key)")
         self.assertIn("if (!pool_hold_on()) return false;", held)
         hold = block(self.tex, "uint64_t pool_hold_window()")
-        self.assertIn('target_pool::hold_window(getenv("RX_VK_TARGET_POOL_HOLD"))', hold)   # (unset: on at 128 presents; 0 off)
+        self.assertIn('target_pool::hold_window(setting_number(settings_start().target_pool_hold, 1).c_str())', hold)   # (unset: on at 128 presents; 0 off)
         take = block(self.tex, "bool pool_take(uint64_t key, VkImage& image")
         self.assertIn("if (pool_hold_on()) pool_demand[key].asked(frame_no, pool_hold_window());", take)
         destroy = block(self.tex, "void pool_destroy(Pooled& p)")

@@ -217,6 +217,10 @@ jobs:
         uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # (Longshot's own shaders compiled into gen/shaders/ with the pinned glslang: nothing compiled is checked in,
+      # builder/crates/gen-shaders)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
       - name: The checkout's own objects
         run: scripts/ci_git_base.sh dissociate
       - name: main's tree for later runs
@@ -254,17 +258,32 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        # (modtool apart: it runs the game's crates on host-sys's fake host, which one invocation would unify into
+        # the game's crates and compile their real host paths out of the checks; mise.toml's rust task says the same)
+        run: |
+          cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings
+          cargo clippy -p modtool --all-targets --locked -- -D warnings
+      # (the files generated into the repository, checked in and compared with what their sources make now: schema-gen's
+      # from the mod API's schema (docs/modding/api-schema.md), ffi-gen's game/game.h and host-sys's ffi.rs
+      # (docs/dev/reference/ffi.md))
+      - name: The generated files
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run -q -p schema-gen --locked -- --check
+          cargo run -q -p ffi-gen --locked -- --check
       - name: cargo test
         if: ${{ !cancelled() }}
-        run: cargo test --workspace --locked
+        # (modtool apart, as clippy above)
+        run: |
+          cargo test --workspace --exclude modtool --locked
+          cargo test -p modtool --locked
       # (cargo test's build again, the workspace's features and all, with its one ignored test asked for: nothing is
       # compiled twice)
       - name: The synthetic game, end to end
         if: ${{ !cancelled() }}
         env:
           LONGSHOT_E2E: '1'
-        run: cargo test --workspace --locked --test end_to_end -- --ignored --nocapture
+        run: cargo test --workspace --exclude modtool --locked --test end_to_end -- --ignored --nocapture
       - name: The dependencies alone, for the cache
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-restore.outputs.cache-hit != 'true' }}
         run: python3 -I scripts/ci_cargo_prune.py
@@ -349,12 +368,12 @@ jobs:
           restore-keys: rust-deps-${{ steps.versions.outputs.rust }}-
       - name: llvm-mingw
         run: echo "LONGSHOT_MINGW=$(python3 -I scripts/longshot_builder.py llvm-mingw "$RUNNER_TEMP/llvm" --host linux)" >> "$GITHUB_ENV"
-      # (tools.lock's windows-x64 CPM cache, what a player's Windows build compiles with: the Vulkan, SPIR-V and VMA
+      # (tools.lock's windows-x64 libraries, what a player's Windows build compiles with: the Vulkan, SPIR-V and VMA
       # headers, FFmpeg's and dav1d's)
-      - name: tools.lock's cpm
+      - name: tools.lock's headers and FFmpeg
         run: >-
-          cargo run --locked -q -p longshot-builder --
-          dev tools install "$RUNNER_TEMP/win-tools" --system windows-x64 --only cpm --cache "$RUNNER_TEMP/tools-cache"
+          cargo run --locked -q -p build-tools --
+          install "$RUNNER_TEMP/win-tools" --system windows-x64 --only headers ffmpeg --cache "$RUNNER_TEMP/tools-cache"
       # (ccache over the -fsyntax-only compiles, as the tests job's: read by every run, written only by a push to main,
       # keyed by llvm-mingw's version and the host's sources, the nearest older entry restored. The work folder in the checkout and
       # CCACHE_BASEDIR the checkout, so every path in a command is the same each run; the compiler checked by
@@ -386,7 +405,7 @@ jobs:
           RX_MARCH: x86-64-v3
         run: |
           ccache -z > /dev/null
-          RX_CPM="$RUNNER_TEMP/win-tools/tools/cpm" python3 -I scripts/check_host_compile.py \
+          LONGSHOT_HEADERS="$RUNNER_TEMP/win-tools/tools/headers" LONGSHOT_FFMPEG="$RUNNER_TEMP/win-tools/tools/ffmpeg" python3 -I scripts/check_host_compile.py \
             --work "$GITHUB_WORKSPACE/.host-windows" --jobs "$(nproc)" --launcher ccache
           ccache --show-stats
       - name: Save the compiler cache
@@ -412,8 +431,8 @@ jobs:
   # Windows, without and with AMD FSR 4: a build check, which ships nothing (it was the release's, after its uploads).
   # Only when the change touches what that compile reads (scripts/ci_changes.py's RENDERER); a push to main runs it. The
   # builder is a developer's, cargo's dev build over the rust job's cache (read only); the compilers are tools.lock's,
-  # installed by it into the checkout (tools/<name>, where compile --root takes them): linux-x64's llvm, sysroot and CPM
-  # cache, or windows-x64's CPM cache with llvm-mingw's Linux build. The compiled objects are kept in a store per platform
+  # installed by it into the checkout (tools/<name>, where compile --root takes them): linux-x64's llvm, sysroot and
+  # headers, or windows-x64's headers with llvm-mingw's Linux build. The compiled objects are kept in a store per platform
   # (an object's key is its compiler, flags, source and headers: build-compile's store.rs), read by every run and written
   # by a push to main whose renderer files have no entry yet, from an empty store: an entry holds one tree's objects)
   renderer:
@@ -426,11 +445,11 @@ jobs:
         include:
           - name: Linux
             system: linux-x64
-            tools: llvm sysroot cpm
+            tools: llvm sysroot headers
             module: longshot_vk.so
           - name: Windows
             system: windows-x64
-            tools: cpm
+            tools: headers
             module: longshot_vk.dll
     runs-on: ubuntu-24.04
     container:
@@ -486,6 +505,9 @@ jobs:
             target
           key: rust-deps-${{ steps.versions.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rust-deps-${{ steps.versions.outputs.rust }}-
+      # (tools.lock's glslang and shaderc in the checkout, and Longshot's own shaders compiled with the former)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
       - name: longshot-builder (a developer's build)
         run: |
           cargo build --locked -q -p longshot-builder
@@ -604,6 +626,9 @@ jobs:
       - name: The tools (no CI image for this commit yet)
         if: needs.changes.outputs.checks_ready != 'true'
         run: scripts/linux/ci_setup.sh --github-env --image checks
+      # (tools.lock's glslang and shaderc in the checkout, and Longshot's own shaders compiled with the former)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
       # (the cache's key: the compilers' versions and the shader recompiler's sources, the objects worth keeping)
       - name: Compiler cache
         id: ccache
@@ -629,8 +654,8 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.key }}
           restore-keys: ${{ steps.ccache.outputs.prefix }}
-      # (the checks that run the release longshot-builder (test_lifter_semantics.py) or build-driver's redact example
-      # (test_log_redact.py) build it with cargo first: from cold, under this part's other checks, that took more than a
+      # (the checks that run the release longshot-builder (test_lifter_semantics.py) or crash's record_child example
+      # (test_crash_record.py) build it with cargo first: from cold, under this part's other checks, that took more than a
       # check's 600 s. Built here, before them, in the part that has them; their own cargo build then finds it made)
       - name: The release builds, for the checks that run them
         env:
@@ -651,8 +676,8 @@ jobs:
           if grep -qx 'tests/test_lifter.py' <<< "$checks"; then
             (cd builder && cargo clippy --locked -q --workspace --all-targets && cargo test --locked -q --release --workspace --no-run)
           fi
-          if grep -qx 'tests/test_log_redact.py' <<< "$checks"; then
-            (cd builder && cargo build -q --release -p build-driver --example redact)
+          if grep -qx 'tests/test_crash_record.py' <<< "$checks"; then
+            (cd builder && cargo build -q -p crash --example record_child)
           fi
       # (--strict: a check whose compiler, headers or package is missing here fails instead of being skipped. --timeout
       # 1200: tests/test_recorder_sync.py took 445 s on CircleCI and more than 900 s on a 10-core runner beside 9 others)

@@ -37,7 +37,7 @@ def main():
 #include <stdio.h>
 #include <string.h>
 enum { HOS_SDL_SENSOR_ACCEL = 1, HOS_SDL_SENSOR_GYRO = 2 };
-static struct { void *gc; int motion_on; } pads[1];
+static struct { void *gc; int motion_on, motion_enabled; } pads[1];
 static int offs, logs;
 static int hos_sdl_pad_sensor_enable(void *gc, int sensor, int on) { (void)gc; (void)sensor; if (!on) offs++; return 1; }
 static const char *hos_sdl_pad_name(void *gc) { (void)gc; return "Steam Controller"; }

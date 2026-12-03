@@ -10,8 +10,8 @@
 //! branches. Conditions ([`Cond`]) short-circuit as C's `&&` and `||` do: the right side runs only when it decides.
 
 use mir::{
-    BinOp, BlockId, BlockOrigin, Callee, Cast, Dest, Edge, FBinOp, FCast, Global, HostArg, Loc, Op, Pred, Space, Term,
-    Type, Value,
+    BinOp, BlockId, BlockOrigin, Callee, Cast, Dest, Edge, FBinOp, FCast, Global, HostArg, Loc, Op, Order, Pred, Rmw,
+    Space, Term, Type, Value,
 };
 use std::collections::HashMap;
 
@@ -46,6 +46,8 @@ pub enum Expr {
     Extract(Box<Expr>, u8),
     /// The value a [`Stmt::Let`] of this number gave, in the same block.
     Var(u8),
+    /// A host global's value, read once by an atomic load of an ordering (a rule's table pointer).
+    GlobalAtomic(Global, Type, Order),
 }
 
 /// An argument of a host function's call.
@@ -100,6 +102,8 @@ pub enum Stmt {
     Goto(Target),
     /// The guest instruction the code is at, as it is (a replaced instruction's own code).
     Insn,
+    /// An atomic read-modify-write of a host global, its old value dropped (a rule's table's reader count).
+    GlobalRmw(Global, Rmw, Expr, Order),
 }
 
 /// What [`emit`] needs of the function builder.
@@ -208,6 +212,10 @@ impl<E: Emit> Writer<'_, E> {
                     return Ok(None);
                 }
             }
+            Stmt::GlobalRmw(g, op, x, order) => {
+                let v = self.expr(b, x);
+                self.e.func().push(b, Op::HostRmw { global: g.clone(), op: *op, value: v, order: *order });
+            }
         }
         Ok(Some(b))
     }
@@ -267,6 +275,7 @@ impl<E: Emit> Writer<'_, E> {
                 assert_eq!(at, b, "a Let's value is used in its own block alone");
                 return v;
             }
+            Expr::GlobalAtomic(g, ty, order) => Op::HostAtomicLoad { global: g.clone(), ty: *ty, order: *order },
         };
         self.e.func().push(b, op)
     }

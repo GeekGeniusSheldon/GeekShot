@@ -4,7 +4,7 @@
 //! Anyone downloads with no account; an upload takes a token with write access to the organization's packages
 //! (`RELEASE_TOKEN`), and goes to `FORGEJO_UPLOAD_API` (`<server>/api/v1`, past Cloudflare's 100 MB limit) when set.
 
-use super::lock::{OWNER, SERVER, Tool};
+use super::lock::{OWNER, Part, SERVER};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,7 +13,17 @@ fn curl() -> Result<PathBuf, String> {
     crate::runtimes::downloader("curl", std::env::var_os("PATH"), &[]).ok_or_else(|| "no curl on this PC".into())
 }
 
-/// `url` into `to`, refused past `most` bytes (the network's [`super::archive::Getter`]).
+/// The network, for an install: [`download`].
+#[derive(Debug)]
+pub struct Net;
+
+impl build_tools::Host for Net {
+    fn get(&self, url: &str, to: &Path, most: u64, _: &dyn Fn(u64)) -> Result<(), String> {
+        download(url, to, most)
+    }
+}
+
+/// `url` into `to`, refused past `most` bytes.
 pub fn download(url: &str, to: &Path, most: u64) -> Result<(), String> {
     let output = build_core::child::output(
         build_core::child::command(curl()?)
@@ -74,7 +84,7 @@ pub fn json(url: &str) -> Result<serde_json::Value, String> {
 /// `url` into `to` (through `to.part`, removed whatever happens), checked to be `size` bytes with this SHA-256; nothing
 /// downloaded when `to` has those bytes already.
 pub fn download_checked(url: &str, to: &Path, sha256: &str, size: u64) -> Result<(), String> {
-    if super::archive::sha256_file(to).is_ok_and(|(sha, n)| sha == sha256 && n == size) {
+    if crate::sha256_file(to).is_ok_and(|(sha, n)| sha == sha256 && n == size) {
         return Ok(());
     }
     if let Some(parent) = to.parent() {
@@ -83,7 +93,7 @@ pub fn download_checked(url: &str, to: &Path, sha256: &str, size: u64) -> Result
     let mut part = to.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let got = download(url, &part, size).and_then(|()| super::archive::sha256_file(&part)).and_then(|(sha, n)| {
+    let got = download(url, &part, size).and_then(|()| crate::sha256_file(&part)).and_then(|(sha, n)| {
         if sha == sha256 && n == size {
             std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
         } else {
@@ -113,9 +123,9 @@ pub enum InStore {
 
 /// Whether a tool's copy is in the store, from the package API's list of its version's files (anonymous; a HEAD
 /// through Cloudflare gives no size), asked up to three times in all as [`json`] is when it can't be reached.
-pub fn exists(t: &Tool) -> InStore {
-    let api = format!("{SERVER}/api/v1/packages/{OWNER}/generic/{}-{}/{}/files", t.name, t.system, t.version);
-    let file = format!("{}-{}{}", t.sha256, t.name, super::lock::EXT);
+pub fn exists(p: &Part) -> InStore {
+    let Some((package, version, file)) = p.in_store() else { return InStore::Missing };
+    let api = format!("{SERVER}/api/v1/packages/{OWNER}/generic/{package}/{version}/files");
     let Ok(c) = curl() else { return InStore::Unreached("no curl on this PC".into()) };
     let mut last = String::new();
     for n in 0..TRIES {
@@ -132,7 +142,7 @@ pub fn exists(t: &Tool) -> InStore {
             Ok(o) => o,
             Err(e) => return InStore::Unreached(format!("curl did not start: {e}")),
         };
-        match answer(&o.stdout, &file) {
+        match answer(&o.stdout, file) {
             Ok(found) => return found,
             Err(why) => last = format!("{api}: {why}"),
         }
@@ -179,10 +189,10 @@ fn put_protocols(to: &str) -> &'static [&'static str] {
 }
 
 /// The archive at `path` put in the store as `t`'s copy (PUT). A copy there already (409) is kept when it is the same:
-/// its bytes cannot change. Returns the copy's URL.
-pub fn put(path: &Path, t: &Tool, mut say: impl FnMut(&str)) -> Result<String, String> {
-    let url = t.store_url(SERVER);
-    let to = t.store_url(&upload_server(crate::env("FORGEJO_UPLOAD_API").as_deref()));
+/// its bytes cannot change.
+pub fn put(path: &Path, t: &Part, mut say: impl FnMut(&str)) -> Result<(), String> {
+    let url = t.urls.iter().find(|u| u.starts_with(SERVER)).ok_or("no address in the store")?.clone();
+    let to = url.replacen(SERVER, &upload_server(crate::env("FORGEJO_UPLOAD_API").as_deref()), 1);
     let token = crate::env("RELEASE_TOKEN")
         .filter(|t| !t.is_empty())
         .ok_or_else(|| format!("RELEASE_TOKEN is needed (a token with write access to {OWNER}'s packages)"))?;
@@ -224,12 +234,27 @@ pub fn put(path: &Path, t: &Tool, mut say: impl FnMut(&str)) -> Result<String, S
         }
         c => return Err(format!("PUT {url}: HTTP {c} {}", body.chars().take(300).collect::<String>())),
     }
-    Ok(url)
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::tools::lock::Tool;
+
+    /// A tool of one archive of ours, as `dev tools add` writes one.
+    pub(crate) fn tool(name: &str, version: &str, system: &str, sha: &str, size: u64) -> Tool {
+        let mut t = Tool {
+            name: name.into(),
+            version: version.into(),
+            system: system.into(),
+            dest: format!("tools/{name}"),
+            parts: vec![],
+        };
+        let urls = t.store_urls(sha);
+        t.parts.push(Part { sha256: sha.into(), size, prefix: "-".into(), urls });
+        t
+    }
 
     #[test]
     fn missing_and_unreached_are_told_apart() {

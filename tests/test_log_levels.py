@@ -49,7 +49,7 @@ CODE = r"""
 #include <cstring>
 #include <string>
 #include "hos_report_prefixes.h"
-#include "../gpu/vk/compat/longshot_redact.h"
+#include "hos_crash_record.h"
 %(hos_enum)s
 struct HosThread { const char* name; };
 HosThread* cur;
@@ -57,14 +57,10 @@ volatile int hos_control_on;
 void hos_control_log(const char*) {}
 std::string queued;
 static int log_queue(const char* line) { queued = line; return 1; }
-// (host/log_redact.c's, for a player whose home folder is /home/al)
-static size_t hos_log_redact(char* out, size_t cap, const char* line) {
-    return longshot_redact_line(out, cap, line, std::strlen(line), "/home/al", "al", 0);
-}
 std::string fatal_reason;
 int fatal_calls;
-static void hos_crash_record_fatal(const uint64_t*, const char* reason) {
-    fatal_reason = reason;
+void hos_crash_record_fatal(const uint64_t*, int reason) {
+    fatal_reason = reason == HOS_CRASH_REASON_DEVICE_LOST ? "device lost" : reason == HOS_CRASH_REASON_VULKAN ? "Vulkan fatal" : "?";
     fatal_calls++;
 }
 %(tag)s
@@ -100,7 +96,8 @@ int main() {
     host_line(HOS_LOG_TRACE, "vk: program %%s", "x");
     want(queued, "[hos host] [trace] vk: program x\n", "host: trace after the thread's tag");
     host_line(HOS_LOG_INFO, "saves: %%s and /run/media/al/SD", "/home/al/Games/Longshot/user");
-    want(queued, "[hos host] saves: ~/Games/Longshot/user and /run/media/<user>/SD\n", "host: the line without the user name");
+    want(queued, "[hos host] saves: /home/al/Games/Longshot/user and /run/media/al/SD\n",
+         "host: the line raw (the builder takes the user name out as it copies the log, build_core::game_log)");
     HosThread main_thread{"Main"};
     cur = &main_thread;
     host_line(HOS_LOG_DEBUG, "codec: y");

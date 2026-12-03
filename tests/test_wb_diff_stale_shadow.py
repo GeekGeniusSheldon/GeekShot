@@ -11,6 +11,7 @@ shadow are written (shaders/wb_diff.comp's word path). Each case ends with guest
 python -I -B tests/test_wb_diff_stale_shadow.py [--cxx g++]
 """
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -55,6 +56,8 @@ def main():
 #include <map>
 #include <mutex>
 #include <vector>
+#include "wb_cpu_words_fast.h"
+namespace wb_cpu_words_fast = mkwvk::wb_cpu_words_fast;
 #define CHECK(ok) do { if (!(ok)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #ok); std::exit(1); } } while (0)
 constexpr uint64_t kPageShift = 12;
 // (the test's pool: 8 pages of guest memory at kLo, a mirror and a shadow of it, in words)
@@ -85,6 +88,10 @@ struct Host {
 };
 Host the_host;
 Host* host = &the_host;
+// (RX_VK_WB_CPU_WORDS_FAST, the run's CW_MODE: 0 off, 1 on, 2 both, compared)
+int wb_cpu_words_fast_mode() { static const int m = std::getenv("CW_MODE") ? std::atoi(std::getenv("CW_MODE")) : 0; return m; }
+wb_cpu_words_fast::Stats st_cw_fast;
+void logf(const char*, ...) {}
 bool diff_on = true;
 bool wb_diff_on() { return diff_on; }
 bool mirror_on() { return true; }   // (the pools here have mirrors: without, nothing is noted, tests/test_mirror_bookkeeping.py)
@@ -249,6 +256,7 @@ int main() {
             CHECK(guest == g2);
         }
     }
+    CHECK(st_cw_fast.mismatches == 0);
     std::puts("PASS: after CPU writes the write-back diff leaves guest memory as the whole copy does");
 }
 '''
@@ -256,8 +264,9 @@ int main() {
         src = Path(tmp) / 'stale.cpp'
         exe = Path(tmp) / 'stale.exe'
         src.write_text(fixture, encoding='utf-8')
-        subprocess.run([args.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
+        subprocess.run([args.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'gpu/vk'), str(src), '-o', str(exe)], check=True)
+        for mode in '012':
+            subprocess.run([str(exe)], check=True, env={**os.environ, 'CW_MODE': mode})
 
 
 if __name__ == '__main__':

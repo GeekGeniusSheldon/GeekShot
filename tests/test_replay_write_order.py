@@ -28,6 +28,8 @@ from pathlib import Path
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 
 def block(text, marker):
@@ -496,7 +498,7 @@ def main():
                     .replace("@@CLEAR@@", block(replay, "case NOP_CLEAR_BUF: {")))
     with tempfile.TemporaryDirectory(prefix="replay-write-order-") as tmp:
         cpp, exe = Path(tmp) / "t.cpp", Path(tmp) / ("t.exe" if os.name == "nt" else "t")
-        cpp.write_text(source, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + source, encoding="utf-8")
         cmd = [a.cxx, "-std=c++20", "-O1", "-Wno-missing-field-initializers", "-I" + str(a.headers), str(cpp), "-o", str(exe)]
         if os.name == "nt":
             cmd.append("-static")

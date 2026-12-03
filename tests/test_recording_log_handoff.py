@@ -21,6 +21,9 @@ FIXTURE = r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "/* ROOT */host/game_settings.h"
+/* No game: the start's snapshot is none, so HOS_SETTING_START gives its default */
+const LsSettings *game_settings_at_start(void) { return NULL; }
 typedef struct rec_node { uint64_t ctl; struct rec_node *next; } rec_node;
 static rec_node *slots[1], **rec_buckets = slots;
 enum { REC_BUCKETS = 1, SWEEP_EVERY = 1024 };
@@ -77,7 +80,7 @@ def main():
     publish = between(func, "    AcquireSRWLockExclusive(&copy_lock);", "    if (watch_draw_cmd")
     with tempfile.TemporaryDirectory() as tmp:
         c, exe = Path(tmp) / "fixture.c", Path(tmp) / "fixture.exe"
-        c.write_text(FIXTURE.replace("/* PUBLISH */", publish))
+        c.write_text(FIXTURE.replace("/* PUBLISH */", publish).replace("/* ROOT */", f"{ROOT.as_posix()}/"))
         subprocess.run([args.cc, "-std=gnu11", str(c), "-o", str(exe)], check=True)
         for held, sweep in ((1, 0), (0, 0), (1, 1), (0, 1)):
             with subprocess.Popen([str(exe), str(held), str(sweep)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

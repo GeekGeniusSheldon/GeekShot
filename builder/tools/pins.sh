@@ -16,20 +16,21 @@ NASM_SHA256=1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148
 LLVM_VER=23.1.5
 # (the trimmed package's own revision: what trim_llvm keeps changed, the same LLVM)
 LLVM_TRIM=1
+LLVM_LICENSE_SHA256=8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee
 LLVM_SHA256=f72edb0b36580ece7f52e23858f00c18fad4e87395ea7ad05d7e55c39f8fc78a
 SDL_VER=2.32.10
 SDL_SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
 
-# ---- FFmpeg and dav1d: linux-x64's ffmpeg, windows-x64's cpm ----
+# ---- FFmpeg and dav1d: both systems' ffmpeg ----
 FFMPEG_VER=9.0.2
 FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 DAV1D_VER=1.5.4
-# (the licenses the ffmpeg and cpm tools carry, at those versions' tags: files of the archives tools.lock names)
+# (the licenses the ffmpeg tools carry, at those versions' tags: files of the archives tools.lock names)
 FFMPEG_LGPL_SHA256=246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30
 FFMPEG_LICENSE_SHA256=2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af
 DAV1D_COPYING_SHA256=dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5
 
-# ---- the Vulkan back end's headers: both systems' cpm ----
+# ---- the Vulkan back end's headers: headers, both systems' ----
 VK_HEADERS=v1.4.345
 SPIRV_HEADERS=vulkan-sdk-1.4.341.0
 VMA=v3.3.0
@@ -43,11 +44,15 @@ VK_HEADERS_TREE=f420c9f8639ce3a078c8792624b292ae60858318c4741f609d8a087ddd958669
 SPIRV_HEADERS_TREE=d2eb655ad74ecf31e039866232142199476ffac691a8e3cfeba90993c2de5209
 VMA_TREE=ab0e5e18a0b0ba7303d0df7d3f5610e5dc99f045f8006c2404cb0e49d242d322
 
+# ---- shaderc, the mods' shader compiler: the crate Cargo.lock pins, whose C++ both systems' shaderc is ----
+SHADERC_SYS_VER=0.10.1
+SHADERC_SYS_SHA256=bdceb85b2c6d2c27b95ffe2d341063dfded0aca8046f7f60c544bbeaeaf8bcae
+
 # ---- windows-x64 ----
 LLVM_MINGW_VER=20261104
 LLVM_MINGW_SHA256=552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f
-LLVM_MINGW_TRIM=1
-# (llvm-mingw's Linux build of the same release: the Windows cpm's FFmpeg and dav1d are cross-built with it, and CI links
+LLVM_MINGW_TRIM=2
+# (llvm-mingw's Linux build of the same release: the Windows ffmpeg and shaderc are cross-built with it, and CI links
 # the Windows longshot-builder with it, scripts/longshot_builder.py llvm-mingw)
 LLVM_MINGW_LINUX_SHA256=919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
 SDL3_VER=3.4.20

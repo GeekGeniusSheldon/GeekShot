@@ -6,10 +6,9 @@ Measurements section, the runtime's freshness against its base and pack, the pin
 
     python -I -B tests/test_dev_ab.py
 """
-import json
 import argparse
+import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +18,9 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-from devtools import ab, packs  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
+from devtools import mod_manifest  # noqa: E402
+from devtools import ab  # noqa: E402
 from tours import route  # noqa: E402
 
 HEAD = ("frame,ms,pipe_waits,pipe_wait_ms,left_out,translate_ms,uploads,upload_mb,textures,memsync_ms,pipelines_ms,uploads_ms,"
@@ -62,7 +63,7 @@ class Plan(unittest.TestCase):
 
     def test_wired_from_source(self):
         found = ab.wired_switches()
-        self.assertTrue({"HOS_COLLECT_WIDE", "HOS_OS_YIELD", "HOS_OOT_BARRIER_WAIT"} <= found, found)
+        self.assertTrue({"HOS_COLLECT_WIDE", "HOS_OS_YIELD", "HOS_GAME_BARRIER_WAIT"} <= found, found)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         os.makedirs(os.path.join(d, "host"))
@@ -90,6 +91,14 @@ class Plan(unittest.TestCase):
         self.assertEqual(ab.COMMON_ENV["HOS_FPS_MAX"], "1000")
         self.assertEqual(ab.COMMON_ENV["RX_VK_FRAME_TRACE"], "1")
 
+    def test_trace_where_the_game_writes_it(self):
+        # (gpu/vk/vk_paths.h log_path: diagnostics/logs/ in an organized game folder, logs/ in an old one)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(ab.trace_path(d), os.path.join(d, "logs", "longshot_frames.csv"))
+            os.makedirs(os.path.join(d, "data"))
+            open(os.path.join(d, "data", "image.bin"), "wb").close()
+            self.assertEqual(ab.trace_path(d), os.path.join(d, "diagnostics", "logs", "longshot_frames.csv"))
+
 
 class Scenes(unittest.TestCase):
     def test_every_scene_resolves(self):
@@ -114,50 +123,36 @@ class Scenes(unittest.TestCase):
             ab.scene_of("nowhere")
 
     def test_options_keys_in_source(self):
-        """The rows the pinned options file sets, by the key and the value each menu module gives them"""
-        menu = os.path.join(ROOT, "gpu", "vk", "menu")
+        """The rows the pinned options file sets, by their keys, as the mods declare them (#2434 f: every row a declaration)"""
         rows = {}
-        for name in sorted(os.listdir(menu)):
-            if name.endswith(".cpp"):
-                with open(os.path.join(menu, name), encoding="utf-8") as f:
-                    for m in re.finditer(r'\.row\(\{\.key = "(\w+)",\s*\.label = "([^"]+)"(.*?)\}', f.read(), re.S):
-                        rows[m.group(1)] = (m.group(2), m.group(3), name)
-        # (and the game's rows, game/menu/*.c: their value is the one of their option id, gpu/vk/menu/game_rows.cpp)
-        game_menu = os.path.join(ROOT, "game", "menu")
-        for name in sorted(os.listdir(game_menu)):
-            if name.endswith(".c"):
-                with open(os.path.join(game_menu, name), encoding="utf-8") as f:
-                    for m in re.finditer(r'\{\.key = "(\w+)",\s*\.label = "([^"]+)"(.*?)\}', f.read(), re.S):
-                        rows[m.group(1)] = (m.group(2), m.group(3), name)
-        for (key, value), label, field in ((ab.SKIP_TITLE, "Skip title screen", ".option = HOS_OPT_SKIP_TITLE"),
-                                           (ab.FRAMEGEN_OFF, "Frame generation", ".value = &opts.framegen"),
-                                           (ab.VSYNC_OFF, "V-Sync", ".value = &opts.vsync")):
+        for path in mod_manifest.folders(os.path.join(ROOT, "game", "mods")):
+            for s in mod_manifest.read(path).get("settings", []):
+                rows[s["id"]] = (s["label"], s, path)
+        # (Skip title screen: the skip-title system mod's toggle, its old number 44 its legacyId: tests/test_option_ids.py)
+        self.assertIn(ab.SKIP_TITLE[0], rows)
+        self.assertEqual(rows[ab.SKIP_TITLE[0]][0], "Skip title screen")
+        self.assertEqual(rows[ab.SKIP_TITLE[0]][1]["type"], "toggle")
+        self.assertEqual(rows[ab.SKIP_TITLE[0]][1]["legacyId"], 44)
+        self.assertEqual(ab.SKIP_TITLE[1], 1)
+        # (Frame generation Off and V-Sync Off by their choices' places, saved in the options file)
+        for (key, value), label, choice in ((ab.FRAMEGEN_OFF, "Frame generation", "Off"), (ab.VSYNC_OFF, "V-Sync", "Off")):
             self.assertIn(key, rows)
             self.assertEqual(rows[key][0], label)
-            self.assertRegex(rows[key][1], r'\s*=\s*'.join(map(re.escape, field.split(" = "))) + r'\s*,')
-        with open(os.path.join(menu, rows["vsync"][2]), encoding="utf-8") as f:
-            source = f.read()
-        self.assertRegex(rows["vsync"][1], r'\.text\s*=\s*\[\]\(int v\)\s*\{\s*return std::string\(tx_vsync\(v\)\);\s*$')
-        mapping = re.search(r'const char\* tx_vsync\(int v\)\s*\{\s*static const char\* const t\[\]\s*=\s*\{([^}]*)\};\s*return t\[std::clamp\(v,\s*0,\s*(\d+)\)\];', source)
-        self.assertIsNotNone(mapping)
-        labels = re.findall(r'"([^"]+)"', mapping.group(1))
-        self.assertLessEqual(ab.VSYNC_OFF[1], int(mapping.group(2)))
-        self.assertEqual(labels[ab.VSYNC_OFF[1]], "Off")
+            self.assertEqual(rows[key][1].get("store"), "options")
+            self.assertEqual(rows[key][1]["options"][value], choice)
         with open(os.path.join(ROOT, "gpu", "vk", "upscaler_rows.h"), encoding="utf-8") as f:
             self.assertIn("kPercent[] = {0, 100, 75, 67,", f.read())   # (FIXED_RESOLUTION's 3: 67 %, Auto 0)
-        with open(os.path.join(menu, "upscaler.cpp"), encoding="utf-8") as f:
-            self.assertIn('.key = "resolution"', f.read())
+        self.assertEqual(rows["resolution"][1]["options"][3], "67%")
 
-    def test_title_skipped_by_the_game_waits(self):
-        # (the bench's skip_title_screen=1 is the row's own key, and the row goes through game/oot_autoload.c's one entry,
-        # which presses as the game waits on the title, its list and its check where the build has the sites)
+    def test_title_skipped_straight_into_the_newest_save(self):
+        # (the bench's skip_title_screen=1 is the setting's own key, the Skip title system mod's, which starts the run
+        # in the newest save with no title screen: its system.titleSkip)
         self.assertEqual(ab.SKIP_TITLE, ("skip_title_screen", 1))
-        with open(os.path.join(ROOT, "game", "oot_autoload.c"), encoding="utf-8") as f:
-            autoload = f.read()
-        self.assertIn("hooked = hos_oot_button_wait_sites();", autoload)
-        self.assertIn('"Title_00", "SystemLoadList_00", "SystemSaveLoad_00"', autoload)
-        with open(ab.__file__, encoding="utf-8") as f:
-            self.assertIn("menu.buttonWait", f.read())
+        src = os.path.join(ROOT, "game", "mods", "skip-title", "src")
+        with open(os.path.join(src, "skip.ts"), encoding="utf-8") as f:
+            self.assertIn('export const KEY = "skip_title_screen";', f.read())
+        with open(os.path.join(ROOT, "game", "mods", "skip-title", "mod.toml"), encoding="utf-8") as f:
+            self.assertIn('titleSkip = "skip_title_screen"', f.read())
 
 
 class Trace(unittest.TestCase):
@@ -637,31 +632,16 @@ class Files(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d, True)
 
-    def test_runtime_current(self):
-        base, rt = os.path.join(self.d, "base"), os.path.join(self.d, "rt")
-        game = os.path.join(base, "game")
-        os.makedirs(game)
-        os.makedirs(rt)
-        for m in packs.MODULES:
-            with open(os.path.join(game, m[0]), "w") as f:
-                f.write("base " + m[0])
-        with open(os.path.join(base, "base.json"), "w") as f:
-            json.dump({"commit": "c0ffee", "game": game, "work": os.path.join(base, "work"),
-                       "modules": {m[0]: packs.sha(os.path.join(game, m[0])) for m in packs.MODULES}}, f)
-        pack = os.path.join(base, "packs", "me")
-        os.makedirs(os.path.join(pack, "files"))
-        with open(os.path.join(pack, "pack.json"), "w") as f:
-            json.dump({"base": "c0ffee", "files": {packs.RENDERER: "newsha"}, "generated": [], "deleted": []}, f)
-        made = {"base": "c0ffee", "packs": ["me"], "modules": {packs.GAME: packs.sha(os.path.join(game, packs.GAME)),
-                                                               packs.RENDERER: "newsha"}}
-        with open(os.path.join(rt, "dev_packs.json"), "w") as f:
-            json.dump(made, f)
-        self.assertTrue(ab.runtime_current(base, rt, "me"))
-        self.assertFalse(ab.runtime_current(base, rt, None))   # (a runtime with a pack is not the base's)
-        with open(os.path.join(pack, "pack.json"), "w") as f:
-            json.dump({"base": "c0ffee", "files": {packs.RENDERER: "newer"}, "generated": [], "deleted": []}, f)
-        self.assertFalse(ab.runtime_current(base, rt, "me"))   # (the pack built again with another renderer)
-        self.assertFalse(ab.runtime_current(base, os.path.join(self.d, "none"), "me"))
+    def test_fresh_runtime(self):
+        """A change's two runtimes: kept when current (build.runtime_current), else `dev.py rt` / `dev.py rt --empty`"""
+        ran, current = [], {False: True, True: False}
+        with mock.patch.object(ab.build, "cmd_rt", lambda a: ran.append(a.empty)), \
+                mock.patch.object(ab.build, "runtime_current", lambda empty: current[empty]), \
+                mock.patch.object(ab.build, "own_dir", return_value=self.d), \
+                mock.patch.object(ab.build, "pack_name", return_value="me"):
+            self.assertEqual(ab.fresh_runtime(False), os.path.join(self.d, "rt-me"))
+            self.assertEqual(ab.fresh_runtime(True), os.path.join(self.d, "rt-base"))
+        self.assertEqual(ran, [True])
 
     def test_pin_options(self):
         mine = os.path.join(self.d, "mine.ini")

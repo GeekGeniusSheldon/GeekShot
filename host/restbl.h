@@ -15,7 +15,7 @@
    WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-   (hookshot) The estimates are Ocarina of Time's (restbl.c), the packs' members are left out. */
+   (hookshot) The estimates are the game's (restbl.c), the packs' members are left out. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

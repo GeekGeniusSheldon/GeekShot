@@ -47,6 +47,9 @@ FIXTURE = r"""
 #include <thread>
 #include <vector>
 
+#include "vram_compact.h"
+#include "vram_size_class.h"
+
 #define VK_NULL_HANDLE nullptr
 enum VkResult { VK_SUCCESS = 0, VK_INCOMPLETE = 5 };
 struct Obj { int id; bool ram = false, dedicated = false; };   // (an allocation's: in system memory; a memory object of its own)
@@ -65,12 +68,15 @@ struct VmaDefragmentationPassMoveInfo { uint32_t moveCount; VmaDefragmentationMo
 struct VmaDefragmentationInfo { int flags; VmaPool pool; uint64_t maxBytesPerPass; uint32_t maxAllocationsPerPass; };
 struct VmaDefragmentationStats { uint64_t bytesMoved, bytesFreed; uint32_t allocationsMoved, deviceMemoryBlocksFreed; };
 struct ImageMove { VmaAllocation src; };
+struct VmaStatistics { uint64_t blockBytes, allocationBytes; };
 #define SetThreadDescription(t, name) ((void)0)
 #define GetCurrentThread() 0
 
 static Obj the_device{1}, the_pool{2}, the_ctx{3}, the_vma{4};
 static VmaAllocator vma = &the_vma;
-static VmaPool texture_pool = &the_pool;
+static VmaPool texture_pool = &the_pool, texture_small_pool = nullptr;   // (the small textures' pool: none here)
+static uint64_t texture_pool_kept = 0;
+static void vmaGetPoolStatistics(VmaAllocator, VmaPool, VmaStatistics* s) { *s = {}; }
 static struct { VkDevice device = &the_device; } dev;
 constexpr uint64_t kMB = 1ull << 20;
 
@@ -376,7 +382,7 @@ def main():
         cpp, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
         cpp.write_text(fixture, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
-                        "-Wno-unused-function", "-Wno-unused-variable", "-pthread", str(cpp), "-o", str(exe)], check=True)
+                        "-Wno-unused-function", "-Wno-unused-variable", "-pthread", "-I", str(ROOT / "gpu" / "vk"), str(cpp), "-o", str(exe)], check=True)
         for mode in ([], ["off"]):
             r = subprocess.run([str(exe)] + mode, timeout=120)
             if r.returncode:

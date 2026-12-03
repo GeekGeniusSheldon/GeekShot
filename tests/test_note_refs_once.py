@@ -72,6 +72,7 @@ static int fails;
 
 // (a note shaped as the real one: its first words, then a state of several KB with the vertex formats inside it, so that the
 // front, the formats and the note's end are on different 4 KB pages)
+#include "note_pack.h"
 struct NvnState {
     uint8_t before[5000];
     uint32_t vattr[16];
@@ -85,6 +86,7 @@ struct PipeNote {
 };
 /* NOTEREF */;
 std::vector<NoteRef> pipe_notes_refs(bool* whole = nullptr);   // (vk_pipelines.h)
+static void notes_pack_file() {}   // (these files stay whole records, as where the packed one could not be written)
 static std::string dir;
 std::string pipe_notes_path() { return dir + "longshot_pipelines.bin"; }
 // (stand-ins, put in place of the cut source's own calls: the opens of the notes, the walk's seeks, the file's size and time)
@@ -457,7 +459,7 @@ def fixture(draw, pipelines):
     start = between(draw, "struct StartNoteRefs {", "/// (longshot, RX_VK_LOAD=create) The first start after a preparation",
                     where="gpu/vk/vk_draw.cpp")
     for anchor, text, n in ((KEPT_TEST, start, 1), (KEEP, start, 1), (SIZE_OF_ID, start, 1), (WHOLE, walk, 1),
-                            (WALK_OPEN, walk, 1), (WALK_SEEK, walk, 3), (ID_OPEN, start, 1), (ID_CALLS[0], start, 1),
+                            (WALK_OPEN, walk, 1), (WALK_SEEK, walk, 4), (ID_OPEN, start, 1), (ID_CALLS[0], start, 1),
                             (ID_CALLS[1], start, 1)):
         if text.count(anchor) != n:
             raise SystemExit("FAIL: gpu/vk/vk_draw.cpp does not have %r %d times (the check and its broken variants cut it)"
@@ -476,7 +478,7 @@ def run(cxx, code, tmp, name, part="all"):
     cpp, exe = Path(tmp) / (name + ".cpp"), Path(tmp) / (name + ".exe")
     cpp.write_text(code, encoding="utf-8")
     r = subprocess.run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-unused-variable",
-                        str(cpp), "-o", str(exe)], capture_output=True, text=True)
+                        "-I" + str(ROOT / "gpu/vk"), str(cpp), "-o", str(exe)], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit("FAIL: the %s fixture does not build:\n%s%s" % (name, r.stdout, r.stderr))
     files = Path(tmp) / name

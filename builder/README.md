@@ -29,6 +29,7 @@ Each has a README: what it does, its main parts, what it uses, the rules it keep
 | [llvm](crates/llvm/README.md) | The LLVM IR writer |
 | [profile](crates/profile/README.md) | The guest profile, keyed by the guest code |
 | [lift](crates/lift/README.md) | The function builder, and the whole lift to gen/ with its cache |
+| [gen-shaders](crates/gen-shaders/README.md) | Longshot's own shaders compiled with the pinned glslang, before every build |
 | [game-files](crates/game-files/README.md) | The read stage: the .nup, the romfs index, the code modules, the checks, the mods' ExeFS patches |
 | [build-core](crates/build-core/README.md) | What every stage shares: the events, errors, jobs, the memory gate, files, keys, the lock |
 | [build-compile](crates/build-compile/README.md) | The compile: units, keys, the object store, the scheduler, the links |
@@ -59,6 +60,7 @@ graph TD
         game_files[game-files]
         steam
         build_core[build-core]
+        gen_shaders[gen-shaders]
     end
     subgraph lifter
         lift

@@ -24,6 +24,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block   # noqa: E402
+from area_settings import SETTINGS_CXX   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -51,6 +52,10 @@ FIXTURE = r"""
 #include "compat/longshot_env.h"
 #include "pipe_fast.h"
 #include "quick_pipe.h"
+#include "setting_text.h"   // (setting_number, setting_choice: the settings as the old switches' text)
+using mkwvk::setting_choice;
+using mkwvk::setting_number;
+@SETTINGS_CXX@
 
 #define PROF_EXACT() ((void)0)
 #define FINE_N(a, b) ((void)0)
@@ -581,7 +586,7 @@ def main():
         (tmp / "programs_index.inc").write_text(pi_inc + "\n", encoding="utf-8")
         cpp = tmp / "fixture.cpp"
         exe = tmp / ("fixture.exe" if os.name == "nt" else "fixture")
-        cpp.write_text(FIXTURE, encoding="utf-8")
+        cpp.write_text(FIXTURE.replace("@SETTINGS_CXX@", SETTINGS_CXX), encoding="utf-8")
         cmd = [args.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread",
                "-I", str(tmp), "-I", str(src_root / "gpu/vk"), str(cpp), "-o", str(exe)]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)

@@ -31,7 +31,7 @@ the texture threads.
 
 The render thread replays every command buffer; from 4 cores (`threaded::kAutoCores`), where Auto's mode is safe (the
 buffer pools mirrored, as a discrete GPU's are by default; the capture on: `vk_menu.cpp` `threaded_choice`), the recorder thread makes the driver's
-calls for it. When only buffer-pool mirrors are absent (integrated GPUs where `!f.discrete()`, or `RX_VK_MIRROR=0`), the
+calls for it. When only buffer-pool mirrors are absent (integrated GPUs where `!f.discrete()`, or `buffer_mirrors=Off`), the
 render thread stays off and Auto runs the recorder thread alone with serial replay at 6 or more physical cores
 (`threaded::kAutoRecorderOnlyCores`), leaving 4- and 5-core systems off.
 
@@ -107,7 +107,7 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
 - **Who submits.** At a part's end `submit_recording` decides everything about the submit on the render thread (the
   timeline value it signals, its number on the recordings' timeline, the Reflex frame) and puts the recording where
   the waiters find it (`value_rec`, `part_rec`); the part's two `vkEndCommandBuffer` and its `vkQueueSubmit2` (or its
-  hold with `RX_VK_BATCH`) go into the ring as one more packet (`post_part`), and the render thread goes on into the
+  hold with `batch_submits`) go into the ring as one more packet (`post_part`), and the render thread goes on into the
   next part, in another recording slot, at once. The recorder runs that packet in order, after the part's own, under
   `dev.present_mu`; then it counts the part done (`parts_done`, after `R`) and wakes whoever waits for one. A failed
   submit or end goes to `device_lost` there, as on the render thread: the report, then the process ends.
@@ -120,7 +120,7 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
     that a held batch's flush has it;
   - a flush before a wait (`queue_flush_for`) waits for every part handed over first, within the wait's time (a poll:
     not at all), and only then looks at what is held: a part still in the ring would be held after the flush, and with
-    `RX_VK_BATCH` the wait would never come back. The driver's wait then gets what is left of the time, not all of it
+    `batch_submits` the wait would never come back. The driver's wait then gets what is left of the time, not all of it
     again. A wait for the parts that ends unmet (not a poll's: the game polls many times a frame, and each would send
     the batch) sends what is held itself if the queue's lock is free, and owes a flush to the part it waited for, which
     sends what is held once it is submitted (`flush_owed_upto`, `take_flush_owed`; the parts before it do not);
@@ -142,7 +142,7 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
     give up a wait while the `present_mu` holder waits for `presenter_queue_mu` instead (logged once, counted).
 - **What still drains.** On the render thread, every other boundary call still waits for the recorder to run all it
   was handed: a command buffer's or pool's begin, reset or destruction outside a slot's own (the present's copy,
-  Dear ImGui, NGX, FSR, XeSS: `B_DIRECT`), any `vkDestroy*` and `vmaDestroy*`, a sparse bind, a present, an idle
+  the painter, NGX, FSR, XeSS: `B_DIRECT`), any `vkDestroy*` and `vmaDestroy*`, a sparse bind, a present, an idle
   wait, a call not packed (a fallback), a packet too big for the ring, and the recorder's stop at the device's
   destruction. `replay_mu`'s release publishes and does not wait: the next holder produces after it in the one ring,
   so a thread without the lock waits, at its boundary calls and recorded calls, for what was published before them
@@ -160,7 +160,7 @@ On every PC since 2026-11-19 (`RX_VK_PRESENT_THREAD` is gone). With NVIDIA's dri
 on the CPU until the frame's copy into the window is done on the GPU, on the frame's critical path: ~2.4 ms a frame on an
 RTX 3090 in Kokiri Forest on Wayland (architecture.md, The frame pipeline), 4.5 ms of the copy's fence in [the frame
 pipeline](architecture.md#the-frame-pipeline)'s measurement. The presenter waits for the copy's fence itself, then presents on the presents' own queue:
-the replay's queue under `dev.present_mu`, or the Present queue row's queue under its own lock (`RX_VK_PRESENT_QUEUE`).
+the replay's queue under `dev.present_mu`, or the Present queue row's queue under its own lock (`present_queue`).
 Elsewhere the call returns at once and the thread costs a hand-off.
 
 - No second queue. The presenter once had a queue of its own (a second queue of the replay's family, else a compute
@@ -170,7 +170,7 @@ Elsewhere the call returns at once and the thread costs a hand-off.
   are enabled wherever the driver has them.
 - With NVIDIA Reflex its present id goes with the present, and the presenter marks the present's end.
 - Frame interpolation's presents are made by its display thread, as before.
-- **Acquire ahead** (on by default, `RX_VK_ACQUIRE_AHEAD=0` turns it off): after a game frame's present that came back `VK_SUCCESS`, the presenter asks for the next present's image at once (a timeout of 0), while the swapchain is still its own. With AMD's Windows driver `vkAcquireNextImageKHR` returns at once and the wait is in the acquire's fence, which the system signals at its next composition: in a window the render thread waited 2.3 to 2.7 ms a frame for it at its present (RX 9070 XT, a 1280x720 window on a 144 Hz desktop). Asked for a present ahead, the image is nearly always free when the next present comes. Drivers that wait in the acquire itself (NVIDIA's, Mesa's) answer the zero-timeout acquire at once, with an image or with none, so the presenter never waits there. The present still waits up to 250 ms for an image that is not, then holds it (#1376); a swapchain made again lets it go. An image held for 1 s is taken as never coming back and the present makes the swapchain again itself (then after 2 s, then every 4 s, while none comes back; `vk: the window's image was not given back in ... s: the swapchain made again`): the system lets an image go when another is shown, and while one is held nothing else is presented, so with frame generation on AMD's Windows driver one held after Alt+Tab, or after a hitch in full screen, froze the picture until F11 (#1482). Not under frame generation or FIFO, and not for the start-up screen. The log's first present says which way it went (`vk: acquire ahead: ...`).
+- **Acquire ahead** (on by default, `LONGSHOT_SET=system/renderer-settings:acquire_ahead=Off` or `RX_VK_ACQUIRE_AHEAD=0` turns it off): after a game frame's present that came back `VK_SUCCESS`, the presenter asks for the next present's image at once (a timeout of 0), while the swapchain is still its own. With AMD's Windows driver `vkAcquireNextImageKHR` returns at once and the wait is in the acquire's fence, which the system signals at its next composition: in a window the render thread waited 2.3 to 2.7 ms a frame for it at its present (RX 9070 XT, a 1280x720 window on a 144 Hz desktop). Asked for a present ahead, the image is nearly always free when the next present comes. Drivers that wait in the acquire itself (NVIDIA's, Mesa's) answer the zero-timeout acquire at once, with an image or with none, so the presenter never waits there. The present still waits up to 250 ms for an image that is not, then holds it (#1376); a swapchain made again lets it go. An image held for 1 s is taken as never coming back and the present makes the swapchain again itself (then after 2 s, then every 4 s, while none comes back; `vk: the window's image was not given back in ... s: the swapchain made again`): the system lets an image go when another is shown, and while one is held nothing else is presented, so with frame generation on AMD's Windows driver one held after Alt+Tab, or after a hitch in full screen, froze the picture until F11 (#1482). Not under frame generation or FIFO, and not for the start-up screen. The log's first present says which way it went (`vk: acquire ahead: ...`).
 
 ## A C++ exception out of a thread
 

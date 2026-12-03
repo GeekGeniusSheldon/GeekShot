@@ -1,22 +1,22 @@
 """scripts/longshot_ctl.py, the control bridge's command line, and scripts/longshot_bridge.py, its client library, against a tiny fake game: a Python stand-in for the executable
 that serves the bridge's protocol on $HOS_CONTROL (docs/dev/reference/control-bridge.md) and writes down each request. The commands' requests
 and plain output, --json, exit codes (an error reply, a timeout, no game), watch, launch (which starts the stand-in as a
-game folder's longshot and waits for its socket), the mem commands, and complete OoT status/watch snapshots.
+game folder's longshot and waits for its socket), the mem commands, and complete the game status/watch snapshots.
 Linux uses a Unix socket; Windows uses the named pipe.
 
 python -I -B tests/test_longshot_ctl.py [--source-root OTHER_CHECKOUT]
 """
 import argparse
-import calendar
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +37,24 @@ def client_module():
 
 def cli_module():
     return load("longshot_ctl", CTL)
+
+# (the stand-in builder: `game <program> ...` runs the program, as a base's; `mod <command> ... --socket S`, the bridge's
+# commands, records its argv in FAKE_BUILDER_LOG's folder and answers as the builder's --output json does: the request
+# given back, or with raw '{"cmd": "fail", "code": C}' an error of code C)
+FAKE_BUILDER = r'''
+import json, os, sys
+if sys.argv[1] == "game":
+    os.execv(sys.argv[2], sys.argv[2:])
+assert sys.argv[1:4] == ["mod", "--output", "json"], sys.argv
+with open(os.path.join(os.path.dirname(os.environ["FAKE_LOG"]), "builder-argv.json"), "w") as f:
+    json.dump(sys.argv[1:], f)
+cmd = sys.argv[4]
+if cmd == "raw" and json.loads(sys.argv[5]).get("cmd") == "fail":
+    code = json.loads(sys.argv[5])["code"]
+    print(json.dumps({"ok": False, "command": cmd, "error": {"code": code, "text": "it failed"}, "notes": []}))
+    sys.exit(1)
+print(json.dumps({"ok": True, "command": cmd, "result": {"argv": sys.argv[4:]}, "notes": ["said " + cmd]}))
+'''
 
 FAKE = r'''
 import json, os, socket, struct, sys, threading, time, zlib
@@ -102,9 +120,12 @@ if os.name == "nt":   # a named pipe, through ctypes: one synchronous handle a c
         def flush_and_exit(self):
             k.FlushFileBuffers(self.h)   # (the reply read before the process and its pipe go)
             os._exit(0)
-        def flush_and_relaunch(self):
+        def flush_and_relaunch(self):   # (as the builder: the game again behind the same process, its pipe made again)
             k.FlushFileBuffers(self.h)
-            os.execv(sys.executable, [sys.executable, "-I"] + sys.argv)   # (a new process; this one goes, its pipe with it)
+            k.CloseHandle(self.h)
+            global started
+            started = time.monotonic()
+            log.write(json.dumps({"cmd": "_start", "control": path, "argv": sys.argv[1:]}) + "\n")
     def accept():
         h = k.CreateNamedPipeW(name, 3, 0, 255, 65536, 65536, 0, None)   # (duplex, byte mode, waiting)
         if not k.ConnectNamedPipe(h, None) and ctypes.get_last_error() != 535:   # ERROR_PIPE_CONNECTED
@@ -125,7 +146,7 @@ else:
         def flush_and_exit(self):
             os.unlink(path)
             os._exit(0)
-        def flush_and_relaunch(self):   # (as the game: the socket let go of, then this process again, the same pid)
+        def flush_and_relaunch(self):   # (as the builder: the socket let go of, then the game again, the same pid)
             srv.close()
             os.unlink(path)
             os.execv(sys.executable, [sys.executable, "-I"] + sys.argv)
@@ -144,7 +165,8 @@ def serve(f):
         r = {"id": rid, "ok": True, "frame": frame[0]}
         if cmd == "status":
             r.update(protocol=1, fps=59.9, state="play", draws=2400.0, window={"width": 1280, "height": 720}, version="fake",
-                     map="KokiriForest_Child", game=game_state[0], uptime=round(time.monotonic() - started, 3))
+                     map="KokiriForest_Child", game=game_state[0], uptime=round(time.monotonic() - started, 3),
+                     mods_off=os.environ.get("HOS_SYSTEM_MODS_OFF"))   # (test-only: the switch the session started it with)
             if os.environ.get("FAKE_SESSION"):
                 age = time.monotonic() - started
                 present = age >= float(os.environ.get("FAKE_PRESENT_AFTER", "0"))
@@ -178,7 +200,27 @@ def serve(f):
                      end=frame[0] + max(s.get("at", 0) + s.get("frames", 8) for s in steps))
             print("fake: input %s completed" % cmd, flush=True)
         elif cmd == "shot":
-            dest = req.get("path") or os.path.join(os.path.dirname(os.environ["FAKE_LOG"]), "shots", "shot.png")
+            # (as the confined game: a staged shot goes to its user folder's temp/, the one place of these it writes
+            # (host/control.c cmd_shot); a path the client names elsewhere cannot be opened. FAKE_SHOT_LINK: a link
+            # left there instead; FAKE_SHOT_ELSEWHERE: an answer naming another file, as a taken-over game might)
+            temp = os.path.join(os.path.dirname(os.environ["FAKE_LOG"]), "user", "temp")
+            stage = req.get("stage")
+            dest = os.path.join(temp, stage) if stage else req.get("path") or os.path.join(temp, "shot.png")
+            if stage and os.environ.get("FAKE_SHOT_ELSEWHERE"):
+                r.update(present=frame[0] + 1, path=os.environ["FAKE_SHOT_ELSEWHERE"], width=2, height=1)
+                f.write((json.dumps(r) + "\n").encode())
+                continue
+            os.makedirs(temp, exist_ok=True)
+            if os.path.dirname(os.path.abspath(dest)) != temp:
+                r = {"id": rid, "ok": False, "frame": frame[0], "error": "write_failed",
+                     "message": "the PNG could not be written to %s" % dest}
+                f.write((json.dumps(r) + "\n").encode())
+                continue
+            if os.environ.get("FAKE_SHOT_LINK"):
+                os.symlink(os.environ["FAKE_SHOT_LINK"], dest)
+                r.update(present=frame[0] + 1, path=dest, width=2, height=1)
+                f.write((json.dumps(r) + "\n").encode())
+                continue
             png(dest)
             r.update(present=frame[0] + 1, path=dest, width=2, height=1)
             # (gpu/vk/vk_replay.cpp, shot publication: exact success-line format)
@@ -207,19 +249,19 @@ def serve(f):
         elif cmd == "mem_write":
             r.update(wrote=len(bytes.fromhex(req["hex"])), addr=req["addr"])
         elif cmd == "subscribe":
-            if ("flags" in req or "changes" in req) and "oot" not in req.get("events", []):
-                f.write((json.dumps(dict(r, ok=False, error="bad_request", message="flags and changes need events:[oot]")) + "\n").encode())
+            if ("flags" in req or "changes" in req) and "game" not in req.get("events", []):
+                f.write((json.dumps(dict(r, ok=False, error="bad_request", message="flags and changes need events:[game]")) + "\n").encode())
                 continue
             f.write((json.dumps({"id": rid, "ok": True, "frame": frame[0], "events": req.get("events")}) + "\n").encode())
             for i in range(5):
-                if "oot" in req.get("events", []):
+                if "game" in req.get("events", []):
                     g = dict(game_state[0])
                     g["frame"] = 94 + i * req.get("every", 60)
                     if "flags" in req:
                         g["flags"] = {name: {"Test.Flag": 1, "0x00000110": 1}.get(name) for name in req["flags"]}
                     if req.get("changes"):
                         g["changed"] = {} if not i else {"0x12345678": i}
-                    event = {"event": "oot", "sub": rid, "frame": frame[0] + i * req.get("every", 60), "game": g}
+                    event = {"event": "game", "sub": rid, "frame": frame[0] + i * req.get("every", 60), "game": g}
                 else:
                     event = {"event": "present", "sub": rid, "frame": frame[0] + i, "fps": 60.0, "state": "play"}
                 f.write((json.dumps(event) + "\n").encode())
@@ -233,9 +275,10 @@ def serve(f):
         elif cmd == "relaunch":
             f.write((json.dumps(dict(r, relaunching=True)) + "\n").encode())
             time.sleep(0.2)   # (the client has the reply before the stand-in goes, as the game's flush sees to)
-            if os.environ.get("FAKE_RELAUNCH_EXIT"):   # (a restart that fails: the game only exits, as hos_relaunch.c logs)
+            if os.environ.get("FAKE_RELAUNCH_EXIT"):   # (a restart not taken: the game only exits, as hos_close.c logs)
                 f.flush_and_exit()
             f.flush_and_relaunch()
+            return
         elif cmd == "release":
             r.update(released=2)
         elif cmd == "saves":
@@ -270,20 +313,261 @@ def ctl(*args, env=None, check=None):
 WINDOWS = os.name == "nt"
 
 
+@unittest.skipIf(WINDOWS, "a named pipe has no folder: the game writes the asked path itself")
+class GamescopeAndFaults(unittest.TestCase):
+    """A windowed run of the real game in a shared job goes under gamescope's headless backend; a fake game or a measured
+    run never; no gamescope, or one that shows nothing, runs windowed; a fault in the log ends the start's wait"""
+
+    def real_game(self, d):
+        """A stand-in for a built game folder's executable: named longshot-game, an ELF header (never run)"""
+        exe = Path(d) / "game" / "longshot-game"
+        exe.parent.mkdir()
+        exe.write_bytes(b"\x7fELF" + bytes(60))
+        return [str(exe), "--romfs", "romfs"]
+
+    def test_a_real_game_is_wrapped_in_a_shared_job(self):
+        b = client_module()
+        if b.WINDOWS:
+            self.skipTest("no gamescope on Windows")
+        have = lambda name: "/usr/bin/" + name  # noqa: E731
+        shared = {"LONGSHOT_JOB_MODE": "shared"}
+        with tempfile.TemporaryDirectory() as d:
+            game = self.real_game(d)
+            p, note = b.gamescope_plan(False, game, shared, have)
+            self.assertEqual(p[:3], ["/usr/bin/gamescope", "--backend", "headless"])
+            self.assertEqual((p[-1], note), ("--", None))
+            self.assertEqual(b.gamescope_plan(True, game, shared, have), ([], None), "headless needs none")
+            for mode in ("timing", "timing-cpu", "profile"):
+                self.assertEqual(b.gamescope_plan(False, game, {"LONGSHOT_JOB_MODE": mode, "LONGSHOT_GAMESCOPE": "1"},
+                                                  have), ([], None), "never for a measured run")
+            self.assertEqual(b.gamescope_plan(False, game, {}, have), ([], None), "outside a shared job only when asked")
+            self.assertTrue(b.gamescope_plan(False, game, {"LONGSHOT_GAMESCOPE": "1"}, have)[0])
+            self.assertEqual(b.gamescope_plan(False, game, dict(shared, LONGSHOT_GAMESCOPE="0"), have), ([], None))
+            p, _ = b.gamescope_plan(False, game, dict(shared, LONGSHOT_GAMESCOPE_SIZE="1280x720"), have)
+            self.assertIn("1280", p)
+
+    def test_a_fake_game_is_never_wrapped(self):
+        b = client_module()
+        have = lambda name: "/usr/bin/" + name  # noqa: E731
+        asked = {"LONGSHOT_JOB_MODE": "shared", "LONGSHOT_GAMESCOPE": "1"}
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "longshot-game"   # (named as the game, but a script)
+            script.write_text("#!/bin/sh\n")
+            for command in ([sys.executable, "-I", "fake.py"], [str(script)], [str(Path(d) / "none" / "longshot-game")], []):
+                self.assertEqual(b.gamescope_plan(False, command, asked, have), ([], None), command)
+
+    def test_no_gamescope_runs_windowed_with_one_note(self):
+        b = client_module()
+        if b.WINDOWS:
+            self.skipTest("no gamescope on Windows")
+        with tempfile.TemporaryDirectory() as d:
+            p, note = b.gamescope_plan(False, self.real_game(d), {"LONGSHOT_JOB_MODE": "shared"}, lambda name: None)
+        self.assertEqual(p, [])
+        self.assertIn("not installed", note)
+
+    def test_gamescope_that_shows_nothing_falls_back(self):
+        from unittest import mock
+        b = client_module()
+        session = mock.Mock(folder=Path("/nonexistent"))
+        session.info.return_value = {"socket": "unused", "log": None}
+        process = mock.Mock()
+        process.poll.return_value = 1   # (gamescope exited before any present)
+        with self.assertRaisesRegex(b.DisplayFailed, "gamescope exited 1"):
+            b.wait_ready(session, "play", 5, process, present_timeout=5)
+        process.poll.return_value = None   # (alive, no present: its own wait ends first)
+        with mock.patch.object(b.time, "monotonic", side_effect=[0, 2]), mock.patch.object(b, "Bridge") as bridge:
+            with self.assertRaisesRegex(b.DisplayFailed, "no present"):
+                b.wait_ready(session, "play", 5, process, present_timeout=1)
+        bridge.assert_not_called()
+        process.poll.return_value = 1   # (bare, the same exit is the game's)
+        with self.assertRaisesRegex(b.Failed, "game exited 1") as caught:
+            b.wait_ready(session, "play", 5, process)
+        self.assertNotIsInstance(caught.exception, b.DisplayFailed)
+        self.assertEqual(b.gamescope_present_timeout({}, 30), 30)
+        self.assertEqual(b.gamescope_present_timeout({"LONGSHOT_GAMESCOPE_TIMEOUT": "10"}, 30), 10)
+
+    def test_the_windowed_fallback_runs_in_the_callers_environment(self):
+        # (gamescope_env's SDL on X11 and no desktop Wayland are gamescope's only: a run relaunched windowed kept them
+        #  and SDL failed "x11 not available")
+        from unittest import mock
+        b = client_module()
+        caller = {"WAYLAND_DISPLAY": "wayland-1", "SDL_VIDEO_DRIVER": "wayland", "KEEP": "1"}
+        under = b.gamescope_env(caller)
+        self.assertNotIn("WAYLAND_DISPLAY", under)
+        self.assertEqual((under["SDL_VIDEO_DRIVER"], under["SDL_VIDEODRIVER"], under["KEEP"]), ("x11", "x11", "1"))
+        self.assertEqual(caller["SDL_VIDEO_DRIVER"], "wayland", "the caller's is left as it is")
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            (run / "manifest.lock").write_bytes(b"\0")
+            b.write_json(b.Session(run).manifest, {"schema_version": 1, "command": ["longshot"], "cwd": d,
+                                                   "environment": {"HOS_X": "1"}, "log": str(run / "log.txt"),
+                                                   "socket": "unused", "ready": "play", "ready_timeout": 5})
+            envs = []
+
+            def popen(argv, **kw):
+                envs.append((argv[0], kw["env"]))
+                return mock.Mock(pid=os.getpid(), **{"poll.return_value": 0, "wait.return_value": 0})
+
+            ready = mock.Mock(side_effect=[b.DisplayFailed("no present under gamescope within 1 s", 3), {"ok": True}])
+            with mock.patch.dict(b.os.environ, caller, clear=True), \
+                    mock.patch.object(b, "gamescope_plan", return_value=(["/usr/bin/gamescope", "--"], None)), \
+                    mock.patch.object(b.subprocess, "Popen", side_effect=popen), \
+                    mock.patch.object(b, "wait_ready", ready), mock.patch.object(b, "terminate_child"):
+                self.assertEqual(b.supervise(run), 0)
+        self.assertEqual([a for a, _ in envs], ["/usr/bin/gamescope", "longshot"])
+        self.assertEqual(envs[0][1]["SDL_VIDEO_DRIVER"], "x11")
+        self.assertEqual(envs[1][1], dict(caller, HOS_X="1"), "the fallback: the caller's environment, as it came")
+
+    def test_log_fault(self):
+        b = client_module()
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "log.txt")
+            Path(log).write_bytes(b"boot\nvk: up\n")
+            self.assertEqual(b.log_fault(log), (None, 12))
+            Path(log).write_bytes(b"boot\nvk: up\n[hos 3] FATAL: guest fault at 0x10\n[hos 3] FATAL: half")
+            line, at = b.log_fault(log, 12)
+            self.assertIn("FATAL: guest fault", line)
+            self.assertEqual(b.log_fault(log + ".none"), (None, 0))
+
+
+class ShotStaging(unittest.TestCase):
+    """A confined game writes only its own folders (never the control socket's): a shot is staged in the game's user
+    folder's temp/ under the client's name and moved by the client, through no link the game could leave, and a path
+    the game names elsewhere is neither read nor removed"""
+
+    def test_a_staged_shot_is_moved_and_a_link_is_not_followed(self):
+        m = client_module()
+        # (Windows: a pipe, no folder; a request with a path stages under such a name)
+        stage_name = lambda sock: m.shot_stage(sock) or "shot-%s.png" % ("5a" * 16)  # noqa: E731
+        with tempfile.TemporaryDirectory(prefix="shot-stage-") as tmp:
+            control, run, temp = os.path.join(tmp, "control"), os.path.join(tmp, "run"), os.path.join(tmp, "user", "temp")
+            os.mkdir(control)
+            os.makedirs(temp)
+            name = stage_name(os.path.join(control, "control.sock"))
+            self.assertRegex(name, r"^shot-[0-9a-f]{32}\.png$")
+            stage = os.path.join(temp, name)
+            self.assertTrue(m.staged_at(stage, name))
+            for bad in (os.path.join(control, name), os.path.join(temp, "other.png"), os.path.join(temp, "..", "temp", name),
+                        "temp/" + name, os.path.join(tmp, "secret")):
+                self.assertFalse(m.staged_at(bad, name), bad)
+            with open(stage, "wb") as f:
+                f.write(b"\x89PNG picture")
+            want = os.path.join(run, "shots", "a.png")
+            self.assertTrue(m.take_shot(stage, want))
+            self.assertEqual(Path(want).read_bytes(), b"\x89PNG picture")
+            self.assertFalse(os.path.exists(stage))
+            secret = os.path.join(tmp, "secret")
+            Path(secret).write_bytes(b"not the game's")
+            stage = os.path.join(temp, stage_name(os.path.join(control, "control.sock")))
+            try:
+                os.symlink(secret, stage)
+            except OSError as e:   # (Windows without the right to make links: then no game can leave one either)
+                self.skipTest("no symbolic link can be made here: %s" % e)
+            other = os.path.join(run, "shots", "b.png")
+            self.assertFalse(m.take_shot(stage, other), "a link the game left is not read through")
+            self.assertFalse(os.path.exists(other))
+            self.assertFalse(os.path.lexists(stage))
+            self.assertFalse(m.take_shot(os.path.join(control, "none.png"), other), "nothing written: nothing taken")
+
+    def test_a_confined_game_writes_the_shot_a_session_asks_for(self):
+        # (the fake game writes a shot only in its user folder's temp/, as the sandbox lets it: without the staging the
+        # session's run/shots/ shot fails, as it would in a confined run)
+        m = client_module()
+        # (/tmp: a socket's path is at most 108 bytes, and a queue's TMPDIR can be longer)
+        with tempfile.TemporaryDirectory(prefix="shc-", dir="/tmp" if os.path.isdir("/tmp") else None) as tmp:
+            fake = os.path.join(tmp, "fake.py")
+            Path(fake).write_text(FAKE, encoding="utf-8")
+            control = os.path.join(tmp, "control")
+            os.mkdir(control)
+            sock = os.path.join(control, "control.sock")
+            env = dict(os.environ, HOS_CONTROL=sock, FAKE_LOG=os.path.join(tmp, "requests.jsonl"))
+            proc = subprocess.Popen([sys.executable, "-I", fake], env=env)
+            try:
+                for _ in range(200):
+                    if os.path.exists(sock):
+                        break
+                    time.sleep(0.05)
+                b = m.Bridge(sock, 10)
+                want = os.path.join(tmp, "run", "shots", "s.png")
+                r = b.request("shot", path=want)
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(r["path"], want)
+                self.assertEqual(Path(want).read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(os.listdir(control), [] if WINDOWS else ["control.sock"], "nothing written beside the socket")
+                self.assertEqual(os.listdir(os.path.join(tmp, "user", "temp")), [], "nothing staged is left")
+                b.close()
+            finally:
+                proc.kill()
+                proc.wait()
+
+
+    def test_a_shot_the_game_names_outside_its_temp_is_refused(self):
+        m = client_module()
+        with tempfile.TemporaryDirectory(prefix="shx-", dir="/tmp" if os.path.isdir("/tmp") else None) as tmp:
+            fake = os.path.join(tmp, "fake.py")
+            Path(fake).write_text(FAKE, encoding="utf-8")
+            sock = os.path.join(tmp, "control.sock")
+            victim = os.path.join(tmp, "victim.txt")
+            Path(victim).write_bytes(b"the user's own")
+            env = dict(os.environ, HOS_CONTROL=sock, FAKE_LOG=os.path.join(tmp, "requests.jsonl"), FAKE_SHOT_ELSEWHERE=victim)
+            proc = subprocess.Popen([sys.executable, "-I", fake], env=env)
+            try:
+                for _ in range(200):
+                    if os.path.exists(sock):
+                        break
+                    time.sleep(0.05)
+                b = m.Bridge(sock, 10)
+                want = os.path.join(tmp, "s.png")
+                r = b.request("shot", path=want)
+                self.assertFalse(r["ok"], r)
+                self.assertEqual(r["error"], "shot_refused")
+                self.assertFalse(os.path.exists(want))
+                self.assertEqual(Path(victim).read_bytes(), b"the user's own", "neither read into the shot nor removed")
+                b.close()
+            finally:
+                proc.kill()
+                proc.wait()
+
 class GamePaths(unittest.TestCase):
     def test_builder_and_development_layouts(self):
         m = client_module()
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
-            name = "longshot.exe" if WINDOWS else "longshot"
+            name = "longshot-game.exe" if WINDOWS else "longshot-game"
+            self.assertEqual(m.GAME_EXE, name)
             (game / name).touch()
             self.assertEqual(m.game_exe(tmp), str(game / name))
             (game / "bin").mkdir()
             (game / "bin" / name).touch()
-            self.assertEqual(m.game_exe(tmp), str(game / "bin" / name))
-            (game / "bin" / name).unlink()
-            self.assertEqual(m.game_exe(tmp), str(game / "bin" / name))
+            (game / name).unlink()
+            self.assertEqual(m.game_exe(tmp), str(game / name), "never an old builder's bin/")
             self.assertEqual(m.game_exe(tmp, str(game / "custom")), str(game / "custom"))
+
+    def test_the_game_starts_through_its_builder(self):
+        m = client_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            version = Path(tmp) / "v1"
+            game = version / "builds" / "default"
+            game.mkdir(parents=True)
+            exe = str(game / m.GAME_EXE)
+            env = {"PATH": ""}
+            with self.assertRaises(m.Failed):
+                m.builder_for(str(game), env)
+            old = version / ("Longshot.exe" if WINDOWS else "Longshot.x86_64")
+            old.touch()
+            self.assertEqual(m.builder_for(str(game), env), str(old), "an older install's name, two folders up")
+            new = version / ("Longshot.exe" if WINDOWS else "Longshot")
+            new.touch()
+            self.assertEqual(m.builder_for(str(game), env), str(new))
+            beside = game / ("longshot-builder.exe" if WINDOWS else "longshot-builder")
+            beside.touch()
+            self.assertEqual(m.game_command(str(game), exe, ["--x"], env), [str(beside), "game", exe, "--x"])
+            (game / "dev_packs.json").write_text(json.dumps({"builder": str(new)}))
+            self.assertEqual(m.builder_for(str(game), env), str(new), "a runtime's base's builder")
+            self.assertEqual(m.builder_for(str(game), dict(env, LONGSHOT_BUILD=str(old))), str(old))
+            self.assertEqual(m.game_command(str(game), "/x/fake.py", ["--x"], env), ["/x/fake.py", "--x"], "a stand-in as it is")
+            self.assertEqual(m.game_program([str(new), "game", "--wait-for-debugger", exe, "--x"]), exe)
+            self.assertEqual(m.game_program([exe]), exe)
 
 
 class SourceSelection(unittest.TestCase):
@@ -335,6 +619,72 @@ class Sessions(unittest.TestCase):
     def requests(self, command):
         return [r for r in map(json.loads, (self.root / "requests.jsonl").read_text().splitlines()) if r["cmd"] == command]
 
+    @unittest.skipIf(WINDOWS, "a named pipe has no folder")
+    def test_the_control_folder_goes_with_the_run_and_stale_ones_are_swept(self):
+        rt = self.root / "rt"
+        if len(os.fsencode(str(rt))) > 48:
+            # (a runtime folder too long for a socket's path is passed over for /tmp by start_session: a short one
+            # here, as XDG_RUNTIME_DIR is, when this run's temporary folder is long, as a queued run's is)
+            rt = Path(tempfile.mkdtemp(prefix="lsctl-", dir="/tmp"))
+            self.addCleanup(shutil.rmtree, rt, True)
+        else:
+            rt.mkdir()
+        old = time.time() - 2 * 24 * 3600
+        stale_empty, stale_dead, fresh, busy = (rt / ("hctl-" + n) for n in ("old1", "old2", "new", "kept"))
+        for f in (stale_empty, stale_dead, fresh, busy):
+            f.mkdir()
+        (stale_dead / "control.sock").write_text("")   # (a socket nobody listens on: as good as none)
+        (busy / "notes.txt").write_text("someone's")
+        for f in (stale_empty, stale_dead, busy):
+            os.utime(f, (old, old))
+        saved = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = str(rt)
+        try:
+            session = self.start(ready="bridge")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_RUNTIME_DIR")
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = saved
+        mine = session.info()["socket_dir"]
+        self.assertTrue(mine.startswith(str(rt)) and os.path.isdir(mine))
+        self.assertFalse(stale_empty.exists() or stale_dead.exists(), "the stale ones swept at the start")
+        self.assertTrue(fresh.exists() and busy.exists(), "a recent one and one holding more left alone")
+        session.stop()
+        deadline = time.monotonic() + 5
+        while os.path.exists(mine) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(os.path.exists(mine), "the run's own control folder taken away when it ended")
+        self.m.remove_socket_dir({"socket_dir": str(busy)})
+        self.assertTrue(busy.exists(), "a folder holding more than its socket is never removed")
+
+    def test_a_fake_game_in_a_shared_job_runs_bare(self):
+        session = self.start(env={"LONGSHOT_JOB_MODE": "shared", "LONGSHOT_GAMESCOPE": "1"}, ready="bridge")
+        info = session.info()
+        self.assertNotEqual(info["display"], "gamescope-headless")
+        self.assertIsNone(info["display_command"])
+        self.assertEqual(info["command"][0], sys.executable)
+
+    def test_a_test_run_starts_with_discord_off_unless_asked(self):
+        # (no tool's run sets a live status on the PC's Discord: the Discord status system mod left out)
+        session = self.start()
+        self.assertEqual(session.info()["environment"]["HOS_SYSTEM_MODS_OFF"], "discord")
+        self.assertEqual(session.request("status")["mods_off"], "discord", "the game itself was started with it")
+        asked = self.start(env={"HOS_SYSTEM_MODS_OFF": ""})
+        self.assertEqual(asked.request("status")["mods_off"], "", "the caller's own choice stands")
+        import importlib.util as iu
+        spec = iu.spec_from_file_location("drive_for_test", ROOT / "scripts" / "tours" / "drive.py")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            drive = iu.module_from_spec(spec)
+            spec.loader.exec_module(drive)
+        finally:
+            sys.path.remove(str(ROOT / "scripts"))
+        # (tours/drive.py's own start: the shell's HOS_ switches dropped, then the test run's)
+        full = self.m.test_run_env(drive.run_environ({"HOS_SYSTEM_MODS_OFF": "", "PATH": "/bin"}, {}))
+        self.assertEqual(full["HOS_SYSTEM_MODS_OFF"], "discord", "a shell's switch is not a run's choice")
+        self.assertEqual(self.m.test_run_env(drive.run_environ({}, {"HOS_SYSTEM_MODS_OFF": ""}))["HOS_SYSTEM_MODS_OFF"], "")
+
     def test_profile_manifest_and_second_client(self):
         os.environ["CTL_INHERITED_SECRET"] = "not recorded"
         self.addCleanup(os.environ.pop, "CTL_INHERITED_SECRET", None)
@@ -355,7 +705,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(attached.request("status")["state"], "play")
         attached.request("press", buttons="A", frames=3)
         self.assertIs(self.requests("press")[-1]["exclusive"], True)
-        ctl("--run", str(session.folder), "stick", "L", "0", "1", "--frames", "60", "--no-exclusive", check=0)
+        attached.request("stick", stick="L", x=0, y=1, frames=60, exclusive=False)
         self.assertIs(self.requests("stick")[-1]["exclusive"], False)
         listed = json.loads(ctl("--json", "runs", str(self.root / "runs"), check=0).stdout)
         self.assertEqual([r["run"] for r in listed], [str(session.folder)])
@@ -379,102 +729,80 @@ class Sessions(unittest.TestCase):
         self.assertFalse(game["event"])
         self.assertFalse(game["loading"])
         self.assertGreater(status["frame"], game["frame"])
-        args = ("--run", str(session.folder))
-        self.assertEqual(json.loads(ctl("--json", *args, "status", check=0).stdout)["game"], game)
-        plain = ctl(*args, "status", check=0).stdout
-        self.assertEqual(json.loads(plain.splitlines()[1][7:]), game)
-        self.assertNotIn("\x1b", plain)
-        watched = ctl("--json", *args, "watch", "--events", "oot", "--every", "6",
-                      "--flags", "Test.Flag,0x00000110", "--changes", "--count", "3", check=0)
-        events = [json.loads(line) for line in watched.stdout.splitlines()]
+        b = attached.connect()
+        self.addCleanup(b.close)
+        self.m.check(b.request("subscribe", events=["game"], every=6, flags=["Test.Flag", "0x00000110"], changes=True))
+        events = [b.line(10) for _ in range(3)]
         self.assertEqual([e["game"]["frame"] for e in events], [94, 100, 106])
         self.assertEqual([e["game"]["changed"] for e in events], [{}, {"0x12345678": 1}, {"0x12345678": 2}])
         for event in events:
             self.assertEqual(event["game"]["flags"], {"Test.Flag": 1, "0x00000110": 1})
             self.assertEqual(event["game"]["pos"], game["pos"])
-        ctl(*args, "raw", '{"cmd":"fixture_game","game":null}', check=0)
+        nb = attached.connect()   # (a null, which request() leaves out, sent as it is)
+        self.addCleanup(nb.close)
+        nb.send({"id": 1, "cmd": "fixture_game", "game": None})
+        reply = nb.line(10)
+        while reply.get("id") != 1:   # (the fixture's events pass by)
+            reply = nb.line(10)
+        self.assertTrue(reply["ok"])
         self.assertIsNone(attached.request("status")["game"])
-        self.assertEqual(len(ctl(*args, "status", check=0).stdout.splitlines()), 1)
 
-    def test_the_session_follows_a_relaunch(self):
-        """relaunch in a run: the manifest names the game started again (Windows: a new process, the stand-in's execv;
-        Linux: the same pid, execve), the supervisor watches it, and show and stop go on with it"""
+    def relaunched(self, session, timeout):
+        """The bridge's relaunch asked in a run, then the status of the game started again (its uptime under the wait:
+        the builder's `mod relaunch` waits so), None when none answers in timeout"""
+        session.request("relaunch")
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            try:
+                st = session.request("status", timeout=2)
+                if st.get("uptime", float("inf")) <= time.monotonic() - t0 + 0.05:
+                    return st
+            except self.m.Failed:
+                pass
+            time.sleep(0.2)
+        return None
+
+    def test_a_run_that_starts_its_game_itself_names_no_builder(self):
+        """a run whose game is started as it is (a stand-in executable): its command's program is the game, never run as
+        a builder for the bridge's commands"""
+        session = self.start()
+        self.assertIsNone(session.info()["builder"])
+        env = {k: v for k, v in os.environ.items() if k != "LONGSHOT_BUILD"}
+        env["PATH"] = ""
+        r = ctl("--run", str(session.folder), "status", env=env, check=2)
+        self.assertIn("LONGSHOT_BUILD", r.stderr)
+        session.stop()
+
+    def test_the_session_goes_on_through_a_relaunch(self):
+        """relaunch in a run: the builder starts the game again behind the process the run watches (the stand-in: the same
+        pid), so the supervisor, show and stop go on with it as they were"""
         session = self.start(profile="test")
         time.sleep(0.5)   # (the client takes a status for the new game's when its uptime is no longer than the wait: an old one
         #                   asked within 50 ms of its start would pass for it)
         before = session.info()
-        args = ("--run", str(session.folder))
-        st = json.loads(ctl("--json", *args, "relaunch", "--timeout", "30", check=0).stdout)
-        self.assertEqual(st["session"], "followed" if WINDOWS else "same-process")
+        self.assertTrue(self.relaunched(session, 30)["ok"])
         after = session.info()
-        self.assertEqual(after["relaunch"]["state"], st["session"])
-        self.assertEqual(after["relaunch"]["from"], {"pid": before["pid"], "process_start": before["process_start"]})
-        self.assertEqual(after["relaunch"]["to"], {"pid": after["pid"], "process_start": after["process_start"]})
-        if WINDOWS:
-            self.assertNotEqual(after["pid"], before["pid"])
-            self.assertEqual(after["relaunches"], 1)
-            self.assertFalse(self.m.same_process(before["pid"], before["process_start"]))
-        else:
-            self.assertEqual((after["pid"], after["process_start"]), (before["pid"], before["process_start"]))
-        self.assertTrue(self.m.same_process(after["pid"], after["process_start"]))
-        time.sleep(0.5)   # (the old process gone on Windows: the supervisor took the new one rather than ending the run)
+        self.assertEqual((after["pid"], after["process_start"]), (before["pid"], before["process_start"]))
+        self.assertNotIn("relaunch", after, "nothing to follow: the run's process is the same")
+        time.sleep(0.5)
         self.assertEqual(session.info()["state"], "running")
-        self.assertEqual(json.loads(ctl("--json", *args, "show", check=0).stdout)["pid"], after["pid"])
-        self.assertEqual(json.loads(ctl("--json", *args, "status", check=0).stdout)["state"], "play")
+        self.assertEqual(json.loads(ctl("--json", "--run", str(session.folder), "show", check=0).stdout)["pid"], after["pid"])
+        self.assertEqual(session.request("status")["state"], "play")
         stopped = session.stop()
         self.assertEqual((stopped["state"], stopped["stop_method"]), ("finished", "quit"))
         self.assertTrue(stopped["process_exited"])
         self.assertFalse(self.m.same_process(after["pid"], after["process_start"]))
 
     def test_a_relaunch_that_does_not_come_back_ends_the_run(self):
-        """the client's ticket says failed when the game does not answer again, and the supervisor ends the run once it
-        stops waiting for the relaunch, as for any exit"""
+        """the game exits instead (the builder did not take the restart): the client says it did not answer again, and
+        the run ends as for any exit"""
         session = self.start(profile="test", env={"FAKE_RELAUNCH_EXIT": "1"})
         time.sleep(0.5)   # (as above: older than the client's wait)
-        with self.assertRaisesRegex(self.m.Failed, "did not answer again"):
-            self.m.relaunch(session.connect(), 1)
-        self.assertEqual(session.info()["relaunch"]["state"], "failed")
+        self.assertIsNone(self.relaunched(session, 1), "it did not answer again")
         deadline = time.monotonic() + 10
         while session.info()["state"] not in ("finished", "failed") and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(session.info()["state"], "finished")
-
-    def relaunch_run(self, name, state, ticket_state, asked_at):
-        """A run folder whose manifest has a relaunch ticket, with no game and no supervisor"""
-        run = self.root / name
-        run.mkdir()
-        (run / "manifest.lock").write_bytes(b"\0")
-        session = self.m.Session(run)
-        birth = {"clock": "test", "ticks": 1}
-        ticket = {"id": name, "state": ticket_state, "asked_at": asked_at, "timeout": 1,
-                  "from": {"pid": 2 ** 22 + 1, "process_start": birth}}
-        self.m.write_json(session.manifest, {"schema_version": 1, "state": state, "pid": 2 ** 22 + 1,
-                                             "process_start": birth, "relaunch": ticket})
-        return session, ticket
-
-    def test_a_late_follow_leaves_the_run_alone(self):
-        """the game answering again after the run ended, or after its supervisor stopped waiting for the ticket, is not
-        written into the run: the client fails and the manifest is as it was"""
-        for name, state, ticket_state in (("ended", "finished", "asked"), ("given-up", "running", "failed")):
-            session, ticket = self.relaunch_run(name, state, ticket_state, self.m.utc_now())
-            before = session.info()
-            with self.assertRaisesRegex(self.m.Failed, "ended before the game answered again"):
-                self.m.follow_relaunch(session, dict(ticket, state="asked"), os.getpid())
-            self.assertEqual(session.info(), before)
-
-    def test_a_stale_ticket_is_counted_from_the_ask(self):
-        """a ticket left asked by a client that ended mid-wait: the supervisor's wait is counted from asked_at, not from
-        the game's exit, and giving up marks the ticket failed"""
-        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
-        session, ticket = self.relaunch_run("stale", "running", "asked", old)
-        self.assertEqual(self.m.relaunch_deadline(ticket, 0),
-                         calendar.timegm(time.strptime(old, "%Y-%m-%dT%H:%M:%SZ")) + 1 + 10)
-        self.assertEqual(self.m.relaunch_deadline(dict(ticket, asked_at=None), 50), 50 + 1 + 10)
-        process = types.SimpleNamespace(pid=ticket["from"]["pid"])
-        t0 = time.monotonic()
-        self.assertIsNone(self.m.relaunched_game(session, process, ticket["from"]["process_start"]))
-        self.assertLess(time.monotonic() - t0, 5)
-        self.assertEqual(session.info()["relaunch"]["state"], "failed")
 
     def test_default_profile_and_unique_folders(self):
         first, second = self.start(), self.start()
@@ -515,7 +843,8 @@ class Sessions(unittest.TestCase):
 
     def test_a_run_plays_a_profile_of_its_own(self):
         # (the game takes its settings, saves and start slot from a profile alone, host/longshot_profile.h: a run's copied
-        # save lands in its profile's saves/, its options in its settings.ini, never in the user folder)
+        # save lands in its profile's saves/, its options (a longshot_options.ini's lines) in its top settings.ini, which the game moves in and reads into
+        # settings.toml, never in the user folder)
         repo = self.root / "checkout"
         make_repo_save(repo, "kokiri-start")
         options = self.root / "options.ini"
@@ -540,10 +869,11 @@ class Sessions(unittest.TestCase):
             self.start(profile="test", repo_save="kokiri-start", repo=str(repo), env={"LONGSHOT_PROFILE": "relative"})
         with self.assertRaisesRegex(self.m.Failed, "already holds saves"):
             self.start(profile="test", repo_save="kokiri-start", repo=str(repo), env={"LONGSHOT_PROFILE": str(theirs)})
-        (theirs / "settings.ini").write_text("mine=1\n", encoding="utf-8")
+        (theirs / "settings").mkdir(exist_ok=True)
+        (theirs / "settings" / "settings.toml").write_text("[lines]\nmine = 1\n", encoding="utf-8")
         with self.assertRaisesRegex(self.m.Failed, "not written over"):
             self.start(profile="test", options=str(options), env={"LONGSHOT_PROFILE": str(theirs)})
-        self.assertEqual((theirs / "settings.ini").read_text(encoding="utf-8"), "mine=1\n")
+        self.assertEqual((theirs / "settings" / "settings.toml").read_text(encoding="utf-8"), "[lines]\nmine = 1\n")
 
     def test_repo_save_launch(self):
         repo = self.root / "checkout"
@@ -766,7 +1096,12 @@ class Sessions(unittest.TestCase):
         session = self.start()
         cursor = session.log(lines=0)["cursor"]
         reply = session.request("shot")
-        line = "vk: present %d written to %s (the control bridge)" % (reply["present"], reply["path"])
+        # (the game wrote it in its user folder's temp/, the confined game's; the client moved it to the run's shots/)
+        self.assertEqual(Path(reply["path"]).parent, session.folder / "shots")
+        self.assertEqual(Path(reply["game_path"]).parent.name, "temp")
+        self.assertFalse(os.path.exists(reply["game_path"]), "the staged shot is taken, not left")
+        written = reply["game_path"]
+        line = "vk: present %d written to %s (the control bridge)" % (reply["present"], written)
         self.assertTrue(session.expect_log(line, cursor, timeout=1)["matched"])
         data = Path(reply["path"]).read_bytes()
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
@@ -793,12 +1128,11 @@ class Sessions(unittest.TestCase):
         session = self.start()
         session.request("press", buttons="A", at=7, frames=3)
         session.request("stick", stick="L", x=0, y=1, at=9, frames=45)
-        ctl("--run", str(session.folder), "sequence", "0.025:A/25,1:B/1,2:LUP/2000", "--hos", check=0)
+        session.request("sequence", script="0:A/8,60:B/1", units="hos")   # (sent as it is: the bridge reads the units)
         self.assertEqual((self.requests("press")[-1]["at"], self.requests("press")[-1]["frames"]), (7, 3))
         self.assertEqual((self.requests("stick")[-1]["at"], self.requests("stick")[-1]["frames"]), (9, 45))
-        self.assertEqual(self.requests("sequence")[-1]["steps"],
-                         [{"at": 2, "frames": 2, "buttons": "A"}, {"at": 60, "frames": 1, "buttons": "B"},
-                          {"at": 120, "frames": 120, "buttons": "LUP"}])
+        self.assertEqual((self.requests("sequence")[-1]["script"], self.requests("sequence")[-1]["units"]),
+                         ("0:A/8,60:B/1", "hos"))
 
     def test_run_collision_finish_and_wrapper(self):
         import threading
@@ -1094,7 +1428,7 @@ class LongshotCtl(unittest.TestCase):
             f.write(b"\x04\x03\x02\x01" + bytes(1392) + b"\xff\xd8\xff\xd9")
         os.environ["FAKE_SAVES"] = cls.saves
         if WINDOWS:
-            # (launch starts a game folder's longshot.exe, which a script cannot stand in for: the stand-in is started
+            # (launch starts a game folder's longshot-game.exe, which a script cannot stand in for: the stand-in is started
             # here, on a pipe of its own; launch is tested on Linux)
             fake = os.path.join(cls.dir, "fake.py")
             with open(fake, "w") as f:
@@ -1109,10 +1443,15 @@ class LongshotCtl(unittest.TestCase):
         else:
             cls.game = os.path.join(cls.dir, "game")
             os.mkdir(cls.game)
-            exe = os.path.join(cls.game, "longshot")
+            exe = os.path.join(cls.game, "longshot-game")
             with open(exe, "w") as f:
                 f.write("#!%s -I\n%s" % (sys.executable, FAKE))
             os.chmod(exe, 0o755)
+            # (a stand-in builder beside game/, as a base's: launch starts the game through its `game`, which runs it)
+            builder = os.path.join(cls.dir, "longshot-builder")
+            with open(builder, "w") as f:
+                f.write("#!%s -I\n%s" % (sys.executable, FAKE_BUILDER))
+            os.chmod(builder, 0o755)
             # (launch: the stand-in started as the game folder's executable, its socket in the run folder)
             cls.run_dir = os.path.join(cls.dir, "run")
             r = ctl("--json", "launch", cls.game, "--run", cls.run_dir, "--headless", "--timeout", "20", check=0)
@@ -1137,95 +1476,91 @@ class LongshotCtl(unittest.TestCase):
             reqs = [json.loads(line) for line in f]
         return [r for r in reqs if r["cmd"] == cmd][-1]
 
-    @unittest.skipIf(WINDOWS, "launch starts a game folder's longshot.exe")
+    @unittest.skipIf(WINDOWS, "launch starts a game folder's longshot-game.exe")
     def test_launch(self):
         self.assertLess(len(os.fsencode(self.sock)), 108)
         self.assertEqual(os.stat(os.path.dirname(self.sock)).st_mode & 0o777, 0o700)
         self.assertEqual(os.stat(self.run_dir).st_mode & 0o777, 0o700)
         self.assertTrue(os.path.isfile(self.info["log"]))
 
-    def test_status(self):
-        r = ctl("status", env=self.env, check=0)
-        lines = r.stdout.splitlines()
-        self.assertRegex(lines[0], r"^frame \d+  fps 59\.9  state play  draws 2400  window 1280x720  map KokiriForest_Child \(child\)  fake$")
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(lines[1].startswith("game   "))
-        game = json.loads(lines[1][7:])
-        self.assertEqual(game, {"t": 6.567, "frame": 94, "map": "KokiriForest_Child", "pos": [-20.1, 0.0, 6.8],
-                                "facing": 108.6, "camera": 45.0, "event": False, "loading": False, "age": "child",
-                                "life": 12, "max_life": 16, "rupees": 7, "prompt": "Open", "music": "Test_\u001b[2J\"\\\u0080"})
-        self.assertNotIn("\x1b", r.stdout)   # control text is escaped, never terminal input
-        r = ctl("--sock", self.sock, "--json", "status", check=0)
-        result = json.loads(r.stdout)
-        self.assertEqual(result["state"], "play")
-        self.assertEqual(result["protocol"], 1)
-        self.assertEqual(result["game"], game)
-        self.assertGreater(result["frame"], game["frame"])   # reply and sample presents are distinct
+    @unittest.skipIf(WINDOWS, "a Unix socket's listener, through /proc (Linux)")
+    def test_the_builder_is_the_one_listening_at_a_bare_socket(self):
+        """With a bare --sock (no run), the builder is the program listening at the socket (/proc/net/unix, then its
+        process's exe): this process here, whose interpreter is no builder's name, so builder_of passes over it"""
+        import socket
+        ctl = load("longshot_ctl", CTL)
+        d = tempfile.mkdtemp(prefix="hctl-t", dir="/tmp" if len(tempfile.gettempdir()) > 60 else None)
+        path = os.path.join(d, "control.sock")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.bind(path)
+            self.assertIsNone(ctl.listener_program(path), "bound, not listening: not the bridge's")
+            s.listen(1)
+            self.assertEqual(os.path.realpath(ctl.listener_program(path)), os.path.realpath(sys.executable))
+            self.assertIsNone(ctl.listener_program(os.path.join(d, "none.sock")))
+            with mock.patch.dict(os.environ, {"LONGSHOT_BUILD": "", "PATH": d}), \
+                    self.assertRaises(ctl.Failed, msg="a listener of no builder's name is never run"):
+                ctl.builder_of(None, path)
+        shutil.rmtree(d, ignore_errors=True)
 
-    def test_status_null_and_partial_game(self):
-        original = json.loads(ctl("--json", "status", env=self.env, check=0).stdout)["game"]
-        try:
-            for game in (None, dict.fromkeys(original, None)):
-                ctl("raw", json.dumps({"cmd": "fixture_game", "game": game}), env=self.env, check=0)
-                text = ctl("status", env=self.env, check=0).stdout
-                self.assertIn("map KokiriForest_Child", text)
-                result = json.loads(ctl("--json", "status", env=self.env, check=0).stdout)
-                self.assertEqual(result["game"], game)
-                if game is None:
-                    self.assertEqual(len(text.splitlines()), 1)
-                else:
-                    self.assertEqual(json.loads(text.splitlines()[1][7:]), game)
-        finally:
-            ctl("raw", json.dumps({"cmd": "fixture_game", "game": original}), env=self.env, check=0)
+    @unittest.skipIf(WINDOWS, "the stand-in builder is a script, launched beside a game folder (Linux)")
+    def test_the_bridge_commands_are_the_builders(self):
+        """Every command but the run harness's goes to the builder as it is (`mod <command> ... --socket S`): the run's
+        builder (its manifest's, the one that started its game), else LONGSHOT_BUILD's, else PATH's; its notes printed,
+        --json its result alone, a shot's path alone, and its error's code the exit status it always was"""
+        def asked():
+            with open(os.path.join(self.dir, "builder-argv.json")) as f:
+                return json.load(f)
+        env = dict(self.env)
+        env.pop("LONGSHOT_BUILD", None)
+        builder = os.path.join(self.dir, "longshot-builder")
+        self.assertEqual(self.info["builder"], builder)
+        r = ctl("--run", self.run_dir, "status", env=env, check=0)
+        self.assertEqual(asked(), ["mod", "--output", "json", "status", "--socket", self.sock])
+        self.assertEqual(r.stdout, "said status\n")
+        r = ctl("--json", "--run", self.run_dir, "wait", "present", "--frames", "60", env=env, check=0)
+        self.assertEqual(json.loads(r.stdout), {"argv": ["wait", "present", "--frames", "60", "--socket", self.sock]})
+        ctl("--run", self.run_dir, "sequence", "0:A/8", "--units", "hos", env=env, check=0)
+        self.assertEqual(asked()[3:], ["sequence", "0:A/8", "--units", "hos", "--socket", self.sock])
+        for code, status in (("timeout", 3), ("no_game", 2), ("refused", 1)):
+            r = ctl("--run", self.run_dir, "raw", '{"cmd": "fail", "code": "%s"}' % code, env=env, check=status)
+            self.assertIn(code, r.stderr)
+        # (a bare socket: LONGSHOT_BUILD's, else none on PATH)
+        ctl("status", env=dict(env, LONGSHOT_BUILD=builder), check=0)
+        self.assertEqual(asked()[3:], ["status", "--socket", self.sock])
+        r = ctl("status", env=dict(env, PATH=""), check=2)
+        self.assertIn("LONGSHOT_BUILD", r.stderr)
 
-    def test_inputs(self):
-        r = ctl("press", "A+B", "--frames", "8", "--exclusive", env=self.env, check=0)
-        self.assertRegex(r.stdout, r"^frames \d+ to \d+")
-        req = self.last("press")
-        self.assertEqual((req["buttons"], req["frames"], req["exclusive"]), ("A+B", 8, True))
-        ctl("stick", "l", "0", "1", "--frames", "60", env=self.env, check=0)
-        req = self.last("stick")
-        self.assertEqual((req["stick"], req["x"], req["y"], req["frames"]), ("L", 0.0, 1.0, 60))
-        ctl("sequence", "0:A/8,60:A/8", env=self.env, check=0)
-        self.assertEqual(self.last("sequence")["script"], "0:A/8,60:A/8")
-        self.assertNotIn("units", self.last("sequence"))
-        ctl("sequence", "0:LUP/2000,2:A", "--hos", env=self.env, check=0)
-        self.assertEqual(self.last("sequence")["steps"], [{"at": 0, "frames": 120, "buttons": "LUP"},
-                                                        {"at": 120, "frames": 12, "buttons": "A"}])
-        self.assertEqual(ctl("release", env=self.env, check=0).stdout.strip(), "released 2")
-        self.assertNotIn("all", self.last("release"))
-        self.assertEqual(ctl("release", "--all", env=self.env, check=0).stdout.strip(), "released 2 (every client's)")
-        self.assertIs(self.last("release")["all"], True)
+    @unittest.skipIf(WINDOWS, "the stand-in builder is a script, launched beside a game folder (Linux)")
+    def test_a_shot_through_the_builder_prints_its_path(self):
+        env = dict(self.env)
+        env.pop("LONGSHOT_BUILD", None)
+        r = ctl("--run", self.run_dir, "raw", '{"cmd": "status"}', env=env, check=0)
+        self.assertEqual(r.stdout, "said raw\n")
+        r = ctl("--run", self.run_dir, "shot", env=env, check=0)
+        given = json.loads(open(os.path.join(self.dir, "builder-argv.json")).read())
+        self.assertTrue(given[4].startswith(os.path.join(self.run_dir, "shots", "shot-")), given)   # (the run's, unique)
+        self.assertEqual(r.stdout, "\n")   # (the stand-in's result has no path: the line is the path alone)
 
-    def test_relaunch_through_a_dropped_connection(self):
-        # (seen on Windows with the PC busy: the client met the old game's pipe as it closed, its write failed with EINVAL, and
-        # relaunch ended in a traceback instead of trying again)
-        longshot_bridge = client_module()
-        tries = []
+    def test_relaunch_is_refused_for_a_game_that_starts_itself(self):
+        # (an older build's OLD_GAME_EXE run with no builder would come back as a process the run does not watch: the
+        # relaunch is refused before the builder is asked)
+        from unittest import mock
+        b, cli = client_module(), cli_module()
+        old = os.path.join("g", b.OLD_GAME_EXE)
+        self.assertTrue(b.starts_itself([old, "--x"]))
+        for command in ([os.path.join("v", b.BUILDER_NAMES[0]), "game", old], [os.path.join("g", b.GAME_EXE)],
+                        [sys.executable, "fake.py"], []):
+            self.assertFalse(b.starts_itself(command), command)
 
-        class Old:
-            path = "game"
+        class Session:
+            def info(self):
+                return {"command": [old]}
 
-            def request(self, cmd, **kw):
-                return {"ok": True}
-
-            def close(self):
-                pass
-
-        class Again(Old):
-            def __init__(self, path, timeout):
-                pass
-
-            def request(self, cmd, **kw):
-                tries.append(cmd)
-                if len(tries) == 1:
-                    raise OSError(22, "Invalid argument")
-                return {"ok": True, "uptime": 0.0}
-
-        longshot_bridge.Bridge = Again
-        st = longshot_bridge.relaunch(Old(), 10)
-        self.assertTrue(st["ok"])
-        self.assertEqual(tries, ["status", "status"])
+        with mock.patch.object(cli, "endpoint", return_value=("sock", Session())), \
+                mock.patch.object(cli.subprocess, "run") as run:
+            with self.assertRaisesRegex(cli.Failed, "starts itself"):
+                cli.forward(argparse.Namespace(json=False), "relaunch", [])
+            run.assert_not_called()
 
     def test_input_waits_as_long_as_the_bridge(self):
         # (without --timeout the bridge's default holds: 30 s plus the input's frames at 10 fps. The client waited 70 s
@@ -1296,146 +1631,6 @@ class LongshotCtl(unittest.TestCase):
             self.assertEqual(failed.exception.code, 3)
             self.assertLessEqual(clock[0], 3)
 
-    def test_shot(self):
-        path = os.path.join(self.dir, "out.png")
-        r = ctl("shot", path, env=self.env, check=0)
-        self.assertEqual(r.stdout.strip(), os.path.abspath(path))   # (the client's folder, made absolute)
-        ctl("shot", "--after", "500", env=self.env, check=0)
-        self.assertNotIn("path", self.last("shot"))
-        self.assertEqual(self.last("shot")["after"], 500)
-
-    def test_wait_and_errors(self):
-        r = ctl("wait", "in_play", "--timeout", "120", env=self.env, check=0)
-        self.assertIn("play after 3 frames", r.stdout)
-        self.assertEqual(self.last("wait")["timeout"], 120)
-        r = ctl("wait", "loading_end", "--timeout", "1", env=self.env, check=3)
-        self.assertIn("timeout", r.stderr)
-        r = ctl("wait", "map", "--map", "GerudoFortress_Adult", env=self.env, check=0)
-        self.assertIn("map GerudoFortress_Adult", r.stdout)
-        self.assertEqual(self.last("wait")["map"], "GerudoFortress_Adult")
-        r = ctl("teleport", env=self.env, check=0)
-        self.assertRegex(r.stdout, r"(?m)^  1  -\s+GerudoFortress_Adult$")
-        self.assertNotIn("to", self.last("teleport"))
-        r = ctl("teleport", "1", env=self.env, check=0)
-        self.assertEqual(r.stdout.strip(), "teleport 1 sent: to GerudoFortress_Adult")
-        self.assertEqual((self.last("teleport")["to"], self.last("teleport")["timeout"]), (1, 10))
-        self.assertNotIn("wait", self.last("teleport"))
-        r = ctl("teleport", "gerudofortress_adult", env=self.env, check=0)
-        self.assertEqual(self.last("teleport")["to"], "gerudofortress_adult")
-        self.assertIn("did not take it", r.stdout)   # (accepted false: said)
-        r = ctl("teleport", "1", "--no-wait", env=self.env, check=0)
-        self.assertIn("teleport 1 asked for", r.stdout)
-        self.assertIs(self.last("teleport")["wait"], False)
-        r = ctl("teleport", "1", "--arrive", "30", env=self.env, check=0)   # (sent, then wait map for its map)
-        self.assertRegex(r.stdout, r"^teleport 1: in GerudoFortress_Adult after 3 frames")
-        self.assertEqual((self.last("wait")["event"], self.last("wait")["map"], self.last("wait")["timeout"]),
-                         ("map", "GerudoFortress_Adult", 30))
-        r = ctl("teleport", "refuse", env=self.env, check=1)
-        self.assertIn("refused: the game refused the teleport: a map is loading", r.stderr)
-        ctl("teleport", "--arrive", "5", env=self.env, check=2)
-        r = ctl("age", env=self.env, check=0)   # (none: the other age, waited for)
-        self.assertEqual(r.stdout.strip(), "age switch sent: the adult, reloading KokiriForest_Adult")
-        self.assertEqual(self.last("age")["timeout"], 10)
-        self.assertNotIn("to", self.last("age"))
-        self.assertNotIn("wait", self.last("age"))
-        r = ctl("age", "child", env=self.env, check=0)
-        self.assertEqual(r.stdout.strip(), "Link is the child already")
-        self.assertEqual(self.last("age")["to"], "child")
-        r = ctl("age", "adult", "--no-wait", env=self.env, check=0)
-        self.assertIn("age switch to the adult asked for", r.stdout)
-        self.assertIs(self.last("age")["wait"], False)
-        # (sent, then the end of the reload's load: in a dungeon the map is the same name for both ages, so not wait map)
-        r = ctl("age", "adult", "--arrive", "30", env=self.env, check=0)
-        self.assertRegex(r.stdout, r"^age switch: the adult, in KokiriForest_Adult after 3 frames")
-        self.assertEqual((self.last("wait")["event"], self.last("wait")["timeout"]), ("loading_end", 30))
-        self.assertNotIn("map", self.last("wait"))
-        ctl("age", "teen", env=self.env, check=2)   # (argparse: child or adult only)
-        r = ctl("option", "set", "nope", "1", env=self.env, check=1)
-        self.assertIn("not_found", r.stderr)
-        r = ctl("raw", '{"cmd":"fly"}', env=self.env, check=1)
-        self.assertEqual(json.loads(r.stdout)["error"], "unknown_cmd")
-        r = ctl("--sock", os.path.join(self.dir, "none.sock"), "status", check=2)
-        self.assertIn("no game listens", r.stderr)
-        env = {k: v for k, v in os.environ.items() if k != "HOS_CONTROL"}
-        self.assertIn("HOS_CONTROL", ctl("status", env=env, check=2).stderr)
-
-    def test_options(self):
-        r = ctl("option", "get", env=self.env, check=0)
-        self.assertRegex(r.stdout, r"text_speed\s+3  Instant")
-        r = ctl("option", "set", "fps_counter", "on", env=self.env, check=0)
-        self.assertEqual(self.last("option_set")["value"], 1)
-        self.assertIn("fps_counter 0 -> 1 (On)", r.stdout)
-
-    def test_mem(self):
-        r = ctl("mem", "read", "0x80000000", "4", env=self.env, check=0)
-        self.assertEqual(r.stdout.strip(), "00010203")
-        self.assertEqual(self.last("mem_read")["addr"], 0x80000000)
-        r = ctl("mem", "read", "16", "4", "--format", "u32", env=self.env, check=0)
-        self.assertEqual(r.stdout.strip(), "50462976")   # 0x03020100, little-endian
-        r = ctl("mem", "write", "0x1000000000", "deadbeef", env=self.env, check=0)
-        self.assertEqual(self.last("mem_write")["hex"], "deadbeef")
-        self.assertIn("wrote 4 bytes", r.stdout)
-        r = ctl("mem", "write", "0x10", "zz", env=self.env, check=2)   # bad hex, caught client-side
-        self.assertIn("hex digits", r.stderr)
-
-    def test_watch(self):
-        r = ctl("watch", "--count", "3", "--every", "30", "--log", "vk:", env=self.env, check=0)
-        self.assertEqual(len(r.stdout.splitlines()), 3)
-        req = self.last("subscribe")
-        self.assertEqual((req["events"], req["every"], req["log"]), (["log"], 30, "vk:"))
-        ctl("watch", "--count", "1", "--events", "present", "--log", "x", env=self.env, check=0)
-        self.assertEqual(self.last("subscribe")["events"], ["present", "log"])
-
-    def test_watch_oot(self):
-        r = ctl("--json", "watch", "--events", "oot", "--every", "6", "--flags", "Test.Flag,0x00000110",
-                "--changes", "--count", "3", env=self.env, check=0)
-        request = self.last("subscribe")
-        self.assertEqual((request["events"], request["every"], request["flags"], request["changes"]),
-                         (["oot"], 6, ["Test.Flag", "0x00000110"], True))
-        events = [json.loads(line) for line in r.stdout.splitlines()]
-        self.assertEqual(len(events), 3)
-        self.assertEqual([e["game"]["frame"] for e in events], [94, 100, 106])
-        for event in events:
-            self.assertEqual((event["event"], event["sub"]), ("oot", request["id"]))
-            self.assertGreaterEqual(event["frame"], event["game"]["frame"])
-            self.assertEqual(event["game"]["flags"], {"Test.Flag": 1, "0x00000110": 1})
-        self.assertEqual([e["game"]["changed"] for e in events], [{}, {"0x12345678": 1}, {"0x12345678": 2}])
-        r = ctl("watch", "--events", "oot", "--count", "2", env=self.env, check=0)
-        request = self.last("subscribe")
-        self.assertEqual(request["every"], 60)
-        self.assertNotIn("flags", request)
-        self.assertNotIn("changes", request)
-        self.assertEqual(len(r.stdout.splitlines()), 2)
-        self.assertNotIn("\x1b", r.stdout)
-        for line in r.stdout.splitlines():
-            self.assertTrue(line.startswith("game   "))
-            game = json.loads(line[7:])
-            self.assertNotIn("flags", game)
-            self.assertNotIn("changed", game)
-            self.assertEqual(game["pos"], [-20.1, 0.0, 6.8])
-        ctl("watch", "--events", "oot", "--log", "x", "--count", "1", env=self.env, check=0)
-        self.assertEqual(self.last("subscribe")["events"], ["oot", "log"])
-        r = ctl("watch", "--events", "present", "--flags", "Test.Flag", "--count", "1", env=self.env, check=1)
-        self.assertIn("bad_request", r.stderr)
-        ctl("watch", "--every", "six", env=self.env, check=2)
-
-    def test_saves_and_slots(self):
-        r = ctl("saves", env=self.env, check=0)
-        self.assertIn("(account.sav yes, option.sav yes)", r.stdout)
-        self.assertRegex(r.stdout, r"slot_03  \S+ \S+  \(newest\)")
-        self.assertRegex(r.stdout, r"progress.sav\s+120724")
-        r = ctl("slots", env=self.env, check=0)
-        lines = r.stdout.splitlines()
-        self.assertRegex(lines[1], r"^\*  03 .* 120724\s+1500  KokiriForest$")
-        self.assertRegex(lines[2], r"^   00 .* 120572\s+-  $")
-        r = ctl("--json", "slots", env=self.env, check=0)
-        self.assertEqual([s["slot"] for s in json.loads(r.stdout)], ["03", "00"])
-        thumbs = os.path.join(self.dir, "thumbs")
-        ctl("slots", "--thumbs", thumbs, env=self.env, check=0)
-        with open(os.path.join(thumbs, "slot_03.jpg"), "rb") as f:
-            self.assertEqual(f.read(), b"\xff\xd8\xff\xd9")
-        self.assertFalse(os.path.exists(os.path.join(thumbs, "slot_00.jpg")))
-
     def test_copy_save(self):
         m = client_module()
         src = os.path.join(self.dir, "src-save")
@@ -1480,12 +1675,7 @@ class LongshotCtl(unittest.TestCase):
             with self.assertRaisesRegex(m.Failed, "is a link or not a plain file"):
                 m.copy_save(linked, os.path.join(self.dir, "d-link"), "03")
             self.assertFalse(os.path.exists(os.path.join(self.dir, "d-link")))
-        # (the thumbnails: what the game says is checked; a slot name that is a path is refused)
-        bad = {"path": self.dir, "slots": [{"slot": "../../x", "caption": {"thumbnail": {"offset": 0, "size": 4}}}]}
-        cli = cli_module()
-        with self.assertRaisesRegex(cli.Failed, "does not look like a save listing"):
-            cli.write_thumbs(bad, os.path.join(self.dir, "thumbs-bad"))
-        self.assertEqual(cli.plain_text("a\x1b[2Jb\tc"), "a?[2Jb?c")
+        self.assertEqual(cli_module().plain_text("a\x1b[2Jb\tc"), "a?[2Jb?c")
         if not WINDOWS:   # (launch --save: the copy in the run folder's own profile, which the game is given)
             run = os.path.join(self.dir, "run-save")
             r = ctl("--json", "launch", self.game, "--run", run, "--headless", "--save", src, "--slot", "03",
@@ -1497,44 +1687,14 @@ class LongshotCtl(unittest.TestCase):
             with open(self.log) as f:
                 starts = [json.loads(line) for line in f if '"_start"' in line]
             self.assertEqual([s["xdg"] for s in starts if s["control"] == info["socket"]], [os.path.join(run, "data")])
-            ctl("--sock", info["socket"], "quit", check=0)
+            quitting = m.Bridge(info["socket"])
+            quitting.request("quit")
+            quitting.close()
             r = ctl("launch", self.game, "--slot", "03", check=2)
             self.assertIn("--slot goes with --save", r.stderr)
         else:
             r = ctl("launch", self.dir, "--slot", "03", check=2)
 
-    def test_relaunch(self):
-        """the stand-in started again as the game is (execv: on Linux the same pid, on Windows a new process): the client
-        is back once a status answers from the new one, and the socket serves on"""
-        with open(self.log) as f:
-            starts = sum('"_start"' in line for line in f)
-        # (twice, back to back: the second asks a stand-in barely a second old. It answers for 0.2 s after its reply, as
-        # the old game might before it lets go of the socket; the client waits for the one started again, not that answer)
-        for n in (1, 2):
-            r = ctl("--json", "relaunch", "--timeout", "30", env=self.env, check=0)
-            st = json.loads(r.stdout)
-            self.assertTrue(st["ok"])
-            self.assertLessEqual(st["uptime"], st["after_s"] + 0.1)
-            self.assertGreaterEqual(st["after_s"], 0.2, "relaunch %d was taken for done by the old stand-in" % n)
-            with open(self.log) as f:
-                self.assertEqual(sum('"_start"' in line for line in f), starts + n)
-        self.assertEqual(self.last("relaunch")["cmd"], "relaunch")
-        r = ctl("relaunch", env=self.env, check=0)
-        self.assertRegex(r.stdout, r"^relaunched: answering again after [\d.]+ s \(uptime [\d.]+ s\)")
-        self.assertEqual(ctl("status", env=self.env, check=0).returncode, 0)
-
-    def test_zz_quit(self):   # (last: the stand-in ends)
-        r = ctl("quit", env=self.env, check=0)
-        self.assertEqual(r.stdout.strip(), "quitting")
-        if WINDOWS:
-            self.assertEqual(self.proc.wait(timeout=10), 0)
-            self.assertIn("no game listens", ctl("status", env=self.env, check=2).stderr)   # (the pipe gone)
-            return
-        for _ in range(100):
-            if not os.path.exists(self.sock):
-                break
-            time.sleep(0.05)
-        self.assertFalse(os.path.exists(self.sock))
 
 
 if __name__ == "__main__":

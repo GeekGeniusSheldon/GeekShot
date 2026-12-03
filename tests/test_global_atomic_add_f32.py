@@ -1,6 +1,6 @@
 """A float atomic add at a global address no storage buffer was tracked to has a SPIR-V fallback.
 
-OoT's compute program 499dbfd0721d2858 did not translate: "SPIR-V Instruction is not implemented
+The game's compute program 499dbfd0721d2858 did not translate: "SPIR-V Instruction is not implemented
 (GlobalAtomicAddF32)". The back end now calls a fallback like the 32-bit integer atomics': the buffers searched by
 address, then the page table where stores follow it, the sum made in a compare-exchange loop.
 python -I -B tests/test_global_atomic_add_f32.py

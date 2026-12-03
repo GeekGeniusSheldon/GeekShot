@@ -75,6 +75,7 @@ CODE = r"""
 #include "shader_recompiler/frontend/ampere/program_address_map.h"
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 #include "shader_recompiler/program_header.h"
+#include "program_hooks.h"   // (a program's code words, which Code keeps for the mods' hooks)
 
 static std::vector<std::string> logged;
 void logf(const char* fmt, ...) {
@@ -306,7 +307,7 @@ def main():
         src, exe = Path(tmp) / "fixture.cpp", Path(tmp) / ("fixture.exe" if sys.platform == "win32" else "fixture")
         src.write_text(code, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wno-everything" if "clang" in a.cxx else "-w",
-                        "-I" + str(root / "gpu" / "vk" / "eden"), "-I" + str(root / "gpu" / "vk" / "compat"),
+                        "-I" + str(root / "gpu" / "vk" / "eden"), "-I" + str(root / "gpu" / "vk" / "compat"), "-I" + str(root / "gpu" / "vk"),
                         str(src), "-o", str(exe)], check=True, timeout=300)
         run = subprocess.run([str(exe)], timeout=120)
     bad = callers(root)

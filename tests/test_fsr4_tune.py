@@ -84,9 +84,30 @@ static int loops(const std::vector<uint32_t>& w) {
     }
     return n;
 }
+namespace fsr4_tune_fallback {
+struct Fallback { int v = -1; };
+inline Fallback has_const_arrays(const void*, size_t) { return {}; }
+}  // namespace fsr4_tune_fallback
+namespace fsr4_tune_probe {
+using namespace fsr4_tune_fallback;
+using namespace fsr4_tune;
+static int to_int(bool b) { return b ? 1 : 0; }
+static int to_int(Fallback f) { return f.v; }
+static int call_has_const_arrays(const uint32_t* code, size_t words) { return to_int(has_const_arrays(code, words)); }
+}  // namespace fsr4_tune_probe
+template <class S = std::string>
+static auto call_wants_wave64(const S& entry, bool postpass_w64, bool lite, int)
+    -> decltype(fsr4_tune::wants_wave64(entry, postpass_w64, lite), int()) {
+    return fsr4_tune::wants_wave64(entry, postpass_w64, lite) ? 1 : 0;
+}
+static int call_wants_wave64(const std::string& entry, bool, bool, long) {
+    return fsr4_tune::wants_wave64(entry) ? 1 : 0;
+}
 // stdin_tune <base word> <tail words...>: reads SPIR-V from stdin, writes [text][tail_spv][unroll_spv] blobs to stdout
 // stdin_unroll <max words>: reads SPIR-V from stdin, writes [ok][left][det][out_spv] to stdout
+// stdin_has_const_arrays: reads SPIR-V from stdin, prints has_const_arrays result (1/0, or -1 if absent)
 // names <entry>...: which get 64 lanes, which are the postpass
+// names_sel <postpass_w64> <lite> <entry>...: selective wave64 predicate
 // covers <size> <tail> <offset> <range>...: covers_tail and widened_range for each offset/range pair
 int main(int argc, char** argv) {
     if (argc >= 4 && std::string(argv[1]) == "covers") {
@@ -100,6 +121,18 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && std::string(argv[1]) == "names") {
         for (int i = 2; i < argc; i++) std::printf("%s %d %d\n", argv[i], fsr4_tune::wants_wave64(argv[i]), fsr4_tune::is_postpass(argv[i]));
+        return 0;
+    }
+    if (argc >= 4 && std::string(argv[1]) == "names_sel") {
+        const bool post_w64 = std::atoi(argv[2]) != 0;
+        const bool lite = std::atoi(argv[3]) != 0;
+        for (int i = 4; i < argc; i++) std::printf("%s %d\n", argv[i], call_wants_wave64(std::string(argv[i]), post_w64, lite, 0));
+        return 0;
+    }
+    if (argc >= 2 && std::string(argv[1]) == "stdin_has_const_arrays") {
+        set_binary_stdio();
+        const std::vector<uint32_t> code = read_stdin_spv();
+        std::printf("%d\n", fsr4_tune_probe::call_has_const_arrays(code.data(), code.size()));
         return 0;
     }
     if (argc >= 3 && std::string(argv[1]) == "stdin_unroll") {
@@ -1476,7 +1509,57 @@ def main():
         if wf["moved"][0] != "0":
             problems.append("a table the shader writes into was moved to the tail (it must stay)")
 
-        # --- which entry points get 64 lanes
+        # --- has_const_arrays(): detects read-only Function uint constant arrays without rewriting or needing a StorageBuffer
+        def run_has_const_arrays(spv_bytes):
+            return int(subprocess.run([str(exe), "stdin_has_const_arrays"], input=spv_bytes, capture_output=True, check=True).stdout.decode().strip())
+
+        no_sb_w = []
+        no_sb_w += spv_inst(17, 1)                                                # OpCapability Shader
+        no_sb_w += spv_inst(14, 0, 1)                                             # OpMemoryModel Logical GLSL450
+        no_sb_w += spv_inst(15, 5, 16, *spv_str("fsr4_model_test_pass2"))         # OpEntryPoint GLCompute
+        no_sb_w += spv_inst(16, 16, 17, 1, 1, 1)                                  # OpExecutionMode LocalSize 1 1 1
+        no_sb_w += spv_inst(19, 1)                                                # %1 = void
+        no_sb_w += spv_inst(33, 2, 1)                                             # %2 = fn() -> void
+        no_sb_w += spv_inst(21, 4, 32, 0)                                         # %4 = uint
+        no_sb_w += spv_inst(43, 4, 11, 0)                                         # %11 = 0u
+        no_sb_w += spv_inst(43, 4, 12, 2)                                         # %12 = 2u
+        no_sb_w += spv_inst(43, 4, 13, 42)                                        # %13 = 42u
+        no_sb_w += spv_inst(43, 4, 14, 99)                                        # %14 = 99u
+        no_sb_w += spv_inst(28, 5, 4, 12)                                         # %5 = uint[2]
+        no_sb_w += spv_inst(32, 6, 7, 5)                                          # %6 = ptr Function uint[2]
+        no_sb_w += spv_inst(32, 7, 7, 4)                                          # %7 = ptr Function uint
+        no_sb_w += spv_inst(44, 5, 15, 13, 14)                                    # %15 = {42u, 99u}
+        no_sb_w += spv_inst(54, 1, 16, 0, 2)                                      # OpFunction %16
+        no_sb_w += spv_inst(248, 20)                                              # OpLabel %20
+        no_sb_w += spv_inst(59, 6, 21, 7)                                         # %21 = Function uint[2]
+        no_sb_w += spv_inst(62, 21, 15)                                           # OpStore %21 %15
+        no_sb_w += spv_inst(65, 7, 22, 21, 11)                                    # %22 = &%21[0]
+        no_sb_w += spv_inst(61, 4, 23, 22)                                        # %23 = OpLoad %22
+        no_sb_w += spv_inst(253)                                                  # OpReturn
+        no_sb_w += spv_inst(56)                                                   # OpFunctionEnd
+        no_sb_bytes = spv_module(24, no_sb_w)
+        valid_bytes(no_sb_bytes, "synthetic const-array shader without StorageBuffer")
+        ns_f, _, _ = run_stdin_tune(no_sb_bytes, BASE)
+        if ns_f["moved"][0] != "0":
+            problems.append("synthetic shader without StorageBuffer unexpectedly moved arrays_to_buffer")
+        empty_w = (spv_inst(17, 1) + spv_inst(14, 0, 1) + spv_inst(15, 5, 3, *spv_str("fsr4_model_test_pass3")) +
+                   spv_inst(16, 3, 17, 1, 1, 1) + spv_inst(19, 1) + spv_inst(33, 2, 1) +
+                   spv_inst(54, 1, 3, 0, 2) + spv_inst(248, 4) + spv_inst(253) + spv_inst(56))
+        empty_bytes = spv_module(5, empty_w)
+        valid_bytes(empty_bytes, "synthetic shader without Function arrays")
+        for label, blob, expect in [
+            ("layer.spv", layer_bytes, 1),
+            ("postpass.spv", post_bytes, 1),
+            ("written.spv", written_bytes, 0),
+            ("no_sb_const_array", no_sb_bytes, 1),
+            ("no_const_array", empty_bytes, 0),
+            ("truncated", synth["L10_malformed_truncated"], 0),
+        ]:
+            got = run_has_const_arrays(blob)
+            if got != expect:
+                problems.append("has_const_arrays(%s) = %d, wanted %d" % (label, got, expect))
+
+        # --- which entry points get 64 lanes (default RDNA 1/2 Full + selective LLPC / INT8 Lite)
         want = {"fsr4_model_v07_fp8_no_scale_pass12": (1, 0), "fsr4_model_v07_fp8_no_scale_pass1_post": (0, 0),
                 "fsr4_model_v07_fp8_no_scale_postpass": (0, 1), "fsr4_model_v07_fp8_no_scale_prepass": (0, 0),
                 "fsr4_model_v07_fp8_no_scale_pass": (0, 0), "main": (0, 0)}
@@ -1484,6 +1567,32 @@ def main():
             entry, w64, post = line.split()
             if (int(w64), int(post)) != want[entry]:
                 problems.append("%s: 64 lanes %s, postpass %s; wanted %d, %d" % (entry, w64, post, *want[entry]))
+        sel_entries = [
+            "fsr4_model_v07_fp8_no_scale_pass1",
+            "fsr4_model_v07_fp8_no_scale_pass2",
+            "fsr4_model_v07_fp8_no_scale_pass3",
+            "fsr4_model_v07_fp8_no_scale_pass12",
+            "fsr4_model_v07_fp8_no_scale_pass20",
+            "fsr4_model_v07_fp8_no_scale_postpass",
+            "fsr4_model_v07_fp8_no_scale_prepass",
+            "fsr4_model_v07_fp8_no_scale_pass2_post",
+            "main",
+        ]
+        sel_cases = [
+            # (postpass_wave64, lite) -> expected wants_wave64 per entry above
+            (0, 0, [1, 1, 1, 1, 1, 0, 0, 0, 0]),   # RDNA 1/2 proprietary INT8 Full
+            (1, 1, [1, 0, 1, 1, 1, 1, 0, 0, 0]),   # AMD LLPC INT8 Lite (rolled pass2 stays Wave32; postpass Wave64)
+            (0, 1, [1, 0, 1, 1, 1, 0, 0, 0, 0]),   # RDNA 1/2 proprietary forced INT8 Lite
+            (1, 0, [1, 1, 1, 1, 1, 1, 0, 0, 0]),   # AMD LLPC INT8 Full
+        ]
+        for post_w64, lite, expected in sel_cases:
+            got_map = {}
+            for line in run_text("names_sel", post_w64, lite, *sel_entries).splitlines():
+                e, v = line.split()
+                got_map[e] = int(v)
+            for e, exp in zip(sel_entries, expected):
+                if got_map.get(e) != exp:
+                    problems.append("wants_wave64(%s, post=%d, lite=%d) = %s, wanted %d" % (e, post_w64, lite, got_map.get(e), exp))
 
         # --- which bindings take the tail in: (offset, range) -> (covers, widened range)
         size, tail, whole = 100 << 20, 64 << 10, (1 << 64) - 1

@@ -73,8 +73,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="spirv-pack-") as tmp:
         folder = Path(tmp)
         exe = folder / "check.exe"
+        # (the renderer's zstd, third_party/zbic's single file, compiled as C)
+        zbic = ROOT / "third_party/zbic"
+        zstd = folder / "zstd.o"
+        subprocess.run([args.cxx, "-x", "c", "-O1", "-I" + str(zbic), "-c", str(zbic / "zstd.c"), "-o", str(zstd)], check=True, cwd=folder)
         subprocess.run([args.cxx, "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                        "-I" + str(ROOT / "gpu/vk"), str(ROOT / "tests/spirv_pack_test.cpp"), "-o", str(exe)], check=True, cwd=folder)
+                        "-I" + str(ROOT / "gpu/vk"), "-I" + str(zbic), str(ROOT / "tests/spirv_pack_test.cpp"), str(zstd),
+                        "-o", str(exe)], check=True, cwd=folder)
         ran = subprocess.run([str(exe), str(folder / "store")], capture_output=True, text=True, timeout=60)
         if ran.returncode != 0 or "ok" not in ran.stdout:
             raise SystemExit("FAIL: the shader store's checks:\n" + ran.stdout + ran.stderr)

@@ -110,7 +110,7 @@ int dlss_fg_unavailable();
 bool dlss_fg_forced();
 /// (longshot) Whether NGX's DLSS Frame Generation runtime (nvngx_dlssg.dll; libnvidia-ngx-dlssg.so.* on Linux) is in one of
 /// the folders NGX looks for its runtimes in (RX_VK_DLSS_DIR, the game folder's ngx, the user's), looked for once a run.
-/// The DLSS FG through row (vk_dlssg.h dlssg_through_row) offers NGX only with it there: under NVIDIA Streamline NGX's
+/// The DLSS FG through setting (vk_dlssg.h dlssg_through_row) offers NGX only with it there: under NVIDIA Streamline NGX's
 /// DLSS-G is never asked, so this is what says NGX could make the frames after a restart
 bool dlss_fg_runtime_found();
 /// (longshot) NGX asked once a run whether DLSS-G runs here (its runtime, the GPU and the driver), before any present needs

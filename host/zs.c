@@ -2,11 +2,11 @@
    with none. The dictionaries are the members of Pack/ZsDic.pack.zs (a SARC archive in a zstd frame of its own, made
    without one), read from the RomFS (romfs.h) once, the first time a frame asks for one (hos_zs_dict, by its id).
    Every zstd read of the host's own goes through here: the resource size tables (game/mods.c, host/prompts.c), the
-   sound archives (host/audio_source.c), the heart containers' maps (game/oot_heart_containers.c), the prompts' game
+   sound archives (host/audio_source.c), the heart containers' maps (game/mods/heart-containers), the prompts' game
    files as they stream (hos_zs_romfs_stream), and romfs.c's zstd-stored files of the .nup (hos_zs_frame,
    hos_zs_frame_head). zstd's decoder is third_party/zstd (BSD), built into the executable (builder/crates/build-compile)
-   as into the Vulkan back end. hos_zs_write writes a frame of raw blocks (prompts_base.h's writer): the game's decoder
-   takes a frame made without its dictionary. */
+   as into the Vulkan back end. hos_zs_write writes a frame of raw blocks (as the button prompts' patch of the files served
+   does, game/mods/prompts/src/base.rs): the game's decoder takes a frame made without its dictionary. */
 #ifndef HOS_ZS_ALONE   /* (tests/zs_test.c builds this file with romfs.c alone) */
 #include "hos.h"
 #else
@@ -14,12 +14,16 @@
 void hos_log(const char *fmt, ...);
 #endif
 #include "romfs.h"
-#include "prompts_base.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #define ZSTD_STATIC_LINKING_ONLY
 #include "zstd.h"
 
@@ -309,19 +313,41 @@ uint64_t hos_zs_content_size(const char *path) {
     return c == ZSTD_CONTENTSIZE_ERROR ? (uint64_t)size : c == ZSTD_CONTENTSIZE_UNKNOWN ? (uint64_t)size * 4 : c;
 }
 
-/* data as a zstd frame of raw blocks of 128 KB (prompts_base.h's writer), written beside path and moved over it */
+/* a zstd frame of raw blocks: its header for n bytes (the 4-byte content size, a window of 128 KB: raw blocks never look back,
+   and a single-segment frame's window, the whole content, is more than decoders take: zstd's own refuses 244 MB); 0 when n
+   does not fit in 4 bytes. Then each raw block: k bytes (at most 128 KB), last for the frame's last */
+static int zs_raw_head(FILE *out, uint64_t n) {
+    if (n >= 0xFFFFFFFFull) return 0;
+    const uint8_t head[10] = {0x28, 0xB5, 0x2F, 0xFD, 0x80 /* (FCS 4 bytes, not single segment, no checksum, no dictionary) */,
+                              7 << 3 /* (window 2^(10+7)) */, (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
+    return fwrite(head, 1, 10, out) == 10;
+}
+static int zs_raw_block(FILE *out, const uint8_t *data, size_t k, int last) {
+    const uint32_t bh = (uint32_t)(k << 3) | (last ? 1u : 0u);
+    const uint8_t b3[3] = {(uint8_t)bh, (uint8_t)(bh >> 8), (uint8_t)(bh >> 16)};
+    return fwrite(b3, 1, 3, out) == 3 && fwrite(data, 1, k, out) == k;
+}
+
+/* data as a zstd frame of raw blocks of 128 KB, written beside path and moved over it */
 int hos_zs_write(const char *path, const uint8_t *data, size_t n) {
-    char tmp[MAX_PATH];
-    snprintf(tmp, sizeof tmp, "%s.new", path);
+    char tmp[4096 + 8];   /* (HOS_PATH_CAP and ".new": a path that does not fit is refused, never cut) */
+    if (snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) return 0;
     FILE *f = fopen(tmp, "wb");
     if (!f) return 0;
-    int ok = hos_zs_raw_head(f, n);
+    int ok = zs_raw_head(f, n);
     size_t at = 0;
     do {
         const size_t k = n - at < 131072 ? n - at : 131072;
-        ok = ok && hos_zs_raw_block(f, data + at, k, at + k == n);
+        ok = ok && zs_raw_block(f, data + at, k, at + k == n);
         at += k;
     } while (at < n);
+    ok = ok && fflush(f) == 0;   /* (on disk before the rename) */
+#ifdef _WIN32
+    ok = ok && FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));
+#else
+    ok = ok && fsync(fileno(f)) == 0;
+#endif
     ok &= fclose(f) == 0;
-    return ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);
+    if (!ok) return remove(tmp), 0;
+    return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }

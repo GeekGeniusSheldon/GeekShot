@@ -23,7 +23,7 @@ int main() {
     expect(step(120, 120, false, true, then, 3871, 3790, false, 0) == Step::Cancel, "sampled again while retiring: live, not written back");
     expect(step(120, 120, false, true, then, 3871, 3871, false, 0) == Step::Cancel, "drawn again while retiring: live, the copy is old");
     expect(step(120, 120, false, true, then, 3804, 3790, true, 0) == Step::Cancel, "finalized while retiring: chosen again by its rules");
-    // (OoT's HUD labels drawn into a 1920 x 1080 target's storage after its last drawing: evict_reason's write_back_stale)
+    // (the game's HUD labels drawn into a 1920 x 1080 target's storage after its last drawing: evict_reason's write_back_stale)
     expect(step(120, 120, false, true, then, 3804, 3790, false, 3987) == Step::Stale, "another image drawn over its storage since: not written");
     expect(step(120, 120, false, true, then, 3804, 3790, false, 3790) == Step::Write, "drawn in the same frame: written back, as before");
     expect(step(120, 120, false, true, then, 3804, 3790, false, 1468) == Step::Write, "the other drawn before it: written back");

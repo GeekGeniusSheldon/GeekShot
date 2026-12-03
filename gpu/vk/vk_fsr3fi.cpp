@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "vk_fsr3fi.h"
+#include "vk_headset.h"
 #include "vk_dlssg.h"   // (dlssg_active: the renderer's own frame generation is off then)
 #include "vk_framegen.h"   // (frame generation as it runs: framegen_running)
 #include "vk_menu.h"    // (the Frame generation row)
@@ -196,7 +197,7 @@ struct Constants {
     float min_max_luminance[2];
     float tan_half_fov;
     /// (longshot) AMD's _pad1: the made frame's place between the frame before (0) and this one (1), which the patched
-    /// passes read (scripts/shaders.py FI_PATCHES; AMD's own fix it at 0.5)
+    /// passes read (shaders/recipes.toml's patches; AMD's own fix it at 0.5)
     float interpolation_t;
     float jitter[2];
     float motion_vector_scale[2];
@@ -246,8 +247,8 @@ static_assert(sizeof(OfSpdConstants) == 32, "cbOF_SPD must match the SDK's layou
 // ---- state ----
 
 constexpr uint32_t kMaxMade = kFsr3fiMaxMade;   ///< made frames between two of the game's (vk_fsr3fi.h)
-/// (longshot) cbFI's dispatchFlags bit the patched interpolation reads: the HUD kept where it is (scripts/shaders.py
-/// FI_PATCHES, KeepStaticPixels). AMD's own bits are 0 to 2, its debug views, which this backend never sets
+/// (longshot) cbFI's dispatchFlags bit the patched interpolation reads: the HUD kept where it is (shaders/recipes.toml's
+/// patches, KeepStaticPixels). AMD's own bits are 0 to 2, its debug views, which this backend never sets
 constexpr uint32_t kKeepStatic = 1u << 16;
 /// (longshot) And the bit that says the colour's alpha marks the HUD (Inputs::hud_mask; HudMaskInAlpha in the patched
 /// passes): the HUD known, not guessed
@@ -331,7 +332,8 @@ struct State {
     bool native_pq = false;
     bool hudless = false;                ///< the previous source was a HUD-less colour (Inputs::present)
     float max_luminance = 1.0f;
-    bool in_general = false;             ///< the UNDEFINED -> GENERAL barriers have been recorded
+    bool in_general = false;             ///< the display-sized UNDEFINED -> GENERAL barriers have been recorded
+    bool render_in_general = false;      ///< the render-sized UNDEFINED -> GENERAL barriers have been recorded
 };
 
 State g;
@@ -652,31 +654,44 @@ void spd_setup(uint32_t width, uint32_t height, uint32_t* groups, uint32_t* offs
     *mips = (uint32_t)std::min(std::floor(std::log2(resolution)), 12.0f);
 }
 
+/// Display-sized and size-invariant images (keyed on output width, height and present format alone: kept allocated
+/// across dynamic render-resolution changes to avoid tearing down ~25+ display/optical-flow/made images on every DRS
+/// step; vk_fsr3_inputs.cpp still signals a 1-frame reset via Inputs::reset when render size changes).
+std::vector<Image*> display_images() {
+    std::vector<Image*> imgs{&g.of_luma[0],
+                             &g.of_luma[1],
+                             &g.of_vector,
+                             &g.of_confidence,
+                             &g.of_scd_histogram,
+                             &g.of_scd_previous_histogram,
+                             &g.of_scd_temp,
+                             &g.of_scd_output,
+                             &g.fi_inpainting_pyramid,
+                             &g.fi_previous_source,
+                             &g.fi_distortion_field};
+    for (uint32_t i = 0; i < 2; i++)
+        for (uint32_t l = 0; l < kOfLevels; l++) imgs.push_back(&g.of_flow[i][l]);
+    return imgs;
+}
+
+/// Render-sized per-frame scratch images (the only subset that depends on render_width/render_height).
+std::vector<Image*> render_images() {
+    return {&g.fi_dilated_depth,
+            &g.fi_dilated_motion_vectors,
+            &g.fi_reconstructed_depth_previous,
+            &g.fi_reconstructed_depth_interpolated,
+            &g.fi_game_mv_x,
+            &g.fi_game_mv_y,
+            &g.fi_of_mv_x,
+            &g.fi_of_mv_y,
+            &g.fi_disocclusion_mask};
+}
+
 /// Every image this backend owns, in one list, so the one-time layout transition, the reset clears
 /// and a failed make all walk the same set and none of them can forget one.
 std::vector<Image*> all_images() {
-    std::vector<Image*> all{&g.of_luma[0],
-                            &g.of_luma[1],
-                            &g.of_vector,
-                            &g.of_confidence,
-                            &g.of_scd_histogram,
-                            &g.of_scd_previous_histogram,
-                            &g.of_scd_temp,
-                            &g.of_scd_output,
-                            &g.fi_dilated_depth,
-                            &g.fi_dilated_motion_vectors,
-                            &g.fi_reconstructed_depth_previous,
-                            &g.fi_reconstructed_depth_interpolated,
-                            &g.fi_game_mv_x,
-                            &g.fi_game_mv_y,
-                            &g.fi_of_mv_x,
-                            &g.fi_of_mv_y,
-                            &g.fi_disocclusion_mask,
-                            &g.fi_inpainting_pyramid,
-                            &g.fi_previous_source,
-                            &g.fi_distortion_field};
-    for (uint32_t i = 0; i < 2; i++)
-        for (uint32_t l = 0; l < kOfLevels; l++) all.push_back(&g.of_flow[i][l]);
+    std::vector<Image*> all = display_images();
+    for (Image* t : render_images()) all.push_back(t);
     for (uint32_t i = 0; i < kMaxMade; i++)
         if (g.made[i].image) all.push_back(&g.made[i]);
     return all;
@@ -708,8 +723,8 @@ bool capable() {
 
 uint32_t frames_wanted() {
     // (the row first: a device is not asked anything, and nothing is logged, while frame generation is not at 2x. None while
-    // NVIDIA DLSS Frame Generation runs, vk_dlssg.cpp: the renderer's own frame generation is off then)
-    return asked() && !dlssg_active() && capable() ? 1u : 0u;
+    // NVIDIA DLSS Frame Generation runs, vk_dlssg.cpp: the renderer's own frame generation is off then; none with the headset)
+    return asked() && !dlssg_active() && !headset::on() && capable() ? 1u : 0u;
 }
 
 /// The made frames' images, made[0..n): those not there yet are made (at the sizes prepare made the rest for) and left for
@@ -762,12 +777,44 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
         if (g.ok) logf("vk: fsr3fi: %d pass pipelines ready", (int)P_COUNT);
     }
     if (!g.ok) return false;
-    if (g.sized && g.width == width && g.height == height &&
-        g.render_width == render_width && g.render_height == render_height &&
-        g.present_format == present_format)
+    const bool display_same = g.sized && g.width == width && g.height == height && g.present_format == present_format;
+    if (display_same && g.render_width == render_width && g.render_height == render_height)
         return ensure_made(made_frames);
 
     const uint32_t rw = render_width, rh = render_height, uw = width, uh = height;
+    const auto make_render_set = [&]() -> bool {
+        bool ok = true;
+        ok = ok && make_image(g.fi_dilated_depth, VK_FORMAT_R32_SFLOAT, rw, rh);
+        ok = ok && make_image(g.fi_dilated_motion_vectors, VK_FORMAT_R16G16_SFLOAT, rw, rh);
+        ok = ok && make_image(g.fi_reconstructed_depth_previous, VK_FORMAT_R32_UINT, rw, rh);
+        ok = ok && make_image(g.fi_reconstructed_depth_interpolated, VK_FORMAT_R32_UINT, rw, rh);
+        ok = ok && make_image(g.fi_game_mv_x, VK_FORMAT_R32_UINT, rw, rh);
+        ok = ok && make_image(g.fi_game_mv_y, VK_FORMAT_R32_UINT, rw, rh);
+        ok = ok && make_image(g.fi_of_mv_x, VK_FORMAT_R32_UINT, rw, rh);
+        ok = ok && make_image(g.fi_of_mv_y, VK_FORMAT_R32_UINT, rw, rh);
+        ok = ok && make_image(g.fi_disocclusion_mask, VK_FORMAT_R8G8_UNORM, rw, rh);
+        return ok;
+    };
+
+    if (display_same) {
+        // Render resolution changed (e.g. DRS step) while output size & format stayed identical: reallocate only the 9
+        // render-sized scratch images and avoid tearing down display-sized optical-flow / pyramid / previous-source /
+        // made images (vk_fsr3_inputs.cpp still signals a 1-frame reset via Inputs::reset on render-size change).
+        if (!make_render_set()) {
+            g.failed = true;
+            for (Image* t : all_images()) drop_image(*t);
+            g.sized = false;
+            g.ready = g.general = 0;
+            g.in_general = g.render_in_general = false;
+            g.width = g.height = g.render_width = g.render_height = 0;
+            return false;
+        }
+        g.render_width = rw, g.render_height = rh;
+        g.render_in_general = false;
+        logf("vk: fsr3fi: render inputs %ux%u (keeping %ux%u display & optical-flow images)", rw, rh, uw, uh);
+        return ensure_made(made_frames);
+    }
+
     // The flow pyramid's levels are halved rounding up, which is not what a mip chain does: the SDK
     // allocates a texture a level for exactly this reason, and so does this. The luma pyramid's
     // levels are halved rounding down, which is a mip chain, so that one is a single mipped image.
@@ -805,15 +852,7 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
     made = made && make_image(g.of_scd_temp, VK_FORMAT_R32_UINT, 3, 1);
     made = made && make_image(g.of_scd_output, VK_FORMAT_R32_UINT, 3, 1);
 
-    made = made && make_image(g.fi_dilated_depth, VK_FORMAT_R32_SFLOAT, rw, rh);
-    made = made && make_image(g.fi_dilated_motion_vectors, VK_FORMAT_R16G16_SFLOAT, rw, rh);
-    made = made && make_image(g.fi_reconstructed_depth_previous, VK_FORMAT_R32_UINT, rw, rh);
-    made = made && make_image(g.fi_reconstructed_depth_interpolated, VK_FORMAT_R32_UINT, rw, rh);
-    made = made && make_image(g.fi_game_mv_x, VK_FORMAT_R32_UINT, rw, rh);
-    made = made && make_image(g.fi_game_mv_y, VK_FORMAT_R32_UINT, rw, rh);
-    made = made && make_image(g.fi_of_mv_x, VK_FORMAT_R32_UINT, rw, rh);
-    made = made && make_image(g.fi_of_mv_y, VK_FORMAT_R32_UINT, rw, rh);
-    made = made && make_image(g.fi_disocclusion_mask, VK_FORMAT_R8G8_UNORM, rw, rh);
+    made = made && make_render_set();
     made = made && make_image(g.fi_inpainting_pyramid, VK_FORMAT_R16G16B16A16_SFLOAT, pyramid_w,
                               pyramid_h, pyramid_levels);
     made = made && make_image(g.fi_previous_source, present_format, uw, uh);
@@ -825,6 +864,7 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
         g.failed = true;
         for (Image* t : all_images()) drop_image(*t);
         g.sized = false;
+        g.in_general = g.render_in_general = false;
         g.width = g.height = g.render_width = g.render_height = 0;
         return false;
     }
@@ -832,6 +872,7 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
     g.present_format = present_format;
     g.sized = true;
     g.in_general = false;
+    g.render_in_general = false;
     g.first_frame = true;
     g.parity = 0;
     g.of_frame_index = 0;
@@ -861,13 +902,19 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
 
     // Everything this backend owns starts UNDEFINED and lives in GENERAL from here on, as the rest
     // of this renderer's compute resources do. A made frame's image made since (a set asked for more) is taken there alone.
-    if (!g.in_general || g.general < g.ready) {
+    if (!g.in_general || !g.render_in_general || g.general < g.ready) {
         const bool all_of_them = !g.in_general;
+        const bool render_only = g.in_general && !g.render_in_general;
         g.in_general = true;
+        g.render_in_general = true;
         std::vector<VkImageMemoryBarrier2> to_general;
-        std::vector<Image*> all = all_images();
-        if (!all_of_them) {
-            all.clear();
+        std::vector<Image*> all;
+        if (all_of_them) {
+            all = all_images();
+        } else {
+            if (render_only) {
+                for (Image* t : render_images()) all.push_back(t);
+            }
             for (uint32_t i = g.general; i < g.ready; i++) all.push_back(&g.made[i]);
         }
         g.general = g.ready;
@@ -1147,7 +1194,7 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
         record_pass(cmd, P_FI_RECONSTRUCT_AND_DILATE, res, 6, render_x, render_y);
     }
     // (longshot) The SDK makes one frame, the midpoint, from here on. This makes `count` of them, each at its own t
-    // (scripts/shaders.py FI_PATCHES: the patched passes read it from cbFI): everything above, the flow and the
+    // (shaders/recipes.toml's patches: the patched passes read it from cbFI): everything above, the flow and the
     // dilated inputs, is once a game frame and shared by them; the vector fields, the made frame's depth, the disocclusion
     // mask and the frame itself depend on t, so each made frame runs them again, from the setup that zeroes them.
     // A reset makes none (nothing to interpolate from), but its setup still runs once: it is what sets the frame counter
@@ -1273,6 +1320,9 @@ void release() {
         for (Image* t : all_images()) n += t->image != VK_NULL_HANDLE, drop_image(*t);
         for (Image& t : g.made) n += t.image != VK_NULL_HANDLE, drop_image(t);
         g.ready = 0;
+        g.general = 0;
+        g.sized = false;
+        g.in_general = g.render_in_general = false;
         g.width = g.height = g.render_width = g.render_height = 0;
         logf("vk: fsr3fi: frame generation off: its %zu images let go", n);
     }

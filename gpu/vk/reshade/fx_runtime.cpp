@@ -29,6 +29,7 @@ std::atomic<bool> enabled{false};
 std::atomic<bool> needs_tick{false};
 std::atomic<bool> depth_requested{false};
 static std::atomic<bool> preview_bypassed{false};
+static std::atomic<float> split_at{-1.0f};
 
 namespace {
 
@@ -757,13 +758,29 @@ void render(VkCommandBuffer cmd, Program& p, VkImage image, VkImageView depth) {
         if (!pass->target) read ^= 1;
     }
     full_barrier(cmd, "ReShade output");
-    blit(cmd, p.scene_ping[read].image, image, p.scene);
+    const float split = split_at.load(std::memory_order_relaxed);
+    if (split < 0.0f) {
+        blit(cmd, p.scene_ping[read].image, image, p.scene);
+    } else {
+        // (the left part keeps the picture as it came: only the right of the line goes back)
+        const auto x = static_cast<int32_t>(split * float(p.scene.width) + 0.5f);
+        if (x < static_cast<int32_t>(p.scene.width)) {
+            // (a blit, as the whole one: the ping images' format is not the picture's)
+            const VkOffset3D from{x, 0, 0}, end{static_cast<int32_t>(p.scene.width), static_cast<int32_t>(p.scene.height), 1};
+            const VkImageBlit region{color_layers, {from, end}, color_layers, {from, end}};
+            vkCmdBlitImage(cmd, p.scene_ping[read].image, VK_IMAGE_LAYOUT_GENERAL, image, VK_IMAGE_LAYOUT_GENERAL, 1, &region,
+                           VK_FILTER_NEAREST);
+        }
+    }
     full_barrier(cmd, "ReShade to game HUD");
 }
 
 }  // namespace
 
 void preview_bypass(bool bypass) { preview_bypassed.store(bypass, std::memory_order_relaxed); }
+void set_split(float split) {
+    split_at.store(split >= 0.0f && split <= 1.0f ? split : -1.0f, std::memory_order_relaxed);
+}
 
 static void request_preset(State& s, int preset, std::string name, bool reload, bool exact) {
     s.show_requested_only = exact;

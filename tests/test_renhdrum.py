@@ -343,7 +343,7 @@ class Build(unittest.TestCase):
         with mock.patch.object(rh.helpers.urllib.request, "urlopen", lambda req, timeout=0: Body(b"not rust")), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
                 self.assertRaises(SystemExit):
-            rh.fetch("rustc-x", "0" * 64, self.cache)
+            rh.fetch(("rustc-x", "0" * 64, 8, ["https://static.rust-lang.org/dist/rustc-x.tar.xz"]), self.cache)
         self.assertEqual(os.listdir(self.cache), [])
 
     def test_the_locked_crates(self):
@@ -381,12 +381,14 @@ class Build(unittest.TestCase):
             self.assertIn('"package":"%s"' % sha, f.read())
 
     def test_every_part_is_pinned(self):
+        triples = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnullvm"}
+        self.assertEqual(sorted(rh.RUST), sorted(triples))
         for system, parts in rh.RUST.items():
-            for name, sha in parts + list(rh.RUST_STD.values()):
-                self.assertIn(rh.RUST_VERSION, name)
+            self.assertEqual(sorted(parts), ["cargo", "rust-std", "rustc"])
+            for component, (name, sha, size, urls) in parts.items():
+                self.assertEqual(name, "%s-%s-%s" % (component, rh.RUST_VERSION, triples[system]))
                 self.assertRegex(sha, r"^[0-9a-f]{64}$", name)
-        self.assertEqual(rh.RUST_STD["windows"][0], "rust-std-%s-x86_64-pc-windows-gnullvm" % rh.RUST_VERSION)
-        self.assertEqual(rh.RUST_STD["linux"][0], "rust-std-%s-x86_64-unknown-linux-gnu" % rh.RUST_VERSION)
+                self.assertTrue(size > 0 and urls[0] == "https://static.rust-lang.org/dist/%s.tar.xz" % name)
 
 
 class Ships(unittest.TestCase):
@@ -422,6 +424,39 @@ class Ships(unittest.TestCase):
         build = (ROOT / "builder" / "crates" / "build-compile" / "src" / "lib.rs").read_text(encoding="utf-8")
         self.assertIn('root.join("third_party/renhdrum/renhdrum.dll")', build)
         self.assertIn('root.join("third_party/renhdrum/renhdrum.so")', build)
+
+
+class OwnWorkspace(unittest.TestCase):
+    """A throwaway manifest inside another Cargo project (a launcher's data under its checkout's target/) is a workspace
+    of its own, so cargo doesn't take the outer project's workspace and refuse."""
+
+    def test_a_crate_inside_another_workspace_is_its_own(self):
+        import shutil
+        import subprocess
+        import tempfile
+        cargo = shutil.which("cargo")
+        if not cargo:
+            self.skipTest("no cargo")
+        with tempfile.TemporaryDirectory() as tmp:
+            outer = Path(tmp)
+            (outer / "Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+            crate = outer / "target" / "work" / "renhdrum"
+            (crate / "src").mkdir(parents=True)
+            (crate / "src" / "lib.rs").write_text("", encoding="utf-8")
+            manifest = crate / "Cargo.toml"
+            manifest.write_text('[package]\nname = "throwaway"\nversion = "0.0.0"\nedition = "2021"\n', encoding="utf-8")
+
+            def metadata():
+                return subprocess.run([cargo, "metadata", "--no-deps", "--offline", "--format-version", "1",
+                                       "--manifest-path", str(manifest)], capture_output=True, text=True)
+
+            # (as the bug: cargo walks up to the outer workspace and refuses)
+            self.assertNotEqual(metadata().returncode, 0)
+            rh.own_workspace(str(manifest))
+            rh.own_workspace(str(manifest))  # (twice adds it once)
+            self.assertEqual(manifest.read_text(encoding="utf-8").count("[workspace]"), 1)
+            result = metadata()
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

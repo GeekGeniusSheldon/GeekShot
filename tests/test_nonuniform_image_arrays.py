@@ -33,6 +33,10 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
@@ -81,6 +85,7 @@ def profile_cut(tree):
     stamp = section(shader, 'uint64_t translator_stamp() {', '    return h;\n}', 'vk_shader.cpp translator_stamp')
     word = section(stamp, STAMP_START, STAMP_END, 'translator_stamp') if STAMP_START in stamp else ''
     return ('// (cut out of %s by tests/test_nonuniform_image_arrays.py)\n' % tree
+            + SETTINGS_CXX   # (settings_start(): make_profile's settings, all Auto as the switches were unset)
             + section(internal, 'inline uint64_t storage_binding_align()', '/// A range of guest memory', 'vk_internal.h')
             + section(shader, 'Shader::Profile make_profile(', 'Shader::HostTranslateInfo host_info()', 'vk_shader.cpp')
             + 'const Shader::Profile* current_profile = nullptr;\n'

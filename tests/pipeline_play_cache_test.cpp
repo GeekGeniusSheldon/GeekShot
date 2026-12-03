@@ -253,6 +253,7 @@ thread_local struct { uint8_t made_how = 0; } use_counters;
 #include "precompile_save.h"
 thread_local precompile_save::Outcome pcache_save_outcome;   // (vk_draw.cpp's: what the last save on this thread did)
 void helper_thread_start() {}   // (the background save's thread: no priority or name here)
+#include "settings_stand_in.h"   // (settings_start(): the play save's growth, play_save_start_mb)
 #include "pipeline_cache_save.inc"
 
 std::string cache_path(const char*) { return pcache_dir; }

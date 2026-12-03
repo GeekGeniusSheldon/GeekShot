@@ -20,7 +20,7 @@ use std::time::Duration;
 
 #[path = "shader_cache.rs"]
 mod shader_cache;
-pub use shader_cache::cache_for;
+pub use shader_cache::{LEGACY_STORE, cache_for};
 #[path = "shader_receipt.rs"]
 mod shader_receipt;
 pub(crate) use shader_receipt::{preparation_lease, preparation_lock_path};
@@ -49,6 +49,13 @@ pub fn cache_dir(cache: &Path, translator: &str, driver: &str) -> Option<PathBuf
 pub fn translator_of(folder: &Path) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("longshot_version.txt")).ok()?;
     text.lines().find_map(|l| l.trim().strip_prefix("translator_stamp=")).map(|v| v.trim().to_string())
+}
+
+/// The program cache format a build wrote in game folder `folder`'s `longshot_version.txt` (`program_cache_format=`,
+/// crate::tools::program_cache_format): `None` for a folder built before it was written, or from a tree without one.
+pub fn program_cache_format_of(folder: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(folder.join("longshot_version.txt")).ok()?;
+    text.lines().find_map(|l| l.trim().strip_prefix("program_cache_format=")).and_then(|v| v.trim().parse().ok())
 }
 
 /// The shader cache folder of the game in `dir` (its game folder, or the `bin/` in it an old build has), shared by
@@ -109,7 +116,9 @@ pub(crate) fn shader_store(windows: bool, get: impl Fn(&str) -> Option<std::ffi:
                 .or_else(|| absolute("HOME").map(|p| p.join(".cache")))
                 .map(|p| p.join("longshot/shaders"))
         };
-        if let Some(previous) = old.filter(|p| p.join("spirv.pack").is_file() || p.join("spirv.idx").is_file()) {
+        if let Some(previous) =
+            old.filter(|p| ["spirv.zpack", "spirv.zidx", "spirv.pack", "spirv.idx"].iter().any(|n| p.join(n).is_file()))
+        {
             return previous;
         }
     }
@@ -279,7 +288,12 @@ fn run_once(
         cmd.env(SHADER_CACHE_VAR, dir);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // (the game runs only with the builder's channel; this run asks it nothing)
+    let passed = build_core::channel::Passed::default();
+    let ends = build_core::channel::hello_only(&mut cmd, &passed)?;
     let mut child = build_core::child::spawn(&mut cmd)?;
+    drop(ends);
+    passed.pid.store(child.id(), std::sync::atomic::Ordering::SeqCst);
     started(child.id());
     let (tx, rx) = mpsc::channel();
     for (stream, pipe) in [
@@ -492,7 +506,7 @@ impl Early {
             }
         }
         link(module, &self.staging.join(module.file_name().unwrap_or_default()))?;
-        link(driver, &self.staging.join("longshot"))?;
+        link(driver, &self.staging.join(build_core::game_layout::program_name(false)))?;
         Ok(())
     }
 
@@ -532,7 +546,7 @@ impl Early {
             let _ = build_assets::seed_pipelines_in(&me.root, &cache, None, &quiet);
             let Some(room) = me.gate.enter_beside(PREPARE_MB, &|| me.stopping()) else { return stopped() };
             let t = std::time::Instant::now();
-            let exe = me.staging.join("longshot");
+            let exe = me.staging.join(build_core::game_layout::program_name(false));
             let scene = scene_preparation_mode(&me.staging, me.profile.as_deref(), &crate::env);
             // (each line kept in the channel for the shader step: none lost if the build never gets there)
             let set_progress = |fraction| *me.progress.lock().unwrap_or_else(|e| e.into_inner()) = fraction;
@@ -714,74 +728,79 @@ fn scene_preparation_mode(
     profile: Option<&Path>,
     get: &impl Fn(&str) -> Option<String>,
 ) -> Option<bool> {
-    let game = if build_core::game_layout::organized(folder) {
-        folder.join("config/settings.ini")
-    } else {
-        folder.join("longshot_options.ini")
-    };
     let read = |path: &Path| match std::fs::read(path) {
         Ok(bytes) => Some(Some(bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
         Err(_) => None,
     };
-    let custom = get("HOS_ENV_FILE").filter(|v| !v.is_empty());
-    let env_file = if let Some(path) = &custom {
-        let path = Path::new(path);
-        read(&if path.is_absolute() { path.to_path_buf() } else { folder.join(path) })?
-    } else {
-        let profile_file = match profile {
-            Some(p) => read(&p.join("longshot_env.txt"))?,
-            None => None,
-        };
-        match profile_file {
-            Some(bytes) => Some(bytes),
-            None => read(&build_core::game_layout::config(folder).join("longshot_env.txt"))?,
+    // (the switch as the preparation child gets it: the environment's, else its file of switches', as
+    // build_core::game_env gives it the child, with the profile it is given)
+    let real = |k: &str| {
+        if k == launcher_profile::SWITCH {
+            profile.map(|p| p.as_os_str().to_owned())
+        } else {
+            get(k).map(std::ffi::OsString::from)
         }
     };
-    let mut switch = get("HOS_SCENE_RGBA16F");
-    if switch.is_none()
-        && let Some(bytes) = env_file
-    {
-        // Match load_longshot_env's 511-byte fgets chunks, trimming and inline comments.
-        for line in bytes.split_inclusive(|b| *b == b'\n').flat_map(|line| line.chunks(511)) {
-            let line = String::from_utf8_lossy(line);
-            let line = line.trim_start_matches('\u{feff}').trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
-            let Some((name, value)) = line.split_once('=') else { continue };
-            if name != "HOS_SCENE_RGBA16F" {
-                continue;
-            }
-            let end = value
-                .as_bytes()
-                .windows(2)
-                .position(|p| (p[0] == b' ' || p[0] == b'\t') && p[1] == b'#')
-                .unwrap_or(value.len());
-            let value = value[..end].trim_end_matches([' ', '\t']);
-            if custom.is_none()
-                && (value.contains(['/', '\\'])
-                    || value.starts_with('~')
-                    || value == "."
-                    || value == ".."
-                    || value.as_bytes().get(1) == Some(&b':'))
-            {
-                continue;
-            }
-            // On Windows _putenv removes an empty value from the environment.
-            switch = if cfg!(windows) && value.is_empty() { None } else { Some(value.to_owned()) };
-        }
-    }
+    let switch = get("HOS_SCENE_RGBA16F").or_else(|| {
+        build_core::game_env::resolve(&real, folder, Some(folder)).get("HOS_SCENE_RGBA16F").map(str::to_owned)
+    });
     let enabled = switch.is_none_or(|v| {
         !matches!(
             v.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n')).to_ascii_lowercase().as_str(),
             "" | "0" | "false" | "off" | "no"
         )
     });
-    // The preparation child opens the profile's path even when it is missing. Gameplay carries the old settings later.
-    let bytes = match profile {
-        Some(p) => read(&p.join("settings.ini"))?,
-        None => read(&game)?,
+    // (#2434: the settings folder's settings.toml, the game's, its hdr system mod's table; while it holds none, the older file
+    // beside it the game reads into it once: a profile's settings/settings.ini, the game folder's settings/ or config/ one.
+    // The preparation child opens the profile's path even when it is missing. Gameplay carries the old settings later)
+    let dir = match profile {
+        Some(p) => p.join(launcher_profile::SETTINGS_DIR),
+        None => build_core::settings_folder::game_folder_dir(folder, build_core::game_layout::organized(folder)),
     };
     let mut hdr = 0i64;
     let mut tone = 0i64;
+    if let Some(text) = read(&dir.join(launcher_profile::SETTINGS))?.filter(|b| !b.iter().all(u8::is_ascii_whitespace))
+    {
+        let text = String::from_utf8_lossy(&text);
+        let mut table = String::new();
+        for line in text.lines().map(str::trim) {
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                name.trim().trim_matches('"').clone_into(&mut table);
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=').filter(|_| table == "system/hdr") else { continue };
+            let value = value.trim().trim_matches('"');
+            // (a choice by its label's name, settings_file's name_of, or its number)
+            let (setting, n) = match key.trim() {
+                "hdr" => (
+                    &mut hdr,
+                    match value {
+                        "off" => 0,
+                        "expanded" => 1,
+                        "native-the-game-s" => 2,
+                        v => v.parse().unwrap_or(0),
+                    },
+                ),
+                "hdr_tone_mapper" => (
+                    &mut tone,
+                    match value {
+                        "vanilla" => 0,
+                        "psychov35" => 1,
+                        v => v.parse().unwrap_or(0),
+                    },
+                ),
+                _ => continue,
+            };
+            *setting = n;
+        }
+        return Some(enabled && hdr == 2 && tone == 1);
+    }
+    let old = ["settings.ini", "longshot_options.ini"].map(|n| dir.join(n));
+    let bytes = match old.iter().find(|p| p.is_file()) {
+        Some(p) => read(p)?,
+        None => None,
+    };
     if let Some(bytes) = bytes {
         // menu_load ignores lines longer than its 4096-byte buffer, and atoi reads a decimal prefix.
         for line in bytes.split_inclusive(|b| *b == b'\n') {
@@ -1007,9 +1026,10 @@ pub fn key_files(windows: bool) -> [&'static str; 3] {
 
 /// The caches a preparation leaves in the shader cache folder ([`cache_of`]; gpu/vk: the program cache and its record,
 /// the pipeline cache): with one of them gone, the record says nothing.
-const LEFT: [&str; 3] = ["longshot_prepared.bin", "longshot_programs.bin", "longshot_vk_pipelines.bin"];
+pub(crate) const LEFT: [&str; 3] = ["longshot_prepared.bin", "longshot_programs.bin", "longshot_vk_pipelines.bin"];
 
-pub(super) fn has_prepared_outputs(cache: &Path) -> bool {
+/// Whether shader cache folder `cache` holds what a preparation leaves there ([`LEFT`]).
+pub fn has_prepared_outputs(cache: &Path) -> bool {
     LEFT.iter().all(|file| cache.join(file).is_file())
 }
 
@@ -1276,14 +1296,27 @@ mod tests {
     fn scene_mode_follows_profile_and_switch_sources() {
         let d = crate::scratch("shader-scene-mode");
         let profile = d.join("profile");
-        std::fs::create_dir_all(&profile).unwrap();
-        std::fs::write(d.join("longshot_options.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        std::fs::create_dir_all(profile.join("settings")).unwrap();
+        std::fs::create_dir_all(d.join("settings")).unwrap();
+        std::fs::write(d.join("settings/longshot_options.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         let mode = |get: &dyn Fn(&str) -> Option<String>| scene_preparation_mode(&d, Some(&profile), &get);
         assert_eq!(mode(&|_| None), Some(false), "preparation uses defaults when the selected profile has no settings");
-        assert_eq!(scene_preparation_mode(&d, None, &|_| None), Some(true), "unprofiled preparation uses the game INI");
-        std::fs::write(profile.join("settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
+        assert_eq!(
+            scene_preparation_mode(&d, None, &|_| None),
+            Some(true),
+            "unprofiled preparation uses the game folder's"
+        );
+        std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
         assert_eq!(mode(&|_| None), Some(false));
-        std::fs::write(profile.join("settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        // (#2434: settings.toml, the hdr mod's table, by the choices' names, over the older file)
+        std::fs::write(
+            profile.join("settings/settings.toml"),
+            "[\"system/hdr\"]\nhdr = \"native-the-game-s\"\nhdr_tone_mapper = \"psychov35\"\n",
+        )
+        .unwrap();
+        assert_eq!(mode(&|_| None), Some(true));
+        std::fs::remove_file(profile.join("settings/settings.toml")).unwrap();
+        std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         std::fs::write(profile.join("longshot_env.txt"), "HOS_SCENE_RGBA16F=off # disabled\n").unwrap();
         assert_eq!(mode(&|_| None), Some(false));
         assert_eq!(mode(&|k| (k == "HOS_SCENE_RGBA16F").then(|| "on".into())), Some(true));
@@ -1348,13 +1381,8 @@ mod tests {
         let rec_key = Record { files: vec![], key: "k".into() };
         rec_key.write(&d);
         assert!(d.join(PREPARED_KEY).is_file());
-        rec.stamp = Some(crate::folder::Stamp {
-            builder: "b".into(),
-            profile: "p".into(),
-            game: "g".into(),
-            mods: None,
-            patches: String::new(),
-        });
+        rec.stamp =
+            Some(crate::folder::Stamp { builder: "b".into(), profile: "p".into(), game: "g".into(), mods: None });
         rec.write(&d).unwrap();
         if let Some(driver) = driver_id(|_| None) {
             let want = cache_dir(&crate::layout::cache_root(crate::env_os), "abc123", &driver);
@@ -1456,7 +1484,7 @@ mod tests {
         std::fs::write(
             &driver,
             format!(
-                "#!/bin/sh\n[ \"$(basename \"$0\")\" = longshot ] && [ -f longshot_vk.so ] && [ -f longshot_shaders.bin ] || exit 9\n\
+                "#!/bin/sh\n[ \"$(basename \"$0\")\" = longshot-game ] && [ -f longshot_vk.so ] && [ -f longshot_shaders.bin ] || exit 9\n\
                  echo '@@progress 0.5'\necho made > cache/longshot_programs.bin\necho ' more' >> cache/longshot_pipelines.bin\n\
                  echo '@@done shaders'\nexit {exit}\n"
             ),
@@ -1471,12 +1499,12 @@ mod tests {
     fn an_early_preparation_runs_in_its_staging_folder_and_its_caches_are_moved_into_the_game_folder() {
         let (out, finish, module, driver) = early_folder("shaders-early", 0);
         let profile = out.parent().unwrap().join("selected profile");
-        std::fs::create_dir_all(&profile).unwrap();
-        std::fs::write(profile.join("settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
+        std::fs::create_dir_all(profile.join("settings")).unwrap();
+        std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         let fixture = std::fs::read_to_string(&driver).unwrap();
         let fixture = fixture.replace(
             "echo made > cache/longshot_programs.bin",
-            r#"cat "${LONGSHOT_PROFILE:?}/settings.ini" > cache/longshot_programs.bin || exit 10"#,
+            r#"cat "${LONGSHOT_PROFILE:?}/settings/settings.ini" > cache/longshot_programs.bin || exit 10"#,
         );
         std::fs::write(&driver, fixture).unwrap();
         let staging = out.parent().unwrap().join("work/prepare");
@@ -1842,8 +1870,9 @@ mod tests {
     fn a_large_unrelated_profile_setting_does_not_prevent_reuse() {
         let d = prepared_folder("shaders-large-setting", false);
         let profile = d.join("profile");
-        std::fs::create_dir_all(&profile).unwrap();
-        std::fs::write(profile.join("settings.ini"), "hdr=2\nauto_for=9876543210abcdef\nhdr_tone_mapper=1\n").unwrap();
+        std::fs::create_dir_all(profile.join("settings")).unwrap();
+        std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nauto_for=9876543210abcdef\nhdr_tone_mapper=1\n")
+            .unwrap();
         let none = |_: &str| None;
         assert_eq!(scene_preparation_mode(&d, Some(&profile), &none), Some(true));
         assert!(would_prepare(&d, Some(&profile), false, CompileShaders::Most, none));
@@ -1891,7 +1920,7 @@ mod tests {
     fn a_shader_that_kills_the_preparation_costs_that_shader_and_the_build_prepares_the_rest() {
         use std::os::unix::fs::PermissionsExt;
         let folder = crate::scratch("shaders-supervised");
-        let exe = folder.join("longshot");
+        let exe = folder.join(build_core::game_layout::program_name(false));
         std::fs::write(
             &exe,
             r#"#!/bin/sh

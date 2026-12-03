@@ -26,6 +26,7 @@ constexpr uintptr_t VK_NULL_HANDLE = 0;
 constexpr uint32_t VK_SHADER_STAGE_VERTEX_BIT = 1;
 constexpr uint32_t VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3;
 namespace Shader { struct Info {}; }
+namespace program_hooks { struct Curve {}; }   // (a mod's CURVE hook: none here)
 #include "seed_types.inc"
 
 struct {
@@ -53,8 +54,8 @@ struct SeedStage { uint32_t stage = 0; };
 struct { std::unordered_map<uint64_t, uint32_t> index; std::vector<SeedStage> stages; } seed;
 Code stage_of_seed(const SeedStage&) { return {}; }
 uint64_t mesh_key(const Code*, const Code&, const Code*, const Code*, const uint8_t*) { return 71; }
-uint64_t graphics_key(const Code&, const Code*, const uint32_t*, const uint8_t*, bool) { return 31; }
-bool scene_tonemap_for(const Code*) { return false; }
+uint64_t graphics_key(const Code&, const Code*, const uint32_t*, const uint8_t*, const program_hooks::Curve*) { return 31; }
+std::shared_ptr<const program_hooks::Curve> curve_for(const Code*) { return nullptr; }
 thread_local const std::vector<uint8_t>* questions_in = nullptr;
 thread_local size_t questions_at = 0;
 thread_local const std::vector<Program::Answer>* answers_in = nullptr;

@@ -38,6 +38,8 @@ HARNESS = r"""
 #include <mutex>
 #include <vector>
 
+#include "part_adaptive_fast.h"
+
 using VkResult = int;
 using VkCommandBuffer = void*;
 using VkCommandPool = void*;
@@ -86,11 +88,13 @@ struct Recording {
     size_t upload_idx = 0;
     VkFence fence = reinterpret_cast<VkFence>(0x20);
     bool submitted = false;
+    part_adaptive_fast::UploadSlotState upload_state{true, true};   // (begun: texels were recorded into it before it is flushed)
 };
 
 Recording recordings[1];
 Recording* rec_cur = &recordings[0];
 
+void ensure_upload_begun(Recording&);
 static void texture_upload_chunk_ending() {}   // (the texel route's BC3 group: none here)
 static int g_submits = 0;
 static int g_async_submits = 0;
@@ -401,13 +405,13 @@ def main() -> None:
     if "gprof_submitted(r.slot, uploads || r.upload_idx > 0)" not in block(replay, "void submit_recording("):
         raise SystemExit("FAIL: submit_recording does not pass uploads || r.upload_idx > 0 to gprof_submitted")
 
-    flush_fn = block(replay, "bool replay_flush_upload(")
+    flush_fn = block(replay, "void ensure_upload_begun(Recording& r) {") + "\n" + block(replay, "bool replay_flush_upload(")
     with tempfile.TemporaryDirectory(prefix="async-astc-chunks-") as folder:
         src = Path(folder) / "async_astc_chunks.cpp"
         src.write_text(HARNESS.replace("@FLUSH_FN@", flush_fn), encoding="utf-8")
         exe = Path(folder) / ("async_astc_chunks.exe" if os.name == "nt" else "async_astc_chunks")
         subprocess.run([*cxx_cmd, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
-                        str(src), "-o", str(exe)], check=True)
+                        "-I", str(ROOT / "gpu" / "vk"), str(src), "-o", str(exe)], check=True)
         env = os.environ.copy()
         extra_paths = [str(Path(shutil.which(tok) or tok).resolve().parent) for tok in cxx_cmd if tok and not tok.startswith("-")]
         if extra_paths:

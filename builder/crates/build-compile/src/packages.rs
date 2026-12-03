@@ -1,49 +1,22 @@
-//! The libraries and headers the build takes from outside the tree: the Vulkan, SPIR-V and VMA headers, FFmpeg, dav1d,
-//! NVIDIA's NGX SDK. Each from a CPM package cache (`RX_CPM`: the builder's tools/cpm, build-driver's tools/mod.rs; then
-//! the tree's `cpm/`, older checkouts' caches), a developer's `LONGSHOT_*` variable, or the system (`/usr/local`,
-//! `/usr`, pkg-config).
+//! The libraries and headers the build takes from outside the tree: the Vulkan, SPIR-V and VMA headers, FFmpeg with
+//! dav1d, NVIDIA's NGX SDK. Each from the builder's tools (tools.lock's, build-driver's tools/mod.rs: `LONGSHOT_HEADERS`,
+//! `LONGSHOT_FFMPEG`), a developer's `LONGSHOT_*` variable, or the system (`/usr/local`, `/usr`, pkg-config).
 
 use crate::options::Settings;
 use std::path::{Path, PathBuf};
 
-/// The CPM package caches, in the order they are looked in.
-pub fn cpm_dirs(s: &Settings, root: &Path, work: &Path) -> Vec<PathBuf> {
-    let parent = root.parent().unwrap_or(root);
-    [
-        s.cpm.clone(),
-        Some(root.join("cpm")),
-        Some(work.join("eg").join(".cache").join("cpm")),
-        Some(parent.join("mkw-recomp").join("work").join("eg").join(".cache").join("cpm")),
-        Some(parent.join("Eglantine").join(".cache").join("cpm")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|d| d.is_dir())
-    .collect()
+/// The one version of the package `name` in the headers' folder (`<headers>/<name>/<version>/`).
+fn headers_of(headers: Option<&Path>, name: &str) -> Option<PathBuf> {
+    let mut versions = std::fs::read_dir(headers?.join(name)).ok()?.flatten().map(|e| e.path());
+    versions.next().filter(|_| versions.next().is_none())
 }
 
-fn sorted_dir(d: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(d)
-        .map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-        .unwrap_or_default();
-    v.sort();
-    v
-}
-
-/// The newest version of a package in the first cache that has it.
-pub fn cpm_package(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
-    dirs.iter().find_map(|root| {
-        let d = root.join(name);
-        sorted_dir(&d).last().map(|v| d.join(v))
-    })
-}
-
-/// A header package: (what it is, CPM name, the header that shows it, what it must declare to be new enough).
+/// A header package: (what it is, its folder, the header that shows it, what it must declare to be new enough).
 pub struct HeaderPackage {
     /// Its name in messages.
     pub label: &'static str,
-    /// Its CPM package.
-    pub cpm: &'static str,
+    /// Its folder in tools.lock's `headers`.
+    pub folder: &'static str,
     /// The header under `include/` that shows the package is there.
     pub probe: &'static str,
     /// Text the header must hold: gpu/vk/vk_vma.cpp calls vmaGetAllocationInfo2 (VMA 3.1); a distribution's VMA 3.0
@@ -53,25 +26,25 @@ pub struct HeaderPackage {
 
 /// The renderer's header packages, in [`Settings::header_dirs`]' order.
 pub const VK_HEADERS: [HeaderPackage; 3] = [
-    HeaderPackage { label: "Vulkan", cpm: "vulkanheaders", probe: "vulkan/vulkan.h", needs: None },
-    HeaderPackage { label: "SPIR-V", cpm: "spirv-headers", probe: "spirv/unified1/spirv.h", needs: None },
+    HeaderPackage { label: "Vulkan", folder: "vulkanheaders", probe: "vulkan/vulkan.h", needs: None },
+    HeaderPackage { label: "SPIR-V", folder: "spirv-headers", probe: "spirv/unified1/spirv.h", needs: None },
     HeaderPackage {
         label: "VMA",
-        cpm: "vulkanmemoryallocator",
+        folder: "vulkanmemoryallocator",
         probe: "vk_mem_alloc.h",
         needs: Some("vmaGetAllocationInfo2"),
     },
 ];
 
-/// A package root with `include/<probe>`: the CPM cache's, then the variable's (the root or its `include/`), then
-/// `/usr/local` and `/usr` (a distribution's vulkan-headers).
-pub fn header_package(p: &HeaderPackage, env: Option<&Path>, dirs: &[PathBuf]) -> Option<PathBuf> {
+/// A package root with `include/<probe>`: `headers`' (`LONGSHOT_HEADERS`), then the variable's (the root or its
+/// `include/`), then `/usr/local` and `/usr` (a distribution's vulkan-headers).
+pub fn header_package(p: &HeaderPackage, env: Option<&Path>, headers: Option<&Path>) -> Option<PathBuf> {
     let ok = |root: &Path| {
         let path = root.join("include").join(p.probe);
         path.is_file()
             && p.needs.is_none_or(|n| std::fs::read(&path).is_ok_and(|b| String::from_utf8_lossy(&b).contains(n)))
     };
-    if let Some(pkg) = cpm_package(p.cpm, dirs).filter(|r| ok(r)) {
+    if let Some(pkg) = headers_of(headers, p.folder).filter(|r| ok(r)) {
         return Some(pkg);
     }
     if let Some(e) = env {
@@ -91,24 +64,14 @@ pub fn header_package(p: &HeaderPackage, env: Option<&Path>, dirs: &[PathBuf]) -
 /// FFmpeg's libraries the game links.
 pub const FFMPEG_LIBS: [&str; 4] = ["avcodec", "swscale", "swresample", "avutil"];
 
-/// (Windows) FFmpeg's libraries in `ff`: llvm-mingw's build (`lib/lib<name>.a`, builder/tools/windows-x64/cpm.sh), else an MSVC
-/// build's (`lib/<name>.lib`, the CPM cache Hookshot's builder had).
+/// (Windows) FFmpeg's libraries in `ff` (builder/tools/windows-x64/ffmpeg.sh).
 pub fn ffmpeg_windows_libs(ff: &Path) -> Vec<PathBuf> {
-    let mingw = ff.join("lib").join("libavcodec.a").is_file();
-    FFMPEG_LIBS
-        .iter()
-        .map(|l| ff.join("lib").join(if mingw { format!("lib{l}.a") } else { format!("{l}.lib") }))
-        .collect()
+    FFMPEG_LIBS.iter().map(|l| ff.join("lib").join(format!("lib{l}.a"))).collect()
 }
 
-/// (Windows) FFmpeg in the CPM caches: a version with `lib/` that is not a Linux build (a cache may have both).
-pub fn ffmpeg_windows(dirs: &[PathBuf]) -> Option<PathBuf> {
-    dirs.iter().map(|r| r.join("ffmpeg")).filter(|d| d.is_dir()).find_map(|d| {
-        sorted_dir(&d).into_iter().map(|n| d.join(&n)).find(|p| {
-            p.join("lib").is_dir()
-                && !p.file_name().unwrap_or_default().to_string_lossy().to_lowercase().contains("linux")
-        })
-    })
+/// (Windows) FFmpeg: `LONGSHOT_FFMPEG`'s prefix, when it has the libraries.
+pub fn ffmpeg_windows(s: &Settings) -> Option<PathBuf> {
+    s.ffmpeg.clone().filter(|p| ffmpeg_windows_libs(p).iter().all(|l| l.is_file()))
 }
 
 /// (Linux) FFmpeg's compile and link flags: `LONGSHOT_FFMPEG`'s static libraries (tools.lock's `ffmpeg`, with dav1d
@@ -165,13 +128,14 @@ pub fn ffmpeg_linux(s: &Settings) -> Result<(Vec<String>, Vec<String>), Vec<Stri
     }
 }
 
-/// (Windows, llvm-mingw) dav1d in the CPM cache, the AV1 movies' decoder (the cache's FFmpeg has none); `None` on the
+/// (Windows, llvm-mingw) dav1d beside that FFmpeg, the AV1 movies' decoder (that FFmpeg has none); `None` on the
 /// MSVC route (a MinGW library: Media Foundation decodes them there).
-pub fn dav1d_windows(s: &Settings, dirs: &[PathBuf]) -> Option<PathBuf> {
+pub fn dav1d_windows(s: &Settings) -> Option<PathBuf> {
     if !s.windows || s.mingw.is_none() {
         return None;
     }
-    cpm_package("dav1d", dirs).filter(|d| d.join("lib/libdav1d.a").exists() && d.join("include/dav1d/dav1d.h").exists())
+    let there = |d: &PathBuf| d.join("lib/libdav1d.a").exists() && d.join("include/dav1d/dav1d.h").exists();
+    s.ffmpeg.clone().filter(there)
 }
 
 /// NVIDIA's NGX library in the SDK folder for this build's platform: the static one.
@@ -200,7 +164,7 @@ pub fn ngx_sdk(s: &Settings) -> (Option<PathBuf>, Option<String>) {
 /// Windows', else none and why (never the tree's in its place); without it, `tree` (the tree's third_party/streamline,
 /// Streamline's MIT headers) for a Windows build with DLSS (`dlss`: NVIDIA's NGX SDK taken), as XeSS's headers are
 /// taken from the tree for every Windows build. Streamline's DLLs are not linked: the game loads them at run time from
-/// beside `longshot.exe`, where longshot-builder puts them for a player who accepted their licenses
+/// beside `longshot-game.exe`, where longshot-builder puts them for a player who accepted their licenses
 /// (build-driver's runtimes) and `scripts/fetch.py streamline --game` for a developer.
 pub fn sl_sdk(s: &Settings, tree: &Path, dlss: bool) -> (Option<PathBuf>, Option<String>) {
     let Some(sdk) = &s.sl_sdk else { return ((s.windows && dlss).then(|| tree.to_path_buf()), None) };
@@ -221,19 +185,22 @@ mod tests {
     #[test]
     fn a_header_package_too_old_is_no_package() {
         let d = crate::testdir("packages");
-        let cache = d.join("cpm");
-        let vma = cache.join("vulkanmemoryallocator").join("3.0");
+        let headers = d.join("headers");
+        let vma = headers.join("vulkanmemoryallocator").join("3.0");
         std::fs::create_dir_all(vma.join("include")).unwrap();
         std::fs::write(vma.join("include/vk_mem_alloc.h"), "old").unwrap();
-        let dirs = vec![cache.clone()];
-        assert_eq!(header_package(&VK_HEADERS[2], None, &dirs), None.or(header_package(&VK_HEADERS[2], None, &[])));
+        let of = |h| header_package(&VK_HEADERS[2], None, h);
+        assert_eq!(of(Some(&*headers)), of(None));
         std::fs::write(vma.join("include/vk_mem_alloc.h"), "vmaGetAllocationInfo2").unwrap();
-        assert_eq!(header_package(&VK_HEADERS[2], None, &dirs), Some(vma.clone()));
+        assert_eq!(of(Some(&*headers)), Some(vma.clone()));
+        // (two versions are no tool of tools.lock's)
+        std::fs::create_dir_all(headers.join("vulkanmemoryallocator/3.1")).unwrap();
+        assert_eq!(of(Some(&*headers)), of(None));
         // (the variable naming the include folder itself)
         let own = d.join("own");
         std::fs::create_dir_all(own.join("include/vulkan")).unwrap();
         std::fs::write(own.join("include/vulkan/vulkan.h"), "").unwrap();
-        assert_eq!(header_package(&VK_HEADERS[0], Some(&own.join("include")), &[]), Some(own));
+        assert_eq!(header_package(&VK_HEADERS[0], Some(&own.join("include")), None), Some(own));
     }
 }
 

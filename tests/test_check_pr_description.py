@@ -349,10 +349,27 @@ class ForTooling(unittest.TestCase):
 
     def test_game_paths(self):
         for path in ("gpu/vk/vk_draw.cpp", "host/hos.c", "builder/crates/lift/src/lib.rs",
-                     "game/crates/oot/src/fov.rs", "longshot-rs/src/lib.rs"):
+                     "game/crates/game-core/src/fov.rs", "longshot-rs/src/lib.rs"):
             self.assertTrue(path.startswith(check.GAME_PATHS), path)
         for path in ("docs/dev/reference/switches.md", "scripts/release.py", "tests/run_all.py"):
             self.assertFalse(path.startswith(check.GAME_PATHS), path)
+
+    def test_the_mods_the_docs_carry_are_code(self):
+        # (the examples and the mod template moved under docs/modding/: their code is a mod's, which the game runs,
+        # not docs; their .md files are docs still)
+        for path in ("docs/modding/examples/first-mod/src/main.ts", "docs/modding/template/mod.toml"):
+            self.assertTrue(path.startswith(check.GAME_PATHS), path)
+            self.assertTrue(check.is_code(path), path)
+            self.assertFalse(check.DOCS.match(path), path)
+        for path in ("docs/modding/ui.md", "docs/modding/examples/first-mod/README.md"):
+            self.assertFalse(check.is_code(path), path)
+            self.assertTrue(check.DOCS.match(path), path)
+        self.assertFalse("docs/modding/ui.md".startswith(check.GAME_PATHS))
+        # (a switch a mod's code adds is a switch; the docs box is suggested for the docs alone)
+        main = "docs/modding/examples/first-mod/src/main.ts"
+        switches, files = check.diff_changes("+++ b/%s\n+const k = \"HOS_EXAMPLE_KNOB\";\n" % main)
+        self.assertEqual(switches, ["HOS_EXAMPLE_KNOB"])
+        self.assertEqual(files, {main})
 
 
 if __name__ == "__main__":

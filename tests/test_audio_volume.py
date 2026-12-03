@@ -5,12 +5,13 @@ ramps over one frame (no click), the frame ends at the gain asked for, nothing c
 gain. The mixer applies it to each frame before the output, and the same ramp to the controller speaker's frame
 (host/pad_speaker.c: Controller only and Controller + TV sounds), so Mute in background silences the pad too. The Volume row's curve is squared (50% is -12 dB), and Mute
 in background's foreground check lets an overlay (a toast, a tray flyout) count as the game's only while the game was
-the last normal window in front, as host/nn_hid.c's game_in_front does. The option ids the host reads (HOS_OPT_VOLUME and
-HOS_OPT_MUTE_BACKGROUND) are checked against the renderer's option table (gpu/vk/vk_replay.cpp) and the menu's rows and
-defaults.
+the last normal window in front, as host/nn_hid.c's game_in_front does. The two settings are system/audio's
+declarations (their ranges and defaults), and the host alone reads them, from the game's settings, with the same
+defaults before the game's first snapshot.
 
     python -I -B tests/test_audio_volume.py [--cc gcc]
 """
+import sys
 import argparse
 import os
 import re
@@ -21,6 +22,8 @@ from pathlib import Path
 RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
+from devtools import mod_manifest  # noqa: E402
 
 
 def read(*parts):
@@ -128,46 +131,35 @@ def source_checks():
     if "hos_pad_speaker_write(" in render:
         raise SystemExit("nn_audio.c: render_frame hands the controller its sounds before the player's volume")
     player = block(audio, audio.index("static float audio_player_gain(void)"))
-    if "rx_option(HOS_OPT_VOLUME, 100)" not in player or "rx_option(HOS_OPT_MUTE_BACKGROUND, 0)" not in player:
-        raise SystemExit("nn_audio.c: the volume is not read as HOS_OPT_VOLUME (default 100) and HOS_OPT_MUTE_BACKGROUND (off)")
-    replay, api = read("gpu", "vk", "vk_replay.cpp"), read("gpu", "vk", "vk_api.h") + read("game", "options.h")
-    value = {}   # (every HOS_OPT_* enum: the cheats', the motion rows', the Audio tab's, and one-name ones as Text size's)
-    for first, start, rest in re.findall(r"enum \{ (HOS_OPT_\w+) = (\d+)([^}]*)\}", api):
-        at = int(start) - 1
-        for n in [first + " = " + start] + [n.strip() for n in rest.split(",") if n.strip()]:
-            name, _, given = n.partition("=")   # (a later name's own value: game/options.h's HOS_OPT_SKIP_TITLE = 44)
-            at = int(given) if given.strip() else at + 1
-            value[name.strip()] = at
-    table = block(replay, replay.index("t.option = [](int id) -> int {"))
-    ids = [int(n) if n.isdigit() else value[n] for n in re.findall(r"\bid == (\w+)", table)]
-    if len(ids) != len(set(ids)):
-        raise SystemExit("vk_replay.cpp: an option id is read twice: %s" % sorted(ids))
-    for name, field in (("HOS_OPT_VOLUME", "volume"), ("HOS_OPT_MUTE_BACKGROUND", "mute_background")):
-        if not re.search(r"\bid == %s(\) return | \? )(opts\.%s\b|load\(opts\.%s\))" % (name, field, field), table):
-            raise SystemExit("vk_replay.cpp: %s is not the menu's opts.%s" % (name, field))
-    header, menu = read("gpu", "vk", "vk_menu.h"), read("gpu", "vk", "vk_menu.cpp")
-    for default in ("int volume = 100;", "int mute_background = 0;"):
-        if default not in header:
-            raise SystemExit("vk_menu.h: out of the box the Audio tab is not 100% and not muted in background")
-    rows = read("gpu", "vk", "menu", "volume.cpp")   # (the rows' module, #1633)
-    if not re.search(r'menu::tab\("audio"\)', rows) or not re.search(
-            r'\.label = "Volume",.*?\.kind = menu::Kind::Slider,\s*\.value = &opts\.volume,\s*\.lo = 0, \.hi = 100,\s*\.step = 5,'
-            r'.*?\.text = menu_text::percent', rows, re.S):
-        raise SystemExit("gpu/vk/menu/volume.cpp: the Audio tab lost its Volume row (0 to 100%, steps of 5)")
-    if not re.search(r'\.label = "Mute in background",.*?\.kind = menu::Kind::Toggle,\s*\.value = &opts\.mute_background,', rows, re.S):
-        raise SystemExit("gpu/vk/menu/volume.cpp: the Audio tab lost its Mute in background row")
-    titles = re.search(r"tab_titles\[TAB_COUNT\] = \{([^}]*)\}", menu).group(1)
-    if '"Audio"' not in titles:
-        raise SystemExit("vk_menu.cpp: the tab strip has no Audio title")
-    for name in ("HOS_OPT_VOLUME", "HOS_OPT_MUTE_BACKGROUND"):
+    # (#2434: the game's settings snapshot, by field)
+    if "HOS_SETTING(volume, 100)" not in player or "HOS_SETTING(mute_in_background, 0)" not in player:
+        raise SystemExit("nn_audio.c: the volume is not read as volume (default 100) and mute_in_background (off)")
+    # (the game owns both: system/audio declares them, 0 to 100% by 5 and off, outside the quality preset)
+    audio_mod = mod_manifest.read(ROOT / "game" / "mods" / "audio")
+    decls = {s["id"]: s for s in audio_mod["settings"]}
+    volume, mute = decls.get("volume"), decls.get("mute_in_background")
+    if not volume or (volume.get("type"), volume.get("min"), volume.get("max"), volume.get("step"), volume.get("default")) != \
+            ("slider", 0, 100, 5, 100):
+        raise SystemExit("system/audio: volume is not a slider of 0 to 100 in steps of 5, 100 by default")
+    if not mute or mute.get("type") != "toggle" or mute.get("default", False):
+        raise SystemExit("system/audio: mute_in_background is not a toggle, off by default")
+    if not all(d.get("presetExempt") is True and "host" in d.get("abi", []) for d in (volume, mute)):
+        raise SystemExit("system/audio: volume and mute_in_background are not the host's, outside the quality preset")
+    replay = read("gpu", "vk", "vk_replay.cpp")
+    if "t.option = " in replay:   # (#2434 f, MKWVK 75: the host reads them from the game's snapshot, not by number)
+        raise SystemExit("vk_replay.cpp: the renderer still answers settings by number (t.option)")
+    # (#2434 f: the rows are system/audio's, above, and the menu mod's layout has the Audio tab)
+    if '{ key: "audio", label: "Audio",' not in read("game", "mods", "menu", "src", "layout.ts"):
+        raise SystemExit("game/mods/menu/src/layout.ts: the menu has no Audio tab")
+    for name in ("volume", "mute_in_background"):
         users = []
         for folder in ("host", "gpu", "game"):
             for path in (ROOT / folder).rglob("*.c*"):
                 text = path.read_text(encoding="utf-8", errors="replace")
-                if re.search(r"\brx_option(_set)?\(\s*(%s|%d)\s*," % (name, value[name]), text):
+                if re.search(r"\bHOS_SETTING\(\s*%s\s*," % name, text):
                     users.append(path.relative_to(ROOT).as_posix())
         if users != ["host/nn_audio.c"]:
-            raise SystemExit("%s is read or set outside host/nn_audio.c: %s" % (name, users))
+            raise SystemExit("%s is read outside host/nn_audio.c: %s" % (name, users))
 
 
 def main():
@@ -185,8 +177,8 @@ def main():
         subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe), "-lm"], check=True)
         subprocess.run([str(exe)], check=True)
     print("PASS: the volume ramps over a frame without clipping on a squared curve, a toast behind the game does not "
-          "unmute it, the controller speaker's sounds get the same volume and Mute in background, and the Audio tab's "
-          "options are its own")
+          "unmute it, the controller speaker's sounds get the same volume and Mute in background, and the host alone "
+          "reads the Audio tab's settings")
 
 
 if __name__ == "__main__":

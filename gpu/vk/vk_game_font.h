@@ -1,8 +1,8 @@
-// (longshot) The game's own menu font, read from the player's game files, in memory only (vk_imgui.cpp; never written anywhere).
+// (longshot) The game's own menu font, read from the player's game files, in memory only (vk_paint.cpp; never written anywhere).
 // romfs/Font2/Scalable/<name>.Nin_Ounce_NVN2.bfotf.zs is zstd with the dictionary zs.zsdic, kept in the SARC archive
 // romfs/Pack/ZsDic.pack.zs (zstd, no dictionary). The .bfotf in it is an OpenType font behind an 8-byte header, XOR-ed with a
 // 4-byte key: the first little-endian word is 0x18029a7f XOR the key, the second the font's size (big-endian) XOR the key.
-// A font without Latin letters is not used (the menu would draw boxes): Libertinus is, then. No Vulkan or ImGui here:
+// A font without Latin letters is not used (the menu would draw boxes): Libertinus is, then. No Vulkan or drawing here:
 // tests/test_game_font.py checks it on files of its own making.
 #pragma once
 
@@ -15,7 +15,7 @@
 
 #include "zstd.h"
 
-// (stb_truetype, as Dear ImGui has it: whether a font has Latin letters. Its own static copy, as imgui_draw.cpp has one)
+// (stb_truetype, third_party/stb: whether a font has Latin letters, and the painter's glyphs. Its own static copy in each file)
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -28,8 +28,8 @@
 #define STBRP_STATIC
 #define STB_RECT_PACK_IMPLEMENTATION
 #endif
-#include "imstb_rectpack.h"   // (first, as ImGui does: stb_truetype then uses its rectangle packer, not a stand-in of its own)
-#include "imstb_truetype.h"
+#include "../../third_party/stb/imstb_rectpack.h"   // (first: stb_truetype then uses its rectangle packer, not a stand-in of its own)
+#include "../../third_party/stb/imstb_truetype.h"
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
@@ -114,7 +114,7 @@ struct Reader {
     ~Reader() {
         if (dict) ZSTD_freeDDict(dict);
     }
-    /// The RomFS that `read` reads (the host's: vk_imgui.cpp)
+    /// The RomFS that `read` reads (the host's: vk_paint.cpp)
     bool open(RomfsRead read) {
         read_file = std::move(read);
         std::vector<unsigned char> packed, pack, zsdic;
@@ -122,7 +122,7 @@ struct Reader {
             dict = ZSTD_createDDict(zsdic.data(), zsdic.size());
         return dict != nullptr;
     }
-    /// A font of another script by name, for the menu's fallback letters (vk_imgui.cpp script_fonts): the .bfotf or the .bfttf,
+    /// A font of another script by name, for the menu's fallback letters (vk_paint.cpp script_fonts): the .bfotf or the .bfttf,
     /// whatever letters it has; empty when the files do not have it
     std::vector<unsigned char> read_script(const char* name) const {
         std::vector<unsigned char> packed, raw;

@@ -5,7 +5,7 @@ as the pixels the same in both frames, and the minimap, the button prompts' see-
 animated failed the guess: they were moved with the scene, smeared and shaking at every turn of the camera. Now the picture is
 copied right after the upscale (vk_framegen.cpp framegen_hud_before), and at the present what the game drew over it since is
 marked in the interpolation source's alpha (hud_source, shaders/fg_hud.comp), which the patched interpolation reads
-(Inputs::hud_mask; scripts/shaders.py FI_PATCHES 3). By default the mask pass also writes the copy itself, cropped as
+(Inputs::hud_mask; gpu/vk/shaders/recipes.toml's patches, 3). By default the mask pass also writes the copy itself, cropped as
 the frame, and FSR 3.1 is given that as its HUD-less colour with the frame as presented over it (Inputs::present: AMD's
 HUD-less mode, #1310 after #1464); RX_VK_FSR_FG_HUDLESS=0 gives the marked source instead (not run here: read once).
 Laid over whole, the presented frame brought the real frame's scene through the HUD's see-through parts, a halo around
@@ -30,15 +30,16 @@ Vulkan and the FSR 3.1 backend, no GPU and no game:
     python -I -B tests/test_fsr3fi_hud_mask.py --headers <Vulkan-Headers/include> [--cxx g++]
 """
 import argparse
-import ast
 import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block, between  # noqa: E402
+from area_settings import SETTINGS_CXX  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -73,7 +74,7 @@ constexpr int kMaxMult = 8;
 '''
 
 STUBS = r'''
-struct { int framegen = 2, hdr_peak = 1000, hdr = 0, hdr_white = 200; } opts;
+struct { int framegen = 2, hdr = 0; } opts;
 struct { bool hdr = false; } dev;
 constexpr uint32_t FG_HUD_COMP_SPV[] = {0};
 constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {0};
@@ -465,11 +466,8 @@ def pixel_fixture(source):
     # Use the actual mask expression and the patched FSR shader that consumes it.
     shader = (source / "gpu/vk/shaders/fg_hud.comp").read_text(encoding="utf-8")
     alpha = re.search(r"imageStore\(dst, g, vec4\(shown, (.*?)\)\);", shader)[1]
-    tool = ast.parse((source / "scripts/shaders.py").read_text(encoding="utf-8"))
-    patches = next(node.value for node in tool.body if isinstance(node, ast.Assign)
-                   and any(isinstance(target, ast.Name) and target.id == "FI_PATCHES" for target in node.targets))
-    patched = "\n".join(edit.elts[1].value for edits in patches.values for edit in edits.elts
-                        if isinstance(edit.elts[1], ast.Constant))
+    recipes = tomllib.loads((source / "gpu/vk/shaders/recipes.toml").read_text(encoding="utf-8"))
+    patched = "\n".join(p["new"] for p in recipes["fsr3"]["patches"])
     hud = block(patched, "FfxBoolean LongshotHud(")
     static_pixel = block(patched, "void LongshotStaticPixel(").replace("inout ", "").replace("fColor,", "&fColor,")
     static_pixel = static_pixel.replace("fInPaintingWeight)", "&fInPaintingWeight)")
@@ -498,7 +496,7 @@ def main():
                           if m in fg or m not in LAYER_HELPERS + DLSS_HELPERS)
     with tempfile.TemporaryDirectory(prefix="fsr3fi-hud-mask-") as temp:
         cpp, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
-        cpp.write_text(PREFIX + structs + STUBS + gate + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
+        cpp.write_text(SETTINGS_CXX + PREFIX + structs + STUBS + gate + hud + functions + pixel_fixture(a.source) + SUFFIX, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-Wno-unused-function", "-Wno-unused-parameter", "-pthread", "-I" + str(a.headers), str(cpp),
                         "-o", str(exe)], check=True)

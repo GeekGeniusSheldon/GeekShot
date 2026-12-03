@@ -20,9 +20,9 @@ build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOC
    ```
 
    `git fetch --unshallow --tags` once gives you the history (`git log`, `git blame`, version names, and Tooling's `scripts/release.py`).
-3. In the checkout, run `mise install`, then `mise run tools` and `mise run setup`. `mise run tools` puts the build
-   tools `tools.lock` pins (the compiler, the sysroot, FFmpeg and its program, SDL and the headers, made by CI from their pins) in the
-   checkout's `tools/`, as a release's `longshot-builder` carries them ([section 3](#3-set-up-the-compiler)): with
+3. In the checkout, run `mise install`, then `mise run tools` and `mise run setup`. `mise run tools` installs the build
+   tools `tools.lock` pins (the compiler, the sysroot, FFmpeg and its program, SDL and the headers, made by CI from their pins) once
+   into the PC's shared tools-store and links the checkout's `tools/` to them, as a release's `longshot-builder` carries them ([section 3](#3-set-up-the-compiler)): with
    mise.toml's tools, that is everything a build needs. `mise run setup` does what it can without an account,
    ends with a list of what it did and what is left for you, and is safe to run again:
 
@@ -32,8 +32,8 @@ build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOC
    | Hooks | Installs the pre-commit and commit-msg hooks |
    | Checks' tools | On Linux, fetches the pinned Vulkan and SPIR-V headers and glslang that the game-free checks use, and installs their pinned Python packages into mise's Python (the same pins as `requirements.txt`) |
    | Claude Code | If `claude` is installed and the `magicbean` plugin isn't, prints the two commands to install it |
-   | Rust | Checks that `cargo` is mise.toml's pinned Rust, which compiles longshot-builder and, in a developer's game build, the game's Rust (`longshot-rs`, for Linux or `x86_64-pc-windows-gnullvm`; a player's build links the release's prebuilt library) |
-   | Build tools | Says whether `tools.lock`'s build tools are in the checkout's `tools/`, and `mise run tools` when they aren't |
+   | Rust | Checks that `cargo` is mise.toml's pinned Rust, which compiles longshot-builder and, in a developer's game build, the game's Rust (`longshot-rs`, for Linux or `x86_64-pc-windows-gnullvm`; a player's build links the library its release's builder carries) |
+   | Build tools | Says whether the checkout's `tools/` has `tools.lock`'s build tools, and `mise run tools` when it hasn't |
 
 4. **Sign in** once, from this checkout: `python -I ../Tooling/scripts/forge.py login`. Click **Sign in with Discord**
    and approve. The one sign-in covers git on every repository (the remote `forge` points at Longshot), the team chat
@@ -89,14 +89,19 @@ themselves in this checkout.
 
 ## 3. Set up the compiler
 
-The build makes two modules: the game (`longshot.exe`, `longshot` on Linux) and the Vulkan renderer (`longshot_vk.dll`,
+The build makes two modules: the game (`longshot-game.exe`, `longshot-game` on Linux) and the Vulkan renderer (`longshot_vk.dll`,
 `longshot_vk.so`). Every build compiles the renderer, so its headers and clang++ are always needed. The builder itself,
 `longshot-builder`, is Rust 1.99.1, which `mise install` puts in (pinned in `mise.toml`, with rustfmt, clippy and the Windows
-target, `x86_64-pc-windows-gnullvm`, for `cargo clippy --target`). `dev.py`'s builds and `mise run build` compile it
+target, `x86_64-pc-windows-gnullvm`). Everything else it and the game's build take is [tools.lock](reference/releases.md#toolslock)'s,
+which `mise run tools` installs: the compilers, the libraries, `shaderc` (the mods' shader compiler, linked into the
+builder and the game: [the builder](reference/builder.md#building-and-checking-the-builder)) and `glslang`, which compiles
+Longshot's own shaders before every build: `mise run shaders` (the `gen-shaders` crate; dev.py runs it itself), since
+nothing compiled is checked in. (tools.lock's Linux shaderc links with libstdc++ 13.2 or newer: on an older system,
+Ubuntu 22.04 or Debian 12, an empty `SHADERC_LIB_DIR=` has the crate compile it, with CMake and Ninja.) `dev.py`'s builds and `mise run build` compile it
 for you into your development folder's `cargo/`, from the
 checkout they build (`LONGSHOT_CARGO` names another cargo; `LONGSHOT_BUILD`, a ready-made `longshot-builder`); by hand,
-`cargo build --release -p longshot-builder`. CI and the release use rustup's 1.99.1 or `scripts/longshot_builder.py build` (the parts
-`scripts/renhdrum.py` pins).
+`cargo build --release -p longshot-builder` (Windows: `python -I scripts/dev.py cargo -- build ...`). CI uses rustup's 1.99.1,
+the release `scripts/longshot_builder.py build` (tools.lock's Rust, the same version).
 
 ### The compile cache
 
@@ -121,36 +126,41 @@ same in their jobs, so they share one cache.
 - Incremental builds (the `dev` profile) are compiled as usual: sccache leaves them alone and caches the rest.
 - The game's C and C++ are not cargo's: the builder's content-addressed compile cache keeps them.
 
-**The quickest way to get exactly a player's tools** is to install `tools.lock`'s build tools into the checkout:
-`mise run tools` (`cargo run --release -p longshot-builder -- dev tools install . --system linux-x64`, or `windows-x64`) unpacks each at `tools/<name>`
-(git-ignored), where a release's `longshot-builder` unpacks its own, and `longshot-builder --root .` then compiles with them as a player's
-build does ([the build tools](reference/build.md#the-build-tools)). Or `python -I scripts/dev.py env`: it installs
-them once in your development folder's `tools-store/`, shared by every checkout, and prints the environment that names
-them (`LONGSHOT_OWN_TOOLS=1` with each tool's variable), for your shell to apply. `dev.py`'s builds (`base`, `pack`, `rt`,
+**The quickest way to get exactly a player's tools** is `mise run tools` (`dev.py tools`): it installs `tools.lock`'s
+build tools once into your development folder's `tools-store/` (the `build-tools` program; one folder per
+`tools.lock`, shared by every checkout and agent on the PC; Rust is mise's) and makes the checkout's `tools/`,
+`toolchain/` and `.tools/` links to it (git-ignored; a junction on Windows), where a release's `longshot-builder` unpacks its own, so `longshot-builder
+--root .` compiles with them as a player's build does ([the build tools](reference/build.md#the-build-tools)). A
+`tools/` folder an older `mise run tools` unpacked into the checkout is left alone: delete it to share the store's. Or
+`python -I scripts/dev.py env`: it installs them the same way and prints the environment that names
+them (`LONGSHOT_OWN_TOOLS=1` with each tool's variable), for your shell to apply. `dev.py`'s builds (`base`, `rt`, `builder`,
 `game`, `vk`) set that environment up for you ([developing](developing.md#test-a-change-against-a-base)); a variable you
-set yourself (such as `RX_CPM`) wins over it.
+set yourself (such as `LONGSHOT_HEADERS`) wins over it.
 
 ### Windows
 
 1. Install Python 3 from [python.org](https://www.python.org/downloads/), not the Microsoft Store build (`python -I`
    doesn't see packages installed there), then `python -m pip install -r requirements.txt`: for the development tools
    and the checks, not the build.
-2. The build tools: `mise run tools` (`cargo run --release -p longshot-builder -- dev tools install . --system windows-x64`) puts `tools.lock`'s trimmed llvm-mingw
-   (clang, lld and the x86-64 MinGW-w64 headers and libraries), its `cpm` (the Vulkan, SPIR-V and VMA headers, FFmpeg,
-   dav1d) and `sdl` (`SDL2.dll`, `SDL3.dll`) in the checkout's `tools\`, where `longshot-builder --root .` takes them. Your
-   own llvm-mingw instead: `LONGSHOT_OWN_TOOLS=1` with `LONGSHOT_MINGW`, `RX_CPM` and `LONGSHOT_SDL_DIR`; without
-   `LONGSHOT_MINGW` the build takes clang from the PATH or emsdk (`C:\emsdk`, or `EMSDK`), with Visual Studio's C++
-   tools and the Windows SDK (the MSVC target).
-3. RenHDrum (some controllers' vibration): `python -I scripts/renhdrum.py build` makes `renhdrum.dll` from
+2. The build tools: `mise run tools` (`dev.py tools`) links `tools.lock`'s trimmed llvm-mingw
+   (clang, lld, llvm-ar and the x86-64 MinGW-w64 headers and libraries), `headers` (Vulkan, SPIR-V and VMA), `ffmpeg` (with
+   dav1d) and `sdl` (`SDL2.dll`, `SDL3.dll`) from the shared tools-store into the checkout's `tools\`, where
+   `longshot-builder --root .` takes them. Your own llvm-mingw instead: `LONGSHOT_OWN_TOOLS=1` with `LONGSHOT_MINGW`,
+   `LONGSHOT_HEADERS`, `LONGSHOT_FFMPEG` and `LONGSHOT_SDL_DIR`.
+3. Rust is mise's, whose Windows host is MSVC: its build scripts and macros, and `build-tools` (which installs the
+   rest), link with Visual Studio's C++ build tools. Longshot's own crates are never built for MSVC, whose compiler
+   refuses the cloth's kernels and QuickJS-ng: `dev.py`'s builds and `python -I scripts/dev.py cargo -- build|test|clippy ...`
+   have cargo build for `x86_64-pc-windows-gnullvm` with `tools.lock`'s llvm-mingw (its clang, its llvm-ar, libc++ linked
+   in), whatever `gcc` or `ar` is on the PATH. A plain `cargo build` there stops and says so.
+4. RenHDrum (some controllers' vibration): `python -I scripts/renhdrum.py build` makes `renhdrum.dll` from
    `third_party/renhdrum`, with a pinned Rust it downloads. The renderer's play profile is committed in
    `assets/profiles/`: nothing else to copy.
 
 ### Linux
 
-The build needs clang and lld, the Vulkan, SPIR-V and VMA headers and FFmpeg: `mise run tools` (`cargo run --release -p longshot-builder -- dev tools install . --system
-linux-x64`) puts `tools.lock`'s (the trimmed LLVM 23.1.5, the glibc 2.35 sysroot, FFmpeg with dav1d, SDL2, the
-headers) in the checkout's `tools/`, as longshot-builder carries them. Without them, the PC's: clang from `LONGSHOT_LLVM`,
-`EMSDK` or the PATH, the headers from `RX_CPM`, else `LONGSHOT_VULKAN_HEADERS` / `LONGSHOT_SPIRV_HEADERS` /
+The build needs clang and lld, the Vulkan, SPIR-V and VMA headers and FFmpeg: `mise run tools` (`dev.py tools`) links `tools.lock`'s (the trimmed LLVM 23.1.5, the glibc 2.35 sysroot, FFmpeg with dav1d, SDL2, the
+headers) from the shared tools-store into the checkout's `tools/`, as longshot-builder carries them. Without them, the PC's: clang from `LONGSHOT_LLVM`,
+`EMSDK` or the PATH, the headers from `LONGSHOT_HEADERS`, else `LONGSHOT_VULKAN_HEADERS` / `LONGSHOT_SPIRV_HEADERS` /
 `LONGSHOT_VMA_HEADERS`, else `/usr/local` and `/usr`, and FFmpeg from `LONGSHOT_FFMPEG` with `lib/libavcodec.a`, else
 `pkg-config`. A missing one stops the build with its code
 (`compiler_missing`, `vulkan_headers_missing`, `ffmpeg_missing`; [when a build stops](reference/build.md#when-a-build-stops)).
@@ -159,8 +169,11 @@ Wayland at run time) and carries the same tools, so it and a game built with it 
 build: CI makes each archive from its pins and uploads it, and `tools.lock` names it. Only someone bumping a pin makes one
 (`builder/tools/make.sh`, or the Check tools workflow: [bumping a tool](reference/releases.md#bumping-a-tool)).
 
-`RX_TARGET=windows` builds the Windows game on Linux, with llvm-mingw's Linux build in `LONGSHOT_MINGW` (the checkout's
-Windows `cpm` and `sdl` from `cargo run --release -p longshot-builder -- dev tools install . --system windows-x64`: its llvm-mingw, a Windows program, is not taken).
+`RX_TARGET=windows` builds the Windows game on Linux, with llvm-mingw's Linux build in `LONGSHOT_MINGW` and Windows'
+`headers`, `ffmpeg` and `sdl` in a folder of their own (both systems' have the same names, so never in the checkout):
+`cargo run --release -p build-tools -- install <folder> --system windows-x64 --only headers ffmpeg sdl`, then
+`LONGSHOT_OWN_TOOLS=1` with `LONGSHOT_HEADERS`, `LONGSHOT_FFMPEG` and `LONGSHOT_SDL_DIR` naming `<folder>/tools/`'s. Its
+game's Rust still builds shaderc with CMake and Ninja.
 
 ### Upscaler SDKs (optional)
 
@@ -172,7 +185,7 @@ checks every file's SHA-256, and asks you to accept the vendor's license first (
 | `python -I scripts/fetch.py dlss [--platform linux\|windows]` | NVIDIA's DLSS SDK, in your development folder's `sdk/ngx-<platform>`, where `dev.py`'s builds take it; for other builds, `LONGSHOT_NGX_SDK=<sdk folder>` |
 | `python -I scripts/fetch.py fsr [--game <game folder>]` | AMD's FSR 4 runtime (Windows); build with `--upscaler fsr4` |
 | `python -I scripts/fetch.py xess [--game <game folder>]` | Intel's `libxess.dll` (Windows) |
-| `python -I scripts/fetch.py streamline [--game <game folder>]` | NVIDIA Streamline's SDK (Windows), for DLSS Frame Generation through Streamline, in your development folder's `sdk/sl`; build with `LONGSHOT_SL_SDK=<sdk folder>` to compile with it in place of the headers in `third_party/streamline`, which every Windows build with DLSS compiles with. `--game` copies its runtime beside that folder's `longshot.exe`, unless a runtime file of another release is there: that one is left alone, nothing is copied, and the output says which |
+| `python -I scripts/fetch.py streamline [--game <game folder>]` | NVIDIA Streamline's SDK (Windows), for DLSS Frame Generation through Streamline, in your development folder's `sdk/sl`; build with `LONGSHOT_SL_SDK=<sdk folder>` to compile with it in place of the headers in `third_party/streamline`, which every Windows build with DLSS compiles with. `--game` copies its runtime beside that folder's `longshot-game.exe`, unless a runtime file of another release is there: that one is left alone, nothing is copied, and the output says which |
 
 Each takes another folder as its last argument. A player's build needs none of this: `longshot-builder --upscaler ...
 --accept-licenses ...` downloads the same pinned files itself ([the upscalers' runtimes](reference/build.md#the-upscalers-runtimes)).
@@ -207,7 +220,7 @@ longshot-builder build --profile <dir> --game "path/game.nup"                   
 Run again into the same folder, `dev build` builds only what changed.
 
 `mise run build -- build --game ... --out ...` compiles this checkout's `longshot-builder` and runs it with the tree, your
-development folder's store and its `work/` as the work folder (`dev.py packs run --`, which puts the `dev` in). Useful options of `dev build`: `--work
+development folder's store and its `work/` as the work folder (`dev.py builder --`, which puts the `dev` in). Useful options of `dev build`: `--work
 <folder>`, `--jobs N`, `--compile-shaders most|all`, `--no-prepare-shaders`, `--upscaler dlss,fsr4,xess` with
 `--accept-licenses nvidia,amd,intel`; all of them, the switches and the errors are in [the build](reference/build.md). How long a first build
 takes: [build times](reference/build.md#build-times). The built game's own arguments are in [advanced
@@ -231,9 +244,9 @@ above; it needs nothing else, and unpacks what it carries into its cache at the 
 | `builder/` | The builder: `longshot-builder`, which the launcher runs, and its lifter's commands for developers, `longshot-builder dev` ([the builder](reference/builder.md), [the build](reference/build.md)); `builder/rt/`, the runtime the lifted code and the host share |
 | `longshot-rs/` | The one Rust staticlib the game links (`liblongshot_rs.a`), over the game's crates as they come; built with the workspace's `game` profile (the root `Cargo.toml`) |
 | `host/` | The Horizon OS runtime and the native NVN2 layer (`nvn_native.c`); `host/posix/` has the Win32 calls on Linux |
-| `game/` | The game services, frame phases and hook sites: `game_call` (`game.h`), the one way host code calls the game's functions, taking a virtual core back for a thread that gave its own up; the game's flags (`flags.h`), the one reader of GameDataMgr; the frame phases (`phases.h`), host callbacks run in order on the main thread at the window acquire, once a frame in every state; and the hook sites' flags and callbacks (`sites.h`, `sites.def`, [hooks.md](reference/hooks.md)) |
+| `game/` | The game services, frame phases and hook sites: `game_call` (`game.h`), the one way host code calls the game's functions, taking a virtual core back for a thread that gave its own up; the game's flags (`flags.h`), the one reader of GameDataMgr; the frame phases (`phases.h`), host callbacks run in order on the main thread at the window acquire, once a frame in every state; and the hook sites' flags and callbacks (`sites.h`, made from the site tables, [hooks.md](reference/hooks.md)) |
 | `game/sites/sites.toml` | The hook sites' definitions: what each is and its callback's contract, the same in every game build ([hooks.md](reference/hooks.md)) |
-| `game/sites/` | One folder per supported game build, `<build id>/locations.toml`: where each hook site is in that build, which the lift finds and hooks ([hooks.md](reference/hooks.md)). Function names, offsets and a few masked instruction words; no other game data. In `host/` because every `longshot-builder` carries it: a pull request built with a nightly's tools gets its own tables |
+| `game/sites/` | `sites.toml`: the core's hook sites, each with where it is in each supported game build (its `builds.<id>` entry), which the lift finds and hooks ([hooks.md](reference/hooks.md)). Function names, offsets and a few masked instruction words; no other game data. In `host/` because every `longshot-builder` carries it: a pull request built with a nightly's tools gets its own tables |
 | `gpu/vk/` | The Vulkan renderer, with Eden's shader recompiler and sirit ([architecture](reference/architecture.md)) |
 | `gpu/render/`, `gpu/third_party/` | The op stream the host records and the renderer replays; suyu's headers, kept whole (none of its sources is compiled) |
 | `scripts/` | Development builds, test runs, profile readers, release tooling (`longshot_builder.py`: the release's `longshot-builder` and `longshot-packager` built with the pinned Rust; the latter makes its pack and deltas); `scripts/linux/` (the Linux build tools) |

@@ -17,7 +17,7 @@ def check_source():
                                     "st.lane_free = fallback_lanes::spirv_lane_free(spirv.data(), spirv.size());"],
         "gpu/vk/vk_shader.h": ["mutable bool lane_free = false;"],
         "gpu/vk/vk_main.cpp": ["dev.subgroup_min = sc.minSubgroupSize;"],
-        "gpu/vk/vk_draw.cpp": ['#include "fallback_lanes.h"', "RX_VK_MESH_LANES", "fallback_lanes::parse_lanes(e)",
+        "gpu/vk/vk_draw.cpp": ['#include "fallback_lanes.h"', "settings_start().mesh_fallback_lanes", "fallback_lanes::parse_lanes(e)",
                                "fallback_lanes::wanted(mesa_intel, asked, dev.subgroup_min, dev.subgroup_max)",
                                "r.requiredSubgroupSize = lanes_wanted;",
                                "if (si.pNext && fallback_lanes::lanes_of(st.lane_free, lanes_wanted) != 32) si.pNext = &lanes_size;"],

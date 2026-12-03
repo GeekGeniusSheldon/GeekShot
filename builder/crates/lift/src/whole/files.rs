@@ -7,31 +7,15 @@ use image::Image;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-/// The runtime's files, as gen/rt/ holds them (builder/rt/).
+/// The runtime's files, as gen/rt/ holds them (builder/rt/): `a64_config.h` is the lift ABI's fixed choices, which
+/// the runtime is built with and every lift's IR is written with (llvm's `abi`).
 pub const RUNTIME: &[(&str, &str)] = &[
     ("a64.h", include_str!("../../../../rt/a64.h")),
+    ("a64_config.h", include_str!("../../../../rt/a64_config.h")),
     ("a64_rt.c", include_str!("../../../../rt/a64_rt.c")),
     ("a64_fp.c", include_str!("../../../../rt/a64_fp.c")),
+    ("a64_module.c", include_str!("../../../../rt/a64_module.c")),
 ];
-
-/// `rt/a64_config.h`: the lift's choices the host must be compiled with, as the IR was written with them.
-pub fn config_h(o: &llvm::Options) -> String {
-    format!(
-        "/* Written by longshot-builder: the choices this lift's IR was written with (builder/crates/llvm Options). The host\n   \
-         is compiled against them through a64.h: do not define these on the command line. */\n\
-         #ifndef A64_CONFIG_H\n#define A64_CONFIG_H\n\
-         #define A64_HOST_BASE {:#x}ULL   /* where guest address 0 is */\n\
-         #define A64_DIRTY_PAGES {:#x}ULL   /* the page marks' table: a byte per 4 KB page */\n\
-         #define A64_WRITE_TRACK 1   /* (stores mark their pages: always) */\n\
-         #define A64_MARK_BITMAP {}   /* only stores whose first or last byte is on a GPU page mark */\n\
-         #define A64_POLLING {}   /* back edges poll for an interrupt */\n\
-         #endif\n",
-        o.memory_base,
-        o.dirty_pages,
-        u8::from(o.mark_bitmap),
-        u8::from(o.polls),
-    )
-}
 
 const PH_K1: u64 = 0x9E37_79B9_7F4A_7C15;
 const PH_C: u64 = 0x517C_C1B7_2722_0A95;
@@ -279,9 +263,10 @@ impl Npdm {
     }
 }
 
-/// `image.c`: the boot constants host/hos_main.c reads: the image's span, each module's DT_INIT in load order (rtld
-/// left out: the image is relocated already), the entry points, the main thread's stack, priority and core, the main
-/// module's build id and extent, and the thread hooks.
+/// `image.c`: the boot constants the runtime reads (host/hos_main.c, through the game module's table: rt/a64.h's
+/// `A64Image`): the image's span, each module's DT_INIT in load order (rtld left out: the image is relocated already),
+/// the entry points, the main thread's stack, priority and core, the main module's build id and extent, and the
+/// thread hooks.
 pub fn image_c(image: &Image, npdm: &Npdm) -> String {
     let ex = |name: &str| image.exports().get(name).copied().unwrap_or(0);
     let mods: Vec<(&image::Module, u64)> = image
@@ -292,31 +277,35 @@ pub fn image_c(image: &Image, npdm: &Npdm) -> String {
         .map(|(m, &init)| (m, init))
         .collect();
     let main = image.module("main");
-    let mut s = String::from("/* Written by longshot-builder: the image's boot constants. */\n#include <stdint.h>\n");
-    let _ = writeln!(s, "const uint64_t hos_main_stack_size = {:#x}ULL;", npdm.stack);
-    let _ = writeln!(s, "const int hos_main_priority = {}, hos_main_core = {};", npdm.priority, npdm.core);
-    let _ =
-        writeln!(s, "const uint64_t hos_image_base = {:#x}ULL, hos_image_end = {:#x}ULL;", image.base(), image.end());
-    let _ = writeln!(s, "const int hos_module_count = {};", mods.len());
+    let mut s = String::from("/* Written by longshot-builder: the image's boot constants. */\n#include \"a64.h\"\n");
     let inits: Vec<String> = mods.iter().map(|(_, i)| format!("{i:#x}ULL")).collect();
-    let _ = writeln!(s, "const uint64_t hos_module_init[] = {{{}}};", inits.join(", "));
     let names: Vec<String> = mods.iter().map(|(m, _)| format!("\"{}\"", m.name)).collect();
-    let _ = writeln!(s, "const char *const hos_module_name[] = {{{}}};", names.join(", "));
-    let _ = writeln!(s, "const uint64_t hos_entry_nninitStartup = {:#x}ULL;", ex("nninitStartup"));
-    let _ = writeln!(s, "const uint64_t hos_entry_nnMain = {:#x}ULL;", ex("nnMain"));
-    let _ = writeln!(s, "const uint64_t hos_program_id = {:#x}ULL;", npdm.program_id);
-    let _ = writeln!(s, "const char hos_main_build_id[] = \"{}\";", main.map(|m| m.build_id.as_str()).unwrap_or(""));
-    match main {
+    // (an empty array is no C: a module-less image has one 0 never read, its count 0)
+    let or_zero = |v: Vec<String>, zero: &str| if v.is_empty() { zero.to_string() } else { v.join(", ") };
+    let _ = writeln!(s, "static const uint64_t module_init[] = {{{}}};", or_zero(inits, "0"));
+    let _ = writeln!(s, "static const char *const module_name[] = {{{}}};", or_zero(names, "0"));
+    let (main_base, main_size, code_end) = match main {
         Some(m) => {
             let ro = m.segments.iter().find(|s| s.name == ".rodata").map(|s| s.addr).unwrap_or(m.base + m.size);
-            let _ = writeln!(
-                s,
-                "const uint64_t hos_main_base = {:#x}ULL, hos_main_size = {:#x}ULL, hos_main_code_end = {ro:#x}ULL;",
-                m.base, m.size
-            );
+            (m.base, m.size, ro)
         }
-        None => s.push_str("const uint64_t hos_main_base = 0, hos_main_size = 0, hos_main_code_end = 0;\n"),
-    }
+        None => (0, 0, 0),
+    };
+    let [start, exit] = thread_hooks(image);
+    let field = |s: &mut String, name: &str, v: String| {
+        let _ = writeln!(s, "    .{name} = {v},");
+    };
+    s.push_str("const A64Image a64_image = {\n");
+    field(&mut s, "image_base", format!("{:#x}ULL", image.base()));
+    field(&mut s, "image_end", format!("{:#x}ULL", image.end()));
+    field(&mut s, "main_stack_size", format!("{:#x}ULL", npdm.stack));
+    field(&mut s, "main_priority", npdm.priority.to_string());
+    field(&mut s, "main_core", npdm.core.to_string());
+    field(&mut s, "module_count", mods.len().to_string());
+    field(&mut s, "module_init", "module_init".into());
+    field(&mut s, "module_name", "module_name".into());
+    field(&mut s, "entry_nninitStartup", format!("{:#x}ULL", ex("nninitStartup")));
+    field(&mut s, "entry_nnMain", format!("{:#x}ULL", ex("nnMain")));
     for sym in [
         "_init_libc0",
         "_init_libc1",
@@ -325,10 +314,16 @@ pub fn image_c(image: &Image, npdm: &Npdm) -> String {
         "nninitInitializeSdkModule",
         "nvnBootstrapLoaderInternal",
     ] {
-        let _ = writeln!(s, "const uint64_t hos_entry_{} = {:#x}ULL;", sym.trim_start_matches('_'), ex(sym));
+        field(&mut s, &format!("entry_{}", sym.trim_start_matches('_')), format!("{:#x}ULL", ex(sym)));
     }
-    let [start, exit] = thread_hooks(image);
-    let _ = writeln!(s, "const uint64_t hos_thread_start_hook = {start:#x}ULL, hos_thread_exit_hook = {exit:#x}ULL;");
+    field(&mut s, "program_id", format!("{:#x}ULL", npdm.program_id));
+    field(&mut s, "main_build_id", format!("\"{}\"", main.map(|m| m.build_id.as_str()).unwrap_or("")));
+    field(&mut s, "main_base", format!("{main_base:#x}ULL"));
+    field(&mut s, "main_size", format!("{main_size:#x}ULL"));
+    field(&mut s, "main_code_end", format!("{code_end:#x}ULL"));
+    field(&mut s, "thread_start_hook", format!("{start:#x}ULL"));
+    field(&mut s, "thread_exit_hook", format!("{exit:#x}ULL"));
+    s.push_str("};\n");
     s
 }
 

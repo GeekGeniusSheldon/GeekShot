@@ -1,6 +1,6 @@
 //! The checks on a linked image: the 2 GB limit its RIP-relative code can address (PE and ELF, each side of it, and a
 //! file that is neither), and the renderer module's unresolved symbols with the C and C++ runtimes' versioned imports
-//! left out.
+//! left out; and a game module's imports, which the runtime's executable must export.
 
 use build_compile::link::{IMAGE_LIMIT, image_span, image_too_big};
 use std::path::{Path, PathBuf};
@@ -131,4 +131,77 @@ fn only_the_runtimes_versioned_imports_are_resolved() {
     assert_eq!(vk_unresolved(None, &module, false).unwrap(), None, "no nm: a guard, not a dependency");
     std::fs::write(&nm, "#!/bin/sh\nexit 1\n").unwrap();
     assert_eq!(vk_unresolved(Some(&nm), &module, false).unwrap(), None, "an nm that fails says nothing");
+}
+
+/// clang and lld from the PATH; a test fails without them unless `LONGSHOT_NO_CLANG=1` (as compile_link's).
+#[cfg(target_os = "linux")]
+fn clang_and_lld() -> Option<PathBuf> {
+    let found =
+        build_compile::toolchain::which("clang").filter(|_| build_compile::toolchain::which("ld.lld").is_some());
+    if found.is_none() && std::env::var("LONGSHOT_NO_CLANG").as_deref() != Ok("1") {
+        panic!("no clang and ld.lld to link the tests' modules with (LONGSHOT_NO_CLANG=1 passes over these checks)");
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+fn cc(clang: &Path, args: &[&str]) {
+    let st = std::process::Command::new(clang).arg("-fuse-ld=lld").args(args).status().unwrap();
+    assert!(st.success(), "clang {args:?}");
+}
+
+/// The export-list check (the runtime design's): a game module's imports are read from its dynamic table (the C
+/// runtime's versioned ones left to libc, strong and weak apart), and an executable linked with the import lists
+/// exports every one, while one linked without them is said to miss them.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_game_module_s_imports_are_the_executable_s_exports() {
+    use build_compile::link::{Imports, MODULE_VERSION_SCRIPT, missing_exports, module_imports, write_import_lists};
+    let Some(clang) = clang_and_lld() else { return };
+    let d = dir("imports");
+    let p = |n: &str| d.join(n).display().to_string();
+    std::fs::write(
+        d.join("module.c"),
+        "#include <string.h>\n\
+         void runtime_call(int);\n\
+         extern int runtime_data;\n\
+         __attribute__((weak)) void runtime_maybe(void);\n\
+         static int own(int x) { return x * 3; }\n\
+         int inside(int x) { return own(x) + 1; }\n\
+         __attribute__((visibility(\"default\"))) int ls_game_module(char *d, const char *s, int n) {\n\
+         \x20   memcpy(d, s, (size_t)n); runtime_call(inside(runtime_data)); if (runtime_maybe) runtime_maybe(); return 0;\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("game.ver"), MODULE_VERSION_SCRIPT).unwrap();
+    cc(&clang, &["-fPIC", "-fvisibility=hidden", "-c", &p("module.c"), "-o", &p("module.o")]);
+    cc(&clang, &["-shared", &format!("-Wl,--version-script={}", p("game.ver")), &p("module.o"), "-o", &p("game.so")]);
+    let imports = module_imports(&d.join("game.so")).unwrap();
+    assert_eq!(
+        imports,
+        Imports { strong: vec!["runtime_call".into(), "runtime_data".into()], weak: vec!["runtime_maybe".into()] },
+        "memcpy is libc's (versioned), inside and own are the module's own (local)"
+    );
+    // (the runtime: its functions in an archive, which nothing of the executable names, as the game's Rust is)
+    std::fs::write(d.join("lib.c"), "int runtime_data = 7;\nvoid runtime_call(int x) { (void)x; }\n").unwrap();
+    std::fs::write(d.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+    cc(&clang, &["-c", &p("lib.c"), "-o", &p("lib.o")]);
+    let ar = build_compile::toolchain::which("llvm-ar").or_else(|| build_compile::toolchain::which("ar")).unwrap();
+    assert!(std::process::Command::new(ar).args(["rcs", &p("libruntime.a"), &p("lib.o")]).status().unwrap().success());
+    cc(&clang, &[&p("main.c"), &p("libruntime.a"), "-o", &p("bare")]);
+    assert_eq!(missing_exports(&d.join("bare"), &imports).unwrap(), ["runtime_call", "runtime_data"]);
+    write_import_lists(&d.join("game_imports.ld"), &d.join("game_imports.list"), &imports).unwrap();
+    cc(
+        &clang,
+        &[
+            &p("main.c"),
+            &p("game_imports.ld"),
+            &format!("-Wl,--export-dynamic-symbol-list={}", p("game_imports.list")),
+            &p("libruntime.a"),
+            "-o",
+            &p("runtime"),
+        ],
+    );
+    assert_eq!(missing_exports(&d.join("runtime"), &imports).unwrap(), Vec::<String>::new());
+    assert!(module_imports(&d.join("main.c")).is_err(), "not an ELF");
 }

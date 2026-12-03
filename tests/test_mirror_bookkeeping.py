@@ -51,7 +51,7 @@ def main():
     bind = block(mem, "BufferRef gpu_buffer_bind(")
     if not bind.index("p->mstate != Pool::MIRROR_ON") < bind.index("writebacks.push_back("):
         raise SystemExit("a write-back is noted for a pool without a mirror: update this test")
-    actual = cut(mem, "std::mutex cpu_words_mu;", "} // namespace\nvoid memory_cpu_owned(")
+    actual = cut(mem, "std::mutex cpu_words_mu;", "void cut_cpu_words_baseline(")
     actual += block(mem, "void memory_cpu_owned(uint64_t guest, uint64_t size) {") + "\n"
     actual += cut(mem, "std::mutex shadow_written_mu;", "int64_t st_wbd_known_game")
     for marker in ("void shadow_written_to(", "void shadow_written(const uint32_t* pages, int64_t n) {",
@@ -61,7 +61,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mirror-bookkeeping-") as tmp:
         cpp, exe = Path(tmp) / "t.cpp", Path(tmp) / "t"
         cpp.write_text(fixture, encoding="utf-8")
-        subprocess.run([a.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(cpp), "-o", str(exe)], check=True)
+        subprocess.run([a.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-I", str(ROOT / "gpu" / "vk"), str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 

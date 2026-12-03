@@ -445,5 +445,5 @@ int64_t hos_romfs_head(const char *rel, void *buf, size_t n, uint64_t *size) {
     if (size) *size = f->size;
     const int64_t got = n ? hos_romfs_file_read(f, 0, buf, n) : 0;
     hos_romfs_file_close(f);
-    return got;   /* (-1: it could not be read, which is no file of 0 bytes: oot_damaged_files.c leaves it to the open) */
+    return got;   /* (-1: it could not be read, which is no file of 0 bytes: game-core's fixes/damaged_files.rs leaves it to the open) */
 }

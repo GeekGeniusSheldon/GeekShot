@@ -15,7 +15,7 @@ fn dir(name: &str) -> PathBuf {
 
 #[test]
 fn a_nup_that_is_not_there() {
-    let path = dir("nup").join("Zelda.nup");
+    let path = dir("nup").join("game.nup");
     let Err(e) = Nup::open(&path) else { panic!("opened a missing file") };
     assert_eq!(e.code(), "nup_missing");
     let text = e.to_string();

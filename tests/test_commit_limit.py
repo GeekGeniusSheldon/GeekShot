@@ -37,8 +37,8 @@ def main():
     if "ullAvailPageFile" not in head or "#if defined(_WIN32)" not in head:
         raise SystemExit("FAIL: commit_headroom does not read GlobalMemoryStatusEx's ullAvailPageFile on Windows only")
     reserve = block(tex, "static uint64_t commit_reserve()")
-    if "RX_VK_COMMIT_RESERVE_MB" not in reserve or "2560ull << 20" not in reserve:
-        raise SystemExit("FAIL: commit_reserve is not RX_VK_COMMIT_RESERVE_MB with a 2560 MB default")
+    if "settings_start().commit_reserve_mb" not in reserve or "2560ull << 20" not in reserve:
+        raise SystemExit("FAIL: commit_reserve is not the commit_reserve_mb setting (RX_VK_COMMIT_RESERVE_MB) with a 2560 MB default")
     rule = re.search(r"if \(reserve && commit_headroom\(&commit_free\) && commit_free < reserve\) \{(.*?)\n        \}", tex, re.S)
     if not rule:
         raise SystemExit("FAIL: the textures' budget has no commit rule")

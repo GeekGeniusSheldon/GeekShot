@@ -1,8 +1,12 @@
-"""The ocarina note layer (host/nn_hid.c): while the game's note wait is on (hos_oc_wait 1), a note row the player bound
+"""The ocarina note layer (host/nn_hid.c): while the game's note wait is on (game/game.h game_note_wait 1), a note row the player bound
 drives hos_oc_note_bits and its keys and gamepad inputs are consumed, so they press nothing else (the Switch-key loop,
 pads_read's pads, and the Move/Cam stick keys all let the consumed inputs through as nothing). A row left unset takes
-nothing over: that Switch button keeps its own binding. The microphone wait (hos_oc_wait 2) and wait off
-change nothing.
+nothing over: that Switch button keeps its own binding. The microphone wait (2) and wait off change nothing.
+
+The wait is the game side's (game/crates/game-core's video.rs: the ocarina sites set it, and its NotePoll ends a button wait
+nobody ticked for half a second, which its own tests check); here a stand-in for game.h's game_note_wait,
+game_note_wait_poll and game_note_kind does the same over the fixture's hos_oc_wait and hos_oc_beat, so the cases check
+what the host does with the wait.
 python -I -B tests/test_ocarina_notes.py   (needs a C compiler)
 """
 import shutil
@@ -95,11 +99,28 @@ static const char *hos_options_file(void) {   /* (host/options_path.c: here, bes
     snprintf(p + n, sizeof p - n, "longshot_options.ini");
     return p;
 }
+#include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
 static int held[256];
 static int key(int vk) { return held[vk & 255]; }
 static int oc_menu, oc_front = 1;   /* (oc_pad_word shares read_input's gates: the Insert menu, the pads held after it, the window) */
 int rx_option(int id, int otherwise) { return id == 1 ? oc_menu : otherwise; }
+static int hos_input_held(void) { return oc_menu; }   /* (host/game_settings.h: the Insert menu holds the input) */
 static int game_in_front(void) { return oc_front; }
+/* (game/game.h's note wait, as the game side answers it: hos_oc_wait set by the cases as the ocarina sites set it, a
+   button wait with no new beat for 500 ms over at the poll) */
+static int hos_oc_wait, hos_oc_last_kind;
+static unsigned hos_oc_beat;
+int game_note_wait(void) { return hos_oc_wait; }
+int game_note_kind(void) { return hos_oc_last_kind; }
+int game_note_wait_poll(void) {
+    static unsigned last_beat;
+    static int64_t beat_ns;
+    if (hos_oc_wait == 1) {
+        if (hos_oc_beat != last_beat) last_beat = hos_oc_beat, beat_ns = hos_now_ns();
+        else if (hos_now_ns() - beat_ns > 500000000LL) hos_oc_wait = 0;
+    }
+    return hos_oc_wait;
+}
 """
 
 MAIN = r"""
@@ -231,8 +252,10 @@ int main(int argc, char **argv) {
     CHECK(oc_pad_word(raw2) == raw2);
     oc_front = 1;
     CHECK((oc_pad_word(raw2) & (1ULL << HOS_SW_R)) && !(oc_pad_word(raw2) & (1ULL << HOS_SW_L)));
-    /* (k) staleness: the wait only lives while the game's note action stamps its beat; a cancelled action (a pause
-       that killed it without a not-running tick) must not hold the wait, or the shared keys stay eaten forever */
+    /* (k) a wait that goes off at the poll (the game side's NotePoll ends a button wait nobody ticked for half a second:
+       its own test is game/crates/game-core video.rs a_wait_nobody_ticks_goes_stale; the stand-in above does the same, so the
+       500 ms here is the stand-in's): the host must give the shared keys back at once, and take them again when a live
+       action re-arms the wait, or they stay eaten forever. What is checked is the host's side of it */
     hos_oc_beat++;
     oc_now = 1000000000LL;
     oc_notes();
@@ -269,18 +292,24 @@ class OcarinaNotesTests(unittest.TestCase):
         self.assertIn("oc_notes();", block(hid, "static void read_input("), "read_input never runs oc_notes")
         self.assertIn("oc_consumed_pads", hid[hid.index("static uint64_t bound_pad_buttons("):hid.index("static volatile LONG pad_raw_now")],
                       "the pad read does not consult the consumed pad mask")
-        menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+        # (#2434 f: the Controls page's rows are system/controls' bindings, each note with a gamepad column (pad); the
+        # game knows which controls have one, host-sys bindings.rs has_pad: the moves and the camera keys only)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from devtools import mod_manifest
+        binds = {s["label"]: s for s in mod_manifest.read(ROOT / "game" / "mods" / "controls")["settings"]
+                 if s.get("type") == "binding"}
         for label in ("Ocarina note (L)", "Ocarina note (R)", "Ocarina note (A)", "Ocarina note (Y)", "Ocarina note (X)"):
-            self.assertIn('"%s"' % label, menu, "the Controls page has no row for " + label)
-        self.assertIn("controls[i].button >= HOS_KEY_MOVE_UP && controls[i].button <= HOS_KEY_CAM_RIGHT", menu,
-                      "keys_only does not leave the note rows a gamepad column")
-        self.assertIn("i >= HOS_KEY_OC_NOTE_L && i <= HOS_KEY_OC_NOTE_X", menu, "the ini save writes no pad_ line for a note row")
+            self.assertIn(label, binds, "the Controls page has no row for " + label)
+            self.assertTrue(binds[label].get("pad"), label + " has no gamepad column")
+        bindings = (ROOT / "game" / "crates" / "host-sys" / "src" / "bindings.rs").read_text(encoding="utf-8")
+        self.assertIn("(0..32).contains(&button) && !(16..=23).contains(&button) && button != 29", bindings,
+                      "has_pad does not leave the note rows a gamepad column (only the moves, the camera and Walk are keys only)")
         with tempfile.TemporaryDirectory(prefix="longshot-oc-notes-") as tmp:
             tmp = Path(tmp)
             (tmp / "t.c").write_text(PRELUDE + code + MAIN, encoding="utf-8")
             binary = tmp / ("t.exe" if sys.platform == "win32" else "t")
             build = subprocess.run([compiler, "-std=gnu11", "-Wall", "-Wno-unused-function", "-I", str(ROOT / "gpu" / "vk"), "-I", str(ROOT / "host"),
-                                    "-I", str(ROOT / "gpu"), str(tmp / "t.c"), "-o", str(binary)], text=True, capture_output=True)
+                                    "-I", str(ROOT / "gpu"), "-I", str(ROOT / "tests" / "fixtures"), str(tmp / "t.c"), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(binary), str(tmp)], text=True, capture_output=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

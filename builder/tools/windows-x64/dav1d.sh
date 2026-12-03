@@ -1,27 +1,26 @@
 #!/bin/bash
-# dav1d for the Windows game, in the CPM cache layout longshot-builder reads (build-compile's packages.rs): <cpm>/dav1d/<version>/{include,lib/libdav1d.a}.
-# The CPM cache's FFmpeg has no AV1 decoder, so without it OoT's AV1 movies go to Media Foundation, the software decoder of
+# dav1d for the Windows game: <folder>/include/dav1d, lib/libdav1d.a and dav1d-COPYING.
+# The Windows FFmpeg (windows-x64/ffmpeg.sh) has no AV1 decoder, so without it the game's AV1 movies go to Media Foundation, the software decoder of
 # Microsoft's AV1 Video Extension (a Store download where it is missing), and stutter behind their sound. With
 # it, host/dav1d_av1.c decodes them, as dav1d does on Linux. Built with llvm-mingw (the builder's own compiler: LONGSHOT_MINGW),
 # static, from the same dav1d release and source tree as linux-x64/ffmpeg (pins.sh). Runs on Linux or in MSYS2.
 #
-#   LONGSHOT_MINGW=<llvm-mingw folder> builder/tools/windows-x64/dav1d.sh [<cpm folder>, default $RX_CPM, else build-windows/cpm]
+#   LONGSHOT_MINGW=<llvm-mingw folder> builder/tools/windows-x64/dav1d.sh <folder>
 #
-# Part of windows-x64/cpm, which runs it (builder/tools/make.sh windows-x64/cpm). CI builds no dav1d: the Windows builder
-# gets it from tools.lock's cpm package, and the release's Windows build checks that package's dav1d under Wine.
+# Part of windows-x64/ffmpeg, which runs it (builder/tools/make.sh windows-x64/ffmpeg). CI builds no dav1d: the Windows
+# builder gets it from tools.lock's ffmpeg, and the release's Windows build checks that package's dav1d under Wine.
 #
 # Needs meson, ninja and nasm 2.15 or newer (--reproducible: no time stamps in its objects). Prints the SHA-256 of the library
 # it made: the same pins, llvm-mingw and nasm give the same file.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 MINGW=${LONGSHOT_MINGW:?set LONGSHOT_MINGW to an llvm-mingw folder (the ucrt-x86_64 build)}
-CPM=${1:-${RX_CPM:-$PWD/build-windows/cpm}}
+OUT=${1:?usage: builder/tools/windows-x64/dav1d.sh <folder>}
 # (the pins and lib.sh's tree_is, which pins a tag archive by what it unpacks to: one copy of each)
 # shellcheck source=builder/tools/pins.sh
 . builder/tools/pins.sh
 # shellcheck source=builder/tools/lib.sh
 . builder/tools/lib.sh
-OUT=$CPM/dav1d/$DAV1D_VER
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 for t in meson ninja nasm; do command -v "$t" >/dev/null || { echo "dav1d.sh: $t is needed"; exit 1; }; done
@@ -64,10 +63,9 @@ EOF
     --buildtype=release --default-library=static -Denable_tools=false -Denable_tests=false -Denable_examples=false \
     -Db_ndebug=true && ninja -C build install)
 
-rm -rf "$OUT"
-mkdir -p "$OUT/lib"
-cp -r "$WORK/prefix/include" "$OUT/include"
+mkdir -p "$OUT/lib" "$OUT/include"
+cp -r "$WORK/prefix/include/dav1d" "$OUT/include/"
 cp "$WORK/prefix/lib/libdav1d.a" "$OUT/lib/libdav1d.a"
-cp "$WORK/src/COPYING" "$OUT/COPYING"   # (BSD 2-clause: shipped with the library)
+cp "$WORK/src/COPYING" "$OUT/dav1d-COPYING"   # (BSD 2-clause: shipped with the library)
 echo "dav1d $DAV1D_VER for Windows: $OUT"
 sha256sum "$OUT/lib/libdav1d.a"

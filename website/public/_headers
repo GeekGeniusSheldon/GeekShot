@@ -1,0 +1,8 @@
+# Cloudflare's static-asset headers (https://developers.cloudflare.com/workers/static-assets/headers/), copied into dist/.
+
+# mod.toml's JSON Schema, which every mod's `#:schema` line names: made by game/crates/api (examples/mod_schema.rs), checked
+# by its test the_website_serves_this_schema. An hour's cache: a new Longshot's schema is out soon after its deploy.
+/schemas/*
+  Content-Type: application/schema+json; charset=utf-8
+  Cache-Control: public, max-age=3600
+  Access-Control-Allow-Origin: *

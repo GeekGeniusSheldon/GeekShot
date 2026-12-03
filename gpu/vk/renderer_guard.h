@@ -35,15 +35,12 @@ inline void guard_renderer(MkwVkRenderer& t) {
     MKWVK_GUARD(nvn_vmap_changing);
     MKWVK_GUARD(nvn_texture_created);
     MKWVK_GUARD(nvn_event_signal);
-    MKWVK_GUARD(option);
     MKWVK_GUARD(nvn_submit_q);
     MKWVK_GUARD(nvn_fence_q);
     MKWVK_GUARD(option_set);
     MKWVK_GUARD(jitter_sample);
     MKWVK_GUARD(frame_info);
     MKWVK_GUARD(shot);
-    MKWVK_GUARD(setting);
-    MKWVK_GUARD(setting_set);
     MKWVK_GUARD(nvn_program_created);
     MKWVK_GUARD(nvn_invalidate_quick);
     MKWVK_GUARD(output_preview_stage);
@@ -51,7 +48,18 @@ inline void guard_renderer(MkwVkRenderer& t) {
     MKWVK_GUARD(output_trial_phase);
     MKWVK_GUARD(output_trial_publish);
     MKWVK_GUARD(nvn_present_trial);
+    MKWVK_GUARD(control_state);
+    MKWVK_GUARD(settings_apply);
+    MKWVK_GUARD(capabilities);
+    MKWVK_GUARD(renderer_status);
+    MKWVK_GUARD(renderer_action);
+    MKWVK_GUARD(renderer_effects);
+    MKWVK_GUARD(output_preview);
+    MKWVK_GUARD(startup_view);
+    MKWVK_GUARD(frame_stats);
     MKWVK_GUARD(turf_stats);
+    MKWVK_GUARD(shot_full);
+    MKWVK_GUARD(frame_samples);
 #undef MKWVK_GUARD
 }
 

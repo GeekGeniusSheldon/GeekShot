@@ -309,6 +309,11 @@ def main():
         tmp = Path(tmp)
         (tmp / "hos.h").write_text(HOS_H.replace("@HELPERS@", helpers), encoding="utf-8")
         (tmp / "common.h").write_text(COMMON_H, encoding="utf-8")
+        # (hos_mem.c's host/options_path.h: no run sets the Output resolution here)
+        (tmp / "options_path.h").write_text("static inline int hos_options_run_set(const char *key) { (void)key; return 0; }\n",
+                                            encoding="utf-8")
+        # (hos_mem.c's host/game_settings.h: no game here, every setting its Auto)
+        (tmp / "game_settings.h").write_text("#define HOS_SETTING_START(field, otherwise) (otherwise)\n", encoding="utf-8")
         # (beside the stand-in hos.h: an include in quotes looks in the including file's folder first)
         (tmp / "hos_mem.c").write_text((ROOT / "host" / "hos_mem.c").read_text(encoding="utf-8"), encoding="utf-8")
         (tmp / "mem.c").write_text(MEM_FIXTURE, encoding="utf-8")

@@ -1,3 +1,6 @@
+import { parse as parseToml } from 'smol-toml';
+import { PAGES, TABS } from '../../../game/mods/menu/src/layout.ts';
+import { laidOut } from '../../../game/mods/menu/src/view.ts';
 import { publicGameText } from '../lib/public-copy.ts';
 
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -6,15 +9,17 @@ const slug = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^
 // The settings table of docs/user/graphics-and-controls.md: one line a menu row, its tab named on the tab's first line.
 const TABLE = /^\| Tab \| Option \| Choices \| Default \|\r?\n\|[-| :]+\|\r?\n((?:\|[^\n]+\r?\n?)+)/m;
 
-// The tabs a player sees, as the table names them; the Controls page's rows (TAB_PAGE) are listed with the Controls tab's,
-// and the Motion page's (TAB_MOTION) on the table's Motion line. The Debug tab is for testing, not here.
-const TAB_NAMES = { GRAPHICS: 'Graphics', AUDIO: 'Audio', GAMEPLAY: 'Gameplay', CONTROLS: 'Controls', PAGE: 'Controls', NFC: 'NFC' };
+// The tabs a player sees, by the menu's keys (game/mods/menu/src/layout.ts), as the table names them; the Controls page's
+// rows (controls_page) are listed with the Controls tab's, and another page's (Motion, DLSS 5 settings) on its link's
+// line. The Debug tab is for testing, not here.
+const TAB_NAMES = { graphics: 'Graphics', audio: 'Audio', gameplay: 'Gameplay', controls: 'Controls', controls_page: 'Controls', nfc: 'NFC' };
 const OTHER_TABS = ['Audio', 'Gameplay', 'Controls', 'NFC'];
 const ACTIONS = new Set(['Restart', 'Quit']);   // (rows that do a thing, with no choice to list)
 export const RESTART_BADGE = 'After a restart';
 
 // What a row's cells say about when it shows or what sets it, as small badges on its card. A row the menu hides on some
-// PCs (row_shown) must match a `shown` rule, so a new condition in the menu fails the build until the table names it.
+// PCs (readMenuRows' `shown`) must match a `shown` rule, so a new condition in the menu fails the build until the table
+// names it.
 export const BADGES = [
   { test: /shown only on NVIDIA GPUs/i, label: 'NVIDIA GPUs only', shown: true },
   { test: /shown only on AMD GPUs/i, label: 'AMD GPUs only', shown: true },
@@ -27,8 +32,11 @@ export const BADGES = [
   { test: /\bshown while Dynamic resolution is Off\b/i, label: 'While Dynamic resolution is Off', shown: true },
   { test: /\bshown unless the Upscaler fixes the render size\b/i, label: 'Unless the Upscaler fixes the render size', shown: true },
   { test: /\bshown while Frame generation is Fixed\b/i, label: 'While Frame generation is Fixed', shown: true },
+  { test: /\bshown while Frame generation is Auto\b/i, label: 'While Frame generation is Auto', shown: true },
   { test: /\bshown with a CRT filter on\b/i, label: 'With a CRT filter on', shown: true },
-  { test: /\bshown with HUD layout set to Custom and no `HOS_WIDE_UI` override\b/i, label: 'Custom HUD layout without a HOS_WIDE_UI override', shown: true },
+  { test: /\bshown while Test microphone runs\b/i, label: 'While Test microphone runs', shown: true },
+  { test: /\bnot shown in the menu for now\b/i, label: 'Not in the menu for now', shown: true },
+  { test: /\bused with HUD layout set to Custom\b/i, label: 'With HUD layout set to Custom', shown: true },
   { test: /while HDR is on/i, label: 'While HDR is on', shown: true },
   { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native', shown: true },
   { test: /\bwith User selected\b/i, label: 'With User selected', shown: true },
@@ -37,228 +45,57 @@ export const BADGES = [
   { test: /on the Controls page/i, label: 'On the Controls page' },
 ];
 
-/// The C string literals of a field, joined ("a" "b" is "ab"), their escapes read; null when it has none
-function cString(field) {
-  const parts = [...field.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1].replace(/\\(.)/g, (_, c) => c === 'n' ? '\n' : c));
-  return parts.length ? parts.join('') : null;
+/// The system mods' manifests (each game/mods/*/mod.toml's text, read as TOML), in their folders' order: the menu's rows.
+export function readManifests(texts) {
+  return texts.map(text => parseToml(text));
 }
 
-// Where the menu's sources begin after vk_menu.cpp in the text readMenuRows is given: the feature modules, gpu/vk/menu/*.cpp
-export const MODULES_MARKER = '\n// ---- gpu/vk/menu modules ----\n';
-export const GAME_ROWS_MARKER = '\n// ---- game menu rows ----\n';
-const PAGE_TABS = { graphics: 'GRAPHICS', audio: 'AUDIO', gameplay: 'GAMEPLAY', controls: 'CONTROLS', controls_page: 'PAGE',
-  nfc: 'NFC', debug: 'DEBUG', motion: 'MOTION', fps_details: 'FPS_DETAILS', mods: 'MODS' };
+// (the menu's tabs and pages, and the links that show only while a row is on: layout.ts `shownWith`)
+const PANELS = new Set([...TABS, ...PAGES].map(panel => panel.key));
+const SHOWN_WITH = new Set([...TABS, ...PAGES].flatMap(panel => panel.entries)
+  .flatMap(entry => typeof entry === 'object' && 'link' in entry && entry.shownWith ? [entry.link] : []));
 
-/// From an opening bracket at `at` to just past its match, strings and comments skipped
-function closing(text, at) {
-  const open = text[at], close = { '{': '}', '(': ')' }[open];
-  let depth = 0;
-  for (let i = at; i < text.length; i++) {
-    const c = text[i];
-    if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; continue; }
-    if (c === '/' && text[i + 1] === '*') { i = text.indexOf('*/', i + 2) + 1; continue; }
-    if (c === '"' || c === "'") { let j = i + 1; while (j < text.length && text[j] !== c) j += text[j] === '\\' ? 2 : 1; i = j; continue; }
-    if (c === '{' || c === '(') depth++;
-    else if (c === '}' || c === ')') { if (--depth === 0) { if (c !== close) break; return i + 1; } }
-  }
-  throw new Error('Unreadable menu module');
-}
-
-/// A designated initializer's fields ({.key = "x", .label = ...}) as {key: text}
-function designated(init) {
-  const fields = {};
-  let depth = 0, field = '';
-  const body = init.slice(1, -1);
-  const flush = () => { const m = field.trim().match(/^\.(\w+)\s*=\s*([\s\S]*)$/); if (m) fields[m[1]] = m[2].trim(); field = ''; };
-  for (let i = 0; i < body.length; i++) {
-    const c = body[i];
-    if (c === '/' && body[i + 1] === '/') { while (i < body.length && body[i] !== '\n') i++; continue; }
-    if (c === '/' && body[i + 1] === '*') {
-      i = body.indexOf('*/', i + 2) + 1;
-      if (i === 0) throw new Error('Unreadable menu row');
-      continue;
+/// The settings the manifests give the Insert menu, as the menu is given them: each one with a place, by its key, with
+/// its page, section, anchor (after/before) and order. `shown` is false for a row the menu can hide on some PCs (needs,
+/// shownIf or choiceNeeds, as game/mods/menu/test/menu.test.ts reads them).
+function declarations(manifests) {
+  const decls = [];
+  for (const manifest of manifests) {
+    for (const setting of manifest.settings || []) {
+      const place = setting.place;
+      if (!place) continue;
+      if (!PANELS.has(place.tab) || !setting.id || !setting.label)
+        throw new Error(`Unrecognized menu row: ${setting.id || setting.label} (${manifest.id})`);
+      decls.push({ key: setting.id, page: place.tab, section: place.section || '', kind: setting.type,
+        label: setting.label, help: setting.help || '', mod: manifest.id, after: place.after || null,
+        before: place.before || null, order: place.order || 0, restart: setting.restart === true,
+        shown: !setting.needs && !setting.shownIf && !setting.choiceNeeds });
     }
-    if (c === '"') { let j = i + 1; while (j < body.length && body[j] !== '"') j += body[j] === '\\' ? 2 : 1; field += body.slice(i, j + 1); i = j; continue; }
-    if ('{(['.includes(c)) depth++;
-    if ('})]'.includes(c)) depth--;
-    if (c === ',' && depth === 0) { flush(); continue; }
-    field += c;
   }
-  flush();
-  return fields;
+  if (!decls.length) throw new Error('Missing menu rows');
+  return decls;
 }
 
-/// A field that names a module's string constant (`.help = sim_turf_about` for `constexpr char sim_turf_about[] = "...";`)
-/// as its literal; null when the field is no name, or the modules define that name other than once
-function namedString(text, field) {
-  if (!/^\w+$/.test(field)) return null;
-  const found = [...text.matchAll(new RegExp(`\\bconstexpr char ${field}\\[\\]\\s*=((?:\\s*"(?:[^"\\\\]|\\\\.)*")+)\\s*;`, 'g'))];
-  return found.length === 1 ? cString(found[0][1]) : null;
-}
-
-/// The feature modules' rows and headings (gpu/vk/menu/*.cpp, MENU_MODULE), read without evaluating C++: each chain from
-/// menu::tab or menu::page, its .heading, .section and .row calls, a row's fields and the key its place names
-/// (after/before). `section` is the chain's own section (.heading or .section before it), else null.
-function readModuleRows(text) {
-  const rows = [];
-  const step = /menu::(tab|page)\("(\w+)"|\.heading\("([^"]+)",\s*"((?:[^"\\]|\\.)*)"|\.section\("([^"]+)"\)|\.row\(/g;
-  let page = null, section = null, m;
-  while ((m = step.exec(text))) {
-    if (m[1]) { page = m[2]; section = null; continue; }
-    if (m[3]) { section = m[3]; rows.push({ page, heading: true, key: m[3], name: cString(`"${m[4]}"`), section: m[3] }); continue; }
-    if (m[5]) { section = m[5]; continue; }
-    const open = text.indexOf('{', m.index);
-    const initEnd = closing(text, open);
-    const callEnd = closing(text, m.index + m[0].length - 1);
-    const fields = designated(text.slice(open, initEnd));
-    const place = text.slice(initEnd, callEnd).match(/menu::(?:after|before)\("([^"]+)"\)/)?.[1] || null;
-    step.lastIndex = callEnd;
-    rows.push({ page, heading: false, key: cString(fields.key || '') || '', name: cString(fields.label || '') || '',
-      value: fields.value || 'nullptr', help: cString(fields.help || '') || namedString(text, fields.help || '') || '',
-      restart: fields.restart === 'true', moduleShown: 'shown' in fields, kind: fields.kind, activate: fields.on_activate,
-      opens: cString(fields.opens || '') || '', text: fields.text || '',
-      hint: fields.hint || '', section, place });
-  }
-  return rows;
-}
-
-/// The game's rows (game/menu/rows.c), using the same keys and placement anchors as the renderer modules.
-function readGameRows(text) {
-  const table = text.match(/\bGameMenuRow\s+rows\[\]\s*=\s*\{/);
-  if (!table) throw new Error('Missing game menu row table');
-  const open = table.index + table[0].length - 1;
-  const body = text.slice(open + 1, closing(text, open) - 1);
-  const rows = [];
-  const init = /\{\s*\.key\s*=/g;
-  let m;
-  while ((m = init.exec(body))) {
-    const end = closing(body, m.index);
-    const fields = designated(body.slice(m.index, end));
-    init.lastIndex = end;
-    const page = cString(fields.tab || '');
-    const key = cString(fields.key || '');
-    const name = cString(fields.label || '');
-    const help = cString(fields.help || '');
-    if (!page || !PAGE_TABS[page] || !key || !name || !help ||
-        !/^GAME_MENU_(TOGGLE|SLIDER|CHOICE)$/.test(fields.kind) || !/^HOS_OPT_\w+$/.test(fields.option))
-      throw new Error(`Unrecognized game menu row: ${key || name}`);
-    rows.push({ page, key, name, help, value: fields.option, restart: fields.restart === '1',
-      gameRow: true, section: null, place: cString(fields.after || fields.before || '') });
-  }
-  if (!rows.length) throw new Error('Missing game menu rows');
-  return rows;
-}
-
-/// The menu's rows: vk_menu.cpp's own table (`Row rows[]`: the core's section headings and its custom rows), then the
-/// feature modules' (gpu/vk/menu/*.cpp, after MODULES_MARKER in `menu`). Each row has tab, name, value, help, restart,
-/// heading, its section's id (`section`) and `shown`, false for a row the menu can hide (row_shown, or a module's shown).
-/// The order is the core's, then the modules' as written: the menu's own order comes from the model, which the settings
-/// table follows (tests/test_settings_table.py), so readGraphicsSettings orders by the table.
-export function readMenuRows(menu) {
-  const at = menu.indexOf(MODULES_MARKER);
-  const gameAt = menu.indexOf(GAME_ROWS_MARKER);
-  const core = readCoreRows(at < 0 ? menu : menu.slice(0, at));
-  const sections = Object.fromEntries([...(menu.match(/kCoreSections\[\]\[2\]\s*=\s*\{([\s\S]*?)\};/)?.[1] || '')
-    .matchAll(/\{"([^"]+)", "(\w+)"\}/g)].map(match => [match[1], match[2]]));
-  let section = null, tab = null;
-  for (const row of core) {
-    if (row.tab !== tab) { tab = row.tab; section = null; }
-    if (row.heading) section = sections[row.name] || row.name;
-    row.section = section;
-    row.key = row.heading ? section : '@' + row.name;
-  }
-  const modules = at < 0 ? [] : readModuleRows(menu.slice(at + MODULES_MARKER.length, gameAt < 0 ? undefined : gameAt));
-  const gameRows = gameAt < 0 ? [] : readGameRows(menu.slice(gameAt + GAME_ROWS_MARKER.length));
-  const additional = [...modules, ...gameRows];
-  for (const row of additional) {
-    row.tab = PAGE_TABS[row.page] || row.page.toUpperCase();
-    // (this registered selector stores an opaque display identity rather than an Options integer: its own pointer and texts)
-    row.monitorSelector = row.tab === 'GRAPHICS' && row.name === 'Fullscreen monitor' && row.value === '&monitor_pick'
-      && /\btx_fullscreen_monitor\(/.test(row.text) && /\bhn_fullscreen_monitor\b/.test(row.hint);
-  }
-  const rows = [...core, ...additional];
-  // (a module row with no section of its own is in the section of the row or heading its place names)
-  const byKey = new Map(rows.map(row => [row.key, row]));
-  const sectionOf = (row, seen = new Set()) => {
-    if (row.section || !row.place || seen.has(row)) return row.section;
-    seen.add(row);
-    const anchor = byKey.get(row.place);
-    return anchor ? (anchor.heading ? anchor.key : sectionOf(anchor, seen)) : null;
-  };
-  for (const row of additional) row.section = sectionOf(row);
-  const shown = menu.match(/bool row_shown\(int i\) \{([\s\S]*?)\n\}/)?.[1];
-  if (!shown) throw new Error('Missing menu row_shown');
-  const conditional = new Set([...shown.matchAll(/&opts\.\w+/g)].map(match => match[0]));
-  for (const row of rows) row.shown = !row.moduleShown && !conditional.has(row.value) && row.shown !== false;
-  if (!rows.some(row => !row.shown)) throw new Error('Unrecognized menu row_shown');
-  return rows;
-}
-
-/// vk_menu.cpp's own row table (`Row rows[]`), read without evaluating C++: each `{TAB_..., ...}` entry split at
-/// its top-level commas, strings and comments skipped. The fields are Row's: tab, name, value, lo, hi, step, text, help, hint,
-/// restart, preset_exempt, cheat, heading.
-function readCoreRows(menu) {
-  const body = menu.match(/Row rows\[\]\s*=\s*\{([\s\S]*?)\n\};/)?.[1];
-  if (!body) throw new Error('Missing menu row table');
-  const rows = [];
-  let depth = 0, field = '', fields = [];
-  for (let i = 0; i < body.length; i++) {
-    const c = body[i];
-    if (c === '/' && body[i + 1] === '/') { while (i < body.length && body[i] !== '\n') i++; continue; }
-    if (c === '/' && body[i + 1] === '*') {
-      i = body.indexOf('*/', i + 2) + 1;
-      if (i === 0) throw new Error('Unreadable menu row table');
-      continue;
-    }
-    if (c === '"') {
-      let j = i + 1;
-      while (j < body.length && body[j] !== '"') j += body[j] === '\\' ? 2 : 1;
-      if (depth > 0) field += body.slice(i, j + 1);
-      i = j;
-      continue;
-    }
-    if (c === '{') {
-      if (depth++ === 0) { field = ''; fields = []; continue; }
-    } else if (c === '}') {
-      if (--depth === 0) {
-        fields.push(field.trim());
-        const tab = fields[0].match(/^TAB_(\w+)$/)?.[1];
-        const name = cString(fields[1] || '');
-        if (!tab || name === null) throw new Error(`Unrecognized menu row: ${fields.slice(0, 2).join(', ')}`);
-        rows.push({ tab, name, value: fields[2], help: cString(fields[7] || '') || '', restart: fields[9] === 'true',
-          heading: fields[12] === 'true', shown: true,
-          // This registered selector stores an opaque display identity rather than an Options integer.
-          monitorSelector: tab === 'GRAPHICS' && name === 'Fullscreen monitor' && fields[2] === '&monitor_pick'
-            && fields[6] === 'tx_fullscreen_monitor' && fields[8] === 'hn_fullscreen_monitor' });
-        continue;
-      }
-      if (depth < 0) throw new Error('Unreadable menu row table');
-    } else if (c === ',' && depth === 1) {
-      fields.push(field.trim());
-      field = '';
-      continue;
-    }
-    if (depth > 0) field += c;
-  }
-  if (depth !== 0 || !rows.length) throw new Error('Unreadable menu row table');
-  // Text fields have no integer option pointer. Their maintained registration and help
-  // identify them; keep rejecting arbitrary null-valued Graphics actions.
-  const fieldTable = menu.match(/const FieldRow field_rows\[\]\s*=\s*\{([\s\S]*?)\};/)?.[1] || '';
-  const textFields = new Set([...fieldTable.matchAll(/\{\s*"([^"]+)"\s*,\s*&\w+\s*,\s*\w+\s*\}/g)].map(match => match[1]));
-  for (const row of rows) {
-    row.textField = row.value === 'nullptr' && textFields.has(row.name);
-    if (row.textField) row.restart = /Applies after (?:a )?restart\./.test(row.help);
-  }
-  return rows;
+/// The menu's rows on the tabs the table lists, as the menu lays them out (view.ts laidOut, from layout.ts and the
+/// manifests' declarations): each row, link, heading and own line with its tab's name, key, name, help, restart flag,
+/// heading, its section's id (`section`, '' the tab's top) and `shown`, false for a row the menu can hide. The bindings'
+/// grid has no lines of its own. The order is the menu's, which the settings table follows
+/// (game/mods/menu/test/menu.test.ts), so readGraphicsSettings orders by the table.
+export function readMenuRows(manifests) {
+  return laidOut(declarations(manifests), english => english)
+    .filter(line => TAB_NAMES[line.page] && line.kind !== 'binding')
+    .map(line => ({ tab: TAB_NAMES[line.page], key: line.key, name: line.label, help: line.help, restart: line.restart === true,
+      link: line.kind === 'link',
+      heading: line.kind === 'heading', section: line.section, shown: line.shown !== false && !SHOWN_WITH.has(line.key) }));
 }
 
 /// The menu's own help for a card: what the row is. Its restart sentence is the card's badge instead.
 const summaryOf = help => help.replace(/\s*Applies after (?:a )?restart\.?/g, '').trim();
 
 // Choices and defaults have one maintained source, the settings page's table; names, order, sections, help and restarts
-// come from the menu's. Fail on drift between them instead of publishing a wrong or partial list. Escaped table pipes
-// remain cell content.
-export function readGraphicsSettings(page, menu) {
+// come from the menu's rows (readMenuRows: the system mods' manifests, readManifests, as the menu lays them out). Fail on
+// drift between them instead of publishing a wrong or partial list. Escaped table pipes remain cell content.
+export function readGraphicsSettings(page, manifests) {
   const table = page.match(TABLE);
   if (!table) throw new Error('Missing the settings table');
   let tab = '';
@@ -272,18 +109,25 @@ export function readGraphicsSettings(page, menu) {
     if (tab !== 'Graphics') {
       if (tab === 'Debug' || !name) continue;
       if (!otherTabs.has(tab)) otherTabs.set(tab, []);
-      otherTabs.get(tab).push({ name, choices, defaultValue: defaultValue || '—', id: `setting-${slug(tab)}-${slug(name)}` });
+      // (a page's link and a row may share a name (the Controls tab's Keyboard): the link's card its own id)
+      otherTabs.get(tab).push({ name, choices, defaultValue: defaultValue || '—', opens: /^Opens /.test(choices),
+        id: `setting-${slug(tab)}-${slug(name)}` });
       continue;
     }
     if (!name || !choices || !defaultValue) throw new Error('Incomplete graphics setting');
     settings.push({ name, choices, defaultValue });
   }
+  for (const tabSettings of otherTabs.values())
+    for (const setting of tabSettings)
+      if (setting.opens && tabSettings.some(other => other !== setting && other.name === setting.name)) setting.id += '-page';
   if (!settings.length) throw new Error('No Graphics settings in the table');
   if ([...otherTabs.keys()].some(name => !Object.values(TAB_NAMES).includes(name))) throw new Error('The settings table has an unknown tab');
 
-  const rows = readMenuRows(menu);
+  const rows = readMenuRows(manifests);
   const withSource = (setting, tabName) => {
-    const row = rows.find(row => !row.heading && TAB_NAMES[row.tab] === tabName && row.name === setting.name);
+    const named = rows.filter(row => !row.heading && row.tab === tabName && row.name === setting.name);
+    // (of a link and a row of one name, the one the table's line is: "Opens ..." a link's)
+    const row = named.length > 1 ? named.find(row => row.link === (setting.opens === true)) : named[0];
     if (!row) throw new Error(`table/menu ${tabName} coverage mismatch at ${setting.name}`);
     // (the table says "after a restart" exactly where the menu's row takes one)
     if (/after a restart/i.test(setting.choices) !== row.restart) throw new Error(`table/menu restart mismatch at ${setting.name}`);
@@ -294,40 +138,14 @@ export function readGraphicsSettings(page, menu) {
     return { ...setting, summary: summaryOf(row.help), restart: row.restart, badges: badges.map(badge => badge.label) };
   };
 
-  // The Graphics tab: the table's lines, in the menu's order (tests/test_settings_table.py holds the table to the menu as
-  // built), under the menu's section titles. The rows before the first section are the Quality preset's group.
-  const graphics = rows.filter(row => row.tab === 'GRAPHICS');
-  for (const row of graphics) {
-    if (row.heading && row.value !== undefined && row.value !== 'nullptr') throw new Error(`table/menu graphics coverage mismatch: unrecognized heading ${row.name}`);
-  }
+  // The Graphics tab: the table's lines, in the menu's order (game/mods/menu/test/menu.test.ts holds the table to the menu's
+  // layout), under the menu's section titles. The rows before the first section are the Quality preset's group.
+  const graphics = rows.filter(row => row.tab === 'Graphics');
   const titles = new Map(graphics.filter(row => row.heading).map(row => [row.section, row.name]));
-  const groups = [{ name: 'Quality preset', section: null, settings: [] }];
+  const groups = [{ name: 'Quality preset', section: '', settings: [] }];
   for (const setting of settings) {
     const row = graphics.find(row => !row.heading && row.name === setting.name);
     if (!row) throw new Error(`table/menu graphics coverage mismatch at ${setting.name}`);
-    const hudReset = row.key === 'reset_hud_placement' && row.name === 'Reset HUD placement' && row.value === 'nullptr' &&
-      row.kind === 'menu::Kind::Action' && row.activate === 'MENU_HOOK(reset_hud_placement)';
-    const reshadeAction = row.value === 'nullptr' && row.kind === 'menu::Kind::Action' &&
-      ((row.key === 'reshade_compare' && row.name === 'Compare ReShade Preset' && row.activate === 'MENU_HOOK(start_comparison)') ||
-       (row.key === 'reshade_rescan' && row.name === 'Rescan ReShade presets' && row.activate === 'MENU_HOOK(scan_presets)'));
-    const reshadeFile = row.key === 'reshade_user_pick' && row.name === 'User preset file' && row.value === '&user_pick' &&
-      row.text === 'MENU_HOOK(filename)';
-    // (gpu/vk/menu/sim_turf.cpp: the row that opens the area's simulated-turf page, whose values sim_turf_settings.ini keeps)
-    const simTurfPage = row.key === '@Simulated turf' && row.name === 'Simulated turf' && row.value === 'nullptr' &&
-      row.kind === 'menu::Kind::Page' && row.opens === 'sim_turf_settings';
-    // (gpu/vk/menu/dlss5.cpp: the row that opens the DLSS 5 settings page, whose rows the Graphics table names on its line:
-    // the DLSS 5 preset, the tuning rows and the DLSS 5 model)
-    const dlss5Page = row.key === '@DLSS 5 settings' && row.name === 'DLSS 5 settings' && row.value === 'nullptr' &&
-      row.kind === 'menu::Kind::Page' && row.opens === 'dlss5_settings';
-    // (Dynamic resolution, gpu/vk/menu/upscaler.cpp, and Frame generation multiplier, framegen.cpp: views of opts.resolution
-    // and opts.framegen, which they set; they save nothing themselves)
-    const uiMirror = (row.key === 'dynamic_resolution' && row.name === 'Dynamic resolution' && row.value === '&dyn_res_ui' &&
-      row.kind === 'menu::Kind::Toggle') ||
-      (row.key === 'frame_generation_multiplier' && row.name === 'Frame generation multiplier' && row.value === '&fg_mult_ui' &&
-      row.kind === 'menu::Kind::Slider');
-    if (!row.value.startsWith('&opts.') && !row.textField && !row.monitorSelector && !hudReset && !reshadeAction && !reshadeFile && !simTurfPage &&
-        !dlss5Page && !uiMirror && !row.gameRow)
-      throw new Error(`table/menu graphics coverage mismatch at ${row.name}`);
     if (row.section !== groups.at(-1).section) {
       if (!titles.has(row.section) || groups.some(group => group.section === row.section)) throw new Error(`table/menu graphics order mismatch at ${row.name}`);
       groups.push({ name: titles.get(row.section), section: row.section, settings: [] });
@@ -342,13 +160,19 @@ export function readGraphicsSettings(page, menu) {
   // The other tabs: every row the menu has there, and nothing it has not
   for (const tabName of OTHER_TABS) {
     const listed = (otherTabs.get(tabName) || []).map(setting => setting.name).sort();
-    const source = rows.filter(row => !row.heading && TAB_NAMES[row.tab] === tabName && !ACTIONS.has(row.name)).map(row => row.name).sort();
-    if (listed.join('\n') !== source.join('\n')) throw new Error(`table/menu ${tabName} coverage mismatch`);
+    const source = rows.filter(row => !row.heading && row.tab === tabName && !ACTIONS.has(row.name)).map(row => row.name).sort();
+    if (listed.join('\n') !== source.join('\n')) {
+      const only = (a, b) => a.filter(name => !b.includes(name)).join(', ') || 'none';
+      throw new Error(`table/menu ${tabName} coverage mismatch: the table alone has ${only(listed, source)}; the menu alone has ${only(source, listed)}`);
+    }
   }
   return [
     ...groups.map(({ section: _section, ...group }) => ({ ...group, tab: 'Graphics', id: `settings-${slug(group.name)}` })),
     ...[...otherTabs].map(([name, tabSettings]) => ({ name, tab: name, id: `settings-${slug(name)}`,
-      settings: tabSettings.map(setting => withSource(setting, name)) })),
+      settings: tabSettings.map(setting => {
+        const { opens: _opens, ...card } = withSource(setting, name);
+        return card;
+      }) })),
   ];
 }
 
@@ -356,11 +180,11 @@ export function readGraphicsSettings(page, menu) {
 export const SHORT_CHOICES = 120;
 
 /// The settings page with its table replaced by the cards: one table, read and replaced in place.
-export async function formatGraphicsSettings(text, menu, processor) {
+export async function formatGraphicsSettings(text, manifests, processor) {
   const table = text.match(TABLE);
   if (!table) throw new Error('Missing the settings table');
   if (text.slice(table.index + table[0].length).match(TABLE)) throw new Error('Expected one settings table');
-  const groups = readGraphicsSettings(text, menu);
+  const groups = readGraphicsSettings(text, manifests);
   const count = groups.reduce((sum, group) => sum + group.settings.length, 0);
   const inline = async value => (await processor.render(publicGameText(value))).code.trim().replace(/^<p>([\s\S]*)<\/p>$/, '$1');
   const rendered = [];

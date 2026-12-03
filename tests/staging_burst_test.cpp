@@ -45,6 +45,7 @@ void destroy_buffer(VkBuffer b, VmaAllocation a) {
     destroys++;
 }
 void logf(const char*, ...) {}
+int tex_btree_fast_cur_mode() { const char* e = std::getenv("FAST"); return e ? std::atoi(e) : 0; }
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
 void logf_at(LogLevel, const char*, ...) {}
 // (texture_frame's: Linux memory pressure is on, and it has just begun; VRAM is near what the driver allows. The cases

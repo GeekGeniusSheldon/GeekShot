@@ -939,7 +939,7 @@ void nr_files_begin() { (void)nr_files_future(); }
 const NrFiles& nr_files() { return nr_files_future().get(); }
 bool nr_files_ready() { return nr_files_future().wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
 /// Which file runs DLSS 5 (dlss_nr_model.h pick): the files found, an RTX 50 (Blackwell) or not, the DLSS 5 model row as the
-/// run started (an RX_VK_DLSS_NR_MODEL over it)
+/// run started
 dlss_nr::Model nr_model_now() {
     const NrFiles& f = nr_files();
     return dlss_nr::pick(dev.facts.arch() == GpuArch::NvidiaBlackwell, {!f.nvidia.empty(), !f.fp16.empty()},

@@ -112,6 +112,67 @@ fn an_instrumented_module_counts_each_block_and_branch_and_registers_them() {
 }
 
 #[test]
+fn a_watched_store_calls_the_hit_only_inside_the_range_and_registers_the_unit() {
+    // (a guest store of 8 bytes, a float store of 4, a stack store, and another store in the next block)
+    let mut f = Function::new(0x8000_5000);
+    let b0 = f.start;
+    let b1 = f.add_block(0x8000_5010);
+    let x0 = f.push(b0, Op::Get(Loc::X(0)));
+    let x1 = f.push(b0, Op::Get(Loc::X(1)));
+    f.push(b0, Op::Store { addr: x0, value: x1, space: Space::Guest, order: None });
+    let w = f.push(b0, Op::Cast(mir::Cast::Trunc, Type::I32, x1));
+    let fl = f.push(b0, Op::Bitcast(Type::F32, w));
+    f.push(b0, Op::Store { addr: x0, value: fl, space: Space::Guest, order: None });
+    let sp = f.push(b0, Op::Get(Loc::Sp));
+    f.push(b0, Op::Store { addr: sp, value: x1, space: Space::Stack, order: None });
+    f.terminate(b0, Term::Jump(Edge::new(Dest::Block(b1), false)));
+    let (y0, y1) = (f.push(b1, Op::Get(Loc::X(0))), f.push(b1, Op::Get(Loc::X(1))));
+    let b = f.push(b1, Op::Cast(mir::Cast::Trunc, Type::I8, y1));
+    f.push(b1, Op::Store { addr: y0, value: b, space: Space::Guest, order: None });
+    f.terminate(b1, Term::Return);
+    f.verify().unwrap();
+
+    let mut plain = Module::new(Options::default());
+    plain.add(&f, Runs::default());
+    let plain = plain.finish();
+    assert!(!plain.contains("watch"), "off, nothing of it:\n{plain}");
+
+    let mut m = Module::new(Options { watch_stores: true, ..Options::default() });
+    m.add(&f, Runs::default());
+    let text = m.finish();
+    let hits: Vec<&str> = text.lines().filter(|l| l.contains("call void @hos_watch_hit(")).collect();
+    assert_eq!(hits.len(), 3, "the guest stores alone, not the stack's:\n{text}");
+    let (e, b0pc, b1pc) = (0x8000_5000u64, 0x8000_5000u64, 0x8000_5010u64);
+    assert!(
+        hits[0].contains(&format!("(i64 {e}, i64 {b0pc}, i32 0, ")) && hits[0].contains(", i32 8, "),
+        "{}",
+        hits[0]
+    );
+    assert!(
+        hits[1].contains(&format!("(i64 {e}, i64 {b0pc}, i32 1, ")) && hits[1].contains(", i32 4, "),
+        "{}",
+        hits[1]
+    );
+    assert!(
+        hits[2].contains(&format!("(i64 {e}, i64 {b1pc}, i32 0, ")) && hits[2].contains(", i32 1, "),
+        "{}",
+        hits[2]
+    );
+    assert!(text.contains("@watch.range = internal global [2 x i64] zeroinitializer"), "{text}");
+    assert!(text.contains("call void @hos_watch_register(ptr @watch.range)"), "{text}");
+    assert!(text.contains("@llvm.global_ctors = appending global [1 x"), "{text}");
+    compiles(&text);
+
+    // (with the profile's counters too: one list of constructors)
+    let mut both = Module::instrumented(Options { watch_stores: true, ..Options::default() }, "lifted_001");
+    both.add(&f, Runs::default());
+    let both = both.finish();
+    assert!(both.contains("@llvm.global_ctors = appending global [2 x"), "{both}");
+    assert_eq!(both.matches("@llvm.global_ctors").count(), 1, "{both}");
+    compiles(&both);
+}
+
+#[test]
 fn a_profile_gives_the_branch_its_weights_and_the_function_its_entries() {
     let mut counts = profile::Function { hash: 1, entries: 40, ..profile::Function::default() };
     counts.blocks.insert(0x8000_1004, 100);
@@ -659,6 +720,34 @@ fn a_thread_local_global_is_asked_for_at_each_access() {
 }
 
 #[test]
+fn a_host_global_s_atomics_keep_their_orderings() {
+    // (a table rule's reader count and its pointer: the add and the load sequentially consistent, the first look
+    // relaxed, the leave a release, each volatile as the C's objects were)
+    use mir::{Order, Rmw};
+    let mut f = Function::new(0x8000_1000);
+    let b0 = f.start;
+    let (table, readers) = (mir::Global::new("hos_t_table"), mir::Global::new("hos_table_readers_t"));
+    f.push(b0, Op::HostAtomicLoad { global: table.clone(), ty: Type::I64, order: Order::Relaxed });
+    let one = f.push(b0, Op::Const { ty: Type::I32, value: 1 });
+    f.push(b0, Op::HostRmw { global: readers.clone(), op: Rmw::Add, value: one, order: Order::SeqCst });
+    f.push(b0, Op::HostAtomicLoad { global: table, ty: Type::I64, order: Order::SeqCst });
+    let minus = f.push(b0, Op::Const { ty: Type::I32, value: 0xffff_ffff });
+    f.push(b0, Op::HostRmw { global: readers, op: Rmw::Add, value: minus, order: Order::Release });
+    f.terminate(b0, Term::Return);
+    f.verify().unwrap();
+    let mut m = Module::new(Options::default());
+    m.add(&f, Runs::default());
+    let text = m.finish();
+    assert!(text.contains("load atomic volatile i64, ptr @hos_t_table monotonic, align 8"), "{text}");
+    assert!(text.contains("load atomic volatile i64, ptr @hos_t_table seq_cst, align 8"), "{text}");
+    assert!(text.contains("atomicrmw volatile add ptr @hos_table_readers_t, i32 1 seq_cst, align 4"), "{text}");
+    assert!(text.contains("atomicrmw volatile add ptr @hos_table_readers_t, i32 -1 release, align 4"), "{text}");
+    assert!(text.contains("@hos_t_table = external global i64"), "{text}");
+    assert!(text.contains("@hos_table_readers_t = external global i32"), "{text}");
+    compiles(&text);
+}
+
+#[test]
 fn a_splat_wider_than_128_bits_is_written_lane_by_lane() {
     // (SQRDMULH's form: the 4 x 32 products widened to 4 x i64, a <4 x i64> splat of its rounding 1 << 30 added and
     // shifted by a splat of 31. Every lane is the splat's value, the lanes past 128 bits too)
@@ -712,4 +801,27 @@ fn a_nan_constant_is_defined_with_its_payload() {
     }
     assert!(text.contains(&format!("bitcast i32 {} to float", 0x7fc0_1234)), "{text}");
     compiles(&text);
+}
+
+#[test]
+fn the_abi_is_the_runtime_s_a64_config_h() {
+    // (builder/rt/a64_config.h, which the runtime is built with: the IR's fixed choices are its values)
+    let h = include_str!("../../../rt/a64_config.h");
+    let define = |name: &str| {
+        let line = h.lines().find(|l| l.starts_with(&format!("#define {name} "))).unwrap_or_else(|| panic!("{name}"));
+        let v = line.split_whitespace().nth(2).unwrap().trim_end_matches("ULL");
+        match v.strip_prefix("0x") {
+            Some(hex) => u64::from_str_radix(hex, 16).unwrap(),
+            None => v.parse::<u64>().unwrap(),
+        }
+    };
+    assert_eq!(define("A64_HOST_BASE"), abi::MEMORY_BASE);
+    assert_eq!(define("A64_DIRTY_PAGES"), abi::DIRTY_PAGES);
+    assert_eq!(define("A64_MARK_BITMAP") == 1, abi::MARK_BITMAP);
+    assert_eq!(define("A64_POLLING") == 1, abi::POLLS);
+    assert!(Options::default().abi_differs().is_empty());
+    let o = Options { polls: false, dirty_pages: 4096, ..Options::default() };
+    assert_eq!(o.abi_differs(), ["polls", "the page marks' size"]);
+    let o = Options { callee_saved: false, count_checks: true, ..Options::default() };
+    assert!(o.abi_differs().is_empty(), "the sync and the counters are no part of the ABI");
 }

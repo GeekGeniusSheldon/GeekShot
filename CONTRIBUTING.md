@@ -18,7 +18,7 @@ will. That includes:
   folder `--cache` names: the game's code modules, `image.bin`, the lifted IR in `gen/`, the objects), `longshot_romfs.idx`,
   `work/` and everything in it, and the development folder (`python -I scripts/dev.py paths`: bases, stores, runs and
   screenshots);
-- `longshot.exe`, `longshot_vk.dll` and other build output, development bases, packs and runtimes, run profiles
+- `longshot-game.exe`, `longshot_vk.dll` and other build output, development bases, packs and runtimes, run profiles
   (perf or Tracy captures), frame dumps, and the game folder's `cache/` (`longshot_programs.bin` and its `.idx`,
   `longshot_pipelines.bin`, `longshot_vk_pipelines.bin`). The play profiles in `assets/profiles/` (the guest profile and
   the renderer's profile) are not on this list: they hold no game code or data and are committed
@@ -97,8 +97,8 @@ behaves (a function's name and arguments, a result code, the order of calls) is 
 replacements for the console's functions are written from such facts; describe them in your own words and cite a
 public source when there is one.
 
-The third-party parts (Eden, suyu, Sirit, the Vulkan Memory Allocator, SDL, Opus, Dear ImGui, zstd, the Libertinus
-fonts, zbic, AMD's FidelityFX headers and SDK, the CRT shaders, Kenney's input prompts and Tracy, among
+The third-party parts (Eden, suyu, Sirit, the Vulkan Memory Allocator, SDL, Opus, Dear ImGui, zstd, the Atkinson Hyperlegible
+Next and Libertinus fonts, zbic, AMD's FidelityFX headers and SDK, the CRT shaders, Kenney's input prompts and Tracy, among
 others; and a64-kit, whose notice for host/ and builder/rt is host/NOTICE.TOTKPort.md) keep their own notices: preserve
 them, and don't relicense their code. NVIDIA's DLSS
 SDK is not one of them: it is never in the repository ([upscaler SDKs](docs/dev/setup.md#upscaler-sdks-optional)). Nor

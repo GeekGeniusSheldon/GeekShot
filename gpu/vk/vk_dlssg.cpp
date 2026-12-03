@@ -25,11 +25,11 @@
 // and with Streamline that start is sl.common's, when the device is made. So the folders vk_dlss.cpp names for DLSS's
 // runtime go to Streamline too (dlssg_load's pathsToPlugins, after the plugins' own folder): without them NGX did not look in
 // the game folder's ngx\, and DLSS and DLAA failed with 0xbad00004 (feature not found) unless nvngx_dlss.dll was also beside
-// longshot.exe or NGX had a DLSS of its own downloads (C:\ProgramData\NVIDIA\NGX\models).
+// longshot-game.exe or NGX had a DLSS of its own downloads (C:\ProgramData\NVIDIA\NGX\models).
 //
 // Streamline's binaries are NVIDIA's, under NVIDIA's licenses (the SDK's license.txt, nvngx_dlss.license.txt and
 // reflex.license.txt), never part of Longshot (its MIT headers, third_party/streamline, are what this compiles with):
-// longshot-builder puts them beside longshot.exe for a profile that takes Streamline (its player chose it and accepted
+// longshot-builder puts them beside longshot-game.exe for a profile that takes Streamline (its player chose it and accepted
 // those licenses), and scripts/fetch.py streamline --game copies them there from the SDK's bin/x64 (sl.interposer.dll,
 // sl.common.dll, sl.dlss_g.dll, sl.reflex.dll, sl.pcl.dll, nvngx_dlssg.dll, NvLowLatencyVk.dll); sl.interposer.dll is
 // loaded only on a PC with an NVIDIA GPU and with NVIDIA's valid signature.
@@ -104,9 +104,9 @@ struct State {
     std::mutex mu;
     // (written by dlssg_load alone, before the renderer has a second thread, and read without the lock after it)
     dlssg_rules::Start start;   // (the run's switches, and the rows as saved)
-    bool could = false;         // (Streamline's files are beside longshot.exe, and it did not fail to start in this run)
+    bool could = false;         // (Streamline's files are beside the game's exe, and it did not fail to start in this run)
     // (sl.interposer.dll's NVIDIA signature: -1 not checked yet, 0 not valid, 1 valid. dlssg_load checks it where it starts
-    // Streamline, else a thread of its own does, started there; the menu only reads it: signed_ok)
+    // Streamline, else a thread of its own does, started there; the menu's rows only read it: signed_ok)
     std::atomic<int> signature{-1};
     bool rect = true;           // (RX_VK_DLSSG_RECT)
     // (loaded: Streamline's loader is the renderer's. active: and it makes DLSS FG's frames; false again once it gave up)
@@ -182,21 +182,16 @@ int env_switch(const char* name) {   // (-1: unset)
     return e && *e ? atoi(e) : -1;
 }
 
-/// The four rows that decide the start, as longshot_options.ini has them (the menu reads its file after the instance is
-/// made: vk_menu.cpp menu_init, which clamps and takes RX_VK_FRAMEGEN_MULT over the first the same way). No file, or no
-/// such line: the row's default
+/// The rows that decide the start, as the run started with them (the game's snapshot, the run's --set or LONGSHOT_SET over
+/// the settings file's). Frame generation's mode (0 Off, 1 Auto, 2 Fixed) and its multiplier make Start's framegen (0, 1, or
+/// 2 to 8)
 void saved_rows(dlssg_rules::Start& s) {
-    if (FILE* f = fopen(options_path().c_str(), "r")) {   // (vk_paths.h)
-        char line[512];
-        while (fgets(line, sizeof line, f)) {
-            if (!strncmp(line, "frame_generation=", 17)) s.framegen = std::clamp(atoi(line + 17), 0, 8);
-            else if (!strncmp(line, "frame_generation_by=", 20)) s.framegen_by = std::clamp(atoi(line + 20), 0, 2);
-            else if (!strncmp(line, "dlss=", 5)) s.upscaler = std::clamp(atoi(line + 5), 0, 8);
-            else if (!strncmp(line, "dlss_fg_through=", 16)) s.through = std::clamp(atoi(line + 16), 0, 1);
-        }
-        fclose(f);
-    }
-    if (const char* e = getenv("RX_VK_FRAMEGEN_MULT")) s.framegen = std::clamp(atoi(e), 2, 8);
+    const LsSettings& at = settings_start();
+    const int mode = std::clamp(at.frame_generation, 0, 2);
+    s.framegen = mode < 2 ? mode : std::clamp(at.frame_generation_multiplier, 2, 8);
+    s.framegen_by = std::clamp(at.frame_generation_by, 0, 2);
+    s.upscaler = std::clamp(at.dlss, 0, 8);
+    s.through = std::clamp(at.dlss_fg_through, 0, 1);
 }
 
 /// The run's switches (dlssg_rules.h Start), each read as the code it belongs to reads it
@@ -217,9 +212,10 @@ void run_switches(dlssg_rules::Start& s) {
 dlssg_rules::Start rows_now(const State& s) {
     dlssg_rules::Start now = s.start;
     now.framegen = opts.framegen, now.framegen_by = opts.framegen_by, now.upscaler = dlssg_upscaler(opts.dlss);   // (as it runs)
-    // (NGX only with its DLSS-G runtime there, as the start reads it: dlssg_load)
-    now.through = dlssg_rules::through_saved(opts.dlss_fg_through,
-                                             opts.dlss_fg_through != dlssg_rules::kThroughNgx || dlss_fg_runtime_found());
+    // (the DLSS FG through setting as the game holds it now: NGX only with its DLSS-G runtime there, as the start reads it,
+    // dlssg_load)
+    const int through = std::clamp(settings_now().dlss_fg_through, 0, 1);
+    now.through = dlssg_rules::through_saved(through, through != dlssg_rules::kThroughNgx || dlss_fg_runtime_found());
     return now;
 }
 
@@ -273,7 +269,7 @@ void sl_log(sl::LogType type, const char* msg) {
     if (type == sl::LogType::eInfo) {   // (Streamline's own sl.log has those, but for one)
         // (the NVIDIA app's DLSS override: NGX takes DLSS's and DLSS-G's models from NVIDIA's folder, with the presets the
         // app sets. Streamline then looks for NVIDIA's version of each of its plugins, and loads them only when it finds
-        // all of them; when it does not, it says so and keeps the ones beside longshot.exe. sl.log says which)
+        // all of them; when it does not, it says so and keeps the ones beside the game's exe. sl.log says which)
         static std::atomic<bool> told{false}, kept{false};
         if (m.find("OTA override DRS key is set") != std::string::npos && !told.exchange(true)) {
             logf("vk: Streamline: the NVIDIA app's DLSS override is on: NGX takes DLSS's and DLSS-G's models from "
@@ -282,7 +278,7 @@ void sl_log(sl::LogType type, const char* msg) {
         }
         if (m.find("Not all override plugins available") != std::string::npos && !kept.exchange(true)) {
             logf("vk: Streamline: NVIDIA's override of its plugins is not complete on this PC: Streamline keeps the "
-                 "plugins beside longshot.exe");
+                 "plugins beside longshot-game.exe");
         }
         return;
     }
@@ -379,25 +375,25 @@ PFN_vkGetInstanceProcAddr dlssg_load() {
     const DWORD n = GetModuleFileNameW(nullptr, exe.data(), (DWORD)exe.size());
     if (!n || n >= exe.size()) return nullptr;   // (no folder: never a relative path, which would load sl.interposer.dll from elsewhere)
     exe.resize(n);
-    s.dir = exe.substr(0, exe.find_last_of(L"\\/") + 1);   // (beside longshot.exe: bin\ in a game folder with the launcher)
+    s.dir = exe.substr(0, exe.find_last_of(L"\\/") + 1);   // (beside the game's exe, in the game folder)
     s.game_dir = game_folder(s.dir);
     const std::wstring path = s.dir + L"sl.interposer.dll";
     s.could = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    // (the DLSS FG through row at NGX needs NGX's DLSS-G runtime: without it, Streamline as by default, said where it would
-    // start. The options file is the launcher's for all its builds)
+    // (the DLSS FG through setting at NGX needs NGX's DLSS-G runtime: without it, Streamline as by default, said where it
+    // would start. The settings file is the launcher's for all its builds)
     if (s.start.through == dlssg_rules::kThroughNgx && !dlss_fg_runtime_found()) {
         s.start.through = dlssg_rules::kThroughStreamline;
         if (s.could && dlssg_rules::starts(s.start))
-            logf("vk: Streamline: the DLSS FG through row chooses NVIDIA's NGX, but no nvngx_dlssg.dll is in NGX's folders: "
-                 "DLSS Frame Generation takes Streamline");
+            logf("vk: Streamline: the DLSS FG through setting chooses NVIDIA's NGX, but no nvngx_dlssg.dll is in NGX's "
+                 "folders: DLSS Frame Generation takes Streamline");
     }
-    // (the DLSS FG through row at NGX, where Streamline would start with it at Streamline: said)
+    // (the DLSS FG through setting at NGX, where Streamline would start with it at Streamline: said)
     if (s.could && dlssg_rules::through_keeps_out(s.start))
-        logf("vk: Streamline: not started: the DLSS FG through row chooses NVIDIA's NGX (dlss_fg_through=1) for DLSS Frame "
-             "Generation");
-    // (not started with its files there: NVIDIA's signature checked on a thread of its own, for the menu's DLSS FG through
-    // row and restarts (signed_ok), never on the menu's thread: WinTrust can take long, building the certificate chain.
-    // Where it starts, the check is made below, before it is loaded; a --prepare-shaders run has no menu)
+        logf("vk: Streamline: not started: the DLSS FG through setting chooses NVIDIA's NGX (dlss_fg_through=1) for DLSS "
+             "Frame Generation");
+    // (not started with its files there: NVIDIA's signature checked on a thread of its own, for the DLSS FG through row and
+    // the restarts (signed_ok), never on the menu's thread: WinTrust can take long, building the certificate chain. Where it
+    // starts, the check is made below, before it is loaded; a --prepare-shaders run has no menu)
     if (s.could && !s.start.prepare_only && !dlssg_rules::starts(s.start))
         std::thread([path] {
             st().signature.store(sl::security::verifyEmbeddedSignature(path.c_str()) ? 1 : 0, std::memory_order_release);
@@ -433,7 +429,7 @@ PFN_vkGetInstanceProcAddr dlssg_load() {
         return nullptr;
     }
     static const sl::Feature features[] = {sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
-    // (the plugins: the first of these folders that has any, beside longshot.exe; none downloaded over the air is asked for,
+    // (the plugins: the first of these folders that has any, beside the game's exe; none downloaded over the air is asked for,
     // though the NVIDIA app's DLSS override has Streamline look for NVIDIA's version of each all the same (sl_log). The
     // others are where DLSS's runtime is: sl.common hands NGX every folder here, and NGX's first start is Streamline's
     // (dlss_runtime_folders))
@@ -513,7 +509,7 @@ namespace {
 dlssg_rules::Run run_of(const State& s) {
     return s.active.load() ? dlssg_rules::RUNNING : s.loaded.load() ? dlssg_rules::GAVE_UP : dlssg_rules::NOT_STARTED;
 }
-/// Whether sl.interposer.dll beside longshot.exe has NVIDIA's valid signature, as dlssg_load checks it before it loads
+/// Whether sl.interposer.dll beside the game's exe has NVIDIA's valid signature, as dlssg_load checks it before it loads
 /// it: its answer where it started Streamline, else its thread's (no until that thread is done)
 bool signed_ok(const State& s) { return s.signature.load(std::memory_order_acquire) == 1; }
 /// Whether Streamline's files pass dlssg_load's checks here: there, with NVIDIA's signature, on an NVIDIA GPU. The device
@@ -524,13 +520,14 @@ bool streamline_files(const State& s) { return s.could && dev.props.vendorID == 
 bool could_start(const State& s) {
     return s.could && dev.props.vendorID == 0x10DE && dlss_fg_unavailable() == FG_SKIP_NONE && signed_ok(s);
 }
-/// A pending signature may still pass. Keep the restart indication until the asynchronous check finishes.
+/// could_start, with a signature still being checked counted as one that may pass: the restart is said until that thread
+/// is done
 bool could_start_or_pending(const State& s) {
     return s.could && dev.props.vendorID == 0x10DE && dlss_fg_unavailable() == FG_SKIP_NONE &&
            s.signature.load(std::memory_order_acquire) != 0;
 }
-/// The restarts' could where the DLSS FG through row is concerned (dlssg_rules.h through_could): could_start, or, the run
-/// started at NGX, Streamline's files and DLSS running here (NGX's no to its own DLSS-G says nothing of Streamline's)
+/// The restarts' could where the DLSS FG through setting is concerned (dlssg_rules.h through_could): could_start, or, the
+/// run started at NGX, Streamline's files and DLSS running here (NGX's no to its own DLSS-G says nothing of Streamline's)
 bool through_could(const State& s) {
     return dlssg_rules::through_could(streamline_files(s), dlss_fg_unavailable() == FG_SKIP_NONE, dlss_why() == DLSS_OK,
                                       s.start.through);
@@ -554,7 +551,7 @@ int dlssg_restart_needed() {
     const dlssg_rules::Run run = run_of(s);
     // (not started: offered only where it would start, and DLSS FG runs here as far as NGX knows)
     const bool could = could_start_or_pending(s);
-    // (one the DLSS FG through row alone takes is that row's: its own restart value, so one row names it)
+    // (one the DLSS FG through setting alone takes is that row's: its own restartWhen, so one row names it)
     return dlssg_rules::restart_needed(run, could, rows_now(s)) && !dlssg_through_restart() ? 1 : 0;
 }
 
@@ -573,8 +570,8 @@ int dlssg_through_row() {
     // (the rows first: hidden by them, nothing else is asked)
     if (dlssg_rules::through_row(true, now) == dlssg_rules::THROUGH_HIDDEN) return dlssg_rules::THROUGH_HIDDEN;
     // (both ways: Streamline's files pass its checks here, and NGX's DLSS-G runtime is in a folder NGX looks in; or the
-    // run started at NGX, so a player whose NGX makes no frames can choose Streamline again)
-    // (Streamline's files first: without them nothing else is looked for)
+    // run started at NGX, so a player whose NGX makes no frames can choose Streamline again. Streamline's files first:
+    // without them nothing else is looked for)
     const bool files = streamline_files(s);
     const bool offered = files && dlssg_rules::through_offered(files, dlss_fg_unavailable() == FG_SKIP_NONE,
                                                                dlss_why() == DLSS_OK, dlss_fg_runtime_found(),
@@ -658,7 +655,7 @@ bool dlssg_shutdown() {
     }
     const sl::Result r = s.shutdown();
     logf("vk: Streamline shut down for the exit (result %d)", (int)r);
-    // (present_image_mu and dev.present_mu stay held: the process ends next (host/hos_relaunch.c hos_window_closed_exit), and
+    // (present_image_mu and dev.present_mu stay held: the process ends next (host/hos_close.c hos_window_closed_exit), and
     // a present or a submit after this would go through Streamline's hooks, or use what it let go)
     return true;
 }
@@ -845,16 +842,16 @@ void hold_until(int64_t at) {
     while (hold_now() < at) YieldProcessor();
 }
 
-/// A pace switch (dlssg_pace.h): its microseconds, 0 off; its default unset, or when it is not a number from 0 to most.
-/// given: whether it gave its own value
-int64_t pace_switch(const char* name, int64_t def, int64_t most, bool* given = nullptr) {
-    const char* e = getenv(name);
+/// A pace setting (dlssg_pace.h; system/upscaling-settings, once a switch): set is its value, 0 Auto (the default), else its
+/// microseconds plus add (the grid's 1: 0, off); the default too when it is out of 0 to most. given: whether it gave its own
+/// value
+int64_t pace_setting(const char* name, int32_t set, int32_t add, int64_t def, int64_t most, bool* given = nullptr) {
     if (given) *given = false;
-    if (!e || !*e) return def;
-    char* end = nullptr;
-    const long long v = strtoll(e, &end, 10);
-    if (end == e || *end || v < 0 || v > most) {
-        logf("vk: %s=%s is not a number of microseconds from 0 to %lld: its default, %lld", name, e, (long long)most, (long long)def);
+    if (set <= 0) return def;
+    const long long v = (long long)set - add;
+    if (v < 0 || v > most) {
+        logf("vk: %s=%d is not a number of microseconds from 0 to %lld, plus %d: its default, %lld", name, (int)set,
+             (long long)most, (int)add, (long long)def);
         return def;
     }
     if (given) *given = true;
@@ -866,16 +863,19 @@ int64_t pace_switch(const char* name, int64_t def, int64_t most, bool* given = n
 struct Pace {
     dlssg_pace::Hold hold;
     std::atomic<int64_t> toggle{0};
-    bool from_screen = false;   // (RX_VK_DLSSG_TOGGLE unset or not valid, its default: the hold from the screen's VRR floor)
+    bool from_screen = false;   // (dlssg_toggle_us Auto or not valid, its default: the hold from the screen's VRR floor)
     int64_t toggled = 0;        // (when the last toggle's hold ended)
 };
 Pace& pace() {
     static Pace& p = *[] {
         auto* n = new Pace;
-        n->hold.hold = pace_switch("RX_VK_DLSSG_HOLD", dlssg_pace::kHoldUs, 16000) * 1000;
-        n->hold.grid_max = pace_switch("RX_VK_DLSSG_HOLD_GRID", dlssg_pace::kGridUs, 8000) * 1000;
+        const LsSettings& s = settings_start();
+        // (the hold and the toggle in microseconds, 0 Auto: a slider of 10 us steps, so the old switch's 0 is gone; the grid
+        // its microseconds plus one)
+        n->hold.hold = pace_setting("dlssg_hold_us", s.dlssg_hold_us, 0, dlssg_pace::kHoldUs, 16000) * 1000;
+        n->hold.grid_max = pace_setting("dlssg_hold_grid_us", s.dlssg_hold_grid_us, 1, dlssg_pace::kGridUs, 8000) * 1000;
         bool given = false;
-        n->toggle = pace_switch("RX_VK_DLSSG_TOGGLE", dlssg_pace::kToggleUs, 50000, &given) * 1000;
+        n->toggle = pace_setting("dlssg_toggle_us", s.dlssg_toggle_us, 0, dlssg_pace::kToggleUs, 50000, &given) * 1000;
         n->from_screen = !given;
         logf("vk: Streamline DLSS Frame Generation: a game frame's present held %.1f ms after the game's own (within %.1f ms "
              "of the line through its presents: from the line), and once for %.1f ms%s when the driver shows the frames unevenly",
@@ -959,7 +959,7 @@ std::string vrr_range(const edid_vrr::Range& v) {
 
 }  // namespace
 
-bool dlssg_toggles() { return pace().toggle > 0; }   // (0 only with RX_VK_DLSSG_TOGGLE=0: the screen's hold is never 0)
+bool dlssg_toggles() { return pace().toggle > 0; }   // (never 0 now: dlssg_toggle_us has no 0 of its own, and the screen's hold is never 0)
 
 void dlssg_swapchain_made() {
     if (!dlssg_active()) return;   // (given up: nothing is held, and the log says nothing of a hold)

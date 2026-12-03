@@ -18,7 +18,7 @@ def main():
     for needle, why in (
         ("dev.props.vendorID == 0x1002", "the rule is no longer limited to AMD"),
         ("dev.driver_id != VK_DRIVER_ID_MESA_RADV", "RADV builds task and mesh programs without the optimizer again"),
-        ('"RX_VK_MESH_OPT"', "RX_VK_MESH_OPT=1 no longer builds them with the optimizer"),
+        ("settings_start().mesh_optimizer", "the mesh_optimizer setting (RX_VK_MESH_OPT=1) no longer builds them with the optimizer"),
         ("if (amd && !mesh_opt)", "the optimizer is not turned off by the AMD rule and its override"),
         ("VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT", "the rule no longer turns the optimizer off"),
     ):

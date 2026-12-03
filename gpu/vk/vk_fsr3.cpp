@@ -808,7 +808,7 @@ bool fsr3_wanted() { return !fsr3_on_chain() && fsr3_chosen(); }
 // (the chain's prep takes it so for an engine with fsr_depth), its motion toward the frame before in render pixels with the
 // skinned draws' own drawn over the camera's (vk_temporal.cpp actor_motion), and the jitter the host gave the camera. The
 // passes' picture (RGBA16F at the output size) is copied into the chain's output. The existing perceptual path squares it
-// into the network's packed output; PsychoV35's linear HDR path writes it unchanged into matching RGBA16F output.
+// into the network's packed output; the RGBA16F scene's linear HDR path writes it unchanged into matching RGBA16F output.
 namespace {
 struct ChainState {
     std::chrono::steady_clock::time_point last{};
@@ -892,13 +892,10 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
 }
 void chain_release() { fsr3::release(); }   // (the passes stay; their images are made again when FSR 3.1 draws next)
 uint64_t chain_memory() { return fsr3::memory(); }   // (its internal images, for the chain's status line)
-// The vendored passes are already compiled with HDR_COLOR_INPUT=1. Only PsychoV35 opts into
-// the chain's linear HDR preparation/output; keep Vanilla's existing perceptual path unchanged.
-bool chain_hdr() {
-    static const bool enabled = upscaler_rows::psychov35_compatibility(env_switch("RX_VK_PSYCHOV35_DLSS"));
-    return enabled && scene_tonemap_on();
-}
-// (fsr_depth: its passes are built with FFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH, scripts/shaders.py fsr3; retry: an
+// The vendored passes are already compiled with HDR_COLOR_INPUT=1. Only the RGBA16F scene (a mod's, vk_menu.h
+// scene_rgba16f) opts into the chain's linear HDR preparation/output; the game's own scene keeps its perceptual path.
+bool chain_hdr() { return scene_rgba16f(); }
+// (fsr_depth: its passes are built with FFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH, shaders/recipes.toml; retry: an
 // evaluation that fails (no room for its constants in the frame's stream) leaves that frame to the network, and the next one
 // tries again. Named, so a field added to TemporalEngine cannot shift these into another)
 const TemporalEngine kChainEngine{.name = "AMD FSR 3.1", .short_name = "FSR 3.1", .start = chain_start,

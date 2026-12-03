@@ -34,6 +34,12 @@ struct Game {
         at = line + off;
         return hold.target(at, wait, at + lag);
     }
+    /// The next present's target after the game's own present (`at`, which present() moves: read after it, as an
+    /// operand of the same expression is not)
+    int64_t held() {
+        const int64_t t = present();
+        return t - at;
+    }
 };
 
 static void hold_alone() {
@@ -58,7 +64,7 @@ static void hold_alone() {
     CHECK(g.hold.target(g.at + kFrame60, 0, g.at + kFrame60 - 1) == 0);
     CHECK(g.hold.target(g.at + kFrame60, 0, g.at + kFrame60 + 101 * kMs) == 0);
     CHECK(g.hold.last_game == g.at && g.hold.frame == kFrame60);
-    CHECK(g.present() == g.at + kHoldUs * kUs);
+    CHECK(g.held() == kHoldUs * kUs);
     // (the switch at 0: no hold)
     Game off;
     off.hold.hold = 0;
@@ -71,14 +77,14 @@ static void frame_rates() {
     slow.frame = 2 * kFrame60, slow.line = kStart - slow.frame;
     slow.hold.grid_max = 0;
     slow.present();
-    for (int i = 0; i < 100; i++) CHECK(slow.present() == slow.at + kHoldUs * kUs);
+    for (int i = 0; i < 100; i++) CHECK(slow.held() == kHoldUs * kUs);
     // (120 fps: the same share of the frame, half the hold; 240: a quarter)
     for (int div : {2, 4}) {
         Game fast;
         fast.frame = kFrame60 / div, fast.line = kStart - fast.frame;
         fast.hold.grid_max = 0;
         fast.present();
-        for (int i = 0; i < 100; i++) CHECK(close_to(fast.present(), fast.at + kHoldUs * kUs / div, 10));
+        for (int i = 0; i < 100; i++) CHECK(close_to(fast.held(), kHoldUs * kUs / div, 10));
     }
     // (above 60 fps, worked out again only when the frame time moved by a sixteenth: its own noise does not move the hold)
     Hold h;
@@ -95,10 +101,10 @@ static void frame_rates() {
     settling.hold.grid_max = 0;
     settling.frame = 3 * kFrame60 / 4, settling.line = kStart - settling.frame;
     for (int i = 0; i < 5; i++) settling.present();
-    CHECK(settling.present() < settling.at + kHoldUs * kUs);
+    CHECK(settling.held() < kHoldUs * kUs);
     settling.frame = kFrame60;
     for (int i = 0; i < 100; i++) settling.present();
-    CHECK(settling.present() == settling.at + kHoldUs * kUs);
+    CHECK(settling.held() == kHoldUs * kUs);
 }
 
 static void below_the_cap() {
@@ -118,7 +124,7 @@ static void below_the_cap() {
     }
     // (back at its cap: held again, and the line once it has its presents)
     for (int i = 0; i < 40; i++) g.present();
-    CHECK(!g.hold.below && g.present() == g.at + kHoldUs * kUs && !g.hold.on_grid);
+    CHECK(!g.hold.below && g.held() == kHoldUs * kUs && !g.hold.on_grid);
     for (int i = 0; i < 70; i++) g.present();
     CHECK(g.present() != 0 && g.hold.on_grid);
 }
@@ -191,7 +197,7 @@ static void hold_on_the_grid() {
     for (int i = 0; i < 100; i++) hitch.present();
     CHECK(hitch.hold.on_grid);
     hitch.line += 200 * kMs;
-    for (int i = 0; i < Grid::W; i++) CHECK(hitch.present() == hitch.at + kHoldUs * kUs && !hitch.hold.on_grid);
+    for (int i = 0; i < Grid::W; i++) CHECK(hitch.held() == kHoldUs * kUs && !hitch.hold.on_grid);
     hitch.present();
     CHECK(hitch.hold.on_grid && hitch.hold.frame == kFrame60);
     // (120 fps: the grid reaches an eighth of the frame, 1.04 ms, where 1.5 would be a fifth of it)

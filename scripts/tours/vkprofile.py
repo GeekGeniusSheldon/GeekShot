@@ -131,13 +131,13 @@ def raw_problem(path):
 
 
 def profdata_tool():
-    """The llvm-profdata of the compiler that builds the renderer: tools.lock's (dev.py's build tools: emsdk's on Linux,
+    """The llvm-profdata of the compiler that builds the renderer: tools.lock's (dev.py's build tools: llvm's on Linux,
     llvm-mingw's on Windows), else the PATH's"""
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     from devtools import build
     exe = ".exe" if os.name == "nt" else ""
     dirs = build.tool_dirs()
-    for d in (os.path.join(dirs.get("emsdk", ""), "upstream", "bin"), os.path.join(dirs.get("llvm-mingw", ""), "bin")):
+    for d in (os.path.join(dirs.get(name, ""), "bin") for name in ("llvm", "llvm-mingw")):
         if os.path.isfile(os.path.join(d, "llvm-profdata" + exe)):
             return os.path.join(d, "llvm-profdata" + exe)
     found = shutil.which("llvm-profdata")

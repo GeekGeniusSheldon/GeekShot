@@ -3,7 +3,7 @@
 // in the alpha. The game draws its HUD into the same picture as the scene, after its gameplay upscale; the renderer keeps
 // a copy of that picture from just after the upscale (framegen_hud_before), so whatever differs from it in the picture as
 // presented (the hearts, the minimap, the button prompts, their see-through parts and soft edges) is the HUD: alpha 0
-// there, 1 elsewhere. The patched interpolation (scripts/fsr3_shaders.py FI_PATCHES) keeps those pixels where they are.
+// there, 1 elsewhere. The patched interpolation (recipes.toml's patches) keeps those pixels where they are.
 // And the same crop of the picture before the HUD: FSR 3.1's own HUD-less colour (vk_fsr3fi.h Inputs::present), which it
 // interpolates instead, so no HUD of either frame is moved with the scene, and on which it lays this frame's HUD after.
 // (tests/test_fsr3fi_hudless_colour.py compiles hudless_colour as C++, and makes fg_hud_comp_spv.h: --write)

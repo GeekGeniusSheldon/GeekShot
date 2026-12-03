@@ -28,7 +28,12 @@ using VkFormat = unsigned;
 constexpr VkFormat VK_FORMAT_UNDEFINED = 0, SCENE = 1, MOVIE = 2;
 constexpr unsigned VK_IMAGE_VIEW_TYPE_2D = 1;
 enum class ViewUse { Sample, Storage };
-struct Texture { uint32_t width, height; VkFormat format; };
+struct Texture {
+    uint32_t width, height;
+    VkFormat format;
+    bool astc = false, bc = false;
+    Texture(uint32_t w, uint32_t h, VkFormat f) : width(w), height(h), format(f) {}
+};
 struct Descriptor { unsigned handle; VkFormat format; };
 struct StageInfo {
     bool uses_cooperative_matrix;
@@ -45,6 +50,23 @@ bool frames_wanted() { return enabled; }
 bool dlss_takes = false;
 bool framegen_hud_wanted() { return fsr3fi::frames_wanted() || dlss_takes; }
 namespace reshade { std::atomic<bool> enabled{false}; }
+// (the mods' screen effects and world layer: either wants the gameplay picture too, and the scene before it)
+bool fx_on = false, world_on = false;
+bool fx_any() { return fx_on; }
+bool world_layer_any() { return world_on; }
+// (the scene's view format: its texture's NVN format, here the same as the image's)
+struct nvn_tex { int format; };
+struct nvn_view {};
+constexpr int NVN_SCENE = 7;
+bool texture_of(int id, nvn_tex* t, nvn_view*, bool* has_view) {
+    *t = {id == 1 ? NVN_SCENE : 0};
+    *has_view = false;
+    return id == 1;
+}
+int view_nvn_format(const nvn_tex* t, const nvn_view* v) { return v ? -1 : t->format; }
+VkFormat view_format_of(VkFormat image, bool, bool, int view_nvn, ViewUse, VkFormat) {
+    return view_nvn == NVN_SCENE ? image : VK_FORMAT_UNDEFINED;
+}
 
 Texture in_tex{1920, 1080, SCENE}, out_tex{1920, 1080, SCENE};
 uint32_t output_level = 0;
@@ -97,6 +119,21 @@ int main() {
     dlss_takes = false;
     reshade::enabled = true;
     expect("ReShade could not find the gameplay picture without frame generation", full, &out_tex);
+    reshade::enabled = false;
+    fx_on = true;
+    expect("A mod's screen effect could not find the gameplay picture", full, &out_tex);
+    fx_on = false;
+    world_on = true;
+    expect("A mod's world layer could not find the gameplay picture", full, &out_tex);
+    Texture* scene = nullptr;
+    VkFormat scene_format = VK_FORMAT_UNDEFINED;
+    uint32_t level = 0;
+    if (upscale_picture(NvnState{}, full, &level, &scene, &scene_format) != &out_tex || scene != &in_tex ||
+        scene_format != SCENE) {
+        std::fprintf(stderr, "The scene before the upscale, or its format, was not given\n");
+        std::exit(1);
+    }
+    world_on = false;
     std::puts("PASS: FSR 3.1 HUD capture selects the native gameplay picture and keeps its other guards");
 }
 '''

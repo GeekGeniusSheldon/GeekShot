@@ -11,7 +11,7 @@
 
 namespace mkwvk::fps_stats {
 
-/// The FPS counter row (opts.show_fps, saved as fps_counter=): an options file from before the levels has 0 Off or 1 On,
+/// The FPS counter row (the fps-counter mod's fps_counter setting; LsFrameStats.detail): an options file from before the levels has 0 Off or 1 On,
 /// and 1 is the counter as it was, the number alone. Dev: the Breakdown and the renderer's own numbers under it (dev_line)
 enum Level { kOff, kFps, kFrameTime, kGraph, kBreakdown, kDev, kLevels };
 inline int level_of(int saved) { return std::clamp(saved, (int)kOff, (int)kLevels - 1); }
@@ -62,16 +62,16 @@ inline int rate_line(char* b, size_t n, int64_t bytes, double seconds) {
     return snprintf(b, n, "%.1f MB/s", std::max<int64_t>(bytes, 0) / (1024.0 * 1024.0) / seconds);
 }
 
-/// The FPS counter position row (opts.fps_corner): bit 0 the left side, bit 1 the bottom
+/// The FPS counter position row (the fps-counter mod's fps_counter_position): bit 0 the left side, bit 1 the bottom
 inline const char* corner_name(int v) {
     static const char* const t[] = {"Top right", "Top left", "Bottom right", "Bottom left"};
     return t[std::clamp(v, 0, 3)];
 }
 
 /// Where a frame's time went, on the thread that presents (the parts add up to the frame's time): the game's code (what
-/// is left), the renderer's recording and submitting, waits for the GPU (a recording slot, OoT's own poll for its frame's
+/// is left), the renderer's recording and submitting, waits for the GPU (a recording slot, the game's own poll for its frame's
 /// GPU work), and the wait for the frame's turn (the frame pacing, the game's own sleeps, vsync). (longshot) And the game's
-/// waits for its fences, on any of its threads (OoT's main thread makes most): for work the renderer had not recorded yet
+/// waits for its fences, on any of its threads (the game's main thread makes most): for work the renderer had not recorded yet
 /// (kWaitRender), or had and the GPU had not run yet (kWaitGpu). On another thread they are carved out of the game's part:
 /// the presenting thread waited for that thread meanwhile. kWaitRender also takes the present's wait for room (the render
 /// thread a frame behind). kWaitMain: with the render thread, the present's wait for the main thread's signal that the frame

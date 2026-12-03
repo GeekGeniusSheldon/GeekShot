@@ -38,6 +38,10 @@ FIXTURES = (
         r"PASS: [1-9][0-9]* whole levels bit-exact against texdecode: layers, edge blocks, GOB tiles, a short binding",
         r"PASS: [1-9][0-9]* hand-built levels bit-exact against texdecode: void extents, illegal blocks, 1-4 partitions, two planes, grids",
     ), "PASS: the GPU ASTC decoder equals astcenc and texdecode on the GPU"),
+    ("test_output_fx_parity.py", ("--device",), (
+        r"PASS CRT lottes style 1, 240 lines, 1920x1080 picture to 1920x1080",
+        r"PASS colour vision mode 3, Native HDR",
+    ), "PASS: the CRT and colour-vision output effects draw what the renderer's old passes drew"),
 )
 VALIDATION_ERROR = re.compile(r"validation error|\bVUID-|^validation:", re.I | re.M)
 

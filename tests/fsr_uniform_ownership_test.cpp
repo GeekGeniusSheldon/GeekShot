@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <vulkan/vulkan.h>
+#include "part_adaptive_fast.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -22,6 +23,7 @@
 #include <vector>
 static void require(bool ok,const char* why) { if(!ok) { std::fprintf(stderr,"FAIL: %s\n",why); std::exit(1); } }
 struct Allocation { std::vector<uint8_t> cpu,visible; };
+namespace part_adaptive_fast = mkwvk::part_adaptive_fast;
 using VmaAllocation=Allocation*;
 struct { VkDevice device{}; VkQueue queue{}; VkPhysicalDeviceProperties props{}; std::mutex present_mu; } dev;
 std::map<VkBuffer,Allocation> buffers;
@@ -30,14 +32,19 @@ template<class T> T handle() { return reinterpret_cast<T>(++serial); }
 bool coherent=false,fail_buffer=false;
 unsigned flushed=0,queued=0;
 namespace rec {   // (vk_recorder.h's RX_VK_RECORDER_OWN marks, as they are with the recorder off)
+std::atomic<bool> g_fast{true};   // (RX_VK_RECORDER_FAST, read for the recording)
 inline void slot_begin(uint64_t) {}
 inline void slot_done() {}
 inline uint64_t produced() { return 0; }
 struct OwnSlot { OwnSlot() {} ~OwnSlot() {} };   // (a scope, as the real one)
+enum Mode { OFF, THREAD, DEFER };
+inline Mode mode() { return OFF; }   // (RX_VK_RECORDER: no recorder)
 inline bool wait_part(uint64_t) { return true; }   // (RX_VK_RECORDER_PARTS: no recorder thread here, every part submitted by the replay)
 [[noreturn]] inline void recorder_fatal(const char*) { std::abort(); }
 struct Settled { Settled() {} ~Settled() {} };   // (a scope, as the real one)
 }   // namespace rec
+struct AbHost { int (*ab_value)(const char*, int); };
+const AbHost* host = nullptr;   // (no HOS_AB here: the switches' own values)
 uint64_t rec_end_pos[64];   // (vk_replay.cpp: each slot's end in the recorder's ring)
 uint64_t rec_ticket[64];    // (vk_replay.cpp, RX_VK_RECORDER_PARTS: each slot's last part handed to the recorder: none here)
 void logf(const char*,...) {}
@@ -74,6 +81,11 @@ VkBuffer zero_buffer{}; VmaAllocation zero_alloc{};
 VkDescriptorPool make_pool(uint32_t=0) { return handle<VkDescriptorPool>(); }
 uint32_t pool_shift_first() { return 1; }   // (RX_VK_DESC_POOL_GROW: a slot's first pool half size)
 std::atomic<uint64_t> pools_grown{0};
+void tex_desc_memo_begin_recording() {}   // (vk_draw.cpp: the memos a recording begins afresh, none kept here)
+void pipe_fast_begin_recording() {}
+void cmd_fast_begin_recording() {}
+void desc_span_fast_begin_recording() {}
+void ubo_ssbo_fast_begin_recording() {}
 void mesh_conv_begin_recording() {}   // (vk_draw.cpp: RX_VK_MESH_CONV read for the recording)
 VKAPI_ATTR VkResult VKAPI_CALL vkResetDescriptorPool(VkDevice,VkDescriptorPool,VkDescriptorPoolResetFlags) { return VK_SUCCESS; }
 VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorPool(VkDevice,VkDescriptorPool,const VkAllocationCallbacks*) {}
@@ -91,7 +103,15 @@ struct Use { BufferRef ref;std::vector<uint8_t> expected; };
 std::vector<Use> pending;
 // A slot is recycled through the actual wait/begin functions, not a CPU frame count.
 void read_pending();
-struct Recording { int slot=0; VkCommandBuffer cmd{},upload{}; std::vector<VkCommandBuffer> upload_bufs{}; size_t upload_idx=0; VkCommandPool pool{},upload_pool{};VkFence fence{};uint64_t value=0,batch=0,part=0;bool submitted=false; };
+struct Recording { int slot=0; VkCommandBuffer cmd{},upload{}; std::vector<VkCommandBuffer> upload_bufs{}; size_t upload_idx=0; VkCommandPool pool{},upload_pool{};VkFence fence{};uint64_t value=0,batch=0,part=0;bool submitted=false; part_adaptive_fast::UploadSlotState upload_state{}; int adaptive_mode = 2; bool upload_eager = false; };
+thread_local Recording* up_rec=nullptr;
+struct {
+    std::atomic<uint64_t> parts{0}, lazy_skips{0}, mismatches{0};
+    std::atomic<bool> active{false};
+} part_adaptive_check;   // (vk_replay.cpp: RX_VK_PART_ADAPTIVE=check)
+int part_adaptive_mode() { return 2; }
+bool gprof_on() { return false; }
+bool fo_tracking() { return false; }   // (vk_replay.cpp: the GPU profiler, the frame overlap's timestamps)
 constexpr int kRecordings=2;
 Recording recordings[kRecordings];int recording_index=0;
 uint64_t rec_part_next=0;   // (the readback's part numbers: gpu/vk/vk_replay.cpp's begin_recording)

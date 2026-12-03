@@ -14,12 +14,16 @@ jobs:
   vulkan-fixtures:
     name: Vulkan fixtures (lavapipe, validation)
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Check out source
         uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # (Longshot's own shaders compiled into gen/shaders/ with the pinned glslang: nothing compiled is checked in,
+      # builder/crates/gen-shaders)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
       - name: Install software Vulkan and validation
         shell: bash
         run: |

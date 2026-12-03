@@ -37,6 +37,7 @@
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"   // adaptive simulated-turf lists: sim_turf_private_binding
+#include "note_pack.h"
 #include "sim_turf_capacity.h"
 #include "sim_turf_population.h"
 #include "host_shaders/turf_population_comp_spv.h"
@@ -52,14 +53,17 @@
 #include "page_table_census.h"
 #include "flat_map.h"
 #include "vk_menu.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
-#include "grass_distance.h"
+#include "vk_program_hooks.h"   // (longshot: the mods' program hooks, gfx.programs)
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
 #include "dlss_actor.h"
 #include "hidden_mesh.h"      // (longshot: a hidden mesh's depth draws left out, hidden_depth_draw)
 #include "vk_temporal.h"
 #include "upscale_route.h"   // (the FPS counter footer's record of the gameplay upscale as drawn)
 #include "vk_framegen.h"   // (framegen_hud_before: a gameplay upscale's picture, for FSR 3.1 frame interpolation's HUD mark)
+#include "vk_world_depth.h"   // (longshot: world_depth_wanted, the mods' World roots' depth test at the gameplay upscale)
 #include "reshade/fx_runtime.h"
+#include "vk_effects.h"    // (longshot: script mods' screen effects at the gameplay upscale, fx_run)
+#include "vk_world_layer.h"   // (longshot: script mods' world layer on the gameplay upscale's picture, world_layer_run)
 #include "vk_fsr3fi.h"     // (frames_wanted)
 #include "vk_fsr3.h"          // (AMD FSR 3.1 in the gameplay upscale's place)
 #include "vk_fsr3_inputs.h"
@@ -85,6 +89,7 @@
 #include "prepare_journal.h"   // (the --prepare-shaders run's journal of its driver calls)
 #include "fallback_size_policy.h"
 #include "fallback_lanes.h"
+#include "setting_text.h"   // (mesh_fallback_lanes as RX_VK_MESH_LANES's text, for fallback_lanes::parse_lanes)
 #include "translate_wait.h"
 #include "precompile_save.h"   // (the pipeline cache written before the title after a long precompile)
 #include "bounded_wait.h"   // (the load-at-create start's wait for its builds, bounded by their progress)
@@ -98,7 +103,7 @@
 #include "shaders/clear_vert_spv.h"
 #include "shaders/taau_upscale_comp_spv.h"
 #include "shaders/taau_upscale_rgba_comp_spv.h"
-#include "shaders/shadow_stab_comp_spv.h"
+#include "shaders/history_blend_comp_spv.h"
 #include "shaders/movie_upscale_comp_spv.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 namespace Shader::Optimization {   // (collect_shader_info_pass.cpp: RX_VK_GP_TABLE=2's programs left unchecked)
@@ -257,10 +262,11 @@ compute_pin::Uses compute_program_uses(const Program& p, const Stage& st) {
 }
 /// (longshot) Whether a game compute program's stage is held to 32 lanes: every one, but on Mesa's Intel driver only those that
 /// can tell their lanes (compute_pin.h: held to 32 lanes that compiler takes minutes and gigabytes over a large program, and
-/// the preparation never ended on an Iris Xe). RX_VK_COMPUTE_PIN=all or lanes says so on any GPU
+/// the preparation never ended on an Iris Xe). The compute_pin setting's All or Lanes (RX_VK_COMPUTE_PIN=all or lanes) says
+/// so on any GPU
 bool compute_pin_needed(const Program& p) {
-    static const compute_pin::Mode mode =
-        compute_pin::mode_for(dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, getenv("RX_VK_COMPUTE_PIN"));
+    static const compute_pin::Mode mode = compute_pin::mode_for(dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA,
+                                                                setting_word(settings_start().compute_pin, {nullptr, "all", "lanes"}));
     const bool known = !p.stages.empty();
     return compute_pin::needed(mode, known, known ? compute_program_uses(p, p.stages[0]) : compute_pin::Uses{});
 }
@@ -543,7 +549,8 @@ bool sim_turf_resize(SimTurfPrivate& g, bool pool, uint64_t salign) {
     return true;
 }
 VkDescriptorBufferInfo sim_turf_bound_result(SimTurfPrivate& g, uint64_t addr, uint32_t enc, bool pool, bool creator) {
-    if (creator && g.buf)
+    if (!g.buf) return {VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
+    if (creator)
         sim_turf_bound().push_back({addr, enc & 0xffffu, g.policy.capacity(), pool, g.buf});
     return {g.buf, 0, g.size};
 }
@@ -801,8 +808,8 @@ VkDescriptorPool make_pool(uint32_t shift = 0) {
     // 24 or 48 pools at once, and the driver may keep host memory for all of that. A pool that runs out is followed by another of the same
     // size (cur->extra), so a smaller one is safe, and costs a pool made and destroyed per recording in a scene that needs more: the
     // streams' line counts those (pools_extra), which is what says how small is too small.
-    // RX_VK_DESC_POOL_DIV=<n> (1..32): a n-th of both)
-    static const uint32_t div0 = getenv("RX_VK_DESC_POOL_DIV") ? (uint32_t)std::clamp(atoi(getenv("RX_VK_DESC_POOL_DIV")), 1, 32) : 1;
+    // the descriptor_pool_div setting, <n> (1..32; 0 Auto, 1): a n-th of both)
+    static const uint32_t div0 = (uint32_t)std::clamp(settings_start().descriptor_pool_div, 1, 32);
     const uint32_t div = div0 << std::min(shift, 4u);
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 32768 / div}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16384 / div},
@@ -1121,7 +1128,7 @@ std::string pcache_dir;
 // then leaves the save to the next one; after kFetchPutOffs saves put off in a row it queues, for a bounded time. With the lock
 // on, the window's close waits a bounded time too: a build stuck in the driver costs the play file, not the close. With it off,
 // every wait is as before (a build on AMD's Windows driver can take 5-13 s: the close waits for it rather than lose the file).
-// RX_VK_PCACHE_FETCH_LOCK=0: off, =1: on any GPU
+// pcache_fetch_lock=Off: off, =On: on on any GPU
 std::shared_timed_mutex pcache_fetch_mu;
 bool pcache_fetch_lock_on() {
     static const bool on = dev.policy.pcache_fetch_lock;   // (device_policy.h: Intel's Windows driver, then the switch; once)
@@ -1129,7 +1136,7 @@ bool pcache_fetch_lock_on() {
 }
 /// compute pipelines built one at a time, on a thread of their own (jobs_push_serial): by default with Intel's
 /// Windows driver, whose compiler freezes the PC with several at once (device_policy.h compute_builds_serial; not Mesa's
-/// driver). RX_VK_COMPUTE_SERIAL=1 or 0 says so on any GPU
+/// driver). compute_builds_serial=On or Off says so on any GPU
 bool serial_builds_on() {
     static const bool on = dev.policy.compute_builds_serial;
     return on;
@@ -2207,12 +2214,12 @@ compute_gate::Gate& compute_compiles() {
     static compute_gate::Gate gate;
     static std::once_flag once;
     std::call_once(once, [] {
-        const char* e = getenv("RX_VK_COMPUTE_AT_ONCE");
-        if (e && *e) {
-            const unsigned n = (unsigned)std::clamp(atoi(e), 0, 64);
+        // (the compute_compiles_at_once setting, RX_VK_COMPUTE_AT_ONCE: 0 Auto; else the count plus one, 1 no limit)
+        if (const int set = settings_start().compute_compiles_at_once; set > 0) {
+            const unsigned n = (unsigned)std::clamp(set - 1, 0, 64);
             gate.set(n, false);
-            if (n) logf("vk: compute pipelines: at most %u compiled at once (RX_VK_COMPUTE_AT_ONCE)", n);
-            else logf("vk: compute pipelines: no limit on how many are compiled at once (RX_VK_COMPUTE_AT_ONCE=0)");
+            if (n) logf("vk: compute pipelines: at most %u compiled at once (compute_compiles_at_once)", n);
+            else logf("vk: compute pipelines: no limit on how many are compiled at once (compute_compiles_at_once=1)");
         } else if (dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {
             const uint64_t avail = memory_available_mb();
             const uint64_t budget = compute_gate::budget_for(avail);
@@ -2328,14 +2335,15 @@ void compute_compiles_log(int64_t over_s = 30) {
 }
 /// (longshot) Whether the compile described (compute_describe) is one the driver is not given: a game compute program held to
 /// 32 lanes on Mesa's Intel driver with more phis than its compiler finishes (compute_pin.h too_big). Named in the log, a few
-/// times. RX_VK_COMPUTE_PHI_LIMIT=<n>: another limit, 0 none
+/// times. The compute_phi_limit setting (RX_VK_COMPUTE_PHI_LIMIT=<n>): another limit, n + 1; its 1 none
 bool compute_refused(const ComputeDescribed& d, bool pinned) {
     static const uint32_t limit = [] {
         uint32_t v = compute_pin::kIntelPhiLimit;
-        const char* e = getenv("RX_VK_COMPUTE_PHI_LIMIT");
+        const SettingText set = setting_number(settings_start().compute_phi_limit, 1);
+        const char* e = set.c_str();
         if (e && !fallback_size::parse_limit(e, v)) {
             v = compute_pin::kIntelPhiLimit;
-            logf("vk: RX_VK_COMPUTE_PHI_LIMIT=%s is not a number from 0 to 4294967295: ignored", e);
+            logf("vk: compute_phi_limit=%s is not a number from 0 to 4294967295: ignored", e);
         }
         return v;
     }();
@@ -2464,7 +2472,7 @@ uint32_t target_write_mask(const Program& p, const NvnState& s, int i) {
         if (st.vk_stage == VK_SHADER_STAGE_FRAGMENT_BIT) fs = &st;
     if (!fs || i >= 8 || !fs->info.stores_frag_color[i]) return 0;
     // (amd-fix) and none of the components it does not write: Vulkan writes undefined values there, AMD its
-    // export registers' garbage (NaN and saturated pixels above OoT's horizon, which the bloom spread)
+    // export registers' garbage (NaN and saturated pixels above the game's horizon, which the bloom spread)
     const uint32_t written = fs->info.frag_color_components[i];
     return (s.chmask.mask >> (4 * i)) & 0xF & (!written ? 0xFu : (uint32_t)written);
 }
@@ -2492,6 +2500,8 @@ uint64_t program_wm_sig(const Program& p) {
 // RX_RELEASE=1 (builder/crates/build-compile) has it on. The notes are written in every build ----
 std::mutex note_mu;
 FILE* note_file = nullptr;
+bool note_file_packed = true;   // (note_mu: how note_file's records are, note_pack.h)
+bool notes_write_failed = false;   // (note_mu: a note was not written whole: none is added again this run)
 std::unordered_set<uint64_t> noted;   // (a pipeline once in the file, however many runs meet it)
 std::string pipe_notes_path() { return cache_path("longshot_pipelines.bin"); }
 /// (longshot) longshot_pipelines.bin.built: a precompile that got to its end built every note there was into the pipeline cache
@@ -2591,17 +2601,55 @@ void notes_restamp(const std::string& path, uint64_t had) {
     }
 }
 
+/// (longshot, note_mu) A notes file of whole records made packed (note_pack.h), before it is read or opened to add to: the
+/// preparation's state list adds notes (notes_open_locked) before anything reads the file. Not while this run adds to it
+static void notes_pack_locked() {
+    static_assert(sizeof(PipeNote) <= note_pack::kMostSize, "a run's counts are 16 bits (note_pack.h)");
+    if (note_file) return;
+    const std::string path = pipe_notes_path();
+    // (tried once a run: references already given out, and handles open on the file, are of the format it was read in)
+    static std::string tried;
+    if (tried == path) return;
+    uint64_t head[2] = {0, 0};
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        if (fread(head, 8, 2, f) != 2) head[0] = 0;
+        fclose(f);
+    }
+    if (!notes_stamp_ok(head[0]) || head[1] != sizeof(PipeNote)) return;
+    tried = path;
+    std::error_code ec;
+    const uintmax_t before = std::filesystem::file_size(path, ec);
+    if (!note_pack::convert(path, sizeof(PipeNote))) {
+        logf("vk: pipeline notes %s: not stored without their zeros (the new file was not written): kept as they are", path.c_str());
+        return;
+    }
+    const uintmax_t after = std::filesystem::file_size(path, ec);
+    logf("vk: pipeline notes %s: stored without their zeros, %llu MB made %llu MB", path.c_str(),
+         (unsigned long long)(before >> 20), (unsigned long long)(after >> 20));
+}
+static void notes_pack_file() {
+    std::lock_guard lk(note_mu);
+    notes_pack_locked();
+}
+
 std::vector<std::unique_ptr<PipeNote>> pipe_notes_read() {
+    notes_pack_file();
     std::vector<std::unique_ptr<PipeNote>> notes;
     uint64_t had = 0;
     if (FILE* f = fopen(pipe_notes_path().c_str(), "rb")) {
         uint64_t head[2] = {0, 0};
-        if (fread(head, 8, 2, f) == 2 && notes_stamp_ok(head[0]) && head[1] == sizeof(PipeNote)) {
+        bool packed = false;
+        if (fread(head, 8, 2, f) == 2 && notes_stamp_ok(head[0]) && note_pack::head_ok(head[1], sizeof(PipeNote), packed)) {
             had = head[0];
             std::unordered_map<uint64_t, size_t> seen;   // (a key noted again is the later note's: note_key_passed)
+            std::vector<uint8_t> scratch;
             for (;;) {
                 auto rec = std::make_unique<PipeNote>();
-                if (fread(rec.get(), sizeof(PipeNote), 1, f) != 1) break;
+                if (packed) {
+                    const int got = note_pack::read_record(f, (uint8_t*)rec.get(), sizeof(PipeNote), scratch);
+                    if (!got) break;
+                    if (got < 0) continue;
+                } else if (fread(rec.get(), sizeof(PipeNote), 1, f) != 1) break;
                 if (!note_sane(*rec)) continue;
                 const auto [slot, fresh] = seen.try_emplace(rec->key, notes.size());
                 if (fresh) notes.push_back(std::move(rec));
@@ -2671,6 +2719,7 @@ static void cut_part_record(const std::string& path, uint64_t head, uint64_t rec
 void notes_open_locked(const std::vector<std::unique_ptr<PipeNote>>* known) {
     static const uint64_t stamp = notes_stamp();
     const std::string path = pipe_notes_path();
+    if (!known) notes_pack_locked();   // (with known, pipe_notes_read or start_note_refs has just done it)
     uint64_t head[2] = {0, 0};
     if (FILE* f = fopen(path.c_str(), "rb")) {
         if (fread(head, 8, 2, f) != 2) head[0] = 0;
@@ -2678,22 +2727,38 @@ void notes_open_locked(const std::vector<std::unique_ptr<PipeNote>>* known) {
     }
     // (a head of the notes' own stamp, or of this translator's program cache under any format: the notes are kept, and stamped
     // as the notes' own)
-    const bool same = notes_stamp_ok(head[0]) && head[1] == sizeof(PipeNote);
+    bool packed = false;
+    const bool same = notes_stamp_ok(head[0]) && note_pack::head_ok(head[1], sizeof(PipeNote), packed);
     if (same) notes_restamp(path, head[0]);
-    if (same) cut_part_record(path, sizeof head, sizeof(PipeNote));
+    if (same && !packed) cut_part_record(path, sizeof head, sizeof(PipeNote));
+    if (same && packed) {
+        bool cut = false;
+        if (!note_pack::cut_tail(path, sizeof(PipeNote), cut)) {   // (not walked: nothing is added, nothing cut)
+            logf("vk: %s could not be read through: no note is added to it now", path.c_str());
+            return;
+        }
+        if (cut) logf("vk: %s ended in part of a record: cut back to its last whole one", path.c_str());
+    }
     if (same && known) {
         for (const auto& n : *known) noted.insert(n->key);
     } else if (same) {
         if (FILE* f = fopen(path.c_str(), "rb")) {
             auto rec = std::make_unique<PipeNote>();
-            if (_fseeki64(f, 16, SEEK_SET) == 0)
-                while (fread(rec.get(), sizeof(PipeNote), 1, f) == 1) noted.insert(rec->key);
+            if (_fseeki64(f, 16, SEEK_SET) == 0) {
+                if (packed) {
+                    std::vector<uint8_t> scratch;
+                    while (const int got = note_pack::read_record(f, (uint8_t*)rec.get(), sizeof(PipeNote), scratch))
+                        if (got > 0) noted.insert(rec->key);
+                } else
+                    while (fread(rec.get(), sizeof(PipeNote), 1, f) == 1) noted.insert(rec->key);
+            }
             fclose(f);
         }
     }
     note_file = fopen(path.c_str(), same ? "ab" : "wb");
+    note_file_packed = !same || packed;
     if (note_file && !same) {
-        const uint64_t h[2] = {stamp, sizeof(PipeNote)};
+        const uint64_t h[2] = {stamp, sizeof(PipeNote) | note_pack::kPacked};
         fwrite(h, 8, 2, note_file);
     }
 }
@@ -2709,10 +2774,14 @@ bool pipeline_note(uint64_t key, const Program& p, const NvnState& s, const Targ
     for (int i = 0; i < 8; i++) rec->color_format[i] = (uint32_t)at.color_format[i];
     rec->s = s;
     std::lock_guard lk(note_mu);
+    if (notes_write_failed) return false;
     if (!note_file) notes_open_locked(nullptr);
     if (!note_file || !note_new_locked(key)) return false;
-    fwrite(rec.get(), sizeof(PipeNote), 1, note_file), fflush(note_file);
-    return true;
+    if (note_pack::append(note_file, pipe_notes_path(), (const uint8_t*)rec.get(), sizeof(PipeNote), note_file_packed)) return true;
+    noted.erase(key);
+    notes_write_failed = true;
+    logf("vk: %s could not be written (a full disk?): no note is added to it this run", pipe_notes_path().c_str());
+    return false;
 }
 
 // ---- (longshot) The compute programs play dispatches, each key once, in longshot_computes.bin beside the executable. The precompile
@@ -2914,11 +2983,13 @@ bool state_v2_resolve(const StateRec2& v, StateRec& r) {
     return formats_ok(r.n, r.color_format, r.has_depth, r.depth_format);
 }
 /// Whether play makes the game's R11G11B10F render targets RGBX16F (host/scene_format.h, nvn_native.c made_desc): HDR Native with
-/// the PsychoV35 tone mapper, unless HOS_SCENE_RGBA16F=0. The shader preparation then builds a list's pipelines for both formats
+/// the hdr system mod's tone mapper that asks for the RGBA16F scene in play (game/mods/hdr: hdr 2, hdr_tone_mapper 1),
+/// unless HOS_SCENE_RGBA16F=0. The shader preparation then builds a list's pipelines for both formats
 bool scene_targets_rgba16f() {
-    // (the rows, not scene_tonemap_on: the Builder's preparation has no swapchain to say the display is HDR; on an SDR display the
-    // extra pipelines are only unused)
-    return env_on_or("HOS_SCENE_RGBA16F", 1) && opts.hdr == 2 && opts.hdr_tonemap == 1;
+    // (the settings as the run started, not the mod's ask in play: the Builder's preparation has no swapchain to say the
+    // display is HDR, nor a frame for the mod to ask in; on an SDR display the extra pipelines are only unused)
+    const LsSettings& s = settings_start();
+    return env_on_or("HOS_SCENE_RGBA16F", 1) && s.hdr == 2 && s.hdr_tone_mapper == 1;
 }
 /// The records of a state list of either version, each resolved for this device (none when it is not one). *version: the file's
 /// (0: not a list). Only its pipelines: the compute programs it names (StateRec2::kCompute) have nothing to resolve and are read by
@@ -2949,7 +3020,7 @@ std::vector<StateRec> state_list_read(const std::string& path, int* version = nu
             while (fread(&v, sizeof v, 1, f) == 1) {
                 if (v.kind) continue;
                 if (state_v2_resolve(v, r)) out.push_back(r);
-                // (the same draw into the scene's light made RGBX16F with PsychoV35, host/scene_format.h: the lists were
+                // (the same draw into the scene's light made RGBX16F for the hdr mod's tone mapper, host/scene_format.h: the lists were
                 // recorded with it R11G11B10F, so without this each such pipeline is made when it is first drawn)
                 StateRec2 w = v;
                 bool any = false;
@@ -3988,13 +4059,13 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         // (-13 here) or takes minutes on some Ocarina shaders it builds in seconds unoptimized.
         static const bool noopt = env_on("RX_VK_NOOPT");
         if (noopt) ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
-        // (on AMD's driver the task and mesh programs (OoT's foliage culling, following pointers through its tables) hang the
+        // (on AMD's driver the task and mesh programs (the game's foliage culling, following pointers through its tables) hang the
         // GPU when its optimizer builds them, a device lost minutes into Kokiri; built without it they do not. They are built
-        // without it on AMD. RX_VK_MESH_OPT=1: with it, as the others)
+        // without it on AMD. The mesh_optimizer setting (RX_VK_MESH_OPT=1): with it, as the others)
         // (longshot) Not on Mesa's RADV: there the task programs built without it run long enough to reset the GPU while the
         // save loads at the Great Deku Tree; built with it, they do not.
         static const bool amd = dev.props.vendorID == 0x1002 && dev.driver_id != VK_DRIVER_ID_MESA_RADV;
-        static const bool mesh_opt = env_on("RX_VK_MESH_OPT");
+        static const bool mesh_opt = settings_start().mesh_optimizer != 0;
         if (amd && !mesh_opt) {
             bool mesh = false;
             for (const Stage& st : p.stages) mesh |= (st.vk_stage & (VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT)) != 0;
@@ -4304,21 +4375,18 @@ VkSamplerAddressMode wrap(uint8_t w) {
 }
 // (longshot) The Anisotropic filtering row (opts.anisotropy): the samplers that filter linearly between texels and have mip
 // levels get at least n-times anisotropic filtering (the game's value if it asks for more; the device's limit if n is above it):
-// surfaces seen at a slant, the ground ahead above all, keep their detail. OoT asks for 1x or 2x (its log line below), which
+// surfaces seen at a slant, the ground ahead above all, keep their detail. The game asks for 1x or 2x (its log line below), which
 // at a PC's resolutions smears paths and floors a few metres off. 16x by default; Game's: what the game asks for
 uint32_t anisotropy_row() {
     static const uint32_t times[] = {0, 2, 4, 8, 16};
     const int v = opts.anisotropy;
     return v >= 0 && v < 5 ? times[v] : 16u;
 }
-// RX_VK_ANISO=<n> over the row for a run (0: the game's own). Part of every sampler's key below, so no cached sampler is one made
-// for another n; a change of the row moves the samplers' generation (samplers_changed), so sampler_for's tables and the
-// descriptors kept by reuse take the new ones
-uint32_t aniso_override() {
-    static const int env = getenv("RX_VK_ANISO") ? std::clamp(atoi(getenv("RX_VK_ANISO")), 0, 16) : -1;
-    return env >= 0 ? (uint32_t)env : anisotropy_row();
-}
-// (longshot) The upscalers' texture LOD bias. OoT draws its 3D at 3/4 of the output and gives its world's materials a LOD bias of
+// The row's anisotropy (0: the game's own). Part of every sampler's key below, so no cached sampler is one made for another
+// n; a change of the row moves the samplers' generation (samplers_changed), so sampler_for's tables and the descriptors
+// kept by reuse take the new ones
+uint32_t aniso_override() { return anisotropy_row(); }
+// (longshot) The upscalers' texture LOD bias. The game draws its 3D at 3/4 of the output and gives its world's materials a LOD bias of
 // -0.5 for that (sampler_make's log line). An upscaler that draws from another share adds to the samplers the game biases below 0
 // (upscaler_rows.h upscale_lod_bias_for): DLSS, DLAA, FSR 3.1, FSR 4 and FSR 4's native AA use log2(render / output) - 1 in all
 // (Quality -1.17 more, Native AA / 100% -0.58, Auto -1), XeSS uses log2(share / 0.75) below 75 %; 0 with the game's own upscale,
@@ -4328,13 +4396,13 @@ uint32_t aniso_override() {
 float upscale_lod_bias() {
     static const bool off = getenv("RX_VK_UPSCALE_LOD_BIAS") && atoi(getenv("RX_VK_UPSCALE_LOD_BIAS")) == 0;
     if (off) return 0.0f;
+    // (the dlss_lod_offset_centi setting, once RX_VK_DLSS_LOD_OFFSET's steps: 0 Auto, -1; else n - 1 hundredths of a step below 0)
     static const float offset = [] {
-        const char* e = getenv("RX_VK_DLSS_LOD_OFFSET");
-        const float v = e && *e ? (float)atof(e) : -1.0f;
-        return std::isfinite(v) ? std::clamp(v, -3.0f, 0.0f) : -1.0f;
+        const int set = settings_start().dlss_lod_offset_centi;
+        return set > 0 ? std::clamp(-(float)(set - 1) / 100.0f, -3.0f, 0.0f) : -1.0f;
     }();
     const int up = fsr3_wanted() ? (int)upscaler_rows::FSR3 : temporal_mode();
-    return upscaler_rows::upscale_lod_bias_for(up, resolution_scale(), offset);   // (share in 1/10000 of the output; 0: Auto)
+    return upscaler_rows::upscale_lod_bias_for(up, effective_resolution_scale(), offset);   // (share in 1/10000 of the output; 0: Auto)
 }
 /// compare: the shader reads depth with a reference (a sampler without one cannot compare). one_level: the image bound with it
 /// has a single level, and the Anisotropic filtering row's anisotropy is not added (the game's own stays)
@@ -4446,12 +4514,12 @@ VkSampler sampler_make(int id, bool compare, bool one_level) {
                  (unsigned)p.minf, ci.mipmapMode == VK_SAMPLER_MIPMAP_MODE_LINEAR ? "linear" : "nearest", (double)p.lod_bias, row_aniso,
                  one_level ? ", an image of one level: not the row's" : "");
     }
-    // (a linear filter with mip levels, linear or nearest between them: OoT asks for both, 2x with linear levels and 1x with
+    // (a linear filter with mip levels, linear or nearest between them: the game asks for both, 2x with linear levels and 1x with
     // nearest ones, its world's materials with a LOD bias of -0.5 either way. Not for an image of one level: the game's own
     // pictures it reads back (a half-size fog and particle layer, the scene's depth), where a 2x2 block of pixels across an
     // object's edge has texture coordinates far apart. An anisotropic filter then takes texels along that whole span, from
     // the sky behind a mountain's ridge into the ridge: dashed bright lines along every edge on AMD's RX 7900 XTX. With
-    // the row's 16x the game's mipmapped sampler did that to OoT's composite of its half-size layer, 1a7482c0ec9991ea)
+    // the row's 16x the game's mipmapped sampler did that to the game's composite of its half-size layer)
     if (row_aniso && ci.minFilter == VK_FILTER_LINEAR && p.minf != NVN_MIN_FILTER_LINEAR)
         aniso = std::max(aniso, (float)row_aniso);
     ci.anisotropyEnable = aniso > 1.0f && dev.features.samplerAnisotropy;
@@ -4459,7 +4527,7 @@ VkSampler sampler_make(int id, bool compare, bool one_level) {
     ci.compareEnable = compare && p.cmp_mode != 0;
     ci.compareOp = compare_op(p.cmp_func);
     {   // (amd-fix) A depth-reference sample through a sampler that does not compare is undefined in Vulkan: NVIDIA's driver
-        // compares anyway, AMD's does not (OoT samples this way: compare mode 0, function 0). A shader that compares gets
+        // compares anyway, AMD's does not (the game samples this way: compare mode 0, function 0). A shader that compares gets
         // a comparing sampler: the game's function when it set one, LEQUAL otherwise
         if (compare && !ci.compareEnable) {
             ci.compareEnable = VK_TRUE;
@@ -4632,6 +4700,7 @@ struct HandleHit {
     VkImageView view;
     Texture* tex;
     uint64_t destroy_gen;
+    uint64_t pack_gen;   // (longshot: texture_pack_generation when resolved: a texture pack's override came or went since)
     uint32_t level;   // (the image level the view starts at)
     uint32_t version; // (the slot's, when resolved)
     uint32_t tex_epoch;   // (the texture epoch it was last touched in)
@@ -4680,6 +4749,7 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
                             Texture** tex_out = nullptr, uint32_t* level_out = nullptr) {
     const uint32_t version = texture_slot_version((int)(handle & 0xFFFFF));
     const uint64_t dgen = texture_destroy_generation();
+    const uint64_t pgen = texture_pack_generation();
     const uint64_t key = (uint64_t)(handle & 0xFFFFF) | (uint64_t)want << 20 | (uint64_t)use << 28 | (uint64_t)storage_as << 32;
     static const bool log_hits = env_on("RX_VK_LOG_HITS");
     static int64_t st_hit, st_new, st_ver, st_gen, st_n;
@@ -4698,7 +4768,10 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
     if (exact && it != handle_hits().end() && it->second.version == version && it->second.destroy_gen != dgen &&
         texture_still_resolved(it->second.tex_id, it->second.destroy_gen, dgen))
         it->second.destroy_gen = dgen;
-    if (it != handle_hits().end() && it->second.version == version && it->second.destroy_gen == dgen) {
+    // (longshot) and a texture pack's override that came or went since stands for no resolved view: not even one the exact
+    // path above kept (texture_pack_generation moves without destroy_gen)
+    if (it != handle_hits().end() && it->second.version == version && it->second.destroy_gen == dgen &&
+        it->second.pack_gen == pgen) {
         if (it->second.tex && it->second.tex_epoch != texture_epoch()) {   // (once a submission: its age and contents)
             if (!texture_touch_quick(it->second.tex, it->second.sampling)) texture_touch(it->second.tex, it->second.sampling);
             it->second.tex_epoch = texture_epoch();
@@ -4734,7 +4807,7 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
                      has_view && v.set_format ? v.format : 0, has_view && v.set_target ? v.target : -1, (int)want, (int)use);
         }
     }
-    handle_hits()[key] = {view, tex, dgen, level, version, texture_epoch(), use == ViewUse::Sample || use == ViewUse::Storage,
+    handle_hits()[key] = {view, tex, dgen, pgen, level, version, texture_epoch(), use == ViewUse::Sample || use == ViewUse::Storage,
                           tex && view ? tex->id : 0, last_view_format};
     if (tex_out) *tex_out = tex;
     if (level_out) *level_out = level;
@@ -4754,7 +4827,7 @@ struct BankCache {
 };
 TLS_OBJECT(bank_cache, std::array<std::array<BankCache, kNvnStages>, 2>)   // [c0 or c2][NVN stage]: the last upload (draws in a row share most of it)
 // An indirect dispatch's grid as its program reads it from c0+0..0xc. dispatch() fills it from guest
-// memory as the recording saw it, but OoT's foliage culling chains write the next pass's group counts on the GPU in the same
+// memory as the recording saw it, but the game's foliage culling chains write the next pass's group counts on the GPU in the same
 // frame: the program read stale counts (its own work bounds) and culled plants or kept last frame's. grid_patch_want: c0 gets an
 // upload of its own, grid_patch_at, into which dispatch() copies the 12 bytes of arguments on the GPU just before the dispatch,
 // as the console's hardware sees them
@@ -4764,7 +4837,7 @@ thread_local VkBuffer grid_patch_buf = VK_NULL_HANDLE;   // (the stream c0 went 
 
 int desc_reuse_level();   // (below: RX_VK_DESC_REUSE and the Descriptor reuse row)
 /// (longshot) Whether a uniform buffer is copied into the stream as submitted rather than bound where the game keeps it
-/// (RX_VK_UB_SNAPSHOT; the reason in uniform_range). On by default on Intel, its iGPUs and its discrete Arc cards alike
+/// (ub_snapshot; the reason in uniform_range). On by default on Intel, its iGPUs and its discrete Arc cards alike
 bool ub_snapshot_wanted() {
     return dev.policy.ub_snapshot;   // (device_policy.h: Intel, then the switch)
 }
@@ -4876,19 +4949,7 @@ void ub_snap_check(UbSnap* memo, bool hit, uint64_t addr, uint8_t* dst, uint64_t
         memo->bytes.assign(now.begin(), now.end());
     }
 }
-// (longshot) The Grass distance row (opts.grass_distance): how far the short decorative blades reach (Kokiri Forest's
-// tufts, the moss on its stones). The game draws them from patches that a compute program picks around Link (383a566958350efe), its
-// scene buffer's word 75 the radius (22 m); where 383a doesn't run (Zora's Domain) the game's GPU culling, b612216258832b9c,
-// hands them out within the same word 75 (30 m there), so both programs' copy is scaled: with b612's left alone, the fades
-// moved past its radius and whole patches popped in at its edge. Each blade goes through a random cut by its distance in the task stage of
-// both programs that draw it: 43ec86f35fd937b9 (the colour) and 8a8304edb7bdf4bf (a pass over the same blades), words 46 and
-// 47 of their scene buffer (the shaders' c3) giving a fade from 12 to 22 m. At n times the reach the radius is n times as
-// large and both fades n times as far: the copy the GPU reads is changed, never the game's memory. Only a positive value of
-// those words is changed (the same buffer slot has other numbers in other stages). Large-scale flowing simulated turf is
-// controlled separately by Simulated turf; its demand is served by the adaptive private lists above.
-// RX_VK_GRASS_DISTANCE=<n> (1 to 8) over the row for a run
 thread_local int ubo_ssbo_fast_mode = 1;
-thread_local float rec_grass_reach = 1.0f;
 thread_local ReadSpanTable tl_read_span_table{};
 thread_local uint64_t ubo_ssbo_fast_checks = 0, ubo_ssbo_fast_hits = 0, ubo_ssbo_fast_misses = 0,
                       ubo_ssbo_fast_ub_bypasses = 0, ubo_ssbo_fast_mismatches = 0;
@@ -4947,20 +5008,11 @@ inline void ubo_ssbo_fast_log_summary_if_due() {
 }
 
 thread_local uint64_t ub_prog_key = 0;   // (the program whose descriptors build_descriptors is making: draw and dispatch set it)
-float grass_reach() {
-    static const char* const env = getenv("RX_VK_GRASS_DISTANCE");
-    static const float forced = env && *env ? std::clamp((float)atof(env), 1.0f, 8.0f) : 0.0f;
-    if (forced > 0.0f) return forced;
-    static const float times[] = {1.0f, 2.0f, 3.0f, 4.0f};
-    const int v = menu_grass_distance();
-    return v >= 0 && v < 4 ? times[v] : 1.0f;
-}
 void ubo_ssbo_fast_begin_recording() {
     static const int env = parse_ubo_ssbo_fast_env();
     // (HOS_AB=RX_VK_UBO_SSBO_FAST=<v>: each recording runs one way whole)
     const int v = host && host->ab_value ? host->ab_value("RX_VK_UBO_SSBO_FAST", env) : env;
     ubo_ssbo_fast_mode = std::clamp(v, 0, 2);
-    rec_grass_reach = grass_reach();
 }
 VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_t index) {
     VkDescriptorBufferInfo bi{VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
@@ -5046,39 +5098,25 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         const uint64_t want = used ? std::max<uint64_t>(used, 16) : std::max<uint64_t>(u.size, 16);
         const uint64_t n = std::min<uint64_t>(std::min<uint64_t>(want, u.size ? std::max<uint64_t>(u.size, 16) : want),
                                               dev.props.limits.maxUniformBufferRange);
-        if (index == 3 && ub_prog_key && (ubo_ssbo_fast_mode != 1 || rec_grass_reach != 1.0f)) {   // (the Grass distance row: grass_reach)
-            uint16_t words[2];
-            int power[2];
-            const int nw = grass_words(ub_prog_key, words, power);
-            const float live_reach = (nw && ubo_ssbo_fast_mode != 1) ? grass_reach() : rec_grass_reach;
-            if (ubo_ssbo_fast_mode == 2 && nw) {
-                ubo_ssbo_fast_checks++;
-                if (live_reach != rec_grass_reach) {
-                    ubo_ssbo_fast_mismatches++;
-                    if (ubo_ssbo_fast_mismatches <= 20)
-                        logf("vk: ubo_ssbo_fast grass_reach mismatch (prog=%016llx): cached=%g live=%g",
-                             (unsigned long long)ub_prog_key, (double)rec_grass_reach, (double)live_reach);
-                }
-                ubo_ssbo_fast_log_summary_if_due();
+        // (longshot) the mods' constant hooks (gfx.programs.scaleConstant; program_hooks.h): the copy the GPU reads, never the
+        // game's memory (the grass system mod's Grass distance: game/mods/grass)
+        if (const program_hooks::Table* hooks = ub_prog_key ? program_hooks_now() : nullptr;
+            hooks && hooks->has_constants(ub_prog_key) && stream_reserve(n, align)) {
+            uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align);
+            if (at == UINT64_MAX) {
+                at = stream_alloc(n, align);
+                if (at == UINT64_MAX) return bi;
+                memory_read_as_submitted(u.addr, cur->mapped + at, n);
             }
-            const float reach = nw ? live_reach : 1.0f;
-            if (nw && reach != 1.0f && stream_reserve(n, align)) {
-                uint64_t at = ub_overlay(u.addr, n, cur->mapped, stream_alloc, align);
-                if (at == UINT64_MAX) {
-                    at = stream_alloc(n, align);
-                    if (at == UINT64_MAX) return bi;
-                    memory_read_as_submitted(u.addr, cur->mapped + at, n);
-                }
-                grass_patch(ub_prog_key, index, cur->mapped + at, n, reach, [&](uint16_t word, float was, float v) {
-                    static std::mutex told_mu;   // (once for each program and word: what the row changes)
-                    static std::set<std::pair<uint64_t, uint16_t>> told;
-                    std::lock_guard<std::mutex> lk(told_mu);
-                    if (told.insert({ub_prog_key, word}).second)
-                        logf("vk: Grass distance %gx: program %016llx word %u %g -> %g", (double)reach,
-                             (unsigned long long)ub_prog_key, (unsigned)word, (double)was, (double)v);
-                });
-                return {cur->stream, at, n};
-            }
+            hooks->patch(ub_prog_key, index, cur->mapped + at, n, [&](uint32_t word, float was, float v) {
+                static std::mutex told_mu;   // (once for each program, buffer and word)
+                static std::set<std::tuple<uint64_t, uint32_t, uint32_t>> told;
+                std::lock_guard<std::mutex> lk(told_mu);
+                if (told.insert({ub_prog_key, index, word}).second)
+                    logf("vk: program hooks: program %016llx c%u word %u %g -> %g", (unsigned long long)ub_prog_key, index,
+                         word, (double)was, (double)v);
+            });
+            return {cur->stream, at, n};
         }
         // (updates the stream made to this range in this submission or ones still in flight: a copy with them in)
         // (room first: the overlay copies into the stream's mapping, which a move to a bigger stream in the middle would change)
@@ -5107,7 +5145,7 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
                 ubo_ssbo_fast_log_summary_if_due();
             }
         }
-        // (RX_VK_UB_SNAPSHOT=1: the contents as they are now, in the stream, not the pool the GPU reads later)
+        // (ub_snapshot=On: the contents as they are now, in the stream, not the pool the GPU reads later)
         // (on by default on Intel: when the GPU reads the game's memory itself as it runs the frame, the game has by then
         // written the next frame's uniforms over the ones submitted (the per-object matrices are in memory it reuses frame
         // after frame). The depth prepass drew the Kokiri ground with other objects' matrices, out of sight: the depth there
@@ -5115,9 +5153,9 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         // have VRAM mirrors, shows the same for another reason: bind_descriptors' delta push. There a push that carries some
         // of a draw's uniform buffer writes and leaves others out as unchanged draws with wrong data; the snapshot's copies are
         // new at every draw, so every one of them is pushed (with the snapshot off, RX_VK_PUSH_ALL=1 draws it right too:
-        // ub_snapshot_wanted). Other GPUs with no mirror (AMD APUs, GCN, RX_VK_MIRROR=0) keep the default off until it is
+        // ub_snapshot_wanted). Other GPUs with no mirror (AMD APUs, GCN, buffer_mirrors=Off) keep the default off until it is
         // measured there.
-        // RX_VK_UB_SNAPSHOT=0: off)
+        // ub_snapshot=Off: off)
         static const bool snapshot = ub_snapshot_wanted();
         // (but a range the GPU writes earlier in this submission, in any of its parts, or in an earlier submission the GPU
         // has not done yet, is bound in place, where the GPU reads it after that write: guest memory and the captures, which
@@ -5246,26 +5284,12 @@ bool slow_desc_timing() {
     return on;
 }
 
-// (longshot) one switch read two ways, like the Robust buffers row of vk_main.cpp: the environment variable says it for test
-// runs (any value, 0 off); else the row's line in longshot_options.ini in the user folder; else off.
-/// (the row's value in longshot_options.ini, read before the menu has loaded it; the environment's switch first. def: no
-/// file, no line, or a file older than options_version since (one whose line was only ever the old default, vk_menu.cpp
-/// load))
-bool menu_env_on(const char* env_name, const char* ini_key_name, bool def = false, int since = 0) {
+// (longshot) one switch read over a row: the environment variable says it for test runs (any value, 0 off); else the row's
+// value as the run started (the game's snapshot: an older file's old default moved already, longshot-game options_store.rs
+// migrate)
+bool menu_env_on(const char* env_name, int start_value) {
     if (const char* e = getenv(env_name)) return !env_value_off(e);   // (longshot_env.h: the switches' one rule)
-    const std::string ini = options_path();   // (vk_paths.h)
-    const size_t klen = strlen(ini_key_name);
-    int v = -1, version = 0;
-    if (FILE* f = fopen(ini.c_str(), "r")) {
-        char line[80];
-        while (fgets(line, sizeof line, f)) {
-            if (!strncmp(line, ini_key_name, klen) && line[klen] == '=') v = atoi(line + klen + 1);
-            if (!strncmp(line, "options_version=", 16)) version = atoi(line + 16);
-        }
-        fclose(f);
-    }
-    if (v < 0 || version < since) return def;
-    return v != 0;
+    return start_value != 0;
 }
 /// (longshot) How far a draw keeps the descriptors (and the banks) of the draw before it, one switch for the three it had:
 ///   2  the Descriptor reuse row's On (the default since options_version 4): kept through registrations of the texture slots
@@ -5291,7 +5315,7 @@ int desc_reuse_level() {
     if (start < 0) {
         const char* e = getenv("RX_VK_DESC_REUSE");
         env = e != nullptr;
-        start = e && !strcmp(e, "never") ? 0 : menu_env_on("RX_VK_DESC_REUSE", "descriptor_reuse", true, 4) ? 2 : 1;
+        start = e && !strcmp(e, "never") ? 0 : menu_env_on("RX_VK_DESC_REUSE", settings_start().descriptor_reuse) ? 2 : 1;
         if (start == 2)
             logf("vk: descriptor slotgen ready: draws keep their descriptors through the registrations of slots they do not "
                  "sample (menu: Descriptor reuse)");
@@ -5319,7 +5343,7 @@ bool sampler_cache_on() {
     static bool env = false;
     if (start < 0) {
         env = getenv("RX_VK_SAMPLER_CACHE") != nullptr;
-        start = menu_env_on("RX_VK_SAMPLER_CACHE", "sampler_cache");
+        start = menu_env_on("RX_VK_SAMPLER_CACHE", settings_start().sampler_cache);
         if (start) logf("vk: sampler cache ready: sampler ids answer their parameters without the registrations' lock (menu: Sampler cache)");
     }
     const int row = env ? -1 : sampler_cache_row.load(std::memory_order_relaxed);
@@ -5650,7 +5674,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         continue;
                     }
                 }
-                // (as EvilOOT, for OoT's culling tables in c4) through the stage's banks as
+                // (as EvilOOT, for the game's culling tables in c4) through the stage's banks as
                 // its program reads them (c1 from the program, c3+ from the bound uniform buffer with the stream's inline updates):
                 // a storage buffer named there read 0 from the driver banks and was bound to nothing
                 const bool reuse_cached_ssbo = ubo_ssbo_fast_mode == 1 && have_cached_addr_size;
@@ -5673,20 +5697,20 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     }
                     ubo_ssbo_fast_log_summary_if_due();
                 }
-                // (EvilOOT) a table entry that is a bare pointer (its size word 0, as OoT's culling setup keeps them): bound up to
+                // (EvilOOT) a table entry that is a bare pointer (its size word 0, as the game's culling setup keeps them): bound up to
                 // 1 MB of its pool, as the mesh pointer table's regions are; the shader takes the binding's length as its end.
                 // Not marked written: the 1 MB is a guess past the real buffer, and its copy back to guest memory overwrote
                 // the CPU's own data beside it (a pool header's pointer, the game crashed). What the GPU writes there (the
                 // culling passes' group counts) is read by later GPU work, which binds the same mirror.
                 bool bare = false;
                 // A read-only one is the base of an object pool the shader reads
-                // anywhere in: bound to the pool's end, as far as a storage buffer reaches (at most 1 GB). OoT's froxel fog
+                // anywhere in: bound to the pool's end, as far as a storage buffer reaches (at most 1 GB). The game's froxel fog
                 // finds its light probes this way, up to ~130 MB past the pointer: the probes past the binding read 0 and the
                 // fog took an overbright constant from them (the white haze, zones overexposed or too dark). Written ones keep
-                // 1 MB. RX_VK_BARE_READ_MB=<MB> caps it (1: the written ones' 1 MB)
+                // 1 MB. bare_read_mb=<MB> caps it (1: the written ones' 1 MB)
                 static const uint64_t bare_read = [] {
                     const uint64_t reach = std::min<uint64_t>(dev.props.limits.maxStorageBufferRange, 1ull << 30);
-                    const uint64_t cap = getenv("RX_VK_BARE_READ_MB") ? (uint64_t)atoll(getenv("RX_VK_BARE_READ_MB")) << 20 : reach;
+                    const uint64_t cap = settings_start().bare_read_mb > 0 ? (uint64_t)settings_start().bare_read_mb << 20 : reach;   // (0 Auto)
                     return std::max<uint64_t>(1ull << 20, std::min(cap, reach - std::min<uint64_t>(reach, 64ull << 10)));
                 }();
                 if (d.count > 1 && !size && addr && !(addr & 3) && host->gpu_guest(addr))
@@ -5712,7 +5736,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 {   // (longshot, RX_VK_SSBO_STRETCH=1: a read-only buffer bound to its pool's end, up to 64 MB. Lichii bf3f395c9: the grass's
                     // task and mesh programs read records 12-18 MB past a base whose size word said less, read 0 and culled every blade)
                     static const bool stretch = env_on("RX_VK_SSBO_STRETCH");
-                    if (stretch && !d.is_written && addr && d.count == 1)
+                    if (stretch && !d.is_written && addr && d.count == 1 && !Shader::IsSimTurfStorage(d))
                         if (const uint64_t end = gpu_pool_end(base); end > base + n)
                             n = std::max<uint64_t>(n, std::min<uint64_t>(end - base, 64ull << 20) & ~uint64_t{3});
                 }
@@ -5723,7 +5747,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 uint64_t wide_n = 0;
                 {
                     static const uint64_t wide = getenv("RX_VK_SSBO_WIDE") ? (uint64_t)atoll(getenv("RX_VK_SSBO_WIDE")) << 20 : 0;
-                    if (wide && d.count == 1 && addr)
+                    if (wide && d.count == 1 && addr && !Shader::IsSimTurfStorage(d))
                         if (const uint64_t end = gpu_pool_end(base); end > base + n) wide_n = std::min(end - base, wide) & ~3ull;
                 }
                 const auto t0 = slow_desc_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -5995,7 +6019,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
             const size_t first = out.imgs.size();
             const VkImageViewType vt = view_type(d.type);
             const VkImageView dummy_view = d.is_depth ? dummies.depth_view[(int)vt] : dummies.view[(int)vt];
-            // (Lichii bd0171f7) A handle table's array: the shader indexes it per pixel with an index it read itself (OoT's
+            // (Lichii bd0171f7) A handle table's array: the shader indexes it per pixel with an index it read itself (the game's
             // clustered lights: a light index from the pixel's list), and element k is table entry k's texture (that light's
             // shadow map). The handles of all elements at once: the constant words and storage addresses the program reads
             // are read once
@@ -6064,7 +6088,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
             bool have_prev = false;
             for (uint32_t k = 0; k < d.count; k++) {
                 // (Fritchii d603d98bb) A handle word where a storage buffer of the same program keeps its address is not a
-                // handle: OoT's water samples each light's texture with a handle loaded per pixel from the light buffer, and
+                // handle: the game's water samples each light's texture with a handle loaded per pixel from the light buffer, and
                 // the translation falls back to the first constant word on its path, c0[0x520], the light buffer's address.
                 // Its low bits named an unrelated texture that changed with the double-buffered buffer: the water flickered
                 // every other frame. No texture there now
@@ -6511,7 +6535,7 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
         // (longshot) With the uniform copies shared within a recording (ub_snap_dedup_mode), a draw's uniform buffer writes are
         // often the ones pushed for the draw before. Intel Arc's driver draws wrong when a push carries some of a draw's uniform
         // buffer writes and leaves others out as unchanged: objects with other objects' matrices, as with the snapshot off
-        // (RX_VK_UB_SNAPSHOT=0). Pushing those left out along with them puts it right; adding them to a push with no uniform
+        // (ub_snapshot=Off). Pushing those left out along with them puts it right; adding them to a push with no uniform
         // buffer write, or to a draw that pushes nothing, does not. The banks and c1, left out unchanged beside a draw's own new
         // copies, draw right: what tells the two apart is not known. So every uniform buffer write is pushed, the textures and
         // storage buffers only when changed
@@ -6895,6 +6919,7 @@ struct DescBound {
     bool valid = false;
     const Program* prog = nullptr;
     uint64_t bind = 0, reg = 0, ub = 0, dgen = 0;
+    uint64_t pgen = 0;   // (longshot: texture_pack_generation when built: a texture pack's override came or went since)
     uint64_t build_id = 0;
     uint64_t tex_gen[8]{}, ssbo_gen[8]{}, ubo_gen[8]{};
     uint8_t stage_mask = 0;
@@ -6945,7 +6970,7 @@ Targets targets(NvnState& s) {
         at.color_level[i] = level, at.color_layer[i] = v ? view_layer(v) : 0;
         uint32_t w = std::max(1u, tex->width >> level), h = std::max(1u, tex->height >> level);
         // (a raw view of a compressed target is one texel a block: its extent in blocks. The texels' 64 x 64 over the 16 x 16
-        // view of OoT's noise volumes put the render area past the attachment)
+        // view of the game's noise volumes put the render area past the attachment)
         const auto bc = [](VkFormat x) { return x >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && x <= VK_FORMAT_BC7_SRGB_BLOCK; };
         if (bc(tex->format) && !bc(f)) w = (w + 3) / 4, h = (h + 3) / 4;
         at.width = at.width ? std::min(at.width, w) : w;
@@ -7120,6 +7145,7 @@ struct DynFast {
     uint8_t raw[160]{};
     int nb = 0;
     uint32_t wm0 = 0, wm_n = 0;
+    uint64_t hooks_gen = 0;   // (the pipeline hooks' generation it was made under; 0 none)
 };
 /// What this thread's command buffer has bound, which the next draw does not bind or set again: the pipeline, the vertex
 /// streams, the index buffer, the dynamic state and the graphics descriptors. One object a recording thread (bound()), so
@@ -7209,6 +7235,12 @@ void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, ui
         cb.push_valid = false;
     }
 }
+}  // namespace
+void draw_state_disturbed() {
+    descriptors_disturbed();
+    bound().reset();
+}
+namespace {
 /// (Descriptor reuse) Whether every slot the last build resolved still holds what it did: no registration since touched a
 /// slot this draw samples, so its descriptors stand through the streaming's churn. A build that sampled an unregistered slot
 /// keeps the old check: a registration is the only thing that could make such a handle resolve, and no slot version moved.
@@ -7283,7 +7315,14 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     uint32_t du[kDynU];
     uint8_t db[160];
     const int nb = dyn_pack(s, at, topo, mesh, program_wm_sig(p), df, du, db);
-    if (!dump_on() && cb.dyn_valid && cb.dyn_fast.on && cb.dyn_fast.nb == nb &&
+    // (longshot) the mods' pipeline hooks (gfx.programs.overridePipeline): a bias by program, which the packed state does not
+    // hold, so no fast path while any is listed. One by the targets' shape follows the packed targets: the fast path holds
+    // while the hooks' generation is the one its state was made under
+    const program_hooks::Table* hooks = program_hooks_now();
+    const bool pipeline_hooks = hooks && !hooks->pipelines.empty();
+    const uint64_t hooks_gen = pipeline_hooks ? hooks->generation : 0;
+    if (!dump_on() && !(pipeline_hooks && hooks->pipelines_by_program) && cb.dyn_valid && cb.dyn_fast.on &&
+        cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.nb == nb &&
         dyn_same(df, kDynF, du, kDynU, db, nb, cb.dyn_fast.fp, cb.dyn_fast.up, cb.dyn_fast.raw)) {
         ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;   // (the pass trace still sees the masks)
         FINE_N(FC_DYN_FAST, 1);
@@ -7323,38 +7362,12 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         d.sref[f] = s.stencil_ref[f] & 0xFF, d.scmp[f] = s.stencil_value_mask[f] & 0xFF, d.swm[f] = s.stencil_mask[f] & 0xFF;
     d.bias[0] = s.poly_offset[1], d.bias[1] = s.poly_offset[2], d.bias[2] = s.poly_offset[0];
     d.bias_en = s.poly.offset_en != 0;
-    {   // (longshot) The characters' own shadow maps (square, depth only, 768 and less; 1e26755d projects them on the screen): their
-        // stored depth is moved away from the light, or they shadow themselves whole: Link and the ferns black in the shade, while
-        // the ground behind them keeps their shadow. RX_VK_SHADOW_BIAS=<units>,<slope>; 0: as the game asks
-        // (read once)
-        static float units = 250000.0f, slope = 0.0f;
-        static const bool bias_read = [] {
-            if (const char* e = getenv("RX_VK_SHADOW_BIAS")) sscanf(e, "%f,%f", &units, &slope);
-            return true;
-        }();
-        (void)bias_read;
-        if (units > 0 && at.n == 0 && at.width == at.height && at.width <= 768 && at.depth) {
-            d.bias[0] += units, d.bias[2] += slope;
-            d.bias_en = true;
-        }
-        // (amd-fix, 11-07) the sun's shadow cascades (square, depth only, past 768): RX_VK_CASCADE_BIAS=<units>,<slope> added;
-        // RX_VK_LOG_CASCADE_BIAS=1: what the game asks for them
-        if (at.n == 0 && at.width == at.height && at.width > 768 && at.depth) {
-            static float cu = 0, cs = 0;
-            static const bool parsed = [] {
-                if (const char* e = getenv("RX_VK_CASCADE_BIAS")) sscanf(e, "%f,%f", &cu, &cs);
-                return true;
-            }();
-            (void)parsed;
-            static const bool log_on = env_on("RX_VK_LOG_CASCADE_BIAS");
-            static int logged;
-            if (log_on && logged < 40) {
-                logged++;
-                logf("vk: cascade %ux%u bias: enabled %d units %g clamp %g slope %g", at.width, at.height, (int)d.bias_en,
-                     d.bias[0], d.bias[1], d.bias[2]);
-            }
-            if (cu != 0 || cs != 0) d.bias[0] += cu, d.bias[2] += cs, d.bias_en = true;
-        }
+    // (longshot) the mods' depth bias, by program or by the targets' shape (program_hooks.h): the Shadows system mod's on
+    // the characters' and the sun's shadow maps (game/mods/shadows, gfx.programs.overridePipeline)
+    if (pipeline_hooks) {
+        program_hooks::Bias b{d.bias[0], d.bias[1], d.bias[2], d.bias_en};
+        if (hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b))
+            d.bias[0] = b.constant, d.bias[1] = b.clamp, d.bias[2] = b.slope, d.bias_en = b.on;
     }
     d.cull = sw().no_cull ? VK_CULL_MODE_NONE
            : s.poly.cull == NVN_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT
@@ -7472,7 +7485,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     }
     cb.dyn = d;
     cb.dyn_valid = true;
-    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb;
+    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb, cb.dyn_fast.hooks_gen = hooks_gen;
     std::memcpy(cb.dyn_fast.fp, df, sizeof df);
     std::memcpy(cb.dyn_fast.up, du, sizeof du);
     std::memcpy(cb.dyn_fast.raw, db, (size_t)nb);
@@ -8526,8 +8539,15 @@ void sim_turf_sample_demand(VkCommandBuffer cmd, const NvnState& s, const Progra
     }
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_HOST_READ_BIT;
+    if (mirrors.empty()) {
+        // Only 4-byte demand readback copies ran: keep the COPY -> COMPUTE WAR execution dependency (0 compute access)
+        // alongside HOST_READ so later compute dispatches cannot overwrite the source buffer before the copy completes.
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    } else {
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_HOST_READ_BIT;
+    }
     vkCmdPipelineBarrier2(cmd, &dependency);
 }
 
@@ -8908,14 +8928,8 @@ void log_dump_draw(const NvnState& s, const Program& p, const DrawArgs& d) {
     logf("%s", line);
 }
 extern int64_t presents_now;   // (vk_replay.cpp)
-// The last present whose frame drew the world (its lighting composite, 1a7482c0). A pause menu, the map, a loading screen or a
-// movie draws none: then ultrawide's sides are blurred or black (vk_framegen.cpp wide_sides)
-std::atomic<int64_t> world_drawn_at{0};
-// The last present whose frame drew the item wheel's background (02ff9920: the last frame of play, blurred, over the whole picture;
-// drawn behind the wheel only, not the pause menu or the map): no sides of ours then (vk_framegen.cpp wide_sides)
-std::atomic<int64_t> wheel_drawn_at{0};
 uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uint32_t offset);   // (vk_shader.cpp)
-// (longshot) RX_VK_EXPOSURE_LOG=1: the final pass's exposure (c3+0x38 of its fragment stage, OoT's 73320e720a317817) at each
+// (longshot) RX_VK_EXPOSURE_LOG=1: the final pass's exposure (c3+0x38 of its fragment stage, the game's 73320e720a317817) at each
 // frame, kept for exposure_log_dump when the frame log sees a white picture
 struct ExposureRing { int64_t present; uint32_t word; };
 std::mutex exposure_mu;
@@ -9604,7 +9618,7 @@ void occ_draw_counts(uint64_t out[3]) {
 // ---- (EvilOOT) NVN2's indirect mesh draws in Vulkan's layout ----
 // NVN2 keeps an indirect mesh draw as {task count, first task} (as its direct DrawMeshTasks(first, count) and NVIDIA's
 // mesh shading always did); vkCmdDrawMeshTasksIndirectEXT reads {x, y, z} workgroups. Read as they were, "7 tasks from 0"
-// was 7 x 0 x 1: no work, so every GPU-built mesh draw (OoT's foliage, grass, falling leaves, fireflies) drew nothing even
+// was 7 x 0 x 1: no work, so every GPU-built mesh draw (the game's foliage, grass, falling leaves, fireflies) drew nothing even
 // once its counts were right. Before each, outside the pass, its records go to a ring as {count, 1, 1} (a fill of 1s,
 // then each record's count word copied over x). RX_VK_MESH_IND_COUNT_WORD=1 takes the second word for the count
 // instead. A first task other than 0 has no Vulkan
@@ -9630,7 +9644,7 @@ thread_local mesh_conv::Batch mesh_batch;   // (RX_VK_MESH_CONV=2: the draws con
 enum { kMcOne, kMcBatched, kMcBatches, kMcBatchItems, kMcDropped, kMcStale, kMcFallback, kMcCount };
 std::atomic<int64_t> st_mc[kMcCount];
 uint32_t mesh_count_word() {
-    static const uint32_t word = getenv("RX_VK_MESH_IND_COUNT_WORD") ? (uint32_t)atoi(getenv("RX_VK_MESH_IND_COUNT_WORD")) & 3 : 0;
+    static const uint32_t word = (uint32_t)settings_start().mesh_ind_count_word & 3;   // (RX_VK_MESH_IND_COUNT_WORD; 0 Auto, word 0)
     return word;
 }
 bool mesh_args_rewrite() {
@@ -10015,12 +10029,13 @@ bool fallback_compute_pipelines(Program& p) {
     // (longshot) none of its stages given to a compiler that would never finish one: RADV on GCN 1-4 grew past 25 GB on the two
     // biggest mesh programs and kept the memory on its thread (fallback_size_policy.h). Left out, as a refused one is below.
     // (longshot) Mesa's Intel compiler as well, with its own limit: alone it took the 80,000- and the 29,000-phi ones to 14 GB in
-    // minutes, unfinished. RX_VK_FALLBACK_PHI_LIMIT=<n>: another limit, 0 none
+    // minutes, unfinished. The fallback_phi_limit setting (RX_VK_FALLBACK_PHI_LIMIT=<n>, in hundreds): another limit
     const bool mesa_intel = dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
     static const uint32_t phi_limit = [mesa_intel] {
         const uint32_t standard = mesa_intel ? fallback_size::kIntelPhiLimit : fallback_size::kRadvGcnPhiLimit;
         uint32_t limit = standard;
-        const char* e = getenv("RX_VK_FALLBACK_PHI_LIMIT");
+        const SettingText set = setting_number(settings_start().fallback_phi_limit);
+        const char* e = set.c_str();
         if (e && !fallback_size::parse_limit(e, limit)) {
             limit = standard;
             logf("vk: RX_VK_FALLBACK_PHI_LIMIT=%s is not a number from 0 to 4294967295: ignored", e);
@@ -10047,10 +10062,12 @@ bool fallback_compute_pipelines(Program& p) {
         return false;
     }
     // (longshot) nor to Mesa's Intel compiler a stage of more calls than it finishes: one of the four took it to a 14 GB cap in 27
-    // minutes unfinished (fallback_size_policy.h). RX_VK_FALLBACK_CALL_LIMIT=<n>: another limit, 0 none
+    // minutes unfinished (fallback_size_policy.h). The fallback_call_limit setting (RX_VK_FALLBACK_CALL_LIMIT=<n>): another
+    // limit, n + 1; its 1 none
     static const uint32_t call_limit = [] {
         uint32_t limit = fallback_size::kIntelCallLimit;
-        const char* e = getenv("RX_VK_FALLBACK_CALL_LIMIT");
+        const SettingText set = setting_number(settings_start().fallback_call_limit, 1);
+        const char* e = set.c_str();
         if (e && !fallback_size::parse_limit(e, limit)) {
             limit = fallback_size::kIntelCallLimit;
             logf("vk: RX_VK_FALLBACK_CALL_LIMIT=%s is not a number from 0 to 4294967295: ignored", e);
@@ -10089,13 +10106,13 @@ bool fallback_compute_pipelines(Program& p) {
         pin_subgroup(si);
         // (longshot, fallback_lanes.h) a stage whose warp is in workgroup memory (mma_layout.h mesh_fallback_shared_warp) has
         // no subgroup instruction: it runs at 8 lanes on Mesa's Intel driver, where 32 lanes leave a lane too few registers.
-        // RX_VK_MESH_LANES=8, 16 or 32 (32: as every other stage)
+        // The mesh_fallback_lanes setting (RX_VK_MESH_LANES): 8, 16 or 32 (32: as every other stage)
         static const uint32_t lanes_wanted = [mesa_intel] {
-            const char* e = getenv("RX_VK_MESH_LANES");
+            const char* e = setting_word(settings_start().mesh_fallback_lanes, {nullptr, "8", "16", "32"});
             const uint32_t asked = fallback_lanes::parse_lanes(e);
-            if (e && !asked) logf("vk: RX_VK_MESH_LANES=%s is not 8, 16 or 32: ignored", e);
+            if (e && !asked) logf("vk: mesh_fallback_lanes=%s is not 8, 16 or 32: ignored", e);
             const uint32_t lanes = fallback_lanes::wanted(mesa_intel, asked, dev.subgroup_min, dev.subgroup_max);
-            if (lanes != 32) logf("vk: mesh fallback stages with no subgroup instruction run at %u lanes (RX_VK_MESH_LANES=32: at 32)", lanes);
+            if (lanes != 32) logf("vk: mesh fallback stages with no subgroup instruction run at %u lanes (mesh_fallback_lanes 32: at 32)", lanes);
             return lanes;
         }();
         static const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo lanes_size = [] {
@@ -10356,7 +10373,7 @@ static void dlss_trace_draw(const NvnState& s, const Program& p, const DrawArgs&
     logf("%s", line);
 }
 
-/// (longshot) A skinned draw into the scene, for the temporal upscaler's actor motion (vk_temporal.cpp: DLSS's and FSR's). OoT's characters and the things that
+/// (longshot) A skinned draw into the scene, for the temporal upscaler's actor motion (vk_temporal.cpp: DLSS's and FSR's). The game's characters and the things that
 /// move by themselves are indexed draws of one vertex stream: the position at attribute 0 (RGB32F or RGBA16F), the weights at 4
 /// (and 5, RGBA8), the joints at 6 (and 7, RGBA16UI or RGBA8UI), the bone palette in the vertex stage's uniform buffer 6 (NVN's
 /// binding 3: 3 x 4 matrices, a whole number of them) and the object's origin in its buffer 4 (binding 1, at 0x40).
@@ -10421,7 +10438,7 @@ static void skin_check(const NvnState& s, const Program& p, const DrawArgs& d, c
 // So those draws are left out: the game's own draws, nothing added. The rule is gpu/vk/hidden_mesh.h's: a mesh (a vertex
 // buffer) is hidden after kHiddenAfter frames in a row with such depth draws and no colour draw from it into any target,
 // following colour; its depth draws are drawn again from the frame after its colour comes back. Never left out: a draw the
-// game asks about with an occlusion query (OoT's culling counts its z-prepass: vk_replay.cpp occ_take), a draw into another
+// game asks about with an occlusion query (the game's culling counts its z-prepass: vk_replay.cpp occ_take), a draw into another
 // depth target (shadows, other views), a mesh that never had colour.
 // Asked right after skin_check, before the draw is given to actor motion and before its descriptors are built. Nothing here
 // runs without a temporal upscaler or frame generation's inputs (skin_check's own rule): no mesh is followed then. With
@@ -10529,28 +10546,10 @@ static bool hidden_depth_draw(const Program& p, const NvnState& s, const DrawArg
     });
 }
 
-/// OoT's tree-shadow pass (3427a1dbefd5e02c: a full-screen draw that writes G and B of an RGBA8 mask at the scene's size, MIN
-/// blended) offsets each pixel's shadow-map lookup by a normal it reconstructs from a gather of the neighbouring depths. On
-/// grass blades and leaf edges those neighbours flip between the blade and the ground behind it with the camera's sub-pixel
-/// shift, so pixels flip between lit and shadowed every frame: fast thin streaks over sunlit ground (the console's TAAU
-/// averages them away). The mask is evened out over frames right after that draw (shaders/shadow_stab.comp).
-/// RX_VK_MASK_BLEND=<weight> (0.85 was the default; 0: off), RX_VK_MASK_RADIUS=<r> (the history's bound, a (2r+1)^2
-/// neighbourhood; default 0: unbounded. A 3x3 bound kept nothing: the streaks move as blocks wider than that).
-/// OFF BY DEFAULT since 2026-11-11: with it on, the GPU hung on the mesh draw before this pass (b0b3b40244c71ec7) near Hyrule
-/// Castle, device lost after ~8 minutes on the owner's save, twice, and in 2 of the night's route runs. The same build with
-/// RX_VK_MASK_BLEND=0 ran 14 minutes there clean, as v2.1.0 (before this pass) did. Opt-in until the hang is found
-float mask_weight() {
-    static const float w = std::clamp(getenv("RX_VK_MASK_BLEND") ? (float)atof(getenv("RX_VK_MASK_BLEND")) : 0.0f, 0.0f, 0.95f);
-    return w;
-}
-int mask_radius_env() {
-    static const int r = std::clamp(getenv("RX_VK_MASK_RADIUS") ? atoi(getenv("RX_VK_MASK_RADIUS")) : 0, 0, 4);
-    return r;
-}
-/// (longshot, RX_VK_MASK_BLEND) What mask_stabilize no longer uses: the history images a new mask size replaced, and the views of
+/// What history_blend no longer uses: the history images a new target size replaced, and the views of
 /// textures that went (texture_destroy_generation). Given back 120 presents later, when no work in flight can use them, as the TAAU's
 /// replaced histories are. They were overwritten where they stood: an image, its memory and its view lost at every size change (the
-/// dynamic resolution makes one every few frames), and a view kept for each texture image the mask was blended into, after the image went,
+/// dynamic resolution makes one every few frames), and a view kept for each texture image a history was blended into, after the image went,
 /// and found again under its handle for another image
 struct MaskOld {
     VkImage image;
@@ -10574,9 +10573,26 @@ void mask_reap(uint64_t frame) {
         mask_old.erase(mask_old.begin() + (ptrdiff_t)i);
     }
 }
-void mask_stabilize(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, float weight) {
+/// A program's history: its two images (the last result and the next) at its target's size
+struct HistoryImages {
+    VkImage img[2] = {};
+    VmaAllocation mem[2] = {};
+    VkImageView view[2] = {};
+    uint32_t w = 0, h = 0, cur = 0;
+    uint64_t frame = 0;
+};
+/// (longshot) A mod's history blend (gfx.programs.blendHistory, program_hooks.h's HISTORY hook): after each of a program's
+/// draws, its first colour target (RGBA8, storable) evened out over frames with its own last result, in the hook's
+/// channels (shaders/history_blend.comp). Which program and why are the mod's: the Shadows system mod's tree-shadow mask
+/// (game/mods/shadows), whose streaks over sunlit grass the console's TAAU averaged away. Its history images are the
+/// program's own, kept while its hook is
+void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {
     if (!tex || !tex->image || tex->format != VK_FORMAT_R8G8B8A8_UNORM || !(tex->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return;
     if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return;
+    // (recorded from the draw threads: its state under one lock)
+    static std::mutex hist_mu;
+    static std::map<uint64_t, HistoryImages> hists;
+    std::lock_guard hist_lock(hist_mu);
     static VkPipeline pipe = VK_NULL_HANDLE;
     static VkPipelineLayout layout = VK_NULL_HANDLE;
     static bool tried = false;
@@ -10590,12 +10606,12 @@ void mask_stabilize(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t 
         li.bindingCount = 3, li.pBindings = b;
         VkDescriptorSetLayout set{};
         vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &set);
-        const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 24};
+        const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 28};
         VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pi.setLayoutCount = 1, pi.pSetLayouts = &set, pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &pr;
         vkCreatePipelineLayout(dev.device, &pi, nullptr, &layout);
         VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        const auto spv = BUILTIN_SPV(SHADOW_STAB_COMP_SPV);
+        const auto spv = BUILTIN_SPV(HISTORY_BLEND_COMP_SPV);
         mi.codeSize = spv.size, mi.pCode = spv.code;
         VkShaderModule m{};
         {
@@ -10609,7 +10625,7 @@ void mask_stabilize(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t 
         // optimized, here: an Arc A580 on 101.9175 refused the typed upscale helper's, a network's output a blit, #1874)
         if (!m || texture_compute_pipeline(ci, pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
         vkDestroyShaderModule(dev.device, m, nullptr);
-        logf("vk: tree-shadow mask blend %s", pipe ? "ready" : "not made");
+        logf("vk: program hooks: the history blend %s", pipe ? "ready" : "not made");
     }
     if (!pipe) return;
     const uint32_t w = std::max(1u, tex->width >> level), h = std::max(1u, tex->height >> level);
@@ -10633,52 +10649,56 @@ void mask_stabilize(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t 
         vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, layer, 1};
         if (vkCreateImageView(dev.device, &vc, nullptr, &mv) != VK_SUCCESS) { mv = VK_NULL_HANDLE; return; }
     }
-    static VkImage hist[2] = {};
-    static VmaAllocation hist_mem[2] = {};
-    static VkImageView hist_view[2] = {};
-    static uint32_t hist_w = 0, hist_h = 0, cur = 0;
-    static uint64_t hist_frame = 0;
+    // (one pair a program, while its hook is; a released hook's given back)
+    if (const program_hooks::Table* now = program_hooks_now(); hists.size() > 1 || !now)
+        for (auto it = hists.begin(); it != hists.end();) {
+            if (it->first == hk.program || (now && now->history(it->first))) { ++it; continue; }
+            for (int i = 0; i < 2; i++) mask_retire(it->second.img[i], it->second.mem[i], it->second.view[i], texture_frame_no());
+            it = hists.erase(it);
+        }
+    HistoryImages& hi = hists[hk.program];
     end_pass(cmd); // History image transitions must be outside dynamic rendering.
-    if (hist_w != w || hist_h != h) {
-        for (int i = 0; i < 2; i++) mask_retire(hist[i], hist_mem[i], hist_view[i], texture_frame_no());   // (the old size's, given back later)
+    if (hi.w != w || hi.h != h) {
+        for (int i = 0; i < 2; i++) mask_retire(hi.img[i], hi.mem[i], hi.view[i], texture_frame_no());   // (the old size's, given back later)
         for (int i = 0; i < 2; i++) {
             VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
             ic.imageType = VK_IMAGE_TYPE_2D, ic.format = VK_FORMAT_R8G8B8A8_UNORM;
             ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT;
             ic.tiling = VK_IMAGE_TILING_OPTIMAL, ic.usage = VK_IMAGE_USAGE_STORAGE_BIT;
-            if (!create_image(ic, hist[i], hist_mem[i])) { hist_w = hist_h = 0; return; }
+            if (!create_image(ic, hi.img[i], hi.mem[i])) { hi.w = hi.h = 0; return; }
             VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            vc.image = hist[i], vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
+            vc.image = hi.img[i], vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = ic.format;
             vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCreateImageView(dev.device, &vc, nullptr, &hist_view[i]);
+            vkCreateImageView(dev.device, &vc, nullptr, &hi.view[i]);
             VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE, ib.srcAccessMask = VK_ACCESS_2_NONE;
             ib.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             ib.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
             ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
             ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            ib.image = hist[i], ib.subresourceRange = vc.subresourceRange;
+            ib.image = hi.img[i], ib.subresourceRange = vc.subresourceRange;
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &ib;
             vkCmdPipelineBarrier2(cmd, &di);
         }
-        hist_w = w, hist_h = h, hist_frame = 0, cur = 0;
+        hi.w = w, hi.h = h, hi.frame = 0, hi.cur = 0;
     }
     const uint64_t now_frame = texture_frame_no();
-    const int valid = hist_frame && now_frame - hist_frame <= 3 ? 1 : 0;
-    hist_frame = now_frame;
-    const uint32_t prev = cur, nxt = cur ^ 1u;
-    cur = nxt;
+    const int valid = hi.frame && now_frame - hi.frame <= 3 ? 1 : 0;
+    hi.frame = now_frame;
+    const uint32_t prev = hi.cur, nxt = hi.cur ^ 1u;
+    hi.cur = nxt;
     const VkDescriptorImageInfo infos[3] = {{VK_NULL_HANDLE, mv, VK_IMAGE_LAYOUT_GENERAL},
-                                            {VK_NULL_HANDLE, hist_view[prev], VK_IMAGE_LAYOUT_GENERAL},
-                                            {VK_NULL_HANDLE, hist_view[nxt], VK_IMAGE_LAYOUT_GENERAL}};
+                                            {VK_NULL_HANDLE, hi.view[prev], VK_IMAGE_LAYOUT_GENERAL},
+                                            {VK_NULL_HANDLE, hi.view[nxt], VK_IMAGE_LAYOUT_GENERAL}};
     VkWriteDescriptorSet wr[3]{};
     for (int i = 0; i < 3; i++) {
         wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, wr[i].dstBinding = (uint32_t)i, wr[i].descriptorCount = 1;
         wr[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, wr[i].pImageInfo = &infos[i];
     }
-    struct { int32_t size[2]; int32_t valid, mode; float weight; int32_t radius; } pc{{(int32_t)w, (int32_t)h}, valid, 0, weight, mask_radius_env()};
-    full_barrier(cmd);   // (after the pass's write of the mask)
+    struct { int32_t size[2]; int32_t valid, mode; float weight; int32_t radius; uint32_t channels; } pc{
+        {(int32_t)w, (int32_t)h}, valid, 0, hk.weight, (int32_t)hk.radius, hk.channels};
+    full_barrier(cmd);   // (after the program's write of its target)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 3, wr);
     descriptors_disturbed();   // (what bind_descriptors remembers pushing is not what is bound now: the next dispatch pushes all again; unmarked, a dispatch of the same layout kept these bindings and read our images: the device lost)
@@ -10688,9 +10708,11 @@ void mask_stabilize(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t 
     pc.mode = 1;
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
-    full_barrier(cmd);   // (before the next pass reads or draws the mask)
+    full_barrier(cmd);   // (before the next pass reads or draws the target)
     static std::atomic<int> told{0};
-    if (told++ == 0) logf("vk: tree-shadow mask blend on #%u %ux%u, weight %.2f", tex->id, w, h, weight);
+    if (told++ < 4)
+        logf("vk: program hooks: %016llx's history blended on #%u %ux%u, weight %.2f, radius %u, channels %x",
+             (unsigned long long)hk.program, tex->id, w, h, hk.weight, hk.radius, hk.channels);
 }
 
 static bool writes_memory(const Program& p) {
@@ -10790,10 +10812,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                               program_code_keys(s).c_str());
         SKIP_HERE();
     }
-    // (ultrawide's menu sides: the world's lighting composite was asked for, even if a skip or a pipeline not yet made leaves this
-    // draw out below: the world is drawn, it is no menu. vk_framegen.cpp wide_sides)
-    if (cp->key == 0x1a7482c0ec9991eaULL) world_drawn_at.store(presents_now, std::memory_order_relaxed);
-    if (cp->key == 0x02ff9920c2571cc2ULL) wheel_drawn_at.store(presents_now, std::memory_order_relaxed);
+    // (longshot: a watched program's last draw, gfx.programs.seen, even if a skip or a pipeline not yet made leaves this draw
+    // out below; nothing with none watched)
+    program_hooks_drawn(cp->key);
     if (dev.policy.maxwell_bc4_pass_split && cp->key == 0xdc5db6b9f2ab0da3ull) {
         static std::atomic<bool> told{false};
         if (!told.exchange(true, std::memory_order_relaxed))
@@ -10803,7 +10824,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     if (skip_live(cp->key)) return;   // (EvilOOT, RX_VK_SKIP_FILE)
     {   // (longshot, RX_VK_SKIP_PROG=<key prefix,...>: draws too, their native code keys logged once; =-: none)
-        // (OoT's 53509044401d78d2, by default only while its targets have no view: 128 draws, once while an area loads, that render
+        // (the game's 53509044401d78d2, by default only while its targets have no view: 128 draws, once while an area loads, that render
         // the slices of two 64^3 BC4 noise volumes through raw RGBA16UI views. Those views were not made (no attachment usage) and
         // the pass would run over no target at the texels' 64 x 64 and can lose the device. Left out, the volumes stay zero and
         // the foliage's LOD crossfade leaves trees bare at mid distance. Where the driver takes the usage (vk_texture.cpp) the views are made and the pass is sized in blocks
@@ -11007,20 +11028,32 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
     if (hidden_depth_draw(p, s, d, at, skinned.depth != nullptr)) SKIP_HERE();
     if (skinned.depth) temporal_note_skinned_draw(skinned);
-    // (after OoT's tree-shadow pass has drawn its mask: the mask evened out over frames, at this draw's end: mask_stabilize)
-    struct MaskGuard {
+    // (longshot) a mod's history blend after this program's draws (gfx.programs.blendHistory: history_blend), on its first
+    // colour target, at this draw's end
+    struct HistoryGuard {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         Texture* tex = nullptr;
         uint32_t level = 0, layer = 0;
-        float w = 0;
-        ~MaskGuard() { if (cmd) mask_stabilize(cmd, tex, level, layer, w); }
-    } mask_guard;
-    if (p.key == 0x3427a1dbefd5e02cull && at.n > 0 && at.color[0])
-        if (const float mw = mask_weight(); mw > 0) {
-            // Assign fields without a temporary whose destructor would dispatch early.
-            mask_guard.cmd = cmd; mask_guard.tex = at.color[0];
-            mask_guard.level = at.color_level[0]; mask_guard.layer = at.color_layer[0]; mask_guard.w = mw;
-        }
+        program_hooks::History hk{};
+        ~HistoryGuard() { if (cmd) history_blend(cmd, tex, level, layer, hk); }
+    } history_guard;
+    if (at.n > 0 && at.color[0])
+        if (const program_hooks::Table* ht = program_hooks_now(); ht && !ht->histories.empty())
+            if (const program_hooks::History* hk = ht->history(p.key)) {
+                // Assign fields without a temporary whose destructor would dispatch early.
+                history_guard.cmd = cmd; history_guard.tex = at.color[0];
+                history_guard.level = at.color_level[0]; history_guard.layer = at.color_layer[0]; history_guard.hk = *hk;
+            }
+    // (longshot) the mods' effects after this program's draws (gfx.programs.afterDraw: vk_effects.cpp fx_run_after), on its
+    // first colour target, at this draw's end
+    struct AfterGuard {
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        uint64_t key = 0;
+        Texture* tex = nullptr;
+        ~AfterGuard() { if (cmd) fx_run_after(cmd, key, tex); }   // (the runner forgets the draw path's bindings itself)
+    } after_guard;
+    if (at.n > 0 && at.color[0] && at.color_level[0] == 0 && at.color_layer[0] == 0 && fx_after_any(p.key))
+        after_guard.cmd = cmd, after_guard.key = p.key, after_guard.tex = at.color[0];
     if (!record_progs().empty() && std::find(record_progs().begin(), record_progs().end(), p.key) != record_progs().end())
         record_draw(s, p, d, at);
     // (RX_VK_DUMP_EACH=<key>,...: in a dump, the pass ends after each draw of those programs, so every one of them is
@@ -11064,6 +11097,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const uint64_t reg_gen = registrations_generation(), ub_gen = ub_generation();
     static const bool no_reuse = desc_reuse_level() == 0;   // (RX_VK_DESC_REUSE=never: every draw builds its own)
     const uint64_t dgen = texture_destroy_generation();
+    const uint64_t pgen = texture_pack_generation();   // (longshot: a view resolved to a pack's image, or to the game's, is stale)
     // (longshot: a mesh fallback draw also pushes the writes at the compute bind point, for its task and mesh
     // dispatches, so they must be its own. A dispatch since its last draw built the compute program's over them: pushed
     // with the fallback's layout, its task and mesh stages would read another program's buffers, and descriptors the push
@@ -11088,12 +11122,12 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const bool same_desc = !no_reuse && !early_rebind && !prev_depth_fb && !may_depth_fb &&
                            cb.desc.valid && cb.desc.prog == &p &&
                            (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
-                           cb.desc.ub == ub_gen && cb.desc.dgen == dgen &&
+                           cb.desc.ub == ub_gen && cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
                            (!p.fallback || dw().prog == &p);
     const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !early_rebind &&
                            !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
-                           cb.desc.dgen == dgen &&
+                           cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
                            dw().prog == &p && dw().build_id == cb.desc.build_id &&
                            dw().ubo_delta_safe && !dw().ubo_entries.empty() &&
@@ -11115,7 +11149,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         PROF_HOT(PROF_DESC);
         FINE_N(FC_BUILDS, 1);
         trace_tex_hit = nullptr, trace_tex_mask = 0;
-        ub_prog_key = p.key;   // (the Grass distance row: uniform_range)
+        ub_prog_key = p.key;   // (the Grass distance row and the mods' constant hooks: uniform_range)
         build_descriptors(s, p);   // (textures first used here are uploaded by the recording's upload command buffer)
         ub_prog_key = 0;
         FINE_N(FC_WRITES, (int64_t)dw().writes.size());
@@ -11190,7 +11224,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         BufferRef src = gpu_buffer_bind(d.indirect, (uint64_t)n * stride, false);
         if (!src) SKIP_HERE();
         if (mesh_args_ready()) {
-            static const uint32_t word = getenv("RX_VK_MESH_COUNT_WORD") ? (uint32_t)atoi(getenv("RX_VK_MESH_COUNT_WORD")) : 0;
+            static const uint32_t word = (uint32_t)settings_start().mesh_count_word;   // (RX_VK_MESH_COUNT_WORD; 0 Auto, word 0)
             end_pass(cmd);
             full_barrier(cmd);
             static thread_local std::vector<VkBufferCopy> copies;
@@ -11235,7 +11269,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 copies.push_back({src.offset + i * stride + word * 4, (VkDeviceSize)(mesh_args_at + i) * 16, 4});
                 // (the first: NVN2's entry is {count, first}. Word 3 is the culling pass's own (an atomic max, read back as "70 0 0 70",
                 // "60 0 0 950"): taken as the first, it sent the draws past the records. RX_VK_MESH_FIRST_WORD=<n>)
-                static const uint32_t first_word = getenv("RX_VK_MESH_FIRST_WORD") ? (uint32_t)atoi(getenv("RX_VK_MESH_FIRST_WORD")) : 1u;
+                // (the mesh_first_word setting: 0 Auto, word 1; else the word plus one)
+                static const uint32_t first_word = settings_start().mesh_first_word > 0 ? (uint32_t)settings_start().mesh_first_word - 1 : 1u;
                 if (stride >= 8) copies.push_back({src.offset + i * stride + first_word * 4, (VkDeviceSize)(mesh_args_at + i) * 16 + 12, 4});
             }
             vkCmdCopyBuffer(cmd, src.buffer, mesh_args_buffer, (uint32_t)copies.size(), copies.data());
@@ -11290,7 +11325,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
         }
         cb.desc.valid = true, cb.desc.prog = &p, cb.desc.bind = s.bind_gen, cb.desc.reg = reg_gen;
-        cb.desc.ub = ub_gen, cb.desc.dgen = dgen;
+        cb.desc.ub = ub_gen, cb.desc.dgen = dgen, cb.desc.pgen = pgen;
         cb.desc.depth_feedback = depth_fb;
         cb.desc.fp_on = desc_fp_on;
         if (desc_fp_on)   // (Descriptor reuse: what its handles resolved; the next such draw may keep it through other slots' churn)
@@ -11669,7 +11704,7 @@ struct DispatchClock {   // (a dispatch over 2 ms: logged, with where its time w
     }
 };
 
-/// (longshot) OoT's neural upscaler (about 13 tensor-core compute passes a frame over storage-buffer feature maps,
+/// (longshot) the game's neural upscaler (about 13 tensor-core compute passes a frame over storage-buffer feature maps,
 /// 1920x1080 in, 2560x1440 out) does not translate: its matrix multiplies and a few other native opcodes have no
 /// lowering. Its last pass reads the network's result, the input colour and a noise texture and writes the output
 /// image; left out, the output stays black under the UI drawn over it. Here a rejected compute pass that writes a
@@ -11729,10 +11764,10 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
 static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture* src, const nvn_tex* in, Texture* dst,
                                       const nvn_tex* out);
 
-/// (the FPS counter's footer, upscale_route.h) The gameplay upscale's formats: the scene's B10G11R11, or with the scene tone
-/// map the PsychoV35 RGBA16F
+/// (the FPS counter's footer, upscale_route.h) The gameplay upscale's formats: the scene's B10G11R11, or the RGBA16F the
+/// scene buffer is while a mod asks for it (vk_menu.h scene_rgba16f)
 static bool route_scene_format(VkFormat f) {
-    return f == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || (f == VK_FORMAT_R16G16B16A16_SFLOAT && scene_tonemap_on());
+    return f == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || (f == VK_FORMAT_R16G16B16A16_SFLOAT && scene_rgba16f());
 }
 /// What a path recorded into the picture, if it is the gameplay upscale's: one of its networks by key, or an upscale of the
 /// 3D scene (its size, upscale_route::note_scene) into a larger picture of the same format. Only while the footer wants it
@@ -11801,6 +11836,10 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     // GPU without cooperative matrices they are left out): the temporal upscaler is offered it first, as temporal_stand_in
     // offers the networks that did translate, and so is FSR 3.1, as fsr3_stand_in. It takes only the scene into the picture;
     // anything else goes on below
+    if (world_depth_wanted()) {   // (longshot: the mods' World roots' depth test, as world_depth_at at the networks that translated)
+        end_pass(cmd);
+        temporal_world_depth(cmd, false, src, dst, 0);
+    }
     if ((temporal_wanted() || temporal_off() || fsr3_inputs::wanted()) && temporal_rejected_network(cmd, key, src, &in, dst, &out))
         return true;
     VkFormatProperties fs{}, fd{};
@@ -11823,7 +11862,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     // full-size pass). Match the observed base-level 2D case only; other fallbacks keep their existing blit.
     const bool gameplay_taau = key == 0xfd029a317a9a4b94ull;
     const bool gameplay_full = key == 0x9dc98871eb7fc101ull;
-    if (gameplay_taau && scene_tonemap_on() &&
+    if (gameplay_taau && scene_rgba16f() &&
         (src->format == VK_FORMAT_R16G16B16A16_SFLOAT || dst->format == VK_FORMAT_R16G16B16A16_SFLOAT)) {
         if (src->format != VK_FORMAT_R16G16B16A16_SFLOAT || dst->format != VK_FORMAT_R16G16B16A16_SFLOAT ||
             in.d.format != NVN_FORMAT_RGB9E5F || out.d.format != NVN_FORMAT_R11G11B10F ||
@@ -11845,14 +11884,14 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
                                                           &output_format, VK_FORMAT_R16G16B16A16_SFLOAT);
             if (input_view && output_view && input_format == VK_FORMAT_R16G16B16A16_SFLOAT &&
                 output_format == VK_FORMAT_R16G16B16A16_SFLOAT &&
-                typed_upscale(cmd, input_view, output_view, dst, 0, key, "PsychoV35 TAAU fallback", true)) {
+                typed_upscale(cmd, input_view, output_view, dst, 0, key, "RGBA16F scene TAAU fallback", true)) {
                 full_barrier(cmd);
                 texture_written(dst);
                 route_publish(upscale_route::Route::StandIn, gameplay_network(key), src, dst, 0, upscaler_rows::GAME, true);
                 return true;
             }
         }
-        return false; // Do not blit perceptually encoded PsychoV35 input into a linear output.
+        return false; // Do not blit the perceptually encoded RGBA16F scene into a linear output.
     }
     if (in.d.format == NVN_FORMAT_RGB9E5F && out.d.format == NVN_FORMAT_R11G11B10F &&
         src->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && dst->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 &&
@@ -11926,7 +11965,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     return true;
 }
 
-/// (longshot) OoT's gameplay TAAU network (fd029a317a9a4b94) stood in for: its input upscaled into its output
+/// (longshot) the game's gameplay TAAU network (fd029a317a9a4b94) stood in for: its input upscaled into its output
 /// (shaders/taau_upscale.comp). The network's translation loses the blue channel, the yellow cast over every
 /// scene; with this the picture is right, without the network's temporal anti-aliasing.
 /// RX_VK_TAAU_KEYS=<program key prefixes,...> (default fd029a317a9a4b94; "-": none, the network runs)
@@ -11951,7 +11990,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
                           Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal) {
     if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR || !input_view || !output_view || !out) return false;
     const bool rgba = out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
-    if (out->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && !(rgba && temporal && scene_tonemap_on())) return false;
+    if (out->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && !(rgba && temporal && scene_rgba16f())) return false;
     struct Pipeline {
         VkPipeline pipe = VK_NULL_HANDLE;
         VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -12113,6 +12152,27 @@ bool fsr3_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     }
     return fsr3_upscale(cmd, p.key, gameplay_network(p.key), in, input_view, out, output_view, level);
 }
+/// (longshot) The mods' World roots tested against the scene's depth (vk_world_depth.h): at a gameplay upscale's dispatch, found
+/// as temporal_stand_in finds it and before any upscaler takes it, the frame's scene depth is whole. Nothing is drawn in its
+/// place: the dispatch goes on. Without a World root that asks, one relaxed load
+static void world_depth_at(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
+    if (!world_depth_wanted() || p.stages.empty()) return;
+    const Stage& st = p.stages[0];
+    const bool known = gameplay_network(p.key);
+    if (!known && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
+                    st.info.image_descriptors.size() == 1))
+        return;
+    if (st.info.texture_descriptors.empty() || st.info.image_descriptors.empty()) return;
+    Texture* in = nullptr;
+    const uint32_t in_handle = handle_of(s, st, st.info.texture_descriptors[0], 0);
+    if (in_handle) texture_view_of(in_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &in);
+    const auto& od = st.info.image_descriptors[0];
+    Texture* out = nullptr;
+    uint32_t level = 0;
+    const uint32_t out_handle = handle_of(s, st, od, 0);
+    if (out_handle) texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
+    temporal_world_depth(cmd, known, in, out, level);
+}
 /// (longshot) A temporal upscaler (NVIDIA DLSS, AMD FSR 4: vk_temporal.cpp) in place of the gameplay upscale network, when
 /// one is on and its inputs are as expected: the network's input as it samples it, its output's storage view
 bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
@@ -12152,11 +12212,17 @@ bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p)
 /// asked, and for NVIDIA DLSS Frame Generation through NGX's HUD-less picture while it makes the frames
 bool framegen_hud_wanted();
 /// (longshot) The picture a gameplay upscale writes (its output, found as temporal_stand_in finds it), for frame generation's
-/// HUD mark (vk_framegen.h framegen_hud_before: copied once the upscale wrote it, whichever drew it). Null unless frame
-/// generation wants the HUD copies (framegen_hud_wanted: AMD FSR 3.1's interpolation, NVIDIA DLSS Frame Generation's
-/// HUD-less picture) or ReShade is on, or for any other dispatch
-static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* level) {
-    if (p.stages.empty() || (!framegen_hud_wanted() && !reshade::enabled.load(std::memory_order_relaxed))) return nullptr;
+/// HUD mark (vk_framegen.h framegen_hud_before: copied once the upscale wrote it, whichever drew it), ReShade's effects, the
+/// mods' screen effects after the upscale (vk_effects.h fx_run) and their world layer (vk_world_layer.h world_layer_run). Null
+/// unless frame generation wants the HUD copies (framegen_hud_wanted: AMD FSR 3.1's interpolation, NVIDIA DLSS Frame
+/// Generation's HUD-less picture), ReShade is on, an effect is on or a world layer has something to draw, or for any other
+/// dispatch. scene (when not null): the upscale's input, and *scene_format the format it reads it in, for the effects before
+/// the upscale
+static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* level, Texture** scene = nullptr,
+                                VkFormat* scene_format = nullptr) {
+    if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() &&
+                             !reshade::enabled.load(std::memory_order_relaxed)))
+        return nullptr;
     const Stage& st = p.stages[0];
     const bool known = gameplay_network(p.key);
     if (!known && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
@@ -12174,6 +12240,17 @@ static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* l
     // At 100% render resolution the known gameplay pass writes the picture at the scene's own size.
     const uint32_t width = out->width >> *level;
     if (width <= in->width && !(known && width == in->width && (out->height >> *level) == in->height)) return nullptr;
+    if (scene) {   // (the effects before the upscale: the format the network reads its input in, RGB9E5 bits at some shares)
+        *scene = in;
+        nvn_tex t;
+        nvn_view v;
+        bool hv = false;
+        if (scene_format)
+            *scene_format = texture_of((int)(in_handle & 0xFFFFF), &t, &v, &hv)
+                                ? view_format_of(in->format, in->astc, in->bc, view_nvn_format(&t, hv ? &v : nullptr),
+                                                 ViewUse::Sample, VK_FORMAT_UNDEFINED)
+                                : VK_FORMAT_UNDEFINED;
+    }
     return out;
 }
 /// (the FPS counter's footer, upscale_route.h) The game's own gameplay upscale network drew as itself: its input and output, as
@@ -12196,8 +12273,13 @@ static void route_network_drawn(const NvnState& s, const Program& p) {
         texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
     if (in && out && (known || in->format == out->format)) route_publish(upscale_route::Route::Network, known, in, out, level);
 }
-
-static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level) {
+/// (longshot) A gameplay upscale's picture written, whoever wrote it: the mods' world layer drawn in it (vk_world_layer.h, part
+/// of the scene: under the effects), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they
+/// do not take, neither), then ReShade's, then frame generation's HUD-less copy of it, so made frames carry them all
+static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool mods = true) {
+    if (picture && mods && !level && world_layer_any() && world_layer_run(cmd, picture)) bound().reset();
+    if (picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
+        bound().reset();
     if (picture && reshade::enabled.load(std::memory_order_relaxed) &&
         reshade::record(cmd, picture, level, dev.hdr && opts.hdr == 2)) bound().reset();
     framegen_hud_before(cmd, picture, level);
@@ -12259,7 +12341,7 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     texture_view_of(handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
     if (!out) return false;
     VkImageView input_view = dw().imgs[0].imageView, output_view = dw().imgs[ntex].imageView;
-    if (out->format == VK_FORMAT_R16G16B16A16_SFLOAT && scene_tonemap_on()) {
+    if (out->format == VK_FORMAT_R16G16B16A16_SFLOAT && scene_rgba16f()) {
         const uint32_t input_handle = handle_of(s, st, st.info.texture_descriptors[0], 0);
         Texture* input = nullptr;
         if (!input_handle) return false;
@@ -12737,10 +12819,11 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
     // (longshot) Where the driver's compute compiles are gated (Mesa's Intel driver, compute_gate.h), a program's variants are not
     // compiled here, one after the other on the worker that translated them (up to 64 of them, 15-25 s each for one held to 32
     // lanes: four such programs held four workers for half an hour), but after the translation, each variant its own item on
-    // every CPU (warm_computes_apart). RX_VK_COMPUTE_WARM_APART=0 or 1 says so on any GPU
+    // every CPU (warm_computes_apart). The compute_warm_apart setting's Off or On (RX_VK_COMPUTE_WARM_APART=0 or 1) says so on
+    // any GPU
     static const bool apart = [] {
-        const char* e = getenv("RX_VK_COMPUTE_WARM_APART");
-        return e ? !env_value_off(e) : dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
+        const int set = settings_start().compute_warm_apart;
+        return set == 1 || set == 2 ? set == 2 : dev.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
     }();
     // Use the same selection for a compile during translation and for the separate driver pass.
     const std::unordered_set<uint64_t> none;
@@ -12982,6 +13065,7 @@ static void notes_file_id(int64_t* size, int64_t* time) {
 }
 std::vector<NoteRef> start_note_refs(bool take) {
     StartNoteRefs& k = start_note_refs_kept;
+    notes_pack_file();   // (before the file's size is taken below: packing changes it)
     int64_t size = -1, time = 0;
     notes_file_id(&size, &time);
     if (!k.kept || k.size != size || k.time != time) {
@@ -13621,6 +13705,22 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
 // (longshot) The pipelines the notes predict for the programs no note names (vk_predict.cpp), after a prepare that prepared: each built
 // once for the driver's own cache and let go. Not into ours (longshot_vk_pipelines.bin, read whole at every start: ~40000 more pipelines made
 // it 1.7 GB), nor kept: each program is borrowed from longshot_programs.bin for its pipelines and let go
+/// How many notes the file at path (of size bytes) holds, whole records or packed
+static int64_t notes_count(const std::string& path, int64_t size) {
+    uint64_t head[2] = {0, 0};
+    int64_t count = std::max<int64_t>(0, size - 16) / (int64_t)sizeof(PipeNote);
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        bool packed = false;
+        if (fread(head, 8, 2, f) == 2 && note_pack::head_ok(head[1], sizeof(PipeNote), packed) && packed) {
+            size_t records = 0;
+            int64_t end = 0;
+            note_pack::walk(f, sizeof(PipeNote), records, end);
+            count = (int64_t)records;
+        }
+        fclose(f);
+    }
+    return count;
+}
 /// (longshot) The preparation's three parts as the files on disk count them before it runs: PrepareBar's guesses, so that the bar
 /// has every part in its total from the start. The seed's programs (its header); the pipelines the notes will predict, about one and
 /// a half a seed program (56,588 for 38,809 programs with the shipped list of 25,251 states); the pipelines the notes and state
@@ -13647,7 +13747,7 @@ void prepare_guess(size_t out[3]) {
     const int64_t notes = size_of(pipe_notes_path()), computes = size_of(computes_path());
     const int64_t lists = std::max<int64_t>(0, size_of(state_list_path("longshot_pipeline_states_shipped.bin")) - 12) +
                           std::max<int64_t>(0, size_of(state_list_path("longshot_pipeline_states.bin")) - 12);
-    out[2] = (size_t)(std::max<int64_t>(0, notes - 16) / (int64_t)sizeof(PipeNote) + lists / (int64_t)sizeof(StateRec) +
+    out[2] = (size_t)(notes_count(pipe_notes_path(), notes) + lists / (int64_t)sizeof(StateRec) +
                       std::max<int64_t>(0, computes - 8) / 8);
 }
 
@@ -14186,7 +14286,7 @@ void predicted_check() {
 }
 
 /// (longshot) Intel's one-at-a-time compute builds (serial_builds_on): a dispatch's pipeline is made first without the optimizer
-/// (the Debug tab's Intel quick compute builds row, RX_VK_COMPUTE_QUICK_FIRST), then with it here, behind the builds queued
+/// (the Debug tab's Intel quick compute builds row), then with it here, behind the builds queued
 /// first. With the optimizer, Intel's compiler took 0.3 s to 6.5 min for each of 37 of the game's dispatches on a UHD Graphics
 /// (i3-1115G4), 22 minutes on its one thread, each pass over the scene (its light, its exposure) left out until its turn: the
 /// Deku Tree's dialogue drawn blown out. The dispatch binds this one once made; the first stays for the session, as a quick
@@ -14288,7 +14388,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
                                 (force_stub >= 2 || !gameplay_network(cp->key))));
     if ((!cp || cp->failed || slow_network) && upscale_stub(cmd, s, compute_code_key(s))) {
         // (a gameplay upscale's picture, as the dispatch below copies its own: frame generation's HUD mark)
-        if (stub_picture) finish_upscale_picture(cmd, stub_picture, 0);
+        if (stub_picture)
+            finish_upscale_picture(cmd, stub_picture, 0, temporal_colour_pair(stub_picture->format, stub_picture->format));
         return void(st_dispatches++);
     }
     if (slow_network) SKIP_HERE();   // (an earlier pass of the network: the stub is its last pass)
@@ -14474,7 +14575,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     end_pass(cmd);
     grid_patch_want = indirect, grid_patch_at = UINT64_MAX;
     sim_turf_bound().clear();
-    ub_prog_key = p.key;   // (the Grass distance row: uniform_range)
+    program_hooks_drawn(p.key);   // (longshot: a watched program's last dispatch, gfx.programs.seen)
+    ub_prog_key = p.key;   // (the Grass distance row and the mods' constant hooks: uniform_range)
     build_descriptors(s, p);
     ub_prog_key = 0;
     for (const auto& ds : dw().depth_samples)
@@ -14532,9 +14634,15 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             logf("%s", line);
         }
     }
-    // (a gameplay upscale's picture, copied for frame generation's HUD mark once it is written, whoever writes it)
+    // (a gameplay upscale's picture, copied for frame generation's HUD mark once it is written, whoever writes it; and the
+    // mods' screen effects on its input before any upscaler takes it, and on the picture after: vk_effects.h)
     uint32_t picture_level = 0;
-    Texture* const picture = upscale_picture(s, p, &picture_level);
+    Texture* scene_in = nullptr;
+    VkFormat scene_format = VK_FORMAT_UNDEFINED;
+    Texture* const picture = upscale_picture(s, p, &picture_level, &scene_in, &scene_format);
+    world_depth_at(cmd, s, p);   // (longshot: the mods' World roots' depth test, before an upscaler takes the dispatch)
+    if (picture && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format))
+        bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
     if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level), void(st_dispatches++);
     if (temporal_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level), void(st_dispatches++);
     if (taau_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level), void(st_dispatches++);
@@ -14804,17 +14912,20 @@ void pipeline_cache_play() {
     // 32-64 GB Linux desktops keep their modules by default so new pipeline variants in play never touch the disk.
     // RX_VK_KEEP_MODULES=1 (or RX_VK_DROP_MODULES=0) keeps all
     if (!env_on("LONGSHOT_PREPARE_ONLY") && !prepare_left_workers()) {
+        const LsSettings& s = settings_start();
         uint64_t avail_bytes = 0, swap_free_bytes = 0, total_bytes = 0;
         bool has_swap = true;
         uint64_t over = 0;
         if (linux_pressure::read_meminfo(&avail_bytes, &swap_free_bytes, nullptr, &total_bytes, &has_swap)) {
             over = linux_pressure::shortfall(avail_bytes, swap_free_bytes,
-                                             linux_pressure::avail_reserve(getenv("RX_VK_AVAIL_RESERVE_MB")),
-                                             linux_pressure::commit_reserve(getenv("RX_VK_COMMIT_RESERVE_MB")),
+                                             linux_pressure::avail_reserve(setting_number(s.avail_reserve_mb, 1).c_str()),
+                                             linux_pressure::commit_reserve(setting_number(s.commit_reserve_mb, 1).c_str()),
                                              has_swap);
         }
         size_t dropped_modules = 0;
-        if (linux_pressure::should_drop_modules(total_bytes, over, getenv("RX_VK_KEEP_MODULES"), getenv("RX_VK_DROP_MODULES"))) {
+        // (the keep_shader_modules and drop_shader_modules settings, RX_VK_KEEP_MODULES and RX_VK_DROP_MODULES, as their text)
+        if (linux_pressure::should_drop_modules(total_bytes, over, setting_choice(s.keep_shader_modules).c_str(),
+                                                setting_choice(s.drop_shader_modules).c_str())) {
             dropped_modules = program_cache_drop_modules();
             if (dropped_modules)
                 logf("vk: programs: %zu shader modules let go after the precompile (RX_VK_KEEP_MODULES=1 keeps them)",
@@ -14843,13 +14954,15 @@ bool precompile_covers_notes() {
 }
 std::string pipe_notes_file() { return pipe_notes_path(); }
 std::vector<NoteRef> pipe_notes_refs(bool* whole) {
+    notes_pack_file();
     std::vector<NoteRef> refs;
     if (whole) *whole = false;
     FILE* f = fopen(pipe_notes_path().c_str(), "rb");
     if (!f) return refs;
     uint64_t head[2] = {0, 0};
     bool taken = false;
-    if (fread(head, 8, 2, f) == 2 && notes_stamp_ok(head[0]) && head[1] == sizeof(PipeNote)) {
+    bool packed = false;
+    if (fread(head, 8, 2, f) == 2 && notes_stamp_ok(head[0]) && note_pack::head_ok(head[1], sizeof(PipeNote), packed)) {
         taken = true;
         // (what a reference needs lies in two places of a note: its first words, and the vertex formats inside its state)
         constexpr size_t kFront = offsetof(PipeNote, s);
@@ -14858,7 +14971,27 @@ std::vector<NoteRef> pipe_notes_refs(bool* whole) {
         std::unordered_map<uint64_t, size_t> seen;   // (a key noted again is the later note's: note_key_passed)
         uint8_t front[kFront];
         PipeNote probe{};   // (only its targets are filled in, for note_color_types)
-        for (int64_t at = 16;; at += (int64_t)sizeof(PipeNote)) {
+        // (packed records are read in order and whole: ~300 bytes each, and where one ends is where the next begins)
+        auto full = std::make_unique<PipeNote>();
+        std::vector<uint8_t> scratch;
+        for (int64_t at = 16; packed;) {
+            if (_fseeki64(f, at, SEEK_SET)) break;
+            const int got = note_pack::read_record(f, (uint8_t*)full.get(), sizeof(PipeNote), scratch);
+            if (!got) break;
+            const int64_t here = at;
+            at += 4 + (int64_t)scratch.size();
+            if (got < 0 || !targets_ok(full->n, full->samples, full->topo) ||
+                !formats_ok(full->n, full->color_format, full->has_depth, full->depth_format))
+                continue;
+            NoteRef r;
+            r.key = full->key, r.prog = full->prog, r.variant = full->variant, r.at = here | note_pack::kInPacked;
+            std::memcpy(r.vattr, full->s.vattr, sizeof r.vattr);
+            note_color_types(*full, r.color_types);
+            const auto [slot, fresh] = seen.try_emplace(r.key, refs.size());
+            if (fresh) refs.push_back(r);
+            else refs[slot->second] = r;
+        }
+        for (int64_t at = 16; !packed; at += (int64_t)sizeof(PipeNote)) {
             NoteRef r;
             if (_fseeki64(f, at, SEEK_SET) || fread(front, 1, kFront, f) != kFront) break;
             if (_fseeki64(f, at + (int64_t)kVattr, SEEK_SET) || fread(r.vattr, 4, 16, f) != 16) break;
@@ -14881,7 +15014,12 @@ std::vector<NoteRef> pipe_notes_refs(bool* whole) {
     return refs;
 }
 bool pipe_note_at(FILE* f, int64_t at, PipeNote* out) {
-    return f && _fseeki64(f, at, SEEK_SET) == 0 && fread((void*)out, sizeof(PipeNote), 1, f) == 1 && note_sane(*out);
+    if (!f || _fseeki64(f, at & ~note_pack::kInPacked, SEEK_SET)) return false;
+    if (at & note_pack::kInPacked) {
+        thread_local std::vector<uint8_t> scratch;
+        if (note_pack::read_record(f, (uint8_t*)out, sizeof(PipeNote), scratch) != 1) return false;
+    } else if (fread((void*)out, sizeof(PipeNote), 1, f) != 1) return false;
+    return note_sane(*out);
 }
 VkPipeline pipeline_from_caches(const Program& p, const PipeNote& n, bool* cold) {
     ask_start_first = true;
@@ -15014,8 +15152,8 @@ void pipeline_cache_save(bool force) {
             // grows by there (a stage library the driver's own cache answered, copied into it) had it written whole at every
             // save all the same, 2.4 GB 25 times in a 10-minute first visit for 9 MB more. Past the threshold it is written,
             // so a folder prepared before the warm pass keeps its libraries through a crash. The window's close does not write it
-            // (pipeline_cache_close saves the generation only); a forced save does: Restart now, the prepare. RX_VK_PLAY_SAVE_START_MB=<n>: the growth it is written at in play (64; 0: any, as before))
-            static const size_t play_grown = (size_t)(getenv("RX_VK_PLAY_SAVE_START_MB") ? std::max<long long>(0, atoll(getenv("RX_VK_PLAY_SAVE_START_MB"))) : 64) << 20;
+            // (pipeline_cache_close saves the generation only); a forced save does: Restart now, the prepare. play_save_start_mb=<n + 1>: the growth it is written at in play (64; 1: any, as before))
+            static const size_t play_grown = (size_t)(settings_start().play_save_start_mb > 0 ? settings_start().play_save_start_mb - 1 : 64) << 20;   // (0 Auto, else n + 1)
             const auto put_off_now = [&] {
                 const int times = ++put_off;
                 if (times <= 4 || times % 16 == 0)

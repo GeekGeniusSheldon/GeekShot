@@ -32,6 +32,8 @@
 #include "load_default.h"
 #include "vk_programs.h"
 #include "descriptor_array_census.h"
+#include "menu/settings_apply.h"   // (settings_start: the load workers' settings)
+#include "setting_text.h"          // (program_load as RX_VK_LOAD's text, for load_default::choose)
 
 namespace mkwvk {
 
@@ -314,13 +316,14 @@ void load_publish(const std::shared_ptr<LoadJob>& job) {
     jobs_in_flight.fetch_sub(1, std::memory_order_release);
 }
 /// How many jobs may run at once. In play the workers must not take time from the game's threads (an emulator measured 49
-/// against 60 frames a second with background builds competing): RX_VK_LOAD_WORKERS (2). While no frame has been presented for
-/// kLoadGapMs the game is taken to be loading, and RX_VK_LOAD_WORKERS_LOADING run (the same number unless set: the signal is
+/// against 60 frames a second with background builds competing): the load_workers setting (2). While no frame has been presented for
+/// kLoadGapMs the game is taken to be loading, and load_workers_loading run (the same number unless set: the signal is
 /// not proven enough to lift the cap by default)
 int workers_cap(bool loading) {
     // (0, a measurement: no worker at all, so only what a draw or dispatch asks for is loaded, by the draw itself)
-    static const int play = std::clamp(getenv("RX_VK_LOAD_WORKERS") ? atoi(getenv("RX_VK_LOAD_WORKERS")) : 2, 0, 16);
-    static const int load = std::clamp(getenv("RX_VK_LOAD_WORKERS_LOADING") ? atoi(getenv("RX_VK_LOAD_WORKERS_LOADING")) : play, play, 16);
+    // (the load_workers setting: 0 Auto, 2, else n + 1; load_workers_loading: 0 Auto, as in play)
+    static const int play = std::clamp(settings_start().load_workers > 0 ? settings_start().load_workers - 1 : 2, 0, 16);
+    static const int load = std::clamp(settings_start().load_workers_loading > 0 ? settings_start().load_workers_loading : play, play, 16);
     return loading ? load : play;
 }
 std::atomic<int> workers_running{0};
@@ -382,14 +385,16 @@ void programs_load_decide(bool native_mesh) {
     const load_default::Marker kind = load_default::marker_kind(load_fallback_path());
     const uint32_t ram_mb = ram_total_mb();
     const bool marker = load_default::marker_counts(kind, ram_mb);
-    if (kind != load_default::Marker::kNone && !marker && !getenv("RX_VK_LOAD"))
+    // (the program_load setting, RX_VK_LOAD, as the switch's text: Auto none, Create "create", Start "start")
+    const char* asked = setting_word(settings_start().program_load, {nullptr, "create", "start"});
+    if (kind != load_default::Marker::kNone && !marker && !asked)
         logf("vk: longshot_load_start.txt (listed pipelines in no cache) not followed: %u MB of RAM, %u MB or less: every "
-             "listed program before the title would not fit (RX_VK_LOAD=start: before the title all the same)", ram_mb,
+             "listed program before the title would not fit (program_load Start: before the title all the same)", ram_mb,
              load_default::kStartRamMb);
-    const load_default::Choice c = load_default::choose(getenv("RX_VK_LOAD"), native_mesh, marker,
+    const load_default::Choice c = load_default::choose(asked, native_mesh, marker,
                                                         env_on("RX_VK_PROGRAM_CACHE_ZSTD"), precompile_wanted());
     load_mode.store(c.create ? 1 : 0, std::memory_order_release);
-    logf("vk: programs are loaded %s: %s (RX_VK_LOAD=create or start says which)",
+    logf("vk: programs are loaded %s: %s (program_load, RX_VK_LOAD=create or start, says which)",
          c.create ? "when the game makes them (create)" : "before the title (start)", c.why);
 }
 bool programs_load_at_create() { return load_mode.load(std::memory_order_acquire) == 1; }

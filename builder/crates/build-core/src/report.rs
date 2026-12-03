@@ -376,7 +376,7 @@ pub enum Event {
     FromSource {
         /// The version folder.
         folder: String,
-        /// The program in it, the one players start (`Longshot.exe`, `Longshot.x86_64`).
+        /// The program in it, the one players start (`Longshot.exe`, `Longshot`).
         program: String,
         /// The commit it was built from (40 hex).
         commit: String,

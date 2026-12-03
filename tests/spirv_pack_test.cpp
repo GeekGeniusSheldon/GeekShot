@@ -21,7 +21,10 @@ static int failures = 0;
 static std::vector<uint32_t> words(uint32_t seed, size_t n) {
     std::vector<uint32_t> w(n);
     w[0] = 0x07230203;   // (SPIR-V's magic, as a stage's first word)
-    for (size_t i = 1; i < n; i++) w[i] = seed * 2654435761u + (uint32_t)i * 40503u;
+    // (words zstd cannot make smaller, so these blobs are stored as they are and the checks below know their places and
+    // sizes; test_zstd has the compressed ones)
+    uint64_t x = seed * 0x9E3779B97F4A7C15ull + 1;
+    for (size_t i = 1; i < n; i++) x ^= x << 13, x ^= x >> 7, x ^= x << 17, w[i] = (uint32_t)(x >> 16);
     return w;
 }
 static spirv_pack::Hash hash(const std::vector<uint32_t>& w) { return spirv_pack::hash_words(w.data(), w.size()); }
@@ -38,6 +41,72 @@ static bool open_for_compaction(Store& store, const std::string& folder) {
     return store.open(folder);
 }
 
+// (words a stage's SPIR-V is like to zstd: the same few again and again)
+static std::vector<uint32_t> repeating(uint32_t seed, size_t n) {
+    std::vector<uint32_t> w(n);
+    w[0] = 0x07230203;
+    for (size_t i = 1; i < n; i++) w[i] = seed + (uint32_t)(i % 16);
+    return w;
+}
+
+// (the blobs as zstd frames: smaller on the disk, read back whole by another start, a damaged frame never taken and its
+// words written again, and format 1's files beside them left as they were)
+static void test_zstd(const std::string& dir) {
+    namespace fs = std::filesystem;
+    fs::create_directories(dir);
+    const std::string old_bytes = "format 1's file";
+    for (const char* name : {"/spirv.pack", "/spirv.idx"}) {
+        FILE* f = std::fopen((dir + name).c_str(), "wb");
+        CHECK(f != nullptr);
+        std::fwrite(old_bytes.data(), 1, old_bytes.size(), f);
+        std::fclose(f);
+    }
+    const auto a = repeating(100, 4000), b = words(201, 300);
+    spirv_pack::Store s;
+    CHECK(s.open(dir));
+    const int64_t at_a = s.put(a.data(), a.size());
+    const int64_t at_b = s.put(b.data(), b.size());
+    const uint64_t frame = (uint64_t)(at_b - 24 - at_a);
+    CHECK(frame > 0 && frame < a.size());   // (under a quarter of the words' bytes)
+    CHECK(s.written() == frame + b.size() * 4);
+    CHECK(fs::file_size(dir + "/spirv.zpack") == 16 + 24 + frame + 24 + b.size() * 4);
+    CHECK(s.put(a.data(), a.size()) == at_a);
+    s.close();
+    spirv_pack::Store next;
+    CHECK(next.open(dir));
+    CHECK(next.blob_count() == 2 && reads(next, at_a, a) && reads(next, at_b, b));
+    {
+        FILE* f = std::fopen((dir + "/spirv.zpack").c_str(), "r+b");
+        CHECK(f != nullptr);
+        const uint32_t junk = 0;
+        std::fseek(f, (long)at_a, SEEK_SET);   // (the frame's magic)
+        std::fwrite(&junk, 4, 1, f);
+        std::fclose(f);
+    }
+    next.close();
+    CHECK(next.open(dir));
+    std::vector<uint32_t> got(a.size());
+    CHECK(!next.read(at_a, a.size(), hash(a), got.data()));
+    const int64_t again = next.put(a.data(), a.size());
+    CHECK(again > at_b && reads(next, again, a));
+    next.close();
+    for (const char* name : {"/spirv.pack", "/spirv.idx"}) CHECK(fs::file_size(dir + name) == old_bytes.size());
+
+    // (compaction copies a frame as it is, and a record naming its old place still reads it)
+    const std::string sub = dir + "/compact";
+    const auto x = words(202, 1000), y = repeating(300, 4000);
+    spirv_pack::Store made;
+    CHECK(made.open(sub));
+    CHECK(made.put(x.data(), x.size()) > 0);
+    const int64_t at_y = made.put(y.data(), y.size());
+    made.close();
+    spirv_pack::Store compacted;
+    CHECK(compacted.open(sub, 1000, 900));   // (room for y's frame, not for x's 4 KB)
+    CHECK(compacted.blob_count() == 1 && reads(compacted, at_y, y));
+    CHECK(fs::file_size(sub + "/spirv.zpack") < 900);
+    compacted.close();
+}
+
 static void test_compaction(const std::string& dir) {
     namespace fs = std::filesystem;
     const auto a = words(101, 1000), b = words(102, 1000), c = words(103, 17);
@@ -47,7 +116,7 @@ static void test_compaction(const std::string& dir) {
     const auto at_a = old.put(a.data(), a.size());
     const auto at_b = old.put(b.data(), b.size());
     const auto at_c = old.put(c.data(), c.size());
-    const auto pack = dir + "/spirv.pack", idx = dir + "/spirv.idx";
+    const auto pack = dir + "/spirv.zpack", idx = dir + "/spirv.zidx";
     const auto original_size = fs::file_size(pack);
     CHECK(open_for_compaction(busy, dir));
     CHECK(fs::file_size(pack) == original_size);
@@ -80,6 +149,7 @@ int main(int argc, char** argv) {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     test_compaction(dir + "/bounded");
+    test_zstd(dir + "/zstd");
     const auto a = words(1, 1000), b = words(2, 1000), c = words(3, 7);
 
     // (one Longshot: the same words are one blob, read back by their place)
@@ -124,7 +194,7 @@ int main(int argc, char** argv) {
 
     // (a write cut short: bytes past the last entry, named by nothing; the same words are written again whole, after them)
     {
-        FILE* f = std::fopen((dir + "/spirv.pack").c_str(), "ab");
+        FILE* f = std::fopen((dir + "/spirv.zpack").c_str(), "ab");
         CHECK(f != nullptr);
         const uint64_t junk[3] = {1, 2, 500};
         std::fwrite(junk, 8, 3, f);
@@ -137,8 +207,8 @@ int main(int argc, char** argv) {
 
     // (an index naming bytes the pack does not have, a pack cut short by hand: not taken)
     {
-        const auto size = std::filesystem::file_size(dir + "/spirv.pack");
-        std::filesystem::resize_file(dir + "/spirv.pack", size - 8);
+        const auto size = std::filesystem::file_size(dir + "/spirv.zpack");
+        std::filesystem::resize_file(dir + "/spirv.zpack", size - 8);
         spirv_pack::Store cut;
         CHECK(cut.open(dir));
         CHECK(cut.blob_count() == 3);   // (d's entry left out)
@@ -150,8 +220,8 @@ int main(int argc, char** argv) {
     }
 
     // (the store deleted, by the player or the launcher: a new store, with another id, that has none of the old blobs)
-    std::filesystem::remove(dir + "/spirv.pack", ec);
-    std::filesystem::remove(dir + "/spirv.idx", ec);
+    std::filesystem::remove(dir + "/spirv.zpack", ec);
+    std::filesystem::remove(dir + "/spirv.zidx", ec);
     spirv_pack::Store fresh;
     CHECK(fresh.open(dir));
     CHECK(fresh.id() != 0 && fresh.id() != id && fresh.blob_count() == 0);
@@ -161,7 +231,7 @@ int main(int argc, char** argv) {
     }
     // (one of the two files of another store: a new store too)
     fresh.close();
-    std::filesystem::remove(dir + "/spirv.idx", ec);
+    std::filesystem::remove(dir + "/spirv.zidx", ec);
     spirv_pack::Store half;
     CHECK(half.open(dir));
     CHECK(half.blob_count() == 0);
@@ -180,7 +250,7 @@ int main(int argc, char** argv) {
             CHECK(read_back);
         }
         {
-            FILE* f = std::fopen((sub + "/spirv.pack").c_str(), "r+b");
+            FILE* f = std::fopen((sub + "/spirv.zpack").c_str(), "r+b");
             CHECK(f != nullptr);
             const uint32_t other = 0xDEADBEEF;
             std::fseek(f, (long)(at + 40), SEEK_SET);
@@ -206,7 +276,7 @@ int main(int argc, char** argv) {
         const int64_t at = s.put(b.data(), b.size());
         s.close();
         {
-            FILE* f = std::fopen((sub + "/spirv.pack").c_str(), "r+b");
+            FILE* f = std::fopen((sub + "/spirv.zpack").c_str(), "r+b");
             CHECK(f != nullptr);
             const uint64_t zero[3] = {};
             std::fseek(f, (long)(at - 24), SEEK_SET);
@@ -228,7 +298,7 @@ int main(int argc, char** argv) {
         CHECK(s.open(sub));
         const int64_t at_x = s.put(x.data(), x.size());
         s.close();
-        std::filesystem::resize_file(sub + "/spirv.pack", (uintmax_t)(at_x - 24));   // (x gone whole)
+        std::filesystem::resize_file(sub + "/spirv.zpack", (uintmax_t)(at_x - 24));   // (x gone whole)
         CHECK(s.open(sub));
         const int64_t at_e = s.put(e.data(), e.size());
         CHECK(at_e == at_x);   // (its place again: nothing is written for the entry the pack no longer has)
@@ -253,19 +323,19 @@ int main(int argc, char** argv) {
         CHECK(s.put(y.data(), y.size()) > 0);
         s.close();
         {
-            FILE* f = std::fopen((sub + "/spirv.idx").c_str(), "ab");
+            FILE* f = std::fopen((sub + "/spirv.zidx").c_str(), "ab");
             CHECK(f != nullptr);
-            const uint64_t damaged[4] = {21, 22, 1ull << 46, 1000};   // (64 TB in)
+            const uint64_t damaged[4] = {21, 22, 1ull << 46, spirv_pack::pack_sizes(1000, 4000)};   // (64 TB in)
             std::fwrite(damaged, 8, 4, f);
             std::fclose(f);
         }
-        const auto before = std::filesystem::file_size(sub + "/spirv.pack");
+        const auto before = std::filesystem::file_size(sub + "/spirv.zpack");
         spirv_pack::Store next;
         CHECK(next.open(sub));
         CHECK(next.blob_count() == 1);
         const int64_t at_z = next.put(z.data(), z.size());
         CHECK(at_z == (int64_t)before + 24 && reads(next, at_z, z));
-        CHECK(std::filesystem::file_size(sub + "/spirv.pack") == before + 24 + z.size() * 4);
+        CHECK(std::filesystem::file_size(sub + "/spirv.zpack") == before + 24 + z.size() * 4);
         next.close();
     }
 
@@ -281,7 +351,7 @@ int main(int argc, char** argv) {
         CHECK(reads(reader, at_v, v));   // (its read handle open)
         const uint32_t reader_id = reader.id();
         {
-            FILE* f = std::fopen((sub + "/spirv.idx").c_str(), "r+b");
+            FILE* f = std::fopen((sub + "/spirv.zidx").c_str(), "r+b");
             CHECK(f != nullptr);
             const uint32_t junk = 0x12345678;
             std::fwrite(&junk, 4, 1, f);   // (the index's magic damaged)
@@ -309,7 +379,7 @@ int main(int argc, char** argv) {
         CHECK(s.open(sub) && other.open(sub));
         CHECK(s.put(f1.data(), f1.size()) > 0);
         {
-            FILE* f = std::fopen((sub + "/spirv.idx").c_str(), "ab");
+            FILE* f = std::fopen((sub + "/spirv.zidx").c_str(), "ab");
             CHECK(f != nullptr);
             const uint64_t half[2] = {11, 12};
             std::fwrite(half, 8, 2, f);
@@ -317,7 +387,7 @@ int main(int argc, char** argv) {
         }
         const int64_t at2 = s.put(f2.data(), f2.size());
         CHECK(at2 > 0);
-        CHECK((std::filesystem::file_size(sub + "/spirv.idx") - 16) % 32 == 0);
+        CHECK((std::filesystem::file_size(sub + "/spirv.zidx") - 16) % 32 == 0);
         const int64_t at3 = other.put(f3.data(), f3.size());
         CHECK(other.put(f2.data(), f2.size()) == at2);   // (found, not written again)
         CHECK(s.put(f3.data(), f3.size()) == at3);       // (this one still reads the others' entries)
@@ -338,7 +408,7 @@ int main(int argc, char** argv) {
         const int64_t at = s.put(a.data(), a.size());
         const uint32_t held_id = s.id();
         s.close();
-        const HANDLE h = CreateFileA((sub + "/spirv.idx").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        const HANDLE h = CreateFileA((sub + "/spirv.zidx").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         CHECK(h != INVALID_HANDLE_VALUE);
         spirv_pack::Store busy;
         CHECK(!busy.open(sub));
@@ -386,7 +456,7 @@ int main(int argc, char** argv) {
             put(std::string("spirv.idx.programs-") + stamps[i], 10 * (i + 1));
         }
         put("spirv.idx.programs-00000000000000b0", 1);   // (an index whose pack is gone: oldest)
-        put("spirv.pack", 1000);
+        put("spirv.zpack", 1000);
         put("spirv.pack.programs-00000000000000a9.new", 1000);   // (a copy a stopped Longshot left: removed)
         put("spirv.idx.programs-00000000000000a5.new-123", 2);    // (another left a day ago)
         put("spirv.pack.programs-00000000000000a5.new-456", 0);   // (one being written now: kept, not a pair's)
@@ -396,7 +466,7 @@ int main(int argc, char** argv) {
         CHECK(there("spirv.pack.programs-00000000000000a1") && there("spirv.idx.programs-00000000000000a2"));
         CHECK(!there("spirv.pack.programs-00000000000000a3") && !there("spirv.idx.programs-00000000000000a3"));
         CHECK(!there("spirv.pack.programs-00000000000000a4") && !there("spirv.idx.programs-00000000000000b0"));
-        CHECK(there("spirv.pack") && there("spirv.pack.programs-00000000000000a5.new-456"));
+        CHECK(there("spirv.zpack") && there("spirv.pack.programs-00000000000000a5.new-456"));
         CHECK(!there("spirv.pack.programs-00000000000000a9.new") && !there("spirv.idx.programs-00000000000000a5.new-123"));
         CHECK(spirv_pack::prune_program_copies(seeds, 0xa5, 2) == 0);
     }

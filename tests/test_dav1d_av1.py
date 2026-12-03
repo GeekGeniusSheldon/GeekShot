@@ -5,7 +5,7 @@ thread and with several (frame threads hold pictures back, and only one dav1d_ge
 python -I -B tests/test_dav1d_av1.py --cxx <compiler> --dav1d <prefix with include/dav1d/dav1d.h>
 
 The Windows library (builder/tools/windows-x64/dav1d.sh), from Linux: --cross <llvm-mingw>/bin/x86_64-w64-mingw32-clang --run wine
---dav1d <cpm>/dav1d/<version>, as the Windows builder workflow checks it.
+--dav1d <tools.lock's windows-x64 ffmpeg>, as the Windows builder workflow checks it.
 
 tests/dav1d_av1/lossless_64x48.ivf is synthetic (no game data): 12 pictures of the pattern below, 64x48, encoded losslessly
 with libaom so the decoded bytes are known (--make-fixture writes it again, with an FFmpeg that has libaom-av1).

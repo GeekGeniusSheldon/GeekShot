@@ -523,9 +523,8 @@ void StoreFallbackOutput(EmitContext& ctx, IR::Attribute attribute, Id value) {
     }
 }
 
-u32 task_cap(u32 threads) {   // (RX_VK_TASK_CAP=<n>: mesh workgroups a task may start; 0: one a thread)
-    static const char* e = getenv("RX_VK_TASK_CAP");
-    const u32 n = e ? static_cast<u32>(atoi(e)) : 0U;
+u32 task_cap(u32 threads) {   // (mma_layout.h task_mesh_cap, the task_mesh_cap setting: mesh workgroups a task may start; 0: one a thread)
+    const u32 n = task_mesh_cap;
     return n ? n : threads;
 }
 
@@ -846,7 +845,7 @@ Id EmitIsbeRead(EmitContext& ctx, Id address) {
 }
 
 /// (longshot) ISBERD.O: the word EmitIsbeWriteAttribute writes at that address, read back (a task program reads its
-/// payload: one of OoT's task programs stopped at it)
+/// payload: one of the game's task programs stopped at it)
 Id EmitIsbeReadOutput(EmitContext& ctx, Id address) {
     const Id index{ctx.OpShiftRightLogical(ctx.U32[1], address, ctx.Const(2U))};
     if (ctx.stage == Stage::Task) {

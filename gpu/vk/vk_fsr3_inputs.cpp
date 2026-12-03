@@ -74,7 +74,7 @@ struct State {
     float last_jitter[2]{};
     uint64_t last_frame = 0;  // (the frame prepare last ran, 0: none)
     VkFormat last_format = VK_FORMAT_UNDEFINED;
-    bool last_psycho = false;
+    bool last_rgba = false;
     std::chrono::steady_clock::time_point last_time{};
     Frame frame;              // (the last one prepared: take())
     bool have_frame = false;
@@ -228,9 +228,8 @@ bool wanted() { return fsr3_wanted() || fsr3fi::frames_wanted() != 0; }
 
 bool scene_format(VkFormat format) {
     if (format == VK_FORMAT_B10G11R11_UFLOAT_PACK32) return true;
-    static const bool enabled = upscaler_rows::psychov35_compatibility(env_switch("RX_VK_PSYCHOV35_DLSS"));
     // (frame interpolation at any multiplier and at Auto: frames_wanted says whether Frame generation is on and asks for it)
-    return enabled && format == VK_FORMAT_R16G16B16A16_SFLOAT && scene_tonemap_on() && fsr3fi::frames_wanted() != 0;
+    return format == VK_FORMAT_R16G16B16A16_SFLOAT && scene_rgba16f() && fsr3fi::frames_wanted() != 0;
 }
 
 bool colour_pair(VkFormat input, VkFormat output) {
@@ -300,9 +299,9 @@ bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out) 
         !make_image(cmd, s.motion, VK_FORMAT_R16G16_SFLOAT, rw, rh))
         return fail("its images were not made");
 
-    const bool psycho = scene_tonemap_on();
+    const bool rgba_scene = scene_rgba16f();
     bool reset = !s.last_frame || now - s.last_frame > 2 || s.frame.width != rw || s.frame.height != rh ||
-                 s.last_format != in->format || s.last_psycho != psycho;
+                 s.last_format != in->format || s.last_rgba != rgba_scene;
     struct {
         float reproject[16];
         float jitter[2];
@@ -358,7 +357,7 @@ bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out) 
     s.frame = f, s.have_frame = true;
     s.last_time = t;
     s.last_frame = now;
-    s.last_format = in->format, s.last_psycho = psycho;
+    s.last_format = in->format, s.last_rgba = rgba_scene;
     std::memcpy(s.last_vp, cam.current, sizeof s.last_vp);
     s.last_jitter[0] = cam.jitter[0], s.last_jitter[1] = cam.jitter[1];
     if (s.reason) logf("vk: fsr3 inputs: made again (frame %llu)", (unsigned long long)now);

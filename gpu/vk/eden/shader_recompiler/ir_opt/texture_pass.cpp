@@ -454,7 +454,7 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
         }
         // (Lichii bd0171f7) Nor into a texture instruction or floating-point math: no handle is
         // made from them, while a register the program reuses for the handle and for a sample
-        // result (a Phi of both: OoT's clustered lights) would lead the search through the
+        // result (a Phi of both: the game's clustered lights) would lead the search through the
         // sample's coordinates to an unrelated word (c6[0x430], a float). With handle tables only
         // (support_handle_table_arrays): RX_VK_HANDLE_TABLES=0 translates as before them.
         if (host_info.support_handle_table_arrays &&
@@ -526,7 +526,7 @@ thread_local u32 g_handle_slot_count{};
 thread_local int g_handle_depth{};
 
 // (Lichii bd0171f7) A handle read from a table at an index each invocation reads for itself (a
-// light index from a per-pixel light list: OoT's clustered lights' shadow maps) has no single
+// light index from a per-pixel light list: the game's clustered lights' shadow maps) has no single
 // value for a draw. With g_handle_index_allowed, the build takes that index word as the element
 // index of a descriptor array instead (HandleOp::Index), and g_handle_index is the word, which the
 // shader then indexes the array with. Only a word read at an address no draw-wide value gives
@@ -705,7 +705,7 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     case IR::Opcode::CompositeExtractU32x2:
     case IR::Opcode::CompositeExtractU32x3:
     case IR::Opcode::CompositeExtractU32x4: {
-        // A word of a wider load (a handle in a table entry read 16 bytes at a time: OoT's light
+        // A word of a wider load (a handle in a table entry read 16 bytes at a time: the game's light
         // table, 96 bytes a light, the shadow map's handle the first word of a 16-byte load).
         // With handle tables only (g_handle_tables).
         const IR::Value element{inst->Arg(1)};
@@ -1211,7 +1211,7 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                                inst.Flags<IR::TextureInstInfo>().type != TextureType::Buffer};
             if (!built && g_handle_programs && sampled && host_info.support_handle_table_arrays) {
                 // (Lichii bd0171f7) Read from a table at an index each invocation reads for itself
-                // (OoT's clustered lights: a light index from the pixel's list, then that light's
+                // (the game's clustered lights: a light index from the pixel's list, then that light's
                 // shadow map from the light table): a descriptor array of the table's entries,
                 // which the shader indexes with that index.
                 code.clear();

@@ -15,7 +15,7 @@ ENV RUSTUP_HOME=/opt/rustup \
     PRE_COMMIT_HOME=/opt/pre-commit \
     LONGSHOT_VULKAN_HEADERS=/opt/vulkan-headers/include \
     LONGSHOT_SPIRV_HEADERS=/opt/spirv-headers/include \
-    PATH=/opt/python/bin:/opt/cargo/bin:/opt/node/bin:/opt/glslang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PATH=/opt/python/bin:/opt/cargo/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/tmp
 COPY . /opt/longshot-ci/
 WORKDIR /opt/longshot-ci

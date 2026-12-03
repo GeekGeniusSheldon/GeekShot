@@ -36,6 +36,12 @@ FIXTURE = r"""
 constexpr uint32_t kBcLayers = 8;
 struct Policy { bool bc_small_runs = false; };
 struct Dev { Policy policy; } dev;   // (device_policy.h's field, as create_device fills it: argv[1] 1 or 0)
+// (the bc_small_layers setting as the game sets it from RX_VK_BC_SMALL_LAYERS: its whole number, 0 Auto)
+struct { int bc_small_layers = 0; } settings;
+static const auto& settings_start() {
+    settings.bc_small_layers = std::getenv("RX_VK_BC_SMALL_LAYERS") ? std::atoi(std::getenv("RX_VK_BC_SMALL_LAYERS")) : 0;
+    return settings;
+}
 #include "small.inc"
 int main(int argc, char** argv) {
     dev.policy.bc_small_runs = argc > 1 && argv[1][0] == '1';
@@ -100,7 +106,8 @@ def main():
     need("copies.push_back(VkBufferImageCopy{(VkDeviceSize)q.off * 8, qp.blocks_x * 4, qp.blocks_y * 4," in upload,
          "a group's copy leaves the buffer's row length and image height to the driver (#2015)")
     rows = SWITCHES.read_text(encoding="utf-8")
-    need("SW(RX_VK_BC_SMALL_LAYERS, tune, int," in rows, "RX_VK_BC_SMALL_LAYERS has no row in switches.def")
+    need('SETTING(RX_VK_BC_SMALL_LAYERS, "system/memory-settings:bc_small_layers")' in rows,
+         "RX_VK_BC_SMALL_LAYERS does not set the bc_small_layers setting in switches.def")
     need("SW(RX_VK_BC_LEVELS, kill, bool," in rows, "RX_VK_BC_LEVELS is not a switch that turns the groups off")
 
     with tempfile.TemporaryDirectory(prefix="bc-small-") as temp:
@@ -109,9 +116,10 @@ def main():
         src, exe = Path(temp) / "small.cpp", Path(temp) / "small.exe"
         src.write_text(FIXTURE, encoding="utf-8")
         subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-I", temp, str(src), "-o", str(exe)], check=True)
-        # (runs of 8: RADV, NVIDIA's driver, or AMD's Windows driver, "1"; any other, "0")
+        # (runs of 8: RADV, NVIDIA's driver, or AMD's Windows driver, "1"; any other, "0". The switch's 0 is the setting's
+        # Auto now: the driver's own)
         for runs, value, want in (("1", None, "8"), ("0", None, "1"), ("1", "1", "1"), ("1", "4", "4"), ("1", "99", "8"),
-                                  ("1", "0", "1"), ("0", "8", "8"), ("0", "4", "4"), ("0", "1", "1")):
+                                  ("1", "0", "8"), ("0", "8", "8"), ("0", "4", "4"), ("0", "1", "1")):
             env = {k: v for k, v in os.environ.items() if k != "RX_VK_BC_SMALL_LAYERS"}
             if value is not None:
                 env["RX_VK_BC_SMALL_LAYERS"] = value

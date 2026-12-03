@@ -48,8 +48,8 @@ struct Choice {
 enum { GAME = 0, DLSS = 1, FSR4 = 4 };
 enum { RES_QUALITY = 3, RES_PERFORMANCE = 4, RES_BALANCED = 5, RES_ULTRA_PERFORMANCE = 6 };
 
-// The Render resolution each preset sets (vk_menu.cpp apply_preset; tests/test_auto_settings.py checks they agree): the tier's
-// own, with the game's own upscaler
+// The Render resolution each preset sets (longshot-game engine_rules PRESETS; tests/test_auto_settings.py checks they agree):
+// the tier's own, with the game's own upscaler
 constexpr int kTierResolution[] = {0, 4, 2, 1, 1, 1};
 
 // The memory tier: the presets' own steps (Minimum 4 GB, Low 6, Balanced 8, High 12, Ultra 16+). High from 11.5 GB: chosen when
@@ -114,20 +114,7 @@ inline Choice choose(const Hardware& h) {
     return c;
 }
 
-// The Render resolution for the upscaler that runs (the engine, upscaler_rows.h engine), unsnapped; 0: as it is. The build having
-// DLSS or FSR 4 does not say this PC runs it (an old driver, no NGX libraries): when the game's own runs instead, it draws
-// at DLSS's share, under what the tier sets for it, so it goes back to the tier's own; and to the choice's when the chosen one
-// runs again. Only between those two: a step the tuning made is left alone. chosen: the choice's Render resolution as the menu
-// set it (snapped to its upscaler)
-inline int resolution_for(const Choice& c, int engine, int resolution, int chosen) {
-    if (c.tier < 1 || c.upscaler == GAME || !c.resolution) return 0;
-    const int own = kTierResolution[c.tier];
-    if (engine != c.upscaler && resolution == chosen && own != chosen) return own;
-    if (engine == c.upscaler && resolution == own && own != chosen) return c.resolution;
-    return 0;
-}
-
-// The fingerprint the options file keeps (auto_for=): the choice is made again when the hardware it was made for changes
+// The hardware's fingerprint (LsCapabilities.auto_fingerprint): the game chooses again when its auto_for setting is another
 inline uint64_t fingerprint(const Hardware& h, uint32_t vendor_id, uint32_t device_id) {
     uint64_t f = 1469598103934665603ull;
     const uint64_t parts[] = {vendor_id, device_id, h.vram_mb >> 8, (uint64_t)h.screen_w, (uint64_t)h.screen_h,
@@ -136,30 +123,20 @@ inline uint64_t fingerprint(const Hardware& h, uint32_t vendor_id, uint32_t devi
     return f;
 }
 
-// The measured tuning in play: the render resolution moved toward what this PC holds at its frame rate cap. Each window is the
-// replay's 120 presents (vk_replay.cpp): the GPU's time a frame, the draws a frame and the frame rate. Only windows of play count
-// (150 draws a frame or more, as the control bridge's "play"; menus and loading screens draw fewer). After kWindows of them,
-// their middle values decide, lowering the picture only where frames are missed and raising it only with room to spare:
-// - frames missed (under 95% of the cap) and the GPU over 90% of the cap's frame time: one step smaller (lighter). A PC that
-//   holds its cap keeps its picture however busy the GPU is
-// - frames missed with the GPU under 90% of the cap's frame time and idle for a quarter of the frame shown or more: the CPU
-//   holds it (the game's threads, the replay), and a smaller picture would not help: done for this run, nothing changed. Not
-//   for good (the menu writes no auto_tuned): early in play pipelines may still be compiling and textures streaming in
-// - the cap held and the GPU under 50% of its frame time: one step larger, past what the profile chose (the memory tier sets
-//   the budgets, not how fast the GPU is) up to the best mode that still upscales (best_step: Quality, or the game's own at
-//   100%), never native (DLAA, FSR 4's native AA), whose larger images 8 GB cards ran out of memory with
-// - else: done
-// At most kMaxSteps changes in all; a step down is never followed by a step up (no seesaw). Then done until the hardware changes.
-// steps and went_down are kept in the options file (auto_steps=), so both hold across restarts too
+// Measured in play, for the game's tuning (longshot-game engine_rules auto_tune, which steps the Render resolution): each
+// window is the replay's 120 presents (vk_replay.cpp): the GPU's time a frame, the draws a frame and the frame rate. Only
+// windows of play count (150 draws a frame or more, as the control bridge's "play"; menus and loading screens draw fewer).
+// After kWindows of them, their middle values say (LsRendererStatus.auto_load, game/settings_caps.h LS_LOAD_*):
+// - frames missed (under 95% of the cap) and the GPU over 90% of the cap's frame time: OVER, a smaller picture would help
+// - frames missed with the GPU under 90% of the cap's frame time and idle for a quarter of the frame shown or more: CPU, the
+//   game's threads or the replay hold it, and a smaller picture would not help
+// - the cap held and the GPU under 50% of its frame time: ROOM
+// - else: HELD
 constexpr int kWindows = 8;
-constexpr int kMaxSteps = 2;
-enum Verdict : int { WAIT = 0, KEEP = 1, CPU_BOUND = 2, LIGHTER = 3, HEAVIER = 4 };
+enum Load : int { LOAD_NONE = 0, LOAD_OVER = 1, LOAD_CPU = 2, LOAD_ROOM = 3, LOAD_HELD = 4 };
 struct Tuning {
     float gpu_ms[kWindows] = {}, fps[kWindows] = {};
-    int n = 0;          // (play windows gathered since the last change)
-    int steps = 0;
-    bool went_down = false;
-    bool done = false;
+    int n = 0;          // (play windows gathered since the last verdict, or since the picture changed)
     float gpu_mid = 0, fps_mid = 0;   // (the middle values the last verdict was made on: for the log)
 };
 inline float middle(float* v, int n) {   // (the median; sorts v)
@@ -167,23 +144,19 @@ inline float middle(float* v, int n) {   // (the median; sorts v)
         for (int j = i; j > 0 && v[j] < v[j - 1]; j--) { const float t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
     return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
 }
-// The largest Render resolution the tuning raises to for an upscaler (upscaler_rows.h's): Quality (67%) for DLSS, FSR 3.1 and
-// FSR 4, 100% for the game's own and Off
-inline int best_step(int upscaler) { return upscaler == 1 || upscaler == 3 || upscaler == 4 ? RES_QUALITY : 1; }
-// One window: WAIT while gathering, else the verdict. cap_fps: the cap the game runs to (the display's refresh when uncapped);
-// can_lighter, can_heavier: whether the render resolution has a step that way (heavier: not past best_step)
-inline Verdict tune(Tuning& t, float gpu_ms, float draws, float fps, float cap_fps, bool can_lighter, bool can_heavier) {
-    if (t.done || draws < 150 || !(gpu_ms > 0) || !(fps > 0) || !(cap_fps > 0)) return WAIT;
+// One window: LOAD_NONE while gathering, else what the windows say. cap_fps: the cap the game runs to (the display's refresh
+// when uncapped)
+inline Load measure(Tuning& t, float gpu_ms, float draws, float fps, float cap_fps) {
+    if (draws < 150 || !(gpu_ms > 0) || !(fps > 0) || !(cap_fps > 0)) return LOAD_NONE;
     t.gpu_ms[t.n] = gpu_ms, t.fps[t.n] = fps;
-    if (++t.n < kWindows) return WAIT;
+    if (++t.n < kWindows) return LOAD_NONE;
     const float g = middle(t.gpu_ms, t.n), f = middle(t.fps, t.n), budget = 1000.0f / cap_fps;
     t.n = 0, t.gpu_mid = g, t.fps_mid = f;
     const bool missed = f < cap_fps * 0.95f;
-    if (missed && g > 0.9f * budget && can_lighter && t.steps < kMaxSteps) return t.steps++, t.went_down = true, LIGHTER;
-    if (missed && g < 0.9f * budget && g < 0.75f * (1000.0f / f)) return t.done = true, CPU_BOUND;
-    if (!missed && g < 0.5f * budget && can_heavier && !t.went_down && t.steps < kMaxSteps) return t.steps++, HEAVIER;
-    t.done = true;
-    return KEEP;
+    if (missed && g > 0.9f * budget) return LOAD_OVER;
+    if (missed && g < 0.9f * budget && g < 0.75f * (1000.0f / f)) return LOAD_CPU;
+    if (!missed && g < 0.5f * budget) return LOAD_ROOM;
+    return LOAD_HELD;
 }
 
 } // namespace auto_settings

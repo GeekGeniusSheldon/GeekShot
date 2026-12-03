@@ -11,9 +11,6 @@
 #include <vector>
 #include "vk_present_rect.h"
 #include "vk_present_trace.h"
-#ifdef TEST_COLOUR_VISION
-#include "colour_vision.h"
-#endif
 using namespace mkwvk;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 using VkImage = uint64_t;
@@ -34,26 +31,14 @@ float ratio = 43.0f / 18.0f;
 int aspect_calls = 0;
 float aspect_callback() { ++aspect_calls; return ratio; }
 Host h{aspect_callback}; Host* host = &h;
-struct { int upscale = 0, sharpness = 0, framegen = 0, hdr_contrast = 100; } opts;
+struct { int upscale = 0, framegen = 0; } opts;
+struct LsSettings { int sharpness = 0, hdr_contrast = 100; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 int framegen_running() { return opts.framegen; }   // (vk_framegen.cpp: the row's value, no change waiting for a restart)
 std::atomic<uint32_t> present_kind{0};
 bool scaled = false;
 bool encoded = false;
 int hdr_calls = 0, scale_calls = 0, hdr_colour = 0;
-#ifdef TEST_COLOUR_VISION
-int colour_mode = 0, corrections = 0;
-VkImageView corrected_view = 0;
-bool corrected_srgb = false;
-int menu_colour_vision_mode() { return colour_mode; }
-bool colour_vision_sdr(int, VkImageView view, uint32_t, uint32_t, const int*, VkImage, VkImageView dst,
-                       PresentRect rect, int mode, bool source_srgb) {
-    CHECK(dst == 17 && mode == colour_mode && rect.w && rect.h);
-    corrected_view = view;
-    corrected_srgb = source_srgb;
-    ++corrections;
-    return view != VK_NULL_HANDLE;
-}
-#endif
 int blits = 0, clears = 0;
 PresentRect drawn{};
 std::vector<std::string> messages;
@@ -123,7 +108,7 @@ int main(int argc, char** argv) {
     const int crop[] = {16, 8, 2560, 1440}; present(1, 4096, 2160, crop);
     if (enabled) CHECK(messages.back().find("crop=supplied:16,8 2560x1440 content=2560x1440") != std::string::npos);
     const size_t before_requests = messages.size();
-    opts.upscale = 2; opts.sharpness = 50; present(1, 4096, 2160, crop);
+    opts.upscale = 2; now_settings.sharpness = 50; present(1, 4096, 2160, crop);
     CHECK(messages.size() == before_requests);
     scaled = true; present(1, 4096, 2160, crop);
     if (enabled) CHECK(messages.back().find("route=scaled view=1 filter-request=2 sharpness-request=50") != std::string::npos);
@@ -135,8 +120,8 @@ int main(int argc, char** argv) {
     const int before_native_pq = hdr_calls;
     present(1, 4096, 2160, crop); CHECK(hdr_calls == before_native_pq + 1);   // (Native: the HDR pass, at 100% too)
     if (enabled) CHECK(messages.back().find("route=hdr") != std::string::npos);
-    opts.hdr_contrast = 150; present(1, 4096, 2160, crop); CHECK(hdr_calls == before_native_pq + 2);   // (graded)
-    opts.hdr_contrast = 100;
+    now_settings.hdr_contrast = 150; present(1, 4096, 2160, crop); CHECK(hdr_calls == before_native_pq + 2);   // (graded)
+    now_settings.hdr_contrast = 100;
     dev.hdr = false; present_native_pq = false; encoded = false;
     present(1, 4096, 2160, crop);   // (SDR again: the game's route back to scaled)
     if (enabled) CHECK(messages.back().find("route=scaled") != std::string::npos);
@@ -159,7 +144,7 @@ int main(int argc, char** argv) {
     host = nullptr; present();
     if (enabled) CHECK(messages.back().find("host-aspect=unavailable:0") != std::string::npos);
     const size_t before_slider = messages.size();
-    for (int i = 0; i < 1000; ++i) { opts.sharpness = i % 101; present(); }
+    for (int i = 0; i < 1000; ++i) { now_settings.sharpness = i % 101; present(); }
     CHECK(messages.size() == before_slider);
     ++dev.swap_extent.width; present();
     CHECK(messages.size() == before_slider + size_t(enabled));
@@ -169,23 +154,5 @@ int main(int argc, char** argv) {
         CHECK(messages.back().find("limit of 256 changes reached") != std::string::npos);
     }
     if (!enabled) CHECK(messages.empty());
-#ifdef TEST_COLOUR_VISION
-    const int before_scale = scale_calls, before_blit = blits;
-    colour_mode = 2;
-    scaled = true;
-    present(1, 2560, 1440, nullptr, 2, false, true);
-    CHECK(corrections == 1 && scale_calls == before_scale && blits == before_blit);
-    CHECK(corrected_view == 2 && corrected_srgb);
-    present(1, 2560, 1440, nullptr, 2, true, true);
-    CHECK(corrections == 2 && scale_calls == before_scale + 1 && blits == before_blit);
-    CHECK(corrected_view == 19 && !corrected_srgb);
-    dev.hdr = encoded = true;
-    present();
-    CHECK(corrections == 2 && hdr_colour == 2 && blits == before_blit + 1);
-    dev.hdr = false;
-    colour_mode = 0;
-    present();
-    CHECK(corrections == 2 && blits == before_blit + 2);
-#endif
     std::puts("PASS: effective geometry/route changes, independent frame kinds, invalid-aspect stability, opt-in and bounded output");
 }

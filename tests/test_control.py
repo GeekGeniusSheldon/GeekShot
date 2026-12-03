@@ -1,9 +1,13 @@
 """The control bridge (host/control.c) against a fake game, over its real transport: tests/control_test.c is built with
-host/control.c (HOS_CONTROL_NO_GAME: no game behind it) and drives it as a client. Valid commands, malformed JSON, unknown
-commands, oversized lines, clients that disconnect mid-command or never read, too many clients, the socket's mode, a file
-in the way (Linux) or the pipe's name and DACL (Windows), quit, relaunch (refused by a game that cannot, and the
-socket let go of before the game's relaunch runs), and guest memory at each HOS_CONTROL_MEM level. Linux
-drives the Unix socket, Windows the named pipe.
+host/control.c (HOS_CONTROL_NO_GAME: no game behind it) and drives it as a client, each connection handed to the bridge
+as the builder hands them (a thread of the test listens, as build_core::control does; the game never listens). Valid
+commands, malformed JSON, unknown commands, oversized lines, clients that disconnect mid-command or never read, too many
+clients, clients handed before the bridge starts (Linux), quit, relaunch (refused by a game that cannot, and the
+connection ended before the game's relaunch runs), and guest memory at each HOS_CONTROL_MEM level. Linux hands Unix
+sockets, Windows named pipe instances; the endpoint's own security is build_core::control's tests'. Off Windows, with
+LONGSHOT_MINGW=<llvm-mingw> set, host/control.c and tests/control_test.c are also compiled for x86_64-w64-mingw32 as
+here (-Werror, objects only: the Windows transport and the test's Windows builder stand-in); without it that step says
+SKIP.
 
 python -I -B tests/test_control.py [--cc gcc] [--source-root OTHER_CHECKOUT]
 """
@@ -25,6 +29,19 @@ def main():
     p.add_argument("--source-root", type=Path, default=ROOT, help="compile the bridge and its header from this checkout")
     a = p.parse_args()
     windows = os.name == "nt"
+    if not windows:
+        mingw = os.environ.get("LONGSHOT_MINGW")
+        cc = Path(mingw) / "bin" / "x86_64-w64-mingw32-clang" if mingw else None
+        if not cc or not cc.exists():
+            print("SKIP: the Windows compile of the bridge and its test (no LONGSHOT_MINGW=<llvm-mingw>)")
+        else:
+            with tempfile.TemporaryDirectory(prefix="ctl-win-") as out:
+                for src in (ROOT / "tests" / "control_test.c", a.source_root / "host" / "control.c"):
+                    subprocess.run([str(cc), "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                                    "-Wno-missing-field-initializers", "-D_CRT_SECURE_NO_WARNINGS", "-DHOS_CONTROL_NO_GAME",
+                                    "-I", str(a.source_root / "host"), "-c", str(src),
+                                    "-o", os.path.join(out, src.stem + ".o")], check=True)
+            print("PASS: host/control.c and tests/control_test.c compile for Windows (x86_64-w64-mingw32, -Werror)")
     # (Linux: a short folder, a Unix socket's path is at most 107 bytes: the temporary folder ($TMPDIR) when it is short
     # enough, else /tmp. Windows: the pipes are named after the process)
     short = windows or len(tempfile.gettempdir()) <= 48 or not os.path.isdir("/tmp")
@@ -39,13 +56,12 @@ def main():
         # (the general cases, quit, relaunch, the level unit, and the memory cases at each HOS_CONTROL_MEM level)
         runs = [([], None), (["quit"], None), (["relaunch"], None), (["level"], None),
                 (["mem"], None), (["mem"], "ro"), (["mem"], "rw"), (["mem"], "bogus")]
-        if windows:
-            runs.append((["peersid"], None))   # (HOS_CONTROL_PEER_SID's check)
+        if not windows:
+            runs.append((["handed"], None))   # (clients the builder hands over, the first before the bridge starts)
         for case, mem in runs:
             folder = tempfile.mkdtemp(dir=tmp)
             env = dict(os.environ)
             env.pop("HOS_CONTROL_MEM", None)
-            env.pop("HOS_CONTROL_PEER_SID", None)
             if mem is not None:
                 env["HOS_CONTROL_MEM"] = mem
             r = subprocess.run([exe, folder] + case, capture_output=True, text=True, timeout=180, env=env)

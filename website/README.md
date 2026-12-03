@@ -79,8 +79,9 @@ Some pages get a presentation of their own, from their source text, keeping its 
 
 - **Install** (`docs/user/getting-started.md`): each section a card, with the launcher's channel picker.
 - **Settings** (`docs/user/graphics-and-controls.md`): its table of every menu row (choices and defaults) becomes a
-  card a setting, with the help, sections, order and restart flags from `gpu/vk/vk_menu.cpp`. A row missing, extra,
-  out of order or without the condition the menu shows it under stops the build. Search and section filters enhance
+  card a setting, with the help, sections and restart flags of the menu's rows: the system mods' settings
+  (`game/mods/*/mod.toml`) laid out as the menu mod lays them out (`game/mods/menu/src/layout.ts`, `view.ts`). A row
+  missing, extra, out of order or without the condition the menu shows it under stops the build. Search and section filters enhance
   native disclosures; without JavaScript every card is there, and printing includes the whole catalogue.
 - **Help** (`docs/user/common-issues.md`): a `##` group for each moment a problem shows up, each `###` problem ending in
   a line of report searches, then "Still stuck?". `format-common-issues.ts` adds presentation labels only; the old
@@ -145,3 +146,12 @@ without changing keyboard order. Unsupported/mobile user agents retain both plat
 Launcher release notes and game/build release notes have separate labels.
 
 Scrollable tables and code examples have named keyboard stops. With JavaScript, a ResizeObserver removes those stops when the content fits; table semantics and headers are preserved.
+
+## mod.toml's schema
+
+`/schemas/mod.schema.json` is `public/schemas/mod.schema.json`, the JSON Schema every mod's `mod.toml` names on its
+first line (`#:schema`). It is made by the game's reader of manifests (`game/crates/api/src/manifest/schema.rs`), never by hand:
+after a change there, `cargo run -q -p api --example mod_schema > website/public/schemas/mod.schema.json` from the
+repository's root. The api test `the_website_serves_this_schema` fails while the copy differs, and `npm run check`
+checks the built site serves it. `public/_headers` serves it as `application/schema+json`, cached an hour, to any
+origin.

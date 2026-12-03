@@ -11,14 +11,14 @@
 #include <stddef.h>
 #include <string.h>
 
-int game_has(uint64_t fn) { return fn && a64_lookup(fn) != NULL; }
+int game_has(uint64_t fn) { return fn && hos_game_lookup(fn) != NULL; }
 
 int game_call(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args, uint64_t *ret) {
     return game_call_more(c, fn, sp, nargs, args, ret, NULL);
 }
 
 int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args, uint64_t *ret, const GameCallMore *more) {
-    const A64Fn f = fn ? a64_lookup(fn) : NULL;
+    const A64Fn f = fn ? hos_game_lookup(fn) : NULL;
     Ctx *const own = hos_self() ? hos_ctx() : NULL;   /* (the thread's context, or the fiber's it runs) */
     /* (no context: refused. Host code runs guest code only with the Ctx * the lifted code gave it, which a call given
        the context (mir HostArg::Ctx) synced; a host call without it leaves the guest state in the caller's slots, so
@@ -53,3 +53,17 @@ int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *
     if (take) hos_vcore_away();
     return 1;
 }
+
+int game_run(Ctx *c, uint64_t fn) {
+    const A64Fn f = fn ? hos_game_lookup(fn) : NULL;
+    Ctx *const own = hos_self() ? hos_ctx() : NULL;
+    /* (as game_call: only the calling thread's own context, given) */
+    if (!f || !c || !own || c != own) return 0;
+    const int take = !hos_vcore_held();
+    if (take) hos_vcore_back();
+    f(c);
+    if (take) hos_vcore_away();
+    return 1;
+}
+
+/* (the replace sites' callee, hos_site_callee with its get and set, is the game module's: builder/rt/a64_rt.c) */

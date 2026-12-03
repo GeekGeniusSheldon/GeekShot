@@ -2,11 +2,9 @@
    drive the running game and read its state over a local socket, instead of a file the game polls (HOS_INPUT_LIVE) and its
    log scraped for the frame rate and draw counts. docs/dev/reference/control-bridge.md has the protocol; scripts/longshot_ctl.py is a client.
 
-   Off unless HOS_CONTROL is set. Linux: a Unix domain socket at that path, made 0600 (the umask around bind too), never
-   over an existing file that is not a socket, and a client of another user is turned away (SO_PEERCRED). Windows: a named
-   pipe (\\.\pipe\<name>; a name without the prefix gets it), its DACL the current user's alone (and the game's
-   AppContainer's when it runs in one, and HOS_CONTROL_PEER_SID's user when that is set), remote clients refused.
-   There is no TCP. The guest's memory is read or written only with a second opt-in, HOS_CONTROL_MEM (ro, rw).
+   Off unless HOS_CONTROL is set. The game never listens: the builder does, at that path (build_core::control: the socket,
+   its folder and its peer's user on Linux, the pipe and its DACL on Windows), and hands each client's connection to the
+   game over its channel (hos_control_adopt: Linux the socket, Windows the pipe instance). There is no TCP. The guest's memory is read or written only with a second opt-in, HOS_CONTROL_MEM (ro, rw).
 
    Newline-delimited JSON: one request object a line ({"id": ..., "cmd": "status", ...}), one reply a line with the id
    given back, and the current frame (the game's presents so far) in every reply. A few clients at a time. A thread of its
@@ -15,15 +13,17 @@
    (gpu/vk/vk_replay.cpp shot_ask), the Insert menu's settings through its own setter. The game never waits for the
    bridge: the controller's read takes one short lock that the bridge never holds over I/O.
 
-   Commands: status, press, stick, sequence, release, shot, wait, option_get, option_set, saves, teleport and age (OoT),
-   subscribe,
-   unsubscribe, quit, relaunch, and guest memory (mem_read, mem_read_many, mem_write) when HOS_CONTROL_MEM allows it.
+   Commands: status, press, stick, sequence, release, shot, wait, option_get, option_set, saves, teleport and age (the game),
+   subscribe, unsubscribe, quit, relaunch, key (Linux: SDL key events, for tests), the mods' (mods, mod_*: the
+   game's game_control_mods), and guest memory (mem_read, mem_read_many, mem_write) when HOS_CONTROL_MEM allows it.
    Inputs are timed in frames, from the first controller read after the request. The state (intro, menu, loading,
    play) is a guess from the draws a frame, as test scripts made it from the log: ~2 draws at the intro, 15-70 in menus,
    ~5 while loading, hundreds in play.
 
-   tests/control_test.c builds this file with a fake game (HOS_CONTROL_NO_GAME) and drives it over a real socket. */
+   tests/control_test.c builds this file with a fake game (HOS_CONTROL_NO_GAME) and drives it through clients handed over as
+   the builder hands them. */
 #include "control.h"
+#include "control_menu_key.h"
 #include "../game/game.h"   /* (the game's hooks this file calls) */
 #include "../gpu/vk/vk_api.h"
 
@@ -38,7 +38,6 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <sddl.h>
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -47,7 +46,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -56,6 +54,7 @@
 #define CTL_OUT_MAX (8u << 20)        /* a client that reads nothing while this much waits for it is let go */
 #define CTL_CONNS HOS_CONTROL_GAME_CLIENTS
 #define CTL_PENDING 64
+#define CTL_HANDED 64                 /* clients handed and not yet taken by the bridge's thread (past CTL_CONNS: told busy) */
 #define CTL_INPUTS 256
 #define CTL_LOG_RING 256
 #define CTL_NODES 1024
@@ -306,7 +305,7 @@ typedef struct Conn {
     int closing;
     int eof;   /* (the client shut its sending side: no more requests; the connection lasts until its replies are out) */
     /* subscribe */
-    int sub_on, sub_present, sub_state, sub_log, sub_map, sub_oot;
+    int sub_on, sub_present, sub_state, sub_log, sub_map, sub_game;
     int64_t sub_every, sub_next;
     char sub_id[256], sub_filter[256];
     unsigned log_seen;   /* (the log ring's count it has seen) */
@@ -932,6 +931,12 @@ static void status_reply(int ci, const char *id, const char *sample, int64_t now
         buf_printf(&b, ",\"game_picture\":{\"texture_width\":%u,\"texture_height\":%u,\"width\":%u,\"height\":%u}",
                    picture.texture_width, picture.texture_height, picture.width, picture.height);
     else buf_puts(&b, ",\"game_picture\":null");
+    {   /* (longshot) what is up: the Insert menu, the page UI hosts, the focus (the renderer's JSON object) */
+        char ov[1024];
+        const int n = G.game->overlays ? G.game->overlays(ov, sizeof ov) : 0;
+        buf_puts(&b, ",\"overlays\":");
+        buf_puts(&b, n > 0 && n < (int)sizeof ov && ov[0] == '{' ? ov : "null");
+    }
     buf_printf(&b, ",\"uptime\":%.1f,\"clients\":%d,\"input\":{\"queued\":%d,\"exclusive\":%s}", (now - G.started_ns) / 1e9,
                clients, active, ex ? "true" : "false");
     buf_puts(&b, ",\"map\":");
@@ -1092,9 +1097,19 @@ static int shots_dir_ready(char *err, size_t cap) {
 static void cmd_shot(int ci, const JDoc *d, int req, const char *id) {
     Conn *c = &G.conns[ci];
     const char *path = str_arg(d, req, "path");
+    const char *stage = str_arg(d, req, "stage");
     char full[1100], err[300] = "";
     int bad = 0;
-    if (path && *path) {
+    if (stage) {
+        /* (a staged shot: the client names it shot-<32 hex>.png and moves it; the game writes it in a folder of its own,
+           the user folder's temp/, since a confined game is given no right where the client's socket is) */
+        int good = strlen(stage) == 41 && !strncmp(stage, "shot-", 5) && !strcmp(stage + 37, ".png");
+        for (int i = 5; good && i < 37; i++) good = isxdigit((unsigned char)stage[i]) && !isupper((unsigned char)stage[i]);
+        if (!good) return reply_error(c, id, "bad_request", "stage: shot-<32 hex>.png");
+        const char *dir = G.game->stage_dir ? G.game->stage_dir() : NULL;
+        if (dir && *dir) snprintf(full, sizeof full, "%.1000s%c%s", dir, CTL_SEP, stage);
+        else snprintf(full, sizeof full, "%.1000s%s", G.base_dir, stage);
+    } else if (path && *path) {
         /* (a relative path is the run folder's (the socket's), not the game's: the game runs in its own folder) */
         if (path_absolute(path)) snprintf(full, sizeof full, "%s", path);
         else {
@@ -1183,17 +1198,23 @@ static int name_match(const char *want, const HosControlSetting *s) {
     name_norm(key, sizeof key, s->key);
     return !strcmp(a, key) || !strcmp(a, k);
 }
-/* the row a name means, listed now (the key is what setting_set takes: rows come and go, an index is no name). 0: none */
+/* the setting a name means, listed now (the key is what the setter takes: settings come and go, an index is no name): the
+   game's (its settings service's: every mod's, the area mods' too, #2434); 0 none */
 static int setting_find(const char *name, HosControlSetting *out) {
-    for (int i = 0; i < 512 && G.game->setting && G.game->setting(i, out); i++)
+    for (int i = 0; i < 512 && G.game->game_setting && G.game->game_setting(i, out); i++)
         if (name_match(name, out)) return 1;
     return 0;
+}
+/* any setting at all: the game's settings service lists one */
+static int settings_there(void) {
+    HosControlSetting s;
+    return G.game->game_setting && G.game->game_setting(0, &s);
 }
 static void cmd_option_get(int ci, const JDoc *d, int req, const char *id) {
     Conn *c = &G.conns[ci];
     const char *name = str_arg(d, req, "name");
     HosControlSetting s;
-    if (!G.game->setting || !G.game->setting(0, &s)) return reply_error(c, id, "unavailable", "no Insert menu (the Vulkan renderer has not started)");
+    if (!settings_there()) return reply_error(c, id, "unavailable", "no settings yet (the game's settings service has not started)");
     Buf b = {0};
     if (name) {
         if (!setting_find(name, &s)) return reply_error(c, id, "not_found", "no setting %.100s", name);
@@ -1203,8 +1224,9 @@ static void cmd_option_get(int ci, const JDoc *d, int req, const char *id) {
     } else {
         reply_start(&b, id, 1);
         buf_puts(&b, ",\"options\":[");
-        for (int i = 0; i < 512 && G.game->setting(i, &s); i++) {
-            if (i) buf_puts(&b, ",");
+        int n = 0;
+        for (int i = 0; i < 512 && G.game->game_setting && G.game->game_setting(i, &s); i++) {
+            if (n++) buf_puts(&b, ",");
             setting_json(&b, &s);
         }
         buf_puts(&b, "]");
@@ -1234,13 +1256,12 @@ static void cmd_option_set(int ci, const JDoc *d, int req, const char *id) {
         return reply_error(c, id, "bad_request", "option_set: name, and value (a number, or true or false)");
     if (v->type == J_NUM && (v->num < -1e9 || v->num > 1e9)) return reply_error(c, id, "bad_request", "value: out of range");
     HosControlSetting s, now;
-    if (!G.game->setting || !G.game->setting(0, &s)) return reply_error(c, id, "unavailable", "no Insert menu (the Vulkan renderer has not started)");
+    if (!settings_there()) return reply_error(c, id, "unavailable", "no settings yet (the game's settings service has not started)");
     if (!setting_find(name, &s)) return reply_error(c, id, "not_found", "no setting %.100s", name);
     const int value = v->type == J_NUM ? (int)lround(v->num) : v->type == J_TRUE;
     memset(&now, 0, sizeof now);
-    const int r = G.game->setting_set ? G.game->setting_set(s.key, value, &now) : 0;
-    if (r == -2) return reply_error(c, id, "failed", "%s: no step reaches %d on this PC (left as it was)", s.key, value);
-    if (r < 0) return reply_error(c, id, "failed", "%s: nothing to choose on this PC (the menu shows it greyed)", s.key);
+    /* (through the game's settings service, as the player sets it) */
+    const int r = G.game->game_setting_set ? G.game->game_setting_set(s.key, value, &now) : 0;
     if (r == 0) return reply_error(c, id, "not_found", "no setting %.100s (gone meanwhile)", name);
     ctl_log("control: setting %s %d -> %d", now.key, s.value, now.value);
     Buf b = {0};
@@ -1281,7 +1302,7 @@ static int watch_args(const JDoc *d, int req, HosControlGameWatch *watch) {
 }
 static void cmd_subscribe(int ci, const JDoc *d, int req, const char *id) {
     Conn *c = &G.conns[ci];
-    int present = 1, state = 1, log = 0, map = 0, oot = 0, bad = 0;
+    int present = 1, state = 1, log = 0, map = 0, game_sub = 0, bad = 0;
     const JNode *ev = j_get(d, req, "events");
     if (ev && ev->type == J_ARR) {
         present = state = 0;
@@ -1291,10 +1312,10 @@ static void cmd_subscribe(int ci, const JDoc *d, int req, const char *id) {
             else if (!strcmp(s, "state")) state = 1;
             else if (!strcmp(s, "log")) log = 1;
             else if (!strcmp(s, "map")) map = 1;
-            else if (!strcmp(s, "oot")) oot = 1;
-            else return reply_error(c, id, "bad_request", "events: present, state, log, map, oot");
+            else if (!strcmp(s, "game")) game_sub = 1;
+            else return reply_error(c, id, "bad_request", "events: present, state, log, map, game");
         }
-    } else if (ev) return reply_error(c, id, "bad_request", "events: a list (present, state, log, map, oot)");
+    } else if (ev) return reply_error(c, id, "bad_request", "events: a list (present, state, log, map, game)");
     const char *filter = str_arg(d, req, "log");
     if (filter) log = 1;
     const int64_t every = whole(num_arg(d, req, "every", 60, &bad));
@@ -1302,12 +1323,12 @@ static void cmd_subscribe(int ci, const JDoc *d, int req, const char *id) {
     HosControlGameWatch watch = {.every = every};
     if (!watch_args(d, req, &watch))
         return reply_error(c, id, "bad_request", "flags: up to 64 names (1 to 47 letters, digits, _ or .) or 0x and 8 hex digits; changes: boolean");
-    if (!oot && (j_get(d, req, "flags") || j_get(d, req, "changes")))
-        return reply_error(c, id, "bad_request", "flags and changes need events:[\"oot\"]");
-    if (oot && (!G.game->game_watch || !G.game->game_poll))
-        return reply_error(c, id, "unavailable", "OoT sampling is not available");
-    if (G.game->game_watch) G.game->game_watch(ci, oot ? &watch : NULL);
-    c->sub_oot = oot;
+    if (!game_sub && (j_get(d, req, "flags") || j_get(d, req, "changes")))
+        return reply_error(c, id, "bad_request", "flags and changes need events:[\"game\"]");
+    if (game_sub && (!G.game->game_watch || !G.game->game_poll))
+        return reply_error(c, id, "unavailable", "the game sampling is not available");
+    if (G.game->game_watch) G.game->game_watch(ci, game_sub ? &watch : NULL);
+    c->sub_game = game_sub;
     c->sub_on = 1, c->sub_present = present, c->sub_state = state, c->sub_log = log, c->sub_map = map, c->sub_every = every;
     c->sub_next = G.frame + every;
     snprintf(c->sub_id, sizeof c->sub_id, "%s", id);
@@ -1319,8 +1340,8 @@ static void cmd_subscribe(int ci, const JDoc *d, int req, const char *id) {
     Buf b = {0};
     reply_start(&b, id, 1);
     buf_puts(&b, ",\"events\":[");
-    const char *names[5] = {"present", "state", "log", "map", "oot"};
-    const int on[5] = {present, state, log, map, oot};
+    const char *names[5] = {"present", "state", "log", "map", "game"};
+    const int on[5] = {present, state, log, map, game_sub};
     for (int k = 0, n = 0; k < 5; k++)
         if (on[k]) buf_printf(&b, "%s\"%s\"", n++ ? "," : "", names[k]);
     buf_printf(&b, "],\"every\":%lld", (long long)every);
@@ -1338,10 +1359,10 @@ static void subs_tick(void) {
             if (G.map[0]) buf_puts(&c->out, ",\"map\":"), buf_str(&c->out, G.map);
             buf_puts(&c->out, "}\n");
         }
-        if (c->sub_oot) {
+        if (c->sub_game) {
             char sample[HOS_CONTROL_GAME_JSON];
             if (G.game->game_poll(i, sample, sizeof sample)) {
-                buf_printf(&c->out, "{\"event\":\"oot\",\"sub\":%s,\"frame\":%lld,\"game\":", c->sub_id, (long long)G.frame);
+                buf_printf(&c->out, "{\"event\":\"game\",\"sub\":%s,\"frame\":%lld,\"game\":", c->sub_id, (long long)G.frame);
                 buf_puts(&c->out, sample);
                 buf_puts(&c->out, "}\n");
             }
@@ -1365,7 +1386,7 @@ static void subs_tick(void) {
     }
 }
 
-/* ---- (OoT) the debug teleport by destination: the Cheats page's Teleport list's. The game takes it at the player's next
+/* ---- (the game) the debug teleport by destination: the Cheats page's Teleport list's. The game takes it at the player's next
    update, in play: the reply says whether it was sent (and to which map) or refused (and why), unless "wait": false.
    wait map then tells when it arrived ---- */
 static void destination_json(Buf *b, int index, const char *child, const char *adult) {
@@ -1431,7 +1452,7 @@ static void cmd_teleport(int ci, const JDoc *d, int req, const char *id) {
     buf_puts(&b, ",\"sent\":null");
     reply_end(c, &b);
 }
-/* ---- (OoT) the Debug tab's Switch age: Link's age flipped and the map reloaded in the other age, as the menu does it,
+/* ---- (the game) the Debug tab's Switch age: Link's age flipped and the map reloaded in the other age, as the menu does it,
    taken at the player's next update as a teleport is (the same tickets: a later teleport or age ask replaces one not taken
    yet). to: "child" or "adult", none the other age (from game_state's sample). The age asked for goes to the game, which
    checks it when it takes it (the sample can be old): already that age, nothing is done and the reply says so. The reply
@@ -1514,7 +1535,6 @@ static int teleport_done(Pending *p, Conn *c, int64_t now) {
 }
 
 static void conn_flush_now(Conn *c);
-static void transport_cleanup(void);
 /* ---- record and play: input recordings (longshot, issue 1113: host/input_movie.c) ---- */
 /* {"cmd":"record","action":"start","path":<file>,"route":true} or {"cmd":"record","action":"stop"}; the reply's "path" is
    the recording's file */
@@ -1587,22 +1607,90 @@ static void cmd_quit(int ci, const char *id) {
     reply_end(c, &b);
     conn_flush_now(c);
     ctl_log("control: quit asked by a client");
-    transport_cleanup();
     G.game->quit();
 }
-/* the game started again (the Insert menu's Restart now): the reply first, then the socket goes with this process, and
-   the new one serves it again under the same name (the client reconnects: scripts/longshot_ctl.py relaunch) */
+/* the game started again (the Insert menu's Restart now): the builder asked first (a refusal is the reply, and the game
+   goes on), then the reply, then the connection goes with this process, and the builder starts the game again and serves
+   the endpoint for it (the client reconnects: scripts/longshot_ctl.py relaunch) */
 static void cmd_relaunch(int ci, const char *id) {
     Conn *c = &G.conns[ci];
-    if (!G.game->relaunch) return reply_error(c, id, "unavailable", "this game cannot start again from the bridge");
+    if (!G.game->relaunch || !G.game->restart_ask)
+        return reply_error(c, id, "unavailable", "this game cannot start again from the bridge");
+    if (!G.game->restart_ask())
+        return reply_error(c, id, "refused", "the builder did not take the restart: the game goes on");
     Buf b = {0};
     reply_start(&b, id, 1);
     buf_puts(&b, ",\"relaunching\":true");
     reply_end(c, &b);
     conn_flush_now(c);
     ctl_log("control: relaunch asked by a client");
-    transport_cleanup();
     G.game->relaunch();
+}
+
+/* (longshot, tests) keys on the window's own event queue, in order, in one go (key: scancode, or scancodes, a list of up to
+   16): what a test types when the controller's presses are not enough (a binding's capture, the Insert menu's keys) */
+static void cmd_key(int ci, const JDoc *d, int req, const char *id) {
+    Conn *c = &G.conns[ci];
+    if (!G.game->key) return reply_error(c, id, "unavailable", "no keys from the bridge here (Linux's window only)");
+    int codes[16], n = 0, bad = 0;
+    const JNode *list = j_get(d, req, "scancodes");
+    if (list && list->type == J_ARR) {
+        for (int k = list->first; k >= 0 && !bad; k = d->n[k].next) {
+            if (n == 16 || d->n[k].type != J_NUM) bad = 1;
+            else codes[n++] = (int)whole(d->n[k].num);
+        }
+    } else if (list) bad = 1;
+    else codes[n++] = (int)whole(num_arg(d, req, "scancode", 0, &bad));
+    for (int i = 0; i < n && !bad; i++) bad = codes[i] < 1 || codes[i] > 255;
+    if (bad || !n) return reply_error(c, id, "bad_request", "key: scancode, or scancodes (up to 16), each 1 to 255");
+    for (int i = 0; i < n; i++)
+        if (!G.game->key(codes[i])) return reply_error(c, id, "unavailable", "no window to type into (headless)");
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    buf_printf(&b, ",\"keys\":%d", n);
+    reply_end(c, &b);
+}
+
+/* (longshot, tests) the Insert menu's key, now and headless too: {"cmd":"menu_key","key":"down"} (control_menu_key.h's
+   names). One press a request: the menu takes each key once a frame, so a test waits a frame or two between keys */
+static void cmd_menu_key(int ci, const JDoc *d, int req, const char *id) {
+    Conn *c = &G.conns[ci];
+    if (!G.game->menu_key) return reply_error(c, id, "unavailable", "no Insert menu keys here");
+    const char *name = str_arg(d, req, "key");
+    const int vk = hos_menu_key_vk(name);
+    if (!vk) return reply_error(c, id, "bad_request", "menu_key: key insert, up, down, left, right, confirm, back, tab_prev, "
+                                "tab_next, page_up, page_down, home, end, delete, backspace, f1, f10 (or the menu script's names)");
+    G.game->menu_key((unsigned)vk);
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    buf_puts(&b, ",\"key\":");
+    buf_str(&b, name);
+    reply_end(c, &b);
+}
+
+/* the free mouse, a test's: {"cmd":"pointer","action":"move"|"down"|"up"|"leave","x":..,"y":..,"button":"left"|"right"|"middle"} */
+static void cmd_pointer(int ci, const JDoc *d, int req, const char *id) {
+    Conn *c = &G.conns[ci];
+    if (!G.game->pointer) return reply_error(c, id, "unavailable", "no mouse from the bridge here (Linux's window only)");
+    static const char *const actions[] = {"move", "down", "up", "leave"};
+    const char *a = str_arg(d, req, "action");
+    int action = a ? -1 : 0;
+    for (int i = 0; a && i < 4; i++)
+        if (!strcmp(a, actions[i])) action = i;
+    const char *bn = str_arg(d, req, "button");
+    const uint32_t button = !bn || !strcmp(bn, "left") ? 1u : !strcmp(bn, "right") ? 2u : !strcmp(bn, "middle") ? 4u : 0u;
+    int bad = 0;
+    const double x = num_arg(d, req, "x", -1, &bad), y = num_arg(d, req, "y", -1, &bad);
+    const int placed = x >= 0 && y >= 0 && x < 65536 && y < 65536;
+    if (action < 0 || !button || bad || (action != 3 && !placed))
+        return reply_error(c, id, "bad_request",
+                           "pointer: action move, down, up or leave; x and y (the window's pixels, 0 to 65535) but for leave; button left, right or middle");
+    if (!G.game->pointer(action, (int)whole(x), (int)whole(y), button))
+        return reply_error(c, id, "unavailable", "no window to point into (headless, or not shown yet)");
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    if (action != 3) buf_printf(&b, ",\"x\":%d,\"y\":%d", (int)whole(x), (int)whole(y));
+    reply_end(c, &b);
 }
 
 /* ---- guest memory (host/control.c's HOS_CONTROL_MEM, docs/dev/reference/control-bridge.md): mem_read, mem_read_many, mem_write ---- */
@@ -1698,6 +1786,53 @@ static uint64_t mem_u64(const JDoc *d, int obj, const char *key, int *bad) {
         return (uint64_t)v;
     }
     return *bad = 1, 0;
+}
+
+/* trace and watch (docs/dev/reference/reverse-engineering.md): a window's start, or its end with its file staged as
+   re-<name>.trace or .watch in the user folder's temp/ (the folder a confined game may write; the client moves it).
+   watch tells what wrote guest memory, and with which values: it needs guest memory reads on, as mem_read does */
+static int re_name_ok(const char *name) {
+    const size_t n = strlen(name);
+    return n && n <= 64 && name[0] != '.' &&
+           strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == n;
+}
+static void cmd_re(int ci, const JDoc *d, int req, const char *id, const char *cmd) {
+    Conn *c = &G.conns[ci];
+    const int watch = !strcmp(cmd, "watch");
+    if (watch && !G.mem_level)
+        return reply_error(c, id, "forbidden", "watch reads guest memory's writes: set HOS_CONTROL_MEM=ro (or rw)");
+    if (watch ? !G.game->watch : !G.game->trace) return reply_error(c, id, "unavailable", "this game has no %s", cmd);
+    const char *action = str_arg(d, req, "action");
+    const int stop = action && !strcmp(action, "stop");
+    if (action && !stop && strcmp(action, "start")) return reply_error(c, id, "bad_request", "%s: action, start or stop", cmd);
+    char path[1200];
+    const char *at = NULL;
+    uint64_t addr = 0, size = 0;
+    if (stop) {
+        const char *name = str_arg(d, req, "name");
+        if (!name || !re_name_ok(name))
+            return reply_error(c, id, "bad_request", "name: 1 to 64 of A-Z, a-z, 0-9, _, . and -, not first a .");
+        const char *dir = G.game->stage_dir ? G.game->stage_dir() : NULL;
+        if (dir && *dir) snprintf(path, sizeof path, "%.1000s%cre-%s.%s", dir, CTL_SEP, name, cmd);
+        else snprintf(path, sizeof path, "%.1000sre-%s.%s", G.base_dir, name, cmd);
+        at = path;
+    } else if (watch) {
+        int bad = 0;
+        addr = mem_u64(d, req, "addr", &bad);
+        size = mem_u64(d, req, "size", &bad);
+        if (bad) return reply_error(c, id, "bad_request", "watch: addr and size");
+    }
+    char out[600] = "";
+    const int ok = watch ? G.game->watch(addr, size, at, out, sizeof out) : G.game->trace(at, out, sizeof out);
+    if (!ok) return reply_error(c, id, "unavailable", "%s", out);
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    if (*out) buf_printf(&b, ",%s", out);
+    if (at) {
+        buf_puts(&b, ",\"game_path\":");
+        buf_str(&b, at);
+    }
+    reply_end(c, &b);
 }
 
 /* a request made whole (its buffer malloc'd) to the game thread, and a pending reply for it; the buffer freed when it is
@@ -1959,6 +2094,52 @@ static void cmd_saves(int ci, const char *id) {
     reply_end(c, &b);
 }
 
+/* ---- the mods' commands ---- */
+/* mods and mod_*: asked of the game (G.game->mods, game.h's game_control_mods) on this thread. Its answer is one JSON
+   object: a refusal ({"code", "why"} alone) is replied as the bridge's error of that code, anything else as the reply's
+   fields */
+static void cmd_mods(int ci, const char *line, size_t len, const char *id, const char *cmd) {
+    Conn *c = &G.conns[ci];
+    if (!G.game->mods) return reply_error(c, id, "unknown_cmd", "no command %.60s (this game has no mod commands)", cmd);
+    char *req = (char *)malloc(len + 1);
+    if (!req) return reply_error(c, id, "busy", "out of memory");
+    memcpy(req, line, len);
+    req[len] = 0;
+    char *ans = G.game->mods(req);
+    free(req);
+    if (!ans) return reply_error(c, id, "unknown_cmd", "no command %.60s", cmd);
+    const size_t n = strlen(ans);
+    enum { SHORT = 4096 };   /* (a refusal is short: a longer answer is never one) */
+    static JDoc ad;
+    static char strings[SHORT + 2];
+    if (n < SHORT) {
+        const int root = j_parse(&ad, ans, n, strings);
+        int keys = 0;
+        if (root >= 0 && ad.n[root].type == J_OBJ)
+            for (int i = ad.n[root].first; i >= 0; i = ad.n[i].next) keys++;
+        const char *code = keys == 2 ? str_arg(&ad, root, "code") : NULL, *why = keys == 2 ? str_arg(&ad, root, "why") : NULL;
+        if (code && why) {
+            char codebuf[64];
+            snprintf(codebuf, sizeof codebuf, "%s", code);
+            reply_error(c, id, codebuf, "%s", why);
+            G.game->mods_free(ans);
+            return;
+        }
+    }
+    if (n < 2 || ans[0] != '{' || ans[n - 1] != '}') {
+        G.game->mods_free(ans);
+        return reply_error(c, id, "failed", "the game's answer to %.60s is not a JSON object", cmd);
+    }
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    if (n > 2) {
+        buf_puts(&b, ",");
+        buf_put(&b, ans + 1, n - 2);
+    }
+    G.game->mods_free(ans);
+    reply_end(c, &b);
+}
+
 /* ---- one request line ---- */
 static void request(int ci, const char *line, size_t len) {
     Conn *c = &G.conns[ci];
@@ -2004,9 +2185,14 @@ static void request(int ci, const char *line, size_t len) {
         reply_ok(c, id);
     } else if (!strcmp(cmd, "quit")) cmd_quit(ci, id);
     else if (!strcmp(cmd, "relaunch")) cmd_relaunch(ci, id);
+    else if (!strcmp(cmd, "key")) cmd_key(ci, &d, req, id);
+    else if (!strcmp(cmd, "menu_key")) cmd_menu_key(ci, &d, req, id);
+    else if (!strcmp(cmd, "pointer")) cmd_pointer(ci, &d, req, id);
     else if (!strcmp(cmd, "record")) cmd_record(ci, &d, req, id);
     else if (!strcmp(cmd, "play")) cmd_play(ci, &d, req, id);
+    else if (!strcmp(cmd, "trace") || !strcmp(cmd, "watch")) cmd_re(ci, &d, req, id, cmd);
     else if (!strncmp(cmd, "mem_", 4) || !strcmp(cmd, "symbols")) cmd_mem(ci, &d, req, id, cmd);
+    else if (!strcmp(cmd, "mods") || !strncmp(cmd, "mod_", 4)) cmd_mods(ci, line + skip, len - skip, id, cmd);
     else reply_error(c, id, "unknown_cmd", "no command %.60s", cmd);
 }
 
@@ -2103,60 +2289,47 @@ static int conn_waiting(int ci) {
 }
 #endif
 
-/* ---- the transport: a Unix domain socket (Linux), a named pipe (Windows) ---- */
-#ifndef _WIN32
-static int listen_fd = -1;
+/* ---- clients the builder hands over (build_core::control listens, the game never does) ---- */
+static intptr_t handed[CTL_HANDED];
+static int handed_n;
+static void conn_adopt(intptr_t h);   /* (the transport's: a handed client made a connection) */
+int hos_control_adopt(intptr_t h) {
+    /* (the builder listens from the game's hello, well before the game starts its bridge: a client handed before then is
+       kept for the bridge's thread, not closed, when the builder hands the clients. A bridge that then fails to start
+       closes them, handed_drop) */
+    ctl_lock(&G.mu);
+    const int taken = handed_n < CTL_HANDED;
+    if (taken) handed[handed_n++] = h;
+    ctl_unlock(&G.mu);
+    if (!taken) ctl_log("control: a client the builder handed over refused (too many waiting)");
+    return taken;
+}
+/* (the bridge's thread) the clients handed since the last look, made connections */
+static void adopt_handed(void) {
+    intptr_t got[CTL_HANDED];
+    ctl_lock(&G.mu);
+    const int n = handed_n;
+    memcpy(got, handed, sizeof(intptr_t) * (size_t)n);
+    handed_n = 0;
+    ctl_unlock(&G.mu);
+    for (int i = 0; i < n; i++) conn_adopt(got[i]);
+}
+static void handle_close(intptr_t h);
+/* the clients handed for a bridge that did not start, closed (their clients see the end at once) */
+static void handed_drop(void) {
+    ctl_lock(&G.mu);
+    for (int i = 0; i < handed_n; i++) handle_close(handed[i]);
+    handed_n = 0;
+    ctl_unlock(&G.mu);
+}
+#ifdef _WIN32
+static void handle_close(intptr_t h) { CloseHandle((HANDLE)h); }
+#else
+static void handle_close(intptr_t h) { close((int)h); }
+#endif
 
-/* The socket's folder: this user's, and writable by no one else (no other user can put a file, a link or a socket of their
-   own where the bridge binds, unlinks a stale socket or writes shots by a relative path). 0 when it is not (logged) */
-static int folder_private(const char *path) {
-    char dir[1100];
-    snprintf(dir, sizeof dir, "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (!slash) snprintf(dir, sizeof dir, ".");
-    else if (slash == dir) dir[1] = 0;   /* ("/x.sock": the root) */
-    else *slash = 0;
-    struct stat st;
-    if (stat(dir, &st) || !S_ISDIR(st.st_mode))
-        return ctl_log("control: %s: the socket's folder %s is not there", path, dir), 0;
-    if (st.st_uid != getuid() || (st.st_mode & (S_IWGRP | S_IWOTH)))
-        return ctl_log("control: %s: the socket's folder %s must be this user's and writable by no one else (mode %03o): "
-                       "use a folder of your own, as longshot_ctl.py launch makes (0700, in $XDG_RUNTIME_DIR)",
-                       path, dir, (unsigned)(st.st_mode & 0777)), 0;
-    return 1;
-}
-static int transport_open(const char *path) {
-    struct sockaddr_un a;
-    memset(&a, 0, sizeof a);
-    a.sun_family = AF_UNIX;
-    if (strlen(path) >= sizeof a.sun_path) return ctl_log("control: %s: the socket's path is too long", path), 0;
-    if (!folder_private(path)) return 0;
-    strcpy(a.sun_path, path);
-    struct stat st;
-    if (!lstat(path, &st)) {
-        if (!S_ISSOCK(st.st_mode)) return ctl_log("control: %s is there and is not a socket: not replaced", path), 0;
-        const int probe = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        const int live = probe >= 0 && connect(probe, (struct sockaddr *)&a, sizeof a) == 0;
-        if (probe >= 0) close(probe);
-        if (live) return ctl_log("control: %s: another game listens there", path), 0;
-        unlink(path);   /* (one left by a game that ended) */
-    }
-    listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (listen_fd < 0) return ctl_log("control: socket: %s", strerror(errno)), 0;
-    const mode_t old = umask(077);
-    const int bound = bind(listen_fd, (struct sockaddr *)&a, sizeof a);
-    umask(old);
-    if (bound || chmod(path, 0600) || listen(listen_fd, 4)) {
-        ctl_log("control: %s: %s", path, strerror(errno));
-        close(listen_fd);
-        listen_fd = -1;
-        return 0;
-    }
-    return 1;
-}
-static void transport_cleanup(void) {
-    if (listen_fd >= 0) close(listen_fd), listen_fd = -1, unlink(G.path);
-}
+/* ---- the transport: the handed clients' Unix sockets (Linux), their named pipe instances (Windows) ---- */
+#ifndef _WIN32
 static void conn_close(int ci) {
     Conn *c = &G.conns[ci];
     conn_gone(ci);
@@ -2185,16 +2358,15 @@ static void conn_flush_now(Conn *c) {   /* (quit: the reply out before the proce
     }
 }
 static void transport_wait(int ms) {
-    struct pollfd fds[CTL_CONNS + 1];
-    int idx[CTL_CONNS + 1], n = 0;
-    fds[n].fd = listen_fd, fds[n].events = POLLIN, idx[n++] = -1;
+    struct pollfd fds[CTL_CONNS];
+    int idx[CTL_CONNS], n = 0;
     for (int i = 0; i < CTL_CONNS; i++) {
         Conn *c = &G.conns[i];
         if (!c->used) continue;
         fds[n].fd = c->fd, fds[n].events = (short)((c->eof ? 0 : POLLIN) | (c->out.n ? POLLOUT : 0)), idx[n++] = i;
     }
     if (poll(fds, (nfds_t)n, ms) <= 0) return;
-    for (int k = 1; k < n; k++) {
+    for (int k = 0; k < n; k++) {
         Conn *c = &G.conns[idx[k]];
         if (fds[k].revents & POLLOUT) conn_write(c);
         if (c->eof) {   /* (only its replies left to send: gone altogether, they cannot be) */
@@ -2207,31 +2379,28 @@ static void transport_wait(int ms) {
             else if (errno != EAGAIN && errno != EINTR) c->closing = 1;
         }
     }
-    if (fds[0].revents & POLLIN) {
-        const int fd = accept4(listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (fd < 0) return;
-        struct ucred cred;
-        socklen_t len = sizeof cred;
-        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) || cred.uid != getuid()) {
-            ctl_log("control: a client of another user turned away");
-            close(fd);
-            return;
-        }
-        int slot = -1;
-        for (int i = 0; i < CTL_CONNS && slot < 0; i++)
-            if (!G.conns[i].used) slot = i;
-        if (slot < 0) {
-            static const char full[] = "{\"id\":null,\"ok\":false,\"error\":\"busy\",\"message\":\"too many clients\"}\n";
-            (void)!send(fd, full, sizeof full - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
-            close(fd);
-            return;
-        }
-        Conn *c = &G.conns[slot];
-        conn_reset(c);
-        c->used = 1, c->fd = fd, c->gen = ++G.conn_gen;
+}
+static void conn_adopt(intptr_t h) {
+    const int fd = (int)h;
+    int slot = -1;
+    for (int i = 0; i < CTL_CONNS && slot < 0; i++)
+        if (!G.conns[i].used) slot = i;
+    if (slot < 0) {
+        static const char full[] = "{\"id\":null,\"ok\":false,\"error\":\"busy\",\"message\":\"too many clients\"}\n";
+        (void)!send(fd, full, sizeof full - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+        ctl_log("control: a client the builder handed over refused (too many clients)");
+        close(fd);
+        return;
     }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    Conn *c = &G.conns[slot];
+    conn_reset(c);
+    c->used = 1, c->fd = fd, c->gen = ++G.conn_gen;
+    ctl_log("control: a client the builder handed over, adopted");
 }
 static void transport_flush(void) {
+    adopt_handed();
     for (int i = 0; i < CTL_CONNS; i++) {
         Conn *c = &G.conns[i];
         if (c->used && c->out.n && !c->closing) conn_write(c);
@@ -2240,14 +2409,9 @@ static void transport_flush(void) {
     }
 }
 #else
-/* Windows: overlapped pipe instances, one waiting for a client and one for each client, all on the bridge's thread */
-static char pipe_name[1100];
-static HANDLE listen_pipe = INVALID_HANDLE_VALUE;
-static OVERLAPPED listen_ov;
-static SECURITY_ATTRIBUTES pipe_sa;
-static int first_instance = 1, listen_connected;   /* listen_connected: the client came before ConnectNamedPipe was asked */
+/* Windows: the handed clients' overlapped pipe instances, all on the bridge's thread */
 /* (a refused client's instance, its "busy" reply written: closed a little later, so the reply is read before the instance
-   goes. The same for quit's reply below) */
+   goes) */
 static HANDLE lingering[CTL_CONNS];
 static int64_t linger_until[CTL_CONNS];
 static void linger(HANDLE h) {
@@ -2257,134 +2421,6 @@ static void linger(HANDLE h) {
             return;
         }
     CloseHandle(h);
-}
-
-/* HOS_CONTROL_PEER_SID: one more account the pipe lets in (read and write, as a client), for a game run as another
-   account than its driver's (the Beanstalk agent's runner account). Only a user's own SID: S-1-5-21-<3 numbers>-<RID>,
-   canonical (the string ConvertSidToStringSid gives back, nothing else), a RID of 1000 or more (the well-known
-   accounts and groups of a machine or a domain are below), and the account a user's (LookupAccountSid). Never a group:
-   the well-known ones below are named in the log line. 1 ok; 0 refused, why says so */
-static const char *const peer_sid_refused[][2] = {
-    {"S-1-1-0", "Everyone"}, {"S-1-5-11", "Authenticated Users"}, {"S-1-5-32-545", "Users"},
-    {"S-1-5-32-544", "Administrators"}, {"S-1-5-32-546", "Guests"}, {"S-1-5-4", "Interactive"},
-    {"S-1-5-7", "Anonymous Logon"}, {"S-1-5-18", "SYSTEM"}, {"S-1-2-0", "Local"}, {"S-1-15-2-1", "ALL APPLICATION PACKAGES"},
-};
-int hos_control_peer_sid_check(const char *s, char *why, size_t cap) {
-    if (!s || !*s || strlen(s) > 184) return snprintf(why, cap, "not a SID"), 0;
-    PSID sid = NULL;
-    if (!ConvertStringSidToSidA(s, &sid)) return snprintf(why, cap, "not a SID"), 0;
-    int ok = 0;
-    char *back = NULL;
-    if (!IsValidSid(sid)) {
-        snprintf(why, cap, "not a valid SID");
-        goto done;
-    }
-    for (size_t i = 0; i < sizeof peer_sid_refused / sizeof *peer_sid_refused; i++) {
-        PSID group = NULL;
-        const int same = ConvertStringSidToSidA(peer_sid_refused[i][0], &group) && EqualSid(sid, group);
-        if (group) LocalFree(group);
-        if (same) {
-            snprintf(why, cap, "%s (%s) is a group, not one user", peer_sid_refused[i][1], peer_sid_refused[i][0]);
-            goto done;
-        }
-    }
-    if (!ConvertSidToStringSidA(sid, &back) || strcmp(back, s)) {   /* (an SDDL alias, leading zeros, hex, spaces, ...) */
-        snprintf(why, cap, "not a SID written as Windows writes it");
-        goto done;
-    }
-    if (strncmp(s, "S-1-5-21-", 9) || *GetSidSubAuthorityCount(sid) != 5) {
-        snprintf(why, cap, "not a user's SID (S-1-5-21-...)");
-        goto done;
-    }
-    if (*GetSidSubAuthority(sid, 4) < 1000) {
-        snprintf(why, cap, "a well-known account or group (RID %lu), not a user of this PC", (unsigned long)*GetSidSubAuthority(sid, 4));
-        goto done;
-    }
-    char name[256], domain[256];
-    DWORD nn = sizeof name, dn = sizeof domain;
-    SID_NAME_USE use;
-    if (!LookupAccountSidA(NULL, sid, name, &nn, domain, &dn, &use)) {
-        snprintf(why, cap, "no such account here (%lu)", GetLastError());
-        goto done;
-    }
-    if (use != SidTypeUser) {
-        snprintf(why, cap, "a group or other non-user account (type %d)", (int)use);
-        goto done;
-    }
-    ok = 1;
-done:
-    if (back) LocalFree(back);
-    LocalFree(sid);
-    return ok;
-}
-
-/* The pipe's DACL: the current user (full); the game's AppContainer, when its token is one (full: a pipe's next instance
-   is checked against the pipe's DACL with the creator's token, and an AppContainer's access check needs its own SID
-   granted besides its user's); HOS_CONTROL_PEER_SID's account (GRGW: to connect as a client) */
-static int pipe_security(void) {
-    HANDLE token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
-    DWORD64 info[64];   /* (a SID is at most 68 bytes) */
-    DWORD len = 0;
-    char *user = NULL, *ac = NULL;
-    if (!GetTokenInformation(token, TokenUser, info, sizeof info, &len) ||
-        !ConvertSidToStringSidA(((TOKEN_USER *)info)->User.Sid, &user))
-        return CloseHandle(token), 0;
-    DWORD is_ac = 0;
-    if (GetTokenInformation(token, TokenIsAppContainer, &is_ac, sizeof is_ac, &len) && is_ac) {
-        const TOKEN_APPCONTAINER_INFORMATION *t = (const TOKEN_APPCONTAINER_INFORMATION *)info;
-        if (!GetTokenInformation(token, TokenAppContainerSid, info, sizeof info, &len) || !t->TokenAppContainer ||
-            !ConvertSidToStringSidA(t->TokenAppContainer, &ac)) {
-            ctl_log("control: an AppContainer token whose SID could not be read (%lu)", GetLastError());
-            CloseHandle(token), LocalFree(user);
-            return 0;
-        }
-    }
-    CloseHandle(token);
-    char sddl[700];
-    int n = snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;%s)", user);
-    if (ac) n += snprintf(sddl + n, sizeof sddl - n, "(A;;GA;;;%s)", ac), LocalFree(ac);
-    const char *peer = getenv("HOS_CONTROL_PEER_SID");
-    if (peer && *peer) {
-        char why[160];
-        if (!hos_control_peer_sid_check(peer, why, sizeof why))
-            ctl_log("control: HOS_CONTROL_PEER_SID refused: %s; the pipe stays this user's alone", why);
-        else if (strcmp(peer, user)) {
-            snprintf(sddl + n, sizeof sddl - n, "(A;;GRGW;;;%s)", peer);
-            ctl_log("control: the pipe lets in HOS_CONTROL_PEER_SID's account too");
-        }
-    }
-    LocalFree(user);
-    PSECURITY_DESCRIPTOR sd = NULL;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &sd, NULL)) return 0;
-    pipe_sa.nLength = sizeof pipe_sa, pipe_sa.lpSecurityDescriptor = sd, pipe_sa.bInheritHandle = FALSE;
-    return 1;
-}
-static int pipe_listen(void) {
-    listen_pipe = CreateNamedPipeA(pipe_name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first_instance ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
-                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                                   PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, &pipe_sa);
-    if (listen_pipe == INVALID_HANDLE_VALUE) return 0;
-    first_instance = 0;
-    if (!listen_ov.hEvent) listen_ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-    ResetEvent(listen_ov.hEvent);
-    listen_connected = 0;
-    if (!ConnectNamedPipe(listen_pipe, &listen_ov)) {
-        const DWORD e = GetLastError();
-        if (e == ERROR_PIPE_CONNECTED) listen_connected = 1, SetEvent(listen_ov.hEvent);
-        else if (e != ERROR_IO_PENDING) return CloseHandle(listen_pipe), listen_pipe = INVALID_HANDLE_VALUE, 0;
-    }
-    return 1;
-}
-static int transport_open(const char *path) {
-    if (!strncmp(path, "\\\\.\\pipe\\", 9)) snprintf(pipe_name, sizeof pipe_name, "%s", path);
-    else snprintf(pipe_name, sizeof pipe_name, "\\\\.\\pipe\\%s", path);
-    if (!pipe_security()) return ctl_log("control: the pipe's security could not be made (%lu)", GetLastError()), 0;
-    if (!pipe_listen()) return ctl_log("control: %s: %lu (another game listens there?)", pipe_name, GetLastError()), 0;
-    return 1;
-}
-static void transport_cleanup(void) {
-    if (listen_pipe != INVALID_HANDLE_VALUE) CloseHandle(listen_pipe), listen_pipe = INVALID_HANDLE_VALUE;
 }
 static void conn_read_start(int ci) {
     Conn *c = &G.conns[ci];
@@ -2429,47 +2465,14 @@ static void conn_flush_now(Conn *c) {   /* (quit: written, then read by the clie
     if (t) WaitForSingleObject(t, 1000), CloseHandle(t);
 }
 static void transport_wait(int ms) {
-    HANDLE events[CTL_CONNS + 1];
-    int idx[CTL_CONNS + 1], n = 0;
-    if (listen_pipe != INVALID_HANDLE_VALUE) events[n] = listen_ov.hEvent, idx[n++] = -1;
+    HANDLE events[CTL_CONNS];
+    int idx[CTL_CONNS], n = 0;
     for (int i = 0; i < CTL_CONNS; i++)
         if (G.conns[i].used && G.conns[i].reading) events[n] = G.conns[i].rov.hEvent, idx[n++] = i;
     if (!n) { Sleep((DWORD)ms); return; }
     const DWORD w = WaitForMultipleObjects((DWORD)n, events, FALSE, (DWORD)ms);
     if (w >= WAIT_OBJECT_0 + (DWORD)n) return;
     const int k = (int)(w - WAIT_OBJECT_0);
-    if (idx[k] < 0) {   /* a client: its own instance, and a new one to wait for the next */
-        DWORD unused;
-        const BOOL connected = listen_connected || GetOverlappedResult(listen_pipe, &listen_ov, &unused, FALSE);
-        int slot = -1;
-        for (int i = 0; i < CTL_CONNS && slot < 0; i++)
-            if (!G.conns[i].used) slot = i;
-        if (connected && slot < 0) {   /* (said, then closed: a closed server end keeps what it wrote readable) */
-            static const char full[] = "{\"id\":null,\"ok\":false,\"error\":\"busy\",\"message\":\"too many clients\"}\n";
-            OVERLAPPED ov;
-            memset(&ov, 0, sizeof ov);
-            ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-            DWORD wrote = 0;
-            if (!WriteFile(listen_pipe, full, sizeof full - 1, NULL, &ov) && GetLastError() == ERROR_IO_PENDING &&
-                WaitForSingleObject(ov.hEvent, 200) != WAIT_OBJECT_0)
-                CancelIoEx(listen_pipe, &ov);
-            GetOverlappedResult(listen_pipe, &ov, &wrote, TRUE);
-            CloseHandle(ov.hEvent);
-            linger(listen_pipe);
-        } else if (!connected) {
-            DisconnectNamedPipe(listen_pipe);
-            CloseHandle(listen_pipe);
-        } else {
-            Conn *c = &G.conns[slot];
-            conn_reset(c);
-            c->used = 1, c->pipe = listen_pipe, c->gen = ++G.conn_gen;
-            c->rov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-            conn_read_start(slot);
-        }
-        listen_pipe = INVALID_HANDLE_VALUE;
-        pipe_listen();
-        return;
-    }
     Conn *c = &G.conns[idx[k]];
     DWORD got = 0;
     c->reading = 0;
@@ -2480,7 +2483,35 @@ static void transport_wait(int ms) {
     conn_feed(idx[k], c->rbuf, got);
     if (!c->closing) conn_read_start(idx[k]);
 }
+static void conn_adopt(intptr_t h) {
+    HANDLE pipe = (HANDLE)h;
+    int slot = -1;
+    for (int i = 0; i < CTL_CONNS && slot < 0; i++)
+        if (!G.conns[i].used) slot = i;
+    if (slot < 0) {   /* (said, then closed a little later, so the reply is read before the instance goes) */
+        static const char full[] = "{\"id\":null,\"ok\":false,\"error\":\"busy\",\"message\":\"too many clients\"}\n";
+        OVERLAPPED ov;
+        memset(&ov, 0, sizeof ov);
+        ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+        DWORD wrote = 0;
+        if (!WriteFile(pipe, full, sizeof full - 1, NULL, &ov) && GetLastError() == ERROR_IO_PENDING &&
+            WaitForSingleObject(ov.hEvent, 200) != WAIT_OBJECT_0)
+            CancelIoEx(pipe, &ov);
+        GetOverlappedResult(pipe, &ov, &wrote, TRUE);
+        CloseHandle(ov.hEvent);
+        ctl_log("control: a client the builder handed over refused (too many clients)");
+        linger(pipe);
+        return;
+    }
+    Conn *c = &G.conns[slot];
+    conn_reset(c);
+    c->used = 1, c->pipe = pipe, c->gen = ++G.conn_gen;
+    ctl_log("control: a client the builder handed over, adopted");
+    c->rov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    conn_read_start(slot);
+}
 static void transport_flush(void) {
+    adopt_handed();
     for (int i = 0; i < CTL_CONNS; i++) {
         Conn *c = &G.conns[i];
         if (c->used && c->out.n && !c->closing) conn_write(c);
@@ -2489,7 +2520,6 @@ static void transport_flush(void) {
     const int64_t now = ctl_now_ns();
     for (int i = 0; i < CTL_CONNS; i++)
         if (lingering[i] && now >= linger_until[i]) CloseHandle(lingering[i]), lingering[i] = NULL;
-    if (listen_pipe == INVALID_HANDLE_VALUE) pipe_listen();
 }
 #endif
 
@@ -2550,17 +2580,14 @@ int hos_control_serve(const char *path, const HosControlGame *game) {
         ctl_log("control: guest memory %s (HOS_CONTROL_MEM): reads expose all game memory%s", G.mem_level == 2 ? "read and write" : "read only",
                 G.mem_level == 2 ? "; writes can corrupt the game and the runtime (use a throwaway save)" : "");
     }
-    if (!transport_open(path)) {
-        G.game = NULL;
-        return 0;
-    }
+    ctl_log("control: the builder listens at %s and hands the game its clients", path);
 #ifdef _WIN32
     HANDLE t = CreateThread(NULL, 0, serve_main, NULL, 0, NULL);
-    if (!t) return transport_cleanup(), G.game = NULL, 0;
+    if (!t) return handed_drop(), G.game = NULL, 0;
     CloseHandle(t);
 #else
     pthread_t t;
-    if (pthread_create(&t, NULL, serve_main, NULL)) return transport_cleanup(), G.game = NULL, 0;
+    if (pthread_create(&t, NULL, serve_main, NULL)) return handed_drop(), G.game = NULL, 0;
     pthread_detach(t);
 #endif
     hos_control_on = 1;
@@ -2574,11 +2601,15 @@ void hos_log_flush(void);
 #ifndef _WIN32
 void ExitProcess(unsigned int code);   /* (host/posix/win32_posix.c; Windows: windows.h) */
 #endif
+extern const char *hos_user_dir;   /* (host/hos_main.c: the user folder) */
 extern volatile int64_t hos_present_count;   /* (display.c, posix/display_sdl.c: the game's presents; LONG64) */
 const char *rx_describe(void);
 int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *height);
 int rx_control_picture(HosControlPicture *out);
+int rx_control_state(char *out, size_t cap);   /* (rx_backend.c: MkwVkRenderer.control_state) */
 int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx);
+int rx_control_game_setting(int index, HosControlSetting *out);   /* (rx_backend.c: game.h's game_setting_*) */
+int rx_control_game_setting_set(const char *key, int value, HosControlSetting *out);
 int rx_control_setting(int index, HosControlSetting *out);   /* (rx_backend.c: MkwVkSetting's fields) */
 int rx_control_setting_set(const char *key, int value, HosControlSetting *out);
 int rx_control_turf_stats(MkwVkTurfStats *out);
@@ -2605,21 +2636,25 @@ static int game_save_root(char *out, size_t cap) {
 static int64_t game_frame(void) { return __atomic_load_n(&hos_present_count, __ATOMIC_RELAXED); }
 static void game_log(const char *line) { hos_log("%s", line); }
 void rx_close_asked(void);   /* (rx_backend.c) */
-void hos_close_finish(void);   /* (hos_relaunch.c: the shared close tail, without a window message or restart) */
+void hos_close_finish(void);   /* (hos_close.c: the shared close tail, without a window message or restart) */
 static void game_quit(void) {   /* (as the window's close: the pipelines made since the last save kept, then out) */
     rx_close_asked();
     hos_log("control: exiting");
     hos_close_finish();
     ExitProcess(0);
 }
-void hos_relaunch_ask(void);         /* (hos_relaunch.c: the Insert menu's Restart now) */
-void hos_window_closed_exit(void);   /* (hos_relaunch.c: the exit, started again first when asked) */
-static void game_relaunch(void) {   /* (as quit, then started again with the command and environment it began with) */
+int hos_restart_now(void);           /* (hos_close.c: the builder asked to start the game again now) */
+void hos_window_closed_exit(void);   /* (hos_close.c: the exit, for the restart the builder took) */
+static void game_relaunch(void) {   /* (as quit, for the restart the builder took: the Insert menu's Restart now) */
     rx_close_asked();
-    hos_relaunch_ask();
     hos_window_closed_exit();
 }
 static const char *game_renderer(void) { return rx_describe(); }
+#ifndef _WIN32
+int hos_display_push_key(int scancode);   /* (posix/display_sdl.c: the bridge's key command) */
+int hos_display_pointer(int action, int x, int y, uint32_t button);   /* (posix/display_sdl.c: the bridge's pointer command) */
+#endif
+void hos_vk_note_bridge_key_press(unsigned key);   /* (rx_backend.c: a bridge press for the renderer: the menu_key command) */
 /* (longshot, issue 1113) input recordings: host/input_movie.c's start, stop and status */
 #include "input_movie.h"
 int hos_input_record_start(const char *path, int route);
@@ -2635,26 +2670,43 @@ static void game_recorder(HosControlRecorder *out) {
     out->syncs = s.syncs, out->anchors = s.anchors, out->anchors_wanted = s.anchors_wanted, out->largest = s.largest;
     snprintf(out->path, sizeof out->path, "%s", s.path);
 }
+/* (staged shots: the user folder's temp/, which the sandbox lets the game write; chosen after the bridge starts) */
+static const char *game_stage_dir(void) {
+    static char dir[1024];
+    if (!hos_user_dir || !*hos_user_dir || strlen(hos_user_dir) + 6 >= sizeof dir) return NULL;
+    snprintf(dir, sizeof dir, "%s%ctemp", hos_user_dir, CTL_SEP);
+    return dir;
+}
+int hos_re_trace(const char *stop_path, char *out, size_t cap);   /* (guest_profile.c) */
+int hos_re_watch(uint64_t addr, uint64_t size, const char *stop_path, char *out, size_t cap);   /* (re_watch.c) */
 static HosControlGame game = {
-    .frame = game_frame, .frame_info = rx_control_frame_info, .shot = rx_control_shot, .setting = rx_control_setting,
-    .setting_set = rx_control_setting_set, .mem_region = game_mem_region, .mem_read = game_mem_read,
+    .frame = game_frame, .frame_info = rx_control_frame_info, .shot = rx_control_shot,
+    .game_setting = rx_control_game_setting,
+    .game_setting_set = rx_control_game_setting_set, .mem_region = game_mem_region, .mem_read = game_mem_read,
     .mem_write = game_mem_write, .save_root = game_save_root, .save_end = hos_fs_save_end, .log = game_log, .quit = game_quit,
     .renderer = game_renderer, .map = game_current_map, .destination = game_destination,
     .teleport = game_teleport_ask, .teleport_result = game_teleport_result,
     .teleport_cancel = game_teleport_cancel, .age = game_age_ask, .game_state = game_state,
     .game_sample_ask = game_sample_ask, .game_sample_cancel = game_sample_cancel,
     .game_sample = game_sample, .game_watch = game_watch, .game_poll = game_poll,
-    .relaunch = game_relaunch, .picture = rx_control_picture,
+    .restart_ask = hos_restart_now, .relaunch = game_relaunch, .picture = rx_control_picture, .overlays = rx_control_state,
     .turf_stats = rx_control_turf_stats,
     .record_start = hos_input_record_start, .record_stop = hos_input_record_stop, .play_start = hos_input_play_start,
-    .play_stop = hos_input_play_stop, .recorder = game_recorder};
+    .play_stop = hos_input_play_stop, .recorder = game_recorder, .mods = game_control_mods, .mods_free = game_free,
+#ifndef _WIN32
+    .key = hos_display_push_key, .pointer = hos_display_pointer,
+#endif
+    .menu_key = hos_vk_note_bridge_key_press, .stage_dir = game_stage_dir, .trace = hos_re_trace,
+    .watch = hos_re_watch,
+};
 
 void hos_control_start(const char *version) {
     const char *path = getenv("HOS_CONTROL");
     if (!path || !*path) return;
     game.version = version;
+
     if (hos_control_serve(path, &game))
-        hos_log("control: listening on %s (HOS_CONTROL: this user only, no TCP; guest memory %s; docs/dev/reference/control-bridge.md)", path,
+        hos_log("control: on at %s (HOS_CONTROL: the builder listens, this user only, no TCP; guest memory %s; docs/dev/reference/control-bridge.md)", path,
                 G.mem_level == 2 ? "read and write" : G.mem_level == 1 ? "read only" : "off");
     else hos_log("control: off (HOS_CONTROL=%s could not be served)", path);
 }

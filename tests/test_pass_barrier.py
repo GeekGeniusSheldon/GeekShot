@@ -68,7 +68,8 @@ NOT_COUNTED = {
 # (files that call vkCmd* without vk_work.h, and why that is right)
 UNWRAPPED_OK = {
     "vk_coopmat.cpp": "the cooperative-matrix probe at start: its own command pool, buffer, submit and fence wait",
-    "vk_imgui.cpp": "Dear ImGui's overlays and its font upload, recorded last into the frame's command buffer (vk_menu.cpp "
+    "vk_headset.cpp": "the headset's thread: its own command buffer, which no pass of the replay's is in",
+    "vk_paint.cpp": "the painter's overlays and its texture uploads, recorded last into the frame's command buffer (vk_menu.cpp "
                     "menu_record): no pass of the game's after them",
 }
 

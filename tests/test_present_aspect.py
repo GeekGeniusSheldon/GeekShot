@@ -46,15 +46,9 @@ struct {
     bool hdr = false;
     std::array<VkImageView, 1> swap_views{17};
 } dev;
-namespace colour_vision { bool enabled(int mode) { return mode != 0; } }
-int menu_colour_vision_mode() { return 0; }
-bool colour_vision_sdr(int, VkImageView, uint32_t, uint32_t, const int*, VkImage, VkImageView,
-                       PresentRect, int, bool) {
-    CHECK(false);  // The aspect fixture exercises the default, uncorrected blit.
-    return false;
-}
 std::atomic<bool> present_native_pq{false};
-struct { int hdr_contrast = 100; } opts;
+struct LsSettings { int hdr_contrast = 100; } now_settings;   // (the game's snapshot)
+const LsSettings& settings_now() { return now_settings; }
 struct Host { float (*aspect_ratio)(); };
 Host* host;
 float logical_aspect;
@@ -152,9 +146,9 @@ int main() {
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
         hdr_ready = true; present_native_pq = true; // Native PQ: the pass too, told it is PQ, at 100% contrast...
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
-        opts.hdr_contrast = 150; // ... and graded.
+        now_settings.hdr_contrast = 150; // ... and graded.
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
-        opts.hdr_contrast = 100;
+        now_settings.hdr_contrast = 100;
         hdr_ready = false; // Native without the pass: the scaled picture, else black (said once), not the image blitted.
         expect(3, 4096, 2160, crop, 1280, 720, wide, {0, 92, 1280, 536}, filter);
         hdr_ready = true;

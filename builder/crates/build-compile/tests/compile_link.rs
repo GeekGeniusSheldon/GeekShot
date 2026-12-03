@@ -74,7 +74,8 @@ fn build(cc: &Path, src: &Path, work: &Path, store: &Path) -> (Vec<serde_json::V
         compile_all(&units, &keys, &Session { jobs: 1, gate: None, reporter: &r, compdb: None, early: None }).unwrap();
     assert!(c.failed.is_empty(), "{:?}", c.failed);
     state.save().unwrap();
-    let exe = work.join("prog");
+    // (Windows: prog.exe, the file the link writes, which link::run stats to know an unchanged link)
+    let exe = work.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
     let rsp = work.join("objs.rsp");
     link::response_file(&rsp, &units.iter().map(|u| u.object.clone()).collect::<Vec<_>>()).unwrap();
     let cmd = vec![
@@ -186,7 +187,13 @@ fn a_lifted_unit_s_text_made_on_demand_compiles_to_its_file_s_object_and_is_kept
         compiler: cc.clone(),
         source: gen_dir.join("lifted_80000000.ll"),
         object: obj.join(object),
-        flags: vec!["-O1".into(), "-g0".into(), "-Wno-override-module".into()],
+        // (on Windows the object has no time stamp, as the builder's compiles take it on that route (toolchain.rs's
+        // reproducible_object): else two compiles a second apart differ in their COFF header)
+        flags: [
+            vec!["-O1".into(), "-g0".into(), "-Wno-override-module".into()],
+            if cfg!(windows) { vec!["-mno-incremental-linker-compatible".into()] } else { vec![] },
+        ]
+        .concat(),
         extra: vec![],
         depfile: false,
         third_party: false,

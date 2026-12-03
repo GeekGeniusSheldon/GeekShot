@@ -1,6 +1,6 @@
 """The storage buffer tables searched in a loop on Intel (mma_layout.h global_table_loop).
 
-Mesa inlines every function, so each global access of OoT's culling programs carried its ~70 table entries written out: Intel's
+Mesa inlines every function, so each global access of the game's culling programs carried its ~70 table entries written out: Intel's
 compiler did not finish 53caac5f in minutes, and every compute build queued behind it waited. This checks the switch (Intel's,
 dynamic indexing required, RX_VK_GM_LOOP over it), the program cache's stamp, and that the loop tests what the written-out form
 tests, entry by entry: the same words of the same constant buffer, the same bounds, the first match taken.
@@ -37,7 +37,7 @@ def switch(cxx):
     if not call:
         raise SystemExit("coopmat_init does not set global_table_loop from table_loop_wanted")
     args = " ".join(call.group(1).split())
-    for needed in ("dev.driver_id", "shaderStorageBufferArrayDynamicIndexing", '"RX_VK_GM_LOOP"'):
+    for needed in ("dev.driver_id", "shaderStorageBufferArrayDynamicIndexing", 'settings_start().global_table_loop'):
         if needed not in args:
             raise SystemExit(f"table_loop_wanted is not given {needed}")
     mesa, windows = "VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA", "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS"

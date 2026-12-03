@@ -18,6 +18,9 @@
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
 #include "hos_paths.h"
+#ifdef _WIN32
+#include "sandbox.h"
+#endif
 
 #include <ctype.h>
 #include <stdio.h>
@@ -303,7 +306,7 @@ int hos_nfc_state(void) {
     return s;
 }
 
-/* ---- the Switch 2 Pro Controller's own reader (host/pad_switch2.c: the controller over USB) --------------------------------------
+/* ---- the Switch 2 Pro Controller's own reader (the controller over USB, the builder's: build_core::switch2) -----------------------
    While the game waits for a tag and none of the folder's is held to the pretended reader, the controller's reader looks for
    a real one: command 0x01's subcommands, as the controller answered them here (the community's notes name them without their
    answers: github.com/ndeadly/switch2_controller_research):
@@ -317,14 +320,20 @@ int hos_nfc_state(void) {
    A tag is read with the password first, as a figure's tag wants, and without it when that is refused (a plain NTAG215). Only
    a tag that is a figure's (load_tag's test) is given to the game; nothing is ever written to one */
 #ifdef _WIN32
-int hos_switch2_command(const uint8_t *out, unsigned out_n, uint8_t *in, unsigned in_max);
-int hos_switch2_connected(void);
+int game_builder_switch2(const uint8_t *out, size_t n, uint8_t *in, size_t cap);   /* (game/game.h) */
+/* (the reader's state asked: whether the builder holds a controller to read with) */
+static int switch2_connected(void) {
+    const uint8_t ask[8] = {0x01, 0x91, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00};
+    uint8_t in[64];
+    return game_builder_switch2(ask, sizeof ask, in, sizeof in) != -2;
+}
 
 static int reader_cmd(uint8_t sub, const uint8_t *data, unsigned n, uint8_t *in, unsigned in_max) {
-    uint8_t out[40] = {0x01, 0x91, (uint8_t)(sub == 0x15 || sub == 0x0c ? 1 : 0), sub, 0x00, (uint8_t)n, 0x00, 0x00};
+    uint8_t out[40] = {0x01, 0x91, (uint8_t)(sub == 0x15 ? 1 : 0), sub, 0x00, (uint8_t)n, 0x00, 0x00};
     if (n > sizeof out - 8) return -1;
     if (n) memcpy(out + 8, data, n);
-    return hos_switch2_command(out, 8 + n, in, in_max);
+    const int got = game_builder_switch2(out, 8 + n, in, in_max);
+    return got < 0 ? -1 : got;
 }
 static int reader_state(uint8_t st[24]) {
     uint8_t in[128];
@@ -382,7 +391,7 @@ static void scan_run(void) {
     static uint8_t read[TAG_SIZE];
     uint8_t st[24];
     InterlockedExchange(&scan_state, SCAN_LOOKING);
-    if (!hos_switch2_connected() || !reader_look()) {
+    if (!switch2_connected() || !reader_look()) {
         hos_log("nfp: scan: no Switch 2 Pro Controller over USB to read a tag with");
         InterlockedExchange(&scan_state, SCAN_NO_CONTROLLER);
         return;
@@ -450,15 +459,12 @@ static DWORD WINAPI reader_main(LPVOID unused) {
         AcquireSRWLockShared(&nfc_lk);
         const int want = nfp_ready && dev_state == ST_SEARCHING && !tag_held;
         ReleaseSRWLockShared(&nfc_lk);
-        if (!hos_switch2_connected()) {
-            looking = 0;
-            continue;
-        }
         uint8_t in[64], st[24];
         if (!want) {
             if (looking) reader_cmd(0x04, NULL, 0, in, sizeof in), looking = 0;
             continue;
         }
+        if (!looking && !switch2_connected()) continue;   /* (asked of the builder only while the game waits for a tag) */
         if (!looking) {
             static const uint8_t start[5] = {0x00, 0xe8, 0x03, 0x2c, 0x01};
             reader_cmd(0x04, NULL, 0, in, sizeof in);
@@ -506,8 +512,12 @@ static void reader_start(void) {
     if (!InterlockedExchange(&started, 1)) CreateThread(NULL, 0, reader_main, NULL, 0, NULL);
 }
 /* The Insert menu's Scan row (MkwVkHost.nfc_scan): start 1 begins a scan; returns its state (SCAN_*: 0 none, 1 looking for a
-   tag, 2 saved, 3 no tag in ten seconds, 4 the tag is no figure's, 5 no controller, 6 failed). The saved file's name: hos_nfc_scan_name */
+   tag, 2 saved, 3 no tag in ten seconds, 4 the tag is no figure's, 5 no controller, 6 failed, 7 unavailable: the builder
+   serves no pads, and the controller is the builder's to read, build_core::switch2).
+   The saved file's name: hos_nfc_scan_name */
+int game_builder_pads_remote(void);   /* (game/game.h: whether the builder reads the controllers) */
 int hos_nfc_scan(int start) {
+    if (!game_builder_pads_remote()) return 7;
     if (start && scan_state != SCAN_LOOKING) {
         reader_start();
         InterlockedExchange(&scan_state, SCAN_LOOKING);

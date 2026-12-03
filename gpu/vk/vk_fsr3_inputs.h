@@ -43,7 +43,7 @@ struct Frame {
 bool wanted();
 
 /// Matching scene/network formats for the independent input path. RGBA16F is limited to
-/// opt-in Native PsychoV35 frame interpolation; it does not enable the legacy upscaler.
+/// frame interpolation of the RGBA16F scene (vk_menu.h scene_rgba16f); it does not enable the legacy upscaler.
 bool scene_format(VkFormat format);
 bool colour_pair(VkFormat input, VkFormat output);
 
@@ -77,7 +77,7 @@ uint64_t motions_taken();
 void upscaled(uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh);
 
 /// The scene's width (axis 0) or height (1) for the host's camera jitter while FSR 3.1's upscaler draws, 0 otherwise or
-/// with RX_VK_FSR_JITTER=0; axis 2: the jitter sequence's length (dlss_jitter_phases). vk_replay.cpp's rx_option gives
+/// with RX_VK_FSR_JITTER=0; axis 2: the jitter sequence's length (dlss_jitter_phases). vk_replay.cpp's renderer_status gives
 /// the host this or vk_temporal.cpp's temporal_jitter_size, whichever upscaler draws
 uint32_t jitter_size(int axis);
 MkwVkJitter jitter_sample();

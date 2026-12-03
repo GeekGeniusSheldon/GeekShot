@@ -93,8 +93,10 @@ namespace gpu_wait_stats { struct Exclude { Exclude() {} }; }   // (vk_work.h: a
 void fps_wait(int, int64_t) {}
 int64_t fps_clock() { return 0; }
 template<class... T> void logf(const char*, T...) {}
-void present_thread_drain() {}
+bool present_thread_drain() { return true; }
 bool invalidate_lost_surface(VkResult) { return true; }
+bool swapchain_made_ready() { return present_thread_drain(); }
+void retire_swapchain() {}
 bool create_swapchain(uint32_t, uint32_t) { return true; }
 struct Lost {};
 int lost_reports = 0;

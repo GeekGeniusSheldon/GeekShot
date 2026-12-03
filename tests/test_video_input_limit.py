@@ -1,6 +1,6 @@
 """A video decoder takes only so many submissions at a time (host/nn_video.c: the input limit).
 
-OoT's movie player submits compressed pictures and takes decoded ones on one thread. The console's decoder refuses a
+The game's movie player submits compressed pictures and takes decoded ones on one thread. The console's decoder refuses a
 submission it has no room for, and the player then goes on with its pictures and submits again later. Here every
 submission was taken, so the player put a whole movie in at once and, while it was busy with that, took a picture only
 about every 105 ms: the movie's first seconds showed ten pictures a second and the catch-up dropped the rest.

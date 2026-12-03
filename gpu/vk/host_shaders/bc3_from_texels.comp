@@ -1,6 +1,6 @@
 // NOT a Nintendo file, and nothing in it comes from the game. Longshot's own BC3 encoder for the ASTC texels the decoder built
 // with ASTC_TO_TEXELS stores in a buffer (vk_texture.cpp, the texel route: RX_VK_ASTC_BC_TEXELS). Compiled to
-// bc3_from_texels_comp_spv.h by scripts/shaders.py host.
+// bc3_from_texels_comp_spv.h by builder/crates/gen-shaders.
 //
 // An invocation encodes one 4x4 block of a level (width x height texels a layer, packed R | G << 8 | B << 16 | A << 24 words from
 // in_offset, layer after layer: the dispatch's z), its texels past the level's last column or row repeating that column or row,

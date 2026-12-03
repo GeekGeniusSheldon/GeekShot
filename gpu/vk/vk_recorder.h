@@ -141,7 +141,7 @@ enum Bound : uint16_t {
     B_NOMEM,           // a packet bigger than the ring's room for it, or no ring
     B_RING_FULL,       // backpressure: the ring had no room
     B_FOREIGN,         // a thread without replay_mu made a call while the recorder was busy
-    B_DIRECT,          // code about to record into a command buffer directly, outside vk_work.h (Dear ImGui: vk_menu.cpp)
+    B_DIRECT,          // code about to record into a command buffer directly, outside vk_work.h (the painter: vk_menu.cpp)
     B_PART,            // (parts) a part's submit: its slot's reuse, a wait for its recording (vk_replay.cpp)
     B_QUEUE_LOCK,      // (parts) the queue's lock about to be taken: the parts handed over submitted first (QueueMutex)
     B_COUNT
@@ -1099,7 +1099,7 @@ constexpr bool parts_unordered(Bound k) {
 /// producer goes on to allocate and write descriptor sets from the pool itself, so the calls stay direct, on the producer: only
 /// the wait goes. slot_begin() checks the recorder has run the slot's last end (the ring's position after it, produced() at that
 /// end); if not, or with the switch off, the calls wait as before. OwnSlot marks the call sites, and only those: every other
-/// reset, begin and destruction still waits (the frame's command buffer, ImGui, NGX, FSR). tests/test_recorder_own_idle.py
+/// reset, begin and destruction still waits (the frame's command buffer, the painter, NGX, FSR). tests/test_recorder_own_idle.py
 inline constinit thread_local bool t_slot_ready = false, t_own_slot = false;
 constexpr bool own_slot_call(Bound k) {
     return k == B_vkResetCommandPool || k == B_vkBeginCommandBuffer || k == B_vkResetDescriptorPool || k == B_vkDestroyDescriptorPool;

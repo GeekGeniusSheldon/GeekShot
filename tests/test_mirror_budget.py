@@ -31,7 +31,7 @@ def check_source():
     if '#include "mirror_budget.h"' not in mem:
         raise SystemExit("vk_memory.cpp no longer includes mirror_budget.h")
     budget = block(mem, "uint64_t mirror_budget() {")
-    for needle in ['getenv("RX_VK_MIRROR_MB")', "mirror_rule::auto_bytes(device_vram_bytes())"]:
+    for needle in ["settings_start().mirror_budget_mb","mirror_rule::auto_bytes(device_vram_bytes())"]:
         if needle not in budget:
             raise SystemExit("vk_memory.cpp: mirror_budget() no longer has: " + needle)
     # (#637 put a rule of its own ahead of the header's here, a third up to 1700 MB for every card of 6.5 GB or less: a 4 GB

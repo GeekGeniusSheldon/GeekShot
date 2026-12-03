@@ -1,7 +1,8 @@
 """Startup playback preference uses the real shared options path, never a second beside-game reader.
 
-Compiles production audio_output_devices.c and options_path.c, with the POSIX shim on Linux. No device is enumerated,
-opened or recorded. Each process starts fresh and the only files are synthetic ini files under a temporary directory.
+Compiles production audio_output_devices.c and options_path.c, with the POSIX shim on Linux; the settings file is the
+one the builder's hello says (stood in for: TEST_SAID). No device is enumerated, opened or recorded. Each process starts
+fresh and the only files are synthetic ini files under a temporary directory.
 python -I -B tests/test_audio_output_preferences.py [--cc gcc]
 """
 import argparse
@@ -20,7 +21,15 @@ MAIN = r'''
 #include <string.h>
 #include "options_path.h"
 #include "audio_output_devices.h"
+#include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
 void hos_log(const char *fmt, ...) { (void)fmt; }
+/* (the builder's hello, game/game.h: TEST_SAID its settings file) */
+int game_builder_said(const char *key, char *out, size_t cap) {
+    const char *v = !strcmp(key, "settings") ? getenv("TEST_SAID") : NULL;
+    if (!v || !*v || strlen(v) >= cap) return -1;
+    snprintf(out, cap, "%s", v);
+    return (int)strlen(out);
+}
 int main(void) {
     if (!getenv("TEST_NO_PATH")) hos_options_choose();
     char id[HOS_OUTPUT_ID_CAP] = "not initialized";
@@ -46,7 +55,7 @@ def main():
         source = temp/'main.c'
         source.write_text(MAIN, encoding='utf-8')
         executable = game/('fixture.exe' if os.name == 'nt' else 'fixture')
-        command = [args.cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT/'host')]
+        command = [args.cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT/'host'), '-I', str(ROOT/'tests/fixtures')]
         if os.name != 'nt':
             command += ['-I', str(ROOT/'host/posix')]
         command += [str(source), str(ROOT/'host/audio_output_devices.c'), str(ROOT/'host/options_path.c')]
@@ -60,9 +69,11 @@ def main():
             command += [str(shim), '-lpthread', '-ldl']
         subprocess.run(command + ['-o', str(executable)], check=True)
         (game/'image.bin').write_text('synthetic fixture marker', encoding='utf-8')
-        files = {game/'longshot_options.ini': 'audio_output_device_id=from-game\n',
-                 profile/'settings.ini': 'audio_output_device_id=from-profile\n',
-                 other/'longshot_options.ini': 'audio_output_device_id=from-user\n',
+        (profile/'settings').mkdir()
+        (game/'settings').mkdir()
+        files = {game/'settings'/'settings.toml': '["system/audio"]\naudio_output_device_id = "from-game"\n',
+                 profile/'settings'/'settings.toml': '["system/audio"]\naudio_output_device_id = "from-profile"\n',
+                 other/'settings.toml': '["system/audio"]\naudio_output_device_id = "from-user"\n',
                  temp/'override.ini': 'audio_output_device_id=from-override\n'}
         for path, text in files.items():
             path.write_text(text, encoding='utf-8')
@@ -70,23 +81,25 @@ def main():
 
         def run(expected, *argv, **overrides):
             env = {k: v for k, v in os.environ.items() if k not in
-                   ('HOS_OPTIONS_FILE', 'LONGSHOT_PROFILE', 'TEST_NO_PATH', 'TEST_EXPECTED_ID')}
+                   ('HOS_OPTIONS_FILE', 'LONGSHOT_PROFILE', 'TEST_NO_PATH', 'TEST_EXPECTED_ID', 'TEST_SAID')}
             env.update(TEST_EXPECTED_ID=expected, **overrides)
             subprocess.run([str(executable), *map(str, argv)], cwd=temp, env=env, check=True, timeout=30)
 
-        run('from-profile', LONGSHOT_PROFILE=str(profile))
-        run('from-profile', '--user', other, LONGSHOT_PROFILE=str(profile))   # (--user names no settings file)
-        run('from-profile', LONGSHOT_PROFILE=str(profile), HOS_OPTIONS_FILE=str(temp/'override.ini'))   # (a gone switch)
-        run('', LONGSHOT_PROFILE=str(temp/'missing-profile'))
-        run('', LONGSHOT_PROFILE=str(other/'longshot_options.ini'))   # (a file, not a profile: its settings.ini is unreadable)
-        run('', TEST_NO_PATH='1')
-        run('from-game')
-        run('from-game', '--user', other)
+        said = str(profile/'settings'/'settings.toml')
+        run('from-profile', TEST_SAID=said)
+        run('from-profile', '--user', other, TEST_SAID=said)   # (--user names no settings file)
+        run('from-profile', TEST_SAID=said, HOS_OPTIONS_FILE=str(temp/'override.ini'))   # (a gone switch)
+        run('from-profile', TEST_SAID=said, LONGSHOT_PROFILE=str(other))   # (the builder's word, not the profile's)
+        run('', LONGSHOT_PROFILE=str(profile))   # (none said: none, the game works no file out)
+        run('', TEST_SAID=str(temp/'missing-profile'/'settings'/'settings.toml'))
+        run('', TEST_SAID=said, TEST_NO_PATH='1')
+        run('from-game', TEST_SAID=str(game/'settings'/'settings.toml'))
+        run('from-game', '--user', other, TEST_SAID=str(game/'settings'/'settings.toml'))
         for path, original in baseline.items():
             assert path.read_bytes() == original, 'Preference lookup must not modify settings'
         assert not (temp/'missing-profile').exists()
-    print('PASS: startup output preference follows the profile\'s settings.ini (not --user, not HOS_OPTIONS_FILE), the game '
-          'folder\'s without a profile, and missing/empty paths')
+    print('PASS: startup output preference follows the settings file the builder said (not --user, not HOS_OPTIONS_FILE, '
+          'not LONGSHOT_PROFILE alone), and missing/empty paths')
 
 
 if __name__ == '__main__':

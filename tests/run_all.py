@@ -30,7 +30,7 @@ no arguments and its own defaults.
                                                                           # the others, one at a time
 
 {name} in an argument is a tool or folder find_tools looks for (cc, cxx, clang, vulkan_headers, spirv_headers, spirv_val,
-glslang, dav1d, cargo, windres, llvm_mc, cmake; clang is a C compiler that is clang on every OS, $CLANG else PATH's, for the checks
+glslang, dav1d, cargo, windres, llvm_mc, llvm_nm, cmake; clang is a C compiler that is clang on every OS, $CLANG else PATH's, for the checks
 that link an object clang made); a check whose tool, compiler (the word after --cc or --cxx) or module is missing here is skipped, or fails
 with --strict. A check skipped on both OSes (a GPU, the game) names both. A declaration that is not a plain literal of
 that shape, names an unknown placeholder or OS, or any other RUN_ALL_ name, stops the run with the file and line; so
@@ -111,33 +111,43 @@ def which(*names):
     return None
 
 
-def header_dir(env, cpm_name, probe):
-    """A headers folder: the environment variable, else the CPM cache the build reads (RX_CPM, else the checkout's
-    tools/cpm: mise run tools)"""
+def header_dir(env, name, probe, deps_name=None):
+    """A headers folder: the environment variable, else tools.lock's headers (LONGSHOT_HEADERS, else the checkout's
+    tools/headers: mise run tools), else the pinned copy `mise run test-deps` fetches into the checkout's _deps/"""
     if os.environ.get(env):
         return os.environ[env]
-    for cpm in (os.environ.get("RX_CPM"), os.path.join(ROOT, "tools", "cpm")):
-        d = os.path.join(cpm or "", cpm_name)
-        if cpm and os.path.isdir(d) and os.listdir(d):
+    for headers in (os.environ.get("LONGSHOT_HEADERS"), os.path.join(ROOT, "tools", "headers")):
+        d = os.path.join(headers or "", name)
+        if headers and os.path.isdir(d) and os.listdir(d):
             inc = os.path.join(d, sorted(os.listdir(d))[-1], "include")
             if os.path.exists(os.path.join(inc, probe)):
                 return inc
+    if deps_name:
+        inc = os.path.join(ROOT, "_deps", deps_name, "include")
+        if os.path.exists(os.path.join(inc, probe)):
+            return inc
     return None
 
 
 def dav1d_prefix():
     """A dav1d to build against (its include/dav1d/dav1d.h, and lib/libdav1d.a or the system's -ldav1d): LONGSHOT_DAV1D, else
-    the CPM cache's (RX_CPM, else the checkout's tools/cpm), the checkout's tools/ffmpeg (mise run tools), the system's"""
-    roots = [os.environ.get("LONGSHOT_DAV1D")]
-    for cpm in (os.environ.get("RX_CPM"), os.path.join(ROOT, "tools", "cpm")):
-        d = os.path.join(cpm or "", "dav1d")
-        if cpm and os.path.isdir(d) and os.listdir(d):
-            roots.append(os.path.join(d, sorted(os.listdir(d))[-1]))
-    roots += [os.path.join(ROOT, "tools", "ffmpeg"), "/usr"]
+    tools.lock's ffmpeg's (LONGSHOT_FFMPEG, else the checkout's tools/ffmpeg: mise run tools), the system's"""
+    roots = [os.environ.get("LONGSHOT_DAV1D"), os.environ.get("LONGSHOT_FFMPEG"), os.path.join(ROOT, "tools", "ffmpeg"),
+             "/usr"]
     for r in roots:
-        if r and os.path.exists(os.path.join(r, "include", "dav1d", "dav1d.h")):
+        if r and os.path.exists(os.path.join(r, "include", "dav1d", "dav1d.h")) and native_static(os.path.join(r, "lib", "libdav1d.a")):
             return r
     return None
+
+
+def native_static(path):
+    """Whether a static library, if there is one, is this OS's to link: on Linux and macOS not a Windows one (the CPM cache of
+    a checkout that installed the windows-x64 bundle holds llvm-mingw's COFF objects, which a native link cannot take)"""
+    if WINDOWS or not os.path.isfile(path):
+        return True
+    with open(path, "rb") as f:
+        head = f.read(1 << 20)
+    return (b"\x7fELF" in head) if sys.platform.startswith("linux") else (b"\xcf\xfa\xed\xfe" in head)
 
 
 def bundled_mingw():
@@ -155,16 +165,18 @@ def bundled_mingw():
 def find_tools():
     return {
         "dav1d": None if WINDOWS else dav1d_prefix(),
-        "spirv_headers": header_dir("LONGSHOT_SPIRV_HEADERS", "spirv-headers", os.path.join("spirv", "unified1", "spirv.h")),
-        "vulkan_headers": header_dir("LONGSHOT_VULKAN_HEADERS", "vulkanheaders", os.path.join("vulkan", "vulkan.h")),
+        "spirv_headers": header_dir("LONGSHOT_SPIRV_HEADERS", "spirv-headers", os.path.join("spirv", "unified1", "spirv.h"), "spirv-headers"),
+        "vulkan_headers": header_dir("LONGSHOT_VULKAN_HEADERS", "vulkanheaders", os.path.join("vulkan", "vulkan.h"), "vulkan-headers"),
         "spirv_val": which("spirv-val"),
-        "glslang": which("glslangValidator", "glslang"),
+        # (tools.lock's, mise run tools, else the PATH's)
+        "glslang": which(os.path.join(ROOT, "toolchain", "glslang", "bin", "glslangValidator"), "glslangValidator", "glslang"),
         "cc": os.environ.get("CC") or which("gcc", "clang"),
         "cxx": which(os.environ.get("CXX", ""), "clang++", "g++", "c++"),
         "clang": which(os.environ.get("CLANG", ""), "clang", "clang-23"),
         "cargo": which("cargo"),
         "windres": which("windres"),
         "llvm_mc": os.environ.get("LLVM_MC") or which("llvm-mc"),
+        "llvm_nm": os.environ.get("LLVM_NM") or which("llvm-nm"),
         "cmake": which("cmake"),
     }
 
@@ -444,7 +456,7 @@ def cached(argv):
 def cpp_checks(tools, timeout):
     """gpu/vk/tests: the presentation rectangle (all of it), the lowering harness built and run over no programs
     (the programs it reads are dumped from the game, so here it only shows the lowering still compiles), the
-    lowering's register-marker regression and LDSM's address copy"""
+    lowering's register-marker regression, LDSM's address copy and the capabilities' names' UTF-8 cut"""
     cxx = tools["cxx"]
     out = []
 
@@ -466,6 +478,8 @@ def cpp_checks(tools, timeout):
     out.append((regmap, build_and_run(regmap, ["-O1", "-Wno-everything", "-I" + eden, "-I" + compat], [])))
     ldsm = "gpu/vk/tests/ldsm_address_test.cpp"   # (LDSM's row addresses kept apart from its shuffles' registers)
     out.append((ldsm, build_and_run(ldsm, ["-O1", "-Wno-everything", "-I" + eden, "-I" + compat], [])))
+    names = "gpu/vk/tests/caps_name_test.cpp"   # (the capabilities' names cut on a UTF-8 character's boundary)
+    out.append((names, build_and_run(names, ["-Wall", "-Wextra", "-Werror"], [])))
     return out, ([] if cxx else ["a C++ compiler"])
 
 
@@ -741,6 +755,18 @@ def main():
     times = load_times()
     bundled_mingw()
     tools = find_tools()
+    # (the checks read Longshot's compiled shaders, which nothing checks in: made here first, a no-op when
+    # gen/shaders/STAMP says they are current; builder/crates/gen-shaders)
+    shaders = os.path.join(ROOT, "builder", "crates", "gen-shaders", "Cargo.toml")
+    if tools["glslang"] and tools["cargo"] and os.path.isfile(shaders):   # (a tree of a test's own, made up, has none)
+        try:   # (a test that runs main() with its stderr a string buffer: no file to hand the child)
+            to = sys.stderr if sys.stderr.fileno() >= 0 else None
+        except (AttributeError, OSError, ValueError):
+            to = None
+        subprocess.run([tools["cargo"], "run", "-q", "--locked", "-p", "gen-shaders", "--", "all", "--glslang",
+                        tools["glslang"]], cwd=ROOT, check=True, stdout=to)   # (run_all's own output stays its own: --list, junit)
+    elif not os.path.isfile(os.path.join(ROOT, "gen", "shaders", "STAMP")):
+        print("run_all: no glslang or no cargo, and no gen/shaders: the shader headers are missing (mise run shaders)", file=sys.stderr)
 
     checks = []
     tests = sorted("tests/" + f for f in os.listdir(os.path.join(ROOT, "tests"))

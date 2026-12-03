@@ -1,4 +1,4 @@
-"""The cloth kernels (game/cloth_*.cpp, HOS_NATIVE_CLOTH): what can be held to them without the game.
+"""The cloth kernels (game/crates/cloth/kernels/cloth_*.cpp, HOS_NATIVE_CLOTH): what can be held to them without the game.
 
 - FRSQRTE: the kernels' reciprocal square root estimate (cloth_common.hpp's) against the Arm pseudocode's
   RecipSqrtEstimate (written here in Python) on every table entry (the exponent's parity and the fraction's top 8 bits)
@@ -36,6 +36,8 @@
 The game's own routines are not run here: that is the job of an exactness run against the game's code in an Arm emulator,
 outside this repository (it needs the game).
 
+The hooks that run these kernels (game/crates/cloth/src) are tested by `cargo test -p cloth`.
+
 python -I -B tests/test_cloth_kernels.py [--cxx c++]
 """
 import argparse
@@ -48,7 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compiler_command import parse_compiler  # noqa: E402
-from cloth_glue import supports_x86_64_v2  # noqa: E402
+from cloth_kit import KDIR, supports_x86_64_v2  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -635,7 +637,7 @@ def main():
         print("SKIP: no C++ compiler")
         return
     for k in KERNELS:   # (the kernels' guard against fusing, by text: a fused multiply-add rounds once where the game rounds twice)
-        t = (ROOT / "game" / (k + ".cpp")).read_text(encoding="utf-8") + (ROOT / "game" / "cloth_common.hpp").read_text(encoding="utf-8")
+        t = (KDIR / (k + ".cpp")).read_text(encoding="utf-8") + (KDIR / "cloth_common.hpp").read_text(encoding="utf-8")
         assert "#pragma clang fp contract(off)" in t and "fp-contract=off" in t, k + ": the fp contract pragmas are gone"
     with tempfile.TemporaryDirectory(prefix="cloth-kernels-") as tmp:
         tmp = Path(tmp)
@@ -652,9 +654,9 @@ def main():
                 print("SKIP: %s (the compiler does not take %s)" % (name, " ".join(flags)))
                 continue
             exe = tmp / ("k_%d%s" % (len(digests), ".exe" if os.name == "nt" else ""))
-            srcs = [str(ROOT / "game" / (k + ".cpp")) for k in KERNELS] + [str(tmp / "fixture.cpp")]
+            srcs = [str(KDIR / (k + ".cpp")) for k in KERNELS] + [str(tmp / "fixture.cpp")]
             subprocess.run(cxx + ["-std=c++17", "-fno-exceptions", "-fno-rtti", "-O2", "-Wall", "-Wextra", "-Werror",
-                            "-I", str(ROOT / "game")] + flags + srcs + ["-o", str(exe)], check=True)
+                            "-I", str(KDIR)] + flags + srcs + ["-o", str(exe)], check=True)
             if not digests:
                 out = subprocess.run([str(exe), "rsqrte"], capture_output=True, text=True, check=True).stdout.split("\n")
                 rows = [line.split() for line in out if line.strip()]

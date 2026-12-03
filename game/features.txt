@@ -20,3 +20,7 @@ managed_profile_id
 # language.txt, which neither the game nor a build writes now (host/nn_applet.c). The builder takes a folder without it for one
 # whose menu kept the choice in language.txt (build-driver folder.rs, menu_language).
 game_language
+
+# settings_folder: a profile's settings are in its settings/ folder, settings.toml (build_core::settings_folder), or
+# settings/settings.ini until the game has read that into it; a launcher writes there, not the profile's settings.ini.
+settings_folder

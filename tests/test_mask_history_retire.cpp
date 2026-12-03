@@ -1,4 +1,4 @@
-// The tree-shadow mask's history (gpu/vk/vk_draw.cpp, mask_stabilize, RX_VK_MASK_BLEND): what it replaces or no longer needs is given back 120
+// A history blend's images (gpu/vk/vk_draw.cpp, history_blend, gfx.programs.blendHistory): what it replaces or no longer needs is given back 120
 // presents later, once. tests/test_mask_history_retire.py cuts mask_retire and mask_reap out of the source into CUT and builds this file
 // around them with stand-ins for the Vulkan handles. No game, no GPU.
 #include <cstddef>
@@ -25,7 +25,7 @@ static int fails;
 #define CHECK(name, cond) do { if (!(cond)) { std::printf("FAIL: %s (line %d)\n", name, __LINE__); fails++; } } while (0)
 
 int main() {
-    // (mask_stabilize's size change, as its wiring does it: retire the pair, make a new one)
+    // (history_blend's size change, as its wiring does it: retire the pair, make a new one)
     VkImage hist[2] = {};
     VmaAllocation mem[2] = {};
     VkImageView view[2] = {};

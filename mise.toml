@@ -1,6 +1,6 @@
 min_version = "2026.11.3"
 
-# The front door: `mise tasks` lists these. setup once per clone; build or build-dev to build; dev for the base/pack A/B loop
+# The front door: `mise tasks` lists these. setup once per clone; build or build-dev to build; dev for the base/runtime A/B loop
 # and the PC's job queue; test and lint before you push.
 
 [tasks.setup]
@@ -17,18 +17,18 @@ node = "22.23.5"
 "pypi:ruff" = "0.12.0"   # (ruff.toml; pre-commit runs it on changed Python)
 "github:rhysd/actionlint" = "1.7.12"
 "github:koalaman/shellcheck" = "0.10.0"
+"npm:@typescript/native-preview" = "7.0.0-dev.20260707.2"   # (tsgo: `longshot mod check --types` on the TypeScript mods)
 # (.pre-commit-config.yaml's gitleaks-system hook runs it: the prebuilt release, not a Go toolchain building it)
 "github:gitleaks/gitleaks" = "8.22.1"
 # (longshot-builder's and the lifter's: docs/dev/reference/builder.md, "Building and checking the builder";
-# scripts/renhdrum.py's RUST_VERSION; the Windows target checks the builder for Windows: `cargo clippy --target
-# x86_64-pc-windows-gnullvm`, and is the game's Rust on Windows, build-compile's rust.rs, which a developer's
-# llvm-mingw build compiles. The release's Linux program is this system's own target, x86_64-unknown-linux-gnu, linked
+# tools.lock's rust, a release's and a source build's, is the same version: tests/test_mise_build.py; the Windows target
+# checks the builder for Windows: `cargo clippy --target x86_64-pc-windows-gnullvm`, and is the game's Rust on Windows,
+# build-compile's rust.rs, which a developer's llvm-mingw build compiles. The release's Linux program is this system's own target, x86_64-unknown-linux-gnu, linked
 # against glibc 2.35: scripts/longshot_builder.py)
 rust = { version = "1.99.1", components = "rustfmt,clippy", targets = "x86_64-pc-windows-gnullvm" }
-# glslang 16.6.0 linux x86_64 tarball (checksum in test-deps-linux and [tasks.test-deps]); no arm64 release.
 
 [tasks.test-deps]
-description = "Pinned headers and glslang the game-free checks use (Linux x86_64; part of setup)"
+description = "Pinned headers and Python packages the game-free checks use (Linux x86_64; part of setup)"
 hide = true
 shell = "bash -c"
 run = """
@@ -41,54 +41,56 @@ scripts/fetch_commit.sh https://github.com/KhronosGroup/SPIRV-Headers \
   04f10f650d514df88b76d25e83db360142c7b174 _deps/spirv-headers
 scripts/fetch_commit.sh https://github.com/KhronosGroup/Vulkan-Headers \
   74d8a6cb930c68ef617b202c3ff3c59d919e086b _deps/vulkan-headers
-tool_dir="$(python3 -I scripts/dev.py paths tools)/glslang-16.6.0"   # (the development folder's: `dev.py paths`)
-mkdir -p "$tool_dir"
-if [ ! -x "$tool_dir/bin/glslangValidator" ]; then
-  curl -fL --retry 3 -o "$tool_dir/glslang.tar.gz" \
-    https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz
-  echo '2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce  '"$tool_dir/glslang.tar.gz" | sha256sum -c --strict
-  tar -xzf "$tool_dir/glslang.tar.gz" -C "$tool_dir"
-fi
-echo "test-deps: glslang in $tool_dir/bin (on PATH, the shader checks use it)"
 python3 -m pip install --disable-pip-version-check --no-deps \
   zstandard==0.25.0 pillow==13.0.0 numpy==2.5.4 unicorn==2.1.4
 """
 
+[tasks.shaders]
+hide = true   # (run by dev.py, the tests and the builder's tasks themselves)
+description = "Longshot's own shaders compiled into gen/shaders/ (builder/crates/gen-shaders, with the pinned glslang): the renderer's SPIR-V headers and the built-in mods' effects; nothing compiled is checked in. dev.py and the builder's tasks run it themselves"
+shell = "bash -c"
+depends = ["tools"]
+run = "cargo run -q --locked -p gen-shaders -- all --pinned"
+
 [tasks.build]
 description = "Build a game folder from your own dump with this checkout's longshot-builder, through the PC's job queue (its arguments: dev build --game <.nup> --out <folder> ...; work folder: this checkout's in the development folder's work/ unless --work)"
 shell = "bash -c"
-# (`dev.py packs run` gives longshot-builder this checkout's work folder in the development folder's work/ when no --work
+# (`dev.py builder` gives longshot-builder this checkout's work folder in the development folder's work/ when no --work
 # is given, and the development folder's builder-cache/ as its cache: not a player's work folder or cache,
 # ~/.cache/longshot-builder or %LOCALAPPDATA%\\Longshot\\Builder. It runs as a job of the PC's queue. mise puts the task's
 # arguments after the line)
-run = "python3 -I scripts/dev.py packs run --"
+run = "python3 -I scripts/dev.py builder --"
 
 [tasks.build-dev]
 description = "Compile the game again in this checkout's work folder (lifted before by `mise run build`), with this checkout's sources, through the PC's job queue (LONGSHOT_JOBS; RX_HOT_OPT=O1: a quicker build, never measured)"
 shell = "bash -c"
-run = "python3 -I scripts/dev.py packs run -- compile"
+run = "python3 -I scripts/dev.py builder -- compile"
 
 [tasks.tools]
-description = "tools.lock's build tools for this system into the checkout's tools/ (longshot-builder dev tools install; its arguments after: --only <name> ...), where longshot-builder --root . takes them"
+description = "tools.lock's tools for this system but Rust (mise's), installed once into the PC's shared tools-store and linked from this checkout's tools/ and toolchain/ (dev.py tools), where longshot-builder and its compile take them"
 shell = "bash -c"
-run = """
-set -euo pipefail
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) system=windows-x64 ;; *) system=linux-x64 ;; esac
-cargo run --release --locked -q -p longshot-builder -- dev tools install . --system "$system"
-"""
+run = "python3 -I scripts/dev.py tools"
 
 [tasks.rust]
-description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, cargo test"
+description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, the generated files compared, cargo test"
 shell = "bash -c"
+depends = ["shaders"]   # (the system mods' trust hash covers their compiled effects, gen/shaders)
 run = """
 set -euo pipefail
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+# (two invocations: modtool runs the game's crates on host-sys's fake host and turns on serde_json's preserve_order,
+# which one invocation would unify into the game's crates and compile their real host paths out of the checks)
+cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings
+cargo clippy -p modtool --all-targets --locked -- -D warnings
+# (the generated files, as CI compares them: schema-gen's, ffi-gen's game/game.h and host-sys's ffi.rs)
+cargo run -q -p schema-gen --locked -- --check
+cargo run -q -p ffi-gen --locked -- --check
+cargo test --workspace --exclude modtool --locked
+cargo test -p modtool --locked
 """
 
 [tasks.dev]
-description = "scripts/dev.py: shared bases, packs and runtimes through the PC's job queue (base, pack, rt, game, queue, paths; --help lists all)"
+description = "scripts/dev.py: shared bases and runtimes through the PC's job queue (base, rt, game, builder, queue, paths; --help lists all)"
 shell = "bash -c"
 run = 'python3 -I scripts/dev.py "$@"'
 
@@ -137,19 +139,20 @@ actionlint -color -config-file .forgejo/actionlint.yaml .forgejo/workflows/*.yml
 """
 
 [tasks.test-changed]
-description = "Only the checks that read a file this branch changed against main (run_all.py --changed [BASE]): a quick look before you push"
+description = "Only the tests a change reaches, as one build job of the PC's queue: cargo test -p of the changed crates and their dependents, and the Python checks run_all.py --changed picks (dev.py test-changed [--base REV] [--dry-run])"
 shell = "bash -c"
-run = 'python3 -I -B tests/run_all.py --strict --changed "$@"'
+run = 'python3 -I scripts/dev.py test-changed "$@"'
 
 [tasks.test]
 description = "Every game-free check, --strict (arguments: run_all.py's, such as a path filter)"
 shell = "bash -c"
+depends = ["shaders"]   # (the checks read the compiled shaders: nothing compiled is checked in)
 run = 'python3 -I -B tests/run_all.py --strict "$@"'
 
 [tasks.ci]
 description = "What CI checks on every change, game-free: the pinned test tools, every check (run_all.py --strict) and the website's build and checks"
 shell = "bash -c"
-depends = ["test-deps"]
+depends = ["test-deps", "shaders"]
 run = """
 set -euo pipefail
 status=0

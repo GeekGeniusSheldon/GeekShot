@@ -1,4 +1,4 @@
-"""Real occlusion counts on Vulkan (RX_VK_OCC_QUERIES, gpu/vk/vk_replay.cpp): Ocarina of Time reads its samples-passed
+"""Real occlusion counts on Vulkan (RX_VK_OCC_QUERIES, gpu/vk/vk_replay.cpp): the game reads its samples-passed
 reports back on the CPU and leaves out of its draw lists the objects whose count was 0 (RX_VK_OCC_QUERIES in gpu/vk/switches.def). The rule
 under test: a count that is not known for sure stays "visible" (4096); a wrong 0 hides an object that may be in view.
 
@@ -8,13 +8,13 @@ The real code is cut out of the sources and compiled against a fake query pool, 
   another queue's queries left visible, a queue's state copied mid-run), the reset and report cases' helpers, the ring's
   room, the harvest (occ_collect), the report's submission value, the slot's report sequence (two reports into one slot
   within one timestamp tick), a slot made visible ahead of a stopped queue, and the counts read from the GPU's copies in
-  host memory (RX_VK_OCC_COPY: the pool read only for what a copy did not have, once its submission is done);
+  host memory (occlusion_copy: the pool read only for what a copy did not have, once its submission is done);
 - vk_draw.cpp's OccGuard and the mesh fallback's task-batch block, inside a fake draw(): a draw that returns after its
   pass began, or whose vertex input was not all bound, or that is split into task batches, begins no query, and its
   report stays visible; every query is begun at most once;
 - occ_queries_on() in its own process per environment: RX_VK_OCC_FIXED wins over RX_VK_OCC_QUERIES=1, and the queries
   stay on with RX_VK_ASYNC=1 (the render thread); occ_copy_wanted() likewise: the copies on by default with Intel's
-  Windows driver on a discrete GPU only, RX_VK_OCC_COPY either way.
+  Windows driver on a discrete GPU only, occlusion_copy either way.
 
 The rest is checked in the source: where the helpers are called, every draw command in draw() preceded by its query's
 issue with no way out between, the guard made after StatsQuery, the stopped queues' reports made visible.
@@ -175,7 +175,7 @@ void vkCmdBeginQuery(VkCommandBuffer, VkQueryPool, uint32_t q, int) {
     begun_q.insert(q), open_q.insert(q), drawn[q] = 0;
 }
 void vkCmdEndQuery(VkCommandBuffer, VkQueryPool, uint32_t q) { ends++; open_q.erase(q); }
-// RX_VK_OCC_COPY: the copies a recording's end records, and the host memory the GPU writes them to (gpu_copies runs them)
+// occlusion_copy: the copies a recording's end records, and the host memory the GPU writes them to (gpu_copies runs them)
 #define VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 1000314000
 #define VK_STRUCTURE_TYPE_DEPENDENCY_INFO 1000314003
 #define VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT 0x1000ull
@@ -598,7 +598,7 @@ int main() {
     CHECK(occ_room(UINT64_MAX));
     occ_pending.clear();
 
-    // ---- RX_VK_OCC_COPY: the counts read from the GPU's copies in host memory; the pool only for what a copy did not have ----
+    // ---- occlusion_copy: the counts read from the GPU's copies in host memory; the pool only for what a copy did not have ----
     {
         for (auto& q : gpu) q = {};
         for (auto& v : sent_in) v = 0;
@@ -705,7 +705,7 @@ int main() {
               "reported again (also within a tick), ahead of a stopped queue, split by another queue's queries, or from a draw "
               "that did not draw (an early return, vertex input not bound, task batches); one numbering for all queues; the "
               "report's own submission value; in order, read and reset in one batch (two across the ring's end); read from "
-              "the GPU's copies (RX_VK_OCC_COPY), from the pool only for what a copy did not have once its submission is done");
+              "the GPU's copies (occlusion_copy), from the pool only for what a copy did not have once its submission is done");
 }
 '''
 
@@ -720,7 +720,7 @@ void vkResetQueryPool(VkDevice, VkQueryPool, uint32_t, uint32_t) {}
 constexpr uint64_t kOccPool = 1 << 16;
 VkQueryPool occ_pool = VK_NULL_HANDLE;
 #define VK_BUFFER_USAGE_TRANSFER_DST_BIT 2
-bool occ_copy_wanted() { return false; }   // (RX_VK_OCC_COPY: the ring's test has the copies)
+bool occ_copy_wanted() { return false; }   // (occlusion_copy: the ring's test has the copies)
 VkBuffer occ_host_buf = VK_NULL_HANDLE;
 VmaAllocation occ_host_alloc = nullptr;
 volatile uint64_t* occ_host = nullptr;
@@ -742,10 +742,10 @@ SWITCH_CASES = [
     ({"RX_VK_ASYNC": "1"}, 1),   # (the render thread keeps them; no async_on() here: occ_queries_on must not ask it)
 ]
 
-# occ_copy_wanted() alone (RX_VK_OCC_COPY): on by default with Intel's Windows driver on a discrete GPU only, where it was
-# measured; the switch either way. FAKE_GPU: the driver's VkDriverId and the deviceType
-# (the default and the switch are device_policy.h's, occ_copy, which occ_copy_wanted reads: the fixture makes that GPU's
-# policy with the real environment, then asks the function cut from vk_replay.cpp. Not COMMON: device_policy.h takes the
+# occ_copy_wanted() alone (the occlusion_copy setting): on by default with Intel's Windows driver on a discrete GPU only,
+# where it was measured; the setting either way (FAKE_SETTING: 0 Auto, 1 Off, 2 On). FAKE_GPU: the driver's VkDriverId and
+# the deviceType (the default and the setting are device_policy.h's, occ_copy, which occ_copy_wanted reads: the fixture
+# makes that GPU's policy with the setting, then asks the function cut from vk_replay.cpp. Not COMMON: device_policy.h takes the
 # Vulkan headers' own types)
 COPY_SWITCH = r'''
 #include <cstdio>
@@ -759,7 +759,9 @@ int main() {
     mkwvk::DeviceFacts f;
     f.driver_id = (VkDriverId)driver, f.device_type = (VkPhysicalDeviceType)type;
     dev.policy = mkwvk::device_policy(f);
-    mkwvk::device_policy_env(dev.policy, f, [](const char* name) -> const char* { return getenv(name); });
+    LsSettings s{};
+    s.occlusion_copy = getenv("FAKE_SETTING") ? atoi(getenv("FAKE_SETTING")) : 0;
+    mkwvk::device_policy_settings(dev.policy, f, s);
     std::printf("%d\n", occ_copy_wanted() ? 1 : 0);
 }
 '''
@@ -772,9 +774,9 @@ COPY_CASES = [
     ({"FAKE_GPU": "%d,%d" % (INTEL_MESA, DISCRETE)}, 0),
     ({"FAKE_GPU": "%d,%d" % (AMD, DISCRETE)}, 0),
     ({"FAKE_GPU": "%d,%d" % (NVIDIA, DISCRETE)}, 0),
-    ({"FAKE_GPU": "%d,%d" % (INTEL_WINDOWS, DISCRETE), "RX_VK_OCC_COPY": "0"}, 0),
-    ({"FAKE_GPU": "%d,%d" % (AMD, DISCRETE), "RX_VK_OCC_COPY": "1"}, 1),
-    ({"FAKE_GPU": "%d,%d" % (INTEL_WINDOWS, INTEGRATED), "RX_VK_OCC_COPY": "1"}, 1),
+    ({"FAKE_GPU": "%d,%d" % (INTEL_WINDOWS, DISCRETE), "FAKE_SETTING": "1"}, 0),
+    ({"FAKE_GPU": "%d,%d" % (AMD, DISCRETE), "FAKE_SETTING": "2"}, 1),
+    ({"FAKE_GPU": "%d,%d" % (INTEL_WINDOWS, INTEGRATED), "FAKE_SETTING": "2"}, 1),
 ]
 
 
@@ -807,7 +809,7 @@ def check_wiring(replay, draw):
     assert job.index("occ_visible_ahead(") < job.index("later.push_back(")
     # the harvest runs as each recording begins
     assert "occ_collect();" in block(replay, "Recording& begin_recording(uint64_t value)")
-    # RX_VK_OCC_COPY: a recording's queries copied after its end barrier (its draws done), before it is submitted; every
+    # occlusion_copy: a recording's queries copied after its end barrier (its draws done), before it is submitted; every
     # recording's end forgets them, so none is copied by a later recording than its own
     # (a part's end: split_part, which maybe_split and early_split end a part with)
     for marker, c in (("void split_part(VkCommandBuffer& cmd) {", "cmd"), ("void finish_recording(uint64_t value) {", "r.cmd")):
@@ -882,7 +884,7 @@ def main():
             got = int(subprocess.run([str(exe)], check=True, capture_output=True, text=True, env=env).stdout.strip())
             if got != want:
                 sys.exit("occ_copy_wanted() with %s: %d, want %d" % (extra, got, want))
-        print("PASS: occ_copy_wanted(): on by default with Intel's Windows driver on a discrete GPU only; RX_VK_OCC_COPY "
+        print("PASS: occ_copy_wanted(): on by default with Intel's Windows driver on a discrete GPU only; occlusion_copy "
               "either way")
     check_wiring(replay, draw)
     print("PASS: the wiring in vk_replay.cpp and draw()")

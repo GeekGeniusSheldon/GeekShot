@@ -25,8 +25,8 @@ keys and the work folder's lock. It sits under every builder crate and holds no 
 
 ## Used by / uses
 
-Used by `game-files`, `image`, `lift`, `build-compile`, `build-assets`, `build-driver`, `steam` and
-`longshot-builder` (and `synthetic-game`'s test). Uses serde, serde_json, sha1_smol, thiserror; windows-sys on Windows.
+Used by `game-files`, `image`, `lift`, `build-compile`, `build-assets`, `build-driver`, `blobstore`, `crash`,
+`mod-store`, `modtool`, `release`, `steam` and `longshot-builder` (and `synthetic-game`'s test). Uses serde, serde_json, sha1_smol, thiserror; windows-sys on Windows.
 
 ## Rules it keeps
 
