@@ -700,6 +700,8 @@ static const MkwVkHost vk_host = {
     .game_language = hos_game_language_chosen,   /* (version 83, #2434: the language the game plays in, host/nn_applet.c) */
     .builder_bug_report = game_builder_bug_report,   /* (version 85, longshot: the Bug report, the builder's, game/game.h) */
     .cursor = hos_display_cursor,   /* (version 88, longshot: UI's cursor shape, host/display.c, host/posix/display_sdl.c) */
+    .game_settings = game_settings,   /* (version 89: the settings, read before mkwvk_init reads any of them) */
+    .game_settings_at_start = game_settings_at_start,
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
@@ -811,10 +813,6 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
         hos_log("rx: mkwvk_init version mismatch (%u vs %u): nothing is drawn", r->version, MKWVK_API_VERSION);
         return NULL;
     }
-    /* (#2434: the game owns the options file, read at game_init: the renderer is handed its settings before its start,
-       which reads its rows' lines from the game's and their values from this) */
-    if (r->settings_apply && game_settings() && game_settings_at_start())
-        (void)r->settings_apply(game_settings(), game_settings_at_start());
     return r;
 }
 

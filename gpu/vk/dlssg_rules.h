@@ -14,6 +14,15 @@ inline std::wstring sl_logs_dir(const std::wstring& game_dir, bool organized) {
     return game_dir + (organized ? L"\\diagnostics\\logs" : L"\\logs");
 }
 
+/// Whether a layer manifest the renderer did not write (the builder's, where the confined game may not write) names the
+/// renderer's own DLL as its library (dll_json: its path as JSON has it), so it may be given to the Vulkan loader
+inline bool layer_manifest_names(const std::string& text, const std::string& dll_json) {
+    const std::string key = "\"library_path\"";
+    const size_t at = text.find(key);
+    if (dll_json.empty() || at == std::string::npos || text.find(key, at + 1) != std::string::npos) return false;
+    return text.find(key + ": \"" + dll_json + "\"") == at;
+}
+
 /// What decides it: the rows (as saved at the start, as they are later) and the run's switches
 struct Start {
     bool built = false;            // a build with Streamline's SDK (LONGSHOT_SL: Windows)

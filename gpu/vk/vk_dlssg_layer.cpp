@@ -51,6 +51,7 @@
 #include <vulkan/vk_layer.h>
 
 #include "dlssg_law.h"
+#include "dlssg_rules.h"
 #include "vk_dlssg.h"
 
 namespace mkwvk {
@@ -720,16 +721,24 @@ const char* dlssg_layer_prepare() {
         path.push_back(ch);
     }
     FILE* f = _wfopen(manifest.c_str(), L"wb");
-    if (!f) {
-        logf("vk: Longshot's layer under Streamline: its manifest was not written in %s: the game starts without it", utf8(dir).c_str());
-        return nullptr;
+    if (!f) {   // (confined: the game folder is read alone, and the builder wrote it before the start, build_core gather.rs)
+        std::string had;
+        if (FILE* r = _wfopen(manifest.c_str(), L"rb")) {
+            char part[1024];
+            for (size_t k; had.size() < 65536 && (k = std::fread(part, 1, sizeof part, r)) > 0;) had.append(part, k);
+            std::fclose(r);
+        }
+        if (!dlssg_rules::layer_manifest_names(had, path)) {
+            logf("vk: Longshot's layer under Streamline: its manifest was not written in %s: the game starts without it", utf8(dir).c_str());
+            return nullptr;
+        }
     }
-    std::fprintf(f,
+    if (f) std::fprintf(f,
                  "{\n  \"file_format_version\": \"1.2.0\",\n  \"layer\": {\n    \"name\": \"%s\",\n    \"type\": \"GLOBAL\",\n"
                  "    \"library_path\": \"%s\",\n    \"api_version\": \"1.4.%u\",\n    \"implementation_version\": \"1\",\n"
                  "    \"description\": \"Longshot: reads when NVIDIA DLSS Frame Generation's presents reach the screen\"\n  }\n}\n",
                  kLayerName, path.c_str(), (unsigned)VK_HEADER_VERSION);
-    std::fclose(f);
+    if (f) std::fclose(f);
     // (the loader reads VK_ADD_LAYER_PATH, from 1.3.234, each time it looks for layers: before the instance is made is
     // enough. A restarted game inherits the variable: the folder is not added twice)
     std::wstring paths = dir;

@@ -400,6 +400,40 @@ mod tests {
         assert!(parse(&bad).is_none() && Req::parse(&bad).is_some());
     }
 
+    /// A folder served as listed (`FileRead`, as NVIDIA's models folder is for Streamline): what it is and its names, by
+    /// each form Streamline asks in; nothing in it, beside it or above it, nothing written, made, removed or renamed.
+    #[test]
+    fn a_listed_folder_gives_nothing_in_it() {
+        let models = r"C:\ProgramData\NVIDIA\NGX\models";
+        let rs = roots(&[(models, Access::FileRead), (r"C:\G\cache", Access::Write)]);
+        let d = |op, a, disp, flags, p: &str, p2: &str| decide(&rs, &q(op, a, disp, flags, p, p2));
+        let (gr, gw, dir) = (0x8000_0000u32, 0x4000_0000u32, 0x0200_0000u32);
+        for form in [models, r"C:\ProgramData\NVIDIA/NGX/models/", r"c:\programdata\nvidia\ngx\MODELS"] {
+            assert!(d(1, 0x80, 3, dir, form, "").is_ok(), "{form}: its attributes");
+        }
+        assert!(d(7, 0, 0, 0, models, "").is_ok() && d(2, 0, 0, 0, models, "").is_ok(), "listed, and what it is");
+        for p in [
+            r"C:\ProgramData\NVIDIA\NGX\models\dlss\x.bin",
+            r"C:\ProgramData\NVIDIA\NGX\models\nvngx_dlss.dll",
+            r"C:\ProgramData\NVIDIA\NGX\models2",
+            r"C:\ProgramData\NVIDIA\NGX",
+            r"C:\ProgramData\NVIDIA",
+            r"C:\ProgramData",
+            r"C:\ProgramData\NVIDIA\NGX\models\..\..\x",
+            r"C:\ProgramData\NVIDIA\NGX\models:s",
+        ] {
+            for op in [1, 2, 7] {
+                assert!(d(op, gr, 3, dir, p, "").is_err(), "{op} {p}");
+            }
+        }
+        assert!(d(1, gw, 3, dir, models, "").is_err() && d(1, gr | gw, 3, dir, models, "").is_err(), "not written");
+        assert!(d(1, ACCESS_DELETE, 3, dir, models, "").is_err(), "not removed");
+        assert!(d(3, 0, 0, 0, r"C:\ProgramData\NVIDIA\NGX\models\new", "").is_err(), "nothing made in it");
+        assert!(d(4, 0, 0, 0, models, "").is_err() && d(5, 0, 0, 0, models, "").is_err());
+        assert!(d(6, 1, 0, 0, r"C:\G\cache\a.dll", r"C:\ProgramData\NVIDIA\NGX\models\a.dll").is_err(), "no rename in");
+        assert!(d(6, 1, 0, 0, models, r"C:\G\cache\m").is_err(), "nor out");
+    }
+
     #[test]
     fn createfile_s_args_are_read_as_wants() {
         let (gr, gw) = (0x8000_0000u32, 0x4000_0000u32);

@@ -24,6 +24,14 @@ int main() {
     CHECK(sl_logs_dir(L"C:\\Games\\Longshot", false) == L"C:\\Games\\Longshot\\logs");
     CHECK(sl_logs_dir(L"C:\\Games\\Longshot", true) == L"C:\\Games\\Longshot\\diagnostics\\logs");
 
+    // (a layer's manifest the builder wrote is used only when it names this renderer, once)
+    const std::string mine = "C:\\\\G\\\\longshot_vk.dll";
+    CHECK(layer_manifest_names("{ \"library_path\": \"" + mine + "\" }", mine));
+    CHECK(!layer_manifest_names("{ \"library_path\": \"C:\\\\G\\\\evil.dll\" }", mine));
+    CHECK(!layer_manifest_names("{ \"library_path\": \"" + mine + ".evil.dll\" }", mine));
+    CHECK(!layer_manifest_names("{ \"library_path\": \"" + mine + "\", \"library_path\": \"C:\\\\evil.dll\" }", mine));
+    CHECK(!layer_manifest_names("", mine) && !layer_manifest_names("{ \"library_path\": \"\" }", ""));
+
     CHECK(!starts(Start{}));   // (nothing set: a build without Streamline, the rows' defaults)
     CHECK(starts(asking()));
     {

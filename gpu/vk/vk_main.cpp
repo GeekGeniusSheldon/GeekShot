@@ -2385,6 +2385,10 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
         if (host && host->out_of_memory) host->out_of_memory(what);   // (does not return)
     };
     cxx_escape::g_hooks.fatal = fatal_end;   // (vk_replay.cpp's replay_fatal: the crash window reads its "vk: FATAL:")
+    // (#2434: the settings before anything reads them. Once: load_global's dlssg_load and create_device ask settings_start();
+    // before menu_init, its start pass reads the same snapshots)
+    if (host->game_settings && host->game_settings_at_start)
+        (void)menu_settings_apply(host->game_settings(), host->game_settings_at_start());
     if (!load_global()) {
 #ifdef _WIN32
         logf("vk: load_global failed (Vulkan loader library or vkCreateInstance missing)");

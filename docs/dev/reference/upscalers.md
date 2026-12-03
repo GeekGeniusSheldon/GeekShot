@@ -556,6 +556,9 @@ The times come from Longshot's own Vulkan layer ([`vk_dlssg_layer.cpp`](../../..
 interposer passes the game's instance layers to the loader, so a layer the game names sits between the plugin and the
 driver and sees the plugin's presents, which the game does not. The layer is `longshot_vk.dll` itself: its manifest is
 written at the start in `longshot_vk_layer` beside the DLL and its folder given to the loader in `VK_ADD_LAYER_PATH`.
+The confined game writes nothing there: the builder writes the manifest before the start (`gather.rs` `prepare_layer`),
+and the game uses it only when it names the game's own `longshot_vk.dll` (`dlssg_rules.h` `layer_manifest_names`). It is
+never in a folder the game may write: a manifest names a DLL to load, and a mod could leave one for a later start.
 
 **The layer's rule: it reads and passes on.** It asks for each present's times (`VK_EXT_present_timing`, a
 `VkPresentTimingsInfoEXT` put ahead of the present's own chain) and never delays, reorders or removes a present, nor
@@ -563,8 +566,8 @@ changes a structure the plugin hands the driver. Only the game's own presents ar
 
 Pitfalls:
 
-- The layer is named only while Streamline is active. When the loader does not list it, the manifest cannot be written
-  (a read-only game folder) or the instance fails with it, the game starts without it: no reader, no toggle, the hold
+- The layer is named only while Streamline is active. When the loader does not list it, there is no manifest (a game
+  folder the builder could not write either) or the instance fails with it, the game starts without it: no reader, no toggle, the hold
   and the grid as they are. The same on a driver without `VK_EXT_present_timing`, `VK_KHR_present_id2` or calibrated
   timestamps (`dlssg_layer_device_extensions`).
 - The toggle and the reader's bands are for 2x at 60 fps. At 3x and 4x (RTX 50) and at other frame rates the toggle

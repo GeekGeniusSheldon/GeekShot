@@ -247,6 +247,55 @@ fn never_of(env: &Env) -> Vec<String> {
     .collect()
 }
 
+/// The folder beside the renderer, and the file in it, that tell the Vulkan loader of Longshot's layer under Streamline
+/// (gpu/vk/vk_dlssg_layer.cpp `dlssg_layer_prepare`, which writes them itself when it is not confined).
+const LAYER_DIR: &str = "longshot_vk_layer";
+const LAYER_FILE: &str = "VkLayer_longshot_streamline.json";
+
+/// The manifest's text for the renderer at `dll`, as `dlssg_layer_prepare` writes it.
+fn layer_manifest(dll: &str) -> String {
+    let dll = dll.replace('\\', "\\\\");
+    format!(
+        "{{\n  \"file_format_version\": \"1.2.0\",\n  \"layer\": {{\n    \"name\": \"VK_LAYER_LONGSHOT_streamline\",\n    \
+         \"type\": \"GLOBAL\",\n    \"library_path\": \"{dll}\",\n    \"api_version\": \"1.4.0\",\n    \
+         \"implementation_version\": \"1\",\n    \"description\": \"Longshot: reads when NVIDIA DLSS Frame Generation's \
+         presents reach the screen\"\n  }}\n}}\n"
+    )
+}
+
+/// The layer's manifest written for a game folder with Streamline, before the game starts: the game folder is written
+/// nowhere by the confined game, and never is (a manifest names a DLL the loader loads, so a folder the game may write
+/// would let a mod name its own for a later, unconfined start). The program folder may be reached through a link, but
+/// the layer folder under its resolved location must be one of its own.
+/// Best effort: without it the game starts without the layer, and says so.
+fn prepare_layer(program_dir: &str, resolve: impl Fn(&str, bool) -> Result<String, &'static str>) -> Option<PathBuf> {
+    let program = path_norm(program_dir)?;
+    let dll = format!("{program}\\longshot_vk.dll");
+    let real_program = path_norm(&resolve(&program, true).ok()?)?;
+    if !is_dir(Some(&real_program)) || !exists(&format!("{real_program}\\longshot_vk.dll")) {
+        return None;
+    }
+    let dir = format!("{real_program}\\{LAYER_DIR}");
+    make_dirs(&dir);
+    if !is_dir(Some(&dir)) || !resolve(&dir, false).is_ok_and(|r| super::same(&r, &dir)) {
+        return None;
+    }
+    let file = Path::new(&dir).join(LAYER_FILE);
+    let text = layer_manifest(&dll);
+    if std::fs::read(&file).is_ok_and(|had| had == text.as_bytes()) {
+        return Some(file);
+    }
+    crate::fsx::write_atomic(&file, text.as_bytes()).ok().map(|()| file)
+}
+
+/// NVIDIA's models folder under `program_data`, when it is a folder of its own: any program may write beside it, so one
+/// that a link (or a link above it) makes another folder is not taken, as a served root otherwise may be.
+/// `resolve(path, follow)`: the real path, links refused unless `follow`.
+fn nvidia_models(program_data: &str, resolve: impl Fn(&str, bool) -> Result<String, &'static str>) -> Option<String> {
+    let d = super::path_norm(&format!("{program_data}\\NVIDIA\\NGX\\models"))?;
+    (is_dir(Some(&d)) && resolve(&d, false).is_ok_and(|r| super::same(&r, &d))).then_some(d)
+}
+
 /// The plan for the game `cmd` starts, its settings file `settings` (the builder's choice, crate::channel::Start's,
 /// made ready once by crate::settings_folder; `None` none): what it is given and how, the folders and files the game
 /// would make at its start made first. `Err` why the game cannot be confined.
@@ -344,6 +393,13 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     let dlss = whole(env.get("RX_VK_DLSS_DIR"), &cwd);
     let record = super::record_path_in(local.as_deref());
     let game_ngx = is_dir(Some(&format!("{game}\\ngx")));
+    // (from the builder's own environment, never a file of switches: a folder outside the game's is not theirs to name)
+    let streamline = program_files.iter().any(|f| f.to_ascii_lowercase().ends_with("\\sl.interposer.dll"));
+    let nvidia_models =
+        std::env::var("ProgramData").ok().filter(|_| streamline).and_then(|d| nvidia_models(&d, super::os::real_path));
+    if let Some(d) = program_dir.as_deref().filter(|_| streamline) {
+        prepare_layer(d, super::os::real_path);
+    }
     let input = Input {
         game_dir: Some(game.clone()),
         organized,
@@ -368,6 +424,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         switch_dirs,
         dlss_dirs: [ngx, dlss].into_iter().flatten().filter(|d| is_dir(Some(d))).collect(),
         game_ngx,
+        nvidia_models,
         never: never_of(&env),
         record_dir: record.as_ref().map(|(_, d)| d.clone()),
     };
@@ -422,4 +479,86 @@ fn finish(input: &Input, grants: &Grants, user: Option<String>, record: Option<S
     plan.temp = clean(user.map(|u| format!("{u}\\temp")));
     plan.record = clean(record);
     plan
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The layer's manifest: made whole beside the renderer, naming that renderer by the name and in the place the
+    /// renderer looks for; left alone when it is the same, put right when it is not; never through a link, and none
+    /// without the renderer.
+    #[test]
+    fn the_layer_s_manifest_names_the_renderer_alone() {
+        let root = std::env::temp_dir().join(format!("l-sbx-layer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let game = root.to_str().unwrap();
+        let own = |p: &str, _: bool| Ok(p.to_owned());
+        assert_eq!(prepare_layer(game, own), None, "no renderer");
+        assert!(!root.join(LAYER_DIR).exists(), "and nothing made");
+        std::fs::write(root.join("longshot_vk.dll"), "x").unwrap();
+        assert_eq!(prepare_layer(game, |_, _| Err("a link")), None);
+        assert_eq!(
+            prepare_layer(game, |p, follow| if follow { Ok(p.to_owned()) } else { Ok(r"D:\elsewhere".into()) }),
+            None
+        );
+        assert!(!root.join(LAYER_DIR).join(LAYER_FILE).exists(), "nothing written through a link");
+        let file = prepare_layer(game, own).unwrap();
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&read()).unwrap();
+        let dll = format!("{}\\longshot_vk.dll", path_norm(game).unwrap());
+        assert_eq!(v["layer"]["library_path"], dll.as_str());
+        let renderer = include_str!("../../../../../gpu/vk/vk_dlssg_layer.cpp");
+        assert!(renderer.contains(&format!("kLayerName = {};", v["layer"]["name"])), "the renderer's name for it");
+        assert!(renderer.contains(LAYER_DIR) && renderer.contains(LAYER_FILE), "and its place");
+        std::fs::write(&file, "{\"layer\": {\"library_path\": \"C:\\\\evil.dll\"}}").unwrap();
+        assert_eq!(prepare_layer(game, own), Some(file.clone()));
+        assert!(!read().contains("evil"), "another's put right");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_layer_is_prepared_under_the_resolved_game_folder() {
+        let root = std::env::temp_dir().join(format!("l-sbx-layer-junction-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("longshot_vk.dll"), "x").unwrap();
+        let real = path_norm(root.to_str().unwrap()).unwrap();
+        let junction = format!("{real}-junction");
+        let resolve = |p: &str, follow: bool| match (p == junction, follow) {
+            (true, true) => Ok(real.clone()),
+            (_, false) => Ok(p.to_owned()),
+            _ => Err("unexpected path"),
+        };
+        let file = prepare_layer(&junction, resolve).unwrap();
+        assert_eq!(file, root.join(LAYER_DIR).join(LAYER_FILE));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(v["layer"]["library_path"], format!("{junction}\\longshot_vk.dll"));
+        assert_eq!(
+            prepare_layer(&junction, |p, follow| {
+                if follow { Ok(real.clone()) } else if p.ends_with(LAYER_DIR) { Err("a link") } else { Ok(p.to_owned()) }
+            }),
+            None,
+            "a link in place of the layer folder is refused"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// NVIDIA's models folder is taken as a folder of its own alone: not when it is not there, not when links are in its
+    /// path (the resolver refuses them, unfollowed), not when its real path is another.
+    #[test]
+    fn nvidia_s_models_folder_is_a_folder_of_its_own() {
+        let root = std::env::temp_dir().join(format!("l-sbx-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.to_str().unwrap();
+        let own = |p: &str, _: bool| Ok(p.to_owned());
+        assert_eq!(nvidia_models(data, own), None, "not there");
+        let models = root.join("NVIDIA").join("NGX").join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        assert_eq!(nvidia_models(data, own), super::super::path_norm(models.to_str().unwrap()));
+        assert_eq!(nvidia_models(data, |p, follow| if follow { Ok(p.to_owned()) } else { Err("a link") }), None);
+        assert_eq!(nvidia_models(data, |_, _| Ok(r"D:\elsewhere".into())), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

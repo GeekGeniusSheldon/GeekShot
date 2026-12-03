@@ -77,6 +77,9 @@ pub struct Input {
     pub dlss_dirs: Vec<String>,
     /// Whether the game folder has `ngx\`, where a build places DLSS's runtime.
     pub game_ngx: bool,
+    /// NVIDIA's folder of downloaded models (`%ProgramData%\NVIDIA\NGX\models`), for a game folder with Streamline: its
+    /// plugins ask what that folder is as they load, and a refusal unloads them.
+    pub nvidia_models: Option<String>,
     /// Folders never granted, nor anything above them: the profile, `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%`, the
     /// Windows folder, Program Files...: eight at most.
     pub never: Vec<String>,
@@ -410,6 +413,8 @@ pub fn plan(input: &Input) -> (bool, Grants) {
     p.add(i, i.romfs.as_deref(), Access::Read, false, "the RomFS");
     p.add(i, i.image.as_deref(), Access::FileRead, false, "the image");
     p.add(i, i.nup.as_deref(), Access::FileRead, false, "the player's .nup, its files read in place");
+    // (the folder alone, listed: nothing in it is opened, mapped or written, and no ACL is changed)
+    p.add(i, i.nvidia_models.as_deref(), Access::FileRead, false, "NVIDIA's models folder (listed, for Streamline)");
     // (a folder a switch names written, never at or above the game folder nor at or under the program's: the game would
     // write its own program, or the whole of its folder)
     let program = i.program_dir.as_deref().and_then(path_norm);
@@ -706,6 +711,20 @@ mod tests {
         );
         p.recheck(&i, |path, _| Ok(if same(path, ngx) { r"D:\elsewhere".into() } else { path.into() }));
         assert!(!p.live().any(|g| same(&g.path, ngx)), "a junction there");
+    }
+
+    /// NVIDIA's models folder, for Streamline: the folder alone, listed and served (no ACL), nothing in it or around it,
+    /// nothing written; none without Streamline (a link there is refused by gather's nvidia_models).
+    #[test]
+    fn nvidia_s_models_folder_is_listed_alone() {
+        let models = r"C:\ProgramData\NVIDIA\NGX\models";
+        let mut i = layout();
+        assert!(made(&i).find(models).is_none(), "none without Streamline");
+        i.nvidia_models = Some(models.into());
+        let p = made(&i);
+        assert!(p.live().any(|g| g.served && same(&g.path, models) && g.access == Access::FileRead && !g.make));
+        let around = p.live().filter(|g| under(&g.path, r"C:\ProgramData") || under(models, &g.path)).count();
+        assert_eq!(around, 1, "that folder and nothing above or under it");
     }
 
     /// No ACL at, above or under the game folder or the program's but the program's own, and no written root at or
