@@ -1,5 +1,5 @@
 //! What the engine's settings do to each other, the game's alone: the Quality preset's tables, Auto (this PC) (its
-//! choice at a start, its Render resolution for the upscaler that runs, its tuning in play), Set up for a weak laptop, a
+//! choice at a start, its Render resolution for the upscaler that runs, its tuning in play), a
 //! low-spec first start, and the Render resolution held to the Upscaler's stops. The renderer reports facts (this PC's
 //! hardware, what it measured in play) and runs the values it is given; it makes none of these rules. The Render
 //! resolution's steps are also the renderer's (`gpu/vk/upscaler_rows.h`, which it runs): a test holds the two together.
@@ -208,7 +208,7 @@ pub fn running_upscaler(u: i64, has: impl Fn(&str) -> bool) -> i64 {
 /// filter, Sharpness, Frame pacing, Game speed and Profile.
 pub const PRESETS: [[i64; 6]; 5] = [
     [4, 2, 30, 1, 1, 1], // Minimum (4GB VRAM / iGPU)
-    [2, 2, 30, 1, 1, 1], // Low (6GB VRAM)
+    [2, 2, 30, 1, 1, 0], // Low (6GB VRAM)
     [1, 1, 30, 1, 1, 0], // Balanced (8GB VRAM)
     [1, 2, 40, 1, 1, 0], // High (12GB VRAM)
     [1, 2, 50, 1, 1, 0], // Ultra (16GB+ VRAM)
@@ -272,29 +272,6 @@ pub fn preset_lines(p: i64, dlss: i64, has: impl Fn(&str) -> bool, auto: AutoCho
 
 /// The shadows system mod's setting a tier sets to its Auto (0): `(mod's key, value)`.
 pub const SHADOW_RESOLUTION: (&str, i32) = ("shadow_resolution", 0);
-
-/// Set up for a weak laptop (the Debug tab's button, on integrated graphics): Minimum's rows and mip trimming, the
-/// handheld profile, then lighter still: the game's own upscaler at its share nearest 33 %, the plain window scale, no
-/// made frames, Intel's shaders built one at a time and quick compute builds; the Quality preset Custom, and the Shadow
-/// resolution's Auto ([`SHADOW_RESOLUTION`]). An i3-1115G4's UHD Graphics ran Kokiri Forest and the Deku Tree at 3-6 fps
-/// docked at 2048 x 1152 without it.
-#[must_use]
-pub fn weak_laptop_lines() -> Vec<(&'static str, i64)> {
-    vec![
-        ("frame_pacing", 1),
-        ("game_speed", 1),
-        ("handheld_profile", 1),
-        ("memory_budget", 1),
-        ("dlss", up::GAME),
-        ("resolution", snap_render(up::GAME, 6)),
-        ("upscaling", 0),
-        ("sharpness", 0),
-        ("frame_generation", 0),
-        ("intel_shader_compiles", 2),
-        ("intel_quick_compute_builds", 1),
-        ("quality_preset", 0),
-    ]
-}
 
 /// A first start on a PC the renderer runs as low spec (`RX_VK_LOW_SPEC`, its capabilities' `low_spec`): Minimum's
 /// rows, then the plain window scale, Minimum's mip trimming; the preset left as it is. `dlss`: the Upscaler row's value,
@@ -591,18 +568,20 @@ mod tests {
     }
 
     #[test]
-    fn a_weak_laptop_is_minimums_rows_and_lighter_still() {
-        let lines = weak_laptop_lines();
-        let get = |k: &str| lines.iter().find(|l| l.0 == k).map(|l| l.1);
-        assert_eq!(get("dlss"), Some(up::GAME));
-        assert_eq!(get("resolution"), Some(snap_render(up::GAME, 6)));
-        assert_eq!((get("upscaling"), get("sharpness"), get("frame_generation")), (Some(0), Some(0), Some(0)));
-        assert_eq!((get("memory_budget"), get("quality_preset")), (Some(1), Some(0)), "Minimum's trimming, Custom");
+    fn a_low_spec_start_leaves_the_preset() {
         let low = low_spec_lines(up::GAME, |_| true);
         assert!(
             low.contains(&("resolution", 4)) && low.contains(&("memory_budget", 1)) && low.contains(&("upscaling", 0))
         );
         assert!(low.iter().all(|l| l.0 != "quality_preset"), "a low-spec start leaves the preset");
+    }
+
+    #[test]
+    fn only_minimum_sets_the_handheld_profile() {
+        let handheld: Vec<i64> = (1..AUTO_PRESET)
+            .filter(|&p| preset_lines(p, up::GAME, |_| true, AutoChoice::default()).contains(&("handheld_profile", 1)))
+            .collect();
+        assert_eq!(handheld, [1]);
     }
 
     #[test]

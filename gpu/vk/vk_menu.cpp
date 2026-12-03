@@ -1887,7 +1887,7 @@ int menu_capabilities(LsCapabilities* out) {
     if (reflex_available()) bits |= LS_CAP_REFLEX;
     if (antilag_available()) bits |= LS_CAP_ANTI_LAG;
     if (intel_compiler_row()) bits |= LS_CAP_INTEL;
-    if (dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) bits |= LS_CAP_LAPTOP;   // (Set up for a weak laptop: menu/laptop.cpp laptop_row)
+    if (dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) bits |= LS_CAP_LAPTOP;   // (integrated graphics: a declaration's needs = "laptop")
     if (fsr4_why() == FSR_OK && fsr4_lite_available()) bits |= LS_CAP_FSR4_LITE;   // (the FSR 4 model: ur::fsr4_model_shown)
     if (dlss5_offered()) bits |= LS_CAP_DLSS5;   // (DLSS 5 and its rows: menu/dlss5.cpp)
     if (dlss5_offered() && dlss5_model_offered()) bits |= LS_CAP_DLSS5_MODEL;   // (the DLSS 5 model's choice)
@@ -2000,7 +2000,7 @@ int menu_renderer_status(LsRendererStatus* out) {
     snprintf(out->menu_lang, sizeof out->menu_lang, "%s", i18n::lang_code());
     out->close_asked = close_asked.load(std::memory_order_acquire) ? 1 : 0;
     out->pipeline_list = (uint8_t)menu_pipeline_list_state();
-    {   // (the rows' lines the game words: Frame generation's and its maker's, HDR's, the NFC scan's, the weak laptop's)
+    {   // (the rows' lines the game words: Frame generation's and its maker's, HDR's, the NFC scan's)
         unsigned most = 0;
         out->fg_maker = (uint8_t)framegen_maker();
         out->fg_unavailable = (uint8_t)((dlss_fg_unavailable() & 0x7f) | (dlss_fg_forced() ? 0x80 : 0));

@@ -859,15 +859,6 @@ pub trait SettingsAtStart: Send + Sync {
     fn auto_count(&self) -> u32 {
         0
     }
-    /// Set up for a weak laptop pressed: its rows set as a preset of the game's (Minimum's and lighter still). False: no
-    /// options file.
-    fn weak_laptop(&self) -> bool {
-        false
-    }
-    /// Whether Set up for a weak laptop was applied this run (its row says so).
-    fn laptop_applied(&self) -> bool {
-        false
-    }
 }
 
 /// A mod's screen effect compiled from its GLSL (the `effect-compiler` crate): a fragment shader for Vulkan 1.0 that

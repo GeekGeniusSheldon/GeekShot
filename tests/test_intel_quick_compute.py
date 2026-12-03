@@ -5,7 +5,7 @@ game's dispatches, 22 minutes on the one serial thread, and every pass over the 
 out until its turn: the Deku Tree's dialogue drawn blown out. The first build is made without the optimizer; the optimized
 one is queued behind the builds asked for first and bound once made, the first kept for the session. The Debug tab's Intel
 quick compute builds row (Intel graphics on Windows, as the Intel shader compiles row), or a run's
-LONGSHOT_SET over it, turns that off. The same tab's Set up for a weak laptop button (integrated graphics) sets that laptop's rows at once.
+LONGSHOT_SET over it, turns that off.
 
 python -I -B tests/test_intel_quick_compute.py
 """
@@ -93,27 +93,7 @@ def main():
     need("bool intel_quick_compute() { return settings_now().intel_quick_compute_builds != 0 && intel_compiler_row(); }" in menu,
          "the quick builds do not follow the game's row, or run where it is hidden (Mesa's ANV ignores DISABLE_OPTIMIZATION)")
 
-    # (the weak laptop button: a declaration of the game's, integrated graphics only (needs "laptop": LS_CAP_LAPTOP); its
-    # press is the game's (settings_host: the SettingsAtStart weak_laptop), its rows a preset of engine_rules' own)
-    button = setting("weak_laptop")
-    need(button is not None and button.get("type") == "button" and button.get("needs") == "laptop",
-         "no Set up for a weak laptop button")
-    need("if (dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) bits |= LS_CAP_LAPTOP;" in menu,
-         "the weak laptop button shows on a dedicated card")
-    rules = (ROOT / "game/crates/longshot-game/src/engine_rules.rs").read_text(encoding="utf-8")
-    lines = block(rules, "pub fn weak_laptop_lines() ")
-    for want, why in (('("frame_pacing", 1)', "Minimum's frame pacing"), ('("handheld_profile", 1)', "the handheld profile"),
-                      ('("memory_budget", 1)', "Minimum's mip trimming"),
-                      ('("resolution", snap_render(up::GAME, 6))', "Render resolution near 33%"),
-                      ('("upscaling", 0)', "the plain window scale"), ('("frame_generation", 0)', "frame generation off"),
-                      ('("intel_shader_compiles", 2)', "Intel's shaders one at a time"),
-                      ('("intel_quick_compute_builds", 1)', "quick compute builds"),
-                      ('("quality_preset", 0)', "the Quality preset left on Custom")):
-        need(want in lines, "the weak laptop button does not set " + why)
-    host = (ROOT / "game/crates/api/src/services/settings_host.rs").read_text(encoding="utf-8")
-    need('key == "weak_laptop" && self.hosts().at_start.is_some_and(|a| a.weak_laptop())' in host,
-         "the weak laptop press is not the game's")
-    print("PASS: Intel's serial compute builds draw without the optimizer first, and the weak laptop button sets the lightest rows")
+    print("PASS: Intel's serial compute builds draw without the optimizer first")
 
 
 if __name__ == "__main__":

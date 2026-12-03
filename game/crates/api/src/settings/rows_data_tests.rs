@@ -39,7 +39,6 @@ struct At {
     caps: Option<LsCapabilities>,
     settings: HashMap<&'static str, i64>,
     gyro: i32,
-    laptop: bool,
     missing: bool,
     hint: J,
     dynres: Option<bool>,
@@ -52,7 +51,6 @@ impl At {
             caps: None,
             settings: HashMap::new(),
             gyro: 0,
-            laptop: false,
             missing: false,
             hint: J::Null,
             dynres: None,
@@ -65,7 +63,6 @@ impl At {
             value,
             status: Some(&self.s),
             caps: self.caps.as_ref(),
-            laptop: self.laptop,
             dynamic_resolution: self.dynres,
             gyro: self.gyro,
             missing: self.missing,
@@ -321,7 +318,7 @@ fn dynamic_resolution_says_nothing_before_the_start() {
 }
 
 #[test]
-fn the_nfc_scan_and_the_weak_laptop_say_what_they_did() {
+fn the_nfc_scan_says_what_it_did() {
     let d = declared();
     let mut a = At::new();
     assert_eq!(a.hint(&d, "scan_tag", 0), None);
@@ -335,9 +332,6 @@ fn the_nfc_scan_and_the_weak_laptop_say_what_they_did() {
     let saved = a.hint(&d, "scan_tag", 0).expect("saved");
     assert!(saved["key"].as_str().unwrap().starts_with("Saved as \"%s\""));
     assert_eq!(saved["vars"][0], json!("Epona"));
-    assert_eq!(a.text(&d, "weak_laptop", 0), None);
-    a.laptop = true;
-    assert_eq!(a.text(&d, "weak_laptop", 0), Some(t("Applied")));
 }
 
 #[test]

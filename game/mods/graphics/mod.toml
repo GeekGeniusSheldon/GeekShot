@@ -425,7 +425,7 @@ options = ["Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB
 hints = [
   "Each row as you set it. Changing most rows yourself comes back to Custom.",
   "Resolution 50% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
-  "Resolution 75% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
+  "Resolution 75% (with DLSS its nearest mode), Lanczos, Sharpness 30%.",
   "Resolution 100% (with DLSS its nearest mode), Catmull-Rom, Sharpness 30%.",
   "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 40%.",
   "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 50%.",
@@ -442,7 +442,7 @@ id = "memory_budget"
 type = "choice"
 options = ["Auto", "Minimum", "Low", "Balanced", "High", "Ultra"]
 label = "Memory budget"
-help = "The Quality preset whose mip trimming the renderer keeps (the preset Custom came from, Auto (this PC)'s tier): set by the Quality preset, Auto (this PC) and Set up for a weak laptop."
+help = "The Quality preset whose mip trimming the renderer keeps (the preset Custom came from, Auto (this PC)'s tier): set by the Quality preset and Auto (this PC)."
 store = "options"
 hidden = true
 abi = ["renderer"]

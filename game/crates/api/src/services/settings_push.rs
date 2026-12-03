@@ -56,8 +56,6 @@ pub(crate) enum Fact {
     MicTesting,
     /// The 3D's size at each Render resolution value (a hash of `render_size`).
     RenderSize,
-    /// Set up for a weak laptop applied this run.
-    Laptop,
     /// Dynamic resolution's run value.
     DynamicResolution,
     /// The controller the gamepad's inputs are named on.
@@ -100,7 +98,6 @@ fn fact_of(name: &str) -> Option<Fact> {
         "status.dlssEnvPreset" => DlssEnvPreset,
         "status.micTesting" => MicTesting,
         "status.renderSize" => RenderSize,
-        "start.laptopApplied" => Laptop,
         "start.dynamicResolution" | "start.known" => DynamicResolution,
         "gyro" => Gyro,
         _ => return None,
@@ -328,7 +325,6 @@ const ALL: [Fact; FACTS] = {
         DlssEnvPreset,
         MicTesting,
         RenderSize,
-        Laptop,
         DynamicResolution,
         PromptFace,
         Gyro,
@@ -463,7 +459,6 @@ mod tests {
                 value: int(r),
                 status: Some(&st),
                 caps: None,
-                laptop: false,
                 dynamic_resolution: None,
                 gyro: i32::try_from(f(Fact::Gyro)).unwrap_or(0),
                 missing: false,

@@ -136,18 +136,6 @@ verb = "Save"
 place = { tab = "debug", section = "developer" }
 
 [[settings]]
-id = "weak_laptop"
-textWhen = [
-  { when = "start.laptopApplied", text = "Applied" },
-]
-type = "button"
-label = "Set up for a weak laptop"
-help = "For integrated graphics with 4 CPU threads or fewer (an i3 laptop's UHD Graphics): Render resolution 33% with the game's own upscaler, the plain window scale without sharpening, the handheld profile, smaller textures, Intel's shaders one at a time and quick compute builds. The handheld profile applies after a restart."
-verb = "Apply"
-needs = "laptop"
-place = { tab = "debug", after = "save_pipeline_list", order = 100 }
-
-[[settings]]
 id = "descriptor_reuse"
 type = "toggle"
 default = true

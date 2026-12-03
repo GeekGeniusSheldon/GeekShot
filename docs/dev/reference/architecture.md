@@ -1013,8 +1013,8 @@ and each setting goes where its declaration's `place` says (`view.ts` `laidOut`)
   preview in trial, a module's lock); `menu_settings_apply` (`MkwVkRenderer.settings_apply`) runs them, and menu_init
   runs every applier once first, taking the values with no effect (the start pass, `menu::starting()`).
 - **Settings flow one way.** The game makes every rule (`longshot-game` `engine_rules.rs`: the Quality presets, Custom,
-  Auto (this PC)'s choice at a start, its Render resolution for the upscaler that runs and its tuning in play, Set up for
-  a weak laptop, a low-spec first start, a new install's Output resolution) and keeps every line of the file, the
+  Auto (this PC)'s choice at a start, its Render resolution for the upscaler that runs and its tuning in play, a
+  low-spec first start, a new install's Output resolution) and keeps every line of the file, the
   renderer's bookkeeping too (`memory_budget`, `auto_for`, `auto_tuned`, `auto_steps`: the graphics mod's hidden
   settings; the devices' ids and names, written from the capabilities' lists). The renderer writes nothing back.
 - **What only the renderer knows goes back** as its capabilities (`LsCapabilities`: the devices, the upscalers that run,

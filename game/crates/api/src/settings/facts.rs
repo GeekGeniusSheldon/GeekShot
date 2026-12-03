@@ -7,7 +7,8 @@
 //! - `status.<field>`: the renderer's status ([`STATUS`]); 0 with no renderer.
 //! - `caps`: 1 once the renderer gave its capabilities; `caps.<capability>`: 1 when this PC has it (`CAP_NAMES`).
 //! - `env.<NAME>`: 1 when the environment variable is set.
-//! - `start.laptopApplied`, `start.dynamicResolution`: the start's; `start.known`: 1 once the start's values came.
+//! - `start.dynamicResolution`: the start's; `start.known`: 1 once the start's values came. `start.laptopApplied`:
+//!   always 0 (the button it told of is gone; kept for the declarations that name it).
 //! - `gyro`: the motion controls' gyroscope (2 one found, 1 the pad has none, 0 no controller).
 //! - `missing`: the row's chosen device is not connected (a device list's row).
 //! - `render.w`, `render.h`: the 3D's size the renderer draws at Render resolution value `value` (0 at Auto).
@@ -142,8 +143,6 @@ pub struct Ctx<'a> {
     pub status: Option<&'a LsRendererStatus>,
     /// This PC's capabilities.
     pub caps: Option<&'a LsCapabilities>,
-    /// Set up for a weak laptop applied this run.
-    pub laptop: bool,
     /// Dynamic resolution's run value.
     pub dynamic_resolution: Option<bool>,
     /// The gyroscope's state.
@@ -281,7 +280,7 @@ impl Names for Ctx<'_> {
             return Some(Val::Int(i64::from(std::env::var_os(e).is_some())));
         }
         match name {
-            "start.laptopApplied" => Some(Val::Int(i64::from(self.laptop))),
+            "start.laptopApplied" => Some(Val::Int(0)),
             "start.dynamicResolution" => self.dynamic_resolution.map(|d| Val::Int(i64::from(d))),
             "start.known" => Some(Val::Int(i64::from(self.dynamic_resolution.is_some()))),
             "gyro" => Some(Val::Int(i64::from(self.gyro))),

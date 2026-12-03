@@ -306,13 +306,6 @@ pub fn value_of(k: &SettingKind, v: i32) -> Option<SettingValue> {
 /// Sets the game's setting `key` from the C's int (the menu, an input movie): `false` for no such row, or a kind an
 /// int cannot set. Made at the next acquire phase.
 pub fn set(key: &str, v: i32) -> bool {
-    // (Set up for a weak laptop: the game's own press, a preset of its rules, engine_rules weak_laptop_lines)
-    if key == "weak_laptop"
-        && let Some(doc) = crate::settings_now::opened()
-    {
-        doc.weak_laptop();
-        return true;
-    }
     let Some(h) = HANDLE.get() else { return false };
     let snap = h.rows();
     let Some(r) = row_of(&snap, key) else { return false };

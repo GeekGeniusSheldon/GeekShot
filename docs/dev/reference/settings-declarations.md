@@ -136,8 +136,8 @@ An expression: whole numbers, strings in quotes, names, `( )`, `!`, unary `-`, `
 - `status.<field>`: the renderer's status (`vibration`, `pipelineList`, `fgMaker`, `fgUnavailable`, `fgSkip`,
   `fgMost`, `fgBits`, `fgRunning`, `fgThrough`, `dlssWhy`, `hdrSdrWhy`, `nfcScan`, `nfcScanName`, `rowBits`, `dlssEnvPreset`,
   `micTesting`); the numbers are the C side's enums, written beside their sentence;
-- `caps` (the capabilities came), `caps.<capability>`, `env.<NAME>` (set), `start.laptopApplied`,
-  `start.dynamicResolution`, `gyro`, `missing` (the row's chosen device is not connected);
+- `caps` (the capabilities came), `caps.<capability>`, `env.<NAME>` (set), `start.dynamicResolution`,
+  `start.laptopApplied` (always 0), `gyro`, `missing` (the row's chosen device is not connected);
 - `render.w`, `render.h`: the 3D's size at Render resolution value `value` under the Upscaler now, at the picture shown, as
   the renderer draws it (`LsRendererStatus.render_size`, `gpu/vk/upscaler_rows.h` `render_size`); 0 at Auto, whose size moves as it runs;
 - the computed facts, each with the names it reads (`settings::facts::COMPUTED`): `fg.running` (Frame generation as it

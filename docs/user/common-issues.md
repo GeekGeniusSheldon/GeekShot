@@ -111,7 +111,7 @@ The log names `igvk64.dll`, Intel's driver.
 3. **Build with Prepare shaders now ticked.** If the game folder's `cache` folder has a `longshot_prepare_skipped` file,
    delete it first. A shader the driver faulted on is listed in `longshot_driver_faults.txt` there and left out on later
    starts with the same driver; delete that file to try them all again.
-4. **On integrated graphics with 4 CPU threads or fewer,** choose **Set up for a weak laptop** on the Debug tab, and leave
+4. **On integrated graphics with 4 CPU threads or fewer,** set **Quality preset** to **Minimum (4GB)**, and leave
    **ASTC as RGBA8** off: its larger textures take memory the graphics share with the rest of the PC.
 
 If it still crashes, [report it](#still-stuck) with a log from a run with `HOS_VIDEO_LOG=1` in `longshot_env.txt`, and
