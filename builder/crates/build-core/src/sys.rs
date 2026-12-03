@@ -208,6 +208,8 @@ mod imp {
         let settings = start.lock().unwrap_or_else(std::sync::PoisonError::into_inner).settings.clone();
         // (the pads the builder's, the Steam Deck's own sensors with them: every start, confined or not)
         let mut pads = crate::sandbox_linux::pads_slot(cmd);
+        // (a sandboxed game's title bar plugin, before the rules that let it be read are made)
+        crate::sandbox_linux::libdecor_plugins(cmd);
         let mut sandbox = crate::sandbox_linux::confine(cmd, settings.as_deref());
         for note in sandbox.iter().flat_map(|s| s.notes.iter()) {
             tracing::info!("{note}");

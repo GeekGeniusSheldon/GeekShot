@@ -287,6 +287,118 @@ pub fn may_start_unconfined(cmd: &std::process::Command) -> bool {
     mode_of(var(&env_of(cmd), "HOS_SANDBOX")) != Mode::Strict || prepare_run(&args)
 }
 
+/// Where distributions put libdecor's Cairo plugin, looked in when libdecor itself cannot be asked where it is: the
+/// 64-bit folders first (`/usr/lib` is 32-bit's on some).
+const LIBDECOR_CAIRO: [&str; 4] = [
+    "/usr/lib64/libdecor/plugins-1/libdecor-cairo.so",
+    "/usr/lib/x86_64-linux-gnu/libdecor/plugins-1/libdecor-cairo.so",
+    "/usr/lib/aarch64-linux-gnu/libdecor/plugins-1/libdecor-cairo.so",
+    "/usr/lib/libdecor/plugins-1/libdecor-cairo.so",
+];
+
+/// The folder of libdecor plugins a sandboxed game is given: the game lists it ([`rules`]) and cannot write it. Directly
+/// in the data folder, not in Longshot's: no folder between could be a link that leads the rule elsewhere.
+const LIBDECOR_DIR: &str = "longshot-libdecor";
+
+/// The one plugin's name in it.
+const CAIRO_NAME: &str = "libdecor-cairo.so";
+
+/// The 64-bit `libdecor-0.so.0`s in `ldconfig -p`'s list.
+fn libdecor_libraries(list: &str) -> impl Iterator<Item = &Path> {
+    list.lines().filter_map(|line| {
+        let (flags, path) = line.trim().strip_prefix("libdecor-0.so.0 (")?.split_once(") => ")?;
+        flags.contains("64").then(|| Path::new(path))
+    })
+}
+
+/// The Cairo plugin beside the libdecor this system loads, whatever its prefix (its plugins are in `libdecor/plugins-1`
+/// beside it, as the loader's list names it), else in one of [`LIBDECOR_CAIRO`]'s folders.
+fn cairo_plugin() -> Option<PathBuf> {
+    let list = ["/usr/bin/ldconfig", "/sbin/ldconfig", "/usr/sbin/ldconfig"]
+        .iter()
+        .find_map(|tool| std::process::Command::new(tool).arg("-p").output().ok())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    libdecor_libraries(&list)
+        .filter_map(|lib| Some(lib.parent()?.join("libdecor/plugins-1").join(CAIRO_NAME)))
+        .chain(LIBDECOR_CAIRO.map(PathBuf::from))
+        .find(|p| p.is_absolute() && p.is_file())
+}
+
+/// [`LIBDECOR_DIR`] for a game with `env`: under `XDG_DATA_HOME`, else `HOME`'s `.local/share`; a relative one of either
+/// is nothing (no rule takes it, and the game's folder is not the builder's).
+fn libdecor_dir(env: &Env) -> Option<PathBuf> {
+    let absolute = |name: &str| var(env, name).map(Path::new).filter(|p| p.is_absolute());
+    let data = absolute("XDG_DATA_HOME")
+        .map(Path::to_path_buf)
+        .or_else(|| absolute("HOME").map(|h| h.join(".local/share")))?;
+    Some(data.join(LIBDECOR_DIR))
+}
+
+/// Whether `dir` is a folder itself holding nothing but [`cairo_alone`]'s links. Only such a folder is written to, or
+/// listed by the game.
+fn holds_only_ours(dir: &Path) -> bool {
+    let ours = |e: std::io::Result<std::fs::DirEntry>| {
+        e.is_ok_and(|e| {
+            let name = e.file_name();
+            (name == CAIRO_NAME || name.as_bytes().starts_with(b".new-")) && e.file_type().is_ok_and(|t| t.is_symlink())
+        })
+    };
+    dir.symlink_metadata().is_ok_and(|m| m.is_dir()) && std::fs::read_dir(dir).is_ok_and(|mut d| d.all(ours))
+}
+
+/// A sandboxed game's title bar (GNOME draws none): libdecor is given a folder holding the Cairo plugin alone. Its GTK
+/// plugin loads icons through gdk-pixbuf, whose glycin loaders are programs the game may not start, and GTK aborts.
+/// With no Cairo plugin, or no folder, libdecor draws no title bar. Not under `HOS_SANDBOX=0` or the shader
+/// preparation (neither refuses a program), and the player's own `LIBDECOR_PLUGIN_DIR` stays. Every sandboxed start,
+/// with Landlock or not: the game adds its seccomp filter either way.
+pub fn libdecor_plugins(cmd: &mut std::process::Command) {
+    let env = env_of(cmd);
+    let args: Vec<OsString> = cmd.get_args().map(OsStr::to_owned).collect();
+    if mode_of(var(&env, "HOS_SANDBOX")) == Mode::Off
+        || prepare_run(&args)
+        || env.contains_key(OsStr::new("LIBDECOR_PLUGIN_DIR"))
+    {
+        return;
+    }
+    let plugin = cairo_plugin();
+    if plugin.is_none() {
+        tracing::warn!("sandbox: no libdecor Cairo plugin: no title bar where the compositor draws none");
+    }
+    let dir = libdecor_dir(&env).filter(|d| match cairo_alone(d, plugin.as_deref()) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("sandbox: no title bar plugin folder at {} ({e})", d.display());
+            false
+        }
+    });
+    // (no folder: a path that holds no plugin, never libdecor's own folder with GTK's in it)
+    cmd.env("LIBDECOR_PLUGIN_DIR", dir.map_or_else(|| OsString::from("/dev/null"), PathBuf::into_os_string));
+}
+
+/// `dir`, a folder of its own, holding a link to `plugin` and nothing else (libdecor loads every `.so` in it). The link
+/// is replaced by a rename, and only when it changes: another start's game may be reading it.
+fn cairo_alone(dir: &Path, plugin: Option<&Path>) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if !holds_only_ours(dir) {
+        return Err(std::io::Error::other("a link, or it holds something else"));
+    }
+    let link = dir.join(CAIRO_NAME);
+    let Some(plugin) = plugin else {
+        return match std::fs::remove_file(&link) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    };
+    if std::fs::read_link(&link).is_ok_and(|to| to == plugin) {
+        return Ok(());
+    }
+    let new = dir.join(format!(".new-{}", std::process::id())); // (not a `.so`: libdecor passes it by)
+    let _ = std::fs::remove_file(&new);
+    std::os::unix::fs::symlink(plugin, &new)?;
+    std::fs::rename(&new, &link)
+}
+
 /// `HOS_SANDBOX`'s mode: a word of at most 15 characters, any case; anything else off, the default.
 #[must_use]
 pub fn mode_of(v: Option<&OsStr>) -> Mode {
@@ -459,6 +571,8 @@ pub struct Input {
     pub openxr_manifests: Vec<PathBuf>,
     pub openxr_lib_dirs: Vec<PathBuf>,
     pub openxr_sockets: Vec<PathBuf>,
+    /// [`LIBDECOR_DIR`], when it holds only the builder's links: listed.
+    pub title_bar_dir: Option<PathBuf>,
     /// The private temporary folder (TMPDIR): written by the libraries the game loads as by the game.
     pub tmp: Option<PathBuf>,
     /// Files and folders a library the game loads reads itself (DLSS's runtime, a Vulkan driver's or layer's file the
@@ -605,6 +719,9 @@ pub fn rules(input: &Input, handled: u64) -> (Vec<Rule>, usize) {
     }
     r.add_p(i.tmp.as_deref(), RW, "the private temporary folder (TMPDIR)");
     r.add_in(i.xdg_data_home.as_deref(), b"longshot/ngx", RX, "DLSS's runtime");
+    // (listed, its files not read: the plugin is a link into the system's folders, read by their own rule. Whatever a
+    // link above the folder leads to, or is put there later, stays closed)
+    r.add_p(i.title_bar_dir.as_deref(), FS_READ_DIR, "the title bar's plugin folder, listed (libdecor_plugins)");
     let base = i
         .xdg_cache_home
         .clone()
@@ -1014,7 +1131,8 @@ fn addons(input: &mut Input, env: &Env, notes: &mut Vec<String>) {
     }
     let protected: Option<Vec<PathBuf>> = bases.all().into_iter().map(addon_real_path).collect();
     let real_home = home.as_deref().and_then(addon_real_path);
-    let program: Option<Vec<PathBuf>> = input.game_dir.iter().chain(input.program_files.iter()).map(|p| addon_real_path(p)).collect();
+    let program: Option<Vec<PathBuf>> =
+        input.game_dir.iter().chain(input.program_files.iter()).map(|p| addon_real_path(p)).collect();
     for g in found.grants {
         let real = addon_real_path(&g.path);
         let writes = g.want != crate::addons::Want::Read;
@@ -1041,7 +1159,9 @@ fn addons(input: &mut Input, env: &Env, notes: &mut Vec<String>) {
                 }
             }
             crate::addons::Want::WriteFile => {
-                let created = path.parent().ok_or_else(|| std::io::Error::other("no parent"))
+                let created = path
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("no parent"))
                     .and_then(std::fs::create_dir_all)
                     .and_then(|()| std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ()));
                 if let Err(e) = created {
@@ -1276,6 +1396,7 @@ pub fn gather(
     i.xdg_data_home = var(env, "XDG_DATA_HOME").map(PathBuf::from).or_else(|| under_home(".local/share"));
     i.xdg_config_home = var(env, "XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| under_home(".config"));
     i.xdg_runtime_dir = var(env, "XDG_RUNTIME_DIR").map(PathBuf::from);
+    i.title_bar_dir = libdecor_dir(env).filter(|d| holds_only_ours(d));
     i.game_dir = Some(game.clone());
     i.program_files = program_files(&exe, &game);
     let profile = var(env, "LONGSHOT_PROFILE").map(|p| PathBuf::from(OsStr::from_bytes(trim(p.as_bytes()))));
@@ -2636,7 +2757,11 @@ mod tests {
                       grep -q '^NoNewPrivs:.*1' /proc/self/status || exit 5; cat \"$HOME/secret\" 2>/dev/null && exit 6; exit 0";
         std::fs::write(root.join("home/secret"), "k").unwrap();
         let mut c = std::process::Command::new("/bin/sh");
-        c.args(["-c", script]).current_dir(&root).env("HOME", root.join("home")).env("HOS_SANDBOX", "1").env_remove("LONGSHOT_PROFILE");
+        c.args(["-c", script])
+            .current_dir(&root)
+            .env("HOME", root.join("home"))
+            .env("HOS_SANDBOX", "1")
+            .env_remove("LONGSHOT_PROFILE");
         let start = crate::channel::SharedStart::default();
         let status = crate::run_game_with(&mut c, &mut |_| {}, None, Some(&start)).unwrap();
         let _ = std::fs::remove_dir_all(&root);
@@ -2654,6 +2779,103 @@ mod tests {
         let status = crate::run_game_with(&mut off, &mut |_| {}, None, Some(&start)).unwrap();
         assert!(status.success(), "HOS_SANDBOX=0 leaves it unconfined, its pads slot given");
         assert_eq!(start.lock().unwrap().landlock, 0, "and hello says it is not confined");
+    }
+
+    /// GNOME's title bar is libdecor's, and its GTK plugin aborts a game that may start no program: a sandboxed
+    /// game is given a plugin folder without it, which it can read, and `HOS_SANDBOX=0` is left alone.
+    #[test]
+    fn a_sandboxed_game_is_given_no_gtk_title_bar_plugin() {
+        let _one = pads_runs();
+        let root = std::env::temp_dir().join(format!("l-sbx-decor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        let run = |script: &str, mode: &str| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", script])
+                .current_dir(&root)
+                .env("HOME", root.join("home"))
+                .env("HOS_SANDBOX", mode)
+                .env_remove("XDG_DATA_HOME")
+                .env_remove("LONGSHOT_PROFILE")
+                .env_remove("LIBDECOR_PLUGIN_DIR");
+            crate::run_game_with(&mut c, &mut |_| {}, None, None).unwrap().code()
+        };
+        let sandboxed = run(
+            "[ -n \"$LIBDECOR_PLUGIN_DIR\" ] || exit 3; names=$(ls \"$LIBDECOR_PLUGIN_DIR\") || exit 4; \
+             case \"$names\" in *gtk*) exit 5;; esac; \
+             [ ! -e /usr/lib/libdecor/plugins-1/libdecor-cairo.so ] || head -c1 \"$LIBDECOR_PLUGIN_DIR/libdecor-cairo.so\" >/dev/null || exit 6; \
+             exit 0",
+            "1",
+        );
+        let off = run("[ -z \"$LIBDECOR_PLUGIN_DIR\" ]", "0");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            sandboxed,
+            Some(0),
+            "3: no folder given; 4: the game cannot read it; 5: GTK's plugin in it; 6: Cairo's not in it"
+        );
+        assert_eq!(off, Some(0), "unsandboxed, libdecor keeps its own folder");
+    }
+
+    #[test]
+    fn the_title_bar_folder_holds_cairo_alone_or_nothing() {
+        let root = std::env::temp_dir().join(format!("l-sbx-cairo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, plugin) = (root.join("data/plugins"), root.join("libdecor-cairo.so"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&plugin, "x").unwrap();
+        let names = || std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+        super::cairo_alone(&dir, Some(&plugin)).unwrap();
+        super::cairo_alone(&dir, Some(&plugin)).unwrap(); // (a later start's)
+        assert_eq!(names(), ["libdecor-cairo.so"]);
+        assert_eq!(std::fs::read_link(dir.join("libdecor-cairo.so")).unwrap(), plugin);
+        super::cairo_alone(&dir, None).unwrap(); // (the system's plugin since removed)
+        assert!(names().is_empty());
+        for other in ["libdecor-gtk.so", "notes.txt"] {
+            std::fs::write(dir.join(other), "x").unwrap();
+            // (a folder of the player's own by that name)
+            assert!(!super::holds_only_ours(&dir), "{other}: no rule on it");
+            assert!(super::cairo_alone(&dir, Some(&plugin)).is_err(), "{other}: the folder is not given");
+            std::fs::remove_file(dir.join(other)).unwrap();
+        }
+        assert!(super::holds_only_ours(&dir));
+        // (a link where the folder would be: refused, and no rule on it)
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(super::cairo_alone(&link, Some(&plugin)).is_err());
+        assert!(!super::holds_only_ours(&link));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn libdecor_s_folder_is_the_loader_s_list_s() {
+        let list = "\tlibdecor-0.so.0 (libc6) => /usr/lib32/libdecor-0.so.0\n\
+                    \tlibdecor-0.so.0 (libc6,x86-64) => /opt/x/lib/libdecor-0.so.0\n\
+                    \tlibdecor-0.so (libc6,x86-64) => /usr/lib/libdecor-0.so\n";
+        let found = super::libdecor_libraries(list).collect::<Vec<_>>();
+        assert_eq!(found, [std::path::Path::new("/opt/x/lib/libdecor-0.so.0")]);
+    }
+
+    #[test]
+    fn the_title_bar_folder_is_listed_and_no_file_in_it_read() {
+        let input = Input { title_bar_dir: Some("/home/p/.local/share/longshot-libdecor".into()), ..Input::default() };
+        let (r, _) = rules(&input, u64::MAX);
+        assert!(allows(&r, "/home/p/.local/share/longshot-libdecor", FS_READ_DIR));
+        assert!(!allows(&r, "/home/p/.local/share/longshot-libdecor/put-there-later", FS_READ_FILE));
+    }
+
+    #[test]
+    fn the_title_bar_folder_is_never_a_relative_one_and_the_player_s_own_stays() {
+        let mut env = Env::new();
+        env.insert("HOME".into(), "/home/p".into());
+        env.insert("XDG_DATA_HOME".into(), "data".into());
+        assert_eq!(super::libdecor_dir(&env), Some("/home/p/.local/share/longshot-libdecor".into()));
+        env.insert("HOME".into(), "home".into());
+        assert_eq!(super::libdecor_dir(&env), None);
+        let mut kept = std::process::Command::new("/bin/true");
+        kept.env("LIBDECOR_PLUGIN_DIR", "/mine");
+        super::libdecor_plugins(&mut kept);
+        assert!(kept.get_envs().any(|(k, v)| k == "LIBDECOR_PLUGIN_DIR" && v.is_some_and(|v| v == "/mine")));
     }
 
     #[test]

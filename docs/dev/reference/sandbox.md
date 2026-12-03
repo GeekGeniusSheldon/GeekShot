@@ -168,6 +168,15 @@ performance summaries are the builder's, over the channel; its clipboard is its 
 `dlopen`'s `mmap`, not `execve`). The crash record's reads of the game's memory are the builder's, from outside
 ([crash window](crash-window.md#how-it-runs)). `personality` and `socketpair` stay, which reach nothing new.
 
+**The title bar** where the compositor draws none (GNOME's Wayland) is libdecor's. Its GTK plugin loads icons through
+gdk-pixbuf, whose glycin loaders are programs, so GTK would abort the game. The builder gives every sandboxed game a
+`LIBDECOR_PLUGIN_DIR` of its own, `~/.local/share/longshot-libdecor` (listed; nothing in it
+read or written), holding a link to the system's
+Cairo plugin alone (the one beside the `libdecor-0.so.0` that `ldconfig -p` lists): a plainer title bar. Where that plugin is not
+installed, or that folder is a link or holds anything else, the game is given no read of it and the window has no title
+bar. A
+`LIBDECOR_PLUGIN_DIR` of your own is kept.
+
 ## What stays open
 
 Landlock grew with the kernel. On an older one the game is still confined, with these left open or served another way
