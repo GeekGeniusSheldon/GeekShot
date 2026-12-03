@@ -165,6 +165,7 @@ const char* dlss_why_text(int why) {
         "DLSS and DLAA: need a newer NVIDIA driver.",
         "DLSS and DLAA: DLSS's runtime was not found (the game folder's ngx folder, see the readme).",
         "DLSS and DLAA: NVIDIA's NGX on Linux loads DLSS's runtime only from a folder named in ASCII (see the readme).",
+        "DLSS and DLAA: NVIDIA's NGX could not start DLSS (the log says why).",
     };
     return why > 0 && why < DLSS_WHY_COUNT ? t[why] : nullptr;
 }

@@ -755,6 +755,44 @@ std::vector<fs::path> runtime_dirs(const fs::path& game) {
 /// (a project id of Longshot's own: NGX wants one with the custom engine type, any GUID)
 constexpr const char* kProjectId = "7b2f5d0c-6a1e-4c39-9f84-3d5e2a1b0c96";
 
+/// Whether DLSS's runtime is a file in one of the folders: kRuntime itself (Windows: in any case), or on Linux with a version
+/// after it (.310.9.16), not a name that only starts so (a backup). *loadable: in one NGX can load it from (Linux: by its
+/// real path, ASCII only, wide()). A folder that cannot be read through holds what was read of it
+bool runtime_there(const std::vector<fs::path>& dirs, bool* loadable) {
+    const auto named = [](const fs::path::string_type& n) {
+#ifdef _WIN32
+        return _wcsicmp(n.c_str(), kRuntimeName) == 0;
+#else
+        const std::string name = kRuntimeName;
+        if (n.rfind(name, 0) != 0) return false;
+        bool digit = true;   // (each part of the version has a digit)
+        for (size_t i = name.size(); i < n.size(); i++) {
+            const bool dot = n[i] == '.';
+            if (dot ? !digit : i == name.size() || n[i] < '0' || n[i] > '9') return false;
+            digit = !dot;
+        }
+        return digit;
+#endif
+    };
+    bool there = false;
+    for (const auto& d : dirs) {
+        // (increment's error, not the throwing ++: a folder lost while it is read must not end the game)
+        std::error_code ec;
+        for (fs::directory_iterator f(d, ec), end; !ec && f != end; f.increment(ec)) {
+            std::error_code kind;
+            if (!named(f->path().filename().native()) || !f->is_regular_file(kind)) continue;
+            there = true;
+#ifdef _WIN32
+            *loadable = true;
+#else
+            std::error_code real;
+            *loadable |= dlss_checks::ascii(fs::canonical(f->path(), real).native()) && !real;
+#endif
+        }
+    }
+    return there;
+}
+
 /// NGX on this device, once: false when DLSS cannot run here (the reason logged)
 bool ngx_init_locked() {
     State& s = st();
@@ -785,17 +823,29 @@ bool ngx_init_locked() {
     info.LoggingInfo.MinimumLoggingLevel = verbose ? NVSDK_NGX_LOGGING_LEVEL_ON : NVSDK_NGX_LOGGING_LEVEL_OFF;
     // (NGX also writes its own log files into the data folder; with RX_VK_DLSS_LOG=1 its lines go to ours instead)
     info.LoggingInfo.DisableOtherLoggingSinks = verbose;
+    std::string where;
+    for (const auto& d : dirs) where += (where.empty() ? "" : ", ") + shown(d);
+    // (for the menu: the runtime is looked for when DLSS does not run. The GPU is the reason only where NGX says the system
+    // does not support it: an RTX 3080 whose NGX answered 0xbad00002 (a platform error) was told it needs an RTX GPU)
+    bool loadable = false;
     NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_Init_with_ProjectID(kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM,
                                                               "1.0", wdata.c_str(), dev.instance, dev.physical, dev.device,
                                                               instance_proc(), vkGetDeviceProcAddr, &info);
     if (NVSDK_NGX_FAILED(r)) {
-        logf("vk: NVIDIA DLSS: NGX did not start (%#x): not an NVIDIA GPU, or its driver has no NGX", (unsigned)r);
-        g_why = DLSS_NEEDS_RTX;
+        const bool runtime = runtime_there(dirs, &loadable);
+        g_why = r == NVSDK_NGX_Result_FAIL_FeatureNotSupported ? DLSS_NEEDS_RTX
+              : r == NVSDK_NGX_Result_FAIL_OutOfDate ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : DLSS_NOT_STARTED;
+        logf("vk: NVIDIA DLSS: NGX did not start (%#x): %s (%s in %s)", (unsigned)r,
+             g_why == DLSS_NEEDS_RTX ? "this GPU or its driver does not support it"
+             : g_why == DLSS_NEEDS_DRIVER ? "it needs a newer driver" : "not said to be the GPU",
+             runtime ? kRuntime : "no runtime", where.c_str());
         return false;
     }
-    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_GetCapabilityParameters(&s.caps)) || !s.caps) {
-        logf("vk: NVIDIA DLSS: NGX has no capabilities for this device");
-        g_why = DLSS_NEEDS_RTX;
+    r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&s.caps);
+    if (NVSDK_NGX_FAILED(r) || !s.caps) {
+        g_why = runtime_there(dirs, &loadable) ? DLSS_NOT_STARTED : DLSS_NO_RUNTIME;
+        logf("vk: NVIDIA DLSS: NGX has no capabilities for this device (%#x; %s in %s)", (unsigned)r,
+             g_why == DLSS_NO_RUNTIME ? "no runtime" : kRuntime, where.c_str());
         return false;
     }
     // (NGX's C functions, not NVSDK_NGX_Parameter's virtual ones: its object comes from NVIDIA's MSVC-built library, whose
@@ -806,27 +856,13 @@ bool ngx_init_locked() {
     NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
     NVSDK_NGX_Parameter_GetUI(s.caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &major);
     NVSDK_NGX_Parameter_GetUI(s.caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minor);
-    std::string where;
-    for (const auto& d : dirs) where += (where.empty() ? "" : ", ") + shown(d);
     if (!available) {
         // (for the menu: a runtime found in none of the folders is the likely reason; with one there, the GPU (a GTX))
         int init = 0;
         NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &init);
-        // (Linux: NGX loads the runtime by its real path, ASCII only (wide()): one only in folders named otherwise is not
-        // loaded, FeatureInitResult 0xbad00004, though the GPU runs DLSS)
-        bool runtime = false, loadable = false;
-        std::error_code ec;
-        for (const auto& d : dirs)
-            for (const auto& f : fs::directory_iterator(d, ec))
-                if (f.path().filename().native().rfind(kRuntimeName, 0) == 0) {
-                    runtime = true;
-#ifdef _WIN32
-                    loadable = true;
-#else
-                    std::error_code real;
-                    loadable |= dlss_checks::ascii(fs::canonical(f.path(), real).native()) && !real;
-#endif
-                }
+        // (Linux: a runtime only in folders whose path is not ASCII is not loaded (wide()), FeatureInitResult 0xbad00004,
+        // though the GPU runs DLSS)
+        const bool runtime = runtime_there(dirs, &loadable);
         // (0xbad00004, NVSDK_NGX_Result_FAIL_FeatureNotFound, while NVIDIA Streamline runs (DLSS FG, vk_dlssg.cpp): NGX
         // did not find the runtime, though one is there. NGX keeps the folders of its first start in the process, which is
         // Streamline's then, and vk_dlssg.cpp names these folders to it too: a folder NGX was not told of, not the GPU)
@@ -841,9 +877,13 @@ bool ngx_init_locked() {
             logf("vk: NVIDIA DLSS: not available: NGX did not find %s (%#x, feature not found), though it is in %s: NVIDIA "
                  "Streamline (DLSS FG) started NGX first, and NGX looks only in the folders that start named",
                  kRuntime, (unsigned)init, where.c_str());
+        else if ((unsigned)init == (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound)
+            logf("vk: NVIDIA DLSS: not available: NGX did not load %s (%#x, feature not found), though it is in %s", kRuntime,
+                 (unsigned)init, where.c_str());
         else logf("vk: NVIDIA DLSS: not available on this GPU (%#x): DLSS needs an NVIDIA RTX GPU", (unsigned)init);
         g_why = needs_driver ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : !loadable ? DLSS_RUNTIME_NOT_ASCII
-              : not_found ? DLSS_NO_RUNTIME : DLSS_NEEDS_RTX;
+              : not_found ? DLSS_NO_RUNTIME
+              : (unsigned)init == (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound ? DLSS_NOT_STARTED : DLSS_NEEDS_RTX;
         return false;
     }
     if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&s.params)) || !s.params) return false;

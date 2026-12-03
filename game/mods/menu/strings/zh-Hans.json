@@ -161,6 +161,7 @@
  "DLSS Frame Generation runs at 2x on this GPU.": "此 GPU 上的 DLSS 帧生成固定运行在 2x。",
  "DLSS and DLAA look softer than the game's own upscaler: around 80% suits them.": "DLSS和DLAA看起来比游戏自带的放大技术更模糊：80%左右较合适。",
  "DLSS and DLAA: DLSS's runtime was not found (the game folder's ngx folder, see the readme).": "DLSS和DLAA：未找到DLSS运行时（游戏文件夹中的ngx文件夹，请参阅readme）。",
+ "DLSS and DLAA: NVIDIA's NGX could not start DLSS (the log says why).": "DLSS和DLAA：NVIDIA NGX未能启动DLSS（原因见日志）。",
  "DLSS and DLAA: NVIDIA's NGX on Linux loads DLSS's runtime only from a folder named in ASCII (see the readme).": "DLSS和DLAA：Linux上的NVIDIA NGX只会从名称全为ASCII字符的文件夹加载DLSS运行时（请参阅readme）。",
  "DLSS and DLAA: need a newer NVIDIA driver.": "DLSS和DLAA：需要更新版本的NVIDIA驱动程序。",
  "DLSS and DLAA: need an NVIDIA RTX GPU.": "DLSS和DLAA：需要NVIDIA RTX显卡。",

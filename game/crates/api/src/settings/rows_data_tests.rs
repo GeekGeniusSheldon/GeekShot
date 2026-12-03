@@ -293,6 +293,10 @@ fn framegen_auto_names_its_maker_and_by_says_why_dlss_fg_cannot_run_or_is_paused
     a.s.dlss_why = 3;
     let off = a.hint(&d, "frame_generation_by", 0).expect("cannot");
     assert_eq!(off, with("DLSS FG cannot run: %s", vec![t("DLSS and DLAA: need an NVIDIA RTX GPU.")]));
+    a.s.dlss_why = 7;
+    let off = a.hint(&d, "frame_generation_by", 0).expect("cannot");
+    let start = "DLSS and DLAA: NVIDIA's NGX could not start DLSS (the log says why).";
+    assert_eq!(off, with("DLSS FG cannot run: %s", vec![t(start)]));
     assert_eq!(a.hint(&d, "frame_generation_by", 1), None, "Built-in FG chosen");
     a.s.fg_unavailable = 1;
     assert_eq!(

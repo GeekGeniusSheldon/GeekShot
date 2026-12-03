@@ -168,6 +168,7 @@ hintWhen = [
   { when = "status.fgUnavailable % 128 == 2 && status.dlssWhy == 4", text = "DLSS FG cannot run: %s", vars = [{ text = "DLSS and DLAA: need a newer NVIDIA driver." }] },
   { when = "status.fgUnavailable % 128 == 2 && status.dlssWhy == 5", text = "DLSS FG cannot run: %s", vars = [{ text = "DLSS and DLAA: DLSS's runtime was not found (the game folder's ngx folder, see the readme)." }] },
   { when = "status.fgUnavailable % 128 == 2 && status.dlssWhy == 6", text = "DLSS FG cannot run: %s", vars = [{ text = "DLSS and DLAA: NVIDIA's NGX on Linux loads DLSS's runtime only from a folder named in ASCII (see the readme)." }] },
+  { when = "status.fgUnavailable % 128 == 2 && status.dlssWhy == 7", text = "DLSS FG cannot run: %s", vars = [{ text = "DLSS and DLAA: NVIDIA's NGX could not start DLSS (the log says why)." }] },
   { when = "status.fgUnavailable % 128 == 1", text = "DLSS FG cannot run: %s", vars = [{ text = "DLSS Frame Generation is turned off for this run (RX_VK_DLSS_FG=0)." }] },
   { when = "status.fgUnavailable % 128 == 2", text = "DLSS FG cannot run: %s", vars = [{ text = "NVIDIA DLSS does not run on this GPU." }] },
   { when = "status.fgUnavailable % 128 == 3", text = "DLSS FG cannot run: %s", vars = [{ text = "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick)." }] },

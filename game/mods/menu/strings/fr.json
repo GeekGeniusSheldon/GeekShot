@@ -163,6 +163,7 @@
  "DLSS Frame Generation runs at 2x on this GPU.": "DLSS Frame Generation fonctionne en 2x sur ce GPU.",
  "DLSS and DLAA look softer than the game's own upscaler: around 80% suits them.": "DLSS et DLAA sont moins nets que l'upscaler du jeu : environ 80% leur convient.",
  "DLSS and DLAA: DLSS's runtime was not found (the game folder's ngx folder, see the readme).": "DLSS et DLAA : le runtime DLSS est introuvable (dossier ngx dans le dossier du jeu, voir le readme).",
+ "DLSS and DLAA: NVIDIA's NGX could not start DLSS (the log says why).": "DLSS et DLAA : NGX de NVIDIA n'a pas pu démarrer DLSS (le journal indique pourquoi).",
  "DLSS and DLAA: NVIDIA's NGX on Linux loads DLSS's runtime only from a folder named in ASCII (see the readme).": "DLSS et DLAA : sous Linux, le NGX de NVIDIA ne charge le runtime DLSS que depuis un dossier au nom en ASCII (voir le readme).",
  "DLSS and DLAA: need a newer NVIDIA driver.": "DLSS et DLAA : nécessitent un pilote NVIDIA plus récent.",
  "DLSS and DLAA: need an NVIDIA RTX GPU.": "DLSS et DLAA : nécessitent un GPU NVIDIA RTX.",
