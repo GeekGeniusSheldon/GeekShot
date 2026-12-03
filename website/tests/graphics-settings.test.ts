@@ -48,6 +48,24 @@ test('frame-generation visibility has a badge and still requires its documented 
   assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Frame generation by/);
 });
 
+test('Dynamic resolution minimum has a badge and still requires its documented condition', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
+    .find(setting => setting.name === 'Dynamic resolution minimum');
+  assert(setting.badges.includes('While Dynamic resolution is On'));
+  const undocumented = page.replace('shown while Dynamic resolution is On; ', '');
+  assert.notEqual(undocumented, page);
+  assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Dynamic resolution minimum/);
+});
+
+test('Custom frame rate cap has a badge and still requires its documented condition', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
+    .find(setting => setting.name === 'Custom frame rate cap');
+  assert(setting.badges.includes('While Game frame rate cap is Custom'));
+  const undocumented = page.replace('shown while Game frame rate cap is Custom; ', '');
+  assert.notEqual(undocumented, page);
+  assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Custom frame rate cap/);
+});
+
 test('CRT-line visibility has a badge and still requires its documented condition', () => {
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
     .find(setting => setting.name === 'CRT lines');

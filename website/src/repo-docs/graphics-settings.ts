@@ -29,6 +29,8 @@ export const BADGES = [
   { test: /\bshown only with both NVIDIA Streamline's files\b/i, label: "With Streamline's and NGX's DLSS FG files", shown: true },
   { test: /\bshown while DLSS 5 is On\b/i, label: 'While DLSS 5 is On', shown: true },
   { test: /\bshown while Frame generation is on\b/i, label: 'While Frame generation is on', shown: true },
+  { test: /\bshown while Game frame rate cap is Custom\b/i, label: 'While Game frame rate cap is Custom', shown: true },
+  { test: /\bshown while Dynamic resolution is On\b/i, label: 'While Dynamic resolution is On', shown: true },
   { test: /\bshown while Dynamic resolution is Off\b/i, label: 'While Dynamic resolution is Off', shown: true },
   { test: /\bshown unless the Upscaler fixes the render size\b/i, label: 'Unless the Upscaler fixes the render size', shown: true },
   { test: /\bshown while Frame generation is Fixed\b/i, label: 'While Frame generation is Fixed', shown: true },

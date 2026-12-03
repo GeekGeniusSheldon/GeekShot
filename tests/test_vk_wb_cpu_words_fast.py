@@ -254,7 +254,7 @@ int main() {
                 std::vector<Copy> runs;
                 uint64_t cur = xorshift64(rng) % 64ull;
                 for (int k = 0; k < 5 && cur < pool_sz; k++) {
-                    const uint64_t len = std::min(pool_sz - cur, 1ull + (xorshift64(rng) % 512ull));
+                    const uint64_t len = std::min<uint64_t>(pool_sz - cur, 1ull + (xorshift64(rng) % 512ull));
                     runs.push_back({cur, cur, len});
                     cur += len + 1ull + (xorshift64(rng) % 256ull);
                 }
@@ -296,7 +296,7 @@ int main() {
                 const uint64_t gap = xorshift64(rng) % (block_sz / 2);
                 cur = std::min(limit, cur + gap);
                 if (cur >= limit) break;
-                const uint64_t sz = std::min(limit - cur, 1ull + (xorshift64(rng) % (block_sz * 3)));
+                const uint64_t sz = std::min<uint64_t>(limit - cur, 1ull + (xorshift64(rng) % (block_sz * 3)));
                 runs.push_back({cur, cur, sz});
                 in.push_back({cur, cur, sz});
                 cur += sz;

@@ -15,7 +15,7 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const python = process.platform === 'win32' ? 'python' : 'python3';
 
-// Runs Python with the script and its tests' helpers loaded as `saves` and `t`.
+// Runs Python with the script and its tests' helpers loaded as `saves` and `t`; its output, with Windows' line ends as \n.
 function py(code: string, ...args: string[]): string {
   const prelude = `
 import importlib.util, sys
@@ -30,7 +30,7 @@ def load(name, file):
 t = load("test_longshot_saves", "tests/test_longshot_saves.py")
 saves = t.saves
 `;
-  return execFileSync(python, ['-I', '-B', '-c', prelude + code, root, ...args], { encoding: 'utf8' });
+  return execFileSync(python, ['-I', '-B', '-c', prelude + code, root, ...args], { encoding: 'utf8' }).replaceAll('\r\n', '\n');
 }
 
 const dir = await mkdtemp(path.join(tmpdir(), 'save-scrub-test-'));

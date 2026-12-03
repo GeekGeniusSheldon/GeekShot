@@ -6,12 +6,14 @@
 # wide.outSize at its instruction; the cloth kernels' cloth.* sites (HOS_NATIVE_CLOTH, #2036) after cloth.solve, 2026-11-28;
 # the occlusion rasterizer's occ.* sites (HOS_NATIVE_OCC_RASTER, #2903) after cloth.bonesEnd, 2026-11-30;
 # the pool flags' pool.* sites (HOS_POOL_FLAGS_SITES, #2902) after foliage.impostorFlags, 2026-11-30; navi.turnHeading after steer.rateUpper, 2026-11-28;
-# the sound job's module sites (#2983) after sound.jobStep, 2026-12-02.
+# the sound job's module sites (#2983) after sound.jobStep, 2026-12-02; event.skip (Debug > Skip cinematics, #3029) after
+# opening.skipQuery, 2026-12-03.
 
 text.letterStep	system/text
 opening.request	core
 opening.timeline	core
 opening.skipQuery	core
+event.skip	core
 save.request	core
 camera.yawSpeed	core
 camera.pitchSpeed	core
