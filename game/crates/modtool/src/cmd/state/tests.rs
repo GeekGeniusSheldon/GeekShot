@@ -468,3 +468,49 @@ fn languages_lists_the_games_then_those_the_mods_on_add() {
     assert_eq!(r["chosen"], "en-US-x-retold");
     assert!(r["left_out"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn a_game_language_a_mod_adds_is_read_and_set_by_the_settings_command() {
+    let s = Scratch::new("state-settings-language");
+    s.write(
+        "profile/mods/retold/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/retold", "name": "Retold", "version": "1.0.0", "gameLanguages": [
+              {"id": "en-US-x-retold", "name": "English (Retold)", "base": "en-US"}]}"#,
+        ),
+    );
+    s.write(
+        "profile/profile.json",
+        r#"{"v": 1, "game": "game.nup", "mods": [{"id": "me/retold", "path": "mods/retold", "on": true}]}"#,
+    );
+    let file =
+        s.write("profile/settings/settings.toml", "[\"system/interface\"]\ngame_language = \"en-US-x-retold\"\n");
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let mut b = FakeBuilder::new("state-settings-language");
+    b.profile_dir = Some(s.path().join("profile"));
+    b.version_dir = Some(s.path().join("version"));
+    b.output = OutputMode::Json;
+    let row = |r: &Value| {
+        let all = r["settings"].as_array().unwrap();
+        let x = all.iter().find(|x| x["id"] == "game_language").unwrap();
+        (x["value"].as_i64().unwrap(), x["text"].as_str().unwrap().to_owned())
+    };
+    let line = || {
+        let t: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+        t["system/interface"]["game_language"].as_str().map(str::to_owned)
+    };
+    let cmd = ["settings", "system/interface", "--user", user.as_str()];
+    assert_eq!(row(&result(&b, &cmd)), (17, "English (Retold)".to_owned()), "after the game's 16, by its name");
+    for (n, code, name) in [(6, "it", "Italiano"), (17, "en-US-x-retold", "English (Retold)")] {
+        let set = format!("game_language={n}");
+        let r = result(&b, &[&cmd[..], &["--set", &set]].concat());
+        assert_eq!(row(&r), (n, name.to_owned()));
+        assert_eq!(line().as_deref(), Some(code));
+    }
+    // (past the languages: refused, nothing changed)
+    let (e, _) = b.run(&[&cmd[..], &["--set", "game_language=18"]].concat());
+    assert!(e.is_err());
+    assert_eq!(line().as_deref(), Some("en-US-x-retold"));
+    let r = result(&b, &[&cmd[..], &["--reset", "game_language"]].concat());
+    assert_eq!(row(&r), (0, "Auto".to_owned()));
+}

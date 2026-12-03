@@ -533,6 +533,14 @@ fn chosen_language(profile: &Path) -> Option<String> {
     None
 }
 
+/// The name of the Game language row's value `n`, as the row shows it; `None` for Auto (0) or past the languages.
+fn language_name(n: i64) -> Option<String> {
+    use api::game_languages as gl;
+    let code = gl::row_code(n)?;
+    let stock = gl::STOCK.iter().zip(gl::STOCK_NAMES).find(|(c, _)| **c == code).map(|(_, name)| name.to_owned());
+    stock.or_else(|| gl::find(&code).map(|a| a.lang.name))
+}
+
 /// `mod languages`: the [`languages_document`] of the profile's next start, a line a language for a person.
 pub(crate) fn languages(cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
     let st = mods_state::read(cx);
@@ -647,6 +655,10 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     let os: Arc<dyn Disk> = Arc::new(OsDisk);
     let disk: Arc<dyn Disk> = if writes { Arc::new(mods_state::FileDisk(os)) } else { Arc::new(ReadOnly(os)) };
     let mut storage = storage(&user, profile.as_deref(), disk);
+    // (the Game language row's list goes on with the languages the mods on add, as the game's does)
+    if m.settings.iter().any(|s| s.native.codec == api::settings::Codec::Language) {
+        api::game_languages::publish(st.loader.game_languages());
+    }
     let options = Arc::new(TomlFile::open(&st.places.options, Some(&st.places.options_old)));
     let mut service = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
     let mut changes: Vec<(String, Option<Value>)> = sets.into_iter().map(|(k, v)| (k, Some(v))).collect();
@@ -695,7 +707,12 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
             let mut v = normal::setting(&r.spec);
             let value: Value = serde_json::from_str(&r.value).unwrap_or(Value::Null);
             // (a choice's value is its option's index; its text, the option's label, is read-only)
-            v["text"] = api::settings::value_text(&r.spec, &value).into();
+            v["text"] = match r.spec.native.codec {
+                api::settings::Codec::Language => value.as_i64().and_then(language_name),
+                _ => None,
+            }
+            .unwrap_or_else(|| api::settings::value_text(&r.spec, &value))
+            .into();
             v["value"] = value;
             v["is_default"] = r.is_default.into();
             v["editable"] = (r.editable && !matches!(r.spec.store, api::settings::Store::Run)).into();
