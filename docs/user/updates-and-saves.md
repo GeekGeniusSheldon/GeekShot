@@ -79,6 +79,19 @@ The build reads your game and never changes it.
 | The shader caches and the logs | `cache` and `logs` in the game folder | `cache` and `logs` in the game folder |
 | The launcher, each version's builder and its tools, and the build files (about 2 GB, kept for quick updates, in `longshot-builder`) | The launcher's settings in `%LOCALAPPDATA%\LongshotLauncher`, each version in `%LOCALAPPDATA%\Longshot\data\versions`, the build files in `%LOCALAPPDATA%\Longshot\cache` (a portable launcher: `Longshot\data` and `Longshot\cache` beside it) | The settings in `~/.local/share/longshot/launcher`, each version in `~/.local/share/longshot/versions`, the build files in `~/.cache/longshot` |
 | NFC tags | `%LOCALAPPDATA%\Longshot\nfc` | `~/.local/share/longshot/nfc` |
+| Recordings, mod screenshots, the mouse's sensitivity | `%APPDATA%\Longshot` | `~/.local/share/longshot` |
+| The sandbox's record of the permissions it gave | `%LOCALAPPDATA%\Longshot\sandbox` | none |
+
+**A portable launcher** keeps all of these in its own `Longshot` folder instead: recordings, screenshots and the
+mouse's sensitivity in the profile's `user` folder (`Longshot\data\profiles\<profile>\user`; what `%APPDATA%\Longshot`
+or `~/.local/share/longshot` already held is copied there once and kept), the sandbox's record in
+`Longshot\data\sandbox`, and NFC tags in `Longshot\data\nfc`.
+
+Some things are Windows' and the graphics driver's and stay in `%LOCALAPPDATA%` with any launcher:
+
+- `Packages\longshot.game`: Windows makes it for the sandbox. `longshot-builder sandbox-revoke` removes it.
+- The graphics driver's own shader caches (`NVIDIA`, `AMD`, `Intel`, `D3DSCache`), made for the graphics cards the PC
+  has.
 
 - **Build files:** the launcher's **Storage** page shows them and **Remove** deletes them; that is safe, and the next
   build then takes as long as the first. A build from the command line keeps them in `%LOCALAPPDATA%\Longshot\Builder`

@@ -1220,7 +1220,9 @@ pub fn gather(
     };
     i.nup = nup_named(&index).map(|n| if n.is_absolute() { n } else { index_dir.as_ref().unwrap_or(&game).join(n) });
 
-    if let Some(data) = i.xdg_data_home.as_ref().filter(|d| d.join("longshot").is_dir()) {
+    // (the default tags' folder, made only when it is the one the game uses: no LONGSHOT_NFC_DIR)
+    let default_nfc = var(env, "LONGSHOT_NFC_DIR").is_none();
+    if let Some(data) = i.xdg_data_home.as_ref().filter(|d| default_nfc && d.join("longshot").is_dir()) {
         let _ = std::fs::create_dir_all(data.join("longshot/nfc"));
     }
     // (the settings' own folder, made ready by the builder before (crate::settings_folder, once a start), read alone:

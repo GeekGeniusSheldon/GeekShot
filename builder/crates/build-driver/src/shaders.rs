@@ -1832,7 +1832,7 @@ mod tests {
     }
 
     /// The Windows sandbox makes the drivers' shader cache folders in `%LOCALAPPDATA%` before each confined start
-    /// (build_core::sandbox_windows::plan::DRIVER_CACHES: AMD's VkCache on an NVIDIA PC too). The drivers' id, which
+    /// (build_core::sandbox_windows::plan::DRIVER_CACHES, those of the PC's GPUs). The drivers' id, which
     /// names the shader cache folder and keys the preparation, is the same before and after: else the start after the
     /// first confined one found another, empty cache folder and prepared every shader again.
     #[test]

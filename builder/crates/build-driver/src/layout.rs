@@ -126,20 +126,14 @@ fn existing_or<const N: usize>(older: [PathBuf; N], fresh: PathBuf) -> PathBuf {
 pub fn portable_launcher_folders(version: &Path) -> Option<(&Path, PathBuf)> {
     let versions = version.parent().filter(|p| p.file_name().is_some_and(|name| name == "versions"))?;
     let data = versions.parent()?;
-    let regular = |p: PathBuf| p.symlink_metadata().is_ok_and(|m| m.is_file());
-    if data.file_name().is_some_and(|name| name == "data") {
-        let container = data.parent()?;
-        if container.file_name().is_some_and(|name| name == "Longshot") && regular(container.join(".portable")) {
-            return Some((data, container.join("cache/longshot-builder")));
-        }
+    if !build_core::portable::marked(data) {
+        return None;
     }
-    let name = data.file_name()?;
-    let marked = (name == "Longshot" && regular(data.join(".portable")))
-        || (cfg!(windows) && name == "LongshotLauncher-data" && regular(data.parent()?.join("portable")))
-        || (cfg!(target_os = "linux")
-            && data.extension().is_some_and(|ext| ext == "home")
-            && regular(data.with_extension("")));
-    marked.then(|| (data, data.join("work/longshot-builder")))
+    let cache = match data.parent() {
+        Some(container) if data.file_name().is_some_and(|name| name == "data") => container.join("cache"),
+        _ => data.join("work"),
+    };
+    Some((data, cache.join("longshot-builder")))
 }
 
 /// A folder holding existing user state, including one we lack permission to inspect.

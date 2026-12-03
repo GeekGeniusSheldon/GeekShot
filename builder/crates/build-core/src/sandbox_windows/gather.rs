@@ -229,6 +229,29 @@ fn clean(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.contains(['\t', '\r', '\n']))
 }
 
+/// The display adapters' class: one subkey per adapter (0000, 0001, ...), also one with no display of its own.
+const ADAPTERS: &str = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+/// The PCI vendor ids of this PC's display adapters, from the registry (`reg`: crate::machine_registry), no driver
+/// loaded: which drivers' shader cache folders are made. Empty when none says one.
+fn gpu_vendors(reg: impl Fn(&str) -> (Vec<(String, String)>, Vec<String>)) -> Vec<u32> {
+    let mut vendors = Vec::new();
+    for a in reg(ADAPTERS).1.iter().filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit())) {
+        let (values, _) = reg(&format!(r"{ADAPTERS}\{a}"));
+        let id = values.iter().find(|v| v.0.eq_ignore_ascii_case("MatchingDeviceId"));
+        // (`pci\ven_10de&dev_2684...`)
+        let vendor = id.and_then(|(_, id)| {
+            let id = id.to_ascii_lowercase();
+            let at = id.find("ven_")? + 4;
+            u32::from_str_radix(id.get(at..at + 4)?, 16).ok()
+        });
+        if let Some(v) = vendor.filter(|v| !vendors.contains(v)) {
+            vendors.push(v);
+        }
+    }
+    vendors
+}
+
 /// The folders never granted, nor anything above them: the player's own folders, Windows', Program Files,
 /// ProgramData (host/sandbox_windows.c `never_of`), as the game's environment has them.
 fn never_of(env: &Env) -> Vec<String> {
@@ -391,7 +414,8 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     };
     let ngx = local.as_ref().map(|l| format!("{l}\\Longshot\\ngx"));
     let dlss = whole(env.get("RX_VK_DLSS_DIR"), &cwd);
-    let record = super::record_path_in(local.as_deref());
+    let portable = crate::portable::data_of(&get, Path::new(cmd.get_program()));
+    let record = super::record_path_for(portable.as_deref().and_then(Path::to_str), local.as_deref());
     let game_ngx = is_dir(Some(&format!("{game}\\ngx")));
     // (from the builder's own environment, never a file of switches: a folder outside the game's is not theirs to name)
     let streamline = program_files.iter().any(|f| f.to_ascii_lowercase().ends_with("\\sl.interposer.dll"));
@@ -418,6 +442,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         image: image.filter(|i| exists(i)),
         nup: nup_of(image_arg(&a, &cwd).as_deref(), &game, &cwd),
         local_appdata: local.clone(),
+        gpu_vendors: gpu_vendors(crate::machine_registry),
         nfc_dir,
         shader_store,
         shader_cache,
@@ -537,7 +562,13 @@ mod tests {
         assert_eq!(v["layer"]["library_path"], format!("{junction}\\longshot_vk.dll"));
         assert_eq!(
             prepare_layer(&junction, |p, follow| {
-                if follow { Ok(real.clone()) } else if p.ends_with(LAYER_DIR) { Err("a link") } else { Ok(p.to_owned()) }
+                if follow {
+                    Ok(real.clone())
+                } else if p.ends_with(LAYER_DIR) {
+                    Err("a link")
+                } else {
+                    Ok(p.to_owned())
+                }
             }),
             None,
             "a link in place of the layer folder is refused"
@@ -560,5 +591,21 @@ mod tests {
         assert_eq!(nvidia_models(data, |p, follow| if follow { Ok(p.to_owned()) } else { Err("a link") }), None);
         assert_eq!(nvidia_models(data, |_, _| Ok(r"D:\elsewhere".into())), None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod vendor_tests {
+    #[test]
+    fn the_adapters_vendors() {
+        let reg = |path: &str| -> (Vec<(String, String)>, Vec<String>) {
+            if path == super::ADAPTERS {
+                return (vec![], vec!["0000".into(), "0001".into(), "Properties".into()]);
+            }
+            let id = if path.ends_with("0000") { r"PCI\VEN_10DE&DEV_2204" } else { r"pci\ven_1002&dev_164e" };
+            (vec![("MatchingDeviceId".into(), id.into())], vec![])
+        };
+        assert_eq!(super::gpu_vendors(reg), [0x10de, 0x1002]);
+        assert!(super::gpu_vendors(|_: &str| (vec![], vec![])).is_empty());
     }
 }

@@ -11,13 +11,14 @@
 //! ([`own`]): the game reads no file of switches, so it has no copy.
 
 /// The names, each whole.
-pub const OWN: [&str; 6] = [
+pub const OWN: [&str; 7] = [
     "HOS_SANDBOX",
     "LONGSHOT_BUILDER_PIPES",
     "LONGSHOT_PADS_FD",
     "LONGSHOT_FILES_FD",
     "LONGSHOT_CRASH_BLOCK",
     "LONGSHOT_NUP_HANDLE",
+    crate::portable::DATA_VAR,
 ];
 
 /// And every name that starts with this (the sandbox's own switches).

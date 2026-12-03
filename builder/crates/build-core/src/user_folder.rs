@@ -7,6 +7,10 @@
 //! `user/`; a game started with nothing, `$XDG_DATA_HOME/longshot` (`~/.local/share/longshot`) or `%APPDATA%\Longshot`,
 //! the folder the Longshot Launcher gives every build, so a rebuilt or updated game folder still finds its saves.
 //!
+//! Under a portable Longshot Launcher (crate::portable) a game started with nothing has its profile's `user/` instead,
+//! so nothing goes in the player's own folders; what the shared place holds of the player's is copied there once
+//! ([`carry_shared`]), kept where it was.
+//!
 //! A `user/` folder beside the game's program from before is moved there the first time, entry by entry ([`settle`]):
 //! each copied whole into the new place under `.moving-<name>`, then the names of the move written (`.moving-names`),
 //! then each copy renamed to its name, then the list renamed `.moved-names` (the move's commit), and only then the old
@@ -124,8 +128,59 @@ pub fn user_of(
         return Some(whole(OsStr::new("user"), if a.image { cwd } else { &game }));
     }
     let old = game.join("user");
-    let Some(new) = new_place(get) else { return Some(old) };
-    Some(if do_settle { settle(&old, &new, notes, &mut |_| false) } else { decided(&old, &new) })
+    let shared = new_place(get);
+    // (a portable launcher's: the profile's user/, else the data folder's own)
+    let portable = crate::portable::data_of(get, &exe).map(|data| {
+        let profile = get("LONGSHOT_PROFILE").filter(|p| !p.is_empty());
+        profile.map_or(data, |p| whole(&p, cwd)).join("user")
+    });
+    let Some(new) = portable.clone().or_else(|| shared.clone()) else { return Some(old) };
+    if !do_settle {
+        return Some(decided(&old, &new));
+    }
+    let chosen = settle(&old, &new, notes, &mut |_| false);
+    if let (Some(from), true) = (shared, portable.is_some() && chosen == new) {
+        carry_shared(&from, &new, notes);
+    }
+    Some(chosen)
+}
+
+/// What of the player's the game keeps in its user folder outside a profile's saves and settings.
+const CARRIED: [&str; 4] = ["longshot_mod_items.txt", "mouse_sens.txt", "recordings", "screenshots"];
+
+/// The mark that [`carry_shared`] is done.
+const CARRIED_MARK: &str = ".copied-from-shared";
+
+/// [`CARRIED`] copied once from the shared place `from` into a portable launcher's user folder `to`: an entry `to`
+/// has already is its own and stays. Copied, never moved: an installed launcher's games still use `from`. Each entry
+/// is copied beside its name and renamed to it, so a start cut half way copies it again.
+fn carry_shared(from: &Path, to: &Path, notes: &mut Vec<String>) {
+    let mark = to.join(CARRIED_MARK);
+    if mark.exists() || !from.is_dir() {
+        return;
+    }
+    let mut whole = true;
+    for name in CARRIED {
+        let (source, target) = (from.join(name), to.join(name));
+        if !there(&source) || there(&target) {
+            continue;
+        }
+        let part = to.join(format!(".copying-{name}"));
+        gone(&part);
+        if copy_tree(&source, &part, &[from], to) && std::fs::rename(&part, &target).is_ok() {
+            notes.push(format!("user folder: {name} copied from {}, which keeps it", from.display()));
+        } else {
+            gone(&part);
+            whole = false;
+            notes.push(format!(
+                "user folder: {name} of {} could not be copied: tried again at the next start",
+                from.display()
+            ));
+        }
+    }
+    if whole {
+        let _ = std::fs::write(mark, "");
+    }
 }
 
 /// Whether a save's journal is not finished in `user` (its `save-work/` has a `.journal`, or cannot be read).
@@ -644,6 +699,44 @@ mod tests {
         assert_eq!(std::fs::read_to_string(synced.join("keep")).unwrap(), "theirs", "what it names left alone");
         assert_eq!(std::fs::read_link(t.new.join("save/recs")).unwrap(), t.new.join("recordings"));
         let _ = std::fs::remove_dir_all(&t.root);
+    }
+
+    /// A portable launcher's start: the profile's user/, the player's files of the shared place copied there once and
+    /// kept where they were.
+    #[test]
+    fn a_portable_launcher_s_user_folder_is_the_profile_s() {
+        let root = std::env::temp_dir().join(format!("l-user-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("image.bin"), "x").unwrap();
+        let exe = game.join("longshot-game");
+        std::fs::write(&exe, "x").unwrap();
+        let (shared, data) = (root.join("shared"), root.join("portable"));
+        let profile = data.join("profiles/ana");
+        let from = shared.join(if cfg!(windows) { "Longshot" } else { "longshot" });
+        std::fs::create_dir_all(from.join("recordings")).unwrap();
+        std::fs::write(from.join("recordings/a"), "movie").unwrap();
+        std::fs::write(from.join("mouse_sens.txt"), "2").unwrap();
+        std::fs::create_dir_all(from.join("save")).unwrap();
+        let get = |k: &str| match k {
+            "XDG_DATA_HOME" | "APPDATA" => Some(shared.clone().into_os_string()),
+            "LONGSHOT_PORTABLE_DATA" => Some(data.clone().into_os_string()),
+            "LONGSHOT_PROFILE" => Some(profile.clone().into_os_string()),
+            _ => None,
+        };
+        let mut notes = Vec::new();
+        let user = profile.join("user");
+        assert_eq!(user_of(&exe, &[], &root, &get, true, &mut notes), Some(user.clone()));
+        assert_eq!(std::fs::read_to_string(user.join("recordings/a")).unwrap(), "movie");
+        assert_eq!(std::fs::read_to_string(user.join("mouse_sens.txt")).unwrap(), "2");
+        assert!(!user.join("save").exists(), "the saves are the profile's, carried by play");
+        assert!(from.join("mouse_sens.txt").is_file(), "copied, never moved");
+        std::fs::remove_file(user.join("mouse_sens.txt")).unwrap();
+        assert_eq!(user_of(&exe, &[], &root, &get, true, &mut notes), Some(user.clone()));
+        assert!(!user.join("mouse_sens.txt").exists(), "once");
+        assert_eq!(user_of(&exe, &[], &root, &get, false, &mut notes), Some(user), "the plan's choice is the same");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

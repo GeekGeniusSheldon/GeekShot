@@ -126,7 +126,7 @@ the libraries it loads do, and no layer of the game's reaches their calls.
   (`/tmp/longshot-<uid>`), `/dev/shm` under Steam, and the drivers' shader caches: Mesa's and NVIDIA's of the game's own
   (`~/.cache/longshot/mesa`, `~/.cache/longshot/nvidia`, which the builder names in `MESA_SHADER_CACHE_DIR` and
   `__GL_SHADER_DISK_CACHE_PATH` when neither you nor Steam named one, `build_core::driver_caches`; else the one named),
-  AMDVLK's `~/.cache/AMD/VkCache`.
+  AMDVLK's `~/.cache/AMD/VkCache`. A portable launcher's Mesa and NVIDIA caches are in `driver-cache/` of its cache.
 - **Windows** ([ACLs](#what-keeps-an-acl)): the program's own files (the exe and its DLLs, each alone), the drivers'
   shader caches and DLSS's runtime.
 
@@ -353,7 +353,7 @@ the builder then trusts: each op holds what it is given to its own rule.
   outside (Linux `process_vm_readv` of the stopped game, its parent's; Windows through the process handle it holds).
   The game writes no file for it. On Windows, with `HOS_CRASH_MINIDUMP`, the builder also takes the minidump as the
   game crashes, once a run at most, into a folder of its own the game is never granted
-  (`%LOCALAPPDATA%\Longshot\sandbox\dumps`), and only for a crash's exception code, from the exception and context
+  (the record's folder's `dumps`: `%LOCALAPPDATA%\Longshot\sandbox\dumps`), and only for a crash's exception code, from the exception and context
   the game copied into the block (`MiniDumpWriteDump` with its filter: no extra memory, no module's data, code,
   CodeView or misc records, the crashing thread's stack alone; its writes come through the builder, and the first that
   would pass 64 MiB stops the dump, which is deleted). Accepted: dbghelp still reads the hostile process's memory to
@@ -673,7 +673,8 @@ is Windows' to allow, as on the PCs where the call succeeds. `tests/test_sandbox
 Only what Windows or a driver opens itself as the container, never a folder of the player's: the program's own files
 (the exe and the DLLs beside it, each by an ACE of its own, read and run: Windows' loader maps them; not the game folder
 they are in, whose logs, crash records, mods and a portable user folder the builder serves), the drivers' shader caches under `%LOCALAPPDATA%` (written:
-`plan::DRIVER_CACHES`) and DLSS's runtime (`%LOCALAPPDATA%\Longshot\ngx`, `RX_VK_DLSS_DIR` from the real environment, and the
+`plan::DRIVER_CACHES`; made only for the vendors of the PC's display adapters, another vendor's granted when it is
+there) and DLSS's runtime (`%LOCALAPPDATA%\Longshot\ngx`, `RX_VK_DLSS_DIR` from the real environment, and the
 game folder's `ngx\`, where a build places it, the one grant under that folder beside the program's files; read).
 
 Where the account may not change a program file's permissions, the game does not start, with that reason on its error output;
@@ -682,7 +683,8 @@ folder open with no delete sharing, refuses a reparse point, a short (8.3) name 
 grants nothing at or above your own folders (the profile, `%APPDATA%`, `%LOCALAPPDATA%`, Windows, Program Files,
 ProgramData, a drive's root) or on a network share. Accepted: the ACE is pushed down to what the folder holds, so a
 hard link the container made in a written folder gets it on the linked file, which Windows' hard-link mitigation bounds
-to files the container could write already. Each grant is written to `%LOCALAPPDATA%\Longshot\sandbox\sandbox_grants.txt`,
+to files the container could write already. Each grant is written to `%LOCALAPPDATA%\Longshot\sandbox\sandbox_grants.txt`
+(a portable launcher's: `sandbox\sandbox_grants.txt` in its data folder, [`portable.rs`](../../../builder/crates/build-core/src/portable.rs)),
 which no grant reaches. A grant an older start made on the player's folders is taken back at the next start
 (`sandbox: N grants of an older start taken back`); `longshot-builder sandbox-revoke` takes back every grant the record
 lists, only the container's own ACEs (its SID from its name, `Longshot.Game`), and deletes the container's profile: the

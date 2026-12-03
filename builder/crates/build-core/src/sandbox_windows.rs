@@ -196,8 +196,18 @@ pub struct Plan {
 
 /// The record's file and its folder, `%LOCALAPPDATA%\Longshot\sandbox`, for `local_appdata`.
 pub fn record_path_in(local_appdata: Option<&str>) -> Option<(String, String)> {
-    let base = path_norm(local_appdata.filter(|l| !l.is_empty())?)?;
-    let dir = path_norm(&format!("{}{}Longshot\\sandbox", base, if base.ends_with('\\') { "" } else { "\\" }))?;
+    record_under(local_appdata?, "Longshot\\sandbox")
+}
+
+/// The record's file and its folder for this start: a portable launcher's `sandbox\` in its data folder `portable`
+/// (crate::portable), else [`record_path_in`] (a portable folder with no drive's whole path, on a share say, too).
+pub fn record_path_for(portable: Option<&str>, local_appdata: Option<&str>) -> Option<(String, String)> {
+    portable.and_then(|data| record_under(data, "sandbox")).or_else(|| record_path_in(local_appdata))
+}
+
+fn record_under(base: &str, tail: &str) -> Option<(String, String)> {
+    let base = path_norm(Some(base).filter(|b| !b.is_empty())?)?;
+    let dir = path_norm(&format!("{}{}{tail}", base, if base.ends_with('\\') { "" } else { "\\" }))?;
     Some((format!("{dir}\\sandbox_grants.txt"), dir))
 }
 
@@ -226,8 +236,8 @@ pub fn dump_is_crash(code: u32) -> bool {
 
 /// The builder's own folder for a run's crash dump (the record's `dumps\`: never granted, nor anything at, above or
 /// under it, [`plan::Grants::add`]), whence it is copied into `bug-reports\local-only\` after the run.
-pub fn dump_dir_in(local_appdata: Option<&str>) -> Option<String> {
-    record_path_in(local_appdata).map(|(_, d)| format!("{d}\\dumps"))
+pub fn dump_dir_in(portable: Option<&str>, local_appdata: Option<&str>) -> Option<String> {
+    record_path_for(portable, local_appdata).map(|(_, d)| format!("{d}\\dumps"))
 }
 
 /// What a grant that failed does to the start.
@@ -645,9 +655,14 @@ mod os {
         out
     }
 
-    /// The record's file and its folder, `%LOCALAPPDATA%\Longshot\sandbox`.
+    /// A portable launcher's data folder, for this builder.
+    fn portable_data() -> Option<String> {
+        crate::portable::own_data().and_then(|d| d.to_str().map(str::to_owned))
+    }
+
+    /// The record's file and its folder ([`super::record_path_for`]).
     fn record_path() -> Option<(String, String)> {
-        super::record_path_in(std::env::var("LOCALAPPDATA").ok().as_deref())
+        super::record_path_for(portable_data().as_deref(), std::env::var("LOCALAPPDATA").ok().as_deref())
     }
 
     fn read_record(path: &str) -> Option<Record> {
@@ -660,18 +675,23 @@ mod os {
     }
 
     /// `longshot-builder sandbox-revoke`: the record's grants taken back from the container (its SID derived from
-    /// its name, never the record's) but those at or above the never list; the record and the profile deleted. Its
+    /// its name, never the record's) but those at or above the never list; the record and the profile deleted. A
+    /// portable launcher's record and the per-user one (an installed launcher's, or an earlier start's) both. Its
     /// lines on stdout; 0 done, 1 some could not be, 2 no record.
     pub fn revoke_all() -> i32 {
-        let Some((path, dir)) = record_path() else {
-            println!("@@sandbox no record of grants");
+        let mut records: Vec<(String, String)> = record_path().into_iter().collect();
+        if let Some(old) = super::record_path_in(std::env::var("LOCALAPPDATA").ok().as_deref())
+            && !records.contains(&old)
+        {
+            records.push(old);
+        }
+        let read: Vec<(String, String, Record)> =
+            records.iter().filter_map(|(p, d)| read_record(p).map(|r| (p.clone(), d.clone(), r))).collect();
+        if read.is_empty() {
+            let looked: Vec<&str> = records.iter().map(|(p, _)| p.as_str()).collect();
+            println!("@@sandbox no record of grants in {}", looked.join(" or "));
             return 2;
-        };
-        let Some(mut r) = read_record(&path) else {
-            println!("@@sandbox no record of grants in {path}");
-            return 2;
-        };
-        let skipped = r.keep(&never(Some(&dir)));
+        }
         let sid = match container_sid(false) {
             Ok(s) => s,
             Err(e) => {
@@ -679,22 +699,29 @@ mod os {
                 return 1;
             }
         };
-        let mut failed = 0;
-        for (_, p) in &r.grants {
-            if !revoke(p, &sid) {
-                failed += 1;
-                println!("@@sandbox could not take back {p}");
+        let (mut taken, mut failed, mut skipped) = (0, 0, 0);
+        for (path, dir, mut r) in read {
+            skipped += r.keep(&never(Some(&dir)));
+            let mut kept = 0;
+            for (_, p) in &r.grants {
+                if !revoke(p, &sid) {
+                    kept += 1;
+                    println!("@@sandbox could not take back {p}");
+                }
+            }
+            taken += r.grants.len() - kept;
+            failed += kept;
+            if kept == 0 {
+                let _ = std::fs::remove_file(&path);
             }
         }
         if failed == 0 {
-            let _ = std::fs::remove_file(&path);
             let name = wide(CONTAINER);
             // SAFETY: a NUL-ended name living across the call.
             unsafe { DeleteAppContainerProfile(name.as_ptr()) };
         }
         println!(
-            "@@sandbox {} grants taken back, {failed} not, {skipped} left (at or above the player's own folders)",
-            r.grants.len() - failed
+            "@@sandbox {taken} grants taken back, {failed} not, {skipped} left (at or above the player's own folders)"
         );
         i32::from(failed > 0)
     }
@@ -1918,7 +1945,9 @@ mod os {
         /// The dump of `game` (process `pid`, crashing thread `tid`, its exception in `block`) taken and copied into
         /// `game_dir`'s `bug-reports\local-only\`: what became of it, for the record.
         pub fn take(game: &OwnedHandle, pid: u32, tid: u32, block: &[u8], game_dir: &Path) -> String {
-            let Some(work) = super::super::dump_dir_in(std::env::var("LOCALAPPDATA").ok().as_deref()) else {
+            let portable = crate::portable::own_data().and_then(|d| d.to_str().map(str::to_owned));
+            let local = std::env::var("LOCALAPPDATA").ok();
+            let Some(work) = super::super::dump_dir_in(portable.as_deref(), local.as_deref()) else {
                 return "failed; no %LOCALAPPDATA% for the builder's dump".into();
             };
             let (dump, outcome) = write(game, pid, tid, block, Path::new(&work));
@@ -2171,6 +2200,17 @@ mod tests {
         assert_eq!(program_data_value(None), None);
     }
 
+    /// A portable launcher's record is in its data folder; one on a share has the per-user one.
+    #[test]
+    fn a_portable_record_is_in_the_portable_folder() {
+        let local = Some(r"C:\Users\p\AppData\Local");
+        let dir = |p: Option<&str>| record_path_for(p, local).map(|(_, d)| d).unwrap();
+        assert_eq!(dir(Some(r"E:\Longshot\data")), r"E:\Longshot\data\sandbox");
+        assert_eq!(dir(Some(r"\\nas\Longshot\data")), r"C:\Users\p\AppData\Local\Longshot\sandbox");
+        assert_eq!(dir(None), r"C:\Users\p\AppData\Local\Longshot\sandbox");
+        assert_eq!(dump_dir_in(Some(r"E:\Longshot\data"), local).unwrap(), r"E:\Longshot\data\sandbox\dumps");
+    }
+
     /// A dump's writes stop at the cap, checked as they are made (never a file past it written first).
     #[test]
     fn a_dump_s_writes_stop_at_the_cap() {
@@ -2194,7 +2234,7 @@ mod tests {
     fn the_builder_s_crash_dump() {
         assert!(dump_is_crash(0xC000_0005) && dump_is_crash(0xC000_0409) && dump_is_crash(0xE06D_7363));
         assert!(!dump_is_crash(0x8000_0003) && !dump_is_crash(0x4001_0006) && !dump_is_crash(0) && !dump_is_crash(1));
-        let dir = dump_dir_in(Some(r"C:\Users\p\AppData\Local")).unwrap();
+        let dir = dump_dir_in(None, Some(r"C:\Users\p\AppData\Local")).unwrap();
         assert_eq!(dir, r"C:\Users\p\AppData\Local\Longshot\sandbox\dumps");
         let mut i = plan::Input {
             game_dir: Some(r"C:\Games\Longshot".into()),

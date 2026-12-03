@@ -65,6 +65,8 @@ pub struct Input {
     pub nup: Option<String>,
     /// `%LOCALAPPDATA%`: the drivers' shader caches.
     pub local_appdata: Option<String>,
+    /// The PCI vendor ids of this PC's display adapters: whose cache folders are made (empty: not known, all made).
+    pub gpu_vendors: Vec<u32>,
     /// `LONGSHOT_NFC_DIR`, else `%LOCALAPPDATA%\Longshot\nfc`.
     pub nfc_dir: Option<String>,
     /// The renderer's shader store (gpu/vk/spirv_pack.h): `LONGSHOT_SHADER_STORE`, else `%LOCALAPPDATA%\Longshot\shaders`.
@@ -258,8 +260,9 @@ pub fn short_name(part: &str) -> bool {
 
 pub use crate::files_rules::{GAME_SUBDIRS, USER_SUBDIRS};
 /// The drivers' shader caches under `%LOCALAPPDATA%`: NVIDIA's (D3D's and Vulkan's DXCache, OpenGL's GLCache), AMD's
-/// (Vulkan's VkCache, D3D's DxCache and DxcCache), Intel's ShaderCache and D3D's own D3DSCache. Made first, so a
-/// driver that would make its folder on its first start finds it there with its grant.
+/// (Vulkan's VkCache, D3D's DxCache and DxcCache), Intel's ShaderCache and D3D's own D3DSCache. Made first for the GPUs
+/// this PC has ([`cache_needed`]), so a driver that would make its folder on its first start finds it there with its
+/// grant; another vendor's folder is granted only when it is there already.
 pub const DRIVER_CACHES: [&str; 7] = [
     "NVIDIA\\DXCache",
     "NVIDIA\\GLCache",
@@ -269,6 +272,18 @@ pub const DRIVER_CACHES: [&str; 7] = [
     "Intel\\ShaderCache",
     "D3DSCache",
 ];
+
+/// Whether this PC may load the driver of cache folder `cache` (one of [`DRIVER_CACHES`]): `vendors` its display
+/// adapters' PCI ids, empty when not known.
+pub fn cache_needed(cache: &str, vendors: &[u32]) -> bool {
+    let vendor = match cache.split('\\').next() {
+        Some("NVIDIA") => 0x10de,
+        Some("AMD") => 0x1002,
+        Some("Intel") => 0x8086,
+        _ => return true, // (D3D's own: every adapter's)
+    };
+    vendors.is_empty() || vendors.contains(&vendor)
+}
 
 /// Where one of [`GAME_SUBDIRS`] is in the game folder: an organized folder's diagnostics (logs, performance
 /// summaries) in `diagnostics\`, every other at the top, as in the flat layout.
@@ -448,7 +463,8 @@ pub fn plan(input: &Input) -> (bool, Grants) {
     p.guard = [Some(g), i.program_dir.as_deref()].into_iter().flatten().filter_map(path_norm).collect();
     if i.local_appdata.is_some() {
         for c in DRIVER_CACHES {
-            p.add_in(i, i.local_appdata.as_deref(), c, Access::Write, true, "a driver's shader cache");
+            let make = cache_needed(c, &i.gpu_vendors);
+            p.add_in(i, i.local_appdata.as_deref(), c, Access::Write, make, "a driver's shader cache");
         }
     }
     for d in i.dlss_dirs.iter().take(2) {
@@ -601,6 +617,18 @@ mod tests {
         let g = p.find(r"D:\Profiles\two\settings").expect("granted");
         assert!(g.access == Access::Read && g.served, "read, served by the builder (its settings_write writes)");
         assert!(p.find(r"D:\Profiles\two\settings\settings.toml").is_none(), "no grant of the file");
+    }
+
+    /// Only the folders of this PC's GPUs are made; another vendor's is granted when it is there already.
+    #[test]
+    fn only_the_pc_s_drivers_cache_folders_are_made() {
+        let mut i = layout();
+        i.gpu_vendors = vec![0x10de];
+        let p = made(&i);
+        let make = |c: &str| p.find(&format!(r"C:\Users\p\AppData\Local\{c}")).expect("granted").make;
+        assert!(make(r"NVIDIA\DXCache") && make(r"NVIDIA\GLCache") && make("D3DSCache"));
+        assert!(!make(r"AMD\VkCache") && !make(r"Intel\ShaderCache"));
+        assert!(cache_needed(r"AMD\VkCache", &[]), "not known: made");
     }
 
     /// A launcher profile's folder (tests/test_sandbox_profile.py): its mods\ read, its saves\ save tree written (the

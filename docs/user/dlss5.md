@@ -11,7 +11,8 @@ NVIDIA's own file holds its FP8 model, which runs on RTX 50 GPUs only. On Window
 Longshot does not include or download the model. Put NVIDIA's `nvngx_dlssnr.dll` in one of these folders:
 
 - the game's `ngx` folder, beside `nvngx_dlss.dll`;
-- `%LOCALAPPDATA%\Longshot\ngx`, which a Launcher update does not touch;
+- `%LOCALAPPDATA%\Longshot\ngx`, which a Launcher update does not touch (a portable launcher's **Add** copies them into
+  its own `Longshot\data\ngx` instead);
 - the folder `RX_VK_DLSS_DIR` names.
 
 Start the game. Longshot looks for the file once at each start. NVIDIA's runtime loads only a file that NVIDIA signed: a

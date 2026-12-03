@@ -128,7 +128,7 @@ date and starts it with your profile. Start `Longshot.exe` (`Longshot` on Linux)
 
 | Argument | What it does |
 |---|---|
-| `--user <folder>` | Where the game keeps your recordings, the mouse's sensitivity and its temporary files. Default: `%APPDATA%\Longshot` on Windows, `~/.local/share/longshot` on Linux (an old `user` folder in the game folder is moved there once). Your saves and settings are your profile's, wherever `--user` points |
+| `--user <folder>` | Where the game keeps your recordings, the mouse's sensitivity and its temporary files. Default: `%APPDATA%\Longshot` on Windows, `~/.local/share/longshot` on Linux; with a portable launcher, the profile's `user` folder (an old `user` folder in the game folder is moved there once). Your saves and settings are your profile's, wherever `--user` points |
 | `--romfs <folder>` | A folder of the game's files (an unpacked RomFS) to read instead of your `.nup` |
 | `--prepare-shaders` | Prepare the shaders as the first start does, then exit |
 | `--compile-shaders all` or `most` | What this run's preparation builds ([build options](#build-options)) |

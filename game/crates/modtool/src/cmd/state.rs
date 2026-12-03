@@ -564,6 +564,7 @@ pub(crate) fn languages(cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
 
 /// The user folder the game keeps its mods' stores in (`host/hos_main.c`'s `saves_dir`): `%APPDATA%\Longshot` on
 /// Windows, `$XDG_DATA_HOME/longshot` or `~/.local/share/longshot` elsewhere; `None` when the environment names none.
+/// A portable launcher's games use their profile's `user/` instead.
 fn user_dir(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if cfg!(windows) {
         return get("APPDATA").filter(|a| !a.is_empty()).map(|a| Path::new(&a).join("Longshot"));
@@ -624,11 +625,15 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     let Some(m) = row.and_then(|r| manifest_of(&st, r)) else {
         return Err(OpError::new("not_found", format!("{id}: no mod of that id the game would read")).into());
     };
+    let profile = st.places.profile.clone();
     let user = match a.value("--user") {
         Some(u) => PathBuf::from(u),
-        None => user_dir(|k| std::env::var(k).ok()).unwrap_or_else(|| st.places.game_dir.join("user")),
+        // (a portable launcher's: the profile's user/, as build_core::user_folder chooses it)
+        None => match build_core::portable::own_data() {
+            Some(data) => profile.clone().unwrap_or(data).join("user"),
+            None => user_dir(|k| std::env::var(k).ok()).unwrap_or_else(|| st.places.game_dir.join("user")),
+        },
     };
-    let profile = st.places.profile.clone();
     if writes
         && let Some(p) = &profile
         && build_core::lock::ProfileLock::held(p)
