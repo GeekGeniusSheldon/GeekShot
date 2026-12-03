@@ -400,6 +400,7 @@ impl Services {
         self.writes.get_mut().gone(id);
         self.timers.get_mut().gone(id);
         self.i18n.get_mut().gone(id);
+        self.settings_host.get_mut().gone(id);
         self.input_gone(id);
         self.items_gone(id);
         self.actors_gone(id);

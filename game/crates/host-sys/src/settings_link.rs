@@ -503,6 +503,7 @@ pub fn capabilities() -> Option<LsCapabilities> {
     }
     #[cfg(feature = "fake")]
     {
+        fake::CAPS_ASKED.with(|n| n.set(n.get() + 1));
         fake::lock(&fake::CAPS).clone()
     }
 }
@@ -1045,6 +1046,19 @@ pub fn fake_set(caps: Option<LsCapabilities>, status: Option<LsRendererStatus>) 
     *fake::lock(&fake::STATUS) = status;
 }
 
+/// (the stand-in renderer) Calls to [`capabilities`] on this thread since [`fake_capabilities_reset_asked`].
+#[cfg(feature = "fake")]
+#[must_use]
+pub fn fake_capabilities_asked() -> u64 {
+    fake::CAPS_ASKED.with(std::cell::Cell::get)
+}
+
+/// (the stand-in renderer) Reset [`fake_capabilities_asked`] to zero.
+#[cfg(feature = "fake")]
+pub fn fake_capabilities_reset_asked() {
+    fake::CAPS_ASKED.with(|n| n.set(0));
+}
+
 /// (the stand-in renderer) The last snapshot [`apply`] handed over.
 #[cfg(feature = "fake")]
 #[must_use]
@@ -1062,6 +1076,9 @@ mod fake {
 
     pub(super) static APPLIED: Mutex<Option<LsSettings>> = Mutex::new(None);
     pub(super) static CAPS: Mutex<Option<LsCapabilities>> = Mutex::new(None);
+    thread_local! {
+        pub(super) static CAPS_ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
     pub(super) static STATUS: Mutex<Option<LsRendererStatus>> = Mutex::new(None);
     pub(super) static STARTUP: Mutex<Option<LsStartupView>> = Mutex::new(None);
     pub(super) static STATS: Mutex<Option<LsFrameStats>> = Mutex::new(None);

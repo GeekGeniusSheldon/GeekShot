@@ -53,9 +53,16 @@ function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], tr: (engl
     }
   }
   const last = new Map<string, number>();
-  onPage.forEach((d, i) => last.set(d.key, i));
-  lines.push(...onPage.filter((d, i) => d.mod !== MENU_OWN && last.get(d.key) === i));
-  const byKey = new Map(lines.map((d) => [d.key, d]));
+  for (let i = 0; i < onPage.length; i++)
+    last.set(onPage[i]!.key, i);
+  for (let i = 0; i < onPage.length; i++) {
+    const d = onPage[i]!;
+    if (d.mod !== MENU_OWN && last.get(d.key) === i)
+      lines.push(d);
+  }
+  const byKey = new Map<string, SettingsHostDecl>();
+  for (const d of lines)
+    byKey.set(d.key, d);
   // (the anchor a line keeps: one on the page that does not lead back to it; a walk longer than the page's lines is
   //  in a loop that does not take the line in, and keeps it)
   const anchorOf = (d: SettingsHostDecl): string | null => {
@@ -71,7 +78,9 @@ function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], tr: (engl
     }
     return a;
   };
-  const sections = new Set(headings.map((h) => h.key));
+  const sections = new Set<string>();
+  for (const h of headings)
+    sections.add(h.key);
   const tops = new Map<string, SettingsHostDecl[]>();
   const afters = new Map<string, SettingsHostDecl[]>();
   const befores = new Map<string, SettingsHostDecl[]>();
@@ -117,6 +126,25 @@ function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], tr: (engl
  *  (layout.ts). `tr` puts the layout's English in the menu's language. */
 export function laidOut(decls: readonly SettingsHostDecl[], tr: (english: string) => string, only?: string | null):
   SettingsHostDecl[] {
+  const out: SettingsHostDecl[] = [];
+  for (const p of TABS)
+    out.push(own("tab", p.key, "", "", tr(p.label)));
+  for (const p of PAGES)
+    out.push(own("page", p.key, "", "", tr(p.label)));
+  if (only !== undefined) {
+    if (only === null)
+      return out;
+    const panel = TABS.find((p) => p.key === only) ?? PAGES.find((p) => p.key === only);
+    if (!panel)
+      return out;
+    const onPage: SettingsHostDecl[] = [];
+    for (const d of decls)
+      if (d.page === only)
+        onPage.push(d);
+    for (const d of panelLines(panel, onPage, tr))
+      out.push(d);
+    return out;
+  }
   const byPage = new Map<string, SettingsHostDecl[]>();
   for (const d of decls) {
     const list = byPage.get(d.page);
@@ -125,12 +153,13 @@ export function laidOut(decls: readonly SettingsHostDecl[], tr: (english: string
     else
       byPage.set(d.page, [d]);
   }
-  return [
-    ...TABS.map((p) => own("tab", p.key, "", "", tr(p.label))),
-    ...PAGES.map((p) => own("page", p.key, "", "", tr(p.label))),
-    ...[...TABS, ...PAGES].filter((p) => only === undefined || p.key === only)
-      .flatMap((p) => panelLines(p, byPage.get(p.key) ?? [], tr)),
-  ];
+  for (const p of TABS)
+    for (const d of panelLines(p, byPage.get(p.key) ?? [], tr))
+      out.push(d);
+  for (const p of PAGES)
+    for (const d of panelLines(p, byPage.get(p.key) ?? [], tr))
+      out.push(d);
+  return out;
 }
 
 /** The Microphone level line's two texts, as the renderer's meter said them (keys in English and their values, for

@@ -547,16 +547,20 @@ impl Services {
             return key.to_owned();
         }
         let lang = self.lang_now();
-        let ask = match vars {
-            Some(v) => format!("{key}\0{v}"),
-            None => key.to_owned(),
+        let formatted;
+        let ask: &str = match vars {
+            Some(v) => {
+                formatted = format!("{key}\0{v}");
+                &formatted
+            }
+            None => key,
         };
-        if let Some(text) = self.i18n.borrow_mut().kept(&lang, id, &ask) {
+        if let Some(text) = self.i18n.borrow_mut().kept(&lang, id, ask) {
             return text;
         }
         let strings = self.strings(&self.i18n, id);
         let text = self.look_up(id, &strings, &lang, key, vars, 0);
-        self.i18n.borrow_mut().keep(id, ask, &text);
+        self.i18n.borrow_mut().keep(id, ask.to_owned(), &text);
         text
     }
 }

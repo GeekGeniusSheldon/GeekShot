@@ -56,6 +56,16 @@ let ticking: { off(): void } | null = null;
 
 const tellAll = () => everyone.forEach((fn) => fn());
 
+/** Call each listener in `listeners` not already called in this notification batch (`seen`). */
+function notify(listeners: Iterable<Listener>, seen: Set<Listener>) {
+  for (const fn of listeners) {
+    if (!seen.has(fn)) {
+      seen.add(fn);
+      fn();
+    }
+  }
+}
+
 function menuNow(): MenuState {
   if (!menu) {
     const s = host.state();
@@ -63,9 +73,6 @@ function menuNow(): MenuState {
   }
   return menu;
 }
-
-/** Every row subscriber told (a new generation, a page's rows read): each reads its row again as it draws. */
-const tellRows = () => rowListeners.forEach((set) => set.forEach((fn) => fn()));
 
 /** The key whose read last told the game the page shown (`rows` tells it by its first key); null: none since the menu
  *  opened or the generation moved on. */
@@ -90,16 +97,26 @@ host.changed.on((e) => {
   if (e.generation !== was.generation || e.menuOpen !== was.menuOpen)
     menu = { generation: e.generation, menuOpen: e.menuOpen };
   status = e.status;
-  tellAll();   // (first: the page shown wants its declarations again, so its lines wait for them, not read one by one)
-  if (moved)
-    tellRows();
+  if (moved) {
+    const seen = new Set<Listener>();
+    notify(everyone, seen);   // (first: the page shown wants its declarations again, so its lines wait for them, not read one by one)
+    rowListeners.forEach((set) => notify(set, seen));
+  } else {
+    tellAll();
+  }
 });
 
 host.rowsChanged.on((e) => {
-  for (const [key, row] of Object.entries(e.rows)) {
+  const entries = Object.entries(e.rows);
+  for (const [key, row] of entries) {
     rows.set(key, row);
     fresh.add(key);
-    rowListeners.get(key)?.forEach((fn) => fn());
+  }
+  const seen = new Set<Listener>();
+  for (const [key] of entries) {
+    const set = rowListeners.get(key);
+    if (set)
+      notify(set, seen);
   }
 });
 
@@ -112,18 +129,28 @@ function step() {
   if (p) {
     if (!p.laid) {
       const got = host.decls([], [p.page]).decls;
-      p.laid = share<SettingsHostDecl[] | null>(p.before, p.lay ? p.lay(got, p.page) : got);
+      const laid = p.lay ? p.lay(got, p.page) : got;
+      p.laid = p.before ? share<SettingsHostDecl[] | null>(p.before, laid) : laid;
     } else {
       // (a page made ready while another is shown: the shown one's first row ahead, the page the renderer is told)
       const keys = p.keysOf(p.laid, p.page);
       read(p === wanted || shown === null || keys[0] === shown ? keys : [shown, ...keys]);
       p.ready = true;
       loading.shift();
-      tellAll();
-      if (loading.length)
-        keys.forEach((k) => rowListeners.get(k)?.forEach((fn) => fn()));
-      else
-        tellRows();   // (a row a line shows off the pages read: read now)
+      const seen = new Set<Listener>();
+      notify(everyone, seen);
+      for (const k of keys) {
+        const set = rowListeners.get(k);
+        if (set)
+          notify(set, seen);
+      }
+      if (!loading.length) {
+        // (a row a line shows off the pages read: read now; already-fresh rows on other tabs did not change)
+        rowListeners.forEach((set, k) => {
+          if (!fresh.has(k))
+            notify(set, seen);
+        });
+      }
     }
   }
   if (!loading.length && ticking) {
