@@ -2,6 +2,7 @@
 of another's (an add-on's, a Vulkan layer's: here addon.dll, in a folder of its own) opens a file that Windows refuses
 the container (hos_file_test_force: Wine has no AppContainer) and the builder refuses too (a stub that refuses all).
 The log says the path and the DLL, once a path; the program's own refusal is never said (its modules are the game's).
+Streamline's DLLs (sl.*.dll) are beside the program and are NVIDIA's, not the game's: said too (#3109).
 
     python -I -B tests/test_sandbox_refusals_wine.py     (needs LONGSHOT_MINGW, llvm-mingw's folder, and wine)
 """
@@ -35,6 +36,7 @@ CHILD = r"""
 #include "../game/game.h"
 
 __declspec(dllimport) int addon_open(const wchar_t *path);
+__declspec(dllimport) int plugin_open(const wchar_t *path);
 
 /* (the builder's file service: everything refused, as a place the sandbox gives no one) */
 int game_builder_file(int op, uint32_t access, uint32_t share, uint32_t disp, uint32_t flags, const char *path,
@@ -68,6 +70,8 @@ int main(void) {
                                              strstr(last, "addon.dll"));
     CHECK("said once a path", !addon_open(L"C:\\nowhere\\addon.ini") && said_n == 1);
     CHECK("another path said", !addon_open(L"C:\\nowhere\\other.ini") && said_n == 2);
+    CHECK("Streamline's DLL beside the program refused", !plugin_open(L"C:\\nowhere\\plugin.ini"));
+    CHECK("said, with the DLL", said_n == 3 && strstr(last, "plugin.ini") && strstr(last, "sl.test.dll"));
     printf("checks %d\n", checks);
     return failed;
 }
@@ -88,13 +92,16 @@ def main():
         tmp = Path(tmp)
         (tmp / "addon").mkdir()   # (not in the program's folder: what is there is the game's own)
         (tmp / "addon/addon.c").write_text(ADDON, encoding="utf-8")
+        (tmp / "plugin.c").write_text(ADDON.replace("addon_open", "plugin_open"), encoding="utf-8")
         (tmp / "child.c").write_text(CHILD, encoding="utf-8")
         flags = ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"]
         subprocess.run([str(clang), *flags, "-shared", "addon/addon.c", "-o", "addon/addon.dll",
                         "-Wl,--out-implib,addon/libaddon.a"], cwd=tmp, check=True, timeout=120)
+        subprocess.run([str(clang), *flags, "-shared", "plugin.c", "-o", "sl.test.dll", "-Wl,--out-implib,libplugin.a"],
+                       cwd=tmp, check=True, timeout=120)
         subprocess.run([str(clang), *flags, "-I", str(ROOT / "host"), "-I", str(ROOT / "game"), "-I",
                         str(ROOT / "builder/rt"), "child.c", str(ROOT / "host/hos_file_windows.c"), "addon/libaddon.a",
-                        "-o", "child.exe", "-lshell32", "-lole32", "-luuid"], cwd=tmp, check=True, timeout=120)
+                        "libplugin.a", "-o", "child.exe", "-lshell32", "-lole32", "-luuid"], cwd=tmp, check=True, timeout=120)
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         # (the DLL found in its own folder, by PATH, as an add-on's is by its manifest)
         env.update(WINEDEBUG="-all", WINEPREFIX=str(tmp / "prefix"), WINEDLLOVERRIDES="mscoree,mshtml=",

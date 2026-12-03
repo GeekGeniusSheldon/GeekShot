@@ -282,7 +282,7 @@ to the game, and what both Landlock or the AppContainer and the builder refuse, 
 said once a path with the module that asked (on Windows past the C runtime's and Windows' own frames):
 `sandbox: refused opening C:\ProgramData\X\x.ini to C:\...\x64.dll: a place the sandbox gives no one (an add-on's?
 ...)`, and on Windows a DLL the container may not load, `refused loading`. The game's own modules (the program's
-folder's) are never said. With the unknown-layer line, a player's first log names what an add-on needed: the fix is an
+folder's) are never said; Streamline's (`sl.*.dll`), which are NVIDIA's beside them, are. With the unknown-layer line, a player's first log names what an add-on needed: the fix is an
 entry in the table. A service an add-on reaches that the sandbox closes (a socket, a bus) is the entry's `closed`,
 said with what to do instead.
 

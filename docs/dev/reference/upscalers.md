@@ -405,9 +405,17 @@ without Streamline's pacing: a choice, to extend `kStreamlineUpscalers` if one o
 on an NVIDIA GPU, Streamline gave up, and its DLSS-G plugin still presented every frame through a swapchain of
 its own: the present call took 0.9 ms instead of 0.09, and the frames reached the screen less evenly and about 3 ms later. `RX_VK_DLSSG=0`,
 `RX_VK_DLSS=0`, `RX_VK_DLSS_FG=0`, `RX_VK_FRAMEGEN=0` and `--prepare-shaders` each keep it off. Then, in order:
-Streamline's files beside `longshot-game.exe`, an NVIDIA adapter (DXGI), NVIDIA's signature on `sl.interposer.dll`, `slInit`, and `slIsFeatureSupported` for DLSS-G. Any no leaves the run exactly as a build
-without Streamline. When it started, `sl.interposer.dll`'s `vkGetInstanceProcAddr` is the renderer's loader for the
-whole run.
+Streamline's files beside `longshot-game.exe`, an NVIDIA adapter (DXGI), NVIDIA's signature on `sl.interposer.dll`, that its plugins can resolve their own folder and NVIDIA's models folder
+(`folder_resolves`), `slInit`, and `slIsFeatureSupported` for DLSS-G. Any no leaves the run exactly as a build
+without Streamline.
+
+The folders: each plugin calls `std::filesystem::weakly_canonical` on both as it loads. Where Windows refuses that to the
+sandboxed game (seen on one PC, an RTX 4060), the plugin is left half loaded and the game faults. So the same calls
+(`CreateFile2`, `GetFinalPathNameByHandleW`) are made first, of a folder that is not there on its parents too, as the
+library does, and the log names the one refused:
+`vk: Streamline: cannot be opened (CreateFile2, error N): <folder>` or `has no final path (GetFinalPathNameByHandleW,
+error N; its NT form: N): <folder>`, then `not started`. Which call that PC refuses is not known yet. When it started,
+`sl.interposer.dll`'s `vkGetInstanceProcAddr` is the renderer's loader for the whole run.
 
 | State | `dlssg_loaded()` | `dlssg_active()` | What runs |
 |---|---|---|---|

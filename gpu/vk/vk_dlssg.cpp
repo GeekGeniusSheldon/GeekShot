@@ -50,6 +50,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -364,6 +365,66 @@ sl::Result set_dlssg(State& s, sl::DLSSGMode mode, uint32_t frames) {
     return s.dlssg_set_options(sl::ViewportHandle(0), o);
 }
 
+/// The name in UTF-8, for the log, whatever its length
+std::string log_name(const std::wstring& name) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, name.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string out(n > 0 ? (size_t)n : 0, '\0');
+    if (n <= 0 || !WideCharToMultiByte(CP_UTF8, 0, name.c_str(), -1, out.data(), n, nullptr, nullptr))
+        return "(a folder whose name cannot be converted)";
+    out.pop_back();   // (the terminator the length counts)
+    return out;
+}
+
+enum class Resolve { yes, not_there, refused };
+
+/// One path as std::filesystem::canonical of Microsoft's library resolves it (CreateFile2, then GetFinalPathNameByHandleW).
+/// A refusal is said with the call and Windows' error, the name last: a log line has a length limit
+Resolve resolve_one(const std::wstring& path) {
+    const auto not_there = [](DWORD e) {   // (what the library takes as no such file)
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_BAD_NETPATH || e == ERROR_INVALID_NAME ||
+               e == ERROR_BAD_PATHNAME || e == ERROR_DIRECTORY || e == ERROR_NETNAME_DELETED;
+    };
+    CREATEFILE2_EXTENDED_PARAMETERS x{};
+    x.dwSize = sizeof x;
+    x.dwFileFlags = FILE_FLAG_BACKUP_SEMANTICS;
+    const HANDLE h = CreateFile2(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 OPEN_EXISTING, &x);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        if (not_there(e)) return Resolve::not_there;
+        logf("vk: Streamline: cannot be opened (CreateFile2, error %lu): %s", e, log_name(path).c_str());
+        return Resolve::refused;
+    }
+    wchar_t out[1024];   // (a longer path's size is returned, and is no refusal)
+    DWORD e = GetFinalPathNameByHandleW(h, out, 1024, VOLUME_NAME_DOS) ? 0 : GetLastError();
+    const DWORD nt = !e || GetFinalPathNameByHandleW(h, out, 1024, VOLUME_NAME_NT) ? 0 : GetLastError();
+    CloseHandle(h);
+    if (e == ERROR_PATH_NOT_FOUND) e = nt;   // (no DOS name: the library takes the NT one)
+    if (!e) return Resolve::yes;
+    if (not_there(e)) return Resolve::not_there;
+    logf("vk: Streamline: has no final path (GetFinalPathNameByHandleW, error %lu; its NT form: %lu): %s", e, nt,
+         log_name(path).c_str());
+    return Resolve::refused;
+}
+
+/// Whether a plugin of Streamline's can resolve this folder, as each does while it loads: its own folder and NVIDIA's
+/// models folder, with std::filesystem::weakly_canonical of Microsoft's library (Streamline's isAppDenylisted). A refusal
+/// throws inside the plugin, which Streamline then takes as half loaded, and the game faults (#3109, the sandboxed game).
+/// A folder that is not there is no refusal, but the library then resolves its parents, and one of those can be
+bool folder_resolves(const wchar_t* folder) {
+    const Resolve whole = resolve_one(folder);
+    if (whole != Resolve::not_there) return whole == Resolve::yes;
+    // (as weakly_canonical goes on: each prefix from the first below the root, up to the first that is not there)
+    const std::filesystem::path normal = std::filesystem::path(folder).lexically_normal();
+    std::filesystem::path prefix = normal.root_path();
+    for (const std::filesystem::path& part : normal.relative_path()) {
+        prefix /= part;
+        const Resolve r = resolve_one(prefix.wstring());
+        if (r != Resolve::yes) return r == Resolve::not_there;
+    }
+    return true;
+}
+
 }  // namespace
 
 PFN_vkGetInstanceProcAddr dlssg_load() {
@@ -409,6 +470,14 @@ PFN_vkGetInstanceProcAddr dlssg_load() {
     s.signature.store(signature ? 1 : 0, std::memory_order_release);
     if (!signature) {
         logf("vk: Streamline: sl.interposer.dll has no valid NVIDIA signature: not loaded");
+        return nullptr;
+    }
+    // (what each plugin resolves as it loads, asked first: a refusal inside one takes the game down (folder_resolves))
+    const wchar_t* const program_data = _wgetenv(L"ProgramData");
+    const std::wstring models = program_data ? std::wstring(program_data) + L"\\NVIDIA\\NGX\\models" : std::wstring();
+    if (!folder_resolves(s.dir.c_str()) || (!models.empty() && !folder_resolves(models.c_str()))) {
+        logf("vk: Streamline: not started: its plugins could not resolve that folder, and loading them would crash the "
+             "game: DLSS Frame Generation as without it");
         return nullptr;
     }
     s.module = LoadLibraryW(path.c_str());

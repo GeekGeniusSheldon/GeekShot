@@ -92,7 +92,8 @@ static __thread void *hook_ret;
    What Windows refused the container and the builder refused too is a place the sandbox gives no one. When the call
    came from a module that is not the game's own (an add-on's DLL, a Vulkan layer, a driver; past the C runtime's and
    Windows' own frames), it is said once a path with that module, so a report of an add-on that does not work names
-   what it needed (docs/dev/reference/sandbox.md, "Add-ons"). The game's own modules (its folder's) are never said */
+   what it needed (docs/dev/reference/sandbox.md, "Add-ons"). The game's own modules (its folder's) are never said, but
+   for Streamline's (sl.*.dll), which are NVIDIA's beside it (#3109) */
 static void (*log_fn)(const char *fmt, ...);
 static wchar_t program_dir[MAX_PATH];
 static __thread int noting;
@@ -127,7 +128,8 @@ static int asker(wchar_t *out, DWORD cap) {
         leaf = leaf ? leaf + 1 : out;
         if (runtime_module(leaf)) continue;
         const size_t dn = wcslen(program_dir);
-        return !(dn && !_wcsnicmp(out, program_dir, dn) && out[dn] == L'\\' && !wcschr(out + dn + 1, L'\\'));
+        return !_wcsnicmp(leaf, L"sl.", 3) ||
+               !(dn && !_wcsnicmp(out, program_dir, dn) && out[dn] == L'\\' && !wcschr(out + dn + 1, L'\\'));
     }
     return 0;
 }
