@@ -87,16 +87,38 @@ static HosPointer game_pointer = HOS_POINTER_INIT;
 /* The cursor over the game's window, in play and in the game's menus (not the Insert menu), is shown until the pads or
    the keys are used (nn_hid.c: hos_player_input_ns) and again once the mouse is (moved or a button pressed): a player on
    a controller sees it only until the first input, and a mouse at rest takes no part in the menus (no pointing or clicks
-   while hidden). The wheel works hidden too, and does not show it: a button held (R, for the item choice) counts as the
+   while hidden). It hides after the mouse has been still for the idle delay while the window is in front, too, unless
+   the Insert menu or a game menu has the pointer (their clicks need it shown); coming back to the window starts that
+   delay again. The wheel works hidden too, and does not show it: a button held (R, for the item choice) counts as the
    pad in use, and hid the cursor again at each notch. gm_mx, gm_my: the last point a move counted at, in screen
    coordinates */
 int64_t hos_player_input_ns(void);
 static volatile LONG gm_shown = 1, gm_mx = -1, gm_my = -1;
 static volatile LONG64 gm_mouse_ns;
+/* (the idle delay: 2.5 s, long enough to find the pointer again after reading a screen and short enough that it is gone
+   before it is in the way. The window's timer asks every 250 ms, so the hide lands within it) */
+#define GM_IDLE_HIDE_NS 2500000000LL
 static void gm_mouse_used(void) { InterlockedExchange64(&gm_mouse_ns, (LONG64)hos_now_ns()); InterlockedExchange(&gm_shown, 1); }
 static int gm_cursor_shown(void) {
     if (gm_shown && hos_player_input_ns() > InterlockedCompareExchange64(&gm_mouse_ns, 0, 0)) InterlockedExchange(&gm_shown, 0);
     return (int)gm_shown;
+}
+/* The idle delay, asked by the window's timer and WM_SETCURSOR: the window thread only, where the mouse's use is stamped
+   and the menus' state is current (gm_cursor_shown is asked on the game's thread too). Coming back in front starts the
+   delay again, and shows a cursor only the delay had hidden: not one the pads or keys hid, nor a game menu's (hidden till
+   the mouse is used there). The free cursor only: the capture's own Hide, and its camera motion, are no idle use */
+static int gm_focused;
+static void gm_focus_changed(int focused) {
+    if (focused && !gm_focused && !game_menu_open && hos_player_input_ns() <= InterlockedCompareExchange64(&gm_mouse_ns, 0, 0))
+        gm_mouse_used();
+    gm_focused = focused;
+}
+static void gm_idle_tick(HWND w) {
+    const int focused = GetForegroundWindow() == w;
+    gm_focus_changed(focused);
+    if (focused && gm_shown && !menu_open && !game_menu_open && !mouse_captured &&
+        (LONG64)hos_now_ns() - InterlockedCompareExchange64(&gm_mouse_ns, 0, 0) >= GM_IDLE_HIDE_NS)
+        InterlockedExchange(&gm_shown, 0);
 }
 /* Whether a move to (x, y) is the mouse used, from the last point one counted at (ax, ay). While the cursor is shown any
    other point is. While it is hidden only one more than slack pixels away: a bumped desk or a sensor's noise does not
@@ -369,6 +391,8 @@ static void mouse_capture(HWND w, int on) {
         ClipCursor(NULL);
         if (builder_clip) { game_builder_clip_cursor(0); builder_clip = 0; }
         if (cursor_hidden) { ShowCursor(TRUE); cursor_hidden = 0; }
+        /* (the free cursor's idle delay starts now: after the pads' rule is asked, so a pad used while captured still hides it) */
+        if (gm_cursor_shown()) InterlockedExchange64(&gm_mouse_ns, (LONG64)hos_now_ns());
     }
     pointer_update(w, 0, 0);
 }
@@ -408,6 +432,7 @@ static void cursor_shape_now(HWND w) {
    back, if the window still has the focus */
 static void menus_mouse(HWND w, int insert_open, int game_open) {
     const int was = menu_open || game_menu_open, now = insert_open || game_open, game_was = game_menu_open;
+    const int insert_opened = insert_open && !menu_open;
     if ((insert_open && !menu_open) || (game_open && !game_was)) hos_input_clear_toggles();
     menu_open = insert_open, game_menu_open = game_open;
     InterlockedExchange(&game_menu_mouse, game_open && !insert_open);
@@ -429,6 +454,7 @@ static void menus_mouse(HWND w, int insert_open, int game_open) {
     }
     /* (a game menu opened: its cursor hidden till the mouse is used, at once; the release above showed it) */
     if (game_open && !game_was && !insert_open) gm_cursor_off(w);
+    if (insert_opened) cursor_shape_now(w);
     hos_pointer_reset(&pointer);
     hos_pointer_reset(&game_pointer);
     pointer_update(w, 0, 0);
@@ -484,6 +510,7 @@ static void game_menu_press(LPARAM lp, LONG bit) {
 }
 static void menu_press(HWND w, LPARAM lp, LONG bit) {   /* (a click while the menu is open: the menu's) */
     const POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};
+    gm_mouse_used();   /* (the mouse used, as on Linux: a click that closes the menu leaves the cursor shown, its idle delay anew) */
     SetCapture(w);   /* a drag past the window edge still reaches it */
     pointer_publish_at(w, at, (uint32_t)bit, 0);
 }
@@ -718,7 +745,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (game_menu_open && seen && (LONG64)hos_now_ns() - seen > 300000000LL &&
             InterlockedCompareExchange64(&game_menu_seen_ns, 0, seen) == seen)
             menus_mouse(w, menu_open, 0);
-        /* (hidden by the pads or keys: at once, not at the next move's WM_SETCURSOR) */
+        /* (hidden by the pads or keys, or by the idle delay: at once, not at the next move's WM_SETCURSOR) */
+        gm_idle_tick(w);
         if (!menu_open && !gm_cursor_shown() && GetForegroundWindow() == w) gm_cursor_off(w);
         return 0;
     }
@@ -847,10 +875,14 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         hos_background_focus_changed();
         break;
     case WM_SETFOCUS:
+        gm_focus_changed(1);
+        cursor_shape_now(w);
         hos_background_focus_changed();
         pointer_update(w, 0, 0);
         break;
     case WM_KILLFOCUS:
+        gm_focus_changed(0);
+        /* fall through */
     case WM_CANCELMODE:
         hos_input_clear_toggles();
         esc_had_capture = 0;
@@ -859,6 +891,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         hos_pointer_reset(&game_pointer);
         break;
     case WM_SETCURSOR:
+        gm_idle_tick(w);
         if ((mouse_captured || (!menu_open && !gm_cursor_shown())) && LOWORD(lp) == HTCLIENT) {
             SetCursor(NULL);
             return TRUE;

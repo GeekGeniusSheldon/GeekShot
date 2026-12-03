@@ -129,20 +129,35 @@ static uint32_t sdl_button_bit(int b) { return b == 1 ? HOS_MOUSE_LEFT : b == 3 
 
 /* ---- (longshot) the cursor over the window, as host/display.c's on Windows (gm_cursor_shown): shown until the pads or the keys
    are used (nn_hid.c: hos_player_input_ns), and again once the mouse is (moved, or a button pressed). Before, it was hidden
-   only while the mouse was captured, so a player on a controller had it in the middle of the picture. While it is hidden a
-   move of up to 4 units (SDL's window units) does not bring it back, nor does the first move after
-   the window changed size (SDL can report the cursor at rest at its new point in the window: F11). The Insert menu shows it, for
-   its clicks; a move under it counts as the mouse used. Without the focus it is shown. The capture's relative mode hides it on
-   its own. Window thread only ---- */
+   only while the mouse was captured, so a player on a controller had it in the middle of the picture. It hides after the
+   mouse has been still for the idle delay while the window has the focus, too, unless the Insert menu has the pointer (its
+   clicks need it shown); coming back to the window starts that delay again. While it is hidden a move of up to 4 units
+   (SDL's window units) does not bring it back, nor does the first move after the window changed size (SDL can report the
+   cursor at rest at its new point in the window: F11). The Insert menu shows it, for its clicks; a move under it counts as
+   the mouse used. Without the focus it is shown. The capture's relative mode hides it on its own. Window thread only ---- */
 int64_t hos_player_input_ns(void);
-static int gm_shown = 1, gm_rebase = 1, cursor_hidden;
+static int gm_shown = 1, gm_rebase = 1, cursor_hidden, gm_focused;
 static float gm_mx, gm_my;
 static int64_t gm_mouse_ns;
+/* (the idle delay: 2.5 s, as on Windows, where the timer asks every 250 ms) */
+#define GM_IDLE_HIDE_NS 2500000000LL
 static void gm_mouse_init(void) { hos_sdl_mouse_position(&gm_mx, &gm_my); gm_rebase = 0; }
 static void gm_mouse_used(void) { gm_mouse_ns = hos_now_ns(), gm_shown = 1; }
 static int gm_cursor_shown(void) {
     if (gm_shown && hos_player_input_ns() > gm_mouse_ns) gm_shown = 0;
     return gm_shown;
+}
+/* the idle delay, asked before the cursor is applied. Coming back in front starts it again, and shows a cursor only the
+   delay had hidden (not one the pads or keys hid). The free cursor only: the capture's relative mode hides it, and its
+   motion is the camera's */
+static void gm_focus_changed(int focused) {
+    if (focused && !gm_focused && hos_player_input_ns() <= gm_mouse_ns) gm_mouse_used();
+    gm_focused = focused;
+}
+static void gm_idle_tick(void) {
+    const int focused = hos_posix_window[0];
+    gm_focus_changed(focused);
+    if (focused && gm_shown && !menu_open && !mouse_captured && hos_now_ns() - gm_mouse_ns >= GM_IDLE_HIDE_NS) gm_shown = 0;
 }
 /* a move to (x, y): from the last point a move counted at, any other point while shown, more than 4 units away while hidden */
 static void gm_mouse_moved(float x, float y) {
@@ -162,6 +177,7 @@ static volatile int cursor_wanted;
 static int cursor_shape_set;
 void hos_display_cursor(uint32_t shape) { __atomic_store_n(&cursor_wanted, (int)shape, __ATOMIC_RELEASE); }
 static void cursor_apply(void) {
+    gm_idle_tick();
     const int hide = !menu_open && hos_posix_window[0] && !gm_cursor_shown();
     if (hide != cursor_hidden) cursor_hidden = hide, hos_sdl_cursor(!hide);
     const int shape = hide || mouse_captured ? 0 : __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE);
@@ -409,6 +425,7 @@ static void mouse_capture(int on) {
     InterlockedExchange(&mouse_dx, 0);
     InterlockedExchange(&mouse_dy, 0);
     if (on) esc_had_capture = 0;
+    else if (gm_cursor_shown()) gm_mouse_ns = hos_now_ns();   /* (the free cursor's idle delay starts now, the pads' rule asked first) */
     hos_sdl_relative_mouse(window, on);
 }
 static void set_fullscreen(int on) {
@@ -687,9 +704,11 @@ void hos_display_loop(void) {
                     break;
                 case HOS_SDL_EV_FOCUS_GAINED:
                     __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);   /* (read on the game's thread) */
+                    gm_focus_changed(1);
                     hos_background_focus_changed();   /* (Pause in background: a held game goes on at once) */
                     break;
                 case HOS_SDL_EV_FOCUS_LOST:
+                    gm_focus_changed(0);
                     hos_input_clear_toggles();
                     __atomic_store_n(&hos_posix_window[0], 0, __ATOMIC_RELEASE);
                     hos_background_focus_changed();

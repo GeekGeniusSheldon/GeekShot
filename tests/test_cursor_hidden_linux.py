@@ -1,10 +1,12 @@
-"""On Linux the cursor over the game's window hides once the pads or the keys are used and shows again when the mouse is
-used, as on Windows (host/display.c gm_cursor_shown, tests/test_cursor_hidden_in_play.py): before, the SDL window
-(host/posix/display_sdl.c) hid it only while the mouse was captured, so a player on a controller had it in the middle of
-the picture (#892). While it is hidden a move of up to 4 units does not bring it back, nor does the first move after the
-window changed size. The Insert menu shows it, and so does losing the focus.
+"""On Linux the cursor over the game's window hides once the pads or the keys are used, and after the mouse has been still
+for the idle delay while the window has the focus, and shows again when the mouse is used, as on Windows (host/display.c
+gm_cursor_shown, tests/test_cursor_hidden_in_play.py): before, the SDL window (host/posix/display_sdl.c) hid it only while
+the mouse was captured, so a player on a controller had it in the middle of the picture (#892). While it is hidden a move
+of up to 4 units does not bring it back, nor does the first move after the window changed size. The Insert menu shows it,
+and so does losing the focus; coming back with a still mouse starts the delay again, and so does letting the captured mouse
+go.
 
-The cursor's functions are cut from display_sdl.c and run with authored stand-ins for the clock, the pads' time and SDL;
+The cursor's functions and the capture's are cut from display_sdl.c and run with authored stand-ins for the clock, the pads' time and SDL;
 the window loop's lines that feed them, and hos_sdl.c's SDL3 and SDL2 calls, are read as text.
 
 python -I -B tests/test_cursor_hidden_linux.py [--cc gcc]
@@ -35,12 +37,20 @@ static int64_t now_ns = 1000, input_ns;
 int64_t hos_now_ns(void) { return ++now_ns; }
 static int menu_open;
 static volatile int hos_posix_window[4] = {1};
+volatile int mouse_captured;   /* (the camera's mouse: the idle rule leaves it to the relative mode) */
 static int calls, shown_now = 1;
 static void hos_sdl_cursor(int shown) { calls++, shown_now = shown; }
 static void hos_sdl_mouse_position(float *x, float *y) { *x = 500; *y = 400; }
-static volatile long mouse_captured;   /* (display_sdl.c's: the mouse camera holds the pointer; not here) */
 static void hos_sdl_cursor_shape(int shape) { (void)shape; }   /* (hos_sdl.c's: UI's cursor shapes) */
 @CURSOR@
+/* (the capture: what it asks of SDL and of the camera's motion does nothing here) */
+static volatile int mouse_dx, mouse_dy;
+#define InterlockedExchange(p, v) (*(p) = (v))
+static int esc_had_capture;
+static void *window;
+static void hos_sdl_relative_mouse(void *w, int on) { (void)w, (void)on; }
+int rx_option(int id, int otherwise) { (void)id; return otherwise; }
+@CAPTURE@
 int64_t hos_player_input_ns(void) { return input_ns; }
 static void pad(void) { input_ns = ++now_ns; }
 static int shown(void) { cursor_apply(); return shown_now; }
@@ -72,6 +82,38 @@ int main(void) {
     menu_open = 0; CHECK(!shown());                 /* and closed without the mouse used, it hides again */
     hos_posix_window[0] = 0; CHECK(shown());        /* without the focus it is shown */
     hos_posix_window[0] = 1; CHECK(!shown());
+    /* the idle delay: still and in front, hidden; a move brings it back, and the menu or the focus keeps it */
+    gm_mouse_used(); CHECK(shown());
+    now_ns += 3000000000LL; CHECK(!shown());        /* the mouse still past the delay: hidden */
+    gm_mouse_moved(900, 400); CHECK(shown());       /* a move brings it back */
+    gm_mouse_used(); now_ns += 1000000000LL; CHECK(shown());   /* under the delay: shown */
+    menu_open = 1; now_ns += 3000000000LL; CHECK(shown());     /* the Insert menu's clicks need it */
+    gm_mouse_moved(901, 400); menu_open = 0; CHECK(shown());   /* so a one-unit move under it counted: closed, shown */
+    menu_open = 1; now_ns += 3000000000LL; CHECK(shown());
+    menu_open = 0; CHECK(!shown());                            /* closed by a key, the mouse still: hidden */
+    gm_mouse_used(); hos_posix_window[0] = 0; now_ns += 3000000000LL; CHECK(shown());   /* without the focus: not hidden */
+    hos_posix_window[0] = 1; CHECK(shown());        /* back in front (Alt+Tab): the delay starts again */
+    now_ns += 1000000000LL; CHECK(shown());
+    now_ns += 2000000000LL; CHECK(!shown());        /* and past it, hidden */
+    hos_posix_window[0] = 0; CHECK(shown());        /* hidden by the delay, away (shown without the focus) */
+    hos_posix_window[0] = 1; CHECK(shown());        /* and back: shown, the delay again */
+    now_ns += 1000000000LL; CHECK(shown());
+    now_ns += 2000000000LL; CHECK(!shown());
+    hos_posix_window[0] = 0; gm_focus_changed(0);
+    hos_posix_window[0] = 1; gm_focus_changed(1); CHECK(shown()); /* both events between cursor applications */
+    now_ns += 3000000000LL; CHECK(!shown());
+    gm_mouse_used(); pad(); CHECK(!shown());
+    hos_posix_window[0] = 0; gm_focus_changed(0);
+    hos_posix_window[0] = 1; gm_focus_changed(1); CHECK(!shown()); /* pad-hidden stays hidden */
+    hos_posix_window[0] = 0; CHECK(shown());
+    hos_posix_window[0] = 1; CHECK(!shown());       /* hidden by the pads, away and back: still hidden */
+    gm_mouse_used(); mouse_capture(1); CHECK(mouse_captured);
+    now_ns += 3000000000LL; CHECK(shown());         /* the captured mouse is the camera's (the relative mode hides it) */
+    mouse_capture(0); CHECK(shown());               /* let go past the delay: shown, the delay starts now */
+    now_ns += 1000000000LL; CHECK(shown());
+    now_ns += 2000000000LL; CHECK(!shown());        /* and past it, hidden */
+    gm_mouse_used(); mouse_capture(1); pad(); mouse_capture(0);
+    CHECK(!shown());                                /* a pad used while captured: hidden when let go */
     printf("PASS\n");
     return 0;
 }
@@ -89,7 +131,8 @@ class CursorHiddenLinuxTests(unittest.TestCase):
         # (the fixture declares the stand-ins first; the cut's own declaration of hos_player_input_ns stays, as in the source)
         with tempfile.TemporaryDirectory(prefix="longshot-cursor-linux-") as temp:
             source, executable = Path(temp) / "fixture.c", Path(temp) / "fixture"
-            source.write_text(FIXTURE.replace("@CURSOR@", cursor), encoding="utf-8")
+            capture = block(DISPLAY, "static void mouse_capture(int on) {", where="host/posix/display_sdl.c")
+            source.write_text(FIXTURE.replace("@CURSOR@", cursor).replace("@CAPTURE@", capture), encoding="utf-8")
             subprocess.run([CC, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable), "-lm"],
                            check=True)
             run = subprocess.run([str(executable)], capture_output=True, text=True)
@@ -102,6 +145,8 @@ class CursorHiddenLinuxTests(unittest.TestCase):
         self.assertIn("gm_mouse_used();", case("HOS_SDL_EV_MOUSE_DOWN"))
         self.assertNotIn("gm_mouse", case("HOS_SDL_EV_MOUSE_WHEEL"))   # (the wheel works hidden and does not show it, as on Windows)
         self.assertIn("gm_rebase = 1;", case("HOS_SDL_EV_RESIZED"))
+        self.assertIn("gm_focus_changed(0);", case("HOS_SDL_EV_FOCUS_LOST"))
+        self.assertIn("gm_focus_changed(1);", case("HOS_SDL_EV_FOCUS_GAINED"))
         loop = block(DISPLAY, "void hos_display_loop(void) {", where="host/posix/display_sdl.c")
         self.assertLess(loop.index("gm_mouse_init();"), loop.index("hos_sdl_wait_event(&e, 4)"))
         self.assertIn("keys_update();\n        cursor_apply();\n    }", loop)
