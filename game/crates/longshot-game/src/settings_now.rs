@@ -810,6 +810,8 @@ fn kept_by_builder(_: Option<&Path>) -> Option<bool> {
 fn held_text(d: &SettingDecl, text: &str) -> Option<String> {
     let one = OptionsDoc::parse(&format!("{}={text}\n", d.key));
     match options_store::read_values(&one, std::slice::from_ref(d)).remove(d.key.as_ref())? {
+        // (the game's language by its code)
+        Saved::Int(n) if d.native.codec == api::settings::Codec::Language => api::game_languages::row_code(n),
         Saved::Int(n) | Saved::Device(n, _) => Some(n.to_string()),
         Saved::Size(w, h) => Some(format!("{w}x{h}")),
         Saved::Key(vk) => Some(key_names::name(vk).unwrap_or_default()),
@@ -1753,5 +1755,19 @@ mod tests {
         d.set_line("quality_preset", "4");
         d.set_line("vsync", "1");
         assert!(has_line(&d, "quality_preset=4"), "V-Sync is no preset's row");
+    }
+
+    #[test]
+    fn a_launchers_game_language_is_set_by_its_code() {
+        let dir = std::env::temp_dir().join(format!("longshot-launcher-language-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("settings.toml");
+        std::fs::write(&file, "[\"system/interface\"]\ngame_language = \"ja\"\n").expect("file");
+        std::fs::write(dir.join(settings_file::LAUNCHER_FILE), "game_language=IT\n").expect("launcher's");
+        let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
+        assert_eq!(d.line("game_language").as_deref(), Some("it"));
+        assert_eq!(d.snapshot().game_language, 6);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

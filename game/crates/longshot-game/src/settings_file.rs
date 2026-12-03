@@ -249,7 +249,9 @@ fn in_range(d: &SettingDecl, n: i64) -> Result<String, String> {
         SettingKind::Choice { choices, .. } => {
             let count = i64::try_from(choices.len()).unwrap_or(i64::MAX);
             let first = d.native.first;
-            if n < first || (count > 0 && n - first >= count) {
+            // (its own options are the list's start alone when it goes on with the PC's: the Menu language's is "Auto")
+            let ends = count > 0 && d.native.choices_from.is_none();
+            if n < first || (ends && n - first >= count) {
                 Err(format!("choice {} is not one of its {count}", n - first))
             } else {
                 Ok(n.to_string())
@@ -275,6 +277,19 @@ fn unraw(v: &Value) -> Option<String> {
         Value::Boolean(b) => Some(if *b { "1" } else { "0" }.to_owned()),
         Value::Float(f) => Some(f.to_string()),
         _ => None,
+    }
+}
+
+/// The game language's text in the file as its code. Nightlies 1007 to 1022 wrote the Game language row's number
+/// (`game_language = 6` for `it`): one of the game's languages by it, `None` for Auto (0) or past them (a mod's, whose
+/// place depended on the mods on then). Any other text as it is.
+fn language_code(text: String) -> Option<String> {
+    match text.trim().parse::<i64>() {
+        Err(_) => Some(text),
+        Ok(n) => {
+            let i = usize::try_from(n.checked_sub(1)?).ok()?;
+            options_store::GAME_LANGUAGES.get(i).map(|c| (*c).to_owned())
+        }
     }
 }
 
@@ -312,6 +327,8 @@ pub fn write(doc: &OptionsDoc, schema: &Schema, owners: &BTreeMap<String, String
                 }
                 (mod_id.clone(), encode(d, text))
             }
+            // (Auto chosen: no line, as none chosen, so the next build puts its own language there)
+            Some(_) if key == options_store::GAME_LANGUAGE_LINE && text.trim().is_empty() => continue,
             Some(Owner { mod_id, decl: None }) => (mod_id.clone(), raw(text)),
             None => (owners.get(key).cloned().unwrap_or_else(|| LINES.to_owned()), raw(text)),
         };
@@ -386,7 +403,12 @@ pub fn read(text: &str, schema: &Schema) -> Result<Read, String> {
                     if owner.is_none() && table != LINES {
                         out.owners.insert(key.clone(), table.clone());
                     }
-                    t
+                    if key == options_store::GAME_LANGUAGE_LINE {
+                        let Some(code) = language_code(t) else { continue };
+                        code
+                    } else {
+                        t
+                    }
                 }
             };
             if key.is_empty() || key.contains(['=', '\n', '\r']) || text.contains(['\n', '\r']) {

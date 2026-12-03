@@ -382,6 +382,8 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
         Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
             J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?)
         }
+        // (the game's language by its code, its place in the row's list: 0, Auto, none chosen or one no mod on adds)
+        Codec::Language => J::from(crate::game_languages::row_value(options.line(&s.id)?.trim_end())),
         // (Custom output size: output_res's line as the size typed, "" the game's own)
         Codec::OutputText => {
             let (w, h) = size_of_text(&options.line("output_res")?);
@@ -481,6 +483,15 @@ fn options_lines(s: &SettingSpec, v: &J) -> Result<Vec<(String, String)>, String
                 out.push(("microphone_device".to_owned(), mic.unwrap_or_default()));
             }
             out
+        }
+        // (the game's language by its code, never its place in the list, which the host and the launcher don't read;
+        // Auto: an empty line, none chosen)
+        Codec::Language => {
+            let code = match index() {
+                0 => String::new(),
+                i => crate::game_languages::row_code(i).ok_or("not one of the game's languages")?,
+            };
+            vec![(s.id.clone(), code)]
         }
         Codec::OutputText => vec![("output_res".to_owned(), output_text_line(v.as_str().unwrap_or(""))?)],
         Codec::Binding => {
@@ -1969,5 +1980,37 @@ mod tests {
             s.fire(&main, &mut st, &[]);
             assert_eq!(s.take_native_changes(&id), ["mark_position"], "a press, though no value changed");
         }
+    }
+
+    #[test]
+    fn the_game_language_rows_choice_is_kept_by_its_code() {
+        // (the row kept its place in the list, `game_language=6` for Italian, which the host reads as no language: the
+        // game played in English; and a code showed as Auto)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/interface/mod.toml"))
+            .expect("the interface mod");
+        let m = crate::manifest::native::parse(&toml).expect("its manifest").manifest;
+        let opts = Arc::new(MemOptions::with(&[("game_language", "it")]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/interface", Version::new(1, 0, 0), &m.settings);
+        let get = |s: &Settings, st: &Storage| s.native_get(&main, st, "system/interface", "game_language").unwrap();
+        assert_eq!(get(&s, &st), SettingValue::Int(6), "Italian, by its code");
+        let rows = crate::game_languages::STOCK.iter().zip(1..).map(|(code, row)| (row, *code));
+        for (row, code) in rows.chain([(6, "it")]) {
+            s.menu().set("system/interface", "game_language", SettingValue::Int(row));
+            s.fire(&main, &mut st, &[]);
+            assert_eq!(opts.line("game_language").as_deref(), Some(code));
+            assert_eq!(get(&s, &st), SettingValue::Int(row));
+        }
+        // (Auto: none chosen; a row past the languages changes nothing)
+        s.menu().set("system/interface", "game_language", SettingValue::Int(99));
+        s.fire(&main, &mut st, &[]);
+        assert_eq!(opts.line("game_language").as_deref(), Some("it"));
+        s.menu().set("system/interface", "game_language", SettingValue::Int(0));
+        s.fire(&main, &mut st, &[]);
+        assert_eq!(opts.line("game_language").as_deref(), Some(""));
+        assert_eq!(get(&s, &st), SettingValue::Int(0));
     }
 }
