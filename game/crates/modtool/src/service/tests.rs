@@ -949,6 +949,108 @@ fn removing_a_mod_of_ones_own_deletes_its_folder_unless_kept() {
 }
 
 #[test]
+fn removing_an_entry_keeps_a_folder_that_is_another_mod_to_the_game() {
+    // (a launcher's entry for a folder whose mod.json nothing reads any more: the game lists the folder by its name)
+    let w = World::new("remove-unlabelled");
+    let dir = w.b.profile_dir.clone().unwrap();
+    for n in ["Grass", "trees"] {
+        std::fs::create_dir_all(dir.join("mods").join(n).join("romfs")).unwrap();
+        std::fs::write(dir.join("mods").join(n).join("romfs/x.bin"), "x").unwrap();
+    }
+    std::fs::write(dir.join("mods/Grass/mod.json"), r#"{"id":"local/grass"}"#).unwrap();
+    let add = |id: &str, path: &str| {
+        crate::profile::edit(&dir, |p| p.add(id, &Pin::Manual { path: path.into() }, true)).unwrap();
+    };
+    add("local/grass", "mods/Grass");
+    add("local/trees", "mods/trees");
+    let rm = |id: &str| w.cli(Op::Remove(RemoveArgs { id: id.into(), all_profiles: false, keep_files: false }));
+    let r = rm("local/grass");
+    assert_eq!(r["deleted"], json!([]), "the mod's only copy");
+    assert!(dir.join("mods/Grass/romfs/x.bin").is_file());
+    assert!(Profile::read(&dir).unwrap().entry("local/grass").is_none());
+    // (no entry names the folder now: the row the game lists is removed as any folder is)
+    assert_eq!(rm("mods/Grass")["path"], "mods/Grass");
+    assert!(!dir.join("mods/Grass").exists());
+    // (an entry of the folder's own id still takes its folder with it)
+    assert_eq!(rm("local/trees")["deleted"].as_array().unwrap().len(), 1);
+    assert!(!dir.join("mods/trees").exists());
+}
+
+#[test]
+fn removing_an_entry_keeps_a_folder_that_holds_another_mod() {
+    let w = World::new("remove-nested");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let mods = dir.join("mods");
+    let write = |rel: &str, text: &str| {
+        std::fs::create_dir_all(mods.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(mods.join(rel), text).unwrap();
+    };
+    write("Pack/Grass/romfs/x.bin", "x");
+    write("Set/exefs_patches/fps/a.ips", "PATCHEOF");
+    write("Owned/me/good/mod.toml", "id = \"me/good\"\nname = \"Good\"\nversion = \"1.0.0\"\n");
+    write("Zips/a.lsmod", "a package");
+    write("Empty/readme.txt", "no mod");
+    write("Whole/mod.toml", "id = \"me/whole\"\nname = \"Whole\"\nversion = \"1.0.0\"\n");
+    write("Whole/romfs/x.bin", "x");
+    write("Named/mod.toml", "id = \"me/named\"\nname = \"Named\"\nversion = \"1.0.0\"\n");
+    // (the most bytes the game reads of a mod.toml)
+    let big = "id = \"me/big\"\nname = \"Big\"\nversion = \"1.0.0\"\n#";
+    write("Big/mod.toml", &format!("{big}{}", "x".repeat(api::loader::MANIFEST_MAX - big.len())));
+    write("Broken/mod.toml", "id = ");
+    write("Broken/romfs/x.bin", "x");
+    write("Bad/mod.toml", "id = ");
+    for (id, name) in [
+        ("local/pack", "Pack"),
+        ("local/set", "Set"),
+        ("local/owned", "Owned"),
+        ("local/zips", "Zips"),
+        ("local/empty", "Empty"),
+        ("me/whole", "Whole"),
+        // (its mod.toml is another mod's; one that cannot be read is the game's by its folder's name)
+        ("local/old", "Named"),
+        ("local/Big", "Big"),
+        ("me/broken", "Broken"),
+        ("local/Bad", "Bad"),
+    ] {
+        let pin = Pin::Manual { path: format!("mods/{name}") };
+        crate::profile::edit(&dir, |p| p.add(id, &pin, true)).unwrap();
+        let r = w.cli(Op::Remove(RemoveArgs { id: id.into(), all_profiles: false, keep_files: false }));
+        let kept = !matches!(name, "Empty" | "Whole" | "Bad");
+        assert_eq!(mods.join(name).exists(), kept, "{name}: {r}");
+        assert_eq!(r["deleted"].as_array().unwrap().is_empty(), kept, "{name}: {r}");
+    }
+}
+
+#[test]
+fn removing_an_entry_never_looks_at_a_path_outside_mods() {
+    let w = World::new("remove-outside");
+    let dir = w.b.profile_dir.clone().unwrap();
+    // (a folder that would be another mod, were it looked at: the answer is the refusal, as for a network path)
+    let outside = Scratch::new("remove-outside-src");
+    outside.write("Grass/romfs/x.bin", "x");
+    let there = outside.path().join("Grass");
+    let there_text = there.to_string_lossy().into_owned();
+    let network = r"\\server\share\Grass";
+    for path in [
+        // (joined to mods/, an absolute path replaces it)
+        format!("mods/{there_text}"),
+        there_text,
+        "mods/../mods/Grass".to_owned(),
+        network.to_owned(),
+        format!("mods/{network}"),
+    ] {
+        let doc = json!({"v": 1, "name": "T", "mods": [{"id": "local/grass", "path": path, "on": true}]});
+        std::fs::write(dir.join("profile.json"), doc.to_string()).unwrap();
+        let e = w.op(
+            Caller::Cli,
+            Op::Remove(RemoveArgs { id: "local/grass".into(), all_profiles: false, keep_files: false }),
+        );
+        assert_eq!(e.unwrap_err().code, "refused", "{path}");
+    }
+    assert!(there.join("romfs/x.bin").is_file());
+}
+
+#[test]
 fn enable_and_disable_switch_a_mod_in_place() {
     let w = World::new("switch");
     let dir = w.b.profile_dir.clone().unwrap();

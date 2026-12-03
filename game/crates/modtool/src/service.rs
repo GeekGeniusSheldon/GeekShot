@@ -1197,7 +1197,7 @@ fn remove(a: &RemoveArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         profile::edit(&d, |p| p.remove(&a.id).map(|_| ()))?;
         // (what the player granted it goes with it: a mod installed later under the same id asks again)
         forget_trust(&d, &a.id)?;
-        if let Some(rel) = manual.filter(|_| !a.keep_files) {
+        if let Some(rel) = manual.filter(|rel| !a.keep_files && !another_mod(&d, &a.id, rel)) {
             delete_own(&d, &rel)?;
             deleted.push(d.join(&rel).to_string_lossy().into_owned());
         }
@@ -1211,6 +1211,33 @@ fn remove(a: &RemoveArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     }
     (env.events)(Event::ProfileChanged { code_changed: true });
     Ok(json!({"id": a.id, "profiles": removed, "deleted": deleted}))
+}
+
+/// Whether the folder `rel` (`mods/<name>`) of the entry `id` is, or holds, another mod to the game, found as the game
+/// finds them (`code_mods::walk`): one with a `mod.toml` that reads is the id it says, any other is `local/<its folder>`,
+/// whatever the entry calls it (a launcher's entry for its older `mod.json`). It is that mod's only copy, so removing the
+/// entry keeps the folder. A path that is none of a manual mod's is never looked at (it may name another computer):
+/// [`delete_own`] refuses it.
+fn another_mod(dir: &Path, id: &str, rel: &str) -> bool {
+    if profile::check_manual_path(rel).is_err() {
+        return false;
+    }
+    let Some(name) = rel.strip_prefix("mods/") else { return false };
+    let at = dir.join("mods").join(name);
+    std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir())
+        && code_mods::walk(&code_mods::Fs, &at, name, 1).iter().any(|s| {
+            let manifest = match s.what {
+                // (read as the game's loader reads it, at its limit)
+                code_mods::What::Folder { manifest: true, .. } => {
+                    let disk: &dyn api::disk::Disk = &api::disk::OsDisk;
+                    disk.read_inside(&s.path, api::manifest::file::NAME, api::loader::MANIFEST_MAX).ok()
+                }
+                .and_then(|t| api::manifest::parse_toml(&t, api::manifest::Reader::Player).ok())
+                .filter(|m| code_mods::folder_matches(&s.rel, &m.id)),
+                _ => None,
+            };
+            manifest.map_or_else(|| format!("local/{}", s.rel), |m| m.id.clone()) != id
+        })
 }
 
 /// A folder or file of the profile's mods/ that no entry of profile.json names, deleted under the rules of a mod of

@@ -584,7 +584,7 @@ impl Profile {
 }
 
 /// A manual mod's path: `mods/<name>`, `<name>` one plain part (no `..`, no dot folder).
-fn check_manual_path(path: &str) -> Result<()> {
+pub(crate) fn check_manual_path(path: &str) -> Result<()> {
     match api::disk::rel_ok(path) {
         Ok(parts) if parts.len() == 2 && parts[0] == MODS_DIR && !parts[1].starts_with('.') => Ok(()),
         _ => Err(ProfileError::Refused(format!("{path:?} is not a mod in the profile's mods/ (mods/<name>)"))),
