@@ -19,6 +19,8 @@ pub(super) struct Forecast {
     compiler_eta: Option<(Instant, u64)>,
     parallel_shaders: Option<super::ShaderProgress>,
     shaders_cached: bool,
+    // The highest fraction said so far. A larger estimate changes the ETA, never takes this back.
+    highest: f64,
     last: (u64, Option<u64>),
 }
 
@@ -34,6 +36,7 @@ impl Forecast {
             compiler_eta: None,
             parallel_shaders: None,
             shaders_cached,
+            highest: 0.0,
             last: (0, None),
         };
         (forecast, Event::BuildProgress { fraction: 0.0, seconds: None })
@@ -61,6 +64,10 @@ impl Forecast {
     }
 
     pub(super) fn shaders_cached(&mut self, cached: bool) {
+        if !cached && (self.shaders_cached || self.parallel_shaders.is_some()) {
+            // Work that was counted as done or running has to be done from the start.
+            self.highest = 0.0;
+        }
         self.shaders_cached = cached;
         self.parallel_shaders = None;
         if !cached && self.active.is_some_and(|i| self.plan[i].stage == Stage::Shaders) {
@@ -158,7 +165,8 @@ impl Forecast {
         let left = (before_shaders.max(shaders) + start).max(1.0);
         // Cached stages can take a fraction of their initial budget. Use real elapsed time so the percentage and ETA
         // describe the same operation, and time spent on overlapping work counts once.
-        let fraction = (elapsed / (elapsed + left)).min(0.99);
+        let fraction = (elapsed / (elapsed + left)).min(0.99).max(self.highest);
+        self.highest = fraction;
         let known = match self.plan[i].stage {
             Stage::Compile => self.compiler_eta.is_some(),
             Stage::Finish | Stage::Start => true,
@@ -273,5 +281,60 @@ mod tests {
             assert!((fraction - 11.0 / (11.0 + budget)).abs() < 1e-9);
             assert_eq!(seconds, cached_after_build.then_some(15));
         }
+    }
+
+    #[test]
+    fn a_larger_estimate_never_takes_the_percentage_back() {
+        let began = Instant::now();
+        let at = |seconds: f64| began + Duration::from_secs_f64(seconds);
+
+        // A slow start raises the 311-second budget, then a second slow part raises it again.
+        let (mut f, _) = Forecast::new(vec![(Stage::Shaders, 311.0)], began, false);
+        f.observe(&stage(Stage::Shaders), at(475.0));
+        f.observe(&progress(Stage::Shaders, 0.0), at(480.0));
+        let mut highest = 0.0;
+        let mut etas = Vec::new();
+        for (seconds, done) in
+            [(555.0, 0.049), (556.0, 0.05), (582.0, 0.1), (656.0, 0.15), (657.0, 0.151), (772.0, 0.315)]
+        {
+            if let Some(event) = f.observe(&progress(Stage::Shaders, done), at(seconds)) {
+                let (fraction, eta) = total(Some(event));
+                assert!(fraction >= highest, "{seconds} s: {fraction} after {highest}");
+                highest = fraction;
+                etas.extend(eta);
+            }
+        }
+        // The time left still says what the new estimate is.
+        assert!(etas.windows(2).any(|pair| pair[1] > pair[0] + 100), "{etas:?}");
+
+        // The compiler's ETA counts down by the clock, so its next ETA can be a little longer.
+        let (mut f, _) = Forecast::new(vec![(Stage::Compile, 300.0)], began, false);
+        f.observe(&stage(Stage::Compile), began);
+        let (before, _) = total(f.observe(&Event::Eta { seconds: 405 }, at(1.0)));
+        let (ticked, _) = total(f.observe(&progress(Stage::Compile, 0.004), at(17.0)));
+        assert!(ticked > before);
+        if let Some(event) = f.observe(&Event::Eta { seconds: 403 }, at(17.0)) {
+            assert!(total(Some(event)).0 >= ticked);
+        }
+    }
+
+    #[test]
+    fn shaders_prepared_again_from_the_start_can_lower_the_percentage() {
+        let now = Instant::now();
+        let (mut f, _) = Forecast::new(vec![(Stage::Compile, 100.0), (Stage::Shaders, 300.0)], now, false);
+        f.parallel_shaders(Box::new(|| Some(1.0)));
+        f.observe(&stage(Stage::Compile), now);
+        let shaders = now + Duration::from_secs(100);
+        let (early, _) = total(f.observe(&stage(Stage::Shaders), shaders));
+        assert_eq!(early, 0.99);
+        // What the early worker made could not be used.
+        f.shaders_cached(false);
+        let (fraction, _) = total(f.observe(&progress(Stage::Shaders, 0.0), shaders));
+        assert!((fraction - 0.25).abs() < 1e-9, "{fraction}");
+        // Once counted, the same news changes nothing.
+        let (later, _) = total(f.observe(&progress(Stage::Shaders, 0.1), shaders + Duration::from_secs(1)));
+        f.shaders_cached(false);
+        let (after, _) = total(f.observe(&progress(Stage::Shaders, 0.2), shaders + Duration::from_secs(2)));
+        assert!(fraction < later && later < after);
     }
 }
