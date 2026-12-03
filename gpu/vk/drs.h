@@ -34,6 +34,16 @@ constexpr int kMinPercent = 50;
 constexpr int kMaxPercent = 100;
 constexpr int kMaxStops = upscaler_rows::kValues;
 
+/// Map the `drs_min_scale` option (0 = 33%, 1 = 42%, 2 = 50% default) to a floor percentage.
+inline int min_percent_for_option(int option) {
+    switch (option) {
+    case 0: return 33;
+    case 1: return 42;
+    case 2: return 50;
+    default: return kMinPercent;
+    }
+}
+
 enum class Action : int { Inactive = 0, Hold = 1, StepDown = 2, StepUp = 3 };
 
 struct Sample {
@@ -47,6 +57,7 @@ struct Sample {
     int fg_fixed_mult = 0;      // 0 for Off/Auto; >=2 for fixed FG multiplier (e.g. 2x..8x)
     int upscaler = upscaler_rows::GAME;
     int saved_resolution = 0;   // opts.resolution (DRS runs ONLY when == 0)
+    int min_percent = kMinPercent;   // floor percentage from opts.drs_min_scale (50, 42, or 33)
     bool integrated_gpu = false;
     bool enabled = true;        // RX_VK_DRS != 0
 };
@@ -80,11 +91,15 @@ struct State {
     }
 };
 
-/// Ordered ascending render-resolution stop IDs for `upscaler` clamped to [50%, 100%].
+/// Ordered ascending render-resolution stop IDs for `upscaler` clamped to [`min_percent`, 100%].
 /// Returns 0 for full-scale Native AA modes (DLAA, FSR 4 Native AA, XeSS Native AA) where DRS does not apply.
-inline int stops_for(int upscaler, int out[kMaxStops]) {
+/// Includes the 42% (5/12, stop ID 7) intermediate stop when `min_percent <= 42` for upscalers that accept arbitrary
+/// render scales (FSR 3.1, FSR 4, XeSS, Off); NVIDIA DLSS skips 42% (no NGX mode accepts 5/12) and Game's own stops
+/// remain 50%..100%.
+inline int stops_for(int upscaler, int out[kMaxStops], int min_percent = kMinPercent) {
     namespace ur = upscaler_rows;
     if (ur::full_scale(upscaler)) return 0;
+    const int floor_pct = std::clamp(min_percent, 33, kMaxPercent);
     const int* raw = nullptr;
     int raw_n = 0;
     if (ur::native_of(ur::engine(upscaler)) >= 0) {
@@ -94,14 +109,18 @@ inline int stops_for(int upscaler, int out[kMaxStops]) {
         raw = ur::steps(upscaler, raw_n);
     }
     int n = 0;
-    for (int i = 0; i < raw_n && n < kMaxStops; i++) {
-        const int id = raw[i];
+    const auto push_stop = [&](int id) {
+        if (n >= kMaxStops) return;
         const int pct = ur::percent(id);
-        if (pct < kMinPercent || pct > kMaxPercent) continue;
-        bool dup = false;
+        if (pct < floor_pct || pct > kMaxPercent) return;
         for (int j = 0; j < n; j++)
-            if (out[j] == id) dup = true;
-        if (!dup) out[n++] = id;
+            if (out[j] == id) return;
+        out[n++] = id;
+    };
+    for (int i = 0; i < raw_n; i++) push_stop(raw[i]);
+    if (floor_pct <= 42 &&
+        (upscaler == ur::FSR3 || upscaler == ur::FSR4 || upscaler == ur::XESS || upscaler == ur::OFF)) {
+        push_stop(7);   // 42% (5/12)
     }
     // Sort ascending by percent (lowest scale at index 0, highest at index n - 1).
     for (int i = 1; i < n; i++) {
@@ -170,7 +189,7 @@ inline Result update(State& st, const Sample& s) {
     }
 
     int stops[kMaxStops];
-    const int count = stops_for(s.upscaler, stops);
+    const int count = stops_for(s.upscaler, stops, s.min_percent);
     if (count <= 0) {
         st.reset();
         return {Action::Inactive, 0, 0, 0, 0, 0.0f};

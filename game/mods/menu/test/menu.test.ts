@@ -9,7 +9,9 @@
 // questions asked first (the renderer's restart question and the Output resolution preview's countdown, from its
 // status), the Microphone level line, the bindings and what goes back to the game.
 
-import { BIND, MENU_OWN, askingOf, laidOut, swapOf, tabShown } from "../src/view.ts";
+import { BIND, MENU_OWN, RESOLUTION_PERCENT, UPSCALER, askingOf, isFullScaleUpscaler, laidOut,
+  resolutionChoices, snapRenderResolution, swapOf, tabShown, valuesOf } from "../src/view.ts";
+import { textsOf } from "../src/shared.ts";
 import { PAGES, TABS } from "../src/layout.ts";
 import type { Entry, Panel } from "../src/layout.ts";
 import log from "longshot/log";
@@ -130,8 +132,8 @@ function wantKeys(page: string): string[] {
       out.push(...keysOfRow(declOf(e)!, bind));
       continue;
     }
-    if (typeof e === "string" && (isRecording(e) || e === "dlss5" || e === "dlss_fg_through")) {
-      continue;   // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake: their own tests)
+    if (typeof e === "string" && (isRecording(e) || e === "dlss5" || e === "dlss_fg_through" || e === "drs_min_scale")) {
+      continue;   // (DLSS 5, DLSS FG through, and DRS minimum are hidden where they cannot run / on Game's own, as in the fake: their own tests)
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
       out.push(e.own);
     } else if (typeof e === "string") {
@@ -384,7 +386,7 @@ function tableRows(page: string, decls: ReadonlyMap<string, Decl>): string[] {
 const PLACED: Record<string, readonly string[]> = {
   graphics: [
     "quality_preset", "# resolution", "ultrawide", "output_res", "custom_output_size", "handheld_profile", "dlss",
-    "dlss_model", "fsr4_model", "dlss_pre_bloom", "dynamic_resolution", "resolution", "sharpness", "dlss5",
+    "dlss_model", "fsr4_model", "dlss_pre_bloom", "dynamic_resolution", "drs_min_scale", "resolution", "sharpness", "dlss5",
     "> dlss5_settings", "# framegen", "frame_generation", "frame_generation_multiplier", "frame_generation_target",
     "frame_generation_by", "dlss_fg_through", "frame_rate_cap", "frame_rate_cap_custom", "nvidia_reflex", "amd_anti-lag_2", "# screen",
     "fullscreen",
@@ -498,8 +500,8 @@ export default {
       assert.ok(inOrder(texts(game), wantSections(tab.key)), `the ${tab.key} tab's sections`);
       for (const e of panelOf(tab.key).entries) {
         const d = typeof e === "string" ? declOf(e) : undefined;
-        if (!d || !INPUT[d.kind] || d.key === "dlss5" || d.key === "dlss_fg_through" || d.key === "restart"
-          || d.key === "quit")
+        if (!d || !INPUT[d.kind] || d.key === "dlss5" || d.key === "dlss_fg_through" || d.key === "drs_min_scale"
+          || d.key === "restart" || d.key === "quit")
           continue;   // (Restart and Quit: the banner's power menu's)
         const n = input(game, d.key);
         assert.equal(n.kind, INPUT[d.kind], `${d.key}'s input`);
@@ -2261,5 +2263,214 @@ export default {
     game.ui.reset(key());
     await reread(game);
     assert.equal(key().value, "RShift", "Delete on it: its default again");
+  },
+
+  "Render resolution displayed choices and actions match renderer snap_render across all upscalers": async (game: Game, assert: Assert) => {
+    const choices = ["Auto (dynamic)", "100%", "75%", "67%", "50%", "58%", "33%", "42%", "83%", "92%"];
+    const dlssDecl = {
+      page: "graphics", kind: "choice", key: "dlss", label: "Upscaler", opens: "",
+      lo: 0, hi: 8, step: 1, default: 0,
+      choices: ["Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR 4", "AMD FSR 4 Native AA",
+        "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA"],
+      notPickable: [],
+    } as any;
+    const resDecl = {
+      page: "graphics", kind: "choice", key: "resolution", label: "Render resolution", opens: "",
+      lo: 0, hi: 9, step: 1, default: 0, choices, notPickable: [],
+    } as any;
+
+    // Effective renderer scale in percent matching C++ effective_resolution_scale() / temporal_full_scale():
+    const effectivePercent = (upscaler: number, res: number): number =>
+      isFullScaleUpscaler(upscaler) ? 100 : (RESOLUTION_PERCENT[snapRenderResolution(upscaler, res)] ?? 0);
+
+    const cases: {
+      name: string;
+      upscaler: number;
+      wantLabels: string[];
+      wantPercents: number[];
+    }[] = [
+      {
+        name: "Game's own",
+        upscaler: UPSCALER.GAME,
+        wantLabels: ["50%", "67%", "75%", "100%"],
+        wantPercents: [50, 67, 75, 100],
+      },
+      {
+        name: "Off",
+        upscaler: UPSCALER.OFF,
+        wantLabels: ["33%", "50%", "67%", "75%", "100%"],
+        wantPercents: [33, 50, 67, 75, 100],
+      },
+      {
+        name: "AMD FSR 3.1",
+        upscaler: UPSCALER.FSR3,
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100%"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
+      },
+      {
+        name: "NVIDIA DLSS",
+        upscaler: UPSCALER.DLSS,
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (DLAA)"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
+      },
+      {
+        name: "NVIDIA DLAA",
+        upscaler: UPSCALER.DLAA,
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (DLAA)"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
+      },
+      {
+        name: "AMD FSR 4",
+        upscaler: UPSCALER.FSR4,
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (FSR 4 Native AA)"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
+      },
+      {
+        name: "AMD FSR 4 Native AA",
+        upscaler: UPSCALER.FSR4_AA,
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (FSR 4 Native AA)"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
+      },
+      {
+        name: "Intel XeSS",
+        upscaler: UPSCALER.XESS,
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (XeSS Native AA)"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
+      },
+      {
+        name: "Intel XeSS Native AA",
+        upscaler: UPSCALER.XESS_AA,
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (XeSS Native AA)"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
+      },
+    ];
+
+    // Pure check: every displayed choice's action produces the exact renderer scale it displays (never 0 Auto or 42%).
+    for (const c of cases) {
+      const built = resolutionChoices(resDecl, c.upscaler, 3);
+      assert.deepEqual(built.choices.map((x) => x.label), c.wantLabels, `${c.name}: displayed labels`);
+      assert.deepEqual(built.choices.map((x) => x.percent), c.wantPercents, `${c.name}: strictly ascending percents`);
+      for (const ch of built.choices) {
+        const nextUpscaler = ch.upscaler ?? c.upscaler;
+        const nextRes = ch.resolution ?? 3;
+        assert.notEqual(ch.resolution, 0, `${c.name}: never offers Auto (0)`);
+        assert.notEqual(ch.resolution, 7, `${c.name}: never offers unsupported fixed 42% (7)`);
+        assert.equal(effectivePercent(nextUpscaler, nextRes), ch.percent,
+          `${c.name} -> ${ch.label}: resulting renderer scale matches displayed choice`);
+      }
+      if (isFullScaleUpscaler(c.upscaler))
+        assert.equal(built.index, built.choices.length - 1, `${c.name}: Native mode selects Native choice`);
+    }
+
+    // Unsupported saved value snaps selection to the actual renderer scale (e.g. Game's own with saved 83% -> 75%).
+    assert.equal(resolutionChoices(resDecl, UPSCALER.GAME, 8).index, 2, "Game's own snaps saved 83% (8) to 75% (index 2)");
+    assert.equal(resolutionChoices(resDecl, UPSCALER.DLSS, 1).index, 6, "DLSS snaps saved 100% (1) to 92% (index 6)");
+    assert.deepEqual(valuesOf(resDecl, 64, 4, UPSCALER.GAME), [4, 3, 2, 1], "valuesOf(GAME) returns supported fixed stops");
+    assert.deepEqual(valuesOf(resDecl, 64, 4, UPSCALER.FSR3), [6, 4, 5, 3, 2, 8, 9, 1], "valuesOf(FSR3) returns supported stops");
+
+    // Host/renderer-supplied labels passed into resolutionChoices are preserved (e.g. DLSS mode names).
+    const namedLabels = ["Ultra Performance (33%)", "Performance (50%)", "Balanced (58%)", "Quality (67%)", "75%", "83%", "92%"];
+    const withNamed = resolutionChoices({ ...resDecl, choices: [] }, UPSCALER.DLSS, 3, (s) => s, namedLabels);
+    assert.deepEqual(withNamed.choices.map((x) => x.label), [...namedLabels, "Native (DLAA)"],
+      "resolutionChoices preserves renderer-supplied stop labels");
+
+    // Gating Native AA entry/exit when Upscaler (`dlss`) is locked or fixed.
+    const lockedDlss = resolutionChoices(resDecl, UPSCALER.DLSS, 3, (s) => s, undefined, false);
+    assert.deepEqual(lockedDlss.choices.map((x) => x.label), ["33%", "50%", "58%", "67%", "75%", "83%", "92%"],
+      "locked dlss omits Native (DLAA) on DLSS");
+    const lockedDlaa = resolutionChoices(resDecl, UPSCALER.DLAA, 3, (s) => s, undefined, false);
+    assert.deepEqual(lockedDlaa.choices.map((x) => x.label), ["Native (DLAA)"],
+      "locked dlss keeps only Native (DLAA) on DLAA");
+
+    // Live UI wiring: switching Upscaler updates displayed Render resolution stops and Native/DLAA actions.
+    await started(game, [dlssDecl, resDecl]);
+    game.menu.setRow("dlss", { value: UPSCALER.GAME });
+    game.menu.setRow("resolution", { value: 3 });
+    await reread(game);
+    assert.deepEqual(input(game, "resolution").props.options, ["50%", "67%", "75%", "100%"], "Game's own rendered stops");
+    assert.equal(input(game, "resolution").value, 1, "67% is index 1 under Game's own");
+
+    // 3D size notes (`noteWhen` / `withNote`) flow through ResolutionRow for each supported stop.
+    game.menu.declare([dlssDecl, {
+      ...resDecl,
+      noteWhen: [
+        { when: "value == 1", text: "3840x2160" },
+        { when: "value == 2", text: "2880x1620" },
+        { when: "value == 3", text: "2560x1440" },
+        { when: "value == 4", text: "1920x1080" },
+      ],
+    }]);
+    game.menu.setRow("dlss", { value: UPSCALER.GAME });
+    game.menu.setRow("resolution", { value: 3 });
+    await drawn(game);
+    assert.deepEqual(input(game, "resolution").props.options, [
+      "50% (1920x1080)", "67% (2560x1440)", "75% (2880x1620)", "100% (3840x2160)",
+    ], "ResolutionRow appends 3D size notes via withNote");
+    game.menu.declare([dlssDecl, resDecl]);
+    game.menu.setRow("dlss", { value: UPSCALER.GAME });
+    game.menu.setRow("resolution", { value: 3 });
+    await drawn(game);
+
+    // Switch to DLSS: shows 33%..92% + Native (DLAA), selecting Native sets dlss=DLAA without overwriting resolution.
+    game.menu.setRow("dlss", { value: UPSCALER.DLSS });
+    await reread(game);
+    const dlssRes = input(game, "resolution");
+    assert.deepEqual(dlssRes.props.options, ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "Native (DLAA)"],
+      "DLSS rendered stops include Native (DLAA)");
+    assert.equal(dlssRes.value, 3, "67% is index 3 under DLSS");
+    const askedBeforeNative = (game.menu.asked as string[]).length;
+    game.ui.change(dlssRes, 7);
+    await reread(game);
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeNative), [`set dlss ${UPSCALER.DLAA}`],
+      "picking Native (DLAA) switches dlss to DLAA and preserves saved resolution");
+
+    // Reset on Render resolution resets to fixed 67% (3), never 0 (Auto / DRS On).
+    game.menu.setRow("dlss", { value: UPSCALER.FSR3 });
+    game.menu.setRow("resolution", { value: 6 });
+    await reread(game);
+    const askedBeforeReset = (game.menu.asked as string[]).length;
+    game.ui.reset(input(game, "resolution"));
+    await reread(game);
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeReset), ["set resolution 3"],
+      "Reset sets fixed default 67% (3), never Auto (0)");
+
+    // When on DLAA, picking 50% sets resolution=4 first and switches dlss back to DLSS.
+    game.menu.setRow("dlss", { value: UPSCALER.DLAA });
+    await reread(game);
+    const dlaaRes = input(game, "resolution");
+    assert.equal(dlaaRes.value, 7, "DLAA selects Native (DLAA)");
+    const askedBeforeStep = (game.menu.asked as string[]).length;
+    game.ui.change(dlaaRes, 1);
+    await reread(game);
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeStep), [
+      "set resolution 4",
+      `set dlss ${UPSCALER.DLSS}`,
+    ], "leaving DLAA for 50% sets resolution=4 then dlss=DLSS");
+
+    // When dlss is locked on DLSS, Native (DLAA) is omitted; on DLAA, ResolutionRow is disabled and reset is a no-op.
+    game.menu.setRow("dlss", { value: UPSCALER.DLSS, locked: "Locked upscaler." });
+    await reread(game);
+    assert.deepEqual(input(game, "resolution").props.options, ["33%", "50%", "58%", "67%", "75%", "83%", "92%"],
+      "locked dlss hides Native (DLAA) in UI");
+    game.menu.setRow("dlss", { value: UPSCALER.DLAA, locked: "Locked upscaler." });
+    await reread(game);
+    const lockedDlaaInput = input(game, "resolution");
+    assert.deepEqual(lockedDlaaInput.props.options, ["Native (DLAA)"], "locked DLAA shows only Native (DLAA)");
+    assert.equal(lockedDlaaInput.props.disabled, true, "locked DLAA disables Render resolution row");
+
+    // Renderer/declaration-supplied stop labels flow through textsOf(d, stops) into ResolutionRow, and empty choices hit host.texts.
+    const customChoices = ["Auto (dynamic)", "100%", "75%", "Quality (67%)", "Performance (50%)", "Balanced (58%)",
+      "Ultra Performance (33%)", "42%", "83%", "92%"];
+    game.menu.declare([dlssDecl, { ...resDecl, choices: customChoices }]);
+    game.menu.setRow("dlss", { value: UPSCALER.DLSS, locked: "" });
+    game.menu.setRow("resolution", { value: 3 });
+    await drawn(game);
+    assert.deepEqual(input(game, "resolution").props.options, [
+      "Ultra Performance (33%)", "Performance (50%)", "Balanced (58%)", "Quality (67%)", "75%", "83%", "92%",
+      "Native (DLAA)",
+    ], "ResolutionRow preserves declaration/host labels via textsOf");
+    const textReadsBefore = game.menu.reads.texts;
+    textsOf({ ...resDecl, choices: [] }, [6, 4, 5, 3, 2, 8, 9]);
+    assert.ok(game.menu.reads.texts > textReadsBefore, "textsOf calls host.texts when choices are empty");
   },
 };

@@ -61,7 +61,8 @@ static bool approx(float a, float b, float eps = 0.05f) { return std::fabs(a - b
 
 static drs::Sample make_sample(float gpu_ms, float draws, float native_fps, int upscaler = ur::FSR3,
                                int cap_fps = 60, int display_hz = 120, bool fg = false,
-                               bool integrated = true, int saved_res = 0, bool enabled = true) {
+                               bool integrated = true, int saved_res = 0, bool enabled = true,
+                               int min_percent = drs::kMinPercent) {
     drs::Sample s{};
     s.gpu_ms = gpu_ms;
     s.draws = draws;
@@ -71,6 +72,7 @@ static drs::Sample make_sample(float gpu_ms, float draws, float native_fps, int 
     s.framegen_active = fg;
     s.upscaler = upscaler;
     s.saved_resolution = saved_res;
+    s.min_percent = min_percent;
     s.integrated_gpu = integrated;
     s.enabled = enabled;
     return s;
@@ -423,10 +425,125 @@ static void test_switch_bypass_and_saved_resolution() {
     CHECK(first_igpu.action == drs::Action::Hold && ur::percent(fresh.resolution_id) == 100);
 }
 
+static void test_drs_min_scale_floors() {
+    // Option mapping: 0 -> 33%, 1 -> 42%, 2 -> 50% (default), out-of-range -> 50%
+    CHECK(drs::min_percent_for_option(0) == 33);
+    CHECK(drs::min_percent_for_option(1) == 42);
+    CHECK(drs::min_percent_for_option(2) == 50);
+    CHECK(drs::min_percent_for_option(-1) == 50);
+    CHECK(drs::min_percent_for_option(99) == 50);
+
+    int stops[drs::kMaxStops];
+
+    // Default 50% floor matches legacy stops_for(u, stops) across every upscaler
+    for (int u : {(int)ur::GAME, (int)ur::FSR3, (int)ur::OFF, (int)ur::DLSS, (int)ur::FSR4, (int)ur::XESS}) {
+        int a[drs::kMaxStops], b[drs::kMaxStops];
+        const int na = drs::stops_for(u, a);
+        const int nb = drs::stops_for(u, b, 50);
+        CHECK(na == nb);
+        for (int i = 0; i < na; i++) CHECK(a[i] == b[i]);
+    }
+
+    // 42% floor unlocks 42% on FSR 3.1, FSR 4, XeSS and Off; DLSS skips 42% (no NGX mode) and Game stays 50%..100%
+    {
+        const int n = drs::stops_for(ur::FSR3, stops, 42);
+        CHECK(n == 8 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
+    }
+    for (int u : {(int)ur::FSR4, (int)ur::XESS}) {
+        const int n = drs::stops_for(u, stops, 42);
+        CHECK(n == 7 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 92);
+    }
+    {
+        const int n = drs::stops_for(ur::OFF, stops, 42);
+        CHECK(n == 5 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
+    }
+    {
+        const int n = drs::stops_for(ur::DLSS, stops, 42);
+        CHECK(n == 6 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 92);
+    }
+    {
+        const int n = drs::stops_for(ur::GAME, stops, 42);
+        CHECK(n == 4 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
+    }
+
+    // 33% floor unlocks 33% (and 42% where supported); DLSS unlocks 33% without 42%; Game stays 50%..100%
+    {
+        const int n = drs::stops_for(ur::FSR3, stops, 33);
+        CHECK(n == 9 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[2]) == 50 &&
+              ur::percent(stops[n - 1]) == 100);
+    }
+    for (int u : {(int)ur::FSR4, (int)ur::XESS}) {
+        const int n = drs::stops_for(u, stops, 33);
+        CHECK(n == 8 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 92);
+    }
+    {
+        const int n = drs::stops_for(ur::DLSS, stops, 33);
+        CHECK(n == 7 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 92);
+    }
+    {
+        const int n = drs::stops_for(ur::OFF, stops, 33);
+        CHECK(n == 6 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 100);
+    }
+    {
+        const int n = drs::stops_for(ur::GAME, stops, 33);
+        CHECK(n == 4 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
+    }
+
+    // Sustained overload on FSR 3.1 with 42% floor steps down to 42% and holds there (never 33%)
+    {
+        drs::State st{};
+        const int expected[] = {92, 83, 75, 67, 58, 50, 42};
+        for (int want : expected) {
+            drs::Result r{};
+            for (int w = 0; w < drs::kStepDownWindows; w++)
+                r = drs::update(st, make_sample(18.0f, 1200.0f, 40.0f, ur::FSR3, 60, 120, false, true, 0, true, 42));
+            CHECK(r.action == drs::Action::StepDown && r.new_percent == want);
+        }
+        for (int w = 0; w < 10; w++) {
+            const auto r = drs::update(st, make_sample(22.0f, 1200.0f, 30.0f, ur::FSR3, 60, 120, false, true, 0, true, 42));
+            CHECK(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 42);
+        }
+    }
+
+    // Sustained overload on FSR 3.1 with 33% floor walks through 42% down to 33%, holds there, and clamps up to 50% if floor is raised
+    {
+        drs::State st{};
+        const int expected[] = {92, 83, 75, 67, 58, 50, 42, 33};
+        for (int want : expected) {
+            drs::Result r{};
+            for (int w = 0; w < drs::kStepDownWindows; w++)
+                r = drs::update(st, make_sample(18.0f, 1200.0f, 40.0f, ur::FSR3, 60, 120, false, true, 0, true, 33));
+            CHECK(r.action == drs::Action::StepDown && r.new_percent == want);
+        }
+        for (int w = 0; w < 10; w++) {
+            const auto r = drs::update(st, make_sample(24.0f, 1200.0f, 28.0f, ur::FSR3, 60, 120, false, true, 0, true, 33));
+            CHECK(r.action == drs::Action::Hold && ur::percent(st.resolution_id) == 33);
+        }
+        // Raising floor back to 50% clamps immediately to 50% on next update
+        const auto clamped = drs::update(st, make_sample(14.0f, 1200.0f, 60.0f, ur::FSR3, 60, 120, false, true, 0, true, 50));
+        CHECK(clamped.action == drs::Action::Hold && ur::percent(st.resolution_id) == 50);
+    }
+
+    // Snapshot active-bit semantics (kDrsSnapActive in vk_menu.cpp effective_resolution_scale()):
+    // active DRS stop 7 preserves 42% (5/12 -> 4167), while fixed/inactive stop 7 snaps via ur::snap_render to 50% (5000).
+    auto snap_scale = [](int u, int res, bool drs_active) {
+        const int pct = drs_active ? ur::percent(res) : ur::percent(ur::snap_render(u, res));
+        const float s = pct / 100.0f;
+        return s > 0.0f ? (int)(std::clamp((int)std::lround(s * 12.0f), 1, 12) * 10000.0f / 12.0f + 0.5f) : 0;
+    };
+    for (int u : {(int)ur::FSR3, (int)ur::FSR4, (int)ur::XESS, (int)ur::OFF}) {
+        CHECK(snap_scale(u, 7, true) == 4167);
+        CHECK(snap_scale(u, 7, false) == 5000);
+    }
+    CHECK(snap_scale(ur::DLSS, 7, false) == 5000);
+    CHECK(snap_scale(ur::GAME, 7, false) == 5000);
+}
+
 int main() {
     test_stop_tables_and_bounds();
     test_target_budgets_and_framegen();
     test_overload_stepdown_and_floor();
+    test_drs_min_scale_floors();
     test_cpu_bound_guard();
     test_cpu_bound_recovery();
     test_low_draw_menu_pause();
@@ -703,6 +820,9 @@ def check_wiring():
     if "int effective_resolution_scale()" in menu:
         ers = block(menu, "int effective_resolution_scale()")
         need("vk_menu.cpp effective_resolution_scale", ers, "drs_load_snapshot()")
+        need("vk_menu.cpp effective_resolution_scale", ers, "kDrsSnapActive")
+        need("vk_menu.cpp effective_resolution_scale", ers, "upscaler_rows::percent(res)")
+        need("vk_menu.cpp effective_resolution_scale", ers, "upscaler_rows::percent(ur::snap_render(u, res))")
         if "opts.resolution" in ers or "upscaler()" in ers:
             print("FAIL: effective_resolution_scale must read only the atomic snapshot", file=sys.stderr)
             ok = False
@@ -710,6 +830,7 @@ def check_wiring():
         pub = block(menu, "void drs_publish_snapshot()")
         need("vk_menu.cpp drs_publish_snapshot", pub, "drs::State tmp = drs_state;")
         need("vk_menu.cpp drs_publish_snapshot", pub, "drs::effective_resolution(tmp,")
+        need("vk_menu.cpp drs_publish_snapshot", pub, "const bool drs_active =")
     if "void set_row(" in menu:
         sr = block(menu, "void set_row(")
         need("vk_menu.cpp set_row", sr, "drs_reset();")
@@ -719,6 +840,7 @@ def check_wiring():
         need("vk_menu.cpp menu_drs_tick", tick, "VK_PRESENT_MODE_FIFO_KHR")
         need("vk_menu.cpp menu_drs_tick", tick, "VK_PRESENT_MODE_FIFO_RELAXED_KHR")
         need("vk_menu.cpp menu_drs_tick", tick, "framegen_now()")
+        need("vk_menu.cpp menu_drs_tick", tick, "drs::min_percent_for_option(opts.drs_min_scale)")
         need("vk_menu.cpp menu_drs_tick", tick, "drs_publish_snapshot();")
         if "if (!drs_enabled()) return;" in tick and "std::lock_guard" in tick:
             if tick.index("if (!drs_enabled()) return;") > tick.index("std::lock_guard"):
@@ -732,6 +854,7 @@ def check_wiring():
 
     upscaler = (ROOT / "gpu/vk/menu/upscaler.cpp").read_text(encoding="utf-8")
     need("gpu/vk/menu/upscaler.cpp", upscaler, "drs_reset();")
+    need("gpu/vk/menu/upscaler.cpp upscaler_rows", block(upscaler, "MENU_SETTINGS(upscaler_rows,"), "take_setting(opts.drs_min_scale, now.drs_min_scale)")
 
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     need("gpu/vk/vk_replay.cpp", replay, "if (menu_drs_enabled())")

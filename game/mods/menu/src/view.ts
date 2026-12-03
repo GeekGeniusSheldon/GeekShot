@@ -247,8 +247,185 @@ export function helpOf(d: SettingsHostDecl, s: SettingsHostRow): string {
   return [d.help, s.hint, s.locked].filter((t) => t !== "").join("\n\n");
 }
 
+/** Upscaler (`dlss`) values matching `gpu/vk/upscaler_rows.h` and `engine_rules.rs`. */
+export const UPSCALER = {
+  GAME: 0,
+  DLSS: 1,
+  DLAA: 2,
+  FSR3: 3,
+  FSR4: 4,
+  FSR4_AA: 5,
+  OFF: 6,
+  XESS: 7,
+  XESS_AA: 8,
+} as const;
+
+/** Fixed Render resolution stop percents by INI value 0..9 (`gpu/vk/upscaler_rows.h kPercent`). */
+export const RESOLUTION_PERCENT: readonly number[] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
+
+/** Ascending fixed Render resolution stops per upscaler, matching `upscaler_rows.h` `snap_render`. */
+const GAME_STOPS: readonly number[] = [4, 3, 2, 1];                  // 50%, 67%, 75%, 100%
+const OFF_STOPS: readonly number[] = [6, 4, 3, 2, 1];                // 33%, 50%, 67%, 75%, 100%
+const FSR3_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9, 1];      // 33%, 50%, 58%, 67%, 75%, 83%, 92%, 100%
+const SLIDER_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9];       // 33%, 50%, 58%, 67%, 75%, 83%, 92%
+const SLIDER_DESC: readonly number[] = [9, 8, 2, 3, 5, 4, 6];        // descending kSlider tie-break order
+
+/** Base upscaler engine for `u` (DLAA -> DLSS, FSR 4 Native AA -> FSR 4, XeSS Native AA -> XeSS). */
+export function upscalerEngine(u: number): number {
+  return u === UPSCALER.DLAA ? UPSCALER.DLSS
+    : u === UPSCALER.FSR4_AA ? UPSCALER.FSR4
+    : u === UPSCALER.XESS_AA ? UPSCALER.XESS
+    : u;
+}
+
+/** Full-scale Native AA upscaler value for `u`, or `null` when the engine has none. */
+export function nativeUpscalerOf(u: number): number | null {
+  switch (upscalerEngine(u)) {
+    case UPSCALER.DLSS: return UPSCALER.DLAA;
+    case UPSCALER.FSR4: return UPSCALER.FSR4_AA;
+    case UPSCALER.XESS: return UPSCALER.XESS_AA;
+    default: return null;
+  }
+}
+
+/** Whether `u` is a full-scale Native AA mode (DLAA, FSR 4 Native AA, XeSS Native AA). */
+export function isFullScaleUpscaler(u: number): boolean {
+  return u === UPSCALER.DLAA || u === UPSCALER.FSR4_AA || u === UPSCALER.XESS_AA;
+}
+
+/** Supported fixed `resolution` INI stop values for `upscaler` in strictly ascending scale order. */
+export function resolutionStops(upscaler: number): readonly number[] {
+  if (nativeUpscalerOf(upscaler) !== null)
+    return SLIDER_STOPS;
+  if (upscaler === UPSCALER.FSR3)
+    return FSR3_STOPS;
+  if (upscaler === UPSCALER.OFF)
+    return OFF_STOPS;
+  return GAME_STOPS;
+}
+
+/** Nearest supported fixed `resolution` stop for `upscaler`, matching `upscaler_rows.h` `snap_render`. */
+export function snapRenderResolution(upscaler: number, v: number): number {
+  const pct = RESOLUTION_PERCENT[v] ?? 0;
+  if (pct === 0)
+    return 0;
+  if (nativeUpscalerOf(upscaler) !== null) {
+    let best = SLIDER_DESC[0]!;
+    let bestD = 1000;
+    for (const s of SLIDER_DESC) {
+      const d = Math.abs((RESOLUTION_PERCENT[s] ?? 0) - pct);
+      if (d < bestD) {
+        best = s;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+  const stops = resolutionStops(upscaler);
+  if (stops.includes(v))
+    return v;
+  let best = v;
+  let bestD = 1000;
+  for (const s of stops) {
+    const sp = RESOLUTION_PERCENT[s] ?? 0;
+    const d = Math.abs(sp - pct);
+    if (d < bestD || (d === bestD && sp > (RESOLUTION_PERCENT[best] ?? 0))) {
+      best = s;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** Fixed Render resolution default when Dynamic resolution is Off (`engine_rules.rs::QUALITY`: 67%). */
+export const FIXED_RESOLUTION_DEFAULT = 3;
+
+/** Pickable fixed `resolution` INI stop values for `upscaler` in ascending order, respecting `d.notPickable`. */
+export function resolutionStopValues(d: SettingsHostDecl, upscaler: number, now?: number): number[] {
+  const fullScale = isFullScaleUpscaler(upscaler);
+  const snappedNow = now !== undefined && !fullScale ? snapRenderResolution(upscaler, now) : undefined;
+  const out: number[] = [];
+  for (const v of resolutionStops(upscaler)) {
+    if (v === snappedNow || !d.notPickable.includes(v))
+      out.push(v);
+  }
+  return out;
+}
+
+/** One displayed fixed Render resolution choice and the setting action(s) that realize it. */
+export interface ResolutionChoice {
+  readonly label: string;
+  /** Target `resolution` INI value, or `null` when selecting the upscaler's Native full-scale mode. */
+  readonly resolution: number | null;
+  /** Target `dlss` (Upscaler) INI value when switching between engine and its Native mode, or `null` if unchanged. */
+  readonly upscaler: number | null;
+  /** Resulting renderer render scale in percent (33..100), matching `snap_render` / `effective_resolution_scale`. */
+  readonly percent: number;
+}
+
+/** Displayed fixed Render resolution choices and active index for `upscaler` (`dlss` value), matching C++ `snap_render`
+ *  and full-scale Native AA modes (`DLAA`, `FSR 4 Native AA`, `XeSS Native AA`).
+ *  - `stopLabels`: optional resolved labels (from `textsOf(d, resolutionStopValues(...))`) so host/renderer labels are preserved.
+ *  - `allowNativeSwitch`: false when the `dlss` row is locked/fixed, gating entry into or exit from Native AA modes. */
+export function resolutionChoices(
+  d: SettingsHostDecl,
+  upscaler: number,
+  now?: number,
+  tr: (english: string) => string = (e) => e,
+  stopLabels?: readonly string[],
+  allowNativeSwitch = true,
+): { readonly choices: readonly ResolutionChoice[]; readonly index: number } {
+  const engine = upscalerEngine(upscaler);
+  const native = nativeUpscalerOf(upscaler);
+  const fullScale = isFullScaleUpscaler(upscaler);
+  const snappedNow = now !== undefined && !fullScale ? snapRenderResolution(upscaler, now) : undefined;
+  const choices: ResolutionChoice[] = [];
+  if (!fullScale || allowNativeSwitch) {
+    const stops = resolutionStopValues(d, upscaler, now);
+    for (let i = 0; i < stops.length; i++) {
+      const v = stops[i]!;
+      const pct = RESOLUTION_PERCENT[v] ?? 0;
+      choices.push({
+        label: stopLabels?.[i] ?? d.choices[v - d.lo] ?? `${pct}%`,
+        resolution: v,
+        upscaler: fullScale ? engine : null,
+        percent: pct,
+      });
+    }
+  }
+  if (native !== null && (fullScale || allowNativeSwitch)) {
+    const suffix = native === UPSCALER.DLAA ? "DLAA"
+      : native === UPSCALER.FSR4_AA ? "FSR 4 Native AA"
+      : "XeSS Native AA";
+    choices.push({
+      label: `${tr("Native")} (${suffix})`,
+      resolution: null,
+      upscaler: native,
+      percent: 100,
+    });
+  }
+  let index = 0;
+  if (fullScale) {
+    index = Math.max(choices.length - 1, 0);
+  } else if (snappedNow !== undefined) {
+    const found = choices.findIndex((c) => c.resolution === snappedNow);
+    index = found >= 0 ? found : 0;
+  }
+  return { choices, index };
+}
+
 /** A row's values from lo to hi in its steps, at most `most` (null past that). */
-export function valuesOf(d: SettingsHostDecl, most: number, now?: number): number[] | null {
+export function valuesOf(d: SettingsHostDecl, most: number, now?: number, upscaler?: number): number[] | null {
+  if (d.key === "resolution" && d.lo === 0 && d.hi === 9 && upscaler !== undefined) {
+    const out: number[] = [];
+    for (const v of resolutionStops(upscaler)) {
+      if (out.length === most)
+        return null;
+      if (v === now || !d.notPickable.includes(v))
+        out.push(v);
+    }
+    return out;
+  }
   const step = Math.max(d.step, 1);
   const out: number[] = [];
   for (let v = d.lo; v <= d.hi; v += step) {

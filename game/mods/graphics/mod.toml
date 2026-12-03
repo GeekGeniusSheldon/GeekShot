@@ -635,10 +635,33 @@ textWhen = [
 type = "toggle"
 default = true
 label = "Dynamic resolution"
-help = "Lets the renderer adjust the 3D resolution automatically between 50% and 100% when the GPU is busy, including with frame generation."
+help = "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation."
 store = "run"
 codec = "view"
 place = { tab = "graphics", after = "handheld_profile", order = 35 }
+
+[[settings]]
+id = "drs_min_scale"
+hideWhen = "dlss == 0"
+hintWhen = [
+  { when = "dlss == 1 && value == 1", text = "NVIDIA DLSS does not support 42%, so Dynamic resolution stops at 50% here. Choose 33% for a lower floor on DLSS." },
+]
+type = "choice"
+options = ["33%", "42%", "50% (default)"]
+hints = [
+  "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.",
+  "Can look noticeably softer in heavy scenes. Best for low-power GPUs when 50% drops below your target FPS.",
+  "Recommended floor: keeps the picture sharp while giving the GPU room in heavy scenes.",
+]
+default = 2
+label = "Dynamic resolution minimum"
+help = "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy."
+store = "options"
+presetExempt = true
+shownIf = "dynamic_resolution"
+shownIn = [1]
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 37 }
 
 [[settings]]
 id = "resolution"

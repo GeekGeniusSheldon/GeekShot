@@ -8,8 +8,9 @@ import * as host from "longshot/settings-host";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { keptRow, useRow, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
-import { BIND, CHOICES, RECORDING_ROWS, askingOf, shownOrder, bindValue, helpOf, micTexts, pageLines, rowState, swapOf,
-  valuesOf } from "./view.ts";
+import { BIND, CHOICES, FIXED_RESOLUTION_DEFAULT, RECORDING_ROWS, UPSCALER, askingOf, bindValue, helpOf,
+  isFullScaleUpscaler, micTexts, pageLines, resolutionChoices, resolutionStopValues, rowState, shownOrder,
+  snapRenderResolution, swapOf, upscalerEngine, valuesOf } from "./view.ts";
 import { set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 
@@ -28,6 +29,8 @@ interface RowProps {
   readonly style?: StyleRef;
   /** A binding's page: its keys' row (the Keyboard page) or its gamepad's (the Controller page). */
   readonly bind?: "keys" | "pad";
+  /** Whether the Upscaler (`dlss`) row is declared on the menu, enabling upscaler-aware fixed Render resolution stops. */
+  readonly hasDlss?: boolean;
 }
 
 /** A press of the row: asked first when it has a question. */
@@ -36,6 +39,45 @@ export function press(d: SettingsHostDecl, go: Go) {
     go({ kind: "ask", asking: askingOf(d, { kind: "press" }, t) });
   else
     settle(d.key, host.press(d.key));
+}
+
+function ResolutionRow({ d, s, style }: RowProps) {
+  const dlssRow = useRow("dlss");
+  if (!dlssRow)
+    return <ChoiceRow d={d} s={s} style={style} go={() => {}} />;
+  const upscaler = dlssRow.value;
+  const fullScale = isFullScaleUpscaler(upscaler);
+  const dlssLocked = dlssRow.fixed || dlssRow.locked !== "";
+  const stops = fullScale && dlssLocked ? [] : resolutionStopValues(d, upscaler, s.value);
+  const rawLabels = stops.length ? textsOf(d, stops) : [];
+  const labels = fullScale ? rawLabels : rawLabels.map((text, i) => withNote(d, s, stops[i]!, text));
+  const { choices, index } = resolutionChoices(d, upscaler, s.value, t, labels, !dlssLocked);
+  const options = choices.map((c) => fullScale && c.resolution === null ? withNote(d, s, 1, c.label) : c.label);
+  const help = helpOf(d, s);
+  const disabled = s.fixed || s.locked !== "" || (fullScale && dlssLocked);
+  const fixedReset = snapRenderResolution(upscaler, d.default !== 0 ? d.default : FIXED_RESOLUTION_DEFAULT);
+  return (
+    <Field label={d.label} style={style}>
+      <Choice label={d.label} focusKey={d.key} help={help} disabled={disabled}
+        options={options} value={index}
+        onReset={() => {
+          if (fullScale && dlssLocked)
+            return;
+          set(d, fixedReset);
+          if (fullScale)
+            settle("dlss", host.set("dlss", upscalerEngine(upscaler)));
+        }}
+        onChange={(i) => {
+          const picked = choices[i];
+          if (!picked)
+            return;
+          if (picked.resolution !== null)
+            set(d, picked.resolution);
+          if (picked.upscaler !== null && picked.upscaler !== upscaler && !dlssLocked)
+            settle("dlss", host.set("dlss", picked.upscaler));
+        }} />
+    </Field>
+  );
 }
 
 function ChoiceRow({ d, s, style }: RowProps) {
@@ -138,18 +180,20 @@ function SettingLineOf(props: RowProps): UiNode {
           else
             set(d, on ? 1 : 0);
         }} />;
-    case "choice":
+    case "choice": {
+      const RowComp = props.hasDlss && d.key === "resolution" && d.lo === 0 && d.hi === 9 ? ResolutionRow : ChoiceRow;
       if (d.verb) {
         // (a choice a press acts on: its verb a row of its own under it)
         return (
           <>
-            <ChoiceRow {...props} />
+            <RowComp {...props} />
             {/* (its verb a row of its own: Up and Down reach it, as every row; beside the Choice, Left and Right change the value) */}
             <Link label={d.verb} focusKey={`${d.key}:press`} onPress={() => press(d, go)} />
           </>
         );
       }
-      return <ChoiceRow {...props} />;
+      return <RowComp {...props} />;
+    }
     case "slider": {
       const unit = d.unit;   // (the renderer's: its values' texts the number and it, or null: texts of their own)
       // (texts of its own (Native, Auto): a Slider showing them, when it has few enough values; else its numbers)
@@ -260,9 +304,9 @@ function NoRecordings({ d }: { d: SettingsHostDecl }) {
 }
 
 /** A row's line: its row (useRow), drawn again only when that row changed or its declaration did. */
-function RowLineOf({ d, go, bind }: { d: SettingsHostDecl; go: Go; bind?: "keys" | "pad" }): UiNode {
+function RowLineOf({ d, go, bind, hasDlss }: { d: SettingsHostDecl; go: Go; bind?: "keys" | "pad"; hasDlss?: boolean }): UiNode {
   const s = rowState(d, useRow(d.key));
-  return s ? <SettingLine d={d} s={s} go={go} bind={bind} /> : null;
+  return s ? <SettingLine d={d} s={s} go={go} bind={bind} hasDlss={hasDlss} /> : null;
 }
 const RowLine = memo(RowLineOf);
 
@@ -282,6 +326,7 @@ function PageRowsOf({ decls, page, go, bind }: { decls: readonly SettingsHostDec
   // (the Play recording page's empty line: only while nothing else on it is shown; its rows are that page's, read with it)
   const recordings = () => RECORDING_ROWS.some((k) => keptRow(k)?.shown);
   const testing = useStatusOf((s) => (s.mic.state & 1) !== 0);
+  const hasDlss = decls.some((d) => d.key === "dlss");
   for (const l of pageLines(decls, page, keptRow)) {
     if ("heading" in l) {
       if (bind)
@@ -302,7 +347,7 @@ function PageRowsOf({ decls, page, go, bind }: { decls: readonly SettingsHostDec
       continue;
     const line = key === "microphone_level" ? <MicLine key={key} d={l.row} />
       : key === "no_recordings" ? <NoRecordings key={key} d={l.row} />
-      : <RowLine key={key} d={l.row} go={go} bind={bind} />;
+      : <RowLine key={key} d={l.row} go={go} bind={bind} hasDlss={hasDlss} />;
     (section ?? out).push(line);
   }
   flush();

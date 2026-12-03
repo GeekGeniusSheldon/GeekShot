@@ -838,12 +838,14 @@ bool drs_enabled() {
 }
 bool drs_integrated_gpu() { return dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
 drs::State drs_state;
-// Packed atomic snapshot of (upscaler, effective_resolution_id) + valid bit for lock-free cross-thread reads:
-// bit 31 = valid, bits 8..15 = upscaler, bits 0..7 = effective resolution ID (0 = Auto, else stop ID).
+// Packed atomic snapshot of (upscaler, effective_resolution_id) + valid/active bits for lock-free cross-thread reads:
+// bit 31 = valid, bit 30 = host DRS active (res is a validated drs::stops_for stop ID, e.g. 42%),
+// bits 8..15 = upscaler, bits 0..7 = effective resolution ID (0 = Auto, else stop ID).
 constexpr uint32_t kDrsSnapValid = 1u << 31;
+constexpr uint32_t kDrsSnapActive = 1u << 30;
 std::atomic<uint32_t> drs_snapshot{0};
-uint32_t drs_pack_snapshot(int u, int res) {
-    return kDrsSnapValid | (((uint32_t)u & 0xffu) << 8) | ((uint32_t)res & 0xffu);
+uint32_t drs_pack_snapshot(int u, int res, bool drs_active) {
+    return kDrsSnapValid | (drs_active ? kDrsSnapActive : 0u) | (((uint32_t)u & 0xffu) << 8) | ((uint32_t)res & 0xffu);
 }
 uint32_t drs_load_snapshot() {
     const uint32_t snap = drs_snapshot.load(std::memory_order_acquire);
@@ -860,7 +862,8 @@ void drs_publish_snapshot() {
     // a discrete-GPU initial stop onto an iGPU before menu_auto_for_gpu() / menu_drs_tick() observe real props.
     drs::State tmp = drs_state;
     const int res = drs::effective_resolution(tmp, opts.resolution, u, drs_integrated_gpu(), drs_enabled());
-    drs_snapshot.store(drs_pack_snapshot(u, res), std::memory_order_release);
+    const bool drs_active = drs_enabled() && opts.resolution == 0 && !ur::full_scale(u) && res != 0;
+    drs_snapshot.store(drs_pack_snapshot(u, res, drs_active), std::memory_order_release);
 }
 void drs_reset() {
     std::lock_guard lk(menu_mu);
@@ -873,7 +876,8 @@ int effective_resolution_scale() {
     const uint32_t snap = drs_load_snapshot();
     const int u = (int)((snap >> 8) & 0xffu);
     const int res = (int)(snap & 0xffu);
-    const float s = upscaler_rows::percent(ur::snap_render(u, res)) / 100.0f;
+    const int pct = (snap & kDrsSnapActive) ? upscaler_rows::percent(res) : upscaler_rows::percent(ur::snap_render(u, res));
+    const float s = pct / 100.0f;
     return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;
 }
 
@@ -1262,6 +1266,7 @@ void menu_drs_tick(double gpu_ms, double draws, double native_fps) {
     s.fg_fixed_mult = fg_m >= 2 ? fg_m : 0;
     s.upscaler = u;
     s.saved_resolution = opts.resolution;
+    s.min_percent = drs::min_percent_for_option(opts.drs_min_scale);
     s.integrated_gpu = drs_integrated_gpu();
     s.enabled = true;
     const drs::Result r = drs::update(drs_state, s);

@@ -245,10 +245,14 @@ MENU_SETTINGS(upscaler, "dlss", "dlss_model", "fsr4_model", "resolution") {
     }
 }
 
-// (#2434: DLAA before the bloom, held while its lock says why it cannot change; Sharpness is read from the snapshot where
-// it is used)
-MENU_SETTINGS(upscaler_rows, "dlss_pre_bloom") {
+// (#2434: DLAA before the bloom, held while its lock says why it cannot change, and Dynamic resolution minimum floor;
+// Sharpness is read from the snapshot where it is used)
+MENU_SETTINGS(upscaler_rows, "dlss_pre_bloom", "drs_min_scale") {
     take_setting(opts.dlss_pre_bloom, now.dlss_pre_bloom, lock_dlss_pre_bloom);
+    if (take_setting(opts.drs_min_scale, now.drs_min_scale)) {
+        drs_reset();
+        samplers_changed();
+    }
 }
 
 /// Why DLSS, FSR and XeSS are not offered here, as the Upscaler's line says it: each a text key, "" when

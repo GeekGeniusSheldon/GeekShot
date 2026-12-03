@@ -212,8 +212,9 @@ void check_resolution_and_model_help() {
 // The appliers take the game's snapshot, run their effects once, and leave a locked row as it is
 void check_appliers() {
     const menu::SettingsApplier* up = applier_of("upscaler");
-    need(up && applier_of("upscaler_rows"), "upscaler.cpp: an applier is not registered (MENU_SETTINGS)");
-    if (!up) return;
+    const menu::SettingsApplier* rows = applier_of("upscaler_rows");
+    need(up && rows, "upscaler.cpp: an applier is not registered (MENU_SETTINGS)");
+    if (!up || !rows) return;
     hooks::reset();
     hooks::available = ur::bit(ur::GAME);
     LsSettings now{};
@@ -230,10 +231,20 @@ void check_appliers() {
     up->apply(now, now);
     need(hooks::drs_resets == 1, "the upscaler applier runs its effects again for the same snapshot");
     hooks::reset();
+    now.drs_min_scale = 1;
+    rows->apply(now, now);
+    need(opts.drs_min_scale == 1 && hooks::drs_resets == 1 && hooks::sampler_changes == 1,
+         "the upscaler_rows applier does not apply drs_min_scale once");
+    rows->apply(now, now);
+    need(hooks::drs_resets == 1 && hooks::sampler_changes == 1,
+         "the upscaler_rows applier runs drs_min_scale effects again for the same snapshot");
+    hooks::reset();
     hooks::start = true;
-    now.dlss = ur::DLSS, now.fsr4_model = 0;
+    now.dlss = ur::DLSS, now.fsr4_model = 0, now.drs_min_scale = 0;
     up->apply(now, now);
-    need(opts.dlss == ur::DLSS && hooks::drs_resets == 0, "the start pass runs the upscaler applier's effects");
+    rows->apply(now, now);
+    need(opts.dlss == ur::DLSS && opts.drs_min_scale == 0 && hooks::drs_resets == 0,
+         "the start pass runs the upscaler appliers' effects");
 }
 
 } // namespace
