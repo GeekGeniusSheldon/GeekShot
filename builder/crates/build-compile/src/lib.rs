@@ -1137,6 +1137,7 @@ fn links(
                 format!("@{}", rsp.display()),
             ]);
             cmd.extend(linux_file_wraps());
+            cmd.extend(linux_file_exports());
             cmd.extend(rust_link.iter().cloned());
             cmd.extend(import_files.iter().cloned());
             if s.tracy {
@@ -1289,6 +1290,14 @@ pub const LINUX_FILE_WRAPS: [&str; 30] = [
     "__openat_2",
     "__openat64_2",
 ];
+
+/// [`LINUX_FILE_WRAPS`] exported by the executable under their plain names (host/hos_file_linux.c's
+/// hos_file_foreign): the executable is first in every library's lookup, so the other libraries' file calls (Mesa's,
+/// the Vulkan loader's, a Vulkan layer's) reach the same file layer as the game's own.
+#[must_use]
+pub fn linux_file_exports() -> Vec<String> {
+    LINUX_FILE_WRAPS.iter().map(|n| format!("-Wl,--export-dynamic-symbol={n}")).collect()
+}
 
 /// [`LINUX_FILE_WRAPS`] as the link's arguments.
 #[must_use]

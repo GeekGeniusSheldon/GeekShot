@@ -7,8 +7,10 @@
    How it is reached: the game's links wrap these names (lld's --wrap, builder/crates/build-compile/src/lib.rs
    LINUX_FILE_WRAPS): the executable's and the renderer's module's (longshot_vk.so, its own copy of this file) every
    call of open, fopen, opendir, mkdir, rename, unlink... comes here, the host's C, the renderer's C++ (libstdc++ is linked
-   in), the game's Rust std::fs (its static library is in the same link) alike. Not the system's libraries (Mesa, the
-   Vulkan loader, SDL): they open what the Landlock rules keep for them.
+   in), the game's Rust std::fs (its static library is in the same link) alike. The other libraries (Mesa, the Vulkan
+   loader, SDL, a Vulkan layer, an add-on) reach it by the plain names the executable defines and exports
+   (hos_file_foreign, at the end): the executable is first in every library's lookup. A refusal of theirs that the
+   builder refuses too is said, with the library (note_foreign).
 
    Each function calls the real one first, and asks the builder only when it failed with EACCES (a rename, a link's
    EXDEV too: Landlock's answer to a move between folders it cannot refer): so it keeps no list of roots, an unconfined
@@ -32,6 +34,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <pthread.h>
 #include "../game/game.h"
 
 /* (the renderer's module, its own copy: the executable's client, found when the module loads (HOS_FILE_RENDERER,
@@ -40,7 +43,27 @@
 #pragma weak game_builder_file_fd
 #endif
 
-#define REAL(ret, name, ...) ret __real_##name(__VA_ARGS__) __attribute__((weak))
+/* (the system's own call. The renderer's copy: __real_<name>, which its link's --wrap points at the system's. The
+   executable's: the next definition after the executable's (dlsym RTLD_NEXT, the C library's, or a library LD_PRELOAD
+   puts in), since the executable defines the plain names itself for the other libraries (hos_file_foreign below) and
+   __real_<name> would be its own) */
+#define REAL(ret, name, ...)                                                                                          \
+    ret __real_##name(__VA_ARGS__) __attribute__((weak));                                                             \
+    static void *real_slot_##name __attribute__((unused))
+#if defined(HOS_FILE_RENDERER) || defined(HOS_FILE_NO_FOREIGN)
+#define CALL_REAL(name) __real_##name
+#else
+#include <dlfcn.h>
+static void *real_of(void **slot, const char *name) {
+    void *f = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (!f) {
+        f = dlsym(RTLD_NEXT, name);
+        __atomic_store_n(slot, f, __ATOMIC_RELEASE);
+    }
+    return f;
+}
+#define CALL_REAL(name) ((__typeof__(&__real_##name))real_of(&real_slot_##name, #name))
+#endif
 REAL(int, open, const char *, int, ...);
 REAL(int, open64, const char *, int, ...);
 REAL(int, openat, int, const char *, int, ...);
@@ -152,6 +175,50 @@ static int not_a_folder(const char *path) {
     return -1;
 }
 
+/* ---- who was refused ----
+   A call that came in through the plain names (hos_file_foreign: another library's, Mesa's, a Vulkan layer's, an
+   add-on's) sets foreign_caller to its caller's address. When the builder too refuses it what Landlock refused, that is
+   a place the sandbox gives no one: said once a path, with the library that asked, so a report of an add-on that does
+   not work names what it needed (docs/dev/reference/sandbox.md, "Add-ons"). The game's own calls (the executable's,
+   the renderer's: their links wrap them) are never said: what they are refused is the game's to decide */
+#if !defined(HOS_FILE_RENDERER) && !defined(HOS_FILE_NO_FOREIGN)
+static __thread const void *foreign_caller;
+void hos_log(const char *fmt, ...) __attribute__((weak));
+static __thread int noting;
+static uint32_t said_paths[256];
+static int said_n;
+static pthread_mutex_t said_mu = PTHREAD_MUTEX_INITIALIZER;
+static void note_foreign(const char *path) {
+    if (!foreign_caller || !hos_log || noting) return;
+    Dl_info info;
+    const char *who = dladdr(foreign_caller, &info) && info.dli_fname ? info.dli_fname : "?";
+    /* (the program's own files, beside the executable (game.so): the game's, not an add-on's) */
+    static char exe_dir[PATH_MAX];
+    if (!exe_dir[0]) {
+        const ssize_t n = readlink("/proc/self/exe", exe_dir, sizeof exe_dir - 1);
+        char *slash = n > 0 ? memrchr(exe_dir, '/', (size_t)n) : NULL;
+        if (slash) *slash = 0;
+    }
+    const size_t dn = strlen(exe_dir);
+    if (dn && !strncmp(who, exe_dir, dn) && who[dn] == '/' && !strchr(who + dn + 1, '/')) return;
+    uint32_t h = 2166136261u;
+    for (const char *c = path; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    pthread_mutex_lock(&said_mu);
+    int seen = 0;
+    for (int i = 0; i < said_n && !seen; i++) seen = said_paths[i] == h;
+    if (!seen && said_n < 256) said_paths[said_n++] = h;
+    pthread_mutex_unlock(&said_mu);
+    if (seen) return;
+    noting = 1;
+    hos_log("sandbox: refused %s to %s: a place the sandbox gives no one (an add-on's? docs/dev/reference/sandbox.md, "
+            "Add-ons)",
+            path, who);
+    noting = 0;
+}
+#else
+static void note_foreign(const char *path) { (void)path; }
+#endif
+
 /* one request of the builder's (game_builder_file_fd), path relative to dirfd (path2 to dirfd2): the result
    (GAME_BUILDER_*), -1 none asked; *err the errno to set, *fd the descriptor. A limit reached (BUSY): asked again after
    a millisecond, for 2 s at most */
@@ -171,6 +238,7 @@ static int ask(int op, uint32_t flags, uint32_t mode, int dirfd, const char *pat
             const struct timespec ms = {0, 1000000};
             nanosleep(&ms, NULL);
         }
+        if (r == GAME_BUILDER_E_POLICY) note_foreign(a);
     }
     free(a);
     return r;
@@ -225,7 +293,7 @@ int __wrap_open(const char *path, int flags, ...) {
     va_start(ap, flags);
     const mode_t mode = mode_of(flags, ap);
     va_end(ap);
-    const int fd = __real_open(path, flags, mode);
+    const int fd = CALL_REAL(open)(path, flags, mode);
     return refused(fd) ? open_served(AT_FDCWD, path, flags, mode, errno) : fd;
 }
 int __wrap_open64(const char *path, int flags, ...) {
@@ -233,7 +301,7 @@ int __wrap_open64(const char *path, int flags, ...) {
     va_start(ap, flags);
     const mode_t mode = mode_of(flags, ap);
     va_end(ap);
-    const int fd = __real_open64(path, flags, mode);
+    const int fd = CALL_REAL(open64)(path, flags, mode);
     return refused(fd) ? open_served(AT_FDCWD, path, flags, mode, errno) : fd;
 }
 int __wrap_openat(int dirfd, const char *path, int flags, ...) {
@@ -241,7 +309,7 @@ int __wrap_openat(int dirfd, const char *path, int flags, ...) {
     va_start(ap, flags);
     const mode_t mode = mode_of(flags, ap);
     va_end(ap);
-    const int fd = __real_openat(dirfd, path, flags, mode);
+    const int fd = CALL_REAL(openat)(dirfd, path, flags, mode);
     return refused(fd) ? open_served(dirfd, path, flags, mode, errno) : fd;
 }
 int __wrap_openat64(int dirfd, const char *path, int flags, ...) {
@@ -249,32 +317,32 @@ int __wrap_openat64(int dirfd, const char *path, int flags, ...) {
     va_start(ap, flags);
     const mode_t mode = mode_of(flags, ap);
     va_end(ap);
-    const int fd = __real_openat64(dirfd, path, flags, mode);
+    const int fd = CALL_REAL(openat64)(dirfd, path, flags, mode);
     return refused(fd) ? open_served(dirfd, path, flags, mode, errno) : fd;
 }
 int __wrap_creat(const char *path, mode_t mode) {
-    const int fd = __real_creat(path, mode);
+    const int fd = CALL_REAL(creat)(path, mode);
     return refused(fd) ? open_served(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, mode, errno) : fd;
 }
 int __wrap_creat64(const char *path, mode_t mode) {
-    const int fd = __real_creat64(path, mode);
+    const int fd = CALL_REAL(creat64)(path, mode);
     return refused(fd) ? open_served(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, mode, errno) : fd;
 }
 /* (fortified opens: no mode, never O_CREAT) */
 int __wrap___open_2(const char *path, int flags) {
-    const int fd = __real___open_2(path, flags);
+    const int fd = CALL_REAL(__open_2)(path, flags);
     return refused(fd) ? open_served(AT_FDCWD, path, flags, 0, errno) : fd;
 }
 int __wrap___open64_2(const char *path, int flags) {
-    const int fd = __real___open64_2(path, flags);
+    const int fd = CALL_REAL(__open64_2)(path, flags);
     return refused(fd) ? open_served(AT_FDCWD, path, flags, 0, errno) : fd;
 }
 int __wrap___openat_2(int dirfd, const char *path, int flags) {
-    const int fd = __real___openat_2(dirfd, path, flags);
+    const int fd = CALL_REAL(__openat_2)(dirfd, path, flags);
     return refused(fd) ? open_served(dirfd, path, flags, 0, errno) : fd;
 }
 int __wrap___openat64_2(int dirfd, const char *path, int flags) {
-    const int fd = __real___openat64_2(dirfd, path, flags);
+    const int fd = CALL_REAL(__openat64_2)(dirfd, path, flags);
     return refused(fd) ? open_served(dirfd, path, flags, 0, errno) : fd;
 }
 
@@ -315,11 +383,11 @@ static FILE *fopen_served(const char *path, const char *mode, int was) {
 }
 
 FILE *__wrap_fopen(const char *path, const char *mode) {
-    FILE *f = __real_fopen(path, mode);
+    FILE *f = CALL_REAL(fopen)(path, mode);
     return !f && errno == EACCES ? fopen_served(path, mode, errno) : f;
 }
 FILE *__wrap_fopen64(const char *path, const char *mode) {
-    FILE *f = __real_fopen64(path, mode);
+    FILE *f = CALL_REAL(fopen64)(path, mode);
     return !f && errno == EACCES ? fopen_served(path, mode, errno) : f;
 }
 /* (freopen closes the stream even when it fails: the open is tried first, the stream then pointed at it in place. A
@@ -330,7 +398,7 @@ static FILE *freopen_served(FILE *(*real)(const char *, const char *, FILE *), c
     int flags;
     char plain[4];
     if (!path || !stdio_mode(mode, &flags, plain)) return real(path, mode, stream);
-    int fd = __real_open(path, flags | O_CLOEXEC, 0666);
+    int fd = CALL_REAL(open)(path, flags | O_CLOEXEC, 0666);
     if (fd >= 0) {
         close(fd);
         return real(path, mode, stream);
@@ -344,14 +412,14 @@ static FILE *freopen_served(FILE *(*real)(const char *, const char *, FILE *), c
     return stream;
 }
 FILE *__wrap_freopen(const char *path, const char *mode, FILE *stream) {
-    return freopen_served(__real_freopen, path, mode, stream);
+    return freopen_served(CALL_REAL(freopen), path, mode, stream);
 }
 FILE *__wrap_freopen64(const char *path, const char *mode, FILE *stream) {
-    return freopen_served(__real_freopen64, path, mode, stream);
+    return freopen_served(CALL_REAL(freopen64), path, mode, stream);
 }
 
 DIR *__wrap_opendir(const char *path) {
-    DIR *d = __real_opendir(path);
+    DIR *d = CALL_REAL(opendir)(path);
     if (d || errno != EACCES) return d;
     const int was = errno;
     int err = 0, fd = -1;
@@ -366,29 +434,29 @@ DIR *__wrap_opendir(const char *path) {
 }
 
 int __wrap_mkdir(const char *path, mode_t mode) {
-    const int r = __real_mkdir(path, mode);
+    const int r = CALL_REAL(mkdir)(path, mode);
     return refused(r) ? op_served(GAME_FILE_MKDIR, AT_FDCWD, path, mode, errno) : r;
 }
 int __wrap_mkdirat(int dirfd, const char *path, mode_t mode) {
-    const int r = __real_mkdirat(dirfd, path, mode);
+    const int r = CALL_REAL(mkdirat)(dirfd, path, mode);
     return refused(r) ? op_served(GAME_FILE_MKDIR, dirfd, path, mode, errno) : r;
 }
 int __wrap_rmdir(const char *path) {
-    const int r = __real_rmdir(path);
+    const int r = CALL_REAL(rmdir)(path);
     return refused(r) ? op_served(GAME_FILE_RMDIR, AT_FDCWD, path, 0, errno) : r;
 }
 int __wrap_unlink(const char *path) {
-    const int r = __real_unlink(path);
+    const int r = CALL_REAL(unlink)(path);
     return refused(r) ? op_served(GAME_FILE_DELETE, AT_FDCWD, path, 0, errno) : r;
 }
 int __wrap_unlinkat(int dirfd, const char *path, int flags) {
-    const int r = __real_unlinkat(dirfd, path, flags);
+    const int r = CALL_REAL(unlinkat)(dirfd, path, flags);
     if (!refused(r) || (flags & ~AT_REMOVEDIR)) return r;
     return op_served((flags & AT_REMOVEDIR) ? GAME_FILE_RMDIR : GAME_FILE_DELETE, dirfd, path, 0, errno);
 }
 /* (remove: a file, else a folder, as libc's) */
 int __wrap_remove(const char *path) {
-    const int r = __real_remove(path);
+    const int r = CALL_REAL(remove)(path);
     if (!refused(r)) return r;
     const int was = errno;
     if (op_served(GAME_FILE_DELETE, AT_FDCWD, path, 0, was) == 0) return 0;
@@ -397,26 +465,26 @@ int __wrap_remove(const char *path) {
 
 static int move_refused(int r) { return r < 0 && (errno == EACCES || errno == EXDEV); }
 int __wrap_rename(const char *a, const char *b) {
-    const int r = __real_rename(a, b);
+    const int r = CALL_REAL(rename)(a, b);
     return move_refused(r) ? rename_served(AT_FDCWD, a, AT_FDCWD, b, 0, errno) : r;
 }
 int __wrap_renameat(int d1, const char *a, int d2, const char *b) {
-    const int r = __real_renameat(d1, a, d2, b);
+    const int r = CALL_REAL(renameat)(d1, a, d2, b);
     return move_refused(r) ? rename_served(d1, a, d2, b, 0, errno) : r;
 }
 int __wrap_renameat2(int d1, const char *a, int d2, const char *b, unsigned flags) {
-    const int r = __real_renameat2(d1, a, d2, b, flags);
+    const int r = CALL_REAL(renameat2)(d1, a, d2, b, flags);
     return move_refused(r) ? rename_served(d1, a, d2, b, flags, errno) : r;
 }
 
 /* (truncate: the file opened for writing by the builder, cut here) */
 static int truncate_served(const char *path, off64_t len, int was);
 int __wrap_truncate(const char *path, off_t len) {
-    const int r = __real_truncate(path, len);
+    const int r = CALL_REAL(truncate)(path, len);
     return refused(r) ? truncate_served(path, len, errno) : r;
 }
 int __wrap_truncate64(const char *path, off64_t len) {
-    const int r = __real_truncate64(path, len);
+    const int r = CALL_REAL(truncate64)(path, len);
     return refused(r) ? truncate_served(path, len, errno) : r;
 }
 static int truncate_served(const char *path, off64_t len, int was) {
@@ -455,19 +523,90 @@ static int x_again(char *tmpl, int fd) {
     return refused(fd);
 }
 int __wrap_mkstemp(char *tmpl) {
-    const int fd = __real_mkstemp(tmpl);
+    const int fd = CALL_REAL(mkstemp)(tmpl);
     return x_again(tmpl, fd) ? mkostemp_served(tmpl, 0, EACCES) : fd;
 }
 int __wrap_mkostemp(char *tmpl, int flags) {
-    const int fd = __real_mkostemp(tmpl, flags);
+    const int fd = CALL_REAL(mkostemp)(tmpl, flags);
     return x_again(tmpl, fd) ? mkostemp_served(tmpl, flags, EACCES) : fd;
 }
 int __wrap_mkstemp64(char *tmpl) {
-    const int fd = __real_mkstemp64(tmpl);
+    const int fd = CALL_REAL(mkstemp64)(tmpl);
     return x_again(tmpl, fd) ? mkostemp_served(tmpl, 0, EACCES) : fd;
 }
 int __wrap_mkostemp64(char *tmpl, int flags) {
-    const int fd = __real_mkostemp64(tmpl, flags);
+    const int fd = CALL_REAL(mkostemp64)(tmpl, flags);
     return x_again(tmpl, fd) ? mkostemp_served(tmpl, flags, EACCES) : fd;
 }
+/* ---- the plain names, for the other libraries ----
+   The executable defines the plain names (open, fopen, opendir...) and exports them (build-compile's
+   LINUX_FILE_WRAPS, --export-dynamic-symbol): the executable is first in every library's lookup, so Mesa's, the
+   Vulkan loader's, a Vulkan layer's and an LD_PRELOAD library's calls come here too, as every module's do on Windows
+   (host/hos_file_windows.c). The same layer as the game's own: the system's call first, the builder asked only after
+   Landlock's EACCES; a refusal of both said (note_foreign). Calls libc makes inside itself never come here. Not in the
+   renderer's module (HOS_FILE_RENDERER), whose names the executable's are */
+#if !defined(HOS_FILE_RENDERER) && !defined(HOS_FILE_NO_FOREIGN)
+#define FOREIGN(expr)                                                                                                 \
+    do {                                                                                                              \
+        const void *was_ = foreign_caller;                                                                            \
+        foreign_caller = __builtin_return_address(0);                                                                 \
+        __typeof__(expr) r_ = (expr);                                                                                 \
+        foreign_caller = was_;                                                                                        \
+        return r_;                                                                                                    \
+    } while (0)
+#define EXPORT(ret, name, asm_name, ...) ret hos_file_foreign_##name(__VA_ARGS__) __asm__(asm_name) __attribute__((visibility("default"), used))
+static mode_t mode_arg(int flags, va_list ap) { return mode_of(flags, ap); }
+#define OPEN_LIKE(name, asm_name)                                                                                     \
+    EXPORT(int, name, asm_name, const char *path, int flags, ...);                                                    \
+    int hos_file_foreign_##name(const char *path, int flags, ...) {                                                   \
+        va_list ap;                                                                                                   \
+        va_start(ap, flags);                                                                                          \
+        const mode_t mode = mode_arg(flags, ap);                                                                      \
+        va_end(ap);                                                                                                   \
+        FOREIGN(__wrap_##name(path, flags, mode));                                                                    \
+    }
+#define OPENAT_LIKE(name, asm_name)                                                                                   \
+    EXPORT(int, name, asm_name, int dirfd, const char *path, int flags, ...);                                         \
+    int hos_file_foreign_##name(int dirfd, const char *path, int flags, ...) {                                        \
+        va_list ap;                                                                                                   \
+        va_start(ap, flags);                                                                                          \
+        const mode_t mode = mode_arg(flags, ap);                                                                      \
+        va_end(ap);                                                                                                   \
+        FOREIGN(__wrap_##name(dirfd, path, flags, mode));                                                             \
+    }
+#define PLAIN(ret, name, asm_name, params, args)                                                                      \
+    EXPORT(ret, name, asm_name, params);                                                                              \
+    ret hos_file_foreign_##name(params) { FOREIGN(__wrap_##name args); }
+#define P(...) __VA_ARGS__
+OPEN_LIKE(open, "open")
+OPEN_LIKE(open64, "open64")
+OPENAT_LIKE(openat, "openat")
+OPENAT_LIKE(openat64, "openat64")
+PLAIN(int, creat, "creat", P(const char *path, mode_t mode), (path, mode))
+PLAIN(int, creat64, "creat64", P(const char *path, mode_t mode), (path, mode))
+PLAIN(FILE *, fopen, "fopen", P(const char *path, const char *mode), (path, mode))
+PLAIN(FILE *, fopen64, "fopen64", P(const char *path, const char *mode), (path, mode))
+PLAIN(FILE *, freopen, "freopen", P(const char *path, const char *mode, FILE *f), (path, mode, f))
+PLAIN(FILE *, freopen64, "freopen64", P(const char *path, const char *mode, FILE *f), (path, mode, f))
+PLAIN(DIR *, opendir, "opendir", P(const char *path), (path))
+PLAIN(int, mkdir, "mkdir", P(const char *path, mode_t mode), (path, mode))
+PLAIN(int, mkdirat, "mkdirat", P(int d, const char *path, mode_t mode), (d, path, mode))
+PLAIN(int, rmdir, "rmdir", P(const char *path), (path))
+PLAIN(int, unlink, "unlink", P(const char *path), (path))
+PLAIN(int, unlinkat, "unlinkat", P(int d, const char *path, int flags), (d, path, flags))
+PLAIN(int, remove, "remove", P(const char *path), (path))
+PLAIN(int, rename, "rename", P(const char *a, const char *b), (a, b))
+PLAIN(int, renameat, "renameat", P(int d1, const char *a, int d2, const char *b), (d1, a, d2, b))
+PLAIN(int, renameat2, "renameat2", P(int d1, const char *a, int d2, const char *b, unsigned f), (d1, a, d2, b, f))
+PLAIN(int, truncate, "truncate", P(const char *path, off_t len), (path, len))
+PLAIN(int, truncate64, "truncate64", P(const char *path, off64_t len), (path, len))
+PLAIN(int, mkstemp, "mkstemp", P(char *t), (t))
+PLAIN(int, mkstemp64, "mkstemp64", P(char *t), (t))
+PLAIN(int, mkostemp, "mkostemp", P(char *t, int f), (t, f))
+PLAIN(int, mkostemp64, "mkostemp64", P(char *t, int f), (t, f))
+PLAIN(int, __open_2, "__open_2", P(const char *path, int flags), (path, flags))
+PLAIN(int, __open64_2, "__open64_2", P(const char *path, int flags), (path, flags))
+PLAIN(int, __openat_2, "__openat_2", P(int d, const char *path, int flags), (d, path, flags))
+PLAIN(int, __openat64_2, "__openat64_2", P(int d, const char *path, int flags), (d, path, flags))
+#endif
 #endif

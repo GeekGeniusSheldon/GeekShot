@@ -424,7 +424,11 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     if let Some(d) = program_dir.as_deref().filter(|_| streamline) {
         prepare_layer(d, super::os::real_path);
     }
+    let (addon_places, layer_libraries, addon_notes) = addons(&env);
+    notes.extend(addon_notes);
     let input = Input {
+        addon_places,
+        layer_libraries,
         game_dir: Some(game.clone()),
         organized,
         program_dir,
@@ -464,6 +468,76 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     Ok(finish(&input, &grants, user, record.map(|(f, _)| f), notes))
 }
 
+/// The Vulkan loader's registry of implicit layers, HKEY_LOCAL_MACHINE's and the user's: each value's name a manifest,
+/// its data 0 when the layer is registered on.
+const IMPLICIT_LAYERS: &str = r"SOFTWARE\Khronos\Vulkan\ImplicitLayers";
+
+/// A place an add-on uses, in the plan's form: the path, what it allows, the add-on's name.
+type AddonPlace = (String, super::Access, &'static str);
+
+/// The add-ons that are on (crate::addons: the implicit Vulkan layers the registry and `VK_ADD_IMPLICIT_LAYER_PATH` name)
+/// and the places each uses, in the plan's form; every layer that is on, known or not, its manifest (read by the loader
+/// through the file layer: served) and its library (loaded by Windows as the container: an ACE, [`layer_library`]);
+/// and the log's lines.
+fn addons(env: &Env) -> (Vec<AddonPlace>, Vec<String>, Vec<String>) {
+    use crate::addons::{Bases, Platform, Want};
+    let get = |k: &str| env.get(k).map(std::ffi::OsString::from);
+    let mut manifests: Vec<PathBuf> = Vec::new();
+    for (name, data) in
+        crate::machine_registry(IMPLICIT_LAYERS).0.into_iter().chain(crate::user_registry(IMPLICIT_LAYERS).0)
+    {
+        if data == "0" {
+            manifests.push(PathBuf::from(name));
+        }
+    }
+    let added: Vec<PathBuf> = env
+        .get("VK_ADD_IMPLICIT_LAYER_PATH")
+        .unwrap_or("")
+        .split(';')
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    manifests.extend(crate::addons::json_files(&added));
+    let layers = crate::addons::layers_on_in(&manifests, &get);
+    let found = crate::addons::find(Platform::Windows, &layers, &get, &Bases::windows(&get));
+    let readable: Vec<String> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|v| env.get(v))
+        .filter_map(path_norm)
+        .collect();
+    let mut libraries = Vec::new();
+    let mut manifests_read = Vec::new();
+    for l in &layers {
+        if let Some(m) = l.manifest.to_str() {
+            manifests_read.push((m.to_owned(), super::Access::FileRead, "an implicit Vulkan layer's manifest"));
+        }
+        if let Some(lib) = l.library.as_deref().and_then(Path::to_str).and_then(|p| layer_library(p, &readable)) {
+            libraries.push(lib);
+        }
+    }
+    let places = found
+        .grants
+        .into_iter()
+        .filter_map(|g| {
+            let access = match g.want {
+                Want::Read => super::Access::Read,
+                Want::Write => super::Access::Write,
+                Want::WriteFile => super::Access::FileWrite,
+            };
+            Some((g.path.to_str()?.to_owned(), access, g.addon))
+        })
+        .chain(manifests_read)
+        .collect();
+    (places, libraries, found.notes)
+}
+
+/// A layer's library that needs an ACE of its own to load in the container: in the plan's form, not under a folder
+/// every AppContainer reads already (`readable`: Windows', Program Files').
+fn layer_library(path: &str, readable: &[String]) -> Option<String> {
+    let p = path_norm(path)?;
+    (!readable.iter().any(|r| super::under(&p, r))).then_some(p)
+}
+
 /// The image named on the command line, made whole (the index beside it names the .nup).
 fn image_arg(a: &Args, cwd: &Path) -> Option<String> {
     whole(a.image.as_deref(), cwd)
@@ -475,6 +549,9 @@ fn finish(input: &Input, grants: &Grants, user: Option<String>, record: Option<S
     let mut plan = Plan { said: notes, ..Plan::default() };
     for (path, why) in &grants.dropped {
         plan.said.push(format!("sandbox: not granted: {path} ({why})"));
+    }
+    for path in &grants.omitted_layers {
+        plan.said.push(format!("sandbox: not granted: {path} (the grant plan is full)"));
     }
     // (what the confined game must read, probed at its start: the game folder, its user folder, the RomFS, an image
     // from elsewhere; the .nup's handle is the builder's, and the builder adds the .nup itself when it cannot open it)
@@ -499,6 +576,8 @@ fn finish(input: &Input, grants: &Grants, user: Option<String>, record: Option<S
         plan.fail = Some("the game folder could not be found to serve".into());
     }
     plan.grants = grants.live().filter(|g| !g.served).map(|g| (g.access, g.make, g.path.clone())).collect();
+    plan.optional =
+        grants.live().filter(|g| !g.served && g.why == plan::LAYER_LIBRARY).map(|g| g.path.clone()).collect();
     plan.nup = clean(input.nup.clone());
     plan.needs = clean(Some(needs).filter(|n| !n.is_empty()));
     plan.temp = clean(user.map(|u| format!("{u}\\temp")));

@@ -14,6 +14,9 @@ refuses it the folder itself, then uses libc and Rust's std::fs as the game does
   folder's descriptor, truncate, mkstemp, rmdir, unlink, remove; relative paths, doubled and trailing '/' made whole;
 - a lock held by this process on one served descriptor, refused to a second process on its own;
 - language.txt written in place, never removed; outside the roots and a '..' out of the cache refused;
+- another library's fopen (libaddon.so, in a folder of its own) through the plain names the program exports, as Mesa's
+  or a Vulkan layer's: the game folder's file served; a refusal of the builder's said once a path, with the library;
+  the program's own refusal never said;
 - Rust's std::fs (read, create_dir, write, rename, read_dir, remove_file, remove_dir) through the same wraps: the link
   reaches the standard library's libc calls (the wraps' check, game-free): once plainly, once with the C at -flto=thin
   and the Rust as the game's is built (its profile's thin LTO).
@@ -34,6 +37,7 @@ CHILD = r"""
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -50,6 +54,19 @@ int hos_file_whole(int dirfd, const char *path, char *out, size_t cap);
 int __open_2(const char *path, int flags);   /* (a fortified open's: libstdc++'s std::filesystem has __openat_2) */
 int __openat_2(int dirfd, const char *path, int flags);
 long long files_test_rust_read(const char *path);
+/* (another library's: libaddon.so, its file calls through the plain names the program exports) */
+long addon_read(const char *path);
+
+/* (the program's log: host/hos_file_linux.c says a refusal of another library's here) */
+static char last_said[1024];
+static int said_n;
+void hos_log(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(last_said, sizeof last_said, fmt, ap);
+    va_end(ap);
+    said_n++;
+}
 int files_test_rust_ops(const char *dir);
 
 static int failed, checks;
@@ -178,6 +195,12 @@ int main(int argc, char **argv) {
                                        rename(at("game/cache/e.bin"), at("outside/e.bin")) < 0);
     unlink(at("game/cache/e.bin"));
 
+    CHECK("the program's own refusal is not said", said_n == 0);
+    CHECK("another library's fopen of the game folder served", addon_read(at("game/image.bin")) == 11);
+    CHECK("another library's refusal: refused", addon_read(at("outside/secret.txt")) < 0);
+    CHECK("and said, with the library and the path", said_n == 1 && strstr(last_said, "libaddon.so") &&
+                                                     strstr(last_said, "outside/secret.txt"));
+    CHECK("said once a path", addon_read(at("outside/secret.txt")) < 0 && said_n == 1);
     CHECK("Rust's std::fs::read through the wraps", files_test_rust_read(at("game/image.bin")) == 11);
     CHECK("Rust's std::fs outside the roots refused", files_test_rust_read(at("outside/secret.txt")) == -EACCES);
     int step = files_test_rust_ops(at("game/cache"));
@@ -185,6 +208,19 @@ int main(int argc, char **argv) {
     CHECK("Rust's std::fs made, wrote, renamed, listed and removed through the wraps", step == 0);
     printf("checks %d\n", checks);
     return failed;
+}
+"""
+
+ADDON = r"""
+#include <stdio.h>
+/* another library's read: fopen through the dynamic lookup, the program's exported name first */
+long addon_read(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    char buf[64];
+    const long n = (long)fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    return n;
 }
 """
 
@@ -269,12 +305,20 @@ def main():
         tmp = Path(tmp)
         (tmp / "bin").mkdir()
         (tmp / "bin/child.c").write_text(CHILD, encoding="utf-8")
+        # (another library: its fopen binds to the program's exported plain names, as Mesa's or a Vulkan layer's)
+        (tmp / "bin/addon.c").write_text(ADDON, encoding="utf-8")
+        (tmp / "lib").mkdir()
+        addon = tmp / "lib/libaddon.so"   # (not beside the program: what is there is the program's own)
+        subprocess.run(["clang", "-std=gnu11", "-O1", "-Wall", "-Werror", "-fPIC", "-shared", "-fuse-ld=lld",
+                        str(tmp / "bin/addon.c"), "-o", str(addon)], check=True, timeout=120)
         for lto in ([], ["-flto=thin"]):
             child = tmp / "bin" / ("child-lto" if lto else "child")
             subprocess.run(["clang", "-std=gnu11", "-O1", "-Wall", "-Werror", "-fuse-ld=lld", *lto,
                             "-I", str(ROOT / "host"), "-I", str(ROOT / "game"), str(tmp / "bin/child.c"),
                             str(ROOT / "host/hos_file_linux.c"), str(clients[bool(lto)]), "-o", str(child),
-                            *["-Wl,--wrap=%s" % n for n in names], "-lpthread", "-ldl", "-lm"],
+                            *["-Wl,--wrap=%s" % n for n in names],
+                            *["-Wl,--export-dynamic-symbol=%s" % n for n in names],
+                            str(addon), "-Wl,-rpath,$ORIGIN/../lib", "-lpthread", "-ldl", "-lm"],
                            check=True, timeout=300)
             # (the link: every call of a wrapped name in the program goes to its wrap; libc's own are libc's)
             nm = subprocess.run(["llvm-nm" if shutil.which("llvm-nm") else "nm", "--undefined-only", str(child)],
@@ -290,7 +334,7 @@ def main():
             (files / "game/language.txt").write_bytes(b"en")
             (files / "outside/secret.txt").write_bytes(b"secret")
             r = subprocess.run([str(server), str(files), str(child), str(files)], capture_output=True, text=True,
-                               errors="replace", timeout=120)
+                               errors="replace", timeout=120, env=dict(os.environ, FILES_TEST_LIBRARY=str(addon)))
             print("%s:\n%s%s" % (child.name, r.stdout, r.stderr[-2000:]))
             if r.returncode == 77:
                 print("SKIP: no Landlock in this kernel")

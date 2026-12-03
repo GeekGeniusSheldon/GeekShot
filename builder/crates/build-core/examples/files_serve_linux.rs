@@ -58,6 +58,11 @@ fn main() {
     rules.push(("/dev".into(), sl::FS_READ_FILE | sl::FS_READ_DIR | sl::FS_WRITE_FILE));
     // (the child program alone: run, never written; nothing else of the test's folder)
     rules.push((child.clone(), sl::FS_EXECUTE | sl::FS_READ_FILE));
+    // (a library the child loads, another's than the program (FILES_TEST_LIBRARY): run and read alone, as the game's
+    // libraries are; its file calls reach the child's exported file layer)
+    if let Some(lib) = std::env::var_os("FILES_TEST_LIBRARY") {
+        rules.push((std::fs::canonicalize(lib).unwrap(), sl::FS_EXECUTE | sl::FS_READ_FILE));
+    }
     for (p, access) in rules {
         let Ok(f) = std::fs::File::open(&p) else { continue };
         let b = Beneath { access: access & fs, fd: f.as_raw_fd() };

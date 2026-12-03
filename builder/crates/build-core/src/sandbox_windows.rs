@@ -192,6 +192,9 @@ pub struct Plan {
     pub record: Option<String>,
     /// Why the game cannot be confined (`fail`).
     pub fail: Option<String>,
+    /// The ACL grants a refusal of which is said, never the start's end: an implicit Vulkan layer's library
+    /// (crate::addons), which the game runs without.
+    pub optional: Vec<String>,
 }
 
 /// The record's file and its folder, `%LOCALAPPDATA%\Longshot\sandbox`, for `local_appdata`.
@@ -1518,6 +1521,12 @@ mod os {
                 }
                 Err(e) if grant_failed(*a, std::path::Path::new(p).exists(), e) == GrantFailed::Say => {
                     said.push(format!("sandbox: not granted: {p} (error {e})"));
+                }
+                Err(e) if plan.optional.contains(p) => {
+                    said.push(format!(
+                        "sandbox: not granted: {p} (error {e}): a Vulkan layer's library, which then may not load in \
+                         the container"
+                    ));
                 }
                 Err(e) => {
                     record_added(record.as_deref(), record_dir.as_deref(), &added, &mut said);

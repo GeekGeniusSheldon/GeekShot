@@ -83,7 +83,73 @@ static void *orig[F_COUNT], *alt[F_COUNT], *mine[F_COUNT];   /* (KernelBase's or
    fail as Windows fails a container's, ERROR_ACCESS_DENIED. Nothing in the game calls it) */
 static int force;
 void hos_file_test_force(int on) { force = on; }
-#define NATIVE(fail, call) (force ? (SetLastError(ERROR_ACCESS_DENIED), (fail)) : (call))
+/* (each hook's own return address, kept as it calls Windows: who asked, for a refusal said (note_refused)) */
+static __thread void *hook_ret;
+#define NATIVE(fail, call)                                                                                            \
+    (hook_ret = __builtin_return_address(0), force ? (SetLastError(ERROR_ACCESS_DENIED), (fail)) : (call))
+
+/* ---- who was refused ----
+   What Windows refused the container and the builder refused too is a place the sandbox gives no one. When the call
+   came from a module that is not the game's own (an add-on's DLL, a Vulkan layer, a driver; past the C runtime's and
+   Windows' own frames), it is said once a path with that module, so a report of an add-on that does not work names
+   what it needed (docs/dev/reference/sandbox.md, "Add-ons"). The game's own modules (its folder's) are never said */
+static void (*log_fn)(const char *fmt, ...);
+static wchar_t program_dir[MAX_PATH];
+static __thread int noting;
+static uint32_t said_paths[256];
+static int said_count;
+static SRWLOCK said_lock = SRWLOCK_INIT;
+/* whether a module is the C runtime's or Windows' own, which other code calls through: looked past */
+static int runtime_module(const wchar_t *name) {
+    static const wchar_t *const runtime[] = {L"ucrtbase.dll", L"msvcrt.dll", L"kernel32.dll", L"kernelbase.dll", L"ntdll.dll",
+                                             L"libc++.dll", L"libunwind.dll", L"libwinpthread-1.dll"};
+    for (size_t i = 0; i < sizeof runtime / sizeof *runtime; i++)
+        if (!_wcsicmp(name, runtime[i])) return 1;
+    return !_wcsnicmp(name, L"vcruntime", 9) || !_wcsnicmp(name, L"msvcp", 5) || !_wcsnicmp(name, L"api-ms-win-", 11);
+}
+/* the module that asked: from the hook's return address up the stack, the first that is not a runtime's; its whole
+   file name in out, 1; 0 when none is found or it is the game's own */
+static int asker(wchar_t *out, DWORD cap) {
+    void *frames[48];
+    const USHORT n = RtlCaptureStackBackTrace(0, 48, frames, NULL);
+    int from = -1;
+    for (USHORT i = 0; i < n && from < 0; i++)
+        if (frames[i] == hook_ret) from = i;
+    for (int i = from < 0 ? 0 : from; i < (int)n; i++) {
+        void *at = from < 0 && i == 0 ? hook_ret : frames[i];
+        HMODULE m = NULL;
+        if (!at || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       (LPCWSTR)at, &m))
+            continue;
+        const DWORD k = GetModuleFileNameW(m, out, cap);
+        if (!k || k >= cap) continue;
+        const wchar_t *leaf = wcsrchr(out, L'\\');
+        leaf = leaf ? leaf + 1 : out;
+        if (runtime_module(leaf)) continue;
+        const size_t dn = wcslen(program_dir);
+        return !(dn && !_wcsnicmp(out, program_dir, dn) && out[dn] == L'\\' && !wcschr(out + dn + 1, L'\\'));
+    }
+    return 0;
+}
+static void note_refused(const char *what, const char *path) {
+    if (!log_fn || noting || !path) return;
+    noting = 1;
+    wchar_t who[MAX_PATH * 2];
+    if (asker(who, MAX_PATH * 2)) {
+        uint32_t h = 2166136261u;
+        for (const char *c = path; *c; c++) h = (h ^ (uint8_t)(*c | 0x20)) * 16777619u;
+        AcquireSRWLockExclusive(&said_lock);
+        int seen = 0;
+        for (int i = 0; i < said_count && !seen; i++) seen = said_paths[i] == h;
+        if (!seen && said_count < 256) said_paths[said_count++] = h;
+        ReleaseSRWLockExclusive(&said_lock);
+        if (!seen)
+            log_fn("sandbox: refused %s %s to %ls: a place the sandbox gives no one (an add-on's? "
+                   "docs/dev/reference/sandbox.md, Add-ons)",
+                   what, path, who);
+    }
+    noting = 0;
+}
 
 /* ---- asking the builder ---- */
 static volatile LONG served_n, denied_n;
@@ -129,7 +195,7 @@ static int ask(int op, const char *path, const char *path2, uint32_t access, uin
         *err = le32(back);
         if (out && got - 4 <= cap) memcpy(out, back + 4, got - 4), *out_n = got - 4;
     }
-    if (r == GAME_BUILDER_E_POLICY) *err = ERROR_ACCESS_DENIED;
+    if (r == GAME_BUILDER_E_POLICY) *err = ERROR_ACCESS_DENIED, note_refused("opening", path);
     if (r == GAME_BUILDER_OK) InterlockedIncrement(&served_n);
     else if (r == GAME_BUILDER_E_POLICY) InterlockedIncrement(&denied_n);
     return r;
@@ -437,7 +503,6 @@ typedef HRESULT(WINAPI *KnownFolderFn)(const GUID *, DWORD, HANDLE, PWSTR *);
 static void *kf_orig, *kf_mine;
 /* FOLDERID_ProgramData, {62AB5D82-FDC1-4DC3-A9DD-070D1D495D97} (knownfolders.h) */
 static const GUID program_data_id = {0x62ab5d82, 0xfdc1, 0x4dc3, {0xa9, 0xdd, 0x07, 0x0d, 0x1d, 0x49, 0x5d, 0x97}};
-static void (*log_fn)(const char *fmt, ...);
 void hos_file_set_log(void (*fn)(const char *fmt, ...)) { log_fn = fn; }
 static volatile LONG kf_answered;
 long hos_file_program_data_answered(void) { return InterlockedCompareExchange(&kf_answered, 0, 0); }
@@ -564,8 +629,28 @@ static void patch_all(void) {
     }
     ReleaseSRWLockExclusive(&patch_lock);
 }
+/* a library Windows refused the container (a Vulkan layer's DLL where it has no grant): said, with who asked */
+static void note_load(LPCWSTR p, void *ret) {
+    if (GetLastError() != ERROR_ACCESS_DENIED || !p) return;
+    const DWORD e = GetLastError();
+    char u[SBXW_PATH_MAX];
+    hook_ret = ret;
+    if (WideCharToMultiByte(CP_UTF8, 0, p, -1, u, sizeof u, NULL, NULL)) note_refused("loading", u);
+    SetLastError(e);
+}
+static void note_load_ansi(LPCSTR p, void *ret) {
+    if (GetLastError() != ERROR_ACCESS_DENIED || !p) return;
+    const DWORD e = GetLastError();
+    wchar_t wide[SBXW_PATH_MAX];
+    if (MultiByteToWideChar(CP_ACP, 0, p, -1, wide, SBXW_PATH_MAX)) {
+        SetLastError(e);
+        note_load(wide, ret);
+    }
+    SetLastError(e);
+}
 static HMODULE WINAPI my_LoadLibraryExW(LPCWSTR p, HANDLE f, DWORD fl) {
     HMODULE m = ORIG(LoadExWFn, F_LOADEXW)(p, f, fl);
+    if (!m) note_load(p, __builtin_return_address(0));
     if (m && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
         const DWORD e = GetLastError();
         patch_all();
@@ -575,6 +660,7 @@ static HMODULE WINAPI my_LoadLibraryExW(LPCWSTR p, HANDLE f, DWORD fl) {
 }
 static HMODULE WINAPI my_LoadLibraryExA(LPCSTR p, HANDLE f, DWORD fl) {
     HMODULE m = ORIG(LoadExAFn, F_LOADEXA)(p, f, fl);
+    if (!m) note_load_ansi(p, __builtin_return_address(0));
     if (m && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
         const DWORD e = GetLastError();
         patch_all();
@@ -584,6 +670,7 @@ static HMODULE WINAPI my_LoadLibraryExA(LPCSTR p, HANDLE f, DWORD fl) {
 }
 static HMODULE WINAPI my_LoadLibraryW(LPCWSTR p) {
     HMODULE m = ORIG(LoadWFn, F_LOADW)(p);
+    if (!m) note_load(p, __builtin_return_address(0));
     const DWORD e = GetLastError();
     if (m) patch_all();
     SetLastError(e);
@@ -591,6 +678,7 @@ static HMODULE WINAPI my_LoadLibraryW(LPCWSTR p) {
 }
 static HMODULE WINAPI my_LoadLibraryA(LPCSTR p) {
     HMODULE m = ORIG(LoadAFn, F_LOADA)(p);
+    if (!m) note_load_ansi(p, __builtin_return_address(0));
     const DWORD e = GetLastError();
     if (m) patch_all();
     SetLastError(e);
@@ -599,6 +687,12 @@ static HMODULE WINAPI my_LoadLibraryA(LPCSTR p) {
 
 int hos_file_hooks_install(void) {
     if (installed) return installed;
+    {   /* (the program's folder: its modules are the game's own, never said as an add-on's) */
+        const DWORD k = GetModuleFileNameW(NULL, program_dir, MAX_PATH);
+        wchar_t *slash = k && k < MAX_PATH ? wcsrchr(program_dir, L'\\') : NULL;
+        if (slash) *slash = 0;
+        else program_dir[0] = 0;
+    }
     HMODULE kb = GetModuleHandleW(L"kernelbase.dll"), k32 = GetModuleHandleW(L"kernel32.dll");
     void *const fns[F_COUNT] = {
         (void *)my_CreateFileW, (void *)my_CreateFileA, (void *)my_CreateFile2, (void *)my_CreateDirectoryW,

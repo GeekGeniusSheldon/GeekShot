@@ -118,7 +118,7 @@ the libraries it loads do, and no layer of the game's reaches their calls.
   `/sys` and `/run/udev` read; `/proc` read, and written where the kernel lets your user (a thread's name); the
   program's own files, each alone (`Input::program_files`: the executable and the shared objects `ld.so` and `dlopen`
   map, never their folder); the user's Vulkan layers and drivers (`~/.local/share/vulkan`, `~/.config/vulkan`) and the
-  folders of their libraries, MangoHud's and vkBasalt's settings, `LD_LIBRARY_PATH` and `LD_PRELOAD`, X11's and
+  folders of their libraries, the places of the [add-ons](#add-ons) that are on, `LD_LIBRARY_PATH` and `LD_PRELOAD`, X11's and
   PulseAudio's cookies, PipeWire's and ALSA's settings, `~/.drirc`, DLSS's `~/.local/share/longshot/ngx`
   and the game folder's `ngx/` (where a build places the runtime); and
   `Input::lib_read`: `RX_VK_DLSS_DIR` when it holds DLSS's runtime, the Vulkan files the `VK_*` variables name and
@@ -128,7 +128,8 @@ the libraries it loads do, and no layer of the game's reaches their calls.
   `__GL_SHADER_DISK_CACHE_PATH` when neither you nor Steam named one, `build_core::driver_caches`; else the one named),
   AMDVLK's `~/.cache/AMD/VkCache`. A portable launcher's Mesa and NVIDIA caches are in `driver-cache/` of its cache.
 - **Windows** ([ACLs](#what-keeps-an-acl)): the program's own files (the exe and its DLLs, each alone), the drivers'
-  shader caches and DLSS's runtime.
+  shader caches and DLSS's runtime. The places of the [add-ons](#add-ons) that are on are served by the builder, as the
+  player's folders are.
 
 ### Devices, sockets and the network
 
@@ -218,6 +219,63 @@ make one inside its own), so a player's script mods run; abstract sockets are sc
   named one (`MESA_SHADER_CACHE_DIR`, `__GL_SHADER_DISK_CACHE_PATH`; Steam's is the game's own folder of its shader
   pre-caching). A game taken over could plant an entry there that another program's driver reads. Mesa's and NVIDIA's
   are otherwise the game's own ([above](#files)).
+
+## Add-ons
+
+Other people's code that runs inside the game's process opens files of its own there: a Vulkan layer the loader puts in
+(MAKO's or lsfg-vk's frame generation, MangoHud, vkBasalt, OBS's capture), a library `LD_PRELOAD` names (GameMode's).
+The sandbox's rules are the game's, so such an add-on needs places of its own, or it fails in its own way: MAKO's
+frame generation without its settings or its model, lsfg-vk without `Lossless.dll`, MangoHud without its log folder.
+
+`build_core::addons` holds one table, `ADDONS`: each add-on, how it is known to be on, and the places it reads or writes,
+each from the add-on's own source (the entries name the files they came from). At each start the builder:
+
+- finds the implicit Vulkan layers the loader will put in, as the loader does: Linux, `VK_IMPLICIT_LAYER_PATH` alone
+  when set, else the user's and the system's `vulkan/implicit_layer.d`, and `VK_ADD_IMPLICIT_LAYER_PATH`'s; Windows,
+  the registry's `SOFTWARE\Khronos\Vulkan\ImplicitLayers` (the machine's and the user's) and
+  `VK_ADD_IMPLICIT_LAYER_PATH`'s. A layer is on unless its `disable_environment` variable is set and, when it has an
+  `enable_environment`, only with that variable at that value (`ENABLE_MAKO=1`, which `mako-run` sets);
+- gives each add-on that is on its places: under the user's settings, data or cache folder or a Steam library's
+  `steamapps/common`, or what an environment variable (`MAKO_CONFIG`, `LSFGVK_DLL_PATH`) or a key of the add-on's own
+  settings file (`dll`, MangoHud's `output_folder`, vkBasalt's `reshadeIncludePath` and effects) names. A place it reads
+  is given when it is there; a folder it writes is made first; a file it writes in place (a pipeline cache straight in
+  `~/.cache`) only when it is there, as a folder above it would be too wide;
+- checks each place as any other: Linux, never the home folder or above it, a system folder, nor a base folder (the
+  settings', data or cache folder) or above it, and a written one never at or above the game's own program; Windows,
+  the [never list](#what-keeps-an-acl), as a root of the builder's file service (never an ACL: the file layer is in every
+  module, an add-on's too). What is dropped is said: `sandbox: add-on MAKO Renderer: <path> is not allowed: too wide`;
+- says each add-on on (`sandbox: add-on MAKO Renderer is on: 9 places of its own allowed`), and **each layer that is on
+  and that the table does not know**: `sandbox: Vulkan layer VK_LAYER_X is on (<manifest>), and the sandbox knows
+  nothing of what it needs: it has the game's access alone; if it misbehaves, compare with HOS_SANDBOX=0`. That line is
+  where to start when a player says an overlay or a frame generator stopped working.
+
+An add-on that is not on is given nothing. Some need nothing of their own (Steam's overlay and Fossilize, Mesa's device
+select, gamescope's WSI layer, NVIDIA's and AMD's own) and are listed so that they are not said as unknown. Two the
+sandbox cannot serve by a folder: **GameMode**, which asks its daemon over the session bus the game has not (the
+builder registers the game itself: [the session bus](#the-session-bus)), and **OBS's game capture** (obs-vkcapture),
+which reaches OBS over an abstract socket that the Landlock scope closes; opening it would open every abstract socket,
+so the log says to capture the window or the screen instead.
+
+**Every layer that is on loads**, known or not: Linux, its library's folder read and run (as the user's Vulkan folders
+already are); Windows, its manifest served (the loader reads it through the file layer) and its DLL given an ACE of its
+own, read and run, when it is outside Windows' and Program Files' folders (which every AppContainer reads). A layer's
+ACE is the one grant whose refusal does not end the start: `sandbox: not granted: <dll> (error 5): a Vulkan layer's
+library, which then may not load in the container`.
+
+**Every refusal says who asked.** The other libraries' file calls reach the game's file layer on both systems: Windows,
+through every module's import table (`host/hos_file_windows.c`); Linux, through the plain names the executable defines
+and exports (`open`, `fopen`, `opendir`... `hos_file_foreign` in `host/hos_file_linux.c`, `build-compile`'s
+`linux_file_exports`: the executable is first in every library's lookup). So the player's folders are served to them as
+to the game, and what both Landlock or the AppContainer and the builder refuse, a place the sandbox gives no one, is
+said once a path with the module that asked (on Windows past the C runtime's and Windows' own frames):
+`sandbox: refused opening C:\ProgramData\X\x.ini to C:\...\x64.dll: a place the sandbox gives no one (an add-on's?
+...)`, and on Windows a DLL the container may not load, `refused loading`. The game's own modules (the program's
+folder's) are never said. With the unknown-layer line, a player's first log names what an add-on needed: the fix is an
+entry in the table. A service an add-on reaches that the sandbox closes (a socket, a bus) is the entry's `closed`,
+said with what to do instead.
+
+To add one: an entry in `ADDONS`, its places read from the add-on's source (name the files in the entry's comment),
+and a test in `addons.rs`. The table is code, reviewed as code: no file a player or a mod can write adds to it.
 
 ## A headset
 

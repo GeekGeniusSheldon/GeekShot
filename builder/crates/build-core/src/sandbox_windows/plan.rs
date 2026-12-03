@@ -87,7 +87,17 @@ pub struct Input {
     pub never: Vec<String>,
     /// The grants' record's folder: never granted, nor anything above it.
     pub record_dir: Option<String>,
+    /// The places the add-ons that are on use (crate::addons): served by the builder, as the player's folders are
+    /// (the file layer is in every module, an add-on's too), never an ACL; the never list holds for them as for all.
+    pub addon_places: Vec<(String, Access, &'static str)>,
+    /// The libraries of the implicit Vulkan layers that are on, outside Windows' and Program Files' folders (which
+    /// every AppContainer reads): each read and run by an ACE of its own, as Windows loads it as the container; a
+    /// refusal said, never the start's end ([`LAYER_LIBRARY`]).
+    pub layer_libraries: Vec<String>,
 }
+
+/// Why a layer's library is granted: the grants with it are [`super::Plan::optional`].
+pub const LAYER_LIBRARY: &str = "an implicit Vulkan layer's library (Windows loads it as the container)";
 
 /// One grant of the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +123,8 @@ pub struct Grants {
     pub g: Vec<Grant>,
     /// What was not granted, and why ([`DROPPED_MAX`] at most).
     pub dropped: Vec<(String, &'static str)>,
+    /// Layer libraries omitted because the plan is full.
+    pub omitted_layers: Vec<String>,
     /// A grant did not fit: the plan is short of one, which only denies more.
     pub full: bool,
     /// The grants added now are the builder's roots.
@@ -201,6 +213,9 @@ impl Grants {
         self.g.retain(|g| !g.gone);
         if self.g.len() >= GRANTS_MAX {
             self.full = true;
+            if why == LAYER_LIBRARY {
+                self.omitted_layers.push(norm);
+            }
             return;
         }
         self.g.push(Grant { path: norm, access, make: make && !file, served: self.serving, why, gone: false });
@@ -477,6 +492,16 @@ pub fn plan(input: &Input) -> (bool, Grants) {
         p.add_in(i, Some(g), "ngx", Access::Read, false, "DLSS's runtime in the game folder");
         p.guard = guard;
     }
+    // (the add-ons' last of all, crate::addons: a plan that fills (GRANTS_MAX) is short of an add-on's, never of what the
+    // game itself needs. Their places served, as the player's folders are; a layer's library an ACE of its own)
+    p.serving = true;
+    for (path, access, _) in i.addon_places.iter().take(32) {
+        p.add(i, Some(path), *access, *access == Access::Write, "an add-on's own place (crate::addons)");
+    }
+    p.serving = false;
+    for f in &i.layer_libraries {
+        p.add(i, Some(f), Access::FileRead, false, LAYER_LIBRARY);
+    }
     (true, p)
 }
 
@@ -520,6 +545,69 @@ mod tests {
             record_dir: s(r"C:\Users\p\AppData\Local\Longshot\sandbox"),
             ..Input::default()
         }
+    }
+
+    /// An add-on's places: served by the builder (no ACL), as asked; one at a never folder dropped.
+    #[test]
+    fn an_add_on_s_places_are_served() {
+        let mut i = layout();
+        i.addon_places = vec![
+            (r"C:\Users\p\AppData\Roaming\SomeAddon".into(), Access::Read, "an add-on"),
+            (r"C:\Users\p\AppData\Local\SomeAddon\cache".into(), Access::Write, "an add-on"),
+            (r"C:\Users\p\AppData\Local".into(), Access::Write, "an add-on"),
+        ];
+        let p = made(&i);
+        let g = |path: &str| p.live().find(|g| g.path == path).cloned();
+        let read = g(r"C:\Users\p\AppData\Roaming\SomeAddon").expect("read");
+        assert!(read.served && read.access == Access::Read);
+        let cache = g(r"C:\Users\p\AppData\Local\SomeAddon\cache").expect("written");
+        assert!(cache.served && cache.access == Access::Write && cache.make);
+        assert!(g(r"C:\Users\p\AppData\Local").is_none(), "a never folder: dropped");
+    }
+
+    /// Many add-ons on fill the plan: what the game itself needs is all there (its program, the drivers' caches, DLSS's
+    /// runtime), only add-ons' places past the cap dropped.
+    #[test]
+    fn add_ons_never_crowd_out_the_game_s_own() {
+        let i = layout();
+        let base: Vec<String> = made(&i).live().map(|g| g.path.clone()).collect();
+        let mut many = i.clone();
+        many.addon_places =
+            (0..40).map(|k| (format!(r"C:\Users\p\AppData\Roaming\A{k}"), Access::Read, "an add-on")).collect();
+        many.layer_libraries = (0..9).map(|k| format!(r"C:\ProgramData\L{k}\l.dll")).collect();
+        let (ok, p) = plan(&many);
+        assert!(ok);
+        let now: Vec<String> = p.live().map(|g| g.path.clone()).collect();
+        for b in &base {
+            assert!(now.contains(b), "{b} crowded out");
+        }
+    }
+
+    #[test]
+    fn all_layer_libraries_are_planned_or_reported() {
+        let mut i = layout();
+        i.layer_libraries = (0..GRANTS_MAX + 10).map(|k| format!(r"C:\ProgramData\L{k}\l.dll")).collect();
+        let (ok, p) = plan(&i);
+        assert!(ok && p.full);
+        assert!(p.find(r"C:\ProgramData\L8\l.dll").is_some());
+        for path in &i.layer_libraries {
+            assert!(p.find(path).is_some() || p.omitted_layers.contains(path), "{path}");
+        }
+    }
+
+    /// A layer's library under ProgramData: an ACE of its own (read and run), never served; one under the game folder:
+    /// none (the guard).
+    #[test]
+    fn a_layer_s_library_is_an_ace() {
+        let mut i = layout();
+        i.layer_libraries = vec![r"C:\ProgramData\Some\layer64.dll".into(), r"C:\Games\Longshot\evil.dll".into()];
+        let p = made(&i);
+        let lib = p.live().find(|g| g.path == r"C:\ProgramData\Some\layer64.dll").expect("granted");
+        assert!(!lib.served && lib.access == Access::FileRead && lib.why == LAYER_LIBRARY);
+        assert!(
+            !p.live().any(|g| g.path == r"C:\Games\Longshot\evil.dll" && !g.served),
+            "under the game folder: no ACE"
+        );
     }
 
     fn made(i: &Input) -> Grants {
