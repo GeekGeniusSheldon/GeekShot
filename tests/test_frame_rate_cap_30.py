@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
     override = strcmp(argv[2], "unset") ? argv[2] : NULL;
     const int expected = atoi(argv[3]);
     for (int i = 0; i < 10000; ++i) fps_refresh();
-    assert(fps_max() == expected && env_reads == 1 && ini_reads == 1);
+    assert(fps_max() == expected && env_reads == 1 && ini_reads == 2);
     assert(hos_vi_native_interval(NULL, 2) == 2);
     assert(present_interval == (expected < 60 ? 1 : 2));   /* (30 and 45: their own display period, #1585) */
     if (expected == 30) assert(1000000000LL / fps_max() * present_interval == 33333333LL);
@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
         chosen = 0; now += MOVIE_STALE_NS + 1; fps_refresh(); assert(fps_max() == 60);
         chosen = -1; fps_refresh(); assert(fps_max() == 30);
     }
-    assert(env_reads == 1 && ini_reads == 1 && movie_reads == 1);
+    assert(env_reads == 1 && ini_reads == 2 && movie_reads == 1);
 }
 '''.replace("ENV_ON_H", (ROOT / "gpu/vk/compat/longshot_env.h").as_posix()).replace("SELECTION", selection).replace("INTERVAL", interval).replace("HOS_SETTING_H", HOS_SETTING_C)
     with tempfile.TemporaryDirectory(prefix="cap-30-") as tmp:
@@ -99,15 +99,22 @@ int main(int argc, char **argv) {
                        check=True)
         for cap, env, expected in [(-1,"unset",30), (0,"30",30), (6,"30",30), (-1,"60",60),
                                     (-1,"120",120), (-1,"1000",1000), (-1,"0",60), (-1,"invalid",60),
-                                    (7,"unset",60), (-3,"unset",60), (-2,"unset",45), (-2,"45",45), (0,"45",45)]:
+                                    (7,"unset",45), (8,"unset",40), (9,"unset",48), (10,"unset",50),
+                                    (11,"unset",72), (12,"unset",80), (13,"unset",100), (14,"unset",180),
+                                    (15,"unset",60), (-3,"unset",60), (-2,"unset",45), (-2,"45",45), (0,"45",45)]:
             for movie in ("unset", "0"):
                 subprocess.run([str(exe), str(cap), env, str(expected), movie], check=True)
     # (#2434: the game owns the row; its file's values are the C's: -2 is 45 (#1585), -1 is 30, 0 is 60 (the default),
-    # 6 is Uncapped)
+    # 6 is Uncapped, 7 is Custom, 8..14 are divisor presets 40/48/50/72/80/100/180 (#1079))
     cap = setting("frame_rate_cap")
     assert cap and cap.get("first") == -2 and cap.get("default") == 2 and cap["options"][:2] == ["45", "30"], cap
-    assert cap["options"][2].startswith("60") and cap["options"][8] == "Uncapped" and len(cap["options"]) == 9, cap
+    assert cap["options"][2].startswith("60") and cap["options"][8] == "Uncapped" and cap["options"][9] == "Custom", cap
+    assert cap["options"][10:] == ["40", "48", "50", "72", "80", "100", "180"] and len(cap["options"]) == 17, cap
     assert "host" in cap.get("abi", []), "the host cannot read frame_rate_cap from the game's snapshot"
+    custom = setting("frame_rate_cap_custom")
+    assert custom and custom.get("shownIf") == "frame_rate_cap" and custom.get("shownIn") == [cap["options"].index("Custom")], custom
+    assert custom.get("step") == 1, custom
+    assert "host" in custom.get("abi", []), "the host cannot read frame_rate_cap_custom from the game's snapshot"
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     assert "next30" not in replay, "the 30 cap must not add a renderer limiter"
     assert 'opts.fps_cap == -1 && !std::getenv("HOS_FPS_MAX")' not in replay

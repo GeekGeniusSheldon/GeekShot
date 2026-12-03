@@ -113,6 +113,8 @@ pub const ROW_OUTPUT_FORCED: u32 = 1 << 3;
 pub const ROW_FILTER_UNNEEDED: u32 = 1 << 4;
 /// Under 7 GB of video memory: the DLSS model's K draws as CNN (E).
 pub const ROW_DLSS_SMALL_VRAM: u32 = 1 << 5;
+/// Steam Deck / handheld APU: handheld frame-rate divisor hints apply.
+pub const ROW_HANDHELD: u32 = 1 << 6;
 
 /// `LsCapabilities` (`game/settings_caps.h`): what this PC can run.
 #[repr(C)]
@@ -1310,6 +1312,7 @@ mod tests {
             ("LS_ROW_OUTPUT_FORCED", ROW_OUTPUT_FORCED),
             ("LS_ROW_FILTER_UNNEEDED", ROW_FILTER_UNNEEDED),
             ("LS_ROW_DLSS_SMALL_VRAM", ROW_DLSS_SMALL_VRAM),
+            ("LS_ROW_HANDHELD", ROW_HANDHELD),
         ] {
             assert!(CAPS_H.contains(&format!("{name} = 1u << {}", bit.trailing_zeros())), "{name}: the header's bit");
         }

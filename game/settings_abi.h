@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xc881e74f6a3bc9e1ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0xd67b41b5feaa25d5ull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -90,6 +90,7 @@ typedef struct LsSettings {
     int32_t frame_generation_by;             /* frame_generation_by (graphics: renderer) */
     int32_t dlss_fg_through;                 /* dlss_fg_through (graphics: renderer) */
     int32_t frame_rate_cap;                  /* frame_rate_cap (graphics: renderer, host) */
+    int32_t frame_rate_cap_custom;           /* frame_rate_cap_custom (graphics: renderer, host) */
     int32_t nvidia_reflex;                   /* nvidia_reflex (graphics: renderer) */
     int32_t amd_anti_lag_2;                  /* amd_anti-lag_2 (graphics: renderer) */
     int32_t gpu_device;                      /* gpu_device (graphics: renderer, at the next start) */
@@ -337,6 +338,7 @@ typedef struct LsSettings {
     X(frame_generation_by, "frame_generation_by") \
     X(dlss_fg_through, "dlss_fg_through") \
     X(frame_rate_cap, "frame_rate_cap") \
+    X(frame_rate_cap_custom, "frame_rate_cap_custom") \
     X(nvidia_reflex, "nvidia_reflex") \
     X(amd_anti_lag_2, "amd_anti-lag_2") \
     X(headset, "headset") \

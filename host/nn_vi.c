@@ -159,33 +159,46 @@ enum { FPS_UNCAPPED = 1000, FPS_MOVIE = 240 };   /* (FPS_MOVIE: the pacing while
    (later movies 4-86 of 1,800), game clock 0.998-1.005, picture and sound within 34 ms. A movie that stops updates for
    over MOVIE_STALE_NS is over: fps_refresh comes back to the game's cap, so play keeps the 60 the game asked for) */
 static const int64_t MOVIE_STALE_NS = 250000000LL;   /* (a quarter second: three 60 fps frames of grace) */
-static volatile int fps_now;   /* (the cap this present runs at, 0 before the first: fps_refresh) */
-static int fps_of(int want) {
-    if (want == 30 || want == 45) return want;
-    return want > 60 ? (want > FPS_UNCAPPED ? FPS_UNCAPPED : want) : 60;
-}
+static int fps_now;   /* (the cap this present runs at, 0 before the first: fps_refresh; atomic relaxed) */
+static int fps_of(int want) { return want < 30 ? 60 : want > FPS_UNCAPPED ? FPS_UNCAPPED : want; }
 static void fps_refresh(void) {
-    /* (stable frame_rate_cap= values, starting at -2 for 45 and -1 for 30; unknown values use 60.
+    /* (stable frame_rate_cap= values, starting at -2 for 45 and -1 for 30, 7 Custom (frame_rate_cap_custom=30..240),
+       8..14 display/FG divisor presets (40, 48, 50, 72, 80, 100, 180); unknown values use 60.
        The options file's until the renderer answers, HOS_FPS_MAX over both) */
-    static const int caps[] = {45, 30, 60, 90, 120, 144, 165, 240, FPS_UNCAPPED};
-    enum { FIRST_CAP = -2, LAST_CAP = FIRST_CAP + (int)(sizeof caps / sizeof caps[0]) - 1 };
-    static int env, start, read, movie_pace;
-    if (!read) {
-        read = 1;
-        const char *e = getenv("HOS_FPS_MAX");
-        env = e ? fps_of(atoi(e)) : 0;
-        start = HOS_SETTING_START(frame_rate_cap, 0);
-        movie_pace = env_on_or("HOS_MOVIE_PACE", 1);   /* (0: the movie pacing off) */
-        /* (longshot, issue 1113: off for a run that records or plays an input recording from its start, whose frames are the
-           game clock's at the 60 cap: a movie's wall-clock pacing would leave the Per frame step, and its frames with it) */
-        const char *rec = getenv("HOS_INPUT_RECORD"), *play = getenv("HOS_INPUT_PLAY");
-        if (movie_pace && ((rec && *rec) || (play && *play))) {
-            movie_pace = 0;
-            hos_log("vi: no movie pacing in a run that records or plays an input recording (HOS_INPUT_RECORD, HOS_INPUT_PLAY)");
+    static const int caps[] = {45, 30, 60, 90, 120, 144, 165, 240, FPS_UNCAPPED, 0, 40, 48, 50, 72, 80, 100, 180};
+    enum { FIRST_CAP = -2, LAST_CAP = FIRST_CAP + (int)(sizeof caps / sizeof caps[0]) - 1, CUSTOM_CAP = 7 };
+    static int env, start, start_custom, movie_pace;
+    static int read_state = 0;   /* (0: uninitialized, 1: initializing, 2: ready) */
+    if (__atomic_load_n(&read_state, __ATOMIC_ACQUIRE) != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&read_state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            const char *e = getenv("HOS_FPS_MAX");
+            env = e ? fps_of(atoi(e)) : 0;
+            start = HOS_SETTING_START(frame_rate_cap, 0);
+            start_custom = HOS_SETTING_START(frame_rate_cap_custom, 45);
+            movie_pace = env_on_or("HOS_MOVIE_PACE", 1);   /* (0: the movie pacing off) */
+            /* (longshot, issue 1113: off for a run that records or plays an input recording from its start, whose frames are the
+               game clock's at the 60 cap: a movie's wall-clock pacing would leave the Per frame step, and its frames with it) */
+            const char *rec = getenv("HOS_INPUT_RECORD"), *play = getenv("HOS_INPUT_PLAY");
+            if (movie_pace && ((rec && *rec) || (play && *play))) {
+                movie_pace = 0;
+                hos_log("vi: no movie pacing in a run that records or plays an input recording (HOS_INPUT_RECORD, HOS_INPUT_PLAY)");
+            }
+            __atomic_store_n(&read_state, 2, __ATOMIC_RELEASE);
+        } else {
+            while (__atomic_load_n(&read_state, __ATOMIC_ACQUIRE) != 2) {
+#if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#elif defined(__aarch64__)
+                __asm__ __volatile__("yield");
+#endif
+            }
         }
     }
     const int i = env ? 0 : HOS_SETTING(frame_rate_cap, start);
-    const int row = env ? env : i >= FIRST_CAP && i <= LAST_CAP ? caps[i - FIRST_CAP] : 60;
+    const int custom_raw = i == CUSTOM_CAP ? HOS_SETTING(frame_rate_cap_custom, start_custom) : 0;
+    const int custom = custom_raw < 30 ? 30 : custom_raw > 240 ? 240 : custom_raw;
+    const int row = env ? env : i == CUSTOM_CAP ? custom : i >= FIRST_CAP && i <= LAST_CAP ? caps[i - FIRST_CAP] : 60;
     int v = row;
     /* (issue #73: while a movie's player is updating, pace at FPS_MOVIE even at the console's cap: its pictures come one
        per update and the updates follow the frame loop, so a 60 fps loop undersupplies a 59.95-picture-second movie.
@@ -199,9 +212,9 @@ static void fps_refresh(void) {
         const int64_t seen = game_movie_seen_ns();
         if (seen && hos_now_ns() - seen < MOVIE_STALE_NS) v = FPS_MOVIE;
     }
-    const int was = fps_now;
+    const int was = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
     if (v == was) return;
-    fps_now = v;
+    __atomic_store_n(&fps_now, v, __ATOMIC_RELAXED);
     if (v == FPS_MOVIE && row == 60) hos_log("vi: a movie is playing: the frame rate goes to %d for it (HOS_MOVIE_PACE=0 leaves it)", FPS_MOVIE);
     else if (was == FPS_MOVIE && row == 60) hos_log("vi: the movie is over: back to the game's frame rate cap 60");
     else if (v == FPS_UNCAPPED) hos_log("vi: frame rate uncapped: pacing, the game's limiter and its time step follow the frames");
@@ -209,8 +222,12 @@ static void fps_refresh(void) {
     else if (was) hos_log("vi: frame rate cap 60: the game's own limiter and step");
 }
 static int fps_max(void) {
-    if (!fps_now) fps_refresh();
-    return fps_now;
+    int v = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
+    if (!v) {
+        fps_refresh();
+        v = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
+    }
+    return v;
 }
 static int64_t next_frame_at, window_start, frames_in_window;
 static volatile LONG64 presents;

@@ -286,7 +286,7 @@ std::atomic<int> stats_asked{0};   // (the most detail asked since the last seco
 /// The frame rate cap in effect: HOS_FPS_MAX's over the Game frame rate cap row's
 int fps_cap_now() {
     static const int env_max = getenv("HOS_FPS_MAX") ? std::max(1, atoi(getenv("HOS_FPS_MAX"))) : 0;
-    return fps_stats::cap_rate(settings_now().frame_rate_cap, env_max);
+    return fps_stats::cap_rate(settings_now().frame_rate_cap, env_max, settings_now().frame_rate_cap_custom);
 }
 double fps_target_ms() {
     const int cap = fps_cap_now();
@@ -776,7 +776,10 @@ void menu_init() {
 /// card (texture_budget.h, mirror_budget.h).
 /// RX_VK_AUTO_PRESET=0: a first start keeps the defaults (the capabilities' auto_preset_off).
 /// RX_VK_AUTO_PRESET_VRAM_MB=<n>: the card's memory taken as n MB, to try the choice for a smaller or larger card
+static std::atomic<bool> auto_hw_handheld{false};
+
 void menu_auto_for_gpu(const VkPhysicalDeviceProperties& props, ::auto_settings::Hardware hw) {
+    auto_hw_handheld.store(hw.handheld, std::memory_order_relaxed);
     if (const char* e = getenv("RX_VK_AUTO_PRESET_VRAM_MB")) hw.vram_mb = (uint32_t)atoll(e);
     auto_choice = ::auto_settings::choose(hw);
     auto_fp = ::auto_settings::fingerprint(hw, props.vendorID, props.deviceID);
@@ -1882,6 +1885,7 @@ int menu_capabilities(LsCapabilities* out) {
     if (sim_turf_pools_available()) bits |= LS_CAP_SIM_TURF;   // (#2772: the simulated turf around Link, menu/sim_turf.cpp)
     out->has = bits;
     out->vendor = dev.props.vendorID;
+    out->refresh_mhz = (uint32_t)std::max(0, display_refresh_mhz());
     out->framegen_most = 8;   // (Frame generation's 8x: DLSS FG's own most is the row's line, framegen_capped)
     out->auto_tier = (uint8_t)std::clamp(auto_choice.tier, 0, 5);
     out->auto_upscaler = (uint8_t)std::clamp(auto_choice.upscaler, 0, (int)ur::kUpscalers - 1);   // (the game's Auto, #2434)
@@ -1959,6 +1963,7 @@ int menu_capabilities(LsCapabilities* out) {
     mix(out->upscaler_why, sizeof out->upscaler_why), mix(out->locked, sizeof out->locked);
     mix(out->aspects, sizeof out->aspects), mix(&out->aspect_monitors, sizeof out->aspect_monitors);
     mix(out->nfc_tags, sizeof out->nfc_tags), mix(&out->n_menu_langs, sizeof out->n_menu_langs);
+    mix(&out->refresh_mhz, sizeof out->refresh_mhz);
     out->generation = ((uint64_t)out->n_sizes << 32 ^ (uint64_t)out->n_monitors << 16 ^ out->n_gpus ^ (uint64_t)bits << 40) ^ lists;
 
     return 1;
@@ -2000,7 +2005,8 @@ int menu_renderer_status(LsRendererStatus* out) {
         out->row_bits = (output_missing ? LS_ROW_OUTPUT_MISSING : 0u) | (monitor_missing ? LS_ROW_MONITOR_MISSING : 0u) |
                         (mic_missing ? LS_ROW_MIC_MISSING : 0u) | (output_forced() ? LS_ROW_OUTPUT_FORCED : 0u) |
                         (filter_needed() ? 0u : LS_ROW_FILTER_UNNEEDED) |
-                        (ur::cnn_for_vram(ur::MODEL_K, device_vram_bytes()) ? LS_ROW_DLSS_SMALL_VRAM : 0u);
+                        (ur::cnn_for_vram(ur::MODEL_K, device_vram_bytes()) ? LS_ROW_DLSS_SMALL_VRAM : 0u) |
+                        (auto_hw_handheld.load(std::memory_order_relaxed) ? LS_ROW_HANDHELD : 0u);
         if (const char* e = dlss_preset_env())
             out->dlss_env_preset = (uint8_t)ur::preset_letter(ur::dlss_preset(opts.dlss_model, e));
         // (NVIDIA Streamline and the Frame generation rows' restarts: menu/framegen.cpp framegen_status_bits)

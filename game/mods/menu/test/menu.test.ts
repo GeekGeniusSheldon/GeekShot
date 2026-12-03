@@ -386,7 +386,8 @@ const PLACED: Record<string, readonly string[]> = {
     "quality_preset", "# resolution", "ultrawide", "output_res", "custom_output_size", "handheld_profile", "dlss",
     "dlss_model", "fsr4_model", "dlss_pre_bloom", "dynamic_resolution", "resolution", "sharpness", "dlss5",
     "> dlss5_settings", "# framegen", "frame_generation", "frame_generation_multiplier", "frame_generation_target",
-    "frame_generation_by", "dlss_fg_through", "frame_rate_cap", "nvidia_reflex", "amd_anti-lag_2", "# screen", "fullscreen",
+    "frame_generation_by", "dlss_fg_through", "frame_rate_cap", "frame_rate_cap_custom", "nvidia_reflex", "amd_anti-lag_2", "# screen",
+    "fullscreen",
     "fullscreen_monitor", "crt_filter", "crt_lines", "ultrawide_menus", "hud_layout", "hud_health_x", "hud_health_y",
     "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale", "hud_minimap_x", "hud_minimap_y",
     "hud_minimap_scale", "reset_hud_placement", "vsync", "upscaling", "# hdr", "hdr", "hdr_paper_white",
@@ -1278,23 +1279,33 @@ export default {
     }
   },
 
-  "the frame rate cap shows Uncapped first; its values stay the game's, Left and Right step in the shown order": async (
+  "frame_rate_cap presents presets in strict ascending FPS order while preserving legacy INI values": async (
     game: Game, assert: Assert) => {
+    const d = menuDecls(game).find((x) => x.key === "frame_rate_cap")!;
     await started(game, [
       { page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
-      { page: "graphics", kind: "choice", key: "frame_rate_cap", label: "Game frame rate cap", opens: "", lo: -2, hi: 6,
-        step: 1, choices: ["45", "30", "60", "90", "120", "144", "165", "240", "Uncapped"] },
+      { ...d, page: "graphics", section: "", lo: -2, hi: 14 },
     ]);
     const c = input(game, "frame_rate_cap");
-    assert.equal((c.props.options as string[])[0], "Uncapped", "first");
-    assert.equal((c.props.options as string[])[1], "45", "then as declared");
-    game.ui.change(c, 0);
-    await game.frames(2);
-    // (Uncapped's own value: the declaration's last, whatever the display order)
-    const set = (game.menu.asked as string[]).filter((x) => x.startsWith("set frame_rate_cap "));
-    assert.equal(set.length, 1, JSON.stringify(game.menu.asked));
-    const v = Number(set[0]!.split(" ")[2]);
-    assert.ok(v === 6 || v === 8, `the last value, as saved: ${v}`);
+    assert.deepEqual(c.props.options, [
+      "30", "40", "45", "48", "50", "60 (the console's)", "72", "80", "90", "100", "120", "144", "165", "180", "240",
+      "Uncapped", "Custom",
+    ]);
+    // (each pick sets its option index in the fake declare harness (first=0): 30=1, 40=10, 45=0, Uncapped=8, Custom=9;
+    //  on the real host, settings_host.rs adds first=-2 -> legacy INI values -1, 8, -2, 6, 7)
+    const set: string[] = [];
+    for (const at of [0, 1, 2, 15, 16]) {
+      game.ui.change(input(game, "frame_rate_cap"), at);
+      await game.frames(2);
+      set.push((game.menu.asked as string[]).filter((x) => x.startsWith("set frame_rate_cap ")).at(-1) ?? "none");
+    }
+    assert.deepEqual(set, [
+      "set frame_rate_cap 1",
+      "set frame_rate_cap 10",
+      "set frame_rate_cap 0",
+      "set frame_rate_cap 8",
+      "set frame_rate_cap 9",
+    ]);
   },
 
   "Render resolution lists Auto, then lowest to highest; its values stay the game's, Left and Right step in the shown order":

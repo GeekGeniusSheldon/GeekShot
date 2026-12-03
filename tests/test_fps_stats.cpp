@@ -137,7 +137,10 @@ int main() {
 
     // the scale: twice the cap's frame time, doubled for a slower frame, 100 ms at most
     CHECK("60 fps", near(fs::target_ms(0), 16.6667, 0.001) && near(fs::target_ms(5), 1000.0 / 240));
-    CHECK("a cap this build does not know: 60, as the host", near(fs::target_ms(9), 1000.0 / 60) && near(fs::target_ms(-3), 1000.0 / 60));
+    CHECK("a cap this build does not know: 60, as the host", near(fs::target_ms(15), 1000.0 / 60) && near(fs::target_ms(-3), 1000.0 / 60));
+    CHECK("divisor presets 8..14", fs::cap_rate(8) == 40 && fs::cap_rate(9) == 48 && fs::cap_rate(10) == 50 &&
+                                   fs::cap_rate(11) == 72 && fs::cap_rate(12) == 80 && fs::cap_rate(13) == 100 &&
+                                   fs::cap_rate(14) == 180);
     CHECK("30: 33.3 ms target", fs::cap_rate(-1) == 30 && fs::target_ms(-1) > 33.3 && fs::target_ms(-1) < 33.4);
     CHECK("45: 22.2 ms target", fs::cap_rate(-2) == 45 && near(fs::target_ms(-2), 1000.0 / 45));
     CHECK("45 FPS override", fs::cap_rate(2, 45) == 45 && fs::cap_rate(-2, 60) == 60);

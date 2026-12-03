@@ -370,14 +370,15 @@ fn the_rows_lines_by_value_are_the_old_renderers() {
     a.settings.insert("dlss", 0);
     assert_eq!(a.hint(&d, "sharpness", 0), Some(t("Off: the picture as it is.")));
     assert_eq!(a.hint(&d, "sharpness", 30), None);
-    assert_eq!(a.hint(&d, "frame_generation_multiplier", 4).unwrap()["vars"][0], t("Three made frames"));
+    let mult4 = a.hint(&d, "frame_generation_multiplier", 4).unwrap();
+    assert_eq!(mult4["key"], "%s\n%s");
+    assert_eq!(mult4["vars"][0], with("%d generated frames between each real frame.", vec![json!(3)]));
+    assert_eq!(mult4["vars"][1], json!("[Real]  +  +  +  [Real]"));
     a.s.fg_maker = FSR3;
-    assert!(
-        a.hint(&d, "frame_generation_multiplier", 2).unwrap()["key"]
-            .as_str()
-            .unwrap()
-            .ends_with("by AMD FSR 3.1 from the scene's depth and motion.")
-    );
+    let mult2 = a.hint(&d, "frame_generation_multiplier", 2).unwrap();
+    assert_eq!(mult2["key"], "%s\n%s");
+    assert_eq!(mult2["vars"][0], t("1 generated frame between each real frame (AMD FSR 3.1)."));
+    assert_eq!(mult2["vars"][1], json!("[Real]  +  [Real]"));
     a.settings.insert("dlss", 3);
     assert_eq!(
         a.hint(&d, "resolution", 3),
@@ -549,4 +550,48 @@ fn frame_generation_by_hides_with_frame_generation_off() {
     let man = parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
     let by = man.settings.iter().find(|s| s.id == "frame_generation_by").expect("frame_generation_by");
     assert_eq!(by.shown_if.as_deref(), Some("frame_generation"));
+}
+
+#[test]
+fn framegen_rows_wire_live_ux_and_display_hz_hints() {
+    let d = declared();
+    assert_eq!(d["frame_rate_cap"].first, -2, "frame_rate_cap choice index 2 (default 60 FPS) is INI 0");
+
+    let mut a = At::new();
+    a.caps = Some(LsCapabilities { refresh_mhz: 120_000, ..LsCapabilities::default() });
+    a.settings.insert("frame_generation", 1); // Auto
+    a.settings.insert("frame_generation_target", 0); // Display Hz (120)
+    a.settings.insert("frame_generation_multiplier", 2);
+    a.settings.insert("frame_rate_cap", 0); // default 60 FPS (choice index 2 + first -2 = 0)
+
+    assert_eq!(
+        a.text(&d, "frame_generation_target", 0),
+        Some(with("%s (%d)", vec![t("Display Hz"), json!(120)]))
+    );
+    let expected_60_to_120 = with(
+        "> %d -> %d FPS (%dx): even pacing. Fixed %dx gives lower input delay if your PC holds %d FPS.",
+        vec![json!(60), json!(120), json!(2), json!(2), json!(60)],
+    );
+    assert_eq!(a.hint(&d, "frame_generation", 1), Some(expected_60_to_120.clone()));
+    assert_eq!(a.hint(&d, "frame_generation_target", 0), Some(expected_60_to_120.clone()));
+    assert_eq!(a.hint(&d, "frame_rate_cap", 0), Some(expected_60_to_120));
+
+    // Uneven ratio (45 FPS = choice 0 + first -2 = -2 -> 120 Hz) warns with divisors "30, 40, 60".
+    a.settings.insert("frame_rate_cap", -2);
+    let expected_warn = with(
+        "! %d -> %d FPS: uneven pacing, so motion can look less smooth. For %d FPS, try a %s FPS game cap, or change Visual FPS target.",
+        vec![json!(45), json!(120), json!(120), json!("30, 40, 60")],
+    );
+    assert_eq!(a.hint(&d, "frame_generation", 1), Some(expected_warn.clone()));
+    assert_eq!(a.hint(&d, "frame_rate_cap", -2), Some(expected_warn));
+
+    // Frame generation Off + handheld: capHint shows handheld callout, frame_generation keeps its own hint.
+    a.settings.insert("frame_generation", 0);
+    a.caps = Some(LsCapabilities { refresh_mhz: 90_000, ..LsCapabilities::default() });
+    a.s.row_bits = host_sys::settings_link::ROW_HANDHELD;
+    assert_eq!(a.hint(&d, "frame_generation", 0), None);
+    assert_eq!(
+        a.hint(&d, "frame_rate_cap", 0),
+        Some(t("> 90 Hz handheld: 30, 45, or 90 FPS divides evenly for smooth pacing."))
+    );
 }

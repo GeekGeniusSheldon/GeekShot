@@ -212,7 +212,8 @@ enum {
     LS_ROW_MIC_MISSING = 1u << 2,       /* the chosen microphone is not connected */
     LS_ROW_OUTPUT_FORCED = 1u << 3,     /* HOS_AUDIO_DEVICE chooses the audio output for this run */
     LS_ROW_FILTER_UNNEEDED = 1u << 4,   /* the window is the Output resolution's size: no Window scaling filter */
-    LS_ROW_DLSS_SMALL_VRAM = 1u << 5    /* under 7 GB of video memory: the DLSS model's K draws as CNN (E) */
+    LS_ROW_DLSS_SMALL_VRAM = 1u << 5,   /* under 7 GB of video memory: the DLSS model's K draws as CNN (E) */
+    LS_ROW_HANDHELD = 1u << 6           /* Steam Deck / handheld APU: handheld frame-rate divisor hints apply */
 };
 
 /* (LsRendererAction.kind) what the game asks the renderer to do: typed, never a key with a prefix */

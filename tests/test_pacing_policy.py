@@ -32,7 +32,7 @@ STUBS = r'''
 #include "gpu/vk/vk_api.h"
 
 namespace fps_stats = mkwvk::fps_stats;
-struct { int fps_cap = 0, vsync = 0, framegen = 0; } opts;
+struct { int fps_cap = 0, fps_cap_custom = 45, vsync = 0, framegen = 0; } opts;
 namespace headset { bool on() { return false; } }   // (vk_headset.h)
 int refresh_mhz = 0;
 int display_refresh_mhz() { return refresh_mhz; }
@@ -52,6 +52,7 @@ void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 bool per_frame = false;
 int setting_value(const char* field, int fallback) {
     if (!std::strcmp(field, "frame_rate_cap")) return opts.fps_cap;
+    if (!std::strcmp(field, "frame_rate_cap_custom")) return opts.fps_cap_custom;
     if (!std::strcmp(field, "game_speed")) return !per_frame;
     return fallback;
 }
@@ -108,7 +109,11 @@ struct { int surface = 1; } dev;
 # (the renderer's read of the game's snapshot, settings_now: the cap the host's rx_option has, the row's one value)
 SNAPSHOT = r'''
 LsSettings now_settings;
-const LsSettings& settings_now() { now_settings.frame_rate_cap = opts.fps_cap; return now_settings; }
+const LsSettings& settings_now() {
+    now_settings.frame_rate_cap = opts.fps_cap;
+    now_settings.frame_rate_cap_custom = opts.fps_cap_custom;
+    return now_settings;
+}
 '''
 
 CHECKS = r'''
@@ -234,7 +239,7 @@ void fg_rows(bool timeline_off) {
 }
 
 int main(int argc, char** argv) {
-    if (argc == 11) host_row(argv);
+    if (argc == 9) host_row(argv);
     else if (!std::strcmp(argv[1], "modes")) mode_rows();
     else fg_rows(!std::strcmp(argv[1], "legacy"));
 }
@@ -297,7 +302,12 @@ HOST_ROWS = [
     ("uncapped",              6, 0,        -1, 1000,   0, 1, {}),
     ("120, no acquire pace",  2, 0,        -1,  120, 120, 1, {"HOS_NO_PACING": "1"}),
     ("env overrides 120",     2, 0,         0,  240,  60, 1, {"HOS_FPS_MAX": "60"}),
-    ("unknown cap row",       7, 0,        -1,   60,  60, 1, {}),
+    ("custom default 45",     7, 0,        -1,   45,  45, 1, {}),
+    ("40 preset",             8, 0,        -1,   40,  40, 1, {}),
+    ("48 preset, Per frame",  9, 1,        -1,   48,  48, 1, {}),
+    ("72 preset",            11, 0,        -1,   72,  72, 1, {}),
+    ("180 preset",           14, 0,        -1,  180, 180, 1, {}),
+    ("unknown cap row",      15, 0,        -1,   60,  60, 1, {}),
 ]
 
 

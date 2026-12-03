@@ -340,7 +340,63 @@ fn build(f: &FrameIn) -> Built {
             );
         }
         if !f.help.is_empty() {
-            t.text(b, &format!("\"fontSize\":{:.1},\"color\":\"$muted\",\"lineHeight\":1.35", size(21.0 * d)), &f.help);
+            for para in f.help.split("\n\n").filter(|p| !p.is_empty()) {
+                if let Some(body) = para.strip_prefix("! ") {
+                    let row = t.node(
+                        b,
+                        "Box",
+                        &format!("\"flexDirection\":\"row\",\"gap\":{:.1},\"alignItems\":\"stretch\"", v(12.0 * k)),
+                        "",
+                    );
+                    t.node(
+                        row,
+                        "Box",
+                        &format!(
+                            "\"size\":{{\"width\":{:.1}}},\"background\":\"$warn\",\"borderRadius\":1",
+                            v(2.5 * k).max(1.0)
+                        ),
+                        "",
+                    );
+                    t.text(
+                        row,
+                        &format!(
+                            "\"flexShrink\":1,\"fontSize\":{:.1},\"color\":\"$warn\",\"lineHeight\":1.35",
+                            size(21.0 * d)
+                        ),
+                        body,
+                    );
+                } else if let Some(body) = para.strip_prefix("> ") {
+                    let row = t.node(
+                        b,
+                        "Box",
+                        &format!("\"flexDirection\":\"row\",\"gap\":{:.1},\"alignItems\":\"stretch\"", v(12.0 * k)),
+                        "",
+                    );
+                    t.node(
+                        row,
+                        "Box",
+                        &format!(
+                            "\"size\":{{\"width\":{:.1}}},\"background\":\"$accent\",\"borderRadius\":1",
+                            v(2.5 * k).max(1.0)
+                        ),
+                        "",
+                    );
+                    t.text(
+                        row,
+                        &format!(
+                            "\"flexShrink\":1,\"fontSize\":{:.1},\"color\":\"$ink\",\"lineHeight\":1.35",
+                            size(21.0 * d)
+                        ),
+                        body,
+                    );
+                } else {
+                    t.text(
+                        b,
+                        &format!("\"fontSize\":{:.1},\"color\":\"$muted\",\"lineHeight\":1.35", size(21.0 * d)),
+                        para,
+                    );
+                }
+            }
         }
         if let Some(h) = &hint {
             let row = t.node(
@@ -708,6 +764,22 @@ mod tests {
             });
             assert!(frame.is_some_and(|c| !c.iter().any(|c| matches!(c, Change::Reset))), "no reset: what eases eases");
         }
+    }
+
+    #[test]
+    fn warning_help_paragraphs_render_as_amber_callout_rows() {
+        let mut f = input(true, false, 1920.0);
+        f.help = "4 generated frames between each real frame.\n[Real]  +  +  +  +  [Real]\n\n! 60 x 5 = 300 FPS exceeds your 120 Hz display.\n\n> 40 -> 120 FPS (3x): even pacing.".into();
+        let ops = build(&f).tree.ops();
+        let v: serde_json::Value = serde_json::from_str(&ops).unwrap();
+        Shadow::default().commit(&v, Grants::default(), &|_| Ok(())).unwrap();
+        assert!(ops.contains("\"$warn\""), "warning callout should use $warn token");
+        assert!(ops.contains("\"$accent\""), "info callout should use $accent token");
+        assert!(ops.contains("[Real]  +  +  +  +  [Real]"), "cadence line preserved");
+        assert!(ops.contains("60 x 5 = 300 FPS exceeds"), "warning body preserved");
+        assert!(!ops.contains("! 60 x 5"), "leading '! ' prefix should be stripped");
+        assert!(ops.contains("40 -> 120 FPS (3x): even pacing."), "info body preserved");
+        assert!(!ops.contains("> 40 -> 120"), "leading '> ' prefix should be stripped");
     }
 
     #[test]

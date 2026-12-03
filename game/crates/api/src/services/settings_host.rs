@@ -343,6 +343,12 @@ fn plain_text(t: &J) -> String {
 fn choices_of(r: &MenuRow, caps: Option<&LsCapabilities>) -> Vec<J> {
     let SettingKind::Choice { choices, .. } = &r.kind else { return Vec::new() };
     let mut out: Vec<J> = choices.iter().map(|c| text_json(c)).collect();
+    if r.key == "frame_generation_target"
+        && let Some(label) = caps.and_then(|c| crate::settings::facts::display_hz_choice(c.refresh_mhz))
+        && let Some(first) = out.first_mut()
+    {
+        *first = label;
+    }
     if let Some(list) = &r.native.choices_from {
         out.extend(list_choices(list, caps));
         if let Some(missing) = link::status().as_ref().and_then(|s| missing_choice(list, s)) {
@@ -457,8 +463,8 @@ fn top_of(r: &MenuRow) -> Option<i64> {
 /// [`top_of`] from capabilities read already (the declarations' read: one capabilities read for all its rows).
 fn top_in(r: &MenuRow, caps: Option<&LsCapabilities>) -> Option<i64> {
     let name = r.native.choice_top.as_deref()?;
-    let most = caps.map_or(0, |c| i64::from(c.dlss_fg_most));
-    crate::settings::decl::choice_top(name, most)
+    let (most, refresh_mhz) = caps.map_or((0, 0), |c| (i64::from(c.dlss_fg_most), c.refresh_mhz));
+    crate::settings::decl::choice_top(name, most, refresh_mhz)
 }
 
 /// A row's values shown only, never picked: its declaration's (`"notPickable"`), then each choice whose capability
@@ -1848,6 +1854,99 @@ mod tests {
         // (a saved DLSS on a PC without it: still the value, shown by its name)
         r.value = SettingValue::Int(1);
         assert_eq!(service_state_json(&r, Some(&caps), false)["text"], text_json("NVIDIA DLSS"));
+    }
+
+    #[test]
+    fn frame_generation_target_filters_stops_and_labels_display_hz() {
+        let mut r = choice("frame_generation_target", &["Display Hz", "60", "72", "90", "120"], None, 4);
+        r.native.choice_top = Some("displayHzTarget".into());
+
+        // Unknown refresh: all stops remain visible and Display Hz has no (N) suffix.
+        let d0 = service_decl_json(&r, Some(&LsCapabilities::default()));
+        assert_eq!((d0["lo"].clone(), d0["hi"].clone()), (json!(0), json!(4)));
+        assert_eq!(d0["choices"][0], text_json("Display Hz"));
+
+        // 60 Hz display: stops above 60 are hidden (hi == 1), Display Hz shows "(60)",
+        // and a saved INI value of 4 (120 FPS) is preserved without mutation.
+        let caps60 = LsCapabilities { refresh_mhz: 60_000, ..LsCapabilities::default() };
+        let d60 = service_decl_json(&r, Some(&caps60));
+        assert_eq!((d60["lo"].clone(), d60["hi"].clone()), (json!(0), json!(1)));
+        assert_eq!(d60["choices"][0], json!({ "key": "%s (%d)", "vars": [text_json("Display Hz"), 60] }));
+        assert_eq!(service_state_json(&r, Some(&caps60), false)["value"], json!(4));
+
+        // 90 Hz and 119.98 Hz (~120 Hz) displays expose stops up to 90 and 120 respectively.
+        let caps90 = LsCapabilities { refresh_mhz: 90_000, ..LsCapabilities::default() };
+        let d90 = service_decl_json(&r, Some(&caps90));
+        assert_eq!(d90["hi"], json!(3));
+        assert_eq!(d90["choices"][0], json!({ "key": "%s (%d)", "vars": [text_json("Display Hz"), 90] }));
+
+        let caps120 = LsCapabilities { refresh_mhz: 119_980, ..LsCapabilities::default() };
+        let d120 = service_decl_json(&r, Some(&caps120));
+        assert_eq!(d120["hi"], json!(4));
+        assert_eq!(d120["choices"][0], json!({ "key": "%s (%d)", "vars": [text_json("Display Hz"), 120] }));
+    }
+
+    #[test]
+    fn frame_rate_cap_first_offset_feeds_framegen_hints() {
+        use crate::manifest::{Reader, Version, parse_toml};
+        use crate::settings::decl::{SettingDecl, decl_of};
+        use crate::settings::when::Names;
+
+        host_sys::fake::reset();
+        let main = game_sites::MainThread::for_tests();
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man = parse_toml(&std::fs::read(path).expect("graphics mod.toml"), Reader::System).expect("parse");
+        let decls: Vec<SettingDecl> = man.settings.iter().map(decl_of).collect();
+        let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
+        services.settings.borrow_mut().declare_native("system/graphics", Version::new(1, 0, 0), &decls);
+        // Switch frame_generation to Auto (choice index 1); leave frame_rate_cap at its mod.toml default (choice index 2 = "60 (the console's)", first = -2 -> INI 0).
+        services.settings.borrow().menu().set("system/graphics", "frame_generation", SettingValue::Int(1));
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+
+        let caps120 = LsCapabilities { refresh_mhz: 120_000, ..LsCapabilities::default() };
+        let status = link::LsRendererStatus::default();
+        let (cap_val, hint) = services.with_facts(1, J::Null, false, Some(&status), Some(&caps120), |ctx| {
+            (ctx.get("frame_rate_cap"), ctx.text("framegen.uxHint"))
+        });
+        assert_eq!(cap_val, Some(crate::settings::when::Val::Int(0)), "default choice index 2 + first (-2) = INI 0 (60 FPS)");
+        assert_eq!(
+            hint,
+            Some(json!({
+                "key": "> %d -> %d FPS (%dx): even pacing. Fixed %dx gives lower input delay if your PC holds %d FPS.",
+                "vars": [60, 120, 2, 2, 60]
+            }))
+        );
+
+        // Choice index 0 ("45", first = -2 -> INI -2) resolves to 45 FPS and triggers the uneven-pacing warning.
+        services.settings.borrow().menu().set("system/graphics", "frame_rate_cap", SettingValue::Int(0));
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        let (cap_45, warn) = services.with_facts(1, J::Null, false, Some(&status), Some(&caps120), |ctx| {
+            (ctx.get("frame_rate_cap"), ctx.text("framegen.uxHint"))
+        });
+        assert_eq!(cap_45, Some(crate::settings::when::Val::Int(-2)));
+        assert_eq!(
+            warn,
+            Some(json!({
+                "key": "! %d -> %d FPS: uneven pacing, so motion can look less smooth. For %d FPS, try a %s FPS game cap, or change Visual FPS target.",
+                "vars": [45, 120, 120, "30, 40, 60"]
+            }))
+        );
+
+        // Choice index 9 ("Custom", first = -2 -> INI 7) reads frame_rate_cap_custom (40 FPS -> 40 -> 120 FPS 3x).
+        services.settings.borrow().menu().set("system/graphics", "frame_rate_cap", SettingValue::Int(9));
+        services.settings.borrow().menu().set("system/graphics", "frame_rate_cap_custom", SettingValue::Int(40));
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        let (cap_custom, hint_40) = services.with_facts(1, J::Null, false, Some(&status), Some(&caps120), |ctx| {
+            (ctx.get("frame_rate_cap"), ctx.text("framegen.capHint"))
+        });
+        assert_eq!(cap_custom, Some(crate::settings::when::Val::Int(7)));
+        assert_eq!(
+            hint_40,
+            Some(json!({
+                "key": "> %d -> %d FPS (%dx): even pacing. Fixed %dx gives lower input delay if your PC holds %d FPS.",
+                "vars": [40, 120, 3, 3, 40]
+            }))
+        );
     }
 
     #[test]

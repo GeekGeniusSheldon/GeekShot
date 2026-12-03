@@ -205,15 +205,26 @@ pub const CAPABILITIES: &[&str] = &[
 ];
 
 /// The capabilities' numbers a declaration's values may stop at (`"choiceTop"`): `dlssFgMost`, the most frames DLSS
-/// Frame Generation makes here (`LsCapabilities.dlss_fg_most`), its multiplier's top one more (0: no cap).
-pub const CHOICE_TOPS: &[&str] = &["dlssFgMost"];
+/// Frame Generation makes here (`LsCapabilities.dlss_fg_most`), its multiplier's top one more (0: no cap);
+/// `displayHzTarget`, the highest Visual FPS target stop at or below `LsCapabilities.refresh_mhz` (0: no cap).
+pub const CHOICE_TOPS: &[&str] = &["dlssFgMost", "displayHzTarget"];
 
-/// The top `"choiceTop"`'s capability `name` puts on a setting's values, from the capabilities' `dlss_fg_most`;
-/// `None` for no cap.
+/// The top `"choiceTop"`'s capability `name` puts on a setting's values, from the capabilities' `dlss_fg_most` and
+/// `refresh_mhz`; `None` for no cap.
 #[must_use]
-pub fn choice_top(name: &str, dlss_fg_most: i64) -> Option<i64> {
+pub fn choice_top(name: &str, dlss_fg_most: i64, refresh_mhz: u32) -> Option<i64> {
     match name {
         "dlssFgMost" if dlss_fg_most > 0 => Some((dlss_fg_most + 1).clamp(2, 8)),
+        "displayHzTarget" if refresh_mhz > 0 => {
+            let hz = refresh_mhz.saturating_add(500) / 1000;
+            Some(match hz {
+                120.. => 4,
+                90.. => 3,
+                72.. => 2,
+                60.. => 1,
+                _ => 0,
+            })
+        }
         _ => None,
     }
 }
@@ -640,6 +651,22 @@ mod tests {
                                                      "step": 0.5 })));
         assert_eq!(half.kind, SettingKind::Number { lo: 0.0, hi: 1.0, step: 0.5 }, "a step that is not whole");
         assert!(std::ptr::eq(interned("Off"), interned("Off")), "a label kept once");
+    }
+
+    #[test]
+    fn display_hz_target_choice_top() {
+        assert_eq!(choice_top("displayHzTarget", 0, 0), None);
+        assert_eq!(choice_top("displayHzTarget", 0, 40_000), Some(0));
+        assert_eq!(choice_top("displayHzTarget", 0, 59_940), Some(1));
+        assert_eq!(choice_top("displayHzTarget", 0, 60_000), Some(1));
+        assert_eq!(choice_top("displayHzTarget", 0, 71_499), Some(1));
+        assert_eq!(choice_top("displayHzTarget", 0, 71_999), Some(2));
+        assert_eq!(choice_top("displayHzTarget", 0, 72_000), Some(2));
+        assert_eq!(choice_top("displayHzTarget", 0, 89_500), Some(3));
+        assert_eq!(choice_top("displayHzTarget", 0, 119_500), Some(4));
+        assert_eq!(choice_top("displayHzTarget", 0, 144_000), Some(4));
+        assert_eq!(choice_top("dlssFgMost", 0, 120_000), None);
+        assert_eq!(choice_top("dlssFgMost", 1, 120_000), Some(2));
     }
 
     #[test]
