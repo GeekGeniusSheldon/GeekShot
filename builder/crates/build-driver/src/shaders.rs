@@ -1194,8 +1194,7 @@ const WINDOWS_ADAPTERS: &str = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e96
 /// Windows, from HKEY_LOCAL_MACHINE (`reg`: [`build_core::machine_registry`], a test's stand-in) with no Vulkan call:
 /// the loader's driver list and each adapter's driver (its name, device, `DriverVersion` and the manifests its
 /// `VulkanDriverName` names, as NVIDIA's, AMD's and Intel's drivers register them), each manifest with its library's
-/// size and write time; then whether the drivers' shader caches are there (NVIDIA's DXCache and GLCache, AMD's
-/// VkCache) and the shader store's switch.
+/// size and write time; then the shader store's switch.
 fn windows_drivers(
     reg: impl Fn(&str) -> (Vec<(String, String)>, Vec<String>),
     get: &impl Fn(&str) -> Option<String>,
@@ -1225,9 +1224,13 @@ fn windows_drivers(
             id.push_str(&manifest_stamp(Path::new(m), &search));
         }
     }
-    if let Some(local) = get("LOCALAPPDATA") {
+    // (whether the drivers' shader cache folders were there is no longer read: the sandbox makes them before each
+    // confined start (build_core::sandbox_windows::plan::DRIVER_CACHES), so the id changed after the first one and the
+    // next start prepared every shader again in another, empty cache folder. The lines stay as they read once the
+    // sandbox made the folders, so a cache folder named after that keeps its name)
+    if get("LOCALAPPDATA").is_some() {
         for (vendor, cache) in [("NVIDIA", "DXCache"), ("NVIDIA", "GLCache"), ("AMD", "VkCache")] {
-            id.push_str(&format!("{vendor}/{cache} {}\n", Path::new(&local).join(vendor).join(cache).is_dir()));
+            id.push_str(&format!("{vendor}/{cache} true\n"));
         }
     }
     if get("LONGSHOT_SHADER_STORE").as_deref() == Some("0") {
@@ -1826,9 +1829,26 @@ mod tests {
         std::fs::write(&lib, b"driver 2.1").unwrap();
         let updated = windows_drivers(reg, &env);
         assert_ne!(updated, first);
-        // (NVIDIA's shader cache made)
-        std::fs::create_dir_all(d.join("NVIDIA").join("DXCache")).unwrap();
-        assert_ne!(windows_drivers(reg, &env), updated);
+    }
+
+    /// The Windows sandbox makes the drivers' shader cache folders in `%LOCALAPPDATA%` before each confined start
+    /// (build_core::sandbox_windows::plan::DRIVER_CACHES: AMD's VkCache on an NVIDIA PC too). The drivers' id, which
+    /// names the shader cache folder and keys the preparation, is the same before and after: else the start after the
+    /// first confined one found another, empty cache folder and prepared every shader again.
+    #[test]
+    fn windows_drivers_are_the_same_once_the_sandbox_made_the_drivers_cache_folders() {
+        let d = crate::scratch("shaders-windows-sandbox-caches");
+        let local = d.join("Local");
+        std::fs::create_dir_all(&local).unwrap();
+        let reg = |_: &str| -> (Vec<(String, String)>, Vec<String>) { (vec![], vec![]) };
+        let env = |k: &str| (k == "LOCALAPPDATA").then(|| local.display().to_string());
+        let before = windows_drivers(reg, &env);
+        for c in build_core::sandbox_windows::plan::DRIVER_CACHES {
+            // (the list is written with Windows' separator; this test runs on Linux too)
+            std::fs::create_dir_all(c.split('\\').fold(local.clone(), |d, part| d.join(part))).unwrap();
+        }
+        assert_eq!(windows_drivers(reg, &env), before, "the sandbox's folders changed the drivers' id");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
