@@ -482,8 +482,36 @@ hidden = true
 [[settings]]
 id = "reshade_preset"
 type = "choice"
-options = ["Off", "Warm", "Cool", "User"]
-choicesFrom = "reshadePresets"
+# (the renderer's presets by their numbers, gpu/vk/menu/reshade.cpp preset_choices; tests/test_reshade_preset_list.py)
+options = [
+    "Off",
+    "Warm",
+    "Cool",
+    "User",
+    "HDR Vibrance",
+    "Depth View",
+    "Depth Haze",
+    "Serfrost (Recommended)",
+    "Serfrost (Dim Display)",
+    "Serfrost (Bright Display)",
+    "Bruz",
+    "t3nka Neutral+",
+    "Jamie",
+    "Contrasty",
+    "The Complaining Gamer",
+    "Filmic",
+    "CellHunter",
+    "ViskClarity",
+    "Survival of the Wild (Warmer)",
+    "Survival of the Wild (Colder)",
+    "Godot's Mexican",
+    "Hexaae's Clear",
+    "MaranBr (Little More Intense)",
+    "YeMaoWuXin (Bright Colors)",
+    "YeMaoWuXin (Vivid and Clear)",
+    "Cobalt (Saturated & Bright)",
+    "Clarity Base",
+]
 label = "ReShade preset"
 help = "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets."
 store = "options"
