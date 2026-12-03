@@ -33,7 +33,7 @@
 // those licenses), and scripts/fetch.py streamline --game copies them there from the SDK's bin/x64 (sl.interposer.dll,
 // sl.common.dll, sl.dlss_g.dll, sl.reflex.dll, sl.pcl.dll, nvngx_dlssg.dll, NvLowLatencyVk.dll); sl.interposer.dll is
 // loaded only on a PC with an NVIDIA GPU and with NVIDIA's valid signature.
-// Streamline's own log goes to sl.log in the game folder, its warnings and errors to longshot_log.txt too.
+// Streamline's own log goes to sl.log in the game folder's logs\ (sl_logs_dir), its warnings and errors to longshot_log.txt too.
 #ifdef LONGSHOT_SL   // (sl_security.h's signature check needs Windows 8's WinTrust declarations: before the first windows.h)
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -149,7 +149,7 @@ struct State {
     int status_told = 0;
     // (the last present's picture in the swapchain image, x y w h, and the image's size: dlssg_backbuffer)
     uint32_t bb[4]{}, bb_full[2]{};
-    std::wstring dir, game_dir;
+    std::wstring dir, game_dir, logs_dir;
     std::vector<std::wstring> paths;      // (Preferences::pathsToPlugins: the plugins' folder, then DLSS's runtime's)
     std::vector<const wchar_t*> path_list;
 };
@@ -303,7 +303,7 @@ bool feature_function(sl::Feature feature, const char* name, F*& out) {
 void give_up(State& s, const char* why, int result) {
     if (!s.active.exchange(false)) return;
     s.making.store(0, std::memory_order_relaxed);
-    logf("vk: Streamline: %s (result %d; sl.log in the game folder says more): DLSS Frame Generation does not go through "
+    logf("vk: Streamline: %s (result %d; sl.log in the game's logs folder says more): DLSS Frame Generation does not go through "
          "it in this run",
          why, result);
 }
@@ -442,7 +442,11 @@ PFN_vkGetInstanceProcAddr dlssg_load() {
     pref.logLevel = sl::LogLevel::eDefault;
     pref.pathsToPlugins = s.path_list.data();
     pref.numPathsToPlugins = (uint32_t)s.path_list.size();
-    pref.pathToLogsAndData = s.game_dir.c_str();
+    // (logs\, which a sandboxed game writes through the builder's file service; the game folder itself is read only to it)
+    const bool organized = GetFileAttributesW((s.game_dir + L"\\data\\image.bin").c_str()) != INVALID_FILE_ATTRIBUTES;
+    s.logs_dir = dlssg_rules::sl_logs_dir(s.game_dir, organized);
+    CreateDirectoryW(s.logs_dir.c_str(), nullptr);   // (the host makes it at its start; when it is there, nothing)
+    pref.pathToLogsAndData = s.logs_dir.c_str();
     pref.logMessageCallback = sl_log;
     pref.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eUseManualHooking |
                  sl::PreferenceFlags::eUseFrameBasedResourceTagging;
@@ -459,8 +463,8 @@ PFN_vkGetInstanceProcAddr dlssg_load() {
     // (whether DLSS-G runs on this PC at all, its OS and its driver: Streamline's answer for any adapter. The GPU the
     // renderer chooses is asked about once it is known, dlssg_device)
     if (SL_FAILED(r, s.supported(sl::kFeatureDLSS_G, sl::AdapterInfo{}))) {
-        logf("vk: Streamline: DLSS Frame Generation is not supported on this PC (result %d; sl.log in the game folder says "
-             "more): as without Streamline",
+        logf("vk: Streamline: DLSS Frame Generation is not supported on this PC (result %d; sl.log in the game's logs folder "
+             "says more): as without Streamline",
              (int)r);
         s.shutdown();
         return nullptr;

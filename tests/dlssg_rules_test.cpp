@@ -20,6 +20,10 @@ static Start asking() {
 
 int main() {
     // ---- the start ----
+    // (Streamline's log goes to a folder the sandboxed game writes, not to the game folder)
+    CHECK(sl_logs_dir(L"C:\\Games\\Longshot", false) == L"C:\\Games\\Longshot\\logs");
+    CHECK(sl_logs_dir(L"C:\\Games\\Longshot", true) == L"C:\\Games\\Longshot\\diagnostics\\logs");
+
     CHECK(!starts(Start{}));   // (nothing set: a build without Streamline, the rows' defaults)
     CHECK(starts(asking()));
     {

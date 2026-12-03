@@ -577,7 +577,8 @@ Pitfalls:
   `nvngx_dlss.dll` and `nvngx_dlssg.dll`. The log says so once. Streamline then looks for NVIDIA's version of each of
   its plugins, and loads them only when it finds all of them. When it does not, the log says once that it keeps the
   ones beside `longshot-game.exe`; `sl.log` says which it looked for.
-- `sl.log` in the game folder is Streamline's own log; its warnings and errors go to `longshot_log.txt` too.
+- `sl.log` in the game folder's `logs\` (an organized folder's `diagnostics\logs\`) is Streamline's own log; its warnings and
+  errors go to `longshot_log.txt` too.
 - `RX_VK_DLSSG_LAYER_CSV=<file>` writes every present the layer sees and every half second the reader read, for
   measurements (its header comment lists the lines).
 

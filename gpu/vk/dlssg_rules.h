@@ -4,7 +4,15 @@
 // start. Nothing of Vulkan or of Streamline here: tests/dlssg_rules_test.cpp checks it.
 #pragma once
 
+#include <string>
+
 namespace mkwvk::dlssg_rules {
+
+/// Where Streamline's own log and data go (Preferences::pathToLogsAndData): the game folder's logs\ (an organized folder's,
+/// diagnostics\logs\), never the game folder itself, which the sandboxed game cannot write
+inline std::wstring sl_logs_dir(const std::wstring& game_dir, bool organized) {
+    return game_dir + (organized ? L"\\diagnostics\\logs" : L"\\logs");
+}
 
 /// What decides it: the rows (as saved at the start, as they are later) and the run's switches
 struct Start {
