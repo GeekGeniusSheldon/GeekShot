@@ -1282,6 +1282,12 @@ pub fn gather(
             notes.push(format!("sandbox: RX_VK_DLSS_DIR={} is not read", dlss.display()));
         }
     }
+    // (the game folder's ngx/, where a build places DLSS's runtime: NGX opens it itself, not through the file service,
+    // so it needs a rule of its own. Not a link, and no root the game writes is in it)
+    let ngx = game.join("ngx");
+    if std::fs::symlink_metadata(&ngx).is_ok_and(|m| m.is_dir()) {
+        i.lib_read.push(ngx);
+    }
     if let Some(store) = whole(var(env, "LONGSHOT_MOD_STORE"), cwd) {
         for sub in ["blobs", "versions"] {
             let d = store.join(sub);
@@ -2195,6 +2201,41 @@ mod tests {
         assert_eq!(i.user_dirs, vec![new.clone()]);
         assert!(written(&i, &new.join("save")) && new.join("save/slot0").is_file() && !game.join("user").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// DLSS's runtime as a build places it, in the game folder's `ngx/`: NGX opens it itself, so the folder is read and
+    /// mapped by a rule, and written by neither a rule nor the file service. A link there names nothing.
+    #[test]
+    fn the_game_folder_s_dlss_runtime_is_read() {
+        let root = std::env::temp_dir().join(format!("l-sbx-ngx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, game) = (root.join("home"), root.join("game"));
+        for d in [&home, &game.join("ngx")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(game.join("image.bin"), "x").unwrap();
+        std::fs::write(game.join("longshot-game-process"), "x").unwrap();
+        std::fs::write(game.join("ngx/libnvidia-ngx-dlss.so.1"), "x").unwrap();
+        let mut env = Env::new();
+        env.insert("HOME".into(), home.clone().into());
+        let start = || gathered(&env, &game.join("longshot-game-process"), &[], &game).0;
+        let i = start();
+        let ngx = game.canonicalize().unwrap().join("ngx");
+        assert!(i.lib_read.contains(&ngx), "{:?}", i.lib_read);
+        let (all, dropped) = rules(&i, u64::MAX);
+        assert_eq!(dropped, 0);
+        let runtime = ngx.join("libnvidia-ngx-dlss.so.1");
+        let runtime = runtime.to_str().unwrap();
+        assert!(allows(&all, runtime, FS_READ_FILE) && !allows(&all, runtime, FS_WRITE_FILE));
+        assert!(
+            !served_roots(&i)
+                .iter()
+                .any(|(a, p, _)| *a == Access::Write && (p.starts_with(&ngx) || ngx.starts_with(p)))
+        );
+        std::fs::rename(&ngx, root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), &ngx).unwrap();
+        assert!(!start().lib_read.contains(&ngx), "a link is not followed");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// The user folder as the game folder's `user/`, a link to the real one (host/hos_main.c saves_dir keeps it): the

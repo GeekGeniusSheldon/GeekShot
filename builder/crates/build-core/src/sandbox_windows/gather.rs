@@ -343,6 +343,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     let ngx = local.as_ref().map(|l| format!("{l}\\Longshot\\ngx"));
     let dlss = whole(env.get("RX_VK_DLSS_DIR"), &cwd);
     let record = super::record_path_in(local.as_deref());
+    let game_ngx = is_dir(Some(&format!("{game}\\ngx")));
     let input = Input {
         game_dir: Some(game.clone()),
         organized,
@@ -366,6 +367,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         shader_cache,
         switch_dirs,
         dlss_dirs: [ngx, dlss].into_iter().flatten().filter(|d| is_dir(Some(d))).collect(),
+        game_ngx,
         never: never_of(&env),
         record_dir: record.as_ref().map(|(_, d)| d.clone()),
     };

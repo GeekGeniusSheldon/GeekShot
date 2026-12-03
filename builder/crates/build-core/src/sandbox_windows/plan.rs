@@ -75,6 +75,8 @@ pub struct Input {
     pub switch_dirs: Vec<String>,
     /// DLSS's runtime: `%LOCALAPPDATA%\Longshot\ngx` and `RX_VK_DLSS_DIR`, read: two at most.
     pub dlss_dirs: Vec<String>,
+    /// Whether the game folder has `ngx\`, where a build places DLSS's runtime.
+    pub game_ngx: bool,
     /// Folders never granted, nor anything above them: the profile, `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%`, the
     /// Windows folder, Program Files...: eight at most.
     pub never: Vec<String>,
@@ -447,6 +449,13 @@ pub fn plan(input: &Input) -> (bool, Grants) {
     for d in i.dlss_dirs.iter().take(2) {
         p.add(i, Some(d), Access::Read, false, "DLSS's runtime");
     }
+    if i.game_ngx {
+        // (the one ACL under the game folder but the program's own files: NGX opens its runtime itself, not through the
+        // builder's service. Read alone, so the container still writes nothing there that a later start would load)
+        let guard = std::mem::take(&mut p.guard);
+        p.add_in(i, Some(g), "ngx", Access::Read, false, "DLSS's runtime in the game folder");
+        p.guard = guard;
+    }
     (true, p)
 }
 
@@ -677,6 +686,26 @@ mod tests {
         i.dev_mods = vec![r"C:\Users\p\AppData\Local\Longshot\sandbox\x".into()];
         let (_, p) = plan(&i);
         assert!(!p.live().any(|g| under(&g.path, r"C:\Users\p\AppData\Local\Longshot\sandbox")), "under the record");
+    }
+
+    /// DLSS's runtime as a build places it, in the game folder's `ngx\`: an ACL of its own, read alone, and none when it
+    /// is a junction.
+    #[test]
+    fn the_game_folder_s_dlss_runtime_is_read() {
+        let ngx = r"C:\Games\Longshot\ngx";
+        let mut i = layout();
+        assert!(made(&i).find(ngx).is_none(), "none without the folder");
+        i.game_ngx = true;
+        let mut p = made(&i);
+        assert!(p.live().any(|g| !g.served && same(&g.path, ngx) && g.access == Access::Read && !g.make));
+        let acls = p.live().filter(|g| !g.served && under(&g.path, r"C:\Games\Longshot")).count();
+        assert_eq!(acls, i.program_files.len() + 1, "the program's files and ngx alone");
+        assert!(
+            !p.live().any(|g| g.access == Access::Write && (under(&g.path, ngx) || under(ngx, &g.path))),
+            "nothing writes it"
+        );
+        p.recheck(&i, |path, _| Ok(if same(path, ngx) { r"D:\elsewhere".into() } else { path.into() }));
+        assert!(!p.live().any(|g| same(&g.path, ngx)), "a junction there");
     }
 
     /// No ACL at, above or under the game folder or the program's but the program's own, and no written root at or
