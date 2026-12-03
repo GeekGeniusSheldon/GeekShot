@@ -78,7 +78,7 @@ struct QueueMutex {
         if (queue_lock_hook) queue_lock_hook(1, settles);
     }
     /// (no wait for the parts: a try is not to block. Its caller waits for them itself where the queue's order needs it:
-    /// vk_dlss.cpp dlss_fg_close, before its tries)
+    /// vk_dlssg.cpp dlssg_shutdown, before its tries)
     bool try_lock() {
         if (!m.try_lock()) return false;
         if (queue_lock_hook) queue_lock_hook(1, settles);

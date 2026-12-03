@@ -640,8 +640,7 @@ bool dlssg_shutdown() {
         logf("vk: Streamline: a present did not end within 2 s: left running for the exit");
         return true;
     }
-    // (the parts handed to the recorder submitted first, as vk_dlss.cpp dlss_fg_close does: QueueMutex::try_lock does not
-    // wait for them)
+    // (the parts handed to the recorder submitted first: QueueMutex::try_lock does not wait for them)
     ::mkwvk::rec::settle_parts(::mkwvk::rec::B_QUEUE_LOCK, 2000000000ull);
     if (!lock_within(dev.present_mu)) {   // (the queue's lock: submits, and device_wait_idle_locked's)
         present_image_mu.unlock();

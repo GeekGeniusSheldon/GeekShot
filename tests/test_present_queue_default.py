@@ -14,8 +14,8 @@ LONGSHOT_SET over the file's), Off: no family, for NVIDIA's driver 621.24 and ne
 without graphics, none where there is no such family; before the game's snapshot (all zero), Off.
 The text checks: the row is the developer mod's declaration (a toggle, off, applied after a restart, the Quality preset
 left alone, on the Debug tab) the threads module takes at the start; RX_VK_PRESENT_QUEUE is a GONE switch; the
-device-lost message names the row while the queue is in use; DLSS Frame Gen's exit wait bounds the queues' own locks too (a
-present on the presents' queue lets dev.present_mu go); docs/dev/reference/architecture.md's frame generation rule 5 names
+device-lost message names the row while the queue is in use; DLSS Frame Gen's exit takes no queue's lock (a present stuck
+on its queue would hold it); docs/dev/reference/architecture.md's frame generation rule 5 names
 the row and its default.
 
     python -I -B tests/test_present_queue_default.py --cxx clang++ --headers <Vulkan-Headers include>
@@ -138,9 +138,8 @@ def main():
         "device_lost: the way back named while the presents are on their own queue"
     dlss = (ROOT / "gpu" / "vk" / "vk_dlss.cpp").read_text(encoding="utf-8")
     close = between(dlss, "void dlss_fg_close() {\n    // (not only where it is asked for now", "\n}\n", where="gpu/vk/vk_dlss.cpp")
-    assert "!free_by_then(dev.present_queue_mu) || !free_by_then(dev.presenter_queue_mu)" in close and \
-        close.index("free_by_then(dev.present_queue_mu)") < close.index("device_wait_idle_locked();"), \
-        "dlss_fg_close: the presents' own queues free before the idle wait, within the exit's 2 s"
+    assert "_queue_mu" not in close and "wait_idle" not in close and "present_mu" not in close, \
+        "dlss_fg_close: no queue's lock taken and no idle wait, which a present stuck on its queue would hold (test_dlss_fg_exit.py)"
     print("PASS: the presents on their own compute queue only with the Present queue row On")
 
 

@@ -1771,7 +1771,8 @@ struct Fg {
     int refusals = 0;                 // (sets NGX refused in a row: kFgRefusalsOff of them give frame generation up)
     bool uir = false;                 // (#1075: its feature was made with UI recomposition)
     int uir_changes = 0;              // (features made again as the HUD alone came and went: kFgUirChangesOff)
-    bool closed = false;
+    std::atomic<bool> closed{false};   // (the process is about to exit, dlss_fg_close: made no more)
+    std::shared_ptr<std::atomic<bool>> retiring;   // (let go for the exit: set true once freed, dlss_fg_let_go)
     // (read without mu, each present: a feature held (dlss_fg_idle), and NGX's answer a no or its feature given up after
     // three failed creations or kFgRefusalsOff refused sets in a row (dlss_fg_runs))
     std::atomic<bool> held{false}, start_failed{false};
@@ -2425,43 +2426,64 @@ void dlss_fg_idle() {
     if (g.feature) fg_release(g), logf("vk: DLSS Frame Gen (NGX): frame generation Off or Auto: its feature let go");
 }
 
+void dlss_fg_let_go() {
+    Fg& g = fgs();
+    if (!g.closed.load(std::memory_order_acquire)) return;
+    std::lock_guard lk(g.mu);
+    if (!g.feature && !g.params) return;
+    auto retired = g.retiring = std::make_shared<std::atomic<bool>>(false);
+    temporal_later([feature = g.feature, params = g.params, retired] {
+        if (feature) NVSDK_NGX_VULKAN_ReleaseFeature(feature);
+        if (params) NVSDK_NGX_VULKAN_DestroyParameters(params);
+        retired->store(true, std::memory_order_release);
+    });
+    g.feature = nullptr, g.params = nullptr;
+    g.held = false;
+}
+
 void dlss_fg_close() {
     // (not only where it is asked for now: dlss_fg_probe asks NGX at the start-up screen at Built-in FG too, and closed stops
-    // a probe still running at the exit)
+    // a probe not begun yet)
+    // Made no more from here, and what was made is let go by the recording thread (dlss_fg_let_go, each present), freed once
+    // the GPU is done with every frame that used it (temporal_later). Freed here with the device idle, as it was, a frame
+    // recorded (dlss_fg_frames, its lock let go) and not submitted yet ran on it once freed: the device lost as the player
+    // quit. Waited for while frames come, 2 s at most, and 0.5 s with none presented (dlss_nr_close); its lock is tried,
+    // never waited for: a recording thread stalled in NGX leaves it to the process's end
     if (!fg_possible()) return;
     Fg& g = fgs();
-    std::lock_guard lk(g.mu);
-    if (g.closed) return;
-    g.closed = true;
-    if (!g.feature && !g.params) return;
-    // (the swapchain's lock for the queue's idle, waited for a while: a present stuck at the exit leaves NGX to the process's
-    // end rather than hanging the exit, as Streamline's shutdown does)
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    // (RX_VK_RECORDER_PARTS: the parts handed to the recorder submitted first, within the same 2 s: the tries below do not wait
-    // for them, and the idle wait is to cover them)
-    ::mkwvk::rec::settle_parts(::mkwvk::rec::B_QUEUE_LOCK, 2000000000ull);
-    std::unique_lock qk(dev.present_mu, std::defer_lock);
-    while (!qk.try_lock() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    // (and the presents' own queues, whose presents let dev.present_mu go while they run: a present stuck there held
-    // device_wait_idle_locked on its lock with no end. Free once while present_mu is held, they stay free, but for the
-    // presenter thread's (on every PC): on the Present queue row's queue it takes present_queue_mu, not present_mu, then
-    // presenter_queue_mu, for its present call alone, so a present already handed to it may still take them; the
-    // locks device_wait_idle_locked takes wait that one call out)
-    const auto free_by_then = [&](QueueMutex& m) {
-        for (;;) {
-            if (m.try_lock()) return m.unlock(), true;
-            if (std::chrono::steady_clock::now() >= until) return false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (g.closed.exchange(true)) return;
+    enum class Seen { busy, settled, made };
+    const auto look = [&g] {
+        std::unique_lock lock(g.mu, std::try_to_lock);
+        if (!lock.owns_lock()) return Seen::busy;
+        if (!g.feature && g.params) {   // (no frame uses them: a set's command buffer reads them only as it is recorded)
+            NVSDK_NGX_VULKAN_DestroyParameters(g.params);
+            g.params = nullptr;
         }
+        return !g.feature && (!g.retiring || g.retiring->load(std::memory_order_acquire)) ? Seen::settled : Seen::made;
     };
-    if (!qk.owns_lock() || !free_by_then(dev.present_queue_mu) || !free_by_then(dev.presenter_queue_mu)) {
-        logf("vk: DLSS Frame Gen (NGX): the queue stayed busy at the exit: its feature left to the process's end");
-        return;
+    Seen seen = look();
+    if (seen == Seen::settled) return;   // (never made this run, or let go already)
+    const auto started = std::chrono::steady_clock::now();
+    auto last_present = started;
+    uint64_t presents = nr_close_presents.load(std::memory_order_relaxed);
+    bool made = seen == Seen::made, done = false, stalled = false;
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        seen = look();
+        made |= seen == Seen::made;
+        if ((done = seen == Seen::settled)) break;
+        const auto now = std::chrono::steady_clock::now();
+        const uint64_t p = nr_close_presents.load(std::memory_order_relaxed);
+        if (p != presents) { presents = p; last_present = now; }
+        if (now - last_present >= std::chrono::milliseconds(500)) { stalled = true; break; }
+        if (now - started >= std::chrono::seconds(2)) break;
     }
-    device_wait_idle_locked();
-    if (g.feature) NVSDK_NGX_VULKAN_ReleaseFeature(g.feature), g.feature = nullptr;
-    if (g.params) NVSDK_NGX_VULKAN_DestroyParameters(g.params), g.params = nullptr;
-    logf("vk: DLSS Frame Gen (NGX): let go for the exit");
+    if (done && !made) return;   // (the lock only busy at first: no feature was there to let go)
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    if (done) logf("vk: DLSS Frame Gen (NGX): let go for the exit (%lld ms, its frames done on the GPU)", (long long)ms);
+    else logf("vk: DLSS Frame Gen (NGX): not let go for the exit (%s): left to the process's end",
+              stalled ? "no frame presented for 0.5 s" : "its frames not done on the GPU within 2 s");
 }
 
 #else  // (no NGX SDK in this build: DLSS is not there)
@@ -2506,6 +2528,7 @@ int dlss_fg_frames(VkCommandBuffer, VkImage, VkImageView, VkFormat, uint32_t, ui
     return 0;
 }
 void dlss_fg_idle() {}
+void dlss_fg_let_go() {}
 void dlss_fg_close() {}
 
 #endif

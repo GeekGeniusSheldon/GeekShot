@@ -1154,7 +1154,8 @@ void temporal_idle() {
     if (!s.holding.load(std::memory_order_relaxed) && !dlss_nr_pending() && !closing) return;
     std::lock_guard lk(s.mu);
     dlss_nr_idle();
-    if (closing) {   // (the exit, dlss_nr_close: what DLSS 5 let go freed once its frames are done, also with no upscale now)
+    if (closing) {   // (the exit, dlss_nr_close: what DLSS 5 and DLSS FG let go freed once its frames are done, also with no upscale now)
+        dlss_fg_let_go();
         free_dead(false);
         return;
     }

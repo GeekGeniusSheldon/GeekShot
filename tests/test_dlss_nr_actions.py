@@ -59,6 +59,7 @@ bool dlss_nr_pending() { return ::dlss_nr_pending(); }
 void dlss_nr_idle() { ::dlss_nr_idle(); }
 bool dlss_nr_closing() { return ::nr_closing.load(); }   // (no exit here: the closing branch is test_dlss_nr_exit.py's)
 void free_dead(bool) { assert(false); }
+void dlss_fg_let_go() { assert(false); }
 """+idle_prefix+'}\n'+r"""
 int main() {
     // Neither a periodic UI read nor Retry waits on the renderer's non-recursive mutex.

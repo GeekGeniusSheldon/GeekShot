@@ -81,6 +81,7 @@ uint64_t vk_timeline_completed() { return completed; }
 bool dlss_nr_pending();
 void dlss_nr_idle();
 bool dlss_nr_closing();
+void dlss_fg_let_go() {}   // (DLSS FG's, test_dlss_fg_exit.py's)
 
 namespace tp {   // (vk_temporal.cpp's chain state: its lock, its frees in waiting)
 struct Dead { uint64_t frame, value; std::function<void()> fn; void free() { fn(); } };
