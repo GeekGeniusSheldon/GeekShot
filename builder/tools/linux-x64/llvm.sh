@@ -1,4 +1,6 @@
 # shellcheck shell=bash disable=SC2034   # (PACK and VERSION: make.sh reads them)
+# (tools.lock's linux-x64 llvm is not this one now: it is built from source for x86 alone, ../llvm-from-source/build.sh.
+# This trim of the release stays for a version bump to start from.)
 # linux-x64/llvm (builder/tools/make.sh): LLVM's release trimmed by trim_llvm to what a build of the game uses, nothing
 # else (build-compile's toolchain.rs):
 #   bin/clang (the release's clang-<n>: C++ is --driver-mode=g++), bin/ld.lld (its lld, under the name clang's -fuse-ld=lld

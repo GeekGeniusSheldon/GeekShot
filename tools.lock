@@ -11,8 +11,8 @@
 # releases. Two kinds of tool, by their dest:
 #
 #   tools/<name>: the game's build. A release's longshot-builder carries them; a player's PC downloads none.
-#     llvm (linux-x64)          LLVM 23.1.5's release trimmed to what the compile uses: clang, lld (as ld.lld), clang's
-#                               headers, the builtins and profile runtimes for x86-64 Linux
+#     llvm (linux-x64)          LLVM 23.1.5 built from source for x86 alone (builder/tools/llvm-from-source): clang, lld
+#                               (as ld.lld), clang's headers, the builtins and profile runtimes for x86-64 Linux
 #     sysroot (linux-x64)       Ubuntu 22.04's glibc 2.35 and GCC 13's runtime pieces
 #     llvm-mingw (windows-x64)  llvm-mingw 20261104 (UCRT) trimmed to the x86-64 target
 #     headers                   the Vulkan, SPIR-V and VMA headers: one archive, both systems'
@@ -26,7 +26,7 @@
 #
 # Our own archives are made from pinned sources and releases, the same bytes every time (builder/tools/make.sh), and
 # uploaded by MagicBeanAdmin/Release's longshot-tools.yml (started by hand). A package version's files never change.
-tool llvm 23.1.5-x64-1 linux-x64 f5ffa767689ba06b1ecabdaec9d8ef5384f9e7e71af94539dfbd871f34d3b80c 96332318 tools/llvm - https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-linux-x64/23.1.5-x64-1/f5ffa767689ba06b1ecabdaec9d8ef5384f9e7e71af94539dfbd871f34d3b80c-llvm.tar.zst https://git.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-linux-x64/23.1.5-x64-1/f5ffa767689ba06b1ecabdaec9d8ef5384f9e7e71af94539dfbd871f34d3b80c-llvm.tar.zst
+tool llvm 23.1.5-x64-2 linux-x64 8e4df133ad3588fd14eb1d62020deea7b4802b1bf2d1d7e23d30c85503d62c92 48594015 tools/llvm - https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-linux-x64/23.1.5-x64-2/8e4df133ad3588fd14eb1d62020deea7b4802b1bf2d1d7e23d30c85503d62c92-llvm.tar.zst https://git.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-linux-x64/23.1.5-x64-2/8e4df133ad3588fd14eb1d62020deea7b4802b1bf2d1d7e23d30c85503d62c92-llvm.tar.zst
 tool sysroot ubuntu22.04-gcc13-20261113 linux-x64 36e8b3f092d11cd756f83aba7fc789b04a7afd0eec30b034ac27f0ac050e64c1 8162535 tools/sysroot - https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/sysroot-linux-x64/ubuntu22.04-gcc13-20261113/36e8b3f092d11cd756f83aba7fc789b04a7afd0eec30b034ac27f0ac050e64c1-sysroot.tar.zst https://git.magicbean.dev/api/packages/MagicBeanDev/generic/sysroot-linux-x64/ubuntu22.04-gcc13-20261113/36e8b3f092d11cd756f83aba7fc789b04a7afd0eec30b034ac27f0ac050e64c1-sysroot.tar.zst
 tool ffmpeg 9.0.2-dav1d-1.5.4 linux-x64 5fba541ae844134a480b30ab7e0177ff3f714b7dfc57cb272b02719d2607f3ac 6853649 tools/ffmpeg - https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-linux-x64/9.0.2-dav1d-1.5.4/5fba541ae844134a480b30ab7e0177ff3f714b7dfc57cb272b02719d2607f3ac-ffmpeg.tar.zst https://git.magicbean.dev/api/packages/MagicBeanDev/generic/ffmpeg-linux-x64/9.0.2-dav1d-1.5.4/5fba541ae844134a480b30ab7e0177ff3f714b7dfc57cb272b02719d2607f3ac-ffmpeg.tar.zst
 tool sdl 2.32.10 linux-x64 09c8eb7a06cc803498c35f2c6700e022f81d84d96668c85f812b1c1f09231cba 775864 tools/sdl - https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/sdl2-linux-x64/2.32.10/09c8eb7a06cc803498c35f2c6700e022f81d84d96668c85f812b1c1f09231cba-sdl2.tar.zst https://git.magicbean.dev/api/packages/MagicBeanDev/generic/sdl2-linux-x64/2.32.10/09c8eb7a06cc803498c35f2c6700e022f81d84d96668c85f812b1c1f09231cba-sdl2.tar.zst

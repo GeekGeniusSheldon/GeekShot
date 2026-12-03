@@ -324,7 +324,7 @@ builds from source, and a file it removes is a build that stops until the line h
 
 | System | Carried (`tools/`) | Download (zstd), unpacked | Only to build a builder (`toolchain/`) |
 |---|---|---|---|
-| Linux | `llvm` (clang and lld for x86-64, clang's headers, the builtins and profile runtimes), `sysroot` (glibc 2.35, GCC 13's runtime), `ffmpeg` (static, with dav1d), `sdl`, `headers` (Vulkan, SPIR-V and VMA) | 113.5 MB, 520 MB (`llvm` 96.3 MB, 407 MB) | `rust`, `glslang`, `shaderc`, `llvm-ar` |
+| Linux | `llvm` (clang and lld for x86-64, clang's headers, the builtins and profile runtimes), `sysroot` (glibc 2.35, GCC 13's runtime), `ffmpeg` (static, with dav1d), `sdl`, `headers` (Vulkan, SPIR-V and VMA) | 65.8 MB, 312 MB (`llvm` 48.6 MB, 199 MB) | `rust`, `glslang`, `shaderc`, `llvm-ar` |
 | Windows | `llvm-mingw` (clang and lld for x86_64-w64-mingw32, its llvm-ar, its MinGW-w64 headers and libraries, clang's headers and runtimes), `ffmpeg` (with dav1d, built with llvm-mingw), `headers` (the same archive), `sdl` (`SDL2.dll`, `SDL3.dll`) | 58 MB, 410 MB (upstream's llvm-mingw zip is 191 MB, 750 MB) | `rust`, `glslang`, `shaderc` |
 
 Our own archives are in the store as a file `<sha256>-<name>.tar.zst` of the organization's generic package
@@ -347,13 +347,14 @@ nothing. `docker.sh` runs `make.sh` in `builder/tools/Dockerfile`'s Ubuntu 22.04
 The sysroot is the build system's files of the day: its version carries the date, and it comes out the same twice only
 within a day on one system, which is what making each archive twice checks.
 
-**The compiler is LLVM's own release, trimmed.** Linux's `llvm` is 96.3 MB compressed and 407 MB unpacked: its
-`clang-23` is LLVM's static build, which carries every LLVM target. A clang and lld of our own, built from the pinned
-LLVM source with only the targets the build needs (X86, plus AArch64 for the synthetic-game test) as LLVM's single
-multi-call driver, would be about half that: an estimated 40-50 MB compressed and 170-190 MB unpacked. It is planned
-as a recipe of `builder/tools/` that builds it the same
-every time, made and uploaded like the other tools, `tools.lock` then naming
-it. Its cost: an LLVM build of 1.5 to 3 hours in CI on each LLVM bump. Not done yet.
+**Linux's compiler is built from source, for x86 alone.** `llvm` (linux-x64) is LLVM 23.1.5's clang and lld with the
+X86 target only, built as upstream builds its release (ThinLTO, PGO, BOLT) by
+[`builder/tools/llvm-from-source/build.sh`](../../../builder/tools/llvm-from-source/build.sh): 48.6 MB compressed and
+199 MB unpacked, where upstream's release trimmed was 96.3 MB and 407 MB. A game build with it takes the same time and
+gives the same objects (measured on an i7-9700K, 2026-12-03). Two costs. The recipe is not byte-reproducible, so
+`make.sh` and Release's *Longshot tools* workflow do not make it: a new version is built by hand (about 2 hours 40
+minutes) and uploaded by hand. And it cannot target AArch64, so the synthetic game's end-to-end test is skipped in CI
+until it has a clang that can.
 
 The release puts every carried tool in its `longshot-builder` (`longshot-packager tools install <bundle> --system <s>` unpacks each at its dest,
 `tools/<name>`; `longshot-packager release sources --tools <bundle>/tools` packs them in), each a member of the pack of
