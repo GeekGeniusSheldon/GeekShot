@@ -376,7 +376,8 @@ pub fn reconnect(slot: &str) -> Result<u64, String> {
 #[allow(unsafe_code)]
 mod os {
     use super::{
-        Access, CONTAINER, GrantFailed, Record, above_any, grant_failed, loader_status, path_norm, quote_arg, same,
+        Access, CONTAINER, GrantFailed, Record, above_any, grant_failed, loader_status, note_lines, path_norm,
+        quote_arg, same,
     };
     use std::ffi::OsString;
     use std::io::{Read, Write};
