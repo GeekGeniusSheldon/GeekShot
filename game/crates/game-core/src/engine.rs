@@ -119,6 +119,7 @@ fn features() -> Vec<EngineCallback> {
         rust("opening.request", session::on_opening_request),
         rust("opening.timeline", session::on_opening_timeline),
         rust("opening.skipQuery", session::on_opening_skip_query),
+        rust("event.skip", session::on_event_skip),
         rust("save.request", session::on_save_request),
         // ---- the camera's turn speed, the movie frames, whole frames, the ocarina's wait, loops (crate::video) ----
         rust("camera.yawSpeed", video::on_camera_yaw_speed),

@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0xb9d7993a5ca61bf9;
+pub const LAYOUT: u64 = 0x79b1712ffa460ccc;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -68,6 +68,7 @@ pub struct LsSettings {
     pub bind_right: i32,
     pub bind_sprint: i32,
     pub autosave: i32,
+    pub skip_cinematics: i32,
     pub frame_pacing: i32,
     pub astc_as_rgba8: i32,
     pub drift_correction: i32,
@@ -287,7 +288,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub const SETTINGS: [(&str, &str, &[&str], bool); 261] = [
+pub const SETTINGS: [(&str, &str, &[&str], bool); 262] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -336,6 +337,7 @@ pub const SETTINGS: [(&str, &str, &[&str], bool); 261] = [
     ("bind_right", "binding", &["host"], false),
     ("bind_sprint", "binding", &["host"], false),
     ("autosave:", "int", &["renderer", "host"], false),
+    ("skip_cinematics", "int", &["host"], false),
     ("frame_pacing", "int", &["renderer"], false),
     ("astc_as_rgba8", "int", &["renderer"], true),
     ("drift_correction", "int", &["renderer", "host"], false),
@@ -610,6 +612,7 @@ impl LsSettings {
             bind_right: 0,
             bind_sprint: 0,
             autosave: 0,
+            skip_cinematics: 0,
             frame_pacing: 0,
             astc_as_rgba8: 0,
             drift_correction: 0,
@@ -881,6 +884,7 @@ impl LsSettings {
             "bind_right" => self.bind_right = v,
             "bind_sprint" => self.bind_sprint = v,
             "autosave:" => self.autosave = v,
+            "skip_cinematics" => self.skip_cinematics = v,
             "frame_pacing" => self.frame_pacing = v,
             "astc_as_rgba8" => self.astc_as_rgba8 = v,
             "drift_correction" => self.drift_correction = v,
@@ -1150,6 +1154,7 @@ impl LsSettings {
             "bind_right" => self.bind_right,
             "bind_sprint" => self.bind_sprint,
             "autosave:" => self.autosave,
+            "skip_cinematics" => self.skip_cinematics,
             "frame_pacing" => self.frame_pacing,
             "astc_as_rgba8" => self.astc_as_rgba8,
             "drift_correction" => self.drift_correction,

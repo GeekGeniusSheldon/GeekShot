@@ -21,6 +21,18 @@ abi = ["renderer", "host"]
 place = { tab = "debug", after = "cheats", order = 50 }
 
 [[settings]]
+id = "skip_cinematics"
+type = "toggle"
+default = false
+label = "Skip cinematics"
+help = "Automatically skips in-game Dm_* cutscenes after a short fade-in grace period, leaving map transitions (Dm_SY_BancChange*), NPC dialogues, and the title screen untouched."
+store = "options"
+legacyId = 53
+presetExempt = true
+abi = ["host"]
+place = { tab = "debug", after = "autosave:", order = 60 }
+
+[[settings]]
 id = "frame_pacing"
 hintWhen = [
   { when = "value != 0", text = "At an even interval: less stutter, at up to one frame of delay. Frame generation's fixed multipliers show each frame at its own time." },

@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xb9d7993a5ca61bf9ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0x79b1712ffa460cccull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -64,6 +64,7 @@ typedef struct LsSettings {
     int32_t bind_right;                      /* bind_right (controls: host) */
     int32_t bind_sprint;                     /* bind_sprint (controls: host) */
     int32_t autosave;                        /* autosave: (developer: renderer, host) */
+    int32_t skip_cinematics;                 /* skip_cinematics (developer: host) */
     int32_t frame_pacing;                    /* frame_pacing (developer: renderer) */
     int32_t astc_as_rgba8;                   /* astc_as_rgba8 (developer: renderer, at the next start) */
     int32_t drift_correction;                /* drift_correction (developer: renderer, host) */
@@ -315,6 +316,7 @@ typedef struct LsSettings {
     X(invert_motion_y, "invert_motion_y") \
     X(motion_deadzone, "motion_deadzone") \
     X(autosave, "autosave:") \
+    X(skip_cinematics, "skip_cinematics") \
     X(frame_pacing, "frame_pacing") \
     X(astc_as_rgba8, "astc_as_rgba8") \
     X(drift_correction, "drift_correction") \

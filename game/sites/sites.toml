@@ -51,6 +51,18 @@ signature_offset = 0x14
 signature = "9108d908 910023e1"
 builds.e0f3ccfa = { fn = "f_80de6cb0" }
 
+# Debug > Skip cinematics (game_core::session).
+[[site]]
+name = "event.skip"
+engine = "hos_site_event_skip"
+doc = "EventManager per-event skip check; setting bit 2 of w8 triggers EventManager's built-in skip"
+shape = "data"
+thread = "worker"
+args = ["x23:ptr:player"]
+signature_offset = 0x6f0
+signature = "37100108 b940ba68 36180168"
+builds.e0f3ccfa = { fn = "f_83b6b870" }
+
 # The save requests' trace and the Insert menu's Transition autosave (game_core::session).
 [[site]]
 name = "save.request"

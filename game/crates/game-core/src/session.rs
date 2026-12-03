@@ -19,7 +19,7 @@
 //! only while one of the skipped requests is the latest. The arm drops at the request of any other event, and once
 //! Link updates with no event playing.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use game_sites::SiteCx;
@@ -59,6 +59,108 @@ pub(crate) fn on_opening_timeline(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) fn on_opening_skip_query(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
     i32::from(crate::skips::site(g, crate::skips::SiteMode::SkipQuery) == Some(true))
+}
+
+// ---- Debug > Skip cinematics (event.skip) ----
+
+const EVENT_SKIP_GRACE_NS: i64 = 750_000_000;
+
+#[derive(Default)]
+struct EventSkipState {
+    seen_player: u64,
+    seen_start_ns: i64,
+    seen_name: String,
+    logged_name: String,
+}
+
+impl EventSkipState {
+    fn reset(&mut self) {
+        self.seen_player = 0;
+        self.seen_start_ns = 0;
+        self.seen_name.clear();
+    }
+}
+
+static EVENT_SKIP: Mutex<EventSkipState> = Mutex::new(EventSkipState {
+    seen_player: 0,
+    seen_start_ns: 0,
+    seen_name: String::new(),
+    logged_name: String::new(),
+});
+
+/// Pure decision helper for `on_event_skip`: enforces gameplay state, `Dm_*` filtering
+/// (excluding `Dm_SY_BancChange*`), and a frame-rate-independent 750 ms fade-in grace period.
+fn event_skip_step(
+    state: &mut EventSkipState,
+    enabled: bool,
+    in_game: bool,
+    player: u64,
+    name: &str,
+    now_ns: i64,
+) -> (bool, bool) {
+    if !enabled || !in_game {
+        state.reset();
+        return (false, false);
+    }
+    if name.is_empty() || !name.starts_with("Dm_") || name.starts_with("Dm_SY_BancChange") {
+        return (false, false);
+    }
+    if state.seen_player != player || state.seen_name != name {
+        state.seen_player = player;
+        state.seen_name.clear();
+        state.seen_name.push_str(name);
+        state.seen_start_ns = now_ns;
+    }
+    if now_ns - state.seen_start_ns < EVENT_SKIP_GRACE_NS {
+        return (false, false);
+    }
+    let newly_logged = if state.logged_name != name {
+        state.logged_name.clear();
+        state.logged_name.push_str(name);
+        true
+    } else {
+        false
+    };
+    (true, newly_logged)
+}
+
+/// event.skip (`f_83b6b870+0x6f0`): when Debug > Skip cinematics is enabled during gameplay,
+/// sets bit 2 of `w8` after a 750 ms fade-in grace period so EventManager skips `Dm_*` cutscenes.
+pub(crate) fn on_event_skip(cx: &mut SiteCx<'_, '_>) -> i32 {
+    let enabled = host_sys::settings_link::now().is_some_and(|s| s.skip_cinematics != 0);
+    let in_game = crate::state::read().is_some_and(|s| s.mode != crate::state::Mode::Title);
+    let player = cx.guest().x(23);
+    let mut name = String::new();
+    if enabled && in_game && player != 0 {
+        if let Some(name_ptr) = mem::read::<u64>(player, 8) {
+            if name_ptr != 0 {
+                let mut buf = [0u8; 80];
+                let mut len = 0;
+                for i in 0..79 {
+                    let Some(b) = mem::read::<u8>(name_ptr, i as u64) else { break };
+                    if b == 0 { break; }
+                    buf[i] = b;
+                    len = i + 1;
+                }
+                if let Ok(s) = std::str::from_utf8(&buf[..len]) {
+                    name.push_str(s);
+                }
+            }
+        }
+    }
+    let now_ns = host_sys::time::now_ns();
+    let (skip, newly_logged) = {
+        let mut st = EVENT_SKIP.lock().unwrap_or_else(|e| e.into_inner());
+        event_skip_step(&mut st, enabled, in_game, player, &name, now_ns)
+    };
+    if skip {
+        let x8 = cx.guest().x(8);
+        cx.guest().set_x(8, x8 | 4);
+        if newly_logged {
+            log::info(&format!("cinematic skip: {name} triggered EventManager skip"));
+        }
+    }
+    0
 }
 
 // ---- the save requests ----
@@ -232,5 +334,30 @@ mod tests {
         assert!(!is_player(actor), "a longer name");
         fake::write_u64(actor, 0x1234);
         assert!(!is_player(actor));
+    }
+
+    #[test]
+    fn event_skip_respects_grace_period_and_filters() {
+        let mut st = EventSkipState::default();
+        // Disabled or title screen never skips.
+        assert_eq!(event_skip_step(&mut st, false, true, 0x500, "Dm_HrlCastle_0000", 1_000_000_000), (false, false));
+        assert_eq!(event_skip_step(&mut st, true, false, 0x500, "Dm_HrlCastle_0000", 2_000_000_000), (false, false));
+        // Non-cinematic events (Dm_SY_BancChange*, Npc_*) are ignored even after >750 ms.
+        assert_eq!(event_skip_step(&mut st, true, true, 0x500, "Dm_SY_BancChangeArrive_01", 3_000_000_000), (false, false));
+        assert_eq!(event_skip_step(&mut st, true, true, 0x500, "Npc_Hylia_001", 4_000_000_000), (false, false));
+        // 60 FPS simulation: waits 750 ms before skipping.
+        let mut t = 5_000_000_000i64;
+        for _ in 0..45 {
+            assert_eq!(event_skip_step(&mut st, true, true, 0x500, "Dm_HrlCastle_0000", t), (false, false));
+            t += 16_666_667;
+        }
+        assert_eq!(event_skip_step(&mut st, true, true, 0x500, "Dm_HrlCastle_0000", t), (true, true));
+        // 120 FPS simulation reusing the same EventPlayer* for a new cutscene resets grace period.
+        for _ in 0..90 {
+            assert_eq!(event_skip_step(&mut st, true, true, 0x500, "Dm_Kokiri_0000", t), (false, false));
+            t += 8_333_333;
+        }
+        t += 8_333_333;
+        assert_eq!(event_skip_step(&mut st, true, true, 0x500, "Dm_Kokiri_0000", t), (true, true));
     }
 }
