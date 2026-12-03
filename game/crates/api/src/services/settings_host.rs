@@ -173,8 +173,11 @@ fn generation_of(rows: &[MenuRow]) -> u64 {
         l.hash(&mut h);
         h.finish()
     });
-    // (a whole number JavaScript holds exactly: below 2^53)
-    (caps.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ h ^ lang.rotate_left(17)) & ((1 << 53) - 1) | 1
+    // (hashed together, then cut to a whole number JavaScript holds exactly, below 2^53: the cut alone would drop a
+    // change in the high bits, where the renderer's generation holds the later capabilities, DLSS 5's among them)
+    let mut all = std::collections::hash_map::DefaultHasher::new();
+    (caps, h, lang).hash(&mut all);
+    all.finish() & ((1 << 53) - 1) | 1
 }
 
 /// The renderer's capabilities' generation plus 1 (0: none yet), asked of the renderer at most every
@@ -1599,6 +1602,10 @@ fn restart_now(save_options: &dyn Fn(), act: &dyn Fn(link::Action<'_>)) {
     act(link::Action::Press("restart"));
 }
 
+/// Tests using the stand-in renderer's process-wide capabilities and status take turns.
+#[cfg(test)]
+pub(crate) static FAKE_RENDERER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1689,6 +1696,7 @@ mod tests {
     /// inputs each, a text row's the player's as typed.
     #[test]
     fn the_texts_read_are_the_mods_words() {
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         host_sys::fake::reset();
         let s = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
         let id = ModId::new("system/menu");
@@ -1713,6 +1721,7 @@ mod tests {
     /// A pushed row is worded for each mod that watches it in its own strings (`rowsChanged` as `rows` gives it).
     #[test]
     fn two_mods_each_get_their_own_words() {
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         host_sys::fake::reset();
         let s = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
         let (menu, other) = (ModId::new("system/menu"), ModId::new("system/overlay"));
@@ -1763,6 +1772,7 @@ mod tests {
 
     #[test]
     fn a_row_declared_again_with_another_format_or_default_moves_the_generation_on() {
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let first = choice("upscale_sharpness", &["Off", "On"], None, 0);
         let (mut unit, mut scale, mut default) = (first.clone(), first.clone(), first.clone());
         unit.format = crate::settings::Format::PERCENT;
@@ -1805,6 +1815,7 @@ mod tests {
 
     #[test]
     fn the_menus_language_moves_the_generation_on() {
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         use host_sys::settings_link::{LsRendererStatus, fake_set};
         let lang = |code: &str| {
             let mut st = LsRendererStatus::default();
@@ -1820,6 +1831,25 @@ mod tests {
         assert!(fr < 1 << 53, "a number JavaScript holds exactly");
         lang("en");
         assert_eq!(generation_of(&[]), en, "back to English");
+        fake_set(None, None);
+    }
+
+    #[test]
+    fn every_capability_moves_the_generation_on() {
+        use host_sys::settings_link::{CAP_NAMES, LsCapabilities, fake_set};
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // (the renderer's generation holds capability `bit` at bit 40 + `bit`: gpu/vk/vk_menu.cpp menu_capabilities)
+        let lists = 0x1234_5678_9abc_def0_u64;
+        let with = |generation| {
+            fake_set(Some(LsCapabilities { generation, ..LsCapabilities::default() }), None);
+            generation_of(&[])
+        };
+        let without = with(lists);
+        for (bit, name) in CAP_NAMES.iter().enumerate() {
+            let g = with(lists ^ (1 << (40 + bit)));
+            assert_ne!(g, without, "{name} arrives after the menu read its rows: they are read again");
+            assert!(g < 1 << 53, "a number JavaScript holds exactly");
+        }
         fake_set(None, None);
     }
 

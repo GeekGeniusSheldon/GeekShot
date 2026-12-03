@@ -726,6 +726,11 @@ process's own user, answers with the builder's, said once in the log
 (`sandbox: Windows refused the container ProgramData's path ...`). Only the path is answered: what NGX then opens there
 is Windows' to allow, as on the PCs where the call succeeds. `tests/test_sandbox_program_data_wine.py`.
 
+Windows also gives a process in an AppContainer its own `LOCALAPPDATA` (`...\Packages\longshot.game\AC`), so the
+confined game would look for the player's DLSS files, DLSS 5's among them, in the container's folder. The builder, which
+grants `%LOCALAPPDATA%\Longshot\ngx`, names it to the game (`LONGSHOT_SANDBOX_NGX`), and NGX's and Streamline's folder
+lists take that name over `LOCALAPPDATA`. `tests/test_sandbox_dlss_user_folder.py`.
+
 ### What keeps an ACL
 
 Only what Windows or a driver opens itself as the container, never a folder of the player's: the program's own files

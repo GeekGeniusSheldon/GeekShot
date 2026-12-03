@@ -695,6 +695,7 @@ mod tests {
     #[test]
     fn the_menus_language_is_asked_of_the_renderer_once_a_frame() {
         use host_sys::settings_link::{LsRendererStatus, fake_set};
+        let _one = super::super::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         host_sys::fake::reset();
         let lang = |code: &str| {
             let mut st = LsRendererStatus::default();

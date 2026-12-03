@@ -39,6 +39,16 @@ pub const CONTAINER: &str = "Longshot.Game";
 /// refuses that to the container. NVIDIA's NGX asks it before anything else, and gives up when refused (#3085).
 pub const PROGRAM_DATA_ENV: &str = "LONGSHOT_SANDBOX_PROGRAMDATA";
 
+/// Where the confined game is told the player's own `%LOCALAPPDATA%\\Longshot\\ngx` (their DLSS files, which the plan
+/// grants): Windows gives a process in an AppContainer the container's own `LOCALAPPDATA` (gpu/vk/vk_dlss.cpp
+/// `runtime_dirs`).
+pub const NGX_ENV: &str = "LONGSHOT_SANDBOX_NGX";
+
+/// The value of [`NGX_ENV`] for the player's `LOCALAPPDATA`, in the plan's form; none for a folder the plan would not take.
+pub fn ngx_value(local_appdata: Option<&str>) -> Option<String> {
+    path_norm(&format!("{}\\Longshot\\ngx", local_appdata.filter(|l| !l.is_empty())?))
+}
+
 /// The value of [`PROGRAM_DATA_ENV`] for a folder Windows named: a drive's whole path in the plan's form ([`path_norm`]),
 /// else none, and the game keeps Windows' answer.
 pub fn program_data_value(folder: Option<&str>) -> Option<String> {
@@ -1634,6 +1644,7 @@ mod os {
             ("TEMP", plan.temp.clone().filter(|t| std::path::Path::new(t).is_dir())),
             (crate::crash_block::ENV, block.map(crate::crash_block::Block::env_value)),
             (super::PROGRAM_DATA_ENV, super::program_data_value(program_data().as_deref())),
+            (super::NGX_ENV, super::ngx_value(std::env::var("LOCALAPPDATA").ok().as_deref())),
         ];
         let env = env_block(cmd, &set);
         let relays = [relay(gout_read, false), relay(gerr_read, true)];
@@ -2207,6 +2218,16 @@ mod tests {
             assert_eq!(program_data_value(Some(bad)), None, "{bad:?}");
         }
         assert_eq!(program_data_value(None), None);
+    }
+
+    /// The player's DLSS folder handed to the game: under their own LOCALAPPDATA, a drive's whole path alone.
+    #[test]
+    fn the_dlss_folder_is_under_the_players_own() {
+        let got = ngx_value(Some(r"C:\Users\p\AppData\Local"));
+        assert_eq!(got.as_deref(), Some(r"C:\Users\p\AppData\Local\Longshot\ngx"));
+        for bad in [Some(r"\\server\share"), Some(""), None] {
+            assert_eq!(ngx_value(bad), None, "{bad:?}");
+        }
     }
 
     /// A portable launcher's record is in its data folder; one on a share has the per-user one.
