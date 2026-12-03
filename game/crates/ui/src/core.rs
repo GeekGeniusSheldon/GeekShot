@@ -1551,7 +1551,10 @@ impl Core {
         for k in &self.z {
             if !self.widgets.closed.get(k).copied().unwrap_or(false)
                 && !self.expired.contains(k)
-                && self.mods.get(&k.0).is_some_and(|d| d.roots.contains(&k.1))
+                && self.mods.get(&k.0).is_some_and(|d| {
+                    d.roots.contains(&k.1)
+                        && matches!(d.nodes.get(&k.1).and_then(|n| n.mount), Some(Surface::Window { .. }))
+                })
             {
                 order.push(*k);
             }
@@ -3352,8 +3355,12 @@ impl Core {
         match over_window {
             Some(w) => {
                 let s = self.scale_of(w);
-                self.z.retain(|x| *x != w);
-                self.z.push(w);
+                // (the hosted page is no window: raised among them, it stayed shown after the menu closed, unhosted,
+                //  its picture left over the game)
+                if !self.hosted.is_some_and(|h| h.0 == w) {
+                    self.z.retain(|x| *x != w);
+                    self.z.push(w);
+                }
                 self.window_focus = Some(w);
                 let frame = self.window_frame(w).unwrap_or_default();
                 let bar = [frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s];

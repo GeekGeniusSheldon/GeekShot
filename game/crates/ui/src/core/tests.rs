@@ -393,6 +393,43 @@ fn the_hosted_page_takes_the_menus_input_and_says_back_it_did_not_take() {
     assert!(u.core.output().flags & out::BACK == 0, "said once");
 }
 
+/// The Insert menu's page clicked, then the menu closed: the page is gone from the frame, not left over the game as a
+/// window of its own (the click raised it among the windows, and the menu's close never took it out of them).
+#[test]
+fn the_hosted_page_clicked_is_gone_from_the_frame_when_the_menu_closes() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Pressable", {"onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let host = Some(Host {
+        rect: [100.0, 100.0, 900.0, 700.0],
+        mod_id: "test".into(),
+        surface: 1,
+        bar: None,
+        fallback: None,
+        unhosted: None,
+        hint_bar: 0.0,
+        lift: false,
+        action: None,
+        density: 1.0,
+    });
+    let menu = |pressed, released| Input {
+        flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
+        pointer: [200.0, 150.0],
+        pressed,
+        released,
+        host: host.clone(),
+        ..Input::default()
+    };
+    u.tick(&menu(0, 0));
+    u.tick(&menu(button::LEFT, 0));
+    u.tick(&menu(0, button::LEFT));
+    assert!(u.core.layout_of(1, 2).is_some(), "the page shows while the menu is open");
+    let closed: Vec<Frame> = (0..3).filter_map(|_| u.tick(&Input::default())).collect();
+    assert!(u.core.layout_of(1, 2).is_none(), "the page is not shown with the menu closed");
+    let f = closed.last().expect("the menu's close changes the frame");
+    assert!(!f.roots.iter().any(|g| g.key == 1 << 32 | 1), "no root of the page with the menu closed: {:?}", f.roots);
+}
+
 #[test]
 fn the_hosted_pages_top_tabs_are_drawn_in_its_hosts_banner_and_clicked_there() {
     let mut u = Ui::new();
