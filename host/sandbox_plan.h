@@ -45,32 +45,29 @@
 #define SBX_ABI_KNOWN 9   /* (the newest ABI this file knows: a newer kernel is asked for no more than this) */
 
 /* ---- HOS_SANDBOX, and when the game confines itself ----
-   Every run confines itself (through the builder) by default, mods or none, wherever the platform allows it: unset (or
-   any word not below) and 1 are the same. A step the system refuses (no Landlock in the kernel, a rule refused, a drive
-   with no ACLs) leaves the run unconfined with log lines saying why, and a player's script mod is then held
-   (game/game.h game_set_confined). 0 turns it off (a player's script mods run unconfined then: for debugging), strict
-   refuses to start unconfined. Read from the real environment only (the builder's build_core::game_env never takes it from
-   longshot_env.txt or HOS_ENV_FILE's file, either of which a confined run could write). The builder's --prepare-shaders run, which runs no game, is not
-   confined */
-enum { SBX_MODE_OFF = 0, SBX_MODE_ON = 1, SBX_MODE_STRICT = 2, SBX_MODE_AUTO = 3 };
+   The sandbox is off by default: unset, 0 or any word not below runs the game and a player's script mods unconfined. 1
+   confines the run (through the builder) wherever the platform allows it: a step the system refuses (no Landlock in the
+   kernel, a rule refused, a drive with no ACLs) leaves the run unconfined with log lines saying why, and a player's script
+   mod is then held (game/game.h game_set_confined). strict confines and refuses to start unconfined. Read from the real
+   environment only (the builder's build_core::game_env never takes it from longshot_env.txt or HOS_ENV_FILE's file, either
+   of which a confined run could write). The builder's --prepare-shaders run, which runs no game, is not confined */
+enum { SBX_MODE_OFF = 0, SBX_MODE_ON = 1, SBX_MODE_STRICT = 2 };
 static inline int sbx_mode_of(const char *v) {
-    if (!v || !*v) return SBX_MODE_AUTO;
+    if (!v || !*v) return SBX_MODE_OFF;
     char low[16];
     size_t n = 0;
     for (; v[n] && n + 1 < sizeof low; n++) low[n] = (char)(v[n] >= 'A' && v[n] <= 'Z' ? v[n] + 32 : v[n]);
     low[n] = 0;
-    if (v[n]) return SBX_MODE_AUTO;   /* (longer than any word here: not one of them) */
-    if (!strcmp(low, "0") || !strcmp(low, "off") || !strcmp(low, "false") || !strcmp(low, "no")) return SBX_MODE_OFF;
+    if (v[n]) return SBX_MODE_OFF;   /* (longer than any word here: not one of them) */
     if (!strcmp(low, "1") || !strcmp(low, "on") || !strcmp(low, "true") || !strcmp(low, "yes")) return SBX_MODE_ON;
     if (!strcmp(low, "strict")) return SBX_MODE_STRICT;
-    return SBX_MODE_AUTO;
+    return SBX_MODE_OFF;
 }
 /* Whether this run sets out to confine itself: every mode but off */
 static inline int sbx_should_confine(int mode) { return mode != SBX_MODE_OFF; }
 /* What a run's mode is called in the log */
 static inline const char *sbx_mode_name(int mode) {
-    return mode == SBX_MODE_STRICT ? "HOS_SANDBOX=strict" : mode == SBX_MODE_ON ? "HOS_SANDBOX=1" : mode == SBX_MODE_OFF ? "HOS_SANDBOX=0"
-                                                                                                        : "the default";
+    return mode == SBX_MODE_STRICT ? "HOS_SANDBOX=strict" : mode == SBX_MODE_ON ? "HOS_SANDBOX=1" : "off";
 }
 
 /* ---- what an ABI allows ---- */

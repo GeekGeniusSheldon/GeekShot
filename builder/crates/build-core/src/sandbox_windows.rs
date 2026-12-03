@@ -343,8 +343,8 @@ pub fn quote_arg(arg: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Whether the command starts the game confined: HOS_SANDBOX not off (the command's, else the builder's) and not
-/// the builder's preparation (`--prepare-shaders`, which runs no game).
+/// Whether the command starts the game confined: HOS_SANDBOX on or strict (the command's, else the builder's; off by
+/// default) and not the builder's preparation (`--prepare-shaders`, which runs no game).
 pub fn wanted(cmd: &std::process::Command) -> bool {
     let given =
         cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case("HOS_SANDBOX")).map(|(_, v)| v.map(|v| v.to_owned()));
@@ -352,12 +352,12 @@ pub fn wanted(cmd: &std::process::Command) -> bool {
         Some(v) => v,
         None => std::env::var_os("HOS_SANDBOX"),
     };
-    let off = value.is_some_and(|v| {
+    let on = value.is_some_and(|v| {
         let v = v.to_string_lossy().to_ascii_lowercase();
-        matches!(v.as_str(), "0" | "off" | "false" | "no")
+        matches!(v.as_str(), "1" | "on" | "true" | "yes" | "strict")
     });
     // (the preparation only as the first argument, as build_driver::shaders starts it and host/hos_main.c takes it)
-    !off && cmd.get_args().next().is_none_or(|a| a != "--prepare-shaders")
+    on && cmd.get_args().next().is_none_or(|a| a != "--prepare-shaders")
 }
 
 #[cfg(windows)]

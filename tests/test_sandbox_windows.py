@@ -6,8 +6,8 @@ plan's rules (the ACL plan for a launcher's layout, nothing at or above the play
 access masks), the record of the grants and a grant that failed are the builder's Rust and its unit tests
 (cargo test -p build-core sandbox_windows).
 
-- the start decision: HOS_SANDBOX's values (unset and 1: a game outside a container refuses to start, the builder starts it
-  in one; 0: it runs; strict), a process already in an AppContainer (always INSIDE, whatever HOS_SANDBOX says), the
+- the start decision: HOS_SANDBOX's values (1: a game outside a container refuses to start, the builder starts it
+  in one; unset and 0: it runs; strict), a process already in an AppContainer (always INSIDE, whatever HOS_SANDBOX says), the
   builder's --prepare-shaders;
 - the note's lines (the builder's hello's note: sandbox lines only, no control characters), the .nup's handle text, the
   needs list read back;
@@ -50,8 +50,8 @@ static int failed, checks;
 #define CHECK(name, cond) do { checks++; if (cond) printf("ok %s\n", name); else { printf("FAIL %s\n", name); failed = 1; } } while (0)
 
 static void decide(void) {
-    CHECK("unset: refused", sbxw_decide(sbx_mode_of(NULL), 0, 0) == SBXW_REFUSE);
-    CHECK("empty: refused", sbxw_decide(sbx_mode_of(""), 0, 0) == SBXW_REFUSE);
+    CHECK("unset: run", sbxw_decide(sbx_mode_of(NULL), 0, 0) == SBXW_RUN);
+    CHECK("empty: run", sbxw_decide(sbx_mode_of(""), 0, 0) == SBXW_RUN);
     CHECK("1: refused", sbxw_decide(sbx_mode_of("1"), 0, 0) == SBXW_REFUSE);
     CHECK("strict: refused", sbxw_decide(sbx_mode_of("strict"), 0, 0) == SBXW_REFUSE);
     CHECK("0: run", sbxw_decide(sbx_mode_of("0"), 0, 0) == SBXW_RUN);
@@ -62,7 +62,7 @@ static void decide(void) {
     CHECK("prepare-shaders, 1: run", sbxw_decide(sbx_mode_of("1"), 0, 1) == SBXW_RUN);
     CHECK("prepare-shaders, unset: run", sbxw_decide(sbx_mode_of(NULL), 0, 1) == SBXW_RUN);
     CHECK("prepare-shaders in a container: inside", sbxw_decide(sbx_mode_of("1"), 1, 1) == SBXW_INSIDE);
-    CHECK("an unknown value is unset's: refused", sbxw_decide(sbx_mode_of("maybe"), 0, 0) == SBXW_REFUSE);
+    CHECK("an unknown value is unset's: run", sbxw_decide(sbx_mode_of("maybe"), 0, 0) == SBXW_RUN);
 }
 
 static void note(void) {

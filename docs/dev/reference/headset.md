@@ -25,7 +25,7 @@ On Linux, with the row on, the [sandbox](sandbox.md#a-headset) gives the active 
 and, for Monado and WiVRn, its socket; another runtime spoken to through a socket or shared memory (SteamVR: not run
 confined) may not be reached with it on, and then looks like no runtime. With the sandbox on, quit and start the game
 after turning the row on: a restart from the Insert menu keeps the sandbox's rules of the run before. On Windows the
-sandbox gives a headset nothing yet: `HOS_SANDBOX=0`.
+sandbox gives a headset nothing yet: leave it off (the default).
 
 ## The picture
 

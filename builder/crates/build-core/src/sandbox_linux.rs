@@ -262,14 +262,12 @@ pub fn reconnect(slot: &str) -> Result<std::os::fd::OwnedFd, String> {
 /// `HOS_SANDBOX`'s value, as host/sandbox_plan.h sbx_mode_of reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// 0, off, false, no (any case): not confined.
+    /// The default: unset, empty, 0 or any word not below: not confined.
     Off,
     /// 1, on, true, yes.
     On,
     /// strict: the game does not start unconfined.
     Strict,
-    /// Unset, empty or any other word: the default, confined.
-    Auto,
 }
 
 /// Whether `args` are the builder's shader preparation (`--prepare-shaders` as the first argument, as
@@ -289,19 +287,18 @@ pub fn may_start_unconfined(cmd: &std::process::Command) -> bool {
     mode_of(var(&env_of(cmd), "HOS_SANDBOX")) != Mode::Strict || prepare_run(&args)
 }
 
-/// `HOS_SANDBOX`'s mode: a word of at most 15 characters, any case; anything else the default.
+/// `HOS_SANDBOX`'s mode: a word of at most 15 characters, any case; anything else off, the default.
 #[must_use]
 pub fn mode_of(v: Option<&OsStr>) -> Mode {
-    let Some(v) = v.filter(|v| !v.is_empty()) else { return Mode::Auto };
+    let Some(v) = v else { return Mode::Off };
     let v = v.as_bytes();
     if v.len() > 15 {
-        return Mode::Auto;
+        return Mode::Off;
     }
     match v.to_ascii_lowercase().as_slice() {
-        b"0" | b"off" | b"false" | b"no" => Mode::Off,
         b"1" | b"on" | b"true" | b"yes" => Mode::On,
         b"strict" => Mode::Strict,
-        _ => Mode::Auto,
+        _ => Mode::Off,
     }
 }
 
@@ -1536,7 +1533,7 @@ pub fn landlock_abi() -> i32 {
     i32::try_from(r).unwrap_or(0).max(0)
 }
 
-/// The game started by `cmd` confined by the builder, when it should be: `HOS_SANDBOX` not off, the kernel's
+/// The game started by `cmd` confined by the builder, when it should be: `HOS_SANDBOX` on or strict, the kernel's
 /// Landlock ABI 1 or later, not the shader preparation. Its rules are made and added now; between the fork and the
 /// exec `cmd`'s child makes the private folders (below ABI 9), sets no_new_privs and restricts itself. `None`: not
 /// confined (off, no Landlock, or a failure), the reason in the log; the game then adds only its seccomp filter.
@@ -1880,8 +1877,8 @@ mod tests {
     #[test]
     fn hos_sandbox_s_words() {
         let m = |v: &str| mode_of(Some(OsStr::new(v)));
-        assert_eq!(mode_of(None), Mode::Auto);
-        assert_eq!(m(""), Mode::Auto);
+        assert_eq!(mode_of(None), Mode::Off, "off by default");
+        assert_eq!(m(""), Mode::Off);
         for off in ["0", "off", "OFF", "false", "no", "NO"] {
             assert_eq!(m(off), Mode::Off, "{off}");
         }
@@ -1890,8 +1887,8 @@ mod tests {
         }
         assert_eq!(m("strict"), Mode::Strict);
         assert_eq!(m("STRICT"), Mode::Strict);
-        assert_eq!(m("2"), Mode::Auto);
-        assert_eq!(m("a-very-long-value-indeed"), Mode::Auto);
+        assert_eq!(m("2"), Mode::Off);
+        assert_eq!(m("a-very-long-value-indeed"), Mode::Off);
     }
 
     #[test]
@@ -2639,7 +2636,7 @@ mod tests {
                       grep -q '^NoNewPrivs:.*1' /proc/self/status || exit 5; cat \"$HOME/secret\" 2>/dev/null && exit 6; exit 0";
         std::fs::write(root.join("home/secret"), "k").unwrap();
         let mut c = std::process::Command::new("/bin/sh");
-        c.args(["-c", script]).current_dir(&root).env("HOME", root.join("home")).env_remove("LONGSHOT_PROFILE");
+        c.args(["-c", script]).current_dir(&root).env("HOME", root.join("home")).env("HOS_SANDBOX", "1").env_remove("LONGSHOT_PROFILE");
         let start = crate::channel::SharedStart::default();
         let status = crate::run_game_with(&mut c, &mut |_| {}, None, Some(&start)).unwrap();
         let _ = std::fs::remove_dir_all(&root);

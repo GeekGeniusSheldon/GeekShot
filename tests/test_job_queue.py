@@ -342,7 +342,8 @@ class Environment(unittest.TestCase):
             base = {"TMPDIR": d}
             with mock.patch.object(common, "WINDOWS", True):
                 for mode in ("shared", "gpu", "timing", "profile"):
-                    self.assertNotIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(base, "g", mode, s, 42), mode)
+                    self.assertIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(base, "g", mode, s, 42), mode)
+                    self.assertNotIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(dict(base, HOS_SANDBOX="1"), "g", mode, s, 42))
                     self.assertNotIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(dict(base, HOS_SANDBOX="strict"), "g", mode, s, 42))
                     self.assertIn("__GL_SHADER_DISK_CACHE_PATH", q.job_env(dict(base, HOS_SANDBOX="0"), "g", mode, s, 42), mode)
                 # (a build's shader preparation runs the game unconfined: the queue's folder, as before)

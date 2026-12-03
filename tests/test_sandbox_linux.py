@@ -1,8 +1,8 @@
 """The process sandbox (host/sandbox_plan.h's decisions, host/sandbox_linux.c applying them; docs/dev/reference/sandbox.md), with no
 kernel call:
 
-- HOS_SANDBOX's values (unset and 1: every run confined; 0 and its other words: off; strict) and when the game confines
-  itself (every mode but off);
+- HOS_SANDBOX's values (unset, 0 and other words: off; 1: confined; strict) and when the game confines
+  itself (on and strict);
 - what each Landlock ABI number lets the game restrict (the rights handled, TCP, signals from 6, abstract sockets from 9,
   TSYNC from 8) and what it says stays open: the session bus below 9, and on every ABI X11, PulseAudio, PipeWire;
 - the seccomp filter, run here by a BPF interpreter of this test's own on x86-64's and aarch64's call numbers: sockets but
@@ -20,7 +20,7 @@ kernel call:
   build_core::private_folders, with their Rust tests);
 - host/hos_main.c tells the game side whether a player's script may start (game_set_confined: files and the network both
   confined, never one of the two, and on Linux the local services out of reach: Landlock ABI 9 or later, or the private
-  folders below it; else held with the log saying why, a restart's too), and the game side's own reading of HOS_SANDBOX=0
+  folders below it; else held with the log saying why, a restart's too), and the game side's own reading of HOS_SANDBOX
   (game/crates/longshot-game/src/runtime.rs) takes the words host/sandbox_plan.h's sbx_mode_of takes as off, and no other;
 - in the source: the broker's main before the mod tool in main(), the user folder chosen and the
   sandbox started before SDL's first thread, HOS_SANDBOX refused from longshot_env.txt, its row in gpu/vk/switches.def.
@@ -338,12 +338,12 @@ def test_mode(exe):
     for line in run(exe, "mode"):
         key, value = line.rsplit(" ", 1)
         out[key] = int(value)
-    AUTO, ON, OFF, STRICT = 3, 1, 0, 2
-    want = {"mode null": AUTO, "mode []": AUTO, "mode [1]": ON, "mode [0]": OFF, "mode [off]": OFF, "mode [OFF]": OFF,
+    ON, OFF, STRICT = 1, 0, 2
+    want = {"mode null": OFF, "mode []": OFF, "mode [1]": ON, "mode [0]": OFF, "mode [off]": OFF, "mode [OFF]": OFF,
             "mode [false]": OFF, "mode [no]": OFF, "mode [strict]": STRICT, "mode [STRICT]": STRICT, "mode [yes]": ON,
-            "mode [on]": ON, "mode [2]": AUTO, "mode [a-very-long-value-indeed]": AUTO}
+            "mode [on]": ON, "mode [2]": OFF, "mode [a-very-long-value-indeed]": OFF}
     check(all(out[k] == v for k, v in want.items()), "HOS_SANDBOX's values: %s" % out)
-    for m, c in ((OFF, 0), (ON, 1), (STRICT, 1), (AUTO, 1)):
+    for m, c in ((OFF, 0), (ON, 1), (STRICT, 1)):
         check(out["confine %d" % m] == c, "when to confine: mode %d (every mode but off)" % m)
 
 
@@ -554,7 +554,7 @@ def layout(tmp, trust=False, nup=False, headset=None, organized=False):
     return home, user, game, run_dir
 
 
-def apply(exe, tmp, abi=9, sandbox=None, extra=None, no_user=False, no_profile=False, **kw):
+def apply(exe, tmp, abi=9, sandbox="1", extra=None, no_user=False, no_profile=False, **kw):
     home, user, game, run_dir = layout(tmp, **kw)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HOS_", "RX_", "LONGSHOT_", "XDG_", "VK_", "LD_", "MESA_",
                                                                        "__GL_", "Steam", "STEAM_", "WAYLAND", "PULSE", "PIPEWIRE",
@@ -643,8 +643,8 @@ def test_apply(cc, tmp_root):
 
 def test_game_told():
     """host/hos_main.c tells the game side what the sandbox did, once its log is open: files and the network both confined
-    (never one of the two). And the game side's own HOS_SANDBOX=0 (game/crates/longshot-game/src/runtime.rs confined) takes
-    as off exactly the words host/sandbox_plan.h sbx_mode_of takes as off: a word the host confines for must never let a
+    (never one of the two). And the game side's own reading of HOS_SANDBOX (game/crates/longshot-game/src/runtime.rs confined) takes
+    as on exactly the words host/sandbox_plan.h sbx_mode_of takes as on: a word the host confines for must never let a
     player's script start unconfined"""
     main = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
     told = "game_set_confined(hos_sandbox_lets_scripts());"
@@ -663,13 +663,12 @@ def test_game_told():
     check(main.index(told) < main.index("    game_init();"), "the game side told before game_init")
     plan = (ROOT / "host/sandbox_plan.h").read_text(encoding="utf-8")
     mode_of = block(plan, "static inline int sbx_mode_of(const char *v) {")
-    off_line = next(line for line in mode_of.splitlines() if "return SBX_MODE_OFF" in line and "strcmp" in line)
-    host_off = set(re.findall(r'!strcmp\(low, "([a-z0-9]+)"\)', off_line))
+    host_on = set(re.findall(r'!strcmp\(low, "([a-z0-9]+)"\)', mode_of))
     runtime = (ROOT / "game/crates/longshot-game/src/runtime.rs").read_text(encoding="utf-8")
     confined = block(runtime, "fn confined() -> bool {")
-    game_off = set(re.findall(r'"([a-z0-9]+)"', between(confined, "HOS_SANDBOX", "eq_ignore_ascii_case")))
-    check(host_off == {"0", "off", "false", "no"} and game_off == host_off,
-          "HOS_SANDBOX's off words: the host's %s, the game side's %s" % (sorted(host_off), sorted(game_off)))
+    game_on = set(re.findall(r'"([a-z0-9]+)"', between(confined, "HOS_SANDBOX", "eq_ignore_ascii_case")))
+    check(host_on == {"1", "on", "true", "yes", "strict"} and game_on == host_on,
+          "HOS_SANDBOX's on words: the host's %s, the game side's %s" % (sorted(host_on), sorted(game_on)))
     check("eq_ignore_ascii_case" in confined and "trim" not in confined, "the game side compares as the host does (any case, no trim)")
 
 
@@ -703,7 +702,7 @@ def test_source():
           "the builder's word taken only with the kernel's")
     check(not (ROOT / "host/sandbox_private.h").exists(), "host/sandbox_private.h is gone (build_core::private_folders)")
     table = (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
-    check("SW(HOS_SANDBOX, kill, enum," in table, "HOS_SANDBOX has its row")
+    check("SW(HOS_SANDBOX, player, enum," in table, "HOS_SANDBOX has its row")
 
 
 def main():
@@ -723,7 +722,7 @@ def main():
         test_apply(args.cc, tmp)
         test_game_told()
     test_source()
-    print("PASS: HOS_SANDBOX and when it confines (every run but with it off), the Landlock plan per ABI, the seccomp "
+    print("PASS: HOS_SANDBOX and when it confines (off unless on or strict), the Landlock plan per ABI, the seccomp "
           "filter, the private folders' gate, sandbox_linux.c over a stand-in kernel, the game side told, the order "
           "in main()")
 

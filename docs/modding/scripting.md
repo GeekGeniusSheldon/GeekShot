@@ -946,11 +946,11 @@ These still take effect at the **next start**, and the Mods tab says "Takes effe
 
 Nothing in `mod.toml` asks for one or the other: it follows from what the mod has.
 
-Every game confines itself at its start ([the sandbox](../dev/reference/sandbox.md)), and a player's script mod
-starts only in a confined game. One that the system could not confine (a kernel without Landlock, a Windows drive with no
+The [sandbox](../dev/reference/sandbox.md) is off by default. With `HOS_SANDBOX=1` the game is confined at its start, and
+a player's script mod starts only in a confined game. One that the system could not confine (a kernel without Landlock, a Windows drive with no
 permissions to grant: the log's `sandbox:` lines say which) holds a script mod turned on instead: its row says "the game is
 not confined: a script mod waits", and so does a content module's (its script runs too); a mod of files alone loads.
-With the sandbox turned off (`HOS_SANDBOX=0`) every script mod starts, unconfined.
+With the sandbox off (the default) every script mod starts, unconfined.
 
 ### What happens when it is turned off
 

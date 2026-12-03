@@ -186,10 +186,10 @@ int hos_sandbox_start(int argc, char **argv) {
     case SBXW_INSIDE: inside(); return 0;
     case SBXW_RUN:
         if (prepare) return 0;
-        say("sandbox: off (HOS_SANDBOX=%s): the game runs with everything its user can do, and so do a player's script mods",
-            value);
-        snprintf(note_text, sizeof note_text, "Sandbox off (HOS_SANDBOX=%s): the game and a player's script mods run with "
-                 "everything your account can do", value ? value : "");
+        say("sandbox: off (HOS_SANDBOX=%s): the game runs with everything its user can do, and so do a player's script mods "
+            "(HOS_SANDBOX=1 turns it on)", value ? value : "unset");
+        snprintf(note_text, sizeof note_text, "Sandbox off: the game and a player's script mods run with everything your "
+                 "account can do");
         return 0;
     default: break;
     }

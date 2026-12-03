@@ -1,6 +1,9 @@
 # The process sandbox
 
-The builder confines the game it starts, every run: the game can read the game folder, write its own folders and
+**Off by default**: `HOS_SANDBOX=1` turns it on ([turning it on](#turning-it-on-or-off)). Unset, the game and every
+mod run with everything your user can do. The rest of this page describes a run with it on.
+
+With it on, the builder confines the game it starts: the game can read the game folder, write its own folders and
 files, and nothing else of your home folder; it has no network of its own and opens no controller itself. On Linux the
 builder applies Landlock between its fork and the game's exec, and the game adds its seccomp filter; on Windows the
 builder starts the game in an AppContainer ([below](#windows)). A mod that finds a bug in the script interpreter, a
@@ -9,16 +12,16 @@ send nothing anywhere but where a mod you installed declares it may. What the co
 builder does for it, with its own checks ([below](#what-the-builder-does-for-the-game)). There is no broker process on
 either system. Why, and what it is for: the Modding API spec, section 12.2.
 
-**When it is on**: every run of the game, with mods or none, wherever the system allows it. Not the builder's
+**When it is on**: every run of the game with `HOS_SANDBOX=1` or `strict`, with mods or none, wherever the system allows it. Not the builder's
 `--prepare-shaders` run, which runs no game, nor the builder's `mod ...` commands. A step the system refuses leaves the
 run unconfined on Linux (a kernel without Landlock), and the log says which; on Windows the game then does not start,
-and its error output says which (only `HOS_SANDBOX=0` runs it unconfined).
+and its error output says which (only a start without `HOS_SANDBOX` runs it unconfined).
 
 The game side does not take the host's word for more than it said: `host/hos_main.c` tells it, once the log is open,
 whether files and the network were both confined and, on Linux, the local services too (Landlock ABI 9, kernel 7.1, or
 below it [the private folders](#the-private-folders): `host/sandbox.h` `hos_sandbox_lets_scripts`, `game/game.h`
-`game_set_confined`), and the loader starts a player's script mod (or content module) only then, or when `HOS_SANDBOX=0`
-turned the sandbox off; otherwise it leaves it unstarted and says why in the Mods tab and the log (the log's line, and
+`game_set_confined`), and the loader starts a player's script mod (or content module) only then, or when the sandbox
+is off (the default); otherwise it leaves it unstarted and says why in the Mods tab and the log (the log's line, and
 `hos_sandbox_held_why`, name what to change). Mods of files alone (textures, content packs, cheats) and the system
 mods embedded in the program load either way.
 
@@ -43,24 +46,24 @@ builder: `PR_SET_PDEATHSIG` on Linux, the builder's kill-on-close job on Windows
 - **Windows**: the builder runs the game's program once for its plan alone, then starts the game in its AppContainer
   and serves it its files and pads ([below](#windows)).
 
-`HOS_SANDBOX=0` leaves all of it off.
+Without `HOS_SANDBOX=1` or `strict`, all of it is off.
 
 ## Turning it on or off
 
 `HOS_SANDBOX`, **in the real environment only**. Neither `longshot_env.txt` nor the file `HOS_ENV_FILE` names can set it:
-a run the sandbox confined must not be able to turn the next run's sandbox off by writing a file.
+a run the sandbox confined must not be able to change the next run's sandbox by writing a file.
 
 | Value | What happens |
 |---|---|
-| unset, `1` (or `on`, `true`, `yes`) | The builder confines the game as far as the system allows, every run; on Linux the game starts anyway when it cannot (the log says what was not confined), on Windows it does not. A player's script mods start only when both files and the network were confined (Linux: Landlock and seccomp, and the local services out of reach: Landlock ABI 9, or below it the private folders; Windows: an AppContainer with no capability): a kernel with no Landlock, one older than 7.1 that refuses user namespaces, or a container that refuses seccomp, holds them, and the log says which part failed and what lets them. |
-| `0` (or `off`, `false`, `no`) | The builder never confines the game, and a player's script mods run with everything your user can do. For debugging: a tool that must reach the game's process, a `LONGSHOT_TRACY` build's profiler (which also leaves the network open on its own). |
+| `1` (or `on`, `true`, `yes`) | The builder confines the game as far as the system allows, every run; on Linux the game starts anyway when it cannot (the log says what was not confined), on Windows it does not. A player's script mods start only when both files and the network were confined (Linux: Landlock and seccomp, and the local services out of reach: Landlock ABI 9, or below it the private folders; Windows: an AppContainer with no capability): a kernel with no Landlock, one older than 7.1 that refuses user namespaces, or a container that refuses seccomp, holds them, and the log says which part failed and what lets them. |
+| unset (the default), `0` (or any other word) | The builder never confines the game, and a player's script mods run with everything your user can do. So does a tool that must reach the game's process, a `LONGSHOT_TRACY` build's profiler (which also leaves the network open on its own). |
 | `strict` | Confines every run, and the game refuses to start unless both files and the network could be confined. |
 
 The log says, near its top, what was done: one `sandbox: allowed ...` line per rule with its rights (`r` read, `l` list,
 `w` write, `x` run, `c` create, `i` device ioctls, `s` reach a socket, `S` make one), then what stays open on this kernel,
 then `sandbox: confined` or what was not.
 
-A mod's author runs it under the rules players run it under: the sandbox is the default. Nor can `longshot_env.txt` set
+A mod's author who wants the confined rules sets `HOS_SANDBOX=1`. Nor can `longshot_env.txt` set
 the variables the builder sets for the game (`LONGSHOT_BUILDER_PIPES`, `LONGSHOT_PADS_FD`, `LONGSHOT_FILES_FD`,
 `LONGSHOT_NUP_HANDLE`, `LONGSHOT_CRASH_BLOCK`, and any `LONGSHOT_SANDBOX_*`; `HOS_ENV_FILE`'s file cannot either) or the
 control bridge's (`HOS_CONTROL*`). Those are only what the game needs before its channel's `hello`: everything else the
@@ -68,7 +71,7 @@ builder decided (the settings file, the user and save folders, its sandbox notes
 ABI and the private folders' status) is said in `hello`'s answer ([build](build.md#the-games-channel-to-its-builder)),
 never in the environment.
 
-**When something stops working only with the sandbox on**, run once with `HOS_SANDBOX=0`: if that fixes it, the game needs
+**When something stops working only with the sandbox on**, run once without `HOS_SANDBOX`: if that fixes it, the game needs
 a folder, a file or a device the rules do not give. Report it with both logs.
 
 ## What is confined
@@ -636,7 +639,7 @@ a path; or the held line saying why not.
 
 ## Windows
 
-Every run (the same rule and the same `HOS_SANDBOX` as Linux), the builder starts the game inside an **AppContainer**
+With it on (the same `HOS_SANDBOX` values as Linux), the builder starts the game inside an **AppContainer**
 named `Longshot.Game`, with **no capabilities**: no `internetClient`, no private network, no device class of its own,
 so it has no network at all. There is no broker process: the builder serves the game itself, and the game ends with it
 (its kill-on-close job).
@@ -774,10 +777,10 @@ protected from mods** (nothing there can keep a program out), and the log and th
 confined game first checks it can read what it needs (its `hello`'s `start.needs`: the game folder, the user folder, a
 RomFS folder or an image from elsewhere, the `.nup` when no handle carries it), through its file layer; when one is
 refused it ends at once (exit 72, the path on its error output), and the start with it: it is never started again
-unconfined (move the game to an NTFS drive, or `HOS_SANDBOX=0`).
+unconfined (move the game to an NTFS drive, or leave `HOS_SANDBOX` unset).
 
 **The Mods tab says when the sandbox is off or partial**, on its first line, in the log's words
-(`hos_sandbox_note`, `game_set_sandbox_note`, the tab's `sandbox`): turned off (`HOS_SANDBOX=0`), not confined and why
+(`hos_sandbox_note`, `game_set_sandbox_note`, the tab's `sandbox`): off (the default), not confined and why
 (its script mods held), or files on a drive with no permissions left unprotected. Nothing when the game is confined whole.
 
 **A headset is not given on Windows yet.** The OpenXR loader (`openxr_loader.dll`, shipped beside the game) and a runtime
@@ -789,8 +792,8 @@ open unless the runtime lets `ALL APPLICATION PACKAGES` in. Not run; until it is
 
 Windows has no session bus: the game's own SDL keeps the display on there (`SetThreadExecutionState`, in-process).
 
-**When it cannot confine**, the game does not start, and its error output says why (it never starts unconfined but by
-`HOS_SANDBOX=0`, the player's own choice): a Windows without AppContainers (before 8), a program file (the exe, a DLL) whose
+**When it cannot confine**, the game does not start, and its error output says why (with `HOS_SANDBOX` on it never starts
+unconfined): a Windows without AppContainers (before 8), a program file (the exe, a DLL) whose
 permissions your account may not change, a game folder on a network share (the container cannot load a program from
 one), a profile's saves on a share, a game folder the builder cannot open, a drive
 with no permissions whose files the confined game then cannot read (above).
@@ -829,9 +832,9 @@ other processes' named objects. To be checked by a run, each with the log's `san
 | **The control bridge** (`HOS_CONTROL`, development only) | the builder serves it ([control-bridge](control-bridge.md)) | `dev.py` tools that use it |
 
 The Test Farm's sandbox check (#544's AppContainer) is where these are settled: one run on each GPU vendor with a script
-mod on, a window, sound and pads, and the same run with `HOS_SANDBOX=0` to compare. Until it has, every Windows run is
-confined by default all the same: a step that fails ends the start with its error line, but a step that succeeds
-and leaves something broken (a pad, a driver's cache) is what `HOS_SANDBOX=0` is for.
+mod on, a window, sound and pads, with `HOS_SANDBOX=1`, and the same run without it to compare. On a Windows run with
+it on, a step that fails ends the start with its error line, but a step that succeeds
+and leaves something broken (a pad, a driver's cache) is found by comparing with the default.
 
 ## For contributors
 

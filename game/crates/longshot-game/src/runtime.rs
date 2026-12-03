@@ -230,12 +230,12 @@ pub fn api_of(v: &str) -> (u32, u32) {
     (p.next().unwrap_or(0), p.next().unwrap_or(0))
 }
 
-/// A player's script may start: the game is confined, or its sandbox was turned off on purpose (`HOS_SANDBOX` 0, off,
-/// false or no, as the host reads it: `host/sandbox_plan.h` `sbx_mode_of`).
+/// A player's script may start: the game is confined, or its sandbox is off (the default: `HOS_SANDBOX` anything but
+/// 1, on, true, yes or strict, as the host reads it: `host/sandbox_plan.h` `sbx_mode_of`).
 fn confined() -> bool {
     crate::host::confined()
-        || paths::switch("HOS_SANDBOX")
-            .is_some_and(|v| ["0", "off", "false", "no"].iter().any(|w| v.eq_ignore_ascii_case(w)))
+        || !paths::switch("HOS_SANDBOX")
+            .is_some_and(|v| ["1", "on", "true", "yes", "strict"].iter().any(|w| v.eq_ignore_ascii_case(w)))
 }
 
 /// What the loader is given, at `game_init` (on the host's main thread, before the services are made): the folders,

@@ -68,14 +68,13 @@ and Khronos' OpenXR loader, which Longshot does not include:
 - **Linux:** install your distribution's OpenXR loader package, which has `libopenxr_loader.so.1` (Debian and Ubuntu:
   `libopenxr-loader1`).
 
-The game's sandbox (on by default) decides what the runtime can reach:
+The game's sandbox (off by default) limits what the runtime can reach. If you turned it on (`HOS_SANDBOX=1`):
 
-- **Windows:** the sandbox lets no headset runtime through yet. Start the game with the environment variable
-  `HOS_SANDBOX=0` set (`longshot_env.txt` cannot set it); with it, a player's script mods also run unconfined.
+- **Windows:** the sandbox lets no headset runtime through yet. Start the game without `HOS_SANDBOX`.
 - **Linux:** with the row on, the sandbox lets the active runtime through from the next start: after turning the row on,
   quit the game and start it again (a restart from the Insert menu keeps the sandbox's rules of the run before). Start the
   runtime's service (Monado's, WiVRn's) before the game. A runtime other than Monado or WiVRn may not be reached with the
-  sandbox on; `HOS_SANDBOX=0` then.
+  sandbox on.
 
 Start your headset's runtime (SteamVR, Monado, WiVRn) before the game: with the sandbox on the game cannot start
 other programs, so a runtime that would start itself from the game (SteamVR does when it is not running) does not.
@@ -84,9 +83,10 @@ The log's `vk: headset:` lines say whether it started, and why not.
 
 ## The sandbox
 
-Longshot runs the game in a sandbox, every start: the game can read its own folder and write its own folders and files
-(saves, settings, caches, logs), and nothing else of yours, and it has no network of its own. Script mods run only in
-it. Longshot itself (the program you start) does for the game what the sandbox keeps it from, with its own checks:
+Longshot can run the game in a sandbox. It is **off by default**: the game, and every mod, can do anything your account
+can. To turn it on, start the game with the environment variable `HOS_SANDBOX=1` (`longshot_env.txt` cannot set it).
+With it on, the game can read its own folder and write its own folders and files
+(saves, settings, caches, logs), and nothing else of yours, and it has no network of its own. Longshot itself (the program you start) does for the game what the sandbox keeps it from, with its own checks:
 
 - **Controllers.** Longshot reads your pads and passes the game their buttons, sticks, motion and rumble. It needs SDL3:
   `SDL3.dll` in the game's `bin\` folder or beside Longshot on Windows, `libSDL3.so.0` on Linux (beside Longshot, or the
@@ -100,9 +100,8 @@ it. Longshot itself (the program you start) does for the game what the sandbox k
 - **Settings, crash reports, links and downloads** are written, published or opened by Longshot.
 - **Mods' network** (a mod you allowed to reach a server) is Longshot's, held to what each mod's own manifest declares.
 
-When something works only with the sandbox off, start the game once with the environment variable `HOS_SANDBOX=0`
-(`longshot_env.txt` cannot set it) to compare, and report both logs: their `sandbox:` lines say what was allowed. With
-it off, a player's script mods can do anything your account can. Details: [the sandbox](../dev/reference/sandbox.md).
+When something stops working only with the sandbox on, start the game once without `HOS_SANDBOX` to compare, and report
+both logs: their `sandbox:` lines say what was allowed. Details: [the sandbox](../dev/reference/sandbox.md).
 
 ## Switches: longshot_env.txt
 

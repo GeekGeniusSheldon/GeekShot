@@ -61,8 +61,8 @@ tab since is not there, and one they granted is.
 A mod whose entry failed, or that stopped (its faults, or a reload's new code that throws), stays watched: its next
 change starts it again (or the inspector's Reload does), with `script runtime: <id>: starting again (...)` in the log.
 
-A script mod turned on, or added, while the game runs starts at once: every game is confined at its start (the
-sandbox's default). In one the system could not confine its row says "the game is not confined: a script mod waits",
+A script mod turned on, or added, while the game runs starts at once: the sandbox is off by
+default. In a game started with `HOS_SANDBOX=1` that the system could not confine, its row says "the game is not confined: a script mod waits",
 and the log's `sandbox:` lines say why.
 
 A **packed** mod (`.lsmod`) the launcher replaces while the game runs is unpacked again and reloaded the same way, when

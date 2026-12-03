@@ -349,8 +349,8 @@ int hos_sandbox_start(int argc, char **argv) {
     else snprintf(game, sizeof game, ".");
 
     if (!sbx_should_confine(mode)) {
-        say("sandbox: off (HOS_SANDBOX=%s): the game runs with everything its user can do, and so do a player's script mods",
-            value);
+        say("sandbox: off (HOS_SANDBOX=%s): the game runs with everything its user can do, and so do a player's script mods "
+            "(HOS_SANDBOX=1 turns it on)", value ? value : "unset");
         return 0;
     }
     const int abi_raw = (int)SBX_SYSCALL(SYS_landlock_create_ruleset, NULL, (size_t)0, LL_CREATE_RULESET_VERSION);

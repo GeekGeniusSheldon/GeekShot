@@ -15,8 +15,8 @@ grant, and runs each connection on a thread of its own, which does the connectio
 
 | Where | When | How the game reaches it |
 |---|---|---|
-| The builder (`builder/crates/net-broker`, served by `build_driver::net` on a thread of its own) | Whenever the sandbox sets out to confine the game (every run unless `HOS_SANDBOX=0`), both systems | Linux a `SOCK_SEQPACKET` socket pair, its end beside the reply; Windows a message-mode pipe pair, its end duplicated into the game: the game channel's `net_channel` op (`game_builder_net_channel`; `bnet_link_from_fd`, `bnet_link_from_handle`) |
-| A thread of the game process (`bnet_link_open`'s in-process engine) | Whenever the sandbox does not set out to confine the game (`HOS_SANDBOX=0`) | Two in-memory queues of frames |
+| The builder (`builder/crates/net-broker`, served by `build_driver::net` on a thread of its own) | Whenever the sandbox sets out to confine the game (`HOS_SANDBOX=1` or `strict`), both systems | Linux a `SOCK_SEQPACKET` socket pair, its end beside the reply; Windows a message-mode pipe pair, its end duplicated into the game: the game channel's `net_channel` op (`game_builder_net_channel`; `bnet_link_from_fd`, `bnet_link_from_handle`) |
+| A thread of the game process (`bnet_link_open`'s in-process engine) | Whenever the sandbox does not set out to confine the game (the default) | Two in-memory queues of frames |
 
 Both carry the same frames and run the same engine, with the same checks. The engine starts only when a link is opened
 (`host/net_link.c` opens it at a mod's first grant or open), so a game with no network mod starts no thread, and a

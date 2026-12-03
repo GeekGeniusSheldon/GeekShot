@@ -229,7 +229,7 @@ a `__GL_SHADER_DISK_CACHE_PATH` you set is kept). NVIDIA files its cache by the 
 build's shader preparation and the queue's runs would fill and evict the cache of the game you play on this PC.
 The queue-managed cache allows NVIDIA's cleanup and defaults to a 10 GiB limit (`__GL_SHADER_DISK_CACHE_SIZE` can
 override it). If its folder cannot be created, the job stops instead of using the player's cache. On Windows a game run
-the sandbox confines (a mode with a GPU share, `HOS_SANDBOX` not `0`) gets none: NVIDIA's Windows driver keeps its cache
+the sandbox confines (a mode with a GPU share, `HOS_SANDBOX` on or `strict`) gets none: NVIDIA's Windows driver keeps its cache
 in that folder too, and none at all in one it cannot open, which the game's AppContainer cannot. It keeps its cache in
 the container's own folder instead (`%LOCALAPPDATA%\Packages\longshot.game\AC\NVIDIA\GLCache`), which is also the one
 your sandboxed game uses.

@@ -587,9 +587,9 @@ def job_env(environ, name, mode, s, me_pid, desc=None):
     # (every mode, builds too: a build's shader preparation starts the game on the GPU, and NVIDIA files its cache by the
     # program's name alone, so a build left on ~/.cache/nvidia fills the player's game's cache with its own pipelines and
     # evicts the game's; in this folder it warms the one the queue's runs read). Not for a game the Windows sandbox confines (a
-    # mode with a GPU share, HOS_SANDBOX not 0): NVIDIA's Windows driver keeps its cache in this folder too, and none at all in
+    # mode with a GPU share, HOS_SANDBOX on or strict): NVIDIA's Windows driver keeps its cache in this folder too, and none at all in
     # one it cannot open, which the AppContainer cannot; its own cache is then the container's, the player's game's
-    confined = common.WINDOWS and MODES[mode][0] and env.get("HOS_SANDBOX", "") != "0"
+    confined = common.WINDOWS and MODES[mode][0] and env.get("HOS_SANDBOX", "").lower() in ("1", "on", "true", "yes", "strict")
     if not env.get("__GL_SHADER_DISK_CACHE_PATH") and not confined:
         nv = s["LONGSHOT_QUEUE_NV_CACHE"] or os.path.join(state, "nvcache")
         try:

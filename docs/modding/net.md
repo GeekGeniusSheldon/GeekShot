@@ -19,8 +19,8 @@ optionalPermissions = ["net:https://api.example.org"]
   manifest writes it).
 - Each origin is a permission, `net:<origin>`, that the player grants: the Mods tab says "Can talk to ap.example.org".
   It is required, unless the manifest lists it in `optionalPermissions` too (then the mod starts without it, and its
-  requests there are refused until it is granted). In a confined game (every game, unless
-  `HOS_SANDBOX=0`) the network is the builder's, which takes only the required ones: an optional origin is
+  requests there are refused until it is granted). In a confined game (`HOS_SANDBOX=1`
+  or `strict`) the network is the builder's, which takes only the required ones: an optional origin is
   refused there even when granted, as the builder cannot tell the player's yes from one a game taken over made up. A
   server the mod cannot work without is a required one. The game sends the builder only the required ones it holds, and the builder judges each apart: one it refuses (not
   confirmed yet, or not required) costs the others nothing, and one refused before the player's yes in its window holds from
@@ -121,9 +121,9 @@ somewhere else halfway through (on Windows the engine checks the address but Win
 - On Linux the engine uses the system's libcurl (with WebSocket support, curl 7.86 or later) for TLS. Without it,
   `has("net")` is false and every connection is `NetError` with reason `unavailable`.
 - On Windows it uses WinHTTP (Windows 8 or later for WebSockets).
-- When the game runs in its sandbox (spec 12.2: every run unless `HOS_SANDBOX=0`), the engine runs in Longshot's
+- When the game runs in its sandbox (spec 12.2: `HOS_SANDBOX=1` or `strict`), the engine runs in Longshot's
   builder, the program that started the game, on Linux and on Windows, and the game itself has no network at all; the same checks are made there. Without the
-  sandbox (`HOS_SANDBOX=0`) it runs on a thread of the game. Your mod sees no difference: the same grants, limits and
+  sandbox (the default) it runs on a thread of the game. Your mod sees no difference: the same grants, limits and
   errors.
 
 With no mod using the network, the engine never starts.
