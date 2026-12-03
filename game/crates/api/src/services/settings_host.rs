@@ -1908,7 +1908,11 @@ mod tests {
         let (cap_val, hint) = services.with_facts(1, J::Null, false, Some(&status), Some(&caps120), |ctx| {
             (ctx.get("frame_rate_cap"), ctx.text("framegen.uxHint"))
         });
-        assert_eq!(cap_val, Some(crate::settings::when::Val::Int(0)), "default choice index 2 + first (-2) = INI 0 (60 FPS)");
+        assert_eq!(
+            cap_val,
+            Some(crate::settings::when::Val::Int(0)),
+            "default choice index 2 + first (-2) = INI 0 (60 FPS)"
+        );
         assert_eq!(
             hint,
             Some(json!({

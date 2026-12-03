@@ -175,6 +175,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "shadow_resolution": "&opts.shadow_res",
     "shadow_steady_fit": "game:SHADOWS",   # (new with the shadows system mod: Shadow resolution's steady fit)
     "sharpness": "&opts.sharpness",
+    "skip_cinematics": "&opts.skip_cinematics",
     "skip_opening": "&opts.skip_opening",
     "skip_title_screen": "&opts.skip_title",
     "sprint": "&opts.sprint",

@@ -564,10 +564,7 @@ fn framegen_rows_wire_live_ux_and_display_hz_hints() {
     a.settings.insert("frame_generation_multiplier", 2);
     a.settings.insert("frame_rate_cap", 0); // default 60 FPS (choice index 2 + first -2 = 0)
 
-    assert_eq!(
-        a.text(&d, "frame_generation_target", 0),
-        Some(with("%s (%d)", vec![t("Display Hz"), json!(120)]))
-    );
+    assert_eq!(a.text(&d, "frame_generation_target", 0), Some(with("%s (%d)", vec![t("Display Hz"), json!(120)])));
     let expected_60_to_120 = with(
         "> %d -> %d FPS (%dx): even pacing. Fixed %dx gives lower input delay if your PC holds %d FPS.",
         vec![json!(60), json!(120), json!(2), json!(2), json!(60)],

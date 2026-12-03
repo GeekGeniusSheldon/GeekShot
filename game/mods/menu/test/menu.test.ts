@@ -420,7 +420,7 @@ const PLACED: Record<string, readonly string[]> = {
     "nfc_tag", "tap_tag", "remove_tag", "scan_tag",
   ],
   debug: [
-    "> cheats", "fps_counter", "fps_counter_position", "fps_counter_size", "> fps_details", "autosave:", "# developer", "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering",
+    "> cheats", "fps_counter", "fps_counter_position", "fps_counter_size", "> fps_details", "autosave:", "skip_cinematics", "# developer", "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering",
     "descriptor_reuse", "sampler_cache", "robust_buffers", "present_queue", "astc_as_rgba8", "intel_shader_compiles",
     "intel_quick_compute_builds", "weak_laptop", "overlay", "# input_recording", "record_input", "> play_recording",
     "drift_correction",

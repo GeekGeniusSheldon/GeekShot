@@ -59,6 +59,7 @@ const UNTRANSLATED: Record<string, string> = {
   "Present queue": "a developer row",
   "Threaded rendering": "a developer row",
   "Autosave": "the debug tab's",
+  "Skip cinematics": "the debug tab's",
   "Set up for a weak laptop": "the debug tab's",
 };
 /** Keys some files leave out: the same word in those languages. */

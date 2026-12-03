@@ -69,7 +69,13 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     // (live display-aware framegen UX hint for Frame generation and Visual FPS target)
     (
         "framegen.uxHint",
-        &["frame_generation", "frame_generation_multiplier", "frame_generation_target", "frame_rate_cap", "frame_rate_cap_custom"],
+        &[
+            "frame_generation",
+            "frame_generation_multiplier",
+            "frame_generation_target",
+            "frame_rate_cap",
+            "frame_rate_cap_custom",
+        ],
     ),
     // (live display- and handheld-aware framegen UX hint for Game frame rate cap)
     (
