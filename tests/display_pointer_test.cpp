@@ -44,6 +44,10 @@ static LONG game_menu_mouse;   // (a game menu has the mouse, the Insert menu cl
 static LONG play_wheel;
 static LONG64 play_wheel_ns;
 static int captured_before_menu, esc_had_capture;   // (Esc's note: host/display.c)
+// (the builder's clip_cursor, asked when the window's own ClipCursor is refused: clip() here never is; host/display.c)
+[[maybe_unused]] static int builder_clip;
+[[maybe_unused]] static int game_builder_clip_cursor(int) { return -1; }
+[[maybe_unused]] static void hos_log(const char*, ...) {}
 static int64_t hos_now_ns() { return 100000000; }
 static void gm_cursor_off(HWND) {}
 

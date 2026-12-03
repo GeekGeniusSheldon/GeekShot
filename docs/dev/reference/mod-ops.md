@@ -31,7 +31,7 @@ JSON lines, UTF-8, one object per line:
 The channel starts with `{"op": "hello", "v": 1}`. A line over 1 MiB closes the transport; past the pending requests'
 cap the answer is `busy`. An op nobody knows is `unknown_op`; arguments an op does not take are `bad_args`.
 
-The builder (#2286) answers `hello`, `profile`, `restart` (`args.build`: [build.md](build.md#building-again-for-the-game)), `cancel` and what it does for the confined game (`open`, `trust`, `perf_send`, `save_download`, `bug_report`, `mods_watch`, `net_channel`, `reconnect`, `settings_write`, `message_box`: [sandbox.md](sandbox.md#what-the-builder-does-for-the-game)) itself, and holds the profile's edit
+The builder (#2286) answers `hello`, `profile`, `restart` (`args.build`: [build.md](build.md#building-again-for-the-game)), `cancel` and what it does for the confined game (`open`, `trust`, `perf_send`, `save_download`, `bug_report`, `mods_watch`, `net_channel`, `reconnect`, `settings_write`, `message_box`, `clip_cursor`: [sandbox.md](sandbox.md#what-the-builder-does-for-the-game)) itself, and holds the profile's edit
 lock (`<profile>/.longshot-edit.lock`): every write below is made under it.
 
 ### Events

@@ -20,6 +20,7 @@ pub mod child;
 pub mod control;
 pub mod crash_block;
 pub mod curl;
+pub mod cursor_clip;
 pub mod deck_imu;
 pub mod driver_caches;
 pub mod env_line;

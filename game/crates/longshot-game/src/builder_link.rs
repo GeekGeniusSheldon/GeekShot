@@ -108,7 +108,7 @@ pub extern "C" fn game_builder_started() -> core::ffi::c_int {
 }
 
 /// The ops the game may send (mod-ops.md, the "Game" column, and the builder's own `restart` and `cancel`).
-pub const GAME_OPS: [&str; 23] = [
+pub const GAME_OPS: [&str; 24] = [
     "set_mods",
     "sources",
     "search",
@@ -132,6 +132,7 @@ pub const GAME_OPS: [&str; 23] = [
     "reconnect",
     "settings_write",
     "message_box",
+    "clip_cursor",
 ];
 /// How long a blocking call ([`Link::call`]) waits for its answer.
 const CALL_WAIT: Duration = Duration::from_secs(30);
@@ -741,6 +742,9 @@ pub fn check(op: &str, args: &Value, releases: &HashSet<Release>) -> Result<(), 
         {
             return refused("message_box takes a title and a text alone".into());
         }
+        "clip_cursor" if a.len() != 1 || !a.get("on").is_some_and(Value::is_boolean) => {
+            return refused("clip_cursor takes on alone, true or false".into());
+        }
         "perf_send" if a.len() != 1 || !a.get("path").is_some_and(Value::is_string) => {
             return refused("perf_send takes path alone, a summary's file".into());
         }
@@ -805,6 +809,31 @@ pub unsafe extern "C" fn game_builder_message_box(
         Ok(r) => core::ffi::c_int::from(r.get("shown").and_then(Value::as_bool).unwrap_or(false)),
         Err(r) => {
             host_sys::log::info(&format!("message box: not shown by the builder ({}: {})", r.code, r.text));
+            0
+        }
+    }
+}
+
+/// How long `clip_cursor` waits for the builder's answer, on the window's thread.
+const CLIP_WAIT: Duration = Duration::from_secs(1);
+
+/// The builder's `clip_cursor` (build_driver::channel, build_core::cursor_clip): the cursor held in the game's window
+/// in front (`on` not 0), or the builder's clip let go, for a confined game whose own `ClipCursor` Windows refuses
+/// (an AppContainer has no `WINSTA_WRITEATTRIBUTES`): 1 held, 0 not (let go, or refused: the log says why), -1 when
+/// the game has no channel to a builder that serves it. host/display.c's `mouse_capture`, the window's thread (it waits
+/// for the answer).
+#[unsafe(no_mangle)]
+pub extern "C" fn game_builder_clip_cursor(on: core::ffi::c_int) -> core::ffi::c_int {
+    let Some(l) = link() else { return -1 };
+    if !l.serves("clip_cursor") {
+        return -1;
+    }
+    // (a second at most: the window's thread waits, and a late answer changes nothing the game keeps: it lets go
+    // whenever it asked, and the builder lets go only its own clip)
+    match l.call_for("clip_cursor", json!({ "on": on != 0 }), CLIP_WAIT) {
+        Ok(r) => core::ffi::c_int::from(r.get("held").and_then(Value::as_bool).unwrap_or(false)),
+        Err(r) => {
+            host_sys::log::info(&format!("cursor: not held by the builder ({}: {})", r.code, r.text));
             0
         }
     }
@@ -1339,6 +1368,17 @@ mod message_box_tests {
         assert!(check("message_box", &json!({"text": "t"}), &none).is_ok());
         assert!(check("message_box", &json!({"title": "t"}), &none).is_err(), "no text");
         assert!(check("message_box", &json!({"text": "t", "url": "x"}), &none).is_err(), "nothing else");
+    }
+
+    #[test]
+    fn the_game_asks_the_cursor_held_with_on_alone() {
+        let none = HashSet::new();
+        assert!(GAME_OPS.contains(&"clip_cursor"));
+        assert!(check("clip_cursor", &json!({"on": true}), &none).is_ok());
+        assert!(check("clip_cursor", &json!({"on": false}), &none).is_ok());
+        assert!(check("clip_cursor", &json!({"on": 1}), &none).is_err(), "a boolean");
+        assert!(check("clip_cursor", &json!({}), &none).is_err(), "on given");
+        assert!(check("clip_cursor", &json!({"on": true, "rect": [0, 0, 9, 9]}), &none).is_err(), "no rectangle");
     }
 }
 

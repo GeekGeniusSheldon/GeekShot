@@ -57,7 +57,7 @@ pub fn stamp_matches(game: &str, builder: &str) -> bool {
 }
 
 /// The ops the builder answers itself.
-pub const BUILT_IN: [&str; 15] = [
+pub const BUILT_IN: [&str; 16] = [
     "hello",
     "profile",
     "set_mods",
@@ -73,6 +73,7 @@ pub const BUILT_IN: [&str; 15] = [
     "reconnect",
     "settings_write",
     "message_box",
+    "clip_cursor",
 ];
 /// `message_box`: the game's warning shown by the builder (its own SDL), the sandboxed game running no program for it;
 /// answered once it is closed, on a thread of its own. At most [`build_core::message_box::MAX`] a run.
@@ -704,6 +705,21 @@ pub fn serve_with(
                 Err(e) => shared.send(&Reply::of(Err(e)).line(Some(id))),
             },
             "message_box" => message_box(&shared, id, &args),
+            "clip_cursor" => {
+                // (the confined game's cursor held in its window for it: build_core::cursor_clip, its own window
+                // in front alone, the rectangle the builder's)
+                let r = match args.get("on").and_then(Value::as_bool) {
+                    Some(on) if args.as_object().is_some_and(|a| a.len() == 1) => {
+                        let pid = shared.cfg.passed.pid.load(Ordering::SeqCst);
+                        match build_core::cursor_clip::clip(pid, on) {
+                            Ok(held) => Reply::Ok(json!({ "held": held })),
+                            Err(why) => Reply::err("refused", why),
+                        }
+                    }
+                    _ => Reply::err("bad_args", "clip_cursor takes on alone, true or false"),
+                };
+                shared.send(&r.line(Some(id)));
+            }
             "restart" => {
                 let Some(asked) = args.get("build").map_or(Some(false), Value::as_bool) else {
                     shared.send(&Reply::err("bad_args", "restart's build is true or false").line(Some(id)));
@@ -770,6 +786,8 @@ pub fn serve_with(
         }
     }
     shared.closed.store(true, Ordering::SeqCst);
+    // (a clip the builder held for the game let go: the game is gone, crashed or not)
+    build_core::cursor_clip::release();
     shared.settings.flush();
     Served { restart: shared.restart.get(), requests }
 }

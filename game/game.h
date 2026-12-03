@@ -622,6 +622,13 @@ int game_builder_open(const char *what);
 // `title` and `text` are each null or a NUL-terminated string.
 int game_builder_message_box(const char *title, const char *text);
 
+// The builder's `clip_cursor` (build_driver::channel, build_core::cursor_clip): the cursor held in the game's window in
+// front (`on` not 0), or the builder's clip let go, for a confined game whose own ClipCursor Windows refuses (an
+// AppContainer has no WINSTA_WRITEATTRIBUTES): 1 held, 0 not (let go, or refused: the log says why), -1 when the game
+// has no channel to a builder that serves it. host/display.c's mouse_capture, the window's thread (it waits for the
+// answer).
+int game_builder_clip_cursor(int on);
+
 // The builder's `trust` (build_driver::game_ops: kept only when it narrows the profile's `trust.json`, a grant taken
 // back): 1 kept, 0 not, -1 when the game has no channel to a builder. `host/game_host.h` `hos_trust_set`, any thread
 // but a frame's (it waits for the answer).

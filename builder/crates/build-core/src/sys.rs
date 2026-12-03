@@ -149,6 +149,32 @@ pub fn raise_window_of_child(parent: u32) -> bool {
     imp::raise_window_of_child(parent)
 }
 
+/// Windows: the cursor clipped to the client area of the window in front, when process `pid` owns it, in the screen's
+/// real pixels (the thread per-monitor DPI aware meanwhile): the rectangle clipped, `[left, top, right, bottom]`, or why
+/// none was ([`crate::cursor_clip`]). Elsewhere an error.
+///
+/// # Errors
+///
+/// The window in front not `pid`'s, one with no area, or Windows' refusal, as a sentence.
+pub fn clip_cursor_to_front(pid: u32) -> Result<[i32; 4], String> {
+    imp::clip_cursor_to_front(pid)
+}
+
+/// Windows: the cursor's clip now (`GetClipCursor`, in real pixels), `[left, top, right, bottom]`. Elsewhere `None`.
+pub fn cursor_clip_now() -> Option<[i32; 4]> {
+    imp::cursor_clip_now()
+}
+
+/// Windows: the cursor's clip let go (`ClipCursor(NULL)`). Nothing elsewhere.
+pub fn cursor_unclip() {
+    imp::cursor_unclip();
+}
+
+/// Windows: the process id of the window in front, 0 when none. Elsewhere 0.
+pub fn front_window_pid() -> u32 {
+    imp::front_window_pid()
+}
+
 #[cfg(not(windows))]
 mod imp {
     pub(super) fn hidden_console() {}
@@ -300,6 +326,20 @@ mod imp {
 
     pub(super) fn raise_window_of_child(_parent: u32) -> bool {
         false
+    }
+
+    pub(super) fn clip_cursor_to_front(_pid: u32) -> Result<[i32; 4], String> {
+        Err("the cursor is clipped for the game on Windows alone".into())
+    }
+
+    pub(super) fn cursor_clip_now() -> Option<[i32; 4]> {
+        None
+    }
+
+    pub(super) fn cursor_unclip() {}
+
+    pub(super) fn front_window_pid() -> u32 {
+        0
     }
 
     pub(super) fn registry(_user: bool, _path: &str) -> (Vec<(String, String)>, Vec<String>) {
@@ -745,6 +785,94 @@ mod imp {
             }
             SetForegroundWindow(look.found) != 0
         }
+    }
+
+    /// The thread per-monitor DPI aware while it lives (the game's own awareness), so a window's client area and the
+    /// cursor's clip are in the screen's real pixels on a scaled display; the thread's awareness before put back after.
+    struct PerMonitor(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+    impl PerMonitor {
+        fn new() -> Self {
+            use windows_sys::Win32::UI::HiDpi::{
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+            };
+            // SAFETY: a documented context constant; the call changes this thread's awareness alone.
+            Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+        }
+    }
+    impl Drop for PerMonitor {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the context the thread had, which SetThreadDpiAwarenessContext returned.
+                unsafe { windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(self.0) };
+            }
+        }
+    }
+
+    pub(super) fn front_window_pid() -> u32 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        // SAFETY: no argument; a null window when none is in front.
+        let window = unsafe { GetForegroundWindow() };
+        if window.is_null() {
+            return 0;
+        }
+        let mut pid = 0u32;
+        // SAFETY: a window handle Windows just gave; one closed since leaves `pid` 0.
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+        pid
+    }
+
+    pub(super) fn clip_cursor_to_front(pid: u32) -> Result<[i32; 4], String> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            ClipCursor, GetForegroundWindow, GetWindowInfo, GetWindowThreadProcessId, WINDOWINFO,
+        };
+        let _aware = PerMonitor::new();
+        // (one window throughout: its owner checked, its client area read, and still the one in front just before the
+        // clip, so focus moving meanwhile never clips the cursor to another program's window)
+        // SAFETY: no argument; a null window when none is in front.
+        let window = unsafe { GetForegroundWindow() };
+        let mut owner = 0u32;
+        if !window.is_null() {
+            // SAFETY: a window handle Windows just gave; one closed since leaves `owner` 0.
+            unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        }
+        if pid == 0 || window.is_null() || owner != pid {
+            return Err("the game's window is not in front".into());
+        }
+        // SAFETY: a zeroed WINDOWINFO with its size set, as GetWindowInfo asks; the window as above.
+        let mut info: WINDOWINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = u32::try_from(std::mem::size_of::<WINDOWINFO>()).unwrap_or(0);
+        // SAFETY: as above.
+        if unsafe { GetWindowInfo(window, &mut info) } == 0 {
+            return Err("the game's window could not be read".into());
+        }
+        let r = info.rcClient;
+        if r.right <= r.left || r.bottom <= r.top {
+            return Err("the game's window has no area".into());
+        }
+        // SAFETY: no argument.
+        if unsafe { GetForegroundWindow() } != window {
+            return Err("the game's window is not in front".into());
+        }
+        // SAFETY: a rectangle on the stack, read during the call.
+        if unsafe { ClipCursor(&r) } == 0 {
+            return Err(format!("Windows refused the clip ({})", std::io::Error::last_os_error()));
+        }
+        Ok([r.left, r.top, r.right, r.bottom])
+    }
+
+    pub(super) fn cursor_clip_now() -> Option<[i32; 4]> {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClipCursor;
+        let _aware = PerMonitor::new();
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a rectangle on the stack, written during the call.
+        (unsafe { GetClipCursor(&mut r) } != 0).then_some([r.left, r.top, r.right, r.bottom])
+    }
+
+    pub(super) fn cursor_unclip() {
+        let _aware = PerMonitor::new();
+        // SAFETY: a null rectangle lets the cursor go.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor(std::ptr::null()) };
     }
 
     pub(super) fn delete_at_restart(path: &std::path::Path) -> bool {
