@@ -23,7 +23,7 @@ What goes in `mod.toml` is in [manifest.md](manifest.md).
 |---|---|---|
 | A **package** `something.lsmod` | a zip with `mod.toml` at its root | the manifest's |
 | A **folder mod** | a folder with `mod.toml`: directly in `mods/`, or at `<owner>/<name>/` of its id as the launcher installs it ([Ids](manifest.md#ids)) | the manifest's. The folder at `<owner>/<name>/` of its id wins over every other copy of that id (a folder directly in `mods/`, a package) (while developing, `Longshot.exe mod run` links your folder in, in place of every copy). With none there, copies of one id in two places (two folders, or a folder and a package) load neither: the Mods tab names both, remove one. A mod's grants and storage are its id's, so no other copy can take them |
-| An **emulator mod** | a folder with `romfs/`, `exefs/` or `cheats/` in it, one to four levels down, and no `mod.toml` | `local/<folder name>` |
+| An **emulator mod** | a folder with `romfs/`, `exefs/` or `cheats/` in it, one to four levels down, and no `mod.toml` | `local/<folder name>`, the name in lower case with each run of other characters written `-` |
 
 A `.zip` with no `mod.toml` at its root is not read by the game: unpack an emulator mod's `.zip` into a folder of
 `mods/` ([using mods](../user/using-mods.md#install-a-mod)).

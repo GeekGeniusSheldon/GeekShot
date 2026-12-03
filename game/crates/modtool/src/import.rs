@@ -12,7 +12,8 @@
 //! - not its `cheats/`: a manifest mod's cheats are not run (manifest.md: "A folder with `mod.toml` brings no code by
 //!   the emulator path"), so they are left out and the result says so, as for any other file beside the three.
 //!
-//! The slug is the folder's name in lower case, each character a mod's id does not take written `-`.
+//! The slug is the folder's name in lower case, each run of other characters written as one `-` (a run that starts
+//! with `.` or `_`, as that), none at either end.
 
 use std::path::{Path, PathBuf};
 
@@ -99,17 +100,24 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The slug of a folder's name: lower case, `a`-`z`, `0`-`9`, `.`, `_`, `-`, at most 64 bytes, not starting with
-/// `.`.
+/// The slug of a folder's name, as an id's part takes it: lower case, `a`-`z`, `0`-`9`, `.`, `_`, `-`, at most 64 bytes,
+/// starting and ending with a letter or a digit, no two of `.` `_` `-` together.
 #[must_use]
 pub fn slug(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| c.to_ascii_lowercase())
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
-        .collect();
-    let s = s.trim_matches(|c| c == '-' || c == '.').chars().take(64).collect::<String>();
-    if s.is_empty() { "mod".into() } else { s }
+    let mut s = String::new();
+    for c in name.chars().map(|c| c.to_ascii_lowercase()) {
+        if c.is_ascii_alphanumeric() {
+            s.push(c);
+        } else if s.ends_with(|last: char| last.is_ascii_alphanumeric()) {
+            // (only the first of a run of other characters is written)
+            s.push(if matches!(c, '.' | '_') { c } else { '-' });
+        }
+        if s.len() == 64 {
+            break;
+        }
+    }
+    let s = s.trim_end_matches(['.', '_', '-']);
+    if s.is_empty() { "mod".into() } else { s.into() }
 }
 
 /// The emulator mod at `dir` converted into a manifest mod's files, named `name` (none: its folder's name).
@@ -199,6 +207,26 @@ mod tests {
         let paths: Vec<&str> = c.files.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(paths, ["mod.toml", "romfs/Model/grass.bfres"]);
         assert!(paths.iter().all(|p| crate::files::ships(p)), "every file ships");
+    }
+
+    #[test]
+    fn a_name_with_punctuation_gets_an_id_a_manifest_takes() {
+        let long = format!("{} b", "a".repeat(63));
+        let cut = "a".repeat(63);
+        for (name, want) in [
+            ("Fierce Deity Armor + Reskins", "fierce-deity-armor-reskins"),
+            ("Armor (Red) - HD", "armor-red-hd"),
+            ("_Grass_", "grass"),
+            ("Grass_v1.2", "grass_v1.2"),
+            (long.as_str(), cut.as_str()),
+            ("+++", "mod"),
+        ] {
+            let s = Scratch::new("import-punctuation");
+            s.write(&format!("{name}/romfs/a.bin"), "a");
+            let (c, m) = converted(&s, name);
+            assert_eq!(c.id, format!("local/{want}"), "{name}");
+            assert_eq!(m.name, name);
+        }
     }
 
     #[test]
