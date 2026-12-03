@@ -27,6 +27,7 @@
     X(vkGetPhysicalDeviceQueueFamilyProperties)                                                                       \
     X(vkGetPhysicalDeviceMemoryProperties)                                                                            \
     X(vkGetPhysicalDeviceFormatProperties)                                                                            \
+    X(vkGetPhysicalDeviceFormatProperties2)                                                                           \
     X(vkGetPhysicalDeviceImageFormatProperties)                                                                            \
     X(vkGetPhysicalDeviceSparseImageFormatProperties)                                                                 \
     X(vkEnumerateDeviceExtensionProperties)                                                                           \

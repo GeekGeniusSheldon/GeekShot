@@ -44,6 +44,7 @@ template<class T, int Tag> using FaultVector = std::vector<T, FaultAllocator<T, 
 /* ENUMS */
 struct {
     VkDevice device{}; VkPhysicalDeviceProperties props{}; VkPhysicalDeviceFeatures features{};
+    bool null_descriptor = true;
     bool custom_border_color = false;
 } dev;
 std::mutex replay_mu;
@@ -349,6 +350,13 @@ void run(const std::string& test) {
         create_result = VK_SUCCESS; frame_no++; images[1].sampler = get(2); valid(images[1].sampler);
         assert(bind_descriptors(cmd, bp, p));
         assert(p.push ? descriptor_pushes == pushes + 1 : descriptor_updates == updates + 1 && descriptor_binds == binds + 1);
+        // A device without null descriptors must reject an unavailable view before writing either descriptor path.
+        dev.null_descriptor = false;
+        const auto writes = descriptor_pushes + descriptor_updates;
+        assert(!bind_descriptors(cmd, bp, p));
+        assert(descriptor_pushes + descriptor_updates == writes);
+        images[0].imageView = images[1].imageView = reinterpret_cast<VkImageView>(uintptr_t(22));
+        assert(bind_descriptors(cmd, bp, p));
         // Storage images do not consume a sampler: their null sampler remains legal.
         dw().writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; images[0].sampler = images[1].sampler = VK_NULL_HANDLE;
         assert(bind_descriptors(cmd, bp, p));

@@ -4555,8 +4555,37 @@ VkFormat image_format(Shader::ImageFormat f) {
 // Dummy descriptors for what does not resolve (the null descriptor where the device has it)
 struct Dummies {
     Texture* tex[7]{};
-    VkImageView view[7]{};
+    VkImageView view[7]{}, depth_view[7]{};
 } dummies;
+
+VkFormatFeatureFlags2 depth_compare_features(VkFormat format) {
+    struct Entry {
+        VkPhysicalDevice physical = VK_NULL_HANDLE;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        VkFormatFeatureFlags2 features = 0;
+    };
+    thread_local Entry cache[8]{};
+    Entry& entry = cache[static_cast<uint32_t>(format) % 8];
+    if (entry.physical != dev.physical || entry.format != format) {
+        VkFormatProperties3 features{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
+        VkFormatProperties2 properties{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &features};
+        vkGetPhysicalDeviceFormatProperties2(dev.physical, format, &properties);
+        entry = {dev.physical, format, features.optimalTilingFeatures};
+    }
+    return entry.features;
+}
+
+void guard_depth_comparison(VkImageView& view, Texture*& texture, VkFormat format, bool comparison,
+                            bool table, uint64_t program, uint32_t element) {
+    if (!comparison || !view || (depth_compare_features(format) & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT))
+        return;
+    static std::atomic<int> told{0};
+    if (told++ < 8)
+        logf("vk: %s: element %u of program %016llx has view format %d without depth comparison support",
+             table ? "handle table" : "sampled image", element, (unsigned long long)program, (int)format);
+    view = VK_NULL_HANDLE;
+    texture = nullptr;
+}
 
 /// A handle word pair as the shader reads it (Eden's TexturePair: primary, optionally ORed with a secondary)
 template <class D>
@@ -4608,6 +4637,7 @@ struct HandleHit {
     uint32_t tex_epoch;   // (the texture epoch it was last touched in)
     bool sampling;    // (its use reads the texture's contents)
     uint32_t tex_id;  // (the texture's creation number, 0 for none: texture_still_resolved)
+    VkFormat format;  // (the resolved view format, which can differ from the image format)
 };
 TLS_OBJECT(handle_hits, FlatMap<uint64_t, HandleHit>)
 // (longshot) RX_VK_TRACE_TEX=<w>x<h>,...: each draw sampling a texture of that size is logged with its state, every 30th frame, 600 lines: a
@@ -4675,6 +4705,7 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
         }
         if (tex_out) *tex_out = it->second.tex;
         if (level_out) *level_out = it->second.level;
+        last_view_format = it->second.format;
         return it->second.view;
     }
     nvn_tex t;
@@ -4683,6 +4714,7 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
     VkImageView view = VK_NULL_HANDLE;
     Texture* tex = nullptr;
     uint32_t level = 0;
+    last_view_format = VK_FORMAT_UNDEFINED;
     const bool known = texture_of((int)(handle & 0xFFFFF), &t, &v, &has_view);
     if (known) {
         tex = texture_get(&t, use == ViewUse::Sample || use == ViewUse::Storage);
@@ -4703,7 +4735,7 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
         }
     }
     handle_hits()[key] = {view, tex, dgen, level, version, texture_epoch(), use == ViewUse::Sample || use == ViewUse::Storage,
-                          tex && view ? tex->id : 0};
+                          tex && view ? tex->id : 0, last_view_format};
     if (tex_out) *tex_out = tex;
     if (level_out) *level_out = level;
     return view;
@@ -5962,6 +5994,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
             VkWriteDescriptorSet w = write(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, d.count);
             const size_t first = out.imgs.size();
             const VkImageViewType vt = view_type(d.type);
+            const VkImageView dummy_view = d.is_depth ? dummies.depth_view[(int)vt] : dummies.view[(int)vt];
             // (Lichii bd0171f7) A handle table's array: the shader indexes it per pixel with an index it read itself (OoT's
             // clustered lights: a light index from the pixel's list), and element k is table entry k's texture (that light's
             // shadow map). The handles of all elements at once: the constant words and storage addresses the program reads
@@ -5980,7 +6013,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                                                           : handle_of(s, st, d, k));
                     tex_desc_memo::HitResult hr;
                     if (tex_desc_memo::lookup(*tm_st, handle, vt, d.is_depth, tm_defer, tm_epoch, tm_dgen,
-                                              tex_desc_exact_stale, dummies.view[(int)vt], hr, texture_still_resolved,
+                                              tex_desc_exact_stale, dummy_view, hr, texture_still_resolved,
                                               tex_desc_zero_sampler, tm_touch_cb, texture_slot_version)) {
                         if (tm_fp) {
                             tm_fp->push_back(hr.fp_word);
@@ -5996,14 +6029,14 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     desc_fp_note(handle);
                     Texture* tex = nullptr;
                     upload_defer_ok = tm_defer;
-                    const VkImageView raw_view =
-                        handle ? texture_view_of(handle, vt, ViewUse::Sample, VK_FORMAT_UNDEFINED, &tex)
-                               : VK_NULL_HANDLE;
+                    VkImageView raw_view = handle ? texture_view_of(handle, vt, ViewUse::Sample, VK_FORMAT_UNDEFINED, &tex)
+                                                  : VK_NULL_HANDLE;
                     upload_defer_ok = false;
+                    guard_depth_comparison(raw_view, tex, last_view_format, d.is_depth, false, p.key, k);
                     const bool depth_img = raw_view && is_depth_texture(tex);
                     if (raw_view && tex && tex->gpu_written) tm_sampled->push_back(tex);
                     if (depth_img) out.depth_samples.push_back({tex, out.imgs.size()});
-                    const VkImageView view = raw_view ? raw_view : (st_dummy_textures += handle != 0, dummies.view[(int)vt]);
+                    const VkImageView view = raw_view ? raw_view : (st_dummy_textures += handle != 0, dummy_view);
                     const VkSampler samp = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
                     out.imgs.push_back(
                         {samp, view, depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL});
@@ -6052,7 +6085,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 const tex_desc_memo::PeekResult peek_res =
                     (tm_mode == 2 && !is_table)
                         ? tex_desc_memo::peek(*tm_st, fast_handle, vt, d.is_depth, tm_defer, tm_dgen, tex_desc_exact_stale,
-                                              dummies.view[(int)vt], texture_still_resolved, texture_slot_version)
+                                              dummy_view, texture_still_resolved, texture_slot_version)
                         : tex_desc_memo::PeekResult{};
                 tex_desc_memo::HitResult check_hit{};
                 bool check_touched = false;
@@ -6063,7 +6096,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         tm_touch_cb(state, entry, epoch, defer);
                     };
                     check_lookup = tex_desc_memo::lookup(*tm_st, fast_handle, vt, d.is_depth, tm_defer, tm_epoch, tm_dgen,
-                                                        tex_desc_exact_stale, dummies.view[(int)vt], check_hit,
+                                                        tex_desc_exact_stale, dummy_view, check_hit,
                                                         texture_still_resolved, tex_desc_zero_sampler, check_touch,
                                                         texture_slot_version);
                 }
@@ -6079,15 +6112,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     upload_defer_ok = st.vk_stage != VK_SHADER_STAGE_COMPUTE_BIT;   // (a draw's: its new ASTC textures may wait a frame)
                     view = handle ? texture_view_of(handle, vt, ViewUse::Sample, VK_FORMAT_UNDEFINED, &tex) : VK_NULL_HANDLE;
                     upload_defer_ok = false;
-                    // (Lichii bd0171f7) A depth-compare sample of a colour texture is undefined and differs between vendors: a
-                    // handle read from memory (an unused or stale table entry) that names one binds nothing
-                    if (is_table && view && tex && d.is_depth && !is_depth_format(tex->format)) {
-                        static std::atomic<int> told{0};
-                        if (told++ < 8)
-                            logf("vk: handle table: element %u of program %016llx names texture #%u (format %d) for a depth "
-                                 "comparison: bound as nothing", k, (unsigned long long)p.key, tex->id, (int)tex->format);
-                        view = VK_NULL_HANDLE, tex = nullptr;
-                    }
+                    guard_depth_comparison(view, tex, last_view_format, d.is_depth, is_table, p.key, k);
                     if (is_table) prev_handle = handle, prev_view = view, prev_tex = tex, have_prev = true;
                 }
                 // (the shader clamps its index to the last element: a table that names a texture there may run past the
@@ -6127,7 +6152,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 const bool depth_img = view && is_depth_texture(tex);
                 if (view && tex && tex->gpu_written) draw_sampled().push_back(tex);
                 if (depth_img) out.depth_samples.push_back({tex, out.imgs.size()});
-                if (!view) view = dummies.view[(int)vt], st_dummy_textures += handle != 0;
+                if (!view) view = dummy_view, st_dummy_textures += handle != 0;
                 // (an image of one level: no anisotropy of the row's, sampler_make)
                 const VkSampler samp = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
                 const VkDescriptorImageInfo actual_img{samp, view,
@@ -6447,12 +6472,12 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
 #endif
     DescWriter& wr = dw();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: build_descriptors resets it in place)
     if (wr.writes.empty()) return true;
-    // A failed sampler is retryable, but cannot be published to either descriptor path.
+    // A failed sampler or an unavailable image fallback cannot be published to either descriptor path.
     // Check the entire array before updating the pushed-state cache or allocating a set.
     for (const auto& w : wr.writes)
         if (w.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             for (uint32_t k = 0; k < w.descriptorCount; k++)
-                if (!w.pImageInfo[k].sampler) return false;
+                if (!w.pImageInfo[k].sampler || (!dev.null_descriptor && !w.pImageInfo[k].imageView)) return false;
     Pushed& ps = pushed()[bp == VK_PIPELINE_BIND_POINT_COMPUTE];
     if (p.push) {
         static const bool whole = env_on("RX_VK_PUSH_ALL");   // (A/B: every binding every time)
@@ -7456,6 +7481,108 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
 }
 #undef DYN_CHANGED
 
+// Comparison fallbacks require depth images with the same dimensionality as their view.
+struct DepthDummyFamily {
+    VkImage image = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    bool unsupported = false;
+};
+
+void make_depth_family(DepthDummyFamily& state, VkImageType type, bool cube,
+                       std::initializer_list<VkImageViewType> kinds) {
+    if (state.unsupported) return;
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+    ci.imageType = type;
+    ci.extent = {1, 1, 1};
+    ci.mipLevels = 1;
+    ci.arrayLayers = cube ? 6 : 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (!state.image) {
+        constexpr VkFormat formats[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
+        constexpr VkFormatFeatureFlags2 required = VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT |
+                                                   VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
+                                                   VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+        bool retry = false;
+        for (VkFormat format : formats) {
+            if ((depth_compare_features(format) & required) != required) continue;
+            VkImageFormatProperties properties{};
+            const VkResult supported = vkGetPhysicalDeviceImageFormatProperties(
+                dev.physical, format, ci.imageType, ci.tiling, ci.usage, ci.flags, &properties);
+            if (supported == VK_ERROR_FORMAT_NOT_SUPPORTED) continue;
+            if (supported != VK_SUCCESS) {
+                retry = true;
+                continue;
+            }
+            if (properties.maxArrayLayers < ci.arrayLayers) continue;
+            ci.format = format;
+            VkImage image = VK_NULL_HANDLE;
+            VmaAllocation allocation = nullptr;
+            if (create_image(ci, image, allocation)) {
+                state.image = image;
+                state.allocation = allocation;
+                state.format = format;
+                break;
+            }
+            retry = true;
+        }
+        if (!state.image) {
+            state.unsupported = !retry;
+            return;
+        }
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, ci.arrayLayers};
+        VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = state.image;
+        barrier.subresourceRange = range;
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.imageMemoryBarrierCount = 1;
+        dependency.pImageMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(rec_cmd, &dependency);
+        const VkClearDepthStencilValue zero{};
+        vkCmdClearDepthStencilImage(rec_cmd, state.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        vkCmdPipelineBarrier2(rec_cmd, &dependency);
+
+    }
+
+    for (VkImageViewType kind : kinds) {
+        if (kind == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY && !dev.features.imageCubeArray) continue;
+        VkImageView& view = dummies.depth_view[static_cast<int>(kind)];
+        if (view) continue;
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = state.image;
+        vi.viewType = kind;
+        vi.format = state.format;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kind == VK_IMAGE_VIEW_TYPE_2D ? 1u : ci.arrayLayers};
+        VkImageView created = VK_NULL_HANDLE;
+        if (vkCreateImageView(dev.device, &vi, nullptr, &created) == VK_SUCCESS) view = created;
+    }
+}
+
+void make_depth_dummies() {
+    if (dev.null_descriptor || !rec_cmd) return;
+    // The replay thread owns recording starts and descriptor construction. Recorder packets carry the resulting handles.
+    static DepthDummyFamily line, cube, plane;
+    make_depth_family(line, VK_IMAGE_TYPE_1D, false, {VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_1D_ARRAY});
+    make_depth_family(cube, VK_IMAGE_TYPE_2D, true, {VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+                                                    VK_IMAGE_VIEW_TYPE_CUBE, VK_IMAGE_VIEW_TYPE_CUBE_ARRAY});
+    // A device can support ordinary 2D depth images while rejecting the cube-compatible six-layer image.
+    if (cube.unsupported)
+        make_depth_family(plane, VK_IMAGE_TYPE_2D, false, {VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY});
+}
+
 /// Without robustness2's nullDescriptor a descriptor's image view must not be VK_NULL_HANDLE
 /// (VUID-VkWriteDescriptorSet-descriptorType-02997): 1x1 black images (1D, 2D/cube, 3D) and a view of each type, made once
 /// in the first recording (rec_cmd). Images that could not all be made are given back: the views stay null, as before
@@ -8021,6 +8148,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
         if (mapped) std::memset(mapped, 0, 65536);
         make_dummies();
     }
+    make_depth_dummies();
 }
 
 // ---- RX_VK_PASS_TRACE=1: the passes and dispatches of the last frames in stream order, logged around a flash (the
