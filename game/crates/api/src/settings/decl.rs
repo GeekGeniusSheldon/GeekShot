@@ -139,7 +139,7 @@ pub enum Codec {
     /// it and written as `output_res=WxH` (`""`: `0x0`, the game's own).
     OutputText,
     /// A control of the Controls page (`bind_<name>`): its Toggle column's `toggle_<name>=0|1` line. Its inputs'
-    /// lines, `pad_<name>=` and `key_<name>=`, are the host's (`host/nn_hid.c` `binds_load`), kept as they are.
+    /// lines, `pad_<name>=` and `key_<name>=`, are the game's bindings table (`binds::Table`), written back by it.
     Binding,
     /// The ReShade preset: `key=<id>` (`off`, `user` or `<mod id>:<preset>`, [`crate::reshade`]), the value its place
     /// in the list of presets installed.

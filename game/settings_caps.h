@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 22u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 23u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -165,8 +165,6 @@ typedef struct LsRendererStatus {
     uint8_t pipeline_list;    /* Save my pipeline list: 0 not saved this run, 1 saving, 2 saved, 3 not saved (its press) */
     uint8_t auto_load;        /* LS_LOAD_*: what the last play windows measured, under the Quality preset Auto (this PC):
                                  the game's tuning steps the Render resolution by it (engine_rules auto_tune) */
-    uint8_t binds_serial;     /* moves on when the renderer moved the host's bindings (the Controls page's Reset to defaults):
-                                 the game reads their lines back */
     uint32_t auto_load_serial; /* moves on with each measurement: the game takes each once */
     /* (the rows' lines the game words, #2434: the renderer's state, each by its own enum) */
     uint8_t fg_maker;         /* who makes the frames now: vk_framegen.h FgMaker (0 none, 1 built-in, 2 DLSS, 3 FSR 3.1,

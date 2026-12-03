@@ -336,8 +336,8 @@ pub fn set_binding(a: &J) -> Result<J, String> {
         }
     }
     fake::set_default(button, b.get("isDefault").and_then(J::as_bool).unwrap_or(true));
-    // (the renderer's move of the host's bindings, as the game's: the bindings' rows are built again)
-    with_status(|st| st.binds_serial = st.binds_serial.wrapping_add(1));
+    // (the bindings moved: their rows are built again)
+    fake::moved();
     Ok(J::Null)
 }
 

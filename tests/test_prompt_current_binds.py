@@ -1,5 +1,5 @@
 """Game-free: the controls the button prompts follow (BINDS): host/prompts_binds.c's hos_prompts_current_binds, compiled as
-it is over a stand-in hos_binding: each Switch button's pad input, then its first key (the second slot's when the first is
+it is over a stand-in game_binding: each Switch button's pad input, then its first key (the second slot's when the first is
 clear or not a key), then the first key of each way the keys move. A movement key changed without the buttons' part
 changing is noticed, and each set of movement keys gives its own controls.
 
@@ -42,7 +42,7 @@ def main():
     harness = "\n".join([
         "#include <stdio.h>", "#include <stdlib.h>", '#include "host/prompts_parts.h"',
         "static int move_key[4][2];",
-        "int hos_binding(int set, int button, int slot) {",
+        "int game_binding(int set, int button, int slot) {",
         "    if (set == HOS_BIND_KEY) {",
         "        if (button >= HOS_KEY_MOVE_UP && button <= HOS_KEY_MOVE_RIGHT) return move_key[button - HOS_KEY_MOVE_UP][slot];",
         *("        if (button == %d) return slot ? %d : %d;" % (b, k[1], k[0]) for b, k in KEYS.items()),

@@ -1,0 +1,683 @@
+//! The controls' bindings: the gamepad inputs (by position, `HOS_PAD_*`) and the keys (Windows key codes) that press
+//! each control, by the control's number (`HOS_SW_*`, then `HOS_KEY_*`, `gpu/vk/vk_api.h`).
+//!
+//! The game owns them (`longshot-game`'s `binds`): it loads the table from the settings file's `pad_<name>` and
+//! `key_<name>` lines, changes it by these rules and writes the lines back with each change. The host
+//! (`host/nn_hid.c`) only reads a copy ([`Slots`]). No state of its own, no I/O.
+
+/// The controls.
+pub const N: usize = 32;
+/// The Switch's buttons, the first of them (`HOS_SW_N`).
+pub const SWITCH_N: usize = 16;
+/// The gamepad's inputs a control can take (`HOS_PAD_N`): 0 to `PAD_N - 1`.
+pub const PAD_N: i32 = 21;
+
+/// The controls by their number, each its setting's name after `bind_` and its lines' after `pad_` and `key_`.
+pub const NAMES: [&str; N] = [
+    "a",
+    "b",
+    "x",
+    "y",
+    "ls",
+    "rs",
+    "l",
+    "r",
+    "zl",
+    "zr",
+    "plus",
+    "minus",
+    "left",
+    "up",
+    "right",
+    "down",
+    "move_up",
+    "move_down",
+    "move_left",
+    "move_right",
+    "cam_up",
+    "cam_down",
+    "cam_left",
+    "cam_right",
+    "note_l",
+    "note_r",
+    "note_a",
+    "note_y",
+    "note_x",
+    "walk",
+    "toggle_hud",
+    "sprint",
+];
+
+/// The controls the rules name.
+pub mod control {
+    /// A.
+    pub const A: usize = 0;
+    /// B.
+    pub const B: usize = 1;
+    /// X.
+    pub const X: usize = 2;
+    /// Y.
+    pub const Y: usize = 3;
+    /// The left stick's press.
+    pub const LS: usize = 4;
+    /// ZL.
+    pub const ZL: usize = 8;
+    /// Plus.
+    pub const PLUS: usize = 10;
+    /// The first of the ocarina's note controls.
+    pub const NOTE_FIRST: usize = 24;
+    /// The last of them.
+    pub const NOTE_LAST: usize = 28;
+    /// Walk.
+    pub const WALK: usize = 29;
+    /// The HUD shortcut.
+    pub const HUD: usize = 30;
+    /// Sprint.
+    pub const SPRINT: usize = 31;
+}
+use control::{A, B, HUD, LS, NOTE_FIRST, NOTE_LAST, SPRINT, WALK, X, Y};
+
+/// The gamepad's inputs the rules name (`HOS_PAD_*`).
+pub mod pad {
+    /// The bottom face button.
+    pub const SOUTH: i32 = 0;
+    /// The right face button.
+    pub const EAST: i32 = 1;
+    /// The left face button.
+    pub const WEST: i32 = 2;
+    /// The top face button.
+    pub const NORTH: i32 = 3;
+    /// The left stick's press.
+    pub const LSTICK: i32 = 7;
+}
+
+/// The Windows key codes the rules name.
+mod vk {
+    pub const LBUTTON: u8 = 0x01;
+    pub const RBUTTON: u8 = 0x02;
+    pub const MBUTTON: u8 = 0x04;
+    pub const XBUTTON1: u8 = 0x05;
+    pub const XBUTTON2: u8 = 0x06;
+    pub const TAB: u8 = 0x09;
+    pub const SHIFT: u8 = 0x10;
+    pub const CONTROL: u8 = 0x11;
+    pub const CAPITAL: u8 = 0x14;
+    pub const SPACE: u8 = 0x20;
+    pub const LEFT: u8 = 0x25;
+    pub const UP: u8 = 0x26;
+    pub const RIGHT: u8 = 0x27;
+    pub const DOWN: u8 = 0x28;
+}
+
+/// The Switch's buttons on a Switch pad's own: their default inputs.
+const PAD_DEFAULT: [i32; SWITCH_N] = [1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12];
+
+/// The default keys (those of totk-pc-recomp's docs/controls.md, github.com/valentderah/totk-pc-recomp, MIT): the
+/// mouse's left button Y and right button ZL, WASD the left stick, the arrows or IJKL the camera, Caps Lock walk. Plus
+/// is Tab alone: Enter is the key Steam Input's Desktop layout sends for a pad's A when the game is started outside
+/// Steam, so every A press also opened the game's pause menu (#1992, #1563).
+#[allow(clippy::byte_char_slices, reason = "a table of pairs of key codes, each pair written alike")]
+const KEY_DEFAULT: [[u8; 2]; N] = [
+    [b'E', 0],
+    [vk::SHIFT, 0],
+    [vk::SPACE, 0],
+    [vk::LBUTTON, 0],
+    [vk::CONTROL, 0],
+    [b'C', 0],
+    [b'Q', 0],
+    [b'R', 0],
+    [b'Z', vk::RBUTTON],
+    [b'X', b'F'],
+    [vk::TAB, 0],
+    [b'M', 0],
+    [b'1', 0],
+    [b'2', 0],
+    [b'3', 0],
+    [b'4', 0],
+    [b'W', 0],
+    [b'S', 0],
+    [b'A', 0],
+    [b'D', 0],
+    [vk::UP, b'I'],
+    [vk::DOWN, b'K'],
+    [vk::LEFT, b'J'],
+    [vk::RIGHT, b'L'],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [vk::CAPITAL, 0],
+    [0, 0],
+    [0, 0],
+];
+
+/// Sprint's moves, as `sprint_auto_bind` holds them (`HOS_SPRINT_AUTO_*`): what turning Sprint on moved, so that
+/// turning it off puts back no more than that.
+const AUTO_KEY: u32 = 1;
+const AUTO_B: u32 = 2;
+const AUTO_PAD: u32 = 4;
+const AUTO_LS_SHIFT: u32 = 3;
+/// V, where B's Shift goes.
+const KEY_V: u8 = b'V';
+
+/// `HOS_REBIND_ONE_KEY`: a key binds that slot alone, else slot 0 with the second key cleared.
+pub const REBIND_ONE_KEY: u64 = 1 << 61;
+/// `HOS_REBIND_PROBE`: only the conflicts are reported, nothing changes.
+pub const REBIND_PROBE: u64 = 1 << 62;
+/// `HOS_REBIND_SWAP`: each control that used the input gets the slot's old one.
+pub const REBIND_SWAP: u64 = 1 << 63;
+
+/// A set of inputs (`HOS_BIND_PAD`, `HOS_BIND_KEY`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Set {
+    /// The gamepad's: a `HOS_PAD_*` code, -1 none.
+    Pad,
+    /// The keyboard's and the mouse's: a Windows key code, 0 none.
+    Key,
+}
+
+/// The bindings alone, as the host copies them (`game.h` `GameBinds`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slots {
+    /// Each control's gamepad inputs, -1 none.
+    pub pad: [[i8; 2]; N],
+    /// Each control's keys, 0 none.
+    pub key: [[u8; 2]; N],
+}
+
+/// Whether a control takes gamepad inputs: all but the stick's and the camera's directions and Walk.
+#[must_use]
+pub fn has_pad(i: usize) -> bool {
+    i < SWITCH_N || is_note(i) || i == HUD || i == SPRINT
+}
+
+/// The ocarina's note controls: outside the sharing rules, one input can be a note and its other control at once.
+fn is_note(i: usize) -> bool {
+    (NOTE_FIRST..=NOTE_LAST).contains(&i)
+}
+
+/// The controls that trade gamepad inputs: the Switch's buttons and Sprint.
+fn pad_swaps(i: usize) -> bool {
+    i < SWITCH_N || i == SPRINT
+}
+
+/// The controls that take a key from each other.
+fn key_swaps(i: usize) -> bool {
+    !is_note(i) && i != HUD
+}
+
+fn is_mouse(code: i32) -> bool {
+    [vk::LBUTTON, vk::RBUTTON, vk::MBUTTON, vk::XBUTTON1, vk::XBUTTON2].iter().any(|&b| i32::from(b) == code)
+}
+
+/// A pad code a slot can hold, -1 none (`None`: not one).
+fn pad_slot(code: i32) -> Option<i8> {
+    (-1..PAD_N).contains(&code).then(|| i8::try_from(code).ok()).flatten()
+}
+
+/// A line's number as C's `atoi` reads it: the leading digits, 0 when there are none.
+fn atoi(text: &str) -> i64 {
+    let t = text.trim_start();
+    let (sign, t) = match t.strip_prefix('-') {
+        Some(t) => (-1, t),
+        None => (1, t.strip_prefix('+').unwrap_or(t)),
+    };
+    sign * t
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0i64, |n, d| n.saturating_mul(10).saturating_add(i64::from(d - b'0')))
+}
+
+/// The controls' bindings and Sprint's moves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Table {
+    slots: Slots,
+    /// What Sprint's layout moved (`sprint_auto_bind`).
+    sprint_auto: u32,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        let mut slots = Slots { pad: [[-1; 2]; N], key: KEY_DEFAULT };
+        for (slot, code) in slots.pad.iter_mut().zip(PAD_DEFAULT) {
+            slot[0] = pad_slot(code).unwrap_or(-1);
+        }
+        Self { slots, sprint_auto: 0 }
+    }
+}
+
+impl Table {
+    /// The bindings for the host.
+    #[must_use]
+    pub fn slots(&self) -> &Slots {
+        &self.slots
+    }
+
+    /// The table the settings file's lines make (`line`: a key's text, `None` for no line); what the file leaves out
+    /// keeps its default. The second value: whether a file from before the Walk control gave its default key to
+    /// another control, which keeps it (Walk then has none).
+    #[must_use]
+    pub fn from_lines(line: impl Fn(&str) -> Option<String>) -> (Self, bool) {
+        let mut t = Self::default();
+        let mut walk_named = false;
+        let code = |text: &str| {
+            let n = atoi(text);
+            let digits = text.trim_start().trim_start_matches(['+', '-']);
+            let n = if digits.starts_with(|c: char| c.is_ascii_digit()) { n } else { -1 };
+            i32::try_from(n).ok().filter(|c| (0..PAD_N).contains(c)).and_then(pad_slot).unwrap_or(-1)
+        };
+        let key = |text: &str| u8::try_from(atoi(text)).unwrap_or(0);
+        for (i, name) in NAMES.iter().enumerate() {
+            if has_pad(i)
+                && let Some(v) = line(&format!("pad_{name}"))
+            {
+                let (a, b) = v.split_once(',').map_or((v.as_str(), None), |(a, b)| (a, Some(b)));
+                t.slots.pad[i] = [code(a), b.map_or(-1, code)];
+            }
+            if let Some(v) = line(&format!("key_{name}")) {
+                let (a, b) = v.split_once(',').map_or((v.as_str(), None), |(a, b)| (a, Some(b)));
+                t.slots.key[i] = [key(a), b.map_or(0, key)];
+                walk_named |= i == WALK;
+            }
+        }
+        if let Some(v) = line("sprint_auto_bind")
+            && let Ok(flags) = u32::try_from(atoi(&v))
+            && i64::from(flags) < (i64::from(PAD_N) + 1) << AUTO_LS_SHIFT
+        {
+            t.sprint_auto = flags;
+        }
+        let walk = KEY_DEFAULT[WALK][0];
+        let taken = !walk_named && t.slots.key.iter().enumerate().any(|(i, k)| i != WALK && k.contains(&walk));
+        if taken {
+            t.slots.key[WALK][0] = 0;
+        }
+        (t, taken)
+    }
+
+    /// The file's lines: `pad_<name>=<input>[,<second>]` for a control with gamepad inputs, `key_<name>=<first>,<second>`
+    /// for every one, and `sprint_auto_bind` (empty text: no line).
+    #[must_use]
+    pub fn lines(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let auto = self.sprint_auto_valid(self.sprint_auto);
+        out.push(("sprint_auto_bind".to_owned(), if auto == 0 { String::new() } else { auto.to_string() }));
+        for (i, name) in NAMES.iter().enumerate() {
+            if has_pad(i) {
+                let [a, b] = self.slots.pad[i];
+                out.push((format!("pad_{name}"), if b >= 0 { format!("{a},{b}") } else { a.to_string() }));
+            }
+            let [a, b] = self.slots.key[i];
+            out.push((format!("key_{name}"), format!("{a},{b}")));
+        }
+        out
+    }
+
+    /// The input bound to a control's slot (0 or 1): a gamepad's code (-1 none), a key's (0 none).
+    #[must_use]
+    pub fn binding(&self, set: Set, button: usize, slot: usize) -> i32 {
+        let none = if set == Set::Pad { -1 } else { 0 };
+        if button >= N || slot > 1 {
+            return none;
+        }
+        match set {
+            Set::Pad => i32::from(self.slots.pad[button][slot]),
+            Set::Key => i32::from(self.slots.key[button][slot]),
+        }
+    }
+
+    fn pad(&self, button: usize, slot: usize) -> i32 {
+        self.binding(Set::Pad, button, slot)
+    }
+
+    fn key(&self, button: usize, slot: usize) -> i32 {
+        self.binding(Set::Key, button, slot)
+    }
+
+    /// Sprint's moves held to what the slots show now: binding swaps can undo them.
+    fn sprint_auto_valid(&self, mut flags: u32) -> u32 {
+        let keys = &self.slots.key;
+        if keys[SPRINT][0] != vk::SHIFT {
+            flags &= !AUTO_KEY;
+        }
+        // (B's move stands on its own: B goes back to Shift while B is still on V and no control the player chose has
+        // Shift, Sprint's own automatic Shift aside)
+        if keys[B][0] != KEY_V {
+            flags &= !AUTO_B;
+        }
+        if flags & AUTO_B != 0 {
+            let chosen = keys.iter().enumerate().any(|(i, k)| {
+                k.iter().enumerate().any(|(s, &c)| c == vk::SHIFT && !(i == SPRINT && s == 0 && flags & AUTO_KEY != 0))
+            });
+            if chosen {
+                flags &= !AUTO_B;
+            }
+        }
+        let alternate = i32::try_from(flags >> AUTO_LS_SHIFT).unwrap_or(i32::MAX) - 1;
+        if alternate >= PAD_N
+            || alternate == pad::LSTICK
+            || self.pad(SPRINT, 0) != pad::LSTICK
+            || self.pad(LS, 0) != alternate
+            || self.pad(LS, 1) != -1
+        {
+            flags &= AUTO_KEY | AUTO_B;
+        }
+        if flags & AUTO_PAD != 0 { flags } else { flags & (AUTO_KEY | AUTO_B) }
+    }
+
+    /// One slot set. A gamepad input already bound to a slot trades places with the input being replaced; into an
+    /// empty slot it is taken only from a control that keeps another input (none left without one). A key is taken
+    /// from the other controls. The ocarina's notes and the HUD shortcut are outside these rules. `code` -1 (pad) or 0
+    /// (key) clears the slot. What the slot cannot take changes nothing.
+    pub fn set(&mut self, set: Set, button: usize, slot: usize, code: i32) {
+        if button >= N || slot > 1 {
+            return;
+        }
+        match set {
+            Set::Pad => {
+                let Some(new) = pad_slot(code).filter(|_| has_pad(button)) else { return };
+                if pad_swaps(button) && code >= 0 && code != self.pad(button, slot) {
+                    let old = self.slots.pad[button][slot];
+                    let only = |i: usize, k: usize| {
+                        pad_swaps(i) && self.slots.pad[i][k] == new && self.slots.pad[i][1 - k] < 0
+                    };
+                    if old < 0 && (0..N).any(|i| (0..2).any(|k| only(i, k))) {
+                        return;
+                    }
+                    for i in (0..N).filter(|&i| pad_swaps(i)) {
+                        for k in 0..2 {
+                            if self.slots.pad[i][k] != new {
+                                continue;
+                            }
+                            if old >= 0 {
+                                self.slots.pad[i][k] = old;
+                            } else if k == 0 {
+                                self.slots.pad[i] = [self.slots.pad[i][1], -1];
+                            } else {
+                                self.slots.pad[i][1] = -1;
+                            }
+                        }
+                    }
+                }
+                self.slots.pad[button][slot] = new;
+            }
+            Set::Key => {
+                let Ok(new) = u8::try_from(code) else { return };
+                if is_note(button) && is_mouse(code) {
+                    return; // (a note is a key or a pad button, never a mouse click)
+                }
+                if key_swaps(button) && new != 0 {
+                    for (_, keys) in self.slots.key.iter_mut().enumerate().filter(|(i, _)| key_swaps(*i)) {
+                        for k in keys {
+                            if *k == new {
+                                *k = 0;
+                            }
+                        }
+                    }
+                }
+                self.slots.key[button][slot] = new;
+            }
+        }
+        let mut flags = self.sprint_auto_valid(self.sprint_auto);
+        // (an explicit edit owns the slot even if its value did not change)
+        if set == Set::Pad && (button == SPRINT || button == LS) {
+            flags &= AUTO_KEY | AUTO_B;
+        }
+        if set == Set::Key && slot == 0 {
+            if button == SPRINT {
+                flags &= !AUTO_KEY;
+            }
+            if button == B {
+                flags &= !AUTO_B;
+            }
+        }
+        self.sprint_auto = flags;
+    }
+
+    /// A rebind that asks first: `code` bound to a control's slot when the controls that use it already are those
+    /// `approved` names (a bit each; none used: 0). Returns whether it bound, and the controls that use it. The flags
+    /// [`REBIND_PROBE`] (report only: true when none uses it), [`REBIND_SWAP`] (each of them gets the slot's old input)
+    /// and [`REBIND_ONE_KEY`] come in `approved`'s top bits.
+    pub fn rebind(&mut self, set: Set, button: usize, slot: usize, code: i32, approved: u64) -> (bool, u64) {
+        let takes = match set {
+            Set::Pad => button < N && has_pad(button) && (0..PAD_N).contains(&code),
+            Set::Key => button < N && (1..=255).contains(&code) && !(is_note(button) && is_mouse(code)),
+        };
+        if !takes || slot > 1 {
+            return (false, 0);
+        }
+        let shared = match set {
+            Set::Pad => !pad_swaps(button),
+            Set::Key => !key_swaps(button),
+        };
+        let uses = |t: &Self, i: usize| t.binding(set, i, 0) == code || t.binding(set, i, 1) == code;
+        let swaps = |i: usize| if set == Set::Pad { pad_swaps(i) } else { key_swaps(i) };
+        let mut conflicts = 0u64;
+        if !shared {
+            for i in (0..N).filter(|&i| i != button && swaps(i) && uses(self, i)) {
+                conflicts |= 1 << i;
+            }
+        }
+        let rows = approved & !(REBIND_PROBE | REBIND_SWAP | REBIND_ONE_KEY);
+        let probe = approved & REBIND_PROBE != 0;
+        if probe || (conflicts != 0 && conflicts != rows) {
+            return (probe && conflicts == 0, conflicts);
+        }
+        let one_key = approved & REBIND_ONE_KEY != 0;
+        let key_slot = if one_key { slot } else { 0 };
+        let old = self.binding(set, button, if set == Set::Pad { slot } else { key_slot });
+        let had_old = if set == Set::Pad { old >= 0 } else { old > 0 };
+        let swapped = approved & REBIND_SWAP != 0 && conflicts != 0 && had_old && old != code;
+        let taken = |i: usize| conflicts >> i & 1 != 0;
+        if swapped {
+            for i in (0..N).filter(|&i| i != button && taken(i)) {
+                for k in 0..2 {
+                    if self.binding(set, i, k) != code {
+                        continue;
+                    }
+                    match set {
+                        Set::Pad => self.slots.pad[i][k] = i8::try_from(old).unwrap_or(-1),
+                        Set::Key => self.slots.key[i][k] = u8::try_from(old).unwrap_or(0),
+                    }
+                }
+            }
+            match set {
+                Set::Pad => self.set(set, button, slot, -1), // (so `set`'s own swap finds nothing to move)
+                Set::Key => self.slots.key[button][key_slot] = 0,
+            }
+        }
+        match set {
+            Set::Pad => {
+                for i in (0..N).filter(|&i| !swapped && taken(i)) {
+                    if self.pad(i, 0) == code {
+                        let alternate = self.pad(i, 1);
+                        self.set(Set::Pad, i, 0, -1);
+                        self.set(Set::Pad, i, 1, -1);
+                        if alternate >= 0 && alternate != code {
+                            self.slots.pad[i][0] = i8::try_from(alternate).unwrap_or(-1);
+                        }
+                    } else {
+                        self.set(Set::Pad, i, 1, -1);
+                    }
+                }
+                // (moving between slots of the same control also leaves only one copy)
+                if !shared && self.pad(button, 1 - slot) == code {
+                    self.set(Set::Pad, button, 1 - slot, -1);
+                }
+                self.set(set, button, slot, code);
+            }
+            Set::Key if one_key => {
+                if self.key(button, 1 - slot) == code {
+                    self.set(set, button, 1 - slot, 0);
+                }
+                self.set(set, button, slot, code);
+            }
+            Set::Key => {
+                // (the Controls grid's one key cell: the key alone)
+                self.set(set, button, 0, code);
+                self.set(set, button, 1, 0);
+            }
+        }
+        (true, conflicts)
+    }
+
+    /// A control's default inputs with the Sprint setting at `sprint`: (the pad's, the first key, the second).
+    fn defaults_of(&self, button: usize, sprint: bool) -> (i32, i32, i32) {
+        let mut primary = if button < SWITCH_N { PAD_DEFAULT[button] } else { -1 };
+        let [mut first, second] = KEY_DEFAULT[button].map(i32::from);
+        let shift = i32::from(vk::SHIFT);
+        if sprint && button == SPRINT {
+            primary = pad::LSTICK;
+            first = shift;
+        }
+        if sprint && button == B {
+            let moved = self.sprint_auto_valid(self.sprint_auto) & AUTO_B != 0;
+            if moved || self.key(SPRINT, 0) == shift || self.key(SPRINT, 1) == shift {
+                first = i32::from(KEY_V);
+            }
+        }
+        if sprint && button == LS && (self.pad(SPRINT, 0) == pad::LSTICK || self.pad(SPRINT, 1) == pad::LSTICK) {
+            primary = -1;
+        }
+        (primary, first, second)
+    }
+
+    /// Whether a control's inputs are its defaults.
+    #[must_use]
+    pub fn is_default(&self, button: usize, sprint: bool) -> bool {
+        if button >= N {
+            return true;
+        }
+        let (primary, first, second) = self.defaults_of(button, sprint);
+        self.pad(button, 0) == primary
+            && self.pad(button, 1) == -1
+            && self.key(button, 0) == first
+            && self.key(button, 1) == second
+    }
+
+    /// One control's inputs back to its defaults, each slot set as an edit sets it.
+    pub fn reset(&mut self, button: usize, sprint: bool) {
+        if button >= N {
+            return;
+        }
+        let (primary, first, second) = self.defaults_of(button, sprint);
+        if has_pad(button) {
+            self.set(Set::Pad, button, 1, -1);
+            self.set(Set::Pad, button, 0, primary);
+        }
+        self.set(Set::Key, button, 0, first);
+        self.set(Set::Key, button, 1, second);
+    }
+
+    /// Every control back to its defaults (the Controls page's Reset to defaults): with Sprint on, its layout again.
+    pub fn reset_all(&mut self, sprint: bool) {
+        *self = Self::default();
+        if sprint {
+            self.sprint_layout(true);
+        }
+    }
+
+    /// Sprint turned on: it gets Shift and the left stick's press where they are still the defaults' (Shift on B, which
+    /// moves to V when no control has V; the press on LS, which keeps its other input), and only when Sprint has none of
+    /// its own. Off: those go back to B and LS. A control the player rebound is left as it is.
+    pub fn sprint_layout(&mut self, on: bool) {
+        let mut moved = self.sprint_auto_valid(self.sprint_auto);
+        let shift = i32::from(vk::SHIFT);
+        let v = i32::from(KEY_V);
+        let used = |t: &Self, code: u8| t.slots.key.iter().any(|k| k.contains(&code));
+        if on {
+            if self.key(SPRINT, 0) == 0 && self.key(SPRINT, 1) == 0 {
+                if self.key(B, 0) == shift && !used(self, KEY_V) {
+                    self.set(Set::Key, B, 0, v);
+                    moved |= AUTO_B;
+                }
+                if !used(self, vk::SHIFT) {
+                    self.set(Set::Key, SPRINT, 0, shift);
+                    moved |= AUTO_KEY;
+                }
+            }
+            if self.pad(SPRINT, 0) < 0 && self.pad(SPRINT, 1) < 0 && self.pad(LS, 0) == pad::LSTICK {
+                let other = self.pad(LS, 1); // (LS's Input 2 moves into its Input 1)
+                self.set(Set::Pad, LS, 1, -1);
+                self.set(Set::Pad, LS, 0, other);
+                self.set(Set::Pad, SPRINT, 0, pad::LSTICK);
+                if self.pad(SPRINT, 0) == pad::LSTICK {
+                    moved |= AUTO_PAD | (u32::try_from(other + 1).unwrap_or(0) << AUTO_LS_SHIFT);
+                }
+            }
+            self.sprint_auto = self.sprint_auto_valid(moved);
+            return;
+        }
+        if moved & AUTO_B != 0 {
+            self.set(Set::Key, B, 0, shift); // (taken from Sprint; V is free again)
+        } else if moved & AUTO_KEY != 0 {
+            self.set(Set::Key, SPRINT, 0, 0);
+        }
+        if moved & AUTO_PAD != 0 {
+            let other = self.pad(LS, 0);
+            self.set(Set::Pad, SPRINT, 0, -1);
+            self.set(Set::Pad, LS, 0, pad::LSTICK);
+            if other >= 0 {
+                self.set(Set::Pad, LS, 1, other);
+            }
+        }
+        self.sprint_auto = 0;
+    }
+
+    /// A Layout preset's inputs bound: 0 to 2 the face buttons (Nintendo, Xbox / PC, Swap Face), 3 every button the
+    /// Switch pad's own. Another value binds nothing.
+    pub fn apply_preset(&mut self, preset: i64) {
+        const WANT: [[i32; 4]; 3] = [
+            [pad::EAST, pad::SOUTH, pad::NORTH, pad::WEST],
+            [pad::SOUTH, pad::EAST, pad::WEST, pad::NORTH],
+            [pad::SOUTH, pad::EAST, pad::NORTH, pad::WEST],
+        ];
+        let wanted: Vec<(usize, i32)> = match preset {
+            0..=2 => [A, B, X, Y].into_iter().zip(WANT[usize::try_from(preset).unwrap_or(0)]).collect(),
+            3 => (0..SWITCH_N).zip(PAD_DEFAULT).collect(),
+            _ => return,
+        };
+        // (again while a button is not the preset's: an empty Input 1 stays as it is when the input asked for is
+        // another button's only one, and that button may take its own new input later in the same pass)
+        for _ in 0..wanted.len() {
+            let mut done = true;
+            for &(button, code) in &wanted {
+                if self.pad(button, 0) != code {
+                    self.set(Set::Pad, button, 0, code);
+                    done = false;
+                }
+            }
+            if done {
+                break;
+            }
+        }
+    }
+
+    /// The Layout preset the bindings make now: 0 Nintendo, 1 Xbox / PC, 2 Swap Face, 3 Switch 2 Pro (every button the
+    /// pad's own, the Switch's prompts, a preset other than Nintendo chosen: `now`), 4 Custom. `prompts` the Button
+    /// prompts setting (1 Switch).
+    #[must_use]
+    pub fn detect_preset(&self, prompts: i64, now: i64) -> i64 {
+        let faces = [A, B, X, Y].map(|b| self.pad(b, 0));
+        if faces == [pad::EAST, pad::SOUTH, pad::NORTH, pad::WEST] {
+            let own = prompts == 1 && now != 0 && (0..SWITCH_N).all(|i| self.pad(i, 0) == PAD_DEFAULT[i]);
+            return if own { 3 } else { 0 };
+        }
+        if faces == [pad::SOUTH, pad::EAST, pad::WEST, pad::NORTH] {
+            return 1;
+        }
+        if faces == [pad::SOUTH, pad::EAST, pad::NORTH, pad::WEST] {
+            return 2;
+        }
+        4
+    }
+
+    /// Sprint's moves (`HOS_BIND_SPRINT_AUTO`), held to what the slots show.
+    #[must_use]
+    pub fn sprint_auto(&self) -> u32 {
+        self.sprint_auto_valid(self.sprint_auto)
+    }
+}
+
+#[cfg(test)]
+mod tests;

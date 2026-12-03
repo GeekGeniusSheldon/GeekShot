@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 # (the keys' names, one table)
 key-names.workspace = true
+# (the controls' names, one table)
+binds.workspace = true
 
 [features]
 # An in-process stand-in for the host, for game-free tests: guest memory as a buffer of the test's, a log kept in

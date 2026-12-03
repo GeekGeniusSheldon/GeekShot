@@ -1,5 +1,5 @@
 /* The player's settings file, settings.toml (options_path.h; written by the game alone, which hands the host and the renderer
-   its lines: game_options_value, game/game.h). The builder chooses it and says it in its channel's hello
+   its lines: game_setting_line, game/game.h). The builder chooses it and says it in its channel's hello
    (build_core::channel::Start's settings; build_core::settings_folder): the profile's settings/settings.toml (LONGSHOT_PROFILE,
    which longshot-builder's play sets: host/longshot_profile.h), else the game folder's settings/settings.toml (config/ in an
    organized build). It makes the folder, moves an older Longshot's file into it once and copies the game folder's

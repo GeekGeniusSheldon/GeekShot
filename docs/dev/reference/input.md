@@ -2,8 +2,21 @@
 
 The game sees one Pro Controller on Npad No. 1. [`host/nn_hid.c`](../../../host/nn_hid.c) builds it by merging every
 source: SDL controllers, XInput, the keyboard and the mouse. Buttons map by position (the bottom face button is the
-Switch's bottom one, B). The player's bindings come from the Insert menu's Controls page and are saved in
-the settings file, `settings.toml`, which the host reads through the game (`host/nn_hid.c` `binds_load`). Player-facing controls are in [Settings](../../user/graphics-and-controls.md).
+Switch's bottom one, B). Player-facing controls are in [Settings](../../user/graphics-and-controls.md).
+
+## Bindings
+
+The bindings are the game's. [`game/crates/binds`](../../../game/crates/binds) is the table (which gamepad inputs and keys
+press each control) and its rules: the defaults, what a rebind takes from other controls, Sprint's layout and the Layout
+presets. `longshot-game` keeps it beside the settings (`settings_now.rs`), reads it from the file's `pad_<name>`,
+`key_<name>` and `sprint_auto_bind` lines, and writes them back with every change, so nothing has to report that the
+bindings moved. Turning the Sprint row on or off, choosing a Layout preset and Reset to defaults are changes of it like a
+rebind. A start changes none of them: a file's inputs are the player's.
+
+The host only reads: `host/nn_hid.c` copies the table when `game_binds_generation` moves (`game_binds_read`), and a read
+of the controllers keeps the copy it began with. Sprint's row and Toggle are in the copy, published with the bindings
+they go with. The renderer and the button prompts ask for single slots
+(`game_binding`).
 
 | Source | Code | Notes |
 |---|---|---|

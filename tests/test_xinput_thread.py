@@ -111,7 +111,7 @@ int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {
     return 0;
 }
 static void binds_load(void) {}
-static SRWLOCK pad_bind_lock = SRWLOCK_INIT;
+static void binds_fresh(void) {}
 static int pad_bind[HOS_KEY_N][2] = {[HOS_KEY_TOGGLE_HUD] = {-1, -1}};
 static int sampled_pad(int i, int k) { return pad_bind[i][k]; }
 static LONG hud_bind_generation;
@@ -171,7 +171,7 @@ def main():
         re.search(r"^enum \{ HOS_PAD_TOUCHPAD = \d+ \};", api, re.M).group(0),
         PRELUDE,
         HOS_SETTING_C,
-        block(hid, "static const signed char pad_default[HOS_SW_N] =") + ";",
+        "static const signed char pad_default[HOS_SW_N] = {1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12};",
         block(hid, "static void stick_max("), block(hid, "static uint64_t hud_pad_mask("),
         block(hid, "static uint64_t bound_pad_buttons("), state,
         block(hid, "void hos_filter_stick("), "void hos_stick_range(int percent, int32_t v[4]);",

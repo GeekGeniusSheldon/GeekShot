@@ -8,7 +8,7 @@
 //! Longshot's own area mods' and any mod's). What only this PC knows comes from the renderer's capabilities
 //! (`host_sys::settings_link`): the lists a choice goes on with (`choicesFrom`), a row a capability hides (`needs`), the
 //! settings locked here and why, an upscaler's reason. The renderer's buttons are pressed through its typed action; the
-//! Play recording page is the host's recordings (`super::recordings`), the Controls grid the host's bindings.
+//! Play recording page is the host's recordings (`super::recordings`), the Controls grid the game's bindings.
 //!
 //! Every text the mod reads is in the menu's language, looked up in the mod's own strings (its i18n, `text_for`). A
 //! change settles its Promise at once; the engine hands it to the mod at the next acquire phase. The engine pushes:
@@ -1640,6 +1640,10 @@ impl SettingsHostApi for Services {
             });
             self.settings_host.borrow_mut().recordings.press(key, super::recordings::sync_of(drift));
             promise.resolve(Value::Bool(true));
+        } else if key == "bindings_reset" && self.hosts().at_start.is_some_and(|a| a.reset_controls()) {
+            // (the Controls page's Reset to defaults: the game owns the bindings)
+            self.binds_moved();
+            promise.resolve(Value::Bool(true));
         } else if let Some((row, button)) = self
             .service_row(key)
             .filter(|r| matches!(r.kind, SettingKind::Binding { .. }))
@@ -1757,15 +1761,10 @@ impl SettingsHostApi for Services {
 }
 
 impl Services {
-    /// The host's controls changed (a bind, a swap, a binding's Reset): every binding's row is built again, and the
-    /// controls' lines and the Layout preset are written as the host now holds them.
+    /// The controls' bindings changed (a bind, a swap, a Reset): every binding's row is built again.
     fn binds_moved(&self) {
         let mut sv = self.settings_host.borrow_mut();
         sv.binds = sv.binds.wrapping_add(1);
-        drop(sv);
-        if let Some(a) = self.hosts().at_start {
-            a.controls_changed();
-        }
     }
 }
 

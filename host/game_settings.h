@@ -34,7 +34,7 @@ static inline int hos_input_held(void) {
     })
 
 /* The Controls page's Toggle column as the hold mask host/nn_hid.c reads: bit n the Switch button n (HOS_SW_*, its
-   bind_names order), Plus and Minus never; none before the game's first snapshot */
+   binds::NAMES order), Plus and Minus never; none before the game's first snapshot */
 static inline uint32_t hos_hold_toggles(const LsSettings *s) {
     if (!s) return 0;
     const int on[16] = {s->bind_a, s->bind_b, s->bind_x, s->bind_y, s->bind_ls, s->bind_rs, s->bind_l, s->bind_r,

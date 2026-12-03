@@ -430,6 +430,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "binds"
+version = "0.1.0"
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2372,6 +2376,7 @@ checksum = "5286b48a73829e3541cd9f533359c01150f7879e2716796eda0631ad5fe7e668"
 name = "host-sys"
 version = "0.1.0"
 dependencies = [
+ "binds",
  "key-names",
 ]
 
@@ -3306,6 +3311,7 @@ name = "longshot-game"
 version = "0.1.0"
 dependencies = [
  "api",
+ "binds",
  "build-core",
  "build-driver",
  "cloth",

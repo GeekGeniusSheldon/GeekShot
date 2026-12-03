@@ -419,8 +419,8 @@ pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: O
     move_old(values, version, aspect, &mut set);
 }
 
-/// What the host's `binds_load` changed in an older file's controls' lines (`options_version` below 3 and 8), in the
-/// document: they are the host's lines, kept as text. Before 3 the mouse's buttons were no bindings, and `key_y` and
+/// The moves of an older file's controls' lines (`options_version` below 3 and 8), in the
+/// document, before the bindings table reads them. Before 3 the mouse's buttons were no bindings, and `key_y` and
 /// `key_zl` written without them pressed Y and ZL by themselves: each goes into its control's empty second slot when no
 /// other control has it. Before 8 Plus was Tab and Enter, and Enter is what controller software sends for a pad's A
 /// (#1992): that old default pair is Tab alone. A pair the player chose is kept.

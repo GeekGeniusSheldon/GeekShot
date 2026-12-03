@@ -6,7 +6,7 @@ What Walk does with the key is the sprint-walk system mod's (game/game.h game_wa
 game/mods/sprint-walk's walk.rs and settings.rs, whose own tests check the toggle, the tilt and the row's range); the
 host reads the Walk key and the movement keys and hands them over. host/nn_hid.c's read_input and its binding table are
 compiled alone, with a stand-in for the mod's two functions that does what it does (as the C did, its log lines too), against fake key states, a fake
-window, pad and mouse, and a fake longshot_options.ini: Caps Lock walks by default; the tilt is the row's percent
+window, pad and mouse, and a stand-in for the game's bindings: Caps Lock walks by default; the tilt is the row's percent
 (15 to 90, anything else its default), a diagonal by its length; the camera keys, the pads and the mouse keep theirs;
 Toggle switches on a press, not while the Insert menu has the keys or the window is behind another one, and a key held
 as they come back counts after its release; the key can be rebound (a mouse button too) and taken by another control;
@@ -115,6 +115,7 @@ static const char *hos_options_file(void) {   /* (host/options_path.c: here, bes
     return p;
 }
 #include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
+#include "game_binds_stub.h"
 /* the keys held, the Insert menu (its hold of the input), the Walk mode and Walk speed rows, the window in front */
 static int held[256], menu_open, walk_mode, walk_speed, front = 1;
 int setting_value(const char *field, int otherwise) {
@@ -201,7 +202,7 @@ static void poll(void) {
     CHECK(oc_consumed_pads == 0);   /* the inactive note layer must not consume the controller while walking */
     /* Sprint's Toggle as the controls left it (on by default: it does nothing with the Sprint row off, as here); no
        exclusive input in these cases */
-    CHECK(sprint_toggle_frame == (int)sprint_toggle_mode && sprint_toggle_frame == 1 && !sprint_excluded);
+    CHECK(sprint_toggle_frame == 1 && !sprint_excluded);
 }
 static void release(void) { memset(held, 0, sizeof held); }
 static int near_share(int32_t v, int percent) {   /* (a straight tilt: percent of 32767, within one step) */
@@ -215,8 +216,8 @@ static int diagonal_share(int32_t x, int32_t y, int percent) {   /* (a diagonal'
 static int logged(const char *text) { return strstr(logs, text) != NULL; }
 static void defaults(void) {
     binds_load();
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == VK_CAPITAL && hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 1) == 0);
-    CHECK(hos_binding(HOS_BIND_PAD, HOS_KEY_WALK, 0) == -1);   /* keys only */
+    CHECK(game_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == VK_CAPITAL && game_binding(HOS_BIND_KEY, HOS_KEY_WALK, 1) == 0);
+    CHECK(game_binding(HOS_BIND_PAD, HOS_KEY_WALK, 0) == -1);   /* keys only */
     CHECK(WALK_SPEED_DEFAULT >= 20 && WALK_SPEED_DEFAULT <= 90);
     /* running: W gives the stick's edge, W and D both axes' (as before) */
     release(), held['W'] = 1, poll();
@@ -307,15 +308,15 @@ static void defaults(void) {
     held[VK_CAPITAL] = 1, poll();
     CHECK(near_share(st[1], WALK_SPEED_DEFAULT));
     /* rebinding: Caps Lock given to another control leaves Walk; another key walks; Reset to defaults */
-    hos_bind(HOS_BIND_KEY, HOS_SW_X, 0, VK_CAPITAL);
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == 0);
+    game_bind(HOS_BIND_KEY, HOS_SW_X, 0, VK_CAPITAL);
+    CHECK(game_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == 0);
     poll();
     CHECK(st[1] == 32767 && (buttons >> HOS_SW_X & 1));
-    hos_bind(HOS_BIND_KEY, HOS_KEY_WALK, 0, 'V');
+    game_bind(HOS_BIND_KEY, HOS_KEY_WALK, 0, 'V');
     release(), held['W'] = held['V'] = 1, poll();
     CHECK(near_share(st[1], WALK_SPEED_DEFAULT));
     /* a mouse button: only while the mouse is captured, once the click that captured it was let go */
-    hos_bind(HOS_BIND_KEY, HOS_KEY_WALK, 0, VK_XBUTTON1);
+    game_bind(HOS_BIND_KEY, HOS_KEY_WALK, 0, VK_XBUTTON1);
     release(), held['W'] = held[VK_XBUTTON1] = 1, poll();
     CHECK(st[1] == 32767);
     mouse_captured = 1, poll();
@@ -323,8 +324,6 @@ static void defaults(void) {
     held[VK_XBUTTON1] = 0, poll(), held[VK_XBUTTON1] = 1, poll();
     CHECK(near_share(st[1], WALK_SPEED_DEFAULT));
     mouse_captured = 0;
-    hos_bind(HOS_BIND_KEY, -1, 0, 0);
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == VK_CAPITAL);
 }
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
@@ -332,20 +331,6 @@ int main(int argc, char **argv) {
     const char *mode = argv[1];
     if (!strcmp(mode, "defaults")) {
         defaults();
-    } else if (!strcmp(mode, "taken")) {   /* key_x=20: Caps Lock is X's, and the file has no key_walk */
-        binds_load();
-        CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_X, 0) == VK_CAPITAL && hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == 0);
-        CHECK(logged("hid: no Walk key: longshot_options.ini gives its default key (20) to another control"));
-        release(), held['W'] = held[VK_CAPITAL] = 1, poll();
-        CHECK(st[1] == 32767 && (buttons >> HOS_SW_X & 1));
-    } else if (!strcmp(mode, "named")) {   /* key_x=20 and key_walk=86: both as the file says */
-        binds_load();
-        CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_X, 0) == VK_CAPITAL && hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == 'V');
-        CHECK(!logged("no Walk key"));
-    } else if (!strcmp(mode, "kept")) {   /* a file from before without Caps Lock in it: Walk keeps its default */
-        binds_load();
-        CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_X, 0) == VK_SPACE && hos_binding(HOS_BIND_KEY, HOS_KEY_WALK, 0) == VK_CAPITAL);
-        CHECK(!logged("no Walk key"));
     } else {
         return 2;
     }
@@ -354,15 +339,11 @@ int main(int argc, char **argv) {
 }
 """
 
-INI = {"defaults": None, "taken": "key_x=20,0\n", "named": "key_x=20,0\nkey_walk=86,0\n", "kept": "key_x=32,0\n"}
+INI = {"defaults": None}   # (an older file's Walk key: game/crates/binds)
 
 
 def read(*parts):
     return ROOT.joinpath(*parts).read_text(encoding="utf-8")
-
-
-def names(text):
-    return re.findall(r'"([a-z_]+)"', text[text.index("bind_names[HOS_KEY_N] = {"):].split("};")[0])
 
 
 class WalkKeyTests(unittest.TestCase):
@@ -372,7 +353,8 @@ class WalkKeyTests(unittest.TestCase):
             self.skipTest("no C compiler")
         hid = read("host", "nn_hid.c")
         code = [block(hid, "enum { B_A"), block(hid, "static int key("), block(hid, "static int kmap_down("),
-                between(hid, "static const char *const bind_names[HOS_KEY_N]", "void hos_bind(int set, int button, int slot, int code) {"),
+                between(hid, "static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"),
+                hid[hid.index("volatile uint64_t hos_oc_note_bits;"):hid.index("/* The shortcut owns its physical inputs")],
                 between(hid, "static int mouse_vk_slot(", "static int bound_down("), block(hid, "static void stick_max("),
                 block(hid, "static uint64_t hud_pad_mask("), block(hid, "static uint64_t bound_pad_buttons("),
                 block(hid, "static void hud_shortcut("), block(hid, "static void oc_notes("),
@@ -406,8 +388,10 @@ class WalkKeyTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "scripts"))
         from devtools import mod_manifest
         binds = [s for s in mod_manifest.read(ROOT / "game" / "mods" / "controls").get("settings", []) if s.get("type") == "binding"]
-        self.assertEqual(sorted(names(hid)), sorted(s["id"][5:] for s in binds))
-        self.assertEqual(names(hid)[-3:], ["walk", "toggle_hud", "sprint"])
+        table = read("game", "crates", "binds", "src", "lib.rs")
+        names = re.findall(r'"([a-z_]+)"', table[table.index("pub const NAMES"):].split("];")[0])
+        self.assertEqual(sorted(names), sorted(s["id"][5:] for s in binds))
+        self.assertEqual(names[-3:], ["walk", "toggle_hud", "sprint"])
         self.assertTrue(any(s["id"] == "bind_walk" and s["label"] == "Walk" for s in binds), "the Controls page has no Walk row")
         # (the rows are the sprint-walk mod's settings, by their keys and old numbers; the host hands the key over)
         for text in ('pub const WALK_MODE: &str = "walk_mode";', 'pub const WALK_SPEED: &str = "walk_speed";',

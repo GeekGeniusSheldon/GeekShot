@@ -1,44 +1,11 @@
-//! The controls' inputs, as the host holds them (`host/nn_hid.c`: `hos_binding`, `hos_rebind_control`,
-//! `hos_binding_is_default`; `host/prompts.c` `hos_prompts_face`): what the Insert menu's Controls grid reads. A control
-//! is its `bind_<name>` setting (`game/mods/controls/mod.toml`), its button the host's number for it (`HOS_SW_*`, then
-//! `HOS_KEY_*`: [`NAMES`]' order). The names of the inputs are the old Controls page's (`gpu/vk/vk_menu.cpp` `pad_name`,
-//! `key_name`), in English: keys of the menu's translations.
+//! The controls' inputs as the Insert menu's Controls grid reads and binds them: the game's bindings (`longshot-game`'s
+//! `binds`, `game.h`'s `game_binding`, `game_rebind_control`, `game_binding_is_default`) and the host's button prompts
+//! face (`host/prompts.c` `hos_prompts_face`). A control is its `bind_<name>` setting (`game/mods/controls/mod.toml`),
+//! its button the host's number for it (`HOS_SW_*`, then `HOS_KEY_*`: [`NAMES`]' order). The names of the inputs are
+//! the old Controls page's (`gpu/vk/vk_menu.cpp` `pad_name`, `key_name`), in English: keys of the menu's translations.
 
-/// The controls by their host number (`HOS_SW_*`, then `HOS_KEY_*`), each its setting's name after `bind_`.
-pub const NAMES: [&str; 32] = [
-    "a",
-    "b",
-    "x",
-    "y",
-    "ls",
-    "rs",
-    "l",
-    "r",
-    "zl",
-    "zr",
-    "plus",
-    "minus",
-    "left",
-    "up",
-    "right",
-    "down",
-    "move_up",
-    "move_down",
-    "move_left",
-    "move_right",
-    "cam_up",
-    "cam_down",
-    "cam_left",
-    "cam_right",
-    "note_l",
-    "note_r",
-    "note_a",
-    "note_y",
-    "note_x",
-    "walk",
-    "toggle_hud",
-    "sprint",
-];
+/// The controls by their host number, each its setting's name after `bind_` (the one table: `binds`).
+pub use binds::NAMES;
 
 /// The controls' names by host number, as the Controls page names them (each its setting's label).
 pub const LABELS: [&str; 32] = [
@@ -106,61 +73,6 @@ pub enum Set {
     /// The keyboard's and the mouse's (`HOS_BIND_KEY`): a Windows key code, 0 none.
     Key = 1,
 }
-/// `HOS_BIND_SPRINT_AUTO`: Sprint's own input moved off a button it shared (button and slot 0), 0 none.
-const SPRINT_AUTO: i32 = 2;
-
-/// The gamepad's inputs by their places (`HOS_PAD_*`), the ones the layout presets bind.
-mod pad {
-    pub const SOUTH: i32 = 0;
-    pub const EAST: i32 = 1;
-    pub const WEST: i32 = 2;
-    pub const NORTH: i32 = 3;
-}
-/// The Switch's buttons on a Switch pad's own, in `HOS_SW_*`'s order (`gpu/vk/menu/bindings.cpp` `kPadOwn`).
-const PAD_OWN: [i32; 16] = [1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12];
-
-/// The Layout preset the face buttons' inputs make (#2434: the game's, read back after the host's bindings change):
-/// 0 Nintendo, 1 Xbox / PC, 2 Swap Face, 3 Switch 2 Pro (every button the pad's own, the Switch's prompts, a preset
-/// other than Nintendo chosen: `now`), 4 Custom. `prompts` the Button prompts setting (1 Switch).
-#[must_use]
-pub fn detect_pad_layout(prompts: i64, now: i64) -> i64 {
-    let f = |b| binding(Set::Pad, b, 0);
-    let (a, b, x, y) = (f(0), f(1), f(2), f(3));
-    if (a, b, x, y) == (pad::EAST, pad::SOUTH, pad::NORTH, pad::WEST) {
-        let own = prompts == 1 && now != 0 && (0..16).all(|i| f(i) == PAD_OWN[i as usize]);
-        return if own { 3 } else { 0 };
-    }
-    if (a, b, x, y) == (pad::SOUTH, pad::EAST, pad::WEST, pad::NORTH) {
-        return 1;
-    }
-    if (a, b, x, y) == (pad::SOUTH, pad::EAST, pad::NORTH, pad::WEST) {
-        return 2;
-    }
-    4
-}
-
-/// The controls' lines of the options file as the host holds them (`host/nn_hid.c` `binds_load` reads them):
-/// `pad_<name>=<input>[,<second>]` for a control with gamepad inputs, `key_<name>=<first>,<second>` for every one, and
-/// `sprint_auto_bind=` when Sprint's own input moved. (The Toggle's `toggle_<name>` is its binding setting's line.)
-#[must_use]
-pub fn control_lines() -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let sprint_auto = sprint_auto();
-    if sprint_auto != 0 {
-        out.push(("sprint_auto_bind".to_owned(), sprint_auto.to_string()));
-    }
-    for (i, name) in (0..).zip(NAMES) {
-        if (0..16).contains(&i) || (24..=28).contains(&i) || i == 30 || i == SPRINT {
-            let second = binding(Set::Pad, i, 1);
-            let first = binding(Set::Pad, i, 0);
-            let v = if second >= 0 { format!("{first},{second}") } else { first.to_string() };
-            out.push((format!("pad_{name}"), v));
-        }
-        out.push((format!("key_{name}"), format!("{},{}", binding(Set::Key, i, 0), binding(Set::Key, i, 1))));
-    }
-    out
-}
-
 /// `HOS_REBIND_PROBE`: only the conflicts are reported.
 const REBIND_PROBE: u64 = 1 << 62;
 
@@ -182,8 +94,8 @@ pub fn name_of(button: i32) -> Option<&'static str> {
 pub fn binding(set: Set, button: i32, slot: i32) -> i32 {
     #[cfg(not(feature = "fake"))]
     {
-        // SAFETY: the host's own reader, any value allowed (out of range: none).
-        unsafe { ffi::hos_binding(set as i32, button, slot) }
+        // SAFETY: the game's own reader, any value allowed (out of range: none).
+        unsafe { ffi::game_binding(set as i32, button, slot) }
     }
     #[cfg(feature = "fake")]
     {
@@ -194,16 +106,17 @@ pub fn binding(set: Set, button: i32, slot: i32) -> i32 {
     }
 }
 
-/// Sprint's moved input (`HOS_BIND_SPRINT_AUTO`), 0 none.
-fn sprint_auto() -> i32 {
+/// Moves on when the bindings change.
+#[must_use]
+pub fn generation() -> u32 {
     #[cfg(not(feature = "fake"))]
     {
-        // SAFETY: the host's own reader, any value allowed.
-        unsafe { ffi::hos_binding(SPRINT_AUTO, 0, 0) }
+        // SAFETY: the game's own reader.
+        unsafe { ffi::game_binds_generation() }
     }
     #[cfg(feature = "fake")]
     {
-        fake::with(|f| f.binds.get(&(SPRINT_AUTO, 0, 0)).copied()).unwrap_or(0)
+        fake::with(|f| f.generation)
     }
 }
 
@@ -212,8 +125,8 @@ fn sprint_auto() -> i32 {
 pub fn is_default(button: i32) -> bool {
     #[cfg(not(feature = "fake"))]
     {
-        // SAFETY: the host's own reader, any value allowed.
-        unsafe { ffi::hos_binding_is_default(button) != 0 }
+        // SAFETY: the game's own reader, any value allowed.
+        unsafe { ffi::game_binding_is_default(button) != 0 }
     }
     #[cfg(feature = "fake")]
     {
@@ -229,7 +142,7 @@ pub fn conflicts(set: Set, button: i32, slot: i32, code: i32) -> u64 {
     {
         let mut out = 0u64;
         // SAFETY: out lives for the call; PROBE changes nothing.
-        unsafe { ffi::hos_rebind_control(set as i32, button, slot, code, REBIND_PROBE, &raw mut out) };
+        unsafe { ffi::game_rebind_control(set as i32, button, slot, code, REBIND_PROBE, &raw mut out) };
         out
     }
     #[cfg(feature = "fake")]
@@ -308,13 +221,13 @@ pub fn bind(set: Set, button: i32, slot: i32, code: Option<i32>, swap: bool) -> 
     if rebind(set, button, slot, code, conflicts | one | REBIND_SWAP).0 { Bound::Done } else { Bound::Taken }
 }
 
-/// A control's inputs back to its defaults, its gamepad's and its keys' (`hos_binding_reset`: the Controls grid's Reset
+/// A control's inputs back to its defaults, its gamepad's and its keys' (`game_binding_reset`: the Controls grid's Reset
 /// on its row); an input another control holds moves as a rebind moves it.
 pub fn reset(button: i32) {
     #[cfg(not(feature = "fake"))]
     {
-        // SAFETY: the host checks the button.
-        unsafe { ffi::hos_binding_reset(button) };
+        // SAFETY: the game checks the button.
+        unsafe { ffi::game_binding_reset(button) };
     }
     #[cfg(feature = "fake")]
     {
@@ -325,13 +238,13 @@ pub fn reset(button: i32) {
     }
 }
 
-/// `hos_rebind_control`: whether it bound, and the controls that use the input.
+/// `game_rebind_control`: whether it bound, and the controls that use the input.
 fn rebind(set: Set, button: i32, slot: i32, code: i32, approved: u64) -> (bool, u64) {
     #[cfg(not(feature = "fake"))]
     {
         let mut out = 0u64;
-        // SAFETY: out lives for the call; the host checks every value.
-        let done = unsafe { ffi::hos_rebind_control(set as i32, button, slot, code, approved, &raw mut out) } != 0;
+        // SAFETY: out lives for the call; the game checks every value.
+        let done = unsafe { ffi::game_rebind_control(set as i32, button, slot, code, approved, &raw mut out) } != 0;
         (done, out)
     }
     #[cfg(feature = "fake")]
@@ -354,13 +267,13 @@ fn rebind(set: Set, button: i32, slot: i32, code: i32, approved: u64) -> (bool, 
     }
 }
 
-/// A control's slot cleared (`hos_bind` with no input).
+/// A control's slot cleared (`game_bind` with no input).
 fn clear(set: Set, button: i32, slot: i32) {
     let none = if set == Set::Pad { -1 } else { 0 };
     #[cfg(not(feature = "fake"))]
     {
-        // SAFETY: the host's own entry, any value allowed.
-        unsafe { ffi::hos_bind(set as i32, button, slot, none) };
+        // SAFETY: the game's own entry, any value allowed.
+        unsafe { ffi::game_bind(set as i32, button, slot, none) };
     }
     #[cfg(feature = "fake")]
     {
@@ -526,10 +439,11 @@ pub fn key_name(vk: i32) -> Option<String> {
 #[cfg(not(feature = "fake"))]
 mod ffi {
     unsafe extern "C" {
-        pub fn hos_binding(set: i32, button: i32, slot: i32) -> i32;
-        pub fn hos_binding_is_default(button: i32) -> i32;
-        pub fn hos_binding_reset(button: i32);
-        pub fn hos_rebind_control(
+        pub fn game_binds_generation() -> u32;
+        pub fn game_binding(set: i32, button: i32, slot: i32) -> i32;
+        pub fn game_binding_is_default(button: i32) -> i32;
+        pub fn game_binding_reset(button: i32);
+        pub fn game_rebind_control(
             set: i32,
             button: i32,
             slot: i32,
@@ -538,7 +452,7 @@ mod ffi {
             conflicts: *mut u64,
         ) -> i32;
         pub fn hos_prompts_face() -> i32;
-        pub fn hos_bind(set: i32, button: i32, slot: i32, code: i32);
+        pub fn game_bind(set: i32, button: i32, slot: i32, code: i32);
     }
 }
 
@@ -554,6 +468,7 @@ pub mod fake {
     pub(super) struct Binds {
         pub(super) binds: BTreeMap<(i32, i32, i32), i32>,
         pub(super) changed: BTreeSet<i32>,
+        pub(super) generation: u32,
     }
 
     thread_local! {
@@ -567,6 +482,11 @@ pub mod fake {
     /// No control has inputs, every one at its defaults.
     pub fn reset() {
         with(|b| *b = Binds::default());
+    }
+
+    /// The bindings moved.
+    pub fn moved() {
+        with(|b| b.generation = b.generation.wrapping_add(1));
     }
 
     /// A control's slot bound to `code`.
@@ -583,30 +503,6 @@ pub mod fake {
 #[cfg(all(test, feature = "fake"))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_layout_preset_is_read_back_from_the_face_buttons() {
-        fake::reset();
-        for (i, c) in [1, 0, 3, 2].into_iter().enumerate() {
-            fake::bind(Set::Pad, i as i32, 0, c);
-        }
-        assert_eq!(detect_pad_layout(0, 3), 0, "Nintendo's faces, the rest not the pad's own");
-        for (i, c) in PAD_OWN.into_iter().enumerate() {
-            fake::bind(Set::Pad, i as i32, 0, c);
-        }
-        assert_eq!(detect_pad_layout(1, 3), 3);
-        assert_eq!(detect_pad_layout(1, 0), 0, "Nintendo chosen over the same inputs");
-        fake::bind(Set::Pad, 0, 0, 0);
-        assert_eq!(detect_pad_layout(1, 3), 4, "Custom");
-        fake::bind(Set::Key, 31, 0, 16);
-        fake::with(|f| f.binds.insert((SPRINT_AUTO, 0, 0), 3));
-        let lines = control_lines();
-        assert_eq!(lines[0], ("sprint_auto_bind".to_owned(), "3".to_owned()));
-        assert!(lines.contains(&("key_sprint".to_owned(), "16,0".to_owned())));
-        assert!(lines.contains(&("pad_a".to_owned(), "0".to_owned())));
-        assert!(!lines.iter().any(|(k, _)| k == "pad_walk" || k == "pad_move_up"));
-        fake::reset();
-    }
 
     #[test]
     fn controls_and_names_are_the_old_pages() {

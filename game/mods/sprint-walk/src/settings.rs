@@ -1,4 +1,4 @@
-//! The Controls tab's rows this mod owns, as settings: Sprint (`gpu/vk/menu/sprint.cpp`), Walk mode and Walk speed
+//! The Controls tab's rows this mod owns, as settings: Sprint (its controls' layout: `game/crates/binds`), Walk mode and Walk speed
 //! (`gpu/vk/menu/walk.cpp`). Keys, labels, help, choices and ranges are the rows' own; each keeps its old
 //! `HOS_OPT_*` number for input movies recorded before.
 //!

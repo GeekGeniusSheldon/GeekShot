@@ -841,9 +841,10 @@ pub trait SettingsAtStart: Send + Sync {
     }
     /// The options file written now, if a write is owed (Restart now: before the game closes).
     fn save_now(&self) {}
-    /// The controls' lines (`pad_`/`key_`) and the Layout preset written as the host holds the bindings now (a bind
-    /// made in the menu).
-    fn controls_changed(&self) {}
+    /// The Controls page's Reset to defaults (`bindings_reset`): `false`, no options file.
+    fn reset_controls(&self) -> bool {
+        false
+    }
     /// Dynamic resolution as its row shows it (a view of the Render resolution and the Upscaler); `None`: no options
     /// file (the fake game's: the row's own run value).
     fn dynamic_resolution(&self) -> Option<bool> {

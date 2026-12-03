@@ -1,7 +1,6 @@
 //! The calls through which the host's C reads the settings file's lines, which the game owns (`crate::settings_now`,
-//! opened at `game_init`, or at the first of these calls when one comes first): `game_options_key` and
-//! `game_options_value` list them for the host's bindings reader (the controls' `pad_` and `key_` lines, no setting's),
-//! and `game_setting_line`/`game_setting_by_run` give a line as the run has it. A setting's value is read from the
+//! opened at `game_init`, or at the first of these calls when one comes first): `game_setting_line` and
+//! `game_setting_by_run` give a line as the run has it (the controls' bindings are read through `crate::binds`). A setting's value is read from the
 //! snapshot (`game_settings`, `game_settings_at_start`), never from a line; nothing writes a line back but the game.
 
 use core::ffi::{CStr, c_char};
@@ -48,29 +47,6 @@ pub(crate) unsafe fn put_text(text: &str, out: *mut c_char, cap: usize) {
         core::ptr::copy_nonoverlapping(b.as_ptr(), out.cast::<u8>(), n);
         *out.add(n) = 0;
     }
-}
-
-/// The game's key at index `i` for the host's bindings reader, NULL past the last. Index 0 takes a new list (the pointers of
-/// the one before stay valid until the next index 0).
-#[unsafe(no_mangle)]
-pub extern "C" fn game_options_key(i: core::ffi::c_int) -> *const c_char {
-    usize::try_from(i).map_or(core::ptr::null(), |i| crate::settings_now::listed_key(&early_doc(), i))
-}
-
-/// A key's text as the file holds it (`""` for no such line), into `out` of `cap` bytes.
-///
-/// # Safety
-///
-/// `key` null or NUL-terminated; `out` writable for `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_options_value(key: *const c_char, out: *mut c_char, cap: usize) {
-    // SAFETY: the caller's contract.
-    let text = unsafe { c_str(key) }
-        // (the file's line, the player's: never the environment's value over it, which the snapshot carries)
-        .and_then(|k| early_doc().file_line(k))
-        .unwrap_or_default();
-    // SAFETY: the caller's contract.
-    unsafe { put_text(&text, out, cap) };
 }
 
 /// A setting's line as the run has it, the run's layer over the file's (`--set`, `LONGSHOT_SET`: what the host's C

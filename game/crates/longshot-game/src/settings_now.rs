@@ -16,7 +16,8 @@
 //! Quality preset's rows, Custom once a row a preset sets is changed, Auto (this PC)), then the
 //! snapshot goes to the renderer and the host. The renderer writes nothing back: it reports facts (its capabilities and
 //! status: this PC's hardware, what it measured in play), and the game's rules take them at its frame ([`frame`]).
-//! The host's bindings are read back into the controls' lines after each snapshot (a Layout preset applied).
+//! The controls' bindings are the game's too ([`binds::Table`], read from the `pad_` and `key_` lines): every change to
+//! them is written back where it is made, Sprint's layout and a Layout preset among the rules.
 //!
 //! The file is `settings.toml` (one table per mod, only what differs from the defaults: [`crate::settings_file`]); a
 //! profile's `settings.ini` from before is read once, its old versions moved, and written as `settings.toml`.
@@ -27,7 +28,6 @@
 //! preset's) takes the layer off that setting for the rest of the run, as the renderer's `env_release` did.
 
 use std::collections::BTreeMap;
-use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -63,8 +63,8 @@ pub struct DocOptions {
     /// The last write failed, and said so in the log (once, until a write succeeds again).
     unwritten: AtomicBool,
     generation: AtomicU64,
-    /// The keys as the host's bindings reader last listed them (`game_options_key` hands out pointers into it).
-    listed: Mutex<Vec<CString>>,
+    /// The controls' bindings, as the `pad_` and `key_` lines hold them.
+    binds: Mutex<binds::Table>,
     /// Dynamic resolution's last fixed Render resolution, for its Off (the renderer's row kept it: #2434).
     last_fixed: std::sync::atomic::AtomicI64,
     /// The owners of the lines the built-in mods do not declare (a script mod's), by key: their tables in the file.
@@ -85,8 +85,6 @@ pub struct DocOptions {
 struct Facts {
     /// The capabilities were taken once (Auto (this PC) at the start, a new install's Output resolution).
     started: AtomicBool,
-    /// The renderer's last move of the host's bindings taken (`LsRendererStatus.binds_serial`).
-    binds_serial: std::sync::atomic::AtomicU8,
     /// A new install's Output resolution was taken ([`DocOptions::output_fact`]).
     output_taken: AtomicBool,
     /// The vendor's upscaler that ran when last seen (`LsRendererStatus.upscaler`).
@@ -172,7 +170,7 @@ impl DocOptions {
             .collect();
         let doc_has_settings = doc.has_options();
         let output_chosen = doc.value_text("output_res").is_some();
-        Self {
+        let this = Self {
             doc: Mutex::new(doc),
             path,
             decls,
@@ -182,14 +180,16 @@ impl DocOptions {
             writing: Mutex::new(()),
             unwritten: AtomicBool::new(false),
             generation: AtomicU64::new(0),
-            listed: Mutex::new(Vec::new()),
+            binds: Mutex::new(binds::Table::default()),
             last_fixed: std::sync::atomic::AtomicI64::new(engine_rules::QUALITY),
             owners: Mutex::new(owners),
             schema: settings_file::Schema::native(),
             first_start: !doc_has_settings,
             output_chosen,
             facts: Facts::default(),
-        }
+        };
+        this.load_binds();
+        this
     }
 
     /// `settings.toml` at `path` read ([`Self::from_file`]); when there is none, an older Longshot's file beside it
@@ -207,6 +207,7 @@ impl DocOptions {
     ) -> Self {
         let doc = Self::open_file(path, decls, aspect, overrides);
         doc.read_launcher();
+        doc.load_binds();
         doc
     }
 
@@ -425,11 +426,6 @@ impl DocOptions {
         let facts = &self.facts;
         let status = host_sys::settings_link::status();
         let serial = status.as_ref().map_or(0, |s| s.auto_load_serial);
-        // (the host's bindings moved by the renderer, Reset to defaults: their lines read back)
-        let binds = status.as_ref().map_or(0, |s| s.binds_serial);
-        if facts.binds_serial.swap(binds, Ordering::AcqRel) != binds {
-            self.controls_changed();
-        }
         // (the vendor's upscaler that runs: a change can move Auto's Render resolution, whatever the tuning does)
         let running_family = status.as_ref().map_or(0, |s| s.upscaler);
         let started = facts.started.load(Ordering::Acquire);
@@ -589,25 +585,82 @@ impl DocOptions {
         }
     }
 
-    /// The controls' lines and the Layout preset put as the host's bindings make them: true when one changed.
-    fn put_controls(&self) -> bool {
+    /// The bindings read from the lines. Nothing is laid out here: a file's inputs are the player's, none among them
+    /// (nightlies from #2822 saved Sprint's row without its buttons, and such a file reads the same as one whose player
+    /// cleared them; turning the row off and on gives them back).
+    fn load_binds(&self) {
+        let (table, walk_taken) = binds::Table::from_lines(|k| self.file_line(k));
+        if walk_taken {
+            host_sys::log::info("game: no Walk key: the settings give its default key to another control");
+        }
+        *lock(&self.binds) = table;
+    }
+
+    /// The bindings now.
+    pub(crate) fn with_binds<R>(&self, f: impl FnOnce(&binds::Table) -> R) -> R {
+        f(&lock(&self.binds))
+    }
+
+    /// Whether Sprint is on now (the run's value over the file's).
+    pub(crate) fn sprint_on(&self) -> bool {
+        self.line("sprint").is_some_and(|t| options_store::atoi(&t) != 0)
+    }
+
+    /// The bindings' lines and the Layout preset put as `table` makes them: true when one changed. The caller holds the
+    /// table's lock, so that two changes are written in the order they were made.
+    fn write_binds(&self, table: &binds::Table) -> bool {
         let mut changed = false;
-        for (k, v) in host_sys::bindings::control_lines() {
-            changed |= self.put(&k, &v);
+        for (k, v) in table.lines() {
+            // (no line for an empty value there was none for)
+            if !v.is_empty() || self.file_line(&k).is_some() {
+                changed |= self.put(&k, &v);
+            }
         }
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
-        let layout = host_sys::bindings::detect_pad_layout(int("button_prompts"), int("layout_preset"));
+        let layout = table.detect_preset(int("button_prompts"), int("layout_preset"));
         changed |= self.put("layout_preset", &layout.to_string());
         changed
     }
 
-    /// A bind made in the menu (the game's): the controls' lines and the Layout preset written.
-    pub fn controls_changed(&self) {
-        if self.put_controls() {
+    /// The bindings changed by `f` and its lines written, as one step: what `f` gave, and whether a line changed.
+    fn edit_binds<R>(&self, f: impl FnOnce(&mut binds::Table) -> R) -> (R, bool) {
+        let mut held = lock(&self.binds);
+        let r = f(&mut held);
+        let changed = self.write_binds(&held);
+        (r, changed)
+    }
+
+    /// The bindings changed by `f` and written: a change the menu or the control bridge makes.
+    pub(crate) fn change_binds<R>(&self, f: impl FnOnce(&mut binds::Table) -> R) -> R {
+        let (r, changed) = self.edit_binds(f);
+        if changed {
             self.dirty.store(true, Ordering::Release);
-            self.publish_host();
             writer_wake();
         }
+        // (the host's snapshot, and with it its copy of the bindings: nothing here is the renderer's, and a control
+        // bridge's bind comes on the thread that reads the controllers)
+        self.publish_host();
+        r
+    }
+
+    /// A change of the bindings that follows a setting's, made before its snapshot goes out.
+    fn bind_rule(&self, f: impl FnOnce(&mut binds::Table)) {
+        self.edit_binds(f);
+    }
+
+    /// The Controls page's Reset to defaults: every control's inputs and Toggle (Sprint's on, the buttons' off) back,
+    /// Sprint laid out again while it is on.
+    pub fn reset_controls(&self) {
+        for name in binds::NAMES {
+            let key = format!("bind_{name}");
+            if self.decl(&key).is_some() {
+                self.put(&key, if name == "sprint" { "1" } else { "0" });
+            }
+        }
+        self.put("layout_preset", "0");
+        let sprint = self.sprint_on();
+        self.change_binds(|t| t.reset_all(sprint));
+        self.changed();
     }
 
     /// Dynamic resolution as its row shows it: on while the Render resolution is Auto and the upscaler runs below
@@ -636,6 +689,20 @@ impl DocOptions {
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
         if key == "resolution" && engine_rules::fixed_stop(int("resolution")) {
             self.last_fixed.store(int("resolution"), Ordering::Relaxed);
+        }
+        // (Sprint turned on or off: it gets Shift and the left stick's press, or gives them back)
+        if key == "sprint" {
+            let on = int("sprint") != 0;
+            self.bind_rule(|t| t.sprint_layout(on));
+        }
+        // (a Layout preset chosen: its inputs bound; Switch 2 Pro with the Switch's button icons)
+        if key == "layout_preset" {
+            let preset = int("layout_preset");
+            if preset == 3 {
+                self.put("button_prompts", "1");
+            }
+            self.bind_rule(|t| t.apply_preset(preset));
+            return;
         }
         if key == "quality_preset" {
             let caps = host_sys::settings_link::capabilities();
@@ -733,6 +800,9 @@ impl DocOptions {
         NOW.store(at.cast_mut(), Ordering::Release);
         // SAFETY: `at` points into a box RING holds for the rest of the run, never freed nor moved.
         let s = unsafe { &*at };
+        // (and the host's copy of the bindings, Sprint's row and Toggle in it: still under the ring's lock, so that
+        // copies go out in their snapshots' order)
+        crate::binds::publish(self.with_binds(|t| *t.slots()), s.sprint != 0, s.bind_sprint != 0);
         // (after the snapshot is the host's: a reader that sees this revision sees the settings it stands for)
         REVISION.fetch_add(1, Ordering::Release);
         s
@@ -1095,10 +1165,8 @@ impl api::services::host::SettingsAtStart for AtStart {
         Some((size(started_output(start)), size((now.output_res_w, now.output_res_h))))
     }
 
-    fn controls_changed(&self) {
-        if let Some(d) = opened() {
-            d.controls_changed();
-        }
+    fn reset_controls(&self) -> bool {
+        opened().map(|d| d.reset_controls()).is_some()
     }
 
     fn dynamic_resolution(&self) -> Option<bool> {
@@ -1141,17 +1209,6 @@ pub extern "C" fn game_settings_at_start() -> *const LsSettings {
 #[cfg(test)]
 pub(crate) static FAKE_LINK: Mutex<()> = Mutex::new(());
 
-/// The listing of the document's keys for the host's bindings reader (`game_options_key`): index 0 lists them again;
-/// NULL past the last.
-#[must_use]
-pub fn listed_key(doc: &DocOptions, i: usize) -> *const core::ffi::c_char {
-    let mut listed = lock(&doc.listed);
-    if i == 0 {
-        *listed = doc.keys().into_iter().filter_map(|k| CString::new(k).ok()).collect();
-    }
-    listed.get(i).map_or(core::ptr::null(), |k| k.as_ptr())
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1181,6 +1238,66 @@ mod tests {
 
     fn doc(text: &str, overrides: &[(String, String)]) -> DocOptions {
         DocOptions::from_text(text, None, options_store::area_decls(), None, overrides)
+    }
+
+    /// `settings.toml` as `d` would write it, read back as the next start reads it.
+    fn next_start(d: &DocOptions) -> DocOptions {
+        DocOptions::from_file(&d.file_text(), None, options_store::area_decls(), &[])
+    }
+
+    /// Sprint's gamepad input, its key, the left stick press's input and B's key.
+    fn sprint_buttons(d: &DocOptions) -> [i32; 4] {
+        use binds::{Set, control};
+        d.with_binds(|t| {
+            [
+                t.binding(Set::Pad, control::SPRINT, 0),
+                t.binding(Set::Key, control::SPRINT, 0),
+                t.binding(Set::Pad, control::LS, 0),
+                t.binding(Set::Key, control::B, 0),
+            ]
+        })
+    }
+
+    const SPRINT_LAID_OUT: [i32; 4] = [7, 0x10, -1, 0x56];
+    const SPRINT_UNBOUND: [i32; 4] = [-1, 0, 7, 0x10];
+
+    #[test]
+    fn sprint_turned_on_is_saved_with_its_buttons() {
+        let _one = lock(&FAKE_LINK);
+        let d = doc("", &[]);
+        assert_eq!(sprint_buttons(&d), SPRINT_UNBOUND);
+        d.set_line("sprint", "1");
+        assert_eq!(sprint_buttons(&d), SPRINT_LAID_OUT);
+        assert_eq!(sprint_buttons(&next_start(&d)), SPRINT_LAID_OUT, "after a restart");
+        let again = next_start(&d);
+        again.set_line("sprint", "0");
+        assert_eq!(sprint_buttons(&next_start(&again)), SPRINT_UNBOUND, "off after a restart puts them back");
+    }
+
+    #[test]
+    fn a_files_inputs_are_kept_and_off_and_on_gives_sprint_its_buttons() {
+        let _one = lock(&FAKE_LINK);
+        // (Sprint on with no input, as nightlies from #2822 wrote it and as a player who cleared it has it: kept)
+        let d = doc("sprint=1\npad_sprint=-1\nkey_sprint=0,0\n", &[]);
+        assert_eq!(sprint_buttons(&d), SPRINT_UNBOUND);
+        d.set_line("sprint", "0");
+        d.set_line("sprint", "1");
+        assert_eq!(sprint_buttons(&next_start(&d)), SPRINT_LAID_OUT);
+    }
+
+    #[test]
+    fn reset_to_defaults_and_a_layout_preset_are_saved() {
+        use binds::{Set, control};
+        let _one = lock(&FAKE_LINK);
+        let d = doc("sprint=1\n", &[]);
+        d.set_line("layout_preset", "1");
+        assert_eq!(next_start(&d).with_binds(|t| t.binding(Set::Pad, control::A, 0)), 0, "Xbox: A on the bottom");
+        d.change_binds(|t| t.set(Set::Key, control::A, 0, 71));
+        d.reset_controls();
+        let after = next_start(&d);
+        assert_eq!(after.with_binds(|t| t.binding(Set::Key, control::A, 0)), 69);
+        assert_eq!(after.with_binds(|t| t.binding(Set::Pad, control::A, 0)), 1);
+        assert_eq!(sprint_buttons(&after), SPRINT_LAID_OUT, "Sprint on: laid out again");
     }
 
     #[test]

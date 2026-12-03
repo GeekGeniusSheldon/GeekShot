@@ -24,6 +24,7 @@
 //!   exit;
 #![allow(unsafe_code)]
 
+pub mod binds;
 pub mod builder_link;
 pub mod cheats;
 pub mod control;

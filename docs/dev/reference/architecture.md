@@ -1021,7 +1021,7 @@ and each setting goes where its declaration's `place` says (`view.ts` `laidOut`)
   each setting it locks and why, `MENU_LOCK`) and its status (`LsRendererStatus`, [`game/settings_caps.h`](../../../game/settings_caps.h)).
   A button of the renderer's (Test vibration, Restart...) is pressed by its key (`MENU_PRESS`).
   The facts it reports (Auto's choice and this PC's fingerprint, `low_spec`, `auto_preset_off`, the start's size, the
-  devices' ids; `auto_load`, what it measured in play; `binds_serial`, a move of the host's bindings) the game takes at
+  devices' ids; `auto_load`, what it measured in play) the game takes at
   its frame (`settings_now.rs` `take_facts`).
 - What a feature's file asks of the rest of the renderer is declared in `gpu/vk/menu_module.h`'s "what modules ask the
   renderer" section. The build compiles every `gpu/vk/menu/*.cpp`.

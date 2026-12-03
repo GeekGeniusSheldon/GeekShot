@@ -230,7 +230,7 @@ memory_budget = 3
 `--set <mod id>:<key>=<value>` and `--settings <file.toml>` (a file of this form), then `LONGSHOT_SET` (the same
 entries, `,` between them; `longshot-builder play --set` sets it), then this file, then the Quality preset's rows, then
 the defaults. The run's layers are never written, and their rows show locked, "Set by the command line"; the host and
-the renderer read the settings from the game (`game_options_value`), never from the file.
+the renderer read the settings from the game (`game_settings`, `game_setting_line`), never from the file.
 
 ## Launcher-managed installations
 

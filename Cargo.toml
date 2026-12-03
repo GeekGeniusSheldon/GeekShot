@@ -50,6 +50,7 @@ members = [
     "game/crates/mods-stamp",
     "game/crates/code-mods",
     "game/crates/key-names",
+    "game/crates/binds",
     "game/crates/ts-transform",
     "game/crates/profile-mods",
     "game/crates/mod-archive",
@@ -131,6 +132,7 @@ strict-json = { path = "game/crates/strict-json" }
 mods-stamp = { path = "game/crates/mods-stamp" }
 code-mods = { path = "game/crates/code-mods" }
 key-names = { path = "game/crates/key-names" }
+binds = { path = "game/crates/binds" }
 ts-transform = { path = "game/crates/ts-transform" }
 profile-mods = { path = "game/crates/profile-mods" }
 mod-store = { path = "game/crates/mod-store" }

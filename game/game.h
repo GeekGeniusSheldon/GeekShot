@@ -305,6 +305,21 @@ struct MkwUiOutput;
 // Blended.
 #define GAME_MODEL_BLEND 2
 
+// The bindings as the host copies them: each control's gamepad inputs (`HOS_PAD_*`, -1 none) and keys (Windows key
+// codes, 0 none), by control (`HOS_SW_*`, then `HOS_KEY_*`), with Sprint's row and Toggle.
+typedef struct GameBinds {
+    // The gamepad's inputs.
+    int8_t pad[32][2];
+    // The keys.
+    uint8_t key[32][2];
+    // Moves on when Sprint's control is reset.
+    uint32_t sprint_resets;
+    // The Sprint row: 1 on.
+    uint8_t sprint;
+    // Sprint's Toggle: 1 on.
+    uint8_t sprint_toggle;
+} GameBinds;
+
 // `GameSettingRow` of `game.h`.
 typedef struct GameSettingRow {
     const char *key;
@@ -631,6 +646,36 @@ void game_shutdown(void);
 //
 // `p` must be null or a pointer this crate returned as one to free with `game_free`, not freed before.
 void game_free(void *p);
+
+// Moves on when the bindings change: `game_binds_read` again. Any thread.
+uint32_t game_binds_generation(void);
+
+// The bindings now, copied into `out`. Any thread.
+//
+// # Safety
+//
+// `out` is null or writable.
+void game_binds_read(struct GameBinds *out);
+
+// A control's slot (0 or 1): `set` 0 the gamepad's input (-1 none), 1 the key (0 none); `set` 2, Sprint's layout
+// moves (`sprint_auto_bind`, button and slot unused). Any thread.
+int game_binding(int set, int button, int slot);
+
+// A control's slot set as an edit sets it (-1 or 0 clears it).
+void game_bind(int set, int button, int slot, int code);
+
+// A rebind that asks first (`binds::Table::rebind`): 1 when it bound, `conflicts` the controls that use the input.
+//
+// # Safety
+//
+// `conflicts` is null or writable.
+int game_rebind_control(int set, int button, int slot, int code, uint64_t approved, uint64_t *conflicts);
+
+// Whether a control's inputs are its defaults, with Sprint as it is now.
+int game_binding_is_default(int button);
+
+// One control's inputs back to its defaults.
+void game_binding_reset(int button);
 
 // game/game.h `game_builder_said`: what the builder decided for this start ([`said_text`]'s `key`), from its
 // `hello` (the channel opened now when it is not yet: the host's C asks before `game_init`, its settings file
@@ -1176,17 +1221,6 @@ int game_mod_tool(int argc, char *const *argv);
 //
 // `pattern` is null or points to a writable `const char *`.
 int game_system_ipc(int i, const char **pattern);
-
-// The game's key at index `i` for the host's bindings reader, NULL past the last. Index 0 takes a new list (the pointers of
-// the one before stay valid until the next index 0).
-const char *game_options_key(int i);
-
-// A key's text as the file holds it (`""` for no such line), into `out` of `cap` bytes.
-//
-// # Safety
-//
-// `key` null or NUL-terminated; `out` writable for `cap` bytes.
-void game_options_value(const char *key, char *out, size_t cap);
 
 // A setting's line as the run has it, the run's layer over the file's (`--set`, `LONGSHOT_SET`: what the host's C
 // reads, never writes back), into `out` of `cap` bytes: 1 when there is one, 0 (and `""`) when not.

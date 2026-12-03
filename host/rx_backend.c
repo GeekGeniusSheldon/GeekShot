@@ -66,7 +66,6 @@ uint32_t nvn_vmap_generation(void);
 uint64_t hos_reserved_cpus(void);   /* hos_thread.c */
 extern float hos_aspect_ratio;      /* hos_main.c: the guest camera aspect applied at startup, or 0 */
 uint32_t hos_pad_raw(void);         /* nn_hid.c: the gamepads and the controls, for the Insert menu */
-int hos_binding(int set, int button, int slot);
 int hos_mic_count(void);            /* nn_audio_in.c: the microphones, for the Insert menu */
 const char *hos_mic_name(int index);
 void hos_mic_select(int mode, const char *name, int index);
@@ -83,7 +82,6 @@ int game_builder_bug_report(const char *version, const char *gpu, const char *op
                             char *dir, size_t cap);
 int hos_nfc_scan(int start);
 const char *hos_nfc_scan_name(void);
-void hos_bind(int set, int button, int slot, int code);
 int hos_prompts_face(void);         /* prompts.c */
 int hos_prompts_live_parts(void);   /* prompts.c */
 #if defined(A64_WRITE_TRACK) && !defined(__EMSCRIPTEN__)
@@ -616,8 +614,7 @@ static const MkwVkHost vk_host = {
     .collect_written_in = host_collect_in,
     .watch_guest_writes = host_watch_guest_writes,
     .pad_raw = hos_pad_raw,
-    .binding = hos_binding,
-    .bind = hos_bind,
+    .binding = game_binding,
     .aspect_ratio = host_aspect_ratio,
     .take_key_press = host_take_key_press,
     .pointer = hos_mouse_pointer,

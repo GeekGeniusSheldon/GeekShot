@@ -8,7 +8,8 @@
 #include "input_constants.inc"
 #include "../host/hold_toggle.h"
 #include "../host/input_movie.h"   /* (MoviePad: npad_states hands each read to the input recording, host/input_movie.c) */
-static int toggle_flags, toggle_reset, sprint_reset_pending;
+static int toggle_flags, toggle_reset;
+static struct { unsigned sprint_resets; int sprint, sprint_toggle; } binds;
 static int controls_case, mouse_mode, native_free = 1, mouse_pointing;
 static int mouse_let_go, game_menu_mouse, side_binds;   /* (the game's menus and the mouse's side buttons: menu_side_case) */
 static int held_keys[256], walk_mode, walk_speed;
@@ -46,18 +47,13 @@ typedef long LONG;   /* (the note layer's words: production gets it from windows
 static int key_bind[HOS_KEY_N][2], pad_raw_now;   /* (the keys-only controls after the Switch's buttons) */
 typedef int SRWLOCK;   /* (host/nn_hid.c guards the pad table with these since #1990) */
 #define SRWLOCK_INIT 0
-static void AcquireSRWLockShared(SRWLOCK *p) { (void)p; }
-static void ReleaseSRWLockShared(SRWLOCK *p) { (void)p; }
 static void AcquireSRWLockExclusive(SRWLOCK *p) { (void)p; }   /* (hos_hid_tap's) */
 static void ReleaseSRWLockExclusive(SRWLOCK *p) { (void)p; }
 static int pad_bind[HOS_KEY_N][2] = { [HOS_KEY_TOGGLE_HUD] = {-1, -1}, [HOS_KEY_SPRINT] = {-1, -1} };
 static LONG hud_bind_generation;
-static SRWLOCK pad_bind_lock = SRWLOCK_INIT;
-static SRWLOCK input_bind_lock = SRWLOCK_INIT;
 static _Thread_local int sprint_frame, sprint_toggle_frame, sprint_excluded, input_in_front, input_snapshot_active;
-static _Thread_local int input_keys[HOS_KEY_N][2], input_pads[HOS_KEY_N][2];
-static int sampled_key(int i, int k) { return input_snapshot_active ? input_keys[i][k] : key_bind[i][k]; }
-static int sampled_pad(int i, int k) { return input_snapshot_active ? input_pads[i][k] : pad_bind[i][k]; }
+static int sampled_key(int i, int k) { return key_bind[i][k]; }
+static int sampled_pad(int i, int k) { return pad_bind[i][k]; }
 static uint64_t pad_after_menu, pad_raw_game;   /* (pad_raw_now stays 0 here: no pad input waits after the menu) */
 static uint64_t bound_pad_buttons(uint64_t raw) { (void)raw; CHECK(!"a pad input waited after the menu"); return 0; }
 static LONG oc_consumed_keys[256];
@@ -91,6 +87,7 @@ static void *hos_guest_range(uint64_t a, uint64_t n) { return a <= 512 && n <= 5
 #define ARG(n) (c->x[n])
 #define RET(value) (c->x[0] = (uint64_t)(value))
 
+static int sprint_toggle_mode;   /* (the Toggle for Sprint, bind_sprint; the Sprint row on) */
 int setting_value(const char *field, int otherwise) {
     return !strcmp(field, "hold_toggles") ? toggle_flags : !strcmp(field, "mouse_camera") ? mouse_mode
          : !strcmp(field, "controller_in_background") ? menu_background : !strcmp(field, "input_held") ? menu_open
@@ -99,7 +96,7 @@ int setting_value(const char *field, int otherwise) {
 int64_t hos_now_ns(void) { return now_ns; }
 void hos_prompts_live(void) {}   /* (host/prompts.c: the button prompts follow the controls) */
 volatile int hos_prompts_row = -1;   /* (host/prompts.c: "!prompts" in the live input) */
-void hos_bind(int set, int button, int slot, int code) { (void)set, (void)button, (void)slot, (void)code; }   /* ("!bind") */
+void game_bind(int set, int button, int slot, int code) { (void)set, (void)button, (void)slot, (void)code; }   /* ("!bind") */
 void hos_log(const char *format, ...) {
     va_list args; va_start(args, format); vsnprintf(last_log, sizeof last_log, format, args); va_end(args);
     if (!strncmp(last_log, "hid: input script of ", 21)) {
@@ -140,7 +137,9 @@ void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {
     if (controls_case) { *buttons |= physical_buttons; stick[2] = physical_rstick; return; }
     pad_merges++; *buttons |= 1ULL << B_B; stick[0] = -12000; stick[2] = 8000;
 }
+static void binds_fresh(void) {}
 void binds_load(void) {
+    binds.sprint = 1, binds.sprint_toggle = sprint_toggle_mode;
     key_bind[B_X][0] = 'P';
     pad_bind[HOS_KEY_SPRINT][0] = pad_bind[HOS_KEY_SPRINT][1] = -1;
     /* (the left stick's and the camera's keys are bindings too: the defaults, WASD and the arrows) */

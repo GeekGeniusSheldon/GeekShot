@@ -99,8 +99,6 @@ def main():
                             r"static int move_stick_held;[^\n]*\nstatic int sprint_now;", hid, re.M).group(0)
     cheat_state += "\n" + block(hid, "enum { SPRINT_KEY") + ";\n"   # (Sprint; its gamepad input leaves the HUD shortcut's out)
     cheat_state += "static uint64_t hud_pad_mask(void);\n" + block(hid, "static int pad_sprint_down(")
-    # (Sprint on for the input, as the row's layout publishes it: the fixture's setting_value says the row is on)
-    cheat_state += "\nstatic volatile LONG sprint_on = 1, sprint_toggle_mode;\n"
     # (npad_states hands Sprint's input to game.h's hos_sprint_input, the sprint-walk system mod's, which the game's
     # buttons pass through (its own tests: game/mods/sprint-walk's machine.rs); here a spy notes what it is handed)
     cheat_state += """

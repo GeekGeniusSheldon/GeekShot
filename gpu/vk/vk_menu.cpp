@@ -74,8 +74,6 @@
 #include "menu/preset.h"   // (the Quality preset module's, still used here: Auto at the start, its tuning, set_row)
 #include "menu/output.h"   // (the output module's, still used here: the options file, the bug report, the pipeline share)
 #include "menu/upscaler.h"   // (the upscaler module's, still used here: the pipeline share's line, the bug report)
-#include "menu/bindings.h"   // (the Controls page's module, still used here: the grid, the options file, menu_tick)
-#include "menu/sprint.h"   // (the Sprint module's, still used here: the Controls page's Reset lays Sprint out again)
 #include "menu/sim_turf.h"
 #include "menu/pipeline_list.h"   // (Save my pipeline list's, still used here: its worker finished, its line measured)
 #include "menu/dlss5.h"   // (the DLSS 5 module's: the renderer told what its rows hold, at the start)
@@ -232,7 +230,6 @@ bool menu_refresh = false;
 bool mouse_read = false;   // (the menu has read the mouse since it opened)
 std::atomic<bool> menu_inited{false};   // (menu_init ran: a snapshot is applied to the options from then on)
 /// A row's line in longshot_options.ini (and its key over the control bridge, option_get and option_set). (longshot, #1633)
-bool toggle_on(int button);   // (the Controls page's Toggle column: below, with the page)
 // ---- (longshot) Save my pipeline list (the Debug tab, under Developer): longshot_pipeline_states.bin and the "Submit your pipelines" issue's
 // template, filled in from this run, zipped into the Downloads folder (pipeline_share.h; the builders do the same with
 // longshot-builder share). Then the report on the clipboard, the folder shown and the issue opened in the browser, where the platform
@@ -247,21 +244,6 @@ namespace {   // (#1633: the anonymous namespace again, after what the modules a
 
 
 
-// ---- (longshot) the Controls page: what presses each of the Switch's buttons, a gamepad input and up to two keys ----
-// (the stick's and camera's directions and Walk: keys only; the ocarina's note rows and Sprint take a gamepad input too,
-// host/nn_hid.c)
-// (the controls with a Toggle column: the Switch's buttons but Plus and Minus (opts.hold_toggle, a bit each), and Sprint
-// (opts.sprint_toggle keeps Sprint out of the Switch-button mask and avoids its sign bit))
-bool toggle_on(int button) { return button == HOS_KEY_SPRINT ? opts.sprint_toggle != 0 : ((opts.hold_toggle >> button) & 1) != 0; }
-// (a control's Toggle as Reset puts it: on for Sprint, off for the buttons)
-bool toggle_default(int button) { return button == HOS_KEY_SPRINT; }
-void toggle_set(int button, bool on) {
-    if (button == HOS_KEY_SPRINT) {
-        opts.sprint_toggle = on;
-        if (host && host->bind) host->bind(HOS_BIND_SPRINT_TOGGLE, 0, 0, on);
-    }
-    else opts.hold_toggle = on ? opts.hold_toggle | (1 << button) : opts.hold_toggle & ~(1 << button);
-}
 // a pad input's name on the controller of the button prompts (the Button prompts row's choice; Auto: the face in use),
 // else by its place
 int page = 0;          // 0 the options, 1 the controls, 3 the teleport list, 4 the inventory, 6 the
@@ -765,7 +747,6 @@ void menu_init() {
     // start's defaults below go on them)
     apply_first_snapshot();
     sim_turf_init_options();   // (#2772: the turf around Link's renderer and values, menu/sim_turf.cpp)
-    toggle_set(HOS_KEY_SPRINT, opts.sprint_toggle != 0);   // (the host's as the snapshot has it)
     fsr4_set_model(opts.fsr4_model ? FSR4_MODEL_LITE : FSR4_MODEL_AUTO);
     outputs_sync();   // (the Aspect ratio follows the size read)
     drs_publish_snapshot();
@@ -1223,8 +1204,6 @@ static void probe_upscalers_first() { (void)upscalers_available(), (void)dlss_wh
 /// game's). RX_VK_AUTO_TUNE=0: nothing measured
 static std::atomic<uint8_t> auto_load{0};
 static std::atomic<uint32_t> auto_load_serial{0};
-static std::atomic<uint8_t> binds_serial{0};   // (LsRendererStatus.binds_serial: binds_moved)
-void binds_moved() { binds_serial.fetch_add(1, std::memory_order_release); }
 void menu_auto_tune(double gpu_ms, double draws, double fps) {
     static const bool on = env_int("RX_VK_AUTO_TUNE", 1) != 0;
     static int at_resolution = -1, at_upscaler = -1;
@@ -1283,20 +1262,6 @@ void menu_drs_tick(double gpu_ms, double draws, double native_fps) {
 }
 
 namespace {
-/// Reset to defaults (the grid's last row, answered yes)
-void bindings_reset_all() {
-    host->bind(HOS_BIND_PAD, -1, 0, 0);
-    opts.pad_layout = 0;
-    opts.hold_toggle = 0;
-    toggle_set(HOS_KEY_SPRINT, toggle_default(HOS_KEY_SPRINT));
-    // (#2434: the Toggle column is the game's binding settings: each back to its default, Sprint's on, the buttons' off)
-    for (const char* k : {"bind_a", "bind_b", "bind_x", "bind_y", "bind_l", "bind_r", "bind_zl", "bind_zr", "bind_ls", "bind_rs",
-                          "bind_up", "bind_down", "bind_left", "bind_right"})
-        menu_game_set(k, 0);
-    menu_game_set("bind_sprint", toggle_default(HOS_KEY_SPRINT) ? 1 : 0);
-    if (int sprint = 0; menu_game_setting("sprint", &sprint) && sprint) apply_sprint_layout(true);
-    binds_moved();   // (a fact: the game reads the bindings' lines back)
-}
 /// The buttons the game pressed, by key (LS_ACTION_PRESS), pressed at the next menu_tick on the present's
 /// thread, as the menu's own presses were
 std::vector<std::string> presses_asked;
@@ -1633,9 +1598,6 @@ void menu_tick() {
     } else if (press[0] || press[6] || esc_opens) {
         open_now = !open_now.load(), changed = true;
         page = 0;
-        // (the layout row shows the controls as they are: host/nn_hid.c keeps them, the ini's pad_ lines, and a saved
-        // layout is not applied over them at start)
-        if (open_now.load()) opts.pad_layout = detect_pad_layout();
         // (whether the Upscaler row can offer DLSS, FSR and XeSS here, and Frame generation by DLSS FG: asked once)
         if (open_now.load()) dlss_probe(), dlss_fg_probe(), fsr4_probe(), xess_probe();
         if (open_now.load()) refresh_mics();   // (the microphones as they are now)
@@ -1785,21 +1747,6 @@ bool menu_value_held(const int* value) { return held_now(value); }
 // The core's settings whose effects are its own: HDR held through an Output resolution preview, the samplers made again
 // for the filtering and the preset, the Button prompts' restart value when the
 // host takes them live (a restart row: the start's). The HDR values it presents with are read from the snapshot
-// (#2434: the controls' Toggle column from the game's binding settings, each its toggle_<name> line)
-MENU_SETTINGS(toggles, "bind_a", "bind_b", "bind_x", "bind_y", "bind_l", "bind_r", "bind_zl", "bind_zr", "bind_ls", "bind_rs",
-              "bind_up", "bind_down", "bind_left", "bind_right", "bind_sprint") {
-    const std::pair<int, int> on[] = {
-        {HOS_SW_A, now.bind_a},       {HOS_SW_B, now.bind_b},         {HOS_SW_X, now.bind_x},       {HOS_SW_Y, now.bind_y},
-        {HOS_SW_L, now.bind_l},       {HOS_SW_R, now.bind_r},         {HOS_SW_ZL, now.bind_zl},     {HOS_SW_ZR, now.bind_zr},
-        {HOS_SW_LS, now.bind_ls},     {HOS_SW_RS, now.bind_rs},       {HOS_SW_UP, now.bind_up},     {HOS_SW_DOWN, now.bind_down},
-        {HOS_SW_LEFT, now.bind_left}, {HOS_SW_RIGHT, now.bind_right}, {HOS_KEY_SPRINT, now.bind_sprint}};
-    for (const auto& [button, v] : on) {
-        if (toggle_on(button) == (v != 0)) continue;
-        // (the start pass: the values alone; menu_init tells the host Sprint's after it)
-        if (menu::starting() && button == HOS_KEY_SPRINT) opts.sprint_toggle = v != 0;
-        else toggle_set(button, v != 0);
-    }
-}
 // (#2434: the Output resolution the run started with: a size of the start's snapshot, as the host took it at boot. In
 // play it changes through the game's preview, LS_PREVIEW_*. Taken once: in menu_init's start pass, or at the first snapshot
 // when the game's came after menu_init, which has no start pass; else a size of the player's own (custom_output) is never
@@ -1864,8 +1811,7 @@ int menu_settings_apply(const LsSettings* now, const LsSettings* at_start) {
         samplers_changed();
     }
     menu_refresh = true;
-    // (nothing goes back: the game keeps the settings and writes the file; the host's bindings a Layout preset moved it
-    // reads back itself, settings_now.rs controls_changed)
+    // (nothing goes back: the game keeps the settings and writes the file)
     return 1;
 }
 
@@ -2026,7 +1972,6 @@ int menu_renderer_status(LsRendererStatus* out) {
     // (what Auto (this PC) measured in play, for the game's tuning: menu_auto_tune)
     out->auto_load = auto_load.load(std::memory_order_relaxed);
     out->auto_load_serial = auto_load_serial.load(std::memory_order_acquire);
-    out->binds_serial = binds_serial.load(std::memory_order_acquire);
     static_assert(LS_RES_VALUES == upscaler_rows::kValues, "LsRendererStatus.render_size: one per Render resolution value");
     for (int v = 0; v < LS_RES_VALUES; v++) {   // (the Render resolution row's sizes, as the renderer draws them)
         uint32_t w = 0, h = 0;
@@ -2044,7 +1989,6 @@ static const char* lock_upscaling() {
 MENU_LOCK(lock_upscaling, "upscaling")
 
 // (#2434: the Controls page's Reset to defaults, by its key apart from the rows)
-MENU_PRESS(bindings_reset, "bindings_reset", false) { bindings_reset_all(); }
 
 // ---- (longshot) the game side, through MkwVkHost (vk_api.h, version 49): its settings by key, the colour vision mode the
 // menu's palette follows (vk_menu.h's "the game side") ----

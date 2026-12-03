@@ -11,6 +11,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../game/game.h"   /* (game_binding: the controls) */
 #include "../gpu/vk/vk_api.h"   /* (HOS_PROMPT_*, HOS_SW_*, HOS_PAD_*, HOS_BIND_*; game.h's GamePromptsRun) */
 
 static inline uint32_t rd32le(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -26,7 +27,6 @@ static inline void wr32le(uint8_t *p, uint32_t v) {
 
 /* ---- what they call of the rest of the host */
 void hos_log(const char *fmt, ...);                                     /* hos.h */
-int hos_binding(int set, int button, int slot);                         /* nn_hid.c */
 int hos_xinput_pads(void);                                              /* nn_hid.c */
 uint64_t hos_zs_romfs_content_size(const char *rel);                    /* zs.c */
 
@@ -44,7 +44,7 @@ int hos_prompts_face_of_pad(const char *name, int sdl, int type);
 int hos_prompts_auto_face(const char *name, int sdl, int type, int keyboard_built);
 
 /* ---- prompts_binds.c */
-/* the controls now (BINDS of them, hos_binding's) */
+/* the controls now (BINDS of them, game_binding's) */
 void hos_prompts_current_binds(int *bind);
 
 /* ---- prompts_sizes.c */

@@ -1,0 +1,11 @@
+[package]
+name = "binds"
+description = "The controls' bindings: which gamepad inputs and keys press each control, the rules a rebind follows, Sprint's layout and the Layout presets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

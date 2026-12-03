@@ -9,7 +9,7 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 22;
+pub const CAPS_LAYOUT: u32 = 23;
 /// `LS_RES_VALUES`: the Render resolution row's values, each with its 3D size in [`LsRendererStatus::render_size`].
 pub const RES_VALUES: usize = 10;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
@@ -375,7 +375,6 @@ pub struct LsRendererStatus {
     pub close_asked: u8,
     pub pipeline_list: u8,
     pub auto_load: u8,
-    pub binds_serial: u8,
     pub auto_load_serial: u32,
     pub fg_maker: u8,
     pub fg_unavailable: u8,
@@ -452,7 +451,6 @@ impl Default for LsRendererStatus {
             close_asked: 0,
             pipeline_list: 0,
             auto_load: 0,
-            binds_serial: 0,
             auto_load_serial: 0,
             fg_maker: 0,
             fg_unavailable: 0,
@@ -1216,7 +1214,6 @@ mod tests {
                 "close_asked",
                 "pipeline_list",
                 "auto_load",
-                "binds_serial",
                 "auto_load_serial",
                 "fg_maker",
                 "fg_unavailable",

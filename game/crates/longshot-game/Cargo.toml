@@ -16,6 +16,7 @@ occ-raster.workspace = true
 game-sites.workspace = true
 api.workspace = true
 key-names.workspace = true
+binds.workspace = true
 # (a mod's screen effects compiled from its GLSL when it asks for them: shaderc, glslang inside)
 effect-compiler.workspace = true
 # (UI's thread and its C frame: game/DESIGN.md, "The mods' UI in Rust")

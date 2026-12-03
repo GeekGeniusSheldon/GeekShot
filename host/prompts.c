@@ -606,7 +606,7 @@ static int live_layouts(const char *dir, int face, const int *bind) {
 }
 
 /* the font with the face's icons on these controls (prompts/External.bfotf, its cmap bound by the game side's
-   game_prompts_font_bind to hos_binding's controls now), decrypted behind its header (key: the XOR key); bound: how many
+   game_prompts_font_bind to game_binding's controls now), decrypted behind its header (key: the XOR key); bound: how many
    buttons. NULL none */
 static uint8_t *font_bound(const char *dir, int face, long *n, uint32_t *key, int *bound) {
     char path[MAX_PATH];

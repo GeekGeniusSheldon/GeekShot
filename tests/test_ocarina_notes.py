@@ -100,6 +100,7 @@ static const char *hos_options_file(void) {   /* (host/options_path.c: here, bes
     return p;
 }
 #include "game_options_stub.h"   /* (the game's lines: tests/fixtures) */
+#include "game_binds_stub.h"
 static int held[256];
 static int key(int vk) { return held[vk & 255]; }
 static int oc_menu, oc_front = 1;   /* (oc_pad_word shares read_input's gates: the Insert menu, the pads held after it, the window) */
@@ -136,7 +137,7 @@ static uint64_t switch_bits(void) {
 static uint64_t pad_bits(uint64_t raw) {
     uint64_t b = 0;
     for (int i = 0; i < HOS_SW_N; i++) {
-        const int a = pad_bind[i][0], alt = pad_bind[i][1];
+        const int a = binds.pad[i][0], alt = binds.pad[i][1];
         if ((a >= 0 && (raw >> a & 1) && !(oc_consumed_pads >> a & 1)) ||
             (alt >= 0 && (raw >> alt & 1) && !(oc_consumed_pads >> alt & 1))) b |= 1ULL << i;
     }
@@ -156,14 +157,14 @@ int main(int argc, char **argv) {
     CHECK(oc_pad_word(own) == own);   /* nothing stripped: the Xbox / PC layout's B still puts the ocarina away */
     hos_oc_wait = 0;
     /* the rest of this test is a player who bound the rows: only then does the layer take the buttons over */
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_L, 0, VK_NUMPAD0);
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_R, 0, VK_NUMPAD2);
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 0, VK_NUMPAD4);
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_Y, 0, VK_NUMPAD6);
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_X, 0, VK_NUMPAD8);
-    hos_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_L, 0, HOS_PAD_LSHOULDER);
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_L, 0, VK_NUMPAD0);
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_R, 0, VK_NUMPAD2);
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 0, VK_NUMPAD4);
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_Y, 0, VK_NUMPAD6);
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_X, 0, VK_NUMPAD8);
+    game_bind(HOS_BIND_PAD, HOS_KEY_OC_NOTE_L, 0, HOS_PAD_LSHOULDER);
     /* (a) NumPad 4 is the (A) note and also bound to D-pad down: during the wait it is only the note */
-    hos_bind(HOS_BIND_KEY, HOS_SW_DOWN, 0, VK_NUMPAD4);   /* shared: both rows hold it */
+    game_bind(HOS_BIND_KEY, HOS_SW_DOWN, 0, VK_NUMPAD4);   /* shared: both rows hold it */
     hos_oc_wait = 1;
     release(), held[VK_NUMPAD4] = held['2'] = 1;
     oc_notes();
@@ -171,7 +172,7 @@ int main(int argc, char **argv) {
     CHECK(!(switch_bits() & (1ULL << HOS_SW_DOWN)));            /* consumed as the note */
     CHECK((switch_bits() & (1ULL << HOS_SW_UP)) != 0);          /* the D-pad's own key still works */
     /* (b) a note key shared with a Move/Cam row: its stick contribution reads nothing during the wait */
-    hos_bind(HOS_BIND_KEY, HOS_KEY_MOVE_LEFT, 0, VK_NUMPAD2);
+    game_bind(HOS_BIND_KEY, HOS_KEY_MOVE_LEFT, 0, VK_NUMPAD2);
     hos_oc_wait = 1;
     release(), held[VK_NUMPAD2] = 1;
     oc_notes();
@@ -223,10 +224,10 @@ int main(int argc, char **argv) {
     hos_oc_last_kind = 1;
     CHECK((oc_pad_word(raww) & (1ULL << HOS_SW_L)) == 0);
     /* (i) a mouse button is never a note: a note row does not accept one */
-    hos_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 1, VK_LBUTTON);
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 1) == 0);
-    hos_bind(HOS_BIND_KEY, HOS_SW_Y, 0, VK_LBUTTON);   /* a normal row still takes the mouse button */
-    CHECK(hos_binding(HOS_BIND_KEY, HOS_SW_Y, 0) == VK_LBUTTON);
+    game_bind(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 1, VK_LBUTTON);
+    CHECK(game_binding(HOS_BIND_KEY, HOS_KEY_OC_NOTE_A, 1) == 0);
+    game_bind(HOS_BIND_KEY, HOS_SW_Y, 0, VK_LBUTTON);   /* a normal row still takes the mouse button */
+    CHECK(game_binding(HOS_BIND_KEY, HOS_SW_Y, 0) == VK_LBUTTON);
     /* (j) the note window shares read_input's own gates: Insert menu open, or the game behind another window, and
        the word the game reads is the player's own; a pad input still held since the menu plays no note */
     release(), held[VK_NUMPAD2] = held['Q'] = held['E'] = 1;
@@ -282,7 +283,7 @@ class OcarinaNotesTests(unittest.TestCase):
             self.skipTest("no C compiler")
         hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
         code = [block(hid, "static int kmap_down("),
-                between(hid, "static const char *const bind_names[HOS_KEY_N]", "uint32_t hos_pad_raw("),
+                between(hid, "static volatile LONG toggle_reset, hud_bind_generation;", "uint32_t hos_pad_raw("),
                 between(hid, "static int mouse_vk_slot(", "static int bound_down("),
                 block(hid, "static void oc_notes(void)"),
                 block(hid, "static uint64_t oc_pad_word(")]
