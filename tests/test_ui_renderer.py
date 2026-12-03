@@ -43,14 +43,14 @@ class Checks:
 def check_header_compiles(cxx, tmp, c):
     """ui_draw.h as C (game.h's way) and as C++, its static_asserts held; and the numbers the Rust twins test"""
     src = tmp / "ui_draw_check.c"
-    src.write_text('#include "ui_draw.h"\nint main(void) { return MKW_UI_VERSION == 10u ? 0 : 1; }\n', encoding="utf-8")
+    src.write_text('#include "ui_draw.h"\nint main(void) { return MKW_UI_VERSION == 11u ? 0 : 1; }\n', encoding="utf-8")
     for lang, std in (("c", "c11"), ("c++", "c++17")):
         r = subprocess.run([cxx, "-x", lang, "-std=" + std, "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(VK), str(src)],
                            capture_output=True, text=True, timeout=120)
         c.true("ui_draw.h compiles as %s, its sizes held" % lang, r.returncode == 0, r.stdout + r.stderr)
     draw = (ROOT / "game/crates/ui/src/draw.rs").read_text(encoding="utf-8")
     for line in ("size_of::<Quad>(), 112", "size_of::<Vertex>(), 24", "size_of::<Clip>(), 48", "size_of::<Batch>(), 20",
-                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 10;"):
+                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 11;"):
         c.true("draw.rs: its twins hold %s, as ui_draw.h" % line, line in draw)
     header = (VK / "ui_draw.h").read_text(encoding="utf-8")
     c.true("ui_draw.h: the frame is 144 bytes, as draw.rs's FrameC (24 + 9 pointers + 10 counts + the roots' pointer)",

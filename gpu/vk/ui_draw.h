@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 10u
+#define MKW_UI_VERSION 11u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -208,6 +208,9 @@ typedef struct MkwUiInput {
     float menu_unit;          /* host_surface 1: the Insert menu's unit (pixels per point of a 720-line window, its Menu size's) */
     float menu_safe;          /* and the edge it keeps clear, pixels: the game side draws the menu's frame by them */
     int64_t now_ns;           /* (version 9) this present on the host's clock (hos_now_ns: longshot/time's now()), 0 none */
+    float menu_share;         /* (version 11) host_surface 1: the Menu size's share of Medium (vk_ui_theme.h unit: 1 at
+                                 Medium); the hosted page's rows are drawn at it, as the frame at menu_unit */
+    uint32_t reserved;        /* 0 */
 } MkwUiInput;
 
 /* What the UI asks of the renderer, as of the last tick done (72 bytes). Its texts are UTF-8, not NUL-terminated, and live
@@ -244,7 +247,7 @@ MKW_UI_ASSERT(sizeof(MkwUiFrame) == 144 && offsetof(MkwUiFrame, quads) == 24 && 
                offsetof(MkwUiFrame, nquads) == 96 && offsetof(MkwUiFrame, roots) == 136, "MkwUiFrame: draw.rs's FrameC");
 MKW_UI_ASSERT(sizeof(MkwUiRoot) == 88 && offsetof(MkwUiRoot, key) == 16 && offsetof(MkwUiRoot, pad) == 84,
                "MkwUiRoot: draw.rs's RootGroup");
-MKW_UI_ASSERT(sizeof(MkwUiInput) == 160 && offsetof(MkwUiInput, now_ns) == 152 && offsetof(MkwUiInput, menu_unit) == 144 && offsetof(MkwUiInput, keys) == 48 && offsetof(MkwUiInput, nkeys) == 72 &&
+MKW_UI_ASSERT(sizeof(MkwUiInput) == 168 && offsetof(MkwUiInput, menu_share) == 160 && offsetof(MkwUiInput, now_ns) == 152 && offsetof(MkwUiInput, menu_unit) == 144 && offsetof(MkwUiInput, keys) == 48 && offsetof(MkwUiInput, nkeys) == 72 &&
                offsetof(MkwUiInput, compose_caret) == 84 && offsetof(MkwUiInput, host_mod) == 104 &&
                offsetof(MkwUiInput, bar_rect) == 120 && offsetof(MkwUiInput, taken) == 136,
                "MkwUiInput: input.rs's InputC");

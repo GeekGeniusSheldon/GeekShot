@@ -653,10 +653,13 @@ void upscalers_probe_start() { probe_upscalers_soon(); }
 
 /// (version 78) The start-up screen as it is now, for the game side, which draws it on UI (longshot-game
 /// screens/startup.rs): its texts in the menu's language, its serial moved on whenever they or the bar or the fade change
-void menu_unit_now(uint32_t h, float* unit, float* safe) {
-    float m = 0;
+void menu_unit_now(uint32_t h, float* unit, float* safe, float* share) {
+    float m = 0, medium_margin = 0;
     *unit = ui::unit((float)h, settings_now().menu_size, &m);
     *safe = m;
+    // (the Menu size's share of Medium at this height: the game side draws the hosted page's rows at it)
+    const float medium = ui::unit((float)h, 2, &medium_margin);
+    *share = medium > 0 ? *unit / medium : 1.0f;
 }
 int menu_startup_view(LsStartupView* out) {
     if (!out) return 0;

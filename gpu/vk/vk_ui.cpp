@@ -626,7 +626,7 @@ void ui_tick() {
         std::memcpy(in.bar_rect, host_ask.bar, sizeof in.bar_rect);
         in.host_mod = (const uint8_t*)host_ask.mod.data(), in.nhost_mod = (uint32_t)host_ask.mod.size();
         in.host_surface = host_ask.surface;
-        menu_unit_now(th, &in.menu_unit, &in.menu_safe);   // (the game side draws the menu's frame at the menu's unit)
+        menu_unit_now(th, &in.menu_unit, &in.menu_safe, &in.menu_share);   // (the game side draws the menu's frame at the menu's unit)
     }
     if (!menu_open) host_ask = HostAsk{};   // (asked again at the menu's next open: menu_host_ask, then its draws)
     if (dev.offscreen) {

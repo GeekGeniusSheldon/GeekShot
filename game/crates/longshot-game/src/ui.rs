@@ -168,7 +168,11 @@ pub unsafe extern "C" fn game_ui_present(
 ) -> *const FrameC {
     let Some(t) = thread() else { return std::ptr::null() };
     // SAFETY: the caller's: null or a valid input.
-    let (unit, safe) = unsafe { input.as_ref() }.map_or((0.0, 0.0), |c| (c.menu_unit, c.menu_safe));
+    let (unit, safe, share) = unsafe { input.as_ref() }.map_or((0.0, 0.0, 1.0), |c| {
+        // (the Menu size's share of Medium: version 11's; 1 from an older renderer, or none given)
+        let share = if c.version >= 11 && c.menu_share > 0.0 { c.menu_share } else { 1.0 };
+        (c.menu_unit, c.menu_safe, share)
+    });
     // SAFETY: the caller's: null or a valid input.
     let inp = unsafe { input.as_ref() }.map_or_else(Input::default, |c| {
         // SAFETY: the caller's: its arrays as its counts say.
@@ -197,7 +201,8 @@ pub unsafe extern "C" fn game_ui_present(
         h.hint_bar = m.hint_bar();
         // (compact: the bar pushes the page up with its card, the frame's, instead of ending it)
         h.lift = compact;
-        h.density = m.density();
+        // (the Menu size: the page's rows at its share of Medium, as the frame around them)
+        h.density = m.density() * share;
     }
     // (the Insert menu's frame while the menu hosts its page: its help from the last tick's asks)
     let open = inp.host.as_ref().is_some_and(|h| h.surface == 1 && unit > 0.0);

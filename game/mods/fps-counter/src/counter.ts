@@ -52,8 +52,9 @@ export interface Look {
   renderLines: boolean;
 }
 
-/** Virtual px a point at each size (Auto is Medium). */
-const SCALE = [1.5, 1.0, 1.5, 2.0];
+/** Virtual px a point at each size (Auto is Medium). Small and Large are the Menu size's steps from Medium
+ *  (vk_ui_theme.h `unit`: Small 0.78 / 0.9 of Medium, Large 1.2 / 0.9). */
+const SCALE = [1.5, 1.3, 1.5, 2.0];
 export const scaleOf = (size: number): number => SCALE[size] ?? SCALE[0];
 
 // (the old counter's colours: its green, amber and red, its soft white texts, their dark outline)

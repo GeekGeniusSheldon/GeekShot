@@ -186,6 +186,11 @@ pub struct InputC {
     pub menu_safe: f32,
     /// This present's time on the host's clock (`hos_now_ns`, longshot/time's `now()`), ns; 0 none.
     pub now_ns: i64,
+    /// (version 11) `host_surface` 1: the Menu size's share of Medium (1 at Medium: vk_ui_theme.h `unit`); the
+    /// hosted page's rows are drawn at it, as the frame at `menu_unit`.
+    pub menu_share: f32,
+    /// 0.
+    pub reserved: u32,
 }
 
 /// `MkwUiOutput`: what the UI asks of the renderer, as of the last tick done. Its texts are UTF-8, not

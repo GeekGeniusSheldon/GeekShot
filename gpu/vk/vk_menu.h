@@ -170,8 +170,9 @@ int menu_frame_stats(LsFrameStats* out, int detail);
 /// (MkwVkRenderer.frame_samples, version 87) The frames presented after since_ns (the host's clock), oldest first, the last
 /// 4 s at most, on the host's clock: their count, out filled up to cap (the newest)
 int menu_frame_samples(LsStatsColumn* out, int cap, int64_t since_ns);
-/// The Insert menu's unit for a window h pixels high (pixels per point, at the Menu size) and the edge it keeps clear
-void menu_unit_now(uint32_t h, float* unit, float* safe);
+/// The Insert menu's unit for a window h pixels high (pixels per point, at the Menu size), the edge it keeps clear, and
+/// the Menu size's share of Medium (1 at Medium)
+void menu_unit_now(uint32_t h, float* unit, float* safe, float* share);
 /// The start-up screen's fade to black as it ends: 0 none, 1 black (vk_main.cpp prepare_with_screen)
 void startup_fade_to(float f);
 /// (longshot) The Upscaler row's one-time questions (NGX's start among them) asked on a thread of their own, once a run, as the
