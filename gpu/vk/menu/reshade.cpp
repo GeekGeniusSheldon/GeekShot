@@ -1,6 +1,6 @@
 #include "menu/caps_name.h"   // (a name cut on a UTF-8 character's boundary)
 #include "menu_module.h"
-#include "reshade/fx_builtin.h"
+#include "reshade/fx_packs.h"
 
 #include "menu/reshade.h"
 #include "reshade/fx_runtime.h"
@@ -16,16 +16,6 @@ namespace {
 // writes for it is never what the row shows)
 int user_pick = 0;
 
-const std::vector<const char*>& preset_choices() {
-    static const auto choices = [] {
-        // (in the order of their numbers, fx_builtin.h: the Clarity looks last)
-        std::vector<const char*> values{"Off", "Warm", "Cool", "User", "HDR Vibrance", "Depth View", "Depth Haze"};
-        for (const auto& preset : reshade::clarity_presets) values.push_back(preset.name);
-        return values;
-    }();
-    return choices;
-}
-
 std::vector<std::string> user_names;
 enum CompareControl { Enabled, Back, Preset, UserFile };
 struct Comparison {
@@ -33,6 +23,8 @@ struct Comparison {
     bool enabled = true;
     CompareControl focus = Enabled;
     int preset = 1;
+    std::string id;   // (its id, "" for User: its place moves when the presets installed change)
+    uint64_t generation = 0;
     bool files_scanned = false;
     std::vector<std::string> files;
     size_t file = 0;
@@ -58,11 +50,30 @@ void preview_preset() {
          comparison.has_user_row() ? comparison.files.size() : 0);
 }
 
+// (the presets installed changed under the open toolbar: the same preset by its id; gone, the first one, previewed so
+// the picture is the one named)
+void follow_comparison(const reshade::Packs& list) {
+    if (comparison.generation == list.generation) return;
+    comparison.generation = list.generation;
+    if (comparison.id.empty()) return;
+    if (const int place = list.place(comparison.id)) {
+        comparison.preset = place;
+        return;
+    }
+    comparison.preset = std::min(reshade::first_preset, list.last());
+    comparison.id = list.id(comparison.preset);
+    preview_preset();
+}
+
 void start_comparison() {
     comparison = {};
     comparison.open = true;
     comparison.enabled = opts.reshade != 0;
-    comparison.preset = std::clamp(opts.reshade, 1, reshade::last_builtin_preset);
+    // (from Off, the first preset, User with none installed)
+    const auto list = reshade::packs();
+    comparison.preset = std::clamp(opts.reshade ? opts.reshade : reshade::first_preset, 1, list->last());
+    comparison.id = list->id(comparison.preset);
+    comparison.generation = list->generation;
     reshade::preview_bypass(!comparison.enabled);
     preview_preset();
     logf("vk: ReShade comparison opened");
@@ -97,6 +108,8 @@ namespace reshade_menu {
 bool comparing() { return comparison.open; }
 
 bool update_comparison(int horizontal, int vertical, bool confirm, bool cancel, const menu_hit::Hit& click) {
+    const auto list = reshade::packs();
+    follow_comparison(*list);
     auto next = comparison.focus;
     const bool clicked = click.part == menu_hit::kButton && click.index >= Enabled &&
                          click.index <= (comparison.has_user_row() ? UserFile : Preset);
@@ -128,8 +141,9 @@ bool update_comparison(int horizontal, int vertical, bool confirm, bool cancel, 
         return true;
     }
     if (next == Preset && horizontal) {
-        const int count = reshade::last_builtin_preset;
+        const int count = list->last();
         comparison.preset = 1 + (comparison.preset - 1 + horizontal + count) % count;
+        comparison.id = list->id(comparison.preset);
         preview_preset();
         return true;
     }
@@ -177,7 +191,10 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
             comparison.enabled ? "Enabled · On" : "Enabled · Off");
     control(Back, {middle + gap * 0.5f, top}, {end.x - gap, top + row}, "Back");
     const float second = top + row + gap;
-    control(Preset, {x + gap, second}, {end.x - gap, second + row}, preset_choices()[comparison.preset], true);
+    const auto list = reshade::packs();
+    follow_comparison(*list);
+    const std::string name = list->name(comparison.preset);
+    control(Preset, {x + gap, second}, {end.x - gap, second + row}, name.c_str(), true);
     if (comparison.has_user_row()) {
         const float third = second + row + gap;
         const auto& files = comparison.files;
@@ -202,8 +219,10 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
 
 // (#2434: the preset, then the user's file, from the game's snapshot, in that order as the rows had them)
 MENU_SETTINGS(reshade, "reshade_preset", "reshade_user_pick") {
-    // (the presets this build has, and the user's file a place in the files listed now: the renderer's lists)
-    if (take_setting(opts.reshade, std::clamp(now.reshade_preset, 0, reshade::last_builtin_preset)))
+    // (the presets installed, and the user's file a place in the files listed now: the renderer's lists)
+    // (with the Compare toolbar open the picture is the toolbar's: the saved choice, which a list change may move, is
+    // taken when it closes, preview_end)
+    if (take_setting(opts.reshade, std::clamp(now.reshade_preset, 0, reshade::packs()->last())) && !comparison.open)
         reshade::select(opts.reshade);
     if (take_setting(user_pick, std::clamp(now.reshade_user_pick, 0, static_cast<int>(user_names.size())))) user_picked(user_pick);
 }

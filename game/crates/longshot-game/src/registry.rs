@@ -38,7 +38,9 @@ mod tests {
         let alone: Vec<_> = NATIVE_MODS.iter().filter(|m| !root.join(m.name).join("Cargo.toml").is_file()).collect();
         assert!(alone.iter().any(|m| m.name == "graphics"), "{:?}", alone.iter().map(|m| m.name).collect::<Vec<_>>());
         for m in alone {
-            assert!(!m.manifest().settings.is_empty(), "{}", m.name);
+            // (or a mod of ReShade presets alone, which the build embeds: crate::reshade_presets)
+            let presets = NATIVE_RESHADE.iter().any(|(id, _)| *id == m.manifest().id);
+            assert!(presets || !m.manifest().settings.is_empty(), "{}", m.name);
             for s in m.manifest().settings.iter() {
                 assert!(
                     matches!(s.store, api::settings::Store::Options | api::settings::Store::Run)

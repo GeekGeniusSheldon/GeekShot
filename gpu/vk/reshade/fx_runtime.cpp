@@ -1,6 +1,6 @@
 #include "fx_runtime.h"
 
-#include "fx_builtin.h"
+#include "fx_packs.h"
 #include "fx_files.h"
 #include "fx_pipeline_cache.h"
 #include "fx_preset.h"
@@ -162,6 +162,9 @@ struct Request {
     int preset = 0;
     std::string name;
     uint64_t revision = 0;
+    // (the list the choice was made in, held while the request and its compile live: its files stay readable)
+    std::shared_ptr<const Packs> packs;
+    std::string id;
 };
 
 struct Prepared {
@@ -178,9 +181,9 @@ struct State {
     std::future<Prepared> work;
     std::optional<std::pair<uint64_t, Scene>> attempted;
     std::unique_ptr<Program> active;
-    uint64_t active_revision = 0;
-    std::optional<uint64_t> preview_start;
-    bool show_requested_only = false;
+    std::string active_key;   // (the preset the active program is of: request_key)
+    bool preview_moved = false;   // (the preview changed the selection)
+    bool show_requested_only = false;   // (no other preset's effect while the requested one is not ready)
     std::vector<std::pair<uint64_t, std::unique_ptr<Program>>> retired;
 };
 
@@ -551,14 +554,14 @@ Prepared prepare(Request request, Scene scene) {
     const auto start = std::chrono::steady_clock::now();
     Prepared result{request.revision, scene, {}, {}};
     try {
-        const auto included = builtin_preset(request.preset);
-        const bool builtin = included.shader != nullptr;
-        const auto root = builtin ? fs::path{} : user_root();
+        // (a mod's preset from its folder in memory, the player's own from the folder beside the settings)
+        const auto packed = request.packs ? request.packs->packed(request.preset) : std::nullopt;
+        const auto root = packed ? packed->root : user_root();
         const auto shaders = root / "shaders";
-        const auto preset = builtin ? parse_preset(included.ini, result.message) :
-                                       load_preset(root / "presets", fs::u8path(request.name), result.message);
+        const auto preset = packed ? load_preset(root, packed->file, result.message) :
+                                     load_preset(root / "presets", fs::u8path(request.name), result.message);
         if (!preset) return result;
-        if (!supports_color_space(scene.hdr, preset->linear_hdr, builtin)) {
+        if (!supports_color_space(scene.hdr, *preset)) {
             result.message = scene.hdr ? "Use Expanded HDR for imported SDR presets." :
                                          "This preset requires active Native HDR";
             return result;
@@ -585,17 +588,16 @@ Prepared prepare(Request request, Scene scene) {
             auto it = compiled.find(id.shader);
             if (it == compiled.end()) {
                 bool ambiguous = false;
-                const auto path = builtin ? fs::path{} : fx_shader(shaders, fs::u8path(id.shader), ambiguous);
-                if (!builtin && path.empty()) {
+                const auto path = fx_shader(shaders, fs::u8path(id.shader), ambiguous);
+                if (path.empty()) {
                     if (ambiguous) result.message = "More than one " + id.shader + "; give the shader's relative path";
                     else if (unnamed_file) result.message = "Name the shader explicitly as " + id.name + "@shader.fx";
                     else result.message = "Missing shader " + id.shader + " in reshade/shaders";
                     return result;
                 }
-                const auto filename = builtin ? id.shader : utf8(path.filename());
-                auto effect = builtin ? compile_builtin_fx(included.source(), options, result.message, fs::u8path(id.shader)) :
-                                       compile_fx(path, std::span(&shaders, 1), options, result.message,
-                                                  preset_definitions(*preset, filename));
+                const auto filename = utf8(path.filename());
+                auto effect = compile_fx(path, std::span(&shaders, 1), options, result.message,
+                                         preset_definitions(*preset, filename));
                 if (!effect) return result;
                 VkDescriptorSet uniforms{};
                 const auto settings = preset->shader_options.find(filename);
@@ -782,18 +784,65 @@ void set_split(float split) {
     split_at.store(split >= 0.0f && split <= 1.0f ? split : -1.0f, std::memory_order_relaxed);
 }
 
+// (which preset a request is of, the same across lists and edits: a mod's by its id, else the setting's number and the
+// player's file)
+static std::string request_key(const Request& request) {
+    return request.id.empty() ? std::to_string(request.preset) + ':' + request.name : request.id;
+}
+
+// (whether record() may draw the active program: with show_requested_only, only one of the preset asked for, in its
+// version before or after an edit)
+static bool shows_active(const State& s) {
+    return s.active && (!s.show_requested_only || s.active_key == request_key(s.request));
+}
+
+// (a compile that ended: its program is the active one when it is still the one asked for; one that failed leaves the
+// active one)
+static void adopt(State& s, Prepared done) {
+    if (!s.request.preset || done.revision != s.request.revision) return;
+    s.message = done.message;
+    if (done.program) {
+        retire(s);
+        s.active = std::move(done.program);
+        s.active_key = request_key(s.request);
+        depth_requested.store(s.active->depth, std::memory_order_release);
+    }
+    logf("vk: ReShade: %s", s.message.c_str());
+}
+
 static void request_preset(State& s, int preset, std::string name, bool reload, bool exact) {
     s.show_requested_only = exact;
-    if (!reload && s.request.preset == preset && s.request.name == name) return;
-    s.request = {preset, std::move(name), s.request.revision + 1};
+    auto list = packs();
+    auto id = list->id(preset);
+    // (a mod's preset asked for again with its files as they were, as when another mod's presets move its place: the
+    // compile asked for, running or done, is this one's)
+    if (!id.empty() && s.request.packs && id == s.request.id &&
+        list->packed(preset) == s.request.packs->packed(s.request.preset)) {
+        s.request.preset = preset;
+        s.request.packs = std::move(list);
+        return;
+    }
+    if (!reload && s.request.preset == preset && s.request.name == name && s.request.id == id) return;
+    s.request = {preset, std::move(name), s.request.revision + 1, std::move(list), std::move(id)};
     s.message = preset ? "Waiting for the gameplay scene" : "Off";
     enabled.store(preset != 0, std::memory_order_release);
     if (!preset) depth_requested.store(false, std::memory_order_release);
     needs_tick.store(true, std::memory_order_release);
 }
 
+// (the presets installed changed since the request: the same preset by its id, from the new files. Gone, Off: the
+// game's settings say the same. Until the new one is ready, or when it does not compile, the effect before goes on)
+static void follow_list(State& s) {
+    if (!s.request.packs || s.request.id.empty()) return;
+    const auto list = packs();
+    if (list->generation == s.request.packs->generation) return;
+    const int place = list->place(s.request.id);
+    logf("vk: ReShade: the presets installed changed: %s %s", s.request.id.c_str(), place ? "read again" : "is gone");
+    request_preset(s, place, {}, true, s.show_requested_only);
+}
+
 void select(int preset) {
-    if (preset < 0 || preset > last_builtin_preset) preset = 0;
+    if (preset < 0 || preset > packs()->last()) preset = 0;
     if (!preset && !enabled.load(std::memory_order_acquire)) return;
     auto name = preset == user_preset ? read_selection() : std::string{};
     auto& s = state();
@@ -804,17 +853,18 @@ void select(int preset) {
 void preview_select(int preset, std::string user_file) {
     auto& s = state();
     std::lock_guard lock(s.mutex);
-    if (!s.preview_start) s.preview_start = s.request.revision;
+    const auto before = s.request.revision;
     request_preset(s, preset, std::move(user_file), false, true);
+    s.preview_moved |= s.request.revision != before;
 }
 
 void preview_end(int saved_preset) {
     auto name = saved_preset == user_preset ? read_selection() : std::string{};
     auto& s = state();
     std::lock_guard lock(s.mutex);
-    const bool changed = s.preview_start && *s.preview_start != s.request.revision;
-    s.preview_start.reset();
-    request_preset(s, saved_preset, std::move(name), false, changed);
+    // (a preview that browsed does not leave another preset's effect on while the saved one is made again)
+    request_preset(s, saved_preset, std::move(name), false, s.preview_moved);
+    s.preview_moved = false;
     preview_bypass(false);
 }
 
@@ -858,19 +908,10 @@ std::string status() {
 void tick() {
     auto& s = state();
     std::lock_guard lock(s.mutex);
+    follow_list(s);
     if (!s.request.preset) retire(s);
     if (s.work.valid() && s.work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        auto done = s.work.get();
-        if (s.request.preset && done.revision == s.request.revision) {
-            s.message = done.message;
-            if (done.program) {
-                retire(s);
-                s.active = std::move(done.program);
-                s.active_revision = done.revision;
-                depth_requested.store(s.active->depth, std::memory_order_release);
-            }
-            logf("vk: ReShade: %s", s.message.c_str());
-        }
+        adopt(s, s.work.get());
     }
     if (!s.retired.empty() || (s.active && s.active->uploaded_at)) {
         const auto completed = vk_timeline_completed();
@@ -892,6 +933,7 @@ bool record(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool native_h
     const Scene scene{picture->width, picture->height, picture->format, native_hdr};
     auto& s = state();
     std::lock_guard lock(s.mutex);
+    follow_list(s);
     if (!s.request.preset) return false;
     const auto key = std::pair{s.request.revision, scene};
     if (!s.work.valid() && (!s.attempted || *s.attempted != key)) {
@@ -904,8 +946,7 @@ bool record(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool native_h
             s.message = e.what();
         }
     }
-    if (!s.active || s.active->scene != scene || preview_bypassed.load(std::memory_order_relaxed) ||
-        (s.show_requested_only && s.active_revision != s.request.revision)) return false;
+    if (!shows_active(s) || s.active->scene != scene || preview_bypassed.load(std::memory_order_relaxed)) return false;
     const auto depth = s.active->depth ? temporal_reshade_depth(cmd, scene.width, scene.height) : VK_NULL_HANDLE;
     if (s.active->depth && !depth) return false;
     render(cmd, *s.active, picture->image, depth);

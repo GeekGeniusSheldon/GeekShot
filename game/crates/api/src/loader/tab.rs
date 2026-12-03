@@ -142,7 +142,7 @@ pub struct TabSnapshot {
     /// The mods on whose code waits for a build ([`super::Loader::rebuild_needed`]): a restart to apply the changes
     /// goes through the builder.
     pub rebuild: Vec<String>,
-    /// `profile.json` is not a list (every mod is on until the tab changes something).
+    /// `profile.json` is not a list (no switch of it is read).
     pub list_bad: bool,
     /// The last change could not be written (it is kept for the next write).
     pub unsaved: bool,

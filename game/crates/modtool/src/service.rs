@@ -69,6 +69,16 @@ impl Env<'_, '_> {
     }
 }
 
+/// The mods copied into the profile's `mods/` written into its list before the player's tools switch or move it
+/// ([`crate::record_mods`]). What fails here is said by the op that follows, which reads the same file.
+fn record_copied(env: &Env<'_, '_>) {
+    if let Ok(dir) = env.profile_dir()
+        && let Err(e) = crate::record_mods(&dir, &env.cx.cache_dir)
+    {
+        eprintln!("mods: the copied mods are not written into the list: {e}");
+    }
+}
+
 /// The ops this module answers, for `caller`; `set_mods` and `request_trust` are the profile layer's.
 pub fn perform(caller: Caller, op: Op, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let game = caller == Caller::Game;
@@ -122,10 +132,17 @@ pub fn perform(caller: Caller, op: Op, env: &Env<'_, '_>) -> Result<Value, OpErr
         }
         Op::Order(a) => {
             not_game("move a mod")?;
+            record_copied(env);
             order(&a, env)
         }
-        Op::Enable(a) => switch(&a, true, env),
-        Op::Disable(a) => switch(&a, false, env),
+        Op::Enable(a) => {
+            record_copied(env);
+            switch(&a, true, env)
+        }
+        Op::Disable(a) => {
+            record_copied(env);
+            switch(&a, false, env)
+        }
         Op::Unpin(a) => {
             not_game("unpin a mod")?;
             unpin(&a, env)
@@ -709,7 +726,7 @@ pub(crate) fn switch_allowed(
     let Some(e) = entry else {
         return Err(OpError::new("not_found", format!("{id}: not installed")));
     };
-    if on && !id.starts_with("system/") {
+    if on && !id.starts_with("system/") && !emulator_folder(dir, e) {
         let info = profile::files_of(cx, dir, e)
             .and_then(|f| profile::inspect(&f))
             .and_then(|i| Ok((i, profile::trust_from(cx, dir, e)?)));
@@ -738,6 +755,21 @@ pub(crate) fn switch_allowed(
         }
     }
     Ok(())
+}
+
+/// Whether `e` is a mod of the profile's own `mods/` in an emulator's layout (no `mod.toml`): the game builds none of
+/// its code in, so its switch waits for no acceptance.
+fn emulator_folder(dir: &Path, e: &profile::Entry) -> bool {
+    let rel = match e.pin() {
+        Some(Pin::Manual { path }) if profile::check_manual_path(&path).is_ok() => path,
+        None => match e.id().strip_prefix("local/") {
+            Some(rel) if api::disk::rel_ok(rel).is_ok() => format!("mods/{rel}"),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let at = dir.join(rel);
+    !at.join(api::manifest::file::NAME).exists() && ["romfs", "exefs", "cheats"].iter().any(|p| at.join(p).is_dir())
 }
 
 /// A mod's switch set in profile.json, in place under its edit lock. Whether it changes code: a code mod's
@@ -946,7 +978,8 @@ struct Step {
 /// `{id, needs, range}`, the mod that needs it and the dependency as written.
 fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
     use api::manifest::{Dep, Version};
-    let entries = entries_or_none(env);
+    // (a mod of mods/ only written down, off, meets no need)
+    let entries: Vec<_> = entries_or_none(env).into_iter().filter(|e| !e.copied()).collect();
     let has = |id: &str, d: &Dep| {
         entries.iter().find(|e| e.id() == id).is_some_and(|e| match e.pin() {
             Some(Pin::Source { version, .. }) => Version::parse(&version, false).is_some_and(|v| d.takes(v)),
@@ -1009,7 +1042,10 @@ fn install_step(env: &Env<'_, '_>, dir: &Path, s: &Step) -> Result<bool, OpError
     let pin = Pin::Source { version: s.release.version.clone(), hash: s.release.sha256.clone() };
     // (new to the profile: no grant left by an earlier mod of that id)
     forget_trust(dir, &s.id)?;
-    profile::edit(dir, |prof| prof.add(&s.id, &pin, true))?;
+    profile::edit(dir, |prof| {
+        prof.drop_copied(&s.id);
+        prof.add(&s.id, &pin, true)
+    })?;
     Ok(code)
 }
 
@@ -1031,7 +1067,8 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
         return Err(OpError::refused("the game names the mod's source, version and sha256, as the source lists them"));
     }
     let dir = env.profile_dir()?;
-    let before = Profile::read(&dir)?.entry(&p.id).map(profile::Entry::pin);
+    // (a mod of mods/ only written down is not one installed: an install takes its place)
+    let before = Profile::read(&dir)?.entry(&p.id).filter(|e| !e.copied()).map(profile::Entry::pin);
     let from = match (before, update) {
         (Some(Some(Pin::Source { version, hash })), true) => Some((version, hash)),
         (Some(Some(Pin::Manual { .. })), true) => {
@@ -1108,12 +1145,13 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
         // (new to the profile: no grant left by an earlier mod of that id)
         forget_trust(&dir, &p.id)?;
     }
-    profile::edit(
-        &dir,
-        |prof| {
-            if update { prof.move_pin(&p.id, &pin).map(|_| ()) } else { prof.add(&p.id, &pin, true) }
-        },
-    )?;
+    profile::edit(&dir, |prof| {
+        if update {
+            return prof.move_pin(&p.id, &pin).map(|_| ());
+        }
+        prof.drop_copied(&p.id);
+        prof.add(&p.id, &pin, true)
+    })?;
     (env.events)(Event::ProfileChanged { code_changed: code });
     match from {
         Some((v, _)) => {
@@ -1350,12 +1388,19 @@ fn write_files(files: &[(String, Vec<u8>)], to: &Path) -> Result<(), OpError> {
 /// A manual mod into the profile: added, or its path changed when the profile has it. Added (no entry of that id),
 /// the trust file's grants left of an earlier mod of that id go first: the new one asks again.
 fn add_manual(dir: &Path, id: &str, rel: &str) -> Result<(), OpError> {
-    if Profile::read(dir)?.entry(id).is_none() {
+    if Profile::read(dir)?.entry(id).is_none_or(profile::Entry::copied) {
         forget_trust(dir, id)?;
     }
     let pin = Pin::Manual { path: rel.to_owned() };
     Ok(profile::edit(dir, |p| {
-        if p.entry(id).is_some() { p.move_pin(id, &pin).map(|_| ()) } else { p.add(id, &pin, true) }
+        let Some(e) = p.entry(id) else { return p.add(id, &pin, true) };
+        // (one only written down as copied in: installing it is asking for it)
+        let copied = e.copied();
+        p.move_pin(id, &pin)?;
+        if let Some(e) = p.entry_mut(id).filter(|_| copied) {
+            e.set_on(true);
+        }
+        Ok(())
     })?)
 }
 
@@ -1389,7 +1434,9 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         None => sources::read_folder(path)?,
         Some(bytes) => sources::read_package(bytes)?,
     };
-    let present = present_hash(env, &dir, &m.id);
+    // (one only written down is not in the profile to the player: added with no --replace)
+    let copied = Profile::read(&dir)?.entry(&m.id).is_some_and(profile::Entry::copied);
+    let present = present_hash(env, &dir, &m.id).filter(|_| !copied);
     let replaces = present.is_some();
     let same = present.as_ref().is_some_and(|h| h.as_deref() == Some(m.sha256.as_str()));
     if a.plan {
@@ -1491,6 +1538,17 @@ fn import(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     result
 }
 
+/// Whether `src` is a mod of the profile's own `mods/` that the player switched off (not one only written down as
+/// copied in): what it is imported into stays off.
+fn switched_off(dir: &Path, src: &Path) -> Result<bool, OpError> {
+    let canon = |p: &Path| std::fs::canonicalize(p).ok();
+    let (Some(mods), Some(src)) = (canon(&dir.join("mods")), canon(src)) else { return Ok(false) };
+    let Ok(rel) = src.strip_prefix(&mods) else { return Ok(false) };
+    let Some(rel) = rel.to_str() else { return Ok(false) };
+    let id = format!("local/{}", rel.replace('\\', "/"));
+    Ok(Profile::read(dir)?.entry(&id).is_some_and(|e| !e.on() && !e.copied()))
+}
+
 fn import_found(
     env: &Env<'_, '_>,
     found: &[PathBuf],
@@ -1505,9 +1563,18 @@ fn import_found(
         let made = crate::import::convert(src, name_of(src).as_deref())?;
         let to = mods.join(&made.folder);
         let before = present_hash(env, &dir, &made.id);
+        let off = switched_off(&dir, src)?;
         write_files(&made.files, &to)?;
         let sha256 = crate::hash::of_dir(&to).map_err(|e| OpError::new("failed", e.to_string()))?;
         add_manual(&dir, &made.id, &format!("mods/{}", made.folder))?;
+        if off {
+            profile::edit(&dir, |p| {
+                if let Some(e) = p.entry_mut(&made.id) {
+                    e.set_on(false);
+                }
+                Ok(())
+            })?;
+        }
         // (imported over a mod of that id with other files: what was granted it is not the new one's)
         if before.is_some_and(|h| h.as_deref() != Some(sha256.as_str())) {
             forget_grants(&dir, &made.id)?;

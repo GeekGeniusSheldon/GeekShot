@@ -172,6 +172,9 @@ pub enum Saved {
     /// A keybind's key (the Compact menu key), its line the key's name (`compact_menu_key=RShift`, `key_names`; empty:
     /// none, 0), its field the key's code.
     Key(u16),
+    /// The ReShade preset: its place in the list of presets installed (`api::reshade`; 0 Off, also one not installed)
+    /// and its line's id.
+    Preset(i64, String),
 }
 
 /// The game's languages in the Game language row's order after its Auto (`gpu/vk/vk_menu_i18n.cpp` `kGameLangs`,
@@ -228,6 +231,7 @@ fn default_saved(d: &SettingDecl) -> Saved {
     };
     match d.native.codec {
         Codec::Size => Saved::Size(0, 0),
+        Codec::Preset => Saved::Preset(0, "off".to_owned()),
         Codec::Device | Codec::Monitor | Codec::Mic | Codec::Gpu => Saved::Device(v, String::new()),
         _ => Saved::Int(v),
     }
@@ -276,6 +280,12 @@ pub fn read_values(doc: &OptionsDoc, decls: &[SettingDecl]) -> BTreeMap<String, 
                     && let Some(t) = doc.value_text(id_key)
                 {
                     t.trim_end().clone_into(id);
+                }
+            }
+            (Saved::Preset(n, id), _) => {
+                if let Some(t) = doc.value_text(line) {
+                    *id = api::reshade::canonical(t);
+                    *n = api::reshade::installed().value_of(id).unwrap_or(0);
                 }
             }
             (Saved::Int(n), Codec::Language) => {
@@ -328,6 +338,8 @@ pub fn write_values(doc: &mut OptionsDoc, decls: &[SettingDecl], values: &BTreeM
             Saved::Size(w, h) => Some(format!("{w}x{h}")),
             Saved::Device(n, _) => d.native.codec.has_line().then(|| n.to_string()),
             Saved::Key(vk) => Some(key_names::name(*vk).unwrap_or_default()),
+            // (the id, never the place: a preset not installed now keeps its line)
+            Saved::Preset(_, id) => Some(id.clone()),
         };
         if let Some(line) = line
             && doc.value_text(key) != Some(line.as_str())
@@ -472,6 +484,9 @@ pub fn snapshot(values: &BTreeMap<String, Saved>, generation: u64) -> LsSettings
             }
             Saved::Size(w, h) => {
                 s.set_size(key, i32::try_from(*w).unwrap_or(0), i32::try_from(*h).unwrap_or(0));
+            }
+            Saved::Preset(n, _) => {
+                s.set_int(key, i32::try_from(*n).unwrap_or(0));
             }
             Saved::Device(n, id) => {
                 s.set_int(key, i32::try_from(*n).unwrap_or(0));

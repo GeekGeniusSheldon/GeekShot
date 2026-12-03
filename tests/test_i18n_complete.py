@@ -49,12 +49,6 @@ NAMES = {
     "DLSS FG (Streamline)", "FSR 3.1 FG", "CNN (E)", "CNN (F)", "FP16", "DualSense HD Haptics", "PlayStation 4",
     "PlayStation 5", "Steam Deck", "Switch", "Switch 2 Pro", "Xbox", "Catmull-Rom", "Lanczos", "zfast CRT",
     "Hyllian Fast", "PsychoV35", "Vanilla", "Longshot", "DLAA before the bloom",
-    # The Clarity ReShade presets, by their authors' names for them (gpu/vk/reshade/fx_clarity.h).
-    "Serfrost (Recommended)", "Serfrost (Dim Display)", "Serfrost (Bright Display)", "Bruz", "t3nka Neutral+",
-    "Jamie", "Contrasty", "The Complaining Gamer", "Filmic", "CellHunter", "ViskClarity",
-    "Survival of the Wild (Warmer)", "Survival of the Wild (Colder)", "Godot's Mexican", "Hexaae's Clear",
-    "MaranBr (Little More Intense)", "YeMaoWuXin (Bright Colors)", "YeMaoWuXin (Vivid and Clear)",
-    "Cobalt (Saturated & Bright)", "Clarity Base",
 }
 # Texts some languages write the same as English (their strings file leaves them out): the languages that may.
 SAME_WORD = {

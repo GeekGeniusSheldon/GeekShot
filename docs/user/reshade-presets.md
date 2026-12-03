@@ -1,10 +1,11 @@
 # ReShade FX presets
 
-Open **Graphics → Post-processing** in the Insert menu. The **ReShade preset** row offers Off, Warm, Cool, User and
-twenty Clarity presets adapted to the game's SDR gameplay scene, HDR Vibrance, Depth View and Depth Haze.
-Warm and Cool are built-in SDR grades. The renderer prepares an effect after it sees the gameplay scene at its
-current size. The row shows the preparation result. If an import fails, the last working preset can continue at
-the same scene size until you select Off or another preset.
+Open **Graphics → Post-processing** in the Insert menu. The **ReShade preset** row offers Off, User, Longshot's own
+presets (Warm, Cool, HDR Vibrance, Depth View, Depth Haze and twenty Clarity presets) and the presets of the
+[mods](../modding/reshade.md) that are on. Adding, removing or switching a mod of presets changes the list at once,
+with no restart. The renderer prepares an
+effect after it sees the gameplay scene at its current size. The row shows the preparation result. If an import
+fails, the last working preset can continue at the same scene size until you select Off or another preset.
 
 During gameplay, open **Compare ReShade Preset** to see the scene with a compact toolbar. **Enabled** toggles the
 effect. Use Up and Down to move between rows and Left and Right to browse presets, or click the arrows. When you
@@ -27,7 +28,7 @@ The original profiles are by the named Clarity preset authors and the Cemu graph
 The upstream names and settings are published under [CC0 1.0](https://github.com/cemu-project/cemu_graphic_packs/blob/496df20311147cfd22523445eea71961115602ab/LICENSE.md).
 The [preset list](https://github.com/cemu-project/cemu_graphic_packs/blob/496df20311147cfd22523445eea71961115602ab/src/BreathOfTheWild/Enhancements/rules.txt)
 and [Clarity settings](https://github.com/cemu-project/cemu_graphic_packs/blob/496df20311147cfd22523445eea71961115602ab/src/BreathOfTheWild/Enhancements/37040a485a29d54e_00000000000003c9_ps.txt)
-record the original values. Longshot supplies its own ReShade FX shader. The shader, the other built-in presets and
+record the original values. Longshot supplies its own ReShade FX shader. The shader, the other presets of Longshot's own and
 the TintedHighlights example are covered by Longshot's GPL-3.0-or-later license. The FX compiler is BSD-3-Clause and
 the PNG decoder uses stb_image's MIT license. Their licenses and provenance are included in the builder and the
 generated game's `licenses` directory. Imported presets, shaders and textures are supplied by the player.
@@ -71,7 +72,7 @@ the game's normalized depth, from 0 at the near plane to 1 at the far plane. Eff
 linearization in their own shader. When a matching depth attachment is unavailable, Longshot leaves the gameplay
 scene untouched for that frame.
 
-**Expanded HDR** uses SDR presets before Longshot's HDR expansion. **Native HDR** supports the included presets.
+**Expanded HDR** uses SDR presets before Longshot's HDR expansion. **Native HDR** supports Longshot's own presets.
 Warm, Cool, Clarity and Depth Haze apply their grade in a bounded color range and restore HDR brightness in
 linear light. **HDR Vibrance** is designed specifically for Native HDR.
 

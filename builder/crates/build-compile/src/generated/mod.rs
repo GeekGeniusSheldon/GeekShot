@@ -89,6 +89,21 @@ pub fn reshade_preprocessor(upstream: &Path) -> Result<String> {
          \tif (file_path.empty())\n\
          \t\treturn error(keyword_location, \"could not open included file '\" + _token.literal_as_string + '\\'');\n\n",
     )?;
+    // (`#if exists` as `#include` finds files: in the shader's roots only, a mod's folder in memory too)
+    let block = find_from(&text, "_token.literal_as_string == \"exists\"", 0).ok_or_else(|| fail("exists"))?;
+    let start =
+        find_from(&text, "\t\t\t\tstd::filesystem::path file_name =", block).ok_or_else(|| fail("exists file_name"))?;
+    let last = "rpn[rpn_index++] = { std::filesystem::exists(file_path, ec) ? 1 : 0, false };";
+    let end = find_from(&text, last, start).ok_or_else(|| fail(last))? + last.len();
+    let old = text[start..end].to_string();
+    replace(
+        &mut text,
+        &old,
+        "\t\t\t\tconst auto file_name = std::filesystem::u8path(_token.literal_as_string);\n\n\
+         \t\t\t\tif (has_parentheses && !expect(tokenid::parenthesis_close))\n\t\t\t\t\treturn false;\n\n\
+         \t\t\t\trpn[rpn_index++] = { ls::reshade::resolve_fx_include(std::filesystem::u8path(_output_location.source),\n\
+         \t\t\t\t\tfile_name, _include_paths).empty() ? 0 : 1, false };",
+    )?;
     Ok(text)
 }
 

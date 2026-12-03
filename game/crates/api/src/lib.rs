@@ -47,6 +47,8 @@ pub mod perms;
 #[cfg(feature = "runtime")]
 pub mod profiles;
 #[cfg(feature = "runtime")]
+pub mod reshade;
+#[cfg(feature = "runtime")]
 pub mod save_start;
 #[cfg(feature = "runtime")]
 pub mod script;

@@ -141,6 +141,7 @@ and played are required:
 |---|---|
 | `system/graphics`, `system/audio`, `system/controls`, `system/interface`, `system/gameplay`, `system/developer` | each declares one of the menu's settings areas, the engine's own settings the renderer and host read from it (`api::settings::AREA_MODS`): without it those settings have no rows and no declared values |
 | `system/prompts` | the button prompts' textures the host builds for the player's controller: it alone writes them where the game keeps them while it runs, so without it the prompts show the wrong buttons |
+| `system/reshade-presets` | holds Longshot's own [ReShade presets](reshade.md), which players' saved choices name |
 | `system/menu` | the Insert menu itself: without it there is no menu, so no way back to switch anything on again in the game |
 | `system/mods-tab` | the Mods tab, where the player switches mods and answers permission prompts: without it a mod switched off could only come back through the launcher |
 

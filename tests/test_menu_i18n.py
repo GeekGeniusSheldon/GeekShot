@@ -105,6 +105,9 @@ class MenuI18nTests(unittest.TestCase):
             self.menu.update(c_strings(re.sub(r'"\s*\+\s*"', "", path.read_text(encoding="utf-8"))))
         # (a text of paragraphs, as a hint and its restart tag or Sprint's help: each a text of its own, "%s\n\n%s")
         self.menu.update(part for text in list(self.menu) if r"\n\n" in text for part in text.split(r"\n\n"))
+        # (the names of Longshot's own ReShade presets, which the preset row shows and translates)
+        for path in sorted((ROOT / "game" / "mods" / "reshade-presets" / "reshade" / "presets").glob("*.ini")):
+            self.menu.update(re.findall(r"^LongshotName=(.+)$", path.read_text(encoding="utf-8"), re.M))
         runtime = set()
         for name in ("fx_runtime.cpp", "fx_preset.cpp"):
             runtime.update(c_strings((VK / "reshade" / name).read_text(encoding="utf-8")))

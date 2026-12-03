@@ -83,7 +83,14 @@ impl Loader {
                 |e| old[e].clone(),
             );
             if e.is_none() || l.tab_switched(&l.rows[i]) {
+                if m.enabled != l.rows[i].enabled {
+                    m.extra.retain(|x| x.key != list::COPIED);
+                }
                 m.enabled = l.rows[i].enabled;
+            }
+            // (a mod written down here off, not by a switch of the tab's: as the builder marks one it writes down)
+            if e.is_none() && !m.enabled && !l.rows[i].system && !l.tab_switched(&l.rows[i]) {
+                m.set_raw(list::COPIED, "true");
             }
             m
         };
@@ -127,13 +134,22 @@ impl Loader {
                 m.set_raw("granted", g.clone());
             }
         }
+        // (a mod copied in since the builder last wrote the list, switched now: sent too, the builder writes it down
+        // from its own reading of `mods/` before it takes the switch)
+        let copied: Vec<&str> = self
+            .rows
+            .iter()
+            .filter(|r| !r.system && !r.dev && self.tab_switched(r))
+            .filter(|r| mods_dir.as_deref().is_some_and(|d| r.path.starts_with(d)))
+            .map(|r| r.id.as_str())
+            .collect();
         if let Some(sink) = &self.list_sink {
             // (the builder writes the profile under its edit lock: the entries it has, the tab's switches, order and
-            // grants (never the unsafe tier's, the trust file's). A mod the profile does not name is not the builder's
-            // to take from the game)
+            // grants (never the unsafe tier's, the trust file's). Of the mods the profile does not name, only a switched
+            // one of its own `mods/`: the game cannot add one that is not there)
             let mods: Vec<(String, bool, Option<String>)> = out
                 .iter()
-                .filter(|m| old.iter().any(|o| o.id == m.id))
+                .filter(|m| old.iter().any(|o| o.id == m.id) || copied.contains(&m.id.as_str()))
                 .map(|m| (m.id.clone(), m.enabled, m.raw("granted").map(str::to_owned)))
                 .collect();
             if sink(&mods) {

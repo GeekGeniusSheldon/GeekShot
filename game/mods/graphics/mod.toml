@@ -483,36 +483,9 @@ hidden = true
 [[settings]]
 id = "reshade_preset"
 type = "choice"
-# (the renderer's presets by their numbers, gpu/vk/menu/reshade.cpp preset_choices; tests/test_reshade_preset_list.py)
-options = [
-    "Off",
-    "Warm",
-    "Cool",
-    "User",
-    "HDR Vibrance",
-    "Depth View",
-    "Depth Haze",
-    "Serfrost (Recommended)",
-    "Serfrost (Dim Display)",
-    "Serfrost (Bright Display)",
-    "Bruz",
-    "t3nka Neutral+",
-    "Jamie",
-    "Contrasty",
-    "The Complaining Gamer",
-    "Filmic",
-    "CellHunter",
-    "ViskClarity",
-    "Survival of the Wild (Warmer)",
-    "Survival of the Wild (Colder)",
-    "Godot's Mexican",
-    "Hexaae's Clear",
-    "MaranBr (Little More Intense)",
-    "YeMaoWuXin (Bright Colors)",
-    "YeMaoWuXin (Vivid and Clear)",
-    "Cobalt (Saturated & Bright)",
-    "Clarity Base",
-]
+options = ["Off", "User"]
+choicesFrom = "reshadePresets"
+codec = "preset"
 label = "ReShade preset"
 help = "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets."
 store = "options"
@@ -531,13 +504,13 @@ place = { tab = "graphics", section = "post_processing" }
 id = "reshade_user_pick"
 type = "choice"
 options = ["Choose a preset"]
-choicesFrom = "reshadePresets"
+choicesFrom = "reshadeFiles"
 label = "User preset file"
 help = "Copy INI files to reshade/presets and FX and FXH files to reshade/shaders, then rescan."
 store = "options"
 presetExempt = true
 shownIf = "reshade_preset"
-shownIn = [3]
+shownIn = [1]
 abi = ["renderer"]
 place = { tab = "graphics", section = "post_processing" }
 
@@ -547,7 +520,7 @@ type = "button"
 label = "Rescan ReShade presets"
 help = "Refreshes the user preset list and reloads the selected file."
 shownIf = "reshade_preset"
-shownIn = [3]
+shownIn = [1]
 place = { tab = "graphics", section = "post_processing" }
 
 [[settings]]

@@ -153,8 +153,9 @@ impl RowIndex {
 }
 
 /// The declarations' generation: the settings service's declarations' (a mod that started or stopped), moved on by the
-/// renderer's capabilities' (a list that grew, a card chosen) and by the menu's language (the menu's texts made again
-/// in it), and by missing devices and their saved names, so the mod reads them again when any changes.
+/// renderer's capabilities' (a list that grew, a card chosen), by the ReShade presets', by the menu's language (the
+/// menu's texts made again in it), and by missing devices and their saved names, so the mod reads them again when any
+/// changes.
 fn generation_of(rows: &[MenuRow]) -> u64 {
     use std::hash::{Hash, Hasher};
     // (the rows' list is swapped whole when one changes: its hash kept by its address and length, worked out again only
@@ -187,7 +188,8 @@ fn generation_of(rows: &[MenuRow]) -> u64 {
     // (hashed together, then cut to a whole number JavaScript holds exactly, below 2^53: the cut alone would drop a
     // change in the high bits, where the renderer's generation holds the later capabilities, DLSS 5's among them)
     let mut all = std::collections::hash_map::DefaultHasher::new();
-    (caps, h, lang).hash(&mut all);
+    // (the ReShade presets installed: the preset row's choices)
+    (caps, h, lang, crate::reshade::generation()).hash(&mut all);
     for (bit, name) in [
         (link::ROW_OUTPUT_MISSING, "audio_output_device_name"),
         (link::ROW_MONITOR_MISSING, "fullscreen_monitor_name"),
@@ -297,7 +299,19 @@ fn list_choices(list: &str, caps: Option<&LsCapabilities>) -> Vec<J> {
         "gpus" => c.gpus().iter().enumerate().map(|(i, n)| gpu_choice(i, n)).collect(),
         "audioOutputs" => c.outputs().iter().map(|n| name_json(n)).collect(),
         "microphones" => c.mics().iter().map(|n| name_json(n)).collect(),
-        "reshadePresets" => c.reshade_files().iter().map(|n| name_json(n)).collect(),
+        "reshadeFiles" => c.reshade_files().iter().map(|n| name_json(n)).collect(),
+        // (every mod's presets, the game's own list: Longshot's own names are translated, another mod's are not)
+        "reshadePresets" => {
+            let installed = crate::reshade::installed();
+            installed
+                .presets
+                .iter()
+                .map(|p| {
+                    let own = installed.packs.get(p.pack).is_some_and(|k| k.mod_id == crate::reshade::SYSTEM_MOD);
+                    if own { text_json(&p.name) } else { name_json(&p.name) }
+                })
+                .collect()
+        }
         // (a shape, "21:9"; the monitor's own named so, as the Aspect ratio row named it; "" its shape not known)
         "aspects" => c
             .aspects()

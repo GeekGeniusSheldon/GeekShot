@@ -57,7 +57,7 @@
  "A mod of Longshot's own: it stays first.": "Мод самого Longshot: остаётся первым.",
  "Opens its page: its switch and its cheats.": "Открывает его страницу: переключатель и читы.",
  "Opens its page: its switch, permissions and settings.": "Открывает его страницу: переключатель, разрешения и настройки.",
- "profile.json is not a list of mods, so every mod is on (the log says why).": "profile.json — не список модов, поэтому все моды включены (причина — в журнале).",
+ "profile.json is not a list of mods, so your switches are not read (the log says why).": "profile.json — не список модов, поэтому ваши переключатели не читаются (причина — в журнале).",
  "Reloading...": "Перезагрузка...",
  "Reload": "Перезагрузить",
  "Not reloaded": "Не перезагружено",

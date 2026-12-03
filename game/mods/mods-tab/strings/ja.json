@@ -57,7 +57,7 @@
  "A mod of Longshot's own: it stays first.": "Longshot 自身の MOD: 先頭に固定です。",
  "Opens its page: its switch and its cheats.": "専用ページ（スイッチとチート）を開きます。",
  "Opens its page: its switch, permissions and settings.": "専用ページ（スイッチ、権限、設定）を開きます。",
- "profile.json is not a list of mods, so every mod is on (the log says why).": "profile.json が MOD のリストではないため、すべての MOD がオンです（理由はログにあります）。",
+ "profile.json is not a list of mods, so your switches are not read (the log says why).": "profile.json が MOD のリストではないため、オン／オフの設定は読み込まれません（理由はログにあります）。",
  "Reloading...": "読み込み直し中...",
  "Reload": "読み込み直す",
  "Not reloaded": "読み込み直していません",

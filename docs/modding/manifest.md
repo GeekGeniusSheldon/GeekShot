@@ -269,7 +269,8 @@ origins together (`net` and the `net:` permissions of both lists) are at most 64
 `gfx.textures` with a `textures/` folder makes the mod a texture pack: [textures.md](textures.md) says how its images are
 named and used. With a `recipe.json` beside the manifest it sizes some of the game's render targets
 ([recipes](textures.md#recipes)), with or without a `textures/` folder. `gfx.shader` is a script mod's screen effects
-([gfx.md](gfx.md)).
+([gfx.md](gfx.md)), and with a `reshade/` folder it makes the mod's ReShade FX presets choices of the Insert menu's
+**ReShade preset** row ([ReShade presets](reshade.md)); such a mod needs no code.
 
 **A folder with a manifest brings no code by the emulator path.** Its `cheats/` are not run, and its `exefs/` patches are
 its own code, the unsafe tier's: the build applies them only when its manifest asks for `exefs` and the player

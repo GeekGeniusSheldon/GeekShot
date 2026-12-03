@@ -36,7 +36,5 @@ std::optional<FxEffect> compile_fx(const std::filesystem::path& source,
                                   std::span<const std::filesystem::path> include_paths,
                                   const FxCompileOptions& options, std::string& diagnostics,
                                   const FxDefinitions& definitions = {});
-std::optional<FxEffect> compile_builtin_fx(std::string source, const FxCompileOptions& options,
-                                          std::string& diagnostics, const std::filesystem::path& name);
 
 }  // namespace ls::reshade

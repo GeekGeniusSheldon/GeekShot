@@ -36,12 +36,58 @@ fn main() {
             "game/mods/{name}: a built-in Rust mod has a manifest (mod.toml)"
         );
     }
+    // (the built-in mods' `reshade/` folders, embedded as they are: Longshot's own ReShade presets)
+    let mut reshade = Vec::new();
     for f in folders {
+        let dir = f.path.join("reshade");
+        if dir.is_dir() {
+            println!("cargo::rerun-if-changed={}", dir.display());
+            let mut files = Vec::new();
+            walk(&dir, "", &mut files);
+            files.sort();
+            reshade.push((f.name.clone(), files));
+        }
         let (at, json) = f.manifest_file().unwrap_or_else(|e| panic!("{e}"));
         found.push(read(&f.path, f.name, &at, json));
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
-    std::fs::write(out.join("registry.rs"), render(&found)).expect("registry.rs is written");
+    std::fs::write(out.join("registry.rs"), render(&found) + &render_reshade(&reshade))
+        .expect("registry.rs is written");
+}
+
+/// Every file under `dir` as (path from the pack's root, its path on this PC).
+fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf)>) {
+    for e in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).filter_map(Result::ok) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        if e.path().is_dir() {
+            walk(&e.path(), &at, out);
+        } else {
+            out.push((at, e.path()));
+        }
+    }
+}
+
+/// The built-in mods that ship ReShade presets: each one's name and files.
+type ReShade = (String, Vec<(String, PathBuf)>);
+
+fn render_reshade(packs: &[ReShade]) -> String {
+    let mut o = format!(
+        "\n/// A built-in mod's `reshade/` folder: (mod id, its files' paths there and bytes).\n\
+         pub type NativeReshade = (&'static str, &'static [(&'static str, &'static [u8])]);\n\n\
+         /// The built-in mods' `reshade/` folders.\n\
+         pub static NATIVE_RESHADE: [NativeReshade; {}] = [\n",
+        packs.len()
+    );
+    for (name, files) in packs {
+        let _ = writeln!(o, "    (\"system/{name}\", &[");
+        for (rel, path) in files {
+            let _ = writeln!(o, "        ({rel:?}, include_bytes!({:?})),", path.display().to_string());
+        }
+        o.push_str("    ]),\n");
+    }
+    o.push_str("];\n");
+    o
 }
 
 /// A mod's folder read and checked: its crate named as the registry names it, its manifest (`at`, the file `json`)

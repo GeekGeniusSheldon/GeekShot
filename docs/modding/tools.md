@@ -545,7 +545,7 @@ fails with the code `no_game` (exit status 1).
   game's Mods tab, `serve` and the command line read the same document), `mods` in the list's order (the system mods
   first). `list` is the list file's own state, `{"state", "path", "old_lists"}`: `state` `profile` (the profile's
   `profile.json`, the one list the game reads), `none` (no profile, or no `profile.json` yet) or `not-a-list` (one the
-  game cannot read as a list: every mod is on); `old_lists` the lists from before profiles the game folder still holds
+  game cannot read as a list: no switch of it is read); `old_lists` the lists from before profiles the game folder still holds
   (`mods.json`, `longshot_mods.txt`), which neither the game nor the build reads. `skipped`: the entries of `mods/` left
   out by name (a `-` or `_` first), `[{"path", "why"}]`. Each mod: `{"id", "name", "version", "kind", "system",
   "native", "required", "on", "live", "folder", "state", "why", "load_order", "manifest", "manifest_problem",

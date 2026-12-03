@@ -442,6 +442,48 @@ typedef struct GamePromptsRun {
     const uint8_t *data;
 } GamePromptsRun;
 
+// `GameReshadeFile` of `game.h`.
+typedef struct GameReshadeFile {
+    // Its path in the pack, `/` between parts.
+    const char *path;
+    // Its bytes.
+    const uint8_t *data;
+    // How many.
+    uint64_t size;
+} GameReshadeFile;
+
+// `GameReshadePack` of `game.h`.
+typedef struct GameReshadePack {
+    // The pack's files.
+    const struct GameReshadeFile *files;
+    // How many.
+    uint32_t count;
+} GameReshadePack;
+
+// `GameReshadePreset` of `game.h`.
+typedef struct GameReshadePreset {
+    // What the menu shows.
+    const char *name;
+    // Its INI's path in its pack.
+    const char *file;
+    // Its id, `<mod id>:<file name without .ini>`: the same preset after the list changes.
+    const char *id;
+    // Its pack's place in `packs`.
+    uint32_t pack;
+} GameReshadePreset;
+
+// `GameReshadeList` of `game.h`.
+typedef struct GameReshadeList {
+    // Every mod's files.
+    const struct GameReshadePack *packs;
+    // The presets, in the preset row's order after Off and User.
+    const struct GameReshadePreset *presets;
+    // How many packs.
+    uint32_t pack_count;
+    // How many presets.
+    uint32_t preset_count;
+} GameReshadeList;
+
 // What the host's folder listing calls for each entry the mods add: `fn(arg, name, is_dir, size)`.
 typedef void (*GameDirVisit)(void *arg, const char *name, int is_dir, uint64_t size);
 
@@ -622,11 +664,11 @@ int game_builder_open(const char *what);
 // `title` and `text` are each null or a NUL-terminated string.
 int game_builder_message_box(const char *title, const char *text);
 
-// The builder's `clip_cursor` (build_driver::channel, build_core::cursor_clip): the cursor held in the game's window in
-// front (`on` not 0), or the builder's clip let go, for a confined game whose own ClipCursor Windows refuses (an
-// AppContainer has no WINSTA_WRITEATTRIBUTES): 1 held, 0 not (let go, or refused: the log says why), -1 when the game
-// has no channel to a builder that serves it. host/display.c's mouse_capture, the window's thread (it waits for the
-// answer).
+// The builder's `clip_cursor` (build_driver::channel, build_core::cursor_clip): the cursor held in the game's window
+// in front (`on` not 0), or the builder's clip let go, for a confined game whose own `ClipCursor` Windows refuses
+// (an AppContainer has no `WINSTA_WRITEATTRIBUTES`): 1 held, 0 not (let go, or refused: the log says why), -1 when
+// the game has no channel to a builder that serves it. host/display.c's `mouse_capture`, the window's thread (it waits
+// for the answer).
 int game_builder_clip_cursor(int on);
 
 // The builder's `trust` (build_driver::game_ops: kept only when it narrows the profile's `trust.json`, a grant taken
@@ -1368,6 +1410,20 @@ int game_prompts_font_bind(uint8_t *otf, size_t n, int face, const int *bind);
 // 1 when the builder starts the game again (the host then exits with 0), else 0 (the host only exits). The host's
 // close of the window for a restart (`host/hos_close.c`), any thread.
 int game_restart_via_builder(void);
+
+// The ReShade presets installed now, the caller's own until [`game_reshade_release`]. Any thread, after the game's
+// start.
+const struct GameReshadeList *game_reshade_presets(void);
+
+// Lets go of a list [`game_reshade_presets`] gave. Any thread.
+//
+// # Safety
+//
+// `list` is null or a pointer `game_reshade_presets` returned, not released before and not read after.
+void game_reshade_release(const struct GameReshadeList *list);
+
+// A number that moves on when the list changes, cheap to ask each frame. Any thread.
+uint64_t game_reshade_generation(void);
 
 // The host file the mods serve for the RomFS path `rel` (`"UI/x.zs"`: no mount, no leading slash; what the game
 // opens): 1 with it in `out`, 0 the game's own. The top layer's copy, the size table with the button prompts' entries

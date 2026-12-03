@@ -71,10 +71,38 @@ Mods tab says to restart. A change of a mod's `mod.toml`, `exefs/`, `native/`, `
 while the game runs: the Mods tab says "Changed while the game runs: ... Restart the game to apply it". In a co-op room
 (once co-op is built) nothing is applied until the room lets the mods go.
 
+## Mods added and removed
+
+A mod added to or removed from the profile while the game runs (a folder or a `.lsmod` in `mods/`, a store mod the
+profile pins or drops) is added to or taken out of the Mods tab, when it brings **scripts or ReShade presets** and
+nothing a start makes:
+
+- one that is added is on or off as a start would have it (a mod the profile does not name is off), asks for its
+  permissions as at a start, and switches at once, with no restart offered. A mod waiting for it as a dependency loads;
+- one that is removed is stopped (`stopping`, reason `disabled`) and its row goes; the mods that need it stop. Its
+  entry stays in `profile.json`, so it is as it was when it comes back.
+
+These wait for the next start, and the tab says which: an added mod with code (`sites.toml`, `exefs/`, `native/`,
+`cheats/`), its own save folder or save flags, a game language, game files (`romfs/`, `patches/`, a content module),
+textures, no script and no presets, or the emulators' layout; a mod that one of those needs; and the removal of a mod
+that plays and could not have been added this way. **Restart now** is offered for them.
+
+A mod that looked for an optional dependency once, at its start, does not see one added later.
+
+A mod that joined and then gains something a start makes (its copy was still being made) is stopped, read again and
+held for the next start. A store mod the profile adds that the store does not hold whole offers **Restart now** too.
+
+`HOS_MODS_WATCH=0`, a safe start and the game's test mode add and remove nothing.
+
+## ReShade presets
+
+A folder mod with the `gfx.shader` permission has its `reshade/` folder watched too, script or not: a change there reads
+the [ReShade presets](reshade.md#changes-while-the-game-runs) again and compiles the one in use. It reloads no script.
+
 ## Files, content and patches
 
-> **Not in this Longshot yet.** A mod added to or removed from the profile's `mods` folder or the profile's list, or a package
-> replaced, while the game runs: those are logged and apply at the next start. `profile.json` is read again when it
+> **Not in this Longshot yet.** A new version of a mod that is already there (a package replaced in place, a pin moved
+> to another version) while the game runs applies at the next start. `profile.json` is read again when it
 > changes: a switch it changed is applied while the game runs. A change of a mod's `mod.toml`, `exefs/`, `native/`,
 > `sites.toml` or `cheats/` checks the mods' code against the build again, and the Mods tab offers **Restart** to
 > apply it. The Mods tab does not show the map's reload line yet; dev mode makes the reload by itself, and the log says

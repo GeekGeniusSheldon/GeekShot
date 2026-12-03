@@ -57,7 +57,7 @@
  "A mod of Longshot's own: it stays first.": "Ein Mod von Longshot selbst: er bleibt zuerst.",
  "Opens its page: its switch and its cheats.": "Öffnet seine Seite: Schalter und Cheats.",
  "Opens its page: its switch, permissions and settings.": "Öffnet seine Seite: Schalter, Berechtigungen und Einstellungen.",
- "profile.json is not a list of mods, so every mod is on (the log says why).": "profile.json ist keine Liste von Mods, daher sind alle Mods an (das Protokoll nennt den Grund).",
+ "profile.json is not a list of mods, so your switches are not read (the log says why).": "profile.json ist keine Liste von Mods, daher werden deine Schalter nicht gelesen (das Protokoll nennt den Grund).",
  "Reloading...": "Wird neu geladen...",
  "Reload": "Neu laden",
  "Not reloaded": "Nicht neu geladen",

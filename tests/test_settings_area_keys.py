@@ -32,7 +32,7 @@ def area_mods():
 
 
 AREAS = area_mods()
-CODECS = {"int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText"}
+CODECS = {"int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset"}
 # (the Controls page's controls, host/nn_hid.c bind_names: each a "binding" bind_<name>, its Toggle saved as toggle_<name>)
 BINDINGS = ["a", "b", "x", "y", "ls", "rs", "l", "r", "zl", "zr", "plus", "minus", "left", "up", "right", "down",
             "move_up", "move_down", "move_left", "move_right", "cam_up", "cam_down", "cam_left", "cam_right", "note_l",

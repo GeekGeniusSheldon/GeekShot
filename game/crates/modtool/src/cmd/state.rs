@@ -334,7 +334,8 @@ fn unbuilt_script_mods(st: &ModsState, entries: &[Value]) -> Vec<Value> {
 
 /// The list's own state: `{state, path, old_lists}`. `state`: `profile` (the profile's `profile.json`, the one list the
 /// game reads), `none` (no profile, or no `profile.json` yet: every mod as the game takes it with none), or
-/// `not-a-list` (a `profile.json` the game cannot read as a list: every mod is on, as the game's Mods tab says).
+/// `not-a-list` (a `profile.json` the game cannot read as a list: no switch of it is read, emulator mods on and manifest
+/// mods off, as the game takes them).
 /// `old_lists`: the lists from before profiles the game folder still holds (`mods.json`, `longshot_mods.txt`), which
 /// neither the game nor the build reads.
 fn list_json(st: &ModsState, bad: bool) -> Value {

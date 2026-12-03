@@ -814,6 +814,16 @@ pub fn ensure_built(
     checked: &mut dyn FnMut(Option<RebuildReason>, std::time::Duration),
     build: &mut dyn FnMut(&BuildOptions, RebuildReason) -> std::result::Result<(), String>,
 ) -> std::result::Result<Option<RebuildReason>, String> {
+    // (the mods copied into the profile since the last time written into its list, off: before this build writes the
+    // profile's first settings, by which a used profile is told from a new one; not at a safe start, which writes no
+    // list, nor in the game's test mode, whose list is its own)
+    let set = |k: &str| get(k).is_some_and(|v| !v.is_empty() && v != "0");
+    if !set(SAFE_START_VAR) && !set("HOS_MOD_TESTS") {
+        let cache = crate::layout::cache_root(get);
+        if let Err(e) = modtool::record_mods(profile, &cache) {
+            eprintln!("longshot: the copied mods are not written into the profile's list: {e}");
+        }
+    }
     let t = std::time::Instant::now();
     let current = stamp(profile, p, builder);
     let folder = game_folder(version, current.mods.as_deref());
@@ -1252,6 +1262,22 @@ mod tests {
         let mut lang = p.clone();
         lang.language = Some("fr".into());
         assert_eq!(lang.key(&prof), p.key(&prof), "the language does not decide the build");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A build writes the mods copied into the profile into its list first; a safe start writes nothing.
+    #[test]
+    fn ensure_built_writes_the_copied_mods_down_but_not_at_a_safe_start() {
+        let d = scratch("play-copied");
+        let (prof, p) = built(&d, "b1");
+        std::fs::create_dir_all(prof.join("mods/grass/romfs")).unwrap();
+        let list = || std::fs::read_to_string(prof.join(PROFILE_FILE)).unwrap_or_default();
+        let safe = |k: &str| (k == SAFE_START_VAR).then(|| "1".to_owned()).or_else(|| no_prepare(k));
+        let mut build = |_: &BuildOptions, _: RebuildReason| Ok(());
+        ensure_built(&d, &prof, &p, "b1", None, &safe, &mut |_, _| {}, &mut build).unwrap();
+        assert!(!list().contains("local/grass"), "{}", list());
+        ensure_built(&d, &prof, &p, "b1", None, &no_prepare, &mut |_, _| {}, &mut build).unwrap();
+        assert!(list().contains("local/grass") && list().contains("mods_recorded"), "{}", list());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

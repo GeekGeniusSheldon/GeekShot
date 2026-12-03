@@ -379,6 +379,12 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
                 J::from(ids.iter().position(|m| *m == id.trim_end())? + 1)
             }
         }
+        // (a preset not installed now reads the default; its line stays until the player picks another)
+        #[cfg(feature = "runtime")]
+        Codec::Preset => {
+            let text = crate::reshade::canonical(&options.line(&s.id)?);
+            J::from(crate::reshade::installed().value_of(&text)?)
+        }
         Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
             J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?)
         }
@@ -468,6 +474,11 @@ fn options_lines(s: &SettingSpec, v: &J) -> Result<Vec<(String, String)>, String
             let mut out = vec![(id_key.to_owned(), id)];
             out.extend(name_key.map(|k| (k.to_owned(), name)));
             out
+        }
+        #[cfg(feature = "runtime")]
+        Codec::Preset => {
+            let text = crate::reshade::installed().text_of(index()).ok_or("not one of the presets installed")?;
+            vec![(s.id.clone(), text)]
         }
         Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
             let mut out = vec![(s.id.clone(), index().saturating_add(n.first).to_string())];

@@ -373,7 +373,7 @@ pub const SETTINGS: [(&str, &str, &[&str], bool); 262] = [
     ("handheld_profile", "int", &["renderer", "host"], true),
     ("quality_preset", "int", &["renderer"], false),
     ("memory_budget", "int", &["renderer"], false),
-    ("reshade_preset", "int", &["renderer"], false),
+    ("reshade_preset", "preset", &["renderer"], false),
     ("reshade_user_pick", "int", &["renderer"], false),
     ("dlss", "int", &["renderer"], false),
     ("dlss_model", "int", &["renderer"], false),

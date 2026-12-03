@@ -77,6 +77,7 @@ std::optional<FxPreset> parse_preset(std::string_view text, std::string& diagnos
     FxPreset preset;
     const auto& color_space = root.mapped()["LongshotColorSpace"];
     if (color_space == "LinearHDR") preset.linear_hdr = true;
+    else if (color_space == "Any") preset.any_space = true;
     else if (!color_space.empty() && color_space != "SDR") {
         diagnostics = "Unsupported LongshotColorSpace (use SDR or LinearHDR)";
         return std::nullopt;

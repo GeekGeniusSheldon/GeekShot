@@ -13,8 +13,9 @@ they loaded.
 
 - **Back up your saves.** A mod can change what gets saved, and removing it later doesn't undo progress made with it.
   See [where Longshot keeps them](saves.md#where-longshot-keeps-them).
-- **Stop the game.** Mods are found once, when the game starts: add, remove, rename or edit them with the game
-  closed, then start it again.
+- **Stop the game for most mods.** A mod of scripts or ReShade presets alone can be added or removed while you play
+  ([which ones](../modding/dev.md#mods-added-and-removed)). Any other (game files, textures, code, a save folder, a game
+  language, an emulator mod) applies at the next start: add, remove or change those with the game closed.
 - **Each profile has its own mods.** The game plays a profile (the launcher's, or the builder's default `profile/`)
   and loads only that profile's mods. A `mods` folder in the game folder is not read.
 
@@ -57,7 +58,7 @@ profiles share them. `mod gc` clears the versions no profile uses any more.
 
 Only add sources you trust. A mod's details (`mod details <id>`, or its page in the launcher) list its versions, its
 licences and the code it carries, and Longshot asks you before a mod's code goes into the game or reaches the network
-([below](#turn-a-mod-off)).
+([below](#turn-a-mod-on-or-off)).
 
 ## Add a mod of your own
 
@@ -83,21 +84,26 @@ hold:
   work too, such as `mods/contents/<title id>/<name>/romfs`. One with an `exefs` folder is imported first
   ([below](#mods-that-change-the-games-code)).
 
-Or let Longshot copy it in: the launcher's **Add mods** (a file, a folder, or an import from an emulator), or
+**A mod you copy into `mods` yourself starts off**, whatever its layout: switch it on in the Mods tab
+([below](#turn-a-mod-on-or-off)) and it stays on. The first time Longshot goes through a profile's mods, those already
+there keep the switch they had (an emulator mod on). Longshot remembers a mod's switch by its folder (or its id), so a
+different mod put in the same place keeps that switch.
+
+Or let Longshot copy it in, switched on: the launcher's **Add mods** (a file, a folder, or an import from an emulator), or
 `Longshot.exe mod add <file.lsmod | folder>` for a Longshot mod and `Longshot.exe mod import <folder | file.zip>` for
 an emulator mod. `Longshot.exe mod emulators` lists the emulators on this PC and their mods for this game.
 
 An update of the game keeps your profile and its `mods` folder. A mod made for an older version of the game files may
 need an update of its own.
 
-## Turn a mod off
+## Turn a mod on or off
 
 Open Longshot's menu in the game (<kbd>F1</kbd>) and go to the **Mods** tab (it is there when you have mods). It
 lists your mods first, each with its state at the end of its line (On, Off, or what it needs: Needs your OK, Waits for
 permissions, Stopped, Failed, Not loaded, Cannot run, On, unsafe), and Longshot's own mods under **Built-in**, shut until
-you open it (its title says how many of them need you). Enter on a mod opens its page, whose first row switches it. The
-change applies at the next start: the list's first lines then include **Restart now**, and closing the menu offers the
-restart too. A mod's **Permissions** page lists what it may do in plain words, the ones it needs first, then the ones
+you open it (its title says how many of them need you). Enter on a mod opens its page, whose first row switches it. A
+mod of scripts or ReShade presets switches at once. For one that applies at the next start, the list's first lines then
+include **Restart now**, and closing the menu offers the restart too. A mod's **Permissions** page lists what it may do in plain words, the ones it needs first, then the ones
 it may ask for (a checkbox each, which you can switch), the risky ones marked; the help card says more about each.
 
 **Safe start** starts the game once with none of your mods (only Longshot's own): for a mod that keeps the game from

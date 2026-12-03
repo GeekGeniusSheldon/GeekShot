@@ -72,6 +72,10 @@ pub fn set_mods(profile: &mut Profile, incoming: &serde_json::Value) -> Result<(
         used[at] = true;
         let mut m = members(have[at].get()).map_err(|_| refused("bad_args", format!("{id}'s entry is no object")))?;
         let flag = RawValue::from_string(on.to_string()).map_err(|e| refused("bad_args", e.to_string()))?;
+        // (a switch the player changed: no longer a mod only written down as copied in, `modtool::record_mods`)
+        if m.iter().find(|(k, _)| k == "on").map_or(!*on, |(_, v)| v.get() != flag.get()) {
+            m.retain(|(k, _)| k != "copied");
+        }
         match m.iter_mut().find(|(k, _)| k == "on") {
             Some((_, v)) => *v = flag,
             None => m.push(("on".into(), flag)),

@@ -86,10 +86,31 @@ def main():
             raise SystemExit(f"Preset metadata differs: {result.stdout}")
         print("Preset INI: technique order, local definitions and uniform values verified")
 
-        result = subprocess.run([exe, "--builtins"], text=True, capture_output=True, encoding="utf-8")
-        if result.returncode:
-            raise SystemExit(f"Built-in effects failed: {result.stderr}")
-        print("Built-in presets compile their fullscreen shader and supply the expected uniforms")
+        pack = root / "game" / "mods" / "reshade-presets" / "reshade"
+        result = subprocess.run([exe, "--pack", pack], text=True, capture_output=True, encoding="utf-8")
+        compiled = [line for line in result.stdout.splitlines() if line.startswith("preset ")]
+        if result.returncode or len(compiled) != 25:
+            raise SystemExit(f"Longshot's presets failed ({result.returncode}, {len(compiled)} of 25): {result.stderr}")
+        print("Longshot's 25 presets compile from memory with the expected uniforms; nothing read outside the folder")
+
+        # `#if exists` of a pack's files in memory answers as `#include` finds them: beside the shader and its includes,
+        # never outside the pack's shader folder.
+        optional = tmp / "optional-pack"
+        (optional / "presets").mkdir(parents=True)
+        (optional / "shaders").mkdir()
+        (optional / "presets" / "a.ini").write_text("Techniques=Tint@Tint.fx\n", encoding="utf-8")
+        (optional / "shaders" / "Opt.fxh").write_text("#define TINT 0.5\n", encoding="utf-8")
+        (optional / "shaders" / "Tint.fx").write_text(
+            '#if exists "Opt.fxh"\n  #include "Opt.fxh"\n#else\n  #error NOT_FOUND\n#endif\n'
+            '#if exists("Absent.fxh") || exists("../presets/a.ini")\n  #error FOUND_OUTSIDE\n#endif\n'
+            'void VS(in uint id : SV_VertexID, out float4 pos : SV_Position) { pos = float4(id == 2 ? 3 : -1, '
+            'id == 1 ? -3 : 1, 0, 1); }\n'
+            'float4 PS(float4 pos : SV_Position) : SV_Target { return TINT; }\n'
+            'technique Tint { pass { VertexShader = VS; PixelShader = PS; } }\n', encoding="utf-8")
+        result = subprocess.run([exe, "--pack", optional], text=True, capture_output=True, encoding="utf-8")
+        if result.returncode or "preset presets/a.ini sdr" not in result.stdout.splitlines():
+            raise SystemExit(f"`exists` of a file in memory ({result.returncode}): {result.stderr}")
+        print("`#if exists`: finds a pack's files in memory, nothing outside its shaders")
 
         example = probe_source / "examples" / "TintedHighlights.fx"
         result = subprocess.run([exe, example], check=True, text=True, capture_output=True, encoding="utf-8")

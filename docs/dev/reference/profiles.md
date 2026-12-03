@@ -137,10 +137,22 @@ in the list wins a file two mods have. Each entry is one of two kinds (`api::loa
 
 An entry without `"on"` is on. Keys the game does not know (`"granted"` is the loader's own) and entries of mods that
 are not there are kept as written, in their places. A `"mods"` that is not an array of objects with one string `"id"`
-and at most one `true`/`false` `"on"` is not read: the game plays every mod on, says so in its log, and leaves the file
-as it is (it never puts the file aside). The confined game cannot make a file in the folder, so its Mods tab writes
+and at most one `true`/`false` `"on"` is not read: the game reads no switch from it (mods in the emulators' layout on,
+manifest mods off), says so in its log, and leaves the file as it is (it never puts the file aside). The confined game cannot make a file in the folder, so its Mods tab writes
 `profile.json` in place. No new profile has a `"cheats"`: the cheats' switches are the cheats mod's own storage (a
 list's older `"cheats"` is taken from there once, and left in the file).
+
+**A mod copied into `mods/` starts off.** The builder writes the mods of `mods/` the list does not name into it
+(`modtool::record_mods`): before each build or play, before `mod enable`, `disable` and `order` (never `installed`, which writes nothing), and
+before it takes the game's `set_mods`, which changes only entries the list has. The first time, it adds the key
+`"mods_recorded": 1`, and each mod keeps what it did until then (the emulators' layout on, a manifest mod off): nothing
+in a profile says for sure whether it was played. From then on a mod it finds is written off, and the game treats one
+not yet written the same. Each
+entry written down off has `"copied": true`, which a change of its switch takes out. To the tools a `"copied"` mod is
+not installed: `mod install`, `add` and `import` of its id switch it on, and `add` needs no `--replace`; an import of a
+folder of `mods/` the player switched off stays off. An entry stays when its folder goes, so a mod later put there under
+the same id has the old switch. Every writer of `profile.json` keeps both keys. A safe start
+and the game's test mode write nothing here, nor does `longshot-builder game`.
 
 `trust.json` beside `profile.json` is the profile's trust file, and the only one: the code the player accepted and the
 unsafe permissions granted, each entry bound to the copy of the mod it was given to by its `"from"` (a store mod's source

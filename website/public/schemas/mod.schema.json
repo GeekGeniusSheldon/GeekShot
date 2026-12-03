@@ -1833,6 +1833,7 @@
               "gpus",
               "audioOutputs",
               "microphones",
+              "reshadeFiles",
               "reshadePresets",
               "menuLanguages",
               "gameLanguages",
@@ -1851,7 +1852,8 @@
               "aspect",
               "view",
               "language",
-              "outputText"
+              "outputText",
+              "preset"
             ]
           },
           "commitOnRelease": {

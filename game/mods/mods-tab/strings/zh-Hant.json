@@ -57,7 +57,7 @@
  "A mod of Longshot's own: it stays first.": "Longshot 內建的模組：一直排在最前。",
  "Opens its page: its switch and its cheats.": "開啟它的頁面：開關和作弊。",
  "Opens its page: its switch, permissions and settings.": "開啟它的頁面：開關、權限和設定。",
- "profile.json is not a list of mods, so every mod is on (the log says why).": "profile.json 不是模組清單，因此所有模組都已開啟（日誌中有原因）。",
+ "profile.json is not a list of mods, so your switches are not read (the log says why).": "profile.json 不是模組清單，因此不會讀取你的開關設定（日誌中有原因）。",
  "Reloading...": "正在重新載入...",
  "Reload": "重新載入",
  "Not reloaded": "未重新載入",

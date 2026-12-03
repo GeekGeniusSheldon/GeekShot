@@ -93,7 +93,7 @@ impl Loader {
             if self.rows[i].running {
                 let own = by == self.rows[i].id;
                 let why = if self.rows[i].gone {
-                    "its files were removed from the mods folder".to_owned()
+                    "its files were removed or changed in the mods folder".to_owned()
                 } else if own {
                     "turned off in the Mods tab".to_owned()
                 } else {

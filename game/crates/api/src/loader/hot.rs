@@ -56,7 +56,7 @@ impl Loader {
             .collect();
         let names: Vec<&str> = rows.iter().map(|&i| self.rows[i].id.as_str()).collect();
         let names = if names.is_empty() { "a mod".to_owned() } else { names.join(", ") };
-        if self.changed() != 0 {
+        if self.layers_changed() {
             log(&format!(
                 "mods: hot reload: {names}: files changed, but the Mods tab's order or switches changed since the start: \
                  they apply at the next start"

@@ -65,7 +65,7 @@ struct Options {
                           // 0: none, and Custom goes by Auto (this PC)'s tier (menu_memory_tier). No preset or row sets the
                           // VRAM budgets: one rule by the card (texture_budget.h, mirror_budget.h)
     int mic = 1;          // (longshot) the ocarina's microphone: 0 Off, 1 the system's default, 2.. a device as host->mic_name lists it (host/nn_audio_in.c)
-    int reshade = 0;      // (longshot) the ReShade preset: 0 Off, 1 Warm, 2 Cool, 3 User (its file in reshade/selected.txt), 4.. the others (reshade/fx_builtin.h)
+    int reshade = 0;      // (longshot) the ReShade preset: 0 Off, 1 User (its file in reshade/selected.txt), 2.. those installed now (reshade/fx_packs.h)
 };
 extern Options opts;
 // ---- the game side (game/game.h, reached through MkwVkHost's version 49 table: vk_menu.cpp) ----

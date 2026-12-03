@@ -57,7 +57,7 @@
  "A mod of Longshot's own: it stays first.": "Longshot 자체 모드: 맨 앞에 고정됩니다.",
  "Opens its page: its switch and its cheats.": "전용 페이지(스위치와 치트)를 엽니다.",
  "Opens its page: its switch, permissions and settings.": "전용 페이지(스위치, 권한, 설정)를 엽니다.",
- "profile.json is not a list of mods, so every mod is on (the log says why).": "profile.json이 모드 목록이 아니어서 모든 모드가 켜져 있습니다 (이유는 로그에 있습니다).",
+ "profile.json is not a list of mods, so your switches are not read (the log says why).": "profile.json이 모드 목록이 아니어서 켜기/끄기 설정을 읽지 않습니다 (이유는 로그에 있습니다).",
  "Reloading...": "다시 불러오는 중...",
  "Reload": "다시 불러오기",
  "Not reloaded": "다시 불러오지 않음",

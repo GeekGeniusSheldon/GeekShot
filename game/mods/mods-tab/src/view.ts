@@ -72,7 +72,7 @@ export function modHelp(listBad: boolean, r: ModsHostMod, offAsked: string | nul
   else
     hint += t("Opens its page: its switch, permissions and settings.");
   if (listBad && !r.listNoted)
-    hint = `${t("profile.json is not a list of mods, so every mod is on (the log says why).")} ${hint}`;
+    hint = `${t("profile.json is not a list of mods, so your switches are not read (the log says why).")} ${hint}`;
   return join(help, hint);
 }
 

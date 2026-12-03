@@ -1018,7 +1018,7 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
     if let Some(c) = f.short("codec", 16)? {
         n.codec = Codec::by_name(&c)
             .filter(|c| *c != Codec::Binding)
-            .ok_or("\"codec\" is int, size, device, monitor, mic, gpu, aspect, view or language")?;
+            .ok_or("\"codec\" is int, size, device, monitor, mic, gpu, aspect, view, language or preset")?;
         if !matches!(spec.store, Store::Options) && n.codec != Codec::View {
             return Err("\"codec\" is for a setting kept in the options file (store = \"options\")".into());
         }

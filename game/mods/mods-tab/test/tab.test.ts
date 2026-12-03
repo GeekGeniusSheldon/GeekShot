@@ -98,7 +98,7 @@ async function press(game: Game, k: string) {
 
 export default {
   "a bad list is said once: the loader's note says it, else the tab": async (game: Game, assert: Assert) => {
-    const bad = "The profile's profile.json is not a list of mods, so every mod is on (the log says why).";
+    const bad = "The profile's profile.json is not a list of mods, so your switches are not read (the log says why).";
     await start(game, { listBad: true, mods: [
       { id: "local/a", name: "A", note: bad, listNoted: true },
       { id: "local/b", name: "B", note: "Running." },

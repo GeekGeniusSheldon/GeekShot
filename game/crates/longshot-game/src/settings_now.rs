@@ -232,7 +232,8 @@ impl DocOptions {
         for key in launcher.keys() {
             let (Some(d), Some(t)) = (self.decl(key), launcher.value_text(key)) else { continue };
             let Some(text) = held_text(d, t.trim()) else { continue };
-            if before.get(key) != Some(&text) {
+            // (the record read as the line is: one an older Longshot wrote, a preset by its number, is the same choice)
+            if before.get(key).and_then(|was| held_text(d, was)).as_ref() != Some(&text) {
                 doc.set(key, &text);
                 set.push(key.to_owned());
             }
@@ -692,6 +693,12 @@ impl DocOptions {
         }
     }
 
+    /// The ReShade presets installed changed: the snapshot made again, so the preset chosen has its place in the new
+    /// list (0, Off, while it is not in it: its line is kept). Nothing owed to the file.
+    pub fn presets_changed(&self) {
+        let _ = self.republish();
+    }
+
     fn changed(&self) {
         self.dirty.store(true, Ordering::Release);
         if !self.republish() {
@@ -791,6 +798,7 @@ fn held_text(d: &SettingDecl, text: &str) -> Option<String> {
         Saved::Int(n) if d.native.codec == api::settings::Codec::Language => api::game_languages::row_code(n),
         Saved::Int(n) | Saved::Device(n, _) => Some(n.to_string()),
         Saved::Size(w, h) => Some(format!("{w}x{h}")),
+        Saved::Preset(_, id) => Some(id),
         Saved::Key(vk) => Some(key_names::name(vk).unwrap_or_default()),
     }
 }
@@ -1463,6 +1471,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A record an older Longshot made of the launcher's file holds the preset by its number: the same choice, so the
+    /// one made in the game since stays.
+    #[test]
+    fn a_launcher_s_preset_recorded_by_its_number_does_not_overwrite_the_games_choice() {
+        let _ = api::reshade::publish(api::reshade::list(crate::reshade_presets::packs(Vec::new())));
+        let dir = scratch("launcher-preset");
+        let file = dir.join("settings.toml");
+        std::fs::write(dir.join(settings_file::LAUNCHER_FILE), "reshade_preset=7\n").expect("written");
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        // (as an older Longshot left it: the number recorded, another preset chosen in the game since)
+        d.set_line(settings_file::LAUNCHER_READ, "reshade_preset=7");
+        d.set_line("reshade_preset", "system/reshade-presets:cool");
+        assert!(d.flush());
+        drop(d);
+        let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
+        assert_eq!(d.file_line("reshade_preset").as_deref(), Some("system/reshade-presets:cool"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_settings_file_that_cannot_be_read_is_never_written_this_run() {
         let dir = scratch("unread");
@@ -1584,6 +1611,7 @@ mod tests {
                 Saved::Int(n) => text.push_str(&format!("{}={n}\n", d.key)),
                 Saved::Device(n, _) if d.native.codec.has_line() => text.push_str(&format!("{}={n}\n", d.key)),
                 Saved::Device(..) => continue,
+                Saved::Preset(_, id) => text.push_str(&format!("{}={id}\n", d.key)),
                 Saved::Key(vk) => text.push_str(&format!("{}={}\n", d.key, key_names::name(*vk).unwrap_or_default())),
             }
             held += 1;

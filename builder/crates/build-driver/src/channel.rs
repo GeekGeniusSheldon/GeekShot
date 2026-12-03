@@ -976,6 +976,11 @@ fn set_mods_reply(shared: &Shared, args: &Value) -> Reply {
     let Some(mods) = args.get("mods") else {
         return Reply::err("bad_args", "set_mods takes args.mods");
     };
+    // (a mod copied into mods/ since the start is written down first, from the builder's own reading, so that its
+    // switch is kept; before the lock below, which it takes itself)
+    if let Err(e) = modtool::record_mods(&shared.cfg.profile, &shared.cfg.cache) {
+        tracing::warn!("the copied mods are not written into the profile's list: {e}");
+    }
     let layout = launcher_profile::Layout::new(&shared.cfg.profile);
     let _lock = match launcher_profile::EditGuard::take(layout.dir(), EDIT_WAIT) {
         Ok(l) => l,

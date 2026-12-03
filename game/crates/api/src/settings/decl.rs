@@ -141,6 +141,9 @@ pub enum Codec {
     /// A control of the Controls page (`bind_<name>`): its Toggle column's `toggle_<name>=0|1` line. Its inputs'
     /// lines, `pad_<name>=` and `key_<name>=`, are the host's (`host/nn_hid.c` `binds_load`), kept as they are.
     Binding,
+    /// The ReShade preset: `key=<id>` (`off`, `user` or `<mod id>:<preset>`, [`crate::reshade`]), the value its place
+    /// in the list of presets installed.
+    Preset,
 }
 
 named_enum::named_enum!(Codec {
@@ -155,6 +158,7 @@ named_enum::named_enum!(Codec {
     Language => "language",
     OutputText => "outputText",
     Binding => "binding",
+    Preset => "preset",
 });
 
 impl Codec {
@@ -237,6 +241,7 @@ pub const CHOICE_LISTS: &[&str] = &[
     "gpus",
     "audioOutputs",
     "microphones",
+    "reshadeFiles",
     "reshadePresets",
     "menuLanguages",
     "gameLanguages",

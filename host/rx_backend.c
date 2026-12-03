@@ -702,6 +702,9 @@ static const MkwVkHost vk_host = {
     .cursor = hos_display_cursor,   /* (version 88, longshot: UI's cursor shape, host/display.c, host/posix/display_sdl.c) */
     .game_settings = game_settings,   /* (version 89: the settings, read before mkwvk_init reads any of them) */
     .game_settings_at_start = game_settings_at_start,
+    .game_reshade_presets = game_reshade_presets,   /* (version 90, longshot: the ReShade presets installed, game/game.h) */
+    .game_reshade_release = game_reshade_release,
+    .game_reshade_generation = game_reshade_generation,
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

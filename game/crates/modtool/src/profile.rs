@@ -39,7 +39,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use api::loader::list::ModsList;
+use api::loader::list::{COPIED, ModsList, RECORDED};
 use api::loader::trust;
 use api::manifest::{self, ModManifest, Reader};
 use mod_store::{FolderFiles, ModFiles, PackageFiles, PinState, RecordFiles, Store};
@@ -332,9 +332,18 @@ impl Entry {
         self.raw("on").and_then(|v| serde_json::from_str::<bool>(v.get()).ok()).unwrap_or(true)
     }
 
-    /// Its switch set, in its place.
+    /// Its switch set, in its place. A change of it takes out [`COPIED`].
     pub fn set_on(&mut self, on: bool) {
+        if self.on() != on {
+            self.members.retain(|(k, _)| k != COPIED);
+        }
         put(&mut self.members, "on", raw(on.to_string()));
+    }
+
+    /// Whether it was written down off and has not been switched since ([`COPIED`]).
+    #[must_use]
+    pub fn copied(&self) -> bool {
+        self.raw(COPIED).is_some()
     }
 
     /// Whether the player pinned it at its version (`"pinned": true`): an update leaves it where it is.
@@ -509,6 +518,40 @@ impl Profile {
             }
         }
         Ok(())
+    }
+
+    /// Whether the mods found in `mods/` have been written down ([`RECORDED`]).
+    #[must_use]
+    pub fn recorded(&self) -> bool {
+        self.members.iter().any(|(k, _)| k == RECORDED)
+    }
+
+    /// A mod found in `mods/` written down at the end of the list (one it has already is left as it is): `path` when
+    /// it is `mods/<name>`; one written down off is marked [`COPIED`]. Not [`Profile::add`]:
+    /// the id is the loader's (`local/<folder>`, whatever the folder is named).
+    pub(crate) fn write_down(&mut self, id: &str, path: Option<String>, on: bool) {
+        if self.entry(id).is_some() {
+            return;
+        }
+        let mut e = Entry { members: vec![("id".into(), raw(json_string(id)))] };
+        if let Some(path) = path.filter(|p| check_manual_path(p).is_ok()) {
+            put(&mut e.members, "path", raw(json_string(&path)));
+        }
+        put(&mut e.members, "on", raw(on.to_string()));
+        if !on {
+            put(&mut e.members, COPIED, raw("true".into()));
+        }
+        self.mods.push(e);
+    }
+
+    /// [`RECORDED`] put in.
+    pub(crate) fn set_recorded(&mut self) {
+        put(&mut self.members, RECORDED, raw("1".into()));
+    }
+
+    /// The entry of `id` taken out when it is only one written down ([`COPIED`]): an install takes its place.
+    pub(crate) fn drop_copied(&mut self, id: &str) {
+        self.mods.retain(|e| e.id() != id || !e.copied());
     }
 
     /// A mod added at the end of the list, pinned to `pin`, with its switch. Refused when the profile has it already

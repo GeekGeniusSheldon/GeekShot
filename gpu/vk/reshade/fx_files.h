@@ -1,10 +1,19 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace ls::reshade {
+
+// A folder that is in memory, not on a disk: a mod's reshade/ folder (fx_packs.h). Its files by their paths below it
+// ('/' between parts). Every function below reads a path under its root from it, and nothing else from there. Add a
+// root before any compile that names it and remove it once none does; a root's name is used once. Any thread.
+using FxMemoryFiles = std::map<std::string, std::string, std::less<>>;
+void add_memory_root(const std::filesystem::path& root, FxMemoryFiles files);
+void remove_memory_root(const std::filesystem::path& root);
 
 // Canonicalize before opening any asset, including includes produced by a preprocessor macro.
 std::filesystem::path fx_asset(const std::filesystem::path& root, const std::filesystem::path& name);

@@ -67,6 +67,7 @@ type, and no host code runs from a mod.
   `mods/contents/<title id>/<name>/romfs`. The search does not go below a folder it took as a mod.
 - **Off.** A folder whose name starts with `-` or `_` is skipped with everything below it (logged as off); one starting
   with `.` is skipped silently. Prefixes inside a mod's `romfs` mean nothing. The Mods tab switches a mod off too.
+- **Switch.** A mod copied into `mods/` starts off ([profiles](profiles.md#mods)).
 - **Order.** The order is the list's: the Mods tab's, the last to supply a path wins. A mod the list does not name
   goes after the named ones, by its path below the root, ignoring case, and is written into the list (a manual mod
   with `"path": "mods/<its folder>"`). With an empty list the order is the paths', so numbering mods (`01-...`,
@@ -90,8 +91,10 @@ type, and no host code runs from a mod.
   the mods does not check for links: a mod folder, or a folder above it, that is a link is followed.
 - **Limits.** At most 32 folder levels inside a `romfs`; a RomFS path is bounded by `HOS_ROMFS_PATH` (1024 bytes,
   `host/romfs.h`), and a mod's file whose host path does not fit `MAX_PATH` is left out, with a log line.
-- **Once.** Mods are indexed at start. A mod added or removed, on disk or in `profile.json`, applies at the next start;
-  a switch `profile.json` changed while the game runs is applied then ([hot reload](../../modding/dev.md)).
+- **While the game runs.** Mods are indexed at start. A mod of scripts or ReShade presets added or removed, on disk or
+  in `profile.json`, is taken in or out as the game runs; any other applies at the next start
+  ([mods added and removed](../../modding/dev.md#mods-added-and-removed)). A switch `profile.json` changed is applied
+  while the game runs ([hot reload](../../modding/dev.md)).
 
 A path no mod supplies falls back to the game's file; a folder cannot replace a file. `HOS_FS_OVERLAY` (a test switch)
 is looked at after mods and wins over them. Last, a texture an incomplete dump damages (zeros where its zstd frame

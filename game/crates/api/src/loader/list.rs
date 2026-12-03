@@ -23,6 +23,15 @@ use strict_json::{Kind, Node, Rules};
 
 use crate::json;
 
+/// The list's own key once the builder or the mod tools have written down the mods found in `mods/`
+/// (`modtool::record_mods`): from then on a mod the list does not name was copied in since, and starts off.
+pub const RECORDED: &str = "mods_recorded";
+
+/// An entry's key for a mod of `mods/` written down off and not switched since: to the tools it is not one the player
+/// chose, so installing it (`mod add`, `mod import`, from a source) switches it on. A change of its switch takes the
+/// key out.
+pub const COPIED: &str = "copied";
+
 /// A file of this many bytes or more is not a list (a thousand mods are about 60 KB).
 pub const LIST_MAX: usize = 1 << 20;
 
@@ -116,6 +125,12 @@ pub struct ModsList {
 }
 
 impl ModsList {
+    /// Whether the mods found in `mods/` have been written down ([`RECORDED`]).
+    #[must_use]
+    pub fn recorded(&self) -> bool {
+        self.extra.iter().any(|e| e.key == RECORDED)
+    }
+
     /// The list of a profile's `profile.json` (or a trust file's) text, or why it is not one.
     pub fn parse(text: &[u8]) -> Result<ModsList, ListError> {
         let root = strict_json::parse_bytes(text, Rules::LIST)?;

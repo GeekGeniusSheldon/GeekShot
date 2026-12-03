@@ -38,6 +38,8 @@ pub mod net;
 pub mod ops;
 pub mod out;
 pub mod profile;
+mod record;
+pub use record::record_mods;
 pub mod repo;
 mod report;
 mod scan;

@@ -27,7 +27,7 @@ struct EffectCache {
 constexpr size_t cache_entries = 8;
 constexpr size_t max_cached_source = 256 * 1024;
 
-static std::optional<FxEffect> compile(const std::filesystem::path& path, std::optional<std::string> source,
+static std::optional<FxEffect> compile(const std::filesystem::path& path,
                                        std::span<const std::filesystem::path> include_paths,
                                        const FxCompileOptions& options, std::string& diagnostics,
                                        const FxDefinitions& definitions) {
@@ -60,7 +60,7 @@ static std::optional<FxEffect> compile(const std::filesystem::path& path, std::o
     preprocessor.add_macro_definition("RESHADE_DEPTH_INPUT_IS_REVERSED", "0");
     for (const auto& path : include_paths) preprocessor.add_include_path(path);
 
-    const bool preprocessed = source ? preprocessor.append_string(std::move(*source), path) : preprocessor.append_file(path);
+    const bool preprocessed = preprocessor.append_file(path);
     diagnostics = preprocessor.errors();
     if (!preprocessed) {
         if (diagnostics.empty()) diagnostics = "Could not open the ReShade FX source\n";
@@ -118,12 +118,7 @@ std::optional<FxEffect> compile_fx(const std::filesystem::path& source,
                                   std::span<const std::filesystem::path> include_paths,
                                   const FxCompileOptions& options, std::string& diagnostics,
                                   const FxDefinitions& definitions) {
-    return compile(source, std::nullopt, include_paths, options, diagnostics, definitions);
-}
-
-std::optional<FxEffect> compile_builtin_fx(std::string source, const FxCompileOptions& options,
-                                          std::string& diagnostics, const std::filesystem::path& name) {
-    return compile(name, std::move(source), {}, options, diagnostics, {});
+    return compile(source, include_paths, options, diagnostics, definitions);
 }
 
 }  // namespace ls::reshade
