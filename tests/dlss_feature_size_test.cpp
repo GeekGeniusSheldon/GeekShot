@@ -43,6 +43,8 @@ struct NVSDK_NGX_DLSS_Create_Params {
 };
 struct State {
     dlss_checks::PresetSettle settle;
+    unsigned feature_wanted = 0;
+    dlss_checks::PresetSettle mode_settle;
     NVSDK_NGX_Handle* feature = nullptr;
     unsigned feature_ow = 0, feature_oh = 0, feature_rw = 0, feature_rh = 0, min_rw = 0, min_rh = 0;
     unsigned feature_preset = 0;
@@ -65,6 +67,8 @@ uint64_t frame = 0;
 uint64_t texture_frame_no() { return frame; }
 unsigned preset = 11;
 unsigned wanted_preset() { return preset; }
+int share = 0;   // (resolution_scale(): 0 is Auto)
+int resolution_scale() { return share; }
 void logf(const char*, ...) {}
 void note_other_work() {}   // (vk_work.h: NGX's own commands, counted as other work)
 void temporal_later(std::function<void()> f) { f(); }
@@ -102,7 +106,7 @@ const char* test_getenv(const char* name) {
 /* RETRY */
 
 void reset() {
-    state = {}; frame = 0; queries = creations = recreated = 0; create_result = 0; prewarm = true;
+    state = {}; frame = 0; queries = creations = recreated = 0; create_result = 0; prewarm = true; share = 0;
     fail_create_env = nullptr;
     settings[2] = {2293, 960, 1720, 720, 3440, 1440};
     settings[5] = {3440, 1440, 3440, 1440, 3440, 1440};
@@ -217,5 +221,33 @@ int main() {
     frame = 600;
     assert(call(2294, 960, iw, ih) == 2 && creations == 2);
     fail_create_env = nullptr;
+    // (a fixed Render resolution gets its own quality mode, though Quality's range holds its size too)
+    const auto ranged = [] {
+        reset(); preset = 11;
+        settings[2] = {2293, 960, 1720, 720, 3440, 1440};   // (Quality)
+        settings[1] = {1995, 835, 1720, 720, 3440, 1440};   // (Balanced)
+        settings[0] = {1720, 720, 1720, 720, 3440, 1440};   // (Performance)
+    };
+    ranged(); share = 5000;
+    assert(call(1720, 720, iw, ih) == 2 && captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_MaxPerf);
+    assert(captured.Feature.InWidth == 1720 && captured.Feature.InHeight == 720);
+    ranged(); share = 5833;
+    assert(call(2007, 840, iw, ih) == 2 && captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_Balanced);
+    // (Quality to Performance in the menu: made again once the row has held it, then reused)
+    ranged(); share = 6667; frame = 0;
+    assert(call(2294, 960, iw, ih) == 2 && captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_MaxQuality);
+    share = 5000; frame = 1;
+    assert(call(1720, 720, iw, ih) == 1 && creations == 1);
+    frame = 31;
+    assert(call(1720, 720, iw, ih) == 2 && captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_MaxPerf);
+    frame = 100;
+    assert(call(1720, 720, iw, ih) == 1 && creations == 2);
+    // (75 % is Quality's too: no new feature; Auto keeps what there is)
+    ranged(); share = 6667; frame = 0;
+    assert(call(2294, 960, iw, ih) == 2);
+    share = 7500; frame = 100;
+    assert(call(2580, 1080, iw, ih) == 1);
+    share = 0; frame = 200;
+    assert(call(1720, 720, iw, ih) == 1 && creations == 1);
     std::puts("DLSS recommended feature sizes, dynamic ranges, native AA, failure handling and the failure hook pass");
 }

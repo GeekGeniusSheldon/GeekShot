@@ -95,7 +95,10 @@ int main() {
         using ur::OFF;
         const unsigned menu_min = ur::bit(GAME) | ur::bit(OFF);   // (the menu's mask on a PC with nothing else)
         CHECK("Off keeps its saved value, Intel XeSS after it", OFF == 6 && ur::XESS == 7 && ur::XESS_AA == 8 &&
-                                                                   ur::kUpscalers == 9);
+                                                                   ur::SGSR2 == 9 && ur::kUpscalers == 10);
+        CHECK("GSR 2 takes FSR 3.1's modes and has no Native", ur::scales_by_mode(ur::SGSR2) && !ur::full_scale(ur::SGSR2) &&
+              ur::native_of(ur::SGSR2) == -1 && ur::step(ur::SGSR2, 0, 1) == 1 && ur::snap_render(ur::SGSR2, 9) == 9 &&
+              ur::takes_rgba16f_scene(ur::SGSR2) && !ur::supports_nr(ur::SGSR2));
         CHECK("the row is not fixed where Off is", !ur::upscaler_fixed(menu_min));
         CHECK("Off is not an engine", !ur::is_dlss(OFF) && !ur::is_fsr4(OFF) && !ur::full_scale(OFF) && !ur::scales_by_mode(OFF));
         CHECK("the model row waits with Off", ur::model_fixed(OFF, false));

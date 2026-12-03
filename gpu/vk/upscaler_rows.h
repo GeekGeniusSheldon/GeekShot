@@ -12,9 +12,10 @@ namespace mkwvk::upscaler_rows {
 /// shader sources: gpu/vk/vk_fsr3.cpp), AMD FSR 4 and its native anti-aliasing (AMD's library, a build with FSR 4:
 /// gpu/vk/vk_fsr4.cpp), and Off: no upscaler at all, the game's network left out too and its input stretched to the output
 /// with a plain linear filter (vk_temporal.cpp temporal_off: the fastest, and the roughest picture), then Intel XeSS Super
-/// Resolution and its Native AA (Intel's libxess.dll beside the game, Windows only: gpu/vk/vk_xess.cpp). The saved values keep
+/// Resolution and its Native AA (Intel's libxess.dll beside the game, Windows only: gpu/vk/vk_xess.cpp), then Qualcomm's
+/// Snapdragon GSR 2 (built in, any GPU: gpu/vk/vk_sgsr2.cpp). The saved values keep
 /// their meaning: each came after the ones before, so a saved 1 or 2 is still DLSS or DLAA, a saved 3 FSR 3.1 and a saved 6 Off
-enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, kUpscalers = 9 };
+enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, SGSR2 = 9, kUpscalers = 10 };
 /// One bit per upscaler that can run here (1 << GAME and 1 << OFF always: the menu's upscalers_available()): what the row
 /// steps through
 inline unsigned bit(int upscaler) { return 1u << upscaler; }
@@ -30,9 +31,9 @@ inline bool supports_nr(int upscaler) { return is_dlss(upscaler) || upscaler == 
 inline bool is_fsr4(int upscaler) { return upscaler == FSR4 || upscaler == FSR4_AA; }
 inline bool is_xess(int upscaler) { return upscaler == XESS || upscaler == XESS_AA; }
 /// The engines that take the RGBA16F scene (vk_temporal.cpp temporal_scene_format):
-/// those the frame chain gives linear light in HDR: DLSS / DLAA, FSR 4 / its native AA, XeSS / its Native AA and FSR 3.1 on the
+/// those the frame chain gives linear light in HDR: DLSS / DLAA, FSR 4 / its native AA, XeSS / its Native AA, FSR 3.1 and Snapdragon GSR 2 on the
 /// shared chain. FSR 3.1's legacy own-input route is not a chain mode; the game's network and Off are separate paths.
-inline bool takes_rgba16f_scene(int upscaler) { return is_dlss(upscaler) || is_fsr4(upscaler) || is_xess(upscaler) || upscaler == FSR3; }
+inline bool takes_rgba16f_scene(int upscaler) { return is_dlss(upscaler) || is_fsr4(upscaler) || is_xess(upscaler) || upscaler == FSR3 || upscaler == SGSR2; }
 /// The 3D drawn at full size, the upscaler anti-aliasing alone (DLAA, FSR 4's native AA, XeSS's Native AA): the Render
 /// resolution row does not apply
 inline bool full_scale(int upscaler) { return upscaler == DLAA || upscaler == FSR4_AA || upscaler == XESS_AA; }
@@ -40,7 +41,7 @@ inline bool full_scale(int upscaler) { return upscaler == DLAA || upscaler == FS
 /// Performance 2x (50%) and Ultra Performance 3x (33%) per axis, AMD's own ratios too. Intel XeSS takes the same stops: each
 /// runs under the XeSS preset whose range holds it (xess_rules.h preset_for: its presets take any size from their ratio, 1.3x
 /// to 3x, up to the output)
-inline bool scales_by_mode(int upscaler) { return upscaler == DLSS || upscaler == FSR3 || upscaler == FSR4 || upscaler == XESS; }
+inline bool scales_by_mode(int upscaler) { return upscaler == DLSS || upscaler == FSR3 || upscaler == FSR4 || upscaler == XESS || upscaler == SGSR2; }
 
 /// opts.resolution: 0 Auto (the game's dynamic resolution), else a share of the output in percent. 1 to 4 are the values from
 /// before (100, 75, 67, 50: saved options keep their meaning); 5 and 6 came with DLSS's Balanced and Ultra Performance. Each
@@ -56,14 +57,14 @@ inline int percent(int v) { return v > 0 && v < kValues ? kPercent[v] : 0; }
 /// full size)
 /// Off: the game's and 33% (no network to have one for each share: any size is stretched the same way), Auto too (the game's
 /// dynamic size, stretched as it comes)
-/// FSR 3.1 (no Native of its own, so not on the slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
+/// FSR 3.1 and Snapdragon GSR 2 (no Native of their own, so not on the slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
 /// output), then the slider's stops, 92 % down to 33 % (players asked for sharper than Quality without going to full size)
 constexpr int kGameSteps[] = {0, 1, 2, 3, 4};
 constexpr int kDlssSteps[] = {0, 3, 5, 4, 6};
 constexpr int kFsr3Steps[] = {0, 1, 9, 8, 2, 3, 5, 4, 6};
 constexpr int kOffSteps[] = {0, 1, 2, 3, 4, 6};
 inline const int* steps(int upscaler, int& n) {
-    if (upscaler == FSR3) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
+    if (upscaler == FSR3 || upscaler == SGSR2) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
     if (scales_by_mode(upscaler)) return n = sizeof kDlssSteps / sizeof kDlssSteps[0], kDlssSteps;
     if (upscaler == OFF) return n = sizeof kOffSteps / sizeof kOffSteps[0], kOffSteps;
     return n = sizeof kGameSteps / sizeof kGameSteps[0], kGameSteps;
@@ -195,6 +196,7 @@ inline bool render_size(int upscaler, int v, uint32_t ow, uint32_t oh, uint32_t&
 /// The texture LOD bias the upscalers add to the game's world materials (the samplers it biases below 0: -0.5 everywhere, for
 /// its network's 3/4 share, about log2(0.75)). share: the Render resolution's in 1/10000 of the output, 0 at Auto (the
 /// game's dynamic size, 3/4 of the output in play). offset: the extra step below (-1 by default, RX_VK_DLSS_LOD_OFFSET).
+///  - Snapdragon GSR 2: as FSR 3.1 (Qualcomm names no bias of its own)
 ///  - DLSS, DLAA, FSR 3.1, FSR 4 and FSR 4's native AA: NVIDIA's guide (DLSS Programming Guide 3.5) and AMD's FSR 3.1 / FSR 4
 ///    specification both ask for the game's bias at native size + log2(render / output) - 1.0, so the temporal upscaler gets
 ///    the texture detail of the output's size and a little more, which it resolves over its frames. The game's materials are
@@ -205,7 +207,7 @@ inline bool render_size(int upscaler, int v, uint32_t ow, uint32_t oh, uint32_t&
 ///    log2(render / output) on top of the game's bias at native size, the same here: the game's -0.5 at 3/4
 ///  - the game's own, Off and XeSS's native AA: 0
 inline float upscale_lod_bias_for(int upscaler, int share, float offset) {
-    if (is_dlss(upscaler) || is_fsr4(upscaler) || upscaler == FSR3) {
+    if (is_dlss(upscaler) || is_fsr4(upscaler) || upscaler == FSR3 || upscaler == SGSR2) {
         const float r = full_scale(upscaler) ? 1.0f : share > 0 ? (float)share / 10000.0f : 0.75f;
         return std::min(0.0f, std::log2(r / 0.75f) + offset);
     }

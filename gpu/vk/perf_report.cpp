@@ -117,8 +117,8 @@ double vram_total_gb() {
 }
 
 const char* upscaler_name(int v) {
-    // (upscaler_rows.h's order: GAME .. XESS_AA)
-    static const char* const t[] = {"Game network", "DLSS", "DLAA", "FSR 3.1", "FSR 4", "FSR 4 AA", "Off", "XeSS", "XeSS AA"};
+    // (upscaler_rows.h's order: GAME .. SGSR2)
+    static const char* const t[] = {"Game network", "DLSS", "DLAA", "FSR 3.1", "FSR 4", "FSR 4 AA", "Off", "XeSS", "XeSS AA", "GSR 2"};
     static_assert(sizeof t / sizeof t[0] == upscaler_rows::kUpscalers, "a name for each upscaler");
     return v >= 0 && v < upscaler_rows::kUpscalers ? t[v] : "other";
 }

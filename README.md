@@ -144,6 +144,10 @@ people:
   SDK shaders; builds made with FSR 4 (optional; AMD's DLLs are never bundled) use AMD FidelityFX Super Resolution 4
   through AMD's MIT-licensed FSR API headers. Both are AMD's technology. AMD, Radeon and FidelityFX are trademarks of Advanced Micro
   Devices, Inc.
+- **Snapdragon Game Super Resolution 2**: Qualcomm's upscaler, built into every build from its shaders in
+  [SnapdragonStudios/snapdragon-gsr](https://github.com/SnapdragonStudios/snapdragon-gsr) (BSD-3-Clause,
+  [license](gpu/vk/shaders/sgsr2.LICENSE); Copyright (c) Qualcomm Innovation Center, Inc.). Snapdragon is a trademark of
+  Qualcomm Incorporated.
 - **[kinnay/zbic](https://github.com/kinnay/zbic)**, **Opus** and **SDL**: decompression, audio and controllers.
 - **[sostenesfreitas/ocarina-recomp](https://github.com/sostenesfreitas/ocarina-recomp)**: this README's layout, and its notes
   confirmed the mesh stage's control section.

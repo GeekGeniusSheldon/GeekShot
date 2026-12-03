@@ -210,8 +210,8 @@ bool wanted() {
                  dev.push_descriptor ? "no R8 storage images" : "no push descriptors");
             return false;
         }
-        logf("vk: reactive mask: on (RX_VK_REACTIVE): the scene's blended draws without depth writes are masked for DLSS "
-             "and FSR 3.1");
+        logf("vk: reactive mask: on (RX_VK_REACTIVE): the scene's blended draws without depth writes are masked for DLSS, "
+             "FSR 3.1 and Snapdragon GSR 2");
         return true;
     }();
     return on;

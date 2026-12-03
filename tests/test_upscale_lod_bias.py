@@ -36,7 +36,7 @@ int main() {
     const auto expected = [](float r, float offset) { return std::fmin(0.0f, std::log2(r / 0.75f) + offset); };
 
     // DLSS, FSR 3.1 and FSR 4 share log2(render / output) + offset (default -1.0) on top of the game's -0.5 at 3/4.
-    for (int up : {ur::DLSS, ur::FSR3, ur::FSR4}) {
+    for (int up : {ur::DLSS, ur::FSR3, ur::FSR4, ur::SGSR2}) {
         for (int share : {3333, 5000, 5833, 6667, 7500, 9167, 10000}) {
             const float r = share / 10000.0f;
             CHECK("fixed share -1.0 offset", near(ur::upscale_lod_bias_for(up, share, -1.0f), expected(r, -1.0f)));

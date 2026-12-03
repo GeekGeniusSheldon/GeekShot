@@ -565,11 +565,14 @@ static void repeat_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool front,
     }
 }
 
+static bool keys_taken = false;   // (whether this present's take_keys ran: ui_drop_untaken_keys)
+
 /// The keys pressed since the last present, taken from the window's queue (so neither the menu nor the game sees them;
 /// but F1 and Insert, the menu's own, and the modifiers unless a Keybind listens: MKW_UI_OUT_LISTENS, which takes them
 /// as its key), into keys and as in's moves. A headless run's too: the control bridge's menu_key presses come through the
 /// same queue (l8: its headless walks never left their first tab)
 static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting) {
+    keys_taken = true;
     (void)hosting;   // (the menu's letters and Space are UI's own now: Core::wasd)
     const bool listens = (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_LISTENS) != 0;
     for (int vk = 0x08; vk <= 0xFE; vk++) {
@@ -591,8 +594,22 @@ static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)
     }
 }
 
+/// The window latches a press until it is taken. On a present whose keys are not UI's (the menu closed, a text field
+/// typed into) what is latched is the game's or the field's, and is dropped: else W, A, S, D and Space pressed in play
+/// moved the menu as it opened and changed its rows. Not F1 and Insert (menu_tick's), nor with the menu closed a debug
+/// page's key (mods_debug_keys')
+void ui_drop_untaken_keys() {
+    if (!usable() || keys_taken || !host->take_key_press) return;
+    for (int vk = 0x08; vk <= 0xFE; vk++) {
+        if (vk == 0x70 || vk == 0x2D) continue;
+        if (!menu_is_open() && ui_debug_vk[vk].load(std::memory_order_relaxed)) continue;
+        host->take_key_press(vk);
+    }
+}
+
 void ui_tick() {
     if (!usable()) return;
+    keys_taken = false;
     tell_fonts();
     if (const int theme = settings_now().menu_theme; theme_told != theme && host->ui_theme) host->ui_theme(theme), theme_told = theme;
     const uint32_t last = asked.load(std::memory_order_relaxed);

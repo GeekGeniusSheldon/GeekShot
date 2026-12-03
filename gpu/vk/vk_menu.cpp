@@ -61,6 +61,7 @@
 #include "vk_fsr3.h"      // (the Upscaler row: whether AMD FSR 3.1 runs on this GPU)
 #include "vk_fsr3fi.h"    // (the Frame generation row: whether FSR 3.1 makes the frame)
 #include "vk_fsr4.h"
+#include "vk_sgsr2.h"
 #include "vk_xess.h"
 #include "vk_headset.h"
 #include "vk_temporal.h"
@@ -141,7 +142,7 @@ namespace ur = upscaler_rows;
 unsigned upscalers_available() {
     return ur::bit(ur::GAME) | ur::bit(ur::OFF) | ur::dlss_bits(dlss_why() == DLSS_OK) |
            (fsr3::supported() ? ur::bit(ur::FSR3) : 0u) | ur::fsr4_bits(fsr4_why() == FSR_OK) |
-           ur::xess_bits(xess_why() == XESS_OK);
+           ur::xess_bits(xess_why() == XESS_OK) | (sgsr2_supported() ? ur::bit(ur::SGSR2) : 0u);
 }
 /// (FSR 3.1 has inputs of its own; DLSS, FSR 4 and XeSS run on the frame chain they share, temporal_mode; Off is neither)
 int upscaler() { return fsr3_wanted() ? (int)ur::FSR3 : temporal_off() ? (int)ur::OFF : temporal_mode(); }
@@ -1387,6 +1388,8 @@ void outputs_follow_screen() {
 
 void menu_tick() {
     ui_tick();   // ((longshot) the mods' UI first: its input handed over, its newest frame taken; nothing with a host that has no UI)
+    // (at every way out, after this present's keys were read)
+    struct DropUntaken { ~DropUntaken() { ui_drop_untaken_keys(); } } drop_untaken;
     std::lock_guard lk(menu_mu);   // (the game's presses, presses_asked)
     presses_tick();
     if (drs_probe_dirty.exchange(false, std::memory_order_acq_rel)) drs_publish_snapshot();
@@ -1826,7 +1829,7 @@ int menu_capabilities(LsCapabilities* out) {
     const auto has = [&](int upscaler, uint32_t bit) { return (up & ur::bit(upscaler)) ? bit : 0u; };
     uint32_t bits = has(ur::DLSS, LS_CAP_DLSS) | has(ur::DLAA, LS_CAP_DLAA) | has(ur::FSR3, LS_CAP_FSR3) |
                     has(ur::FSR4, LS_CAP_FSR4) | has(ur::FSR4_AA, LS_CAP_FSR4_AA) | has(ur::XESS, LS_CAP_XESS) |
-                    has(ur::XESS_AA, LS_CAP_XESS_AA);
+                    has(ur::XESS_AA, LS_CAP_XESS_AA) | has(ur::SGSR2, LS_CAP_SGSR2);
     if (framegen_by_dlss_offered()) bits |= LS_CAP_DLSS_FG;
     bits |= LS_CAP_BUILTIN_FG | LS_CAP_FSR3_FG | LS_CAP_FRAMEGEN | LS_CAP_PRESENT_QUEUE | LS_CAP_MICROPHONE;
     if (dev.hdr || (dev.hdr_sdr_why != hdr_sdr_no_extension && dev.hdr_sdr_why != hdr_sdr_driver)) bits |= LS_CAP_HDR;
@@ -1919,7 +1922,8 @@ int menu_capabilities(LsCapabilities* out) {
     mix(out->aspects, sizeof out->aspects), mix(&out->aspect_monitors, sizeof out->aspect_monitors);
     mix(out->nfc_tags, sizeof out->nfc_tags), mix(&out->n_menu_langs, sizeof out->n_menu_langs);
     mix(&out->refresh_mhz, sizeof out->refresh_mhz);
-    out->generation = ((uint64_t)out->n_sizes << 32 ^ (uint64_t)out->n_monitors << 16 ^ out->n_gpus ^ (uint64_t)bits << 40) ^ lists;
+    mix(&out->has, sizeof out->has);   // (hashed: shifted into the high bits, a 25th capability fell off the end)
+    out->generation = ((uint64_t)out->n_sizes << 32 ^ (uint64_t)out->n_monitors << 16 ^ out->n_gpus) ^ lists;
 
     return 1;
 }

@@ -39,6 +39,7 @@ static bool menu_is_open() { return menu_open; }
 std::atomic<bool> ui_debug_vk[256];
 #define MKW_UI_OUT_LISTENS 2048u   // (ui_draw.h's: a Keybind listens)
 std::atomic<uint32_t> asked{0};    // (vk_ui.cpp's: MKW_UI_OUT_* of the last frame taken; no Keybind listens here)
+static bool keys_taken;            // (vk_ui.cpp's: whether this present's take_keys ran)
 '''
 
 FIXTURE = r'''

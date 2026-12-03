@@ -1831,7 +1831,8 @@
                 "fsr4Lite",
                 "dlss5",
                 "dlss5Model",
-                "simTurf"
+                "simTurf",
+                "sgsr2"
               ]
             },
             "type": "array"
@@ -2128,7 +2129,8 @@
               "fsr4Lite",
               "dlss5",
               "dlss5Model",
-              "simTurf"
+              "simTurf",
+              "sgsr2"
             ]
           },
           "notPickable": {

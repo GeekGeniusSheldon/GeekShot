@@ -47,7 +47,7 @@ NAMED_ROWS = re.compile(r"^inv_")
 NAMES = {
     "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "HDR", "V-Sync",
     "NVIDIA", "NVIDIA DLSS", "NVIDIA DLAA", "NVIDIA Reflex", "NGX", "Streamline", "AMD Anti-Lag 2", "AMD FSR 3.1",
-    "AMD FSR 4", "AMD FSR 4 Native AA", "Intel XeSS", "Intel XeSS Native AA", "DLSS 5", "DLSS FG",
+    "AMD FSR 4", "AMD FSR 4 Native AA", "Intel XeSS", "Intel XeSS Native AA", "Snapdragon GSR 2", "DLSS 5", "DLSS FG",
     "DLSS FG (Streamline)", "FSR 3.1 FG", "CNN (E)", "CNN (F)", "FP16", "DualSense HD Haptics", "PlayStation 4",
     "PlayStation 5", "Steam Deck", "Switch", "Switch 2 Pro", "Xbox", "Catmull-Rom", "Lanczos", "zfast CRT",
     "Hyllian Fast", "PsychoV35", "Vanilla", "Longshot", "DLAA before the bloom",

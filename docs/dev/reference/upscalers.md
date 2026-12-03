@@ -1,7 +1,7 @@
 # Upscalers and frame generation
 
 The game draws its 3D scene smaller than the output and upscales it with its own network. Longshot can replace that one
-dispatch with a temporal upscaler (DLSS, FSR 3.1, FSR 4, XeSS), with a plain stretch (Off), or leave the network to run.
+dispatch with a temporal upscaler (DLSS, FSR 3.1, FSR 4, XeSS, Snapdragon GSR 2), with a plain stretch (Off), or leave the network to run.
 Separately, frame generation makes frames between the game's at the present. This page covers what each part is given and
 the rules it keeps. Player settings are in [Settings](../../user/graphics-and-controls.md). How frame generation's sets
 are paced and presented is in [architecture](architecture.md#frame-generations-presents).
@@ -18,6 +18,7 @@ so new engines are added at the end.
 | 3 | AMD FSR 3.1 | [`vk_fsr3.cpp`](../../../gpu/vk/vk_fsr3.cpp) | Nothing extra. AMD's shaders are compiled into every build (the `gen-shaders` crate) |
 | 4, 5 | AMD FSR 4, its native AA | [`vk_fsr4.cpp`](../../../gpu/vk/vk_fsr4.cpp) | A build with `--upscaler fsr4` and AMD's FSR 4 library on the player's PC |
 | 6 | Off | `temporal_off` in [`vk_temporal.cpp`](../../../gpu/vk/vk_temporal.cpp) | Nothing. The network is skipped and its input is stretched with a linear filter |
+| 9 | Snapdragon GSR 2 | [`vk_sgsr2.cpp`](../../../gpu/vk/vk_sgsr2.cpp) | Push descriptors. Built into every build |
 | 7, 8 | Intel XeSS, its Native AA | [`vk_xess.cpp`](../../../gpu/vk/vk_xess.cpp) | Windows, and Intel's `libxess.dll` beside the game |
 
 No vendor library ships with Longshot. Each engine reports why it cannot run (`dlss_why`, `fsr4_why`, `xess_why`), and
@@ -35,10 +36,33 @@ is left rolled on every configuration. They are built into a pipeline cache of t
 (`own_cache` in `vk_fsr4.cpp`), apart from the translator's, whose files a new translator drops: an update keeps it.
 `RX_VK_PCACHE_LOAD=0` neither reads nor saves it.
 
-DLSS, FSR 4, XeSS and FSR 3.1 are engines of one **temporal chain** (`vk_temporal.h`). The chain finds the scene, makes
+DLSS, FSR 4, XeSS, FSR 3.1 and GSR 2 are engines of one **temporal chain** (`vk_temporal.h`). The chain finds the scene, makes
 the inputs, keeps the history and writes the result into the network's output. An engine only turns the inputs into a
 picture (`TemporalEngine`: `start`, `prepare`, `evaluate`, `release`, `memory`, `hdr`). With `RX_VK_FSR3_CHAIN=0`, FSR 3.1
 instead runs on its own inputs (`vk_fsr3_inputs.cpp`), which carry the camera's motion only.
+
+### Snapdragon GSR 2
+
+Qualcomm's 3-pass compute variant, a much smaller upscaler than FSR 3.1. Its passes are
+[`shaders/sgsr2_*.comp`](../../../gpu/vk/shaders), adapted from
+[SnapdragonStudios/snapdragon-gsr](https://github.com/SnapdragonStudios/snapdragon-gsr) at `d926f074bcb9`
+(BSD-3-Clause, [`sgsr2.LICENSE`](../../../gpu/vk/shaders/sgsr2.LICENSE)); each file's head says what changed.
+
+- Convert takes the chain's motion (the skinned draws' in it) in place of encoded velocities or a reprojection, at the
+  nearest of each 3x3 pixels.
+- Qualcomm's convert pass finds transparent things by comparing the colour with an opaque-only one (its alpha mask,
+  350 x the largest channel's difference of the two tone mapped). The game hands over no opaque colour. With
+  `RX_VK_REACTIVE=1` the renderer's [reactive mask](../../../gpu/vk/vk_reactive.h) gives that difference; it is off by
+  default because in Link's house it covered the whole picture. Without it the alpha mask is 0, so particles, glows and
+  water can ghost.
+- The depth is the chain's reversed one (`fsr_depth`), kept reversed in the 16-bit float image for its precision.
+- The inputs are exactly the render size. A change of the render size alone (the dynamic resolution) makes its
+  render-size images again and keeps the picture's history; a change of the output size starts a new history.
+- With Native HDR and PsychoV35 it takes the RGBA16F scene as linear light, as the other engines do
+  ([below](#native-hdr-and-psychov35)); its own tone map, `c / (1 + max)`, takes any range.
+- Its Render resolution steps are FSR 3.1's, 100 % being its native anti-aliasing. The picture is not sharpened by the
+  passes: the Sharpness row sharpens it at the present, as every upscaler's.
+- The texture LOD bias is FSR 3.1's.
 
 ## Vendor files
 
@@ -94,7 +118,7 @@ is this frame's scene). It checks the scene's camera, depth, formats and size, t
 | `reset` | No usable history (see below) |
 
 Inputs are allocated at the size the engine asks for (`in_w` × `in_h`), with the frame's part at the top left.
-`RX_VK_REACTIVE=1` also builds a reactive mask for DLSS and FSR 3.1 from blended draws (`vk_reactive.cpp`).
+`RX_VK_REACTIVE=1` also builds a reactive mask for DLSS, FSR 3.1 and GSR 2 from blended draws (`vk_reactive.cpp`).
 
 ### DLSS feature size
 
@@ -102,6 +126,11 @@ The DLSS feature is created at the quality mode's **recommended** size from `NGX
 minimum and maximum size the input images and decide whether the existing feature can be reused. Each evaluation still
 receives the frame's actual render size. Creating at the maximum makes models L and M cost more even when the render size
 is smaller. DLAA creates at the output size. A render size that no mode takes is refused and logged once per size.
+
+Quality's range holds Balanced's and Performance's sizes, so a fixed Render resolution asks for its own mode first
+(`mode_wanted` in [`dlss_checks.h`](../../../gpu/vk/dlss_checks.h): 33% Ultra Performance, 50% Performance, 58% Balanced,
+67% and up Quality). A change to another mode makes the feature again once the row has held it for 30 frames. At Auto
+(dynamic resolution) the feature is kept while its range holds the size.
 
 ### DLSS models
 
@@ -173,7 +202,7 @@ it draws, and `vk: over the driver's video-memory allowance` says when the game 
 
 While the scene buffer is RGBA16F (a mod asks for it with Native HDR: the hdr system mod with its PsychoV35 tone mapper;
 `vk_menu.h scene_rgba16f`, the host's answer), the network's input and output are RGBA16F instead of packed B10G11R11.
-DLSS/DLAA, FSR 4 and its native AA, XeSS and its Native AA, and FSR 3.1 on the chain take that scene
+DLSS/DLAA, FSR 4 and its native AA, XeSS and its Native AA, FSR 3.1 on the chain and GSR 2 take that scene
 (`takes_rgba16f_scene`), and so does FSR 3.1 interpolation's admission. (`RX_VK_PSYCHOV35_DLSS` is gone: the route is
 the scene's format, nothing else.)
 
@@ -241,7 +270,7 @@ drawing from another share adds to the samplers the game biases below 0 (`upscal
 
 | Upscaler | Added bias |
 |---|---|
-| DLSS, DLAA, FSR 3.1, FSR 4, FSR 4 Native AA | `log2(share / 0.75) + offset`, offset -1: NVIDIA's DLSS guide and AMD's FSR 3.1 / FSR 4 specification, the output's detail and one mip step finer, resolved over frames (Quality -1.17, Performance -1.58, Native AA / 100% -0.58, Auto -1) |
+| DLSS, DLAA, FSR 3.1, FSR 4, FSR 4 Native AA, GSR 2 | `log2(share / 0.75) + offset`, offset -1: NVIDIA's DLSS guide and AMD's FSR 3.1 / FSR 4 specification, the output's detail and one mip step finer, resolved over frames (Quality -1.17, Performance -1.58, Native AA / 100% -0.58, Auto -1) |
 | XeSS | `log2(share / 0.75)` below 75%; 0 at Auto and above |
 | The game's own, Off, XeSS Native AA | 0 |
 

@@ -273,6 +273,7 @@ DlssWhy dlss_why() { return engine_runs ? DLSS_OK : DLSS_NO_RUNTIME; }
 bool dlss_fg_runtime_found() { return true; }   // (NGX's DLSS-G runtime there: the DLSS FG through setting as saved, rows_now)
 FsrWhy fsr4_why() { return FSR_NO_MODEL; }
 XessWhy xess_why() { return XESS_OK; }
+bool sgsr2_supported() { return true; }
 namespace fsr3 {
 bool supported() { return true; }
 }  // namespace fsr3

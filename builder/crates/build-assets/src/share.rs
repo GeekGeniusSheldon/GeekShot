@@ -33,7 +33,7 @@ pub const FIELDS: [&str; 8] = [
     "Where you played (areas, dungeons, age, night/rain, ...)",
     "Pipelines",
 ];
-const UPSCALERS: [&str; 9] = [
+const UPSCALERS: [&str; 10] = [
     "Game's own",
     "NVIDIA DLSS",
     "NVIDIA DLAA",
@@ -43,6 +43,7 @@ const UPSCALERS: [&str; 9] = [
     "Off (no upscaling)",
     "Intel XeSS",
     "Intel XeSS Native AA",
+    "Snapdragon GSR 2",
 ];
 const PERCENT: [u32; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 const FRAMEGEN: [&str; 9] = ["Off", "Auto", "2x", "3x", "4x", "5x", "6x", "7x", "8x"];

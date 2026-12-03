@@ -297,7 +297,7 @@ bool share_write(const std::string& path, const std::string& data) {
 /// (the template's words for the upscaler, the 3D's size, frame generation and HDR, in English as the report has them)
 const char* share_upscaler() {
     static const char* t[upscaler_rows::kUpscalers] = {"Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR 4",
-                                                       "AMD FSR 4 Native AA", "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA"};
+                                                       "AMD FSR 4 Native AA", "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA", "Snapdragon GSR 2"};
     return t[std::clamp(upscaler_rows::engine(upscaler()), 0, upscaler_rows::kUpscalers - 1)];
 }
 std::string share_resolution(int v) {

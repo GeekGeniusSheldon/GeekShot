@@ -2752,6 +2752,23 @@ impl Core {
         self.roots.iter().filter(|(rk, _)| rk.0 == k.0).find_map(|(_, r)| r.painted.hits.iter().find(|h| h.id == k.1))
     }
 
+    /// The Scrolls around the slots node `k`'s root fills (a slot filler's: the Mods tab's list in the menu's Scroll),
+    /// innermost first; none for a root that fills no slot. Its own hits hold only its own document's Scrolls.
+    fn slot_scrollers(&self, k: Key) -> Vec<Key> {
+        let root_of = |k: Key| self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)));
+        let mut out = Vec::new();
+        let mut at = root_of(k);
+        for _ in 0..=3 {
+            // (as deep as fillers_in follows them)
+            let Some(slot) = at.and_then(|r| self.filler_of.get(&r)).copied() else { break };
+            if let Some(sa) = self.slot_at.get(&slot) {
+                out.extend(sa.scrollers.iter().copied());
+            }
+            at = root_of(slot);
+        }
+        out
+    }
+
     /// A window's (or the hosted page's) controls, and those of its slots' fillers after their slot's, in its Scrolls
     /// and cut to its view.
     fn hits_of(&self, w: Key) -> Vec<Hit> {
@@ -2968,7 +2985,8 @@ impl Core {
     /// The focused control eased into view in its Scrolls (the least scroll that shows it, from where each is going:
     /// a held D-pad's repeats go on from the last one's target, not from where the easing is now).
     fn reveal(&mut self, k: Key) {
-        let Some(h) = self.hit(k).cloned() else { return };
+        let Some(mut h) = self.hit(k).cloned() else { return };
+        h.scrollers.extend(self.slot_scrollers(k));
         let s = self.scale_of(k);
         for sc in &h.scrollers {
             let sk = *sc;

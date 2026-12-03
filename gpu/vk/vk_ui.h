@@ -21,6 +21,8 @@ namespace mkwvk {
 /// Once a present, on the thread that presents, before the menu reads its own input (menu_tick): this present's input gathered and handed over, and the newest frame taken (the host's until the next
 /// call)
 void ui_tick();
+/// Once a present, after menu_tick has read its keys: the presses nobody took are dropped, unless ui_tick took the keys
+void ui_drop_untaken_keys();
 /// Whether the frame taken has anything to draw (menu_record begins a painter's frame for it)
 bool ui_shown();
 /// The frame taken drawn into dl (the painter's frame list, menu_record: over the game, under the menu), its textures' changes taken first. Call it every present the frame was taken, so no change is missed

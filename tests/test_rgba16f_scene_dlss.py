@@ -87,7 +87,8 @@ int main() {
   }
   // Only the HDR engines take linear input. Off accepts RGBA separately, decoding the network input itself.
   assert(ur::takes_rgba16f_scene(ur::DLSS) && ur::takes_rgba16f_scene(ur::DLAA) && ur::takes_rgba16f_scene(ur::FSR4) &&
-         ur::takes_rgba16f_scene(ur::FSR4_AA) && ur::takes_rgba16f_scene(ur::FSR3));
+         ur::takes_rgba16f_scene(ur::FSR4_AA) && ur::takes_rgba16f_scene(ur::FSR3) &&
+         ur::takes_rgba16f_scene(ur::SGSR2));
   assert(!ur::takes_rgba16f_scene(ur::GAME) && !ur::takes_rgba16f_scene(ur::OFF));
   S s;
   s.history_input=0; // The first evaluation of the game's scene resets history without an RGBA16F log.

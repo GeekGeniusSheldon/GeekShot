@@ -53,6 +53,7 @@ inline const char* engine_name(int u) {
     case ur::FSR4: case ur::FSR4_AA: return "FSR 4";
     case ur::XESS: case ur::XESS_AA: return "XeSS";
     case ur::OFF: return "off";
+    case ur::SGSR2: return "GSR 2";
     default: return "Built-in";
     }
 }

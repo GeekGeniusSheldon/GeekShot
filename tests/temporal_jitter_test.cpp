@@ -47,7 +47,7 @@ int env_switch(const char* name) { return env_off || (env_off_name && std::strcm
 std::atomic<bool> dlss_on{true}, fsr_on{false};
 std::atomic<bool> fsr4_on{false}, fsr3_chain_on{false}, xess_on{false};
 namespace ur {
-enum { GAME=0, DLSS=1, FSR3=3, FSR4=4, XESS=7 };
+enum { GAME=0, DLSS=1, FSR3=3, FSR4=4, XESS=7, SGSR2=9 };
 bool is_fsr4(int mode) { return mode==FSR4; }
 bool is_xess(int mode) { return mode==XESS; }
 }
@@ -58,7 +58,7 @@ bool fsr3_wanted() { return fsr_on.load(); }
 
 namespace gpu {
 struct State {
-    struct Engine { std::atomic<bool> failed{false}; } engines[4];   // (DLSS, FSR 4, FSR 3.1 on the chain, Intel XeSS)
+    struct Engine { std::atomic<bool> failed{false}; } engines[5];   // (DLSS, FSR 4, FSR 3.1 on the chain, Intel XeSS, GSR 2)
     std::atomic<uint64_t> last_frame{100};
     TemporalJitter jitter;
     // Baseline adapters use the old fields, allowing the unchanged baseline to compile and fail causally.

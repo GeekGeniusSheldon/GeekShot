@@ -539,6 +539,7 @@ options = [
   "Off (no upscaling)",
   "Intel XeSS",
   "Intel XeSS Native AA",
+  "Snapdragon GSR 2",
 ]
 hints = [
   "The game's own network.",
@@ -550,8 +551,9 @@ hints = [
   "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture: no edge smoothing, and softer below 100%.",
   "Intel's machine-learned upscaler, from a smaller 3D, with Intel's libxess.dll beside the game. Things that move by themselves can trail for now.",
   "Intel's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
+  "Qualcomm's lightweight upscaler, from a smaller 3D, on any GPU. Things that move by themselves can trail for now.",
 ]
-choiceNeeds = ["", "dlss", "dlaa", "fsr3", "fsr4", "fsr4Aa", "", "xess", "xessAa"]
+choiceNeeds = ["", "dlss", "dlaa", "fsr3", "fsr4", "fsr4Aa", "", "xess", "xessAa", "sgsr2"]
 label = "Upscaler"
 help = "What scales the 3D up to the Output resolution."
 store = "options"
@@ -707,6 +709,7 @@ hintWhen = [
   { when = "dlss == 7 && (value == 6)", text = "XeSS's Ultra Performance mode, 3x: its fastest, and its softest." },
   { when = "dlss == 7 && (value == 8 || value == 9)", text = "XeSS's Ultra Quality Plus mode, 1.3x: sharper than Ultra Quality, a little slower." },
   { when = "dlss == 8", text = "XeSS's Native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
+  { when = "dlss == 9 && (value == 1)", text = "GSR 2's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
   { when = "value == 0", text = "The game lowers it when the GPU is busy." },
   { when = "value == 1", text = "The 3D at the output's full size: the sharpest, and the slowest." },
   { when = "value == 2 || value == 3 || value == 4 || value == 5 || value == 6 || value == 7 || value == 8 || value == 9", text = "A steady size: lower is faster, and softer." },

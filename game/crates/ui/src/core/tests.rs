@@ -2648,3 +2648,67 @@ fn f10_or_the_compact_button_five_times_asks_for_modern_dark_back_from_a_mods_th
     }
     assert_eq!(u.core.output().theme_resets, 2);
 }
+
+/// The Insert menu's Mods tab: a hosted page's Scroll around a Slot, another mod's list filling it, drawn as kit Pages
+/// draws one. The focus walked down it is scrolled into view.
+#[test]
+fn a_slots_filler_inside_a_scroll_scrolls_to_the_focus() {
+    let mut u = Ui::new();
+    let fill = json!({"flexGrow": 1, "flexDirection": "column", "size": {"width": "100%"}, "minSize": {"height": 0}});
+    let page = json!({"flexDirection": "column", "size": {"width": "100%", "height": "100%"}});
+    u.commit(json!([["style", 1, fill], ["style", 2, page], ["create", 1, "Box", {"style": 2}],
+        ["create", 2, "Scroll", {"style": 1}],
+        ["create", 3, "Slot", {"name": "body"}], ["insert", 2, 3, 0], ["insert", 1, 2, 0],
+        ["mount", 1, "settings", null]]));
+    let hash = format!("{:x}", crate::ops::slot_hash("test", "body"));
+    let mut b = vec![
+        json!(["style", 1, {"flexDirection": "column", "size": {"width": "100%"}}]),
+        json!(["style", 2, {"flexGrow": 1, "flexDirection": "column", "size": {"width": "100%"}, "minSize": {"height": 0}}]),
+        json!(["style", 3, {"size": {"height": 50}, "flexShrink": 0}]),
+        json!(["create", 1, "Box", {"style": 1}]),
+        json!(["create", 2, "Box", {"style": 2}]),
+        json!(["create", 3, "Box", {"style": 1}]),
+        json!(["insert", 1, 2, 0]),
+        json!(["insert", 2, 3, 0]),
+    ];
+    for i in 0..40 {
+        b.push(json!(["create", 10 + i, "Pressable", {"onPress": true, "style": 3}]));
+        b.push(json!(["insert", 3, 10 + i, 0]));
+    }
+    b.push(json!(["mount", 1, "slot", {"hash": hash}]));
+    let mut other = Shadow::default();
+    let changes = other.commit(&Value::Array(b), ALL, &|_| Ok(())).unwrap();
+    u.core.apply(Msg::Batch { mod_serial: 2, id: Arc::from("other"), name: Arc::from("Other"), changes });
+    let host = Some(Host {
+        rect: [100.0, 100.0, 900.0, 700.0],
+        mod_id: "test".into(),
+        surface: 1,
+        bar: None,
+        fallback: None,
+        unhosted: None,
+        hint_bar: 0.0,
+        lift: false,
+        action: None,
+        density: 1.0,
+    });
+    let menu =
+        |nav| Input { flags: flag::MENU_OPEN | flag::HOSTED, nav, dt: 0.5, host: host.clone(), ..Input::default() };
+    for _ in 0..4 {
+        u.tick(&menu(0));
+    }
+    for _ in 0..30 {
+        u.tick(&menu(navb::DOWN));
+        u.tick(&menu(0));
+    }
+    for _ in 0..4 {
+        u.tick(&menu(0));
+    }
+    let focus = u.core.focused().1.expect("a focused row");
+    assert_eq!(focus.0, 2, "in the filler");
+    let r = u.core.layout_of(focus.0, focus.1).expect("laid out");
+    assert!(
+        r[1] >= 100.0 && r[1] + r[3] <= 700.5,
+        "the focused row {r:?} is in view; scrolled {:?}",
+        u.core.scroll_of((1, 2))
+    );
+}

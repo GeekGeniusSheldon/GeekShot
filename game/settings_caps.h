@@ -40,6 +40,8 @@ enum {
     LS_CAP_DLSS5_MODEL = 1u << 22,
     /* (the renderer's simulated turf around Link can run: push descriptors and the turf's pools, gpu/vk/menu/sim_turf.cpp) */
     LS_CAP_SIM_TURF = 1u << 23,
+    /* (Snapdragon GSR 2 runs here: gpu/vk/vk_sgsr2.h) */
+    LS_CAP_SGSR2 = 1u << 24,
 };
 
 #define LS_CAPS_SIZES 64     /* output sizes, at most */

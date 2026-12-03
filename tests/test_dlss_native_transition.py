@@ -28,6 +28,7 @@ struct TestEngine {
         const unsigned preset = 0;
         const bool hdr = requested_hdr;
         (void)native_aa;
+        const bool other_mode = false;   // (the Render resolution row's quality mode: tests/dlss_feature_size_test.cpp)
         /* REUSE */
 
         // Model a scaled feature that can accept full-size input, just as NGX can.

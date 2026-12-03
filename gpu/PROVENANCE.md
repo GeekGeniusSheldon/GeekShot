@@ -43,7 +43,9 @@ GPL-3.0-or-later), with Longshot's changes; `vk/sirit/` is sirit v1.0.5 with Ede
 Hookshot's AMD FSR 4 (`vk/vk_fsr4.cpp`) was first written for Lichii's branch for the game (madebyjordan/Lichii-Hyrule,
 `renderer_vulkan/vk_fsr4_upscaler.cpp`; GPL-3.0-or-later), with its Linux path (a Vulkan FSR 4 library through dlopen) by
 N3oTraX. It draws with the frame chain of hckrman101's NVIDIA DLSS (#841), moved into `vk/vk_temporal.cpp` so both
-upscalers share it. `third_party/fidelityfx/` is AMD's FSR API headers from FidelityFX SDK v2.4.0 (MIT, `LICENSE.md`);
+upscalers share it. `vk/shaders/sgsr2_*.comp` are Qualcomm's Snapdragon GSR 2 passes
+(SnapdragonStudios/snapdragon-gsr `d926f074bcb9`, `sgsr/v2/include/glsl_3_pass_cs`, BSD-3-Clause,
+`vk/shaders/sgsr2.LICENSE`), changed as each file's head says. `third_party/fidelityfx/` is AMD's FSR API headers from FidelityFX SDK v2.4.0 (MIT, `LICENSE.md`);
 AMD's signed DLLs are loaded from the user's PC at run time and are not vendored.
 
 The HDR tone mapper's PsychoV35 is the hdr system mod's now (`game/mods/hdr/src/psychov35.rs`, ShortFuse's RenoDX scene

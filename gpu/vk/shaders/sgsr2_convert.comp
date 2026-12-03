@@ -1,0 +1,74 @@
+#version 320 es
+//============================================================================================================
+//                  Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+//                              SPDX-License-Identifier: BSD-3-Clause
+//============================================================================================================
+//
+// (longshot) Qualcomm's sgsr/v2/include/glsl_3_pass_cs/sgsr2_convert.comp, github.com/SnapdragonStudios/snapdragon-gsr
+// at d926f074bcb9 (BSD-3-Clause, sgsr2.LICENSE beside this file), changed for the temporal chain's inputs
+// (gpu/vk/vk_temporal.cpp): the motion comes ready, camera and skinned draws both, in render pixels toward the frame
+// before, so it is not decoded or reprojected here, and is taken at the nearest of the 3x3 pixels, as the depth is; the
+// depth comes reversed (1 at the near plane) and is stored so. The game hands over no opaque-only colour, so Qualcomm's
+// alpha mask (350 x the largest channel's difference between the tone mapped colour and the opaque one) is made from
+// the renderer's reactive mask (gpu/vk/vk_reactive.h), which is that difference. The colour's tone map and YCoCg packing are Qualcomm's.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform highp sampler2D InputColor;
+layout(set = 0, binding = 1) uniform highp sampler2D InputDepth;
+layout(set = 0, binding = 2) uniform highp sampler2D InputVelocity;
+layout(set = 0, binding = 3) uniform highp sampler2D InputReactive;   // (1x1 zero when nothing was blended)
+layout(set = 0, binding = 4, r32ui) uniform writeonly highp uimage2D YCoCgColor;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly highp image2D MotionDepthAlphaBuffer;
+
+layout(push_constant) uniform Params
+{
+    uvec2 renderSize;
+    uvec2 displaySize;
+    vec2 renderSizeRcp;
+    vec2 displaySizeRcp;
+    vec2 jitterOffset;          // the scene's offset in render pixels, x right, y down
+    float preExposure;
+    float cameraFovAngleHor;    // tan(vertical fov / 2) * render width / render height
+    uint reset;
+} params;
+
+void main()
+{
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(params.renderSize);
+    if (any(greaterThanEqual(pos, size))) return;
+
+    float nearest = 0.0;
+    ivec2 nearestPos = pos;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 p = clamp(pos + ivec2(x, y), ivec2(0), size - 1);
+            float d = texelFetch(InputDepth, p, 0).x;
+            if (d > nearest) {
+                nearest = d;
+                nearestPos = p;
+            }
+        }
+    }
+    // SGSR 2's motion is this frame's place minus the frame before's, in clip space with y down: the frame before's UV
+    // is this UV - 0.5 * motion. The chain's is the step toward the frame before, in render pixels.
+    vec2 motion = -2.0 * texelFetch(InputVelocity, nearestPos, 0).xy * params.renderSizeRcp;
+
+    vec3 rgb = texelFetch(InputColor, pos, 0).xyz;
+    rgb /= vec3(max(max(rgb.x, rgb.y), rgb.z) + params.preExposure);
+
+    vec3 ycocg;
+    ycocg.x = 0.25 * (rgb.x + 2.0 * rgb.y + rgb.z);
+    ycocg.y = clamp(0.5 * rgb.x + 0.5 - 0.5 * rgb.z, 0.0, 1.0);
+    ycocg.z = clamp(ycocg.x + ycocg.y - rgb.x, 0.0, 1.0);
+
+    uint x11 = uint(ycocg.x * 2047.5);
+    uint y11 = uint(ycocg.y * 2047.5);
+    uint z10 = uint(ycocg.z * 1023.5);
+
+    float alphaMask = (0.35 * 1000.0) * textureLod(InputReactive, (vec2(pos) + 0.5) * params.renderSizeRcp, 0.0).x;
+
+    imageStore(YCoCgColor, pos, uvec4(((x11 << 21u) | (y11 << 10u)) | z10));
+    imageStore(MotionDepthAlphaBuffer, pos, vec4(motion, nearest, alphaMask));
+}

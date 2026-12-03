@@ -44,6 +44,19 @@ inline int mode_for(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, const Mode
     return -1;
 }
 
+/// The quality mode a fixed Render resolution asks for (prepare puts it first among the ranges: MaxQuality's range, half
+/// the output up to all of it, holds Balanced's and Performance's sizes too, so the first range that holds a size is not
+/// the mode the player picked). share: resolution_scale(), in 1/10000 of the output. ModeAny at Auto (0): the game's
+/// dynamic size keeps whichever feature holds it. 67 % and every larger step is Quality's
+enum ModeWanted : unsigned { ModeAny = 0, ModeQuality, ModeBalanced, ModePerformance, ModeUltraPerformance };
+inline ModeWanted mode_wanted(int share) {
+    if (share <= 0) return ModeAny;
+    if (share < 4000) return ModeUltraPerformance;   // (33 %)
+    if (share < 5500) return ModePerformance;        // (50 %)
+    if (share < 6200) return ModeBalanced;           // (58 %)
+    return ModeQuality;
+}
+
 /// (longshot, RX_VK_DLSS_PREWARM: prefer_scaled) Whether prepare makes a DLAA-mode feature for a frame: DLAA asked (native_aa) at
 /// a full-size frame, always; DLSS at a full-size frame only with RX_VK_DLSS_PREWARM=0. With it DLSS takes the scaled mode whose range
 /// holds the full size (MaxQuality's at 2560x1440: 1280x720 to 2560x1440), DLAA's mode only where none does (mode_for's -1).

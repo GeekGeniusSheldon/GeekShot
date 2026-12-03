@@ -7,7 +7,7 @@
 //! Values here are the options file's (a choice's `first` plus its index), as [`crate::options_store`] reads them.
 
 /// The Upscaler row's values (`upscaler_rows.h`): the game's own network, DLSS, DLAA, FSR 3.1, FSR 4, its native AA, Off,
-/// XeSS and its Native AA.
+/// XeSS and its Native AA, Snapdragon GSR 2.
 pub mod up {
     /// The game's own network.
     pub const GAME: i64 = 0;
@@ -27,8 +27,10 @@ pub mod up {
     pub const XESS: i64 = 7;
     /// Intel XeSS's Native AA.
     pub const XESS_AA: i64 = 8;
+    /// Snapdragon GSR 2.
+    pub const SGSR2: i64 = 9;
     /// How many.
-    pub const COUNT: i64 = 9;
+    pub const COUNT: i64 = 10;
 }
 
 /// The Render resolution's values' shares of the output in percent (`kPercent`): 0 Auto, then 100, 75, 67, 50, 58, 33,
@@ -38,7 +40,7 @@ pub const PERCENT: [i64; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 pub(crate) const GAME_STEPS: [i64; 5] = [0, 1, 2, 3, 4];
 /// DLSS's, FSR 4's and XeSS's modes (`kDlssSteps`).
 pub const DLSS_STEPS: [i64; 5] = [0, 3, 5, 4, 6];
-/// FSR 3.1's (`kFsr3Steps`).
+/// FSR 3.1's and Snapdragon GSR 2's (`kFsr3Steps`).
 pub const FSR3_STEPS: [i64; 9] = [0, 1, 9, 8, 2, 3, 5, 4, 6];
 /// Off's (`kOffSteps`).
 pub const OFF_STEPS: [i64; 6] = [0, 1, 2, 3, 4, 6];
@@ -54,7 +56,7 @@ fn full_scale(u: i64) -> bool {
 }
 
 fn scales_by_mode(u: i64) -> bool {
-    matches!(u, up::DLSS | up::FSR3 | up::FSR4 | up::XESS)
+    matches!(u, up::DLSS | up::FSR3 | up::FSR4 | up::XESS | up::SGSR2)
 }
 
 fn engine(u: i64) -> i64 {
@@ -71,7 +73,7 @@ fn has_native(engine: i64) -> bool {
 }
 
 fn steps(u: i64) -> &'static [i64] {
-    if u == up::FSR3 {
+    if u == up::FSR3 || u == up::SGSR2 {
         &FSR3_STEPS
     } else if scales_by_mode(u) {
         &DLSS_STEPS
@@ -187,6 +189,7 @@ fn upscaler_cap(u: i64) -> Option<&'static str> {
         up::FSR4_AA => "fsr4Aa",
         up::XESS => "xess",
         up::XESS_AA => "xessAa",
+        up::SGSR2 => "sgsr2",
         _ => return None,
     })
 }
@@ -394,11 +397,11 @@ pub enum Tuned {
     Settled,
 }
 
-/// The largest Render resolution the tuning raises to (`best_step`): Quality (67 %) for DLSS, FSR 3.1 and FSR 4, 100 %
+/// The largest Render resolution the tuning raises to (`best_step`): Quality (67 %) for DLSS, FSR 3.1, FSR 4 and GSR 2, 100 %
 /// for the game's own and Off; never a full-scale Native, whose larger images 8 GB cards ran out of memory with.
 #[must_use]
 pub fn best_step(u: i64) -> i64 {
-    if matches!(u, up::DLSS | up::FSR3 | up::FSR4) { QUALITY } else { 1 }
+    if matches!(u, up::DLSS | up::FSR3 | up::FSR4 | up::SGSR2) { QUALITY } else { 1 }
 }
 
 /// `step`: the upscaler `u`'s Render resolution step after `v` (`dir` > 0: the next, smaller one) or before it.
@@ -494,7 +497,7 @@ mod tests {
         assert_eq!(c_array(&src, "kOffSteps"), OFF_STEPS);
         assert_eq!(c_array(&src, "kSlider"), SLIDER);
         assert!(src.contains(
-            "enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, kUpscalers = 9 };"
+            "enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, SGSR2 = 9, kUpscalers = 10 };"
         ));
     }
 

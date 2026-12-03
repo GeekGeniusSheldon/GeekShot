@@ -72,6 +72,7 @@
 #include "hidden_mesh.h"
 #include "pre_bloom.h"
 #include "temporal_jitter.h"
+#include "vk_sgsr2.h"
 #include "upscaler_rows.h"
 #include "vk_dlss.h"
 #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation: the chain's depth and motion are its inputs; the Upscaler row as it runs)
@@ -138,11 +139,12 @@ int temporal_mode() {
     if (fsr3_on_chain() && fsr3_chosen()) return ur::FSR3;
     // (with RX_VK_FSR3_CHAIN=0 FSR 3.1 upscales with its own inputs, vk_fsr3_inputs.cpp: the game's own as far as this chain is
     // concerned. Nor anything while it upscales: one upscaler at a time, and one camera jitter)
-    if (!ur::is_dlss(v) && !ur::is_fsr4(v) && !ur::is_xess(v)) return ur::GAME;
+    if (!ur::is_dlss(v) && !ur::is_fsr4(v) && !ur::is_xess(v) && v != ur::SGSR2) return ur::GAME;
     if (fsr3_wanted()) return ur::GAME;
     if (ur::is_dlss(v) && dlss_why() != DLSS_OK) return ur::GAME;
     if (ur::is_fsr4(v) && fsr4_why() != FSR_OK) return ur::GAME;
     if (ur::is_xess(v) && xess_why() != XESS_OK) return ur::GAME;
+    if (v == ur::SGSR2 && !sgsr2_supported()) return ur::GAME;
     return v;
 }
 bool temporal_wanted() { return temporal_mode() != ur::GAME; }
@@ -217,7 +219,7 @@ struct Engine {
 
 struct State {
     std::mutex mu;
-    Engine engines[4];               // (DLSS, FSR 4, FSR 3.1, XeSS: engine_of)
+    Engine engines[5];               // (DLSS, FSR 4, FSR 3.1, XeSS, GSR 2: engine_of)
     const TemporalEngine* drawing = nullptr;   // (the engine that drew last: another one starts a new history)
     int drawn_mode = ur::GAME;
     bool dlaa_waiting = false;
@@ -366,13 +368,13 @@ void note_output(const Texture* out, uint32_t level) {
 }
 
 /// The chain's slot of an Upscaler value's engine (DLSS and DLAA: DLSS's, 0; FSR 4 and its native AA: FSR 4's, 1; FSR 3.1, 2;
-/// Intel XeSS and its Native AA: XeSS's, 3), which temporal_jitter_sample reads too
-int slot_of(int mode) { return ur::is_fsr4(mode) ? 1 : mode == ur::FSR3 ? 2 : ur::is_xess(mode) ? 3 : 0; }
+/// Intel XeSS and its Native AA: XeSS's, 3; Snapdragon GSR 2, 4), which temporal_jitter_sample reads too
+int slot_of(int mode) { return ur::is_fsr4(mode) ? 1 : mode == ur::FSR3 ? 2 : ur::is_xess(mode) ? 3 : mode == ur::SGSR2 ? 4 : 0; }
 Engine& engine_of(int mode) {
     State& s = st();
     const int slot = slot_of(mode);
     Engine& k = s.engines[slot];
-    if (!k.e) k.e = slot == 1 ? fsr4_engine() : slot == 2 ? fsr3_engine() : slot == 3 ? xess_engine() : dlss_engine();
+    if (!k.e) k.e = slot == 1 ? fsr4_engine() : slot == 2 ? fsr3_engine() : slot == 3 ? xess_engine() : slot == 4 ? sgsr2_engine() : dlss_engine();
     return k;
 }
 const char* name_of(int mode) {
@@ -384,6 +386,7 @@ const char* name_of(int mode) {
     case ur::FSR3: return "AMD FSR 3.1";
     case ur::XESS: return "Intel XeSS";
     case ur::XESS_AA: return "Intel XeSS Native AA";
+    case ur::SGSR2: return "Snapdragon GSR 2";
     default: return "the game's own";
     }
 }
@@ -1735,7 +1738,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     if (s.rgba_last != rgba_scene || s.history_input != in->format) {
         if (rgba_scene || s.rgba_last || s.history_input == VK_FORMAT_R16G16B16A16_SFLOAT)
             logf("vk: RGBA16F scene %s: %s route; scene format %u, network input %u, output %u",
-                 ur::is_fsr4(mode) ? "FSR 4" : ur::is_xess(mode) ? "XeSS" : mode == ur::FSR3 ? "FSR 3.1" : "DLSS",
+                 ur::is_fsr4(mode) ? "FSR 4" : ur::is_xess(mode) ? "XeSS" : mode == ur::FSR3 ? "FSR 3.1" : mode == ur::SGSR2 ? "GSR 2" : "DLSS",
                  rgba ? "RGBA16F linear" : "packed", (unsigned)cam.scene_format, (unsigned)in->format, (unsigned)out->format);
         s.rgba_last = rgba_scene;
         s.history_input = in->format;
