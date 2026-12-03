@@ -1001,14 +1001,15 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
     if let Some(song) = travel::song_flag(name) {
         let Some(have) = have.filter(|_| op == INVENTORY_TOGGLE) else { return };
         let mgr = GameData::current();
-        if mgr.is_none_or(|m| m.set_bool(song, have == 0).is_err()) {
+        // the game's own setter alone, which queues the value in play and the save's copy for its next update: with the
+        // value in play written here first, the game would drop the queued change and the save's copy with it
+        if mgr.is_none_or(|m| m.set_bool_queued(g, song, have == 0).is_err()) {
             log::info(&format!("cheats: song {name}: learned flag unavailable"));
             return;
         }
         log::info(&format!(
-            "cheats: song {name} {} (had {have}, now {})",
+            "cheats: song {name} {} (had {have}, from the game's next update)",
             if have != 0 { "relocked" } else { "unlocked" },
-            n(travel::item_count(g, name))
         ));
         return;
     }
@@ -1122,6 +1123,7 @@ pub(crate) fn on_player_speed_set_component(cx: &mut SiteCx<'_, '_>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flags::FlagKind;
     use host_sys::fake;
 
     const MEM: u64 = 0x8000_0000;
@@ -1249,5 +1251,101 @@ mod tests {
         assert_eq!(player_controller(MEM), None, "not a controller");
         fake::write_u64(p, layout::CONTROLLER_VTABLE);
         assert_eq!(player_controller(MEM), Some(p));
+    }
+
+    /// The Inventory page's song game: one song's learned flag as the game's data holds it (the value in play and the
+    /// save's copy after it) and the game's Bool setter, whose change waits for the game's next update.
+    struct SongGame {
+        item: usize,
+        entry: u64,
+        queued: std::rc::Rc<Cell<Option<bool>>>,
+    }
+
+    impl SongGame {
+        const VALUE: u64 = 0x16;
+        const SAVED: u64 = 0x17;
+
+        fn new(name: &str, learned: bool, setter: bool) -> Self {
+            const TABLE: u64 = 0x8001_0000;
+            const ENTRIES: u64 = 0x8002_0000;
+            const HOLDERS: u64 = 0x8003_0000;
+            const SETTER: u64 = 0x8004_0000;
+            fake::reset();
+            crate::locations::fake::reset();
+            for at in [MEM, TABLE, ENTRIES, HOLDERS] {
+                fake::map(at, 0x2000);
+            }
+            fake::map(0x8400_0000, 0x1_0000);
+            fake::write_u64(HOLDERS, HOLDERS + 0x100);
+            fake::write_u64(HOLDERS + 0x100, MEM);
+            crate::locations::fake::set(Location::flags_manager, HOLDERS);
+            let song = travel::song_flag(name).expect("a song");
+            let c = FlagKind::Bool.container();
+            assert_eq!(c.value, Self::VALUE);
+            fake::write_u32(MEM + c.at + 8, 1);
+            fake::write_u64(MEM + c.at + 16, ENTRIES);
+            fake::write_u64(MEM + c.at + 24, TABLE);
+            fake::write_u32(MEM + c.at + 36, 4);
+            fake::write_u32(TABLE + u64::from(song % 4) * 8, song);
+            fake::write(ENTRIES + Self::VALUE, &[u8::from(learned), u8::from(learned)]);
+            let queued = std::rc::Rc::new(Cell::new(None));
+            if setter {
+                let set = std::rc::Rc::clone(&queued);
+                fake::add_function(SETTER, move |a| {
+                    if a[0] == MEM && a[2] == u64::from(song) {
+                        set.set(Some(a[1] & 1 != 0));
+                    }
+                    host_sys::call::CallResult::default()
+                });
+                crate::locations::fake::set(Location::flags_setBool, SETTER);
+            }
+            let item = travel::INVENTORY_ITEMS.iter().position(|n| *n == name).expect("on the Inventory page");
+            SongGame { item, entry: ENTRIES, queued }
+        }
+
+        fn toggle(&self) {
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = 0x8400_8000;
+            inventory_edit(&mut GuestCtx::new(&mut raw), self.item, INVENTORY_TOGGLE);
+        }
+
+        /// The game's update of its data: a waiting change is made, in play and in the save's copy, unless the value
+        /// in play is that already (the game drops such a change whole).
+        fn update(&self) {
+            if let Some(v) = self.queued.take()
+                && fake::read(self.entry + Self::VALUE, 1) != [u8::from(v)]
+            {
+                fake::write(self.entry + Self::VALUE, &[u8::from(v), u8::from(v)]);
+            }
+        }
+
+        /// The song learned: in play, and in the save's copy.
+        fn learned(&self) -> (bool, bool) {
+            (fake::read(self.entry + Self::VALUE, 1) == [1], fake::read(self.entry + Self::SAVED, 1) == [1])
+        }
+    }
+
+    #[test]
+    fn a_song_edit_reaches_the_saves_copy() {
+        for (song, _) in crate::layout::travel::SONG_FLAGS {
+            for learned in [false, true] {
+                let game = SongGame::new(song, learned, true);
+                game.toggle();
+                game.update();
+                assert_eq!(game.learned(), (!learned, !learned), "{song}: in play, and what a save keeps");
+            }
+        }
+    }
+
+    #[test]
+    fn a_song_edit_the_save_would_not_keep_is_refused() {
+        // (a game build without the setter)
+        for learned in [false, true] {
+            let game = SongGame::new("Item_Melody_SunSong", learned, false);
+            game.toggle();
+            game.update();
+            assert_eq!(game.learned(), (learned, learned));
+            assert!(fake::log_lines().iter().any(|(_, l)| l.ends_with("learned flag unavailable")));
+        }
     }
 }
