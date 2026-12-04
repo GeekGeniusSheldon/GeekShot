@@ -51,10 +51,11 @@
 //!   game then asks it for no vertical speed, that update gets the rest of a 60 fps step's rise.
 //! - **The cloth's time below 60 fps** (f_81b3aa48): the cloth steps a 60th a frame whatever the frame, so at 18 fps
 //!   Link's cap swings far out. While the frame step is over 1 the step context's time is multiplied by it.
-//! - **The cloth's solves above 60 fps** (f_81b47080, `HOS_FPS_CLOTH_60=1`, off by default): each solve steps a 60th,
-//!   so at 240 fps four solves ran where the console makes one (King Zora's robe held the frame at about 55 fps). On a
-//!   frame whose step is under 1 the job solves only when the game clock has crossed a whole 60th; every job of one
-//!   frame makes the same choice.
+//! - **The cloth's solves above 60 fps** (f_81b47080, `HOS_FPS_CLOTH_60`, on by default; `=0` disables): each solve steps a 60th,
+//!   so above 60 fps running it every frame advances cloth physics faster than real time (exaggerating hair and clothing
+//!   sway in cutscenes at ~130 fps, #2987; at 240 fps four solves ran where the console makes one, holding King Zora's
+//!   robe at about 55 fps). On a frame whose step is under 1 the job solves only when the game clock has crossed a whole
+//!   60th; every job of one frame makes the same choice.
 //! - **A song's notes** (f_832b2af0, f_832b2dc0): the playback goes on a note when the sound engine's note flag is set,
 //!   which it writes once a sound job's run. Above 60 fps the playback read it set two or three times a run and the
 //!   notes came two or three at a time; a set flag read again before the job has run again is the same note.
@@ -1039,12 +1040,14 @@ pub fn cloth_seconds(seconds_bits: u32, step_bits: u32) -> u32 {
 static CLOTH: SpinCell<4> = SpinCell::new();
 
 /// f_81b47080's head, the cloth's solve job (`hos_game_cloth_solve`): `step_bits` the game's frame step. `false`: the
-/// job returns at once, the cloth held this frame. `HOS_FPS_CLOTH_60=1` (by the switches' rule): at most 60 solves a
-/// second above a cap of 60.
+/// job returns at once, the cloth held this frame. `HOS_FPS_CLOTH_60` (on by default; `=0` disables): at most 60 solves
+/// a second above a cap of 60 so Havok cloth does not run faster than real time (#2987).
 #[must_use]
 pub fn cloth_solve(step_bits: u32) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    let on = *ON.get_or_init(|| switch_on("HOS_FPS_CLOTH_60"));
+    // Default ON: Havok's cloth solver always advances by 1/60 s per solve, so
+    // running every frame above 60 FPS exaggerates hair/clothing sway (#2987).
+    let on = *ON.get_or_init(|| switch_on_or("HOS_FPS_CLOTH_60", true));
     let t = timed();
     if !on || !t {
         // (off, or a cap of 60: every job solves, and nothing shared is touched)
@@ -1504,6 +1507,13 @@ mod tests {
         assert_eq!(ClothGate::from_words(&[0, 0]), ClothGate::default());
         let held = ClothGate { clock: 3.5, solve: false, have: true };
         assert_eq!(ClothGate::from_words(&held.to_words()), held);
+        // At ~130 FPS (step = 60/130), only frames that cross a whole 60th solve (#2987).
+        let mut g130 = ClothGate::default();
+        let step130 = 60.0f32 / 130.0;
+        let solved: usize = (0..130)
+            .filter(|i| cloth_gate_step(&mut g130, 10.0 + f64::from(*i) * f64::from(step130), step130, true, true))
+            .count();
+        assert_eq!(solved, 60, "130 FPS must solve cloth 60 times per 60th-clock second, not 130");
     }
 
     #[test]
