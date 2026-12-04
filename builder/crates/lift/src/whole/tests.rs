@@ -727,15 +727,16 @@ fn float_image(dir: &Path) -> (PathBuf, PathBuf) {
 }
 
 #[test]
-fn the_float_middle_path_is_on_by_default_in_the_hot_units_and_their_keys_only() {
+fn the_float_middle_path_is_off_by_default_and_when_on_in_the_hot_units_and_their_keys_only() {
     let dir = scratch("fp-nan-mid");
     let mut o = options(&dir);
     let (image, profile) = float_image(&dir);
     o.image = image;
     o.profiling = Profiling::Use { path: profile, share: 0.95, max: 10 };
-    assert_eq!(o.fp_nan_mid, Some(BTreeSet::new()), "on by default, no function left out");
-    // (the default lift: the hot unit's float slow path has its middle path, the cold one's not)
-    let default = run(&o, &quiet()).unwrap();
+    assert_eq!(o.fp_nan_mid, None, "off by default (since 2026-11-29)");
+    o.fp_nan_mid = Some(BTreeSet::new()); // (LONGSHOT_FP_NAN_MID=1: on, no function left out)
+    // (the lift with it on: the hot unit's float slow path has its middle path, the cold one's not)
+    let first_on = run(&o, &quiet()).unwrap();
     let hot_text = std::fs::read_to_string(o.gen_dir.join(format!("lifted_hot_{F0:08x}.ll"))).unwrap();
     let cold_text = std::fs::read_to_string(o.gen_dir.join(format!("lifted_cold_{F1:08x}.ll"))).unwrap();
     assert!(hot_text.contains("call float @lifter.fp.mid.add.f32.f32.i64(float "), "{hot_text}");
@@ -766,9 +767,9 @@ fn the_float_middle_path_is_on_by_default_in_the_hot_units_and_their_keys_only()
     assert!(log.contains("LONGSHOT_FP_NAN_MID, in the 1 units made now (not those kept from before): 1 of the 1 float fast paths of the functions given it"), "{log}");
     assert_eq!((on.how, on.units_lifted), (How::Lifted, 1));
     assert_ne!(on.key, off.key);
-    // (the default's lift is this one: the same whole key and units)
-    assert_eq!(on.key, default.key, "the default is on");
-    assert_eq!(by_name(&on.units), by_name(&default.units));
+    // (the first lift with it on is this one: the same whole key and units)
+    assert_eq!(on.key, first_on.key, "two lifts with it on");
+    assert_eq!(by_name(&on.units), by_name(&first_on.units));
     let (off_units, on_units) = (by_name(&off.units), by_name(&on.units));
     assert_ne!(on_units[&hot].key, off_units[&hot].key);
     assert_eq!(on_units[&cold].key, off_units[&cold].key, "the cold unit's key as without the option");

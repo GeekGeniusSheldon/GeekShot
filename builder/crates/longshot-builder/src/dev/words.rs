@@ -6,7 +6,7 @@
 //! runs them one after another, each the next one's input; every word of a sequence must lift (the check takes them
 //! from the listing). `--count-checks`: the fast paths count their runs and their slow ones
 //! ([`llvm::Options::count_checks`]). `--fp-nan-mid`: the float slow paths with their middle path, as a lift makes them
-//! in its hot units (by default; `LONGSHOT_FP_NAN_MID=0` turns it off) ([`lift::nan_mid`]; the count is printed);
+//! in its hot units with `LONGSHOT_FP_NAN_MID=1` (off by default) ([`lift::nan_mid`]; the count is printed);
 //! without it, as the lift makes every other unit's; `--fp-nan-mid-broken`: the same with a wrong test, the check's
 //! negative control ([`lift::nan_mid_broken`]), which must fail it. `--hot-split`: the module made as the build makes a
 //! hot unit (`LONGSHOT_HOT_SPLIT` on, the default; [`llvm::Module::split_cold`]), for a compile with LLVM's hot-cold

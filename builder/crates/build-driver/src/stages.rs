@@ -294,9 +294,10 @@ pub fn lift_options(ask: &LiftAsk) -> Result<lift::whole::LiftOptions> {
 }
 
 /// The middle path's skip list read as text ([`crate::env`] reads one that is not Unicode as unset): with the switch
-/// on (unset included: the default), a list that is set but not Unicode is refused, not taken for none (which would
-/// give every function the option). With the switch off the list is not used (nor refused), as [`fp_nan_mid`] does not
-/// use it. The switch itself is read as [`crate::env`] reads it (a value that is not Unicode as unset).
+/// on (`LONGSHOT_FP_NAN_MID=1`), a list that is set but not Unicode is refused, not taken for none (which would give
+/// every function the option). With the switch off (unset included: the default) the list is not used (nor refused),
+/// as [`fp_nan_mid`] does not use it. The switch itself is read as [`crate::env`] reads it (a value that is not
+/// Unicode as unset).
 fn unicode_switches(env_os: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<()> {
     let on = fp_nan_mid_on(env_os("LONGSHOT_FP_NAN_MID").and_then(|v| v.into_string().ok()).as_deref());
     if on && env_os("LONGSHOT_FP_NAN_MID_SKIP").is_some_and(|v| v.to_str().is_none()) {
@@ -322,22 +323,26 @@ fn lift_options_from(ask: &LiftAsk, env: &dyn Fn(&str) -> Option<String>) -> Res
     // (a development build's write-watch, LONGSHOT_WATCH_STORES=1: every guest store tests the watched range
     // (docs/dev/reference/reverse-engineering.md). Off, the IR and every key as without it)
     o.codegen.watch_stores = env("LONGSHOT_WATCH_STORES").is_some_and(|v| v == "1");
-    o.fp_nan_mid = fp_nan_mid(env("LONGSHOT_FP_NAN_MID").as_deref(), env("LONGSHOT_FP_NAN_MID_SKIP").as_deref())?;
+    // (the skip list is not even read with the switch off, the default)
+    let on = env("LONGSHOT_FP_NAN_MID");
+    let skip = if fp_nan_mid_on(on.as_deref()) { env("LONGSHOT_FP_NAN_MID_SKIP") } else { None };
+    o.fp_nan_mid = fp_nan_mid(on.as_deref(), skip.as_deref())?;
     // (a bad skip list stops the lift first: lift())
     o.hot_split =
         hot_split(env("LONGSHOT_HOT_SPLIT").as_deref(), env("LONGSHOT_HOT_SPLIT_SKIP").as_deref()).ok().flatten();
     Ok(o)
 }
 
-/// Whether `LONGSHOT_FP_NAN_MID`'s value `v` turns the middle path on: unset or any value but an off word
-/// ([`build_core::switch`]: `0`, `off`, `no`, `false`, empty) is on, the default.
+/// Whether `LONGSHOT_FP_NAN_MID`'s value `v` turns the middle path on: only an on word ([`build_core::switch`]: `1`,
+/// `on`, `yes`, `true`). Unset, an off word or any other value is off, the default since 2026-11-29: measured then, the
+/// middle path no longer paid where the game's cloth runs natively (#2036), and it was 28 % of the hot units' code.
 fn fp_nan_mid_on(v: Option<&str>) -> bool {
-    v.is_none_or(|v| build_core::switch(v) != Some(false))
+    v.is_some_and(|v| build_core::switch(v) == Some(true))
 }
 
-/// The float slow paths' middle path (`lift::whole::LiftOptions::fp_nan_mid`), from `LONGSHOT_FP_NAN_MID` (on by
-/// default: unset, `1` or any word but an off one; `0`, `off`, `no`, `false` or empty turn it off: the IR and every key
-/// as without it) and `LONGSHOT_FP_NAN_MID_SKIP`, the functions left out (their entries in hex, `0x` or `f_` before
+/// The float slow paths' middle path (`lift::whole::LiftOptions::fp_nan_mid`), from `LONGSHOT_FP_NAN_MID` (off by
+/// default: unset, an off word or any other value give the IR and every key as without it; `1`, `on`, `yes` or `true`
+/// turn it on) and `LONGSHOT_FP_NAN_MID_SKIP`, the functions left out (their entries in hex, `0x` or `f_` before
 /// each or not, split by commas or spaces).
 pub fn fp_nan_mid(on: Option<&str>, skip: Option<&str>) -> Result<Option<BTreeSet<u64>>> {
     if !fp_nan_mid_on(on) {
@@ -501,12 +506,23 @@ mod tests {
 
     #[test]
     fn the_float_middle_path_is_read_by_value_with_its_list_of_functions_left_out() {
-        // (on by default: unset, 1, an on word or any other; off for an off word, any case, spaces around; the list is
+        // (off by default: unset, an off word or any other word; on for an on word, any case, spaces around; the list is
         // read only when on)
-        for off in [Some("0"), Some(""), Some("off"), Some("no"), Some("false"), Some(" OFF "), Some("False")] {
+        let offs = [
+            None,
+            Some("0"),
+            Some(""),
+            Some("off"),
+            Some("no"),
+            Some("false"),
+            Some(" OFF "),
+            Some("False"),
+            Some("2"),
+        ];
+        for off in offs {
             assert_eq!(fp_nan_mid(off, Some("not hex")).unwrap(), None, "{off:?}");
         }
-        for on in [None, Some("1"), Some("on"), Some("yes"), Some("true"), Some("2")] {
+        for on in [Some("1"), Some("on"), Some("yes"), Some("true"), Some(" ON "), Some("True")] {
             assert_eq!(fp_nan_mid(on, None).unwrap(), Some(BTreeSet::new()), "{on:?}");
             assert!(fp_nan_mid(on, Some("not hex")).is_err(), "{on:?}: the list read");
         }
@@ -564,21 +580,21 @@ mod tests {
         let e = unicode_switches(&os("1")).unwrap_err().to_string();
         assert!(e.contains("LONGSHOT_FP_NAN_MID_SKIP") && e.contains("not Unicode"), "{e}");
         // (off: the list is not used, whatever it holds, and nothing of it is refused)
-        for off in ["0", "", "off", "no", "false"] {
+        for off in ["0", "", "off", "no", "false", "2"] {
             assert!(unicode_switches(&os(off)).is_ok(), "{off:?}");
         }
-        // (unset is on: the list is read, and one that is not Unicode refused)
+        // (unset is off: the list is not read, so one that is not Unicode is not refused)
         let unset = |name: &str| (name == "LONGSHOT_FP_NAN_MID_SKIP").then(|| bad.clone());
-        assert!(unicode_switches(&unset).unwrap_err().to_string().contains("not Unicode"));
+        assert!(unicode_switches(&unset).is_ok());
         assert!(unicode_switches(&|_: &str| None).is_ok());
         // (off: the list is not used)
         assert_eq!(lift_options_from(&ask, &with("0", "f_zz")).unwrap().fp_nan_mid, None);
     }
 
     #[test]
-    fn the_float_middle_path_is_on_when_its_switch_is_unset_and_off_when_it_is_0() {
-        // (the lift's options a build takes from the environment: nothing set gives the middle path with nothing left
-        // out, as LONGSHOT_FP_NAN_MID=1 does; 0 gives none, the lift as before the switch existed)
+    fn the_float_middle_path_is_off_when_its_switch_is_unset_or_0_and_on_when_it_is_1() {
+        // (the lift's options a build takes from the environment: nothing set gives none, the lift as before the switch
+        // existed, as LONGSHOT_FP_NAN_MID=0 does; 1 gives the middle path with nothing left out)
         let ask = LiftAsk {
             image: "image".into(),
             gen_dir: "gen".into(),
@@ -598,19 +614,26 @@ mod tests {
             }
         };
         let unset = lift_options_from(&ask, &only(None, None)).unwrap();
-        assert_eq!(unset.fp_nan_mid, Some(BTreeSet::new()), "unset: on");
+        assert_eq!(unset.fp_nan_mid, None, "unset: off");
+        assert_eq!(unset.fp_nan_mid, lift_options_from(&ask, &only(Some("0"), None)).unwrap().fp_nan_mid);
+        assert_eq!(lift_options_from(&ask, &only(Some("1"), None)).unwrap().fp_nan_mid, Some(BTreeSet::new()), "1: on");
         assert!(!unset.codegen.watch_stores, "the write-watch is off unless asked for");
         let watch = |name: &str| (name == "LONGSHOT_WATCH_STORES").then(|| "1".to_string());
         assert!(lift_options_from(&ask, &watch).unwrap().codegen.watch_stores, "LONGSHOT_WATCH_STORES=1: on");
-        assert_eq!(unset.fp_nan_mid, lift_options_from(&ask, &only(Some("1"), None)).unwrap().fp_nan_mid);
         assert_eq!(
-            lift_options_from(&ask, &only(None, Some("f_81c7f880"))).unwrap().fp_nan_mid,
+            lift_options_from(&ask, &only(Some("1"), Some("f_81c7f880"))).unwrap().fp_nan_mid,
             Some(BTreeSet::from([0x81c7_f880])),
-            "unset: the skip list taken"
+            "1: the skip list taken"
         );
-        assert_eq!(lift_options_from(&ask, &only(Some("0"), Some("f_81c7f880"))).unwrap().fp_nan_mid, None, "0: off");
+        assert_eq!(lift_options_from(&ask, &only(None, Some("f_81c7f880"))).unwrap().fp_nan_mid, None, "unset: off");
         // (a compile alone reads it the same way)
-        assert!(lift_texts_from(&ask, None, &only(None, Some("f_zz"))).is_err(), "unset: the list read");
-        assert!(lift_texts_from(&ask, None, &only(Some("0"), Some("f_zz"))).is_ok(), "0: the list not read");
+        assert!(lift_texts_from(&ask, None, &only(Some("1"), Some("f_zz"))).is_err(), "1: the list read");
+        assert!(lift_texts_from(&ask, None, &only(None, Some("f_zz"))).is_ok(), "unset: the list not read");
+        // (and not looked up at all with it off: a reader that fails on the list's name is never asked for it)
+        let no_list = |name: &str| -> Option<String> {
+            assert_ne!(name, "LONGSHOT_FP_NAN_MID_SKIP", "the list looked up with the switch off");
+            None
+        };
+        assert_eq!(lift_options_from(&ask, &no_list).unwrap().fp_nan_mid, None);
     }
 }

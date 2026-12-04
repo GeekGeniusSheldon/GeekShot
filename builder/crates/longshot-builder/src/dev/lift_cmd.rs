@@ -10,10 +10,10 @@
 //! - the IR: `--sync-all-at-calls`, `--mark-each`, `--no-simplify`, `--watch-stores` (the write-watch's stores, as
 //!   `LONGSHOT_WATCH_STORES=1` makes a build's: docs/dev/reference/reverse-engineering.md); `--split-over
 //!   N` (a function of more mid IR instructions is split into pieces for the compiler; 0: none) and `--split-piece N`
-//!   (about how many a piece holds); the hot units' float slow paths have their middle path by default, as a build
-//!   has them (the log counts them): `--no-fp-nan-mid` lifts without it, as a build with `LONGSHOT_FP_NAN_MID=0`,
-//!   `--fp-nan-mid-skip <entries>` leaves those functions out (`LONGSHOT_FP_NAN_MID_SKIP`'s list), and
-//!   `--fp-nan-mid` (the default) is kept for scripts that name it; the hot units made for LLVM's hot-cold splitting
+//!   (about how many a piece holds); the hot units' float slow paths have no middle path by default, as a build
+//!   has none: `--fp-nan-mid` lifts with it, as a build with `LONGSHOT_FP_NAN_MID=1` (the log counts them),
+//!   `--fp-nan-mid-skip <entries>` (with it) leaves those functions out (`LONGSHOT_FP_NAN_MID_SKIP`'s list), and
+//!   `--no-fp-nan-mid` (the default) is kept for scripts that name it; the hot units made for LLVM's hot-cold splitting
 //!   as the build makes them, by `LONGSHOT_HOT_SPLIT` (on unless `0`) and `LONGSHOT_HOT_SPLIT_SKIP`, or `--hot-split`
 //!   (on), `--no-hot-split` (off) and `--hot-split-skip <list>` over them;
 //! - `--unit-cost N` (a unit's budget, `--hot-unit-cost N` a hot one's, `--cold-unit-cost N` a cold one's, 0: no cold
@@ -104,6 +104,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             return Err("--no-fp-nan-mid and --fp-nan-mid or --fp-nan-mid-skip: one or the other".into());
         }
         o.fp_nan_mid = None;
+    } else if mid_on {
+        o.fp_nan_mid.get_or_insert_with(Default::default);
     }
     if let Some(w) = work {
         if o.image.as_os_str().is_empty() {
@@ -168,9 +170,9 @@ mod tests {
     }
 
     #[test]
-    fn the_float_middle_path_is_on_by_default_as_in_a_build_and_off_with_no_fp_nan_mid() {
-        assert_eq!(mid(&[]).unwrap(), Some(BTreeSet::new()), "on by default");
-        assert_eq!(mid(&["--fp-nan-mid"]).unwrap(), Some(BTreeSet::new()));
+    fn the_float_middle_path_is_off_by_default_as_in_a_build_and_on_with_fp_nan_mid() {
+        assert_eq!(mid(&[]).unwrap(), None, "off by default");
+        assert_eq!(mid(&["--fp-nan-mid"]).unwrap(), Some(BTreeSet::new()), "on");
         assert_eq!(mid(&["--fp-nan-mid-skip", "f_81c7f880"]).unwrap(), Some(BTreeSet::from([0x81c7_f880])));
         assert_eq!(mid(&["--no-fp-nan-mid"]).unwrap(), None, "off");
         assert!(mid(&["--no-fp-nan-mid", "--fp-nan-mid-skip", "f_1"]).is_err());

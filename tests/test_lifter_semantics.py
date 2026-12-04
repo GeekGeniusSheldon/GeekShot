@@ -21,16 +21,16 @@ The float operations have a fast path (the host's IEEE operation) and a slow one
 builder/crates/sem/src/fpfast.rs). The functions count how often each ran (`words --count-checks`), and the check fails
 unless both did: the NaN-rich and subnormal-rich lanes, with FZ at random, send many runs down the slow path.
 
-A slow path of FPAdd, FPSub, FPMul, FPDiv, FPMulX or FPMulAdd may have a middle path (a lift's hot units have it by
-default, LONGSHOT_FP_NAN_MID=0 turns it off; the other units never; `dev words --fp-nan-mid`): where no operand lane and
-no lane of the fast value is subnormal, the NaN choice inline instead of the helper. `--fp-nan-mid` lifts every word and
-sequence so, and the check then fails unless the middle path and the helper both ran (`lifter_mid_checks`, the third
-counter). Whatever it says, fixed NaN cases (nan_cases: one quiet NaN lane beside finite ones, NaNs in both operands, a
-signalling NaN behind a quiet one, invalid operations of no NaN, a subnormal beside a NaN lane, a subnormal result;
-scalars of each precision, vectors of two and four lanes, by element, fused) are lifted in modules of their own and run
-under every FPCR of FZ and DN: without the middle path, with it (both must match Unicorn, and each other state for
-state, and the second must have run the fast path, the middle path and the helper) and with its wrong test
-(`--fp-nan-mid-broken`: the operands' lanes untested), which must differ: the negative control.
+A slow path of FPAdd, FPSub, FPMul, FPDiv, FPMulX or FPMulAdd may have a middle path (a lift's hot units have it with
+LONGSHOT_FP_NAN_MID=1, off by default since 2026-11-29; the other units never; `dev words --fp-nan-mid`): where no
+operand lane and no lane of the fast value is subnormal, the NaN choice inline instead of the helper. `--fp-nan-mid`
+lifts every word and sequence so, and the check then fails unless the middle path and the helper both ran
+(`lifter_mid_checks`, the third counter). Whatever it says, fixed NaN cases (nan_cases: one quiet NaN lane beside finite
+ones, NaNs in both operands, a signalling NaN behind a quiet one, invalid operations of no NaN, a subnormal beside a NaN
+lane, a subnormal result; scalars of each precision, vectors of two and four lanes, by element, fused) are lifted in
+modules of their own and run under every FPCR of FZ and DN: without the middle path, with it (both must match Unicorn,
+and each other state for state, and the second must have run the fast path, the middle path and the helper) and with its
+wrong test (`--fp-nan-mid-broken`: the operands' lanes untested), which must differ: the negative control.
 
 `--hot-flags` compiles the words as a hot unit is compiled with the hot split on (the default; LONGSHOT_HOT_SPLIT=0
 turns it off): at the hot units' -O2 with the build's -ffp-contract=off and the hot units' flags

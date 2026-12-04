@@ -15,17 +15,17 @@
 //! been right. That is rare (and slow on the host's own float unit anyway), and it keeps the check short: one
 //! `is.fpclass` per operand, one for the result (NaN or subnormal), ORed, and for a vector one reduction.
 //!
-//! **The middle path** ([`nan_mid`], in a lift's hot units by default). A vector with a NaN in one lane takes the
-//! slow path at every operation, the helper's whole computation for every lane. For FPAdd, FPSub, FPMul, FPDiv,
-//! FPMulX and FPMulAdd the helper is: flush(operands), the host's operation, Arm's NaN, flush(result) (fp.rs). Where
-//! no operand lane and no lane of the fast value is subnormal, every flush is the identity whatever FZ says: an
-//! operand is not changed, the operation sees the fast path's own operands and makes the fast value, and the result
-//! the NaN choice makes is a NaN or the fast value, neither of them subnormal. So there the helper's value is the
-//! same computation with FZ read as clear: the NaN choice (and FPMulX's infinity times zero, FPMulAdd's quiet NaN
-//! addend with infinity times zero) applied to the host's operation. The pass gives those helpers a middle path
-//! ([`mir::Mid`]): on the slow path, a test of the operands and the fast value for a subnormal lane (the fast path's
-//! own tests, of the values themselves, so it holds whatever another pass made of the fast path's condition); none:
-//! the exact semantics with FZ clear ([`Sem::exact`]), inline; one: the helper, as without it.
+//! **The middle path** ([`nan_mid`], in a lift's hot units with `LONGSHOT_FP_NAN_MID=1`; off by default). A vector with
+//! a NaN in one lane takes the slow path at every operation, the helper's whole computation for every lane. For FPAdd,
+//! FPSub, FPMul, FPDiv, FPMulX and FPMulAdd the helper is: flush(operands), the host's operation, Arm's NaN,
+//! flush(result) (fp.rs). Where no operand lane and no lane of the fast value is subnormal, every flush is the identity
+//! whatever FZ says: an operand is not changed, the operation sees the fast path's own operands and makes the fast
+//! value, and the result the NaN choice makes is a NaN or the fast value, neither of them subnormal. So there the
+//! helper's value is the same computation with FZ read as clear: the NaN choice (and FPMulX's infinity times zero,
+//! FPMulAdd's quiet NaN addend with infinity times zero) applied to the host's operation. The pass gives those helpers
+//! a middle path ([`mir::Mid`]): on the slow path, a test of the operands and the fast value for a subnormal lane (the
+//! fast path's own tests, of the values themselves, so it holds whatever another pass made of the fast path's
+//! condition); none: the exact semantics with FZ clear ([`Sem::exact`]), inline; one: the helper, as without it.
 
 use crate::Sem;
 use crate::fp::Env;
