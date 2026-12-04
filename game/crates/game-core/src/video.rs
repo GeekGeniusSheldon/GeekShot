@@ -1584,7 +1584,8 @@ mod tests {
     fn per_frame_at_60_gives_the_game_its_own_step() {
         module_with(46, 60);
         let mut r = Realtime::new();
-        let p = Present { now_ns: 1, cap: 60, module: MODULE, per_frame: true, step_object: None, fast_forward_pct: 100 };
+        let p =
+            Present { now_ns: 1, cap: 60, module: MODULE, per_frame: true, step_object: None, fast_forward_pct: 100 };
         let out = r.step(&p, &Switches::default());
         assert_eq!(out.seconds, Some(0));
         assert_eq!(read_i32(MODULE + layout::NOMINAL_RATE.offset()), 60);
@@ -1596,7 +1597,14 @@ mod tests {
         let mut r = Realtime::new();
         let sw = Switches::default();
         let ms = 1_000_000;
-        let mut p = Present { now_ns: 1_000 * ms, cap: 60, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
+        let mut p = Present {
+            now_ns: 1_000 * ms,
+            cap: 60,
+            module: MODULE,
+            per_frame: false,
+            step_object: None,
+            fast_forward_pct: 100,
+        };
         assert_eq!(r.step(&p, &sw).seconds, None, "the first present: no frame time yet");
         for _ in 0..5 {
             p.now_ns += 20 * ms; // (50 fps)
@@ -1619,7 +1627,8 @@ mod tests {
         module_with(60, 60);
         let mut r = Realtime::new();
         let sw = Switches::default();
-        let mut p = Present { now_ns: 1, cap: 144, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
+        let mut p =
+            Present { now_ns: 1, cap: 144, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
         r.step(&p, &sw);
         assert_eq!(read_i32(MODULE + layout::LIMITER.offset()), 144);
         p.cap = 60;
@@ -1641,7 +1650,8 @@ mod tests {
         module_with(60, 60);
         let mut r = Realtime::new();
         let sw = Switches::default();
-        let p = Present { now_ns: 1, cap: 60, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
+        let p =
+            Present { now_ns: 1, cap: 60, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
         let first = r.step(&p, &sw).lines;
         assert!(!first.iter().any(|l| l.contains("pacing")), "off from the start: nothing to say: {first:?}");
         fake::write(MODULE + layout::PACING_MODE.offset(), &[3]);

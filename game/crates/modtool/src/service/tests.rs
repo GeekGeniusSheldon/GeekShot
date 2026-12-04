@@ -1264,7 +1264,7 @@ fn a_mod_written_off_the_first_time_is_installed_over_without_replace() {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
     };
-    // (a new profile: all three written down off)
+    // (the first time each keeps what it did until then: the emulator mod on, the two manifest mods off)
     put("grass/romfs/x.bin", b"x");
     for (rel, bytes) in mod_files("me/hand", "1.0.0", "") {
         put(&format!("hand/{rel}"), &bytes);
@@ -1273,7 +1273,8 @@ fn a_mod_written_off_the_first_time_is_installed_over_without_replace() {
         put(&format!("hud/{rel}"), &bytes);
     }
     crate::record_mods(&dir, &dir.join("cache")).expect("record");
-    for id in ["local/grass", "me/hand", "o/hud"] {
+    assert_eq!(on(&w, "local/grass"), Some(true));
+    for id in ["me/hand", "o/hud"] {
         assert_eq!(on(&w, id), Some(false), "{id}");
     }
     let path = dir.join("mods/grass").to_string_lossy().into_owned();

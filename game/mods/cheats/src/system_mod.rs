@@ -730,11 +730,11 @@ mod tests {
         c.held.insert(sword, 1);
         assert_eq!(c.edits(data, &counts, 20, false), edit(item, false, 0, 1));
         c.held.insert(sword, 0);
-        assert_eq!(c.edits(data, &counts, 21, false), []);
+        assert_eq!(c.edits(data, &counts, 21, false), Vec::<i32>::new());
         counts[item] = Some(1);
         assert_eq!(c.edits(data, &counts, 22, false), edit(item, false, 1, 0));
         // nothing to edit leaves nothing out
-        assert_eq!(c.edits(data, &counts, 24, false), []);
+        assert_eq!(c.edits(data, &counts, 24, false), Vec::<i32>::new());
         assert_eq!(c.out, None);
     }
 

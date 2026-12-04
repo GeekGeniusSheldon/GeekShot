@@ -141,9 +141,10 @@ test('all Graphics rows follow the source sections and preserve the table\'s cho
 });
 
 test('upstream value, label and section-name edits flow through without another settings list', () => {
-  const groups = readGraphicsSettings(page.replace('| | Profile | Docked, Handheld (after a restart) | Docked; a quality preset sets it |',
-    '| | Console profile | Docked, Handheld (after a restart) | Handheld |'),
-    changed('handheld_profile', setting => ({ ...setting, label: 'Console profile' })));
+  // (the row's line whatever its default's words say)
+  const renamed = page.replace(/^\| \| Profile \|[^\n]*$/m, '| | Console profile | Docked, Handheld (after a restart) | Handheld |');
+  assert.notEqual(renamed, page, 'the table has a Profile line');
+  const groups = readGraphicsSettings(renamed, changed('handheld_profile', setting => ({ ...setting, label: 'Console profile' })));
   assert.equal(groups.find(group => group.name === 'Resolution and upscaling').settings
     .find(setting => setting.name === 'Console profile').defaultValue, 'Handheld');
   // (the section titles are the menu's headings, layout.ts's)
