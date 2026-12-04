@@ -590,8 +590,14 @@ class Rt(unittest.TestCase):
             build.cmd_rt(mock.Mock(empty=empty, re=False))   # (a Mock's own attribute is truthy: --re named, not given)
         return ran
 
+    def locked(self, cmd):
+        """The command a job of rt's runs holding the base: `dev.py base-locked <base> -- CMD` takes the lock once it runs"""
+        self.assertEqual(cmd[3:6], ["base-locked", str(self.base), "--"])
+        return cmd[6:]
+
     def test_rt_builds_over_the_base(self):
         (name, mode, cmd, _, held), (pname, pmode, pcmd, _, pheld) = self.rt()
+        cmd, pcmd = self.locked(cmd), self.locked(pcmd)
         rt = self.d / "build-linux" / "rt-me"
         self.assertEqual((name, mode), ("rt-me", "build"))
         i = cmd.index("--")
@@ -603,7 +609,7 @@ class Rt(unittest.TestCase):
         # (the preparation, a job of its own in shared mode: the GPU's)
         self.assertEqual((pname, pmode), ("rt-prepare-me", "shared"))
         self.assertEqual(pcmd[pcmd.index("--") + 1:], ["dev", "runtime", str(rt), "--prepare-only", "--base", self.b["game"]])
-        self.assertEqual((held, pheld), ([str(self.base)], [str(self.base)]), "both under the base's lock")
+        self.assertEqual((held, pheld), ([], []), "the base's lock held while a job waited for its slot")
         self.assertEqual((self.work / "lift.bin").read_text(), "lift", "the work folder seeded from the base's")
         self.assertFalse((self.work / "rust-target").exists())
         made = json.loads((rt / "dev_packs.json").read_text())
@@ -612,7 +618,8 @@ class Rt(unittest.TestCase):
 
     def test_rt_empty_is_a_copy(self):
         (name, mode, cmd, env, held), = self.rt(empty=True)
-        self.assertEqual((name, mode, held), ("rt-base", "shared", [str(self.base)]))
+        self.assertEqual((name, mode, held), ("rt-base", "shared", []))
+        cmd = self.locked(cmd)
         self.assertEqual(cmd[-4:], ["packs", "rt", str(self.base), str(self.d / "build-linux" / "rt-base")])
         # (copied and started by this checkout's builder, compiled before the job: never in its shared GPU slot)
         self.assertEqual(env["LONGSHOT_BUILD"], str(self.d / "build-linux" / packs.BUILDER_NAME))

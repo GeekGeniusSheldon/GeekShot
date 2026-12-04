@@ -266,9 +266,23 @@ def base_for():
 
 def base_lock(d):
     """One job at a time on a shared base: <base>.lock, waited for (`dev.py packs` refuses a second job on a base, by its
-    dev_packs.busy; this waits for the first instead)"""
+    dev_packs.busy; this waits for the first instead). Taken only by what runs, never while a job of the queue is waited
+    for: a job inside which `rt` runs holds a slot and waits for this lock, and a timed run queued ahead of the lock
+    holder's job waits for that job to end, so neither ever went on (locked_cmd)"""
     d = d.rstrip("/" + os.sep)
     return common.Lock(d + ".lock", waiting="%s: another job uses the base %s: waiting for it" % (WHO, os.path.basename(d)))
+
+
+def locked_cmd(d, cmd):
+    """cmd holding the base d, as a job of the queue runs it: `dev.py base-locked`, which takes the lock once the job runs"""
+    return [sys.executable, "-I", os.path.join(ROOT, "scripts", "dev.py"), "base-locked", d, "--"] + cmd
+
+
+def cmd_base_locked(a):
+    """locked_cmd's: the command after -- with the base held, its exit status"""
+    with base_lock(a.dir):
+        touch(a.dir)
+        return subprocess.call(a.command)
 
 
 def packs_cmd(tree, *args):
@@ -306,6 +320,12 @@ def cmd_base(a):
         return 0
     env = environment()
     game = game_source(config())
+    if packs.why_direct(dict(env)) is None:
+        # (the whole of it as a job, which takes the base's lock once it has its slot and builds directly inside: the lock
+        # keeps a second `dev.py base` of this commit off the checkout made below, so it can't be taken by the build alone)
+        queued("base-" + short(commit)[:8], "build", [sys.executable, "-I", os.path.join(ROOT, "scripts", "dev.py"), "base",
+                                                      commit], dict(os.environ))
+        return 0
     with base_lock(d):
         if os.path.isfile(os.path.join(d, "base.json")):   # (built by whoever held the lock before)
             say("the base of %s is there: %s" % (short(commit), d))
@@ -412,9 +432,8 @@ def cmd_rt(a):
         # may be older than `dev runtime`. One shared job: the copy is light, and it prepares the shaders only when
         # neither the base nor the runtime has any, which takes the GPU)
         env = dict(environment(quiet=True), LONGSHOT_BUILD=packs.builder(ROOT, builder_program()))
-        with base_lock(d):
-            touch(d)
-            made(jobqueue.run("rt-base", "shared", packs_cmd(ROOT, "rt", d, rt), environ=env, cwd=ROOT), rt, existed)
+        touch(d)   # (used now: `dev.py disk --prune` leaves it while the job waits)
+        made(jobqueue.run("rt-base", "shared", locked_cmd(d, packs_cmd(ROOT, "rt", d, rt)), environ=env, cwd=ROOT), rt, existed)
         made_from(rt, b, [], stamp, merge=True)
         return 0
     ahead = distance(b["commit"])
@@ -436,16 +455,15 @@ def cmd_rt(a):
     seeded = packs.seed_work(work, [b["work"]])
     if seeded:
         say("the work folder %s seeded from %s (without rust-target/)" % (work, seeded))
-    with base_lock(d):
-        touch(d)
-        # (the build in build mode, its shaders left; then their preparation in shared mode, which takes the GPU: kept as
-        # they are when the base's or the PC's shared caches hold them)
-        made(jobqueue.run("rt-" + pack_name(), "build", builder_cmd(
-            ROOT, "dev", "runtime", rt, "--base", b["game"], "--work", work, *packs.build_args(b), *extra,
-            "--no-prepare-shaders"),
-            environ=env, cwd=ROOT), rt, existed)
-        made(jobqueue.run("rt-prepare-" + pack_name(), "shared", builder_cmd(
-            ROOT, "dev", "runtime", rt, "--prepare-only", "--base", b["game"]), environ=env, cwd=ROOT), rt, existed)
+    touch(d)   # (used now: `dev.py disk --prune` leaves it while the jobs wait)
+    # (the build in build mode, its shaders left; then their preparation in shared mode, which takes the GPU: kept as
+    # they are when the base's or the PC's shared caches hold them)
+    made(jobqueue.run("rt-" + pack_name(), "build", locked_cmd(d, builder_cmd(
+        ROOT, "dev", "runtime", rt, "--base", b["game"], "--work", work, *packs.build_args(b), *extra,
+        "--no-prepare-shaders")),
+        environ=env, cwd=ROOT), rt, existed)
+    made(jobqueue.run("rt-prepare-" + pack_name(), "shared", locked_cmd(d, builder_cmd(
+        ROOT, "dev", "runtime", rt, "--prepare-only", "--base", b["game"])), environ=env, cwd=ROOT), rt, existed)
     # (the builder that starts it: never the one an older dev.py's runtime named)
     made_from(rt, b, [pack_name()], stamp, builder=os.environ.get("LONGSHOT_BUILD") or builder_program())
     return 0
@@ -701,6 +719,9 @@ def add_commands(sub):
     speed.add_argument("--quick", action="store_true", help="-O1 hot units: faster to build, slower to run; never measure it")
     speed.add_argument("--timing", action="store_true", help="a measured build (the queue's timing-cpu mode)")
     s.add_argument("--fsr", action="store_true", help="with AMD FSR 4 (\"fsr\": true in dev_build.json: always)")
+    s = add("base-locked", cmd_base_locked, "(for rt's own queued jobs) the command after -- with the base DIR held")
+    s.add_argument("dir")
+    s.set_defaults(takes_command=True)
     add("vk", cmd_vk, "the renderer alone, its exports checked")
     add("env", cmd_env, "the build environment, as shell lines")
     add("tools", cmd_tools, "tools.lock's build tools into the PC's shared tools-store, linked from this checkout's tools/")

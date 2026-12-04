@@ -85,7 +85,7 @@ def main(argv):
     p = parser()
     a = p.parse_args(argv)
     if command and not getattr(a, "takes_command", False):
-        p.error("only `queue run`, `builder` and `cargo` take a command after --")
+        p.error("only `queue run`, `builder`, `cargo` and `base-locked` take a command after --")
     a.command = command
     return a.func(a) or 0
 

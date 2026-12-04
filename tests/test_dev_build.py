@@ -428,6 +428,70 @@ class Both(unittest.TestCase):
         with db.base_lock(os.path.join(d, "bases", "abc") + os.sep):   # (again, after it was let go)
             pass
 
+    def test_no_base_lock_held_while_a_slot_is_waited_for(self):
+        """`dev.py rt` and `base` hold no base lock while a job of theirs waits for its queue slot: the job takes it once it
+        runs. Held while queued, it closed a circle (2026-12-04): an `rt` held the lock waiting behind a timed run, the
+        timed run waited for a build job to end, and that job's own `dev.py rt` waited for the lock"""
+        d = tempfile.mkdtemp(prefix="dev_build_queue_")
+        self.addCleanup(shutil.rmtree, d, True)
+        base = os.path.join(d, "bases", "abc")
+        os.makedirs(base)
+
+        def free():
+            try:
+                with common.Lock(base + ".lock", wait=False):
+                    return True
+            except BlockingIOError:
+                return False
+
+        queued = []
+
+        def run(name, mode, cmd, **kw):
+            queued.append((free(), cmd))
+            return 0
+
+        made = {"commit": "abc", "game": "g", "work": "w"}
+        stands = [(jobqueue, "run", {"new": run}), (packs, "why_direct", {"return_value": None}),
+                  (db, "base_for", {"return_value": base}), (db, "base_dir", {"return_value": base}),
+                  (db, "resolve", {"return_value": "abc"}), (db, "own_dir", {"return_value": d}), (db, "not_on_ram", {}),
+                  (db, "environment", {"return_value": {}}), (db, "config", {"return_value": {}}),
+                  (db, "game_source", {"return_value": "g"}), (db, "upscalers", {"return_value": "none"}),
+                  (db, "distance", {"return_value": 0}), (db, "runtime_stamp", {"return_value": "s"}), (db, "made_from", {}),
+                  (db, "jj_repo", {"return_value": True}), (db, "out", {}), (db.subprocess, "run", {}),
+                  (common, "work_dir", {"return_value": d}), (packs, "read_base", {"return_value": made}),
+                  (packs, "builder", {"return_value": "b"}), (packs, "seed_work", {"return_value": None}),
+                  (packs, "build_args", {"return_value": []})]
+        patches = [mock.patch.object(owner, name, **how) for owner, name, how in stands]
+        for patch in patches:
+            patch.start()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                db.cmd_rt(mock.Mock(empty=False, re=False))
+                db.cmd_rt(mock.Mock(empty=True, re=False))
+                db.cmd_base(mock.Mock(rev="abc"))
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        self.assertEqual([was_free for was_free, _ in queued], [True] * 4, "the base lock held while a job was queued")
+        dev = os.path.join(ROOT, "scripts", "dev.py")
+        for _, cmd in queued[:3]:   # (rt's build, its shaders' preparation, rt --empty's copy: each takes the lock itself)
+            self.assertEqual(cmd[:6], [sys.executable, "-I", dev, "base-locked", base, "--"])
+        self.assertEqual(queued[3][1], [sys.executable, "-I", dev, "base", "abc"])   # (the base: the whole command, a job)
+
+    def test_base_locked_holds_the_lock_for_its_command(self):
+        d = tempfile.mkdtemp(prefix="dev_build_locked_")
+        self.addCleanup(shutil.rmtree, d, True)
+        base = os.path.join(d, "abc")
+        os.makedirs(base)
+        probe = ("import sys; sys.path.append(sys.argv[1]); from devtools import common   # (append: scripts/re.py is not `re`)\n"
+                 "try:\n    common.Lock(sys.argv[2], wait=False).__enter__()\n"
+                 "except BlockingIOError:\n    sys.exit(7)\n")
+        args = [sys.executable, "-I", "-c", probe, os.path.join(ROOT, "scripts"), base + ".lock"]
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "dev.py"), "base-locked", base, "--"] + args)
+        self.assertEqual(r.returncode, 7, "the lock was not held while the command ran, or its status was lost")
+        with common.Lock(base + ".lock", wait=False):   # (let go after it)
+            pass
+
     def test_vk_is_the_renderer_alone(self):
         """`dev.py vk`: longshot-builder's compile of the renderer alone (--only renderer), through `dev.py builder`, in the
         queue's light mode"""
