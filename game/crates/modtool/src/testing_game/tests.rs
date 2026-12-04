@@ -460,6 +460,36 @@ mount(jsx(Hearts, {}), { surface: "hud", region: "top-left" });"#,
     assert_eq!(status_of(&r, "flags").status, Status::Passed, "{r:#?}");
 }
 
+/// `notify()` from a script: drawn in the engine's tree, replaced by its key, gone after its time.
+#[test]
+fn a_scripts_notice_is_drawn_replaced_and_gone() {
+    let s = a_mod(
+        "notify",
+        r#"import { notify } from "longshot/ui";
+import { update } from "longshot/game";
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n === 1) notify("first\nline", { key: "k", seconds: 1 });
+  if (n === 10) notify("second", { key: "k", seconds: 1 });
+});"#,
+        r#"export default {
+  "a notice": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ life: 8, maxLife: 12 });
+    await game.frames(3);
+    assert.match(game.ui.text(), /first line/);
+    await game.frames(12);
+    assert.match(game.ui.text(), /second/);
+    assert.ok(!game.ui.text().includes("first"), "replaced");
+    await game.frames(120);
+    assert.ok(!game.ui.text().includes("second"), "gone");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "a notice").status, Status::Passed, "{r:#?}");
+}
+
 /// A kept element is not looked at again (its Canvas not drawn again); a new one is. A canvas's flat path and its fill's
 /// fillTo, and a text's shadow, reach the draw list; a `d` kept past its onDraw adds nothing to another canvas's.
 #[test]

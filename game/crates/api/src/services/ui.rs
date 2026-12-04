@@ -217,7 +217,7 @@ impl Services {
         }
     }
 
-    fn ui_made(&self, main: &MainThread, id: &ModId) -> ApiResult<()> {
+    pub(crate) fn ui_made(&self, main: &MainThread, id: &ModId) -> ApiResult<()> {
         if self.ui_sink().is_none() {
             return Err(ApiError::not_available("longshot/ui (this game build has no UI thread)"));
         }
@@ -276,7 +276,7 @@ impl Services {
 
     /// A batch checked whole for `id` (its UI made) and sent to the UI thread; `action` says whether a `closeOn`
     /// names one of its actions.
-    fn ui_commit_text(
+    pub(crate) fn ui_commit_text(
         &self,
         id: &ModId,
         grants: Grants,

@@ -37,6 +37,7 @@ pub mod debug_tab;
 pub mod error;
 pub mod key;
 pub mod memory;
+pub mod notice;
 pub mod parse;
 pub mod program;
 pub mod settings;
@@ -58,6 +59,7 @@ api::native_mod!(
         settings::DEBUG_TOOLS,
         settings::HEART_PROTECTION,
         settings::NO_CLIP_FLIGHT,
+        settings::DOUBLE_TAP_TO_FLY,
         settings::MOVEMENT_SPEED,
         settings::FREE_CAMERA,
         debug_tab::MARK_POSITION,

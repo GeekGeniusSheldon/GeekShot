@@ -134,6 +134,7 @@ pub static NATIVES: &[NativeSpec] = &[
     // (longshot/ui's channel: api::services::ui, UI)
     ui(NativeGroup::Ui, "commit", 2, ui_commit),
     ui(NativeGroup::Ui, "onEvents", 1, ui_on_events),
+    ui(NativeGroup::Ui, "notify", 3, ui_notify),
     ui(NativeGroup::Ui, "requestFlush", 1, ui_request_flush),
     ui(NativeGroup::Ui, "measure", 3, ui_measure),
     ui(NativeGroup::Ui, "project", 3, project),
@@ -184,6 +185,20 @@ fn ui_commit(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Val
         _ => &[],
     };
     s.ui_commit(cx, text, blob).map(Value::Bool)
+}
+
+/// `longshot/ui`'s `notify(text, key, seconds)`: a notice (`api::services::notices`), `key` and `seconds` null for none.
+fn ui_notify(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    let text = text_arg(args, 0, "longshot/ui notify: the text")?;
+    let key = match args.get(1) {
+        None | Some(Value::Null) => None,
+        _ => Some(text_arg(args, 1, "longshot/ui notify: a key")?),
+    };
+    let seconds = match args.get(2) {
+        None | Some(Value::Null) => None,
+        _ => Some(number_arg(args, 2, "longshot/ui notify: the seconds")?),
+    };
+    s.ui_notify(cx, text, key, seconds).map(|()| Value::Null)
 }
 
 /// UI's `onEvents(fn)` (or null).
@@ -734,7 +749,8 @@ mod tests {
         }
         let of = |g: NativeGroup| -> Vec<&str> { NATIVES.iter().filter(|n| n.group == g).map(|n| n.name).collect() };
         let ui = of(NativeGroup::Ui);
-        for name in ["commit", "onEvents", "requestFlush", "measure", "project", "hideGameHud", "showGameHud"] {
+        for name in ["commit", "notify", "onEvents", "requestFlush", "measure", "project", "hideGameHud", "showGameHud"]
+        {
             assert!(ui.contains(&name), "{name}");
         }
     }

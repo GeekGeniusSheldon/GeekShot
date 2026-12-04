@@ -217,7 +217,7 @@ loader, under the entry's budget), so a mod that never imports it never pays for
 
 - `native`: the game's part, an object of `script::natives`' members: the UI's host side ([the
   channel](../../game/DESIGN.md)), `commit(ops)`, `onEvents(fn)` and `requestFlush(fn)` (call `fn` once at the end of this
-  frame's update round; a host without it would have the reconciler commit from a promise job) and `measure(text, style, def)` (`api::services::ui`, UI); `project` and `hideGameHud`; and `settings` (`get(id)`, `set(id, value)`, `onChange(fn)`:
+  frame's update round; a host without it would have the reconciler commit from a promise job) and `measure(text, style, def)` (`api::services::ui`, UI); `project`, `hideGameHud` and `notify` (`api::services::notices`); and `settings` (`get(id)`, `set(id, value)`, `onChange(fn)`:
   `longshot/settings`' `get`, `set` and `changed.on`, the mod's own functions, so `useSetting` is the same service;
   a host without it would have `useSetting` throw `NotAvailableError`);
 - `api`: `{ game, longshot, permissions }`, the mod's own frozen objects of those modules (events to subscribe to, error

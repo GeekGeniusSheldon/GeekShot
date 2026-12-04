@@ -215,7 +215,7 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Tap tag | Holds the chosen tag to the game's reader | |
 | | Remove tag | Takes it off the reader | |
 | | Scan tag on controller | Reads a tag you own with a Switch 2 Pro Controller (USB) and saves it in your NFC folder | |
-| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then **Link** (Heart protection, Damage taken, Movement speed, Switch age), **Movement** (No-clip flight, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
+| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then **Link** (Heart protection, Damage taken, Movement speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
 | | FPS counter | Off, FPS, Frame time, Graph, Breakdown, Dev | Off |
 | | FPS counter position | Top right, Top left, Bottom right, Bottom left | Top right |
 | | FPS counter size | Auto, Small, Medium, Large | Auto |
@@ -265,6 +265,9 @@ flight, a free camera, teleport, the inventory and the others. The cheats that m
 Mods tab, whatever this row says. Its **Developer** page holds workarounds to try when a
 helper asks you to.
 
+- **No-clip flight** makes Link fly, through walls too: Jump (X) or R climbs, L descends. **Double-tap to fly**, off
+  at every start, lets two quick presses of Jump take off and land without the menu; nothing happens during cutscenes or
+  with the ocarina out. A message on screen says when No-clip flight is switched on or off.
 - **Inventory** opens a page for each of Equipment, Items, Masks, Upgrades and Quest, each row showing what Link has
   now. A thing he has or not (a sword, a song, a medallion) is a checkbox: check it to give it, clear it to take it
   away. Things he counts (bombs, arrows, empty bottles) are sliders, and things that come in tiers (the quiver, the

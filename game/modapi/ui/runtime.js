@@ -8,7 +8,8 @@
 //
 // It is one function expression (no `;` after it), called once a mod with:
 //
-//   native  the host's part (game/crates/script/src/natives.rs, the "ui" group): commit(ops) -> bool, onEvents(fn),
+//   native  the host's part (game/crates/script/src/natives.rs, the "ui" group): commit(ops) -> bool, notify(text, key,
+//           seconds) (a notice, api::services::notices; key and seconds null for none), onEvents(fn),
 //           frameCpuMs() (the mod's script CPU this frame so far, the render slice's; null: the wall clock),
 //           sliceFibers() (the fake game's slice in components, 0 in the game), requestFlush(fn) (fn called once at the
 //           end of this frame's update round), settings ({get(id), set(id, value), onChange(fn), spec(id)}:
@@ -2612,6 +2613,19 @@
 
   const finite = (v) => typeof v === "number" && v === v && v !== Infinity && v !== -Infinity;
 
+  /** notify(text, { key, seconds }): a short message at the top of the screen, drawn by the game (ui.hud): 1 to 10
+   *  seconds (3), three a mod at once; key replaces the mod's notice of that key (docs/modding/ui.md) */
+  function notify(text, options) {
+    const o = options === undefined || options === null ? {} : options;
+    if (typeof text !== "string")
+      throw new TypeErrorC("notify()'s text is a string");
+    if (o.key !== undefined && typeof o.key !== "string")
+      throw new TypeErrorC("notify()'s key is a string");
+    if (o.seconds !== undefined && !finite(o.seconds))
+      throw new TypeErrorC("notify()'s seconds is a finite number");
+    native.notify(text, o.key === undefined ? null : o.key, o.seconds === undefined ? null : o.seconds);
+  }
+
   /** A position: { x, y, z } (a Vec3, an actor's position) or [x, y, z]; what names it in messages */
   function vec3(v, what) {
     if (isArray(v) && v.length === 3 && finite(v[0]) && finite(v[1]) && finite(v[2]))
@@ -2701,7 +2715,7 @@
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
     Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
-    hideGameHud, project,
+    hideGameHud, project, notify,
   };
   for (const k of keysOf(ui))
     freeze(ui[k]);

@@ -1038,12 +1038,18 @@ static int free_camera_on(void) {
     return game_setting_get("debug_tools") && game_setting_get("free_camera");
 }
 
+/* Two presses of Jump (X) within 300 ms take off or land, only while the player turned Double-tap to fly on: Enable
+   cheats alone must not arm it (a double press in play is easy to make by accident). Nor while the game waits for notes
+   (X is one of the ocarina's). mode: flight_mode(). Returns
+   whether Link flies, however the flight was switched on */
+
 static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int free_camera) {
     static int64_t first_press;
     static int held, consume_jump;
-    const uint64_t jump = 1ULL << B_B;
+    const uint64_t jump = 1ULL << B_X;
     const int down = !!(*buttons & jump);
-    if (mode < 0 || menu_open || free_camera || !game_flight_shortcut_ready() || !game_in_front()) {
+    if (mode < 0 || !game_setting_get("double-tap_to_fly") || menu_open || free_camera || game_note_wait() ||
+        !game_flight_shortcut_ready() || !game_in_front()) {
         first_press = 0;
         held = 1;
         consume_jump = 0;
@@ -1054,6 +1060,7 @@ static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int 
         if (first_press && now - first_press <= 300000000) {
             mode = !mode;
             game_setting_set("no-clip_flight", mode);   /* (made at the game's next frame, as the menu's change) */
+            hos_log("hid: double-tap of Jump: no-clip flight %s", mode ? "on" : "off");
             first_press = 0;
             consume_jump = mode == 0;
         } else {
@@ -1399,8 +1406,8 @@ static void npad_states(Ctx *c) {
             height = (int)(buttons >> B_R & 1) - (int)(buttons >> B_L & 1);
             memset(stick, 0, sizeof stick);
             buttons &= ~((1ULL << B_L) | (1ULL << B_R));
-        } else if (flying && !menu_open) {
-            const uint64_t climb = (1ULL << B_B) | (1ULL << B_R);
+        } else if (flying && !menu_open && !game_note_wait()) {   /* (the ocarina out: X is its note) */
+            const uint64_t climb = (1ULL << B_X) | (1ULL << B_R);
             const int vertical = !!(buttons & climb) - (int)(buttons >> B_L & 1);
             flight = (uint16_t)stick[0] | (uint64_t)(uint16_t)stick[1] << 16 |
                      (uint64_t)(uint16_t)vertical << 32;

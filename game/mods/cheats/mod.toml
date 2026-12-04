@@ -6,7 +6,7 @@ description = "The Debug tab's Cheats page (heart protection, no-clip flight, a 
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
-permissions = ["memory.read", "memory.write", "input.read", "storage"]
+permissions = ["memory.read", "memory.write", "input.read", "storage", "ui.hud"]
 system = { enabled = "always" }
 
 [[settings]]
@@ -58,11 +58,22 @@ shownIf = "debug_tools"
 id = "no-clip_flight"
 type = "toggle"
 label = "No-clip flight"
-help = "Enable double-tap Jump for takeoff and landing. Hold Jump to climb or L to descend."
+help = "Link flies, through walls too. Hold Jump or R to climb, L to descend."
 default = false
 place = { tab = "cheats", section = "movement", order = 0 }
 store = "run"
 legacyId = 33
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "double-tap_to_fly"
+type = "toggle"
+label = "Double-tap to fly"
+help = "Press Jump twice quickly to take off or to land, without opening this menu. It does nothing during cutscenes."
+default = false
+place = { tab = "cheats", section = "movement", order = 5 }
+store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 

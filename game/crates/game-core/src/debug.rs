@@ -199,10 +199,11 @@ pub fn give_live_action(code: i32) {
     LIVE_ACTION.store(code, Ordering::Relaxed);
 }
 
-/// Whether the flight's double-jump shortcut may work: Link is in play (`hos_game_flight_shortcut_ready`).
+/// Whether the flight's double-jump shortcut may work: Link is in play and no event (a cutscene, a map change) plays
+/// (`hos_game_flight_shortcut_ready`).
 #[must_use]
 pub fn flight_shortcut_ready() -> bool {
-    crate::session::player_seen()
+    crate::session::player_seen() && !travel::event_playing()
 }
 
 // ---- the actions ----

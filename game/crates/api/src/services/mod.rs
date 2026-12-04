@@ -69,6 +69,7 @@ pub mod mods_host;
 pub mod native;
 pub mod nav;
 pub mod net;
+pub mod notices;
 pub mod ogg;
 pub mod pad_routes;
 pub mod poses;
@@ -151,6 +152,8 @@ pub struct Services {
     writes: RefCell<writes::Writes>,
     timers: RefCell<time::Timers>,
     i18n: RefCell<i18n::I18n>,
+    notices: RefCell<notices::Board>,
+    notice_owners: RefCell<notices::Owners>,
     dev: RefCell<dev::Dev>,
     camera: RefCell<camera::CameraService>,
     input: RefCell<input::InputService>,
@@ -233,6 +236,8 @@ impl Services {
             writes: RefCell::default(),
             timers: RefCell::default(),
             i18n: RefCell::default(),
+            notices: RefCell::default(),
+            notice_owners: RefCell::default(),
             dev: RefCell::default(),
             camera: RefCell::default(),
             input: RefCell::default(),
@@ -539,6 +544,12 @@ impl ModApi<'_> {
     #[must_use]
     pub fn has_permission(&self, permission: Permission) -> bool {
         self.grants.holds(permission)
+    }
+
+    /// A short message on screen (`ui.hud`): [`notices`]' bounds, `key` replacing the mod's notice of that key.
+    pub fn notify(&mut self, text: &str, key: Option<&str>, seconds: Option<f64>) -> ApiResult<()> {
+        self.require(Permission::UiHud)?;
+        self.services.notify(self.main, self.id, text, key, seconds)
     }
 
     /// Its settings (no permission: they are its own).

@@ -12,7 +12,8 @@ code is listed as not supported: the code is compiled ahead of time (an ExeFS pa
 
 The Debug tab's Cheats page: `debug_tools` (toggle, off), which the other rows and other mods (`system/damage`) follow;
 Link's `heart_protection` (off), `movement_speed` (1x to 3x, 1x) and `switch_age`; Movement's `no-clip_flight`,
-`free_camera` (off), `mark_position` and `return_to_mark`; World's `set_time`, which picks from `clock_hour`, and
+`double-tap_to_fly` (off: two presses of Jump flip `no-clip_flight`, host/nn_hid.c), `free_camera` (off),
+`mark_position` and `return_to_mark`; World's `set_time`, which picks from `clock_hour`, and
 `teleport`, which picks from `teleport_to` (headed as `debug.json`'s `teleportSections`). While a save is loaded
 `clock_hour` follows the world's clock, so Time of day shows it; without one `set_time` is locked.
 
@@ -30,6 +31,8 @@ A Rust system mod.
 - **`memory.read`** and **`memory.write`**: the cheat VM and the cheats read and write the game's memory.
 - **`input.read`**: cheats conditioned on the buttons held.
 - **`storage`**: each cheat's switch.
+- **`ui.hud`**: No-clip flight switched on or off is said on screen (a [notice](../../../docs/modding/ui.md#notices), its
+  texts in `strings/`).
 
 ## Sites and hooks
 

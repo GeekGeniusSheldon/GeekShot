@@ -259,6 +259,30 @@ columns of the last 4 s, each with its slowest frame; with `raw` every frame pre
 read only while a mod asks. `longshot/time`'s `now()` is the present clock both are stamped on. The example
 [sparkline](examples/sparkline) draws one.
 
+## Notices
+
+`notify(text, { key, seconds })` says something in a short message at the top of the screen. The game draws it, so every
+mod's looks the same, follows the player's theme and stacks with the others, newest first. It needs `ui.hud`.
+
+```ts
+import { notify } from "longshot/ui";
+
+notify("Rupee bag full");
+notify("Night falls", { seconds: 6 });
+notify(`Combo x${count}`, { key: "combo", seconds: 2 });   // the next one replaces it
+```
+
+- **Time**: 3 seconds by default, 1 to 10; a finite number outside is held to that.
+- **How many**: three of a mod's at once and five in all. The oldest makes way.
+- **`key`**: a notice with the key of one of yours that still shows replaces its text and starts its time again. Use it
+  for a value that changes often. It is then the newest again. A key is at most 64 bytes.
+- **Text**: shown as given (translate it with `longshot/i18n`'s `t`), cut at 200 characters and three lines; a line
+  break shows as a space. An empty text is refused.
+- It is hidden with the game's HUD, never takes input, and a mod's notices go when it stops.
+
+A built-in Rust mod posts one with `cx.api.notify(text, key, seconds)`, under the same bounds. For a message of your own
+design, or one that stays, `mount()` a HUD root instead.
+
 ## The kit
 
 `longshot/ui/kit` is the one place a mod takes its controls from. It is TypeScript Longshot ships, each control a

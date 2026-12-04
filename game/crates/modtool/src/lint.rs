@@ -60,7 +60,10 @@ const UNSEEN: &[&str] = &[
 /// than in the schema's namespaces.
 const JS_MEMBERS: &[(&str, &[(&str, &str)])] = &[
     // (useGame reads its selector again at each update of longshot/game, which needs state.read)
-    ("longshot/ui", &[("hideGameHud", "camera.write"), ("project", "state.read"), ("useGame", "state.read")]),
+    (
+        "longshot/ui",
+        &[("hideGameHud", "camera.write"), ("notify", "ui.hud"), ("project", "state.read"), ("useGame", "state.read")],
+    ),
     ("longshot/net", &[("connect", "net"), ("fetch", "net")]),
 ];
 

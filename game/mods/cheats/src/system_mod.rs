@@ -51,7 +51,7 @@ use crate::debug_tab::DebugData;
 use crate::error::CheatError;
 use crate::memory::{Memory, Region, Unmapped};
 use crate::settings::{self, DEBUG_TOOLS, FREE_CAMERA, HEART_PROTECTION, MOVEMENT_SPEED, NO_CLIP_FLIGHT};
-use crate::{command, debug_tab, tab};
+use crate::{command, debug_tab, notice, tab};
 
 /// The mod's id.
 pub const ID: &str = "system/cheats";
@@ -651,6 +651,13 @@ impl Mod for CheatsMod {
             _ => {}
         }
         self.apply(cx);
+        // (the double-tap switches flight with no menu open: a Link that starts to float needs a reason on screen)
+        if key == NO_CLIP_FLIGHT && self.rows.tools {
+            let said = notice::text(if self.rows.flight { notice::FLIGHT_ON } else { notice::FLIGHT_OFF });
+            if let Err(e) = cx.api.notify(&said, Some("flight"), None) {
+                host_sys::log::warn(&format!("cheats: the flight could not be said on screen: {e}"));
+            }
+        }
     }
 }
 
@@ -742,7 +749,7 @@ mod tests {
     fn the_manifest() {
         let m = crate::manifest();
         assert_eq!(m.id, ID);
-        for p in ["memory.read", "memory.write", "input.read", "storage"] {
+        for p in ["memory.read", "memory.write", "input.read", "storage", "ui.hud"] {
             assert!(m.permissions.contains(&p), "{p}");
         }
         assert_eq!(m.settings.first().map(|s| s.key.as_ref()), Some(DEBUG_TOOLS));

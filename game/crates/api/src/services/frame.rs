@@ -103,6 +103,7 @@ impl Services {
         game_sites::cost_step!("services.audio_place", self.audio_place(main));
         game_sites::cost_step!("services.gfx", self.gfx_step(main));
         game_sites::cost_step!("services.programs", self.programs_step());
+        game_sites::cost_step!("services.notices", self.notices_frame());
         game_sites::cost_step!("services.ui_frame_end", self.ui_frame_end(main));
         game_sites::cost_step!("services.frame_end", scripts.frame_end(main));
     }

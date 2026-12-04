@@ -480,6 +480,15 @@ declare module "longshot/ui" {
     [Symbol.dispose](): void;
   }
   export function mount(element: UiElement, options?: MountOptions): Mounted;
+  export interface NotifyOptions {
+    /** Replaces this mod's notice of the same key that still shows, and starts its time again (at most 64 bytes). */
+    key?: string;
+    /** How long it shows: 1 to 10 seconds, 3 by default; a finite number outside is held to that. */
+    seconds?: number;
+  }
+  /** A short message at the top of the screen, drawn by the game in the player's theme (`ui.hud`): at most 200
+   *  characters, three of a mod's at once and five in all, the oldest making way. A mod's go when it stops. */
+  export function notify(text: string, options?: NotifyOptions): void;
   export function hideGameHud(): Handle;
   export function project(position: WorldPoint): Projected | null;
   /** A declared setting as its row takes it (null: its manifest declares none of that id): the kit's SettingRow's. */
