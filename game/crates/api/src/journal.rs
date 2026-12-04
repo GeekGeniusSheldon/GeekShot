@@ -95,6 +95,11 @@ pub enum Write {
 pub trait UndoGame {
     /// A flag's value now, `None` when the game has none.
     fn flag_value(&mut self, hash: u32, kind: FlagKind) -> Option<i64>;
+    /// Whether a flag can be put back now with what the game keeps beside it: `false` makes its undo wait for a later
+    /// frame (Link's magic: his record, which the flag mirrors, is not there while he is not).
+    fn flag_ready(&mut self, _hash: u32) -> bool {
+        true
+    }
     /// Writes a flag: `true` when the game took it.
     fn flag_write(&mut self, hash: u32, kind: FlagKind, value: i64) -> bool;
     /// Whether the pouch can be read and changed now (in play).
@@ -462,7 +467,7 @@ impl Journal {
                     r.id,
                     r.undone,
                     r.left,
-                    if r.waiting > 0 { " (items wait for play)" } else { "" }
+                    if r.waiting > 0 { " (items and Link's magic wait for play)" } else { "" }
                 ));
             }
             reports.push(r);
@@ -552,6 +557,9 @@ fn undo_one(w: &Write, game: &mut dyn UndoGame) -> Undone {
             if game.flag_value(*hash, *kind) != Some(*after) {
                 return Undone::Left;
             }
+            if !game.flag_ready(*hash) {
+                return Undone::Later;
+            }
             ok(game.flag_write(*hash, *kind, *before))
         }
         Write::ItemGiven { item, count } => {
@@ -595,11 +603,16 @@ mod tests {
         flags: HashMap<u32, i64>,
         pouch: HashMap<String, u32>,
         in_play: bool,
+        /// Flags whose undo must wait (Link's magic while his record is not there).
+        not_ready: Vec<u32>,
     }
 
     impl UndoGame for Game {
         fn flag_value(&mut self, hash: u32, _: FlagKind) -> Option<i64> {
             self.flags.get(&hash).copied()
+        }
+        fn flag_ready(&mut self, hash: u32) -> bool {
+            !self.not_ready.contains(&hash)
         }
         fn flag_write(&mut self, hash: u32, _: FlagKind, value: i64) -> bool {
             self.flags.insert(hash, value);
@@ -816,6 +829,31 @@ mod tests {
         assert!(j.frame(&main, 2, &mut g).is_empty());
         assert_eq!(g.flags[&4], 2);
         assert_eq!(j.count(&a), Counts { saved: 1, ..Counts::default() }, "a new stop: its own summary");
+    }
+
+    #[test]
+    fn a_flag_not_ready_waits_and_is_put_back_once_it_is() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let a = ModId::new("a/mod");
+        let mut j = Journal::new();
+        let mut g = Game::default();
+        j.write(&main, &a, flag(7, 480, 120));
+        g.flags.insert(7, 120);
+        g.not_ready.push(7);
+        assert!(j.undo(&a));
+        // (Link's magic with his record not there: neither undone nor dropped, the flag untouched)
+        for frame in 1..=3 {
+            let r = j.frame(&main, frame, &mut g);
+            assert_eq!((r[0].undone, r[0].left, r[0].waiting), (0, 0, 1), "frame {frame}");
+        }
+        assert_eq!(g.flags[&7], 120);
+        assert_eq!(j.count(&a).unsaved, 1, "kept");
+        g.not_ready.clear();
+        let r = j.frame(&main, 4, &mut g);
+        assert_eq!((r[0].undone, r[0].left, r[0].waiting), (1, 0, 0));
+        assert_eq!(g.flags[&7], 480);
+        assert_eq!(j.count(&a).unsaved, 0);
     }
 
     #[test]

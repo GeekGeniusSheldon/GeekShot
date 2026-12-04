@@ -83,7 +83,7 @@ pub fn changes_text(c: &crate::journal::Counts) -> String {
         parts.push(format!("{} kept (already saved)", c.saved));
     }
     if c.unsaved > 0 {
-        parts.push(format!("{} still to undo (items wait for play)", c.unsaved));
+        parts.push(format!("{} still to undo (items and Link's magic wait for play)", c.unsaved));
     }
     if parts.is_empty() { String::new() } else { format!("Turned off: {}.", parts.join(", ")) }
 }
@@ -436,7 +436,7 @@ mod tests {
         let c = Counts { undone: 1, left: 2, unsaved: 1, partial: true, ..Counts::default() };
         assert_eq!(
             changes_text(&c),
-            "Turned off: 1+ change undone, 2+ changes left as the game has them now, 1 still to undo (items wait for play)."
+            "Turned off: 1+ change undone, 2+ changes left as the game has them now, 1 still to undo (items and Link's magic wait for play)."
         );
     }
 }
