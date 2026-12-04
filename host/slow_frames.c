@@ -42,9 +42,13 @@ const char *hos_slow_frames_path(void) {
     }
     return path;
 }
-int hos_slow_frames_every_ms(void) {
-    const int v = env_int("HOS_SLOW_FRAMES_EVERY_MS", 4);
-    return v < 1 ? 1 : v;
+int hos_slow_frames_every_ms(void) {   /* (read once: the sampler asks every sweep) */
+    static int v;
+    if (!v) {
+        const int e = env_int("HOS_SLOW_FRAMES_EVERY_MS", 4);
+        v = e < 1 ? 1 : e;
+    }
+    return v;
 }
 
 /* (rx_nvn_present, on the thread that presents) a frame that came late: noted for the sampler to write */
