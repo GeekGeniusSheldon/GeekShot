@@ -30,6 +30,15 @@ journal, composed on the main thread into one f32 the callback reads with a rela
 Event cameras, other views and a broken link keep the game's angle, and s0 is written only when it changes. The Field of
 view setting is a TypeScript mod over that call (`game/mods/fov`).
 
+Last, the callback opens the angle of every 16:9 camera (the camera's own ratio, +0x140), events' too, on a picture
+narrower than 16:9: a picture of another shape adds to the 16:9 frame and never crops it (Metal Goose Solid's rule). The
+game holds the vertical angle, so a wider picture adds at the sides with its ratio alone (`wide.*`), and a narrower one
+needs a larger angle to keep the frame's width: `2 atan(tan(angle / 2) x (16:9 / ratio))` (`framed`). The ratio is the
+widescreen mod's (`set_picture`, at its start; taken back when it stops). As it comes after the factor and an override's
+angle, each says what the 16:9 frame shows and means the same on every screen; what `fov_hook` records is that frame's
+angle, and `Services::project` opens it the same way. It is done before the game makes its projection, so the planes it
+culls by are opened with what it draws; the camera's wall clearance reads the camera's own angle and is the game's.
+
 The hooks may run on the game's job workers, so two records are shared, each under a sequence count: the view as the
 hooks last saw it (the hooks write, the main thread reads) and the override (the main thread writes, the hooks read).
 A writer takes the count from even to odd with a compare-and-swap, writes and makes it even again; a reader copies

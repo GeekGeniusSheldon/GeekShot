@@ -1,5 +1,6 @@
 //! The gameplay lens: camera zero's vertical angle at the hook site `camera.lens`, scaled by the mods' field-of-view
-//! factors (`longshot/camera`'s `setFovScale`), told to a mod's camera, and an override's angle put in its place.
+//! factors (`longshot/camera`'s `setFovScale`), told to a mod's camera, and an override's angle put in its place. And
+//! every 16:9 camera's angle on a picture narrower than 16:9, opened so the picture adds to the 16:9 frame.
 //!
 //! The site is after the camera update loads its vertical angle into s0, before the game builds its projection
 //! (including the cached half-angle tangent CPU culling uses). Only camera zero's gameplay view is changed, and not
@@ -10,6 +11,13 @@
 //! The factor is the product of every running mod's (the API composes them on the main thread, [`compose`]) and is
 //! read here with one relaxed load: the core's engine callback on `camera.lens` applies it, so no mod's code runs on
 //! the game's threads for it.
+//!
+//! A picture of another shape never crops the 16:9 frame the game was made for (Metal Goose Solid's rule): a wider one
+//! keeps the frame's height and adds at its sides (the ratio alone, `system/widescreen`'s sites), a narrower one (16:10,
+//! 4:3) keeps the frame's width and adds above and below. The game holds the vertical angle, so on a narrower picture
+//! the angle is opened here ([`framed`]), after everything else: a field-of-view factor, an event's lens and an override's
+//! angle all say what the 16:9 frame shows, and mean the same on every screen. It is done before the game makes its
+//! projection, so what it culls by is opened with what it draws. A camera of another ratio (a portrait) is left alone.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -20,6 +28,41 @@ use crate::mem;
 
 /// The mods' factor on the gameplay angle, an f32's bits (1.0: the game's angle).
 static SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// The picture's width over its height, an f32's bits (0: the game's own 16:9).
+static PICTURE: AtomicU32 = AtomicU32::new(0);
+
+/// The ratio the 16:9 cameras are drawn at from the next camera update on (the widescreen mod's); one that is not
+/// finite and above 0 is the game's own 16:9.
+pub fn set_picture(ratio: f32) {
+    let ratio = if ratio.is_finite() && ratio > 0.0 { ratio } else { 0.0 };
+    PICTURE.store(ratio.to_bits(), Ordering::Relaxed);
+}
+
+/// The ratio the 16:9 cameras are drawn at now.
+#[must_use]
+pub fn picture() -> f32 {
+    let ratio = f32::from_bits(PICTURE.load(Ordering::Relaxed));
+    if ratio > 0.0 { ratio } else { layout::SIXTEEN_NINE }
+}
+
+/// How many times the 16:9 frame's height a picture of `ratio` shows: above 1 on one narrower than 16:9 (the frame's
+/// width kept), 1 on any other (its height kept).
+#[must_use]
+pub fn taller(ratio: f32) -> f32 {
+    if ratio > 0.0 && ratio < layout::SIXTEEN_NINE { layout::SIXTEEN_NINE / ratio } else { 1.0 }
+}
+
+/// The vertical angle (radians) of a picture that shows [`taller`] times the height of the frame of `angle`.
+#[must_use]
+pub fn framed(angle: f32, taller: f32) -> f32 {
+    2.0 * ((angle * 0.5).tan() * taller).atan()
+}
+
+/// Whether `camera`'s own ratio is 16:9: the cameras that take the picture's.
+fn is_sixteen_nine(camera: u64) -> bool {
+    layout::CAMERA_RATIO.read(camera).is_some_and(|r| (r - layout::SIXTEEN_NINE).abs() <= layout::RATIO_NEAR)
+}
 
 /// The factor on the gameplay angle from the next camera update on (the API's, composed: [`compose`]); one that is not
 /// finite and above 0 is 1 (the game's angle).
@@ -91,19 +134,34 @@ pub fn angle_at(angle: f32, k: f32) -> Option<f32> {
 
 /// `camera.lens`'s logic, the core's engine callback there: the vertical angle in s0 of camera zero's gameplay view
 /// (the camera in x19) becomes the game's times the mods' factor ([`scale`]); a mod's camera hears it, and an
-/// override's angle takes its place (and its near plane the projection's, x20). s0 is written only when it changes.
+/// override's angle takes its place (and its near plane the projection's, x20). Any 16:9 camera's angle is then opened
+/// for a picture narrower than 16:9 ([`picture`]). s0 is written only when it changes.
 pub fn lens(g: &mut GuestCtx<'_>) {
-    lens_by(g, scale());
+    lens_by(g, scale(), taller(picture()));
 }
 
-/// [`lens`] at the factor `k`.
-pub fn lens_by(g: &mut GuestCtx<'_>, k: f32) {
+/// [`lens`] at the factor `k`, on a picture `taller` times the 16:9 frame's height.
+#[allow(clippy::float_cmp, reason = "1 exactly is the game's angle: no factor set, no taller picture")]
+pub fn lens_by(g: &mut GuestCtx<'_>, k: f32, taller: f32) {
+    let camera = g.x(layout::CAMERA_REG);
+    if camera == 0 {
+        return;
+    }
+    let taller = if taller != 1.0 && is_sixteen_nine(camera) { taller } else { 1.0 };
+    gameplay(g, camera, k, taller);
+    let angle = g.vreg_f32(layout::ANGLE_VREG);
+    if taller != 1.0 && is_lens(angle) {
+        g.set_vreg_f32(layout::ANGLE_VREG, framed(angle, taller));
+    }
+}
+
+/// The gameplay camera's part: the mods' factor `k`, and their cameras.
+fn gameplay(g: &mut GuestCtx<'_>, camera: u64, k: f32, taller: f32) {
     // (a mod's camera: with no mod watching, one relaxed load)
     let mods = super::active();
-    let camera = g.x(layout::CAMERA_REG);
     #[allow(clippy::float_cmp, reason = "1 exactly is the game's angle: no factor set")]
     let plain = k == 1.0;
-    if (plain && !mods) || camera == 0 || !is_gameplay_camera(camera) {
+    if (plain && !mods) || !is_gameplay_camera(camera) {
         return;
     }
     if mods {
@@ -123,8 +181,9 @@ pub fn lens_by(g: &mut GuestCtx<'_>, k: f32) {
         angle = theirs;
     }
     if mods {
-        // (what an override's lens tells the gameplay projection's rows by at the jitter sites)
-        super::lens_angle(angle);
+        // (what an override's lens tells the gameplay projection's rows by at the jitter sites: as it is drawn)
+        #[allow(clippy::float_cmp, reason = "1 exactly: no taller picture")]
+        super::lens_angle(if taller == 1.0 { angle } else { framed(angle, taller) });
     }
     if replaced.is_none() && plain {
         return; // (only seen: the register is the game's, untouched)
@@ -225,8 +284,81 @@ mod tests {
         let mut raw = guest::Ctx::zeroed();
         raw.x[layout::CAMERA_REG] = camera;
         raw.vreg[layout::ANGLE_VREG] = game(angle);
-        lens_by(&mut GuestCtx::new(&mut raw), k);
+        lens_by(&mut GuestCtx::new(&mut raw), k, 1.0);
         raw.vreg[layout::ANGLE_VREG]
+    }
+
+    /// The angle drawn after one update of `camera` on a picture of `ratio`, from `angle` at the factor `k`.
+    fn drawn_at(camera: u64, k: f32, angle: f32, ratio: f32) -> f32 {
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[layout::CAMERA_REG] = camera;
+        raw.vreg[layout::ANGLE_VREG] = game(angle);
+        lens_by(&mut GuestCtx::new(&mut raw), k, taller(ratio));
+        angle_of(raw.vreg[layout::ANGLE_VREG])
+    }
+
+    /// Half the height and half the width a lens of `angle` shows one metre away on a picture of `ratio`.
+    fn shown(angle: f32, ratio: f32) -> (f32, f32) {
+        let h = (angle * 0.5).tan();
+        (h, h * ratio)
+    }
+
+    const SIXTEEN_NINE: f32 = 16.0 / 9.0;
+
+    /// The made-up world, its camera a 16:9 one.
+    fn wide_world() -> World {
+        let w = world();
+        fake::write_u32(w.camera + layout::CAMERA_RATIO.offset(), SIXTEEN_NINE.to_bits());
+        w
+    }
+
+    #[test]
+    fn a_picture_of_any_shape_shows_the_whole_16_9_frame() {
+        let w = wide_world();
+        let (h, across) = shown(0.8, SIXTEEN_NINE);
+        for ratio in [5.0 / 4.0, 4.0 / 3.0, 1.5, 1.6] {
+            let (tall, wide) = shown(drawn_at(w.camera, 1.0, 0.8, ratio), ratio);
+            assert!((wide - across).abs() < 1e-5, "{ratio}: the frame's width, {wide} for {across}");
+            assert!((tall - h * SIXTEEN_NINE / ratio).abs() < 1e-5 && tall > h, "{ratio}: more above and below");
+        }
+        for ratio in [SIXTEEN_NINE, 21.0 / 9.0, 32.0 / 9.0, 48.0 / 9.0] {
+            assert_eq!(drawn_at(w.camera, 1.0, 0.8, ratio), 0.8, "{ratio}: the frame's height, the game's own angle");
+        }
+    }
+
+    #[test]
+    fn the_field_of_view_is_the_16_9_frames_on_every_screen() {
+        let w = wide_world();
+        for k in [0.5, 0.9, 1.1, 1.5] {
+            let frame = shown(drawn_at(w.camera, k, 0.8, SIXTEEN_NINE), SIXTEEN_NINE);
+            let deck = shown(drawn_at(w.camera, k, 0.8, 1.6), 1.6);
+            assert!((deck.1 - frame.1).abs() < 1e-5, "{k}: 16:10 shows 16:9's width");
+            assert!((deck.0 - frame.0 * SIXTEEN_NINE / 1.6).abs() < 1e-5, "{k}");
+        }
+    }
+
+    #[test]
+    fn an_event_camera_is_opened_and_only_a_16_9_one() {
+        let w = wide_world();
+        fake::write_u64(EVENT_ACTIVE + w.events, 1);
+        assert_eq!(drawn_at(w.camera, 1.5, 0.8, 1.6), framed(0.8, SIXTEEN_NINE / 1.6), "an event: no factor, opened");
+        fake::write_u32(w.camera + layout::CAMERA_RATIO.offset(), 1.0f32.to_bits());
+        assert_eq!(drawn_at(w.camera, 1.0, 0.8, 1.6), 0.8, "a square view (a portrait) keeps the game's");
+        let w = wide_world();
+        assert_eq!(drawn_at(w.camera, 1.0, 3.2, 1.6), 3.2, "not a lens");
+        assert_eq!(drawn_at(0, 1.0, 0.8, 1.6), 0.8, "no camera");
+    }
+
+    #[test]
+    fn the_pictures_ratio_is_kept_while_it_is_one() {
+        for none in [f32::NAN, f32::INFINITY, 0.0, -1.0] {
+            set_picture(none);
+            assert_eq!(picture(), SIXTEEN_NINE, "{none}");
+        }
+        assert_eq!(taller(f32::NAN), 1.0);
+        set_picture(1.6);
+        assert_eq!(picture(), 1.6);
+        set_picture(0.0);
     }
 
     pub(crate) fn game(angle: f32) -> [u64; 2] {

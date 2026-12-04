@@ -4,7 +4,8 @@
 //!
 //! The game draws a 2560x1440 picture whatever the screen and renders its scene at 1920x1080; its cameras use a 16:9
 //! ratio. With these sites the picture takes the window's shape (the height stays the game's, the width grows on an
-//! ultrawide screen and shrinks on a 16:10 or 4:3 one), the 16:9 cameras take the picture's ratio, the HUD and menus
+//! ultrawide screen and shrinks on a 16:10 or 4:3 one), the 16:9 cameras take the picture's ratio (and, on a narrower one,
+//! an angle that keeps the 16:9 frame's width: the core's lens, [`game_core::camera::lens::set_picture`]), the HUD and menus
 //! keep their 16:9 shape in the middle of a wider picture (a narrower one: its whole width), pre-rendered movies play
 //! in that middle 16:9, and the picture a save keeps shows that middle 16:9. Every value the sites read is 0 for a
 //! 16:9 window, so the game runs as shipped then.

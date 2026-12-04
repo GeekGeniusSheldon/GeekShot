@@ -397,7 +397,7 @@
  "NVIDIA's transformer model: the one tested most here.": "Модель-трансформер от NVIDIA: здесь проверена лучше всего.",
  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "От NVIDIA, из 3D меньшего размера. Мягче, чем апскейлер игры: установите «Резкость» около 80%. Объекты, движущиеся сами по себе, пока могут оставлять шлейф.",
  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "От NVIDIA, 3D в полном размере со сглаженными краями; самый медленный. Мягче, чем апскейлер игры: установите «Резкость» около 80%. Объекты, движущиеся сами по себе, пока могут оставлять шлейф.",
- "Narrower than 16:9: the picture keeps its height, and the HUD fills its width.": "Уже 16:9: изображение сохраняет высоту, а HUD заполняет его ширину.",
+ "Narrower than 16:9: the camera sees more above and below. The HUD fills the width.": "Уже 16:9: камера видит больше сверху и снизу. HUD заполняет ширину.",
  "Native": "Нативно",
  "Native (%s, %ux%u)": "Нативно (%s, %ux%u)",
  "Native (the game's)": "Нативно (игры)",

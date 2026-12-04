@@ -393,7 +393,7 @@
  "NVIDIA's transformer model: the one tested most here.": "Model transformer od NVIDIA: tutaj najlepiej przetestowany.",
  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "Od NVIDIA, z mniejszego obrazu 3D. Mniej ostry niż upscaler gry: ustaw Ostrość na około 80%. Obiekty poruszające się samodzielnie mogą na razie zostawiać smugi.",
  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "Od NVIDIA, obraz 3D w pełnym rozmiarze z wygładzonymi krawędziami; najwolniejszy. Mniej ostry niż upscaler gry: ustaw Ostrość na około 80%. Obiekty poruszające się samodzielnie mogą na razie zostawiać smugi.",
- "Narrower than 16:9: the picture keeps its height, and the HUD fills its width.": "Węższe niż 16:9: obraz zachowuje wysokość, a HUD wypełnia jego szerokość.",
+ "Narrower than 16:9: the camera sees more above and below. The HUD fills the width.": "Węższe niż 16:9: kamera widzi więcej u góry i u dołu. HUD wypełnia szerokość.",
  "Native": "Natywna",
  "Native (%s, %ux%u)": "Natywna (%s, %ux%u)",
  "Native (the game's)": "Natywny (gry)",

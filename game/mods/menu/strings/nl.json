@@ -389,7 +389,7 @@
  "NVIDIA's transformer model: the one tested most here.": "Het transformermodel van NVIDIA: hier het meest getest.",
  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "Die van NVIDIA, vanuit een kleiner 3D-beeld. Zachter dan die van het spel: zet Scherpte op ongeveer 80%. Wat vanzelf beweegt, kan voorlopig een spoor trekken.",
  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "Die van NVIDIA, het 3D-beeld op volle grootte met gladde randen; de traagste. Zachter dan die van het spel: zet Scherpte op ongeveer 80%. Wat vanzelf beweegt, kan voorlopig een spoor trekken.",
- "Narrower than 16:9: the picture keeps its height, and the HUD fills its width.": "Smaller dan 16:9: het beeld houdt zijn hoogte, en de HUD vult zijn breedte.",
+ "Narrower than 16:9: the camera sees more above and below. The HUD fills the width.": "Smaller dan 16:9: de camera ziet meer boven en onder. De HUD vult de breedte.",
  "Native (%s, %ux%u)": "Native (%s, %ux%u)",
  "Native (the game's)": "Native (van het spel)",
  "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets.": "Native HDR ondersteunt ingebouwde en LinearHDR-voorinstellingen. Gebruik uitgebreid HDR voor geïmporteerde SDR-voorinstellingen.",

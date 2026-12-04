@@ -396,7 +396,7 @@
  "NVIDIA's transformer model: the one tested most here.": "NVIDIAのTransformerモデルです。このポートで最も多くテストされています。",
  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "NVIDIAのもので、小さく描いた3Dから拡大します。ゲーム標準よりぼやけるため、シャープネスは80%前後に設定してください。現在は、自分で動くものに残像が出ることがあります。",
  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "NVIDIAのもので、3Dをフルサイズのままエッジを滑らかにします。最も低速です。ゲーム標準よりぼやけるため、シャープネスは80%前後に設定してください。現在は、自分で動くものに残像が出ることがあります。",
- "Narrower than 16:9: the picture keeps its height, and the HUD fills its width.": "16:9より狭い比率です。映像は高さを保ち、HUDが横幅いっぱいに広がります。",
+ "Narrower than 16:9: the camera sees more above and below. The HUD fills the width.": "16:9より狭い比率です。カメラの上下が広く見えます。HUDは横幅いっぱいに広がります。",
  "Native": "ネイティブ",
  "Native (%s, %ux%u)": "ネイティブ (%s, %ux%u)",
  "Native (the game's)": "ネイティブ（ゲーム本来）",

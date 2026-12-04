@@ -17,6 +17,10 @@ Graphics tab:
 
 The HUD toggle's key reaches it through the host.
 
+A picture of another shape always shows the whole 16:9 frame: a wider one more at its sides, a narrower one (16:10, 4:3)
+more above and below. The mod gives the cameras the picture's ratio at its sites and tells the core's lens that ratio
+(`game_core::camera::lens::set_picture`), which opens the angle on a narrower picture. The rule is Metal Goose Solid's.
+
 ## API and permissions
 
 A Rust system mod. Under **`hooks.unsafe`** it handles its own sites, which change the game's sizes, ratios and UI

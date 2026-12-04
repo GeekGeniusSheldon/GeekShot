@@ -397,7 +397,7 @@
  "NVIDIA's transformer model: the one tested most here.": "NVIDIA의 트랜스포머 모델로, 여기서 가장 많이 테스트되었습니다.",
  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "NVIDIA 업스케일러로, 더 작은 3D에서 확대합니다. 게임 자체 업스케일러보다 덜 선명하니 선명도를 약 80%로 설정하세요. 스스로 움직이는 물체는 당분간 잔상이 남을 수 있습니다.",
  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "NVIDIA 방식으로, 3D를 전체 크기로 그리고 가장자리를 다듬습니다. 가장 느립니다. 게임 자체 업스케일러보다 덜 선명하니 선명도를 약 80%로 설정하세요. 스스로 움직이는 물체는 당분간 잔상이 남을 수 있습니다.",
- "Narrower than 16:9: the picture keeps its height, and the HUD fills its width.": "16:9보다 좁은 비율입니다. 화면은 높이를 유지하고 HUD가 가로를 채웁니다.",
+ "Narrower than 16:9: the camera sees more above and below. The HUD fills the width.": "16:9보다 좁은 비율입니다. 카메라가 위아래를 더 많이 봅니다. HUD가 가로를 채웁니다.",
  "Native": "네이티브",
  "Native (%s, %ux%u)": "네이티브 (%s, %ux%u)",
  "Native (the game's)": "네이티브 (게임)",

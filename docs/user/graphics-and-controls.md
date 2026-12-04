@@ -53,8 +53,9 @@ previous resolution. Other mode changes apply after a restart.
   frames the display shows at the game's frame rate cap (2x at 60 fps from 120 Hz, and on an RTX 50 3x from 180 Hz, 4x
   from 240 Hz). **NVIDIA Reflex** and **AMD Anti-Lag 2** cut the added delay.
 - **DLSS and DLAA look softer** than the game's own upscaler: set **Sharpness** to around 80% with them.
-- **Ultrawide and 4:3:** leave **Aspect ratio** on your monitor's shape (the default). The 3D fills the screen while the
-  HUD keeps its 16:9 size with its corners at the screen's edges (or in the middle, with **HUD layout**). Movies keep
+- **Ultrawide and 4:3:** leave **Aspect ratio** on your monitor's shape (the default). The 3D fills the screen and always
+  shows at least what a 16:9 screen does: a wider screen adds more at the sides, a narrower one (16:10, 4:3) adds more
+  above and below. The HUD keeps its 16:9 size with its corners at the screen's edges (or in the middle, with **HUD layout**). Movies keep
   their 16:9 shape, with bars at the sides on wider screens and above and below on narrower screens like 16:10 and 4:3.
   **Ultrawide menus** at Extended does the same for the menus: they keep their own size, and what sits at
   their sides (the pause menu's panels, its pages, the item and map screens' side panes) moves out to the screen's edges.
@@ -378,6 +379,8 @@ helper asks you to.
   takes the counter and its rows away.
 - **Game speed:** Per frame slows the game whenever it is below 60 fps; Real time keeps normal speed down to 15 fps.
 - **Field of view** changes the gameplay camera's angle: 100% is the game's. Cutscenes, the HUD and movies keep theirs.
+  It sets what the 16:9 part of the picture shows, so a value looks the same on every screen, and a wider or narrower
+  screen adds to it. Lower it for a closer view.
 - **Skip title screen** loads your most recent save at the start, once you have saved once. It presses A for you on the
   title screen, its file list and its Yes, each as soon as the game waits there; the game itself loads the save. Where
   the game does not tell its screens (another version of it, or none told by 45 s), it presses A every couple of

@@ -396,7 +396,7 @@
  "NVIDIA's transformer model: the one tested most here.": "NVIDIA的Transformer模型：本移植版中測試最充分的模型。",
  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "NVIDIA的方案，從較小的3D畫面放大。比遊戲內建的更模糊：請將銳利度設為80%左右。目前自行移動的物體可能會有拖影。",
  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "NVIDIA的方案，以完整尺寸繪製3D並平滑邊緣；最慢。比遊戲內建的更模糊：請將銳利度設為80%左右。目前自行移動的物體可能會有拖影。",
- "Narrower than 16:9: the picture keeps its height, and the HUD fills its width.": "比16:9窄：畫面維持高度，HUD填滿寬度。",
+ "Narrower than 16:9: the camera sees more above and below. The HUD fills the width.": "比16:9窄：鏡頭能看到上下更多內容。HUD填滿寬度。",
  "Native": "原生",
  "Native (%s, %ux%u)": "原生 (%s, %ux%u)",
  "Native (the game's)": "原生（遊戲內建）",

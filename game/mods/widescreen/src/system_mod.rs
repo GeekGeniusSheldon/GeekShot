@@ -13,7 +13,7 @@ use crate::settings::{self, BUTTONS, HEALTH, HUD_LAYOUT, MINIMAP, RESET_HUD_PLAC
 use crate::sides::{self, GRACE, WHEEL};
 use crate::sites::HANDLERS;
 use crate::state::{self, HUD_LAYOUT as HUD_LAYOUT_NOW, PLACEMENTS, RUNNING, WIDE_MENUS};
-use crate::{log, screen};
+use crate::{log, picture, screen};
 
 /// The mod's id.
 pub const ID: &str = "system/widescreen";
@@ -116,6 +116,8 @@ impl Mod for Widescreen {
         for (site, f) in HANDLERS {
             hook(cx, site, f).map_err(|e| ModError::Refused(e.to_string()))?;
         }
+        // (the 16:9 cameras' angle follows the ratio the sites give them: the core's lens, as the field of view's)
+        game_core::camera::lens::set_picture(picture::ratio());
         watch_programs(cx);
         RUNNING.store(true, Ordering::Release);
         cx.journal().live(Live {
@@ -123,6 +125,7 @@ impl Mod for Widescreen {
             undo: Box::new(|_, _| {
                 RUNNING.store(false, Ordering::Release);
                 sides::set_watching(false);
+                game_core::camera::lens::set_picture(0.0);
                 screen::show_hud();
                 state::release();
             }),

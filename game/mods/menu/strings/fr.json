@@ -395,7 +395,7 @@
  "NVIDIA's transformer model: the one tested most here.": "Le modèle transformer de NVIDIA : le plus testé ici.",
  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "Celui de NVIDIA, depuis une 3D plus petite. Moins net que celui du jeu : réglez la Netteté vers 80%. Pour l'instant, ce qui bouge seul peut laisser des traînées.",
  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.": "Celui de NVIDIA, la 3D en taille réelle avec ses bords lissés ; le plus lent. Moins net que celui du jeu : réglez la Netteté vers 80%. Pour l'instant, ce qui bouge seul peut laisser des traînées.",
- "Narrower than 16:9: the picture keeps its height, and the HUD fills its width.": "Plus étroit que 16:9 : l'image garde sa hauteur, et le HUD occupe sa largeur.",
+ "Narrower than 16:9: the camera sees more above and below. The HUD fills the width.": "Plus étroit que 16:9 : la caméra voit plus en haut et en bas. Le HUD occupe la largeur.",
  "Native (%s, %ux%u)": "Native (%s, %ux%u)",
  "Native (the game's)": "Native (du jeu)",
  "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets.": "Le HDR natif accepte les préréglages intégrés et LinearHDR. Utilisez le HDR étendu pour les préréglages SDR importés.",

@@ -359,7 +359,7 @@ id = "ultrawide"
 hintWhen = [
   { when = "value >= 2 && aspect.compare == 1", text = "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle." },
   { when = "value >= 2 && aspect.compare == 2", text = "Wider than 16:9: the camera sees more at the sides. The HUD and menus keep the middle 16:9." },
-  { when = "value >= 2 && aspect.compare == 3", text = "Narrower than 16:9: the picture keeps its height, and the HUD fills its width." },
+  { when = "value >= 2 && aspect.compare == 3", text = "Narrower than 16:9: the camera sees more above and below. The HUD fills the width." },
   { when = "value >= 2 && aspect.compare == 4", text = "The game's own shape." },
 ]
 type = "choice"

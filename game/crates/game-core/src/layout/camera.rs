@@ -71,6 +71,13 @@ pub mod lens {
     pub const CAMERA_MGR_CAMERAS: Field<u64> = Field::new(40);
     /// A camera's view (camera zero's is the gameplay view).
     pub const CAMERA_VIEW: Field<u64> = Field::new(120);
+    /// A camera's own ratio (16:9 the main ones, another for a portrait): the update's `ldr s0, [x19, #0x140]`, the
+    /// field after the angle's.
+    pub const CAMERA_RATIO: Field<f32> = Field::new(0x140);
+    /// 16:9, the game's ratio.
+    pub const SIXTEEN_NINE: f32 = 16.0 / 9.0;
+    /// A ratio within this of 16:9 is 16:9.
+    pub const RATIO_NEAR: f32 = 0.01;
     /// The smallest vertical lens a scaled angle keeps: 5 degrees, in radians.
     pub const ANGLE_MIN: f32 = 0.087_266_46;
     /// The largest: 140 degrees, in radians.
