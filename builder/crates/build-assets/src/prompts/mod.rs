@@ -285,14 +285,14 @@ pub fn make(
     let mut bntx_key = Key::new();
     bntx_key.text("recipe", TEXTURES_RECIPE);
     romfs_key(&mut bntx_key, textures::TEXTURES)?;
-    // (the keyboard's: the Switch's textures, host/prompts.c)
-    let drawn: Vec<&str> = names.iter().copied().filter(|f| *f != "keyboard").collect();
     let mut todo = Vec::new();
-    for &face in &drawn {
+    for &face in names {
         let mut key = bntx_key.clone();
         key.text("face", face);
         romfs_key(&mut key, FONT)?;
-        if let Some(f) = faces::face(face) {
+        if face == "keyboard" {
+            key.text("font", &font_key.hex());
+        } else if let Some(f) = faces::face(face) {
             key.text("kenney", &kenney.get(f.font).map(|b| build_core::key::sha1_hex(b)).unwrap_or_default());
         }
         cache.key_tree(&mut key, "hand", &sources.faces.join(face), ".png")?;
@@ -324,6 +324,12 @@ pub fn make(
             return Ok(done);
         }
         let textures = read.unwrap_or_default();
+        let keyboard_font = if todo.iter().any(|(face, _, _)| *face == "keyboard") {
+            let bytes = std::fs::read(&font_path).map_err(|e| Error::io(&font_path, e))?;
+            unwrap(&bytes)?.1
+        } else {
+            Vec::new()
+        };
         let next = AtomicUsize::new(0);
         let results: Vec<Mutex<Option<Result<()>>>> = todo.iter().map(|_| Mutex::new(None)).collect();
         std::thread::scope(|s| {
@@ -332,17 +338,8 @@ pub fn make(
                     loop {
                         let i = next.fetch_add(1, Ordering::SeqCst);
                         let Some((face, _, _)) = todo.get(i) else { break };
-                        let r = face_file(
-                            face,
-                            &b,
-                            &textures,
-                            &game_font.1,
-                            &kenney,
-                            sources,
-                            out,
-                            o.dump.as_deref(),
-                            report,
-                        );
+                        let font = if *face == "keyboard" { &keyboard_font } else { &game_font.1 };
+                        let r = face_file(face, &b, &textures, font, &kenney, sources, out, o.dump.as_deref(), report);
                         *results[i].lock().unwrap_or_else(|p| p.into_inner()) = Some(r);
                     }
                 });
@@ -356,7 +353,7 @@ pub fn make(
         bntx = Some(b);
     }
     // (the game's bytes under every face's runs: kept while the faces' textures and the game's file are the same)
-    let bins: Vec<PathBuf> = drawn.iter().map(|f| out.join(f).join("textures.bin")).collect();
+    let bins: Vec<PathBuf> = names.iter().map(|f| out.join(f).join("textures.bin")).collect();
     let mut base_key = bntx_key.clone();
     for p in &bins {
         cache.key_maybe_file(&mut base_key, &p.to_string_lossy(), p)?;

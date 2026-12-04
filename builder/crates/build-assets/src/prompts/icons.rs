@@ -24,7 +24,7 @@ pub struct Masks {
 
 impl Icons {
     /// The icons of `face`: the game's font's for `switch` (`game`: the unwrapped font), else the face's Kenney font
-    /// (`kenney`). A pad input the face has no glyph for (in its cmap) has none.
+    /// (`kenney`). For `keyboard`, `game` is the generated prompt font, indexed by virtual key.
     pub fn new(face: &str, game: &[u8], kenney: Option<&[u8]>) -> Result<Icons> {
         fn parse<'b>(b: &'b [u8], what: &str) -> Result<ttf_parser::Face<'b>> {
             let f = ttf_parser::Face::parse(b, 0)
@@ -40,6 +40,17 @@ impl Icons {
             let outlines = SWITCH_ICON
                 .iter()
                 .map(|&c| char::from_u32(c).and_then(|c| f.glyph_index(c)).map(|g| Outline::of(&f, g)))
+                .collect();
+            return Ok(Icons { outlines, upem: f64::from(f.units_per_em()) });
+        }
+        if face == "keyboard" {
+            let f = parse(game, "the generated prompt font")?;
+            let outlines = std::iter::once(None)
+                .chain((1..256).map(|key| {
+                    char::from_u32(super::keys::KEY_BASE + key)
+                        .and_then(|c| f.glyph_index(c))
+                        .map(|g| Outline::of(&f, g))
+                }))
                 .collect();
             return Ok(Icons { outlines, upem: f64::from(f.units_per_em()) });
         }

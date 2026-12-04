@@ -91,7 +91,7 @@ pub struct Layer {
     pub texture: &'static str,
     /// The Switch button.
     pub sw: u8,
-    /// The pad input.
+    /// The pad input or virtual key.
     pub pad: u8,
     /// The picture (the texture's size: RGBA for ASTC, grey for BC4).
     pub im: Rc<Image>,
@@ -107,7 +107,7 @@ pub struct Inputs<'a> {
     pub bntx: &'a [u8],
     /// Its textures.
     pub textures: &'a HashMap<String, Texture>,
-    /// The game's icon font (unwrapped).
+    /// The game's icon font, or the generated prompt font for the keyboard face (unwrapped).
     pub game_font: &'a [u8],
     /// The face's Kenney font.
     pub kenney: Option<&'a [u8]>,
@@ -148,12 +148,14 @@ fn layer(name: String, texture: &'static str, sw: u8, pad: u8, im: Image) -> Lay
 pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) -> Result<Vec<Layer>> {
     let icons = Icons::new(face, inp.game_font, inp.kenney)?;
     let mut layers = Vec::new();
+    let keyboard = face == "keyboard";
+    let note_inputs = if keyboard { 256 } else { PADS.len() };
     // (the Switch face's default controls: the game's own textures)
     let keep = |s: &str, p: usize| icons.has(p) && !(face == "switch" && DEFAULT[sw(s)] == PADS[p]);
     for (name, s) in NOTES {
         let t = inp.tex(name)?;
         let (w, h) = (t.width, t.height);
-        for (p, pad_name) in PADS.iter().enumerate() {
+        for p in 0..note_inputs {
             if !keep(s, p) {
                 continue;
             }
@@ -162,8 +164,13 @@ pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) ->
             let (ox, oy) = (((w - m.icon.width) / 2) as i64, ((h - m.icon.height) / 2) as i64);
             im.paste_colour(&[255, 255, 255, 255], &m.shape, ox, oy);
             im.paste_colour(&[0, 0, 0, 255], &m.holes, ox, oy);
-            layers.push(layer(format!("{name}.{pad_name}.png"), name, sw(s) as u8, p as u8, im));
+            let file = if keyboard { format!("{name}.{p}.png") } else { format!("{name}.{}.png", PADS[p]) };
+            layers.push(layer(file, name, sw(s) as u8, p as u8, im));
         }
+    }
+    if keyboard {
+        hand_layers(inp, &mut layers)?;
+        return Ok(layers);
     }
     for (name, s) in LETTERS {
         let t = inp.tex(name)?;
@@ -438,6 +445,42 @@ pub fn textures_bin(entries: &[Entry]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ocarina_note_textures_follow_keyboard_glyphs() {
+        use crate::font::FontEdit;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../third_party/kenney_input_keyboard/kenney_input_keyboard_&_mouse.otf"
+        ));
+        let font = FontEdit::new(bytes).unwrap();
+        let keys = [(b'E', "keyboard_e"), (b'Q', "keyboard_q")];
+        let mapping: BTreeMap<_, _> = keys
+            .iter()
+            .map(|(key, glyph)| (super::super::keys::KEY_BASE + u32::from(*key), font.glyph_by_name(glyph).unwrap()))
+            .collect();
+        let font = font.write(&mapping, &BTreeSet::new()).unwrap();
+        let textures = NOTES
+            .iter()
+            .map(|&(name, _)| (name.to_string(), Texture { format: 0, width: 48, height: 32, gobs: 1, data: 0 }))
+            .collect();
+        let inputs = Inputs { bntx: &[], textures: &textures, game_font: &font, kenney: None, hand: None };
+        let layers = face_layers("keyboard", &inputs, &mut |_| {}).unwrap();
+        assert_eq!(layers.len(), NOTES.len() * keys.len());
+        for (name, button) in NOTES {
+            let glyph = |key| {
+                let layer = layers
+                    .iter()
+                    .find(|l| l.texture == name && l.sw == sw(button) as u8 && l.pad == key)
+                    .expect("each bound key has a texture for each note");
+                assert!(layer.im.data.chunks_exact(4).any(|p| p[3] != 0));
+                &layer.im.data
+            };
+            assert_ne!(glyph(b'E'), glyph(b'Q'), "{name} must distinguish E from Q");
+        }
+    }
 
     #[test]
     fn textures_of_another_size_are_not_drawn_on() {
