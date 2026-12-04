@@ -87,7 +87,7 @@ type, and no host code runs from a mod.
   the mods does not check for links: a mod folder, or a folder above it, that is a link is followed.
 - **Limits.** At most 32 folder levels inside a `romfs`; a RomFS path is bounded by `HOS_ROMFS_PATH` (1024 bytes,
   `host/romfs.h`), and a mod's file whose host path does not fit `MAX_PATH` is left out, with a log line.
-- **While the game runs.** Mods are indexed at start. A mod of scripts, ReShade presets or Menu themes added or removed, on disk or
+- **While the game runs.** Mods are indexed at start. A mod of scripts, or of files, ReShade presets, textures or Menu themes alone, added or removed, on disk or
   in `profile.json`, is taken in or out as the game runs; any other applies at the next start
   ([mods added and removed](../../modding/dev.md#mods-added-and-removed)). A switch `profile.json` changed is applied
   while the game runs ([hot reload](../../modding/dev.md)).

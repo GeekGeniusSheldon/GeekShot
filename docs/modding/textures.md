@@ -12,6 +12,7 @@ the endless loading screens that oversized RomFS textures do, and your images ar
 > its results used); the launcher's runner is not yet.
 
 - [What a pack is](#what-a-pack-is)
+- [Changes while the game runs](#changes-while-the-game-runs)
 - [Naming the game's textures](#naming-the-games-textures)
 - [The images](#the-images)
 - [What can and cannot be replaced](#what-can-and-cannot-be-replaced)
@@ -47,12 +48,30 @@ mods/
 
 `gfx.textures` is a low permission: a pack can change how the game looks, and nothing else. A pack has no script (`runtime`
 and `entry` are left out); a script mod cannot ask for `gfx.textures` yet. Turn the pack on in the Insert menu's Mods tab, or
-in the launcher, and start the game.
+in the launcher; in a running game it
+takes effect [at once](#changes-while-the-game-runs).
 
 **A pack holds your own images only.** Never put the game's textures in it, nor images made from them (an upscale or a
 repaint of the game's texture is made from the game's file). The mod portal refuses those (the Modding API spec's 15.4),
 and Longshot's rule is that nothing from the game leaves the player's PC. An upscale pack is a recipe the launcher runs on each
 player's own game ([upscale recipes](#upscale-recipes)).
+
+## Changes while the game runs
+
+With no restart:
+
+- a pack **switched** in the Mods tab or `profile.json`;
+- a pack **added to or removed from** `mods/` (an added one is off until you switch it on);
+- an **edit** under a folder mod's `textures/` (an image changed, added or removed), once the folder has been still for
+  0.3 s. A development mod (`mod run`) is walked every 2 s.
+
+The packs are read again off the game's threads (the first one of a run makes the texture index, which takes a while),
+then the textures already loaded are looked up again, a few each frame, so a change appears over a moment rather than at
+once.
+
+These wait for the next start: a pack with a [`recipe.json`](#recipes), a mod that also brings code or other things a
+start makes, a new version of a pack (from the store, or a `.lsmod` changed in place), and anything with
+`HOS_MODS_WATCH=0`.
 
 ## Naming the game's textures
 
@@ -127,6 +146,7 @@ RomFS mod) changes what the texture is: a pack's image then replaces that mod's 
 - `texture packs: <mod>: <image>: <why> (the game's own texture is drawn)`: the PNG could not be read;
 
 and while the game runs, `vk: texture packs: texture #... : <file>:<name> from <mod>` for the first textures replaced.
+A change of the packs logs `vk: texture packs: <n> textures are replaced when the game uploads them` again.
 
 The texture is recognised by its bytes, which is checked against the game's file when it is uploaded. That the two are the
 same, byte for byte, for every texture is the part not yet confirmed in a game run (spike S5); a texture whose upload

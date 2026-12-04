@@ -86,6 +86,7 @@ struct Texture {
     bool freed_listed = false;     // (finalized by the game and listed by blocks_hash: its image may serve a new texture)
     bool reuse_retire = false;     // (its image served one: it goes at the next texture_frame unless used again first)
     PackImage* pack = nullptr;     // (longshot) a texture pack's image its sampled views use instead: texture_pack.h
+    uint64_t pack_size = 0, pack_hash = 0;   // (and the size and full hash of the uploaded bytes that image replaces)
     uint32_t checked_epoch = 0;
     uint64_t last_frame = 0;  // the present it was last used in (the cache's age)
     std::atomic<uint8_t> sieve_visited{0}; // (longshot) SIEVE (NSDI 2024) revisited bit: atomic for parallel recording fast path

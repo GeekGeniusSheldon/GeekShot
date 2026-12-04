@@ -704,7 +704,8 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
 1. **A texture is known by its bytes, never by its address.** The renderer's texture is a GPU address and a descriptor, and
    the game moves its textures (the game side's texture compaction), so nothing else names it. For each texture a pack
    replaces, the game side gives the renderer its data's size, signature and full hash in the file the game is served
-   (`GameTextureReplacement`), worked out by `game_init` before the renderer starts and fixed from then on. The game side
+   (`GameTextureReplacement`), worked out by `game_init` before the renderer starts, and again on a thread of its own when
+   a pack is switched, added, removed or edited while the game runs (rule 8). The game side
    (`api::textures::start`, the rules in `content::textures`) names a pack's images from the texture index,
    `modcache/texture_index.txt`, made once from the player's own RomFS (each `.bntx.zs` file's header, made again when
    the texture files or their sizes change), and keeps each replaced texture's numbers in `modcache/texture_hashes.txt` by
@@ -739,9 +740,9 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
    bytes count in the texture cache's (`total_bytes`), and the ones no texture uses are kept up to `kPackKeep` (512 MB), then
    let go oldest first, once the GPU is done with them. The pack image's layout change, copy and blits go on the upload
    command buffer, submitted before the recording that samples it.
-6. **No pack, nothing runs.** `pack_on()` asks the game side once (`MkwVkHost`'s three texture-pack
-   members set, then `game_texture_replacement(0, ...)`); with no replacement nothing is hashed beyond what the ASTC reuse
-   does and no thread is made. `RX_VK_TEX_PACKS=0` draws the game's own textures with packs on, for an A/B.
+6. **No pack, nothing runs.** With `game_texture_replacements_generation()` at 0 (no pack has replaced a texture in
+   this run) nothing is listed or hashed beyond what the ASTC reuse does and no thread is made; the renderer reads that
+   one number each frame. `RX_VK_TEX_PACKS=0` draws the game's own textures with packs on, for an A/B.
 7. **Unverified (S5): the uploaded storage is the BRTI's data byte for byte**, including the padding of its levels. The check
    is one game run, twice: `RX_VK_LOG_TEX_HASH=1` in one area (each first whole upload's L.size, full hash and signature;
    with a pack on, also over the replaced sizes the slack reaches), written to `logs/longshot_texture_hashes.txt`, never to
@@ -752,6 +753,14 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
 The renderer also exports `mkwvk_texture_decode` (`gpu/vk/texture_decode.cpp`, looked up by name by `host/rx_backend.c` when
 the back end loads, given to the game side as `hos_texture_decode`): level 0 of a BNTX texture made RGBA8 on the CPU for an
 upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own BC1 to BC5 and BC7 ones (`tests/test_texture_decode.py`).
+8. **The packs may change while the game runs.** A replacement has an id, one for its bytes and its image (path, size and
+   time), which the game side keeps for the process: the renderer's decode thread and images are keyed by it, so a change
+   never moves one under them. When `game_texture_replacements_generation` moves, `texture_frame` reads the list into a
+   new table (never changing one an upload may be reading) and looks every uploaded texture up again, those with an
+   override first, for at most `kPackSweepNs` (1 ms) a frame (`pack_resweep`). An override is decided by the size and
+   hash its upload matched, kept on the texture, so nothing is read for it. A texture without one is read only while its
+   storage is still what was uploaded (`pack_storage_unchanged`); one written since is looked up at its next upload. A
+   texture the GPU wrote keeps the game's content. A decode thread that does not start is tried again 5 s on. Recipes stay the start's, so a pack with one waits for the next start.
 
 ## Screen effects
 

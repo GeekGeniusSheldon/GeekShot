@@ -1,8 +1,13 @@
 //! The reload of the map after a change to its files (asset reload, Preview; the C's `host/modapi/reload.c`): a
 //! rebuild of the RomFS layers while the game runs (hot reload, `Loader`'s rebuild) that changes a file the game
-//! opened since its map began loading (`content::layers::Layers::opened`) asks for it ([`MapReload::ask`]), which the
-//! Mods tab offers as "Reload the map to see the change" ([`MapReload::offer`], [`MapReload::now`]); in dev mode it is
-//! made at once. What the game loaded keeps its bytes until it loads them again, so the reload is the game's own load
+//! opened since its map began loading (`content::layers::Layers::opened`) asks for it ([`MapReload::ask`]).
+//!
+//! **Only dev mode reloads** (`--mod-dev`, the game's test mode): the reload is made at once, and one that failed is
+//! offered again in the Mods tab ([`MapReload::offer`], [`MapReload::now`]). The map is entered through an entrance,
+//! which can start a story event, so a player's save is never taken through it: outside dev mode the Mods tab only says
+//! that parts of the change may need a restart to show, until the next start (the game may keep a file across maps).
+//!
+//! What the game loaded keeps its bytes until it loads them again, so the reload is the game's own load
 //! of the same map: Link is taken there through the game's map change (`game_core::travel`'s queue, as `world.travel` is),
 //! and once the map has loaded again and he is in play, put back where he stood, facing as he faced.
 //!
@@ -81,6 +86,8 @@ pub struct Offer {
     pub busy: bool,
     /// The last reload's failure, "" none.
     pub why: String,
+    /// Outside dev mode: the map loaded a path that changed since, which may not show before a restart.
+    pub later: bool,
 }
 
 /// What any thread reads and asks.
@@ -91,6 +98,8 @@ struct Shared {
     go: bool,
     busy: bool,
     why: String,
+    /// [`Offer::later`].
+    later: bool,
     /// A change made while a reload runs: offered again once it is done.
     again: bool,
 }
@@ -146,7 +155,14 @@ impl MapReload {
     #[must_use]
     pub const fn new() -> MapReload {
         MapReload {
-            shared: Mutex::new(Shared { offered: 0, go: false, busy: false, why: String::new(), again: false }),
+            shared: Mutex::new(Shared {
+                offered: 0,
+                go: false,
+                busy: false,
+                why: String::new(),
+                later: false,
+                again: false,
+            }),
             machine: Mutex::new(Machine {
                 step: Step::Idle,
                 ticket: 0,
@@ -163,8 +179,7 @@ impl MapReload {
         }
     }
 
-    /// The map loads watched from now (the loader's start of hot reload); `dev`: dev mode, where a reload asked is
-    /// made at once.
+    /// The map loads watched from now (the loader's start of hot reload); `dev`: dev mode, the only one that reloads.
     pub fn watch(&self, dev: bool) {
         self.dev.store(dev, Ordering::Relaxed);
         self.watching.store(true, Ordering::Release);
@@ -176,8 +191,8 @@ impl MapReload {
         self.watching.load(Ordering::Acquire)
     }
 
-    /// A rebuild changed `paths` paths the map loaded (`rel` the first): the reload offered, or made at once in dev
-    /// mode. Said in the log.
+    /// A rebuild changed `paths` paths the map loaded (`rel` the first): the map reloaded in dev mode, else noted as a
+    /// change that may need a restart to show. Said in the log.
     pub fn ask(&self, paths: u32, rel: &str) {
         if paths == 0 {
             return;
@@ -185,20 +200,22 @@ impl MapReload {
         let dev = self.dev.load(Ordering::Relaxed);
         {
             let mut s = lock(&self.shared);
-            s.offered = s.offered.saturating_add(paths);
-            s.why.clear();
             if dev {
+                s.offered = s.offered.saturating_add(paths);
+                s.why.clear();
                 s.go = true;
-            }
-            if s.busy {
-                s.again = true;
+                if s.busy {
+                    s.again = true;
+                }
+            } else {
+                s.later = true;
             }
         }
         host_sys::log::info(&format!(
             "mods: {paths} changed path{} loaded in this map ({rel}{}): {}",
             if paths == 1 { " is" } else { "s are" },
             if paths > 1 { " and more" } else { "" },
-            if dev { "the map is reloaded (dev mode)" } else { "the Mods tab offers to reload the map" }
+            if dev { "the map is reloaded (dev mode)" } else { "parts of this change may need a restart to show" }
         ));
     }
 
@@ -206,13 +223,14 @@ impl MapReload {
     #[must_use]
     pub fn offer(&self) -> Offer {
         let s = lock(&self.shared);
-        Offer { paths: s.offered, busy: s.busy, why: s.why.clone() }
+        Offer { paths: s.offered, busy: s.busy, why: s.why.clone(), later: s.later }
     }
 
-    /// The Mods tab's Reload: made at the next frame. `false` when none is offered or one is under way. Any thread.
+    /// The Mods tab's Reload: made at the next frame. `false` outside dev mode, when none is offered or while one is
+    /// under way. Any thread.
     pub fn now(&self) -> bool {
         let mut s = lock(&self.shared);
-        let ok = s.offered > 0 && !s.busy;
+        let ok = self.dev.load(Ordering::Relaxed) && s.offered > 0 && !s.busy;
         if ok {
             s.go = true;
             s.why.clear();
@@ -513,18 +531,35 @@ mod tests {
         }
     }
 
+    /// The reload enters the map through an entrance, which can start a story event: never outside dev mode.
     #[test]
-    fn a_reload_offered_takes_link_back_into_the_map_and_where_he_stood() {
+    fn outside_dev_mode_no_reload_is_offered_or_made() {
         let main = MainThread::for_tests();
         let r = MapReload::new();
         let g = Fake::new();
         r.watch(false);
-        assert!(!r.now(), "nothing offered");
         r.ask(2, "Model/X.bfres.zs");
-        assert_eq!(r.offer(), Offer { paths: 2, busy: false, why: String::new() });
+        assert_eq!((r.offer().paths, r.offer().busy), (0, false), "nothing to press");
+        assert!(r.offer().later, "said: it may need a restart");
+        assert!(!r.now(), "and nothing that asks for it is taken");
+        *g.travel.borrow_mut() = Travel::Taken;
         frames(&r, &main, &g, 3);
-        assert!(!r.offer().busy, "offered, not made: the player's Reload makes it");
-        assert!(r.now());
+        assert!(!r.offer().busy);
+        assert_eq!(g.moves.get(), 0);
+        static LAYERS: content::layers::Layers = content::layers::Layers::new();
+        r.map_loading(&LAYERS);
+        assert!(r.offer().later, "the game may keep the file across maps: still said");
+    }
+
+    #[test]
+    fn a_reload_takes_link_back_into_the_map_and_where_he_stood() {
+        let main = MainThread::for_tests();
+        let r = MapReload::new();
+        let g = Fake::new();
+        r.watch(true);
+        assert!(!r.now(), "nothing asked");
+        r.ask(2, "Model/X.bfres.zs");
+        assert_eq!((r.offer().paths, r.offer().busy), (2, false));
         r.frame(&main, &g);
         assert!(r.offer().busy);
         // (the map change taken, then the map loaded again; he arrives at the map's start)

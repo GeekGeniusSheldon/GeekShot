@@ -30,12 +30,14 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 LIFETIME = r"""
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #include "texture_pack.h"
@@ -68,7 +70,27 @@ struct PackImage {
     uint64_t bytes = 0, last_frame = 0, last_value = 0;
     bool busy() const { return state == 0 || state == 1; }
 };
-struct Texture { PackImage* pack = nullptr; uint64_t last_value = 0, gpu = 0x1000; uint32_t id = 1; };
+struct Texture {
+    PackImage* pack = nullptr;
+    uint64_t last_value = 0, gpu = 0x1000;
+    uint32_t id = 1;
+    uint64_t guest_size = 0, bytes_hash = 0;   // (bytes_hash: stands for what its storage holds)
+    bool uploaded = true, gpu_written = false;
+    uint64_t pack_size = 0, pack_hash = 0, blocks_hash = 0;
+    bool astc = false;
+    // (where its storage is, for whether it still holds what was uploaded)
+    struct Run { uint64_t off, guest, n; };
+    uint64_t guest = 0, upload_gen = 0, buffer_wrote = 0;
+    uint32_t runs_maps_gen = 0;
+    std::vector<Run> runs;
+    std::vector<uint64_t> page_map;
+};
+static std::vector<uint64_t> written;   // (guest addresses the CPU wrote since the upload)
+bool memory_written_since(uint64_t guest, uint64_t, uint64_t) {
+    return std::find(written.begin(), written.end(), guest) != written.end();
+}
+uint64_t gpu_wrote_into(const Texture& t) { return t.buffer_wrote; }
+static int looked = 0;
 std::mutex pack_mu;
 texture_pack::Images<PackImage> pack_images;
 std::deque<PackImage*> pack_queue;
@@ -79,6 +101,48 @@ int64_t pack_dropped = 0, pack_attached = 0;
 int logged = 0;
 void logf(const char*, ...) { logged++; }
 @@CUT@@
+// ---- the packs changing while the game runs: the game side's list, and the textures looked up again ----
+struct GameTextureReplacement { uint64_t hash, signature, size; const char *name, *mod_id; uint32_t id; };
+static uint64_t game_generation = 0;
+static std::vector<GameTextureReplacement> game_list;
+struct Host {
+    uint64_t (*game_texture_replacements_generation)();
+    int (*game_texture_replacement)(int, GameTextureReplacement*);
+    uint64_t (*gpu_guest)(uint64_t);
+    uint32_t (*maps_generation)();
+    uint32_t (*vmap_generation)();
+};
+static uint64_t mapped_at = 0x5000;   // (where a virtual pool's pages are mapped now)
+static uint32_t maps = 0;
+static Host host_stand{[] { return game_generation; },
+                       [](int i, GameTextureReplacement* out) {
+                           if ((size_t)i >= game_list.size()) return 0;
+                           *out = game_list[i];
+                           return 1;
+                       },
+                       [](uint64_t gpu) { return mapped_at + (gpu & 0xFFFFFF); },
+                       []() { return maps; },
+                       []() { return 0u; }};
+static Host* host = &host_stand;
+std::atomic<const texture_pack::Table*> pack_table_now{nullptr};
+std::vector<std::unique_ptr<const texture_pack::Table>> pack_tables;
+std::atomic<uint64_t> pack_seen{0};
+std::atomic<bool> pack_any{false};
+void pack_decode_thread() {}
+bool pack_replaceable(const Texture&) { return true; }
+// (the lookup stood in for by the texture's one number: the real two stages are test_texture_pack.cpp's)
+const texture_pack::Table& pack_table();
+const texture_pack::Wanted* pack_lookup(const Texture& tex, uint64_t total, uint64_t) {
+    looked++;
+    return pack_table().find(total, tex.bytes_hash);
+}
+void pack_attached_log(const Texture&, const texture_pack::Wanted&) {}
+std::unordered_map<int, std::unique_ptr<Texture>> textures;
+using Key = int;
+std::deque<Key> pack_sweep;
+bool pack_failed_stale = false;
+constexpr int64_t kPackSweepNs = 1000000000;
+@@SWAP@@
 static int failures = 0;
 static void expect(bool ok, const char* what) {
     if (!ok) std::printf("FAIL: %s\n", what), failures++;
@@ -154,7 +218,104 @@ int main() {
     expect(same(pack_components(bgra, 4), B, G, R, Z), "a swizzle that swaps: the game's, on the pack's image");
     const unsigned alpha[4] = {NVN_TEXTURE_SWIZZLE_A, NVN_TEXTURE_SWIZZLE_A, NVN_TEXTURE_SWIZZLE_A, NVN_TEXTURE_SWIZZLE_A};
     expect(same(pack_components(alpha, 3), O, O, O, O), "the alpha of an RGB format reads one");
+    // ---- no pack: the game side is not even listed ----
+    expect(!pack_load() && !pack_table_now.load() && !pack_any, "generation 0: nothing is read");
+    // ---- a pack comes while textures are already uploaded ----
+    for (int i = 1; i <= 3; i++) {
+        auto t = std::make_unique<Texture>();
+        t->guest_size = 64, t->bytes_hash = 100 + i, t->guest = 0x100 * i;
+        textures[i] = std::move(t);
+    }
+    textures[3]->gpu_written = true;
+    game_list = {{101, 1, 64, "f:a", "a/pack", 40}, {103, 1, 64, "f:c", "a/pack", 41}};
+    game_generation = 1;
+    expect(pack_load() && pack_any, "a new generation: a new table");
+    expect(!pack_load(), "the same generation: not read again");
+    uint64_t before = pack_generation;
+    pack_sweep_start();
+    pack_sweep_step();
+    expect(textures[1]->pack && textures[1]->pack->index == 40, "an uploaded texture a new pack replaces takes its image");
+    expect(!textures[2]->pack, "...one it does not replace keeps its own");
+    expect(!textures[3]->pack, "...and one the GPU wrote is the game's content");
+    expect(pack_generation != before && pack_sweep.empty(), "the resolved views go stale once an override came");
+    // ---- the image edited: another id for the same bytes, another image ----
+    PackImage* first = textures[1]->pack;
+    game_list[0].id = 42;
+    game_generation = 2;
+    expect(pack_load(), "edited");
+    pack_sweep_start();
+    pack_sweep_step();
+    expect(textures[1]->pack && textures[1]->pack->index == 42 && textures[1]->pack != first && first->users == 0,
+           "an edited image takes the old one's place");
+    // ---- the pack switched off: every override goes ----
+    game_list.clear();
+    game_generation = 3;
+    before = pack_generation;
+    expect(pack_load(), "the last pack switched off: an empty table");
+    pack_sweep_start();
+    pack_sweep_step();
+    expect(!textures[1]->pack && pack_generation != before, "the game's own texture is drawn again");
+    // ---- an image that could not be read (its pack moved away while it was decoded), then the same one back ----
+    game_list = {{101, 1, 64, "f:a", "a/pack", 50}};
+    game_generation = 4;
+    expect(pack_load(), "back");
+    pack_sweep_start();
+    pack_sweep_step();
+    expect(textures[1]->pack != nullptr, "attached");
+    textures[1]->pack->state = PACK_FAILED;
+    game_list.clear();
+    game_generation = 5;
+    expect(pack_load(), "moved away");
+    pack_sweep_start();
+    pack_sweep_step();
+    game_list = {{101, 1, 64, "f:a", "a/pack", 50}};
+    game_generation = 6;
+    expect(pack_load(), "and back");
+    pack_queue.clear();
+    pack_sweep_start();
+    pack_sweep_step();
+    expect(textures[1]->pack && textures[1]->pack->state == PACK_QUEUED && pack_queue.size() == 1,
+           "an image that failed before is decoded again");
     if (failures) return 1;
+    // ---- the storage rewritten since the upload, with another replaced texture's bytes: the image still holds the old ones ----
+    textures[1]->pack->state = PACK_READY;
+    textures[3]->gpu_written = false;
+    game_list = {{101, 1, 64, "f:a", "a/pack", 60}, {103, 1, 64, "f:c", "a/pack", 61}, {102, 1, 64, "f:b", "a/pack", 62}};
+    textures[1]->bytes_hash = 103, textures[2]->bytes_hash = 103;
+    written = {0x100, 0x200};
+    game_generation = 7;
+    looked = 0;
+    expect(pack_load(), "rewritten");
+    pack_sweep_start();
+    pack_sweep_step();
+    expect(textures[1]->pack && textures[1]->pack->index == 60,
+           "an override follows the bytes its upload matched, not what the storage holds now");
+    expect(!textures[2]->pack, "a rewritten storage is not matched against an image that never had those bytes");
+    expect(textures[3]->pack && textures[3]->pack->index == 61 && looked == 1,
+           "...and only the storage still as uploaded is read");
+    game_list.erase(game_list.begin());
+    game_generation = 8;
+    expect(pack_load(), "its pack off");
+    pack_sweep_start();
+    pack_sweep_step();
+    expect(!textures[1]->pack, "an override whose pack went is dropped, rewritten storage or not");
+    // ---- whether a storage is as uploaded: a GPU buffer's write, and a virtual pool's pages ----
+    Texture t;
+    t.guest = 0x900, t.guest_size = 64;
+    expect(pack_storage_unchanged(t), "nothing wrote it");
+    t.buffer_wrote = 3;
+    expect(!pack_storage_unchanged(t), "a GPU buffer wrote it");
+    Texture v;
+    v.gpu = 1ull << 40, v.guest_size = 0x20000;
+    v.page_map = {0x5000, 0x15000};
+    v.runs = {{0, 0x5000, 0x20000}};
+    maps = 1;
+    expect(pack_storage_unchanged(v), "mappings changed elsewhere: its own pages as they were");
+    expect(v.runs_maps_gen == 0 && v.page_map[0] == 0x5000, "...asked only: its next use still sees any change");
+    mapped_at = 0x9000;
+    expect(!pack_storage_unchanged(v), "a page mapped elsewhere");
+    mapped_at = 0x5000, written = {0x5000};
+    expect(!pack_storage_unchanged(v), "a page's memory written");
     std::printf("texture_pack lifetime: ok\n");
     return 0;
 }
@@ -171,7 +332,14 @@ def lifetime_source():
            block(src, "void pack_decode_queue(PackImage* img) {"),
            block(src, "void pack_detach(Texture& tex, const char* why) {"),
            block(src, "bool pack_attach(Texture& tex, const texture_pack::Wanted& w) {")]
-    return LIFETIME.replace("@@CUT@@", "\n".join(cut))
+    swap = [block(src, "const texture_pack::Table& pack_table() {"),
+            block(src, "bool pack_load() {"),
+            block(src, "void pack_reupload(Texture& tex, uint64_t total) {"),
+            block(src, "bool pack_storage_unchanged(const Texture& tex) {"),
+            block(src, "void pack_resweep(Texture& tex) {"),
+            block(src, "void pack_sweep_start() {"),
+            block(src, "void pack_sweep_step() {")]
+    return LIFETIME.replace("@@CUT@@", "\n".join(cut)).replace("@@SWAP@@", "\n".join(swap))
 
 
 def check_source():
@@ -179,7 +347,7 @@ def check_source():
     for needle in ('#include "texture_pack.h"',
                    "if ((dirty || tex.uploaded) && (tex.pack || pack_on())) pack_reupload(tex, total);",
                    "pack_first_upload(tex, total);   // (texture packs: the hash just made is the full one",
-                   "texture_pack::lookup(pack_table, total, known, read, bytes, &c)",
+                   "texture_pack::lookup(pack_table(), total, known, read, bytes, &c)",
                    "pack_lookup(tex, total, tex.astc ? tex.blocks_hash : 0)",
                    "pack_frame();"):
         if needle not in src:
@@ -187,7 +355,7 @@ def check_source():
     upload = block(src, "bool upload_inner(Texture& tex, const Ranges* dirty) {")
     if upload.index("pack_reupload(tex, total)") > upload.index("reuse_upload(tex, total)"):
         raise SystemExit("upload_inner must look an upload after the first up again before the upload's other paths return")
-    if "if (tex.pack && w && tex.pack->hash == w->hash) return;" not in block(src, "void pack_reupload(Texture& tex, uint64_t total) {"):
+    if "if (tex.pack && w && tex.pack->index == w->index) return;" not in block(src, "void pack_reupload(Texture& tex, uint64_t total) {"):
         raise SystemExit("pack_reupload no longer keeps the override for the same bytes")
     if "} else if (!dirty && !tex.uploaded) {\n        pack_first_upload(tex, total);" not in upload:
         raise SystemExit("upload_inner no longer looks up a non-ASTC texture's first whole upload")
@@ -229,10 +397,9 @@ def check_source():
         raise SystemExit("pack_to_gpu must record the image's first layout change on the upload command buffer, before its copy")
     if view.count("pack_view(") != 1:
         raise SystemExit("texture_view uses the override outside its sampled views")
-    on = block(src, "bool pack_on() {")
-    if "if (!host->game_texture_replacement || !host->game_texture_replacement_image ||" not in on or \
-            "!host->game_texture_replacement(0, &r)" not in on:
-        raise SystemExit("pack_on must answer false, asking nothing more, when the host has no pack")
+    wanted = block(src, "bool pack_wanted() {")
+    if "if (!host->game_texture_replacement || !host->game_texture_replacement_image ||" not in wanted:
+        raise SystemExit("pack_wanted must answer false for a host without the packs' functions")
     frame = block(src, "void pack_frame() {")
     if frame.index("pack_on()") > frame.index("pack_images.trim"):
         raise SystemExit("pack_frame must do nothing with no pack")
@@ -241,10 +408,11 @@ def check_source():
     #  after them: tests/vk_host_members.py; host/rx_backend.c's vk_host sets each to the game side's function)
     want = ["game_texture_replacement", "game_texture_replacement_image", "game_texture_replacement_free"]
     later = ["game_post_report", "game_world_draws", "game_world_models"]
-    if api_version(api) < 54 or not in_order(host_members(api), ["builder_open"] + want + later):
+    if api_version(api) < 93 or not in_order(host_members(api), ["builder_open"] + want + later) or \
+            not in_order(host_members(api), ["game_reshade_generation", "game_texture_replacements_generation"]):
         raise SystemExit("vk_api.h: MkwVkHost's game_texture_replacement functions are not version 54's, before 55's and 56's")
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
-    wrong = host_sets(host_table(backend), [(m, m) for m in want + later])
+    wrong = host_sets(host_table(backend), [(m, m) for m in want + later + ["game_texture_replacements_generation"]])
     if wrong:
         raise SystemExit("host/rx_backend.c: vk_host does not set the texture packs' three, 55's two and 56's one to the game "
                          "side's (member, wanted, set): %r" % wrong)

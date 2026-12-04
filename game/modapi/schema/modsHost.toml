@@ -10,7 +10,7 @@ name = "modsHost"
 module = "longshot/mods-host"
 since = "0.1"
 doc = """The Mods tab's data and edits: the list of mods with each one's page (its switch, state, settings, \
-permissions, code's warning, About), the list's own lines (the reload of the map, the restart to apply), the lines \
+permissions, code's warning, About), the list's own lines (the map reload, the restart to apply), the lines \
 across mods (keybinds, commands, HUD roots), the cheats folders bring and the permission prompt waiting (`tab`), and \
 the player's changes, each made by the loader at the next acquire phase. For Longshot's own Mods tab (the system mod \
 `system/mods-tab`), which draws all of it with `longshot/ui`. Needs `mods.host`, which only Longshot's own system mods \
@@ -144,7 +144,9 @@ export interface ModsHostTab {
   readonly safeStart: number;
   /** The sandbox off or partial, in words ("": the game is confined whole), for the list's first line. */
   readonly sandbox: string;
-  readonly reload: { readonly paths: number; readonly busy: boolean; readonly why: string };
+  /** The map reload after a change to its files. `paths`, `busy`, `why` in dev mode alone; `later` outside it: a
+   * changed file the map had loaded may need a restart to show (said, nothing to press). */
+  readonly reload: { readonly paths: number; readonly busy: boolean; readonly why: string; readonly later: boolean };
   readonly keybinds: readonly { readonly modId: string; readonly action: string; readonly label: string;
     readonly key: string | null; readonly pad: string | null; readonly setting: boolean; readonly clashes: readonly number[] }[];
   readonly commands: readonly { readonly modId: string; readonly id: string; readonly label: string; readonly help: string;
@@ -202,7 +204,7 @@ moves to or past it), `accept` (`{ id }`: its code's warning accepted), \
 `$debugKey`), `permission` (`{ id, name, on }`), `command` (`{ id, command, args }`: args an object, null each its \
 default; anything else is refused), `hud` (`{ id, key, place }`: `own`, a region's name or `hidden`), `answer` (`{ serial, allow }`: the \
 permission prompt), `cheat` (`{ index, on }`), `effect` (`{ id, index, on }`: a screen effect's player switch, the \
-renderer's), `debug` (`{ id }`: the menu closes and the mod's debug page opens in play), `reloadMap` (`{}`). An op it does not know, or an argument that is not \
+renderer's), `debug` (`{ id }`: the menu closes and the mod's debug page opens in play), `reloadMap` (`{}`: dev mode's). An op it does not know, or an argument that is not \
 one of its, is ModsHostError `bad_edit`."""
 params = [
   { name = "op", type = "string", doc = "The edit." },

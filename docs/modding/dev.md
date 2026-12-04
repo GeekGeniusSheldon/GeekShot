@@ -74,8 +74,8 @@ while the game runs: the Mods tab says "Changed while the game runs: ... Restart
 ## Mods added and removed
 
 A mod added to or removed from the profile while the game runs (a folder or a `.lsmod` in `mods/`, a store mod the
-profile pins or drops) is added to or taken out of the Mods tab, when it brings **scripts, ReShade presets or
-[Menu themes](themes.md)** and nothing a start makes:
+profile pins or drops) is added to or taken out of the Mods tab, when it brings **scripts, or data alone** (game files,
+ReShade presets, textures, [Menu themes](themes.md)) and nothing a start makes:
 
 - one that is added is on or off as a start would have it (a mod the profile does not name is off), asks for its
   permissions as at a start, and switches at once, with no restart offered. A mod waiting for it as a dependency loads;
@@ -83,8 +83,8 @@ profile pins or drops) is added to or taken out of the Mods tab, when it brings 
   entry stays in `profile.json`, so it is as it was when it comes back.
 
 These wait for the next start, and the tab says which: an added mod with code (`sites.toml`, `exefs/`, `native/`,
-`cheats/`), its own save folder or save flags, a game language, game files (`romfs/`, `patches/`, a content module),
-textures, no script, presets or themes, or the emulators' layout; a mod that one of those needs; and the removal of a mod
+`cheats/`), its own save folder or save flags, a game language, a content module, a `recipe.json` (it sizes what a
+start makes), a script with game files or textures, nothing at all, or an emulators' layout mod with more than `romfs/`; a mod that one of those needs; and the removal of a mod
 that plays and could not have been added this way. **Restart now** is offered for them.
 
 A mod that looked for an optional dependency once, at its start, does not see one added later.
@@ -99,46 +99,74 @@ held for the next start. A store mod the profile adds that the store does not ho
 A folder mod with the `gfx.shader` permission has its `reshade/` folder watched too, script or not: a change there reads
 the [ReShade presets](reshade.md#changes-while-the-game-runs) again and compiles the one in use. It reloads no script.
 
+## Mods of game files
+
+A mod of `romfs/` files or [typed patches](files.md) alone (a manifest mod with no script, content module or code, or
+an emulators' layout mod with only `romfs/`) is switched, added and removed while the game runs: the file layers are
+built again, and what changed is served from its next load.
+
+**A file the game already holds is not read again, and no game run has yet seen a visible change from a file mod switched,
+added or removed while the game runs.** After leaving an area and returning, the game read only a few of a mod's files
+again. A restart applies all of it. When the map you are in had loaded one of the files, the Mods tab
+[says so](#files-content-and-patches).
+
+It is all or nothing. When one of its files needs a larger entry in the resource size table than the game read at its
+start (a file grown past the game's own, or a new one), none of the mod is served: the tab says it applies at the next
+start, and offers **Restart now**. A path whose served file left, with only such a larger one under it, is the game's own
+file until the next start, which is offered too.
+
+While the Mods tab's order or a waiting switch differs from the start's, the layers stay as they are: a mod switched on
+waits, one switched off or removed is still served (the tab says so), and both apply once the list is as it was.
+
+## Texture packs
+
+A folder mod with the `gfx.textures` permission has its `textures/` folder watched: a change there, or a switch of the
+pack, reads the [texture packs](textures.md#changes-while-the-game-runs) again.
+
 ## Files, content and patches
 
 > **Not in this Longshot yet.** A new version of a mod that is already there (a package replaced in place, a pin moved
 > to another version) while the game runs applies at the next start. `profile.json` is read again when it
 > changes: a switch it changed is applied while the game runs. A change of a mod's `mod.toml`, `exefs/`, `native/`,
 > `sites.toml` or `cheats/` checks the mods' code against the build again, and the Mods tab offers **Restart** to
-> apply it. The Mods tab does not show the map's reload line yet; dev mode makes the reload by itself, and the log says
-> when one is offered.
+> apply it.
 
 A **folder** mod's files the game serves are rebuilt while it runs too: its `romfs/` files, its
 [typed patches](files.md) (`patches/`: by path, rows, placements, texts) and its [content module](content.md). Once a
-change in such a mod's folder has been still for 0.3 s the game builds the file layers again, on the main thread at the
-next frame. What is the same as before is found made in `modcache/`, not made again,
+change in such a mod's folder has been still for 0.3 s the game builds the file layers again, on a thread of its own
+(`lsmod-layers`) so the game keeps running; the new files are served once all are built, and a change made meanwhile is
+built after it. A content module's scripts still run on the game's thread first. What is the same as before is found made in `modcache/`, not made again,
 so only what the change touches is made: the patched file of that path, the pack a member goes into, the content
 module's outputs when its scripts changed (it runs again). The log says each path served anew:
 
 ```text
 mods: hot reload: Life/LifeParameters/Enemy_Octorok.game__life__LifeParameters.bgyml changed: served anew from its next load
 mods: hot reload: local/tougher-octoroks: rebuilt while the game runs, 1 paths served anew from their next load, 0 held to the next start, 12 ms
+mods: hot reload: rebuilt off the game's thread in 12 ms, 1 ms of work on it
 ```
 
-The game reads a file when it loads it, so a change **applies on next load**, as the Mods tab says: re-enter the area,
-or do what makes the game load that file again. A file the game has already loaded keeps its old bytes until then, and
-a file it has open keeps reading the old one.
+A file's new bytes are served from the next time the game reads it. **A file the game already holds is not read again**,
+and a file it has open keeps reading the old one. Which files the game reads again, and when, is its own: after leaving
+an area and returning it read only a few of a mod's files again, and **no visible change has been seen in a game run**.
+Restart the game to see all of a change.
 
-**The reload of the map** (Preview: not yet tried in a game run). When a rebuild changes a file the game opened since the
-map you are in began loading (a skin, a model, an enemy's parameters), the Mods tab's first line is **Reload the map to
-see the change**, and the log says so:
+**A file the map had loaded.** When a rebuild changes a file the game opened since the map you are in began loading (a
+skin, a model, an enemy's parameters), the Mods tab says **Parts of this change may need a restart to show**, with
+nothing to press, until the next start (the game may keep a file across maps), and the log says the same:
 
 ```text
-mods: 1 changed path is loaded in this map (Model/Made_Up.bfres.zs): the Mods tab offers to reload the map
+mods: 1 changed path is loaded in this map (Model/Made_Up.bfres.zs): parts of this change may need a restart to show
 ```
 
-Its Enter takes Link back into the same map through the game's own map change (as [`world.travel`](world.md) does: the
-same queue, so a travel waiting is replaced) and, once the map has loaded again and he is in play, puts him back where he
-stood, facing as he faced. The game loads the map's files again, the changed ones from their new bytes. In dev mode
-(`Longshot.exe mod run`) the reload is made by itself. What it does not do:
+**The reload of the map, in dev mode only** (`Longshot.exe mod run`, the game's test mode; Preview). There the map is
+reloaded by itself: Link is taken into the same map through the game's own map change (as [`world.travel`](world.md)
+does: the same queue, so a travel waiting is replaced) and, once the map has loaded again and he is in play, put back
+where he stood, facing as he faced. **It enters the map through one of its entrances, which can start a story event**:
+in a game run it started a story cutscene, and the reload then failed with Link not in play. Develop on a save you can
+lose. This is why players are never offered it. A reload that failed says why in the Mods tab's first line, **Reload
+the map to see the change**, whose Enter tries again. What it does not do:
 
-- a map that is in no destination of [`world.destinations()`](world.md) is not reloaded (the line says so): the change
-  shows when you next enter it;
+- a map that is in no destination of [`world.destinations()`](world.md) is not reloaded (the line says so);
 - what the game loaded at its start and never loads again (the title screen's, what every map shares) is not reloaded;
 - the actors are the game's again, as after any load: what they did since the map loaded (an enemy defeated in this
   visit, a pot broken) is as the game makes it at a new entry. Actors a mod spawned go with the map, as at any map change
@@ -152,9 +180,9 @@ What it does not do while the game runs, each said in the log and on the Mods ta
   it once): one that grew past what the game sized it for, or a new file. It keeps its old bytes until the next start,
   which makes the table again. Changing a value without growing the file (a number, a name of the same length) applies
   on next load; adding keys, rows or text does not until the restart.
-- **A move, or a switch, in the Mods tab since the start**: the layers are the start's, so changes wait for the next
-  start until the list is as it was (this Longshot does not rebuild the layers for a switch or a move yet).
-- A packed mod (`.lsmod`), a mod's `mod.toml`, and the texture packs (`gfx.textures`) are as at the start.
+- **A move in the Mods tab since the start**, or a switch that waits for a start: the layers are the start's, so changes
+  wait for the next start until the list is as it was.
+- A packed mod (`.lsmod`) changed in place and a mod's `mod.toml` are as at the start.
 
 ## Source maps
 

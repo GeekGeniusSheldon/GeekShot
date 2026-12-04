@@ -245,6 +245,8 @@ function List({ cx }: { cx: Cx }) {
       {tab.sandbox ? <BuiltinTheme><Note tone="danger">{tab.sandbox}</Note></BuiltinTheme> : null}
       {reload ? <ActionLine cx={cx} focus="@reload" name={t("Reload the map to see the change")} value={reload.value}
         help={reload.help} onPress={reload.offered && cx.writable ? () => edit("reloadMap", {}) : null} /> : null}
+      {/* (outside dev mode: said, and nothing to press) */}
+      {tab.reload.later ? <Text style={look.muted}>{t("Parts of this change may need a restart to show")}</Text> : null}
       {restart ? <ActionLine cx={cx} focus="@restart" name={t("Restart now")} value={restart.value} help={restart.help}
         onPress={() => settle("restart", host.restartToApply())} /> : null}
       {tab.keybinds.length ? <OpenLine cx={cx} focus="@keybinds" name={t("Keybinds")} page={{ kind: "keybinds" }}

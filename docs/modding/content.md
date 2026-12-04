@@ -76,7 +76,8 @@ What it declares is **data**: the same declarations make the same files on every
 of your script files (and by the path, size and time of writing of the mod's other files, the data it may read), so an
 unchanged mod runs no content script at the next start and makes nothing again. A change of
 a script file runs the content module again: at the next start, or while the game runs for a folder mod
-([hot reload](dev.md#files-content-and-patches)), its new files served from their next load. The log says what each mod's content came to, and
+([hot reload](dev.md#files-content-and-patches)), its new files served from the next time the game reads them (a file it already holds is not read
+again: [files](dev.md#files-content-and-patches)). The log says what each mod's content came to, and
 whether its module ran or its kept plan was used:
 
 ```

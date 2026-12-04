@@ -2,8 +2,8 @@
 //! profile's `mods/`, and a source mod `profile.json` pins. The watch's notices and the builder's `profile_changed`
 //! bring it here.
 //!
-//! A mod of scripts, ReShade presets or Menu themes joins the running game: its row is switched at once, and neither it
-//! nor its leaving asks for a restart. One that brings anything a start makes ([`Loader::blocker`]) gets its row too, held until
+//! A mod of scripts, or of data alone (files, ReShade presets, textures, Menu themes), joins the running game: its row
+//! is switched at once, and neither it nor its leaving asks for a restart. One that brings anything a start makes ([`Loader::blocker`]) gets its row too, held until
 //! the next start, with the restart offered. A removed mod of the first kind is stopped and its row dropped; one that
 //! plays and cannot leave stays until the next start. A new version of a mod that is here (a changed `mod.toml`, a pin
 //! moved) still waits for the next start.
@@ -29,7 +29,7 @@ impl Loader {
     pub(super) fn blocker(&self, i: usize) -> Option<&'static str> {
         let r = &self.rows[i];
         if !r.is_manifest() {
-            return Some("it is a mod of the emulators' layout");
+            return (!self.files_alone(r)).then_some("it is a mod of the emulators' layout");
         }
         let Some(m) = self.manifest(&r.id) else { return Some("its mod.toml cannot be read") };
         let has = |d: &str| self.has_folder(r, d);
@@ -44,12 +44,16 @@ impl Loader {
             Some("it changes how the game saves")
         } else if !m.game_languages.is_empty() {
             Some("it adds a game language")
+        } else if self.data_only(r, &m) {
+            None
         } else if r.files || m.content.is_some() || has("romfs") || has("patches") {
             Some("it changes the game's files")
+        } else if m.lists(Permission::GfxTextures) && self.has_recipe(r) {
+            Some("its recipe sizes what the game's start makes")
         } else if m.lists(Permission::GfxTextures) || has("textures") {
             Some("it replaces textures")
-        } else if !m.has_script() && !self.looks_only(r, &m) {
-            Some("it has no script, ReShade presets or Menu themes")
+        } else if !m.has_script() {
+            Some("it has no script, files, ReShade presets, textures or Menu themes")
         } else {
             None
         }
@@ -125,7 +129,7 @@ impl Loader {
     }
 
     /// The profile's mods as a start would find them now, and the copies behind them (`None`: no profile).
-    fn look(&mut self) -> Option<(Vec<Row>, Vec<Found>)> {
+    pub(super) fn look(&mut self) -> Option<(Vec<Row>, Vec<Found>)> {
         let dir = self.cfg.mods_dir()?;
         let mods_dir = self.cfg.disk.kind(&dir) == Some(EntryKind::Dir);
         let rows = std::mem::take(&mut self.rows);
@@ -292,7 +296,7 @@ impl Loader {
     }
 
     /// The candidates whose id no row has, added at the end of the list.
-    fn join(&mut self, services: &mut Services, candidates: Vec<Row>, copies: Vec<Found>, list: &ModsList) {
+    pub(super) fn join(&mut self, services: &mut Services, candidates: Vec<Row>, copies: Vec<Found>, list: &ModsList) {
         let first = self.rows.len();
         for mut row in candidates {
             if self.row(&row.id).is_some() {
@@ -405,11 +409,23 @@ impl Loader {
                     self.switch_dirty = true;
                 }
                 let (path, package) = (r.path.clone(), r.kind == RowKind::Manifest { package: true });
+                // (a mod of data alone may bring files: its folder's are watched; a script mod's never)
+                let data = self.rows[i].kind == RowKind::Manifest { package: false }
+                    && manifest.as_deref().is_some_and(|m| self.data_only(&self.rows[i], m))
+                    || self.files_alone(&self.rows[i]);
                 if !package && !self.pinned(&path) {
-                    // (files or textures that arrive in its folder later are a look at it again)
-                    self.watch.bare(&path);
-                    if manifest.is_some_and(|m| m.lists(Permission::GfxShader)) {
+                    // (a mod of data alone: files that arrive rebuild the layers. Another's, or textures, that arrive in
+                    // its folder later are a look at it again)
+                    if data {
+                        self.watch.content(&path, false);
+                    } else {
+                        self.watch.bare(&path);
+                    }
+                    if manifest.as_ref().is_some_and(|m| m.lists(Permission::GfxShader)) {
                         self.watch.reshade(&path);
+                    }
+                    if manifest.is_some_and(|m| m.lists(Permission::GfxTextures)) {
+                        self.watch.textures(&path);
                     }
                 }
             }

@@ -40,6 +40,15 @@ impl Loader {
     /// needs one that is) gets `stopping` and is stopped, the mods that need others first; a mod turned on
     /// that the resolver loads beside every mod that runs starts at a next frame.
     pub(super) fn switch_frame(&mut self, main: &MainThread, services: &mut Services, scripts: &mut dyn ScriptHost) {
+        for r in &mut self.rows {
+            if r.live && !r.switch_on {
+                r.deferred = None;
+            }
+            // (an emulators' layout mod has no state: its switch is what loads it)
+            if r.live && !r.is_manifest() {
+                r.start_enabled = r.switch_on && !r.gone;
+            }
+        }
         for i in 0..self.rows.len() {
             if !std::mem::take(&mut self.rows[i].restart_asked) || (self.rows[i].live && !self.rows[i].switch_on) {
                 continue;
@@ -140,7 +149,7 @@ impl Loader {
             let mut added = false;
             for i in 0..n {
                 let r = &self.rows[i];
-                if !r.live || keep[i] || r.turning_off || !r.switch_on || r.active() {
+                if !r.live || !r.is_manifest() || keep[i] || r.turning_off || !r.switch_on || r.active() {
                     continue;
                 }
                 let runs = self.manifest(&r.id).is_some_and(|m| m.has_script() || m.content.is_some());
@@ -189,7 +198,7 @@ impl Loader {
             }
         }
         for (r, reason) in self.rows.iter_mut().zip(&why) {
-            if !r.live || r.turning_off || r.active() {
+            if !r.live || !r.is_manifest() || r.turning_off || r.active() {
                 continue;
             }
             if !r.switch_on {

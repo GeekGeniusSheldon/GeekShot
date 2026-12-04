@@ -1,5 +1,6 @@
 {
  "Reload the map to see the change": "マップを読み込み直して変更を見る",
+ "Parts of this change may need a restart to show": "この変更の一部は、再起動しないと反映されない場合があります",
  "Restart now": "今すぐ再起動",
  "Cheats: {folder}": "チート: {folder}",
  "Across mods": "MOD 共通",

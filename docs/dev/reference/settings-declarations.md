@@ -199,7 +199,8 @@ other values of a picker are not listed.
 
 `system/mods-tab` (`game/mods/mods-tab`) draws the Mods tab in the menu's `mods` slot, from `longshot/mods-host`:
 
-- **The list**: Reload the map, Restart now, Keybinds, the player's mods (none: a line says so), then the system mods in
+- **The list**: the map reload's line (dev mode's Reload the map, else only that a change shows at the area's next
+  load), Restart now, Keybinds, the player's mods (none: a line says so), then the system mods in
   a `Section` "Built-in" shut until the player opens it, each mod a link
   to its page with its state as its value (`listStatus`: On, Off, Needs your OK, Waits for a build, Starting, Waits for
   permissions, Stopped, Failed, Not loaded, Cannot run; those the player acts on in `$warn`), the

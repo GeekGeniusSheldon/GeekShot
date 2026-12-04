@@ -22,6 +22,8 @@
 //!   `sites.toml`, `cheats/`): the mods to be looked at again (their code against the build's: a change there offers
 //!   Restart to apply);
 //! - in the `reshade/` of a mod folder that has `gfx.shader` ([`Watch::reshade`]): the presets to be read again;
+//! - in the `textures/` of a mod folder that has `gfx.textures` ([`Watch::textures`]): the texture packs to be read
+//!   again;
 //! - `profile.json`: the list to be read again.
 //!
 //! The development mods' folders are outside `mods/`: they are walked every [`POLL_MS`] (their scripts' and served
@@ -222,13 +224,20 @@ pub struct Due {
     pub content: Vec<PathBuf>,
     /// A watched `reshade/` folder changed: the presets to be read again.
     pub reshade: bool,
+    /// A watched `textures/` folder changed: the texture packs to be read again.
+    pub textures: bool,
 }
 
 impl Due {
     /// Nothing is due.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.reloads.is_empty() && !self.list && !self.rescan && self.content.is_empty() && !self.reshade
+        self.reloads.is_empty()
+            && !self.list
+            && !self.rescan
+            && self.content.is_empty()
+            && !self.reshade
+            && !self.textures
     }
 }
 
@@ -431,6 +440,12 @@ struct Folder {
     pseen: Option<u64>,
     reshade_at: Option<i64>,
     reshade_due: bool,
+    /// Its `textures/` folder is watched, and as for `reshade/`.
+    textures: bool,
+    tsig: Option<u64>,
+    tseen: Option<u64>,
+    textures_at: Option<i64>,
+    textures_due: bool,
 }
 
 /// What one settle walks, outside the lock.
@@ -441,6 +456,7 @@ struct Look {
     script: bool,
     content: bool,
     reshade: bool,
+    textures: bool,
 }
 
 /// What a settle's walks found.
@@ -449,6 +465,8 @@ struct Walked {
     looks: Vec<(String, Option<u64>, Option<u64>)>,
     /// Each walked `reshade/` folder's hash, by its mod's folder.
     presets: Vec<(String, u64)>,
+    /// Each walked `textures/` folder's hash, by its mod's folder.
+    textures: Vec<(String, u64)>,
     shape: Option<u64>,
     list: Option<u64>,
     /// Each development mod's folder's shape, in [`Table::dev`]'s order (walked with the others, else empty).
@@ -485,9 +503,16 @@ impl Plan {
             .filter(|l| l.reshade)
             .map(|l| (l.root.clone(), w.hash(&Path::new(&l.root).join("reshade"), None, WALK_FILES)))
             .collect();
+        let textures = self
+            .looks
+            .iter()
+            .filter(|l| l.textures)
+            .map(|l| (l.root.clone(), w.hash(&Path::new(&l.root).join("textures"), None, CONTENT_FILES)))
+            .collect();
         Walked {
             looks,
             presets,
+            textures,
             shape: self.walk_root.then(|| w.shape(Path::new(&self.mods_root))),
             list: self
                 .walk_list
@@ -541,7 +566,7 @@ impl Table {
 
     /// Folders with nothing watched in them dropped.
     fn trim(&mut self) {
-        self.folders.retain(|f| f.id.is_some() || f.content || f.content_due || f.reshade || f.bare);
+        self.folders.retain(|f| f.id.is_some() || f.content || f.content_due || f.reshade || f.textures || f.bare);
     }
 
     fn script(&mut self, id: &str, root: Option<&str>, entry: Option<&str>) {
@@ -576,6 +601,12 @@ impl Table {
     fn reshade(&mut self, root: &str) {
         if let Some(i) = self.folder_of(root) {
             self.folders[i].reshade = true;
+        }
+    }
+
+    fn textures(&mut self, root: &str) {
+        if let Some(i) = self.folder_of(root) {
+            self.folders[i].textures = true;
         }
     }
 
@@ -632,6 +663,9 @@ impl Table {
                     if f.reshade {
                         f.reshade_at = Some(now);
                     }
+                    if f.textures {
+                        f.textures_at = Some(now);
+                    }
                 }
                 return;
             }
@@ -678,6 +712,9 @@ impl Table {
         if f.reshade && (sub.is_empty() || first_is(&sub, "reshade")) {
             f.reshade_at = Some(now);
         }
+        if f.textures && (sub.is_empty() || first_is(&sub, "textures")) {
+            f.textures_at = Some(now);
+        }
     }
 
     /// What has been quiet long enough, to be walked (`walk_root`, `walk_list`: no notices for them, and their walk
@@ -722,14 +759,26 @@ impl Table {
                     next = earliest(next, at + QUIET_NS);
                 }
             }
+            if f.textures
+                && let Some(at) = f.textures_at
+            {
+                if now - at >= QUIET_NS {
+                    f.textures_at = None;
+                    f.textures_due = true;
+                } else {
+                    next = earliest(next, at + QUIET_NS);
+                }
+            }
             let presets = f.reshade && walked;
-            if script || polled || presets {
+            let textures = f.textures && walked;
+            if script || polled || presets || textures {
                 looks.push(Look {
                     root: f.root.clone(),
                     top: f.entry_top.clone(),
                     script,
                     content: polled,
                     reshade: presets,
+                    textures,
                 });
             }
         }
@@ -805,6 +854,22 @@ impl Table {
                 }
             }
         }
+        for (root, h) in &walked.textures {
+            for f in self.folders.iter_mut().filter(|f| &f.root == root && f.textures) {
+                match f.tsig {
+                    None => f.tsig = Some(*h),
+                    Some(p) if p != *h => {
+                        if f.tseen == Some(*h) {
+                            f.tsig = Some(*h);
+                            f.textures_due = true;
+                        } else {
+                            f.tseen = Some(*h);
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
         if let Some(h) = walked.shape {
             if self.shape_sig.is_some_and(|s| s != h) {
                 self.root_due = true;
@@ -845,7 +910,9 @@ impl Table {
 
     /// Whether files and reloads are due (the frames' one load each).
     fn due_flags(&self) -> (bool, bool) {
-        let files = self.root_due || self.list_due || self.folders.iter().any(|f| f.content_due || f.reshade_due);
+        let files = self.root_due
+            || self.list_due
+            || self.folders.iter().any(|f| f.content_due || f.reshade_due || f.textures_due);
         let scripts = !self.asked.is_empty() || self.folders.iter().any(|f| f.script_due);
         (files, scripts)
     }
@@ -862,6 +929,7 @@ impl Table {
                 due.content.push(PathBuf::from(&f.root));
             }
             due.reshade |= std::mem::take(&mut f.reshade_due);
+            due.textures |= std::mem::take(&mut f.textures_due);
             if std::mem::take(&mut f.script_due)
                 && let Some(id) = &f.id
             {
@@ -1123,6 +1191,15 @@ impl Watch {
         }
         let mut t = self.lock();
         t.reshade(&root.to_string_lossy());
+    }
+
+    /// A mod folder whose `textures/` are read again when it changes ([`Due::textures`]).
+    pub fn textures(&self, root: &Path) {
+        if !self.mode.on() {
+            return;
+        }
+        let mut t = self.lock();
+        t.textures(&root.to_string_lossy());
     }
 
     /// A mod folder added while the game runs that has no files or textures: either arriving asks for a look at the

@@ -766,6 +766,7 @@ pub fn put(a: &J) -> Result<J, String> {
             paths: reload.get("paths").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
             busy: b(&reload, "busy").unwrap_or(false),
             why: text(&reload, "why"),
+            later: b(&reload, "later").unwrap_or(false),
         },
         shared: api::services::shared::SharedView {
             keybinds: a

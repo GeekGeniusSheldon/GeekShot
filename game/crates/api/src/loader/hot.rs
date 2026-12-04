@@ -14,21 +14,72 @@
 //! 4. the new table is published, and when a path served anew was opened since the map began loading, the reload of the
 //!    map is offered ([`crate::services::reload`]), made at once in dev mode.
 //!
-//! The layers are the start's order and switches: once the Mods tab moved or switched a mod (the menu's restart
-//! question), a change waits for the next start. The game's parts (its layers, RomFS, size table and content stage)
+//! A mod of data alone switched, added or removed while the game runs ([`Loader::hot_files`]) rebuilds them the same
+//! way, all or nothing: one whose files the size table has no room for is not served at all until the next start. A
+//! path whose served file left, with only a larger one under it, is served as the game's own until then.
+//!
+//! Otherwise the layers are the start's order and switches: once the Mods tab moved a mod, or switched one that waits
+//! for a start (the menu's restart question), a change waits for the next start. The game's parts (its layers, RomFS, size table and content stage)
 //! are given by the game side ([`Loader::set_layers_host`]); without them a change waits for the next start too.
+//!
+//! The build, the size table's check and the publish run on a thread of their own (`lsmod-layers`,
+//! [`LayersHost::threaded`]), as they take long enough to be felt as a hitch. The main thread takes what they read of
+//! the rows ([`Job`]), runs a changed content module's stage itself, and takes in the outcome at a later frame's
+//! [`Loader::rebuild_poll`]. One rebuild runs at a time: what changes meanwhile is looked at once it is in.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 
-use super::{Loader, log, same_path};
+use super::{LayerSource, Loader, NO_ROOM, build_layers, log, same_path};
 use crate::call::ModId;
+use crate::disk::Disk;
 use crate::services::Services;
 
 /// Lines of paths changed the log names, a rebuild.
 const HOT_LINES: usize = 16;
 
+/// Why a switched mod's files wait for the next start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// A file of it needs a larger entry in the resource size table than the game read.
+    NoRoom,
+    /// The layers are the start's while the list's order or a waiting switch differs: applies once it does not.
+    Held,
+    /// The layers could not be built.
+    Failed,
+}
+
+impl Wait {
+    pub(super) fn note(self) -> &'static str {
+        match self {
+            Wait::NoRoom => NO_ROOM,
+            Wait::Held => "Applies at the next start: the mods' order or switches changed since this one.",
+            Wait::Failed => "Applies at the next start: the game's files could not be built again (the log says why).",
+        }
+    }
+}
+
+/// A path held back and the file it would have served: that file's path, size and time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Held {
+    key: String,
+    file: Option<(PathBuf, u64, u64)>,
+}
+
+/// What a rebuild is for, which says what it does with a path it cannot serve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rebuild {
+    /// A mod's files edited: the path keeps its old file.
+    Edit,
+    /// Mods added: nothing is published when a path would be held that was not, or another file of it.
+    Whole,
+    /// Mods left: a path newly held was theirs, and is the game's own.
+    Leaving,
+}
+
 /// What a rebuild of the layers while the game runs needs of the game (`longshot-game`'s).
-pub trait LayersHost: Send {
+pub trait LayersHost: Send + Sync {
     /// The layers the game's opens read.
     fn layers(&self) -> &content::layers::Layers;
     /// The player's game and the host's files.
@@ -40,64 +91,137 @@ pub trait LayersHost: Send {
     /// The content stage run again for the mod `id` (`Loader::content_stage_one`, on services of the stage's own):
     /// whether its content was added.
     fn stage(&self, loader: &mut Loader, id: &str) -> bool;
+    /// Whether a rebuild runs on a thread of its own (the game's): else where it is asked, as the tests' hosts do.
+    fn threaded(&self) -> bool {
+        false
+    }
 }
 
-impl Loader {
-    /// What hot reload's rebuild of the layers needs of the game: set before [`Loader::start`] (`game_init`'s).
-    pub fn set_layers_host(&mut self, host: Box<dyn LayersHost>) {
-        self.layers_host = Some(host);
-    }
+/// What a rebuild reads, owned: taken on the main thread.
+struct Inputs {
+    host: Arc<dyn LayersHost>,
+    disk: Arc<dyn Disk>,
+    cache_dir: PathBuf,
+    sources: Vec<LayerSource>,
+    start_sizes: Option<Option<Vec<u8>>>,
+}
 
-    /// The layers rebuilt while the game runs, for a change in the folders `roots` (see the module's doc). How many
-    /// paths are served anew, `None` when nothing was rebuilt (it waits for the next start, said in the log).
-    pub fn hot_layers(&mut self, services: &mut Services, roots: &[PathBuf]) -> Option<usize> {
-        let rows: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| self.loads(&self.rows[i].id) && roots.iter().any(|r| same_path(&self.rows[i].path, r)))
-            .collect();
-        let names: Vec<&str> = rows.iter().map(|&i| self.rows[i].id.as_str()).collect();
-        let names = if names.is_empty() { "a mod".to_owned() } else { names.join(", ") };
-        if self.layers_changed() {
-            log(&format!(
-                "mods: hot reload: {names}: files changed, but the Mods tab's order or switches changed since the start: \
-                 they apply at the next start"
-            ));
-            return None;
-        }
-        let Some(host) = self.layers_host.take() else {
-            log(&format!("mods: hot reload: {names}: files changed: they apply at the next start"));
-            return None;
-        };
-        let out = self.hot_rebuild(services, host.as_ref(), &rows, &names);
-        self.layers_host = Some(host);
-        out
-    }
+/// What the layers serve, which a rebuild starts from and leaves changed.
+#[derive(Default)]
+struct Serving {
+    from: Vec<String>,
+    held: Vec<Held>,
+    reverted: Vec<String>,
+}
 
-    fn hot_rebuild(
-        &mut self,
-        services: &mut Services,
-        host: &dyn LayersHost,
-        rows: &[usize],
-        names: &str,
-    ) -> Option<usize> {
+/// What a job is for.
+enum What {
+    /// Mods' files edited: the changed content modules' declarations, the session's once the new layers are published.
+    Edit { names: String, declared: Vec<(ModId, Option<content::plan::Content>)> },
+    /// The switched mods whose files are to be served are `want`, no longer what the layers serve.
+    Switched { want: Vec<String> },
+}
+
+/// A rebuild's work, all it does off the main thread.
+struct Job {
+    inputs: Inputs,
+    serving: Serving,
+    what: What,
+}
+
+/// What came of a job, for the main thread to take in.
+#[derive(Default)]
+struct Done {
+    serving: Serving,
+    /// Paths served anew, of every rebuild the job made.
+    served: usize,
+    /// Of them, those the game opened since its map began loading, and the first's name.
+    loaded: u32,
+    first: Option<String>,
+    /// Mods that wait for the next start, and why.
+    defer: Vec<(String, Wait)>,
+    /// An edit's paths served anew, `None` when nothing was rebuilt.
+    edit: Option<usize>,
+    declared: Vec<(ModId, Option<content::plan::Content>)>,
+    ms: i64,
+}
+
+/// A job under way on its thread.
+pub(super) struct Running {
+    thread: JoinHandle<Done>,
+    /// The switched mods with files when it started, and those it was to add (said to wait, should it die).
+    wanted: Vec<String>,
+    added: Vec<String>,
+    /// The main thread's time so far.
+    main_ns: i64,
+}
+
+impl std::fmt::Debug for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Running").field("wanted", &self.wanted).finish_non_exhaustive()
+    }
+}
+
+impl Job {
+    fn run(self) -> Done {
         let t0 = host_sys::time::now_ns();
-        // (each changed mod's content module, run again or its plan kept; its declarations the session's once the new
-        // layers are published, so scripts never look up outputs the old layers do not serve)
-        let mut declared = Vec::new();
-        for &i in rows {
-            let id = self.rows[i].id.clone();
-            if !self.manifest(&id).is_some_and(|m| m.content.is_some()) {
-                continue;
+        let Job { inputs, mut serving, what } = self;
+        let mut done = Done::default();
+        match what {
+            What::Edit { names, declared } => {
+                done.edit = inputs.rebuild(&mut serving, &mut done, &names, Rebuild::Edit).ok();
+                if done.edit.is_some() {
+                    done.declared = declared;
+                }
             }
-            let mid = ModId::new(id.as_str());
-            if host.stage(self, &id) {
-                let kept = self.content_kept.iter().find(|(k, _)| k == &mid).map(|(_, c)| c.clone());
-                declared.push((mid, kept));
-            } else {
-                // (its module failed, or its outputs cannot be made: nothing of its content is served any more)
-                self.rows[i].content_out = None;
-                declared.push((mid, None));
+            What::Switched { want } => inputs.switch(&mut serving, &mut done, &want),
+        }
+        done.serving = serving;
+        done.ms = (host_sys::time::now_ns() - t0) / 1_000_000;
+        done
+    }
+}
+
+impl Inputs {
+    /// The layers built again for the switched mods `want`: at once for all of it, and else without what left and then
+    /// with each that came by itself, all or nothing: one with a file the running game has no room for stays out whole.
+    fn switch(&self, serving: &mut Serving, done: &mut Done, want: &[String]) {
+        let added: Vec<String> = want.iter().filter(|id| !serving.from.contains(id)).cloned().collect();
+        let kept: Vec<String> = serving.from.iter().filter(|id| want.contains(id)).cloned().collect();
+        let removed = kept.len() != serving.from.len();
+        let before = serving.from.clone();
+        if added.len() + usize::from(removed) > 1 {
+            serving.from = want.to_vec();
+            if self.rebuild(serving, done, "mods switched", Rebuild::Whole).is_ok() {
+                return;
             }
         }
+        serving.from = kept;
+        let left = if removed {
+            self.rebuild(serving, done, "mods switched off", Rebuild::Leaving).map(|_| ())
+        } else {
+            Ok(())
+        };
+        match left {
+            Ok(()) => {
+                for id in added {
+                    serving.from.push(id.clone());
+                    if let Err(why) = self.rebuild(serving, done, &id, Rebuild::Whole) {
+                        serving.from.pop();
+                        done.defer.push((id, why));
+                    }
+                }
+            }
+            Err(why) => {
+                serving.from = before;
+                done.defer.extend(added.into_iter().map(|id| (id, why)));
+            }
+        }
+    }
+
+    fn rebuild(&self, serving: &mut Serving, done: &mut Done, names: &str, mode: Rebuild) -> Result<usize, Wait> {
+        let t0 = host_sys::time::now_ns();
+        let host = self.host.as_ref();
         let mut b = match host.layers().rebuild() {
             Ok(b) => b,
             Err(e) => {
@@ -105,23 +229,55 @@ impl Loader {
                     "mods: hot reload: {names}: files changed, and the layers cannot be rebuilt now ({e}): they apply \
                      at the next start"
                 ));
-                return None;
+                return Err(Wait::Failed);
             }
         };
-        self.build_layers(&mut b, Some(host.rom()), true);
+        let disk = self.disk.as_ref();
+        build_layers(disk, &self.cache_dir, &self.sources, Some(&serving.from), &mut b, Some(host.rom()));
         let changes = b.changes();
-        let held = self.held_back(&b, host, &changes);
-        for key in &held {
-            b.keep(key);
+        let held: Vec<Held> = self
+            .held_back(&b, &changes)
+            .into_iter()
+            .map(|key| {
+                let file = b.find(&key).and_then(|e| {
+                    let made = e.made().map(|m| (m.to_owned(), 0, 0));
+                    made.or_else(|| e.top().map(|t| (t.host.clone(), t.size, t.mtime)))
+                });
+                Held { key, file }
+            })
+            .collect();
+        if mode == Rebuild::Whole
+            && let Some(h) = held.iter().find(|h| !serving.held.contains(h))
+        {
+            log(&format!(
+                "mods: {names}: {} needs a larger entry in the resource size table than the game read at the start: \
+                 nothing of it is served until the next start",
+                h.key
+            ));
+            return Err(Wait::NoRoom);
         }
-        let (mut served, mut loaded, mut first) = (0usize, 0u32, None);
+        // (a path keeps the file served before, unless that file is gone or its mod just left: then the game's own)
+        let mut reverted = Vec::new();
+        for Held { key, .. } in &held {
+            let was = changes.iter().find(|c| c.key == *key).and_then(|c| c.was.as_deref());
+            let gone = was.is_some_and(|p| disk.kind(p).is_none());
+            let left = mode == Rebuild::Leaving && was.is_some() && !serving.held.iter().any(|h| h.key == *key);
+            if gone || left || serving.reverted.contains(key) {
+                b.drop_to_game(key);
+                reverted.push(key.clone());
+            } else {
+                b.keep(key);
+            }
+        }
+        let mut served = 0usize;
         let mut lines = 0;
         for c in &changes {
-            if held.contains(&c.key) {
+            if held.iter().any(|h| h.key == c.key) {
                 if lines < HOT_LINES {
+                    let what = if reverted.contains(&c.key) { "the game's own file is" } else { "its old bytes are" };
                     log(&format!(
                         "mods: hot reload: {} changed, and needs a larger entry in the resource size table than the game \
-                         read at the start: its old bytes are served until the next start",
+                         read at the start: {what} served until the next start",
                         c.rel
                     ));
                 }
@@ -130,8 +286,8 @@ impl Loader {
             }
             // (the reload of the map: a path served anew that the game opened since its map began loading)
             if host.layers().opened(&c.key) {
-                loaded += 1;
-                first.get_or_insert_with(|| c.rel.clone());
+                done.loaded += 1;
+                done.first.get_or_insert_with(|| c.rel.clone());
             }
             if lines < HOT_LINES {
                 let what = if c.now.is_some() && !c.is_dir { "served anew" } else { "the game's own file" };
@@ -144,35 +300,24 @@ impl Loader {
             log(&format!("mods: hot reload: and {} more paths changed", lines - HOT_LINES));
         }
         b.publish();
-        for (mid, kept) in declared {
-            match kept {
-                Some(c) => services.content_added(&mid, c),
-                None => services.content_forget(&mid),
-            }
-        }
-        if let Some(rel) = first {
-            crate::services::reload::RELOAD.ask(loaded, &rel);
-        }
-        self.tab_dirty = true;
+        let held_count = held.len();
+        serving.held = held;
+        serving.reverted = reverted;
+        done.served += served;
         log(&format!(
             "mods: hot reload: {names}: rebuilt while the game runs, {served} paths served anew from their next load, \
              {} held to the next start, {} ms",
-            held.len(),
+            held_count,
             (host_sys::time::now_ns() - t0) / 1_000_000
         ));
-        Some(served)
+        Ok(served)
     }
 
     /// The changed paths that need a larger entry in the resource size table than the one the game read at the start
     /// (the C's `hot_fits`): the table fitted to the new layers ([`content::restbl::fit`]) against the start's, entry
     /// by entry. None when the start fitted no table (no size table read: nothing to hold to). When the tables cannot
     /// be read or fitted, every changed file (said in the log): the check fails closed.
-    fn held_back(
-        &self,
-        b: &content::layers::Builder<'_>,
-        host: &dyn LayersHost,
-        changes: &[content::layers::Change],
-    ) -> Vec<String> {
+    fn held_back(&self, b: &content::layers::Builder<'_>, changes: &[content::layers::Change]) -> Vec<String> {
         let files = || changes.iter().filter(|c| c.now.is_some() && !c.is_dir);
         let Some(start) = &self.start_sizes else { return Vec::new() };
         let all = |why: &str| {
@@ -182,7 +327,7 @@ impl Loader {
             ));
             files().map(|c| c.key.clone()).collect()
         };
-        let Some(sizes) = host.sizes() else { return all("the host has no sizes") };
+        let Some(sizes) = self.host.sizes() else { return all("the host has no sizes") };
         let fit = match content::restbl::fit(b.table(), sizes) {
             Ok(Some(fit)) => fit,
             Ok(None) => return Vec::new(), // (the layers serve no file: nothing to hold)
@@ -206,5 +351,243 @@ impl Loader {
             })
             .map(|c| c.key.clone())
             .collect()
+    }
+}
+
+impl Loader {
+    /// What hot reload's rebuild of the layers needs of the game: set before [`Loader::start`] (`game_init`'s).
+    pub fn set_layers_host(&mut self, host: Box<dyn LayersHost>) {
+        self.layers_host = Some(Arc::from(host));
+    }
+
+    /// The layers rebuilt for a change in the folders `roots` (see the module's doc). With a host that rebuilds where
+    /// asked, how many paths are served anew. `None` when nothing was rebuilt (it waits for the next start, said in
+    /// the log), and when the rebuild runs, or waits to run, off the game's thread.
+    pub fn hot_layers(&mut self, services: &mut Services, roots: &[PathBuf]) -> Option<usize> {
+        if self.rebuilding.is_some() {
+            for root in roots {
+                if !self.edits_waiting.contains(root) {
+                    self.edits_waiting.push(root.clone());
+                }
+            }
+            return None;
+        }
+        let t0 = host_sys::time::now_ns();
+        let rows: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| self.loads(&self.rows[i].id) && roots.iter().any(|r| same_path(&self.rows[i].path, r)))
+            .collect();
+        let names: Vec<&str> = rows.iter().map(|&i| self.rows[i].id.as_str()).collect();
+        let names = if names.is_empty() { "a mod".to_owned() } else { names.join(", ") };
+        if self.layers_changed() {
+            log(&format!(
+                "mods: hot reload: {names}: files changed, but the Mods tab's order or switches changed since the start: \
+                 they apply at the next start"
+            ));
+            return None;
+        }
+        let Some(host) = self.layers_host.clone() else {
+            log(&format!("mods: hot reload: {names}: files changed: they apply at the next start"));
+            return None;
+        };
+        // (each changed mod's content module, run again or its plan kept, here: it needs the loader. Its declarations are
+        // the session's once the new layers are published, so scripts never look up outputs the old layers do not serve)
+        let mut declared = Vec::new();
+        for &i in &rows {
+            let id = self.rows[i].id.clone();
+            if !self.manifest(&id).is_some_and(|m| m.content.is_some()) {
+                continue;
+            }
+            let mid = ModId::new(id.as_str());
+            if host.stage(self, &id) {
+                let kept = self.content_kept.iter().find(|(k, _)| k == &mid).map(|(_, c)| c.clone());
+                declared.push((mid, kept));
+            } else {
+                // (its module failed, or its outputs cannot be made: nothing of its content is served any more)
+                self.rows[i].content_out = None;
+                declared.push((mid, None));
+            }
+        }
+        self.run_job(services, host, What::Edit { names, declared }, Vec::new(), t0)
+    }
+
+    /// The frame's look, after anything changed: what waited for the layers to be free tried again, the layers built
+    /// again when the switched mods with files are others than theirs, and what they still serve noted.
+    pub(super) fn files_frame(&mut self, services: &mut Services) {
+        if self.layers_host.is_some()
+            && self.rows.iter().any(|r| r.deferred == Some(Wait::Held))
+            && !self.layers_changed()
+        {
+            for r in &mut self.rows {
+                r.deferred = r.deferred.filter(|w| *w != Wait::Held);
+            }
+        }
+        self.hot_files(services);
+        self.note_stale();
+    }
+
+    /// The mods still served that are off or gone. Not while a rebuild runs: what they are served is not known yet.
+    fn note_stale(&mut self) {
+        if self.rebuilding.is_none() {
+            let want = self.files_sources();
+            self.stale_files = self.files_from.iter().filter(|id| !want.contains(id)).cloned().collect();
+        }
+    }
+
+    /// A rebuild when the switched mods whose files are to be served are others than the layers' ([`Inputs::switch`]).
+    fn hot_files(&mut self, services: &mut Services) {
+        if self.rebuilding.is_some() {
+            return; // (looked at again once it is in)
+        }
+        let t0 = host_sys::time::now_ns();
+        let want = self.files_sources();
+        let added: Vec<String> = want.iter().filter(|id| !self.files_from.contains(id)).cloned().collect();
+        if added.is_empty() && self.files_from.iter().all(|id| want.contains(id)) {
+            return;
+        }
+        let host = match self.layers_host.clone() {
+            Some(host) if !self.layers_changed() => host,
+            _ => {
+                // (the layers stay as they are: `files_from` says what they serve)
+                for id in &added {
+                    self.defer(id, Wait::Held);
+                }
+                return;
+            }
+        };
+        self.run_job(services, host, What::Switched { want }, added, t0);
+    }
+
+    /// A job made of the loader's state now, and run: on its own thread for a threaded host, else here and taken in at
+    /// once (an edit's paths served anew).
+    fn run_job(
+        &mut self,
+        services: &mut Services,
+        host: Arc<dyn LayersHost>,
+        what: What,
+        added: Vec<String>,
+        t0: i64,
+    ) -> Option<usize> {
+        let threaded = host.threaded();
+        let job = Job {
+            inputs: Inputs {
+                host,
+                disk: Arc::clone(&self.cfg.disk),
+                cache_dir: self.cfg.cache_dir.clone(),
+                sources: self.layer_sources(),
+                start_sizes: self.start_sizes.clone(),
+            },
+            serving: Serving {
+                from: self.files_from.clone(),
+                held: self.held.clone(),
+                reverted: self.reverted.clone(),
+            },
+            what,
+        };
+        if !threaded {
+            let done = job.run();
+            return self.take_in(services, done);
+        }
+        let wanted = self.files_sources();
+        // (in a slot, so a thread that does not start leaves the job to be run here)
+        let slot = Arc::new(Mutex::new(Some(job)));
+        let theirs = Arc::clone(&slot);
+        let spawned = std::thread::Builder::new().name("lsmod-layers".to_owned()).spawn(move || {
+            let job = theirs.lock().unwrap_or_else(PoisonError::into_inner).take();
+            job.map(Job::run).unwrap_or_default()
+        });
+        match spawned {
+            Ok(thread) => {
+                let main_ns = host_sys::time::now_ns() - t0;
+                self.rebuilding = Some(Running { thread, wanted, added, main_ns });
+                None
+            }
+            Err(e) => {
+                log(&format!("mods: hot reload: no thread to rebuild on ({e}): rebuilt on the game's"));
+                let job = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+                job.and_then(|job| self.take_in(services, job.run()))
+            }
+        }
+    }
+
+    /// Whether a rebuild is under way off the game's thread.
+    #[cfg(test)]
+    pub(super) fn rebuild_runs(&self) -> bool {
+        self.rebuilding.is_some()
+    }
+
+    /// Once a frame: a rebuild that ended taken in, and what changed while it ran looked at.
+    pub(super) fn rebuild_poll(&mut self, services: &mut Services) {
+        if !self.rebuilding.as_ref().is_some_and(|r| r.thread.is_finished()) {
+            return;
+        }
+        let Some(Running { thread, wanted, added, main_ns }) = self.rebuilding.take() else { return };
+        let t0 = host_sys::time::now_ns();
+        // (switched while it ran: only then looked at again, so what it could not build is not tried over and over)
+        let switched = self.files_sources() != wanted;
+        match thread.join() {
+            Ok(done) => {
+                let ms = done.ms;
+                self.take_in(services, done);
+                log(&format!(
+                    "mods: hot reload: rebuilt off the game's thread in {ms} ms, {} ms of work on it",
+                    (main_ns + host_sys::time::now_ns() - t0) / 1_000_000
+                ));
+            }
+            // (a build that unwinds: the game's own stops at a panic)
+            Err(_) => {
+                log("mods: hot reload: the rebuild's thread failed: its changes apply at the next start");
+                for id in &added {
+                    self.defer(id, Wait::Failed);
+                }
+            }
+        }
+        if switched {
+            self.hot_files(services);
+        }
+        if self.rebuilding.is_none() && !self.edits_waiting.is_empty() {
+            let roots = std::mem::take(&mut self.edits_waiting);
+            self.hot_layers(services, &roots);
+        }
+        self.note_stale();
+    }
+
+    /// A job's outcome taken in: what the layers serve now, the content declarations, the reload of the map, the mods
+    /// that wait. An edit's paths served anew.
+    fn take_in(&mut self, services: &mut Services, done: Done) -> Option<usize> {
+        let Done { serving, served, loaded, first, defer, edit, declared, .. } = done;
+        // (in the list's order)
+        let mut from = serving.from;
+        from.sort_by_key(|id| self.row(id).unwrap_or(usize::MAX));
+        self.files_from = from;
+        self.held = serving.held;
+        self.reverted = serving.reverted;
+        // (a texture pack's numbers are those of the files served: worked out again over the new ones)
+        self.textures_changed |= !self.textures_from.is_empty() && served > 0;
+        for (mid, kept) in declared {
+            match kept {
+                Some(c) => services.content_added(&mid, c),
+                None => services.content_forget(&mid),
+            }
+        }
+        if let Some(rel) = first {
+            crate::services::reload::RELOAD.ask(loaded, &rel);
+        }
+        let want = self.files_sources();
+        for (id, why) in defer {
+            // (one switched off while it ran has nothing that waits)
+            if want.contains(&id) {
+                self.defer(&id, why);
+            }
+        }
+        self.tab_dirty = true;
+        edit
+    }
+
+    fn defer(&mut self, id: &str, why: Wait) {
+        if let Some(i) = self.row(id) {
+            log(&format!("mods: {id}: its files apply at the next start"));
+            self.rows[i].deferred = Some(why);
+            self.tab_dirty = true;
+        }
     }
 }

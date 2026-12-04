@@ -229,7 +229,7 @@ pub fn tab_json(s: &TabSnapshot, builder: bool, safe_start: u8, sandbox: &str, c
         "mods": s.rows.iter().map(row_json).collect::<Vec<_>>(),
         "changed": s.changed, "rebuild": s.rebuild, "listBad": s.list_bad, "unsaved": s.unsaved,
         "builder": builder, "safeStart": safe_start, "sandbox": sandbox,
-        "reload": { "paths": s.reload.paths, "busy": s.reload.busy, "why": s.reload.why },
+        "reload": { "paths": s.reload.paths, "busy": s.reload.busy, "why": s.reload.why, "later": s.reload.later },
         "keybinds": keybinds, "commands": commands, "hud": hud, "hudPlaces": places,
         "cheats": cheats.iter().enumerate().map(|(i, c)| cheat_json(i, c)).collect::<Vec<_>>(),
         "prompt": prompt,

@@ -230,7 +230,7 @@ contexts = ["mod"]
 doc = """Takes Link to another map, through the game's own map change (the event request an entrance sends: the map \
 loads as through a door, with its own arrival). Taken at Link's next update in play, out of an event and a load: \
 asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a time, for the whole game: a later one \
-(this mod's, another's, the Debug tab's, the Mods tab's reload of the map) replaces one not taken yet, which settles \
+(this mod's, another's, the Debug tab's, dev mode's map reload) replaces one not taken yet, which settles \
 `{ done: false }`, and the game \
 takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's \
 first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`."""

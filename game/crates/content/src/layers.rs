@@ -474,6 +474,16 @@ impl Builder<'_> {
         }
     }
 
+    /// `key` served as the game's own file: what a held change leaves when the file served before must not stay (its
+    /// mod left). The start's size table fits the game's own.
+    pub fn drop_to_game(&mut self, key: &str) {
+        if let Some(p) = self.table.paths.get_mut(key) {
+            p.copies.clear();
+            p.made = None;
+            p.is_dir = false;
+        }
+    }
+
     /// The new table live in the old one's place. The old one is freed once the last open holding it is done.
     pub fn publish(mut self) {
         let table = Arc::new(std::mem::take(&mut self.table));

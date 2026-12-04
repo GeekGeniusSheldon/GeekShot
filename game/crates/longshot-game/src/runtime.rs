@@ -390,6 +390,9 @@ impl api::loader::LayersHost for HotLayers {
     fn dev_mode(&self) -> bool {
         dev_mode()
     }
+    fn threaded(&self) -> bool {
+        true // (a rebuild of a few hundred files takes long enough to be felt)
+    }
     fn stage(&self, loader: &mut Loader, id: &str) -> bool {
         let mut services = stage_services(&self.saves);
         let mut runner = script::ContentModules::new(script::NATIVES);
@@ -493,6 +496,9 @@ pub fn frame(main: &MainThread, frame: u64) {
         game_sites::cost_step!("resolved", resolved(&rt.loader, &rt.services));
         game_sites::cost_step!("loader", rt.loader.frame(main, &mut rt.services, &mut rt.scripts));
         crate::reshade_presets::frame(&mut rt.loader);
+        if rt.loader.take_textures_changed() {
+            crate::textures::reload(rt.loader.texture_packs());
+        }
         crate::mod_tests::frame(main, rt);
         // (what inspect() reads, made only while a mod that may read it runs)
         if rt.services.inspect_wanted() {

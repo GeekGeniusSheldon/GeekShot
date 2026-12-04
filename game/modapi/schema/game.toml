@@ -63,7 +63,7 @@ permission = "state.read"
 phase = "acquire"
 order = 20
 payload = "MapLoading"
-doc = """A map began to load: a door, a warp, a song, a save loaded from the file select, a respawn, the Mods tab's reload \
+doc = """A map began to load: a door, a warp, a song, a save loaded from the file select, a respawn, dev mode's reload \
 of the map after a change to its files (the same map again). Seen at the first \
 frame the game says a map is loading; `state().mode` is `loading` from then until the load is over. Always followed by \
 `mapLoaded`, though not in the same frame."""

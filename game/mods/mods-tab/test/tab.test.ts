@@ -186,6 +186,13 @@ export default {
     assert.deepEqual(game.modsTab.edits(), ["reloadMap", "restartToApply"]);
   },
 
+  "outside dev mode a changed file gets a line, with nothing to press": async (game: Game, assert: Assert) => {
+    await start(game, { mods: MODS, reload: { later: true } });
+    assert.equal(all(game, "Parts of this change may need a restart to show").length, 1);
+    assert.equal(all(game, "Reload the map to see the change").length, 0);
+    assert.equal(all(game, "Reload").length, 0);
+  },
+
   "the tab speaks the menu's language: its words, and the parts filled in": async (game: Game, assert: Assert) => {
     game.menu.setLang("fr");
     await start(game, { mods: MODS, changed: 1, rebuild: ["local/heart-log"], builder: true, reload: { paths: 2 } });

@@ -3,7 +3,9 @@
 //! for the launcher's runner. Ported from `host/texture_packs.c` and `host/modapi/recipes.c`; the rules and the file
 //! formats are [`content::textures`]'s, a pack's author reads docs/modding/textures.md.
 //!
-//! [`start`] runs once, at the game side's start, after the loader's scan and before the renderer starts:
+//! [`start`] runs at the game side's start, after the loader's scan and before the renderer starts, and again while
+//! the game runs when a texture pack is switched, added or removed or its images change (`longshot-game`'s, on a thread
+//! of its own; recipes stay the start's):
 //!
 //! 1. Each mod that loads and lists `gfx.textures` ([`Pack`], in the Mods tab's order) has its `recipe.json` read
 //!    ([`content::textures::recipe::Recipes`]); one with a `textures/` folder or an upscale recipe is a pack.
@@ -85,7 +87,7 @@ pub struct Pack {
 }
 
 /// One texture a pack replaces.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Replacement {
     /// Its data's full hash.
     pub hash: u64,
@@ -99,9 +101,11 @@ pub struct Replacement {
     pub label: String,
     /// The mod whose image it is.
     pub mod_id: String,
+    /// The image's size and time when read: an edited image is another replacement.
+    pub stamp: (u64, u64),
 }
 
-/// What the start worked out: fixed from then on.
+/// What [`start`] worked out.
 #[derive(Debug, Default)]
 pub struct State {
     /// The textures replaced.
@@ -114,25 +118,19 @@ pub struct State {
     pub log: Vec<(bool, String)>,
 }
 
-static STATE: OnceLock<State> = OnceLock::new();
+static RECIPES: OnceLock<Recipes> = OnceLock::new();
 
-/// The start's state set, once (a second call does nothing): what the renderer and the recipes' readers see.
-pub fn set(state: State) {
-    let _ = STATE.set(state);
-}
-
-/// The start's state; an empty one before the start (no pack, no recipe).
-#[must_use]
-pub fn state() -> &'static State {
-    static EMPTY: OnceLock<State> = OnceLock::new();
-    STATE.get().unwrap_or_else(|| EMPTY.get_or_init(State::default))
+/// The recipes of the game's start, kept for [`target_level`] (a second call does nothing: render target sizes are
+/// made once).
+pub fn set_start_recipes(recipes: Recipes) {
+    let _ = RECIPES.set(recipes);
 }
 
 /// The size a recipe gave render target `target` ([`recipe::TARGETS`]' index), as its sizes' index, with the mod
 /// whose recipe it is; `None` when no mod's recipe sizes it.
 #[must_use]
 pub fn target_level(target: usize) -> Option<(usize, &'static str)> {
-    state().recipes.targets.get(target)?.as_ref().map(|s| (s.level, s.owner.as_str()))
+    RECIPES.get()?.targets.get(target)?.as_ref().map(|s| (s.level, s.owner.as_str()))
 }
 
 /// Replacement `i`'s image decoded to RGBA8 (a PNG, or a KTX2 by its name), no side over `max_side` (0, or past
@@ -426,7 +424,9 @@ pub fn start(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, mods: &[Pack]) 
             n
         };
         let (image, mod_id) = picks.remove(&k).unwrap_or_default();
+        let stamp = disk.meta(&image).unwrap_or_default();
         state.replacements.push(Replacement {
+            stamp,
             hash: numbers.hash,
             signature: numbers.signature,
             size: numbers.size,

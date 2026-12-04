@@ -69,11 +69,14 @@ uint64_t full_hash(uint64_t size, Bytes&& bytes) {
     return h.h | 1;
 }
 
-/// One texture a pack replaces: its data's full hash, signature and size, and the game side's index of the replacement
-/// (game_texture_replacement's i)
+/// One texture a pack replaces: its data's full hash, signature and size, the game side's id of the replacement (one for
+/// these bytes and this image: game_texture_replacement_image takes it), and its names for the log (the game side's
+/// strings, good for the process; may be null)
 struct Wanted {
     uint64_t hash = 0, signature = 0, size = 0;
     int index = -1;
+    const char* name = nullptr;
+    const char* mod = nullptr;
 };
 
 struct Counts {
@@ -167,7 +170,7 @@ inline uint32_t chain_levels(uint32_t w, uint32_t h) {
     return n;
 }
 
-/// The pack's images by the hash they replace: one for every texture with those bytes, made once and kept while one uses it;
+/// The pack's images by their replacement's id: one for every texture with the bytes it replaces, made once and kept while one uses it;
 /// unused ones go oldest first when the images held pass a budget. Img: users, bytes, last_frame, and busy() (a decode not
 /// finished: never let go then)
 template <class Img>
@@ -193,6 +196,21 @@ public:
         return n;
     }
     size_t count() const { return by_hash_.size(); }
+    /// The unused images `which` picks, taken out of the list whatever the budget (one being decoded never)
+    template <class Which>
+    std::vector<std::unique_ptr<Img>> drop(Which&& which) {
+        std::vector<std::unique_ptr<Img>> out;
+        for (auto it = by_hash_.begin(); it != by_hash_.end();) {
+            Img& i = *it->second;
+            if (i.users == 0 && !i.busy() && which(i)) {
+                out.push_back(std::move(it->second));
+                it = by_hash_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        return out;
+    }
     /// The unused images to let go while what is held passes `budget`, oldest first (taken out of the list)
     std::vector<std::unique_ptr<Img>> trim(uint64_t budget) {
         std::vector<std::unique_ptr<Img>> out;

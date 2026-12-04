@@ -702,6 +702,7 @@ static const MkwVkHost vk_host = {
     .game_reshade_presets = game_reshade_presets,   /* (version 90, longshot: the ReShade presets installed, game/game.h) */
     .game_reshade_release = game_reshade_release,
     .game_reshade_generation = game_reshade_generation,
+    .game_texture_replacements_generation = game_texture_replacements_generation,   /* (version 93, longshot: texture packs while the game runs) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
