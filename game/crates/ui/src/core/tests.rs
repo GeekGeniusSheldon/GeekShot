@@ -48,6 +48,26 @@ fn an_idle_tree_makes_no_frame_and_paints_nothing() {
 }
 
 #[test]
+fn another_menu_language_lays_every_text_out_again_in_its_fonts_once() {
+    // (#3152: the texts' locale says which font draws a Han letter first; Japanese keeps English's text sizes, so no
+    //  retheme hides a missing relayout)
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Text", null], ["text", 1, "設定"], ["mount", 1, "hud", null]]));
+    let idle = Input::default();
+    u.tick(&idle).expect("the first frame");
+    assert!(!u.core.texts.is_empty(), "the text laid out");
+    let painted = u.core.work.paints;
+    u.core.apply(Msg::Language("ja".into()));
+    assert!(u.core.texts.is_empty(), "the texts laid out in the other language are dropped");
+    assert!(u.core.mods[&1].all_dirty, "the mod's roots are laid out again");
+    assert!(!u.core.fonts.set_language("ja"), "the fonts are in Japanese");
+    assert!(u.tick(&idle).is_some());
+    assert_eq!(u.core.work.paints, painted + 1, "painted again in Japanese");
+    u.core.apply(Msg::Language("ja".into()));
+    assert!(u.tick(&idle).is_none(), "the same language again changes nothing");
+}
+
+#[test]
 fn a_box_is_laid_out_by_its_style() {
     let mut u = Ui::new();
     u.commit(json!([["style", 1, {"size": {"width": 300, "height": 100}, "padding": 10}],

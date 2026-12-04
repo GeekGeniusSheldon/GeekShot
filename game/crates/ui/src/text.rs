@@ -318,7 +318,8 @@ impl Fonts {
         self.fallbacks_from(&there, &system_file);
     }
 
-    /// Read and register candidates before selecting the first usable file in each group, then set the fallbacks.
+    /// The system's fonts of [`fallback_plan`] (`there`: which paths can be read) read by `file` and set as their
+    /// scripts' fallbacks: a file that can't be read or holds no font is passed over for its group's next one.
     fn fallbacks_from(&mut self, there: &dyn Fn(&str) -> bool, file: &dyn Fn(&str) -> Option<Blob<u8>>) {
         let mut read: Vec<(&str, Vec<FamilyId>)> = Vec::new();
         let plan = fallback_plan(|f| {
@@ -1235,7 +1236,7 @@ mod tests {
     fn each_cjk_script_and_language_is_drawn_by_its_own_windows_font_first_the_others_after_it() {
         // (#3075: Windows' Japanese Yu Gothic was the one font every CJK script had, read first and alone, so the
         //  Simplified Chinese menu's letters Yu Gothic lacks were boxes, and Korean's every letter)
-        let plan = fallback_plan(&|p| p.starts_with("%WINDIR%"));
+        let plan = fallback_plan(|p| p.starts_with("%WINDIR%"));
         let windows = |name: &str| format!("%WINDIR%\\Fonts\\{name}");
         let is = |got: Option<&str>, name: &str| got.is_some_and(|g| g == windows(name));
         assert!(is(first(&plan, b"Hang", None), "malgun.ttf"), "Hangul: Malgun Gothic: {plan:#?}");
@@ -1283,7 +1284,7 @@ mod tests {
     #[test]
     fn a_linux_cjk_font_serves_every_cjk_script_alone() {
         let noto = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
-        let plan = fallback_plan(&|p| p == noto);
+        let plan = fallback_plan(|p| p == noto);
         for script in [b"Hani", b"Hira", b"Hang"] {
             assert_eq!(first(&plan, script, None), Some(noto), "{script:?}: {plan:#?}");
         }
