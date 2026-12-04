@@ -159,4 +159,8 @@ game's own `ClickPause` has it). `longshot/game`'s `paused` event reads the same
 
 `hideGameHud()` hides the game's 2D layer (`Layer2D`) through the event action `OneShotSetLayerVisible` (f_82959180),
 which takes the layer's lock and sets bit 0 of its flags; the layer's state before is put back after. It hides
-everything the game draws in 2D, text boxes and menus included.
+what the game draws on that layer, text boxes included; the pause menu and its Map page still show. The game has more
+2D layers, each with that name, and the action takes the first; the minimap is not drawn on it. While a hide is held
+(`game_core::pause::hud_hidden`), the HUD screens' update leaves the minimap undrawn as the HUD toggle does (the
+widescreen mod's `hud_update_begin`, which does this with the mod off too): its projection is collapsed for the update
+and put back after it, so nothing of it is kept. The pause menu's map, the same screen, is left alone.

@@ -11,6 +11,8 @@
 //!   (actors stopped, the camera running).
 //! - **The HUD** is the game's 2D UI layer (`Layer2D`, one of the layers `Main`, `UI_3D`, `Layer3D` and `Layer2D` its
 //!   event action `OneShotSetLayerVisible` shows and hides): hidden through that action, and put back after as it was.
+//!   The minimap is not drawn on that layer: the HUD screens' update leaves it undrawn while [`hud_hidden`] (the
+//!   widescreen mod's `hud_update_begin`).
 //!
 //! Both are asked for and given back on the game's main thread at the acquire phase (a call into the game needs a
 //! guest thread). With no mod holding either, nothing here runs.
@@ -439,6 +441,12 @@ pub fn hud_shown() -> Option<bool> {
         return Some(HUD_WAS.load(Ordering::Relaxed));
     }
     layer_shown(layer_of(layout::LAYER_2D))
+}
+
+/// Whether a mod holds the HUD hidden ([`hud_hide`]), on any thread.
+#[must_use]
+pub fn hud_hidden() -> bool {
+    HUD_HIDDEN.load(Ordering::Relaxed)
 }
 
 /// Each frame while hidden, at the acquire phase (`game_hud_frame`): the layer hidden again if the game showed it (an

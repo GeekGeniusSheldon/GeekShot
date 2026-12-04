@@ -219,8 +219,8 @@ Both are handles (released by `release()`, a `using` block's end, or the mod's s
 - **The game's camera keeps running under the pause**, so `camera.state()` and an override work: take the override
   before or after, either way. The right stick still turns the game's own camera around the still world, unless your
   mod keeps the controller with an exclusive `pad.intercept`, as the example does.
-- **`hideGameHud()`** hides everything the game draws in 2D: the hearts, the buttons, the map, and its text boxes and
-  menus too (it is the game's 2D layer). Your own UI stays. Counted the same way: the HUD is back when the last hide is
+- **`hideGameHud()`** hides the game's HUD: the hearts, the buttons and the minimap, and its text boxes too. The pause
+  menu and its Map page still show. Your own UI stays. Counted the same way: the HUD is back when the last hide is
   released. It works anywhere, the title screen included.
 - 32 pauses and 32 hides at most, all mods together (`LimitError`).
 
