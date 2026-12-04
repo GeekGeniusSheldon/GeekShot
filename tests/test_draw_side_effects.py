@@ -30,6 +30,8 @@ FIXTURE = r"""
 #define PROF_EXACT() ((void)0)
 #define PROF_HOT(x) ((void)0)
 #define SKIP_HERE() return
+constexpr int lean_mode = 0;
+inline void draw_lean_note_check(const char*, bool, bool = false, uint64_t = 0, uint64_t = 0) {}
 using VkPipeline = int;
 struct Desc { bool is_written = false; };
 struct Info {

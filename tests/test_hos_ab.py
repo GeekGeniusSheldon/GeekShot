@@ -361,6 +361,9 @@ WIRED = {
     # one way whole: templates, push-constant dedup, pass target serials, and vertex state slice only skip redundant driver
     # work or redundant checks within a single recording and keep identical GPU state across recordings)
     "RX_VK_CMD_FAST": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: 0 runs legacy draw/bind_descriptors/begin_pass; 1 runs lean inline guards and
+    # O(1) descriptor/pass fast paths; 2 (=check) validates parity against legacy results)
+    "RX_VK_DRAW_OVERHEAD_LEAN": "gpu/vk/vk_draw.cpp",
     # (the renderer's, through MkwVkHost.ab_value: read at each recording's start; each recording converts one way whole, the
     # ring's y and z words are 1 for every value (filled once, slots at 48 bytes): tests/test_mesh_conv.py flips it between
     # recordings)

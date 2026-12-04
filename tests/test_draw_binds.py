@@ -29,7 +29,7 @@ def main():
         raise SystemExit("a vertex set is remembered when a stream did not bind")
     if "vsize[i] ? vsize[i] : 1" not in draw:
         raise SystemExit("a vertex set remembers an empty size as empty")
-    if "gpu_bind_stamp() == vstamp" not in draw:
+    if "lean_bind_stamp() == vstamp" not in draw:   # (RX_VK_DRAW_OVERHEAD_LEAN: gpu_bind_stamp, or its fast copy)
         raise SystemExit("a vertex set is remembered across a mirror")
     # (the quads' own indices, an indirect draw's, and a direct draw's two: rebased to the buffer's start, or not)
     if draw.count("bind_index(") != 4:

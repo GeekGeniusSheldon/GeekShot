@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <new>
 #include <cstdio>
 #include <cstring>
 #include <cstdarg>
@@ -124,6 +125,9 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
 #include "tex_desc_memo.h"   // (RX_VK_TEX_DESC_MEMO: per-thread 2-way memo for sampled texture descriptors)
 #include "pipe_fast.h"       // (RX_VK_PIPE_FAST: EDS3-aware 256x2 L1 pipeline cache & direct key computation)
 #include "ubo_ssbo_fast.h"   // (RX_VK_UBO_SSBO_FAST: g_ub_active bypass and 64x2-way L1 ReadSpanTable)
+#include "vk_dlssg.h"        // (dlssg_loaded for temporal scene gating)
+#include "xess_rules.h"      // (xess_rules::env_mode for temporal scene gating)
+#include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: inline draw/descriptor/pass lean guards)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -4964,9 +4968,52 @@ void ub_snap_check(UbSnap* memo, bool hit, uint64_t addr, uint8_t* dst, uint64_t
     }
 }
 thread_local int ubo_ssbo_fast_mode = 1;
+thread_local int draw_overhead_lean_mode = 1;
+thread_local uint32_t tl_gp_log_div = 0;
+thread_local draw_overhead_lean::CheckStats draw_lean_stats{};
 thread_local ReadSpanTable tl_read_span_table{};
 thread_local uint64_t ubo_ssbo_fast_checks = 0, ubo_ssbo_fast_hits = 0, ubo_ssbo_fast_misses = 0,
                       ubo_ssbo_fast_ub_bypasses = 0, ubo_ssbo_fast_mismatches = 0;
+
+int parse_draw_overhead_lean_env() {
+    return draw_overhead_lean::parse_mode(getenv("RX_VK_DRAW_OVERHEAD_LEAN"));
+}
+
+inline void draw_lean_log_summary_if_due() {
+    if (draw_lean_stats.checks && draw_lean_stats.checks % 100000 == 0) {
+        logf("vk: draw_overhead_lean check: %llu checks, %llu fast_skips, %llu mismatches",
+             (unsigned long long)draw_lean_stats.checks,
+             (unsigned long long)draw_lean_stats.fast_skips,
+             (unsigned long long)draw_lean_stats.mismatches);
+    }
+}
+
+[[gnu::noinline]] void draw_lean_report_mismatch(const char* what, uint64_t a, uint64_t b) {
+    draw_lean_stats.mismatches++;
+    if (draw_lean_stats.mismatches <= 20) {
+        logf("vk: draw_overhead_lean mismatch (%s): lean=%llu legacy=%llu",
+             what, (unsigned long long)a, (unsigned long long)b);
+    }
+}
+
+[[gnu::always_inline]] inline void draw_lean_note_check(const char* what, bool ok, bool fast_skipped = false,
+                                                        uint64_t a = 0, uint64_t b = 0) {
+    draw_lean_stats.checks++;
+    if (fast_skipped) draw_lean_stats.fast_skips++;
+    if (!ok) [[unlikely]] draw_lean_report_mismatch(what, a, b);
+    draw_lean_log_summary_if_due();
+}
+
+[[gnu::always_inline]] inline uint64_t lean_bind_stamp() {
+    if (draw_overhead_lean_mode == 0) return gpu_bind_stamp();
+    const uint64_t fast = g_bind_stamp_fast.load(std::memory_order_relaxed);
+    if (draw_overhead_lean_mode == 2) [[unlikely]] {
+        const uint64_t actual = gpu_bind_stamp();
+        draw_lean_note_check("g_bind_stamp_fast", fast == actual, false, fast, actual);
+        return actual;
+    }
+    return fast;
+}
 
 int parse_ubo_ssbo_fast_env() {
     const char* e = getenv("RX_VK_UBO_SSBO_FAST");
@@ -5027,6 +5074,12 @@ void ubo_ssbo_fast_begin_recording() {
     // (HOS_AB=RX_VK_UBO_SSBO_FAST=<v>: each recording runs one way whole)
     const int v = host && host->ab_value ? host->ab_value("RX_VK_UBO_SSBO_FAST", env) : env;
     ubo_ssbo_fast_mode = std::clamp(v, 0, 2);
+}
+void draw_overhead_lean_begin_recording() {
+    static const int env = parse_draw_overhead_lean_env();
+    // (HOS_AB=RX_VK_DRAW_OVERHEAD_LEAN=<v>: each recording runs one way whole)
+    const int v = host && host->ab_value ? host->ab_value("RX_VK_DRAW_OVERHEAD_LEAN", env) : env;
+    draw_overhead_lean_mode = std::clamp(v, 0, 2);
 }
 VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_t index) {
     VkDescriptorBufferInfo bi{VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
@@ -5234,15 +5287,28 @@ struct DescWriter {
     std::vector<uint8_t> tpl_data;
     std::vector<DepthSample> depth_samples;   // (all sampled depth/stencil textures and their imgs[] slot)
     std::vector<UboEntry> ubo_entries;
+    std::vector<uint32_t> dirty_ubo_writes;
     const Program* prog = nullptr;   // (the program they were built for: a dispatch builds its own over a draw's)
     uint64_t build_id = 0;
     bool ubo_delta_safe = false;
+    bool unbindable_image = false;   // (an image bind_descriptors refuses: draw_overhead_lean::image_unbindable)
+    DescWriter() {
+        writes.reserve(32);
+        bufs.reserve(48);
+        imgs.reserve(32);
+        views.reserve(8);
+        depth_samples.reserve(8);
+        ubo_entries.reserve(24);
+        dirty_ubo_writes.reserve(16);
+    }
     void reset() {
         writes.clear(), bufs.clear(), imgs.clear(), views.clear(), depth_samples.clear();
         ubo_entries.clear();
+        dirty_ubo_writes.clear();
         prog = nullptr;
         build_id = 0;
         ubo_delta_safe = false;
+        unbindable_image = false;
     }
 };
 TLS_OBJECT(dw, DescWriter)
@@ -5554,6 +5620,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
     out.build_id = ++build_seq;
     out.ubo_delta_safe = program_ubo_delta_safe(p);
     desc_fp().clear(), desc_fp_dummy = false;   // (Descriptor reuse: the samplers' generation is read before the first handle,
+    if (draw_overhead_lean_mode != 0 && desc_fp().capacity() < 32) desc_fp().reserve(32);
     desc_fp_on = desc_slotgen_on();             // (the row read once for the whole build: it changes in play)
     desc_samp_seen = sampler_registrations_generation();   // (so one registered during the build still forces the next rebuild)
     desc_destroy_seen = texture_destroy_generation();      // (an eviction retires views behind the slots' backs: it bumps only this)
@@ -5610,7 +5677,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 if (out.ubo_delta_safe && d.index + k >= 3 && d.index + k < 3 + 16) {
                     const nvn_p_bind_buf& u = s.ubo[ns][d.index + k - 3];
                     out.ubo_entries.push_back({write_idx, buf_idx, (uint8_t)ns, (uint8_t)(d.index + k), (uint8_t)si,
-                                               u.addr, u.size, bd_ub_gen, gpu_bind_stamp(), bd_cap_view, bi});
+                                               u.addr, u.size, bd_ub_gen, lean_bind_stamp(), bd_cap_view, bi});
                 }
                 if (slow_desc_timing()) slow_descriptor(t0, "uniform buffer", d.index + k, out.bufs.back().range);
             }
@@ -5622,7 +5689,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                                 ? tex_desc_memo_mode
                                 : 0;
         tex_desc_memo::State* sm_st = sm_mode != 0 ? &tex_desc_memo_tls() : nullptr;
-        uint64_t sm_stamp = sm_mode != 0 ? gpu_bind_stamp() : 0;
+        uint64_t sm_stamp = sm_mode != 0 ? lean_bind_stamp() : 0;
         const VkDescriptorBufferInfo sm_null =
             dev.null_descriptor ? VkDescriptorBufferInfo{VK_NULL_HANDLE, 0, VK_WHOLE_SIZE}
                                 : VkDescriptorBufferInfo{zero_buffer, 0, 16};
@@ -5952,7 +6019,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                             }
                         }
                     }
-                    const uint64_t stamp_now = gpu_bind_stamp();
+                    const uint64_t stamp_now = lean_bind_stamp();
                     if (stamp_now != sm_stamp) sm_stamp = stamp_now;
                     if (b.buffer && size != 0 && size <= (256ull << 20) &&
                         (!info.native_global_bounds || d.count > 1 || d.cbuf_index == 0)) {
@@ -6060,6 +6127,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         if (hr.sampled_tex) tm_sampled->push_back(hr.sampled_tex);
                         if (hr.depth_tex) out.depth_samples.push_back({hr.depth_tex, out.imgs.size()});
                         if (hr.nonzero_dummy) st_dummy_textures++;
+                        if (draw_overhead_lean::image_unbindable(hr.img, dev.null_descriptor)) out.unbindable_image = true;
                         out.imgs.push_back(hr.img);
                         continue;
                     }
@@ -6076,8 +6144,10 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     if (depth_img) out.depth_samples.push_back({tex, out.imgs.size()});
                     const VkImageView view = raw_view ? raw_view : (st_dummy_textures += handle != 0, dummy_view);
                     const VkSampler samp = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
-                    out.imgs.push_back(
-                        {samp, view, depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL});
+                    const VkDescriptorImageInfo img{samp, view,
+                        depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
+                    if (draw_overhead_lean::image_unbindable(img, dev.null_descriptor)) out.unbindable_image = true;
+                    out.imgs.push_back(img);
                     const uint64_t r_now = registrations_generation();
                     const uint64_t d_now = texture_destroy_generation();
                     const uint64_t s_now = sampler_registrations_generation();
@@ -6195,6 +6265,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 const VkSampler samp = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
                 const VkDescriptorImageInfo actual_img{samp, view,
                     depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
+                if (draw_overhead_lean::image_unbindable(actual_img, dev.null_descriptor)) out.unbindable_image = true;
                 out.imgs.push_back(actual_img);
                 if (tm_mode == 2 && !is_table) {
                     tex_desc_checks++;
@@ -6641,6 +6712,96 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
     return true;
 }
 
+[[gnu::always_inline]] inline int lean_words_same_store(const VkWriteDescriptorSet& w, uint64_t* o,
+                                                        const uint64_t* end) {
+    if (draw_overhead_lean_mode == 1) return draw_overhead_lean::words_same_store_lean(w, o, end);
+    if (draw_overhead_lean_mode == 0) return words_same_store(w, o, end);
+    const size_t nwords = static_cast<size_t>(end - o);
+    uint64_t stack_copy[64];
+    std::vector<uint64_t> heap_copy;
+    uint64_t* copy = stack_copy;
+    if (nwords > 64) {
+        heap_copy.resize(nwords);
+        copy = heap_copy.data();
+    }
+    std::memcpy(copy, o, nwords * sizeof(uint64_t));
+    const int leg = words_same_store(w, o, end);
+    const int lean = draw_overhead_lean::words_same_store_lean(w, copy, copy + nwords);
+    const bool eq = (leg == lean) && (std::memcmp(o, copy, nwords * sizeof(uint64_t)) == 0);
+    draw_lean_note_check("words_same_store_lean", eq, false, (uint64_t)(leg + 2), (uint64_t)(lean + 2));
+    return leg;
+}
+
+bool bind_descriptors_lean(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p) {
+#ifdef TRACY_ENABLE
+    HT_SCOPE_DRAW("bind_descriptors");
+#endif
+    DescWriter& wr = dw();
+    if (wr.writes.empty()) return true;
+    if (draw_overhead_lean_mode == 2) {
+        const bool leg_refused =
+            draw_overhead_lean::legacy_unbindable_image(wr.writes.data(), wr.writes.size(), dev.null_descriptor);
+        draw_lean_note_check("unbindable_image", wr.unbindable_image == leg_refused, !wr.unbindable_image,
+                             (uint64_t)wr.unbindable_image, (uint64_t)leg_refused);
+        if (leg_refused) return false;
+    } else if (wr.unbindable_image) {
+        return false;
+    }
+    if (!p.push) return bind_descriptors(cmd, bp, p);
+    Pushed& ps = pushed()[bp == VK_PIPELINE_BIND_POINT_COMPUTE];
+    static const bool whole = env_on("RX_VK_PUSH_ALL");
+    if (whole || ps.cmd != cmd || ps.layout != p.layout || ps.n != wr.writes.size()) {
+        if (g_fine) {
+            fine_n[FC_PUSH_FULL]++, fine_n[FC_PUSH_WRITES] += (int64_t)wr.writes.size();
+            for (const VkWriteDescriptorSet& w : wr.writes) fine_n[FC_PUSH_DESCS] += w.descriptorCount;
+        }
+        {
+            FINE_SCOPE(FT_PUSHCALL);
+            vkCmdPushDescriptorSetKHR(cmd, bp, p.layout, 0, (uint32_t)wr.writes.size(), wr.writes.data());
+        }
+        ps.cmd = cmd, ps.layout = p.layout, ps.n = wr.writes.size();
+        ps.words.clear(), ps.at.clear();
+        for (const VkWriteDescriptorSet& w : wr.writes) ps.at.push_back((uint32_t)ps.words.size()), words_append(w, ps.words);
+        return true;
+    }
+    static const bool ub_every = ub_snapshot_wanted() && ub_snap_dedup_mode() == 1;
+    const auto again = [&](const VkWriteDescriptorSet& w) { return ub_every && w.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; };
+    const size_t nw = wr.writes.size();
+    VkWriteDescriptorSet changed_stack[64];
+    std::vector<VkWriteDescriptorSet> changed_heap;
+    const bool use_stack = nw <= 64;
+    if (!use_stack) changed_heap.reserve(nw);
+    uint32_t changed_n = 0;
+    for (size_t i = 0; i < nw; i++) {
+        const uint64_t* end = ps.words.data() + (i + 1 < ps.at.size() ? ps.at[i + 1] : ps.words.size());
+        const int same = lean_words_same_store(wr.writes[i], ps.words.data() + ps.at[i], end);
+        if (same < 0) {
+            ps.cmd = VK_NULL_HANDLE;
+            return bind_descriptors_lean(cmd, bp, p);
+        }
+        if (!same || again(wr.writes[i])) {
+            if (use_stack) changed_stack[changed_n++] = wr.writes[i];
+            else changed_heap.push_back(wr.writes[i]);
+        }
+    }
+    const uint32_t push_n = use_stack ? changed_n : (uint32_t)changed_heap.size();
+    const VkWriteDescriptorSet* push_ptr = use_stack ? changed_stack : changed_heap.data();
+    if (draw_overhead_lean_mode == 2 && use_stack) {
+        draw_lean_note_check("changed_stack[64]", push_n <= 64, true, push_n, nw);
+    }
+    if (push_n) {
+        if (g_fine) {
+            fine_n[FC_PUSH_DELTA]++, fine_n[FC_PUSH_WRITES] += (int64_t)push_n;
+            for (uint32_t i = 0; i < push_n; i++) fine_n[FC_PUSH_DESCS] += push_ptr[i].descriptorCount;
+        }
+        FINE_SCOPE(FT_PUSHCALL);
+        vkCmdPushDescriptorSetKHR(cmd, bp, p.layout, 0, push_n, push_ptr);
+    } else {
+        FINE_N(FC_PUSH_NONE, 1);
+    }
+    return true;
+}
+
 bool bind_descriptors_ubo_delta(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p,
                                 const std::vector<uint32_t>& dirty_writes) {
 #ifdef TRACY_ENABLE
@@ -6651,16 +6812,54 @@ bool bind_descriptors_ubo_delta(VkCommandBuffer cmd, VkPipelineBindPoint bp, con
     Pushed& ps = pushed()[bp == VK_PIPELINE_BIND_POINT_COMPUTE];
     static const bool whole = env_on("RX_VK_PUSH_ALL");
     if (whole || !p.push || ps.cmd != cmd || ps.layout != p.layout || ps.n != wr.writes.size() || p.fallback)
-        return bind_descriptors(cmd, bp, p);
+        return (draw_overhead_lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, bp, p);
     if (dirty_writes.empty()) {
         FINE_N(FC_PUSH_NONE, 1);
+        return true;
+    }
+    if (draw_overhead_lean_mode != 0 && wr.writes.size() <= 64) {
+        VkWriteDescriptorSet changed_stack[64];
+        uint32_t changed_n = 0;
+        for (const uint32_t wi : dirty_writes) {
+            const uint64_t* end = ps.words.data() + (wi + 1 < ps.at.size() ? ps.at[wi + 1] : ps.words.size());
+            const int same = lean_words_same_store(wr.writes[wi], ps.words.data() + ps.at[wi], end);
+            if (same < 0) {
+                ps.cmd = VK_NULL_HANDLE;
+                return bind_descriptors_lean(cmd, bp, p);
+            }
+            if (!same) changed_stack[changed_n++] = wr.writes[wi];
+        }
+        static const bool ub_every = ub_snapshot_wanted() && ub_snap_dedup_mode() == 1;
+        if (ub_every && changed_n) {
+            changed_n = 0;
+            for (size_t i = 0; i < wr.writes.size(); i++) {
+                if (wr.writes[i].descriptorType != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) continue;
+                const uint64_t* end = ps.words.data() + (i + 1 < ps.at.size() ? ps.at[i + 1] : ps.words.size());
+                const int same = lean_words_same_store(wr.writes[i], ps.words.data() + ps.at[i], end);
+                if (same < 0) {
+                    ps.cmd = VK_NULL_HANDLE;
+                    return bind_descriptors_lean(cmd, bp, p);
+                }
+                changed_stack[changed_n++] = wr.writes[i];
+            }
+        }
+        if (changed_n) {
+            if (g_fine) {
+                fine_n[FC_PUSH_DELTA]++, fine_n[FC_PUSH_WRITES] += (int64_t)changed_n;
+                for (uint32_t i = 0; i < changed_n; i++) fine_n[FC_PUSH_DESCS] += changed_stack[i].descriptorCount;
+            }
+            FINE_SCOPE(FT_PUSHCALL);
+            vkCmdPushDescriptorSetKHR(cmd, bp, p.layout, 0, changed_n, changed_stack);
+        } else {
+            FINE_N(FC_PUSH_NONE, 1);
+        }
         return true;
     }
     static thread_local std::vector<VkWriteDescriptorSet> changed;
     changed.clear();
     for (const uint32_t wi : dirty_writes) {
         const uint64_t* end = ps.words.data() + (wi + 1 < ps.at.size() ? ps.at[wi + 1] : ps.words.size());
-        const int same = words_same_store(wr.writes[wi], ps.words.data() + ps.at[wi], end);
+        const int same = lean_words_same_store(wr.writes[wi], ps.words.data() + ps.at[wi], end);
         if (same < 0) {
             ps.cmd = VK_NULL_HANDLE;
             return bind_descriptors(cmd, bp, p);
@@ -6673,7 +6872,7 @@ bool bind_descriptors_ubo_delta(VkCommandBuffer cmd, VkPipelineBindPoint bp, con
         for (size_t i = 0; i < wr.writes.size(); i++) {
             if (wr.writes[i].descriptorType != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) continue;
             const uint64_t* end = ps.words.data() + (i + 1 < ps.at.size() ? ps.at[i + 1] : ps.words.size());
-            const int same = words_same_store(wr.writes[i], ps.words.data() + ps.at[i], end);
+            const int same = lean_words_same_store(wr.writes[i], ps.words.data() + ps.at[i], end);
             if (same < 0) {
                 ps.cmd = VK_NULL_HANDLE;
                 return bind_descriptors(cmd, bp, p);
@@ -8090,6 +8289,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     tex_desc_memo_begin_recording();   // (RX_VK_TEX_DESC_MEMO read for the recording; HOS_AB flips between recordings)
     pipe_fast_begin_recording();       // (RX_VK_PIPE_FAST read for the recording; HOS_AB flips between recordings)
     ubo_ssbo_fast_begin_recording();   // (RX_VK_UBO_SSBO_FAST read for the recording; HOS_AB flips between recordings)
+    draw_overhead_lean_begin_recording();   // (RX_VK_DRAW_OVERHEAD_LEAN read for the recording; HOS_AB flips between recordings)
     rec_value = value;
     if ((size_t)slot >= res.size()) res.resize((size_t)slot + 1);
     RecordingRes& r = res[slot];
@@ -9454,8 +9654,8 @@ void stats_tick() {
 struct StatsQuery {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     uint32_t index = 0;
-    DrawArgs own{};
-    const DrawArgs* draw = &own;
+    alignas(DrawArgs) unsigned char own_buf[sizeof(DrawArgs)];
+    const DrawArgs* draw = nullptr;
     StatsQuery(VkCommandBuffer c, const Program& p, const DrawArgs& d) { begin(c, p, d, false, nullptr); }
     /// a compute dispatch: its grid, or its indirect arguments (12 bytes, read back as a draw's)
     StatsQuery(VkCommandBuffer c, const Program& p, uint64_t indirect, uint32_t x, uint32_t y, uint32_t z) {
@@ -9479,9 +9679,10 @@ struct StatsQuery {
             host->gpu_read(d.indirect, stats_meta[i].guest, dispatch ? 12 : 16);
             if (d.count_addr) host->gpu_read(d.count_addr, &stats_meta[i].guest_count, 4);
         }
-        own = d;
+        DrawArgs* own = ::new (static_cast<void*>(own_buf)) DrawArgs(d);
+        draw = own;
         is_dispatch = dispatch;
-        if (dispatch) copy_args(c, own, i);   // (before the dispatch: outside any pass already)
+        if (dispatch) copy_args(c, *own, i);   // (before the dispatch: outside any pass already)
         vkCmdBeginQuery(c, stats_pool, i, 0);
         cmd = c, index = i;
     }
@@ -10777,12 +10978,35 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
     HT_SCOPE_DRAW("draw");
 #endif
+    const int lean_mode = draw_overhead_lean_mode;
+    // (PROF_HOT stays on whatever the switch: the regular "a frame's replay time" line, the slow-frame log, the frame trace
+    // and the performance summary all read PROF_DRAW/DESC/PIPE/PROGRAM/CMDS, and the per-draw phases are sampled already)
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
     CmdBound& cb = bound();   // (once, as the pass: what the command buffer has bound)
     PROF_HOT(PROF_DRAW);
     FINE_N(FC_DRAWS, 1);
-    stats_tick();
-    mesh_indirect_convert(cmd, d);   // (EvilOOT: before the pass opens; sets mesh_conv_buf for the mesh draw below)
+    static const bool kHasStatsDir = stats_dir() != nullptr;
+    if (lean_mode == 1) {
+        if (draw_overhead_lean::stats_tick_needed(kHasStatsDir, Shader::Backend::SPIRV::graphics_table_loads, tl_gp_log_div)) [[unlikely]] {
+            if (kHasStatsDir) stats_tick();
+            else gp_table_check_log(false);
+        }
+    } else {
+        if (lean_mode == 2 && !kHasStatsDir) [[unlikely]] {
+            draw_lean_note_check("stats_tick_guard", stats_dir() == nullptr, true, 0, stats_dir() != nullptr);
+        }
+        stats_tick();
+    }
+    if (lean_mode == 1) {
+        if (draw_overhead_lean::mesh_indirect_convert_needed(d.mesh, d.indirect)) [[unlikely]]
+            mesh_indirect_convert(cmd, d);   // (EvilOOT: before the pass opens; sets mesh_conv_buf for the mesh draw below)
+    } else {
+        const bool conv_ret = mesh_indirect_convert(cmd, d);
+        if (lean_mode == 2 && !draw_overhead_lean::mesh_indirect_convert_needed(d.mesh, d.indirect)) [[unlikely]] {
+            draw_lean_note_check("mesh_indirect_convert", !conv_ret && mesh_conv_buf == VK_NULL_HANDLE, true, 0,
+                                 (uint64_t)(conv_ret || mesh_conv_buf != VK_NULL_HANDLE));
+        }
+    }
     VkPrimitiveTopology topo = kMeshDrawTopology;
     if (!d.mesh && !topology(d.prim, topo)) {
         static int logged[32];
@@ -10797,11 +11021,61 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (!at.width || !at.height) SKIP_HERE();
     // (longshot) the scene's camera and depth for the temporal upscalers: NVIDIA DLSS and AMD FSR 4 (vk_temporal.cpp) and AMD
     // FSR 3.1 (vk_fsr3_inputs.cpp). The vertex stage's uniform buffer 3 (NVN's binding 0)
+    static const bool kEnvTemporalOrFg =
+        (getenv("RX_VK_DLSS") && atoi(getenv("RX_VK_DLSS")) > 0) ||
+        (getenv("RX_VK_FSR4") && atoi(getenv("RX_VK_FSR4")) > 0) ||
+        (getenv("RX_VK_XESS") && xess_rules::env_mode(getenv("RX_VK_XESS")) > 0) ||
+        (getenv("RX_VK_FSR") && atoi(getenv("RX_VK_FSR")) > 0) ||
+        (getenv("RX_VK_FSR_FG") && atoi(getenv("RX_VK_FSR_FG")) > 0) ||
+        dlssg_loaded();
+    static const bool kEnvFsr3Inputs =
+        (getenv("RX_VK_FSR") && atoi(getenv("RX_VK_FSR")) > 0) ||
+        (getenv("RX_VK_FSR_FG") && atoi(getenv("RX_VK_FSR_FG")) > 0) ||
+        dlssg_loaded();
+    const bool temporal_scene_on = draw_overhead_lean::temporal_note_scene_needed(
+        kEnvTemporalOrFg, opts.dlss, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
+    const bool fsr3_scene_on = draw_overhead_lean::fsr3_note_scene_needed(
+        kEnvFsr3Inputs, opts.dlss, opts.framegen, upscaler_rows::FSR3);
     if (at.n && at.color[0] && at.depth) {
-        temporal_note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
-        fsr3_inputs::note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
-        if (upscale_route::wanted() && s.ubo[0][0].addr && s.ubo[0][0].size >= 0x230 && route_scene_format(at.color[0]->format))
-            upscale_route::note_scene(at.width, at.height);
+        if (lean_mode == 1) {
+            if (draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size)) {
+                if (temporal_scene_on) [[unlikely]]
+                    temporal_note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+                if (fsr3_scene_on) [[unlikely]]
+                    fsr3_inputs::note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+                if (upscale_route::wanted_fast() && route_scene_format(at.color[0]->format) && upscale_route::wanted()) [[unlikely]]
+                    upscale_route::note_scene(at.width, at.height);
+            }
+        } else if (lean_mode == 2) {
+            const bool ubo_ok = draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size);
+            if (!ubo_ok || !temporal_scene_on) {
+                const bool leg = ubo_ok && (temporal_wanted() || temporal_off() || temporal_fg_inputs() ||
+                                            reshade::depth_requested.load(std::memory_order_relaxed));
+                const bool after = draw_overhead_lean::temporal_note_scene_needed(
+                    kEnvTemporalOrFg, opts.dlss, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
+                draw_lean_note_check("temporal_note_scene", !leg || (ubo_ok && after), true, 0, leg);
+            }
+            if (!ubo_ok || !fsr3_scene_on) {
+                const bool leg = ubo_ok && fsr3_inputs::wanted();
+                const bool after = draw_overhead_lean::fsr3_note_scene_needed(
+                    kEnvFsr3Inputs, opts.dlss, opts.framegen, upscaler_rows::FSR3);
+                draw_lean_note_check("fsr3_note_scene", !leg || (ubo_ok && after), true, 0, leg);
+            }
+            const bool route_fast_0 = upscale_route::wanted_fast();
+            const bool route_leg = upscale_route::wanted();
+            const bool route_fast_1 = upscale_route::wanted_fast();
+            draw_lean_note_check("upscale_route::wanted", !route_leg || route_fast_0 || route_fast_1, !route_fast_0,
+                                 route_fast_0, route_leg);
+            temporal_note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+            fsr3_inputs::note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+            if (route_leg && ubo_ok && route_scene_format(at.color[0]->format))
+                upscale_route::note_scene(at.width, at.height);
+        } else {
+            temporal_note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+            fsr3_inputs::note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+            if (upscale_route::wanted() && s.ubo[0][0].addr && s.ubo[0][0].size >= 0x230 && route_scene_format(at.color[0]->format))
+                upscale_route::note_scene(at.width, at.height);
+        }
     }
     uint8_t types[8];
     color_types_of(at, types);
@@ -10836,7 +11110,16 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                  (unsigned long long)cp->key);
         end_pass(cmd);
     }
-    if (skip_live(cp->key)) return;   // (EvilOOT, RX_VK_SKIP_FILE)
+    static const bool kHasSkipFile = [] { const char* p = getenv("RX_VK_SKIP_FILE"); return p && *p; }();
+    if (lean_mode == 1) {
+        if (kHasSkipFile && skip_live(cp->key)) return;   // (EvilOOT, RX_VK_SKIP_FILE)
+    } else {
+        const bool skip = skip_live(cp->key);   // (EvilOOT, RX_VK_SKIP_FILE)
+        if (lean_mode == 2 && !kHasSkipFile) [[unlikely]] {
+            draw_lean_note_check("skip_live", !skip, true, 0, skip);
+        }
+        if (skip) return;
+    }
     {   // (longshot, RX_VK_SKIP_PROG=<key prefix,...>: draws too, their native code keys logged once; =-: none)
         // (the game's 53509044401d78d2, by default only while its targets have no view: 128 draws, once while an area loads, that render
         // the slices of two 64^3 BC4 noise volumes through raw RGBA16UI views. Those views were not made (no attachment usage) and
@@ -10970,7 +11253,16 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             wait_for(cp->ready);
         }
     }
-    if (exposure_log_on() && cp) exposure_note(s, *cp);
+    static const bool kHasExposureLog = exposure_log_on();
+    if (lean_mode == 1) {
+        if (kHasExposureLog && cp) [[unlikely]] exposure_note(s, *cp);
+    } else {
+        const bool exp_on = exposure_log_on();
+        if (lean_mode == 2 && !kHasExposureLog) [[unlikely]] {
+            draw_lean_note_check("exposure_log_on", !exp_on, true, 0, exp_on);
+        }
+        if (exp_on && cp) exposure_note(s, *cp);
+    }
     if (cp->failed) SKIP_HERE();
     Program& p = const_cast<Program&>(*cp);
     if (p.fallback_task && !d.indirect) {
@@ -11036,11 +11328,36 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (use.on) use.pipeline_made(pe->how.load(std::memory_order_relaxed));
     const VkPipeline pl = pe->pipeline;
     if (!pl) SKIP_HERE();
+    static const bool kHasDlssTrace = getenv("RX_VK_DLSS_TRACE") && atoi(getenv("RX_VK_DLSS_TRACE")) > 0;
+    if (lean_mode != 1 || kHasDlssTrace) [[unlikely]]
     dlss_trace_draw(s, p, d, at);
     SkinnedDraw skinned;
-    skin_check(s, p, d, at, skinned);
-    // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
-    if (hidden_depth_draw(p, s, d, at, skinned.depth != nullptr)) SKIP_HERE();
+    static const int kHiddenMeshMode = temporal_hidden_mesh_mode();
+    const bool skin_on = draw_overhead_lean::skin_check_needed(
+        kEnvTemporalOrFg, opts.dlss, opts.framegen, upscaler_rows::OFF);
+    if (lean_mode == 1) {
+        if (skin_on) [[unlikely]] skin_check(s, p, d, at, skinned);
+        // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
+        if (draw_overhead_lean::hidden_depth_draw_needed(
+                kHiddenMeshMode, skinned.depth != nullptr, hidden_meshes_one != nullptr && hidden_meshes_one->t.active())) [[unlikely]] {
+            if (hidden_depth_draw(p, s, d, at, skinned.depth != nullptr)) SKIP_HERE();
+        }
+    } else {
+        skin_check(s, p, d, at, skinned);
+        if (lean_mode == 2 && !skin_on) [[unlikely]] {
+            const bool after = draw_overhead_lean::skin_check_needed(
+                kEnvTemporalOrFg, opts.dlss, opts.framegen, upscaler_rows::OFF);
+            draw_lean_note_check("skin_check", skinned.depth == nullptr || after, true, 0, skinned.depth != nullptr);
+        }
+        const bool hidden_need = draw_overhead_lean::hidden_depth_draw_needed(
+            kHiddenMeshMode, skinned.depth != nullptr, hidden_meshes_one != nullptr && hidden_meshes_one->t.active());
+        // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
+        const bool hid = hidden_depth_draw(p, s, d, at, skinned.depth != nullptr);
+        if (lean_mode == 2 && !hidden_need) [[unlikely]] {
+            draw_lean_note_check("hidden_depth_draw", !hid, true, 0, hid);
+        }
+        if (hid) SKIP_HERE();
+    }
     if (skinned.depth) temporal_note_skinned_draw(skinned);
     // (longshot) a mod's history blend after this program's draws (gfx.programs.blendHistory: history_blend), on its first
     // colour target, at this draw's end
@@ -11151,7 +11468,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (told++ < 3) logf("vk: fallback: %016llx's descriptors built again after a dispatch", (unsigned long long)p.key);
     }
     if (same_desc && slotgen && cb.desc.reg != reg_gen) st_desc_slotgen_saves++;   // (the global check would have rebuilt)
-    static thread_local std::vector<uint32_t> dirty_ubo_writes;
+    std::vector<uint32_t>& dirty_ubo_writes = dw().dirty_ubo_writes;
     if (ubo_delta) {
         PROF_HOT(PROF_DESC);
         dirty_ubo_writes.clear();
@@ -11198,11 +11515,25 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // all of its again, as after the network's stand-in (temporal_stand_in). Kept, a draw of the scene's size (the tone
     // map, where DLAA ran before it) would take the actor motion's upright viewport for the game's upside-down one
     // (dynamic_state) and draw the 3D upside down
-    const bool pre_recorded = temporal_pre_bloom(cmd, p.key, gfx_sampled(), at.color, at.n);
+    // (RX_VK_DRAW_OVERHEAD_LEAN=1: asked only while a temporal engine or frame generation can run, skin_check_needed)
+    const bool pre_recorded = (lean_mode != 1 || skin_on) && temporal_pre_bloom(cmd, p.key, gfx_sampled(), at.color, at.n);
+    if (lean_mode == 2 && !skin_on) [[unlikely]] {
+        const bool after = draw_overhead_lean::skin_check_needed(
+            kEnvTemporalOrFg, opts.dlss, opts.framegen, upscaler_rows::OFF);
+        draw_lean_note_check("temporal_pre_bloom", !pre_recorded || after, true, 0, pre_recorded);
+    }
     if (pre_recorded) cb.reset();
     static const bool barrier_every = env_on("RX_VK_BARRIER_EVERY_DRAW");   // (an experiment: a pass each)
     if (barrier_every) end_pass(cmd);
-    reactive_scene_draw(cmd, p, s, at);
+    static const bool kHasReactive = reactive::wanted();
+    if (lean_mode == 1) {
+        if (kHasReactive) [[unlikely]] reactive_scene_draw(cmd, p, s, at);
+    } else {
+        if (lean_mode == 2 && !kHasReactive) [[unlikely]] {
+            draw_lean_note_check("reactive_wanted", !reactive::wanted(), true, 0, reactive::wanted());
+        }
+        reactive_scene_draw(cmd, p, s, at);
+    }
     uint16_t writes, samples;
     {
         FINE_SCOPE(FT_HAZARD);
@@ -11304,7 +11635,21 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (fallback_role == FallbackRole::Colour) fallback_list_hold(d.indirect, false);
     {
         FINE_SCOPE(FT_HAZARD);
-        begin_pass(cmd, at);
+        const bool pass_hit =
+            ps.open && (!at.depth || ps.depth_layout == at.depth_layout) &&
+            draw_overhead_lean::pass_targets_eq(ps.color, ps.n, ps.depth, ps.width, ps.height,
+                                                at.color_view, at.n, at.depth_view, at.width, at.height);
+        if (lean_mode == 1) {
+            if (!pass_hit) [[unlikely]] begin_pass(cmd, at);
+        } else {
+            if (lean_mode == 2) [[unlikely]] {
+                bool leg_hit = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
+                               ps.n == at.n && ps.width == at.width && ps.height == at.height;
+                for (int i = 0; i < at.n && leg_hit; i++) leg_hit = ps.color[i] == at.color_view[i];
+                draw_lean_note_check("begin_pass pass_targets_eq", pass_hit == leg_hit, pass_hit, pass_hit, leg_hit);
+            }
+            begin_pass(cmd, at);
+        }
     }
     probe_draw(s, p, ps.draws);   // (longshot: RX_VK_PROBE)
     gprof_run(cmd, p.key);   // (RX_VK_PASS_TIMING=2)
@@ -11336,7 +11681,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (ubo_delta && !pre_recorded) {
             if (!bind_descriptors_ubo_delta(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p, dirty_ubo_writes)) SKIP_HERE();
         } else {
-            if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
+            if (!(lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
         }
         cb.desc.valid = true, cb.desc.prog = &p, cb.desc.bind = s.bind_gen, cb.desc.reg = reg_gen;
         cb.desc.ub = ub_gen, cb.desc.dgen = dgen, cb.desc.pgen = pgen;
@@ -11547,7 +11892,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (i == 15 || !s.vbuf[i].address) continue;
         vaddr[i] = s.vbuf[i].address, vsize[i] = s.vbuf[i].size, vstride_key[i] = s.vstream[i].stride;
     }
-    const uint64_t vstamp = gpu_bind_stamp();
+    const uint64_t vstamp = lean_bind_stamp();
     bool vertex_complete = true;   // (longshot: every stream bound; else a zero_buffer stands in, and a count means nothing)
     if (!vertex_set_same(vstamp, vaddr, vsize, vstride_key, cb.vertex_set.stamp, cb.vertex_set.addr, cb.vertex_set.size,
                          cb.vertex_set.stride, cb.vertex_set.on)) {
@@ -11558,13 +11903,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             vbufs[b] = zero_buffer, voffs[b] = 0, vsizes[b] = 65536, vstrides[b] = 0;
             if (b == 15 || !s.vbuf[b].address) continue;
             const uint64_t vb_addr = s.vbuf[b].address, vb_size = std::max<uint64_t>(s.vbuf[b].size, 1);
-            const uint64_t vb_stamp = gpu_bind_stamp();
+            const uint64_t vb_stamp = lean_bind_stamp();
             BufferRef r;
             if (vertex_bind_reuse(vb_addr, vb_size, vb_stamp, kept_vb[b].addr, kept_vb[b].size, kept_vb[b].stamp, kept_vb[b].ok))
                 r = kept_vb[b].ref;
             else {
                 r = gpu_buffer_bind(vb_addr, vb_size, false);
-                kept_vb[b] = {vb_addr, vb_size, gpu_bind_stamp(), r, r ? 1 : 0};
+                kept_vb[b] = {vb_addr, vb_size, lean_bind_stamp(), r, r ? 1 : 0};
             }
             if (!r) {
                 complete = false;
@@ -11591,7 +11936,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             cb.vb_valid = true;
         }
         vertex_complete = complete;
-        if (complete && gpu_bind_stamp() == vstamp) {
+        if (complete && lean_bind_stamp() == vstamp) {
             cb.vertex_set.stamp = vstamp;
             for (int i = 0; i < 16; i++) {
                 const bool used = i != 15 && vaddr[i];
@@ -14710,7 +15055,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     const VkPipeline optimized = p.compute_optimized.load(std::memory_order_acquire);   // (compute_optimize)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, optimized ? optimized : pipe);
     push_constants_disturbed();
-    if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) SKIP_HERE();
+    if (!(draw_overhead_lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) SKIP_HERE();
     push_constants(cmd, p, nullptr);
     gprof_begin(cmd);
     if (stats_frame_now()) {   // (EvilOOT, RX_VK_DRAW_STATS) the pointers this dispatch's small buffers hold

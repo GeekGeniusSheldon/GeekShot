@@ -27,6 +27,8 @@ FIXTURE = r'''
 #include <initializer_list>
 #include <vector>
 #include <cstdlib>
+#include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: build_descriptors marks the images bind_descriptors refuses)
+namespace draw_overhead_lean = mkwvk::draw_overhead_lean;
 typedef struct VmaAllocation_T* VmaAllocation;
 struct { VkDevice device = (VkDevice)1; bool null_descriptor = false; VkPhysicalDevice physical = (VkPhysicalDevice)1; VkPhysicalDeviceFeatures features{}; } dev;
 struct Texture { bool gpu_written = false; int levels = 1; bool depth = false; };
@@ -94,6 +96,7 @@ struct Output {
     struct DepthSample { Texture* texture; size_t descriptor; };
     std::vector<VkDescriptorImageInfo> imgs;
     std::vector<DepthSample> depth_samples;
+    bool unbindable_image = false;
 };
 static std::vector<Texture*>& draw_sampled() {
     static std::vector<Texture*> textures;
@@ -254,7 +257,8 @@ def main():
         cpp, exe = Path(tmp) / 'fixture.cpp', Path(tmp) / 'fixture.exe'
         cpp.write_text(fixture, encoding='utf-8')
         subprocess.run([a.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers',
-                        '-Wno-unused-parameter', '-I' + str(a.headers), str(cpp), '-o', str(exe)], check=True)
+                        '-Wno-unused-parameter', '-I' + str(a.headers), '-I' + str(a.source / 'gpu' / 'vk'), str(cpp), '-o', str(exe)],
+                       check=True)
         for case in ['depth', 'depth-d16', 'depth-no-cube', 'depth-retry', 'comparison', 'made', 'no-cube-array', 'null-descriptor', 'image-fails']:
             subprocess.run([str(exe), case], check=True, timeout=15)
 

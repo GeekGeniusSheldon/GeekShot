@@ -32,8 +32,10 @@ def check_sources():
     dlss = (vk / "vk_dlss.cpp").read_text(encoding="utf-8")
     switches = (vk / "switches.def").read_text(encoding="utf-8")
 
-    # (every draw, after its descriptors listed what it samples and before its pass: the hook ends the open pass itself)
-    hook = "const bool pre_recorded = temporal_pre_bloom(cmd, p.key, gfx_sampled(), at.color, at.n);"
+    # (every draw while a temporal engine or frame generation can run (RX_VK_DRAW_OVERHEAD_LEAN's skin_on; every draw at
+    # =0), after its descriptors listed what it samples and before its pass: the hook ends the open pass itself)
+    hook = ("const bool pre_recorded = (lean_mode != 1 || skin_on) && "
+            "temporal_pre_bloom(cmd, p.key, gfx_sampled(), at.color, at.n);")
     assert draw.count(hook) == 1, "vk_draw.cpp: draw() gives each draw to temporal_pre_bloom once"
     assert draw.index("if (!same_desc && (!ubo_delta || !cmd_fast_on())) gfx_sampled() = draw_sampled();") < draw.index(hook) < \
         draw.index("writes = draw_hazards(cmd, p, s, at"), "draw(): the hook after the descriptors, before the pass"

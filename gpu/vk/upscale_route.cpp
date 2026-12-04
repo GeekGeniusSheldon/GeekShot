@@ -13,7 +13,6 @@ int64_t now_ns() {
 constexpr int64_t kWantNs = 1000000000;    // (the footer refreshes 4 times a second: a second without one, nobody reads)
 constexpr int64_t kSceneNs = 100000000;    // (a scene size seen this long ago is still this frame's or the one before's)
 
-std::atomic<int64_t> wanted_at{0};
 std::atomic<uint64_t> scene_wh{0};   // (replay thread only: the largest scene-like target lately, and when)
 std::atomic<int64_t> scene_at{0};
 
@@ -22,11 +21,14 @@ Sample last;
 int64_t last_at = 0;
 }   // namespace
 
-void want() { wanted_at.store(now_ns(), std::memory_order_relaxed); }
+void want() { g_wanted_at.store(now_ns(), std::memory_order_relaxed); }
 
 bool wanted() {
-    const int64_t at = wanted_at.load(std::memory_order_relaxed);
-    return at && now_ns() - at < kWantNs;
+    int64_t at = g_wanted_at.load(std::memory_order_relaxed);
+    if (!at) return false;
+    if (now_ns() - at < kWantNs) return true;
+    g_wanted_at.compare_exchange_weak(at, 0, std::memory_order_relaxed);
+    return false;
 }
 
 void note_scene(uint32_t w, uint32_t h) {

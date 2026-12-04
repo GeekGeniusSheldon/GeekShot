@@ -181,6 +181,7 @@ unsigned vertex_binds = 0, pipeline_binds = 0, buffer_lookups = 0, binding_error
 bool model_stride_valid = false;
 VkBuffer zero_buffer = reinterpret_cast<VkBuffer>(uintptr_t{1});
 uint64_t gpu_bind_stamp() { return 1; }
+uint64_t lean_bind_stamp() { return gpu_bind_stamp(); }   // (RX_VK_DRAW_OVERHEAD_LEAN: =0's, the stamp itself)
 BufferRef gpu_buffer_bind(uint64_t addr, uint64_t, bool) {
     ++buffer_lookups;
     return {reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(addr)), 16};
