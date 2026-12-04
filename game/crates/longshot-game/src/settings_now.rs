@@ -833,6 +833,16 @@ impl DocOptions {
         let _ = self.republish();
     }
 
+    /// The lists some settings' numbers are places in (the ReShade presets, the Menu themes, the game languages mods
+    /// add) are made: the host read the file before them (`game_settings_at_start`), so those three are worked out
+    /// again, in the snapshot and in the start's, which a restart is asked against. Once, at `game_init`.
+    pub fn lists_made(&self) {
+        if let Some(start) = AT_START.get() {
+            let _ = AT_START_LISTED.set(listed(start, &self.snapshot()));
+        }
+        let _ = self.republish();
+    }
+
     fn changed(&self) {
         self.dirty.store(true, Ordering::Release);
         if !self.republish() {
@@ -845,7 +855,8 @@ impl DocOptions {
     /// it per use (both kept for the run). Nothing owed to the file. False: the renderer did not take it.
     fn republish(&self) -> bool {
         let now = self.publish_host();
-        let at_start = AT_START.get_or_init(|| now.clone());
+        let first = AT_START.get_or_init(|| now.clone());
+        let at_start = AT_START_LISTED.get().unwrap_or(first);
         host_sys::settings_link::apply(now, at_start)
     }
 
@@ -1145,6 +1156,23 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 #[allow(clippy::vec_box, reason = "each snapshot boxed: its address handed out stays put as the list grows")]
 static RING: Mutex<Vec<Box<LsSettings>>> = Mutex::new(Vec::new());
 static AT_START: OnceLock<LsSettings> = OnceLock::new();
+/// The start's again once the lists were made ([`DocOptions::lists_made`]); [`AT_START`] stays where it was handed out.
+static AT_START_LISTED: OnceLock<LsSettings> = OnceLock::new();
+
+/// The settings as this run started with them, `None` before the file was read.
+fn at_start() -> Option<&'static LsSettings> {
+    AT_START_LISTED.get().or_else(|| AT_START.get())
+}
+
+/// `start` with the values that are places in lists made after it taken from `now`.
+fn listed(start: &LsSettings, now: &LsSettings) -> LsSettings {
+    LsSettings {
+        reshade_preset: now.reshade_preset,
+        menu_theme: now.menu_theme,
+        game_language: now.game_language,
+        ..start.clone()
+    }
+}
 
 /// Whether the run started with the Handheld profile.
 fn started_handheld() -> bool {
@@ -1216,11 +1244,11 @@ impl api::services::host::SettingsAtStart for AtStart {
     }
 
     fn int_at_start(&self, key: &str) -> Option<i64> {
-        AT_START.get()?.int(key).map(i64::from)
+        at_start()?.int(key).map(i64::from)
     }
 
     fn changed_since_start(&self, keys: &[&str]) -> Vec<String> {
-        let Some(start) = AT_START.get() else { return Vec::new() };
+        let Some(start) = at_start() else { return Vec::new() };
         // SAFETY: game_settings's snapshot is never freed in the run.
         let Some(now) = (unsafe { game_settings().as_ref() }) else { return Vec::new() };
         let doc = opened();
@@ -1243,7 +1271,7 @@ impl api::services::host::SettingsAtStart for AtStart {
     }
 
     fn output_sizes(&self) -> Option<((u32, u32), (u32, u32))> {
-        let start = AT_START.get()?;
+        let start = at_start()?;
         // SAFETY: as changed_since_start: read at once.
         let now = unsafe { game_settings().as_ref() }?;
         let size = |(w, h): (i32, i32)| (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
@@ -1295,7 +1323,7 @@ pub extern "C" fn game_settings() -> *const LsSettings {
 #[unsafe(no_mangle)]
 pub extern "C" fn game_settings_at_start() -> *const LsSettings {
     let _ = open();
-    AT_START.get().map_or(core::ptr::null(), core::ptr::from_ref)
+    at_start().map_or(core::ptr::null(), core::ptr::from_ref)
 }
 
 /// Held by a test that sets the fake renderer's capabilities or status (`fake_set`): one such test at a time.

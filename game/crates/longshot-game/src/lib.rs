@@ -141,7 +141,9 @@ pub extern "C" fn game_init() -> c_int {
     // (the game owns the options file, read here before the renderer starts: the host hands the renderer
     // the first snapshot when it loads it, and the renderer reads its lines from the game's. After the game languages
     // the mods add, so the Game language row's value of one is its place after the game's, at the start too)
-    settings_now::open();
+    // (the host has read it already, at boot, before any of those lists were there: worked out again, else the preset,
+    // theme or language chosen stays as not found, ReShade off, until a setting changes)
+    settings_now::open().lists_made();
     // (the save profile before the game reads a save: a mod's own keeps the player's saves unopened)
     let saves = runtime::choose_saves(&loader);
     // (the title skip before the game reads its title graph: Skip title screen's row, or the launcher's slot)
