@@ -556,6 +556,7 @@ SW(RX_VK_PASS_TIMING, diag, int, "off: no GPU timestamps", "Times each pass on t
 SW(RX_VK_PASS_TRACE, diag, bool, "off", "Records the passes and dispatches of the last frames and logs them around a flash or dark frame.")
 SW(RX_VK_PASS_TRACE_AT, diag, int, "0: off", "<n> logs the passes of the frame at every nth present.")
 SW(RX_VK_PCACHE_LOAD, hw, bool, "read, except with NVIDIA's own driver (Linux or Windows), 20 GB of RAM or less, its shader cache warm and programs loaded at create", "0 never reads or saves the pipeline cache file and its play files; 1 reads it whatever the automatic rule says.")
+SW(RX_VK_PCIE_PROBE, kill, bool, "on: on a discrete GPU the start measures its PCIe link each way (a 32 MB copy, best of 6 rounds) and reads the OS's negotiated link, logged as one vk: pcie link line; nothing else changes", "=0 leaves the probe out (a driver that mishandles it): the line says not probed.")
 SW(RX_VK_PEEK_PROG, diag, string, "unset: nothing logged", "Logs the first words of the storage buffers of programs matching a key prefix, 60 lines.")
 SW(RX_VK_PER_QUEUE_FENCES, kill, bool, "on: a fence waits for its own queue's work", "=0 makes a fence wait for every queue's work up to it, stopped work forced on, as before.")
 SW(RX_VK_PGO_FILE, diag, string, "no profile written (and read only by a renderer built with RX_VK_PGO=gen)", "In a counting (RX_VK_PGO=gen) renderer, names the file its branch counters are written to; <file>.reset clears them.")

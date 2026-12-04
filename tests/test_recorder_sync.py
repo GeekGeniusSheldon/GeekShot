@@ -62,11 +62,13 @@ UNWRAPPED_OK = {
     "vk_headset.cpp": "the headset's thread: its own command pool, buffer, submit and fence wait (the game's picture is copied through "
                       "the recorder, in vk_headset_picture.cpp)",
     "vk_paint.cpp": "the painter's overlays: vk_menu.cpp calls boundary(B_DIRECT) before each ui::record/record_to (checked below)",
+    "vk_pcie_link.cpp": "the PCIe link's probe at start (create_device): its own command pool, buffer, submit and fence wait",
 }
 # (files that make a boundary call (RX_REC_BOUNDARIES: begin/end/reset, submit, wait, read, destroy) without vk_work.h, and why no packet
 # can be held then: RX_VK_RECORDER=defer drains only through vk_work.h's macros and the replay lock)
 BOUNDARY_OK = {
     "vk_coopmat.cpp": "the start-up probe: before any replay, its own vkCmd* direct (nothing held)",
+    "vk_pcie_link.cpp": "the PCIe link's probe in create_device: before any replay, its own vkCmd* direct (nothing held)",
     "vk_main.cpp": "retire_swapchain drains through device_wait_idle_locked before destroying views, semaphores and the chain. "
                    "Surface destruction follows retirement, or discards an unpublished surface without a chain.",
     "vk_shader.cpp": "a dropped try's own modules, and those of a program already made, which no recorded command uses",
