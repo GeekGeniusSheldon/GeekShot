@@ -201,6 +201,17 @@ void offscreen(paint::List* list, VkImage image, VkImageView view, uint32_t w, u
 /// The last frame recorded drew the offscreen list it was given (false: none, or its textures were not all up and nothing
 /// of the frame was drawn: the image is as it was)
 bool offscreen_drawn();
+/// (pop-out windows, vk_ui.cpp) list drawn at this frame's record into the picture of the system window key (w x h pixels,
+/// an image of the painter's own of overlay_format()'s encoding, cleared to nothing), then copied to the CPU: popouts_collect
+/// hands it over once the GPU is done with it. Several keys a frame; a later call for the same key replaces it
+void popout(uint64_t key, paint::List* list, uint32_t w, uint32_t h);
+/// The pictures read back since the last call, each to show (key, BGRA8 premultiplied, w, h, stride bytes)
+void popouts_collect(void (*show)(uint64_t key, const void* bgra, uint32_t w, uint32_t h, uint32_t stride));
+/// The present's fence, and notification that its previous submission finished before the fence is reset.
+void popouts_fence_done(VkFence fence);
+void popouts_fence(VkFence fence);
+/// key's image and read-back buffers let go (its system window closed)
+void popout_forget(uint64_t key);
 /// The frame's drawing over the window's image `index` (TRANSFER_DST_OPTIMAL before and after): new glyphs and textures
 /// copied in on cmd first (no wait on the queue), then one render pass
 void record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int colour_vision);

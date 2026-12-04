@@ -14,7 +14,7 @@ use crate::atlas::Atlas;
 use crate::doc::{ImageRef, ModDoc};
 use crate::draw::{DrawList, Frame, ImageInfo, RootGroup, Texture, Transform, root};
 use crate::events::{Event, Kind as Ev, Payload};
-use crate::input::{Input, Output, button, flag, nav as navb, out, vk};
+use crate::input::{Input, Output, PopoutAsk, button, flag, nav as navb, out, vk};
 use crate::layout::{self, LayoutCx, RootLayout, TITLE_BAR, TextCache};
 use crate::nav::{self, Dir, Item};
 use crate::ops::{Action, Change, Kind, Surface, want};
@@ -425,6 +425,15 @@ pub struct Core {
     lifetimes: HashMap<Key, f64>,
     /// The roots whose time ran out, their exit playing, until their mod unmounts them.
     expired: HashSet<Key>,
+    /// The windows the player popped out (asked of the host while mounted, until popped back in or their mod goes),
+    /// each with its place in the game's picture to come back to.
+    pop_want: HashMap<Key, [f32; 2]>,
+    /// Those the host shows popped out now (`Input::popouts`), each at its system window's scale.
+    popped: HashMap<Key, f32>,
+    /// The popped-out window the pointer is in this tick (`Input::pointer_in`): its pixels are the pointer's.
+    pointer_in: Option<Key>,
+    /// The host can pop windows out ([`flag::POPOUTS`]): each window's title bar has its box.
+    can_pop: bool,
 }
 
 /// What a tick did, for the metrics and the tests.
@@ -583,6 +592,10 @@ impl Core {
             ghosts: Vec::new(),
             lifetimes: HashMap::new(),
             expired: HashSet::new(),
+            pop_want: HashMap::new(),
+            popped: HashMap::new(),
+            pointer_in: None,
+            can_pop: false,
         }
     }
 
@@ -1104,6 +1117,8 @@ impl Core {
         self.animating.retain(|k, _| k.0 != s);
         self.lifetimes.retain(|k, _| k.0 != s);
         self.expired.retain(|k| k.0 != s);
+        self.pop_want.retain(|k, _| k.0 != s);
+        self.popped.retain(|k, _| k.0 != s);
         self.world.retain(|k, _| k.0 != s);
         self.hud_places.retain(|k, _| k.0 != s);
         self.slot_at.retain(|k, _| k.0 != s);
@@ -1350,6 +1365,7 @@ impl Core {
         self.pad = input.has(flag::PAD);
         let bar_moved = self.ease_hint_bar(input);
         let hosted = self.host_page(input);
+        self.pop_sync(input);
         self.last_dt = input.dt.max(0.0);
         if bar_moved {
             // (the page's room changed: laid out again, the focus kept in view in it)
@@ -1594,6 +1610,107 @@ impl Core {
         hosted
     }
 
+    /// The windows popped out as the host shows them this present: one it shows that the player popped out is laid out
+    /// at its system window's scale with its top-left at 0, 0; one it no longer shows, or whose system window the player
+    /// closed, is back in the game's picture where it was. The pointer and the keys of a popped-out window are its own.
+    fn pop_sync(&mut self, input: &Input) {
+        #[allow(clippy::cast_possible_truncation, reason = "a key's two halves")]
+        let key = |k: u64| -> Key { ((k >> 32) as u32, k as u32) };
+        let can = input.has(flag::POPOUTS);
+        if can != self.can_pop {
+            // (every window's title bar with its box, or without it)
+            self.can_pop = can;
+            for k in self.z.clone() {
+                self.dirty_root_of(k);
+            }
+        }
+        if !can {
+            self.pop_want.clear();
+        }
+        for p in input.popouts.iter().filter(|p| p.close) {
+            self.pop_want.remove(&key(p.key));
+        }
+        let now: HashMap<Key, f32> = input
+            .popouts
+            .iter()
+            .filter(|p| !p.close && p.scale.is_finite() && p.scale > 0.0)
+            .map(|p| (key(p.key), p.scale))
+            .filter(|(k, _)| self.pop_want.contains_key(k) && self.roots.contains_key(k))
+            .collect();
+        if now != self.popped {
+            let mut moved: Vec<Key> = now.keys().chain(self.popped.keys()).copied().collect();
+            moved.sort_unstable();
+            moved.dedup();
+            for k in moved {
+                if now.get(&k) == self.popped.get(&k) {
+                    continue;
+                }
+                if !now.contains_key(&k)
+                    && let Some(back) = self.pop_want.get(&k).copied().or_else(|| self.roots.get(&k).map(|r| r.at))
+                    && let Some(r) = self.roots.get_mut(&k)
+                {
+                    r.at = back; // (back where it was in the game's picture)
+                }
+                if let Some(r) = self.roots.get_mut(&k) {
+                    r.dirty = true;
+                }
+            }
+            self.popped = now;
+            self.serial += 1;
+        }
+        self.pointer_in = Some(key(input.pointer_in)).filter(|k| input.pointer_in != 0 && self.popped.contains_key(k));
+        // (the keys: a popped-out window's while its system window has the system's focus, and the game's once it is
+        //  gone from it)
+        let focus_in = Some(key(input.focus_in)).filter(|k| input.focus_in != 0 && self.popped.contains_key(k));
+        if focus_in.is_some() && self.window_focus != focus_in {
+            self.window_focus = focus_in;
+            self.z.retain(|x| Some(*x) != focus_in);
+            self.z.extend(focus_in);
+        } else if focus_in.is_none() && self.window_focus.is_some_and(|w| self.popped.contains_key(&w)) {
+            self.window_focus = None;
+        }
+    }
+
+    /// Window `w` is popped out: the host shows it in a system window.
+    fn popped_out(&self, w: Key) -> bool {
+        self.popped.contains_key(&w)
+    }
+
+    /// Window `w`'s pop-out (or pop-in) box, target px, while the host can pop windows out; a fullscreen window has none.
+    fn pop_box(&self, w: Key) -> Option<[f32; 4]> {
+        if !self.can_pop || self.hosted.is_some_and(|h| h.0 == w) {
+            return None;
+        }
+        let n = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1))?;
+        if !matches!(n.mount, Some(Surface::Window { .. })) || n.props.fullscreen {
+            return None;
+        }
+        let s = self.scale_of(w);
+        let f = self.window_frame(w)?;
+        Some([f[2] - 2.0 * TITLE_BAR * s, f[1], f[2] - TITLE_BAR * s, f[1] + TITLE_BAR * s])
+    }
+
+    /// The pop-out box pressed: window `w` asked of the host popped out, or popped back in.
+    fn toggle_pop(&mut self, w: Key) {
+        match self.pop_want.remove(&w) {
+            None => {
+                let at = self.roots.get(&w).map_or([0.0; 2], |r| r.at);
+                self.pop_want.insert(w, at);
+            }
+            Some(back) => {
+                if self.popped.remove(&w).is_some()
+                    && let Some(r) = self.roots.get_mut(&w)
+                {
+                    r.at = back;
+                }
+            }
+        }
+        if let Some(r) = self.roots.get_mut(&w) {
+            r.dirty = true;
+        }
+        self.serial += 1;
+    }
+
     /// The hosted page's density now, its change eased from where the page was (a page just hosted, or left: at once).
     fn host_density(&mut self, input: &Input, was: Option<Key>) {
         let now = match (&input.host, self.hosted) {
@@ -1640,9 +1757,15 @@ impl Core {
             return owner.and_then(|o| self.roots.get(&o)).map_or(1.0, |r| r.density);
         }
         let n = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1));
-        n.filter(|n| matches!(n.mount, Some(Surface::Window { .. } | Surface::Hud { .. })))
+        let own = n
+            .filter(|n| matches!(n.mount, Some(Surface::Window { .. } | Surface::Hud { .. })))
             .and_then(|n| n.props.density)
-            .unwrap_or(1.0)
+            .unwrap_or(1.0);
+        // (a popped-out window: its own density at its system window's scale, not the game picture's)
+        match self.popped.get(&k) {
+            Some(s) => own * s / self.scale.max(1e-3),
+            None => own,
+        }
     }
 
     /// Pixels a virtual px of node `k`'s root.
@@ -1877,6 +2000,16 @@ impl Core {
                 r.layout.size = size;
                 r.dirty = true;
             }
+        } else if self.popped_out(k) {
+            // (popped out: its top-left at its system window's, laid out as it was and nowhere moved)
+            let r = self.roots.entry(k).or_default();
+            if was_dirty || r.at != [0.0, 0.0] {
+                self.relayout_in(k, surface, [None, None]);
+                if let Some(r) = self.roots.get_mut(&k) {
+                    r.at = [0.0, 0.0];
+                    r.dirty = true;
+                }
+            }
         } else if matches!(surface, Some(Surface::Screen | Surface::ScreenOverHost)) {
             // (an engine screen: the whole screen, laid out again when it changes or the screen does)
             let r = self.roots.entry(k).or_default();
@@ -2105,6 +2238,8 @@ impl Core {
             RootGroup {
                 kind: if Some(*k) == hosted {
                     root::HOSTED
+                } else if self.popped_out(*k) {
+                    root::POPOUT
                 } else if surface == Some(Surface::ScreenOverHost) {
                     root::OVER_HOSTED
                 } else {
@@ -2218,8 +2353,10 @@ impl Core {
             let s = self.scale_of(w);
             let frame = self.window_frame(w).unwrap_or_default();
             let node = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1));
-            if inside([frame[2] - TITLE_BAR * s, frame[1], frame[2], frame[1] + TITLE_BAR * s], p) {
-                return c::POINTER; // (its close box)
+            if inside([frame[2] - TITLE_BAR * s, frame[1], frame[2], frame[1] + TITLE_BAR * s], p)
+                || self.pop_box(w).is_some_and(|b| inside(b, p))
+            {
+                return c::POINTER; // (its close box, its pop-out box)
             }
             if inside([frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s], p) {
                 return c::DEFAULT;
@@ -2357,8 +2494,37 @@ impl Core {
             hints: self.hints_in(),
             focused: self.window_focus.and(self.focus).is_some(),
             compacts: self.compacts,
+            popouts: self.pop_asks(),
             theme_resets: self.theme_resets,
         };
+    }
+
+    /// The windows popped out that are mounted, as the host is to show them: their size and title bar in virtual px of
+    /// their own (the system window's pixels are these times its scale).
+    fn pop_asks(&self) -> Vec<PopoutAsk> {
+        let mut asks: Vec<PopoutAsk> = self
+            .pop_want
+            .keys()
+            .filter_map(|k| {
+                let r = self.roots.get(k).filter(|_| !self.widgets.closed.get(k).copied().unwrap_or(false))?;
+                let d = self.mods.get(&k.0)?;
+                // (its own density, not the system window's scale: what it is laid out at, over that scale)
+                let own = r.density / self.popped.get(k).map_or(1.0, |s| s / self.scale.max(1e-3));
+                let size = r.layout.size.map(|v| v * own);
+                let title = d.nodes.get(&k.1).and_then(|n| n.props.title.clone());
+                Some(PopoutAsk {
+                    key: u64::from(k.0) << 32 | u64::from(k.1),
+                    title: Arc::from(match title {
+                        Some(t) => format!("{}: {t}", d.name),
+                        None => d.name.to_string(),
+                    }),
+                    size,
+                    drag: [0.0, 0.0, (size[0] - 2.0 * TITLE_BAR * own).max(0.0), TITLE_BAR * own],
+                })
+            })
+            .collect();
+        asks.sort_by_key(|a| a.key);
+        asks
     }
 
     /// The nearest `hints` from the focused control up to its root, else the hosted page's root's; a `"grab"` one by
@@ -2523,6 +2689,11 @@ impl Core {
 
     fn repaint(&mut self, k: Key) {
         let bar = self.bar_of(k);
+        let popout = match self.pop_box(k) {
+            None => 0,
+            Some(_) if self.pop_want.contains_key(&k) => 2,
+            Some(_) => 1,
+        };
         let Some(doc) = self.mods.get(&k.0) else { return };
         let Some(r) = self.roots.get(&k) else { return };
         let s = self.scale;
@@ -2606,6 +2777,7 @@ impl Core {
             caret_on,
             glyphs: self.glyphs,
             title,
+            popout,
             bar,
             looks: &self.anims,
             hover: self.hover.filter(|h| h.0 == k.0).map(|h| (h.1, self.hover_tab)),
@@ -2794,6 +2966,11 @@ impl Core {
     }
 
     fn window_at(&self, p: [f32; 2]) -> Option<Key> {
+        // (the pointer in a popped-out window's system window: that window, in its pixels; a popped-out window is never
+        //  under the game picture's pointer)
+        if let Some(w) = self.pointer_in {
+            return self.window_frame(w).is_some_and(|f| inside(f, p)).then_some(w);
+        }
         if let Some(h) = self.hosted.map(|h| h.0)
             && self.last.has(flag::HOSTED)
         {
@@ -2803,7 +2980,9 @@ impl Core {
             return over.then_some(h);
         }
         self.z.iter().rev().copied().find(|k| {
-            !self.widgets.closed.get(k).copied().unwrap_or(false) && self.window_frame(*k).is_some_and(|f| inside(f, p))
+            !self.widgets.closed.get(k).copied().unwrap_or(false)
+                && !self.popped_out(*k)
+                && self.window_frame(*k).is_some_and(|f| inside(f, p))
         })
     }
 
@@ -3146,6 +3325,16 @@ impl Core {
             self.unfollowed.insert(k);
         } else {
             self.unfollowed.remove(&k);
+        }
+    }
+
+    /// Window `w`'s close box pressed, or Back in it: a popped-out window back in the game's picture, where and as it
+    /// was (its system window's frame has no close of its own: it is borderless); one in the picture closed.
+    fn close_box(&mut self, w: Key) {
+        if self.popped_out(w) {
+            self.toggle_pop(w);
+        } else {
+            self.close_window(w);
         }
     }
 
@@ -3654,9 +3843,12 @@ impl Core {
                 //  click at its top is its first row's)
                 let chrome = !self.hosted.is_some_and(|h| h.0 == w);
                 if chrome && inside(close, p) {
-                    self.close_window(w);
+                    self.close_box(w);
+                } else if chrome && self.pop_box(w).is_some_and(|b| inside(b, p)) {
+                    self.toggle_pop(w);
                 } else if chrome
                     && inside(bar, p)
+                    && !self.popped_out(w) // (its system window is moved by its host: `PopoutAsk::drag`)
                     && !self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.fullscreen)
                 {
                     self.widgets.drag = Some(Drag::Move(w, [p[0] - frame[0], p[1] - frame[1]]));
@@ -3936,7 +4128,7 @@ impl Core {
                 }
                 return;
             }
-            self.close_window(w);
+            self.close_box(w);
             return;
         }
         let cur = self.focus.and_then(|f| hits.iter().find(|h| (h.serial, h.id) == f)).cloned();

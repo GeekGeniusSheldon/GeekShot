@@ -13,7 +13,7 @@
 //! encodes them for its target (sRGB, or scaled to the paper white's nits for HDR).
 
 /// `MKW_UI_VERSION`: the layout of every struct below.
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 
 /// A quad's kind (`MKW_UI_QUAD_*`).
 pub mod quad {
@@ -53,6 +53,9 @@ pub mod root {
     pub const HOSTED_BAR: u32 = 3;
     /// An engine screen the host draws over its hosted page (`Surface::ScreenOverHost`: the Insert menu's prompts).
     pub const OVER_HOSTED: u32 = 4;
+    /// A window popped out (`Input::popouts`): drawn into its own system window, its batches in that window's pixels
+    /// (its top-left at 0, 0), never over the game's picture.
+    pub const POPOUT: u32 = 5;
 }
 
 /// `MkwUiRoot` (88 bytes): one root's batches (and its slots' fillers'), and how the renderer places them.
@@ -738,14 +741,21 @@ mod tests {
         assert_eq!(size_of::<FrameC>(), 24 + 9 * 8 + 10 * 4 + 8);
         assert_eq!(std::mem::offset_of!(FrameC, roots), 136);
         assert_eq!(size_of::<RootGroup>(), 88);
-        assert_eq!(size_of::<crate::input::InputC>(), 168);
+        assert_eq!(size_of::<crate::input::InputC>(), 200);
         assert_eq!(std::mem::offset_of!(crate::input::InputC, menu_share), 160);
+        assert_eq!(std::mem::offset_of!(crate::input::InputC, popouts), 168);
+        assert_eq!(std::mem::offset_of!(crate::input::InputC, pointer_in), 184);
+        assert_eq!(std::mem::offset_of!(crate::input::InputC, focus_in), 192);
+        assert_eq!(size_of::<crate::input::PopoutC>(), 16);
+        assert_eq!(size_of::<crate::input::PopoutAskC>(), 48);
+        assert_eq!(std::mem::offset_of!(crate::input::PopoutAskC, title), 32);
+        assert_eq!(size_of::<crate::input::OutputC>(), 88);
+        assert_eq!(std::mem::offset_of!(crate::input::OutputC, popouts), 72);
         assert_eq!(std::mem::offset_of!(crate::input::InputC, now_ns), 152);
         assert_eq!(std::mem::offset_of!(crate::input::InputC, menu_unit), 144);
         assert_eq!(std::mem::offset_of!(crate::input::InputC, taken), 136);
         assert_eq!(std::mem::offset_of!(crate::input::InputC, bar_rect), 120);
         assert_eq!(std::mem::offset_of!(crate::input::InputC, host_mod), 104);
-        assert_eq!(size_of::<crate::input::OutputC>(), 72);
         assert_eq!(std::mem::offset_of!(crate::input::OutputC, focus), 56);
         assert_eq!(std::mem::offset_of!(crate::input::OutputC, copy), 24);
         assert_eq!(std::mem::offset_of!(crate::input::OutputC, nlabel), 48);

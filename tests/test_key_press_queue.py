@@ -166,7 +166,9 @@ def main():
     queue = between(rx, "const char *hos_options_file(void);", "/* (longshot) the FPS counter's Breakdown")
     queue = queue.split("\n", 1)[1]   # (the line after hos_options_file's)
     keys = between(sdl, "/* ---- keys: SDL's scancodes", "/* ---- (longshot) typed text")
-    down = between(sdl, "case HOS_SDL_EV_KEY_DOWN: {", "case HOS_SDL_EV_MOUSE_DOWN:")
+    # (the event loop's case: a popped-out window's events, popout_event, have a key-down case of their own above it)
+    loop = sdl[sdl.index("void hos_display_loop(void) {"):]
+    down = between(loop, "case HOS_SDL_EV_KEY_DOWN: {", "case HOS_SDL_EV_MOUSE_DOWN:")
     api = (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")
     api_part = (re.search(r"enum \{ MKW_VK_KEY_PRESS_OWN\b.*?\};", api, re.S).group(0) + "\n" +
                 re.search(r"static inline int mkw_vk_key_press_counts\(.*?\n\}", api, re.S).group(0))

@@ -1403,8 +1403,8 @@ static volatile uint8_t *keys_table(void) {
 }
 SHORT GetAsyncKeyState(int vk) { return keys_table()[vk & 255] ? (SHORT)0x8000 : 0; }
 SHORT GetKeyState(int vk) { return GetAsyncKeyState(vk); }
-static volatile int *window_state(void) {   /* [0] focused, [1] screen width, [2] screen height, [3] fullscreen */
-    static volatile int none[4];
+static volatile int *window_state(void) {   /* [0] focused, [1] screen width, [2] screen height, [3] fullscreen, [4] a pop-out focused */
+    static volatile int none[5];
     static volatile int *s;
     if (!s) {
         volatile int *k = (volatile int *)dlsym(RTLD_DEFAULT, "hos_posix_window");
@@ -1417,8 +1417,12 @@ int GetSystemMetrics(int index) {
     if (index == SM_CYSCREEN) return window_state()[2];
     return 0;
 }
-/* (the focus, set on the window's thread, display_sdl.c, read on the game's: an atomic load) */
-HWND GetForegroundWindow(void) { return __atomic_load_n(&window_state()[0], __ATOMIC_ACQUIRE) ? (HWND)(uintptr_t)1 : NULL; }
+/* (the focus, set on the window's thread, display_sdl.c, read on the game's: an atomic load; the game window's or one of
+   its pop-out windows', both the process's own as on Windows) */
+HWND GetForegroundWindow(void) {
+    return __atomic_load_n(&window_state()[0], __ATOMIC_ACQUIRE) || __atomic_load_n(&window_state()[4], __ATOMIC_ACQUIRE)
+               ? (HWND)(uintptr_t)1 : NULL;
+}
 /* (longshot) whether a key the control bridge pushed is held now (display_sdl.c's hos_posix_bridge_held): game_host.c's
    hos_input_taken counts the game's window as in front then, so a scripted run's keys reach what reads held keys */
 int hos_bridge_key_held(void) {

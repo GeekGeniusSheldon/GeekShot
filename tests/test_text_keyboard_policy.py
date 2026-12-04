@@ -60,7 +60,7 @@ static HANDLE GetClipboardData(int kind) { (void)kind; return clipboard; }
 static const void *GlobalLock(HANDLE h) { return h; }
 static void GlobalUnlock(HANDLE h) { (void)h; }
 static void CloseClipboard(void) {}
-''' + text.block(win, "static void paste_clipboard(")
+''' + text.block(win, "static uint32_t clipboard_line(") + "\n" + text.block(win, "static void paste_clipboard(")
     source += r'''
 int main(void) {
     uint32_t out[512];

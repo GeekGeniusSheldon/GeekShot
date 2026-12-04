@@ -52,6 +52,7 @@
 #include "vk_headset.h"
 #include "perf_report.h"
 #include "vk_menu.h"
+#include "vk_paint.h"
 #include "vk_ui.h"   // (option 1: the game's input held back while a mod window has the focus)
 #include "reshade/fx_runtime.h"
 #include "vk_sharpen.h"
@@ -6961,7 +6962,6 @@ void probe_close() {
 int present_slots_for(int framegen, bool two_sets) {
     return two_sets && framegen >= 2 ? std::min(2 * framegen, kPresentSlotsMax) : 3;
 }
-
 // (longshot) The swapchain's image is waited for on the CPU, never on the replay's queue. A copy into it waiting on the
 // GPU for the acquire's semaphore, on the queue every submission of the game's work goes to, lets whatever holds the image
 // hold the replay. AMD's driver on Windows hands an image back from vkAcquireNextImageKHR at once and leaves the wait to the
@@ -7350,6 +7350,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         remakes = 0;
         if (was_held && told) told = false, logf("vk: the window's image was given back: frames are shown again");
     }
+    ui::popouts_fence_done(f.done);
     if (vkResetFences(dev.device, 1, &f.done) == VK_ERROR_DEVICE_LOST) device_lost();
     if (vkResetCommandPool(dev.device, f.pool, 0) == VK_ERROR_DEVICE_LOST) device_lost();
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -7452,6 +7453,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     }
     // (longshot) The painter's overlays, over all of it: their own palette corrected for the Colour vision mod's mode (its
     // setting, menu_colour_vision_mode) while its output effect corrects the picture under them
+    ui::popouts_fence(f.done);
     menu_record(f.cmd, index, dev.swap_extent.width, dev.swap_extent.height,
                 fx_output_ran_of("system/colour-vision") ? menu_colour_vision_mode() : 0);
     menu_rumble_tick();   // (longshot: the Rumble strength row's own rumble, vk_menu.cpp)

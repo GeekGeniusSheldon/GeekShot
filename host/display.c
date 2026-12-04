@@ -22,6 +22,7 @@ void hos_input_clear_toggles(void);
 #include "../gpu/render/rx.h"
 void rx_close_asked(void);   /* host/rx_backend.c */
 #include "../gpu/vk/vk_api.h"
+#include "../gpu/vk/ui_draw.h"   /* (MkwUiPopoutAsk: the pop-out windows UI asks for) */
 #include "display_pointer.h"
 #include "launcher_startup.h"
 #include "fullscreen_monitor.h"
@@ -517,17 +518,24 @@ static void menu_press(HWND w, LPARAM lp, LONG bit) {   /* (a click while the me
 /* (longshot) the clipboard's first line into the Insert menu's text field that has the keyboard (Ctrl+V, Shift+Insert, or the
    menu's own Paste: WM_APP + 12), as typed: its characters as code points, a pair of UTF-16 halves as one */
 void hos_text_paste(uint32_t c);   /* rx_backend.c: clipboard provenance survives Keyboard Auto/Off */
-static void paste_clipboard(HWND w) {
-    if (!hos_text_focus() || !OpenClipboard(w)) return;
+static uint32_t clipboard_line(HWND w, uint32_t *out, uint32_t max) {   /* (also a pop-out window's paste) */
+    uint32_t n = 0;
+    if (!OpenClipboard(w)) return 0;
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
     const WCHAR *t = data ? (const WCHAR *)GlobalLock(data) : NULL;
-    for (size_t i = 0; t && t[i] && t[i] != '\r' && t[i] != '\n'; i++) {
+    for (size_t i = 0; t && t[i] && t[i] != '\r' && t[i] != '\n' && n < max; i++) {
         uint32_t c = t[i];
         if (c >= 0xD800 && c < 0xDC00 && t[i + 1] >= 0xDC00 && t[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (t[++i] - 0xDC00);
-        hos_text_paste(c);
+        out[n++] = c;
     }
     if (t) GlobalUnlock(data);
     CloseClipboard();
+    return n;
+}
+static void paste_clipboard(HWND w) {
+    uint32_t c[256];   /* (rx_backend.c's TEXT_QUEUE: no more is taken) */
+    const uint32_t n = hos_text_focus() ? clipboard_line(w, c, 256) : 0;
+    for (uint32_t i = 0; i < n; i++) hos_text_paste(c[i]);
 }
 void hos_display_paste(void) {
     if (hwnd) PostMessageA(hwnd, WM_APP + 12, 0, 0);
@@ -673,8 +681,13 @@ static void set_window_icons(HWND w, UINT dpi) {
     }
 }
 
+static void popouts_sync(void);   /* (the pop-out windows, at the end of the file) */
+
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_APP + 17:   /* (longshot: the pop-out windows asked changed, MkwVkHost.popouts) */
+        popouts_sync();
+        return 0;
     case WM_MOUSEMOVE: {
         if (mouse_captured) return 0;
         gm_mouse_moved(w);
@@ -1039,4 +1052,397 @@ void hos_display_start(void) {
     HANDLE thread = CreateThread(NULL, 0, display_main, NULL, 0, NULL);
     if (!thread) display_start_failed("CreateThread");
     CloseHandle(thread);
+}
+
+/* (longshot, MkwVkHost version 94) The pop-out windows: a mod window UI shows in a system window of its own, beside the game's
+   (a second monitor). The renderer asks for them once a present (hos_display_popouts: opened, closed, sized; what each did
+   since given back) and hands each its picture (hos_display_popout_show: BGRA premultiplied, drawn by the renderer). They
+   are the game window's thread's, as it is: layered windows (UpdateLayeredWindow: the picture's alpha is the window's, its
+   rounded corners see-through), no frame, moved by the title bar UI says (WM_NCHITTEST), their size the picture's. Their
+   mouse, keys and typed text are their own, apart from the game window's; their place is kept for the run, by key */
+enum { POP_MAX = 8, POP_PLACES = 16 };
+typedef struct Pop {
+    uint64_t key;
+    HWND w;
+    int wanted, made, shown, close, failed;
+    float size[2], drag[4];
+    wchar_t title[128];
+    int titled;   /* (the title set on the window is this one) */
+    /* what it did since the last hos_display_popouts */
+    int focused, pointer_in;
+    float x, y;
+    uint32_t held, pressed, released;
+    int wheel;   /* 1/120 notches */
+    uint32_t nkeys, ntext;
+    uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint32_t text[MKW_VK_POPOUT_TEXT];
+    int tracking;
+    /* its picture: the newest the renderer gave, painted by the window's thread */
+    uint8_t *pix;
+    uint32_t pw, ph, pcap;
+    int fresh;
+} Pop;
+static Pop pops[POP_MAX];
+static SRWLOCK pop_lock = SRWLOCK_INIT;
+static struct { uint64_t key; POINT at; } pop_places[POP_PLACES];   /* (where each was last: the run's) */
+static int pop_place_next;
+
+int hos_display_popouts_able(void) {
+    return hwnd && renderer && !env_on("HOS_HEADLESS") && !env_on("HOS_NO_POPOUTS");
+}
+
+static Pop *pop_of_window(HWND w) {
+    for (int i = 0; i < POP_MAX; i++)
+        if (pops[i].w == w) return &pops[i];
+    return NULL;
+}
+
+static float pop_scale(HWND w) { return (float)window_dpi(w) / 96.0f; }
+
+int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {
+    int n = 0, sync = 0;
+    AcquireSRWLockExclusive(&pop_lock);
+    for (int i = 0; i < POP_MAX; i++) pops[i].wanted = 0;
+    for (uint32_t a = 0; a < nwant && want; a++) {
+        Pop *p = NULL;
+        for (int i = 0; i < POP_MAX && !p; i++)
+            if (pops[i].made && pops[i].key == want[a].key) p = &pops[i];
+        for (int i = 0; i < POP_MAX && !p; i++)
+            if (!pops[i].made && !pops[i].w) {
+                p = &pops[i];
+                memset(p, 0, sizeof *p);
+                p->key = want[a].key, p->made = 1, sync = 1;
+            }
+        if (!p) continue;   /* (more than POP_MAX: the rest stay in the picture's UI, never shown) */
+        p->wanted = 1;
+        if (p->size[0] != want[a].size[0] || p->size[1] != want[a].size[1]) sync = 1;
+        memcpy(p->size, want[a].size, sizeof p->size);
+        memcpy(p->drag, want[a].drag, sizeof p->drag);
+        wchar_t t[128];
+        const int units = want[a].title && want[a].ntitle
+                              ? MultiByteToWideChar(CP_UTF8, 0, (const char *)want[a].title, (int)want[a].ntitle, t, 127) : 0;
+        t[units > 0 ? units : 0] = 0;
+        if (wcscmp(t, p->title)) wcscpy(p->title, t), p->titled = 0, sync = 1;
+    }
+    for (int i = 0; i < POP_MAX; i++) {
+        Pop *p = &pops[i];
+        if (p->made && !p->wanted) p->made = 0, sync = 1;   /* (no longer asked: closed by the window's thread) */
+        if (!p->made || !p->w || (uint32_t)n >= max) continue;
+        MkwVkPopout *g = &got[n++];
+        memset(g, 0, sizeof *g);
+        g->key = p->key, g->scale = pop_scale(p->w), g->close = (uint32_t)p->close;
+        /* (a button pressed or let go in it since the last report was over it, whatever came after: a quick click's
+           WM_MOUSELEAVE, posted as its capture ended, would otherwise lose the click) */
+        g->focused = (uint32_t)p->focused, g->pointer_in = (uint32_t)(p->pointer_in || p->pressed || p->released);
+        g->x = p->x, g->y = p->y, g->held = p->held, g->pressed = p->pressed, g->released = p->released;
+        g->wheel = p->wheel / 120, p->wheel %= 120;
+        g->nkeys = p->nkeys, g->ntext = p->ntext;
+        memcpy(g->keys, p->keys, sizeof g->keys);
+        memcpy(g->text, p->text, sizeof g->text);
+        p->pressed = p->released = 0, p->nkeys = p->ntext = 0;
+    }
+    ReleaseSRWLockExclusive(&pop_lock);
+    if (sync && hwnd) PostMessageA(hwnd, WM_APP + 17, 0, 0);
+    return n;
+}
+
+void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride) {
+    if (!bgra || !w || !h || w > 8192 || h > 8192) return;
+    HWND to = NULL;
+    AcquireSRWLockExclusive(&pop_lock);
+    for (int i = 0; i < POP_MAX; i++) {
+        Pop *p = &pops[i];
+        if (!p->made || !p->w || p->key != key) continue;
+        const uint32_t need = w * h * 4;
+        if (p->pcap < need) {
+            uint8_t *n = (uint8_t *)realloc(p->pix, need);
+            if (!n) break;
+            p->pix = n, p->pcap = need;
+        }
+        /* (premultiplied as Windows takes it: no colour above its alpha, which an sRGB image's encoding can leave at an
+           edge's partly covered pixels) */
+        for (uint32_t y = 0; y < h; y++) {
+            const uint8_t *s = (const uint8_t *)bgra + (size_t)y * stride;
+            uint8_t *d = p->pix + (size_t)y * w * 4;
+            for (uint32_t x = 0; x < w; x++, s += 4, d += 4) {
+                const uint8_t a = s[3];
+                d[0] = s[0] < a ? s[0] : a, d[1] = s[1] < a ? s[1] : a, d[2] = s[2] < a ? s[2] : a, d[3] = a;
+            }
+        }
+        p->pw = w, p->ph = h, p->fresh = 1, to = p->w;
+        break;
+    }
+    ReleaseSRWLockExclusive(&pop_lock);
+    if (to) PostMessageW(to, WM_APP + 18, 0, 0);
+}
+
+/* (its window's thread) the newest picture put on the layered window, which takes its size; shown the first time */
+static void pop_paint(HWND w) {
+    uint32_t pw = 0, ph = 0;
+    void *bits = NULL;
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    HDC screen = GetDC(NULL), mem = CreateCompatibleDC(screen);
+    HBITMAP bmp = NULL;
+    int first = 0;
+    POINT at = {0, 0};
+    AcquireSRWLockExclusive(&pop_lock);
+    Pop *p = pop_of_window(w);
+    if (p && p->fresh && p->pix) {
+        pw = p->pw, ph = p->ph;
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = (LONG)pw, bi.bmiHeader.biHeight = -(LONG)ph;   /* (top-down) */
+        bi.bmiHeader.biPlanes = 1, bi.bmiHeader.biBitCount = 32, bi.bmiHeader.biCompression = BI_RGB;
+        bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        if (bmp && bits) memcpy(bits, p->pix, (size_t)pw * ph * 4);
+        p->fresh = 0;
+        first = !p->shown;
+        p->shown = 1;
+    }
+    ReleaseSRWLockExclusive(&pop_lock);
+    if (bmp && bits) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        SIZE size = {(LONG)pw, (LONG)ph};
+        POINT src = {0, 0};
+        BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        RECT r;
+        GetWindowRect(w, &r);
+        at.x = r.left, at.y = r.top;
+        UpdateLayeredWindow(w, screen, &at, &size, mem, &src, 0, &blend, ULW_ALPHA);
+        SelectObject(mem, old);
+        if (first) ShowWindow(w, SW_SHOWNA);   /* (the game keeps the keyboard: a click on it gives it the focus) */
+    }
+    if (bmp) DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(NULL, screen);
+}
+
+static void pop_place_keep(uint64_t key, POINT at) {
+    for (int i = 0; i < POP_PLACES; i++)
+        if (pop_places[i].key == key) { pop_places[i].at = at; return; }
+    pop_places[pop_place_next].key = key, pop_places[pop_place_next].at = at;
+    pop_place_next = (pop_place_next + 1) % POP_PLACES;
+}
+
+/* Where a new one opens: where it was last this run; else on a monitor other than the game's, in its middle, if there is
+   one; else beside the game window's top-left */
+static POINT pop_place(uint64_t key, int w, int h) {
+    for (int i = 0; i < POP_PLACES; i++)
+        if (pop_places[i].key == key && key) return pop_places[i].at;
+    HMONITOR game = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    for (int i = 0; i < window_monitor_count; i++) {
+        if (window_monitor_handles[i] == game) continue;
+        MONITORINFO mi = {sizeof mi};
+        if (!GetMonitorInfoA(window_monitor_handles[i], &mi)) continue;
+        POINT at = {(mi.rcWork.left + mi.rcWork.right - w) / 2, (mi.rcWork.top + mi.rcWork.bottom - h) / 2};
+        return at;
+    }
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    POINT at = {r.left + 48, r.top + 48};
+    return at;
+}
+
+static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_NCHITTEST: {   /* (its title bar, but for its boxes: the system moves it) */
+        POINT at = {(SHORT)LOWORD(lp), (SHORT)HIWORD(lp)};
+        ScreenToClient(w, &at);
+        const float s = pop_scale(w);
+        AcquireSRWLockShared(&pop_lock);
+        const Pop *p = pop_of_window(w);
+        const int bar = p && at.x >= p->drag[0] * s && at.x < p->drag[2] * s && at.y >= p->drag[1] * s && at.y < p->drag[3] * s;
+        ReleaseSRWLockShared(&pop_lock);
+        return bar ? HTCAPTION : HTCLIENT;
+    }
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
+    case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: {
+        const uint32_t bit = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ? HOS_MOUSE_LEFT
+                             : msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ? HOS_MOUSE_RIGHT
+                             : msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP ? HOS_MOUSE_MIDDLE : 0;
+        const int down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) {
+            p->x = (float)(SHORT)LOWORD(lp), p->y = (float)(SHORT)HIWORD(lp), p->pointer_in = 1;
+            if (bit && down) p->held |= bit, p->pressed |= bit;
+            else if (bit) p->held &= ~bit, p->released |= bit;
+            if (!p->tracking) {
+                TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0};
+                p->tracking = TrackMouseEvent(&t) != 0;
+            }
+        }
+        const uint32_t held = p ? p->held : 0;
+        ReleaseSRWLockExclusive(&pop_lock);
+        if (bit && down) SetCapture(w);
+        else if (bit && !held && GetCapture() == w) ReleaseCapture();
+        return 0;
+    }
+    case WM_MOUSELEAVE: {
+        /* (also sent as a click's capture ends with the pointer still over it: in it while the cursor is; the next move
+           tracks it again. Asked before the lock: WindowFromPoint hit-tests this thread's windows, WM_NCHITTEST locks) */
+        POINT c;
+        const int over = GetCursorPos(&c) && WindowFromPoint(c) == w;
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) p->tracking = 0, p->pointer_in = GetCapture() == w || over;
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) p->wheel += GET_WHEEL_DELTA_WPARAM(wp);
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {
+        if (msg == WM_SYSKEYDOWN && wp != VK_F10) break;   /* (Alt+F4 and the rest: Windows') */
+        const int first = !(lp & (1 << 30));
+        const int edit = wp == VK_LEFT || wp == VK_RIGHT || wp == VK_HOME || wp == VK_END || wp == VK_BACK || wp == VK_DELETE ||
+                         wp == VK_RETURN || wp == VK_ESCAPE || ((wp == 'A' || wp == 'C' || wp == 'X') && GetKeyState(VK_CONTROL) < 0);
+        /* (Ctrl+V, Shift+Insert: the clipboard's first line as typed, read before the lock) */
+        uint32_t paste[MKW_VK_POPOUT_TEXT];
+        const uint32_t npaste = first && ((wp == 'V' && GetKeyState(VK_CONTROL) < 0) || (wp == VK_INSERT && GetKeyState(VK_SHIFT) < 0))
+                                    ? clipboard_line(w, paste, MKW_VK_POPOUT_TEXT) : 0;
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p && first && p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)wp;
+        if (p && edit && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = HOS_TEXT_KEY | (uint32_t)wp;   /* (repeats too) */
+        for (uint32_t i = 0; p && i < npaste && p->ntext < MKW_VK_POPOUT_TEXT; i++) p->text[p->ntext++] = paste[i];
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_CHAR: {   /* (a Unicode window: UTF-16, a pair of halves as one code point) */
+        static uint32_t high;
+        const uint32_t u = (uint32_t)wp;
+        uint32_t c = 0;
+        if (u >= 0xD800 && u < 0xDC00) { high = u; return 0; }
+        if (u >= 0xDC00 && u < 0xE000) c = high ? 0x10000 + ((high - 0xD800) << 10) + (u - 0xDC00) : 0;
+        else c = u;
+        high = 0;
+        if (c < 0x20 || c == 0x7F) return 0;   /* (Backspace, Enter, Esc and Ctrl+letters: WM_KEYDOWN above) */
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = c;
+        ReleaseSRWLockExclusive(&pop_lock);
+        return 0;
+    }
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS: {
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) {
+            p->focused = msg == WM_SETFOCUS;
+            if (!p->focused) p->released |= p->held, p->held = 0;
+        }
+        ReleaseSRWLockExclusive(&pop_lock);
+        hos_background_focus_changed();   /* (it is the game's: Pause in background holds nothing while it is in front) */
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {   /* (UI's shape for what is under the pointer) */
+            SetCursor(cursor_of(cursor_shape));
+            return TRUE;
+        }
+        break;
+    case WM_MOVE: {
+        RECT r;
+        GetWindowRect(w, &r);
+        AcquireSRWLockShared(&pop_lock);
+        const Pop *p = pop_of_window(w);
+        const uint64_t key = p ? p->key : 0;
+        ReleaseSRWLockShared(&pop_lock);
+        POINT at = {r.left, r.top};
+        if (key) pop_place_keep(key, at);
+        return 0;
+    }
+    case WM_DPICHANGED: {   /* (its place the system's; its size the next picture's, drawn at the new scale) */
+        const RECT *s = (const RECT *)lp;
+        SetWindowPos(w, NULL, s->left, s->top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+        return 0;
+    }
+    case WM_APP + 18:
+        pop_paint(w);
+        return 0;
+    case WM_CLOSE: {   /* (the player closed it: hidden now, UI puts the window back in the picture and stops asking for it) */
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = pop_of_window(w);
+        if (p) p->close = 1, p->focused = 0, p->pointer_in = 0, p->held = 0;
+        ReleaseSRWLockExclusive(&pop_lock);
+        ShowWindow(w, SW_HIDE);
+        return 0;
+    }
+    }
+    return DefWindowProcW(w, msg, wp, lp);
+}
+
+/* WM_APP + 17 (the game window's thread): the windows made, closed, sized and titled as last asked */
+static void popouts_sync(void) {
+    static int registered;
+    if (!registered) {
+        WNDCLASSW wc;
+        memset(&wc, 0, sizeof wc);
+        wc.lpfnWndProc = pop_wndproc;
+        wc.hInstance = GetModuleHandleA(NULL);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));
+        wc.lpszClassName = L"LongshotPopout";
+        registered = RegisterClassW(&wc) != 0;
+        if (!registered) {
+            hos_log("display: the pop-out windows' class was not registered (error %lu)", (unsigned long)GetLastError());
+            return;
+        }
+    }
+    for (int i = 0; i < POP_MAX; i++) {
+        AcquireSRWLockExclusive(&pop_lock);
+        Pop *p = &pops[i];
+        HWND gone = NULL, made = NULL;
+        wchar_t title[128];
+        int retitle = 0, make = p->made && !p->w && !p->failed;
+        uint64_t key = p->key;
+        float size[2] = {p->size[0], p->size[1]};
+        if (!p->made && p->w) {
+            gone = p->w;
+            free(p->pix);
+            memset(p, 0, sizeof *p);
+        } else if (p->made && p->w && !p->titled) {
+            wcscpy(title, p->title), p->titled = 1, retitle = 1, made = p->w;
+        }
+        ReleaseSRWLockExclusive(&pop_lock);
+        if (gone) {
+            RECT r;
+            if (GetWindowRect(gone, &r)) {
+                POINT at = {r.left, r.top};
+                pop_place_keep(key, at);
+            }
+            DestroyWindow(gone);
+        }
+        if (retitle) SetWindowTextW(made, title);
+        if (!make) continue;
+        const float s = (float)window_dpi(hwnd) / 96.0f;
+        const int w = (int)(size[0] * s + 0.5f), h = (int)(size[1] * s + 0.5f);
+        const POINT at = pop_place(key, w, h);
+        HWND nw = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, L"LongshotPopout", L"", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+                                  at.x, at.y, w > 0 ? w : 1, h > 0 ? h : 1, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        if (!nw) {   /* (never shown: the window stays in the game's picture, UI never told it is out) */
+            hos_log("display: a pop-out window was not made (error %lu)", (unsigned long)GetLastError());
+            AcquireSRWLockExclusive(&pop_lock);
+            if (p->key == key && p->made) p->failed = 1;
+            ReleaseSRWLockExclusive(&pop_lock);
+            continue;
+        }
+        AcquireSRWLockExclusive(&pop_lock);
+        if (p->made && p->key == key && !p->w) {
+            p->w = nw;
+            wcscpy(title, p->title), p->titled = 1;
+            ReleaseSRWLockExclusive(&pop_lock);
+            SetWindowTextW(nw, title);
+        } else {   /* (no longer asked meanwhile) */
+            ReleaseSRWLockExclusive(&pop_lock);
+            DestroyWindow(nw);
+        }
+    }
 }

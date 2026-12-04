@@ -46,6 +46,13 @@ pub const NAMES: [&str; 35] = [
     "power",
 ];
 
+/// A window's pop-out box (the engine's own: past [`NAMES`], no `Icon` names it).
+pub const POP_OUT: usize = NAMES.len();
+/// Its pop-in box (likewise).
+pub const POP_IN: usize = NAMES.len() + 1;
+/// Its close box (likewise): the pop-out box's size and weight, so the two side by side match.
+pub const CLOSE: usize = NAMES.len() + 2;
+
 /// The side of the box the shapes are in.
 const BOX: f32 = 24.0;
 
@@ -277,6 +284,24 @@ fn shapes(index: usize, s: &mut Sink<'_>) -> bool {
             s.stroke(&p, false, 2.5);
             s.line(12.0, 3.0, 12.0, 12.0, 2.5);
         }
+        // (the engine's own, no `Icon` names them: a window's pop-out box, a frame open at its top right with an arrow
+        //  out of it; and its pop-in box, the arrow into it)
+        POP_OUT | POP_IN => {
+            s.stroke(&[11.0, 4.0, 4.0, 4.0, 4.0, 20.0, 20.0, 20.0, 20.0, 13.0], false, 2.0);
+            let (from, to) = if index == POP_OUT { ([11.0, 13.0], [20.0, 4.0]) } else { ([20.0, 4.0], [11.0, 13.0]) };
+            s.line(from[0], from[1], to[0], to[1], 2.0);
+            let tip = if index == POP_OUT {
+                [[14.0, 4.0], [20.0, 4.0], [20.0, 10.0]]
+            } else {
+                [[11.0, 7.0], [11.0, 13.0], [17.0, 13.0]]
+            };
+            s.stroke(&[tip[0][0], tip[0][1], tip[1][0], tip[1][1], tip[2][0], tip[2][1]], false, 2.0);
+        }
+        CLOSE => {
+            // (the pop-out box's frame's extent, 4 to 20: the two boxes side by side read one size)
+            s.line(4.0, 4.0, 20.0, 20.0, 2.0);
+            s.line(20.0, 4.0, 4.0, 20.0, 2.0);
+        }
         _ => return false,
     }
     true
@@ -307,7 +332,8 @@ mod tests {
         assert_eq!(icon("heart"), Some(0));
         assert_eq!(icon("square"), Some(29));
         assert_eq!(icon("nope"), None);
-        for (i, name) in NAMES.iter().enumerate() {
+        let own = [(POP_OUT, &"pop-out"), (POP_IN, &"pop-in"), (CLOSE, &"close")];
+        for (i, name) in NAMES.iter().enumerate().chain(own) {
             let mut out = DrawList::new();
             paint(i, [10.0, 10.0, 58.0, 58.0], [1.0; 4], 0, &mut out);
             assert!(!out.indices.is_empty(), "{name} draws");
@@ -316,7 +342,7 @@ mod tests {
             }
         }
         let mut none = DrawList::new();
-        paint(NAMES.len(), [0.0, 0.0, 24.0, 24.0], [1.0; 4], 0, &mut none);
+        paint(CLOSE + 1, [0.0, 0.0, 24.0, 24.0], [1.0; 4], 0, &mut none);
         assert!(none.is_empty());
     }
 }

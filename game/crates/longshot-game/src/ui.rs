@@ -81,6 +81,8 @@ struct Presents {
     hosted: bool,
     /// The player's asks for the compact menu or the full one, as last acted on (`Output::compacts`).
     compacts: u32,
+    /// The C views of `asked`'s windows popped out, which the output points to.
+    popouts: AskViews,
     /// The themes' generation the UI was last given (`api::themes::generation`).
     themes: u64,
     /// The menu's language the UI was last given: its text sizes follow it.
@@ -90,6 +92,13 @@ struct Presents {
     /// The player's asks for Modern dark back, as last acted on (`Output::theme_resets`).
     theme_resets: u32,
 }
+
+/// The C views of the windows popped out, kept with the presents.
+#[derive(Default)]
+struct AskViews(Vec<game_ui::input::PopoutAskC>);
+
+// SAFETY: their titles point into `Presents::asked`, which changes only under [`Presents`]' lock, with them.
+unsafe impl Send for AskViews {}
 
 /// The one [`Presents`], locked for a whole present.
 fn presents() -> &'static Mutex<Presents> {
@@ -157,6 +166,18 @@ unsafe fn input_of(c: &InputC) -> Input {
         compose_caret: usize::try_from(c.compose_caret).ok(),
         host,
         taken: (c.flags & game_ui::input::flag::TAKEN != 0).then_some(c.taken),
+        // (version 12: the windows the host shows popped out, the one the pointer is in, the one with the focus)
+        popouts: if c.version >= 12 {
+            // SAFETY: the caller's: `npopouts` of them.
+            unsafe { slice(c.popouts, c.npopouts) }
+                .iter()
+                .map(|p| game_ui::input::Popout { key: p.key, scale: p.scale, close: p.close != 0 })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        pointer_in: if c.version >= 12 { c.pointer_in } else { 0 },
+        focus_in: if c.version >= 12 { c.focus_in } else { 0 },
     }
 }
 
@@ -298,7 +319,11 @@ pub unsafe extern "C" fn game_ui_present(
     }
     p.theme_resets = o.theme_resets;
     p.asked = o;
-    let c = p.asked.c();
+    let mut c = p.asked.c();
+    // (the windows popped out: their C views kept with the output, their titles pointing into it)
+    p.popouts = AskViews(p.asked.popouts.iter().map(game_ui::input::PopoutAsk::c).collect());
+    c.popouts = if p.popouts.0.is_empty() { std::ptr::null() } else { p.popouts.0.as_ptr() };
+    c.npopouts = u32::try_from(p.popouts.0.len()).unwrap_or(0);
     if !out.is_null() {
         // SAFETY: the caller's: writable. Its texts point into `asked`, kept until the next call.
         unsafe { out.write(c) };

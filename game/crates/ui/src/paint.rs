@@ -122,6 +122,9 @@ pub struct PaintCx<'a> {
     pub glyphs: u32,
     /// The window's title (its mod's name with the window's), when the root is a window.
     pub title: Option<String>,
+    /// The window's box left of its close box, while its host can pop windows out ([`crate::input::flag::POPOUTS`]):
+    /// 0 none, 1 its pop-out box, 2 its pop-in box (it is popped out).
+    pub popout: u8,
     /// The hosted page's top Tabs (its id) and the host's banner (target px): its titles are drawn there, into
     /// [`Painted::bar`], and its hit is the banner.
     pub bar: Option<(u32, [f32; 4])>,
@@ -740,7 +743,9 @@ impl P<'_, '_> {
                 let pad = 18.0 * s;
                 let title =
                     self.cx.title.clone().or_else(|| props.title.as_deref().map(str::to_string)).unwrap_or_default();
-                let tb = rect(bar[0] + pad, bar[1], bar[2] - bar[3] + bar[1] - pad, bar[3]);
+                let side = bar[3] - bar[1];
+                let boxes = if self.cx.popout == 0 { 1.0 } else { 2.0 };
+                let tb = rect(bar[0] + pad, bar[1], bar[2] - side * boxes - pad, bar[3]);
                 self.label(
                     &title,
                     tb,
@@ -750,8 +755,16 @@ impl P<'_, '_> {
                     TextAlign::Start,
                     clip,
                 );
-                let close = rect(bar[2] - (bar[3] - bar[1]), bar[1], bar[2], bar[3]);
-                self.label("\u{00D7}", close, 32.0, 400.0, col(ColorToken::Muted), TextAlign::Center, clip);
+                // (its close box, and left of it its pop-out box or pop-in box: two icons of one size and weight, each a
+                //  third of the bar high, in the middle of its square)
+                let m = side / 3.0;
+                let close = rect(bar[2] - side + m, bar[1] + m, bar[2] - m, bar[3] - m);
+                crate::icons::paint(crate::icons::CLOSE, close, col(ColorToken::Muted), clip, &mut self.out.list);
+                if self.cx.popout != 0 {
+                    let icon = if self.cx.popout == 2 { crate::icons::POP_IN } else { crate::icons::POP_OUT };
+                    let r = rect(bar[2] - side * 2.0 + m, bar[1] + m, bar[2] - side - m, bar[3] - m);
+                    crate::icons::paint(icon, r, col(ColorToken::Muted), clip, &mut self.out.list);
+                }
             }
             Kind::Tabs => {
                 let tab = self.cx.widgets.tab_of(key, &props);

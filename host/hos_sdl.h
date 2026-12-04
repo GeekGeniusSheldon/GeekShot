@@ -57,7 +57,8 @@ void hos_sdl_free(void *p);
 enum {
     HOS_SDL_EV_OTHER, HOS_SDL_EV_QUIT, HOS_SDL_EV_CLOSE, HOS_SDL_EV_RESIZED, HOS_SDL_EV_FOCUS_GAINED,
     HOS_SDL_EV_FOCUS_LOST, HOS_SDL_EV_MOUSE_LEAVE, HOS_SDL_EV_KEY_DOWN, HOS_SDL_EV_MOUSE_DOWN, HOS_SDL_EV_MOUSE_MOTION,
-    HOS_SDL_EV_MOUSE_UP, HOS_SDL_EV_MOUSE_WHEEL, HOS_SDL_EV_MOUSE_ENTER, HOS_SDL_EV_TEXT, HOS_SDL_EV_EDIT
+    HOS_SDL_EV_MOUSE_UP, HOS_SDL_EV_MOUSE_WHEEL, HOS_SDL_EV_MOUSE_ENTER, HOS_SDL_EV_TEXT, HOS_SDL_EV_EDIT,
+    HOS_SDL_EV_EXPOSED   /* (longshot: a window to draw again: a pop-out window's surface) */
 };
 typedef struct {
     int type;
@@ -71,7 +72,23 @@ typedef struct {
     float wheel;            /* (mouse wheel: notches, up or away from the player positive) */
     char text[32];          /* (text: what was typed, UTF-8, cut at a character's end to fit; edit: the composition) */
     int edit_start;         /* (edit: the composition's caret, characters in; -1 not given) */
+    uint32_t window;        /* (longshot: the window's id, hos_sdl_window_id, of a window's, key's, text's or mouse's event; 0 none) */
 } HosSdlEvent;
+/* (longshot, MkwVkHost version 94: the pop-out windows, host/posix/display_sdl.c) a plain window (no Vulkan), borderless,
+   hidden, of width x height window units at x, y (where the system lets it place one); NULL none */
+void *hos_sdl_popout_window(const char *title, int width, int height, int x, int y);
+void hos_sdl_destroy_window(void *window);
+uint32_t hos_sdl_window_id(void *window);
+void hos_sdl_set_window_size(void *window, int width, int height);
+void hos_sdl_set_window_title(void *window, const char *utf8);
+void hos_sdl_window_position(void *window, int *x, int *y);
+/* its pixels per virtual px (SDL3: the display's scale; SDL2: its pixels per window unit) and per window unit */
+float hos_sdl_window_scale(void *window);
+float hos_sdl_window_density(void *window);
+/* a press at (x, y), window units, moves the window when drag says so (SDL_SetWindowHitTest): 1 set */
+int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, void *data), void *data);
+/* bgra (w x h, stride bytes, premultiplied) over background (0xRRGGBB) on the window's surface, scaled to it: 1 shown */
+int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int stride, uint32_t background);
 int hos_sdl_wait_event(HosSdlEvent *e, int timeout_ms);   /* 1 when there was one */
 int hos_sdl_poll_event(HosSdlEvent *e);
 int hos_sdl_push_key(int scancode, int down);   /* (longshot: the control bridge's key command) 1 when queued; its

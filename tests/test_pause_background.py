@@ -293,7 +293,8 @@ def source_checks():
     if "IsIconic(w)" not in block(win, win.index("int hos_window_minimized(void) {")):
         raise SystemExit("display.c: a minimised window is not told to Pause in background")
     for event in ("HOS_SDL_EV_FOCUS_GAINED", "HOS_SDL_EV_FOCUS_LOST"):
-        case = sdl[sdl.index("case %s:" % event):]
+        loop = sdl[sdl.index("void hos_display_loop(void) {"):]   # (the game window's, not a pop-out window's)
+        case = loop[loop.index("case %s:" % event):]
         if "hos_background_focus_changed();" not in case[:case.index("break;")]:
             raise SystemExit("display_sdl.c: %s does not wake a held game" % event)
 

@@ -25,7 +25,7 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
-#define MKWVK_API_VERSION 93   /* (93, game_texture_replacements_generation last on MkwVkHost, an id on GameTextureReplacement and game_texture_replacement_image takes it: texture packs change while the game runs) (92, nvn_skip_tail_wait last on MkwVkRenderer: the frame limiter's wait up to the frame before's upscale, Skip Upscaler Wait) (91, no bind on MkwVkHost: the game owns the controls' bindings) (90, game_reshade_presets, _release and _generation last on MkwVkHost: the ReShade presets installed, every mod's) (89, game_settings and game_settings_at_start last on MkwVkHost: the settings before mkwvk_init reads any) (88, cursor last on MkwVkHost: UI's cursor shapes, the system cursor over what is under the pointer) (87, frame_samples last on MkwVkRenderer: longshot/stats history's raw frames, on the host's clock) (86, shot_full last on MkwVkRenderer: a mod's gfx.screenshot at the picture's own size) (85, builder_bug_report last on MkwVkHost: the Bug report is the builder's) (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
+#define MKWVK_API_VERSION 94   /* (94, popouts_able, popouts and popout_show last on MkwVkHost: a mod window popped out into a system window of its own, drawn by the renderer, shown by the host) (93, game_texture_replacements_generation last on MkwVkHost, an id on GameTextureReplacement and game_texture_replacement_image takes it: texture packs change while the game runs) (92, nvn_skip_tail_wait last on MkwVkRenderer: the frame limiter's wait up to the frame before's upscale, Skip Upscaler Wait) (91, no bind on MkwVkHost: the game owns the controls' bindings) (90, game_reshade_presets, _release and _generation last on MkwVkHost: the ReShade presets installed, every mod's) (89, game_settings and game_settings_at_start last on MkwVkHost: the settings before mkwvk_init reads any) (88, cursor last on MkwVkHost: UI's cursor shapes, the system cursor over what is under the pointer) (87, frame_samples last on MkwVkRenderer: longshot/stats history's raw frames, on the host's clock) (86, shot_full last on MkwVkRenderer: a mod's gfx.screenshot at the picture's own size) (85, builder_bug_report last on MkwVkHost: the Bug report is the builder's) (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
                                   settings, options lines, Debug actions and post-process passes in its place; 50: the Mods
                                   tab's snapshot; 51: the sandbox broker's members; 52: the mods' UI, ui_snapshot and ui_post,
                                   after the mods_* and cheat_* members; 53: GameSettingRow's default_value; 54: texture packs,
@@ -163,6 +163,27 @@ typedef struct MkwVkPointer {
    asked (the clipboard's first line comes as typed) */
 enum { HOS_TEXT_KEY = 0x40000000 };
 enum { HOS_TEXT_OFF, HOS_TEXT_ON, HOS_TEXT_PASTE };
+
+/* (longshot, version 94) one popped-out system window as the host saw it since the last MkwVkHost.popouts call: its own
+   pointer, buttons, keys and text, apart from the game window's (the window's thread fills them in; read and cleared by
+   the call). x, y: the cursor in its client pixels; held, pressed, released: HOS_MOUSE_*; wheel: notches, away from the
+   player positive; keys: Windows key codes pressed (repeats included); text: as take_text gives it (code points,
+   HOS_TEXT_KEY | an editing key; a paste, Ctrl+V or Shift+Insert, the clipboard's first line: room for as much as the
+   game window's own queue, host/rx_backend.c's TEXT_QUEUE) */
+struct MkwUiPopoutAsk;   /* (gpu/vk/ui_draw.h) */
+enum { MKW_VK_POPOUT_KEYS = 30, MKW_VK_POPOUT_TEXT = 256 };
+typedef struct MkwVkPopout {
+    uint64_t key;                     /* its UI root's (MkwUiPopoutAsk.key) */
+    float scale;                      /* its pixels per virtual px (its monitor's: 1 at 96 dpi) */
+    uint32_t close;                   /* 1: the player closed it (UI puts the window back in the picture) */
+    uint32_t focused, pointer_in;     /* it has the keyboard; the cursor is over it */
+    float x, y;
+    uint32_t held, pressed, released;
+    int32_t wheel;
+    uint32_t nkeys, ntext;
+    uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint32_t text[MKW_VK_POPOUT_TEXT];
+} MkwVkPopout;
 
 /* what the executable gives the back end */
 typedef struct MkwVkHost {
@@ -468,6 +489,16 @@ typedef struct MkwVkHost {
        in this run, else another number each time the replacements change (game_texture_replacement lists the ones on
        now). Any thread */
     uint64_t (*game_texture_replacements_generation)(void);
+    /* (version 94, longshot) the pop-out windows (gpu/vk/ui_draw.h's MKW_UI_IN_POPOUTS): 1 when the host can show a window
+       in a system window of its own (a desktop: not headless, not under gamescope's one window). Any thread */
+    int (*popouts_able)(void);
+    /* the system windows wanted (want: UI's MkwUiPopoutAsk, virtual px; nwant of them): a new key opened, a key no longer
+       asked closed, a size changed applied, by the window's thread; what each shown one did since the last call written to
+       got (at most max): how many. The thread that presents, once a present */
+    int (*popouts)(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max);
+    /* a shown window's picture: w x h pixels, BGRA8 premultiplied, stride bytes a row; copied, then painted by the window's
+       thread (a key not shown: ignored). The thread that presents */
+    void (*popout_show)(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride);
 } MkwVkHost;
 
 /* One completed temporal-upscale sample; all zero while inactive. */

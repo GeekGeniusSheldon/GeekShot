@@ -414,6 +414,10 @@ void hos_display_paste(void);   /* display.c, posix/display_sdl.c: the clipboard
 void hos_display_text_area(void);   /* (version 66, the same files: the input method's windows placed again, hos_text_area) */
 void hos_display_clipboard(void);   /* (version 66: the clipboard written, hos_clipboard_take) */
 void hos_display_cursor(uint32_t shape);   /* (version 88, the same files: the cursor's shape, MKW_UI_CURSOR_*) */
+/* (version 94, the same files: the pop-out system windows, MkwVkHost.popouts_able, popouts, popout_show) */
+int hos_display_popouts_able(void);
+int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max);
+void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride);
 enum { TEXT_QUEUE = 256 };
 /* Private queue tag, stripped before take_text returns. Clipboard delivery is
    asynchronous: a controller's explicit paste must survive Keyboard Auto/Off. */
@@ -703,6 +707,9 @@ static const MkwVkHost vk_host = {
     .game_reshade_release = game_reshade_release,
     .game_reshade_generation = game_reshade_generation,
     .game_texture_replacements_generation = game_texture_replacements_generation,   /* (version 93, longshot: texture packs while the game runs) */
+    .popouts_able = hos_display_popouts_able,
+    .popouts = hos_display_popouts,
+    .popout_show = hos_display_popout_show,   /* (version 94, longshot: the pop-out windows, the same files) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

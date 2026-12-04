@@ -124,7 +124,9 @@ int main(void) {
 
 
 def case(label):
-    return between(DISPLAY, f"case {label}:", "\n                case ", where="host/posix/display_sdl.c")
+    # (the game window's loop: the pop-out windows' events have cases of their own, popout_event)
+    loop = block(DISPLAY, "void hos_display_loop(void) {", where="host/posix/display_sdl.c")
+    return between(loop, f"case {label}:", "\n                case ", where="host/posix/display_sdl.c hos_display_loop")
 
 
 class CursorHiddenLinuxTests(unittest.TestCase):

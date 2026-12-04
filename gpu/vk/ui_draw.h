@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 11u
+#define MKW_UI_VERSION 12u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -47,12 +47,16 @@
 #define MKW_UI_IN_CTRL 16u
 #define MKW_UI_IN_HOSTED 64u     /* the input is the hosted page's (host_*): the Insert menu's, given to it */
 #define MKW_UI_IN_TAKEN 128u     /* taken holds the serial of the last frame whose texture changes the renderer took */
+#define MKW_UI_IN_POPOUTS 256u   /* the host can pop a window out into a system window of its own: each window's title bar
+                                    has a pop-out box (MkwUiOutput.popouts, MkwUiInput.popouts) */
 /* a root group's kind */
 #define MKW_UI_ROOT_SCREEN 0u    /* over the picture: a HUD root, a window */
 #define MKW_UI_ROOT_WORLD 1u     /* a World root: placed at its point on the picture, scaled about it, faded; or in the scene */
 #define MKW_UI_ROOT_HOSTED 2u    /* the page the renderer hosts: drawn by the host where it asked (host_rect) */
 #define MKW_UI_ROOT_HOSTED_BAR 3u /* the hosted page's top Tabs' titles, drawn by the host in its banner (bar_rect) */
 #define MKW_UI_ROOT_OVER_HOSTED 4u /* an engine screen the host draws over its hosted page (the menu's prompts) */
+#define MKW_UI_ROOT_POPOUT 5u    /* a window popped out: drawn into its own system window (its pixels, its top-left at
+                                    0, 0), never over the picture */
 /* a World root's occlusion */
 #define MKW_UI_OCCLUDE_NONE 0u
 #define MKW_UI_OCCLUDE_HIDE 1u
@@ -211,7 +215,28 @@ typedef struct MkwUiInput {
     float menu_share;         /* (version 11) host_surface 1: the Menu size's share of Medium (vk_ui_theme.h unit: 1 at
                                  Medium); the hosted page's rows are drawn at it, as the frame at menu_unit */
     uint32_t reserved;        /* 0 */
+    const struct MkwUiPopoutIn *popouts;   /* (version 12) the windows the host shows popped out, npopouts of them */
+    uint32_t npopouts, pad;
+    uint64_t pointer_in;      /* the popped-out window the pointer is in (its key; 0 the game's picture): pointer is in
+                                 its pixels then */
+    uint64_t focus_in;        /* the popped-out window with the system's focus (its key; 0 none): the keys are its */
 } MkwUiInput;
+
+/* A window the host shows popped out (16 bytes) */
+typedef struct MkwUiPopoutIn {
+    uint64_t key;             /* its root's (MkwUiRoot.key, MkwUiPopoutAsk.key) */
+    float scale;              /* its system window's pixels per virtual px (its monitor's scale; 1 at 96 dpi) */
+    uint32_t close;           /* 1: the player closed the system window (it goes back in the picture) */
+} MkwUiPopoutIn;
+
+/* A window the player popped out, as the UI wants it shown, every present while it is (48 bytes) */
+typedef struct MkwUiPopoutAsk {
+    uint64_t key;             /* its root's: its group is MKW_UI_ROOT_POPOUT once the host shows it */
+    float size[2];            /* virtual px: the system window's pixels are these times its scale */
+    float drag[4];            /* its title bar but for its boxes, virtual px: a press there moves the system window */
+    const uint8_t *title;     /* the system window's title, UTF-8, ntitle bytes (lives until the next present) */
+    uint32_t ntitle, pad;
+} MkwUiPopoutAsk;
 
 /* What the UI asks of the renderer, as of the last tick done (72 bytes). Its texts are UTF-8, not NUL-terminated, and live
    until the next game_ui_present */
@@ -227,6 +252,9 @@ typedef struct MkwUiOutput {
                                  its focusKey (NULL none): the control bridge's overlays.focus */
     uint32_t nfocus;
     uint32_t cursor;          /* MKW_UI_CURSOR_*: the system cursor's shape for what is under the pointer */
+    const MkwUiPopoutAsk *popouts;   /* (version 12) the windows popped out that are mounted: the host shows each in a
+                                        system window of its own (opened, closed when no longer asked, sized as asked) */
+    uint32_t npopouts, pad;
 } MkwUiOutput;
 
 /* the Rust twins' layout (game/crates/ui/src/draw.rs and input.rs test the same numbers) */
@@ -247,11 +275,13 @@ MKW_UI_ASSERT(sizeof(MkwUiFrame) == 144 && offsetof(MkwUiFrame, quads) == 24 && 
                offsetof(MkwUiFrame, nquads) == 96 && offsetof(MkwUiFrame, roots) == 136, "MkwUiFrame: draw.rs's FrameC");
 MKW_UI_ASSERT(sizeof(MkwUiRoot) == 88 && offsetof(MkwUiRoot, key) == 16 && offsetof(MkwUiRoot, pad) == 84,
                "MkwUiRoot: draw.rs's RootGroup");
-MKW_UI_ASSERT(sizeof(MkwUiInput) == 168 && offsetof(MkwUiInput, menu_share) == 160 && offsetof(MkwUiInput, now_ns) == 152 && offsetof(MkwUiInput, menu_unit) == 144 && offsetof(MkwUiInput, keys) == 48 && offsetof(MkwUiInput, nkeys) == 72 &&
+MKW_UI_ASSERT(sizeof(MkwUiInput) == 200 && offsetof(MkwUiInput, menu_share) == 160 && offsetof(MkwUiInput, popouts) == 168 &&
+               offsetof(MkwUiInput, pointer_in) == 184 && offsetof(MkwUiInput, focus_in) == 192 && sizeof(MkwUiPopoutIn) == 16 && sizeof(MkwUiPopoutAsk) == 48 &&
+               offsetof(MkwUiPopoutAsk, title) == 32 && offsetof(MkwUiInput, now_ns) == 152 && offsetof(MkwUiInput, menu_unit) == 144 && offsetof(MkwUiInput, keys) == 48 && offsetof(MkwUiInput, nkeys) == 72 &&
                offsetof(MkwUiInput, compose_caret) == 84 && offsetof(MkwUiInput, host_mod) == 104 &&
                offsetof(MkwUiInput, bar_rect) == 120 && offsetof(MkwUiInput, taken) == 136,
                "MkwUiInput: input.rs's InputC");
-MKW_UI_ASSERT(sizeof(MkwUiOutput) == 72 && offsetof(MkwUiOutput, ime_rect) == 8 && offsetof(MkwUiOutput, copy) == 24 &&
+MKW_UI_ASSERT(sizeof(MkwUiOutput) == 88 && offsetof(MkwUiOutput, popouts) == 72 && offsetof(MkwUiOutput, ime_rect) == 8 && offsetof(MkwUiOutput, copy) == 24 &&
                offsetof(MkwUiOutput, nlabel) == 48 && offsetof(MkwUiOutput, focus) == 56 &&
                offsetof(MkwUiOutput, cursor) == 68, "MkwUiOutput: input.rs's OutputC");
 #undef MKW_UI_ASSERT

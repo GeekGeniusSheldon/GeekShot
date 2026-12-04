@@ -32,6 +32,7 @@ def main():
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 bool can_make = true;
@@ -73,6 +74,12 @@ void vkCmdEndRendering(VkCommandBuffer) { calls += "]"; }
 """ + src[src.index("struct Offscreen {"):src.index("void draw_offscreen(")] + r"""
 // (the frame's offscreen list: none asked for here)
 void draw_offscreen(VkCommandBuffer, const Offscreen&, Colours&) { calls += "O"; }
+// (the pop-out windows' pictures: P drawn, its mode as the overlays'; done, or asked again next frame)
+struct Popout { const List* list = nullptr; };
+std::unordered_map<uint64_t, Popout> popouts_;
+bool popout_done = true;
+int popout_mode = -1;
+bool draw_popout(VkCommandBuffer, Popout&, Colours& c) { calls += "P"; popout_mode = c.mode; return popout_done; }
 """ + block(src, "void layout(VkCommandBuffer cmd,") + "\n" + block(src, "void record_to(VkCommandBuffer cmd,") + "\n" + block(src, "void record(VkCommandBuffer cmd,") + r"""
 int main() {
     VkCommandBuffer cmd = (VkCommandBuffer)0x10;
@@ -121,6 +128,19 @@ int main() {
     calls.clear(), can_make = true;
     record(cmd, 0, 640, 360, 0);
     CHECK(calls == "rUUB[D]B");
+    // (a popped-out window's picture asked: drawn before the overlays' pass, in their Colour vision mode, once)
+    List pop;
+    calls.clear(), popouts_[7].list = &pop;
+    record(cmd, 0, 640, 360, 2);
+    CHECK(calls == "rUUPB[D]B" && popout_mode == 2 && !popouts_[7].list);
+    calls.clear();
+    record(cmd, 0, 640, 360, 0);
+    CHECK(calls == "rUUB[D]B");
+    // (not drawn this frame: asked again the next)
+    calls.clear(), popout_done = false, popouts_[7].list = &pop;
+    record(cmd, 0, 640, 360, 0);
+    CHECK(calls == "rUUPB[D]B" && popouts_[7].list == &pop);
+    popouts_.clear();
     std::printf("PASS: the overlays' pass: textures, barrier in, load and store, barrier out, nothing while a texture is missing\n");
 }
 """

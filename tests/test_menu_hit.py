@@ -38,7 +38,8 @@ def sources():
         if "WM_APP + 8" not in src or "captured_before_menu" not in src:
             raise SystemExit(name + ": the menu does not release the mouse and give the capture back")
     # (a click with the menu open is the menu's: it never captures the mouse for the game)
-    down = sdl[sdl.index("case HOS_SDL_EV_MOUSE_DOWN:"):]
+    loop = sdl[sdl.index("void hos_display_loop(void) {"):]   # (the game window's events, not a pop-out window's)
+    down = loop[loop.index("case HOS_SDL_EV_MOUSE_DOWN:"):]
     down = down[:down.index("break;")]
     if "if (menu_open)" not in down or "else if (renderer && !mouse_captured) mouse_capture(1);" not in down:
         raise SystemExit("display_sdl.c: a click with the menu open captures the mouse")

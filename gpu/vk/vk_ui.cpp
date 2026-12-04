@@ -76,6 +76,19 @@ bool told_version = false, told_room = false;
 uint32_t shot_size[2] = {1280, 720};   // (headless: the size the shots are drawn at: the replay's RX_VK_SHOT_W/H, told once they are read)
 float ime_told[4] = {-1, -1, -1, -1};   // (the caret's box last given to the host: text_area once it moves)
 uint32_t cursor_told = MKW_UI_CURSOR_DEFAULT;   // (the cursor's shape last given to the host: cursor once it changes)
+// (version 94, the pop-out windows: the windows the last present asked (UI's, alive until the next present), what the host
+//  said of the shown ones at this tick's start, and each one's pixels and draw list)
+const MkwUiPopoutAsk* pop_asks = nullptr;
+uint32_t pop_nasks = 0;
+MkwVkPopout pop_got[8];
+uint32_t pop_ngot = 0;
+struct PopDraw {
+    paint::List* list = nullptr;
+    uint32_t w = 0, h = 0;      // (its system window's pixels: its ask's size times its scale)
+    uint32_t lw = 0, lh = 0;    // (the size list was drawn at)
+    uint64_t seen = 0;          // (the present its root was last in the frame: ui_draw's count)
+};
+std::unordered_map<uint64_t, PopDraw> pop_draws;
 // (the page the Insert menu hosts, as its last draw asked: ui_host; and what the page asked back since the menu read it)
 struct HostAsk {
     float rect[4] = {0, 0, 0, 0};
@@ -567,6 +580,29 @@ static void repeat_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool front,
 
 static bool keys_taken = false;   // (whether this present's take_keys ran: ui_drop_untaken_keys)
 
+/// Key vk one UI hears (not F1 or Insert, the menu's own; a modifier only while a Keybind listens; not a mod's debug page key
+/// in play: mods_debug_keys' toggles it)
+static bool ui_hears(int vk, bool listens) {
+    if (vk < 0x08 || vk > 0xFE || vk == 0x70 || vk == 0x2D) return false;
+    if (!listens && ((vk >= 0x10 && vk <= 0x12) || (vk >= 0xA0 && vk <= 0xA5))) return false;
+    return menu_is_open() || !ui_debug_vk[vk].load(std::memory_order_relaxed);
+}
+
+/// Key vk pressed: into keys, and as in's moves
+static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk) {
+    keys.push_back((uint16_t)vk);
+    pad_last = false;
+    in.nav |= nav_of(vk);
+    switch (vk) {
+    case VK_RETURN: in.nav |= MKW_UI_NAV_CONFIRM; break;
+    case VK_ESCAPE: in.nav |= MKW_UI_NAV_BACK; break;
+    case VK_DELETE: in.nav |= MKW_UI_NAV_RESET; break;
+    // (Q and E, Home and End, the menu's tab keys, W, A, S and D (Core::menu_keys), Page Up and Page Down
+    //  (Core::page_keys): UI's own, not while a text field is typed into or a Keybind listens)
+    default: break;
+    }
+}
+
 /// The keys pressed since the last present, taken from the window's queue (so neither the menu nor the game sees them;
 /// but F1 and Insert, the menu's own, and the modifiers unless a Keybind listens: MKW_UI_OUT_LISTENS, which takes them
 /// as its key), into keys and as in's moves. A headless run's too: the control bridge's menu_key presses come through the
@@ -576,21 +612,9 @@ static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)
     (void)hosting;   // (the menu's letters and Space are UI's own now: Core::wasd)
     const bool listens = (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_LISTENS) != 0;
     for (int vk = 0x08; vk <= 0xFE; vk++) {
-        if (vk == 0x70 || vk == 0x2D) continue;
-        if (!listens && ((vk >= 0x10 && vk <= 0x12) || (vk >= 0xA0 && vk <= 0xA5))) continue;
-        if (!menu_is_open() && ui_debug_vk[vk].load(std::memory_order_relaxed)) continue;   // (mods_debug_keys': it toggles the page)
+        if (!ui_hears(vk, listens)) continue;
         if (!host->take_key_press(vk)) continue;
-        keys.push_back((uint16_t)vk);
-        pad_last = false;
-        in.nav |= nav_of(vk);
-        switch (vk) {
-        case VK_RETURN: in.nav |= MKW_UI_NAV_CONFIRM; break;
-        case VK_ESCAPE: in.nav |= MKW_UI_NAV_BACK; break;
-        case VK_DELETE: in.nav |= MKW_UI_NAV_RESET; break;
-        // (Q and E, Home and End, the menu's tab keys, W, A, S and D (Core::menu_keys), Page Up and Page Down
-        //  (Core::page_keys): UI's own, not while a text field is typed into or a Keybind listens)
-        default: break;
-        }
+        put_key(in, keys, vk);
     }
 }
 
@@ -619,6 +643,30 @@ void ui_tick() {
     in.dt = last_tick ? (float)std::min((now - last_tick) / 1e9, 0.25) : 1.0f / 60.0f;
     in.now_ns = host->now_ns ? host->now_ns() : 0;   // (the present on the host's clock: what a style's drift moves by)
     last_tick = now;
+    // (the pop-out windows, version 94: those the last present asked opened, closed or sized by the host, and what the
+    //  shown ones did since; their pictures read back since shown. Not headless: no desktop)
+    const bool pop_host = !dev.offscreen && host->version >= 94 && host->popouts && host->popout_show && host->popouts_able;
+    const MkwVkPopout *pop_ptr = nullptr, *pop_focus = nullptr;
+    MkwUiPopoutIn pop_in[8];
+    uint32_t npop_in = 0;
+    if (pop_host) {
+        pop_ngot = (uint32_t)std::clamp(host->popouts(pop_asks, pop_nasks, pop_got, 8), 0, 8);
+        for (uint32_t i = 0; i < pop_ngot; i++) {
+            const MkwVkPopout& g = pop_got[i];
+            pop_in[npop_in++] = MkwUiPopoutIn{g.key, g.scale, g.close};
+            if (g.pointer_in && !pop_ptr) pop_ptr = &g;
+            if (g.focused && !pop_focus) pop_focus = &g;
+        }
+        for (auto it = pop_draws.begin(); it != pop_draws.end();) {   // (a window no longer shown: its picture let go)
+            bool shown = false;
+            for (uint32_t i = 0; i < pop_ngot; i++) shown |= pop_got[i].key == it->first;
+            if (shown) { ++it; continue; }
+            ui::popout_forget(it->first);
+            delete it->second.list;
+            it = pop_draws.erase(it);
+        }
+        ui::popouts_collect(host->popout_show);
+    }
     std::vector<uint16_t> keys;
     std::string typed;
     char compose[256];
@@ -688,7 +736,16 @@ void ui_tick() {
     } else {
         // the mouse, read once a present (its read clears its presses)
         MkwVkPointer ptr{};
-        if (host->pointer && host->pointer(&ptr)) {
+        const bool in_game = host->pointer && host->pointer(&ptr);   // (read all the same: its presses cleared)
+        if (pop_ptr) {   // (over a popped-out window: its pixels, its buttons; the game picture's pointer is nowhere)
+            in.flags |= MKW_UI_IN_POINTER_IN;
+            in.pointer_in = pop_ptr->key;
+            in.pointer[0] = pop_ptr->x, in.pointer[1] = pop_ptr->y;
+            in.buttons = pop_ptr->held & 7u;
+            in.pressed = pop_ptr->pressed & 7u;
+            in.wheel[1] = (float)pop_ptr->wheel;
+            if (in.pressed || pop_ptr->wheel) pad_last = false;
+        } else if (in_game) {
             int mx = 0, my = 0;
             // (the menu's page is laid out in the menu's column and drawn moved over with it, draw_menu: the cursor goes
             // back by the same offset, or a click on a window wider than 16:9 lands right of the cursor; the rest of UI is
@@ -704,7 +761,7 @@ void ui_tick() {
             in.wheel[1] = (float)ptr.wheel;
             if (in.pressed || ptr.wheel) pad_last = false;
         }
-        in.released = held_buttons & ~in.buttons;
+        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & 7u & ~in.buttons : 0u);
         held_buttons = in.buttons;
         if (hosting) in.flags |= MKW_UI_IN_MENU_OPEN | MKW_UI_IN_HOSTED;
         // (the keyboard's state as the system has it, only while a window of the game's is in front)
@@ -714,7 +771,7 @@ void ui_tick() {
         const bool front = fg && fg_pid == GetCurrentProcessId();
         if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= MKW_UI_IN_SHIFT;
         if (front && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) in.flags |= MKW_UI_IN_CTRL;
-        const bool ours = hosting || (last & MKW_UI_OUT_FOCUS);
+        const bool ours = hosting || (last & MKW_UI_OUT_FOCUS) || pop_focus;
         const bool pass = ours && (last & MKW_UI_OUT_PASS_INPUT) && !(last & MKW_UI_OUT_TEXT);
         const uint32_t raw = host->pad_raw ? host->pad_raw() : 0, press = raw & ~pad_held;
         pad_held = raw;
@@ -737,7 +794,22 @@ void ui_tick() {
                 if (press >> menu_keys::compact(nintendo, confirm, back) & 1) in.nav |= MKW_UI_NAV_COMPACT;
             }
             if (press) pad_last = true;
-            if (last & MKW_UI_OUT_TEXT) {
+            if (pop_focus) {
+                // a popped-out window has the system's focus: its own window's keys and text (the game window has none)
+                if (last & MKW_UI_OUT_TEXT) {
+                    for (uint32_t i = 0; i < std::min<uint32_t>(pop_focus->ntext, MKW_VK_POPOUT_TEXT); i++) {
+                        const uint32_t c = pop_focus->text[i];
+                        if (c & HOS_TEXT_KEY) keys.push_back((uint16_t)(c & 0xFFFF));
+                        else if (c >= 0x20 && c != 0x7F && !(c >= 0x80 && c < 0xA0) && c <= 0x10FFFF && !(c >= 0xD800 && c < 0xE000))
+                            utf8_put(typed, c);
+                    }
+                } else {
+                    const bool listens = (last & MKW_UI_OUT_LISTENS) != 0;
+                    for (uint32_t i = 0; i < std::min<uint32_t>(pop_focus->nkeys, MKW_VK_POPOUT_KEYS); i++)
+                        if (ui_hears(pop_focus->keys[i], listens)) put_key(in, keys, pop_focus->keys[i]);
+                }
+                if (pop_focus->nkeys || pop_focus->ntext) pad_last = false;
+            } else if (last & MKW_UI_OUT_TEXT) {
                 // a field is typed into: its characters and editing keys from the window's text input (Ctrl+V pastes)
                 uint32_t got_text[64];
                 const int n = host->take_text ? host->take_text(HOS_TEXT_ON, got_text, 64) : 0;
@@ -786,6 +858,9 @@ void ui_tick() {
             if ((in.nav & pair) == pair) in.nav &= ~pair;
         if (pad_last) in.flags |= MKW_UI_IN_PAD;
     }
+    if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;
+    in.popouts = npop_in ? pop_in : nullptr, in.npopouts = npop_in;
+    in.focus_in = pop_focus ? pop_focus->key : 0;
     in.glyphs = glyphs();
     in.keys = keys.data(), in.nkeys = (uint32_t)keys.size();
     in.text = (const uint8_t*)typed.data(), in.ntext = (uint32_t)typed.size();
@@ -805,6 +880,17 @@ void ui_tick() {
     }
     // (the cursor's shape for what is under the pointer (version 88), when it changed: the window's thread sets it)
     if (out.cursor != cursor_told && host->version >= 88 && host->cursor) host->cursor(cursor_told = out.cursor);
+    // (the windows popped out, as UI asks them: handed to the host at the next tick; a shown one's pixels, its size times
+    //  its scale, for its picture)
+    pop_asks = pop_host ? out.popouts : nullptr, pop_nasks = pop_host && out.popouts ? out.npopouts : 0;
+    for (uint32_t a = 0; a < pop_nasks; a++)
+        for (uint32_t i = 0; i < pop_ngot; i++)
+            if (pop_got[i].key == pop_asks[a].key) {
+                PopDraw& d = pop_draws[pop_asks[a].key];
+                const float s = pop_got[i].scale > 0 ? pop_got[i].scale : 1.0f;
+                d.w = (uint32_t)std::clamp(std::lround(pop_asks[a].size[0] * s), 1L, 8192L);
+                d.h = (uint32_t)std::clamp(std::lround(pop_asks[a].size[1] * s), 1L, 8192L);
+            }
     if (frame && frame->version != MKW_UI_VERSION) {
         if (!told_version) told_version = true, logf("vk: UI: the game side's frames are version %u, this renderer's %u: not drawn", frame->version, MKW_UI_VERSION);
         frame = nullptr;
@@ -1005,6 +1091,22 @@ void draw_world(paint::List* dl, const MkwUiFrame* f, const MkwUiRoot& g, const 
     transform_since(dl, v0, c0, Vec2(g.anchor[0], g.anchor[1]), to, g.scale, a);
 }
 
+/// A popped-out window's root drawn into its own list, at its system window's pixels, and handed to the painter for its
+/// picture: only when the frame changed, or its size (a `same` frame drew it already)
+void draw_popout(const MkwUiFrame* f, const MkwUiRoot& g) {
+    const auto it = pop_draws.find(g.key);
+    if (it == pop_draws.end() || !it->second.w || !it->second.h) return;
+    PopDraw& d = it->second;
+    const bool kept = f->same && d.list && d.seen + 1 == presents && d.lw == d.w && d.lh == d.h;
+    d.seen = presents;
+    if (kept) return;
+    if (!d.list) d.list = new paint::List;
+    d.list->reset((float)d.w, (float)d.h);
+    draw_batches(d.list, f, g.first, g.count);
+    d.lw = d.w, d.lh = d.h;
+    ui::popout(g.key, d.list, d.w, d.h);
+}
+
 }  // namespace
 
 void ui_draw(paint::List* dl) {
@@ -1065,6 +1167,11 @@ void ui_draw(paint::List* dl) {
         for (uint32_t i = 0; i < f->nroots; i++) {
             const MkwUiRoot& g = f->roots[i];
             // (the host draws them, ui_draw_hosted; but the debug page in play, the menu closed, is drawn here)
+            // (a window popped out is drawn into its own system window, never over the game's picture)
+            if (g.kind == MKW_UI_ROOT_POPOUT) {
+                draw_popout(f, g);
+                continue;
+            }
             if (g.kind == MKW_UI_ROOT_HOSTED_BAR
                 || ((g.kind == MKW_UI_ROOT_HOSTED || g.kind == MKW_UI_ROOT_OVER_HOSTED) && (!closed || !debug)))
                 continue;

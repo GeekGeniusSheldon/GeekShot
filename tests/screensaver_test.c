@@ -190,6 +190,7 @@ static int hos_fullscreen_refuses_command(int in_fullscreen, int framed, int min
 
 /* (host/display.c's window icons: none here) */
 static void set_window_icons(HWND w, UINT dpi) { (void)w; (void)dpi; }
+static void popouts_sync(void) { unexpected(); }   /* (host/display.c: WM_APP + 17, the pop-out windows) */
 /* ACTUAL_WNDPROC */
 
 static void reset(void) {

@@ -39,6 +39,9 @@ static struct {
     void *ShowCursor, *HideCursor;   /* (longshot: the cursor hidden while the pads or keys are used, host/posix/display_sdl.c; optional) */
     void *CreateSystemCursor, *SetCursor;   /* (longshot: UI's cursor shapes, hos_sdl_cursor_shape; optional) */
     void *GetDisplays, *GetNumVideoDisplays, *GetDisplayName, *GetCurrentVideoDriver, *GetWindowPosition, *GetWindowFlags, *SyncWindow;
+    /* (longshot: the pop-out windows; optional, without them none: hos_sdl_popout_window NULL) */
+    void *DestroyWindow, *GetWindowID, *SetWindowSize, *SetWindowTitle, *SetWindowHitTest, *GetWindowSurface,
+        *UpdateWindowSurface, *GetWindowDisplayScale, *GetWindowPixelDensity, *SizeInPixels;
     /* sound */
     void *OpenAudioDevice, *PauseAudioDevice, *OpenAudioDeviceStream, *ResumeAudioStreamDevice, *PutAudioStreamData;
     /* controllers */
@@ -128,6 +131,19 @@ static int get_all(HMODULE m, int three) {
     *(FARPROC *)&f.SetTextInputArea = GetProcAddress(m, three ? "SDL_SetTextInputArea" : "SDL_SetTextInputRect");
     *(FARPROC *)&f.SetClipboardText = GetProcAddress(m, "SDL_SetClipboardText");
     *(FARPROC *)&f.PushEvent = GetProcAddress(m, "SDL_PushEvent");   /* (longshot: the control bridge's keys) */
+    /* (longshot: the pop-out windows. SDL_SetWindowHitTest: SDL2 2.0.4 on; SDL_GetWindowSizeInPixels: SDL2 2.26 on) */
+    *(FARPROC *)&f.DestroyWindow = GetProcAddress(m, "SDL_DestroyWindow");
+    *(FARPROC *)&f.GetWindowID = GetProcAddress(m, "SDL_GetWindowID");
+    *(FARPROC *)&f.SetWindowSize = GetProcAddress(m, "SDL_SetWindowSize");
+    *(FARPROC *)&f.SetWindowTitle = GetProcAddress(m, "SDL_SetWindowTitle");
+    *(FARPROC *)&f.SetWindowHitTest = GetProcAddress(m, "SDL_SetWindowHitTest");
+    *(FARPROC *)&f.GetWindowSurface = GetProcAddress(m, "SDL_GetWindowSurface");
+    *(FARPROC *)&f.UpdateWindowSurface = GetProcAddress(m, "SDL_UpdateWindowSurface");
+    *(FARPROC *)&f.SizeInPixels = GetProcAddress(m, "SDL_GetWindowSizeInPixels");
+    if (three) {
+        *(FARPROC *)&f.GetWindowDisplayScale = GetProcAddress(m, "SDL_GetWindowDisplayScale");
+        *(FARPROC *)&f.GetWindowPixelDensity = GetProcAddress(m, "SDL_GetWindowPixelDensity");
+    }
     GET(GetDisplayName,"SDL_GetDisplayName");
     GET(GetCurrentVideoDriver,"SDL_GetCurrentVideoDriver");
     GET(GetWindowPosition,"SDL_GetWindowPosition");
@@ -241,6 +257,114 @@ void *hos_sdl_window(const char *title, int width, int height, int hidden) {
     if (w) CALL(_Bool (*)(void *, int, int), SetWindowPosition)(w, CENTRED, CENTRED);
     return w;
 }
+/* ---- (longshot, MkwVkHost version 94) the pop-out windows: plain windows, their pictures put on their surfaces ---- */
+enum { WIN_BORDERLESS = 0x10 };
+void *hos_sdl_popout_window(const char *title, int width, int height, int x, int y) {
+    if (!version || !f.DestroyWindow || !f.GetWindowID || !f.SetWindowSize || !f.GetWindowSurface || !f.UpdateWindowSurface)
+        return NULL;
+    const uint32_t flags = WIN_BORDERLESS | WIN_HIGH_DENSITY | WIN_HIDDEN;
+    if (version == 2)
+        return CALL(void *(*)(const char *, int, int, int, int, uint32_t), CreateWindow)(title, x, y, width, height, flags);
+    void *w = CALL(void *(*)(const char *, int, int, uint64_t), CreateWindow)(title, width, height, flags);
+    if (w) CALL(_Bool (*)(void *, int, int), SetWindowPosition)(w, x, y);
+    return w;
+}
+void hos_sdl_destroy_window(void *window) {
+    if (window && f.DestroyWindow) CALL(void (*)(void *), DestroyWindow)(window);
+}
+uint32_t hos_sdl_window_id(void *window) {
+    return window && f.GetWindowID ? CALL(uint32_t (*)(void *), GetWindowID)(window) : 0;
+}
+void hos_sdl_set_window_size(void *window, int width, int height) {
+    if (!window || !f.SetWindowSize) return;
+    if (version == 3) CALL(_Bool (*)(void *, int, int), SetWindowSize)(window, width, height);
+    else CALL(void (*)(void *, int, int), SetWindowSize)(window, width, height);
+}
+void hos_sdl_set_window_title(void *window, const char *utf8) {
+    if (!window || !f.SetWindowTitle) return;
+    if (version == 3) CALL(_Bool (*)(void *, const char *), SetWindowTitle)(window, utf8);
+    else CALL(void (*)(void *, const char *), SetWindowTitle)(window, utf8);
+}
+void hos_sdl_window_position(void *window, int *x, int *y) {
+    *x = *y = 0;
+    if (!window) return;
+    if (version == 3) CALL(_Bool (*)(void *, int *, int *), GetWindowPosition)(window, x, y);
+    else CALL(void (*)(void *, int *, int *), GetWindowPosition)(window, x, y);
+}
+float hos_sdl_window_density(void *window) {
+    if (!window) return 1.0f;
+    if (version == 3 && f.GetWindowPixelDensity) {
+        const float d = CALL(float (*)(void *), GetWindowPixelDensity)(window);
+        return d > 0 ? d : 1.0f;
+    }
+    int ww = 0, wh = 0, pw = 0, ph = 0;
+    hos_sdl_window_size(window, &ww, &wh);
+    if (f.SizeInPixels) {
+        if (version == 3) CALL(_Bool (*)(void *, int *, int *), SizeInPixels)(window, &pw, &ph);
+        else CALL(void (*)(void *, int *, int *), SizeInPixels)(window, &pw, &ph);
+    }
+    return ww > 0 && pw > 0 ? (float)pw / (float)ww : 1.0f;
+}
+float hos_sdl_window_scale(void *window) {
+    if (window && version == 3 && f.GetWindowDisplayScale) {
+        const float s = CALL(float (*)(void *), GetWindowDisplayScale)(window);
+        if (s > 0) return s;
+    }
+    return hos_sdl_window_density(window);
+}
+static int (*drag_of)(void *window, int x, int y, void *data);
+static int hit_test(void *window, const int *point, void *data) {   /* (SDL_HitTest: SDL_HITTEST_DRAGGABLE 1, NORMAL 0) */
+    return drag_of && point && drag_of(window, point[0], point[1], data) ? 1 : 0;
+}
+int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, void *data), void *data) {
+    if (!window || !f.SetWindowHitTest) return 0;
+    drag_of = drag;
+    if (version == 3) return CALL(_Bool (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data);
+    return CALL(int (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data) == 0;
+}
+int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int stride, uint32_t background) {
+    if (!window || !bgra || w <= 0 || h <= 0 || !f.GetWindowSurface || !f.UpdateWindowSurface) return 0;
+    const uint8_t *s = CALL(const uint8_t *(*)(void *), GetWindowSurface)(window);
+    if (!s) return 0;
+    /* (SDL_Surface: SDL3 its format at 4, w, h and pitch at 8, 12 and 16, pixels at 24; SDL2 its SDL_PixelFormat's pointer at 8
+       (the format first in it), w, h and pitch at 16, 20 and 24, pixels at 32) */
+    uint32_t format = 0;
+    int sw = 0, sh = 0, pitch = 0;
+    uint8_t *px = NULL;
+    if (version == 3) {
+        memcpy(&format, s + 4, 4), memcpy(&sw, s + 8, 4), memcpy(&sh, s + 12, 4), memcpy(&pitch, s + 16, 4);
+        memcpy(&px, s + 24, sizeof px);
+    } else {
+        const uint8_t *pf;
+        memcpy(&pf, s + 8, sizeof pf);
+        if (pf) memcpy(&format, pf, 4);
+        memcpy(&sw, s + 16, 4), memcpy(&sh, s + 20, 4), memcpy(&pitch, s + 24, 4);
+        memcpy(&px, s + 32, sizeof px);
+    }
+    /* (XRGB8888 and ARGB8888: B, G, R, A in memory; XBGR8888 and ABGR8888: R, G, B, A) */
+    const int bgr = format == 0x16161804u || format == 0x16362004u, rgb = format == 0x16561804u || format == 0x16762004u;
+    if (!px || sw <= 0 || sh <= 0 || (!bgr && !rgb)) {
+        static int told;
+        if (!told) told = 1, hos_log("sdl: a pop-out window's surface (format 0x%x) is not one it draws on", (unsigned)format);
+        return 0;
+    }
+    const uint32_t br = background >> 16 & 255, bgg = background >> 8 & 255, bb = background & 255;
+    for (int y = 0; y < sh; y++) {
+        const uint8_t *row = bgra + (size_t)(y * h / sh) * stride;
+        uint8_t *d = px + (size_t)y * pitch;
+        for (int x = 0; x < sw; x++, d += 4) {
+            const uint8_t *p = row + (size_t)(x * w / sw) * 4;
+            const uint32_t k = 255u - p[3];   /* (premultiplied over the background) */
+            const uint32_t b0 = p[0] + (bb * k + 127) / 255, g0 = p[1] + (bgg * k + 127) / 255, r0 = p[2] + (br * k + 127) / 255;
+            const uint8_t b = (uint8_t)(b0 > 255 ? 255 : b0), g = (uint8_t)(g0 > 255 ? 255 : g0), r = (uint8_t)(r0 > 255 ? 255 : r0);
+            if (bgr) d[0] = b, d[1] = g, d[2] = r, d[3] = 255;
+            else d[0] = r, d[1] = g, d[2] = b, d[3] = 255;
+        }
+    }
+    return version == 3 ? CALL(_Bool (*)(void *), UpdateWindowSurface)(window)
+                        : CALL(int (*)(void *), UpdateWindowSurface)(window) == 0;
+}
+
 int hos_sdl_show_window(void *window) {
     if (version == 3) return CALL(_Bool (*)(void *), ShowWindow)(window);
     CALL(void (*)(void *), ShowWindow)(window);
@@ -475,9 +599,14 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
     memcpy(&type, raw, 4);
     memset(e, 0, sizeof *e);
     int32_t i[2];
+    /* (longshot: the window's id, for the pop-out windows' events: SDL3's at 16 in its window, key, text and mouse events,
+       SDL2's at 8) */
+    if ((type >= 0x200 && type < 0x300) || (type >= 0x300 && type <= 0x303) || (type >= 0x400 && type <= 0x403))
+        memcpy(&e->window, raw + (version == 3 ? 16 : 8), 4);
     if (version == 3) {
         switch (type) {
         case 0x100: e->type = HOS_SDL_EV_QUIT; break;
+        case 0x204: e->type = HOS_SDL_EV_EXPOSED; break;
         case 0x207: e->type = HOS_SDL_EV_RESIZED; break;   /* (PIXEL_SIZE_CHANGED) */
         case 0x20d: e->type = HOS_SDL_EV_MOUSE_LEAVE; break;
         case 0x20e: e->type = HOS_SDL_EV_FOCUS_GAINED; break;
@@ -535,7 +664,7 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
     case 0x200:   /* (SDL_WindowEvent: what at 12) */
         e->type = raw[12] == 6 ? HOS_SDL_EV_RESIZED : raw[12] == 10 ? HOS_SDL_EV_MOUSE_ENTER : raw[12] == 11 ? HOS_SDL_EV_MOUSE_LEAVE
                 : raw[12] == 12 ? HOS_SDL_EV_FOCUS_GAINED : raw[12] == 13 ? HOS_SDL_EV_FOCUS_LOST
-                : raw[12] == 14 ? HOS_SDL_EV_CLOSE : HOS_SDL_EV_OTHER;
+                : raw[12] == 14 ? HOS_SDL_EV_CLOSE : raw[12] == 3 ? HOS_SDL_EV_EXPOSED : HOS_SDL_EV_OTHER;
         break;
     case 0x300:   /* (SDL_KeyboardEvent: repeat at 13, scancode at 16, keycode at 20, mod at 24) */
         e->type = HOS_SDL_EV_KEY_DOWN;

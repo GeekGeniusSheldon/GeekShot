@@ -1238,7 +1238,168 @@ void draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, Colours& colours) {
            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
+// (the pop-out windows' pictures (popout): each drawn into an image of its own, copied to a buffer in cached host memory,
+// read as soon as the present's fence signals. There can be kPresentSlotsMax copies in flight, plus a completed one
+// waiting for the next UI tick to collect it. The present marks its old reads done before resetting a reused fence.)
+constexpr int kPopReads = kPresentSlotsMax + 1;
+VkFence pop_fence = VK_NULL_HANDLE;
+struct Popout {
+    const List* list = nullptr;   // (this frame's ask)
+    int64_t shown_at = -1;        // (never show an older copy that finishes late)
+    uint32_t w = 0, h = 0;
+    VkImage image = VK_NULL_HANDLE;
+    VmaAllocation alloc = nullptr;
+    VkImageView view = VK_NULL_HANDLE;
+    uint32_t iw = 0, ih = 0;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    bool fresh = true;   // (its layout UNDEFINED: never drawn)
+    struct Read {
+        VkBuffer buf = VK_NULL_HANDLE;
+        VmaAllocation alloc = nullptr;
+        void* map = nullptr;
+        uint64_t size = 0;
+        int64_t at = -1;   // (the present it was copied at; -1 free)
+        uint32_t w = 0, h = 0;
+        VkFence fence = VK_NULL_HANDLE;   // (null after its submission has completed)
+    } reads[kPopReads];
+};
+std::unordered_map<uint64_t, Popout> popouts_;
+
+void popout_let_go(Popout& p, bool buffers) {
+    Dead d{presents};
+    d.image = p.image, d.alloc = p.alloc, d.view = p.view;
+    if (p.image) dead.push_back(d);
+    p.image = VK_NULL_HANDLE, p.alloc = nullptr, p.view = VK_NULL_HANDLE, p.iw = p.ih = 0, p.fresh = true;
+    for (Popout::Read& r : p.reads)
+        if (buffers && r.buf) {
+            Dead b{presents};
+            b.buf = r.buf, b.buf_alloc = r.alloc;
+            dead.push_back(b);
+            r = Popout::Read{};
+        }
+}
+
+/// p's image at w x h of format: made again when its size or format changed
+bool popout_image(Popout& p, uint32_t w, uint32_t h, VkFormat format) {
+    if (p.image && p.iw == w && p.ih == h && p.format == format) return true;
+    popout_let_go(p, false);
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = format;
+    ci.extent = {w, h, 1};
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (!create_image(ci, p.image, p.alloc)) return p.image = VK_NULL_HANDLE, p.alloc = nullptr, false;
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = p.image, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = format;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(dev.device, &vi, nullptr, &p.view) != VK_SUCCESS) {
+        destroy_image(p.image, p.alloc);
+        p.image = VK_NULL_HANDLE, p.alloc = nullptr, p.view = VK_NULL_HANDLE;
+        return false;
+    }
+    p.iw = w, p.ih = h, p.format = format, p.fresh = true;
+    return true;
+}
+
+/// p's list drawn into its image and copied into a free read-back buffer (false: none free, or nothing made: asked again)
+bool draw_popout(VkCommandBuffer cmd, Popout& p, Colours& colours) {
+    Popout::Read* r = nullptr;
+    for (Popout::Read& x : p.reads)
+        if (x.at < 0) r = &x;
+    // (BGRA, as the host's windows take it: the window image's encoding, so the textures sampled as there read the same)
+    const VkFormat format = srgb_target ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM;
+    if (!r || !popout_image(p, p.w, p.h, format)) return false;
+    const uint64_t size = (uint64_t)p.w * p.h * 4;
+    if (r->size < size) {
+        if (r->buf) {
+            Dead b{presents};
+            b.buf = r->buf, b.buf_alloc = r->alloc;
+            dead.push_back(b);
+        }
+        *r = Popout::Read{};
+        if (!create_buffer_cached(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, r->buf, r->alloc, &r->map)) return *r = Popout::Read{}, false;
+        r->size = size;
+    }
+    layout(cmd, p.image, p.fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0,
+           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = p.view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;   // (nothing: what the window leaves out, its rounded corners, stays see-through)
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    ca.clearValue.color = VkClearColorValue{{0.0f, 0.0f, 0.0f, 0.0f}};
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, {p.w, p.h}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cmd, &ri);
+    draw(cmd, *p.list, p.w, p.h, format, colours);
+    vkCmdEndRendering(cmd);
+    layout(cmd, p.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+           VK_ACCESS_2_TRANSFER_READ_BIT);
+    p.fresh = false;
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {p.w, p.h, 1};
+    vkCmdCopyImageToBuffer(cmd, p.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->buf, 1, &region);
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};   // (the copy seen by the CPU's read)
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1, dep.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd, &dep);
+    r->at = presents, r->w = p.w, r->h = p.h, r->fence = pop_fence;
+    return true;
+}
+
 } // namespace
+
+void popout(uint64_t key, List* list, uint32_t w, uint32_t h) {
+    if (!list || !w || !h || dev.offscreen) return;
+    Popout& p = popouts_[key];
+    p.list = list, p.w = w, p.h = h;
+}
+
+void popouts_collect(void (*show)(uint64_t, const void*, uint32_t, uint32_t, uint32_t)) {
+    for (auto& [key, p] : popouts_) {
+        Popout::Read* newest = nullptr;   // (the newest done one alone is shown: an older one done too is let go unread)
+        for (Popout::Read& r : p.reads) {
+            if (r.at < 0) continue;
+            if (r.fence && vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, 0) == VK_SUCCESS) r.fence = VK_NULL_HANDLE;
+            if (!r.fence && (!newest || r.at > newest->at)) newest = &r;
+        }
+        if (!newest) continue;
+        if (newest->at > p.shown_at) {
+            invalidate_mapped(newest->alloc, (uint64_t)newest->w * newest->h * 4);
+            if (show) show(key, newest->map, newest->w, newest->h, newest->w * 4);
+            p.shown_at = newest->at;
+        }
+        for (Popout::Read& r : p.reads)
+            if (r.at >= 0 && !r.fence) r.at = -1;
+    }
+}
+
+void popouts_fence_done(VkFence fence) {
+    for (auto& [key, p] : popouts_)
+        for (Popout::Read& r : p.reads)
+            if (r.at >= 0 && r.fence == fence) r.fence = VK_NULL_HANDLE;
+}
+
+void popouts_fence(VkFence fence) { pop_fence = fence; }
+
+void popout_forget(uint64_t key) {
+    const auto it = popouts_.find(key);
+    if (it == popouts_.end()) return;
+    popout_let_go(it->second, true);
+    popouts_.erase(it);
+}
 
 VkFormat overlay_format() { return ready ? pipeline_format : VK_FORMAT_UNDEFINED; }
 void offscreen(List* list, VkImage image, VkImageView view, uint32_t w, uint32_t h, bool fresh) {
@@ -1319,6 +1480,12 @@ void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w,
                          // apply the Colour vision mode and HDR10 to them)
         draw_offscreen(cmd, off, plain);
         offscreen_was_drawn = true;
+    }
+    for (auto& [key, p] : popouts_) {   // (the pop-out windows' pictures asked: their Colour vision mode as the overlays')
+        if (!p.list) continue;
+        Colours pc;
+        pc.mode = mode;
+        if (!p.list->IdxBuffer.Size || draw_popout(cmd, p, pc)) p.list = nullptr;   // (else asked again next frame)
     }
     layout(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
