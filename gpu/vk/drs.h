@@ -6,12 +6,19 @@
 // Render resolution is Auto (including with Frame Generation and Custom presets) without ever mutating the saved
 // opts.resolution == 0 in longshot_options.ini. It measures native game FPS (never FG-multiplied display FPS) and
 // total GPU time (including upscaler + FG) against the native target budget:
-// - Fast step-down: 3 consecutive ~1 s play windows of GPU overload (>92% budget and native FPS <90% target).
+// - Fast step-down: 3 consecutive ~1 s play windows of GPU overload (>92% budget and native FPS <90% target) drop 1
+//   stop. Severe overload (>=125% of budget) is sustained for 2 consecutive windows instead (a single spike still
+//   holds; not with Auto Frame Generation, whose native FPS is noisier) and, judged on the lowest GPU time of its
+//   streak, drops straight to the highest stop whose projected GPU time fits inside the budget, rather than one stop
+//   per three windows (100% -> 58% took ~16-19 s at 9 FPS).
 // - CPU-bound guard: never steps down when GPU time is <75% of budget, even if native FPS is below target.
 // - Slow conservative step-up (zero seesaw): only after post-step-down cooldown elapses AND 10 consecutive ~1 s
 //   play windows of clear GPU headroom (<68% budget and projected next-stop GPU time <85% budget). Not gated on
 //   native FPS so CPU-bound runs that stepped down earlier recover resolution cleanly when the GPU has ample headroom.
-//   Step-down right after a recent step-up doubles the cooldown (up to kMaxCooldownWindows) to prevent oscillation.
+//   Step-down right after a recent step-up doubles the cooldown (up to kMaxCooldownWindows), and the stop it bounced
+//   back to needs kBounceHeadroomStep more headroom to climb again (so a borderline pair like 75% <-> 83% settles).
+//   That hysteresis belongs to one frame budget (a change of cap or V-Sync starts it again) and both its cooldown
+//   backoff and per-stop headroom margin fade after kMaxCooldownWindows * 2 calm windows.
 #pragma once
 
 #include <algorithm>
@@ -23,16 +30,29 @@ namespace mkwvk::drs {
 constexpr float kMinDraws = 150.0f;
 constexpr float kCpuBoundGpuShare = 0.75f;
 constexpr float kStepDownGpuShare = 0.92f;
+constexpr float kSevereOverloadGpuShare = 1.25f;
+constexpr float kProjectedFitShare = 0.96f;
 constexpr float kStepDownFpsShare = 0.90f;
 constexpr float kStepUpGpuShare = 0.68f;
 constexpr float kProjectedStepUpCap = 0.85f;
+constexpr float kBounceHeadroomStep = 0.06f;
+constexpr float kBudgetChangeMs = 0.05f;
 constexpr int kStepDownWindows = 3;
+constexpr int kSevereStepDownWindows = 2;
 constexpr int kStepUpWindows = 10;
 constexpr int kStepDownCooldownWindows = 10;
 constexpr int kMaxCooldownWindows = 40;
+constexpr int kBounceDecayWindows = kMaxCooldownWindows * 2;
 constexpr int kMinPercent = 50;
 constexpr int kMaxPercent = 100;
 constexpr int kMaxStops = upscaler_rows::kValues;
+
+/// Project GPU frame time from `cur_pct` to `next_pct` assuming 35% fixed + 65% pixel-rate-scaled GPU cost.
+inline float project_gpu_ms(float gpu_ms, int cur_pct, int next_pct) {
+    if (cur_pct <= 0) return gpu_ms;
+    const float scale = (float)next_pct / (float)cur_pct;
+    return gpu_ms * (0.35f + 0.65f * scale * scale);
+}
 
 /// Map the `drs_min_scale` option (0 = 33%, 1 = 42%, 2 = 50% default) to a floor percentage.
 inline int min_percent_for_option(int option) {
@@ -79,15 +99,30 @@ struct State {
     int cooldown_windows = 0;    // remaining play windows after step-down before step-up may accumulate
     int last_step_up_age = -1;   // play windows since last step-up (-1 = none)
     int bounce_level = 0;        // doubles cooldown if a step-up quickly bounces back down
+    int bounce_stop_id = 0;      // the stop that bounce landed on: it alone needs the extra step-up headroom
+    int calm_windows = 0;        // post-cooldown windows without overload, fading bounce_level
+    int severe_windows = 0;      // consecutive windows of severe overload
+    float sustained_gpu_ms = 0.0f;   // lowest GPU time across the current overload streak
+    float last_budget_ms = 0.0f; // the frame budget the hysteresis above was earned under
 
-    void reset() {
-        resolution_id = 0;
-        upscaler = -1;
+    /// Everything earned about stepping, but not which stop is in use (a new frame budget starts it again)
+    void reset_hysteresis() {
         over_windows = 0;
         under_windows = 0;
         cooldown_windows = 0;
         last_step_up_age = -1;
         bounce_level = 0;
+        bounce_stop_id = 0;
+        calm_windows = 0;
+        severe_windows = 0;
+        sustained_gpu_ms = 0.0f;
+    }
+
+    void reset() {
+        resolution_id = 0;
+        upscaler = -1;
+        reset_hysteresis();
+        last_budget_ms = 0.0f;
     }
 };
 
@@ -221,16 +256,23 @@ inline Result update(State& st, const Sample& s) {
     const int cur_id = stops[idx];
     const int cur_pct = ur::percent(cur_id);
 
+    // The cooldown, bounce backoff and streaks were earned under one frame budget: a new cap or V-Sync mode starts again.
+    if (st.last_budget_ms > 0.0f && std::fabs(budget - st.last_budget_ms) > kBudgetChangeMs) st.reset_hysteresis();
+    st.last_budget_ms = budget;
+
     // Pause during menus, loading screens, or invalid timing windows (never consume cooldown or step).
     if (s.draws < kMinDraws || !(s.gpu_ms > 0.0f) || !(s.native_fps > 0.0f) || !std::isfinite(s.gpu_ms) ||
         !std::isfinite(s.native_fps)) {
         st.over_windows = 0;
         st.under_windows = 0;
+        st.severe_windows = 0;
+        st.sustained_gpu_ms = 0.0f;
         return {Action::Hold, cur_id, cur_id, cur_pct, cur_pct, budget};
     }
 
     if (st.last_step_up_age >= 0 && ++st.last_step_up_age > kStepUpWindows + kStepDownWindows + 2) {
         st.bounce_level = 0;
+        st.bounce_stop_id = 0;
         st.last_step_up_age = -1;
     }
     const bool cooling = st.cooldown_windows > 0;
@@ -242,37 +284,72 @@ inline Result update(State& st, const Sample& s) {
 
     if (overloaded) {
         st.under_windows = 0;
+        st.calm_windows = 0;
         if (idx > 0) {
-            if (++st.over_windows >= kStepDownWindows) {
-                const int next_id = stops[idx - 1];
+            // (a severe window counts only with others: the streak's lowest GPU time, not a spike, sizes the jump. Auto
+            // Frame Generation's native FPS is the display's own average, too noisy to act on in two windows)
+            const bool severe = s.gpu_ms >= kSevereOverloadGpuShare * budget;
+            st.severe_windows = severe ? st.severe_windows + 1 : 0;
+            st.sustained_gpu_ms = st.over_windows == 0 ? s.gpu_ms : std::min(st.sustained_gpu_ms, s.gpu_ms);
+            const bool fast = !(s.framegen_active && s.fg_fixed_mult == 0) && st.severe_windows >= kSevereStepDownWindows;
+            if (++st.over_windows >= kStepDownWindows || fast) {
+                int next_idx = idx - 1;
+                if (st.sustained_gpu_ms >= kSevereOverloadGpuShare * budget) {
+                    next_idx = 0;   // (nothing fits: the floor)
+                    for (int j = idx - 1; j >= 0; j--) {
+                        if (project_gpu_ms(st.sustained_gpu_ms, cur_pct, ur::percent(stops[j])) <= kProjectedFitShare * budget) {
+                            next_idx = j;
+                            break;
+                        }
+                    }
+                }
+                const int next_id = stops[next_idx];
                 const int next_pct = ur::percent(next_id);
-                if (st.last_step_up_age >= 0 && st.last_step_up_age <= kStepUpWindows + kStepDownWindows + 2)
+                if (st.last_step_up_age >= 0 && st.last_step_up_age <= kStepUpWindows + kStepDownWindows + 2) {
                     st.bounce_level = std::min(st.bounce_level + 1, 2);
+                    st.bounce_stop_id = next_id;
+                } else if (next_id != st.bounce_stop_id) {
+                    st.bounce_level = 0;   // (a further step down for its own sake: not a bounce)
+                    st.bounce_stop_id = 0;
+                }
                 st.resolution_id = next_id;
                 st.over_windows = 0;
                 st.under_windows = 0;
+                st.severe_windows = 0;
+                st.sustained_gpu_ms = 0.0f;
                 st.cooldown_windows = std::min(kMaxCooldownWindows, kStepDownCooldownWindows << st.bounce_level);
                 st.last_step_up_age = -1;
                 return {Action::StepDown, cur_id, next_id, cur_pct, next_pct, budget};
             }
         } else {
             st.over_windows = 0;
+            st.severe_windows = 0;
+            st.sustained_gpu_ms = 0.0f;
         }
         return {Action::Hold, cur_id, cur_id, cur_pct, cur_pct, budget};
     }
 
     st.over_windows = 0;
+    st.severe_windows = 0;
+    st.sustained_gpu_ms = 0.0f;
+    // (the bounce backoff and its per-stop headroom margin fade after a long calm stretch, so an old bounce never outlasts the scene that caused it)
+    if (!cooling && st.bounce_level > 0 && ++st.calm_windows >= kBounceDecayWindows) {
+        st.bounce_level--;
+        st.calm_windows = 0;
+        if (st.bounce_level == 0) st.bounce_stop_id = 0;
+    }
 
     // Conservative step-up: only after cooldown has elapsed, with clear GPU headroom and projected next-stop GPU time
     // safely inside budget (preventing seesaw on coarse steps like 75% -> 100%). Not gated on native FPS so CPU-bound
-    // runs that stepped down earlier recover resolution cleanly when GPU headroom permits.
+    // runs that stepped down earlier recover resolution cleanly when GPU headroom permits. The stop a bounce landed on
+    // needs a little more headroom, so a borderline pair (e.g. 75% <-> 83%) settles instead of retrying indefinitely.
     if (idx + 1 < count && !cooling) {
         const int next_id = stops[idx + 1];
         const int next_pct = ur::percent(next_id);
-        const float scale = (float)next_pct / (float)cur_pct;
-        const float projected_gpu = s.gpu_ms * (0.35f + 0.65f * scale * scale);
-        const bool clear_headroom = s.gpu_ms < kStepUpGpuShare * budget &&
-                                    projected_gpu < kProjectedStepUpCap * budget;
+        const float projected_gpu = project_gpu_ms(s.gpu_ms, cur_pct, next_pct);
+        const float bounce_margin = cur_id == st.bounce_stop_id ? kBounceHeadroomStep : 0.0f;
+        const bool clear_headroom = s.gpu_ms < (kStepUpGpuShare - bounce_margin) * budget &&
+                                    projected_gpu < (kProjectedStepUpCap - bounce_margin) * budget;
         if (clear_headroom) {
             if (++st.under_windows >= kStepUpWindows) {
                 st.resolution_id = next_id;

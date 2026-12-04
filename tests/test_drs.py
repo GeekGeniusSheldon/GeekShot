@@ -539,6 +539,156 @@ static void test_drs_min_scale_floors() {
     CHECK(snap_scale(ur::GAME, 7, false) == 5000);
 }
 
+// One ~1 s window on FSR 3.1 (an iGPU, 120 Hz, no V-Sync clamp) against `cap` fps: fixed_mult is a fixed Frame Generation
+// multiplier (0 = Off or Auto, where the native FPS is the display's own average and so a noisier signal)
+static drs::Result tick(drs::State& st, float gpu_ms, float fps, int cap = 30, bool fg = false, int fixed_mult = 0) {
+    drs::Sample s = make_sample(gpu_ms, 1200.0f, fps, ur::FSR3, cap, 120, fg, true);
+    s.fg_fixed_mult = fixed_mult;
+    return drs::update(st, s);
+}
+
+static int pct_of(const drs::State& st) { return ur::percent(st.resolution_id); }
+
+static void test_severe_overload_multi_stop() {
+    // 1. nightly-1020 (68.3 ms / 33.3 ms budget = 2.05x at 9.3 FPS): two consecutive severe windows go straight to the stop
+    //    that fits (the 50% floor here), where one stop per three windows took ~16-19 s to crawl 100 -> 58%.
+    {
+        drs::State st{};
+        CHECK(tick(st, 68.3f, 9.3f).action == drs::Action::Hold);
+        CHECK(tick(st, 20.0f, 30.0f).action == drs::Action::Hold);   // (one severe window then a calm one: a spike, nothing moves)
+        CHECK(pct_of(st) == 100);
+        CHECK(tick(st, 68.3f, 9.3f).action == drs::Action::Hold);
+        const auto r = tick(st, 68.3f, 9.3f);
+        CHECK(r.action == drs::Action::StepDown && r.old_percent == 100 && r.new_percent == 50);
+    }
+
+    // 2. 1.30x budget (43.3 ms): two windows, to the highest stop whose projected GPU time fits inside the budget (75%).
+    {
+        drs::State st{};
+        CHECK(tick(st, 43.3f, 23.0f).action == drs::Action::Hold);
+        const auto r = tick(st, 43.3f, 23.0f);
+        CHECK(r.action == drs::Action::StepDown && r.old_percent == 100 && r.new_percent == 75);
+    }
+
+    // 3. One mild window (0.93x) and then a single severe spike (2.1x) is not two severe windows: it holds, and a
+    //    mild + severe + severe streak steps down from the sustained (lowest) GPU time, one stop.
+    {
+        drs::State st{};
+        CHECK(tick(st, 31.0f, 26.0f).action == drs::Action::Hold);
+        CHECK(tick(st, 70.0f, 9.0f).action == drs::Action::Hold);
+        CHECK(tick(st, 20.0f, 30.0f).action == drs::Action::Hold);
+        CHECK(pct_of(st) == 100);
+        drs::State st2{};
+        CHECK(tick(st2, 31.0f, 26.0f).action == drs::Action::Hold);
+        CHECK(tick(st2, 70.0f, 9.0f).action == drs::Action::Hold);
+        const auto r = tick(st2, 70.0f, 9.0f);
+        CHECK(r.action == drs::Action::StepDown && r.new_percent == 92);
+    }
+
+    // 4. 1.16x budget (38.7 ms) is mildly over: three windows and one stop, not a multi-stop jump.
+    {
+        drs::State st{};
+        CHECK(tick(st, 38.7f, 25.0f).action == drs::Action::Hold);
+        CHECK(tick(st, 38.7f, 25.0f).action == drs::Action::Hold);
+        const auto r = tick(st, 38.7f, 25.0f);
+        CHECK(r.action == drs::Action::StepDown && r.old_percent == 100 && r.new_percent == 92);
+    }
+
+    // 5. Auto Frame Generation (no fixed multiplier) keeps three windows even when severe; a fixed multiplier takes two.
+    {
+        drs::State st{};
+        CHECK(tick(st, 68.3f, 9.3f, 30, true, 0).action == drs::Action::Hold);
+        CHECK(tick(st, 68.3f, 9.3f, 30, true, 0).action == drs::Action::Hold);
+        const auto r = tick(st, 68.3f, 9.3f, 30, true, 0);
+        CHECK(r.action == drs::Action::StepDown && r.new_percent == 50);
+        drs::State fixed{};
+        CHECK(tick(fixed, 68.3f, 9.3f, 30, true, 2).action == drs::Action::Hold);
+        CHECK(tick(fixed, 68.3f, 9.3f, 30, true, 2).action == drs::Action::StepDown);
+    }
+}
+
+static void test_bounce_damping_recovers_and_resets() {
+    // 1. 75% <-> 83% ping-pong: 75% sits at 65% of the budget (21.6 / 33.3 ms) and 83% at 95% (31.7 ms). After the first
+    //    bounce back to 75% the tightened headroom keeps it there through the calm decay window (120 windows), while a light scene still recovers.
+    {
+        drs::State sim{};
+        for (int w = 0; w < 3 * drs::kStepDownWindows; w++) tick(sim, 32.0f, 25.0f);   // 100 -> 92 -> 83 -> 75
+        CHECK(pct_of(sim) == 75);
+        int ups = 0, downs = 0;
+        for (int w = 0; w < 120; w++) {
+            const int pct = ur::percent(drs::effective_resolution(sim, 0, ur::FSR3, true, true));
+            const auto r = tick(sim, pct >= 83 ? 31.7f : 21.6f, pct >= 83 ? 25.0f : 30.0f);
+            if (r.action == drs::Action::StepUp) ups++;
+            if (r.action == drs::Action::StepDown) downs++;
+        }
+        CHECK(ups <= 1 && downs <= 1 && pct_of(sim) == 75);
+        bool recovered = false;
+        for (int w = 0; w < drs::kMaxCooldownWindows + drs::kStepUpWindows + 2 && !recovered; w++) {
+            const auto r = tick(sim, 16.0f, 30.0f);
+            recovered = r.action == drs::Action::StepUp && r.new_percent == 83;
+        }
+        CHECK(recovered && pct_of(sim) == 83);
+    }
+
+    // 2. Two bounces (bounce_level 2, cooldown 40) must not latch the lower stop: an ordinary scene at 60% of the budget
+    //    (10.0 of 16.7 ms, the stop above projecting to 67%) still climbs back after the cooldown.
+    //    3. Then the frame rate cap changes (60 -> 30 fps): the hysteresis belongs to the old budget and starts again, so the
+    //    climb takes just the clear-headroom windows.
+    {
+        drs::State st{};
+        const auto overload = [&] { for (int w = 0; w < drs::kStepDownWindows; w++) tick(st, 16.2f, 46.0f, 60); };
+        const auto climb = [&](float gpu, int cap, int limit) {
+            for (int w = 1; w <= limit; w++)
+                if (tick(st, gpu, 55.0f, cap).action == drs::Action::StepUp) return w;
+            return 0;
+        };
+        overload();
+        CHECK(pct_of(st) == 92);
+        CHECK(climb(8.5f, 60, drs::kStepDownCooldownWindows + drs::kStepUpWindows + 2) > 0 && pct_of(st) == 100);
+        overload();   // (a bounce)
+        CHECK(pct_of(st) == 92 && st.bounce_level == 1);
+        CHECK(climb(8.5f, 60, 2 * drs::kStepDownCooldownWindows + drs::kStepUpWindows + 2) > 0 && pct_of(st) == 100);
+        overload();   // (and another)
+        CHECK(pct_of(st) == 92 && st.bounce_level == 2);
+
+        drs::State after_cap = st;
+        CHECK(climb(10.0f, 60, drs::kMaxCooldownWindows + drs::kStepUpWindows + 2) > 0 && pct_of(st) == 100);
+
+        CHECK(tick(after_cap, 10.0f, 30.0f, 30).action == drs::Action::Hold);
+        CHECK(after_cap.cooldown_windows == 0 && after_cap.bounce_level == 0);
+        int up_at = 0;
+        for (int w = 2; w <= drs::kStepUpWindows + 2 && !up_at; w++)
+            if (tick(after_cap, 10.0f, 30.0f, 30).action == drs::Action::StepUp) up_at = w;
+        CHECK(up_at == drs::kStepUpWindows && pct_of(after_cap) == 100);
+    }
+
+    // 4. Calm decay clears bounce_stop_id when bounce_level reaches 0: after bouncing to 75%, a scene at 65% of budget
+    //    (21.6 / 33.3 ms, between the tightened 62% and normal 68% thresholds) stays damped through cooldown + calm decay,
+    //    then clears bounce_stop_id and recovers to 83%.
+    {
+        drs::State st{};
+        for (int w = 0; w < 3 * drs::kStepDownWindows; w++) tick(st, 32.0f, 25.0f);   // 100 -> 92 -> 83 -> 75
+        CHECK(pct_of(st) == 75);
+        for (int w = 0; w < drs::kStepDownCooldownWindows + drs::kStepUpWindows; w++)
+            tick(st, 21.6f, 30.0f);   // climb 75 -> 83
+        CHECK(pct_of(st) == 83);
+        for (int w = 0; w < drs::kStepDownWindows; w++) tick(st, 31.7f, 25.0f);   // bounce 83 -> 75
+        CHECK(pct_of(st) == 75 && st.bounce_level == 1 && st.bounce_stop_id == st.resolution_id);
+        for (int w = 0; w < 2 * drs::kStepDownCooldownWindows + drs::kBounceDecayWindows - 1; w++) {
+            const auto r = tick(st, 21.6f, 30.0f);
+            CHECK(r.action == drs::Action::Hold && pct_of(st) == 75);
+        }
+        CHECK(tick(st, 21.6f, 30.0f).action == drs::Action::Hold);
+        CHECK(st.bounce_level == 0 && st.bounce_stop_id == 0);
+        bool recovered = false;
+        for (int w = 0; w < drs::kStepUpWindows - 1 && !recovered; w++) {
+            const auto r = tick(st, 21.6f, 30.0f);
+            recovered = r.action == drs::Action::StepUp && r.new_percent == 83;
+        }
+        CHECK(recovered && pct_of(st) == 83);
+    }
+}
+
 int main() {
     test_stop_tables_and_bounds();
     test_target_budgets_and_framegen();
@@ -548,6 +698,8 @@ int main() {
     test_cpu_bound_recovery();
     test_low_draw_menu_pause();
     test_stepup_hysteresis_and_zero_seesaw();
+    test_severe_overload_multi_stop();
+    test_bounce_damping_recovers_and_resets();
     test_switch_bypass_and_saved_resolution();
     std::printf("drs controller: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
