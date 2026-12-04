@@ -262,7 +262,7 @@ void List::header() {
         return;
     }
     if (same(last.ClipRect, clip) && last.tex == tex && last.gradient == gradient_) return;
-    CmdBuffer.push_back(Cmd{clip, tex, (uint32_t)IdxBuffer.Size, 0, gradient_});
+    CmdBuffer.push_back(Cmd{clip, tex, (uint32_t)IdxBuffer.Size, 0, gradient_, VtxBuffer.Size});
 }
 void List::PushClipRect(Vec2 a, Vec2 b, bool intersect) {
     Vec4 r{a.x, a.y, b.x, b.y};
@@ -836,6 +836,13 @@ struct Colours {
         if (hdr) return hdr10_of(c, white);
         return c;
     }
+    /// A tint multiplying an already HDR10-encoded colour texture, relative to paper white
+    Col image_tint(Col c) {
+        c = (*this)(c);
+        const Col white_code = hdr10_of(~kAlphaMask, white) & 255;
+        auto factor = [&](Col v) { return std::min((v * 255 + white_code / 2) / white_code, Col(255)); };
+        return (c & kAlphaMask) | factor(c & 255) | factor(c >> 8 & 255) << 8 | factor(c >> 16 & 255) << 16;
+    }
     /// paint_gradient.frag's push constants for g on an image of format: its colours corrected, and what the shader makes of
     /// them (an sRGB view's linear light, HDR10 at the paper white) with the image's step to dither by
     std::array<float, 12> gradient(const Gradient& g, VkFormat format) const {
@@ -1089,9 +1096,16 @@ void draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
         r.size = want;
     }
     Vertex* vout = (Vertex*)r.map;
-    for (int i = 0; i < list.VtxBuffer.Size; i++) {
-        vout[i] = list.VtxBuffer[i];
-        vout[i].col = colours(vout[i].col);
+    for (int i = 0; i < list.CmdBuffer.Size; i++) {
+        const Cmd& c = list.CmdBuffer[i];
+        const int end = i + 1 < list.CmdBuffer.Size ? list.CmdBuffer[i + 1].VtxOffset : list.VtxBuffer.Size;
+        const bool hdr_image = colours.hdr && c.tex && c.tex->format == Format::kRgba8;
+        for (int v = c.VtxOffset; v < end; v++) {
+            vout[v] = list.VtxBuffer[v];
+            // HDR colour textures already carry paper white; their tints are factors. Coverage textures still get
+            // their RGB from the vertex.
+            vout[v].col = hdr_image ? colours.image_tint(vout[v].col) : colours(vout[v].col);
+        }
     }
     memcpy((char*)r.map + vbytes, list.IdxBuffer.v.data(), ibytes);
     flush_mapped(r.alloc, vbytes + ibytes);

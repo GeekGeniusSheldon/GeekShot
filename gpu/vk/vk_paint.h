@@ -49,6 +49,7 @@ struct Cmd {
     Texture* tex = nullptr;    // (null: the glyph atlas)
     uint32_t IdxOffset = 0, ElemCount = 0;
     int gradient = -1;         // (an index into the list's Gradients: drawn by the gradient's pipeline; -1: none)
+    int VtxOffset = 0;         // (the first vertex of this command's consecutive primitives)
 };
 /// A radial gradient's two colours: sRGB-encoded, straight alpha, 0 to 1. Or (shadow) a rounded rect's shadow: centre its
 /// colour, outer its half width, half height, sigma (px) and radii its corners' (top left, top right, bottom right,
