@@ -160,10 +160,14 @@ def test_source():
           "the .nup's handle passed; a confined game that could not read what it needs is said")
     # (what the builder decided: in the game's hello (build_core::channel::Start), before the start, never its environment)
     said = between(confined, "// (what the builder decided, said in the game's hello", "let env = env_block(cmd, &set);")
-    check("s.needs = needs.split('|')" in said and "note_lines(&said);" in said and "s.note = " in said and
+    # (the Windows call explicitly qualifies the note helper)
+    check("s.needs = needs.split('|')" in said and "s.note = super::note_lines(&said);" in said and
           confined.index("start_said.lock()") < confined.index("start(Start {"),
           "the builder says the needs and its notes in the game's hello, before the game starts (the user folder: every start's, crate::channel::Start::of)")
     plan_h = (ROOT / "host/sandbox_win_plan.h").read_text(encoding="utf-8")
+    note_max = re.search(r"#define SBXW_NOTE_MAX (\d+)u", plan_h)
+    check(note_max and "const NOTE_MAX: usize = %s;" % note_max.group(1) in rs,
+          "the builder cuts its notes at what the game reads (SBXW_NOTE_MAX)")
     main_c = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
     for gone in ("LONGSHOT_SANDBOX_NEEDS", "LONGSHOT_SANDBOX_NOTE", "LONGSHOT_SANDBOX_USER"):
         check(gone not in rs + sbx + plan_h + main_c, "%s is gone: hello says it (game_builder_said)" % gone)

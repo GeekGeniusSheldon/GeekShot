@@ -268,12 +268,12 @@ pub fn library_of(manifest: &Path, library_path: &str) -> Option<PathBuf> {
     } else {
         manifest.parent()?.join(library_path)
     };
-    let text = whole.to_string_lossy().replace("\\.\\", "\\").replace("/./", "/");
-    plain(PathBuf::from(text))
+    // (put together from its parts: no `.` left, whichever separator the manifest used)
+    plain(whole.components().collect())
 }
 
 /// The layers a manifest's text declares that are on in `env`, as the Vulkan loader decides it for an implicit layer:
-/// on unless its `disable_environment` variable is set, and, when it has an `enable_environment`, only with that
+/// on unless its `disable_environment` variable is set (a layer with none is passed over), and, when it has an `enable_environment`, only with that
 /// variable at that value. A manifest that does not parse declares none.
 pub fn layers_on(text: &str, manifest: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<Layer> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
@@ -284,7 +284,10 @@ pub fn layers_on(text: &str, manifest: &Path, env: &dyn Fn(&str) -> Option<OsStr
         .filter_map(|l| {
             let name = l.get("name")?.as_str()?;
             let obj = |k: &str| l.get(k).and_then(serde_json::Value::as_object);
-            if obj("disable_environment").is_some_and(|d| d.keys().any(|k| set(k))) {
+            // (an implicit layer with no disable_environment, or of the other architecture, the loader passes over)
+            if obj("disable_environment").is_none_or(|d| d.is_empty() || d.keys().any(|k| set(k)))
+                || l.get("library_arch").and_then(serde_json::Value::as_str).is_some_and(|a| a.starts_with("32"))
+            {
                 return None;
             }
             if let Some(en) = obj("enable_environment").filter(|e| !e.is_empty()) {
@@ -665,11 +668,25 @@ mod tests {
         assert!(layers_on(MAKO, m, &env_of(&[("ENABLE_MAKO", "0")])).is_empty(), "another value: off");
         assert_eq!(layers_on(MAKO, m, &env_of(&[("ENABLE_MAKO", "1")]))[0].name, "VK_LAYER_MAKO_render");
         assert!(layers_on(MAKO, m, &env_of(&[("ENABLE_MAKO", "1"), ("DISABLE_MAKO", "1")])).is_empty());
-        let always = r#"{"layers":[{"name":"VK_LAYER_A"},{"name":"VK_LAYER_B","disable_environment":{"NO_B":"1"}}]}"#;
+        let always = r#"{"layers":[{"name":"VK_LAYER_A","disable_environment":{"NO_A":"1"}},{"name":"VK_LAYER_B","disable_environment":{"NO_B":"1"}}]}"#;
         let names = |e| layers_on(always, m, &e).into_iter().map(|l| l.name).collect::<Vec<_>>();
         assert_eq!(names(env_of(&[])), ["VK_LAYER_A", "VK_LAYER_B"], "no enable_environment: on");
         assert_eq!(names(env_of(&[("NO_B", "1")])), ["VK_LAYER_A"]);
         assert!(layers_on("not json", m, &env_of(&[])).is_empty());
+    }
+
+    /// The loader passes over an implicit layer without a `disable_environment`, and one of the other architecture
+    /// (`library_arch`): HKEY_CURRENT_USER holds both architectures' manifests, often of one layer's name.
+    #[test]
+    fn a_layer_the_loader_passes_over_is_not_on() {
+        let m = Path::new("/m.json");
+        let of = |text: &str| layers_on(text, m, &env_of(&[])).len();
+        assert_eq!(of(r#"{"layer":{"name":"VK_LAYER_A","disable_environment":{"NO_A":"1"}}}"#), 1);
+        assert_eq!(of(r#"{"layer":{"name":"VK_LAYER_A"}}"#), 0, "no disable_environment");
+        assert_eq!(of(r#"{"layer":{"name":"VK_LAYER_A","disable_environment":{}}}"#), 0, "an empty one");
+        let arch =
+            |a: &str| format!(r#"{{"layer":{{"name":"A","library_arch":"{a}","disable_environment":{{"N":"1"}}}}}}"#);
+        assert_eq!((of(&arch("64")), of(&arch("x86_64")), of(&arch("32"))), (1, 1, 0), "the game is 64-bit");
     }
 
     /// MAKO on: its settings, status, model, caches and Lossless Scaling's folder asked, each from its own source; off
@@ -688,8 +705,11 @@ mod tests {
         }
         std::fs::write(home.join(".cache/mako_pipeline_cache.bin"), b"x").unwrap();
         std::fs::write(home.join("Lossless.dll"), b"x").unwrap();
-        std::fs::write(home.join(".config/mako-render/conf.toml"), format!("[global]\ndll = \"{}\" # scaling library\n", home.join("Lossless.dll").display()))
-            .unwrap();
+        std::fs::write(
+            home.join(".config/mako-render/conf.toml"),
+            format!("[global]\ndll = '{}' # scaling library\n", home.join("Lossless.dll").display()),
+        )
+        .unwrap();
         let env = env_of(&[("HOME", h), ("ENABLE_MAKO", "1")]);
         let bases = Bases::linux(&env);
         let manifest = home.join("VkLayer_MAKO_render.json");
@@ -729,7 +749,9 @@ mod tests {
     /// Settings files' values: quotes and comments; a relative or `..` path never asked.
     #[test]
     fn settings_values_and_paths() {
-        let v = settings_values("# c\n[global]\ndll = \"/a/b.dll\" # scaling library\noutput_folder=/logs\ncas = 'rel/cas.fx'\n");
+        let v = settings_values(
+            "# c\n[global]\ndll = \"/a/b.dll\" # scaling library\noutput_folder=/logs\ncas = 'rel/cas.fx'\n",
+        );
         assert_eq!(
             v,
             [
@@ -743,7 +765,25 @@ mod tests {
         assert!(!preloaded(Some(&OsString::from("/usr/lib/libother.so")), "libgamemodeauto"));
     }
 
+    /// Windows: the same (OBS's manifest names `.\\graphics-hook64.dll`), a drive-relative one or a '..' never asked.
+    #[cfg(windows)]
+    #[test]
+    fn a_layer_s_library_on_windows() {
+        let m = Path::new(r"C:\ProgramData\obs-studio-hook\obs-vulkan64.json");
+        let beside = Some(PathBuf::from(r"C:\ProgramData\obs-studio-hook\graphics-hook64.dll"));
+        // (as text: two paths that differ in a `.` part are equal, and the plan takes none with one)
+        let text = |p: Option<PathBuf>| p.map(|p| p.into_os_string());
+        assert_eq!(text(library_of(m, r".\graphics-hook64.dll")), text(beside.clone()));
+        assert_eq!(text(library_of(m, "./graphics-hook64.dll")), text(beside));
+        assert_eq!(library_of(m, r"D:\x\layer.dll"), Some(PathBuf::from(r"D:\x\layer.dll")));
+        assert_eq!(library_of(m, "layer.dll"), None, "a bare name: the system's search");
+        assert_eq!(library_of(m, r"..\x\layer.dll"), None, "a '..': never asked");
+        assert_eq!(library_of(m, r"D:x\layer.dll"), None, "a drive-relative path: never asked");
+        assert_eq!(library_of(m, r"\x\layer.dll"), Some(PathBuf::from(r"C:\x\layer.dll")), "the manifest's drive");
+    }
+
     /// A layer's library as the loader finds it: beside its manifest, whole, or the system's search's.
+    #[cfg(not(windows))]
     #[test]
     fn a_layer_s_library() {
         let m = Path::new("/usr/share/vulkan/implicit_layer.d/x.json");

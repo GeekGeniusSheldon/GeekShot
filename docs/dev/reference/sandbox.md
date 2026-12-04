@@ -245,8 +245,10 @@ each from the add-on's own source (the entries name the files they came from). A
 - finds the implicit Vulkan layers the loader will put in, as the loader does: Linux, `VK_IMPLICIT_LAYER_PATH` alone
   when set, else the user's and the system's `vulkan/implicit_layer.d`, and `VK_ADD_IMPLICIT_LAYER_PATH`'s; Windows,
   the registry's `SOFTWARE\Khronos\Vulkan\ImplicitLayers` (the machine's and the user's) and
-  `VK_ADD_IMPLICIT_LAYER_PATH`'s. A layer is on unless its `disable_environment` variable is set and, when it has an
-  `enable_environment`, only with that variable at that value (`ENABLE_MAKO=1`, which `mako-run` sets);
+  `VK_ADD_IMPLICIT_LAYER_PATH`'s (first, as the loader takes them; a folder it names is served to be listed). A layer is
+  on unless its `disable_environment` variable is set and, when it has an `enable_environment`, only with that variable
+  at that value (`ENABLE_MAKO=1`, which `mako-run` sets). One with no `disable_environment`, or of the other
+  architecture (`library_arch`), the loader passes over: it is not on;
 - gives each add-on that is on its places: under the user's settings, data or cache folder or a Steam library's
   `steamapps/common`, or what an environment variable (`MAKO_CONFIG`, `LSFGVK_DLL_PATH`) or a key of the add-on's own
   settings file (`dll`, MangoHud's `output_folder`, vkBasalt's `reshadeIncludePath` and effects) names. A place it reads
@@ -270,7 +272,9 @@ so the log says to capture the window or the screen instead.
 
 **Every layer that is on loads**, known or not: Linux, its library's folder read and run (as the user's Vulkan folders
 already are); Windows, its manifest served (the loader reads it through the file layer) and its DLL given an ACE of its
-own, read and run, when it is outside Windows' and Program Files' folders (which every AppContainer reads). A layer's
+own, read and run, when it is outside Windows' and Program Files' folders (which every AppContainer reads) and not one
+every AppContainer reads already (OBS's hook). Only a `.dll` that is there: a manifest may name any file, and the game
+is not given one of the player's by it (`sandbox: not granted: <file> (not a DLL that is there)`). A layer's
 ACE is the one grant whose refusal does not end the start: `sandbox: not granted: <dll> (error 5): a Vulkan layer's
 library, which then may not load in the container`.
 
@@ -279,7 +283,8 @@ through every module's import table (`host/hos_file_windows.c`); Linux, through 
 and exports (`open`, `fopen`, `opendir`... `hos_file_foreign` in `host/hos_file_linux.c`, `build-compile`'s
 `linux_file_exports`: the executable is first in every library's lookup). So the player's folders are served to them as
 to the game, and what both Landlock or the AppContainer and the builder refuse, a place the sandbox gives no one, is
-said once a path with the module that asked (on Windows past the C runtime's and Windows' own frames):
+said once a path (256 at most) with the module that asked (on Windows past the C runtime's, Windows' own and its
+shell's frames; one in the Windows folder, a driver's or Windows' own, is said as usual, the Vulkan loader's is not):
 `sandbox: refused opening C:\ProgramData\X\x.ini to C:\...\x64.dll: a place the sandbox gives no one (an add-on's?
 ...)`, and on Windows a DLL the container may not load, `refused loading`. The game's own modules (the program's
 folder's) are never said; Streamline's (`sl.*.dll`), which are NVIDIA's beside them, are. With the unknown-layer line, a player's first log names what an add-on needed: the fix is an

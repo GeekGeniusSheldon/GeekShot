@@ -99,6 +99,11 @@ pub struct Input {
 /// Why a layer's library is granted: the grants with it are [`super::Plan::optional`].
 pub const LAYER_LIBRARY: &str = "an implicit Vulkan layer's library (Windows loads it as the container)";
 
+/// Why an add-on's place is served.
+pub const ADDON_PLACE: &str = "an add-on's own place (crate::addons)";
+/// The most add-ons' places a plan takes; the rest are said.
+pub const ADDON_PLACES_MAX: usize = 32;
+
 /// One grant of the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
@@ -123,7 +128,7 @@ pub struct Grants {
     pub g: Vec<Grant>,
     /// What was not granted, and why ([`DROPPED_MAX`] at most).
     pub dropped: Vec<(String, &'static str)>,
-    /// Layer libraries omitted because the plan is full.
+    /// Layer libraries and add-ons' places omitted because the plan is full.
     pub omitted_layers: Vec<String>,
     /// A grant did not fit: the plan is short of one, which only denies more.
     pub full: bool,
@@ -213,7 +218,7 @@ impl Grants {
         self.g.retain(|g| !g.gone);
         if self.g.len() >= GRANTS_MAX {
             self.full = true;
-            if why == LAYER_LIBRARY {
+            if why == LAYER_LIBRARY || why == ADDON_PLACE {
                 self.omitted_layers.push(norm);
             }
             return;
@@ -495,9 +500,10 @@ pub fn plan(input: &Input) -> (bool, Grants) {
     // (the add-ons' last of all, crate::addons: a plan that fills (GRANTS_MAX) is short of an add-on's, never of what the
     // game itself needs. Their places served, as the player's folders are; a layer's library an ACE of its own)
     p.serving = true;
-    for (path, access, _) in i.addon_places.iter().take(32) {
-        p.add(i, Some(path), *access, *access == Access::Write, "an add-on's own place (crate::addons)");
+    for (path, access, _) in i.addon_places.iter().take(ADDON_PLACES_MAX) {
+        p.add(i, Some(path), *access, *access == Access::Write, ADDON_PLACE);
     }
+    p.omitted_layers.extend(i.addon_places.iter().skip(ADDON_PLACES_MAX).map(|(path, _, _)| path.clone()));
     p.serving = false;
     for f in &i.layer_libraries {
         p.add(i, Some(f), Access::FileRead, false, LAYER_LIBRARY);
@@ -580,6 +586,21 @@ mod tests {
         let now: Vec<String> = p.live().map(|g| g.path.clone()).collect();
         for b in &base {
             assert!(now.contains(b), "{b} crowded out");
+        }
+    }
+
+    /// Every add-on's place is planned or said, past the places' own cap and the plan's alike.
+    #[test]
+    fn all_add_on_places_are_planned_or_reported() {
+        for n in [40, GRANTS_MAX + 10] {
+            let mut i = layout();
+            i.addon_places =
+                (0..n).map(|k| (format!(r"C:\ProgramData\L{k}\l.json"), Access::FileRead, "an add-on")).collect();
+            let (ok, p) = plan(&i);
+            assert!(ok);
+            for (path, _, _) in &i.addon_places {
+                assert!(p.find(path).is_some() || p.omitted_layers.contains(path), "{path}");
+            }
         }
     }
 

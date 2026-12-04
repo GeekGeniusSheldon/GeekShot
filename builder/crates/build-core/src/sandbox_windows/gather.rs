@@ -482,14 +482,6 @@ type AddonPlace = (String, super::Access, &'static str);
 fn addons(env: &Env) -> (Vec<AddonPlace>, Vec<String>, Vec<String>) {
     use crate::addons::{Bases, Platform, Want};
     let get = |k: &str| env.get(k).map(std::ffi::OsString::from);
-    let mut manifests: Vec<PathBuf> = Vec::new();
-    for (name, data) in
-        crate::machine_registry(IMPLICIT_LAYERS).0.into_iter().chain(crate::user_registry(IMPLICIT_LAYERS).0)
-    {
-        if data == "0" {
-            manifests.push(PathBuf::from(name));
-        }
-    }
     let added: Vec<PathBuf> = env
         .get("VK_ADD_IMPLICIT_LAYER_PATH")
         .unwrap_or("")
@@ -497,7 +489,15 @@ fn addons(env: &Env) -> (Vec<AddonPlace>, Vec<String>, Vec<String>) {
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .collect();
-    manifests.extend(crate::addons::json_files(&added));
+    // (the added ones first, as the loader takes them: of two layers of one name the first is the one it loads)
+    let mut manifests = crate::addons::json_files(&added);
+    for (name, data) in
+        crate::machine_registry(IMPLICIT_LAYERS).0.into_iter().chain(crate::user_registry(IMPLICIT_LAYERS).0)
+    {
+        if data == "0" {
+            manifests.push(PathBuf::from(name));
+        }
+    }
     let layers = crate::addons::layers_on_in(&manifests, &get);
     let found = crate::addons::find(Platform::Windows, &layers, &get, &Bases::windows(&get));
     let readable: Vec<String> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"]
@@ -505,14 +505,24 @@ fn addons(env: &Env) -> (Vec<AddonPlace>, Vec<String>, Vec<String>) {
         .filter_map(|v| env.get(v))
         .filter_map(path_norm)
         .collect();
+    let mut notes = found.notes;
     let mut libraries = Vec::new();
     let mut manifests_read = Vec::new();
     for l in &layers {
         if let Some(m) = l.manifest.to_str() {
             manifests_read.push((m.to_owned(), super::Access::FileRead, "an implicit Vulkan layer's manifest"));
         }
-        if let Some(lib) = l.library.as_deref().and_then(Path::to_str).and_then(|p| layer_library(p, &readable)) {
-            libraries.push(lib);
+        match l.library.as_deref().and_then(Path::to_str).map(|p| (p, layer_library(p, &readable))) {
+            Some((_, Ok(Some(lib)))) => libraries.push(lib),
+            Some((p, Err(why))) => notes.push(format!("sandbox: not granted: {p} ({why}): {}'s library", l.name)),
+            Some((_, Ok(None))) | None => {}
+        }
+    }
+    // (a folder VK_ADD_IMPLICIT_LAYER_PATH names is listed by the loader before it reads a manifest there: before them
+    // here too, as the plan takes so many places and no more)
+    for d in added.iter().filter(|d| layers.iter().any(|l| l.manifest.parent() == Some(d.as_path()))) {
+        if let Some(d) = d.to_str() {
+            manifests_read.insert(0, (d.to_owned(), super::Access::FileRead, "an implicit Vulkan layer's folder"));
         }
     }
     let places = found
@@ -528,14 +538,19 @@ fn addons(env: &Env) -> (Vec<AddonPlace>, Vec<String>, Vec<String>) {
         })
         .chain(manifests_read)
         .collect();
-    (places, libraries, found.notes)
+    (places, libraries, notes)
 }
 
 /// A layer's library that needs an ACE of its own to load in the container: in the plan's form, not under a folder
-/// every AppContainer reads already (`readable`: Windows', Program Files').
-fn layer_library(path: &str, readable: &[String]) -> Option<String> {
-    let p = path_norm(path)?;
-    (!readable.iter().any(|r| super::under(&p, r))).then_some(p)
+/// every AppContainer reads already (`readable`: Windows', Program Files'; `None`). A DLL that is there alone, `Err`
+/// why not: a manifest may name any file, and the container is not given another of the player's by it.
+fn layer_library(path: &str, readable: &[String]) -> Result<Option<String>, &'static str> {
+    let p = path_norm(path).ok_or("not a drive's whole path")?;
+    if readable.iter().any(|r| super::under(&p, r)) {
+        return Ok(None);
+    }
+    let dll = Path::new(&p).extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"));
+    if dll && Path::new(&p).is_file() { Ok(Some(p)) } else { Err("not a DLL that is there") }
 }
 
 /// The image named on the command line, made whole (the index beside it names the .nup).
@@ -652,6 +667,65 @@ mod tests {
             None,
             "a link in place of the layer folder is refused"
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A folder VK_ADD_IMPLICIT_LAYER_PATH names: the loader lists it to find its manifests, so it is served to be listed
+    /// (not read: FileRead on a folder), with the manifest; one with no layer that is on is not.
+    #[test]
+    fn the_folder_of_an_added_layer_is_listed() {
+        let root = std::env::temp_dir().join(format!("l-sbx-addlayer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["on", "off"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let manifest = |extra: &str| {
+            format!(
+                r#"{{"layer":{{"name":"VK_LAYER_LONGSHOT_TEST","library_path":".\\layer.dll",{extra}
+                    "disable_environment":{{"NO_LS_TEST":"1"}}}}}}"#
+            )
+        };
+        std::fs::write(root.join("on/x.json"), manifest("")).unwrap();
+        std::fs::write(root.join("off/x.json"), manifest(r#""enable_environment":{"LS_TEST_LAYER":"1"},"#)).unwrap();
+        let (on, off) = (root.join("on"), root.join("off"));
+        let list = format!("{};{}", on.display(), off.display());
+        let env = Env([("VK_ADD_IMPLICIT_LAYER_PATH".to_owned(), list)].into());
+        let (places, _, _) = addons(&env);
+        let has = |p: &Path| places.iter().find(|(q, _, _)| Path::new(q) == p).map(|(_, a, _)| *a);
+        assert_eq!(has(&on.join("x.json")), Some(super::super::Access::FileRead), "the manifest, read");
+        assert_eq!(has(&on), Some(super::super::Access::FileRead), "its folder, listed");
+        assert_eq!(has(&off), None, "no layer on there: not listed");
+        // (more manifests than the plan takes places: the folder first, or the loader would find none of them)
+        for k in 0..40 {
+            std::fs::write(on.join(format!("m{k}.json")), manifest("").replace("LONGSHOT_TEST", &format!("T{k}")))
+                .unwrap();
+        }
+        let (places, _, _) = addons(&env);
+        let at = |p: &Path| places.iter().position(|(q, _, _)| Path::new(q) == p).unwrap();
+        assert!(at(&on) < at(&on.join("m0.json")), "the folder goes before its manifests");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A layer's library gets its ACE only as a DLL that is there: a manifest may name any file, and the container must not
+    /// be given one of the player's by it. Nor one under Windows' or Program Files' folders, a share, a stream or a '..'.
+    #[test]
+    fn a_layer_s_library_is_a_dll_alone() {
+        let root = std::env::temp_dir().join(format!("l-sbx-layerdll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("folder.dll")).unwrap();
+        for f in ["layer64.DLL", "diary.txt", "id_rsa"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let at = |f: &str| root.join(f).to_str().unwrap().to_owned();
+        let of = |p: &str| layer_library(p, &[r"C:\Program Files".to_owned()]);
+        assert!(of(&at("layer64.DLL")).is_ok_and(|p| p.is_some()), "a DLL");
+        for bad in
+            ["diary.txt", "id_rsa", "folder.dll", "not-there.dll", "diary.txt:x.dll", r"folder.dll\..\layer64.DLL"]
+        {
+            assert!(of(&at(bad)).is_err(), "{bad}");
+        }
+        assert!(of(r"\\server\share\layer.dll").is_err(), "a share");
+        assert_eq!(of(r"C:\Program Files\x\layer.dll"), Ok(None), "read by every AppContainer already");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

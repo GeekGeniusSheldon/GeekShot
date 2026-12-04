@@ -103,10 +103,22 @@ static SRWLOCK said_lock = SRWLOCK_INIT;
 /* whether a module is the C runtime's or Windows' own, which other code calls through: looked past */
 static int runtime_module(const wchar_t *name) {
     static const wchar_t *const runtime[] = {L"ucrtbase.dll", L"msvcrt.dll", L"kernel32.dll", L"kernelbase.dll", L"ntdll.dll",
-                                             L"libc++.dll", L"libunwind.dll", L"libwinpthread-1.dll"};
+                                             L"libc++.dll", L"libunwind.dll", L"libwinpthread-1.dll",
+                                             L"windows.storage.dll", L"shell32.dll", L"shlwapi.dll", L"shcore.dll",
+                                             L"combase.dll", L"ole32.dll"};
     for (size_t i = 0; i < sizeof runtime / sizeof *runtime; i++)
         if (!_wcsicmp(name, runtime[i])) return 1;
     return !_wcsnicmp(name, L"vcruntime", 9) || !_wcsnicmp(name, L"msvcp", 5) || !_wcsnicmp(name, L"api-ms-win-", 11);
+}
+/* whether a module's refusals are usual: a driver's or Windows' own, in the Windows folder (NVIDIA's NGX, CUDA and
+   ShadowPlay ask for places of theirs at every start, and do without). Said as that, never as an add-on's. Not the
+   Vulkan loader's, which asks for the layers' manifests and DLLs: those are an add-on's */
+int hos_file_refused_usual(const wchar_t *module);
+int hos_file_refused_usual(const wchar_t *module) {
+    wchar_t w[MAX_PATH];
+    const UINT n = GetSystemWindowsDirectoryW(w, MAX_PATH);
+    const wchar_t *leaf = wcsrchr(module, L'\\');
+    return n && n < MAX_PATH && !_wcsnicmp(module, w, n) && module[n] == L'\\' && _wcsicmp(leaf + 1, L"vulkan-1.dll");
 }
 /* the module that asked: from the hook's return address up the stack, the first that is not a runtime's; its whole
    file name in out, 1; 0 when none is found or it is the game's own */
@@ -144,11 +156,12 @@ static void note_refused(const char *what, const char *path) {
         int seen = 0;
         for (int i = 0; i < said_count && !seen; i++) seen = said_paths[i] == h;
         if (!seen && said_count < 256) said_paths[said_count++] = h;
+        else seen = 1;   /* (said before, or the table is full: not said at every open) */
         ReleaseSRWLockExclusive(&said_lock);
         if (!seen)
-            log_fn("sandbox: refused %s %s to %ls: a place the sandbox gives no one (an add-on's? "
+            log_fn("sandbox: refused %s %s to %ls: a place the sandbox gives no one (%s "
                    "docs/dev/reference/sandbox.md, Add-ons)",
-                   what, path, who);
+                   what, path, who, hos_file_refused_usual(who) ? "a driver's or Windows' own, usual:" : "an add-on's?");
     }
     noting = 0;
 }
@@ -643,11 +656,10 @@ static void note_load(LPCWSTR p, void *ret) {
 static void note_load_ansi(LPCSTR p, void *ret) {
     if (GetLastError() != ERROR_ACCESS_DENIED || !p) return;
     const DWORD e = GetLastError();
-    wchar_t wide[SBXW_PATH_MAX];
-    if (MultiByteToWideChar(CP_ACP, 0, p, -1, wide, SBXW_PATH_MAX)) {
-        SetLastError(e);
-        note_load(wide, ret);
-    }
+    wchar_t *w = wide_utf8(p);
+    SetLastError(e);
+    if (w) note_load(w, ret);
+    free(w);
     SetLastError(e);
 }
 static HMODULE WINAPI my_LoadLibraryExW(LPCWSTR p, HANDLE f, DWORD fl) {
