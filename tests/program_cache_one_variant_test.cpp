@@ -93,6 +93,7 @@ bool env_on(const char* name) { return !std::strcmp(name, "RX_VK_LOAD_ALL_VARIAN
 bool disk_on = true, disk_listing = true;
 FILE* disk_in = nullptr;
 FILE* disk_out = nullptr;
+bool disk_write_failed = false;   // (a record that could not be written stops the saves: no write fails here)
 FILE* disk_idx = nullptr;
 std::mutex disk_mu;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_records;

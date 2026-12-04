@@ -115,6 +115,7 @@ std::string disk_path;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_records;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_taken;
 FILE* disk_out = nullptr;
+bool disk_write_failed = false;   // (a record that could not be written stops the saves: no write fails here)
 FILE* disk_idx = nullptr;
 bool disk_listing = true;
 bool disk_on = true;

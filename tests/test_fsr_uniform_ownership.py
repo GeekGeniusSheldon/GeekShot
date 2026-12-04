@@ -39,7 +39,7 @@ def main():
             # (frame interpolation: generate returns how many frames it made, 0 for none, and has a block per made frame;
             # these are made frame 0's, of a set with none to make: AMD's midpoint, the bytes as set)
             ready = "uint32_t ready=1;" if fi else ""
-            state = "struct { VkDeviceSize " + fields + ",frame_stride=0;bool lut_uploaded=true,first_evaluation=true,first_frame=true;uint64_t sequence=0;uint32_t parity=0;" + ready + "Image made[1];} g;"
+            state = "struct { VkDeviceSize " + fields + ",frame_stride=0;bool lut_uploaded=true,first_evaluation=true,first_frame=true,prepared_dynamic=false;uint64_t sequence=0;uint32_t parity=0;" + ready + "Image made[1];} g;"
             refused = "return 0;" if fi else "return false;"
             if fi:
                 types = "\n#include <algorithm>\n" + types + "\nconstexpr uint32_t kOfLevels = 7;\nconstexpr uint32_t kMaxMade = 7;"

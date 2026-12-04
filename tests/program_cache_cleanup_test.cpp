@@ -127,6 +127,7 @@ unsigned ZSTD_isError(size_t n) { return n == (size_t)-1; }
 }
 FILE* disk_in = nullptr;
 FILE* disk_out = nullptr;
+bool disk_write_failed = false;   // (a record that could not be written stops the saves: no write fails here)
 FILE* disk_idx = nullptr;
 std::mutex disk_mu;
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_records;

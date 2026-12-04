@@ -88,11 +88,19 @@ void logf(const char* fmt, ...) {
 
 /* CHECK */
 
+// (the tree's paths as the check builds them: std::filesystem joins with Windows' own separator there)
+template <class S> static S native(S s) {
+    for (auto& c : s)
+        if (c == '/') c = (typename S::value_type)std::filesystem::path::preferred_separator;
+    return s;
+}
 static int failed;
 static void run(const char* name, const std::wstring& folder, const std::map<std::wstring, Answer>& answers, bool want,
-                const std::string& in_log, size_t calls) {
-    tree = answers, asked.clear(), handles.clear(), said.clear(), opened = closed = 0;
-    const bool got = folder_resolves(folder.c_str());
+                const std::string& log, size_t calls) {
+    tree.clear(), asked.clear(), handles.clear(), said.clear(), opened = closed = 0;
+    for (const auto& [path, answer] : answers) tree[native(path)] = answer;
+    const std::string in_log = native(log);
+    const bool got = folder_resolves(native(folder).c_str());
     const bool log_ok = in_log.empty() ? said.empty() : said.find(in_log) != std::string::npos;
     if (got != want || !log_ok || opened != closed || !as_the_library || asked.size() != calls)
         printf("FAIL %s: %d, opened %d closed %d, as the library %d, paths asked %zu, said: %s\n", name, got, opened,
@@ -132,6 +140,7 @@ static int loads;
 static std::vector<std::wstring> asked;
 static std::wstring refused;
 void* LoadLibraryW(const wchar_t*) { return loads++, (void*)1; }
+#define _wgetenv fake_wgetenv   // (Windows' own headers declare _wgetenv)
 const wchar_t* _wgetenv(const wchar_t*) { return L"C:\\ProgramData"; }
 bool folder_resolves(const wchar_t* f) { return asked.push_back(f), refused != f; }
 void logf(const char*, ...) {}

@@ -52,8 +52,8 @@ static void ReleaseSRWLockExclusive(SRWLOCK *p) { (void)p; }
 static int pad_bind[HOS_KEY_N][2] = { [HOS_KEY_TOGGLE_HUD] = {-1, -1}, [HOS_KEY_SPRINT] = {-1, -1} };
 static LONG hud_bind_generation;
 static _Thread_local int sprint_frame, sprint_toggle_frame, sprint_excluded, input_in_front, input_snapshot_active;
-static int sampled_key(int i, int k) { return key_bind[i][k]; }
-static int sampled_pad(int i, int k) { return pad_bind[i][k]; }
+static int sampled_key(int i, int k) { CHECK(input_snapshot_active); return key_bind[i][k]; }   /* (a read keeps the copy it began with) */
+static int sampled_pad(int i, int k) { CHECK(input_snapshot_active); return pad_bind[i][k]; }
 static uint64_t pad_after_menu, pad_raw_game;   /* (pad_raw_now stays 0 here: no pad input waits after the menu) */
 static uint64_t bound_pad_buttons(uint64_t raw) { (void)raw; CHECK(!"a pad input waited after the menu"); return 0; }
 static LONG oc_consumed_keys[256];
@@ -183,6 +183,7 @@ static void packet4(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_
     memset(memory + 64, 0xa5, 2 * STATE_SIZE + 8);
     npad_states(&context);
     CHECK(context.x[0] == 2);
+    CHECK(!input_snapshot_active);   /* (the report done, the copy is let go) */
     expected_sampling++;
     /* (the buttons alone, whatever the sticks: no direction bits 16-23. The game's own controllers read bits 16-19 as the
        D-pad, so a stick pushed forward with them held the D-pad and A pressed then did not roll) */
