@@ -201,9 +201,10 @@ interface ModLineProps {
 /** One mod's line: a link to its page (off, it says so). */
 function ModLineOf({ r, listBad, movable }: ModLineProps) {
   const state = listStatus(r);
-  const help = modHelp(listBad, r, null, false);
+  // (its place's lines after the mod's own, kept whole with them: only the description is cut, Longshot #3149)
+  const help = modHelp(listBad, r, null, false, movable ? [moveHelp()] : []);
   return (
-    <Link focusKey={r.id} help={movable ? join(help, moveHelp()) : help} label={modName(r)}
+    <Link focusKey={r.id} help={help} label={modName(r)}
       onPress={() => open(null, { kind: "mod", id: r.id })}>
       <Text style={state.act ? look.attention : look.muted}>{state.text}</Text>
     </Link>

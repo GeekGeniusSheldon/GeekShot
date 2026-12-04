@@ -102,8 +102,10 @@ export function fitHelp(first: string, kept: readonly string[], after = ""): str
   return cutTo([head, tail].filter((p) => p !== "").join("\n\n"), HELP_BYTES);
 }
 
-/** A mod's help on the list and its page's switch: what it is, by whom, and what its keys do. */
-export function modHelp(listBad: boolean, r: ModsHostMod, offAsked: string | null, onPage: boolean): string {
+/** A mod's help on the list and its page's switch: what it is, by whom, and what its keys do, then the lines `after` it
+ *  (a movable line's place): all kept whole, the description alone cut when they are too long together. */
+export function modHelp(listBad: boolean, r: ModsHostMod, offAsked: string | null, onPage: boolean,
+  after: readonly string[] = []): string {
   const by = r.page && r.page.author ? ` ${t("By {author}.", { author: r.page.author })}` : "";
   let hint = r.note ? `${r.note} ` : "";
   if (offAsked === r.id)
@@ -123,7 +125,7 @@ export function modHelp(listBad: boolean, r: ModsHostMod, offAsked: string | nul
   if (listBad && !r.listNoted)
     hint = `${t("profile.json is not a list of mods, so your switches are not read (the log says why).")} ${hint}`;
   // (a long description cut, its author kept whole after it)
-  return fitHelp(r.detail.trim(), [hint.trim()], by);
+  return fitHelp(r.detail.trim(), [hint.trim(), ...after.map((l) => l.trim())], by);
 }
 
 /** The list's Reload the map line: its value, its help, whether it is offered; null while none is offered or said. */

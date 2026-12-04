@@ -135,8 +135,8 @@ export default {
 
   "a mod's long description and the lines after it fit the help card, 1024 bytes (#3101)": async (
     game: Game, assert: Assert) => {
-    // (a description is 1024 bytes at most, but its author and the line about its page come after it: the UI takes a
-    //  help of 1024 bytes at most, and the tab faulted making the mod's line; the description is cut, the rest kept)
+    // (the mod's detail, its "Has" line, made long here (a real one is short, but nothing bounds it): its author and the
+    //  line about its page come after it, and the UI takes a help of 1024 bytes at most; the detail is cut, the rest kept)
     const detail = "Мод " + "показывает сердца в журнале. ".repeat(18);
     const bytes = (s: string) => {
       let n = 0;
@@ -154,8 +154,10 @@ export default {
     assert.ok(bytes(help) <= 1024, `the help card's text is 1024 bytes at most: ${bytes(help)}`);
     assert.ok(help.startsWith("Мод показывает сердца в журнале."), `the description first: ${help}`);
     assert.ok(help.includes("… By mooki.\n\n"), `its author whole, after the description cut: ${help}`);
-    assert.ok(help.endsWith("\n\nOpens its page: its switch, permissions and settings."),
-      `the line after it whole: ${help}`);
+    // (a mod the list can move: its place's lines after its own, kept whole with them; only the description is cut)
+    assert.ok(help.includes("\n\nOpens its page: its switch, permissions and settings.\n\n"),
+      `the line about its page whole: ${help}`);
+    assert.ok(help.endsWith("The new order applies at the next start."), `its place's lines whole, last: ${help}`);
   },
 
   "a switch goes to the loader, and Off of a mod others need asks once": async (game: Game, assert: Assert) => {
