@@ -4,6 +4,10 @@ The menu must not accept Escape when Keyboard Auto suppresses gameplay keys.
 The press is judged where it happens (host/display.c at the window event, the SDL poll on Linux):
 a controller hot-plugged or unplugged between the press and the menu's next frame must not lose a
 press the player was allowed, nor replay one that was refused. No game, controller or desktop.
+
+The same poll also carries #3129: while a UI text field has the keyboard (ui_owns_text), the keyboard's Insert is the
+field's (with Shift too: Shift+Insert pastes), so the menu stays open, while F1, the Controller menu button and
+Select+Start still close it (the gamepads' presses are the poll's too).
 """
 import argparse
 import os
@@ -36,7 +40,8 @@ def main():
     menu = (ROOT / 'gpu/vk/vk_menu.cpp').read_text()
     tick = menu[menu.index('void menu_tick() {'):]
     repeat = tick[tick.index('    {   // holding an arrow or the D-pad repeats it'):tick.index('    if (open_now.load()) {\n        press[1] |= pad(')]
-    poll = tick[tick.index('    enum { K_N ='):tick.index('    // (longshot) the gamepads')]
+    # (the keyboard poll and the gamepads: the presses the menu's close reads, press[0] Insert and press[6] F1)
+    poll = tick[tick.index('    enum { K_N ='):tick.index('    bool repeated[5] = {};')]
     disp = (ROOT / 'host/display.c').read_text()
     hid = (ROOT / 'host/nn_hid.c').read_text()
     policy = block(hid, 'static int keyboard_counts(')
@@ -55,7 +60,10 @@ def main():
 #include <cstdint>
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 #include <initializer_list>
+#include "gpu/vk/vk_menu_keys.h"
+namespace menu_keys = mkwvk::menu_keys;
 using LONG = int;
 using HWND = int;
 using DWORD = unsigned;
@@ -63,14 +71,27 @@ enum { VK_INSERT=45, VK_UP=38, VK_DOWN=40, VK_LEFT=37, VK_RIGHT=39,
        VK_ESCAPE=27, VK_F1=112, VK_RETURN=13, VK_DELETE=46, VK_BACK=8,
        VK_TAB=9, VK_PRIOR=33, VK_NEXT=34, VK_HOME=36, VK_END=35, VK_F10=121 };
 static LONG pad_count_now;
-enum { HOS_PAD_UP=11, HOS_PAD_DOWN=12, HOS_PAD_LEFT=13, HOS_PAD_RIGHT=14 };
+enum { HOS_PAD_SOUTH, HOS_PAD_EAST, HOS_PAD_WEST, HOS_PAD_NORTH, HOS_PAD_BACK, HOS_PAD_GUIDE, HOS_PAD_START,
+       HOS_PAD_LSTICK, HOS_PAD_RSTICK, HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER, HOS_PAD_UP, HOS_PAD_DOWN, HOS_PAD_LEFT,
+       HOS_PAD_RIGHT, HOS_PAD_LTRIGGER, HOS_PAD_RTRIGGER, HOS_PAD_RPADDLE1, HOS_PAD_LPADDLE1, HOS_PAD_TOUCHPAD = 31 };
+enum { HOS_SW_A, HOS_SW_B, HOS_BIND_PAD };
+static int pad_confirm = 0, pad_back = 1;
+[[maybe_unused]] static int pad_paste = 3;
+static uint32_t pad_bits;
+static uint32_t pad_raw(void) { return pad_bits; }
+static int binding(int set, int button, int slot) {
+    (void)set, (void)slot;
+    return button == HOS_SW_A ? HOS_PAD_EAST : HOS_PAD_SOUTH;
+}
 
 static int mode, current_key, pending_key, want_key;
 static bool focused=true;
 [[maybe_unused]] static bool pad_last;
 static bool repeated[5];
 static std::atomic<bool> open_now{true};
-static uint64_t raw=0;
+static bool owns_text;   // (gpu/vk/vk_ui.cpp: a UI text field has the keyboard)
+[[maybe_unused]] static bool ui_owns_text() { return owns_text; }   // (main's menu_tick never asks: unused there)
+static bool menu_open;   // (the Insert menu's state, as menu_tick's close leaves it)
 static int64_t fake_t=1000000000LL; static int64_t prof_now() { return fake_t; }   // (never 0: held_since's sentinel)
 // (host/game_settings.h: the game's snapshot's keyboard row; the menu holds the input while it is open)
 static int row_mode() { return mode; }
@@ -89,9 +110,10 @@ static int take_key_press(int key) {
     pending_key=0;
     return 1;
 }
-struct LsSettings { int menu_shortcut=2; } now_settings;   // (the game's snapshot)
+struct LsSettings { int menu_shortcut=2; int controller_menu_button=0; } now_settings;   // (the game's snapshot)
 static const LsSettings& settings_now() { return now_settings; }
-static struct Host { uint32_t version=81; int (*take_key_press)(int); int (*keyboard_counts)(int); } h, *host=&h;
+static struct Host { uint32_t version=81; int (*take_key_press)(int); int (*keyboard_counts)(int);
+                     uint32_t (*pad_raw)(void); int (*binding)(int,int,int); } h, *host=&h;
 // the pressed-key slot of want_key in the poll's press[], as the poll's key order has it
 #define ACCEPTED() (want_key==VK_ESCAPE ? press[5] : want_key==VK_RETURN ? press[7] \
     : want_key==VK_TAB ? press[12] : want_key==VK_UP ? press[1] : want_key==VK_F1 ? press[6] : press[0])
@@ -100,7 +122,8 @@ static struct Host { uint32_t version=81; int (*take_key_press)(int); int (*keyb
 static void win_keydown(int key) {
     if (keyboard_counts(key) || key==VK_F1 || key==VK_INSERT) pending_key=key;
 }
-// The SDL path: no queue, so the poll is the event and reads the row itself.
+// The poll's no-queue fallback: both hosts queue each press now (host/rx_backend.c's take_key_press, SDL's key events
+// too), so here the poll is the event and reads the row itself.
 static bool polled(int key) {
     current_key=key; pending_key=0;
     h.take_key_press=nullptr; h.keyboard_counts=keyboard_counts;
@@ -118,8 +141,23 @@ static bool drained(int key=0) {
     if (pending_key) { std::fputs("FAIL: a queued press the menu declined was not consumed\n",stderr); std::exit(1); }
     return ACCEPTED();
 }
+// (menu_tick's close: press[0] (Insert, the controller's menu button, Select+Start) or press[6] (F1) toggles the menu)
+static bool menu_after(int key, bool editing) {
+    owns_text = editing, want_key = key;
+    if (polled(key)) menu_open = !menu_open;
+    return menu_open;
+}
+// (the queued path both hosts live: the window recorded the press at its own moment, the menu's next frame drains it.
+// The gamepads' presses are that frame's too)
+static bool menu_after_queued(int key, bool editing) {
+    owns_text = editing, want_key = key;
+    if (key) win_keydown(key);
+    if (drained(key)) menu_open = !menu_open;
+    return menu_open;
+}
 static void fail(const char*msg,int key){ std::fprintf(stderr,"FAIL: %s (%d)\n",msg,key); std::exit(1); }
 int main() {
+    h.pad_raw=pad_raw, h.binding=binding;   // (the gamepads: no controller pressed until a case sets pad_bits)
     for (int key : {VK_ESCAPE,VK_RETURN,VK_TAB,VK_UP}) {
         want_key=key;
         mode=0; pad_count_now=1;
@@ -200,16 +238,75 @@ int main() {
     want_key=VK_F1; focused=false; win_keydown(VK_F1);
     if (drained()) fail("unfocused window accepted shortcut (queued)",VK_F1);
     focused=true;
+    // (#3129) a UI text field has the keyboard (ui_owns_text): the keyboard's Insert is the field's, with Shift too
+    // (Shift+Insert pastes), not the menu's. F1, the Controller menu button and Select+Start still close it (#3028).
+    // (menu_after runs the real poll and the close menu_tick makes on the press the poll returns.)
+    now_settings.menu_shortcut=2; now_settings.controller_menu_button=0;
+    mode=1; pad_count_now=0; pad_bits=0; focused=true;
+    menu_open=true;
+    if (!menu_after(VK_INSERT, true)) fail("the keyboard's Insert closed the menu while a text field had the keyboard",VK_INSERT);
+    polled(0);
+    // (Shift+Insert is the same Insert press here; the paste is the window's, tests/test_menu_text_field.py)
+    menu_open=true;
+    if (!menu_after(VK_INSERT, true)) fail("Shift+Insert closed the menu while a text field had the keyboard",VK_INSERT);
+    polled(0);
+    menu_open=true;
+    if (menu_after(VK_F1, true)) fail("F1 did not close the menu while a text field had the keyboard",VK_F1);
+    polled(0);
+    // (the Controller menu button row: Home, GL and GR still close it, so a controller is never stuck in a field)
+    for (int row : {1,2,3}) {
+        const int button = row==1 ? HOS_PAD_GUIDE : row==2 ? HOS_PAD_LPADDLE1 : HOS_PAD_RPADDLE1;
+        now_settings.controller_menu_button=row; pad_bits=1u<<button; menu_open=true;
+        if (menu_after(0, true)) fail("the Controller menu button did not close the menu while a text field had the keyboard",button);
+        pad_bits=0; polled(0);
+    }
+    now_settings.controller_menu_button=0;
+    // (Select+Start, as Insert)
+    pad_bits=(1u<<HOS_PAD_BACK)|(1u<<HOS_PAD_START); menu_open=true;
+    if (menu_after(0, true)) fail("Select+Start did not close the menu while a text field had the keyboard",0);
+    pad_bits=0; polled(0);
+    // (the same on the queued path both hosts live: the window recorded each press, the menu's next frame drains it)
+    menu_open=true;
+    if (!menu_after_queued(VK_INSERT, true)) fail("a queued Insert closed the menu while a text field had the keyboard",VK_INSERT);
+    drained(0);
+    // (Shift+Insert is the same Insert press here; the paste is the window's, tests/test_menu_text_field.py)
+    menu_open=true;
+    if (!menu_after_queued(VK_INSERT, true)) fail("queued Shift+Insert closed the menu while a text field had the keyboard",VK_INSERT);
+    drained(0);
+    menu_open=true;
+    if (menu_after_queued(VK_F1, true)) fail("queued F1 did not close the menu while a text field had the keyboard",VK_F1);
+    drained(0);
+    // (the Controller menu button row: Home, GL and GR still close the queued frame too)
+    for (int row : {1,2,3}) {
+        const int button = row==1 ? HOS_PAD_GUIDE : row==2 ? HOS_PAD_LPADDLE1 : HOS_PAD_RPADDLE1;
+        now_settings.controller_menu_button=row; pad_bits=1u<<button; menu_open=true;
+        if (menu_after_queued(0, true)) fail("the queued Controller menu button did not close the menu while a text field had the keyboard",button);
+        pad_bits=0; drained(0);
+    }
+    now_settings.controller_menu_button=0;
+    // (Select+Start, as Insert)
+    pad_bits=(1u<<HOS_PAD_BACK)|(1u<<HOS_PAD_START); menu_open=true;
+    if (menu_after_queued(0, true)) fail("queued Select+Start did not close the menu while a text field had the keyboard",0);
+    pad_bits=0; drained(0);
+    // (no text field: Insert still opens and closes the menu)
+    menu_open=false;
+    if (!menu_after(VK_INSERT, false)) fail("Insert did not open the menu with no text field",VK_INSERT);
+    polled(0);
+    menu_open=true;
+    if (menu_after(VK_INSERT, false)) fail("Insert did not close the menu with no text field",VK_INSERT);
+    polled(0);
     std::puts("PASS: the keyboard policy is judged at the event; a hot-plug or unplug before the menu's frame "
               "neither loses an allowed press nor replays a refused one; queued declines are consumed; "
-              "emergency shortcuts remain");
+              "emergency shortcuts remain; a text field keeps the keyboard's Insert, with F1 and the "
+              "controller's menu buttons still closing the menu");
 }
 '''.replace('// POLICY', policy).replace('    // POLL', poll).replace('    // REPEAT', repeat)
     with tempfile.TemporaryDirectory(prefix='keyboard-menu-', dir=os.environ.get('TMPDIR')) as folder:
         src = Path(folder) / 'fixture.cpp'
         exe = Path(folder) / 'fixture'
         src.write_text(source)
-        subprocess.run([a.cxx, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)], check=True)
+        subprocess.run([a.cxx, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I' + str(ROOT), str(src), '-o', str(exe)],
+                       check=True)
         subprocess.run([str(exe)], check=True)
 
 

@@ -1439,6 +1439,11 @@ void menu_tick() {
         press[i] = host && host->take_key_press
                        ? mkw_vk_key_press_counts(queued, mine) != 0 && (keys[i] != VK_INSERT || settings_now().menu_shortcut != 1)
                        : keyboard_enabled[i] && down && !held[i];
+        // (a UI text field has the keyboard (ui_owns_text: any UI field's, a mod window's or the in-play debug page's
+        // too, not only the menu's): the keyboard's Insert neither opens nor closes the menu there, queued (the control
+        // bridge's) or polled, and with Shift it pastes; RX_VK_MENU_SCRIPT's own INS still toggles. The gamepad's
+        // presses below are still the menu's, so its menu button and Select+Start close it)
+        if (press[i] && keys[i] == VK_INSERT && ui_owns_text()) press[i] = false;
         // (issue #1563) whether this hold was accepted when it went down: a press refused then must not start repeating
         // because a controller disconnected while the key stayed down (Auto's policy flipped under the hold)
         // The polled down state can precede the window's queued press by a frame on Windows.
