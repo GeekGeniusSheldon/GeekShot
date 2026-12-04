@@ -62,7 +62,7 @@ def rows():
 def texts():
     """the game's cell and line for Test vibration: one for each VIB_SAY_* the host reports"""
     says = re.findall(r"^\s*(VIB_SAY_\w+)", read("host", "vibration.h"), re.M)
-    check(says[:1] == ["VIB_SAY_NO_PAD"] and len(says) >= 12, "host/vibration.h: VIB_SAY_* not as this check reads them")
+    check(says[:1] == ["VIB_SAY_NO_PAD"] and len(says) >= 11, "host/vibration.h: VIB_SAY_* not as this check reads them")
     test = setting("test_vibration")
     for field in ("textWhen", "hintWhen"):
         rules = test.get(field, [])
@@ -107,7 +107,7 @@ def option_ids():
     for folder in ("host", "gpu", "game"):
         for path in (ROOT / folder).rglob("*.c*"):
             text = path.read_text(encoding="utf-8", errors="replace")
-            if re.search(r"\brx_option(?:_set)?\(\s*HOS_OPT_VIBRATION|\bHOS_SETTING\(\s*(?:vibration|dualsense_hd_haptics)\s*,",
+            if re.search(r"\brx_option(?:_set)?\(\s*HOS_OPT_VIBRATION|\bHOS_SETTING\(\s*(?:vibration|dualsense_hd_haptics|dualsense_hd_triggers)\s*,",
                          text):
                 users.append(path.relative_to(ROOT).as_posix())
     check(users == ["host/pad_sdl.c"], "the Vibration settings are read, or its status set, outside host/pad_sdl.c: %s" % users)
@@ -120,7 +120,8 @@ def host():
     poll = definition(pads, "static void pads_poll")
     for need, why in (("HOS_SETTING(vibration, VIB_MODE_AUTO)", "the Vibration row does not reach the pads"),
                       ("if (strength <= 0) mode = VIB_MODE_OFF", "an options file's Rumble strength Off is not Off"),
-                      ("rh_tick(now, testing, strength, strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,\n"
+                      ("rh_tick(now, testing, modding ? mod_level / 65535.0f : -1.0f, strength,\n"
+                       "                strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,\n"
                        "                HOS_SETTING(dualsense_hd_haptics, 1) != 0);",
                        "RenHDrum's backends do not get the test, the strength and DualSense HD Haptics"),
                       ("vib_choose(i, mode, now);", "the pads' backends are not chosen each poll"),

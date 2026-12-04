@@ -403,6 +403,8 @@ void a64_svc(Ctx *c, uint32_t imm) {
         return;
     case 0x07:   /* ExitProcess */
         hos_log("svcExitProcess");
+        void hos_sdl_vibration_shutdown(void);
+        hos_sdl_vibration_shutdown();   /* (no trigger, speaker or grip mode left on: ExitProcess skips atexit) */
         hos_log_flush();
         void hos_crash_clean_end(void);
         hos_crash_clean_end();

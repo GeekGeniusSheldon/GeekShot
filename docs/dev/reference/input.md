@@ -65,11 +65,91 @@ R2 kicks back (`rh_ds_triggers`, effects blocks through SDL's `SendGamepadEffect
 Bluetooth), the motors' heavy hits a little deeper. Off: the speaker at 0, the triggers released and Bluetooth's plain
 `0x32`, as RenHDrum 0.4 played.
 
-Vibration strength (`rumble_strength=`, 25 to 200 %) applies to every backend. RenHDrum
-([`host/rumble_renhdrum.c`](../../../host/rumble_renhdrum.c), source in
-[`third_party/renhdrum`](../../../third_party/renhdrum)) is loaded by full path from beside the game (`renhdrum.dll`,
-`renhdrum.so` on Linux); without it, every pad keeps its motors or its own HD rumble. `python -I scripts/renhdrum.py
-build` makes it; the build copies it beside the game from `third_party/renhdrum/`.
+**Game-aware triggers** (`dualsense_hd_triggers=`, on by default, under HD Haptics) put R2 under RenHDrum's trigger
+director. Each poll the host asks the game side what Link holds on ZR (`game_trigger_state`,
+[`game_core::triggers`](../../../game/crates/game-core/src/triggers.rs): the item's code and the arrows or seeds in the
+pouch) and hands the director the item's kind, the ammunition, R2's pull and the vibration; the director does the rest:
+
+| On ZR | RenHDrum's item | R2 |
+|---|---|---|
+| Slingshot, bow, fire, ice and light arrows | bow | draws with the pull, lets go on the shot; nothing when out of ammunition |
+| Hookshot, Longshot | aim tool | a notch to aim at, a kick at the end of the pull |
+| Megaton Hammer | heavy | heavy while pulled, a strike and its quake from the game's vibration |
+| Din's Fire | spell | a rough hum that follows the game's vibration |
+| Anything else, a mod's usable item | none | the vibration's kick-back, as above |
+
+Both triggers are let go with no Link in play (a load, the title screen), in the pause menu and the panel's pages (their
+screens updated within 200 ms: `game_core::menus::up_now`), while the ocarina waits for its notes (free play too; not a
+song playing back) and in the Insert menu. While the director has R2 its effect replaces the kick-back. L2 is the kick-back's, but for a short pulse each time Link
+loses life and has some left (the director's impact, counted by `game_core::triggers::Hits`). The
+effects are on the physical R2, whatever it is bound to. The game's input is never changed.
+
+**The controller speaker over Bluetooth:** with HD Haptics on, a Bluetooth DualSense's report `0x36` carries the
+[Controller speaker](switches.md)'s sounds too: `host/pad_speaker.c` hands its mono mix to RenHDrum
+(`rh_bt_speaker_write`, `renhdrum_game_audio_push`), which filters, limits and Opus-encodes it. The speaker's volume
+and a Controller sync below 0 apply; a sync above 0, the half vibration under instrument sounds, the preamp gain and the
+ring switches are the cable's. With headphones in the pad's jack (read from its input report, `0x31` over Bluetooth)
+the sounds stay on the TV and HD Haptics' speaker taps are silent: over Bluetooth the report plays the speaker only,
+which RenHDrum offers no headphone route for. (The jack is read for one Bluetooth pad, the one the Controller speaker
+follows; the builder reads every other Bluetooth pad's too.) With HD Haptics off there is no speaker over Bluetooth:
+RenHDrum lets sounds through only with its speaker level above 0, which also changes how its motors play.
+
+**More than one DualSense** each plays on a stream of its own, four at most over each connection, and each plays the
+Controller speaker's sounds: over Bluetooth every report carries them (with a pad on a cable too, only the cabled ones
+play them); on cables the first pad's two speaker channels are
+played again on the others (never while its headphones have the sound). The jack, the volume pin and the speaker's sync
+are the first's. On a cable a pad's sound card is its own where the system can say (Windows), else the first found by
+name that no other pad has, so two there may play each other's, which carry the same sounds. Linux has only names
+(#3003): the speaker takes the card the pad's vibration plays on, else the one DualSense card; with several cards and
+Vibration off it plays on none, and with several the headphone jack is not used. A Bluetooth link that
+fails is tried again after 10 s.
+
+**Light bar and microphone light** (`dualsense_light_bar=`, on): the bar flashes red for 150 ms when Link loses life and
+breathes orange at one heart or less (`game_pad_light`, `game_core::pad_light`), else the bar is left as it was found, going back
+to SDL's first player's blue after a flash or a breath; the
+microphone light breathes while the pad runs on a battery at 20 % or less, until above 25 %. Both go in the pad's
+effects block only when they change, and are given back when turned off or the game ends.
+
+**Hookshot controls** (`hookshot_deep_fire=`, `hookshot_cancel=`, both off: they change what the game reads), with the
+Hookshot or Longshot on ZR (`game_hookshot_input`, `game_core::triggers::Assist`):
+squeeze to fire: past 95 % of an analog right trigger, ZR is let go for the game until the player lets go of it;
+let go to cancel: ZR held 250 ms or more, never squeezed to fire, then let go, gives the game ZR and B for 100 ms and ZR
+alone for 50 ms more.
+
+**Touchpad as Map and Pause** (`touchpad_map_pause=`, off): a click's half, by where the finger is as it begins, holds
+Minus (left) or Plus (right) while the click does; that click then opens no menu (one whose finger cannot be read still
+does).
+
+**RenHDrum's options:** *DualSense: accent each note* (`dualsense_crisp_notes=`, on, a USB cable only: RenHDrum's C ABI has no
+setting for its Bluetooth accents, which stay off), *Lift weak
+rumble* (`rumble_low_boost=`, 0 to 100, every pad RenHDrum plays) and an Xbox pad's *direct rumble*
+(`xbox_rumble_direct=`, off) with its detail, accents and trigger sliders, its strength the Vibration strength. A mod's
+rumble (`input.rumble`) plays on RenHDrum's pads too, at its level, while it lasts.
+
+**A Switch Pro Controller** (`057E:2009`; Joy-Cons and other Switch pads play Longshot's own HD rumble) takes the settings
+RenHDrum's store recommends, with the transport ones off: its Compatible packets, through SDL. `HOS_SWITCH_DETAILED=1`
+(experimental, run on no controller) keeps them on for one Pro Controller, which gives RenHDrum's Detailed (5 ms) mode:
+a thread of the game's writes report `0x10` to the pad's HID device, as upstream's patched SDL would (nothing while the
+last write is under way, which the builder answers `BUSY` to; at least 10 ms apart; a rumble that goes on again every
+50 ms, 150 over Bluetooth). The Vibration strength then goes into the values RenHDrum is given, so above 100 % only the
+weaker ones grow. Writes that keep failing, or none taken for 2 s, put the pad back to Compatible.
+
+`HOS_PAD_VOLUME_PIN=1` (Windows, off by default) holds a cabled DualSense's audio device at full volume while its voice
+coils play, then puts the player's volume back (after an unplug, at the next close of a pinned pad in the same run).
+
+**A Switch 2 Pro Controller on USB** gets its rumble from the builder's own driver (`build_core::switch2`), from the two
+motor strengths. `HOS_SWITCH2_HD=1` (experimental) plays RenHDrum's HD Rumble 2 reports instead, at the game's own
+pitches: `host/pad_sdl.c` sends each 64-byte report `0x02` through SDL's effect call, which the builder's virtual pad
+takes and its driver writes. The Vibration strength is the encoder's ceiling, so above 100 % it plays as at 100 %.
+
+Vibration strength (`rumble_strength=`, 25 to 200 %) applies to every backend. On a DualSense over Bluetooth and a
+Steam Controller (2026) it is RenHDrum's own volume up to 100 %; above that, where the volume stops, it goes into the
+values as RenHDrum's Intensity, so the weaker ones grow and the strongest stay. RenHDrum
+([`host/rumble_renhdrum.c`](../../../host/rumble_renhdrum.c)) is part of the game's Rust:
+[`game/crates/renhdrum`](../../../game/crates/renhdrum/Cargo.toml) builds
+[`third_party/renhdrum`](../../../third_party/renhdrum)'s sources, unmodified, into `liblongshot_rs.a`, and its
+Bluetooth speaker's Opus encoder is the libopus the game already compiles (`third_party/opus`), resolved at the game's
+link. Its panics stop the game, as any of the game's Rust does (`panic = "abort"`).
 
 ## Sticks
 
@@ -263,6 +343,9 @@ the game or copied for a recording.
 | `HOS_SWITCH2=0` | Leave a Switch 2 Pro Controller to a bridge program |
 | `HOS_STICK_LOG=1` | Log each press of Action with the left stick held (the first 300): the stick as the game got it and as the pad gave it, and the Stick range row. For reports of a roll that became a run (#88) |
 | `HOS_INPUT_BACKGROUND` | Controllers count in the background (1) or never (0), over the menu |
+| `HOS_PAD_VOLUME_PIN` | `1`: Windows holds a cabled DualSense's audio device at full volume while its voice coils play |
+| `HOS_SWITCH2_HD` | `1`: a Switch 2 Pro Controller on USB through RenHDrum's HD Rumble 2 reports (experimental) |
+| `HOS_SWITCH_DETAILED` | `1`: a Switch Pro Controller in RenHDrum's Detailed (5 ms) mode (experimental) |
 | `HOS_RUMBLE_BACKEND` | `renhdrum`: also a DualSense whose connection SDL can't tell, through RenHDrum; `motors`: every pad's motors; `hd`: no RenHDrum (a Switch pad its own HD rumble) |
 | `HOS_MOUSE_SENS` | The mouse sensitivity over the menu's (the Mouse camera and the inversions are settings: `LONGSHOT_SET=system/controls:mouse_camera=<0 As the stick, 1 Native, 2 Off>`, `invert_mouse_vertical`, `invert_mouse_horizontal`) |
 

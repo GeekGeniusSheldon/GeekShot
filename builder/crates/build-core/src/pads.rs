@@ -16,12 +16,12 @@
 
 /// The most pads a snapshot holds.
 pub const PADS_MAX: usize = 8;
-/// A pad's state on the wire (the game's `builder_link::pads` state, 224 bytes).
-pub const STATE_BYTES: usize = 224;
-/// A request on the wire: the version (2), eight commands, then whether the Steam Deck's own sensors are wanted.
+/// A pad's state on the wire (the game's `builder_link::pads` state, 232 bytes).
+pub const STATE_BYTES: usize = 232;
+/// A request on the wire: the version (3), eight commands, then whether the Steam Deck's own sensors are wanted.
 pub const REQUEST_BYTES: usize = 200;
 /// The request's version.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// The snapshot's trailer: `u32` 1 when the Steam Deck's own sensors were read this poll, then their six `f32`
 /// ([`crate::deck_imu`]).
 pub const DECK_BYTES: usize = 28;
@@ -138,6 +138,10 @@ pub struct State {
     pub motion: [f32; 6],
     /// Its name, at most 127 bytes of UTF-8 cut at a character's start.
     pub name: String,
+    /// Its battery while it runs on it: the percent plus 1; 0 on a cable, charging or not known.
+    pub battery: u32,
+    /// The first finger on its first touchpad: how far across (0 the left edge to 1000) plus 1; 0 none.
+    pub touch: u32,
 }
 
 impl State {
@@ -170,6 +174,9 @@ impl State {
         let n = cut(&self.name, 127);
         name[..n.len()].copy_from_slice(n.as_bytes());
         out.extend_from_slice(&name);
+        for v in [self.battery, self.touch] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
         debug_assert_eq!(out.len() - start, STATE_BYTES);
     }
 }
@@ -214,14 +221,17 @@ pub const OUT_DATA_MAX: usize = 398;
 /// A pad output's ops.
 pub mod op {
     /// SDL's effect call (`SDL_SendGamepadEffect`): a Switch pad's rumble packet (10 bytes, report 0x10) or a
-    /// DualSense's effects block (47 bytes). The result `OK` when SDL took it, `FAILED` when its driver refused.
+    /// DualSense's effects block (47 bytes), or a Switch 2 Pro's HD Rumble 2 report (0x02, 64 bytes; the builder's own
+    /// pad, crate::switch2). The result `OK` when SDL took it, `FAILED` when its driver refused.
     pub const EFFECT: u32 = 1;
     /// An Xbox One or Series pad's trigger motors: the left's and right's strengths (0 to 65535) and for how long (at
     /// most 1000 ms). `OK` or `FAILED`.
     pub const TRIGGERS: u32 = 2;
     /// One output report written to the pad's HID device on the builder's own handle, off the connection's thread: a
     /// DualSense's Bluetooth haptics (0x32, 142 bytes; 0x36, 398) or a Steam Controller (2026)'s grips (0x88, 64
-    /// bytes; its mode, 0x86, 4). `OK` with `u32`: how many of the pad's writes in a row have failed so far; `BUSY`
+    /// bytes; its mode, 0x86, 4); a Switch Pro Controller's rumble (0x10, 49 or 64 bytes), `BUSY` too while its last
+    /// write is under way, so none waits behind another. `OK` with `u32`: how many of the pad's writes in a row have
+    /// failed so far; `BUSY`
     /// when the builder's queue is full.
     pub const HID_WRITE: u32 = 3;
     /// The pad's HID handle closed (the next write opens it again). `OK`.
@@ -241,8 +251,14 @@ const JOYCON_PAIR: u32 = 10;
 const SONY: u16 = 0x054c;
 /// A Switch pad's rumble packet (SDL's `SwitchCommonOutputPacket_t`: 0x10, a number, two sides of four bytes).
 const SWITCH_PACKET: usize = 10;
+/// A Switch pad's rumble output report.
+const SWITCH_RUMBLE: u8 = 0x10;
+const NINTENDO: u16 = 0x057e;
+const PRO_CONTROLLER: u16 = 0x2009;
 /// A DualSense's effects block (SDL's `DS5EffectsState_t`).
 const DS5_EFFECTS: usize = 47;
+/// A Switch 2 Pro's HD Rumble 2 report.
+const SWITCH2_REPORT: usize = 64;
 
 /// One pad output (type 16): what the game asks of a pad beyond the poll's motors and sensors.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -276,7 +292,7 @@ impl Out {
         let o = Out { id: u(4), op: u(8), a: u(12), b: u(16), c: u(20), data: b[OUT_HEADER..].to_vec() };
         let plain = o.a == 0 && o.b == 0 && o.c == 0;
         let ok = match o.op {
-            op::EFFECT => plain && matches!(o.data.len(), SWITCH_PACKET | DS5_EFFECTS),
+            op::EFFECT => plain && matches!(o.data.len(), SWITCH_PACKET | DS5_EFFECTS | SWITCH2_REPORT),
             op::TRIGGERS => o.data.is_empty() && o.a <= 65535 && o.b <= 65535 && o.c <= 1000,
             op::HID_WRITE => plain && !o.data.is_empty(),
             op::HID_CLOSE | op::HEADPHONES | op::CONTAINER => plain && o.data.is_empty(),
@@ -296,9 +312,11 @@ impl Out {
         out
     }
 
-    /// Whether a pad of this kind (SDL's type, its USB ids) takes it: a Switch pad's rumble packet (report 0x10) and a
+    /// Whether a pad of this kind (SDL's type, its USB ids) takes it: a Switch 2 Pro's HD Rumble 2 report (0x02) to
+    /// those ids; a Switch pad's rumble packet (report 0x10) and a
     /// DualSense's effects to pads of those types; trigger motors to an Xbox One or Series pad; output reports 0x32 and
-    /// 0x36 of their sizes to a Sony DualSense, 0x88 and 0x86 to a Steam Controller (2026); a jack and a container
+    /// 0x36 of their sizes to a Sony DualSense, 0x88 and 0x86 to a Steam Controller (2026), 0x10 of its report sizes to
+    /// a Switch Pro Controller (057E:2009); a jack and a container
     /// only of a Sony DualSense. Nothing else, whatever its bytes.
     #[must_use]
     pub fn fits(&self, kind: &Kind) -> bool {
@@ -306,16 +324,20 @@ impl Out {
         let sony = dualsense && kind.vendor == SONY;
         let switch = (SWITCH_PRO..=JOYCON_PAIR).contains(&kind.ty);
         let steam = u64::from(kind.vendor) == VALVE && (0x1302..=0x1304).contains(&kind.product);
+        let switch2 = kind.vendor == crate::switch2::VID && kind.product == crate::switch2::PID_PRO;
+        let switch_pro = kind.ty == SWITCH_PRO && kind.vendor == NINTENDO && kind.product == PRO_CONTROLLER;
         let first = self.data.first().copied().unwrap_or(0);
         match self.op {
             op::EFFECT => {
                 (switch && self.data.len() == SWITCH_PACKET && first == 0x10)
                     || (dualsense && self.data.len() == DS5_EFFECTS)
+                    || (switch2 && self.data.len() == SWITCH2_REPORT && first == 0x02)
             }
             op::TRIGGERS => kind.ty == XBOX_ONE,
             op::HID_WRITE => {
                 (sony && matches!((first, self.data.len()), (0x32, 142) | (0x36, 398)))
                     || (steam && matches!((first, self.data.len()), (0x88, 64) | (0x86, 4)))
+                    || (switch_pro && matches!((first, self.data.len()), (SWITCH_RUMBLE, 49 | 64)))
             }
             op::HID_CLOSE => true,
             op::HEADPHONES | op::CONTAINER => sony,
@@ -335,11 +357,16 @@ pub struct Kind {
     pub product: u16,
 }
 
-/// A DualSense's headphone jack from one of its input reports (USB report 0x01: byte 54, bit 0; bit 1 is a
-/// microphone): `None` when the report does not say.
+/// A DualSense's headphone jack from one of its input reports (USB report 0x01: byte 54, Bluetooth report 0x31:
+/// byte 55; bit 0, bit 1 being a microphone): `None` when the report does not say.
 #[must_use]
 pub fn jack_of(report: &[u8]) -> Option<i32> {
-    (report.len() >= 55 && report[0] == 0x01).then(|| i32::from(report[54] & 1))
+    let at = match report.first()? {
+        0x01 => 54,
+        0x31 => 55,
+        _ => return None,
+    };
+    report.get(at).map(|b| i32::from(b & 1))
 }
 
 /// What a pad says of itself each poll.
@@ -361,6 +388,10 @@ pub struct Info {
     pub steam: u64,
     /// Its name.
     pub name: String,
+    /// As [`State::battery`].
+    pub battery: u32,
+    /// As [`State::touch`].
+    pub touch: u32,
 }
 
 /// The pads' devices: SDL3 ([`Sdl`]) or a test's.
@@ -540,6 +571,8 @@ impl<'a, D: Devices> Session<'a, D> {
                 steam: info.steam,
                 virtual_pad: self.virtual_pad[i],
                 name: cut(&info.name, 127).to_owned(),
+                battery: info.battery.min(101),
+                touch: info.touch.min(1001),
                 ..State::default()
             };
             for (a, v) in s.axes.iter_mut().zip(info.axes) {
@@ -881,6 +914,8 @@ mod sdl {
         steam: "SDL_GetGamepadSteamHandle": fn(*mut c_void) -> u64;
         joystick: "SDL_GetGamepadJoystick": fn(*mut c_void) -> *mut c_void;
         connection: "SDL_GetJoystickConnectionState": fn(*mut c_void) -> c_int;
+        power: "SDL_GetGamepadPowerInfo": fn(*mut c_void, *mut c_int) -> c_int;
+        finger: "SDL_GetGamepadTouchpadFinger": fn(*mut c_void, c_int, c_int, *mut bool, *mut f32, *mut f32, *mut f32) -> bool;
         rumble: "SDL_RumbleGamepad": fn(*mut c_void, u16, u16, u32) -> bool;
         has_sensor: "SDL_GamepadHasSensor": fn(*mut c_void, c_int) -> bool;
         sensor_enable: "SDL_SetGamepadSensorEnabled": fn(*mut c_void, c_int, bool) -> bool;
@@ -894,56 +929,64 @@ mod sdl {
         hid_close: "SDL_hid_close": fn(*mut c_void) -> c_int;
     }
 
-    /// A pad's HID output reports, written on the builder's own handle to its device by a thread of their own, in
+    /// A pad's HID output reports, written on the builder's own handle to its device by a thread of that pad's own, in
     /// order (a Bluetooth write can take milliseconds: the game's connection, and the pads' polls on it, do not wait
-    /// for one). The queue holds 32; the game hears of failures as a count, in the next write's reply.
+    /// for one, and one pad's stalled write holds no other pad's). Each queue holds 32; the game hears of failures as a
+    /// count, in the next write's reply.
     struct Writer {
-        tx: std::sync::mpsc::SyncSender<Job>,
-        failed: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<usize, u32>>>,
+        open: unsafe extern "C" fn(*const c_char) -> *mut c_void,
+        write: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> c_int,
+        close: unsafe extern "C" fn(*mut c_void) -> c_int,
+        pads: std::collections::HashMap<usize, Queue>,
     }
-    enum Job {
-        /// A pad's report, and its device's path (opened at its first report).
-        Write(usize, CString, Vec<u8>),
-        /// A pad's handle closed.
-        Close(usize),
+    /// One pad's queue: its reports (the thread ends, closing its handle, once this is dropped and the queue written)
+    /// and how many of its writes in a row have failed.
+    struct Queue {
+        tx: std::sync::mpsc::SyncSender<Vec<u8>>,
+        failed: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        /// The reports queued or being written.
+        pending: std::sync::Arc<std::sync::atomic::AtomicU32>,
     }
 
     impl Writer {
-        fn start(c: &Calls) -> Option<Writer> {
-            let (open, write, close) = (c.hid_open, c.hid_write, c.hid_close);
-            let failed = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(32);
-            let counts = failed.clone();
-            std::thread::Builder::new()
-                .name("pads-hid-writer".into())
-                .spawn(move || {
-                    // (a pad's handle, 0 when it would not open: not tried again until it is closed)
-                    let mut handles: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-                    for job in rx {
-                        match job {
-                            Job::Write(pad, path, data) => {
-                                // SAFETY: a NUL-ended path SDL gave for the pad; the handle is this thread's alone.
-                                let h = *handles.entry(pad).or_insert_with(|| unsafe { open(path.as_ptr()) } as usize);
-                                // SAFETY: an open handle, and the report's bytes.
-                                let ok = h != 0 && unsafe { write(h as *mut c_void, data.as_ptr(), data.len()) } >= 0;
-                                let mut f = counts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                                let n: &mut u32 = f.entry(pad).or_insert(0);
-                                *n = if ok { 0 } else { n.saturating_add(1) };
+        fn new(c: &Calls) -> Writer {
+            Writer { open: c.hid_open, write: c.hid_write, close: c.hid_close, pads: std::collections::HashMap::new() }
+        }
+
+        /// `pad`'s queue, its thread started at its first report (its device opened there, by `path`).
+        fn queue(&mut self, pad: usize, path: CString) -> Option<&Queue> {
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.pads.entry(pad) {
+                let (open, write, close) = (self.open, self.write, self.close);
+                let failed = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+                let count = failed.clone();
+                let pending = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+                let waiting = pending.clone();
+                let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(32);
+                std::thread::Builder::new()
+                    .name("pads-hid-writer".into())
+                    .spawn(move || {
+                        // SAFETY: a NUL-ended path SDL gave for the pad; the handle is this thread's alone. One that
+                        // would not open is not tried again until the pad is closed.
+                        let h = unsafe { open(path.as_ptr()) };
+                        for data in rx {
+                            // SAFETY: an open handle, and the report's bytes.
+                            let ok = !h.is_null() && unsafe { write(h, data.as_ptr(), data.len()) } >= 0;
+                            if ok {
+                                count.store(0, std::sync::atomic::Ordering::Relaxed);
+                            } else {
+                                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             }
-                            Job::Close(pad) => {
-                                if let Some(h) = handles.remove(&pad)
-                                    && h != 0
-                                {
-                                    // SAFETY: a handle this opened, closed once.
-                                    unsafe { close(h as *mut c_void) };
-                                }
-                                counts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&pad);
-                            }
+                            waiting.fetch_sub(1, std::sync::atomic::Ordering::Release);
                         }
-                    }
-                })
-                .ok()?;
-            Some(Writer { tx, failed })
+                        if !h.is_null() {
+                            // SAFETY: a handle this opened, closed once.
+                            unsafe { close(h) };
+                        }
+                    })
+                    .ok()?;
+                slot.insert(Queue { tx, failed, pending });
+            }
+            self.pads.get(&pad)
         }
     }
 
@@ -1080,6 +1123,7 @@ mod sdl {
             buttons: usize,
             axes: usize,
             rumble: extern "C" fn(*mut c_void, u16, u16) -> bool,
+            effect: extern "C" fn(*mut c_void, *const c_void, c_int) -> bool,
             sensors: extern "C" fn(*mut c_void, bool) -> bool,
         ) -> Option<VirtualPad> {
             let v = self.virt.as_ref()?;
@@ -1111,7 +1155,7 @@ mod sdl {
                 rumble: Some(rumble),
                 rumble_triggers: None,
                 set_led: None,
-                send_effect: None,
+                send_effect: Some(effect),
                 set_sensors_enabled: Some(sensors),
                 cleanup: None,
             };
@@ -1145,7 +1189,7 @@ mod sdl {
         /// The Steam Deck's own sensors, read beside SDL (it keeps the Deck's controls ignored under Steam).
         #[cfg(target_os = "linux")]
         deck: std::sync::Mutex<crate::deck_imu::Reader<crate::deck_imu::Sys>>,
-        /// The HID writer, started at the first report.
+        /// The HID writers, made at the first report.
         writer: std::sync::Mutex<Option<Writer>>,
         /// The jacks' readers, by pad.
         jacks: std::sync::Mutex<std::collections::HashMap<usize, Jack>>,
@@ -1398,7 +1442,20 @@ mod sdl {
                 let name = (c.name)(g);
                 let j = (c.joystick)(g);
                 let state = if j.is_null() { -1 } else { (c.connection)(j) };
+                // (SDL_POWERSTATE_ON_BATTERY is 1; the percent -1 when not known)
+                let mut percent: c_int = -1;
+                let battery = if (c.power)(g, &raw mut percent) == 1 && (0..=100).contains(&percent) {
+                    percent.unsigned_abs() + 1
+                } else {
+                    0
+                };
+                let (mut down, mut x, mut y, mut pressure) = (false, 0f32, 0f32, 0f32);
+                let touched = (c.finger)(g, 0, 0, &raw mut down, &raw mut x, &raw mut y, &raw mut pressure);
+                // (`as`: a NaN is 0, anything past the ends is held to them by the clamp)
+                let touch = if touched && down { (x.clamp(0.0, 1.0) * 1000.0) as u32 + 1 } else { 0 };
                 Info {
+                    battery,
+                    touch,
                     buttons,
                     axes,
                     ty: u32::try_from((c.ty)(g)).unwrap_or(0),
@@ -1427,20 +1484,25 @@ mod sdl {
             let c = self.calls.as_ref()?;
             let path = self.path_of(pad)?;
             let mut w = self.writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if w.is_none() {
-                *w = Writer::start(c);
+            let queue = w.get_or_insert_with(|| Writer::new(c)).queue(pad, path)?;
+            // (a Switch pad's rumble never waits behind another write: the game merges what comes meanwhile)
+            if data.first() == Some(&super::SWITCH_RUMBLE)
+                && queue.pending.load(std::sync::atomic::Ordering::Acquire) != 0
+            {
+                return None;
             }
-            let w = w.as_ref()?;
-            w.tx.try_send(Job::Write(pad, path, data.to_vec())).ok()?;
-            let failed = w.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            Some(failed.get(&pad).copied().unwrap_or(0))
+            queue.pending.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if queue.tx.try_send(data.to_vec()).is_err() {
+                queue.pending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                return None;
+            }
+            Some(queue.failed.load(std::sync::atomic::Ordering::Relaxed))
         }
         fn hid_close(&self, pad: usize) {
-            let w = self.writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(w) = w.as_ref() {
-                // (after the reports queued before it; a full queue waits for room, as the handle must not outlive
-                // the pad)
-                let _ = w.tx.send(Job::Close(pad));
+            let mut w = self.writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(w) = w.as_mut() {
+                // (its thread writes what was queued, closes its handle and ends: not waited for here)
+                w.pads.remove(&pad);
             }
         }
         fn headphones(&self, pad: usize) -> i32 {
@@ -1704,6 +1766,7 @@ mod tests {
             assert_eq!(u(a, 8) as i32, 24000);
             assert_eq!(u(pad_at(&b, 1), 68), 1, "the second is virtual");
             let name = &a[96..224];
+            assert_eq!((u(a, 224), u(a, 228)), (0, 0), "no battery or finger said");
             let n = name.iter().position(|&c| c == 0).unwrap();
             assert_eq!(n, 126, "cut at a character's start");
             assert!(std::str::from_utf8(&name[..n]).is_ok());
@@ -1767,6 +1830,7 @@ mod tests {
         let ok = |o: &Out| Out::parse(&o.put()).as_ref() == Some(o);
         assert!(ok(&out(1, op::EFFECT, &report(0x10, 10))));
         assert!(ok(&out(1, op::EFFECT, &[0; 47])));
+        assert!(ok(&out(1, op::EFFECT, &report(0x02, 64))), "a Switch 2 Pro's HD Rumble 2 report");
         assert!(ok(&Out { id: 1, op: op::TRIGGERS, a: 65535, b: 0, c: 1000, data: vec![] }));
         assert!(ok(&out(1, op::HID_WRITE, &report(0x36, 398))));
         for o in [op::HID_CLOSE, op::HEADPHONES, op::CONTAINER] {
@@ -1813,11 +1877,22 @@ mod tests {
         assert_eq!(takers(&out(1, op::EFFECT, &report(0x10, 10))), [pro, joycon]);
         assert!(takers(&out(1, op::EFFECT, &report(0x01, 10))).is_empty(), "a Switch report not rumble's");
         assert_eq!(takers(&out(1, op::EFFECT, &[0; 47])), [dualsense, other_ps5]);
+        let switch2 = Kind { ty: 7, vendor: 0x057e, product: 0x2069 };
+        assert!(out(1, op::EFFECT, &report(0x02, 64)).fits(&switch2), "a Switch 2 Pro takes its report");
+        assert!(takers(&out(1, op::EFFECT, &report(0x02, 64))).is_empty(), "no other pad does");
+        assert!(!out(1, op::EFFECT, &report(0x01, 64)).fits(&switch2), "nor it another report");
         assert_eq!(takers(&Out { id: 1, op: op::TRIGGERS, ..Out::default() }), [xbox]);
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x32, 142))), [dualsense]);
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x36, 398))), [dualsense]);
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x88, 64))), [steam]);
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x86, 4))), [steam]);
+        let procon = Kind { ty: 7, vendor: 0x057e, product: 0x2009 };
+        assert!(
+            out(1, op::HID_WRITE, &report(0x10, 64)).fits(&procon)
+                && out(1, op::HID_WRITE, &report(0x10, 49)).fits(&procon)
+        );
+        assert!(!out(1, op::HID_WRITE, &report(0x01, 64)).fits(&procon), "no subcommand");
+        assert!(!out(1, op::HID_WRITE, &report(0x10, 64)).fits(&Kind { ty: 7, vendor: 0x057e, product: 0x2069 }));
         for (first, n) in [(0x31, 78), (0x32, 141), (0x36, 142), (0x88, 4), (0x80, 64), (0x02, 48), (0x86, 64)] {
             assert!(takers(&out(1, op::HID_WRITE, &report(first, n))).is_empty(), "report {first:#x} of {n}");
         }
@@ -1836,6 +1911,10 @@ mod tests {
         assert_eq!(jack_of(&r), Some(0), "a microphone alone");
         assert_eq!(jack_of(&r[..54]), None, "short");
         r[0] = 0x31;
+        r[55] = 0x01;
+        assert_eq!(jack_of(&r), Some(1), "over Bluetooth, one byte further on");
+        assert_eq!(jack_of(&r[..55]), None, "short");
+        r[0] = 0x05;
         assert_eq!(jack_of(&r), None, "another report");
     }
 

@@ -92,7 +92,7 @@ pub struct RenHDrumSharedMemory {
     pub diag_max_interval_us: AtomicU32, // Maximum interval between packets
     pub blackbox_write_idx: AtomicU32, // Ring-buffer write index
     pub _pad3: [u8; 4],
-    pub blackbox_samples: [BlackboxSampleEntry; 32],
+    pub blackbox_samples: std::cell::UnsafeCell<[BlackboxSampleEntry; 32]>,
     pub _reserved: [u8; 4096
         - 16
         - std::mem::size_of::<RenHdcConfig>()
@@ -104,8 +104,13 @@ pub struct RenHDrumSharedMemory {
         - std::mem::size_of::<DiagnosticTelemetry>()
         - 28
         - 4
-        - (32 * std::mem::size_of::<BlackboxSampleEntry>())],
+        - std::mem::size_of::<std::cell::UnsafeCell<[BlackboxSampleEntry; 32]>>()],
 }
+
+// SAFETY: blackbox_samples uses UnsafeCell (`repr(transparent)`) and is only accessed via
+// volatile raw-pointer reads/writes coordinated by `blackbox_write_idx`; other shared fields use
+// atomics or the `config_sequence` seqlock.
+unsafe impl Sync for RenHDrumSharedMemory {}
 
 // Compile-time assertion that the struct is exactly 4096 bytes and offsets are consistent
 const _: () = assert!(std::mem::size_of::<RenHDrumSharedMemory>() == 4096);
@@ -137,7 +142,7 @@ impl RenHDrumSharedMemory {
         self.diag_max_interval_us = AtomicU32::new(0);
         self.blackbox_write_idx = AtomicU32::new(0);
         self._pad3 = [0; 4];
-        self.blackbox_samples = [BlackboxSampleEntry::default(); 32];
+        self.blackbox_samples = std::cell::UnsafeCell::new([BlackboxSampleEntry::default(); 32]);
         self._reserved = [0; _];
     }
 
@@ -146,8 +151,11 @@ impl RenHDrumSharedMemory {
         let idx = self.blackbox_write_idx.fetch_add(1, Ordering::Relaxed);
         let slot = (idx % 32) as usize;
         unsafe {
-            let ptr = self.blackbox_samples.as_ptr() as *mut BlackboxSampleEntry;
-            ptr.add(slot).write_volatile(sample);
+            self.blackbox_samples
+                .get()
+                .cast::<BlackboxSampleEntry>()
+                .add(slot)
+                .write_volatile(sample);
         }
     }
 
@@ -164,7 +172,7 @@ impl RenHDrumSharedMemory {
                 (start + i) % 32
             };
             unsafe {
-                let ptr = self.blackbox_samples.as_ptr();
+                let ptr = self.blackbox_samples.get().cast::<BlackboxSampleEntry>();
                 samples.push(ptr.add(idx).read_volatile());
             }
         }
@@ -381,7 +389,10 @@ mod win {
             (false, false) => "Joy-Con · USB",
         };
         unsafe {
-            (*p).set_status(status);
+            let dst = std::ptr::addr_of_mut!((*p).player1_status_utf8).cast::<u8>();
+            let n = status.len().min(255);
+            std::ptr::copy_nonoverlapping(status.as_ptr(), dst, n);
+            dst.add(n).write_volatile(0);
         }
     }
 }
@@ -398,13 +409,46 @@ pub fn shared() -> Option<&'static RenHDrumSharedMemory> {
 }
 
 /// Path to the settings file read by renhdrum.dll when the App is closed:
-/// `%APPDATA%\RenHDrum\renhdrum-settings.txt`. Returns `None` if `APPDATA` is unset.
+/// - Windows: `%APPDATA%\RenHDrum\renhdrum-settings.txt`
+/// - Linux and other Unix: `$XDG_CONFIG_HOME/RenHDrum/renhdrum-settings.txt`, or
+///   `~/.config/RenHDrum/renhdrum-settings.txt` when `XDG_CONFIG_HOME` is unset, empty or relative
+///   (as the XDG Base Directory spec asks).
+///
+/// Returns `None` if none of those variables gives a usable directory.
 pub fn settings_file_path() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    let mut p = PathBuf::from(appdata);
-    p.push("RenHDrum");
-    p.push("renhdrum-settings.txt");
-    Some(p)
+    let dir = if cfg!(windows) {
+        settings_dir_windows(std::env::var_os("APPDATA"))
+    } else {
+        settings_dir_unix(
+            std::env::var_os("XDG_CONFIG_HOME"),
+            std::env::var_os("HOME"),
+        )
+    };
+    dir.map(|d| d.join("renhdrum-settings.txt"))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn settings_dir_windows(appdata: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let appdata = appdata.filter(|v| !v.is_empty())?;
+    Some(PathBuf::from(appdata).join("RenHDrum"))
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn settings_dir_unix(
+    xdg_config_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let xdg = xdg_config_home
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let base = match xdg {
+        Some(p) => p,
+        None => {
+            let home = home.filter(|v| !v.is_empty())?;
+            PathBuf::from(home).join(".config")
+        }
+    };
+    Some(base.join("RenHDrum"))
 }
 
 /// Serializes all 25 fields of `RenHdcConfig` to simple `key=value` text format.
@@ -626,12 +670,17 @@ pub fn parse_settings_text(text: &str) -> Option<RenHdcConfig> {
     }
 }
 
-/// Saves configuration to `%APPDATA%\RenHDrum\renhdrum-settings.txt` (creates directory if missing).
+/// Saves configuration to the settings file (see [`settings_file_path`]); creates the directory if
+/// missing.
 pub fn save_settings_file(c: &RenHdcConfig) -> std::io::Result<()> {
     let path = settings_file_path().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "APPDATA environment variable not set",
+            if cfg!(windows) {
+                "APPDATA environment variable not set"
+            } else {
+                "neither XDG_CONFIG_HOME nor HOME environment variable is set"
+            },
         )
     })?;
     if let Some(parent) = path.parent() {
@@ -818,5 +867,52 @@ mod tests {
         assert!(!parsed_legacy.dualsense_hd_haptics_off);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod settings_path_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn os(s: &str) -> Option<OsString> {
+        Some(OsString::from(s))
+    }
+
+    #[test]
+    fn windows_uses_appdata() {
+        let appdata = std::env::temp_dir().join("Roaming");
+        assert_eq!(
+            settings_dir_windows(Some(appdata.clone().into_os_string())),
+            Some(appdata.join("RenHDrum"))
+        );
+        assert_eq!(settings_dir_windows(None), None);
+        assert_eq!(settings_dir_windows(os("")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_prefers_absolute_xdg_config_home() {
+        assert_eq!(
+            settings_dir_unix(os("/xdg/config"), os("/home/u")),
+            Some(PathBuf::from("/xdg/config/RenHDrum"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_falls_back_to_home_dot_config() {
+        let want = Some(PathBuf::from("/home/u/.config/RenHDrum"));
+        assert_eq!(settings_dir_unix(None, os("/home/u")), want);
+        assert_eq!(settings_dir_unix(os(""), os("/home/u")), want);
+        // The XDG spec says a relative XDG_CONFIG_HOME must be ignored
+        assert_eq!(settings_dir_unix(os("relative/dir"), os("/home/u")), want);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_without_any_directory_is_none() {
+        assert_eq!(settings_dir_unix(None, None), None);
+        assert_eq!(settings_dir_unix(os(""), os("")), None);
     }
 }

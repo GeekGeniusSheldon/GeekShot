@@ -152,9 +152,7 @@ set yourself (such as `LONGSHOT_HEADERS`) wins over it.
    refuses the cloth's kernels and QuickJS-ng: `dev.py`'s builds and `python -I scripts/dev.py cargo -- build|test|clippy ...`
    have cargo build for `x86_64-pc-windows-gnullvm` with `tools.lock`'s llvm-mingw (its clang, its llvm-ar, libc++ linked
    in), whatever `gcc` or `ar` is on the PATH. A plain `cargo build` there stops and says so.
-4. RenHDrum (some controllers' vibration): `python -I scripts/renhdrum.py build` makes `renhdrum.dll` from
-   `third_party/renhdrum`, with a pinned Rust it downloads. The renderer's play profile is committed in
-   `assets/profiles/`: nothing else to copy.
+4. The renderer's play profile is committed in `assets/profiles/`: nothing else to copy.
 
 ### Linux
 

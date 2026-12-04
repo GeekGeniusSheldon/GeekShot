@@ -28,6 +28,8 @@ int game_pad_route_mode(int route) { CHECK(route >= 1 && route <= 64); return ro
 int game_pad_route_rumble(int route) { CHECK(route >= 1 && route <= 64); return route_rumble[route]; }
 static int pad_headphones = -1;   /* (what the made-up pad's report says: -1 nothing) */
 int hos_sdl_pad_headphones(void *pad) { (void)pad; return pad_headphones; }
+static int card_guessed;   /* (several cards and no way to tell the pad's) */
+int hos_sdl_pad_audio_guessed(void) { return card_guessed; }
 
 static int endpoints = 1, endpoint_channels = 4, alive = 1, opened, closed, open_fails;
 static void *unmatched_pad;
@@ -65,6 +67,17 @@ static int vib_token = 9;   /* (the vibration's endpoint: the pad's own, 9, unle
 int rh_usb_token(void) { return vib_owner && vib_alive ? vib_token : -1; }
 static int vib_want = -1, vib_gain = -1;   /* (what the speaker last asked of the vibration's stream: RenHDrum's to open) */
 int rh_usb_speaker(int want, int gain) { vib_want = want, vib_gain = gain; return 1; }
+/* the vibration over Bluetooth: whether the pad's reports can carry the speaker, and what was written to them */
+static int bt_ready, bt_frames;
+static float bt_peak;
+int rh_bt_speaker_ready(void *pad) { return pad && bt_ready; }
+static int bt_jack_told = -1;   /* (what the vibration was told of a Bluetooth pad's jack) */
+void rh_bt_jack(const void *pad, int plugged) { (void)pad; bt_jack_told = plugged; }
+void rh_bt_speaker_write(const float *mono, int frames) {
+    for (int i = 0; i < frames; i++)
+        if (fabsf(mono[i]) > bt_peak) bt_peak = fabsf(mono[i]);
+    bt_frames += frames;
+}
 int hos_sdl_pad_effect(void *pad, const void *data, int size) {
     CHECK(size <= (int)sizeof report);
     memcpy(report, data, (size_t)size), report_size = size, report_pad = pad, reports++;
@@ -110,8 +123,8 @@ int main(int argc, char **argv) {
     int pad_a, pad_b;
     CHECK(argc == 2);
     routes_default();
-    /* (play and legacy: the Speaker volume at 50, the mixer's own level, half of twice) */
-    if (!strcmp(argv[1], "play") || !strcmp(argv[1], "legacy")) menu_volume = 50;
+    /* (play and legacy: the Speaker volume at 100, the mixer's own level) */
+    if (!strcmp(argv[1], "play") || !strcmp(argv[1], "legacy")) menu_volume = 100;
     if (!strcmp(argv[1], "wrap")) {
         hos_pad_speaker_pad(&pad_a, 1);
         CHECK(hos_pad_speaker_active());
@@ -121,6 +134,46 @@ int main(int argc, char **argv) {
         CHECK(ring_fill() == 1200);
         play(240);
         CHECK(ring_fill() < 1200 && ring_fill() > 900);
+        return 0;
+    }
+    if (!strcmp(argv[1], "bluetooth")) {   /* (a DualSense not on a cable: RenHDrum's reports carry the sounds) */
+        menu_volume = 50;
+        hos_pad_speaker_pad(&pad_a, 0);
+        CHECK(!hos_pad_speaker_active() && !hos_pad_speaker_test());   /* (its reports cannot: HD Haptics off) */
+        bt_ready = 1;
+        hos_pad_speaker_pad(&pad_a, 0);
+        CHECK(hos_pad_speaker_active() && !opened && !reports);   /* (no sound card, no output report of ours) */
+        float mono[600];
+        for (int i = 0; i < 600; i++) mono[i] = 0.25f;
+        hos_pad_speaker_write(mono, 600);
+        CHECK(bt_frames == 600 && fabsf(bt_peak - 0.125f) < 1e-6f);   /* 50%: half the mixer's */
+        CHECK(hos_pad_speaker_test());
+        bt_peak = 0;
+        for (int i = 0; i < 600; i++) mono[i] = 0.0f;
+        hos_pad_speaker_write(mono, 600);
+        CHECK(bt_peak > 0.1f);   /* (the test's tone) */
+        bt_ready = 0;
+        CHECK(!hos_pad_speaker_active());   /* (HD Haptics off: out at once, before any poll) */
+        bt_ready = 1;
+        InterlockedExchange(&test_left, 0);
+        menu_volume = 80;
+        hos_pad_speaker_pad(&pad_a, 0);
+        CHECK(test_left > 0);   /* (a tone at the new volume) */
+        pad_headphones = 1;   /* (headphones in the jack: the TV keeps the sounds) */
+        hos_pad_speaker_pad(&pad_a, 0);
+        CHECK(bt_jack_told == 1);
+        CHECK(!hos_pad_speaker_active());
+        pad_headphones = 0;
+        hos_pad_speaker_pad(&pad_a, 0);
+        CHECK(bt_jack_told == 0);
+        CHECK(hos_pad_speaker_active());
+        routes_off();
+        hos_pad_speaker_pad(&pad_a, 0);
+        CHECK(!hos_pad_speaker_active());   /* (no sound is sent there) */
+        routes_default();
+        hos_pad_speaker_pad(&pad_a, 0);
+        hos_pad_speaker_forget(&pad_a);
+        CHECK(!hos_pad_speaker_active());
         return 0;
     }
     if (!strcmp(argv[1], "reject")) {
@@ -167,7 +220,7 @@ int main(int argc, char **argv) {
         CHECK(opened == 1 && reports == 1 && test_left > 0);   /* a tone at the new volume (ours: the pad's own stays at its top) */
         InterlockedExchange(&test_left, 0);
         for (int k = 0; k < 20; k++) tone(1000, 0.1f, 240), play(240);
-        CHECK(peak(0, 240) > 0.057f && peak(0, 240) < 0.063f);   /* 30%: 0.3 x 2 of the mixer's */
+        CHECK(peak(0, 240) > 0.028f && peak(0, 240) < 0.032f);   /* 30%: 0.3 of the mixer's */
         menu_volume = 200; second(); hos_pad_speaker_pad(&pad_a, 1); InterlockedExchange(&test_left, 0);
         for (int k = 0; k < 20; k++) tone(1000, 0.1f, 240), play(240);
         CHECK(peak(0, 240) > 0.38f && peak(0, 240) < 0.42f);   /* 200%: four times */
@@ -202,7 +255,7 @@ int main(int argc, char **argv) {
             CHECK(buf[i * 4 + 2] == 0.5f && buf[i * 4 + 3] == -0.5f && fabsf(buf[i * 4 + 1] - 0.25f - buf[i * 4]) < 1e-6f);
             p = fabsf(buf[i * 4]) > p ? fabsf(buf[i * 4]) : p;
         }
-        CHECK(p > 0.4f);   /* (the game's sounds added, the voice coils' left as the vibration wrote them) */
+        CHECK(p > 0.2f);   /* (the game's sounds added, the voice coils' left as the vibration wrote them) */
         for (int k = 0; k < 10; k++) tone(1000, 0.25f, 240);
         for (int i = 0; i < 480; i++) buf[i * 4] = -0.9f, buf[i * 4 + 1] = 0.9f;
         hos_pad_speaker_fill(buf, 480);
@@ -235,7 +288,7 @@ int main(int argc, char **argv) {
         puts("pad speaker: each fix turned back for a run: the bass, the earlier curve, the 40 ms ring");
         return 0;
     }
-    CHECK(!strcmp(argv[1], "play"));   /* the Speaker volume at 50: the mixer's own level (half of twice) */
+    CHECK(!strcmp(argv[1], "play"));   /* the Speaker volume at 100: the mixer's own level */
 
     /* nothing opens without a pad, on a wireless pad, or while the pad has no four-channel endpoint */
     hos_pad_speaker_pad(NULL, 0); second();
@@ -342,6 +395,10 @@ int main(int argc, char **argv) {
     pad_headphones = 1; reports = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
     CHECK(reports == 1 && report[0] == 0x90 && report[4] == 0x7f * 80 / 100 && report[7] == 0 && report[5] == 0);
     CHECK(hos_pad_speaker_headphones_all() && !hos_pad_speaker_active() && hos_pad_speaker_tv_delay() == 0);
+    card_guessed = 1; second(); hos_pad_speaker_pad(&pad_a, 1);
+    CHECK(!hos_pad_speaker_headphones_all());   /* (the card may be another pad's: the TV keeps the sound) */
+    card_guessed = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
+    CHECK(hos_pad_speaker_headphones_all());
     {
         static int16_t mix[480 * 6];
         for (int i = 0; i < 480; i++) mix[2 * i] = 16384, mix[2 * i + 1] = -8192;

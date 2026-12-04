@@ -2,7 +2,7 @@
 
 A system mod, in TypeScript.
 
-Which of the game's own sounds play on a DualSense's speaker (on a USB cable), or on headphones in its jack: Navi's
+Which of the game's own sounds play on a DualSense's speaker (on a USB cable or over Bluetooth), or on headphones in its jack: Navi's
 voice and flight, Z-targeting, the ocarina, pick-ups, items, fairies, the menus, the Stone of Agony, the low-health
 alarm, fishing and bottles, each where its row of the Controller speaker page says.
 

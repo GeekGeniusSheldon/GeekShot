@@ -331,6 +331,47 @@ pub fn rumble_frame(lf_amp: u32, hf_amp: u32) -> [u8; 5] {
     [b[0], b[1], b[2], b[3], b[4]]
 }
 
+/// How long the game's own report ([`game_report`]) stands: past it, the motors' strengths make the reports again.
+pub const GAME_REPORT_NS: u64 = 100_000_000;
+
+/// The most a motor's two amplitudes may be together, wired (as [`rumble_report`] keeps them).
+pub const AMP_SUM_MAX: u64 = 511;
+
+/// A frame's two amplitudes (bits 10 to 19 and 30 to 39 of its 40) scaled down together when they pass
+/// [`AMP_SUM_MAX`].
+fn limit_frame(frame: &mut [u8]) {
+    let mut b = [0u8; 8];
+    b[..5].copy_from_slice(frame);
+    let v = u64::from_le_bytes(b);
+    let (first, second) = ((v >> 10) & 0x3ff, (v >> 30) & 0x3ff);
+    let sum = first + second;
+    if sum > AMP_SUM_MAX {
+        let v = (v & !((0x3ff << 10) | (0x3ff << 30)))
+            | ((first * AMP_SUM_MAX / sum) << 10)
+            | ((second * AMP_SUM_MAX / sum) << 30);
+        frame.copy_from_slice(&v.to_le_bytes()[..5]);
+    }
+}
+
+/// The game's own HD Rumble 2 report (RenHDrum's, through SDL's effect call) as it is written to the controller: `data`
+/// when it is one (0x02, 64 bytes), each frame's amplitudes within what a USB port powers ([`AMP_SUM_MAX`]: what the
+/// game sends is not trusted for that), cut to the interface's output report length; `None` otherwise.
+#[must_use]
+pub fn game_report(data: &[u8], len: usize) -> Option<Vec<u8>> {
+    if data.len() != 64 || data[0] != 0x02 {
+        return None;
+    }
+    let mut out = data.to_vec();
+    for motor in 0..2 {
+        let m = 1 + motor * 16;
+        for f in 0..3 {
+            limit_frame(&mut out[m + 1 + f * 5..m + 6 + f * 5]);
+        }
+    }
+    out.truncate(len.min(64));
+    Some(out)
+}
+
 /// The rumble's output report 0x02 on the HID interface (`len` bytes, at most 64): for each of the two motors, a byte
 /// 0x50 + a count, then three frames. Wired, the two amplitudes of a motor are kept to 511 together, as the
 /// Switch2Connect bridge keeps them, for what a USB port can power. (Laid out so by that bridge's source, and measured
@@ -1042,6 +1083,8 @@ mod os {
         changed: AtomicBool,
         sensors: AtomicBool,
     }
+    /// The game's own report (HOS_SWITCH2_HD), until the rumble thread writes it, and when one last came (0: never).
+    static GAME_REPORT: Mutex<(Option<[u8; 64]>, u64)> = Mutex::new((None, 0));
     static SHARED: Shared = Shared {
         low: AtomicU32::new(0),
         high: AtomicU32::new(0),
@@ -1053,6 +1096,19 @@ mod os {
         SHARED.low.store(u32::from(low), Ordering::Relaxed);
         SHARED.high.store(u32::from(high), Ordering::Relaxed);
         SHARED.changed.store(true, Ordering::Relaxed);
+        true
+    }
+    extern "C" fn v_effect(_: *mut std::ffi::c_void, data: *const std::ffi::c_void, size: i32) -> bool {
+        if data.is_null() || size != 64 {
+            return false;
+        }
+        let mut report = [0u8; 64];
+        // SAFETY: SDL hands its callback `size` readable bytes.
+        report.copy_from_slice(unsafe { std::slice::from_raw_parts(data.cast::<u8>(), 64) });
+        if super::game_report(&report, 64).is_none() {
+            return false;
+        }
+        *GAME_REPORT.lock().unwrap_or_else(PoisonError::into_inner) = (Some(report), now_ns().max(1));
         true
     }
     extern "C" fn v_sensors(_: *mut std::ffi::c_void, on: bool) -> bool {
@@ -1107,6 +1163,7 @@ mod os {
                 super::button::COUNT,
                 super::AXES,
                 v_rumble,
+                v_effect,
                 v_sensors,
             ) else {
                 tracing::warn!("switch2: SDL3 did not take the controller's virtual pad: the controller let go");
@@ -1176,12 +1233,43 @@ mod os {
         let mut r = Rumble::new();
         let mut seen = u32::MAX;
         let ev = Event::new();
+        let (mut was_own, mut silence) = (false, 0u8);
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(12));
+            // (4 ms while the game's own reports come, which RenHDrum paces 15 ms apart: none waits for the 12 ms)
+            let own = {
+                let at = GAME_REPORT.lock().unwrap_or_else(PoisonError::into_inner).1;
+                at != 0 && now_ns().saturating_sub(at) < super::GAME_REPORT_NS
+            };
+            std::thread::sleep(std::time::Duration::from_millis(if own { 4 } else { 12 }));
             let Some(hid) = hid_now.lock().unwrap_or_else(PoisonError::into_inner).clone() else { continue };
             let g = generation.load(Ordering::SeqCst);
             if g != seen {
                 (seen, r) = (g, Rumble::new());
+            }
+            if own {
+                let report = GAME_REPORT.lock().unwrap_or_else(PoisonError::into_inner).0.take();
+                if let Some(out) = report.and_then(|r| super::game_report(&r, hid.out_len.max(1))) {
+                    // SAFETY: the handle is open; out and the OVERLAPPED live until done or cancelled.
+                    let _ = overlapped(hid.h, &ev, 40, |ov, got| unsafe {
+                        WriteFile(hid.h, out.as_ptr(), out.len() as u32, got, ov)
+                    });
+                }
+                was_own = true;
+                continue;
+            }
+            // (the game's reports stopped: it left that way of playing, or ended mid-rumble. The controller holds its
+            // last report, so silent ones follow, as the motors' own stop)
+            if std::mem::take(&mut was_own) {
+                silence = 3;
+            }
+            if silence > 0 {
+                silence -= 1;
+                let out = super::rumble_report(0, 0, silence, hid.out_len.max(1));
+                // SAFETY: the handle is open; out and the OVERLAPPED live until done or cancelled.
+                let _ = overlapped(hid.h, &ev, 40, |ov, got| unsafe {
+                    WriteFile(hid.h, out.as_ptr(), out.len() as u32, got, ov)
+                });
+                continue;
             }
             let (lo, hi) = (SHARED.low.load(Ordering::Relaxed) as u16, SHARED.high.load(Ordering::Relaxed) as u16);
             let changed = SHARED.changed.swap(false, Ordering::Relaxed);
@@ -1454,6 +1542,24 @@ mod tests {
         };
         assert_eq!(answer, (result::OK, state[..4].to_vec()));
         assert_eq!(a.serve(&[]), (result::FAILED, vec![3]), "the answer taken once");
+    }
+
+    #[test]
+    fn only_a_whole_hd_rumble_2_report_of_the_game_s_is_written() {
+        let mut own = [0u8; 64];
+        own[0] = 0x02;
+        assert_eq!(super::game_report(&own, 64).map(|r| r.len()), Some(64));
+        assert_eq!(super::game_report(&own, 49).map(|r| r.len()), Some(49), "cut to the interface's length");
+        assert_eq!(super::game_report(&own[..63], 64), None);
+        // frames the builder's own encoder made pass as they are; louder than a port powers, both bands come down
+        let quiet = super::rumble_report(0xffff, 0xffff, 0, 64);
+        assert_eq!(super::game_report(&quiet, 64), Some(quiet.clone()));
+        let mut loud = quiet;
+        loud[2..7].copy_from_slice(&super::rumble_frame(900, 900));
+        let kept = super::game_report(&loud, 64).unwrap();
+        assert_eq!(&kept[2..7], &super::rumble_frame(255, 255));
+        own[0] = 0x80;
+        assert_eq!(super::game_report(&own, 64), None);
     }
 
     #[test]

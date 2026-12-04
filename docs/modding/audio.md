@@ -163,7 +163,7 @@ narration.play();                                                   // ...back u
 
 ## The controller speaker
 
-A mod with `audio.pad` chooses which of the game's own sounds play on a DualSense's speaker (on a USB cable), or on
+A mod with `audio.pad` chooses which of the game's own sounds play on a DualSense's speaker (on a USB cable or over Bluetooth), or on
 headphones in its jack, as the player's Controller speaker page sets the speaker up. It names them by the game's sound
 archives (`Sound/Resource/<archive>.bars.zs`) and the sounds in them, with patterns: `*` for any run of characters,
 `?` for one, `|` between alternatives, each matched whole and with case. A sound's name may carry a few bytes of its

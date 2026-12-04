@@ -73,6 +73,17 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "draws_skipped_line": "&opts.fps_dev_show[5]",
     "drs_min_scale": "&opts.drs_min_scale",
     "dualsense_hd_haptics": "&opts.ds_hd_haptics",
+    "dualsense_hd_triggers": "&opts.ds_hd_triggers",
+    "dualsense_light_bar": "&opts.dualsense_light_bar",
+    "touchpad_map_pause": "&opts.touchpad_map_pause",
+    "hookshot_deep_fire": "&opts.hookshot_deep_fire",
+    "hookshot_cancel": "&opts.hookshot_cancel",
+    "dualsense_crisp_notes": "&opts.dualsense_crisp_notes",
+    "rumble_low_boost": "&opts.rumble_low_boost",
+    "xbox_rumble_direct": "&opts.xbox_rumble_direct",
+    "xbox_rumble_detail": "&opts.xbox_rumble_detail",
+    "xbox_rumble_accents": "&opts.xbox_rumble_accents",
+    "xbox_trigger_mix": "&opts.xbox_trigger_mix",
     "dynamic_resolution": "&dyn_res_ui",
     "fast_forward_speed": "&opts.fast_forward_speed",   # (#2800: system/gameplay's Fast-forward speed, an area mod's setting)
     "fast_forward_trigger": "&opts.fast_forward_trigger",   # (#2800: system/gameplay's Fast-forward trigger, an area mod's setting)

@@ -62,7 +62,7 @@ export const TABS: readonly Panel[] = [
   ] },
   { key: "audio", label: "Audio", entries: [
     { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker", after: "audio_output",
-      help: "Plays Navi and other game sounds on a DualSense's own speaker, or on headphones in its jack: which sounds, and how loud. The controller must be on a USB cable. Wireless: works with a Pico 2 W dongle running DS5Dongle (awalol)." },
+      help: "Plays Navi and other game sounds on a DualSense's own speaker, or on headphones in its jack: which sounds, and how loud. The controller must be on a USB cable, or on Bluetooth with DualSense HD Haptics on. It also works through a Pico 2 W dongle running DS5Dongle (awalol)." },
     { own: "microphone_level", after: "test_microphone" },
   ] },
   { key: "gameplay", label: "Gameplay", entries: [

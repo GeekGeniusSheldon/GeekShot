@@ -902,6 +902,7 @@ int game_builder_pad_rumble_triggers(void *pad, uint16_t left, uint16_t right, u
 // game/game.h `game_builder_pad_hid_write`: one output report to the pad's HID device, written by the builder off
 // its connection's thread: `size` when queued and the pad's writes before it went through, -1 when one of them
 // failed (a failure is heard of one write late), the queue was full, or the report is not one the pad takes.
+// 0 for a Switch pad's rumble (0x10) not taken because its last write is under way.
 //
 // # Safety
 // `data` holds `size` bytes, or is null.
@@ -942,6 +943,12 @@ uint64_t game_builder_pad_steam_handle(void *pad);
 
 // game/game.h `game_builder_pad_wireless`.
 int game_builder_pad_wireless(void *pad);
+
+// game/game.h `game_builder_pad_battery`: the percent while the pad runs on its battery, else -1.
+int game_builder_pad_battery(void *pad);
+
+// game/game.h `game_builder_pad_touch`: the first finger across the touchpad, 0 to 1000, or -1.
+int game_builder_pad_touch(void *pad);
 
 // game/game.h `game_builder_deck_imu`: the Steam Deck's own sensors wanted from the next poll on (`want`: no pad
 // with sensors of its own and Motion controls on; 0 stops the builder's reader, its setting put back), and the last
@@ -1108,11 +1115,15 @@ uint64_t game_clock_read_lr(void);
 // (`host/nn_vi.c`'s `fps_refresh`) counts a movie as playing for a quarter second after it. Any thread.
 int64_t game_movie_seen_ns(void);
 
+// The fast-forward multiplier the host wants this frame, in percent: 100 when the Fast-forward trigger is off or not
+// held, else the Fast-forward speed setting (150 to 400). The host calls it once per present, just before
+// `game_presented`, so the real-time step that frame reads the new speed (`game_core::video::set_fast_forward_percent`).
+// The present's thread.
+void game_set_fast_forward(int32_t percent);
+
 // The game presented a frame, at `now_ns` on the host's clock, the host pacing at `cap` frames a second (after its
 // own `fps_refresh`): the real-time step's game part (`realtime_step`: the Camera and Game speed rows read, the
 // limiter, the engine's rate and the frame's seconds). The present's thread.
-void game_set_fast_forward(int32_t percent);
-
 void game_presented(int64_t now_ns, uint32_t cap);
 
 // A setting's value now by its old number (`HOS_OPT_*`), for an input movie's recording of it: 1 with `*value`, 0 no
@@ -1585,6 +1596,28 @@ void *game_texture_replacement_image(int i, uint32_t max_side, uint32_t *w, uint
 
 // An image `game_texture_replacement_image` gave, given back. Any thread.
 void game_texture_replacement_free(void *pixels);
+
+// `game_hookshot_input(buttons, pull, deep_fire, cancel, blocked)`: the controller word the game is given, with the
+// Hookshot's "squeeze to fire" and "let go to cancel" applied while it is on ZR. `pull` is R2's, 0 to 1000;
+// `blocked` (the Insert menu, the game's input held) leaves the word alone and forgets what was under way.
+uint64_t game_hookshot_input(uint64_t buttons, int pull, int deep_fire, int cancel, int blocked);
+
+// `game_pad_light(rgb)`: 0 when Link's life is not known, else 1 with the light bar's colour in `rgb`'s three bytes.
+//
+// # Safety
+// `rgb` is null or three bytes, writable.
+int game_pad_light(uint8_t *rgb);
+
+// `game_trigger_state(item, ammo, hits)`: 0 when both triggers are to be let go (no Link in play: a load, the title screen;
+// the pause menu or a panel page; or a wait for the ocarina's notes); else 1, with RenHDrum's `RENHDRUM_ITEM_*` of what Link holds on ZR in
+// `item` and its ammunition in `ammo` (-1: it has none, or it was not read). `hits` is set, when 1, to how many times
+// Link has been hit in play so far. Any thread.
+//
+// # Safety
+// `item`, `ammo` and `hits` are each null or writable.
+int game_trigger_state(int *item,
+                       int *ammo,
+                       int *hits);
 
 // One present: its input handed to the UI thread and the newest frame given back (the renderer's until its next
 // call), and what the UI asks of the renderer in `out`. Null while UI is off or before its first frame.

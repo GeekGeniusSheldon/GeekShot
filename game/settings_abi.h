@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xd838cbafbbf8dab9ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0xf27e6e31ed705b3aull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -42,6 +42,17 @@ typedef struct LsSettings {
     int32_t vibration;                       /* vibration (controls: renderer, host) */
     int32_t rumble_strength;                 /* rumble_strength (controls: host) */
     int32_t dualsense_hd_haptics;            /* dualsense_hd_haptics (controls: host) */
+    int32_t dualsense_hd_triggers;           /* dualsense_hd_triggers (controls: host) */
+    int32_t dualsense_light_bar;             /* dualsense_light_bar (controls: host) */
+    int32_t touchpad_map_pause;              /* touchpad_map_pause (controls: host) */
+    int32_t hookshot_deep_fire;              /* hookshot_deep_fire (controls: host) */
+    int32_t hookshot_cancel;                 /* hookshot_cancel (controls: host) */
+    int32_t dualsense_crisp_notes;           /* dualsense_crisp_notes (controls: host) */
+    int32_t rumble_low_boost;                /* rumble_low_boost (controls: host) */
+    int32_t xbox_rumble_direct;              /* xbox_rumble_direct (controls: host) */
+    int32_t xbox_rumble_detail;              /* xbox_rumble_detail (controls: host) */
+    int32_t xbox_rumble_accents;             /* xbox_rumble_accents (controls: host) */
+    int32_t xbox_trigger_mix;                /* xbox_trigger_mix (controls: host) */
     int32_t motion_controls;                 /* motion_controls (controls: host) */
     int32_t motion_sensitivity_x;            /* motion_sensitivity_x (controls: host) */
     int32_t motion_sensitivity_y;            /* motion_sensitivity_y (controls: host) */
@@ -312,6 +323,17 @@ typedef struct LsSettings {
     X(vibration, "vibration") \
     X(rumble_strength, "rumble_strength") \
     X(dualsense_hd_haptics, "dualsense_hd_haptics") \
+    X(dualsense_hd_triggers, "dualsense_hd_triggers") \
+    X(dualsense_light_bar, "dualsense_light_bar") \
+    X(touchpad_map_pause, "touchpad_map_pause") \
+    X(hookshot_deep_fire, "hookshot_deep_fire") \
+    X(hookshot_cancel, "hookshot_cancel") \
+    X(dualsense_crisp_notes, "dualsense_crisp_notes") \
+    X(rumble_low_boost, "rumble_low_boost") \
+    X(xbox_rumble_direct, "xbox_rumble_direct") \
+    X(xbox_rumble_detail, "xbox_rumble_detail") \
+    X(xbox_rumble_accents, "xbox_rumble_accents") \
+    X(xbox_trigger_mix, "xbox_trigger_mix") \
     X(motion_controls, "motion_controls") \
     X(motion_sensitivity_x, "motion_sensitivity_x") \
     X(motion_sensitivity_y, "motion_sensitivity_y") \

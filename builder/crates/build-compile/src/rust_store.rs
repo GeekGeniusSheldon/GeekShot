@@ -46,6 +46,8 @@ const EXTRA: &[&str] = &[
     "game",
     // (script's build compiles QuickJS)
     "third_party/quickjs-ng",
+    // (game/crates/renhdrum's sources)
+    "third_party/renhdrum/src",
     "third_party/fonts",
     "third_party/oxc-runtime",
     "docs/modding/template",

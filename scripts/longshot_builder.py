@@ -33,7 +33,7 @@ release's build jobs builds both: the packager for itself, and the longshot-buil
   (`longshot-builder dev tools install`). Needs the zstd program (the archives are .tar.zst).
 - `check`: a built program's headers, as `build` checks its own output: x86-64, and a Linux program that loads glibc's
   libraries only (GLIBC_2.35 at most: the game's floor, Ubuntu 22.04), a Windows one with Windows' own only. It reads the program before anything runs it (a Windows one cannot run on
-  the Linux runner that built it) and shares scripts/renhdrum.py's readers of ELF and PE headers.
+  the Linux runner that built it) and shares scripts/rust_toolchain.py's readers of ELF and PE headers.
 
 `build` compiles the longshot-builder package with Cargo.toml's profile (dist, the release's: thin LTO, 16 codegen
 units, no debug info but its symbols; release, a developer's quicker one). With --symbols <file> (the release's) the
@@ -68,14 +68,14 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (python -I leaves the script's folder off the path)
 import helpers  # noqa: E402
-import renhdrum  # noqa: E402
+import rust_toolchain  # noqa: E402
 from helpers import ROOT  # noqa: E402
 
 RUST_DIR = os.path.join(ROOT, "builder")   # (the builder's crates; the Cargo workspace and its Cargo.lock are the root's)
 TARGETS = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnullvm"}
-# (what the Linux program may load: renhdrum.SYSTEM_NEEDED, glibc's own libraries and GCC's unwinder, which every Linux
+# (what the Linux program may load: rust_toolchain.SYSTEM_NEEDED, glibc's own libraries and GCC's unwinder, which every Linux
 # system the game runs on has. X11, Wayland and xkbcommon are opened with dlopen by winit, never named here. Windows:
-# Windows' own DLLs, renhdrum.SYSTEM_IMPORT's and those the windows (builder/crates/ui: winit, rfd's file chooser) import,
+# Windows' own DLLs, rust_toolchain.SYSTEM_IMPORT's and those the windows (builder/crates/ui: winit, rfd's file chooser) import,
 # and the game's controllers' (hid, setupapi, winusb: SDL's, in the program that is the game too), all in System32)
 WINDOWS_UI_IMPORT = re.compile(r"^(gdi32|dwmapi|uxtheme|imm32|comctl32|comdlg32|shell32|ole32|oleaut32|shlwapi|"
                                r"propsys|uiautomationcore|winmm|dbghelp|version|opengl32|crypt32|secur32|psapi|combase|dwrite|"
@@ -122,16 +122,16 @@ def problems(data, target, this_pc=False):
     if target == "windows":
         if is_elf:
             return ["a Linux (ELF) program, not a Windows one (--target windows)"]
-        machine, imports, _ = renhdrum.pe_info(data)
+        machine, imports, _ = rust_toolchain.pe_info(data)
         out = [] if machine == 0x8664 else ["machine %#x, not x86-64" % machine]
         return out + ["needs %s, which is not part of Windows: a player would need it installed" % i
-                      for i in imports if not (renhdrum.SYSTEM_IMPORT.match(i) or WINDOWS_UI_IMPORT.match(i))]
+                      for i in imports if not (rust_toolchain.SYSTEM_IMPORT.match(i) or WINDOWS_UI_IMPORT.match(i))]
     if not is_elf:
         return ["not a Linux (ELF) program (--target linux)"]
-    machine, needed, _ = renhdrum.elf_info(data)
+    machine, needed, _ = rust_toolchain.elf_info(data)
     out = [] if machine == 62 else ["machine %#x, not x86-64" % machine]
     out += ["needs %s, which is not glibc's: a player would need it installed (X11 and Wayland are loaded at run time)" % n
-            for n in needed if not renhdrum.SYSTEM_NEEDED.match(n)]
+            for n in needed if not rust_toolchain.SYSTEM_NEEDED.match(n)]
     if not elf_interpreter(data):
         out.append("asks for no program interpreter: not a program linked against glibc")
     versions = {tuple(int(x) for x in m.groups()) for m in re.finditer(rb"GLIBC_(\d+)\.(\d+)", data)}
@@ -263,7 +263,7 @@ def offline_cargo_home(cache, work):
     home, crates = os.path.join(work, "cargo-home"), os.path.join(work, "crates")
     shutil.rmtree(home, ignore_errors=True)
     shutil.rmtree(crates, ignore_errors=True)
-    renhdrum.vendor_crates(cache, crates, lock=os.path.join(ROOT, "Cargo.lock"))
+    rust_toolchain.vendor_crates(cache, crates, lock=os.path.join(ROOT, "Cargo.lock"))
     os.makedirs(home)
     with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
         f.write('[source.crates-io]\nreplace-with = "pinned"\n\n[source.pinned]\ndirectory = "%s"\n'
@@ -293,7 +293,7 @@ def rust_objcopy(bin_dir):
     """(llvm-objcopy as the pinned Rust ships it, in rustc's own folder, and the environment it runs in: it loads the
     toolchain's LLVM), for the toolchain whose bin/ is bin_dir"""
     prefix, exe = os.path.dirname(bin_dir), ".exe" if os.name == "nt" else ""
-    tool = os.path.join(prefix, "lib", "rustlib", TARGETS[renhdrum.host()], "bin", "rust-objcopy" + exe)
+    tool = os.path.join(prefix, "lib", "rustlib", TARGETS[rust_toolchain.host()], "bin", "rust-objcopy" + exe)
     if not os.path.isfile(tool):
         fail("the pinned Rust has no %s" % tool)
     env = dict(os.environ)
@@ -385,7 +385,7 @@ def keep_file(src, out):
 
 
 def cmd_build(a):
-    target = a.target or renhdrum.host()
+    target = a.target or rust_toolchain.host()
     triple = TARGETS[target]
     exe = ".exe" if os.name == "nt" else ""
     if target == "windows":
@@ -401,7 +401,7 @@ def cmd_build(a):
         if sysroot and not os.path.isdir(os.path.join(sysroot, "usr", "lib")):
             fail("--sysroot %s has no usr/lib: tools.lock's sysroot (`longshot-builder dev tools install`)" % sysroot)
     cache = os.path.abspath(a.cache or os.path.join(ROOT, "build", "longshot-builder-rust"))
-    bin_dir = renhdrum.toolchain(cache, target)
+    bin_dir = rust_toolchain.toolchain(cache, target)
     out = os.path.abspath(a.out or os.path.join(ROOT, "build-windows" if target == "windows" else "build-linux",
                                                 NAMES[target]))
     # (the crates, offline: a cargo directory source in a cargo home of its own, made again each time from the checked
@@ -449,7 +449,7 @@ def cmd_build(a):
         env.pop(k, None)
     cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--profile", a.profile, "--locked", "--offline",
            "-p", "longshot-builder", "--target", triple] + (["--jobs", str(a.jobs)] if a.jobs else [])
-    print("longshot_builder: %s (Rust %s, linker %s)" % (" ".join(cmd[1:]), renhdrum.RUST_VERSION, linker), flush=True)
+    print("longshot_builder: %s (Rust %s, linker %s)" % (" ".join(cmd[1:]), rust_toolchain.RUST_VERSION, linker), flush=True)
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         fail("cargo build failed")
     built = os.path.join(work, "target", triple, a.profile, NAMES[target])
@@ -495,7 +495,7 @@ def linux_link(linker, sysroot, work, under):
 
 def cmd_packager(a):
     """longshot-packager (builder/crates/longshot-packager) for this Linux system, which runs it and never ships it"""
-    if renhdrum.host() != "linux":
+    if rust_toolchain.host() != "linux":
         fail("packager builds for the Linux system that runs it; elsewhere: cargo build --release -p longshot-packager")
     triple = TARGETS["linux"]
     cache = os.path.abspath(a.cache or os.path.join(ROOT, "build", "longshot-builder-rust"))
@@ -508,7 +508,7 @@ def cmd_packager(a):
         tools = os.path.join(cache, "link-tools")
         linker = os.path.join(lock_tool("llvm", "linux-x64", os.path.join(tools, "llvm"), cache), "bin", "clang")
         sysroot = lock_tool("sysroot", "linux-x64", os.path.join(tools, "sysroot"), cache)
-    bin_dir = renhdrum.toolchain(cache, "linux")
+    bin_dir = rust_toolchain.toolchain(cache, "linux")
     out = os.path.abspath(a.out or os.path.join(ROOT, "build-linux", "longshot-packager"))
     work = os.path.abspath(a.work or cache + "-work")
     home = offline_cargo_home(cache, work)
@@ -533,7 +533,7 @@ def cmd_packager(a):
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(["-C", "link-arg=-Wl,--build-id=none"] + flags)
     cmd = [os.path.join(bin_dir, "cargo"), "build", "--profile", "release", "--locked", "--offline",
            "-p", "longshot-packager", "--target", triple] + (["--jobs", str(a.jobs)] if a.jobs else [])
-    print("longshot_builder: %s (Rust %s, linker %s)" % (" ".join(cmd[1:]), renhdrum.RUST_VERSION, linker), flush=True)
+    print("longshot_builder: %s (Rust %s, linker %s)" % (" ".join(cmd[1:]), rust_toolchain.RUST_VERSION, linker), flush=True)
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         fail("cargo build -p longshot-packager failed")
     built = os.path.join(work, "target", triple, "release", "longshot-packager")
@@ -554,10 +554,10 @@ def cmd_game_rust(a):
     rust.rs). The release adds it to the pack at longshot-rs/prebuilt/<platform>/ (`longshot-packager release sources
     --add`), and a build of the tree the program carries links it (build-driver's sources::carried_rust). Windows: the
     crates' C (QuickJS-ng) compiled by llvm-mingw (--llvm-mingw, else LONGSHOT_MINGW)."""
-    target = a.target or renhdrum.host()
+    target = a.target or rust_toolchain.host()
     triple = GAME_RUST_TARGETS[target]
     cache = os.path.abspath(a.cache or os.path.join(ROOT, "build", "longshot-builder-rust"))
-    bin_dir = renhdrum.toolchain(cache, target)
+    bin_dir = rust_toolchain.toolchain(cache, target)
     work = os.path.abspath(a.work or cache + "-game-work")
     home = offline_cargo_home(cache, work)
     exe = ".exe" if os.name == "nt" else ""
@@ -586,7 +586,7 @@ def cmd_game_rust(a):
                     "PATH": os.pathsep.join([bin_dir, mbin, os.environ.get("PATH", "")])})
     cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--profile", "game", "--locked", "--offline",
            "-p", "longshot-rs", "--target", triple] + (["--jobs", str(a.jobs)] if a.jobs else [])
-    print("longshot_builder: %s (Rust %s)" % (" ".join(cmd[1:]), renhdrum.RUST_VERSION), flush=True)
+    print("longshot_builder: %s (Rust %s)" % (" ".join(cmd[1:]), rust_toolchain.RUST_VERSION), flush=True)
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         fail("cargo build -p longshot-rs failed")
     built = os.path.join(work, "target", triple, "game", "liblongshot_rs.a")

@@ -37,7 +37,7 @@ def main():
         base = {k: v for k, v in os.environ.items() if k not in SWITCHES}
         for mode, env in (("off", {"HOS_PAD_SPEAKER": "0"}),
                           ("modes", {}),
-                          ("menu", {}), ("ride", {}), ("ride_other", {}), ("wrap", {}), ("reject", {}), ("play", {}),
+                          ("menu", {}), ("ride", {}), ("ride_other", {}), ("wrap", {}), ("reject", {}), ("bluetooth", {}), ("play", {}),
                           ("legacy", {"HOS_PAD_SPEAKER_HPF": "0", "HOS_PAD_SPEAKER_LIMITER": "0", "HOS_PAD_SPEAKER_LOW_LATENCY": "0"})):
             subprocess.run([str(exe), mode], check=True, timeout=60, env={**base, **env})
     # the mixer hands it every frame, and both ways out of the game give the jack back
@@ -75,15 +75,19 @@ def main():
     # the vibration's stream carries the speaker's channels (host/rumble_renhdrum.c), both ways out of its pull
     vib = (ROOT / "host/rumble_renhdrum.c").read_text(encoding="utf-8")
     pull = vib[vib.index("static void usb_pull("):vib.index("int rh_usb_find(void *pad)")]
-    assert pull.count("hos_pad_speaker_fill(f, frames);") == 2, "usb_pull does not hand the speaker its channels"
+    assert pull.count("speaker_first(l, f, frames)") == 2, "usb_pull does not hand the speaker its channels"
+    first = vib[vib.index("static void speaker_first("):vib.index("static void speaker_other(")]
+    assert "hos_pad_speaker_fill(f, frames);" in first, "the first cable's channels do not reach the speaker"
+    # (the other cabled pads add what the game's sounds added, keeping their own HD Haptics' taps)
+    assert "f[i * 4 + ch] + mirror[" in vib[vib.index("static void speaker_other("):vib.index("static void usb_pull(")]
     # one speaker block for HD Haptics and the game's sounds: opened and given back in usb_speaker_sync alone
     assert vib.count("rh.hd_haptics_speaker_block(") == 1, "the cable's speaker is opened in more than one place"
-    sync = vib[vib.index("static int usb_speaker_sync("):vib.index("static void usb_hd_set(int on) {")]
+    sync = vib[vib.index("static int usb_speaker_sync("):vib.index("static void usb_hd_set(Link *l, int on) {")]
     assert "rh.hd_haptics_speaker_block(" in sync
     # (#2822 B12: with the builder's pads, the speaker's report and the pad's sound card are still found: the effect
     # goes to the builder, which looks up the pad's device container for the game, never handing it a path)
     sdl = (ROOT / "host/hos_sdl.c").read_text(encoding="utf-8")
-    endpoint = sdl[sdl.index("int hos_sdl_pad_audio_endpoint(void *pad) {"):]
+    endpoint = sdl[sdl.index("static int pad_endpoint(void *pad, PadVolume *volume) {"):]
     endpoint = endpoint[:endpoint.index("\n}\n")]
     assert "game_builder_pad_container(pad, " in endpoint, "the builder's DualSense: its sound card is never found"
     effect = sdl[sdl.index("int hos_sdl_pad_effect(void *pad,"):]

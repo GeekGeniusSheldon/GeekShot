@@ -114,6 +114,7 @@ static void hos_sdl_hint(const char *name, const char *value) { (void)name; (voi
 static uint64_t GetTickCount64(void) { return clock_ms; }
 static struct { void *PutAudioStreamData,*OpenAudioDeviceStream,*ResumeAudioStreamDevice,*OpenAudioDevice,*PauseAudioDevice; } f;
 #define CALL(type, fn) ((type)f.fn)
+int rh_usb_token_of(const void *pad) { (void)pad; return -1; }   /* (host/rumble_renhdrum.c: no pad here) */
 /* PRODUCTION_SOUND */
 
 /* Queue-lock spies: close must not hold the mutex when SDL synchronizes the callback. */

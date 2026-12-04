@@ -124,6 +124,7 @@ int setting_value(const char *field, int otherwise) {
 /* (the ocarina's note wait, game.h: none here) */
 int game_note_wait(void) { return 0; }
 int game_note_wait_poll(void) { return 0; }
+int hos_pad_touch_presses(void) { return 0; }   /* (pad_sdl.c's touchpad as Map and Pause) */
 int game_note_kind(void) { return 0; }
 static short GetAsyncKeyState(int vk) { return held[vk & 255] ? (short)0x8000 : 0; }
 static int64_t hos_now_ns(void) { return 0; }

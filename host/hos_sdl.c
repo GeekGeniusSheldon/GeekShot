@@ -21,6 +21,7 @@
 #include <setupapi.h>
 #include <devpropdef.h>
 #include <mmdeviceapi.h>
+#include <endpointvolume.h>
 #include <propsys.h>
 #include <objbase.h>
 #endif
@@ -745,7 +746,32 @@ int hos_sdl_output_resolve(const char *id) {
 
 /* Match the HID interface and the Windows audio endpoint by device container. SDL exposes only the endpoint's
    display name, so require that name to be unique in both lists; never guess when either identity is unavailable. */
-int hos_sdl_pad_audio_endpoint(void *pad) {
+typedef struct { int set; float level; int mute, done; } PadVolume;   /* (Windows' own volume of the matched endpoint) */
+#ifndef _WIN32
+static int endpoint_guessed;   /* (several DualSense cards: which is a pad's is not known) */
+/* No device container to match on here, and SDL gives a device only its name (#3003). The card the pad's vibration
+   already plays on, when it holds one (every cabled pad plays the same speaker sounds, so which of two cards is whose
+   changes nothing on the speakers; the headphone jack is not used then, hos_sdl_pad_audio_guessed); else the one
+   four-channel DualSense card there is, and none when there are several. */
+static int pad_endpoint_by_name(void *pad) {
+    int rh_usb_token_of(const void *pad);   /* (host/rumble_renhdrum.c) */
+    if (!pad) return -1;
+    const int held = rh_usb_token_of(pad);
+    int token = -1, cards = 0;
+    const int n = hos_sdl_output_count();
+    for (int i = 0; i < n; i++) {
+        char id[HOS_OUTPUT_ID_CAP], name[HOS_OUTPUT_NAME_CAP];
+        if (!hos_sdl_output_info(i, id, (int)sizeof id, name, (int)sizeof name)) continue;
+        if (!strstr(name, "DualSense") && !strstr(name, "Wireless Controller")) continue;
+        if (hos_sdl_output_channels(i) < 4) continue;
+        if (++cards == 1) token = hos_sdl_output_resolve(id);
+    }
+    endpoint_guessed = cards > 1;
+    if (held >= 0) return held;
+    return cards == 1 ? token : -1;
+}
+#endif
+static int pad_endpoint(void *pad, PadVolume *volume) {
 #ifdef _WIN32
     static const DEVPROPKEY container = {{0x8c7ed206,0x3f8a,0x4827,{0xb3,0xab,0xae,0x9e,0x1f,0xae,0xfc,0x6c}},2};
     static const PROPERTYKEY label = {{0xa45c254e,0xdf1c,0x4efd,{0x80,0x20,0x67,0xd1,0x46,0xa8,0x50,0xe0}},14};
@@ -779,6 +805,7 @@ int hos_sdl_pad_audio_endpoint(void *pad) {
     IMMDeviceEnumerator *e = NULL;
     IMMDeviceCollection *list = NULL;
     int token = -1, matches = 0;
+    IMMDevice *matched = NULL;
     char matched_name[HOS_OUTPUT_NAME_CAP] = "";
     if (SUCCEEDED(CoCreateInstance(&clsid, NULL, CLSCTX_ALL, &iid, (void **)&e)) && e &&
         SUCCEEDED(e->lpVtbl->EnumAudioEndpoints(e, eRender, DEVICE_STATE_ACTIVE, &list)) && list) {
@@ -802,7 +829,11 @@ int hos_sdl_pad_audio_endpoint(void *pad) {
                         if (hos_sdl_output_info(j, id, sizeof id, sdl_name, sizeof sdl_name) &&
                             !strcmp(name, sdl_name) && hos_sdl_output_channels(j) >= 4) {
                             token = hos_sdl_output_resolve(id);
-                            if (token >= 0) matches++, strcpy(matched_name, name);
+                            if (token >= 0) {
+                                matches++, strcpy(matched_name, name);
+                                if (matched) matched->lpVtbl->Release(matched);
+                                matched = d, matched->lpVtbl->AddRef(matched);
+                            }
                         }
                     }
                 }
@@ -831,14 +862,47 @@ int hos_sdl_pad_audio_endpoint(void *pad) {
         }
         if (labels != 1) matches = 0;
     }
+    if (volume && matches == 1 && matched) {
+        static const GUID volume_iid = {0x5cdf2c82,0x841e,0x4546,{0x97,0x22,0x0c,0xf7,0x40,0x78,0x22,0x9a}};
+        IAudioEndpointVolume *v = NULL;
+        if (SUCCEEDED(matched->lpVtbl->Activate(matched, &volume_iid, CLSCTX_ALL, NULL, (void **)&v)) && v) {
+            if (volume->set) {
+                volume->done = SUCCEEDED(v->lpVtbl->SetMasterVolumeLevelScalar(v, volume->level, NULL)) &&
+                               SUCCEEDED(v->lpVtbl->SetMute(v, volume->mute ? TRUE : FALSE, NULL));
+            } else {
+                BOOL mute = FALSE;
+                volume->done = SUCCEEDED(v->lpVtbl->GetMasterVolumeLevelScalar(v, &volume->level)) &&
+                               SUCCEEDED(v->lpVtbl->GetMute(v, &mute));
+                volume->mute = mute != FALSE;
+            }
+            v->lpVtbl->Release(v);
+        }
+    }
+    if (matched) matched->lpVtbl->Release(matched);
     if (list) list->lpVtbl->Release(list);
     if (e) e->lpVtbl->Release(e);
     if (SUCCEEDED(com)) CoUninitialize();
     return matches == 1 ? token : -1;
 #else
-    (void)pad;
-    return -1;
+    (void)volume;
+    return pad_endpoint_by_name(pad);
 #endif
+}
+int hos_sdl_pad_audio_endpoint(void *pad) { return pad_endpoint(pad, NULL); }
+int hos_sdl_pad_audio_guessed(void) {
+#ifdef _WIN32
+    return 0;
+#else
+    return endpoint_guessed;
+#endif
+}
+/* (longshot) Windows' volume (0 to 1) and mute of this pad's four-channel endpoint, read (set 0) or written: 1 when done.
+   Elsewhere never */
+int hos_sdl_pad_volume(void *pad, float *level, int *mute, int set) {
+    PadVolume v = {set, *level, *mute, 0};
+    pad_endpoint(pad, &v);
+    if (v.done && !set) *level = v.level, *mute = v.mute;
+    return v.done;
 }
 typedef struct {
     void (*pull)(void *user, uint8_t *out, int len);
@@ -1305,6 +1369,10 @@ uint64_t hos_sdl_pad_steam_handle(void *pad) {
     PAD_REMOTE(game_builder_pad_steam_handle(pad));
     return f.PadSteamHandle ? CALL(uint64_t (*)(void *), PadSteamHandle)(pad) : 0;
 }
+/* (longshot) a pad's battery percent while it runs on it, and the first finger across its touchpad (0 to 1000): -1 for
+   neither. Only the builder's pads say (build_core::pads) */
+int hos_sdl_pad_battery(void *pad) { PAD_REMOTE(game_builder_pad_battery(pad)); (void)pad; return -1; }
+int hos_sdl_pad_touch(void *pad) { PAD_REMOTE(game_builder_pad_touch(pad)); (void)pad; return -1; }
 /* (longshot, vibration: host/pad_sdl.c, host/rumble_renhdrum.c) a pad's transport: 1 wireless, 0 a cable, -1 when the
    SDL cannot say */
 int hos_sdl_pad_wireless(void *pad) {
@@ -1360,7 +1428,7 @@ void hos_sdl_hid_close(void *hid) {
 }
 /* (longshot) Headphones in a DualSense's jack (host/pad_speaker.c, once a second): 1 in, 0 out, -1 when it cannot be read
    (an SDL without its HID calls, a pad whose report says nothing). The pad's USB input report (0x01) carries it at byte 54,
-   bit 0 (bit 1: a microphone): read on a second handle to the pad (hos_sdl_hid_open, as the vibration's Bluetooth reports
+   bit 0 (bit 1: a microphone), its Bluetooth report (0x31) at byte 55: read on a second handle to the pad (hos_sdl_hid_open, as the vibration's Bluetooth reports
    are written), which Windows hands every report as it does SDL's own, emptied of the reports queued since the last
    second. Its path is never logged. */
 static void *hp_dev, *hp_pad;   /* (the reader's second handle, and the pad it reads: for that pad's open life only) */
@@ -1387,7 +1455,7 @@ int hos_sdl_pad_headphones(void *pad) {
         }
     }
     unsigned char report[80], seen[80];
-    int got = 0;
+    int got = 0, at = 54;
     for (int i = 0; i < 256; i++) {   /* (up to a second of reports queued: the newest counts) */
         const int n = CALL(int (*)(void *, unsigned char *, size_t, int), HidReadTimeout)(hp_dev, report, sizeof report, 0);
         if (n < 0) {
@@ -1396,11 +1464,13 @@ int hos_sdl_pad_headphones(void *pad) {
             return -1;
         }
         if (n == 0) break;
-        if (report[0] == 0x01 && n >= 55) memcpy(seen, report, sizeof seen), got = 1;
+        /* (Bluetooth's report 0x31 holds the same bytes one further on) */
+        if (report[0] == 0x01 && n >= 55) memcpy(seen, report, sizeof seen), at = 54, got = 1;
+        if (report[0] == 0x31 && n >= 56) memcpy(seen, report, sizeof seen), at = 55, got = 1;
     }
     if (!got) return hp_last >= 0 ? hp_last : -1;
-    const int now = seen[54] & 1;
-    if (now != hp_last) hos_log("sdl: the DualSense's plug status 0x%02x", seen[54]);
+    const int now = seen[at] & 1;
+    if (now != hp_last) hos_log("sdl: the DualSense's plug status 0x%02x", seen[at]);
     hp_last = now;
     return now;
 }

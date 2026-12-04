@@ -10,3 +10,5 @@
 pub use game_core;
 /// The game side: `game/game.h`'s functions (game/crates/longshot-game), over every game crate.
 pub use longshot_game;
+/// RenHDrum (third_party/renhdrum): its `renhdrum_*` C ABI, which host/rumble_renhdrum.c calls.
+pub use renhdrum;

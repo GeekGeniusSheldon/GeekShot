@@ -74,9 +74,9 @@ members = [
     "game/mods/voice-language",
     "game/mods/widescreen",
 ]
-# (third_party/'s crates are not members, so not linted or tested here: renhdrum is built apart (scripts/renhdrum.py), and
-# oxc-formatter's two are path dependencies by the manifests of game/crates/oxc-formatter and oxc-formatter-core)
-exclude = ["third_party", "game/crates/oxc-formatter", "game/crates/oxc-formatter-core"]
+# (third_party/'s crates are not members, so not linted or tested here: renhdrum and oxc-formatter's two are path
+# dependencies by the manifests of game/crates/renhdrum, oxc-formatter and oxc-formatter-core)
+exclude = ["third_party", "game/crates/oxc-formatter", "game/crates/oxc-formatter-core", "game/crates/renhdrum"]
 
 [workspace.package]
 version = "0.1.0"
@@ -124,6 +124,8 @@ content = { path = "game/crates/content" }
 api = { path = "game/crates/api" }
 script = { path = "game/crates/script" }
 longshot-game = { path = "game/crates/longshot-game" }
+# (some controllers' vibration, host/rumble_renhdrum.c: third_party/renhdrum's sources, built into longshot-rs)
+renhdrum = { path = "game/crates/renhdrum" }
 mod-format = { path = "game/crates/mod-format" }
 mod-manifest = { path = "game/crates/mod-manifest" }
 mod-archive = { path = "game/crates/mod-archive" }

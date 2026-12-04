@@ -76,7 +76,7 @@ class Build(unittest.TestCase):
                 f.write(b"program")
             return subprocess.CompletedProcess(cmd, 0)
         with mock.patch.object(lb, "RUST_DIR", os.path.join(folder, "checkout", "builder")), \
-                mock.patch.object(lb.renhdrum, "toolchain", lambda cache, std: os.path.join(folder, "rust", "bin")), \
+                mock.patch.object(lb.rust_toolchain, "toolchain", lambda cache, std: os.path.join(folder, "rust", "bin")), \
                 mock.patch.object(lb, "offline_cargo_home", lambda cache, work: os.path.join(work, "cargo-home")), \
                 mock.patch.object(lb, "shaderc_lib", lambda target, cache: os.path.join(cache, "shaderc", target)), \
                 mock.patch.object(lb, "problems", lambda data, target, this_pc=False: []), \
@@ -168,7 +168,7 @@ class OfflineCargoHome(unittest.TestCase):
 
     def test_the_source_is_the_directory(self):
         with tempfile.TemporaryDirectory() as work, \
-                mock.patch.object(lb.renhdrum, "vendor_crates", lambda cache, into, lock: os.makedirs(into)):
+                mock.patch.object(lb.rust_toolchain, "vendor_crates", lambda cache, into, lock: os.makedirs(into)):
             home = lb.offline_cargo_home(os.path.join(work, "cache"), work)
             with open(os.path.join(home, "config.toml"), encoding="utf-8") as f:
                 text = f.read()

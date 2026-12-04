@@ -70,6 +70,11 @@ impl Registry {
 pub fn available() -> bool {
     SITES.iter().all(|name| game_sites::placed(name))
 }
+/// Whether a mod's usable item is the one on ZR.
+#[must_use]
+pub fn custom_selected() -> bool {
+    registry().equipped.is_some()
+}
 /// Bind a resolved content item to its declaring mod.
 pub fn register(owner: &str, name: &str) -> bool {
     if !available() {

@@ -151,7 +151,7 @@ that changed are made again.
 | `longshot-game` / `longshot-game.exe` | The game (`build_core::game_layout::program_name`), which the builder starts; a player never does (a folder built by the old Windows Builder had it as `bin/longshot.exe`, which `host/hos_paths.h` still reads) |
 | `longshot_vk.so` / `longshot_vk.dll` | The renderer, beside the game |
 | `longshot_nvngx.dll_nr.dll` | Windows, a build with NVIDIA's NGX SDK: DLSS 5's forwarder beside the renderer, through which it calls the community FP16 model ([DLSS 5](../../user/dlss5.md)); `gpu/vk/dlss_nr_forwarder.c`, linked by `build-compile`'s `link_forwarder` |
-| `libSDL2-2.0.so.0`, `renhdrum.so` / `SDL2.dll`, `SDL3.dll`, `renhdrum.dll` | The controllers' libraries, beside the game; on Windows a shared FFmpeg's DLLs too |
+| `libSDL2-2.0.so.0` / `SDL2.dll`, `SDL3.dll` | The controllers' library, beside the game; on Windows a shared FFmpeg's DLLs too |
 | `image.bin` | The game's image: its modules laid out, patched and relocated. Made from the dump: it never leaves the PC |
 | `longshot_romfs.idx` | The romfs's index: where each file of the romfs is in the player's .nup ([below](#the-romfs-read-in-place)) |
 | `longshot_damaged_files.txt` | Only for an incomplete dump: its damaged files and what is read in their place |
@@ -455,7 +455,7 @@ pack at the end of its file (`builder/crates/build-driver/src/sources.rs`, the p
 `longshot-packager release sources` makes the pack):
 
 - **the tree** it builds from: `host/`, `gpu/`, the `third_party/` and `assets/` the build reads, the release's name
-  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`), RenHDrum's library;
+  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`);
 - **the build tools**, `tools.lock`'s for its platform, each at `tools/<name>/` in the tree.
 
 In the pack's tree is **the game's Rust**, `liblongshot_rs.a` built from that tree for the program's platform, at

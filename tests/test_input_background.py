@@ -143,6 +143,12 @@ void hos_gameplay_hud_toggle(void) { CHECK(!"unexpected HUD toggle with the shor
     # the mouse by: not looked at. Its presses, hos_hid_tap and host_taps, are production's, below)
     host_spies = """
 static void host_stick_read(int32_t stick[4]) { (void)stick; }
+int hos_pad_touch_presses(void) { return 0; }   /* (pad_sdl.c's touchpad as Map and Pause, and R2 for the Hookshot) */
+int hos_pad_r2_pull(void) { return 0; }
+uint64_t game_hookshot_input(uint64_t buttons, int pull, int deep_fire, int cancel, int blocked) {
+    (void)pull, (void)deep_fire, (void)cancel, (void)blocked;
+    return buttons;
+}
 static void host_drag_read(int32_t stick[4]) { (void)stick; }
 static void player_used(void) { player_stamps++; }
 static int flight_mode(void) { return -1; }   /* (the Debug tools off: no flight, no free camera) */

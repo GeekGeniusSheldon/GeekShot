@@ -188,7 +188,18 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Vibration strength | 25% to 200%, in steps of 25 | 100% |
 | | Test vibration | an action: Confirm buzzes the controller used last; the value says what plays it | Motors |
 | | DualSense HD Haptics | On, Off | On |
+| | DualSense game-aware triggers | On, Off | On |
+| | DualSense light bar and mic light | On, Off | On |
+| | Touchpad opens Map and Pause | On, Off | Off |
+| | Hookshot: squeeze to fire | On, Off | Off |
+| | Hookshot: let go to cancel | On, Off | Off |
 | | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard) | |
+| | DualSense: accent each note | On, Off | On |
+| | Lift weak rumble | 0 % to 100 % | 0 % |
+| | Xbox direct rumble | On, Off | Off |
+| | Xbox direct: detail on main motor | 0 % to 100 % | 50 % |
+| | Xbox direct: hit accents | 0 % to 100 % | 50 % |
+| | Xbox direct: trigger rumble | 0 % to 100 % | 20 % |
 | | Controller menu button | None, Home, Back left (GL), Back right (GR) | Home |
 | | Keyboard | On, Auto (ignores the keyboard while a controller is connected), Off; applies to gameplay and menu navigation; F1 and the enabled Insert shortcut remain available. A Steam Deck played in Desktop Mode outside Steam wants Auto or Off: Steam Input's Desktop layout sends its stick and buttons to the game as the arrow keys, Enter, Esc and Tab | On |
 | | Mouse camera | As the stick, Native, Off | Native |
@@ -405,11 +416,13 @@ helper asks you to.
   for a controller that plays later, above 0 the controller waits for a TV that plays later. With headphones in the
   controller's jack, **Headphones on the controller** decides: All sound (as on the console) plays the whole game on them
   and the TV is silent, Controller sounds sends them only what would play on the speaker, Off leaves them out; they have
-  their own volume. While an instrument's sound plays on the speaker the vibration is at half, as the motors would shake it into
+  their own volume. On a cable, while an instrument's sound plays on the speaker the vibration is at half, as the motors would shake it into
   crackling. With **DualSense HD Haptics** on, its taps play on the speaker together with these sounds; off, the speaker
-  plays these sounds alone. On Windows, the controller must be on a USB cable and Windows must identify its sound card as
-  belonging to it. The speaker is unavailable when the two cannot be matched, including on Linux for now; the vibration
-  plays as before there (a wired DualSense's voice coils included). Its sound card is not there over Bluetooth. The sounds are told apart by the archives of your own copy of the game, read at
+  plays these sounds alone. On a USB cable (Windows), Windows must identify its sound card as belonging to the
+  controller; the speaker is unavailable over the cable when the two cannot be matched. On Linux the card is found by its
+  name: with several DualSense cards and Vibration off, none is chosen. Over Bluetooth the speaker works with **DualSense HD
+  Haptics** on; headphones in the jack and a Controller sync above 0 are for the cable. Several DualSenses on the same
+  kind of connection play the same sounds; with some on a cable and some on Bluetooth, the cabled ones do. The sounds are told apart by the archives of your own copy of the game, read at
   the start.
 - **Mouse camera:** Native turns the camera with the mouse one to one, as in a PC game; As the stick uses the mouse in
   the right stick's place (<kbd>-</kbd> and <kbd>=</kbd> change the sensitivity in game); Off leaves the mouse out.
@@ -425,6 +438,17 @@ helper asks you to.
   grips, still experimental; any other its two motors); Basic plays the two motors on every controller.
   **Test vibration** says what plays the controller you used last. **DualSense HD Haptics** (on) adds the DualSense's
   speaker and its L2/R2 to that: soft taps from the speaker, and a kick in a trigger you hold when something hits.
+  **DualSense game-aware triggers** (on) makes R2 follow what Link holds on ZR: the bow and slingshot draw as you pull,
+  the Hookshot has a notch to aim at, the Megaton Hammer is heavy and strikes, Din's Fire hums. It changes only what you
+  feel, never what the game reads.
+- **DualSense light bar and mic light** (on): the bar flashes red when Link is hit and breathes orange at one heart or
+  less (after either it is blue); the microphone light breathes when the controller's battery is at 20 % or less.
+- **Hookshot: squeeze to fire** and **Hookshot: let go to cancel** (both off) change how the Hookshot and Longshot on ZR
+  work: squeezing an analog right trigger all the way fires without letting go; letting go of a held aim lowers it.
+- **Touchpad opens Map and Pause** (off): the left half of a DualSense or DualShock 4 touchpad presses Minus, the right
+  half Plus, and the touchpad no longer opens the Insert menu.
+- **Lift weak rumble** makes faint vibration easier to feel, and **Xbox direct rumble** (off) mixes the game's vibration
+  straight onto an Xbox pad's four motors.
 - **Motion** (a page on the Controls tab): the gyroscope aims where the game uses motion, with Switch Pro controllers,
   pads in Switch mode, DualSense and DualShock 4. Set the pad down for a second if the aim creeps.
 - **Walk mode** and **Walk speed:** while the Walk key is held (<kbd>Caps Lock</kbd> unless you change it), the movement
@@ -513,9 +537,14 @@ notch at a time, and moving the mouse leaves the choice where it is.
 udev rules, the `steam-devices` package on most distributions). A third-party pad in Switch mode that turns it into
 weak rumble or none gets the plain motor rumble with `HOS_HD_RUMBLE=0` in `longshot_env.txt`.
 
+**Linux:** the DualSense's, Steam Controller's and Switch Pro's fine haptics need access to the controller itself, which
+your distribution's `steam-devices` package gives (install it, then reconnect the controller). Without it the Controls
+page says what plays instead.
+
 **DualSense haptics:** a DualSense on a USB cable plays the game's own fine vibration on its voice coils, through
-RenHDrum, which the build puts beside the game. Without it, the pad gets its motors. With **DualSense HD
+RenHDrum, which is built into the game. With **DualSense HD
 Haptics** on (the default) its speaker taps and its triggers kick back too; turn it off for the voice coils alone.
+With **DualSense game-aware triggers** (also on) R2 follows the item on ZR.
 
 **The supported console's Pro Controller over USB (Windows):** the game reads it itself, with its motion sensor and
 rumble. Choose its own Layout preset for its buttons and icons; its Home button opens this menu (**Controller menu

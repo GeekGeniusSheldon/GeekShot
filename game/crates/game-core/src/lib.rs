@@ -33,6 +33,7 @@ pub mod nav;
 pub mod ocarina;
 pub mod output;
 pub mod pad;
+pub mod pad_light;
 pub mod pause;
 pub mod player;
 pub mod pose;
@@ -51,6 +52,7 @@ pub mod state_tap;
 pub mod texts;
 pub mod title;
 pub mod travel;
+pub mod triggers;
 pub mod video;
 pub mod watch;
 

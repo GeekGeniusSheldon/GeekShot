@@ -22,6 +22,8 @@ doctest = false
 # (the game side: game/game.h's functions, and through it every game crate's exports)
 longshot-game.workspace = true
 game-core.workspace = true
+# (RenHDrum's C ABI, which host/rumble_renhdrum.c calls; it needs the game's libopus at the game's link)
+renhdrum.workspace = true
 
 [lints]
 workspace = true

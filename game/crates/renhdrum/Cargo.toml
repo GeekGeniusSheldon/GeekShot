@@ -1,0 +1,19 @@
+# RenHDrum (third_party/renhdrum/src, v0.7.1, unmodified), built here into the game's Rust. Its own Cargo.toml and
+# build.rs make a library of its own with its own libopus; this one has neither: the game already compiles libopus
+# (third_party/opus, build-compile's plan.rs), and the link of the game resolves the encoder's calls to it.
+[package]
+name = "renhdrum"
+version = "0.7.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+build = false
+
+[lib]
+path = "../../../third_party/renhdrum/src/lib.rs"
+doctest = false
+# (a test binary would have no libopus to link)
+test = false
+
+# (its own root: cargo looks above this checkout for one otherwise, and takes a checkout it is nested in, as a worktree is, for it)
+[workspace]

@@ -2,7 +2,7 @@
 (read and unpacked), atomic writes and subprocesses that stop with a clear message. Python's
 standard library only.
 
-fetch.py, renhdrum.py, check_third_party.py and longshot_builder.py import it. python -I leaves
+fetch.py, rust_toolchain.py, check_third_party.py and longshot_builder.py import it. python -I leaves
 scripts/ off sys.path, so each puts its own folder there first. (The release tool, release.py, lives in MagicBeanDev/Tooling
 and does not import it.)
 """

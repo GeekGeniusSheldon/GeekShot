@@ -28,6 +28,7 @@
 #include "hd_rumble.h"
 #include "vibration.h"
 #include "rumble_renhdrum.h"
+#include "../third_party/renhdrum/include/renhdrum.h"   /* (RENHDRUM_ITEM_*) */
 #include "pad_speaker.h"
 #include "hos_motion.h"
 #include "steam_pads.h"
@@ -88,7 +89,15 @@ static struct {
     uint16_t product;     /* (longshot) its USB product id (host/vibration.h: a Steam Controller (2026); the Deck's built-in controls, host/steam_pads.h) */
     uint64_t steam;
     int motion_only;      /* (host/steam_pads.h) a real Valve pad while a Steam stand-in pad is open: motion, no input */
+    /* (longshot) a DualSense's light bar and microphone light as last told (told: we changed them), and when next to look */
+    uint8_t bar[3], bar_told, mic, mic_told;
+    int64_t light_ns;
+    uint8_t xbox_direct;   /* (the Xbox mix it was opened with) */
+    uint8_t touch_was, touch_press;   /* (the touchpad's click last poll; Map and Pause's press: 1 Minus, 2 Plus) */
 } pads[MAX_PADS];
+/* (longshot) R2's pull, 0 to 1000, the deepest of the pads' (the Hookshot's squeeze, nn_hid.c), and the touchpad's Map
+   and Pause press held (1 Minus, 2 Plus) */
+static volatile LONG r2_pull, touch_presses;
 static uint32_t pads_opened;
 static SRWLOCK state_lock = SRWLOCK_INIT;
 static uint64_t state_buttons;
@@ -99,6 +108,15 @@ static int64_t state_sample_ns, motion_sample_ns;
 static int state_deck_builtin;   /* (longshot) the Deck's built-in controls gave gameplay input in that poll */
 static char state_name[128];   /* the first controller's name (host/prompts.c: the button prompts' Auto) */
 static int state_type, state_sdl;   /* and its SDL type (the loaded SDL's numbers, 0 unknown), and that SDL (3, 2; 0 none) */
+/* the last poll is old (a builder's exchange stalled): as for the buttons, what it read counts no longer */
+static int sample_stale(void) {
+    AcquireSRWLockShared(&state_lock);
+    const int64_t at = state_sample_ns;
+    ReleaseSRWLockShared(&state_lock);
+    return at && hos_now_ns() - at > 100000000LL;
+}
+int hos_pad_r2_pull(void) { return sample_stale() ? -1 : (int)InterlockedCompareExchange(&r2_pull, 0, 0); }
+int hos_pad_touch_presses(void) { return sample_stale() ? 0 : (int)InterlockedCompareExchange(&touch_presses, 0, 0); }
 static volatile LONG rumble_low, rumble_high;   /* 0..65535, set by the vibration HLE */
 /* (the Insert menu's Rumble strength row, changed: a short rumble at the new strength, so the player feels what the row
    does, and that the controller rumbles at all) until when, hos_now_ns */
@@ -414,7 +432,7 @@ static void motion_only_used(int i, int64_t now) {
 
 /* ---- (longshot) what plays each pad's vibration (host/vibration.h); RenHDrum's backends are host/rumble_renhdrum.c ---- */
 static int vib_force = -1;   /* HOS_RUMBLE_BACKEND, read once */
-/* RenHDrum for a pad of this kind: loaded (once) only for a pad it would play */
+/* RenHDrum for a pad of this kind: set up (once) only for a pad it would play */
 static int vib_rh_for(int kind) {
     if (vib_force == VIB_FORCE_HD || vib_force == VIB_FORCE_MOTORS || kind == VIB_PAD_OTHER) return 0;
     return rh_load();
@@ -424,8 +442,8 @@ static void vib_leave(int i, int64_t now) {
     (void)now;
     void *gc = pads[i].gc;
     switch (pads[i].vib) {
-    case VIB_RH_DS_USB: rh_usb_close(); break;
-    case VIB_RH_DS_BT: rh_bt_close(); break;
+    case VIB_RH_DS_USB: rh_usb_close(gc); break;
+    case VIB_RH_DS_BT: rh_bt_close(gc); break;
     case VIB_RH_XBOX:
         rh_pad_close(gc);
         hos_sdl_pad_rumble_triggers(gc, 0, 0, 0);
@@ -443,6 +461,7 @@ static void vib_leave(int i, int64_t now) {
         }
         break;
     case VIB_RH_STEAM: rh_steam_close(); break;
+    case VIB_RH_SWITCH2: rh_pad_close(gc); break;
     default: break;
     }
     if (pads[i].vib >= 0) hos_sdl_pad_rumble(gc, 0, 0, 0);
@@ -451,17 +470,54 @@ static void vib_leave(int i, int64_t now) {
     memset(pads[i].four, 0, sizeof pads[i].four), pads[i].four_ns = 0;
     pads[i].vib = -1;
 }
+/* (longshot) a DualSense's light bar following Link (game_pad_light; rgb NULL: leave it, or give back SDL's blue) and its
+   microphone light breathing on a battery of 20 % or less: each sent only when it changes, as part of the pad's effects
+   block, and only given back where we changed it */
+static void lights_send(int i, const uint8_t *rgb, int mic) {
+    static const uint8_t base[3] = {0, 0, 64};   /* (SDL's colour for the first player) */
+    uint8_t block[47] = {0};
+    /* (nothing to show: the pad's colour is left as it is until a flash or a breath, and goes back after one) */
+    if (rgb && !memcmp(rgb, base, 3)) rgb = NULL;
+    const uint8_t *want = rgb ? rgb : pads[i].bar_told ? base : NULL;
+    if (want && (!pads[i].bar_told || memcmp(want, pads[i].bar, 3))) {
+        block[1] |= 0x04;
+        memcpy(block + 44, want, 3);
+    }
+    if (mic != pads[i].mic && (mic || pads[i].mic_told)) {
+        block[1] |= 0x01;
+        block[8] = (uint8_t)mic;
+    }
+    if (!block[1] || !hos_sdl_pad_effect(pads[i].gc, block, sizeof block)) return;
+    if (block[1] & 0x04) memcpy(pads[i].bar, want, 3), pads[i].bar_told = rgb != NULL;
+    if (block[1] & 0x01) pads[i].mic = (uint8_t)mic, pads[i].mic_told = mic != 0;
+}
+static void lights_poll(int i, int on, const uint8_t *rgb, int64_t now) {
+    if (pads[i].vib_kind != VIB_PAD_DUALSENSE || pads[i].vendor != 0x054c || pads[i].virtual_pad || pads[i].steam ||
+        !hos_sdl_pad_has_effect() || now < pads[i].light_ns)
+        return;
+    pads[i].light_ns = now + 20000000LL;
+    int mic = 0;
+    if (on) {   /* (on at 20 % or less on its battery, off above 25 %, on a cable or not known) */
+        const int battery = hos_sdl_pad_battery(pads[i].gc);
+        mic = battery < 0 || battery > 25 ? 0 : battery <= 20 ? 2 : pads[i].mic;
+    }
+    lights_send(i, on ? rgb : NULL, mic);
+}
 static void vib_choose(int i, int mode, int64_t now) {
     void *gc = pads[i].gc;
     const int kind = pads[i].vib_kind;
+    /* (Xbox direct rumble turned on or off: motors stopped and the pad opened again, neither mix's values left on) */
+    const int direct = HOS_SETTING(xbox_rumble_direct, 0) != 0;
+    if (pads[i].vib == VIB_RH_XBOX && pads[i].xbox_direct != direct) vib_leave(i, now);
+    pads[i].xbox_direct = (uint8_t)direct;
     /* (one that stopped playing: let go, and chosen again below) */
-    if (pads[i].vib == VIB_RH_DS_USB && !rh_usb_alive()) {
+    if (pads[i].vib == VIB_RH_DS_USB && !rh_usb_plays(gc)) {
         hos_log("vibration: the DualSense's sound card went away: its motors until it is back");
         vib_leave(i, now);
         pads[i].usb_token = -1, pads[i].usb_next_look = now + 2000000000LL;
-    } else if (pads[i].vib == VIB_RH_DS_BT && !rh_bt_alive()) {
+    } else if (pads[i].vib == VIB_RH_DS_BT && !rh_bt_plays(gc)) {
         vib_leave(i, now);
-        pads[i].vib_failed = VIB_RH_DS_BT, pads[i].vib_retry_ns = now + 30000000000LL;
+        pads[i].vib_failed = VIB_RH_DS_BT, pads[i].vib_retry_ns = now + 10000000000LL;
     } else if (pads[i].vib == VIB_RH_STEAM && !rh_steam_alive()) {
         vib_leave(i, now);
         pads[i].vib_failed = VIB_RH_STEAM, pads[i].vib_retry_ns = now + 30000000000LL;
@@ -477,21 +533,23 @@ static void vib_choose(int i, int mode, int64_t now) {
     const int rh = eligible && vib_rh_for(kind);
     int ds_usb = 0, ds_hid = 0;
     if (rh && kind == VIB_PAD_DUALSENSE && mode == VIB_MODE_AUTO) {
-        void *owner = rh_usb_owner();
-        if (owner == gc) ds_usb = 1;
-        else if (!owner && pads[i].wireless != 1) {
+        if (rh_usb_owns(gc)) ds_usb = 1;
+        else if (rh_usb_room() && pads[i].wireless != 1) {
             if (now >= pads[i].usb_next_look) {
                 pads[i].usb_token = rh_usb_find(gc), pads[i].usb_next_look = now + 2000000000LL;
             }
             ds_usb = pads[i].usb_token >= 0;
         }
-        owner = rh_bt_owner();
-        ds_hid = owner == gc || (!owner && hos_sdl_pad_hid_can(gc));
+        ds_hid = rh_bt_owns(gc) || (rh_bt_room() && hos_sdl_pad_hid_can(gc));
     } else if (rh && kind == VIB_PAD_STEAM && mode == VIB_MODE_AUTO) {   /* (its grips: its HID device, one pad at a time) */
         void *owner = rh_steam_owner();
         ds_hid = owner == gc || (!owner && hos_sdl_pad_hid_can(gc));
     }
     int want = vibration_pick(mode, vib_force, kind, pads[i].wireless, hd, rh, ds_usb, ds_hid);
+    /* (a Switch 2 Pro through RenHDrum's HD Rumble 2: experimental, so asked for) */
+    if (mode == VIB_MODE_AUTO && pads[i].hd != HD_RUMBLE_OFF && vibration_switch2_pro(pads[i].vendor, pads[i].product) &&
+        env_on("HOS_SWITCH2_HD") && vib_force != VIB_FORCE_MOTORS && vib_force != VIB_FORCE_HD && rh_load())
+        want = VIB_RH_SWITCH2;
     if (want == pads[i].vib_failed && now < pads[i].vib_retry_ns) want = VIB_MOTORS;   /* (it would not open: not yet) */
     if (want == pads[i].vib) return;
     vib_leave(i, now);
@@ -499,8 +557,10 @@ static void vib_choose(int i, int mode, int64_t now) {
     if (want == VIB_RH_DS_USB) ok = rh_usb_open(gc, pads[i].usb_token);
     else if (want == VIB_RH_DS_BT) ok = rh_bt_open(gc);
     else if (want == VIB_RH_STEAM) ok = rh_steam_open(gc, pads[i].product == VIB_STEAM_CABLE);
-    else if (want == VIB_RH_XBOX || want == VIB_RH_SWITCH)
-        ok = rh_pad_open(gc, want, pads[i].wireless == 1, pads[i].hd_kind == HD_RUMBLE_PRO);
+    else if (want == VIB_RH_XBOX || want == VIB_RH_SWITCH || want == VIB_RH_SWITCH2)
+        /* (an Xbox pad SDL cannot classify is paced as on Bluetooth, as RenHDrum's guide says; a Switch pad as before) */
+        ok = rh_pad_open(gc, want, want == VIB_RH_XBOX ? pads[i].wireless != 0 : pads[i].wireless == 1,
+                         pads[i].hd_kind == HD_RUMBLE_PRO);
     if (!ok) {
         pads[i].vib_failed = (int8_t)want, pads[i].vib_retry_ns = now + 5000000000LL;
         want = VIB_MOTORS;
@@ -528,6 +588,21 @@ static void four_poll(int i, int64_t now) {
     hos_sdl_pad_rumble(pads[i].gc, m[0], m[1], on ? 1000 : 0);
     hos_sdl_pad_rumble_triggers(pads[i].gc, m[2], m[3], on ? 200 : 0);
     memcpy(pads[i].four, m, sizeof m), pads[i].four_ns = now;
+}
+
+/* A Switch 2 Pro's HD Rumble 2 (RenHDrum paces it); a report the builder or SDL refuses: its motors from here on */
+static int switch2_poll(int i, int64_t now) {
+    uint8_t report[64];
+    if (rh_switch2_poll(pads[i].gc, now, report) && !hos_sdl_pad_effect(pads[i].gc, report, sizeof report)) {
+        hos_log("vibration: \"%s\": its HD Rumble 2 report was refused; its motors instead", hos_sdl_pad_name(pads[i].gc));
+        vib_leave(i, now);
+        pads[i].hd = HD_RUMBLE_OFF;
+        pads[i].vib = VIB_MOTORS;
+        /* (RenHDrum's Switch packets would be picked next, which the builder refuses for it too: not again) */
+        pads[i].vib_failed = VIB_RH_SWITCH, pads[i].vib_retry_ns = INT64_MAX;
+        return 0;
+    }
+    return 1;
 }
 
 /* Stock SDL does not refresh raw wired Switch reports. The core already schedules Bluetooth resends. */
@@ -656,6 +731,8 @@ static void pads_poll(void) {
                 /* (longshot) what plays its vibration is chosen by the poll below (host/vibration.h) */
                 pads[slot].vib = -1, pads[slot].vib_failed = -1, pads[slot].vib_retry_ns = 0;
                 pads[slot].usb_token = -1, pads[slot].usb_next_look = 0;
+                pads[slot].bar_told = pads[slot].mic = pads[slot].mic_told = 0, pads[slot].light_ns = 0;
+                pads[slot].touch_was = pads[slot].touch_press = 0;
                 pads[slot].product = hos_sdl_pad_product(gc);
                 pads[slot].vib_kind = (int8_t)vibration_pad_kind(pad_types_sdl(), hos_sdl_pad_type(gc), hos_sdl_pad_name(gc),
                                                                  hos_sdl_pad_vendor(gc), pads[slot].product);
@@ -690,7 +767,15 @@ static void pads_poll(void) {
                     if (wireless == 0) { dualsense = pads[i].gc; wired = 1; break; }
                     if (wireless < 0 && !dualsense) { dualsense = pads[i].gc; wired = 1; }
                 }
+                if (rh_usb_owner()) dualsense = rh_usb_owner(), wired = 1;   /* (the first cable stream's: they follow it) */
+                if (!dualsense) dualsense = rh_bt_owner();   /* (over Bluetooth, through RenHDrum's reports) */
                 hos_pad_speaker_pad(dualsense, wired);
+                /* (headphones in any other Bluetooth DualSense's jack too: the builder reads each pad's, where our own
+                   reader holds one pad's at a time) */
+                if (game_builder_pads_remote())
+                    for (int i = 0; i < MAX_PADS; i++)
+                        if (pads[i].gc && rh_bt_owns(pads[i].gc) && !(pads[i].gc == dualsense && !wired))
+                            rh_bt_jack(pads[i].gc, hos_sdl_pad_headphones(pads[i].gc) > 0);
             }
         }
         uint64_t b = 0;
@@ -706,12 +791,37 @@ static void pads_poll(void) {
         /* (Test vibration, or a strength just changed: three quarters of the motors, as the game's is scaled) */
         const int testing = now < __atomic_load_n(&rumble_test_until, __ATOMIC_RELAXED);
         /* (RenHDrum's backends: the test, a side gone quiet, the strength, and the Controls page's DualSense HD Haptics) */
-        rh_tick(now, testing, strength, strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,
-                HOS_SETTING(dualsense_hd_haptics, 1) != 0);
-        /* (a mod's rumble, while it lasts and no test plays: both motors at its level, over the game's) */
+        /* (a mod's rumble, while it lasts and no test plays: both motors, and RenHDrum's pads, at its level, over the
+           game's) */
         const uint64_t mod_word = __atomic_load_n(&rumble_mod, __ATOMIC_RELAXED);
         const int modding = !testing && mod_word && now / 1000000LL < (int64_t)(mod_word >> 16);
         const uint16_t mod_level = (uint16_t)(mod_word & 0xffffu);
+        rh_tick(now, testing, modding ? mod_level / 65535.0f : -1.0f, strength,
+                strength * hos_pad_speaker_pad_rumble_percent(rh_usb_owner()) / 100,
+                HOS_SETTING(dualsense_hd_haptics, 1) != 0);
+        const RhOptions options = {
+            HOS_SETTING(dualsense_crisp_notes, 1) != 0, HOS_SETTING(rumble_low_boost, 0),
+            HOS_SETTING(xbox_rumble_direct, 0) != 0,    strength,
+            HOS_SETTING(xbox_rumble_detail, 50),        HOS_SETTING(xbox_rumble_accents, 50),
+            HOS_SETTING(xbox_trigger_mix, 20)};
+        rh_options(&options);
+        const int lights = HOS_SETTING(dualsense_light_bar, 1) != 0;
+        uint8_t rgb[3];
+        const int have_rgb = lights && game_pad_light(rgb);
+        const int zones = HOS_SETTING(touchpad_map_pause, 0) != 0;
+        int pulled = 0, presses = 0;   /* (R2's deepest pull; the touchpad's Map and Pause) */
+        /* (game-aware R2: what Link holds on ZR, host/rumble_renhdrum.c's trigger director; let go in the Insert menu) */
+        static int hits;   /* (Link's hits so far: kept through a menu, so none pulses on the way back) */
+        RhGame aim = {HOS_SETTING(dualsense_hd_triggers, 1) != 0, 1, RENHDRUM_ITEM_NONE, -1, 0};
+        if (aim.aware && !hos_input_held()) {
+            int item = 0, ammo = -1;
+            if (game_trigger_state(&item, &ammo, &hits)) aim.quiet = 0, aim.item = item, aim.ammo = ammo;
+            static int said = -1;   /* (what is on ZR, for a report: when it changes, in play) */
+            if (!aim.quiet && aim.item != said) {
+                said = aim.item;
+                hos_log_at(HOS_LOG_DEBUG, "vibration: R2: RenHDrum item %d on ZR, ammunition %d", aim.item, aim.ammo);
+            }
+        }
         rumble_strength(testing ? 0xC000 : modding ? mod_level : (uint16_t)rumble_low,
                         testing ? 0xC000 : modding ? mod_level : (uint16_t)rumble_high, strength, motors);
         uint8_t side[3][4];   /* (the HD rumble pads': each side's bytes, then both merged for a single Joy-Con) */
@@ -744,6 +854,7 @@ static void pads_poll(void) {
                 pads[i].motion_only = motion_only;
                 /* (its rumble goes through Steam's stand-in now: what played it here lets go, or it would play twice) */
                 if (motion_only && pads[i].vib >= 0) vib_leave(i, now);
+                if (motion_only && (pads[i].bar_told || pads[i].mic_told)) lights_send(i, NULL, 0);
                 /* (a real Valve pad this SDL opens with no gyroscope: an SDL with no driver for it, so the loosened
                    list gives no motion, said once so the player sees why) */
                 if (motion_only && !pads[i].motion)
@@ -816,6 +927,21 @@ static void pads_poll(void) {
                 if (sig != pads[i].input_sig) pads[i].input_sig = sig, pads[i].used_ns = now;
             }
             /* (longshot) what plays its vibration: chosen again each poll (host/vibration.h), then played */
+            if (pull[1] * 1000 / 32767 > pulled) pulled = pull[1] * 1000 / 32767;
+            lights_poll(i, lights, have_rgb ? rgb : NULL, now);
+            {   /* (the touchpad as Map and Pause, when asked: the half the finger is on as the click begins, held as the
+                   click is, and the click then no longer the Insert menu's) */
+                const int click = hos_sdl_pad_button(gc, BTN_TOUCHPAD) != 0;
+                if (!zones || !click) {
+                    pads[i].touch_press = 0;
+                } else if (!pads[i].touch_was) {
+                    const int x = hos_sdl_pad_touch(gc);
+                    pads[i].touch_press = x < 0 ? 0 : x < 500 ? 1 : 2;
+                }
+                pads[i].touch_was = (uint8_t)click;
+                presses |= pads[i].touch_press;
+                if (pads[i].touch_press) b &= ~(1ULL << HOS_PAD_TOUCHPAD);   /* (no finger read: the menu's, as before) */
+            }
             vib_choose(i, mode, now);
             if (pads[i].used_ns >= status_used) status_used = pads[i].used_ns, status_pad = i;
             if (pads[i].vib == VIB_NONE) continue;
@@ -823,11 +949,13 @@ static void pads_poll(void) {
             if (pads[i].vib == VIB_RH_DS_USB || pads[i].vib == VIB_RH_DS_BT) {   /* (their own threads play) */
                 /* (HD Haptics' triggers: how far each is pulled, 0 to 255, and whether another button is held) */
                 const int lt = pull[0], rt = pull[1];
+                aim.hits = hits;
                 rh_ds_triggers(gc, now, lt > 0 ? lt * 255 / 32767 : 0, rt > 0 ? rt * 255 / 32767 : 0,
-                               (sig & 0xFFFFFFFFULL) != 0);
+                               (sig & 0xFFFFFFFFULL) != 0, &aim);
                 continue;
             }
             if (pads[i].vib == VIB_RH_STEAM) continue;   /* (its own thread plays) */
+            if (pads[i].vib == VIB_RH_SWITCH2 && switch2_poll(i, now)) continue;
             if (pads[i].vib == VIB_RH_XBOX) {
                 four_poll(i, now);
                 continue;
@@ -861,8 +989,10 @@ static void pads_poll(void) {
         /* A sensor exchange can lose the session after the buttons were read. */
         if (game_builder_pads_remote()) for (int i = 0; i < MAX_PADS; i++)
             if (pads[i].gc && !hos_sdl_pad_connected(pads[i].gc)) {
-                b = 0; memset(s, 0, sizeof s); count = 0; break;
+                b = 0; memset(s, 0, sizeof s); count = pulled = presses = 0; break;
             }
+        InterlockedExchange(&r2_pull, pulled);
+        InterlockedExchange(&touch_presses, presses);
         AcquireSRWLockExclusive(&state_lock);
         state_buttons = b;
         memcpy(state_stick, s, sizeof s);
@@ -1004,6 +1134,8 @@ void hos_sdl_vibration_shutdown(void) {
         }
         Sleep(1);
     }
+    for (int i = 0; i < MAX_PADS; i++)   /* (the light bar and microphone light given back) */
+        if (pads[i].gc && (pads[i].bar_told || pads[i].mic_told)) lights_send(i, NULL, 0);
     for (int i = 0; i < MAX_PADS; i++) {
         if (!pads[i].gc || pads[i].vib == VIB_RH_DS_BT || pads[i].vib == VIB_RH_STEAM) continue;
         vib_leave(i, hos_now_ns());

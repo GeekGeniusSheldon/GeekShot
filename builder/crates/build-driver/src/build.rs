@@ -296,11 +296,8 @@ fn finished_files(
     }
     // (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe, else no controller works. DLSS 5's forwarder
     // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it)
-    let beside: &[&str] = if windows {
-        &["SDL2.dll", "SDL3.dll", "renhdrum.dll", build_compile::NR_FORWARDER]
-    } else {
-        &["libSDL2-2.0.so.0", "renhdrum.so"]
-    };
+    let beside: &[&str] =
+        if windows { &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER] } else { &["libSDL2-2.0.so.0"] };
     let mut names: Vec<String> = beside.iter().map(|s| s.to_string()).collect();
     if windows {
         // (a shared FFmpeg's DLLs, which the compile put beside the game)
@@ -320,9 +317,13 @@ fn finished_files(
     files.push((p.work.image.join("image.bin"), p.out.join("data/image.bin")));
     // (shaderc's: linked into the game's Rust, for the mods' screen effects)
     let shaderc = ["LICENSE.shaderc", "LICENSE.glslang", "LICENSE.spirv-tools", "LICENSE.spirv-headers"];
-    for (vendor, licences) in
-        [("reshade_fx", &["LICENSE.md"][..]), ("stb_image", &["LICENSE"][..]), ("shaderc", &shaderc[..])]
-    {
+    // (RenHDrum's: linked into the game's Rust, host/rumble_renhdrum.c)
+    for (vendor, licences) in [
+        ("reshade_fx", &["LICENSE.md"][..]),
+        ("stb_image", &["LICENSE"][..]),
+        ("shaderc", &shaderc[..]),
+        ("renhdrum", &["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"][..]),
+    ] {
         for name in licences.iter().copied().chain(["PROVENANCE.md"]) {
             let src = p.root.join("third_party").join(vendor).join(name);
             if src.is_file() {
@@ -685,8 +686,10 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         .filter(|rel| {
             let rel = rel.strip_prefix("data/").unwrap_or(rel);
             let made = crate::assets::MADE.iter().any(|m| rel == *m || rel.starts_with(&format!("{m}/")));
-            // (an older build's system mods: embedded in the program now, never read from there)
-            made || crate::sdk::is_tools(rel) || rel.starts_with(&format!("{SYSTEM_MODS}/"))
+            // (an older build's system mods: embedded in the program now, never read from there; its RenHDrum
+            // library: part of the game now)
+            let library = rel == "renhdrum.so" || rel == "renhdrum.dll";
+            made || library || crate::sdk::is_tools(rel) || rel.starts_with(&format!("{SYSTEM_MODS}/"))
         })
         .map(|rel| p.out.join(rel))
         .filter(|dst| !files.iter().any(|f| &f.1 == dst))

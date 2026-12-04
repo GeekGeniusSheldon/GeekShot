@@ -9,10 +9,12 @@
      VIB_RH_XBOX    RenHDrum: an Xbox One or Series pad's four motors, its triggers' too
      VIB_RH_SWITCH  RenHDrum: a Switch pad's HD rumble packets, made by RenHDrum's engine instead of ours
      VIB_RH_STEAM   RenHDrum: a Steam Controller (2026)'s grips, HID report 0x88 (experimental in RenHDrum)
+     VIB_RH_SWITCH2 RenHDrum: a Switch 2 Pro Controller on USB, its HD Rumble 2 report 0x02 at the game's own pitches
+                    (experimental in RenHDrum: only with HOS_SWITCH2_HD=1; the builder writes it, build_core::switch2)
 
    The menu's Vibration row: Auto plays the best a pad can do (vibration_pick below), Basic the motors on every pad, Off
-   nothing. Auto takes RenHDrum for every pad it plays, and falls back as before where it can't (no renhdrum.dll / .so,
-   no sound card or HID device): a DualSense's motors, a Switch pad's own HD rumble, the others' motors.
+   nothing. Auto takes RenHDrum for every pad it plays, and falls back as before where it can't (no sound card or HID
+   device): a DualSense's motors, a Switch pad's own HD rumble, the others' motors.
    HOS_RUMBLE_BACKEND=hd keeps RenHDrum out, =motors plays the motors everywhere. */
 #pragma once
 #include <stdlib.h>
@@ -21,7 +23,7 @@
 enum { VIB_MODE_AUTO = 0, VIB_MODE_BASIC = 1, VIB_MODE_OFF = 2 };   /* the Vibration setting (system/controls' vibration) */
 enum { VIB_FORCE_AUTO = 0, VIB_FORCE_MOTORS, VIB_FORCE_HD, VIB_FORCE_RENHDRUM };   /* HOS_RUMBLE_BACKEND */
 enum { VIB_PAD_OTHER = 0, VIB_PAD_DUALSENSE, VIB_PAD_XBOX, VIB_PAD_SWITCH, VIB_PAD_STEAM };
-enum { VIB_NONE = 0, VIB_MOTORS, VIB_HD, VIB_RH_DS_USB, VIB_RH_DS_BT, VIB_RH_XBOX, VIB_RH_SWITCH, VIB_RH_STEAM };
+enum { VIB_NONE = 0, VIB_MOTORS, VIB_HD, VIB_RH_DS_USB, VIB_RH_DS_BT, VIB_RH_XBOX, VIB_RH_SWITCH, VIB_RH_STEAM, VIB_RH_SWITCH2 };
 /* A Steam Controller (2026) by its USB ids (Valve's 0x28de): 0x1302 on a cable, 0x1303 Bluetooth, 0x1304 its dongle */
 enum { VIB_STEAM_VENDOR = 0x28de, VIB_STEAM_CABLE = 0x1302, VIB_STEAM_BLUETOOTH = 0x1303, VIB_STEAM_DONGLE = 0x1304 };
 static inline int vibration_steam_2026(unsigned vendor, unsigned product) {
@@ -30,6 +32,11 @@ static inline int vibration_steam_2026(unsigned vendor, unsigned product) {
 
 static inline int vibration_switch_pro(unsigned vendor, unsigned product, int virtual_pad, int steam) {
     return vendor == 0x057e && product == 0x2009 && !virtual_pad && !steam;
+}
+
+/* A Switch 2 Pro Controller (the builder's virtual pad keeps its USB ids) */
+static inline int vibration_switch2_pro(unsigned vendor, unsigned product) {
+    return vendor == 0x057e && product == 0x2069;
 }
 
 /* HOS_RUMBLE_BACKEND: unset or auto, motors, hd, renhdrum (anything else: auto) */
@@ -93,7 +100,6 @@ enum {
     VIB_SAY_FOUR,          /* four motors, the triggers' too (RenHDrum) */
     VIB_SAY_HD_RH,         /* HD rumble, RenHDrum's */
     VIB_SAY_WAITING,       /* a DualSense on a cable whose sound card is not there (yet): its motors meanwhile */
-    VIB_SAY_NO_LIB,        /* a pad RenHDrum would play, without renhdrum.dll / .so: its motors */
     VIB_SAY_BLUETOOTH,     /* a DualSense over Bluetooth whose HID device can't be written: its motors */
     VIB_SAY_GRIPS,         /* a Steam Controller (2026)'s grips (RenHDrum, experimental) */
 };
@@ -110,13 +116,13 @@ static inline int vibration_say(int backend, int kind, int wireless, int rh, int
     case VIB_RH_DS_BT: return VIB_SAY_FINE_BT;
     case VIB_RH_XBOX: return VIB_SAY_FOUR;
     case VIB_RH_SWITCH: return VIB_SAY_HD_RH;
+    case VIB_RH_SWITCH2: return VIB_SAY_HD_RH;
     case VIB_RH_STEAM: return VIB_SAY_GRIPS;
     default:
         if (mode == VIB_MODE_AUTO && kind == VIB_PAD_DUALSENSE) {
-            if (!rh) return VIB_SAY_NO_LIB;
+            if (!rh) return VIB_SAY_MOTORS;
             return wireless == 1 ? VIB_SAY_BLUETOOTH : VIB_SAY_WAITING;
         }
-        if (mode == VIB_MODE_AUTO && !rh && (kind == VIB_PAD_XBOX || kind == VIB_PAD_STEAM)) return VIB_SAY_NO_LIB;
         return VIB_SAY_MOTORS;
     }
 }

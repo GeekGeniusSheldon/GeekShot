@@ -1225,7 +1225,6 @@ fn links(
             if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
                 std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
             }
-            beside(&o.root.join("third_party/renhdrum/renhdrum.so"), &l.out.join("renhdrum.so"))?;
         } else {
             // (a shared FFmpeg's DLLs beside it; the static one needs none)
             if let Some(bin) = p.ffmpeg_windows.as_ref().map(|f| f.join("bin")).filter(|b| b.is_dir()) {
@@ -1243,7 +1242,6 @@ fn links(
             for f in ["SDL2.dll", "SDL3.dll"] {
                 beside(&sdl.join(f), &l.out.join(f))?;
             }
-            beside(&o.root.join("third_party/renhdrum/renhdrum.dll"), &l.out.join("renhdrum.dll"))?;
         }
         game = Some(exe);
     }

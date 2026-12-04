@@ -1,0 +1,2 @@
+# third_party/ is kept as upstream has it (CONTRIBUTING.md): cargo fmt, which formats path dependencies too, leaves it
+disable_all_formatting = true

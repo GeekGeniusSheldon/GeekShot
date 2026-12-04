@@ -696,7 +696,7 @@ longshot-builder from-source --self --archive <file.tar.gz> ...                 
 | `--jobs N`, `--output` | As for a build. The cache (`LONGSHOT_CACHE`) holds everything it keeps ([below](#what-it-keeps)) |
 
 It goes as the release's builds do (MagicBeanAdmin/Release's `longshot.yml`,
-`scripts/longshot_builder.py`, `scripts/renhdrum.py`), with what the source pins (`builder/crates/longshot-builder/src/from_source/`):
+`scripts/longshot_builder.py`), with what the source pins (`builder/crates/longshot-builder/src/from_source/`):
 
 1. **The source** (`stage` `source`): the archive downloaded (at most 128 MB, curl), or the file given, then read by
    the Longshot Launcher's rules for a pull request's source (its `Core/PullRequestSource.cs`): its pax `comment` names
@@ -720,10 +720,9 @@ It goes as the release's builds do (MagicBeanAdmin/Release's `longshot.yml`,
    its compile steps, its third-party list.
 5. **What the builder carries** (`pack`): the source's shaders compiled (`gen/shaders/`, first: the third-party objects
    and the game's Rust read them; [gen-shaders](../../../builder/crates/gen-shaders/README.md), with the pinned glslang);
-   RenHDrum's library compiled from `third_party/renhdrum` and libopus as `scripts/renhdrum.py` builds it (kept by the
-   hash of what it is made from); the third-party objects (`dev compile --third-party-objects`, from the source's tree and
-   its tools, into an object store kept in the cache); and `liblongshot_rs.a`, the game's Rust (`--profile game`), which
-   the builder carries beside the pack. The pack writer (`sources::write`) puts these with the source's files, `VERSION`
+   the third-party objects (`dev compile --third-party-objects`, from the source's tree and
+   its tools, into an object store kept in the cache); and `liblongshot_rs.a`, the game's Rust (`--profile game`, with
+   RenHDrum in it), which the builder carries beside the pack. The pack writer (`sources::write`) puts these with the source's files, `VERSION`
    and the carried tools; each member is compressed quickly (by a zstd program when there is one, else the builder).
 6. **The version folder** (`builder`): the program with the pack appended (`sources::attach`, as a release's). Its
    `--version` must name the pack (`pack_failed` otherwise). Then `<out>/Longshot` (`Longshot.exe`) through a `.new` file,
@@ -734,10 +733,9 @@ memory free holds at about 1 GB each (`--jobs` the most: [the memory gate](#the-
 environment's Rust or C settings reach them (`RUSTFLAGS`, `CARGO_*`, `RUSTUP_TOOLCHAIN`, `CC`, `AR`, ...; a wrapper is set
 to none), though cargo still reads a `.cargo/config.toml` above the cache (`~/.cargo/config.toml` when the cache is
 under the home folder): the environment variables win over what it sets, but not every key. The release's flags reach
-rustc one by one (`CARGO_ENCODED_RUSTFLAGS`; `RUSTFLAGS` is split at every space), and RenHDrum's
-`-ffile-prefix-map` goes shell-quoted to the cc crate (`CC_SHELL_ESCAPED_FLAGS`) when its folder has a space, so a
-cache in a path with a space builds. C is compiled and archived by the tools' clang and `llvm-ar`, which opens Windows
-paths of more than 260 characters (a MinGW `ar` does not).
+rustc one by one (`CARGO_ENCODED_RUSTFLAGS`; `RUSTFLAGS` is split at every space), so a cache in a path with a space
+builds. C is compiled and archived by the tools' clang and `llvm-ar`, which opens Windows paths of more than 260
+characters (a MinGW `ar` does not).
 
 `source.json` in the version folder:
 
@@ -762,7 +760,6 @@ last two events. The events: `stage` (`source`, `rust`, `source_tools`, `crates`
 <cache>/from-source/target/                cargo's target folder (the dependencies compiled once in the dist profile)
 <cache>/from-source/builders/<commit>/     each commit's compiled builder
 <cache>/from-source/store/                 the third-party objects' object store
-<cache>/from-source/renhdrum/<hash>/       RenHDrum's library, by what it is made from
 <cache>/from-source/longshot-builder.lock  one build at a time per cache (work_folder_busy)
 ```
 
@@ -782,7 +779,7 @@ developer's (it carries no tools, so all five Linux tools are downloaded; a nigh
 | Run | Time | Downloaded | Its steps |
 |---|---|---|---|
 | main before the Rust builder | 1 s | 23 MB | the archive, then `no_builder_in_source` |
-| first, empty cache | 218 s | 325 MB (archive 25, Rust 120, tools 106, crates 55, RenHDrum's crates) | source 1 s, Rust 14 s, tools 4 s, crates 5 s, RenHDrum 11 s, third-party objects 27 s, pack 3 s, the builder's compile 154 s |
+| first, empty cache | 218 s | 325 MB (archive 25, Rust 120, tools 106, crates 55) | source 1 s, Rust 14 s, tools 4 s, crates 5 s, third-party objects 27 s, pack 3 s, the builder's compile 154 s |
 | a new commit, Rust, crates and tools kept | 109 s | 0 (the archive given) | the builder's compile 106 s (the workspace's crates and the LTO link, fat when this was measured (thin since: about 2.5 times faster); the dependencies kept), the rest 3 s |
 
 The cache then holds about 4 GB: Rust 0.6 GB, the cargo home 0.5 GB, the tools 0.5 GB (none with a nightly that

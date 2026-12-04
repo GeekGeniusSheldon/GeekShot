@@ -23,6 +23,10 @@ pub const ACTOR_VTABLE: Field<u64> = Field::new(0);
 pub const COMPONENTS: Field<u64> = Field::new(624);
 /// In his components: his movement (a pointer).
 pub const COMPONENTS_MOVEMENT: Field<u64> = Field::new(800);
+/// In his components: his player object (a pointer).
+pub const COMPONENTS_PLAYER: Field<u64> = Field::new(0x358);
+/// In his player object: the code of the item on ZR (`crate::triggers`).
+pub const ZR_ITEM: Field<u32> = Field::new(0x7d0);
 /// In his movement: his actor again (how a live Link is told from a freed one).
 pub const MOVEMENT_ACTOR: Field<u64> = Field::new(24);
 /// Link's position in his actor: three floats, metres, the game's axes (hos_main.c's actor + 796).

@@ -1,6 +1,6 @@
 [package]
 name = "renhdrum"
-version = "0.5.0"
+version = "0.7.1"
 edition = "2021"
 authors = ["Three-Dola"]
 description = "Real-time Nintendo Switch HD Rumble & Sony DualSense audio haptics engine in Rust with a zero-allocation C ABI"
@@ -24,5 +24,5 @@ cc = "1"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+panic = "unwind" # keep unwind so ffi_guard (catch_unwind) stops panics at the C ABI boundary instead of aborting the host
 strip = "symbols"

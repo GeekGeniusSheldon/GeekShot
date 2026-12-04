@@ -719,14 +719,13 @@ pub const TREE: [&str; 18] = [
 ];
 /// What of [`TREE`] a player's build never reads: the third-party code only developers build (Tracy's client,
 /// FidelityFX SDK's shader sources), oxc's formatter's two crates (the builder links them) and RenHDrum's Rust sources
-/// (its built library comes as a file added: `--add`).
-pub const LEFT_OUT: [&str; 8] = [
+/// (it is in the game's Rust, which comes as a file added: `--add`).
+pub const LEFT_OUT: [&str; 7] = [
     "third_party/a64-kit/",
     "third_party/tracy/",
     "third_party/fidelityfx-sdk/",
     "third_party/oxc-formatter/oxc_formatter",
     "third_party/renhdrum/src/",
-    "third_party/renhdrum/vendor/",
     "third_party/renhdrum/Cargo.",
     "third_party/renhdrum/build.rs",
 ];
@@ -1577,14 +1576,14 @@ mod tests {
         std::fs::create_dir_all(d.join("objects/linux")).unwrap();
         std::fs::write(d.join("objects/set.json"), b"{}").unwrap();
         std::fs::write(d.join("objects/linux/a.o"), b"obj").unwrap();
-        std::fs::write(d.join("renhdrum.so"), b"lib").unwrap();
+        std::fs::write(d.join("lib.so"), b"lib").unwrap();
         let tool = d.join("bundle/clang");
         std::fs::create_dir_all(tool.join("usr/lib")).unwrap();
         std::fs::write(tool.join("usr/lib/a.so"), b"a").unwrap();
         std::fs::write(tool.join("clang"), b"#!clang").unwrap();
         std::fs::set_permissions(tool.join("clang"), std::fs::Permissions::from_mode(0o755)).unwrap();
         std::os::unix::fs::symlink("usr/lib", tool.join("lib")).unwrap();
-        let add = ["third_party/renhdrum/renhdrum.so=".to_string() + &d.join("renhdrum.so").display().to_string()];
+        let add = ["third_party/added/lib.so=".to_string() + &d.join("lib.so").display().to_string()];
         let tree = tree_entries(&d, &tracked, "nightly-7", Some(&d.join("objects")), &add).unwrap();
         let tools = [("clang".to_string(), tool.clone())];
         let out = d.join("out/sources.pack");
@@ -1598,7 +1597,7 @@ mod tests {
         assert_eq!(unpack_into(&first, &into).unwrap(), tree.len() as u64);
         assert_eq!(std::fs::read(into.join("host/a.c")).unwrap(), b"host/a.c");
         assert_eq!(std::fs::read(into.join("third_party_objects/linux/a.o")).unwrap(), b"obj");
-        assert_eq!(std::fs::read(into.join("third_party/renhdrum/renhdrum.so")).unwrap(), b"lib");
+        assert_eq!(std::fs::read(into.join("third_party/added/lib.so")).unwrap(), b"lib");
         assert_eq!(std::fs::read(into.join("VERSION")).unwrap(), b"nightly-7\n");
         let clang = into.join("tools/clang");
         assert_eq!(std::fs::metadata(clang.join("clang")).unwrap().permissions().mode() & 0o777, 0o755);

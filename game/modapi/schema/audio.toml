@@ -123,7 +123,7 @@ name = "routeToPad"
 since = "0.1"
 permission = "audio.pad"
 contexts = ["mod"]
-doc = """Plays the game's own sounds whose names match on the controller's speaker (a DualSense on a USB cable, or \
+doc = """Plays the game's own sounds whose names match on the controller's speaker (a DualSense on a USB cable or over Bluetooth, or \
 headphones in its jack, as the player's Controller speaker rows say): every sound of the game's sound archives \
 (`Sound/Resource/<archive>.bars.zs`) whose archive's name matches `archive` and whose own name matches `asset`. A \
 pattern is a name with `*` for any run of characters and `?` for one, matched whole and with case; `|` between \

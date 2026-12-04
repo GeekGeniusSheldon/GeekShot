@@ -438,7 +438,7 @@ the builder then trusts: each op holds what it is given to its own rule.
   builder, else beside the game's program; Linux `libSDL3.so.0` the same, else the system's; only SDL's gamepads,
   joysticks and their events, no video), and serves the game one session of up to eight gamepads on the pads connection
   (type 12; the game's client `game/crates/longshot-game/src/builder_link/pads.rs`, which `host/hos_sdl.c`'s pad calls
-  go to through `game_builder_pad*`): their buttons, six axes, motion readings and
+  go to through `game_builder_pad*`): their buttons, six axes, battery level, touchpad finger, motion readings and
   bounded names and kinds each poll, and the commands to turn the accelerometer and gyroscope on or off and run the
   ordinary motors (16-bit levels, at most one second). A pad's other outputs are messages of their own (type 16,
   `build_core::pads::Out`: a version, the pad, an op, three numbers, at most 398 bytes), each refused whole unless its

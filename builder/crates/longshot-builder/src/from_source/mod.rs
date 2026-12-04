@@ -10,7 +10,7 @@
 //! 4. **The commit's own builder**, compiled as the release compiles one, once. The launcher does this itself and asks
 //!    the builder it made for the rest (`--self`); otherwise this program does, and runs that builder with `--self`: the
 //!    version is always made with the commit's own plan, compile steps and third-party list.
-//! 5. **What the builder carries** (`--self`): RenHDrum's library, the third-party objects, the game's Rust for this
+//! 5. **What the builder carries** (`--self`): the third-party objects, the game's Rust (RenHDrum in it) for this
 //!    system, and the pack (build_driver::sources' writer).
 //! 6. **The version folder**: this program with the pack appended, checked to read it; then `<out>/Longshot`
 //!    (`Longshot.exe`) and `<out>/source.json`, which says the commit and that it is unsigned.
@@ -164,9 +164,6 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     gen_shaders::make(src, &tc.glslang, &gen_shaders::Set::ALL).map_err(|e| {
         Error::player("shaders_not_generated", format!("The source's shaders could not be compiled: {e}"))
     })?;
-    let (renhdrum, n) = renhdrum(src, &fs, tc, cargo_jobs, r)?;
-    r.progress(0.2);
-    laps.took("RenHDrum");
     // (a CPU without x86-64-v3 never takes the set: its builds from source compile their third-party code for it)
     let objects = if build_compile::toolchain::this_cpu_has_v3() {
         Some(third_party_objects(src, &fs, &cache, jobs, r)?)
@@ -178,7 +175,7 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     let (game_rust, seconds) = game_rust(src, tc, &fs.join("target"), cargo_jobs, r)?;
     laps.took("the game's Rust");
     let pack = fs.join("sources.pack");
-    let w = make_pack(src, &version, objects.as_deref(), renhdrum.as_deref(), &game_rust, &pack)?;
+    let w = make_pack(src, &version, objects.as_deref(), &game_rust, &pack)?;
     laps.took("the pack");
     r.log(format!(
         "pack: {} members, {} files, {} MB, {} MB compressed",
@@ -219,7 +216,7 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
     let mut keep = in_use(&fs, &ready);
     keep.push(fs.join("target"));
     prune(&fs, &keep, r);
-    finish(r, &out, &program, &ready.commit, &version, ready.downloaded + n, started, seconds)
+    finish(r, &out, &program, &ready.commit, &version, ready.downloaded, started, seconds)
 }
 
 /// The cache folder held by this build. The builder another one started (`--self`) has its starter's lock to come, let
@@ -439,78 +436,6 @@ fn built_already(out: &Path, commit: &str, archive_sha256: &str, version: &str) 
     read().unwrap_or(false)
 }
 
-/// The cc crate's `CFLAGS_<under>`, naming `work`'s files by `to` (`-ffile-prefix-map`), and what goes beside it. cc
-/// splits its CFLAGS at every space unless `CC_SHELL_ESCAPED_FLAGS` is set: a folder with a space in its name goes
-/// quoted as a shell would quote it, with that set; any other as it is.
-fn prefix_map_cflags(under: &str, work: &Path, to: &str) -> Vec<(String, String)> {
-    let key = format!("CFLAGS_{under}");
-    let flag = format!("-ffile-prefix-map={}={to}", work.display());
-    if !flag.chars().any(|c| c.is_ascii_whitespace()) {
-        return vec![(key, flag)];
-    }
-    vec![(key, format!("'{}'", flag.replace('\'', r"'\''"))), ("CC_SHELL_ESCAPED_FLAGS".into(), "1".into())]
-}
-
-/// RenHDrum's library (renhdrum.so, renhdrum.dll), compiled from the source's third_party/renhdrum and libopus
-/// (scripts/renhdrum.py's build, ported: its tracked files copied out of the tree, libopus from third_party/opus as
-/// its vendor/opus), kept by the hash of what it is made from. The bytes downloaded.
-fn renhdrum(src: &Path, fs: &Path, tc: &Toolchain, jobs: usize, r: &Reporter) -> Result<(Option<PathBuf>, u64)> {
-    let name = if cfg!(windows) { "renhdrum.dll" } else { "renhdrum.so" };
-    let crate_src = src.join("third_party").join("renhdrum");
-    if !crate_src.join("Cargo.toml").is_file() {
-        r.log("renhdrum: not in this source");
-        return Ok((None, 0));
-    }
-    // (what it is made from: its files, libopus's, the Rust and the C compiler)
-    let opus = src.join("third_party").join("opus");
-    let mut inputs: Vec<PathBuf> = ["Cargo.toml", "Cargo.lock", "build.rs"].iter().map(|f| crate_src.join(f)).collect();
-    for (dir, sub) in [(&crate_src, "src"), (&opus, "celt"), (&opus, "silk"), (&opus, "src"), (&opus, "include")] {
-        inputs.extend(build_core::fsx::files_under(&dir.join(sub))?.into_iter().map(|f| dir.join(sub).join(f)));
-    }
-    inputs.push(opus.join("COPYING"));
-    let mut h = <sha2::Sha256 as sha2::Digest>::new();
-    for f in &inputs {
-        sha2::Digest::update(&mut h, f.strip_prefix(src).unwrap_or(f).to_string_lossy().as_bytes());
-        sha2::Digest::update(&mut h, std::fs::read(f).map_err(|e| Error::io(f, e))?);
-    }
-    sha2::Digest::update(&mut h, tc.key.as_bytes());
-    let key = build_core::key::to_hex(&sha2::Digest::finalize(h));
-    let kept = fs.join("renhdrum").join(&key[..16]).join(name);
-    if kept.is_file() {
-        cache::mark_used(kept.parent().unwrap_or(fs));
-        r.log(format!("renhdrum: {name} kept from before ({})", &key[..12]));
-        return Ok((Some(kept), 0));
-    }
-    let work = fs.join("renhdrum").join("work");
-    let _ = build_core::fsx::remove_tree(&work);
-    let krate = work.join("renhdrum");
-    for f in ["Cargo.toml", "Cargo.lock", "build.rs"] {
-        build_core::fsx::link_or_copy(&crate_src.join(f), &krate.join(f))?;
-    }
-    build_core::fsx::copy_tree(&crate_src.join("src"), &krate.join("src"))?;
-    let vendor = krate.join("vendor").join("opus");
-    for sub in ["celt", "silk", "src", "include"] {
-        build_core::fsx::copy_tree(&opus.join(sub), &vendor.join(sub))?;
-    }
-    // (a program of its own, with a main: RenHDrum's vendor/opus has none of it, build.rs compiles every .c of celt/)
-    let _ = std::fs::remove_file(vendor.join("celt").join("opus_custom_demo.c"));
-    build_core::fsx::link_or_copy(&opus.join("COPYING"), &vendor.join("COPYING"))?;
-    let downloaded = cargo::fetch(tc, &krate)?;
-    let under = build_tools::TRIPLE.replace('-', "_");
-    let mut flags = vec![build_tools::cargo::remap(&krate, "renhdrum")];
-    flags.extend(build_tools::cargo::target_flags());
-    let target = work.join("target");
-    let mut command = tc.build(&krate, &["--release", "--lib"], &flags, jobs, &target);
-    command.envs(prefix_map_cflags(&under, &work, "renhdrum"));
-    let built = if cfg!(windows) { "renhdrum.dll" } else { "librenhdrum.so" };
-    let artifact = build_tools::cargo::out_dir(&target, "release").join(built);
-    let (made, seconds) = cargo::build(command, &artifact, 0, "RenHDrum", r)?;
-    build_core::fsx::link_or_copy(&made, &kept)?;
-    let _ = build_core::fsx::remove_tree(&work);
-    r.log(format!("renhdrum: {name} compiled in {seconds:.0} s"));
-    Ok((Some(kept), downloaded))
-}
-
 /// The third-party objects (`dev compile --third-party-objects`) compiled by this builder from the source's tree and
 /// with its tools, into a store kept for the next run: a set a player's build takes its objects from by their keys (the
 /// compiler, the flags, the sources), so any the source's own compile would key otherwise it compiles itself.
@@ -698,14 +623,13 @@ fn game_rust_add(lib: &Path) -> String {
 }
 
 /// The pack the builder carries, written to `pack`: its own tree, from the source it is compiled from
-/// (build_driver::sources' `TREE` and `LEFT_OUT`), `VERSION`, the third-party objects, RenHDrum's library and the game's
+/// (build_driver::sources' `TREE` and `LEFT_OUT`), `VERSION`, the third-party objects and the game's
 /// Rust for this system, plus the source's tools. Each member is compressed quickly (a pack for this PC:
 /// build_driver::sources::compress_fast).
 fn make_pack(
     src: &Path,
     version: &str,
     objects: Option<&Path>,
-    renhdrum: Option<&Path>,
     game_rust: &Path,
     pack: &Path,
 ) -> Result<build_driver::sources::Written> {
@@ -713,11 +637,7 @@ fn make_pack(
     let fail = |e: String| Error::player("pack_failed", format!("What the builder carries could not be made: {e}"));
     let present: Vec<&str> = sources::TREE.into_iter().filter(|p| src.join(p).exists()).collect();
     let listed = sources::listed(src, &present).map_err(fail)?;
-    let name = if cfg!(windows) { "renhdrum.dll" } else { "renhdrum.so" };
-    let mut add = vec![game_rust_add(game_rust)];
-    if let Some(f) = renhdrum {
-        add.push(format!("third_party/renhdrum/{name}={}", f.display()));
-    }
+    let add = [game_rust_add(game_rust)];
     let entries = sources::tree_entries_leaving(src, &listed, version, "source", objects, &add, &sources::LEFT_OUT)
         .map_err(fail)?;
     let mut tools: Vec<(String, PathBuf)> = std::fs::read_dir(src.join("tools"))
@@ -901,19 +821,5 @@ mod tests {
         let add = game_rust_add(Path::new("liblongshot_rs.a"));
         let platform = build_compile::rust::Target::this_system().platform();
         assert_eq!(add, format!("longshot-rs/prebuilt/{platform}/liblongshot_rs.a=liblongshot_rs.a"));
-    }
-
-    #[test]
-    fn a_folder_with_a_space_is_quoted_for_cc() {
-        let plain = prefix_map_cflags("x86_64_unknown_linux_gnu", Path::new("/w/it's"), "renhdrum");
-        assert_eq!(plain, [("CFLAGS_x86_64_unknown_linux_gnu".into(), "-ffile-prefix-map=/w/it's=renhdrum".into())]);
-        let spaced = prefix_map_cflags("t", Path::new("/w/Jane's work"), "renhdrum");
-        assert_eq!(
-            spaced,
-            [
-                ("CFLAGS_t".to_string(), r"'-ffile-prefix-map=/w/Jane'\''s work=renhdrum'".to_string()),
-                ("CC_SHELL_ESCAPED_FLAGS".into(), "1".into())
-            ]
-        );
     }
 }

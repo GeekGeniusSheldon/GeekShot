@@ -1203,6 +1203,13 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
                     "the game's window behind another one, and the player's keyboard and mouse stay out");
     }
     input_in_front = game_in_front();
+    {   /* (longshot) a DualSense's or DualShock 4's touchpad as Map and Pause (pad_sdl.c; the Controls page's row): held as
+           Minus and Plus while the click is, where the pads count and not over the Insert menu */
+        int hos_pad_touch_presses(void);
+        const int touched = hos_pad_touch_presses();
+        if (touched && !hos_input_held() && (input_in_front || pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING)))
+            *buttons |= (touched & 1 ? 1ULL << B_MINUS : 0) | (touched & 2 ? 1ULL << B_PLUS : 0);
+    }
     if (!input_in_front) {   /* (the pads alone, when the player asked for them behind other windows) */
         static const char *env;
         static int looked;
@@ -1426,6 +1433,12 @@ static void npad_states(Ctx *c) {
                                    sprint_blocked);
         __atomic_store_n(&free_camera_axes, axes, __ATOMIC_RELAXED);
         __atomic_store_n(&free_camera_height, height, __ATOMIC_RELAXED);
+        /* (longshot) the Hookshot's squeeze to fire and let go to cancel (game-core's triggers; both off by default) */
+        _Static_assert(B_ZR == 9 && B_B == 1, "longshot-game's triggers.rs ZR and B");
+        int hos_pad_r2_pull(void);   /* (pad_sdl.c; -1 while its last poll is old: ZR gone then is no let-go to cancel on) */
+        const int r2 = hos_pad_r2_pull();
+        buttons = game_hookshot_input(buttons, r2, HOS_SETTING(hookshot_deep_fire, 0),
+                                      HOS_SETTING(hookshot_cancel, 0), menu_open || r2 < 0);
     }
     uint64_t hos_title_input(uint64_t buttons);   /* totk_title.c: the title menu's credits entries */
     if (connected && !played) buttons = hos_title_input(buttons);

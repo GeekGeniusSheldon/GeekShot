@@ -67,6 +67,7 @@ pub mod switches;
 pub mod sysmods;
 pub mod tables;
 pub mod textures;
+pub mod triggers;
 pub mod ui;
 pub mod world;
 

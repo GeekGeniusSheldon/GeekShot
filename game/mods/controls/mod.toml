@@ -235,9 +235,8 @@ textWhen = [
   { when = "status.vibration % 16 == 6", text = "Four motors" },
   { when = "status.vibration % 16 == 7", text = "HD rumble (RenHDrum)" },
   { when = "status.vibration % 16 == 8", text = "Motors: no sound card" },
-  { when = "status.vibration % 16 == 9", text = "Motors: no RenHDrum" },
-  { when = "status.vibration % 16 == 10", text = "Motors (Bluetooth)" },
-  { when = "status.vibration % 16 == 11", text = "Grips (RenHDrum)" },
+  { when = "status.vibration % 16 == 9", text = "Motors (Bluetooth)" },
+  { when = "status.vibration % 16 == 10", text = "Grips (RenHDrum)" },
   { text = "Motors" },
 ]
 hintWhen = [
@@ -249,10 +248,9 @@ hintWhen = [
   { when = "status.vibration % 16 == 5", text = "Its voice coils play the game's fine vibration over Bluetooth." },
   { when = "status.vibration % 16 == 6", text = "All four of its motors play, the triggers' too." },
   { when = "status.vibration % 16 == 7", text = "RenHDrum makes its HD rumble." },
-  { when = "status.vibration % 16 == 8", text = "Its fine haptics play through the sound card it has on a USB cable, which was not found: its motors play meanwhile." },
-  { when = "status.vibration % 16 == 9", text = "Its fine haptics need RenHDrum beside the game (renhdrum.dll, or renhdrum.so on Linux), which is not there: its motors play." },
-  { when = "status.vibration % 16 == 10", text = "Its Bluetooth connection can't be written to here, so its motors play; on a USB cable, its voice coils play the game's fine vibration." },
-  { when = "status.vibration % 16 == 11", text = "Its grips play the game's fine vibration. Experimental: made from one person's measurements of the controller." },
+  { when = "status.vibration % 16 == 8", text = "Its fine haptics play through the sound card it has on a USB cable, which was not found: its motors play meanwhile. On Windows, set its speaker device to 4 channels, 48 kHz in Sound settings." },
+  { when = "status.vibration % 16 == 9", text = "Its Bluetooth connection can't be written to here, so its motors play; on a USB cable, its voice coils play the game's fine vibration. On Linux, your distribution's steam-devices package gives that access." },
+  { when = "status.vibration % 16 == 10", text = "Its grips play the game's fine vibration. Experimental: made from one person's measurements of the controller." },
   { text = "" },
 ]
 type = "button"
@@ -266,11 +264,156 @@ id = "dualsense_hd_haptics"
 type = "toggle"
 default = true
 label = "DualSense HD Haptics"
-help = "A DualSense also taps its speaker and kicks back on L2 and R2 while you hold them, from the game's vibration, with deeper heavy hits. Off: its fine haptics alone, as before."
+help = "A DualSense also taps its speaker and kicks back on L2 and R2 while you hold them, from the game's vibration, with deeper heavy hits. Over Bluetooth, the Controller speaker's sounds need it on. Off: its fine haptics alone."
 store = "options"
 presetExempt = true
 abi = ["host"]
 place = { tab = "controls", section = "controller", order = 90 }
+
+[[settings]]
+id = "dualsense_hd_triggers"
+type = "toggle"
+default = true
+label = "DualSense game-aware triggers"
+help = "R2 follows what Link holds on ZR: the bow and slingshot draw, the Hookshot has a notch to aim at, the hammer is heavy and strikes, Din's Fire hums. Off: the triggers follow the vibration alone."
+shownIf = "dualsense_hd_haptics"
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 95 }
+
+[[settings]]
+id = "dualsense_light_bar"
+type = "toggle"
+default = true
+label = "DualSense light bar and mic light"
+help = "The light bar flashes red when Link is hit and breathes orange at one heart or less. The microphone light breathes when the controller's battery is at 20% or less."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 96 }
+
+[[settings]]
+id = "touchpad_map_pause"
+type = "toggle"
+default = false
+label = "Touchpad opens Map and Pause"
+help = "A click on the left half of a DualSense or DualShock 4 touchpad presses Minus, on the right half Plus. The touchpad then no longer opens the Insert menu."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 97 }
+
+[[settings]]
+id = "hookshot_deep_fire"
+type = "toggle"
+default = false
+label = "Hookshot: squeeze to fire"
+help = "With the Hookshot or Longshot on ZR, squeezing the right trigger all the way fires without letting go. For analog triggers."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 98 }
+
+[[settings]]
+id = "hookshot_cancel"
+type = "toggle"
+default = false
+label = "Hookshot: let go to cancel"
+help = "Letting go of a held Hookshot or Longshot aim lowers it instead of firing. Fire with squeeze to fire, or the buttons you use now."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 99 }
+
+[[settings]]
+id = "dualsense_crisp_notes"
+type = "toggle"
+default = true
+label = "DualSense: accent each note"
+help = "Sharpens the start of each vibration in a DualSense's fine haptics. On a USB cable only."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 101 }
+
+[[settings]]
+id = "rumble_low_boost"
+type = "slider"
+min = 0
+max = 100
+step = 5
+default = 0
+unit = "%"
+label = "Lift weak rumble"
+help = "Makes faint vibration easier to feel, on controllers RenHDrum plays."
+store = "options"
+presetExempt = true
+stopsAtEnds = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 102 }
+
+[[settings]]
+id = "xbox_rumble_direct"
+type = "toggle"
+default = false
+label = "Xbox direct rumble"
+help = "An Xbox One or Series controller mixes the game's vibration straight onto its grip and trigger motors. Off: RenHDrum's translation."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 103 }
+
+[[settings]]
+id = "xbox_rumble_detail"
+type = "slider"
+min = 0
+max = 100
+step = 5
+default = 50
+unit = "%"
+label = "Xbox direct: detail on main motor"
+help = "How much of the fine vibration the main motor takes."
+shownIf = "xbox_rumble_direct"
+store = "options"
+presetExempt = true
+stopsAtEnds = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 104 }
+
+[[settings]]
+id = "xbox_rumble_accents"
+type = "slider"
+min = 0
+max = 100
+step = 5
+default = 50
+unit = "%"
+label = "Xbox direct: hit accents"
+help = "How much sharper hits stand out."
+shownIf = "xbox_rumble_direct"
+store = "options"
+presetExempt = true
+stopsAtEnds = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 105 }
+
+[[settings]]
+id = "xbox_trigger_mix"
+type = "slider"
+min = 0
+max = 100
+step = 5
+default = 20
+unit = "%"
+label = "Xbox direct: trigger rumble"
+help = "How strongly the trigger motors play."
+shownIf = "xbox_rumble_direct"
+store = "options"
+presetExempt = true
+stopsAtEnds = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 106 }
 
 [[settings]]
 id = "motion_controls"

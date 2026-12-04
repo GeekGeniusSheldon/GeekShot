@@ -7,7 +7,7 @@
 //! src/                       the last commit's tree (one at a time: a fixed path, so the compiled crates are reused)
 //! target/                    cargo's target folder
 //! builders/<commit>/         the commits' compiled builders
-//! renhdrum/<hash>/, store/   what from-source makes for the pack, by what it is made from
+//! store/                     what from-source makes for the pack, by what it is made from
 //! stacks/                    a launcher's merges of several pull requests (tool-downloads/: an older one's)
 //! ```
 //!
@@ -25,7 +25,8 @@ pub const CAP: u64 = 8 << 30;
 pub const LOCK: &str = "longshot-builder.lock";
 /// How old what a stopped write left must be to go: another build may be writing it.
 const STALE: std::time::Duration = std::time::Duration::from_secs(86_400);
-/// The folders whose entries go one by one; the rest go whole.
+/// The folders whose entries go one by one; the rest go whole. (`renhdrum`: libraries from-source made before
+/// RenHDrum was part of the game's Rust.)
 const EACH: [&str; 4] = ["tools", "archives", "builders", "renhdrum"];
 const WHOLE: [&str; 8] =
     ["target", "store", "cargo", "src", "third-party-work", "third-party-objects", "stacks", "tool-downloads"];

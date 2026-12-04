@@ -62,6 +62,7 @@ static volatile uint32_t ring_w, ring_r;   /* (free-running: the mixer moves w, 
 static volatile LONG primed;           /* 0: the pull waits for the target's samples before it plays */
 static volatile LONG stream_on;        /* 1 while the endpoint's stream is open */
 static volatile LONG test_left;        /* frames of the test tone still to play */
+static volatile LONG over_bt;          /* 1 while the sounds go to a DualSense over Bluetooth (rh_bt_speaker_write) */
 static volatile LONG underruns, trims;
 static void *stream;                   /* (the poll thread's: our own stream, when the vibration has none on the pad) */
 static volatile LONG riding;           /* 1 while the vibration's stream (host/rumble_renhdrum.c) carries the speaker's channels */
@@ -150,8 +151,10 @@ int hos_pad_speaker_route_rumble(int route) {
 
 /* what the pad's first two channels play now: the speaker, the headphones with the routed sounds, or the headphones
    with all the game's sound */
-static int hp_route(void) { return atomic_read(&hp_plugged) && atomic_read(&hp_mode) != HOS_PAD_HEADPHONES_OFF; }
-static int all_route(void) { return atomic_read(&hp_plugged) && atomic_read(&hp_mode) == HOS_PAD_HEADPHONES_ALL; }
+/* (never to a jack when the sound card may be another pad's: the TV would go silent for headphones that get nothing) */
+static int hp_here(void) { return atomic_read(&hp_plugged) && !hos_sdl_pad_audio_guessed(); }
+static int hp_route(void) { return hp_here() && atomic_read(&hp_mode) != HOS_PAD_HEADPHONES_OFF; }
+static int all_route(void) { return hp_here() && atomic_read(&hp_mode) == HOS_PAD_HEADPHONES_ALL; }
 
 static int wanted(void) {   /* 0 never; unset: while a route plays there (or headphones take it all); 1: with every route Off too (testing) */
     static int on = -2;
@@ -165,18 +168,21 @@ int hos_pad_speaker_share_frames(void *pad, int token) {
 }
 
 /* ---- how loud, and clean ----
-   The pad's small speaker is quiet beside a TV, and the game's sounds leave the mixer well under full scale: the
-   menu's 100% is twice the mixer's level and its 200% four times, on top of the pad's own volume at its top and its
-   preamp. Two things keep that from crackling (a bomb, an ocarina note at 200%):
+   The pad's small speaker is quiet beside a TV, and the game's sounds leave the mixer well under full scale. The
+   menu's 100% is the mixer's level (twice that was too loud for those who tried it: #3044) and its 200% still four
+   times it, on top of the pad's own volume at its top and its preamp. Two things keep that from crackling (a bomb, an ocarina note at 200%):
    - the bass goes (a high-pass at 250 Hz, two poles): the speaker cannot play it, it only fills the amplifier;
    - a limiter: a peak over 0.89 of full scale turns the whole sound down for a moment (it is seen 1.3 ms ahead, the
      gain falls in 0.5 ms and comes back over 100 ms), the waveform itself is never bent. A hard stop at full scale
      is left only for what still gets past. */
-#define SPEAKER_BOOST 2.0f
+#define SPEAKER_MOST 4.0f   /* (at the menu's 200 %) */
 #define HPF_HZ 250.0
 #define LIMIT 0.89f
 enum { LOOK = 64 };   /* (samples of look-ahead: 1.3 ms) */
-static float speaker_scale(void) { return (float)atomic_read(&volume) / 100.0f * SPEAKER_BOOST; }
+static float speaker_scale(void) {
+    const float v = (float)atomic_read(&volume) / 100.0f;
+    return v <= 1.0f ? v : 1.0f + (v - 1.0f) * (SPEAKER_MOST - 1.0f);
+}
 
 typedef struct {   /* the mixer thread's: hos_pad_speaker_write */
     int hpf, limiter;   /* (HOS_PAD_SPEAKER_HPF=0, HOS_PAD_SPEAKER_LIMITER=0: each back to how it was before, for a run) */
@@ -231,7 +237,28 @@ static double fill_sum;
 static LONG fill_n;
 static uint32_t ring_fill(void) { return (uint32_t)ring_w - (uint32_t)ring_r; }
 
+/* Over Bluetooth there is no sound card: the samples go to RenHDrum, which filters, limits and Opus-encodes them into
+   the pad's report 0x36 (host/rumble_renhdrum.c), so only the volume is ours. (RenHDrum's release after 0.7.1 is said
+   to halve this level itself, #3044: whoever takes it undoes that here, or it is halved twice.) The mixer thread's. */
+static void bt_write(const float *mono, int frames) {
+    float out[256];
+    const float scale = speaker_scale();
+    for (int at = 0; at < frames;) {
+        int n = 0;
+        for (; n < (int)(sizeof out / sizeof out[0]) && at < frames; n++, at++) {
+            float v = mono[at];
+            if (atomic_read(&test_left) > 0) {   /* (the test's tone, 880 Hz) */
+                const LONG left = InterlockedDecrement(&test_left);
+                v += 0.25f * sinf((float)(TEST_FRAMES - left) * (6.2831853f * 880.0f / HOS_PAD_SPEAKER_RATE));
+            }
+            out[n] = v * scale;
+        }
+        rh_bt_speaker_write(out, n);
+    }
+}
+
 void hos_pad_speaker_write(const float *mono, int frames) {
+    if (atomic_read(&over_bt)) { bt_write(mono, frames); return; }
     AcquireSRWLockExclusive(&ring_lock);
     if (!atomic_read(&stream_on) || atomic_read(&route_all)) { ReleaseSRWLockExclusive(&ring_lock); return; }
     uint32_t w = (uint32_t)ring_w;
@@ -394,12 +421,22 @@ static int pad_route_own(void *pad, int to) {
    ours opens again, within a second. */
 /* (the vibration finds its endpoint by name, as before: the speaker shares it only once it is matched to this pad itself,
    checked as the sharing starts and again at each reopen, rh_usb_restart_audio. Where nothing can match a pad to its
-   endpoint (Linux for now) the speaker never shares it, and the vibration plays as before) */
+   endpoint (Linux with several cards and none held by the pad) the speaker never shares it, and the vibration plays as
+   before) */
 static int vibration_stream(void *pad) {
     if (!pad || rh_usb_owner() != pad || !rh_usb_alive()) return 0;
     if (atomic_read(&riding)) return 1;
     const int token = rh_usb_token();
     return token >= 0 && hos_sdl_pad_audio_endpoint(pad) == token;
+}
+
+static void close_bt(const char *why) {
+    if (!atomic_read(&over_bt)) return;
+    InterlockedExchange(&route_state, 0);
+    InterlockedExchange(&over_bt, 0);
+    InterlockedExchange(&test_left, 0);
+    stream_pad = NULL;
+    hos_log("pad speaker: no longer over Bluetooth (%s)", why);
 }
 
 static void close_endpoint(const char *why) {
@@ -429,17 +466,22 @@ void hos_pad_speaker_pad(void *pad, int wired) {
 void hos_pad_speaker_forget(void *pad) {
     while (InterlockedCompareExchange(&gate, 1, 0)) Sleep(1);
     if (pad && pad == stream_pad) {
+        close_bt("the pad disconnected");
         close_endpoint("the pad disconnected");
         stream_pad = NULL;
     }
     InterlockedExchange(&gate, 0);
 }
 
-/* Headphones in the jack: what the pad says (-1: it does not say), or the switch over it, each second */
-static void headphones(void *pad) {
+/* Headphones in the jack: what the pad says (0 when it does not say), or the switch over it */
+static int jack_in(void *pad) {
     int plugged = env_int("HOS_PAD_SPEAKER_HEADPHONES", -1, 0, 1);
     if (plugged < 0) plugged = pad ? hos_sdl_pad_headphones(pad) : 0;
-    if (plugged < 0) plugged = 0;
+    return plugged > 0;
+}
+/* the cable's, each second */
+static void headphones(void *pad) {
+    const int plugged = jack_in(pad);
     if (plugged != atomic_read(&hp_plugged)) hos_log("pad speaker: headphones %s the pad's jack", plugged ? "in" : "out of");
     InterlockedExchange(&hp_plugged, plugged);
 }
@@ -465,6 +507,25 @@ static void speaker_pad(void *pad, int wired) {
     candidate_pad = wired != 0 ? pad : NULL;
     const LONG volume_was = atomic_read(&volume), hp_volume_was = atomic_read(&hp_volume);
     settings();
+    /* (over Bluetooth with headphones in the pad's jack, every sound stays on the TV and HD Haptics' taps are silent:
+       its report plays the speaker only) */
+    const int bt_jack = wired == 0 && pad && jack_in(pad);
+    if (wired == 0 && pad) rh_bt_jack(pad, bt_jack);
+    const int bt = wired == 0 && pad && wanted() && rh_bt_speaker_ready(pad) && !bt_jack;
+    if (atomic_read(&over_bt) && (!bt || pad != stream_pad)) close_bt("not wanted, or the pad changed");
+    if (bt) {
+        close_endpoint("the pad is not on a cable");
+        if (!atomic_read(&over_bt)) {
+            stream_pad = pad;
+            InterlockedExchange(&route_all, 0), InterlockedExchange(&route_hp, 0);
+            InterlockedExchange(&over_bt, 1);
+            InterlockedExchange(&route_state, 1);
+            hos_log("pad speaker: playing on the DualSense over Bluetooth (RenHDrum's reports)");
+        } else if (atomic_read(&volume) != volume_was) {
+            hos_pad_speaker_test();   /* the menu's volume moved: a tone at the new one */
+        }
+        return;
+    }
     headphones(wired == 0 ? NULL : pad);
     const int to = hp_route() ? TO_HEADPHONES : TO_SPEAKER;
     const int playing = stream || atomic_read(&riding);
@@ -550,7 +611,12 @@ static void speaker_pad(void *pad, int wired) {
     start(pad, to, s, "its own stream");
 }
 
-int hos_pad_speaker_active(void) { return atomic_read(&route_state) == 1; }
+int hos_pad_speaker_active(void) {
+    /* (over Bluetooth, HD Haptics off or the pad's haptics gone ends it at once, not at the next second's poll: the
+       sounds are back on the TV with this frame) */
+    if (atomic_read(&over_bt) && !rh_bt_speaker_ready(stream_pad)) return 0;
+    return atomic_read(&route_state) == 1;
+}
 int hos_pad_speaker_headphones_all(void) { return atomic_read(&route_state) == 2; }
 int hos_pad_speaker_tv_delay(void) { return atomic_read(&route_state) == 1 ? (int)atomic_read(&tv_delay) : 0; }
 
@@ -572,7 +638,7 @@ int hos_pad_speaker_pad_rumble_percent(void *pad) {
 }
 
 int hos_pad_speaker_test(void) {
-    if (!atomic_read(&stream_on)) return 0;
+    if (!atomic_read(&stream_on) && !atomic_read(&over_bt)) return 0;
     InterlockedExchange(&test_left, TEST_FRAMES);
     return 1;
 }
@@ -581,6 +647,7 @@ void hos_pad_speaker_shutdown(void) {
     InterlockedExchange(&closing, 1);
     while (InterlockedCompareExchange(&gate, 1, 0)) Sleep(1);   /* the pad must stay open until the poll finishes */
     if ((stream || atomic_read(&riding)) && stream_pad) pad_route(stream_pad, TO_JACK);
+    close_bt("the game is closing");
     close_endpoint("the game is closing");
     stream_pad = NULL;
     InterlockedExchange(&gate, 0);

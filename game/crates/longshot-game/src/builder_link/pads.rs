@@ -5,12 +5,13 @@
 //! [`game_builder_pads_remote`] says so.
 //!
 //! The wire (fixed width, little-endian, no padding; build_core::pads `Request`, `State`): a request is `u32 version`
-//! (2), eight commands of `u32 id, flags, low, high, ms, enabled` (flags: 1 the ordinary motors, 4 the
+//! (3), eight commands of `u32 id, flags, low, high, ms, enabled` (flags: 1 the ordinary motors, 4 the
 //! accelerometer's enable, 8 the gyroscope's; `enabled` bit 0 accelerometer, bit 1 gyroscope), then `u32` 1 when the
-//! Steam Deck's own sensors are wanted, 200 bytes. A reply's data is `u32 count`, that many states of 224 bytes
+//! Steam Deck's own sensors are wanted, 200 bytes. A reply's data is `u32 count`, that many states of 232 bytes
 //! ([`STATE_BYTES`]): `u32 id, buttons`, six `i32` axes, `u32 type, vendor, product`, `i32 wireless`, the Steam
 //! handle's two `u32`, `u32 sensors, valid, enabled, virtual`, six `f32` (accelerometer, gyroscope), a 128-byte
-//! NUL-ended name; then the Deck's ([`DECK_BYTES`]): `u32` 1 when they were read, their six `f32` (build_core::deck_imu
+//! NUL-ended name, `u32` battery (its percent plus 1 while on it, else 0), `u32` touch (the first finger across the
+//! touchpad, 0 to 1000, plus 1, else 0); then the Deck's ([`DECK_BYTES`]): `u32` 1 when they were read, their six `f32` (build_core::deck_imu
 //! reads the Deck's controller in the builder, so the game opens no hidraw node).
 //!
 //! A pad's other outputs are messages of their own ([`PAD_OUT`], build_core::pads `Out`), sent at once and answered
@@ -38,11 +39,11 @@ use std::time::{Duration, Instant};
 /// The most pads in a session.
 pub const PADS_MAX: usize = 8;
 /// One pad's state on the wire.
-pub const STATE_BYTES: usize = 224;
+pub const STATE_BYTES: usize = 232;
 /// A request on the wire.
 pub const REQUEST_BYTES: usize = 200;
 /// The request's version.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// The snapshot's trailer: the Steam Deck's own sensors.
 pub const DECK_BYTES: usize = 28;
 /// The name's bytes, its NUL included.
@@ -100,6 +101,10 @@ pub struct Pad {
     pub motion: [f32; 6],
     /// Its name, NUL-ended.
     pub name: [u8; NAME_BYTES],
+    /// Its battery while it runs on it: the percent plus 1; else 0.
+    pub battery: u32,
+    /// The first finger across its touchpad, 0 to 1000, plus 1; 0 none.
+    pub touch: u32,
 }
 
 impl Pad {
@@ -119,6 +124,8 @@ impl Pad {
         virtual_pad: false,
         motion: [0.0; 6],
         name: [0; NAME_BYTES],
+        battery: 0,
+        touch: 0,
     };
 
     /// One state's bytes (exactly [`STATE_BYTES`]) read: `None` when it breaks the rules (an id 0, an axis past
@@ -139,6 +146,7 @@ impl Pad {
             *v = f32::from_bits(u(72 + 4 * m));
         }
         p.name.copy_from_slice(&b[96..96 + NAME_BYTES]);
+        (p.battery, p.touch) = (u(224), u(228));
         let ok = virtual_pad <= 1
             && p.id != 0
             && p.name.contains(&0)
@@ -147,7 +155,9 @@ impl Pad {
             && p.enabled & !p.sensors == 0
             && p.valid & !p.enabled == 0
             && p.axes.iter().all(|a| (-32768..=32767).contains(a))
-            && p.motion.iter().all(|m| m.is_finite());
+            && p.motion.iter().all(|m| m.is_finite())
+            && p.battery <= 101
+            && p.touch <= 1001;
         p.virtual_pad = virtual_pad == 1;
         ok.then_some(p)
     }
@@ -305,7 +315,7 @@ impl<X: Exchange> Client<X> {
             if let Some(p) = self.latest.find(h.id) {
                 *h = *p;
             } else {
-                (h.buttons, h.valid, h.axes, h.motion) = (0, 0, [0; 6], [0.0; 6]);
+                (h.buttons, h.valid, h.axes, h.motion, h.touch) = (0, 0, [0; 6], [0.0; 6], 0);
             }
         }
     }
@@ -850,6 +860,7 @@ pub extern "C" fn game_builder_pad_rumble_triggers(pad: *mut c_void, left: u16, 
 /// game/game.h `game_builder_pad_hid_write`: one output report to the pad's HID device, written by the builder off
 /// its connection's thread: `size` when queued and the pad's writes before it went through, -1 when one of them
 /// failed (a failure is heard of one write late), the queue was full, or the report is not one the pad takes.
+/// 0 for a Switch pad's rumble (0x10) not taken because its last write is under way.
 ///
 /// # Safety
 /// `data` holds `size` bytes, or is null.
@@ -860,6 +871,8 @@ pub unsafe extern "C" fn game_builder_pad_hid_write(pad: *mut c_void, data: *con
     let mut back = [0u8; 4];
     match pad_out(pad, op::HID_WRITE, [0; 3], d, &mut back) {
         Some((r, 4)) if r == GAME_BUILDER_OK && u32::from_le_bytes(back) == 0 => size,
+        // (a Switch pad's rumble while its last write is under way: nothing queued, nothing failed)
+        Some((r, _)) if r == GAME_BUILDER_E_BUSY && d.first() == Some(&0x10) => 0,
         _ => -1,
     }
 }
@@ -956,6 +969,18 @@ pub extern "C" fn game_builder_pad_steam_handle(pad: *mut c_void) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn game_builder_pad_wireless(pad: *mut c_void) -> c_int {
     field(pad, |p| p.wireless)
+}
+
+/// game/game.h `game_builder_pad_battery`: the percent while the pad runs on its battery, else -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_builder_pad_battery(pad: *mut c_void) -> c_int {
+    field(pad, |p| p.battery as c_int - 1)
+}
+
+/// game/game.h `game_builder_pad_touch`: the first finger across the touchpad, 0 to 1000, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_builder_pad_touch(pad: *mut c_void) -> c_int {
+    field(pad, |p| p.touch as c_int - 1)
 }
 
 /// game/game.h `game_builder_deck_imu`: the Steam Deck's own sensors wanted from the next poll on (`want`: no pad
@@ -1077,6 +1102,9 @@ mod tests {
                 b.extend_from_slice(&m.to_le_bytes());
             }
             b.extend_from_slice(&p.name);
+            for v in [p.battery, p.touch] {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
         }
         b.extend_from_slice(&u32::from(s.deck.is_some()).to_le_bytes());
         for v in s.deck.unwrap_or_default() {
@@ -1090,6 +1118,7 @@ mod tests {
         let mut s = pads_of(2);
         s.pads[0].steam = 0x1234_5678_9abc;
         s.pads[1].wireless = -1;
+        (s.pads[0].battery, s.pads[0].touch) = (21, 1001);
         let mut got = Snapshot::EMPTY;
         assert!(got.read(&wire(&s)) && got == s, "both pads, every field");
         assert_eq!(wire(&pads_of(1)).len(), 4 + STATE_BYTES + DECK_BYTES);
@@ -1124,6 +1153,8 @@ mod tests {
         assert!(bad(&|p| p.buttons = 1 << 26), "a button past the 26th");
         assert!(bad(&|p| p.axes[5] = 32768), "an axis past SDL's range");
         assert!(bad(&|p| p.motion[2] = f32::NAN), "motion not finite");
+        assert!(bad(&|p| p.battery = 102), "a battery past full");
+        assert!(bad(&|p| p.touch = 1002), "a finger past the edge");
         assert!(bad(&|p| (p.sensors, p.enabled) = (1, 2)), "a sensor on that it has not");
         assert!(bad(&|p| (p.enabled, p.valid) = (1, 3)), "data of a sensor off");
         let mut twice = pads_of(2);
@@ -1143,7 +1174,7 @@ mod tests {
         r.pads[7] = Command { id: 9, flags: 1, low: 2, high: 3, ms: 4, enabled: 5 };
         let mut b = [0u8; REQUEST_BYTES];
         r.put(&mut b);
-        assert_eq!(&b[..4], &[2, 0, 0, 0]);
+        assert_eq!(&b[..4], &[3, 0, 0, 0]);
         assert_eq!(&b[4 + 7 * 24..196], &[9, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0]);
         assert_eq!(&b[196..], &[1, 0, 0, 0], "the Deck's sensors wanted");
     }
