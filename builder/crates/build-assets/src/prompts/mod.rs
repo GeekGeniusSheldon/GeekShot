@@ -76,7 +76,7 @@ pub fn wrap(key: u32, otf: &[u8]) -> Vec<u8> {
 /// The recipes' versions: raised when the same inputs would make another output ([`crate::cache`]).
 const FONT_RECIPE: &str = "prompts font 1";
 const TEXTURES_RECIPE: &str = "prompts textures 1";
-const LAYOUT_RECIPE: &str = "prompts layouts 2";
+const LAYOUT_RECIPE: &str = "prompts layouts 3";
 
 /// Where the prompts' own inputs are (the repository's, not the game's).
 #[derive(Clone, Debug)]
@@ -237,8 +237,11 @@ pub fn make(
         let ring = layout::ring_entries(&blarc);
         let mut outputs = Vec::new();
         if ring.is_some() || hint.is_some() {
-            // (the game's bytes under the ring's runs and the hint's panes, and the first 32 the host finds it by)
+            // (the header finds a candidate; the tail distinguishes a fully unpacked copy)
             let mut ranges = vec![(0, 32)];
+            if let Some(tail) = blarc.len().checked_sub(base::SAMPLE) {
+                ranges.push((tail, base::SAMPLE));
+            }
             for e in ring.iter().flatten() {
                 ranges.extend(e.runs.iter().map(|(o, d)| (*o, d.len())));
             }

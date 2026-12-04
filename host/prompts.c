@@ -521,13 +521,17 @@ static void layout_free(Layout *o) {
 
 static Layout lay_start;      /* the runs served (until find_layouts) */
 static uint8_t lay_head[32];   /* the file's first bytes (no run writes them) */
-static uint64_t lay_n;         /* its length, 0 not served */
+static uint64_t lay_n;         /* its length, 0 not served (set last: find_layouts reads lay_start once it is) */
+static uint8_t lay_tail[64];   /* its last bytes, when no run served writes them (unpacked) */
+static size_t lay_tail_n;      /* how many: 0 when a run lies over them */
 
 /* where the game keeps the layouts: the whole Common.blarc, unpacked near the start of an address region of its own (the
    game's resources each take one: the textures' pool and the font too), its offsets made pointers where they lie. Looked
    for by the file's first bytes at the pages of each region's first 1 MB, every 2 s from when the textures' pool is known
-   (the game unpacks its resources then; without the textures, at once), 30 times at most; then the runs served that are still
-   there are the ones a change puts the game's bytes back over (the mod's writes, guarded: never over a pointer the game made) */
+   (the game unpacks its resources then; without the textures, at once), 30 times at most, until a copy is unpacked whole
+   (unpacked: the file's last bytes there) at two looks in a row (the game makes its offsets pointers once it has unpacked
+   them: by the second look it has); then the runs served that are still there are the ones a change
+   puts the game's bytes back over (put_runs, guarded: never over a pointer the game made) */
 /* run r's bytes at q as write_patched left them: each one the run's, or a later run's (idx) over it */
 static int run_as_served(const Run *runs, size_t n, size_t r, const uint8_t *q) {
     for (uint32_t k = 0; k < runs[r].len; k++) {
@@ -540,46 +544,87 @@ static int run_as_served(const Run *runs, size_t n, size_t r, const uint8_t *q) 
     return 1;
 }
 
+/* run r served at copy a, as served */
+static int run_here(uint64_t a, size_t r) {
+    const Run *run = &lay_start.runs[r];
+    const uint8_t *q = (const uint8_t *)hos_guest_range(a + run->off, run->len);
+    return q && run_as_served(lay_start.runs, lay_start.n, r, q);
+}
+
+/* how many of the runs served are at copy a as served */
+static size_t runs_as_served(uint64_t a) {
+    size_t kept = 0;
+    for (size_t r = 0; r < lay_start.n; r++) kept += run_here(a, r);
+    return kept;
+}
+
+/* copy a unpacked whole: the file's last bytes there (lay_tail: no run served writes them), else, where a run lies over
+   them or they tell nothing (one byte over and over), every run served there, and some were */
+static int unpacked(uint64_t a, size_t kept, uint64_t n) {
+    if (!lay_tail_n) return lay_start.n && kept == lay_start.n;
+    const uint8_t *q = (const uint8_t *)hos_guest_range(a + n - lay_tail_n, lay_tail_n);
+    return q && !memcmp(q, lay_tail, lay_tail_n);
+}
+
 static void find_layouts(void) {
-    static int tries, done;
+    static int tries;
     static int64_t last;
     static uint64_t regions[4096][2];
+    static uint64_t whole_at;   /* (the copy unpacked whole at the last look) */
     const int64_t now = hos_now_ns();
+    const uint64_t nbytes = __atomic_load_n(&lay_n, __ATOMIC_ACQUIRE);
     uint32_t pool_found = 0;
     game_prompts_textures_found(&pool_found);
-    if (done || tries >= 30 || !lay_n || (tex.known && !pool_found) || now - last < 2000000000) return;
+    if (tries >= 30 || !nbytes || (tex.known && !pool_found) || now - last < 2000000000) return;
     last = now, tries++;
     int n = hos_regions(regions, 4096);
     if (n > 4096) n = 4096;
-    uint64_t base = 0;
-    for (int i = 0; i < n && !base; i++) {
+    /* (the layouts are served before the textures, so this can look before the pool is known, while the game still unpacks
+       the file: its header is there before the rest. The unpacked copy with the most runs served is taken once a second
+       look finds it too; with none unpacked, looked at again in 2 s while tries remain, then the copy with the header with
+       the most runs served. A whole copy with every run served ends the search) */
+    uint64_t best = 0, best_whole = 0;
+    size_t best_kept = 0, whole_kept = 0;
+    for (int i = 0; i < n && !(best_whole && whole_kept == lay_start.n); i++) {
         const uint64_t lo = regions[i][0], hi = regions[i][1];
-        for (uint64_t a = lo; a < lo + (1u << 20) && hi - a >= lay_n && !base; a += 4096) {
+        for (uint64_t a = lo; a - lo < (1u << 20) && a < hi && hi - a >= nbytes && !(best_whole && whole_kept == lay_start.n); a += 4096) {
             const uint8_t *q = (const uint8_t *)hos_guest_range(a, sizeof lay_head);
-            if (q && !memcmp(q, lay_head, sizeof lay_head) && hos_guest_range(a, lay_n)) base = a;
+            if (!q || memcmp(q, lay_head, sizeof lay_head) || !hos_guest_range(a, nbytes)) continue;
+            const size_t kept = runs_as_served(a);
+            if (!best || kept > best_kept) best = a, best_kept = kept;
+            if (unpacked(a, kept, nbytes) && (!best_whole || kept > whole_kept)) best_whole = a, whole_kept = kept;
         }
     }
+    const uint64_t previous_whole = whole_at;
+    whole_at = best_whole;   /* (also forget the candidate when a scan found none) */
+    if (tries < 30 && (!best_whole || best_whole != previous_whole)) return;
+    if (best_whole) best = best_whole;
     size_t kept = 0;
-    if (base) {
-        uint32_t (*ranges)[2] = (uint32_t (*)[2])malloc((lay_start.n ? lay_start.n : 1) * sizeof *ranges);
-        for (size_t r = 0; ranges && r < lay_start.n; r++) {
-            const Run *run = &lay_start.runs[r];
-            const uint8_t *q = (const uint8_t *)hos_guest_range(base + run->off, run->len);
-            if (q && run_as_served(lay_start.runs, lay_start.n, r, q)) ranges[kept][0] = run->off, ranges[kept++][1] = run->len;
+    if (best) {
+        uint32_t (*ranges)[2] = lay_start.n ? malloc(lay_start.n * sizeof *ranges) : NULL;
+        if (lay_start.n && !ranges) {
+            if (tries < 30) return;
+            best = 0;
+        } else {
+            for (size_t r = 0; r < lay_start.n; r++) {
+                if (run_here(best, r))
+                    ranges[kept][0] = lay_start.runs[r].off, ranges[kept++][1] = lay_start.runs[r].len;
+            }
+            game_prompts_layouts_found(lay_src, best, nbytes, (const uint32_t (*)[2])ranges, kept);
         }
-        game_prompts_layouts_found(lay_src, base, lay_n, (const uint32_t (*)[2])ranges, kept);
         free(ranges);
-        done = 1;
     }
-    if (!base && tries < 30) return;
-    if (base)
-        hos_log("prompts: the layouts at %#llx: the Talk ring and the ocarina hint follow at once", (unsigned long long)base);
-    else
+    if (best) {
+        hos_log("prompts: the layouts at %#llx: Talk ring positioning and ocarina hint spacing can change live", (unsigned long long)best);
+    } else {
         hos_log("prompts: the layouts not found among the game's %d address regions: they change at the next start", n);
-    if (base && kept < lay_start.n)
+    }
+    if (best && kept < lay_start.n)
         hos_log("prompts: %zu of the layouts' %zu runs served are no longer as served: left as the game has them", lay_start.n - kept,
                 lay_start.n);
     layout_free(&lay_start);
+    memset(&lay_start, 0, sizeof lay_start);
+    __atomic_store_n(&lay_n, 0, __ATOMIC_RELEASE);   /* (searched once: not again after game_prompts_layouts_gone) */
 }
 
 static int live_layouts(const char *dir, int face, const int *bind) {
@@ -662,7 +707,11 @@ void hos_prompts_live(void) {
     static int64_t last;
     uint32_t found_times = 0;
     const int pool = game_prompts_textures_found(&found_times);   /* (the Button prompts mod, told of the pools by nvn_native.c) */
-    if (live_face_now < 0 || (!pool && !lay_n && !game_prompts_font_at()) || InterlockedCompareExchange(&busy, 1, 0)) return;
+    if (live_face_now < 0 || InterlockedCompareExchange(&busy, 1, 0)) return;
+    if (!pool && !__atomic_load_n(&lay_n, __ATOMIC_ACQUIRE) && !game_prompts_layouts_at() && !game_prompts_font_at()) {
+        InterlockedExchange(&busy, 0);
+        return;
+    }
     const int64_t now = hos_now_ns();
     if (now - last >= 100000000) {
         last = now;
@@ -749,6 +798,17 @@ static void ring_places(const int *bind, int place[4]) {
     }
 }
 
+/* A usable tail is present in the streamed base, unmodified by the served runs and not just padding. */
+static size_t read_layout_tail(const void *base, const Run *runs, size_t n, uint8_t *tail) {
+    const uint64_t size = game_prompts_base_size(base);
+    if (size < sizeof lay_head + sizeof lay_tail) return 0;
+    const uint64_t off = size - sizeof lay_tail;
+    if (in_runs(off, sizeof lay_tail, runs, n) || !game_prompts_base_at(base, off, tail, sizeof lay_tail)) return 0;
+    for (size_t i = 1; i < sizeof lay_tail; i++)
+        if (tail[i] != tail[0]) return sizeof lay_tail;
+    return 0;
+}
+
 /* cache/prompts/Common.blarc.zs: the game's layouts (prompts/Common.blarc) with
    - the Talk ring's A B X Y where their pad inputs are (prompts/ring.bin, builder/crates/build-assets/src/prompts: "HPRG", u32 count; each: u8
      group, u8 Switch button placed, u8 place, u8, u32 runs, the runs);
@@ -774,14 +834,15 @@ static int build_layouts(char *out, size_t cap) {
     snprintf(out, cap, "%sCommon.blarc.zs", made);
     snprintf(keypath, sizeof keypath, "%sCommon.blarc.key", made);
     const int headed = game_prompts_base_at(lay_base, 0, lay_head, sizeof lay_head) && !in_runs(0, sizeof lay_head, o.runs, o.n);
+    lay_tail_n = headed ? read_layout_tail(lay_base, o.runs, o.n, lay_tail) : 0;
     const int ok = have && hos_prompts_write_patched(LAYOUTS_ROMFS, lay_base, out, keypath, o.h, o.runs, o.n);
     hos_log("prompts: the Talk ring's A B X Y at places %d %d %d %d, the ocarina hint %s%s", o.place[0], o.place[1],
             o.place[2], o.place[3], o.spread ? "spread" : "as is", ok ? "" : ": could not be written");
     if (ok) part_served(PART_LAYOUTS, face, bind);
     if (ok && headed) {   /* (for find_layouts: the file, and the runs served) */
         lay_src = lay_base;
-        lay_n = game_prompts_base_size(lay_base);
         lay_start = o;
+        __atomic_store_n(&lay_n, game_prompts_base_size(lay_base), __ATOMIC_RELEASE);
     } else {
         layout_free(&o);
     }
