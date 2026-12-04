@@ -357,7 +357,9 @@ void coopmat_init();   // vk_coopmat.cpp (once the device is made)
 /// RX_VK_MMA_DOT2), as whether they run in software is known only once the device is made
 bool software_dot2_extension_wanted(VkDriverId driver, const VkPhysicalDeviceProperties& props);
 /// A marker of another kind of GPU work (m: mirror sync, b: write-back, u: texture upload, g: GPU unswizzle; key: its
-/// pool or texture), RX_VK_CHECKPOINTS
+/// pool or texture; p, e, n, o: a temporal upscaler's input passes, evaluate, neural rendering and output pass, key the
+/// network's program),
+/// RX_VK_CHECKPOINTS
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind);
 
 void memory_pool_created(uint64_t gpu, uint64_t size);

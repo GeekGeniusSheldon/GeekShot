@@ -6932,6 +6932,9 @@ const char* checkpoint_kind(char c) {
          : c == 'b' ? "write-back of pool" : c == 'w' ? "write-back diff pass, chunk count" : c == 'u' ? "upload of texture"
          : c == 'g' ? "GPU unswizzle of texture"
          : c == 's' ? "mirror syncs' pass, chunk count"
+         : c == 'p' ? "upscaler's input passes, for network" : c == 'e' ? "upscaler's evaluate, for network"
+         : c == 'n' ? "DLSS neural rendering chain, for network"
+         : c == 'o' ? "upscaler's output pass, for network"
          : "?";
 }
 
