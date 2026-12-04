@@ -115,6 +115,7 @@ struct Frame { VkCommandPool pool = 11; VkCommandBuffer cmd = 12; VkFence done =
 namespace fps_stats { enum { kGpuWait, kPace }; }
 namespace gpu_wait_stats { struct Exclude { Exclude() {} }; }
 void fps_wait(int, int64_t) {}
+struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
 bool fps_breakdown_on() { return false; }
 void framelog_collect(int) {}
 int64_t now_ns = 0;   // (the model's clock: only the waits move it, and the frames' work)

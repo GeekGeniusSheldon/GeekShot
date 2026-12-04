@@ -40,6 +40,8 @@ std::atomic<int64_t> other_wait[2];   // (the fence waits of the game's other th
 std::atomic<int64_t> rt_wait[fs::kRtParts];   // (the render thread's waits by kind)
 std::atomic<bool> rt_running{false};
 thread_local bool on_render_thread = false;
+thread_local bool rt_wait_sum = false;   // (fps_rt_wait_sum: on the render thread only)
+thread_local int64_t rt_waited = 0, rt_waited_kind[fs::kRtParts];   // (in all, and by kind)
 
 std::mutex ring_mu;
 fs::Ring<fs::kRing> ring;
@@ -52,9 +54,21 @@ int64_t fps_clock() { return prof_now(); }
 int fps_gpu_wait_kind() { return tt.gpu_kind; }
 void fps_render_thread() { on_render_thread = true, rt_running.store(true); }
 bool fps_render_thread_on() { return rt_running.load(std::memory_order_relaxed); }
-FpsRtWait::FpsRtWait(int k) : kind(k), t0(on_render_thread && fps_breakdown_on() ? fps_clock() : 0) {}
+void fps_rt_wait_sum() { rt_wait_sum = on_render_thread; }
+int64_t fps_rt_waited() { return rt_waited; }
+int64_t fps_rt_waited(int kind) { return kind >= 0 && kind < fs::kRtParts ? rt_waited_kind[kind] : 0; }
+FpsRtWait::FpsRtWait(int k)
+    : kind(k), t0(0), lane(k > fs::kRtWork && k < fs::kRtParts && on_render_thread && fps_breakdown_on()) {   // (kind -1: never)
+    if (lane || rt_wait_sum) t0 = fps_clock();
+}
 FpsRtWait::~FpsRtWait() {
-    if (t0 && kind > fs::kRtWork && kind < fs::kRtParts) rt_wait[kind].fetch_add(fps_clock() - t0, std::memory_order_relaxed);
+    if (!t0) return;
+    const int64_t ns = fps_clock() - t0;
+    if (rt_wait_sum) {
+        rt_waited += ns;
+        if (kind >= 0 && kind < fs::kRtParts) rt_waited_kind[kind] += ns;
+    }
+    if (lane && kind > fs::kRtWork && kind < fs::kRtParts) rt_wait[kind].fetch_add(ns, std::memory_order_relaxed);
 }
 FpsFenceWait::FpsFenceWait(bool recorded) : saved(tt.gpu_kind) { tt.gpu_kind = recorded ? fs::kWaitGpu : fs::kWaitRender; }
 FpsFenceWait::~FpsFenceWait() { tt.gpu_kind = saved; }

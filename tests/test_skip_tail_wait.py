@@ -81,6 +81,11 @@ static uint64_t q_done = 0, gate_upto = 0;
 static struct { int64_t fences = 0; } gate_st;
 static bool gate_on() { return false; }
 static void gate_need_value(uint64_t) {}
+static void rt_ready_note() {}   // (RX_VK_RT_HOME's wake stamp and its rescue in the wait: test_rt_pin's)
+template <class Cv, class P>
+static bool rt_held_wait_until(std::unique_lock<std::mutex>& lk, Cv& cv, std::chrono::steady_clock::time_point end, P done) {
+    return cv.wait_until(lk, end, done);
+}
 static uint64_t queue_flush_for(int, uint64_t) { return 0; }
 // (the GPU: parts done up to gpu_done; vk_part_or_next_wait's answer for the part, as the timeline would give it)
 static std::atomic<uint64_t> gpu_done{0};

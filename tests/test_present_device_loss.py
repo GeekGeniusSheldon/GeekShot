@@ -76,6 +76,7 @@ int result=VK_SUCCESS, calls=0, reports=0, continued=0;
 bool probed=false; uint64_t reflex_present_frame=0;   // (RX_VK_PRESENT_PROBE: the present made by probe_present)
 struct Lost {};
 [[noreturn]] void device_lost() { ++reports; throw Lost{}; }
+struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
 '''
     for call in calls + ("probe_present",):
         fixture +="template<class... A> VkResult " + call + "(A...) { ++calls; return result; }\n"

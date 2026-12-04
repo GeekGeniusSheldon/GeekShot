@@ -948,7 +948,7 @@ def check_game_at(replay, framegen):
     assert "int64_t game_at = 0;" in job_struct and "int64_t game_wait = 0;" in job_struct, "Job: game_at, game_wait"
     queue = block(replay, "void enqueue(Job&& j) {", where="gpu/vk/vk_replay.cpp")
     held = queue.index("if (j.kind == JOB_PRESENT) {")
-    assert held < queue.index("q_space.wait(lk,") < queue.index("if (j.game_at) j.game_wait = bh_now() - j.game_at;") < \
+    assert held < queue.index("rt_held_wait(lk, q_space,") < queue.index("if (j.game_at) j.game_wait = bh_now() - j.game_at;") < \
         queue.index("q_jobs.push_back(std::move(j));"), \
         "enqueue: a present's wait taken once there is room for it in the queue (the CPU's signal and the room both in it)"
     room = block(queue, "if (q_presents >= presents_ahead()) {", where="gpu/vk/vk_replay.cpp enqueue")

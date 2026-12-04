@@ -152,6 +152,36 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
 
 - **The render thread** is pinned to the core the host keeps from the game's threads (`host/hos_thread.c`, on machines
   with 8 or more logical processors; on a hybrid CPU the last core of the fastest kind; `HOS_RESERVE_CORE=0`: none).
+  On Windows it is kept to that core with a guard (`RX_VK_RT_HOME` unset or `1`, the default since 2026-11-27;
+  `rt_place` and `rt_home_frame` in `gpu/vk/vk_replay.cpp`, the rule in `gpu/vk/rt_pin.h`). Kept to the core alone
+  with no guard, another program's priority-15 thread held it off for 30-40 ms at a time (#838), so from #838 to the
+  default's change the core was only its ideal processor and it could run on every core of the fastest kind;
+  `RX_VK_RT_HOME=0` (the kill switch) gives that placement exactly. The guard lets it move for a while when it was held
+  off: between two of its samples (at presents about 20 ms apart, and at every present for 10 s after a window that
+  lost the time or after going home) it lost
+  `RX_VK_RT_HOME_MS` (4) off the CPU outside its own waits (for a job, a recording slot, and at the present its fence,
+  the presenter, the image and its fence), and every logical processor of its core it could run on (the ones Windows has
+  not parked) was taken by other threads together for at least as long (a lower bound from their idle counts). Between
+  two samples more than 250 ms apart (a load, a compile, or a hold that long) each of the two must also be at least half
+  the time between them: a hitch where it ran or blocked does not move it, a program holding its core for 300 ms at a
+  time does. Only those waits are its own: a block elsewhere of over 250 ms (the recorder, a lock, a shader worker, the
+  GPU) with both processors of its core busy with other threads meanwhile can move it for one stay, the free placement
+  `0` gives. Blocked in the driver, on a lock or on the recorder thread, a processor of its core is idle or runs what it
+  waits for, which is not a hold. A job handed over while it sat in its job wait (`job_wait`) and that it started late
+  counts as lost from the moment it could go (stamped under `q_mu` by the thread that let it go), not as waiting: a hold
+  that starts while it waits for work is still a hold. Going home takes the readings, so the first stretch there is
+  judged too. The stay is 2 s, doubled for each hold within a minute at home, 30 s at most. A hold that never lets it
+  present (a thread above its priority always ready on its core) is seen by the game's thread that waits for it instead
+  (`rt_held_wait`, `rt_rescue_look`: in steps of 100 ms while the guard is armed): when the render thread ran under a
+  quarter of 250 ms or more of that wait, the waiting thread widens it, and the guard counts the hold at its next present,
+  with its stay. `strict`
+  keeps it there with no guard, for measuring. Both keep the thread on the core only when the core lies inside the
+  process's affinity (and its default CPU sets, a launcher's) and is of the fastest kind; otherwise they do as `0` and say
+  so. Elsewhere than on Windows the switch
+  does nothing: the thread is kept to the core alone, as before (the guard is Windows' alone and unmeasured on Linux).
+  The log's `vk: RX_VK_RT_HOME` lines say each of the first 8 holds, up to 16 presents in each 600 at home that came
+  more than 40 ms after the one before (the window's CPU time, waits by kind, wake delay, the two facts and what the
+  guard did) and, every 600 presents, the time home and wide and the longest wake from a job wait.
 - **The presenter** is not pinned: it spends its time waiting on a fence.
 
 ## The presenter thread

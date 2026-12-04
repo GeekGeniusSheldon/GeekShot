@@ -86,6 +86,7 @@ struct Device { int device = 1; VkSwapchainKHR swapchain = 1; uint64_t swapchain
 struct Frame { VkCommandPool pool = 11; VkCommandBuffer cmd = 12; VkFence done = 13; VkSemaphore acquired = 0, retired_acquire = 0; };
 namespace fps_stats { enum { kGpuWait, kPace }; }
 namespace gpu_wait_stats { struct Exclude { Exclude() {} }; }
+struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
 void fps_wait(int, int64_t) {}
 constexpr int64_t kMs = 1000000;
 int64_t now_ns = 0;   // (the model's clock: the frames and the waits move it)
