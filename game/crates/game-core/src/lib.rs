@@ -29,6 +29,7 @@ pub mod debug;
 pub mod heart_protection;
 pub mod items;
 pub mod menus;
+pub mod narration;
 pub mod nav;
 pub mod ocarina;
 pub mod output;

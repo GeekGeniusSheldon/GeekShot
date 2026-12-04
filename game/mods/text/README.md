@@ -7,6 +7,10 @@ letter step's time and keeps the pane's text scale, natively, on whichever game 
 only publishes the two settings' numbers (the snapshot of `mod.toml`). Turning it off gives each pane its game's scale
 back.
 
+Text speed leaves the sages' last words, alone on a white screen after a medallion, at the game's pace: the screen
+closes a while after its last letter, and a faster text cut its voice off (`game_core::narration`, which puts the
+letters' time back around these rules).
+
 ## Settings and keys
 
 - `text_speed` (choice: Normal, 2x, 4x, Instant; Normal; Gameplay tab; legacy id 5).

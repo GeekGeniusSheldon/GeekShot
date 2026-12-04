@@ -54,6 +54,7 @@ pub fn install(wiring: Wiring) {
             chain::install_engine(site, cb.handler);
         }
     }
+    crate::narration::install();
 }
 
 /// The core's engine callbacks: the host's features first, then the game's features by module.

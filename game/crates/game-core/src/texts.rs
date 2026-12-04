@@ -285,7 +285,7 @@ impl Texts {
 
 /// A C string of the game's whose pointer is at the guest address `at`: copied (cut to [`NAME_MAX`] - 1 bytes), ""
 /// when there is none.
-fn name_at(at: u64) -> String {
+pub(crate) fn name_at(at: u64) -> String {
     let Some(s) = (at != 0).then(|| mem::read_ptr(at, 0)).flatten() else { return String::new() };
     let mut out = Vec::new();
     // (a page at a time, so a name that ends just before an unmapped page is still read)
